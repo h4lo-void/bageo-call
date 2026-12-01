@@ -499,8 +499,20 @@
     "who": "the owner",
     "placeholders": []
   },
-  "bk_calls": {
-    "where": "a label or sentence in the console. English: Include call records, recordings and texts",
+  "bk_auto_has": {
+    "where": "the line under Automatic backup listing what automatic backups save; {items} is the list of item names. English: Backs up: {items}",
+    "who": "the owner",
+    "placeholders": [
+      "{items}"
+    ]
+  },
+  "bk_auto_ok": {
+    "where": "the Save button of the dialog that picks what automatic backups save. English: Save",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_auto_title": {
+    "where": "the title of the dialog that picks what automatic backups save. English: What should automatic backups save?",
     "who": "the owner",
     "placeholders": []
   },
@@ -740,6 +752,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "bk_auto_keys_h": {
+    "where": "the hint under \"Keys, passwords and connections\" in the dialog that picks what backups save. English: If it's off, you'll have to enter your keys and passwords again after a restore.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "bk_exp_keys_h": {
     "where": "a label or sentence in the console. English: Turn this on when you move to another computer. Leave it off when you show your setting...",
     "who": "the owner",
@@ -873,6 +890,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "bk_pick": {
+    "where": "a small button under Automatic backup that opens the item picker. English: Choose items",
+    "who": "the owner",
+    "placeholders": []
+  },
   "bk_pw": {
     "where": "a label or sentence in the console. English: Backup password",
     "who": "the owner",
@@ -890,6 +912,16 @@
   },
   "bk_run": {
     "where": "a label or sentence in the console. English: Back up now",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_run_ok": {
+    "where": "the button of the dialog that asks what to back up now. English: Back up",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_run_title": {
+    "where": "the title of the dialog that asks what to back up now. English: What do you want to back up this time?",
     "who": "the owner",
     "placeholders": []
   },

@@ -1096,7 +1096,6 @@
     "bk_import": "Einstellungen importieren",
     "bk_keep": "Automatische Sicherungen behalten",
     "bk_unit_copies": "Sicherungen",
-    "bk_calls": "Anrufprotokoll, Aufnahmen und SMS mitsichern",
     "bk_calls_phone": "Anrufprotokoll und Aufnahmen mitsichern",
     "bk_calls_h": "Die Dateien werden viel größer.",
     "bk_files": "Sicherungsdateien",
@@ -1151,6 +1150,7 @@
     "bk_item_keys": "Schlüssel, Passwörter und Verbindungen",
     "bk_exp_title": "Was möchtest du exportieren?",
     "bk_exp_keys_h": "Schalte das ein, wenn du auf einen anderen Computer umziehst. Lass es aus, wenn du deine Einstellungen jemandem zeigst.",
+    "bk_auto_keys_h": "Wenn es aus ist, musst du Schlüssel und Passwörter nach einer Wiederherstellung neu eingeben.",
     "bk_exp_keys_h_phone": "Einschalten, wenn du das Handy wechselst. Aus lassen, wenn du jemandem deine Einstellungen zeigst.",
     "bk_exp_big_h": "Die Datei wird viel größer.",
     "bk_exp_ok": "Exportieren",
@@ -1448,6 +1448,12 @@
     "upd_check_bageo": "Nach neuer Bageo-Version suchen",
     "upd_check_data": "Nach Daten-Updates suchen",
     "ex_manage": "Sprachen verwalten",
-    "er_pre_dial": "Trotzdem anrufen"
+    "er_pre_dial": "Trotzdem anrufen",
+    "bk_pick": "Elemente auswählen",
+    "bk_auto_has": "Wird gesichert: {items}",
+    "bk_auto_title": "Was soll die automatische Sicherung enthalten?",
+    "bk_auto_ok": "Speichern",
+    "bk_run_title": "Was möchtest du diesmal sichern?",
+    "bk_run_ok": "Sichern"
   }
 }

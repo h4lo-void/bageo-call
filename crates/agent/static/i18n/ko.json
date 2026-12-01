@@ -1096,7 +1096,6 @@
     "bk_import": "설정 가져오기",
     "bk_keep": "자동 백업 보관 개수",
     "bk_unit_copies": "개",
-    "bk_calls": "통화 기록, 녹음, 문자도 함께 백업",
     "bk_calls_phone": "통화 기록, 녹음도 함께 백업",
     "bk_calls_h": "파일이 훨씬 커집니다.",
     "bk_files": "백업 파일",
@@ -1151,6 +1150,7 @@
     "bk_item_keys": "키, 비밀번호와 연결",
     "bk_exp_title": "내보낼 항목을 고르세요",
     "bk_exp_keys_h": "다른 컴퓨터로 옮길 때는 켜세요. 설정을 다른 사람에게 보여 줄 때는 끄세요.",
+    "bk_auto_keys_h": "끄면 복원한 뒤 키와 비밀번호를 다시 입력해야 합니다.",
     "bk_exp_keys_h_phone": "휴대폰을 바꿀 때는 켜고, 설정을 다른 사람에게 보여 줄 때는 끄세요.",
     "bk_exp_big_h": "파일이 훨씬 커집니다.",
     "bk_exp_ok": "내보내기",
@@ -1448,6 +1448,12 @@
     "upd_check_bageo": "Bageo 새 버전 확인",
     "upd_check_data": "데이터 업데이트 확인",
     "ex_manage": "언어 관리",
-    "er_pre_dial": "그대로 걸기"
+    "er_pre_dial": "그대로 걸기",
+    "bk_pick": "항목 선택",
+    "bk_auto_has": "백업할 항목: {items}",
+    "bk_auto_title": "자동 백업에 저장할 항목을 고르세요",
+    "bk_auto_ok": "저장",
+    "bk_run_title": "이번에 백업할 항목을 고르세요",
+    "bk_run_ok": "백업"
   }
 }

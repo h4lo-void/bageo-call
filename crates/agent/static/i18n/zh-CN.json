@@ -1096,7 +1096,6 @@
     "bk_import": "导入设置",
     "bk_keep": "自动备份保留几份",
     "bk_unit_copies": "份",
-    "bk_calls": "连通话记录、录音和短信一起备份",
     "bk_calls_phone": "连通话记录和录音一起备份",
     "bk_calls_h": "文件会大很多。",
     "bk_files": "备份文件",
@@ -1151,6 +1150,7 @@
     "bk_item_keys": "密钥、密码和连接",
     "bk_exp_title": "要导出哪些项目？",
     "bk_exp_keys_h": "换电脑要勾选；给别人看设置时不要勾选。",
+    "bk_auto_keys_h": "不勾选的话，还原后要重新填密钥和密码。",
     "bk_exp_keys_h_phone": "换手机要勾；给别人看设置时不要勾。",
     "bk_exp_big_h": "文件会大很多。",
     "bk_exp_ok": "导出",
@@ -1448,6 +1448,12 @@
     "upd_check_bageo": "检查 Bageo 新版",
     "upd_check_data": "检查数据更新",
     "ex_manage": "管理语言",
-    "er_pre_dial": "直接拨出"
+    "er_pre_dial": "直接拨出",
+    "bk_pick": "选择项目",
+    "bk_auto_has": "会备份：{items}",
+    "bk_auto_title": "自动备份要保存哪些项目？",
+    "bk_auto_ok": "保存",
+    "bk_run_title": "这次要备份哪些项目？",
+    "bk_run_ok": "备份"
   }
 }

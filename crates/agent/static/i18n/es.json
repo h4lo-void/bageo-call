@@ -1096,7 +1096,6 @@
     "bk_import": "Importar ajustes",
     "bk_keep": "Copias automáticas que se conservan",
     "bk_unit_copies": "copias",
-    "bk_calls": "Incluir registro de llamadas, grabaciones y SMS",
     "bk_calls_phone": "Incluir registro de llamadas y grabaciones",
     "bk_calls_h": "Los archivos pesan mucho más.",
     "bk_files": "Archivos de copia",
@@ -1151,6 +1150,7 @@
     "bk_item_keys": "Claves, contraseñas y conexiones",
     "bk_exp_title": "¿Qué quieres exportar?",
     "bk_exp_keys_h": "Actívalo si te cambias de ordenador. Desactívalo si vas a enseñar tus ajustes a otra persona.",
+    "bk_auto_keys_h": "Si lo desactivas, tendrás que volver a escribir tus claves y contraseñas después de restaurar.",
     "bk_exp_keys_h_phone": "Actívalo al cambiar de teléfono. Déjalo apagado si vas a mostrar tus ajustes a alguien.",
     "bk_exp_big_h": "El archivo será mucho más grande.",
     "bk_exp_ok": "Exportar",
@@ -1448,6 +1448,12 @@
     "upd_check_bageo": "Buscar una versión nueva de Bageo",
     "upd_check_data": "Buscar actualizaciones de datos",
     "ex_manage": "Gestionar idiomas",
-    "er_pre_dial": "Llamar igualmente"
+    "er_pre_dial": "Llamar igualmente",
+    "bk_pick": "Elegir elementos",
+    "bk_auto_has": "Se incluye en la copia: {items}",
+    "bk_auto_title": "¿Qué quieres guardar en la copia automática?",
+    "bk_auto_ok": "Guardar",
+    "bk_run_title": "¿Qué quieres incluir en la copia esta vez?",
+    "bk_run_ok": "Hacer copia"
   }
 }

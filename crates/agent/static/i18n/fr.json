@@ -1096,7 +1096,6 @@
     "bk_import": "Importer les réglages",
     "bk_keep": "Sauvegardes automatiques à garder",
     "bk_unit_copies": "sauvegardes",
-    "bk_calls": "Inclure journal d'appels, enregistrements et SMS",
     "bk_calls_phone": "Inclure journal d'appels et enregistrements",
     "bk_calls_h": "Les fichiers deviennent beaucoup plus gros.",
     "bk_files": "Fichiers de sauvegarde",
@@ -1151,6 +1150,7 @@
     "bk_item_keys": "Clés, mots de passe et connexions",
     "bk_exp_title": "Que voulez-vous exporter ?",
     "bk_exp_keys_h": "Activez-le pour changer d'ordinateur. Laissez-le désactivé pour montrer vos réglages à quelqu'un.",
+    "bk_auto_keys_h": "S'il est désactivé, il faudra ressaisir vos clés et mots de passe après une restauration.",
     "bk_exp_keys_h_phone": "À activer quand vous changez de téléphone. À laisser désactivé si vous montrez vos réglages à quelqu'un.",
     "bk_exp_big_h": "Le fichier sera beaucoup plus gros.",
     "bk_exp_ok": "Exporter",
@@ -1448,6 +1448,12 @@
     "upd_check_bageo": "Chercher une nouvelle version de Bageo",
     "upd_check_data": "Chercher des mises à jour des données",
     "ex_manage": "Gérer les langues",
-    "er_pre_dial": "Appeler quand même"
+    "er_pre_dial": "Appeler quand même",
+    "bk_pick": "Choisir les éléments",
+    "bk_auto_has": "Sauvegarde : {items}",
+    "bk_auto_title": "Que voulez-vous mettre dans la sauvegarde automatique ?",
+    "bk_auto_ok": "Enregistrer",
+    "bk_run_title": "Que voulez-vous sauvegarder cette fois ?",
+    "bk_run_ok": "Sauvegarder"
   }
 }

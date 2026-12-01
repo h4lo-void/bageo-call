@@ -112,10 +112,10 @@ const BIG_FILE: u64 = 0xF000_0000;
 /// The parts of a backup, in the order the preview lists them.
 pub const ITEMS: [&str; 9] = ["settings", "keys", "contacts", "numbers", "phones", "errands", "calls", "sms", "tasks"];
 /// What backups (manual, automatic, before an import) and an export without
-/// `items` hold; with `backup_include_calls` backups also hold [`CALL_ITEMS`].
+/// `items` hold. The `backup_items` setting says what automatic and "Back up\n/// now" backups hold; it starts as this.
 pub const DEFAULT_ITEMS: [&str; 6] = ["settings", "keys", "contacts", "numbers", "phones", "errands"];
 /// The parts that are only added to what is here.
-const CALL_ITEMS: [&str; 3] = ["calls", "sms", "tasks"];
+pub(crate) const CALL_ITEMS: [&str; 3] = ["calls", "sms", "tasks"];
 /// The parts that are read again by their store once they are back in place.
 const STORE_ITEMS: [&str; 5] = ["keys", "contacts", "numbers", "phones", "errands"];
 
@@ -131,6 +131,16 @@ pub fn parse_items<S: AsRef<str>>(items: &[S]) -> Option<Vec<&'static str>> {
     }
     out.sort_by_key(|id| ITEMS.iter().position(|x| x == id));
     (!out.is_empty()).then_some(out)
+}
+
+/// `items` as parts for `backup_items` or `POST /api/backup/run`: the refusal
+/// code when the list is empty (`backup_items_empty`) or names something else
+/// (`backup_items_unknown`).
+pub fn check_items<S: AsRef<str>>(items: &[S]) -> Result<Vec<&'static str>, &'static str> {
+    if items.is_empty() {
+        return Err("backup_items_empty");
+    }
+    parse_items(items).ok_or("backup_items_unknown")
 }
 
 // ---------------------------------------------------------------- names
@@ -1221,12 +1231,25 @@ pub fn dir_setting_ok(d: &str) -> bool {
 /// in (`backup_dir_unwritable`; the folder is made when it can be), a backup
 /// password under 8 characters (`backup_password_short`), or encryption
 /// turned on, or its password removed, with no password left
-/// (`backup_password_missing`). `rt`: the settings now.
+/// (`backup_password_missing`), or `backup_items` that is empty
+/// (`backup_items_empty`) or names an unknown part (`backup_items_unknown`).
+/// `rt`: the settings now.
 pub fn check_settings_patch(patch: &Value, rt: &RuntimeSettings) -> Option<Response> {
     let refuse = |code: &'static str| Some(api_error(StatusCode::BAD_REQUEST, code, message(code)));
     if let Some(d) = patch.get("backup_dir").and_then(Value::as_str) {
         if !dir_setting_ok(d.trim()) {
             return refuse("backup_dir_unwritable");
+        }
+    }
+    if let Some(v) = patch.get("backup_items") {
+        let list: Option<Vec<&str>> = v.as_array().map(|a| a.iter().filter_map(Value::as_str).collect());
+        match list {
+            Some(l) if l.len() == v.as_array().map_or(0, Vec::len) => {
+                if let Err(code) = check_items(&l) {
+                    return refuse(code);
+                }
+            }
+            _ => return refuse("backup_items_unknown"),
         }
     }
     let typed = patch.get("backup_password").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty());
@@ -1498,13 +1521,9 @@ fn write_backup_file(
     })
 }
 
-/// What backups hold: [`DEFAULT_ITEMS`], with the call records when asked.
-fn backup_items(with_calls: bool) -> Vec<&'static str> {
-    let mut v = DEFAULT_ITEMS.to_vec();
-    if with_calls {
-        v.extend(CALL_ITEMS);
-    }
-    v
+/// What automatic backups hold: the `backup_items` setting.
+fn backup_items(rt: &RuntimeSettings) -> Vec<&'static str> {
+    parse_items(&rt.backup_items).unwrap_or_else(|| DEFAULT_ITEMS.to_vec())
 }
 
 /// The password backups are encrypted with now: none unless `backup_encrypt`.
@@ -1561,9 +1580,14 @@ fn dir_state(data: &Path) -> Arc<DirState> {
     DIRS.lock().unwrap_or_else(|e| e.into_inner()).entry(data.to_path_buf()).or_default().clone()
 }
 
-/// A backup now ("Back up now" or the schedule), in the backup folder; with the
-/// call records when the settings say so. Automatic ones past `backup_keep` go.
+/// A backup now ("Back up now" or the schedule), in the backup folder, of the
+/// `backup_items` setting. Automatic ones past `backup_keep` go.
 pub(crate) async fn run_backup(state: &CallsState, kind: Kind) -> Result<Entry, RunErr> {
+    run_backup_of(state, kind, None).await
+}
+
+/// [`run_backup`] of the parts `items` when given (this one backup only).
+pub(crate) async fn run_backup_of(state: &CallsState, kind: Kind, items: Option<Vec<&'static str>>) -> Result<Entry, RunErr> {
     let lay = Layout::of(state);
     let ds = dir_state(&lay.data);
     let Ok(_running) = ds.running.try_lock() else {
@@ -1571,7 +1595,7 @@ pub(crate) async fn run_backup(state: &CallsState, kind: Kind) -> Result<Entry, 
     };
     let rt = state.settings_store.snapshot();
     let dir = configured_dir(&rt, &lay.data);
-    let res = create_in(state, &lay, &dir, kind, backup_items(rt.backup_include_calls), backup_seal(&rt)).await;
+    let res = create_in(state, &lay, &dir, kind, items.unwrap_or_else(|| backup_items(&rt)), backup_seal(&rt)).await;
     let at = Local::now().to_rfc3339_opts(SecondsFormat::Secs, false);
     ds.inner().last = Some(match &res {
         Ok(e) => LastRun { at, ok: true, name: Some(e.name.clone()), size: e.size, error: None },
@@ -2365,14 +2389,14 @@ async fn make_before_import(state: &CallsState, lay: &Layout) -> Result<(Entry, 
     let rt = state.settings_store.snapshot();
     let dir = configured_dir(&rt, &lay.data);
     let seal = backup_seal(&rt);
-    match create_in(state, lay, &dir, Kind::BeforeImport, backup_items(false), seal.clone()).await {
+    match create_in(state, lay, &dir, Kind::BeforeImport, DEFAULT_ITEMS.to_vec(), seal.clone()).await {
         Ok(e) => Ok((e, dir, seal)),
         Err(first) => {
             let fallback = default_dir(&lay.data);
             if fallback == dir {
                 return Err(first);
             }
-            create_in(state, lay, &fallback, Kind::BeforeImport, backup_items(false), seal.clone()).await.map(|e| (e, fallback, seal))
+            create_in(state, lay, &fallback, Kind::BeforeImport, DEFAULT_ITEMS.to_vec(), seal.clone()).await.map(|e| (e, fallback, seal))
         }
     }
 }
@@ -2721,6 +2745,8 @@ fn message(code: &str) -> &'static str {
         "not_local" => "only on the computer Bageo runs on",
         "bad_request" => "bad request",
         "bad_items" => "pick one or more of: settings, keys, contacts, numbers, phones, errands, calls, sms, tasks",
+        "backup_items_empty" => "pick at least one thing to back up",
+        "backup_items_unknown" => "pick from: settings, keys, contacts, numbers, phones, errands, calls, sms, tasks",
         "wrong_password" => "this password does not open the backup",
         "backup_password_missing" => "set a backup password before turning on encryption",
         "backup_password_short" => "the password needs at least 8 characters",
@@ -2832,15 +2858,39 @@ async fn status(State(state): State<CallsState>, headers: HeaderMap, Query(q): Q
     .into_response()
 }
 
-/// `POST /api/backup/run`: a manual backup now.
-async fn run(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<TokenQuery>) -> Response {
+#[derive(Deserialize)]
+struct RunBody {
+    /// The parts ([`ITEMS`]) of this backup; none: the `backup_items` setting.
+    #[serde(default)]
+    items: Option<Vec<String>>,
+}
+
+/// `POST /api/backup/run` `{items}`: a manual backup now, of those parts (an
+/// empty list or an unknown part: `backup_items_empty` / `backup_items_unknown`)
+/// or, without `items`, of the `backup_items` setting.
+async fn run(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<TokenQuery>, body: Bytes) -> Response {
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();
     }
     if !json_request(&headers) {
         return json_required();
     }
-    match run_backup(&state, Kind::Manual).await {
+    let b = if body.iter().all(u8::is_ascii_whitespace) {
+        RunBody { items: None }
+    } else {
+        match serde_json::from_slice::<RunBody>(&body) {
+            Ok(b) => b,
+            Err(_) => return err_response((StatusCode::BAD_REQUEST, "bad_request")),
+        }
+    };
+    let items = match &b.items {
+        None => None,
+        Some(list) => match check_items(list) {
+            Ok(v) => Some(v),
+            Err(code) => return err_response((StatusCode::BAD_REQUEST, code)),
+        },
+    };
+    match run_backup_of(&state, Kind::Manual, items).await {
         Ok(entry) => Json(json!({"ok": true, "entry": entry})).into_response(),
         Err(RunErr::Busy) => err_response((StatusCode::CONFLICT, "busy")),
         Err(e) => err_response((StatusCode::INTERNAL_SERVER_ERROR, e.code())),
@@ -4167,6 +4217,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[tokio::test]
+    async fn backup_items_are_checked_when_saved() {
+        let root = temp_root("bkitems");
+        let st = state_at(&root);
+        let rt = st.settings_store.snapshot();
+        assert_eq!(refused_code(check_settings_patch(&json!({"backup_items": []}), &rt)).await, "backup_items_empty");
+        assert_eq!(refused_code(check_settings_patch(&json!({"backup_items": ["settings", "recordings"]}), &rt)).await, "backup_items_unknown");
+        assert_eq!(refused_code(check_settings_patch(&json!({"backup_items": "settings"}), &rt)).await, "backup_items_unknown");
+        assert!(check_settings_patch(&json!({"backup_items": ["sms", "settings", "sms"]}), &rt).is_none());
+        let rt = st.settings_store.apply_patch(&json!({"backup_items": ["sms", "settings", "sms"]})).unwrap();
+        assert_eq!(rt.backup_items, ["settings", "sms"]);
+        assert!(!rt.backup_include_calls);
+        // The older flag adds or takes out the three call items; it is still shown.
+        let rt = st.settings_store.apply_patch(&json!({"backup_include_calls": true})).unwrap();
+        assert_eq!(rt.backup_items, ["settings", "calls", "sms", "tasks"]);
+        assert_eq!(st.settings_store.masked_json()["backup_include_calls"], true);
+        let rt = st.settings_store.apply_patch(&json!({"backup_include_calls": false})).unwrap();
+        assert_eq!(rt.backup_items, ["settings"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn backups_hold_the_backup_items_unless_the_run_names_its_own() {
+        let root = temp_root("bkrun");
+        let a = keyed_state(&root, "Sam Example").await;
+        let held = |e: &Entry| inspect(&default_dir(&root).join(&e.name)).unwrap().manifest.unwrap().items;
+        // Nothing saved: the six, whatever is there to hold.
+        let e = run_backup(&a, Kind::Manual).await.unwrap();
+        assert_eq!(held(&e), ["settings", "keys", "contacts"]);
+        // A saved choice goes for the automatic one and for "Back up now" without items.
+        a.settings_store.apply_patch(&json!({"backup_items": ["settings"]})).unwrap();
+        let e = run_backup(&a, Kind::Scheduled).await.unwrap();
+        assert_eq!(held(&e), ["settings"]);
+        let e = run_backup_of(&a, Kind::Manual, None).await.unwrap();
+        assert_eq!(held(&e), ["settings"]);
+        // Items of this run only; the saved choice stays.
+        let e = run_backup_of(&a, Kind::Manual, parse_items(&["contacts", "keys"])).await.unwrap();
+        assert_eq!(held(&e), ["keys", "contacts"]);
+        assert_eq!(a.settings_store.snapshot().backup_items, ["settings"]);
+        // The copy made before a restore does not follow the setting.
+        let lay = Layout::of(&a);
+        let (e, dir, _) = make_before_import(&a, &lay).await.unwrap();
+        assert_eq!(inspect(&dir.join(&e.name)).unwrap().manifest.unwrap().items, ["settings", "keys", "contacts"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_run_with_no_items_or_an_unknown_one_is_refused() {
+        assert_eq!(check_items::<&str>(&[]), Err("backup_items_empty"));
+        assert_eq!(check_items(&["settings", "x"]), Err("backup_items_unknown"));
+        assert_eq!(check_items(&["tasks", "settings"]), Ok(vec!["settings", "tasks"]));
+    }
     #[tokio::test]
     async fn encrypted_backups_open_with_the_saved_password_or_a_typed_one() {
         let ra = temp_root("seal");
