@@ -13,6 +13,7 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -97,6 +98,9 @@ class MainActivity : Activity() {
 
     private val modeListener = PhoneModeManager.Listener { runOnUiThread { refresh() } }
 
+    /** Every switch's end, also a retry or one the agent asked for: the screen shows how it went. */
+    private val resultListener = PhoneModeManager.ResultListener { runOnUiThread { refresh() } }
+
     /** True while [refresh] updates the switch, so the listener ignores it. */
     private var bindingSwitch = false
 
@@ -109,11 +113,6 @@ class MainActivity : Activity() {
     /** Null = open while a step is missing, closed when all are done. Tapping the title decides. */
     private var stepsOpen: Boolean? = null
     private var advancedOpen = false
-
-    /** Error code of the last switch made on this screen, shown until the next one. */
-    private var modeErrorCode: String? = null
-    /** With a Do Not Disturb error: the phone's mode that kept it on (may be empty). */
-    private var modeErrorDndMode: String = ""
 
     /** The status card's button: what it does ([StatusLine.action]). */
     private var statusAction: Int = 0
@@ -342,6 +341,7 @@ class MainActivity : Activity() {
             return
         }
         PhoneModeManager.addListener(modeListener)
+        PhoneModeManager.addResultListener(resultListener)
         handler.removeCallbacks(ticker)
         handler.post(ticker)
     }
@@ -353,6 +353,7 @@ class MainActivity : Activity() {
             return
         }
         PhoneModeManager.removeListener(modeListener)
+        PhoneModeManager.removeResultListener(resultListener)
         handler.removeCallbacks(ticker)
         super.onPause()
     }
@@ -429,13 +430,9 @@ class MainActivity : Activity() {
     }
 
     private fun startModeSwitch(target: String) {
-        modeErrorCode = null
-        modeErrorDndMode = ""
         PhoneModeManager.requestSwitch(this, target, callBusy = false) { result ->
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
-                modeErrorCode = if (result.ok) null else result.error
-                modeErrorDndMode = if (result.ok) "" else result.dndMode
                 // Same service in both modes: (re)start it so it runs the new one.
                 if (result.mode == target && hasRequiredPerms()) {
                     startCallService(CallAudioService.ACTION_START)
@@ -447,12 +444,34 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    private fun modeErrorText(code: String): String {
+    private fun modeErrorText(result: PhoneModeManager.Result): String {
         // Do Not Disturb stayed on because of a mode the owner can turn off: say which.
-        if (code == PhoneModeManager.ERR_DND && modeErrorDndMode.isNotEmpty()) {
-            return getString(R.string.mode_err_dnd_mode, modeErrorDndMode)
+        if (result.error == PhoneModeManager.ERR_DND && result.dndMode.isNotEmpty()) {
+            return getString(R.string.mode_err_dnd_mode, result.dndMode)
         }
-        return modeErrorTextFor(code)
+        return modeErrorTextFor(result.error)
+    }
+
+    /**
+     * Under the status, how the last switch went: why it failed, or what a switch that
+     * worked left to the owner (a ring volume that stays down until it is turned up).
+     * Nothing while a switch runs or when there is nothing to say.
+     */
+    private fun modeResultText(switching: Boolean): String? {
+        val last = PhoneModeManager.lastResult() ?: return null
+        return when {
+            switching -> null
+            !last.ok -> getString(R.string.mode_failed, modeErrorText(last))
+            last.warning == PhoneModeManager.WARN_VOLUME && !Prefs.isAiCallEnabled(this) && !ringIsOn() ->
+                getString(R.string.mode_err_volume)
+            else -> null
+        }
+    }
+
+    private fun ringIsOn(): Boolean = try {
+        (getSystemService(AudioManager::class.java)?.getStreamVolume(AudioManager.STREAM_RING) ?: 0) > 0
+    } catch (_: Exception) {
+        false
     }
 
     private fun modeErrorTextFor(code: String): String = getString(
@@ -870,9 +889,9 @@ class MainActivity : Activity() {
             btnStatusAction.visibility = View.GONE
         }
 
-        val code = modeErrorCode
-        if (code != null && !switching) {
-            modeError.text = getString(R.string.mode_failed, modeErrorText(code))
+        val resultText = modeResultText(switching)
+        if (resultText != null) {
+            modeError.text = resultText
             modeError.visibility = View.VISIBLE
         } else {
             modeError.visibility = View.GONE

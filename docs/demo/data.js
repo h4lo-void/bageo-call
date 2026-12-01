@@ -175,7 +175,7 @@ window.BAGEO_DEMO = {
       },
       {
         "id": "sales",
-        "title": "推銷陪聊",
+        "title": "推銷拖延",
         "teaser": "「有個超優惠方案」打來了。",
         "description": "讓八哥一題接一題問，這段示範裡不提供任何個資。",
         "outcome": "繼續問細節；示範中沒有提供個資。",
@@ -287,7 +287,7 @@ window.BAGEO_DEMO = {
       },
       {
         "id": "sales",
-        "title": "推销陪聊",
+        "title": "推销拖延",
         "teaser": "“有个超优惠方案”打来了。",
         "description": "让八哥一题接一题问，这段演示里不提供任何个人信息。",
         "outcome": "继续问细节；演示中没有提供个人信息。",

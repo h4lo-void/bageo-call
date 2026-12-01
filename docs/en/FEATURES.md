@@ -67,7 +67,7 @@ have asked you on the console first.
   only the English voices (120 recorded clips, IMA ADPCM, a quarter of the size
   of plain WAV), so those previews and the "number not available" announcement
   use no API quota. Voices of other languages and of the 74 regions download
-  when you pick them (**Settings → Check for updates → Voice downloads**); an
+  when you pick them (**Settings → Updates → Voice downloads**); an
   update keeps the voices you already have. Until a voice is downloaded, its
   first preview is made with Gemini.
 - **Only what you wrote down.** *Notes the AI may answer from* (in **About you**)
@@ -90,7 +90,7 @@ to call and write what needs doing. The AI calls as **Your assistant** (the
 default) or as **You in person**.
 
 - **Live captions** show both sides while the call runs.
-- **It asks only what is really missing before it dials.** Within a few seconds of starting, Bageo sees what the task lacks (for a table: how many people, which phone number to leave, the booking name) and asks at most 3 questions. What you wrote counts however you wrote it ("7 adults", "2大1小", "party of 7"), and once your name is set it is the booking name. It knows what businesses where you call usually ask (22 regions for now: Taiwan, Hong Kong and Macau, mainland China, Singapore, Japan, South Korea, the United States, Canada, the United Kingdom and Ireland, Australia and New Zealand, the main countries of Europe, and Latin America), shows a one-line note when one matters, and gives the AI on the call the same local habits. Pick **Add and call** or **Call anyway**. It also notes the order you would give way in (if 7:30 is full, 8:30) and opens with the polite phrases of the place you call. A confirmation card in your chat lists the same questions: reply to answer, reply "cancel" to dial nothing. When nothing is missing but such places there seldom book by phone or usually ask for something only you can give (an ID number, a birthday), a short reminder shows first, with **Call anyway** and **Cancel**. The card can also list things you may add (a high chair, a licence plate, sweetness and ice, how your name reads in kana); leave them empty and the call still goes. When something gets booked, the result tells you how such places usually confirm.
+- **It asks only what is really missing before it dials.** Within a few seconds of starting, Bageo sees what the task lacks (for a table: how many people, which phone number to leave, the booking name) and asks at most 3 questions. What you wrote counts however you wrote it ("7 adults", "2大1小", "party of 7"), and once your name is set it is the booking name. It knows what businesses where you call usually ask (22 regions for now: Taiwan, Hong Kong and Macau, mainland China, Singapore, Japan, South Korea, the United States, Canada, the United Kingdom and Ireland, Australia and New Zealand, the main countries of Europe, and Latin America), shows a one-line note when one matters, and gives the AI on the call the same local habits. Pick **Call with these details** or **Skip, ask during the call**. It also notes the order you would give way in (if 7:30 is full, 8:30) and opens with the polite phrases of the place you call. A confirmation card in your chat lists the same questions: reply to answer, reply "cancel" to dial nothing. When nothing is missing but such places there seldom book by phone or usually ask for something only you can give (an ID number, a birthday), a short reminder shows first, with **Call anyway** and **Cancel**. The card can also list things you may add (a high chair, a licence plate, sweetness and ice, how your name reads in kana); leave them empty and the call still goes. When something gets booked, the result tells you how such places usually confirm.
 - **It asks before it guesses.** When the other side raises something your
   instructions do not settle, the AI asks them to wait a moment and calls
   `ask_owner`: a question card with its options and a 40-second countdown
@@ -234,8 +234,8 @@ Every contact can be assigned to one of four lists (from the Contacts page, via 
 
 - **79 languages in the phone app.** The web console has nine built in:
   English, 繁體中文 (Taiwan), 简体中文, 日本語, 한국어, Español, Français,
-  Deutsch, Português. It can download 70 more under **Settings → Check for
-  updates → Other languages**, six of them written right to left. All 70 work
+  Deutsch, Português. It can download 70 more under **Settings → Updates →
+  Other languages**, six of them written right to left. All 70 work
   for calls right away; the download adds the console in that language. On a
   call, Bageo speaks the languages Gemini supports. The built-in prompts and
   the notifications come in the nine.
@@ -331,7 +331,7 @@ Your own prompt is still there under **About you → Advanced**; it replaces the
 talk style and local habits.
 
 The words the AI is told are kept in prompt files, so they can improve without a
-new Bageo. Under **Settings → Check for updates**, *Check for updates* in
+new Bageo. Under **Settings → Updates**, *Check for data updates* in
 *Local data* also downloads newer wording, used from the next call, and *Restore
 the built-in version* goes back to the built-in wording. The rules that protect
 you (never giving personal details; as your assistant, admitting it is an AI

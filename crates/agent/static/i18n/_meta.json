@@ -499,8 +499,20 @@
     "who": "the owner",
     "placeholders": []
   },
-  "bk_calls": {
-    "where": "a label or sentence in the console. English: Include call records, recordings and texts",
+  "bk_auto_has": {
+    "where": "the line under Automatic backup listing what automatic backups save; {items} is the list of item names. English: Backs up: {items}",
+    "who": "the owner",
+    "placeholders": [
+      "{items}"
+    ]
+  },
+  "bk_auto_ok": {
+    "where": "the Save button of the dialog that picks what automatic backups save. English: Save",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_auto_title": {
+    "where": "the title of the dialog that picks what automatic backups save. English: What should automatic backups save?",
     "who": "the owner",
     "placeholders": []
   },
@@ -740,6 +752,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "bk_auto_keys_h": {
+    "where": "the hint under \"Keys, passwords and connections\" in the dialog that picks what backups save. English: If it's off, you'll have to enter your keys and passwords again after a restore.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "bk_exp_keys_h": {
     "where": "a label or sentence in the console. English: Turn this on when you move to another computer. Leave it off when you show your setting...",
     "who": "the owner",
@@ -873,6 +890,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "bk_pick": {
+    "where": "a small button under Automatic backup that opens the item picker. English: Choose items",
+    "who": "the owner",
+    "placeholders": []
+  },
   "bk_pw": {
     "where": "a label or sentence in the console. English: Backup password",
     "who": "the owner",
@@ -890,6 +912,16 @@
   },
   "bk_run": {
     "where": "a label or sentence in the console. English: Back up now",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_run_ok": {
+    "where": "the button of the dialog that asks what to back up now. English: Back up",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_run_title": {
+    "where": "the title of the dialog that asks what to back up now. English: What do you want to back up this time?",
     "who": "the owner",
     "placeholders": []
   },
@@ -1776,7 +1808,7 @@
     "placeholders": []
   },
   "d_json": {
-    "where": "a label or sentence in the console. English: Download JSON",
+    "where": "a label or sentence in the console. English: Download raw record",
     "who": "the owner",
     "placeholders": []
   },
@@ -2521,7 +2553,7 @@
     "placeholders": []
   },
   "er_pre_go": {
-    "where": "a label or sentence in the console. English: Call anyway",
+    "where": "a label or sentence in the console. English: Skip, ask during the call",
     "who": "the owner",
     "placeholders": []
   },
@@ -2531,7 +2563,7 @@
     "placeholders": []
   },
   "er_pre_ok": {
-    "where": "a label or sentence in the console. English: Add and call",
+    "where": "a label or sentence in the console. English: Call with these details",
     "who": "the owner",
     "placeholders": []
   },
@@ -2886,7 +2918,7 @@
     "placeholders": []
   },
   "err_contacts_save_failed": {
-    "where": "an error the console shows. English: The contacts could not be written to disk.",
+    "where": "an error the console shows. English: The contacts couldn't be saved. Please try again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2936,7 +2968,7 @@
     "placeholders": []
   },
   "err_invalid_id": {
-    "where": "an error the console shows. English: That ID is not valid.",
+    "where": "an error the console shows. English: That item wasn't found. Reload the page and try again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2946,11 +2978,9 @@
     "placeholders": []
   },
   "err_load": {
-    "where": "an error the console shows. English: Could not load: {msg}",
+    "where": "an error the console shows. English: Couldn't load this. Reload the page and try again.",
     "who": "the owner",
-    "placeholders": [
-      "{msg}"
-    ]
+    "placeholders": []
   },
   "err_missing_field": {
     "where": "an error the console shows. English: Fill in “{field}”.",
@@ -3030,7 +3060,7 @@
     "placeholders": []
   },
   "err_save_failed": {
-    "where": "an error the console shows. English: The settings could not be written to disk.",
+    "where": "an error the console shows. English: The settings couldn't be saved. Please try again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3422,7 +3452,7 @@
     "placeholders": []
   },
   "export_csv": {
-    "where": "a label or sentence in the console. English: Export as CSV",
+    "where": "a label or sentence in the console. English: Download as spreadsheet",
     "who": "the owner",
     "placeholders": []
   },
@@ -3740,7 +3770,7 @@
     "placeholders": []
   },
   "f_public_url_h": {
-    "where": "a label or sentence in the console. English: Links in notifications use this address. Empty = the one shown in grey; with Docker, or...",
+    "where": "a label or sentence in the console. English: Links in notifications use this address. When you open Bageo from outside your home, enter an address that works from there.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3750,7 +3780,7 @@
     "placeholders": []
   },
   "f_reject_voice_h": {
-    "where": "a label or sentence in the console. English: The announcement is spoken in the language chosen above.",
+    "where": "a label or sentence in the console. English: The announcement is spoken in the language chosen above. After picking a voice, press “Save changes”.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3825,7 +3855,7 @@
     "placeholders": []
   },
   "f_stall_model": {
-    "where": "a label or sentence in the console. English: Model for these calls",
+    "where": "a label or sentence in the console. English: Model for keeping them talking",
     "who": "the owner",
     "placeholders": []
   },
@@ -4257,7 +4287,7 @@
     "placeholders": []
   },
   "hint_webhook": {
-    "where": "a short hint under a setting. English: Any URL that accepts a JSON POST with event, title, body and data. Handy for n8n, Home ...",
+    "where": "a short hint under a setting. English: Paste the address that service gives you and notifications go there. Handy for n8n, Home Assistant or your own scripts.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6186,7 +6216,7 @@
     "placeholders": []
   },
   "rc_env_h": {
-    "where": "a label or sentence in the console. English: The bot and chat of TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID. TELEGRAM_CONTROL_USERS limit...",
+    "where": "a label or sentence in the console. English: This bot was set up when Bageo was started. To change it, change it there.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6283,11 +6313,9 @@
     "placeholders": []
   },
   "save_failed": {
-    "where": "the save bar. English: Could not save: {msg}",
+    "where": "the save bar. English: Couldn't save. Please try again.",
     "who": "the owner",
-    "placeholders": [
-      "{msg}"
-    ]
+    "placeholders": []
   },
   "set_not_loaded": {
     "where": "a message when Save is tapped before the settings have arrived. English: The settings are still loading. Try again in a moment.",
@@ -7076,12 +7104,12 @@
     "placeholders": []
   },
   "usb_noadb": {
-    "where": "a label or sentence in the console. English: adb was not found",
+    "where": "a label or sentence in the console. English: This computer can't set up phones plugged in by USB yet",
     "who": "the owner",
     "placeholders": []
   },
   "usb_noadb_d": {
-    "where": "a label or sentence in the console. English: Phones on USB cannot be set up automatically. Install the Android platform-tools or set...",
+    "where": "a label or sentence in the console. English: Pair phones over Wi-Fi instead, or see the setup guide to add the USB tool.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7101,7 +7129,7 @@
     "placeholders": []
   },
   "use_this_url": {
-    "where": "a label or sentence in the console. English: Use the address of this page: {url}",
+    "where": "a label or sentence in the console. English: Fill in this page's address: {url}",
     "who": "the owner",
     "placeholders": [
       "{url}"
@@ -7515,6 +7543,36 @@
   },
   "ph_link_unchecked": {
     "where": "a line under a connected phone in the console's System view. English: Connection not verified: update the Bageo app on this phone",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bl_mode_h": {
+    "where": "a label or sentence in the console. English: Applies right away; no need to press “Save changes”.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "upd_title": {
+    "where": "a label or sentence in the console. English: Updates",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "upd_check_bageo": {
+    "where": "a label or sentence in the console. English: Check for a new Bageo",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "upd_check_data": {
+    "where": "a label or sentence in the console. English: Check for data updates",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ex_manage": {
+    "where": "a label or sentence in the console. English: Manage languages",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "er_pre_dial": {
+    "where": "a label or sentence in the console. English: Call anyway",
     "who": "the owner",
     "placeholders": []
   }

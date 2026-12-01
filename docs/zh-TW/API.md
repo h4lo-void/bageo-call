@@ -147,7 +147,7 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 `events` 的事件名稱：
 
 - `persona_stall_spam`：判定是推銷或詐騙。
-- `persona_scam_detected`：陪聊關閉時判定是推銷或詐騙。
+- `persona_scam_detected`：拖延關閉時判定是推銷或詐騙。
 - `persona_stall_released`：之後確認是正常電話、改回正常應對。
 - `reject_list`／`reject_list_declined`：黑名單上的號碼（播語音／直接拒接）。
 - `call_waiting_rejected`：通話中拒接的第二通。
@@ -176,7 +176,7 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 | `summary` | 用通知語言寫的摘要。 |
 | `dialogue` | 逐字稿，一行一次發言，開頭是說話者標籤。標籤用 Bageo 設定的語言，對照見下方；每一行保留當時講的語言。 |
 | `dialogue_translations` | 有翻譯時才出現：跟 `dialogue` 一行對一筆（同樣的索引）。別種語言講的那一行，這裡是翻成通知語言的譯文；本來就是你的語言、太短或沒翻的是 `null`。網頁控制台把譯文顯示在原文下面。 |
-| `recording_text` | 對方聲音另外做的語音轉文字，當備份（AI 陪聊拖時間的推銷、詐騙電話是空的）。 |
+| `recording_text` | 對方聲音另外做的語音轉文字，當備份（AI 拖延時間的推銷、詐騙電話是空的）。 |
 | `end_hint`、`source`、`updated_at` | 通話怎麼結束、誰寫的、什麼時候寫的。 |
 | `calendar` | 通話中講定了日期時：`{title, start, end, all_day}`（當地時間，`YYYY-MM-DDTHH:MM`）。 |
 | `appointment` | 預約目前的狀態。 |
@@ -240,11 +240,11 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 | `appointment_mode` | `off`（預設）／`confirm`。舊的 `auto` 當作 `confirm`。 |
 | `appointment_sms` | `true`／`false`：要不要傳簡訊告訴對方你的決定。 |
 | `appointment_reply` | `auto`（預設）、`sms` 或 `call`。 |
-| `reject_numbers` | 舊版的黑名單寫法，`PUT` 仍然收：`{number, reason}` 的清單。號碼會加進黑名單（一般聯絡人改成黑名單；白名單、陪聊名單上的維持原樣），不存進設定。讀回來的是舊版存的清單，`reject_numbers_moved` 為 `true` 後就不再生效。 |
+| `reject_numbers` | 舊版的黑名單寫法，`PUT` 仍然收：`{number, reason}` 的清單。號碼會加進黑名單（一般聯絡人改成黑名單；白名單、拖延名單上的維持原樣），不存進設定。讀回來的是舊版存的清單，`reject_numbers_moved` 為 `true` 後就不再生效。 |
 | `reject_mode` | 黑名單來電怎麼拒接：`decline`（預設：響鈴時直接拒接）或 `announce`（接起來播語音）。 |
 | `whitelist_mode` | `off`（預設：照常由 AI 接聽）、`direct`（直接掛斷觸發電信忙線轉接並推播通知）或 `emergency`（AI 接聽並於對方有急事時告知 `whitelist_forward_number` 並發送通知）。只對 `transfer_whitelist`、`transfer_contacts`、`transfer_others` 允許的來電生效。 |
 | `whitelist_forward_number` | 直接轉接或有急事轉接時使用的真實電話號碼。 |
-| `transfer_whitelist`、`transfer_contacts`、`transfer_others` | 哪些人可以轉：白名單（預設 `true`）、其他聯絡人（預設 `false`）、不在聯絡人裡的號碼，包含未顯示號碼（預設 `false`）。黑名單和陪聊名單永遠不轉。不在聯絡人裡的號碼 30 分鐘內最多撥給主人一次；判定是推銷或詐騙的來電不發急事通知、不撥號。 |
+| `transfer_whitelist`、`transfer_contacts`、`transfer_others` | 哪些人可以轉：白名單（預設 `true`）、其他聯絡人（預設 `false`）、不在聯絡人裡的號碼，包含未顯示號碼（預設 `false`）。黑名單和拖延名單永遠不轉。不在聯絡人裡的號碼 30 分鐘內最多撥給主人一次；判定是推銷或詐騙的來電不發急事通知、不撥號。 |
 | `ui_password` | 外部存取網頁控制台與 API 的密碼（讀取時遮罩；`"ui_password_clear": true` 可清空）。 |
 | `country_code` | 只有數字（`886`、`1`）。控制台不顯示；這裡有值時優先於 `COUNTRY_CODE`。 |
 | `gemini_thinking_level` | `low`（預設）／`medium`／`high`，只對 thinking 模型有效。 |
@@ -635,7 +635,7 @@ curl -s -X POST "http://127.0.0.1:8787/calls/api/errands/e3f1a29c0b7d4e55/say" \
 一位聯絡人是 `{id, name, phones: [...], note, kind, source, updated_at}`。
 
 - 最多 10 個號碼，名字最多 80 字、備註最多 500 字。
-- `kind`：`contact`（預設，一般聯絡人）、`whitelist`（白名單，家人或重要的人，搭配 `whitelist_mode` 使用）、`blacklist`（黑名單，來電直接拒接）或 `stall`（陪聊名單，來電直接進入 AI 陪聊反制模式）。
+- `kind`：`contact`（預設，一般聯絡人）、`whitelist`（白名單，家人或重要的人，搭配 `whitelist_mode` 使用）、`blacklist`（黑名單，來電直接拒接）或 `stall`（拖延名單，來電直接進入 AI 拖延反制模式）。
 - `source`：`manual`、`vcf`、`csv`、`text` 或 `ai`（Gemini 讀出來的）。
 - 只有黑名單的號碼可以在結尾加 `*`（`0800*`；開頭的 0 不算，至少三碼，所以 `080*`、`0000*` 不行），擋下同一個開頭的所有號碼；其他名單用 `*` 會回 400 `invalid_contact`，`field` 是 `prefix`。
 - 一個號碼只屬於一位聯絡人；通訊錄最多 10,000 位（`too_many_contacts`）。
@@ -694,12 +694,12 @@ Content-Type: application/json
 
 十二個路由用來備份和還原 Bageo 自己的資料，對應控制台設定裡的「備份與還原」（見[設定參考](SETTINGS.md#備份與還原)）。任何資料都不會送到你的電腦以外。它們照控制台的密碼規則，每個 `POST` 也要照上面的 `Content-Type: application/json` 規則（`import` 跟 `contacts/import` 一樣，body 是檔案本身，另外帶 `X-Filename` 標頭）。`GET …/download/{ticket}` 只要下載碼，下載網址裡不會出現任何密碼。
 
-四個設定用 `PUT /calls/api/settings` 存：`backup_schedule`（`off`、`daily`、預設的 `weekly`，或 `monthly`）、`backup_dir`（空白：資料夾底下的 `backups`；否則要填絕對路徑，Bageo 會建好資料夾並試寫一個檔，寫不進去就回 HTTP 400 `backup_dir_unwritable`）、`backup_keep`（1 到 100，預設 10，只算自動備份）、`backup_include_calls`（預設 `false`；`true` 時自動和手動備份也會放進通話紀錄、錄音、簡訊和待處理事項）。另外兩個是加密：`backup_encrypt`（預設 `false`；`true` 時手動、自動和 `before_import` 備份都加密）、`backup_password`（至少 8 個字元，否則 HTTP 400 `backup_password_short`；不會回傳，只回 `backup_password_set`；`backup_password_clear: true` 會刪掉）。沒有密碼卻開 `backup_encrypt`，或加密開著時刪掉密碼，回 HTTP 400 `backup_password_missing`。密碼跟其他設定一起存在這台電腦，自動備份才用得到；加密保護的是放到別處的那份，例如外接硬碟、雲端或網路資料夾。它屬於 `keys`。
+四個設定用 `PUT /calls/api/settings` 存：`backup_schedule`（`off`、`daily`、預設的 `weekly`，或 `monthly`）、`backup_dir`（空白：資料夾底下的 `backups`；否則要填絕對路徑，Bageo 會建好資料夾並試寫一個檔，寫不進去就回 HTTP 400 `backup_dir_unwritable`）、`backup_keep`（1 到 100，預設 10，只算自動備份）、`backup_items`（項目 id 的清單：`settings`、`keys`、`contacts`、`numbers`、`phones`、`errands`、`calls`、`sms`、`tasks`，預設前六項；自動備份和沒帶 `items` 的「立即備份」就存這些；照這個順序存、重複的去掉；空清單或不認得的 id 回 HTTP 400 `backup_items_empty` 或 `backup_items_unknown`）。舊的 `backup_include_calls` 還是收：`true` 把 `calls`、`sms`、`tasks` 加進 `backup_items`，`false` 拿掉，`GET` 仍會回它（`backup_items` 有 `calls` 就是 `true`）。設定檔沒有 `backup_items` 時讀成前六項，有 `backup_include_calls: true` 再加那三項。另外兩個是加密：`backup_encrypt`（預設 `false`；`true` 時手動、自動和 `before_import` 備份都加密）、`backup_password`（至少 8 個字元，否則 HTTP 400 `backup_password_short`；不會回傳，只回 `backup_password_set`；`backup_password_clear: true` 會刪掉）。沒有密碼卻開 `backup_encrypt`，或加密開著時刪掉密碼，回 HTTP 400 `backup_password_missing`。密碼跟其他設定一起存在這台電腦，自動備份才用得到；加密保護的是放到別處的那份，例如外接硬碟、雲端或網路資料夾。它屬於 `keys`。
 
 | 方法與路徑 | 內容 |
 |---|---|
 | `GET /calls/api/backup` | 目前狀態：`{dir, default_dir, dir_ok, can_open_folder, can_download, running, last, next_at, backups}`。 |
-| `POST /calls/api/backup/run` | Body `{}`。馬上做一份手動備份：`{entry}`，是 `backups` 裡的一筆。已經有備份在跑：HTTP 409 `busy`。失敗：HTTP 500 `dir_unwritable`、`disk_full` 或 `io`。 |
+| `POST /calls/api/backup/run` | Body `{}`，或 `{items: [...]}` 只存這次指定的項目（id 同 `backup_items`；空清單或不認得的 id 回 HTTP 400 `backup_items_empty` 或 `backup_items_unknown`）；沒帶 `items` 就存 `backup_items`，帶了也不會改掉設定。馬上做一份手動備份：`{entry}`，是 `backups` 裡的一筆。已經有備份在跑：HTTP 409 `busy`。失敗：HTTP 500 `dir_unwritable`、`disk_full` 或 `io`。 |
 | `POST /calls/api/backup/export` | Body `{items, password}`。做一個檔案，內容是 `items` 指定的項目：`settings`、`keys`、`contacts`、`numbers`、`phones`、`errands`、`calls`、`sms`、`tasks`。沒帶 `items` 就是 `settings`、`keys`、`contacts`、`numbers`、`phones`、`errands`。有不認識的 id 或清單是空的：HTTP 400 `bad_items`。有 `password`（至少 8 個字元，否則 HTTP 400 `backup_password_short`）就加密成 `.bageo`，沒有就是 zip。回 `{ticket, name}`，再用 `GET …/download/{ticket}` 下載。含 `calls` 時檔案可能很大。含 `keys` 又沒設控制台密碼時，只有在 Bageo 所在的這台電腦用 `localhost` 打開才行，否則 HTTP 403 `need_password`。 |
 | `POST /calls/api/backup/file-ticket` | Body `{name}`。拿備份資料夾裡某個檔案的下載碼：`{ticket, name}`。`name` 必須是資料夾裡真的有的備份檔名（否則 HTTP 404 `not_found`）。備份檔裡有金鑰：沒設控制台密碼時，規則跟含 `keys` 的匯出一樣（HTTP 403 `need_password`）。 |
 | `GET /calls/api/backup/download/{ticket}` | 下載某個下載碼的檔案。下載碼是 256 位元的隨機數，2 分鐘內有效、只能用一次，之後回 HTTP 404 `not_found`。匯出的檔案送完或下載碼過期就刪掉。 |
@@ -714,7 +714,7 @@ Content-Type: application/json
 細節：
 
 - `GET /calls/api/backup`：`dir` 是正在用的資料夾，`default_dir` 是預設資料夾，`dir_ok` 是寫不寫得進去，`can_open_folder` 是 `open-folder` 能不能用，`can_download` 是在這裡能不能下載含金鑰的檔案，`running` 是不是正在備份，`next_at` 是下一次自動備份的時間（RFC 3339，或 `null`）。`last` 是最近一次自動或手動備份的 `{at, ok, name, size, error}`，沒有就是 `null`。`backups` 是資料夾裡的檔案，新到舊，每筆 `{name, at, size, kind, app_version, include_calls, encrypted}`；`kind` 是 `scheduled`、`manual`、`before_import` 或 `export`。加密的檔案沒有密碼什麼都讀不到，所以 `app_version` 和 `include_calls` 是 `null`。
-- 備份檔是 zip。根目錄的 `bageo-backup.json` 放 `{format: "bageo-backup", version: 1, app_version, created_at, kind, include_calls, items, files: [{path, size, sha256}]}`，`items` 是檔案裡真的有的項目 id。其他檔案都在 `data/` 底下，路徑是資料夾裡的相對路徑（`data/config/settings.json`）。不放的有：`backups` 資料夾本身、暫存檔、除錯檔、重新啟動標記這類一次性的檔案，以及快取。自動、手動和 `before_import` 備份一律含 `settings`、`keys`、`contacts`、`numbers`、`phones`、`errands`，`backup_include_calls` 為 `true` 時再加 `calls`、`sms`、`tasks`。匯出只放勾選的項目：選了 `settings` 沒選 `keys`，`settings.json` 不含整組 `keys`；選了 `keys` 沒選 `settings`，只放這一組和手機配對金鑰（`phone-pairing.key`）。`keys` 是金鑰、密碼和連線：Gemini 和其他服務的金鑰、通知和聊天機器人的權杖、控制台密碼、MCP token，以及所有決定資料送去哪裡、誰可以遙控 Bageo 的設定（整個通知管道，含送去的對象和誰可以下指令；Telegram 聊天和遙控；通知閘道；寄信帳號；摘要服務；TRTC 橋接和端點；轉接號碼和急事要不要直接轉過去；Bageo 可以回撥的號碼；MCP 存取），再加上手機配對金鑰。完整清單是 `crates/agent/src/settings_store.rs` 的 `CREDENTIAL_FIELDS` 和 `CONNECTION_FIELDS`。
+- 備份檔是 zip。根目錄的 `bageo-backup.json` 放 `{format: "bageo-backup", version: 1, app_version, created_at, kind, include_calls, items, files: [{path, size, sha256}]}`，`items` 是檔案裡真的有的項目 id。其他檔案都在 `data/` 底下，路徑是資料夾裡的相對路徑（`data/config/settings.json`）。不放的有：`backups` 資料夾本身、暫存檔、除錯檔、重新啟動標記這類一次性的檔案，以及快取。自動和手動備份存 `backup_items`（或那次 `run` 的 `items`）；`before_import` 備份一律含 `settings`、`keys`、`contacts`、`numbers`、`phones`、`errands`。匯出只放勾選的項目：選了 `settings` 沒選 `keys`，`settings.json` 不含整組 `keys`；選了 `keys` 沒選 `settings`，只放這一組和手機配對金鑰（`phone-pairing.key`）。`keys` 是金鑰、密碼和連線：Gemini 和其他服務的金鑰、通知和聊天機器人的權杖、控制台密碼、MCP token，以及所有決定資料送去哪裡、誰可以遙控 Bageo 的設定（整個通知管道，含送去的對象和誰可以下指令；Telegram 聊天和遙控；通知閘道；寄信帳號；摘要服務；TRTC 橋接和端點；轉接號碼和急事要不要直接轉過去；Bageo 可以回撥的號碼；MCP 存取），再加上手機配對金鑰。完整清單是 `crates/agent/src/settings_store.rs` 的 `CREDENTIAL_FIELDS` 和 `CONNECTION_FIELDS`。
 - 檔名用本機時間：`bageo-backup-YYYYMMDD-HHMMSS-auto.zip`、`…-manual.zip`、`…-before-import.zip`，匯出的是 `bageo-export-YYYYMMDD-HHMMSS.zip`（`kind` 是 `export`，跟其他檔案一起列出，Bageo 不會自動刪）。加密的檔案結尾是 `.bageo`，不是 `.zip`。
 - 加密的檔案（`.bageo`）就是同一個 zip 加密後的樣子，有密碼就能用一般工具自己解開：
   - 檔頭 62 位元組（整數都是 little-endian）：`BAGEOENC`（8 位元組）；格式版本 `1`（1）；金鑰推導 `1` = Argon2id、版本 0x13（1）；記憶體 KiB（4，65536 = 64 MiB）；次數（4，3）；並行數（4，1）；salt（16，隨機）；加密法 `1` = XChaCha20-Poly1305 的 STREAM 做法（1）；每塊大小（4，1048576）；nonce 前綴（19，隨機）。
@@ -722,12 +722,12 @@ Content-Type: application/json
   - 接著是 zip 一塊一塊加密：每塊是每塊大小那麼多位元組（最後一塊比較短，也可能是空的），用 XChaCha20-Poly1305 加密，後面接 16 位元組的 tag。每塊的 24 位元組 nonce 是前綴、這塊從 0 起算的編號（4 位元組，big-endian）、再一個位元組：最後一塊是 1，其他是 0。整個檔頭是每一塊的 associated data。
   - 要求超過 256 MiB 記憶體、超過 4 次或超過 4 個並行數的檔案，Bageo 直接拒絕；任何一塊被改、被截斷或少了，都回 `damaged`（第一塊的話是 `wrong_password`）。
 - 預覽是 `{token, source_name, created_at, app_version, kind, items, has_calls, calls_count, changes_password, changes_connections, total_size, warnings, encrypted, needs_password}`。`items` 的每筆是 `{id}` 或 `{id, count}`，列出檔案裡真的有的項目：`settings`、`keys`、`contacts`、`numbers`、`phones`、`errands`、`calls`、`sms`、`tasks`。舊版單獨的設定檔有金鑰或密碼欄位時，也會列出 `keys`。只有還原 `keys` 會換掉控制台密碼（換成別的或變成沒有）時，`changes_password` 才是 `true`；會改變通知送去哪裡、轉接號碼或誰可以遙控時，`changes_connections` 才是 `true`。兩個都是拿這台現在的跟還原後的結果比（算法跟 `apply` 一樣）。`total_size` 是可以還原的檔案解開後的大小（位元組）。`warnings` 可能有 `newer_version`、`plain_settings_file`（舊版單獨的設定檔：只還原設定，有金鑰的話一起還原）。預覽不會去碰檔案裡寫的備份資料夾。
-- `apply` 只還原勾選的 `items`。選 `settings` 沒選 `keys`：換掉其他設定，這台電腦整組 `keys` 都保留。有選 `keys`：檔案裡有填值的欄位換掉這台的，檔案裡沒有或空的欄位保留這台的。只有從備份資料夾還原這台自己的 `before_import` 備份時，整組完全照檔案（沒有或空的欄位一律清空或回到預設），所以能把匯入帶進來的金鑰和連線全部拿掉；上傳的檔案一律不走這條。選 `keys` 沒選 `settings`：只換這一組，檔案裡有手機配對金鑰才換。檔案裡沒有 `keys`，或沒選 `keys`，這台的整組都不會變。`retention_days` 和 `backup_keep` 只會維持或變長：檔案的值比較大才採用，檔案沒寫就保留這台的。`backup_dir` 和 `public_url` 一律維持這台電腦的設定。還原的通話紀錄和待處理事項，只保留這次真的還原了的錄音路徑（`YYYY-MM-DD/<name>`），其他路徑一律清空。解開之前 Bageo 會先確認硬碟空間夠（不夠回 HTTP 500 `disk_full`）。`calls`、`sms`、`tasks` 是加進現有的，不會刪掉任何東西。動手之前 Bageo 會先把現在的設定做成一份 `before_import` 備份（選的資料夾寫不進去就放預設資料夾），檔名放在 `before_import`。`restart_needed` 表示有些變更要重新開啟 Bageo 才會全部生效。
+- `apply` 只還原勾選的 `items`。選 `settings` 沒選 `keys`：換掉其他設定，這台電腦整組 `keys` 都保留。有選 `keys`：檔案裡有填值的欄位換掉這台的，檔案裡沒有或空的欄位保留這台的。只有從備份資料夾還原這台自己的 `before_import` 備份時，整組完全照檔案（沒有或空的欄位一律清空或回到預設），所以能把匯入帶進來的金鑰和連線全部拿掉；上傳的檔案一律不走這條。選 `keys` 沒選 `settings`：只換這一組，檔案裡有手機配對金鑰才換。檔案裡沒有 `keys`，或沒選 `keys`，這台的整組都不會變。`retention_days` 和 `backup_keep` 只會維持或變長：檔案的值比較大才採用，檔案沒寫就保留這台的。`backup_dir` 和 `public_url` 一律維持這台電腦的設定。`backup_items` 跟著 `settings` 一起還原；檔案裡沒有就回到預設。還原的通話紀錄和待處理事項，只保留這次真的還原了的錄音路徑（`YYYY-MM-DD/<name>`），其他路徑一律清空。解開之前 Bageo 會先確認硬碟空間夠（不夠回 HTTP 500 `disk_full`）。`calls`、`sms`、`tasks` 是加進現有的，不會刪掉任何東西。動手之前 Bageo 會先把現在的設定做成一份 `before_import` 備份（選的資料夾寫不進去就放預設資料夾），檔名放在 `before_import`。`restart_needed` 表示有些變更要重新開啟 Bageo 才會全部生效。
 - 預覽路由的錯誤（HTTP 400）：`not_backup`、`damaged`、`too_new`（來自比較新的 Bageo）、`too_large`。上限看檔案實際是什麼，不看 manifest 怎麼說：`calls`、`sms`、`tasks` 以外的項目每個檔案解開最多 20 MB、合計 50 MB，通話紀錄合計最多 8 GB；解開後比壓縮時大 200 倍以上的檔案算 `damaged`。已經有 2 個上傳在跑：HTTP 409 `busy`。`unlock` 密碼不對回 HTTP 400 `wrong_password`，錯 5 次回 `expired`。`apply` 在通話中回 HTTP 409 `call_active`；`items` 是空的或有預覽沒列的 id，回 HTTP 400 `bad_items`；token 超過 15 分鐘或已經用過，回 HTTP 400 `expired`。
 
 ## 當地資料
 
-五個路由用來查看和更新 AI 參考的各國生活習慣資料，以及核心九種語言以外的翻譯，對應控制台設定「檢查更新」頁的「當地資料」。只有呼叫 `POST …/packs/update` 或 `POST …/packs/bageo-check` 時 Bageo 才會連線，不會自己檢查；連線時直接從 GitHub 公開資料庫 `h4lo-void/bageo-packs` 最新的 Release 下載清單、資料檔，有較新的翻譯時再下載翻譯檔（`bageo-locales.json.gz`），不會送出其他資料。每個檔各自檢查，壞掉的那個被拒收，不影響另一個。它們遵循控制台的密碼規則，兩個 `POST` 也要遵循上面的 `Content-Type: application/json` 規則。
+五個路由用來查看和更新 AI 參考的各國生活習慣資料，以及核心九種語言以外的翻譯，對應控制台設定「更新」頁的「當地資料」。只有呼叫 `POST …/packs/update` 或 `POST …/packs/bageo-check` 時 Bageo 才會連線，不會自己檢查；連線時直接從 GitHub 公開資料庫 `h4lo-void/bageo-packs` 最新的 Release 下載清單、資料檔，有較新的翻譯時再下載翻譯檔（`bageo-locales.json.gz`），不會送出其他資料。每個檔各自檢查，壞掉的那個被拒收，不影響另一個。它們遵循控制台的密碼規則，兩個 `POST` 也要遵循上面的 `Content-Type: application/json` 規則。
 
 同一次檢查在 Release 有較新的提示詞時，也會下載提示詞檔（`bageo-prompts.json.gz`，最多 512 KiB）：裡面只有跟 Bageo 內建不同的提示詞，下一通電話起使用。每段提示詞各自跟內建同一個 key 的文字比對（`{佔位符}` 相同、頭尾的空白與換行相同、長度最多是原本的兩倍或多 400 字、不能有控制字元、方向控制字元或看不見的字元）；不合的那段沿用內建文字，其他段照常使用。鎖定的提示詞是 Bageo 一定要守的規則，只有新版 Bageo 才會改。
 
@@ -737,7 +737,7 @@ Content-Type: application/json
 | `POST /calls/api/packs/update` | Body `{}`。馬上檢查有沒有新版，有就安裝：欄位同 `GET`，另加 `result`（任一個檔更新了就是 `updated`）。 |
 | `POST /calls/api/packs/restore` | Body `{}`。刪掉下載的資料、翻譯與提示詞，以及下載的語音清單（`voice_list_kept`）和擴充包清單（`extras_index_kept`），改回 Bageo 內建的版本：欄位同上，`result` 是 `restored`（正在檢查時是 `busy`；有檔案刪不掉時是 `io`，刪不掉的那個繼續使用）。 |
 | `GET /calls/api/packs/regions` | 目前使用的當地資料裡的地區清單，給控制台的國家選單用（不含機密，也不連網）：`{version, regions: [{code, countries, name: {en, native, zh}, lang, other_langs, status, delivery: {en, zh}}], bubbles}`。 |
-| `POST /calls/api/packs/bageo-check` | Body `{}`。問 GitHub 最新的 Bageo 是哪一版，什麼都不安裝：`{ok, result, current, latest, url}`；`result` 是 `update_available`、`up_to_date` 或 `offline`（這時沒有 `latest`）。`url` 是下載頁。就是控制台「Bageo」下面的「檢查更新」。 |
+| `POST /calls/api/packs/bageo-check` | Body `{}`。問 GitHub 最新的 Bageo 是哪一版，什麼都不安裝：`{ok, result, current, latest, url}`；`result` 是 `update_available`、`up_to_date` 或 `offline`（這時沒有 `latest`）。`url` 是下載頁。就是控制台「Bageo」下面的「檢查 Bageo 新版」。 |
 | `GET /calls/api/extras` | 全部 70 種擴充語言與各自是否已下載：`{ok, version, running, langs}`。 |
 | `POST /calls/api/extras/download` | Body `{"lang": "<code>"}`。直接從 GitHub 下載並安裝一個語言擴充包，連同主要語言是這個語言的地區插圖，回 `{..., result}`。 |
 | `POST /calls/api/extras/delete` | Body `{"lang": "<code>"}`。刪除已下載的語言擴充包和它帶來的地區插圖（設定仍在使用時回 `in_use`，其餘為 `removed`、`not_listed`、`restart`）。 |
@@ -755,7 +755,7 @@ Content-Type: application/json
 
 ## 語音下載
 
-四個路由用來列出、下載、刪除和匯入語音包：一種語言（或某個地區的這種語言）預錄好的試聽句和拒接語音。對應控制台設定「檢查更新」頁的「語音下載」，以及控制台用到還沒下載的語音時出現的提示卡。只有呼叫 `POST …/voices/download` 時 Bageo 才會連線，直接連到 GitHub 上 `h4lo-void/bageo-packs` 最新的 Release。沒有語音包也不會壞：那種語言第一次試聽時照舊請 Gemini 現場生成。這些路由遵循控制台的密碼規則，`download` 和 `delete` 也要遵循上面的 `Content-Type: application/json` 規則。
+四個路由用來列出、下載、刪除和匯入語音包：一種語言（或某個地區的這種語言）預錄好的試聽句和拒接語音。對應控制台設定「更新」頁的「語音下載」，以及控制台用到還沒下載的語音時出現的提示卡。只有呼叫 `POST …/voices/download` 時 Bageo 才會連線，直接連到 GitHub 上 `h4lo-void/bageo-packs` 最新的 Release。沒有語音包也不會壞：那種語言第一次試聽時照舊請 Gemini 現場生成。這些路由遵循控制台的密碼規則，`download` 和 `delete` 也要遵循上面的 `Content-Type: application/json` 規則。
 
 | 方法與路徑 | 內容 |
 |---|---|

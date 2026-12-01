@@ -161,7 +161,7 @@ Leave these **out** of the prompt: the facts from your notes, API or technical
 settings, and long stalling scripts.
 
 The wording Bageo ships with can be updated without a new Bageo: in the
-console, under Settings → Check for updates → Local data, *Check for updates*
+console, under Settings → Updates → Local data, *Check for data updates*
 downloads a newer version of the built-in wording (only the texts that differ
 from the built-in ones). The next call uses it, and *Restore the built-in
 version* goes back. The protective rules (no personal details or codes, callers

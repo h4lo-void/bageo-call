@@ -473,8 +473,12 @@ pub struct RuntimeSettings {
     /// Automatic backups kept (1–100); the oldest go first.
     #[serde(default = "default_backup_keep")]
     pub backup_keep: u32,
-    /// Backups ("Back up now" and automatic ones) also hold the call records,
-    /// recordings, text messages and to-do items.
+    /// What automatic backups (and "Back up now" unless it names its own) hold:
+    /// backup items ([`crate::backup::ITEMS`]) in that order.
+    #[serde(default = "default_backup_items")]
+    pub backup_items: Vec<String>,
+    /// Read only: `backup_items` holds the call records. Sent by an older
+    /// client as a patch, it adds or takes out `calls`, `sms` and `tasks`.
     #[serde(default)]
     pub backup_include_calls: bool,
     /// Texts the phone receives are stored and notified. Off: they are dropped and the
@@ -594,6 +598,49 @@ fn default_backup_schedule() -> String {
 
 fn default_backup_keep() -> u32 {
     10
+}
+
+fn default_backup_items() -> Vec<String> {
+    crate::backup::DEFAULT_ITEMS.iter().map(|s| s.to_string()).collect()
+}
+
+/// The backup items of a settings file: its `backup_items`, else (an older
+/// file) the defaults, with the call records when `backup_include_calls` was on.
+fn backup_items_of(ov: &Overrides) -> Vec<String> {
+    if let Some(v) = &ov.backup_items {
+        return v.clone();
+    }
+    let mut v = default_backup_items();
+    if ov.backup_include_calls == Some(true) {
+        v.extend(crate::backup::CALL_ITEMS.iter().map(|s| s.to_string()));
+    }
+    v
+}
+
+/// Settings as `backup_items` of the patch (a list [`crate::backup::parse_items`]
+/// accepts) or an older `backup_include_calls`, which adds or takes out the
+/// three call items.
+fn patch_backup_items(ov: &mut Overrides, patch: &Value) {
+    let listed = patch.get("backup_items").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>());
+    let items: Vec<String> = if let Some(list) = listed {
+        match crate::backup::parse_items(&list) {
+            Some(v) => v.into_iter().map(str::to_string).collect(),
+            None => return,
+        }
+    } else if let Some(on) = patch.get("backup_include_calls").and_then(Value::as_bool) {
+        let mut v: Vec<String> = backup_items_of(ov).into_iter().filter(|i| !crate::backup::CALL_ITEMS.contains(&i.as_str())).collect();
+        if on {
+            v.extend(crate::backup::CALL_ITEMS.iter().map(|s| s.to_string()));
+        }
+        match crate::backup::parse_items(&v) {
+            Some(v) => v.into_iter().map(str::to_string).collect(),
+            None => return,
+        }
+    } else {
+        return;
+    };
+    ov.backup_include_calls = Some(items.iter().any(|i| i == "calls"));
+    ov.backup_items = Some(items);
 }
 
 /// `off` / `daily` / `weekly` / `monthly`; anything else is the default, weekly.
@@ -1500,6 +1547,7 @@ impl RuntimeSettings {
             backup_schedule: default_backup_schedule(),
             backup_dir: String::new(),
             backup_keep: default_backup_keep(),
+            backup_items: default_backup_items(),
             backup_include_calls: false,
             sms_receive: true,
             backup_encrypt: false,
@@ -2053,9 +2101,9 @@ impl RuntimeSettings {
         if let Some(v) = ov.backup_keep {
             self.backup_keep = v;
         }
-        if let Some(v) = ov.backup_include_calls {
-            self.backup_include_calls = v;
-        }
+        let held = crate::backup::parse_items(&backup_items_of(ov)).unwrap_or_else(|| crate::backup::DEFAULT_ITEMS.to_vec());
+        self.backup_items = held.iter().map(|s| s.to_string()).collect();
+        self.backup_include_calls = held.contains(&"calls");
         if let Some(v) = ov.sms_receive {
             self.sms_receive = v;
         }
@@ -2560,6 +2608,8 @@ struct Overrides {
     backup_dir: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     backup_keep: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup_items: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     backup_include_calls: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3626,7 +3676,7 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     if let Some(v) = ov.backup_keep.take() {
         ov.backup_keep = Some(v.clamp(1, 100));
     }
-    p_bool(patch, "backup_include_calls", &mut ov.backup_include_calls);
+    patch_backup_items(ov, patch);
     p_bool(patch, "sms_receive", &mut ov.sms_receive);
     p_bool(patch, "backup_encrypt", &mut ov.backup_encrypt);
     p_secret(patch, "backup_password", &mut ov.backup_password);
@@ -6032,5 +6082,69 @@ mod review_t4_tests {
             assert!(strict_contact.contains(allowed), "contact missed {allowed}: {strict_contact}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod backup_items_tests {
+    use super::*;
+
+    fn items_of(text: &str) -> (Vec<String>, bool) {
+        let (ov, _) = read_overrides(text).unwrap();
+        let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+        rt.apply(&ov);
+        (rt.backup_items, rt.backup_include_calls)
+    }
+
+    #[test]
+    fn the_default_is_the_six_items() {
+        let (items, calls) = items_of("{}");
+        assert_eq!(items, ["settings", "keys", "contacts", "numbers", "phones", "errands"]);
+        assert!(!calls);
+    }
+
+    #[test]
+    fn an_older_file_with_include_calls_gets_the_call_items() {
+        let (items, calls) = items_of(r#"{"backup_include_calls": true}"#);
+        assert_eq!(items, ["settings", "keys", "contacts", "numbers", "phones", "errands", "calls", "sms", "tasks"]);
+        assert!(calls);
+        let (items, calls) = items_of(r#"{"backup_include_calls": false}"#);
+        assert_eq!((items.len(), calls), (6, false));
+    }
+
+    #[test]
+    fn backup_items_of_the_file_win_and_keep_the_order() {
+        let (items, calls) = items_of(r#"{"backup_include_calls": true, "backup_items": ["tasks", "settings", "calls", "settings"]}"#);
+        assert_eq!(items, ["settings", "calls", "tasks"]);
+        assert!(calls);
+        let (items, _) = items_of(r#"{"backup_items": []}"#);
+        assert_eq!(items.len(), 6, "an empty list in a file is no choice");
+    }
+
+    #[test]
+    fn a_patch_of_backup_items_is_ordered_and_kept_apart_from_other_settings() {
+        let mut ov = read_overrides("{}").unwrap().0;
+        patch_overrides(&mut ov, &json!({"backup_items": ["sms", "keys", "keys"]}));
+        assert_eq!(ov.backup_items.as_deref(), Some(&["keys".to_string(), "sms".to_string()][..]));
+        assert_eq!(ov.backup_include_calls, Some(false));
+        patch_overrides(&mut ov, &json!({"backup_items": []}));
+        patch_overrides(&mut ov, &json!({"backup_items": ["nope"]}));
+        assert_eq!(ov.backup_items.as_ref().map(Vec::len), Some(2), "a list that is refused changes nothing");
+    }
+
+    #[test]
+    fn the_old_include_calls_patch_adds_and_takes_out_the_three_items() {
+        let mut ov = read_overrides(r#"{"backup_items": ["settings", "contacts"]}"#).unwrap().0;
+        patch_overrides(&mut ov, &json!({"backup_include_calls": true}));
+        assert_eq!(ov.backup_items.as_ref().unwrap(), &["settings", "contacts", "calls", "sms", "tasks"]);
+        patch_overrides(&mut ov, &json!({"backup_include_calls": true}));
+        assert_eq!(ov.backup_items.as_ref().unwrap().len(), 5, "no doubles");
+        patch_overrides(&mut ov, &json!({"backup_include_calls": false}));
+        assert_eq!(ov.backup_items.as_ref().unwrap(), &["settings", "contacts"]);
+        assert_eq!(ov.backup_include_calls, Some(false));
+        // From an older file that only had the flag.
+        let mut old = read_overrides(r#"{"backup_include_calls": true}"#).unwrap().0;
+        patch_overrides(&mut old, &json!({"backup_include_calls": false}));
+        assert_eq!(old.backup_items.as_ref().unwrap().len(), 6);
     }
 }

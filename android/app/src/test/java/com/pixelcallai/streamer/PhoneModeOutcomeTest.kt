@@ -70,6 +70,59 @@ class PhoneModeOutcomeTest {
     }
 
     @Test
+    fun a_ring_volume_that_did_not_come_back_is_a_done_switch_with_a_warning() {
+        // The script made a normal phone but the ring volume still reads 0: the switch
+        // counts, and the warning reaches the screen so the owner turns the ringer up.
+        val log = ApplyLog("id6", normal, true, "", warning = PhoneModeManager.WARN_VOLUME)
+        val r = resolveOutcome(normal, ai, log, normal)
+        assertTrue(r.ok)
+        assertEquals(normal, r.mode)
+        assertEquals("", r.error)
+        assertEquals(PhoneModeManager.WARN_VOLUME, r.warning)
+        assertEquals("", resolveOutcome(normal, ai, ApplyLog("id7", normal, true, ""), normal).warning)
+    }
+
+    @Test
+    fun a_late_finish_replaces_the_timeout_with_how_the_run_ended() {
+        // Its own log came in: that decides, warning included.
+        val log = ApplyLog("id8", normal, true, "", warning = PhoneModeManager.WARN_VOLUME)
+        val r = lateOutcome(normal, ai, log, normal)
+        assertTrue(r.ok)
+        assertEquals(PhoneModeManager.WARN_VOLUME, r.warning)
+        // No log of its own: the mode file says whether the switch got there.
+        assertTrue(lateOutcome(normal, ai, null, normal).ok)
+        val failed = lateOutcome(normal, ai, null, ai)
+        assertFalse(failed.ok)
+        assertEquals(ai, failed.mode)
+        assertEquals(PhoneModeManager.ERR_FAILED, failed.error)
+    }
+
+    @Test
+    fun roles_are_taken_only_on_an_ai_phone_with_no_other_run_going() {
+        assertTrue(decideTakeRoles(ai, running = false, switchingToAi = false))
+        // The module says normal phone, or a run this app did not start is going.
+        assertFalse(decideTakeRoles(normal, running = false, switchingToAi = false))
+        assertFalse(decideTakeRoles(ai, running = true, switchingToAi = false))
+        // This app's own switch to AI (its script takes the roles anyway).
+        assertTrue(decideTakeRoles(normal, running = true, switchingToAi = true))
+    }
+
+    @Test
+    fun the_call_screener_silences_only_an_ai_phone() {
+        // As before when both agree, or when the module's report is not there.
+        assertTrue(screeningSilences(ai, ai))
+        assertTrue(screeningSilences(ai, null))
+        assertFalse(screeningSilences(normal, normal))
+        assertFalse(screeningSilences(normal, null))
+        // A normal phone in the module rings even when the app's copy is old.
+        assertFalse(screeningSilences(ai, normal))
+        // The app's copy cannot be read: silence only what the module confirms is AI.
+        assertTrue(screeningSilences(null, ai))
+        assertFalse(screeningSilences(null, null))
+        assertFalse(screeningSilences(null, normal))
+    }
+
+    @Test
     fun an_unfinished_log_without_an_error_is_a_failure() {
         val r = resolveOutcome(ai, normal, ApplyLog("id5", ai, false, ""), normal)
         assertFalse(r.ok)

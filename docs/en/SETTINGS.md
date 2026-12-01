@@ -117,7 +117,6 @@ For example, a caller opens with a "pre-approved loan", or claims to be from you
 |---|---|---|
 | Keep them talking | on | The stalling described above. Off: the AI declines and ends the call. |
 | Longest such call | 30 min | 3 to 30 minutes. Longer calls use more of your Gemini quota. |
-| Model for these calls | `gemini-3.8-live` | The model a call switches to once it is judged sales or scam. Empty = keep the call's own model. |
 | Check every call for sales and scams | on | On: a low-cost model reads what the caller has said, so new scripts, other languages and garbled words are caught too. Off: only calls that use known sales or scam words are checked. |
 
 **How a call is judged.**
@@ -331,17 +330,17 @@ Backup files hold your keys, passwords and connections, unless you leave them ou
 | Setting | Default | What it does |
 |---|---|---|
 | Automatic backup | every week | Off, every day, every week or every month. |
+| Choose items (under *Automatic backup*) | the first six | What automatic backups save, from the same nine items as an export. The line under *Automatic backup* lists what is saved now. Call records, texts and *To do* items make the file much bigger. |
 | Save backups to | default location | The full path of a folder. Empty: the `backups` folder inside Bageo's data folder (`data/calls/backups`). When you save, Bageo checks that it can write there. |
 | Automatic backups to keep (*More options*) | 10 | 1 to 100. Only automatic backups count. |
-| Include call records, recordings and texts (*More options*) | off | On: *Back up now* and automatic backups also hold call records, recordings, texts and *To do* items. The file gets much bigger. |
 | Encrypt backup files (*More options*) | off | On: *Back up now*, automatic backups and "Before import" copies are encrypted with the backup password. |
 | Backup password (*More options*) | empty | At least 8 characters; needed before encryption can be turned on. It is never shown again. If you forget it, these backups can't be opened, and Bageo can't recover them either. |
 
-The six settings are saved as `backup_schedule`, `backup_dir`, `backup_keep`, `backup_include_calls`, `backup_encrypt` and `backup_password`. Automatic and manual backups always hold your settings, your keys, passwords and connections, contacts and lists, your own number notes and scam numbers, SIM card details, and AI errands.
+The six settings are saved as `backup_schedule`, `backup_dir`, `backup_keep`, `backup_items`, `backup_encrypt` and `backup_password`. `backup_items` lists what automatic backups save (`settings`, `keys`, `contacts`, `numbers`, `phones`, `errands`, `calls`, `sms`, `tasks`). By default it is the first six: your settings, your keys, passwords and connections, contacts and lists, your own number notes and scam numbers, SIM card details, and AI errands. An older `backup_include_calls: true` adds `calls`, `sms` and `tasks`. At least one item must stay chosen. The "Before import" copy always holds the first six. Restoring *Settings* brings this choice back too; a backup that does not have it goes back to the default.
 
 The backup password is saved on this computer with your other settings, so automatic backups can use it. Encryption protects the copies that leave this computer: on an external drive, in a cloud folder or on a network folder. An export with only the settings leaves the password out.
 
-- *Back up now* makes a copy right away.
+- *Back up now* asks what to save this time (the items chosen for automatic backups are ticked), then makes the copy. It does not change the saved choice.
 - *Export settings* opens a list where you tick what to export: settings, keys, passwords and connections, contacts and lists, your own number notes and scam numbers, SIM card details, AI errands, call records and recordings, texts, and *To do* items. The first six are ticked at the start. Tick *Keys, passwords and connections* when you move to another computer; leave it off when you show your settings to someone. Call records, texts and *To do* items make the file much bigger. Without a console password, a file with keys only downloads when the console is open on the computer that runs Bageo. Tick *Encrypt this file with a password* and type a password twice (at least 8 characters) for an encrypted file. The file is named `bageo-export-YYYYMMDD-HHMMSS.zip`, or `.bageo` when it is encrypted.
 - *Import settings* takes a backup or export (.zip, or .bageo when it is encrypted), or an older single settings file (.json). An encrypted file asks for its password first; after 5 wrong tries, choose the file again. From the older file only the settings come back, and the keys, passwords and connections too if it holds any.
 - *Backup files* lists the latest 10 copies, each with *Restore*, *Download* and *Delete*. Encrypted copies are marked *Encrypted*. Restoring one uses the backup password saved here; if the copy was made with another password, the console asks for it. *Delete* asks first and cannot be undone; without a console password it works only on the computer that runs Bageo.
@@ -369,12 +368,12 @@ Before anything is restored, the console shows when the backup was made, which v
 3. Open the console and click *Import settings*, pick the file, and confirm with *Restore*.
 4. If the phones do not connect by themselves, plug each one in with USB once.
 
-**Check for updates** has its own page under *Settings* (between *Backup & restore* and *Advanced*). Nothing on it connects to the internet until you press a button, and everything comes straight from GitHub:
+**Updates** has its own page under *Settings* (between *Backup & restore* and *Advanced*). Nothing on it connects to the internet until you press a button, and everything comes straight from GitHub:
 
-- *Bageo*: shows your version. *Check for updates* opens the download page when a newer Bageo exists.
-- *Local data*: *Check for updates* downloads newer regional data, scam tables, translations and the wording the AI is told ([Prompts](PROMPTS.md#writing-or-editing-it-yourself)). The next call uses it; *Restore the built-in version* goes back.
+- *Bageo*: shows your version. *Check for a new Bageo* opens the download page when a newer Bageo exists.
+- *Local data*: *Check for data updates* downloads newer regional data, scam tables, translations and the wording the AI is told ([Prompts](PROMPTS.md#writing-or-editing-it-yourself)). The next call uses it; *Restore the built-in version* goes back.
 - *Voice downloads*: the voices on this computer (*No voices downloaded yet* when there are none). Delete one here, or *Import a file* when you have no internet.
-- *Other languages*: download or delete the 70 extra language packs. Calls work in all of them without a download; a pack adds the console or notifications in that language.
+- *Other languages*: press *Manage languages* to download or delete the 70 extra language packs. Calls work in all of them without a download; a pack adds the console or notifications in that language.
 
 Every download must be signed by the official bageo-packs release. If the signature is missing or wrong, Bageo refuses the update and keeps what it has.
 
@@ -385,6 +384,7 @@ Every download must be signed by the official bageo-packs release. If the signat
 | Days to keep records | 15 | Calls and their recordings, text messages, AI errands and *To do* items older than this are deleted automatically (1 to 365). A change takes effect at once. Saved as `retention_days`; `CALLS_RETENTION_DAYS` only sets the default. |
 | Receive texts from the phone | On | Off: texts the phone gets are not saved or notified, and the *SMS* tab is hidden. Texts already saved stay, and texts Bageo sends for you (such as booking replies) still go out. Saved as `sms_receive`. |
 | Thinking level | Low | For Live models with "thinking" in their name only: Low, Medium or High. Low answers fastest. Saved as `gemini_thinking_level`. |
+| Model for keeping them talking | `gemini-3.8-live` | The model a call switches to once it is judged sales or scam. Empty = keep the call's own model. |
 | Console password | empty | Once set, the console and the API ask for the password (the browser remembers it). Needed to open the console on your phone or another computer. A new password needs at least 8 characters; after 10 wrong ones in a row, another device waits a minute. Saved as `ui_password`. |
 | Let other AI tools connect (MCP) | off | Lets AI tools such as Claude or ChatGPT look up your calls and *To do* items. Leave it off if you do not need it. |
 | Network name | `bageo` | The name phones and computers on your network can use instead of the IP: `http://bageo.local/`. Letters, digits and hyphens; empty, `off`, `0`, `none` or `false` turns it off. |

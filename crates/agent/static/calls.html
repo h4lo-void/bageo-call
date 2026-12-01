@@ -1021,13 +1021,15 @@ html[data-embed="android"] .brand .word{display:none}
               <button type="button" class="btn sm" id="btnAddContact" hidden data-i18n="ct_add_from_call"></button>
               <button type="button" class="btn sm danger" id="btnBlock" data-i18n="d_block"></button>
               <button type="button" class="btn sm" id="btnCopyLink" data-i18n="d_copy_link"></button>
-              <button type="button" class="btn sm" id="btnJson" data-i18n="d_json"></button>
               <button type="button" class="btn sm danger" id="btnDeleteCall" hidden data-i18n="d_del_call"></button>
             </div>
             <details class="fold" style="margin-top:12px">
               <summary data-i18n="d_tech"></summary>
               <dl class="kv" id="dKv"></dl>
               <div class="chips" id="dEvents" style="margin-top:10px"></div>
+              <div class="actions" style="margin-top:10px">
+                <button type="button" class="btn sm" id="btnJson" data-i18n="d_json"></button>
+              </div>
             </details>
           </div>
         </div>
@@ -1148,6 +1150,7 @@ html[data-embed="android"] .brand .word{display:none}
           <option value="decline" data-i18n="reject_decline"></option>
           <option value="announce" data-i18n="reject_announce"></option>
         </select>
+        <div class="help" data-i18n="bl_mode_h"></div>
         <div class="help" id="blVoiceHelp" hidden><a href="#settings/blocked" data-i18n="bl_voice_link"></a></div></div>
     </div>
     <div class="filters ct-bar">
@@ -1493,9 +1496,6 @@ html[data-embed="android"] .brand .word{display:none}
             <div class="field"><label for="f-persona_stall_max_min" data-i18n="f_stall_max"></label>
               <div class="inline"><input type="number" id="f-persona_stall_max_min" data-k="persona_stall_max_min" data-t="int" min="3" max="30" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div>
               <div class="help" data-i18n="f_stall_max_h"></div></div>
-            <div class="field"><label for="f-gemini_stall_model" data-i18n="f_stall_model"></label>
-              <input type="text" id="f-gemini_stall_model" data-k="gemini_stall_model" data-t="text" list="modelList" spellcheck="false" />
-              <div class="help" data-i18n="f_stall_model_h"></div></div>
           </div>
         </div></div>
 
@@ -1625,7 +1625,8 @@ html[data-embed="android"] .brand .word{display:none}
           <div class="field"><label for="f-backup_schedule" data-i18n="bk_schedule"></label>
             <select id="f-backup_schedule" data-k="backup_schedule" data-t="text" style="max-width:20rem">
               <option value="off" data-i18n="bk_s_off"></option><option value="daily" data-i18n="bk_s_daily"></option><option value="weekly" data-i18n="bk_s_weekly"></option><option value="monthly" data-i18n="bk_s_monthly"></option>
-            </select></div>
+            </select>
+            <div class="help" id="bkAutoBox" hidden><span id="bkAutoList"></span> <button type="button" class="btn sm ghost" id="btnBkItems" data-i18n="bk_pick"></button></div></div>
           <div class="field"><label for="f-backup_dir" data-i18n="bk_dir"></label>
             <div class="with-btn" style="max-width:34rem">
               <input type="text" id="f-backup_dir" data-k="backup_dir" data-t="text" spellcheck="false" autocomplete="off" />
@@ -1648,13 +1649,13 @@ html[data-embed="android"] .brand .word{display:none}
 
         <!-- Updates -->
         <div class="card group" id="g-update"><div class="pad">
-          <h2><span data-i18n="pk_check"></span></h2>
+          <h2><span data-i18n="upd_title"></span></h2>
           <p class="desc" data-i18n="pk_h"></p>
           <div class="subbox" style="padding-top:14px">
             <div class="lbl">Bageo</div>
             <div class="muted" id="bgVerText"></div>
             <div class="pv">
-              <button type="button" class="btn sm primary" id="btnBgCheck" data-i18n="pk_check"></button>
+              <button type="button" class="btn sm primary" id="btnBgCheck" data-i18n="upd_check_bageo"></button>
               <span class="pv-status" id="bgVerStatus" aria-live="polite"></span>
             </div>
           </div>
@@ -1662,11 +1663,10 @@ html[data-embed="android"] .brand .word{display:none}
             <div class="lbl" data-i18n="pk_title"></div>
             <div class="muted" id="pkVersion"></div>
             <div class="pv">
-              <button type="button" class="btn sm" id="btnPkCheck" data-i18n="pk_check"></button>
+              <button type="button" class="btn sm" id="btnPkCheck" data-i18n="upd_check_data"></button>
               <button type="button" class="btn sm ghost" id="btnPkRestore" data-i18n="pk_restore" hidden></button>
               <span class="pv-status" id="pkStatus" aria-live="polite"></span>
             </div>
-            <div class="help" data-i18n="pk_h"></div>
           </div>
           <div class="subbox" id="vpField" style="padding-top:14px" hidden>
             <div class="lbl" data-i18n="vp_title"></div>
@@ -1682,7 +1682,7 @@ html[data-embed="android"] .brand .word{display:none}
             <div class="lbl" data-i18n="ex_title"></div>
             <div class="help" style="margin-top:2px" data-i18n="ex_desc"></div>
             <div class="pv">
-              <button type="button" class="btn sm" id="btnExManage" data-i18n="ex_title"></button>
+              <button type="button" class="btn sm" id="btnExManage" data-i18n="ex_manage"></button>
             </div>
           </div>
         </div></div>
@@ -1727,6 +1727,9 @@ html[data-embed="android"] .brand .word{display:none}
                   <option value="low" data-i18n="th_low"></option><option value="medium" data-i18n="th_medium"></option><option value="high" data-i18n="th_high"></option>
                 </select>
                 <div class="help" data-i18n="f_think_h"></div></div>
+              <div class="field"><label for="f-gemini_stall_model" data-i18n="f_stall_model"></label>
+                <input type="text" id="f-gemini_stall_model" data-k="gemini_stall_model" data-t="text" list="modelList" spellcheck="false" />
+                <div class="help" data-i18n="f_stall_model_h"></div></div>
             </div>
             <div class="hr"></div>
             <label class="sw"><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /><span><b data-i18n="f_prewarm"></b><small data-i18n="f_prewarm_h"></small></span></label>
@@ -1768,7 +1771,6 @@ html[data-embed="android"] .brand .word{display:none}
             <b data-i18n="g_backup"></b>
             <div class="field"><label for="f-backup_keep" data-i18n="bk_keep"></label>
               <div class="inline"><input type="number" id="f-backup_keep" data-k="backup_keep" data-t="int" min="1" max="100" step="1" inputmode="numeric" /><span class="muted" data-i18n="bk_unit_copies"></span></div></div>
-            <label class="sw"><input type="checkbox" data-k="backup_include_calls" data-t="bool" /><span><b data-i18n="bk_calls"></b><small data-i18n="bk_calls_h"></small></span></label>
             <label class="sw"><input type="checkbox" id="f-backup_encrypt" data-k="backup_encrypt" data-t="bool" /><span><b data-i18n="bk_encrypt"></b><small data-i18n="bk_encrypt_h"></small></span></label>
             <div class="field"><label for="f-backup_password"><span data-i18n="bk_pw"></span><span class="tag" data-flag="backup_password"></span></label>
               <div data-secret="backup_password"></div>
@@ -1955,7 +1957,7 @@ html[data-embed="android"] .brand .word{display:none}
   <form method="dialog" id="bkExpForm">
     <h2 id="bkExpTitle" data-i18n="bk_exp_title"></h2>
     <div class="bk-items" id="bkExpItems"></div>
-    <label class="sw"><input type="checkbox" id="bkExpEnc" /><span><b data-i18n="bk_exp_enc"></b></span></label>
+    <label class="sw" id="bkExpEncRow"><input type="checkbox" id="bkExpEnc" /><span><b data-i18n="bk_exp_enc"></b></span></label>
     <div id="bkExpPwBox" hidden>
       <div class="field"><label for="bkExpPw" data-i18n="bk_exp_pw"></label>
         <input type="password" id="bkExpPw" autocomplete="new-password" spellcheck="false" /></div>
@@ -2455,17 +2457,36 @@ async function request(url, opts) {
 async function api(path, opts) {
   const res = await request(apiBase + path, opts);
   const data = (await res.json().catch(() => null)) || {};
-  if (!res.ok) throw new ApiError(apiErrorText(data, res.status), res.status, data.error || data.detail || "", data);
+  if (!res.ok) {
+    const err = new ApiError(apiErrorText(data, res.status), res.status, data.error || data.detail || "", data);
+    err.known = apiErrorKnown(data);
+    throw err;
+  }
   return data;
 }
 // An error the agent answered with, in the language of this page: its `code`
-// (err_<code>), naming the field at fault; the agent's own words when the code
-// is not known here.
+// (err_<code>), naming the field at fault; a plain "try again" when the code
+// is not known here (the agent's own words go to the console only).
+function apiErrorCode(data) {
+  return String(data.code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+}
+function apiErrorKnown(data) {
+  const code = apiErrorCode(data), key = "err_" + code;
+  return !!code && (I18N[lang][key] != null || I18N.en[key] != null);
+}
+// What to show when something did not load or save: the reason when it is one
+// the page knows and can word, else the plain sentence of `key`.
+function failText(key, e) {
+  return e && (e.known || e.status === 0) && e.message ? e.message : t(key);
+}
 function apiErrorText(data, status) {
   const raw = String(data.error || data.detail || `HTTP ${status}`);
-  const code = String(data.code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const code = apiErrorCode(data);
   const key = "err_" + code;
-  if (!code || (I18N[lang][key] == null && I18N.en[key] == null)) return raw;
+  if (!apiErrorKnown(data)) {
+    console.log("Bageo request failed:", status, raw);
+    return t("err_try_again");
+  }
   const text = t(key, { field: data.field ? chanFieldLabel(String(data.kind || ""), String(data.field)) : "" });
   // The service's own answer is what tells these apart; a phone shows no tooltip.
   if (!ERR_WITH_DETAIL.has(code) || !raw.trim()) return text;
@@ -2584,7 +2605,7 @@ async function followNotifyLang(l) {
     store.set("pca.srvlang", l);
     toast(t("notify_follows_ui", { lang: LANG_NAMES[l] || (LANG_INFO[l] && LANG_INFO[l].native) || l }));
   } catch (e) {
-    if (e.status !== 401) toast(t("save_failed", { msg: e.message }), true);
+    if (e.status !== 401) toast(failText("save_failed", e), true);
   }
 }
 
@@ -2757,7 +2778,7 @@ async function pollLive() {
   } catch (e) {
     if (e.status === 401) return;
     live = { ...live, ok: false };
-    showNet(e.status === 0 ? t("err_network") : t("err_load", { msg: e.message }));
+    showNet(e.status === 0 ? t("err_network") : failText("err_load", e));
   }
   renderPill();
   renderLive();
@@ -2959,7 +2980,7 @@ async function refreshCalls(o) {
     if (seq !== listSeq) return;
     if (keep && calls.length) return; // a background refresh failed: keep what is on screen
     listState = "error";
-    listError = e.message;
+    listError = failText("err_load", e);
   }
   renderCalls();
   if (detail.id) {
@@ -2995,7 +3016,7 @@ async function deleteCallRecord(c) {
     loadAppts();
     toast(t("d_del_call_done"));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   }
 }
 async function clearAllCalls() {
@@ -3009,7 +3030,7 @@ async function clearAllCalls() {
     await refreshCalls();
     toast(t("calls_cleared", { n: d.deleted ?? 0 }));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   } finally {
     $("btnClearCalls").disabled = false;
   }
@@ -3057,7 +3078,7 @@ function renderCalls() {
   }
   if (listState === "error") {
     box.append(h("div", { class: "card empty" },
-      h("h3", { text: t("err_load", { msg: listError }) }),
+      h("h3", { text: listError }),
       h("p", {}, h("button", { type: "button", class: "btn", style: "margin-top:12px", onclick: () => refreshCalls(), text: t("retry") }))));
     $("moreWrap").hidden = true;
     $("listMeta").textContent = "";
@@ -3138,7 +3159,7 @@ async function loadDetail(id) {
     if (detail.id !== id) return;
     if (!detail.call) {
       detail.id = null;
-      toast(e.status === 404 ? t("d_notfound") : t("err_load", { msg: e.message }), true);
+      toast(e.status === 404 ? t("d_notfound") : failText("err_load", e), true);
       setHash("calls", true);
     }
   }
@@ -3418,7 +3439,7 @@ $("dScamFb").addEventListener("click", async (e) => {
     const d = await api("/call/" + encodeURIComponent(c.id) + "/scam-feedback", jsonBody("POST", { verdict: b.dataset.fb }));
     if (detail.id === c.id && d.call) { detail.call = d.call; renderDetail(); }
     toast(t(d.number ? "d_fb_done" : "d_fb_done_hidden"));
-  } catch (err) { if (err.status !== 401) toast(t("save_failed", { msg: err.message }), true); }
+  } catch (err) { if (err.status !== 401) toast(failText("save_failed", err), true); }
 });
 $("dTrToggle").addEventListener("change", (e) => {
   showTr = e.target.checked;
@@ -3445,7 +3466,7 @@ $("btnJson").addEventListener("click", async () => {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
-  } catch (e) { toast(t("err_load", { msg: e.message }), true); }
+  } catch (e) { toast(failText("err_load", e), true); }
 });
 $("btnBlock").addEventListener("click", async () => {
   const c = detail.call;
@@ -3460,7 +3481,7 @@ $("btnBlock").addEventListener("click", async () => {
     const d = await api("/contacts/block", jsonBody("POST", { number: num, reason: String(reason).trim() }));
     toast(t(d.already ? "d_blocked_already" : "d_block_done", { num }));
     contactsChanged();
-  } catch (e) { if (e.status !== 401) toast(t("save_failed", { msg: contactErrText(e) }), true); }
+  } catch (e) { if (e.status !== 401) toast(contactErrText(e), true); }
 });
 
 // ---------------------------------------------------------------- text messages (SMS)
@@ -3517,7 +3538,7 @@ async function loadSmsThreads() {
   } catch (e) {
     if (seq !== sms.seq || sms.state === "ok") return; // keep what is shown
     sms.state = "error";
-    sms.error = e.message;
+    sms.error = failText("err_load", e);
   }
   smsDot();
   if (view === "sms") { smsRenderThreads(); smsRenderComposer(); }
@@ -3576,7 +3597,7 @@ function smsRenderThreads() {
   }
   if (sms.state === "error") {
     box.append(h("div", { class: "th-empty" },
-      h("b", { text: t("err_load", { msg: sms.error }) }),
+      h("b", { text: sms.error }),
       h("button", { type: "button", class: "btn sm", style: "margin-top:8px", onclick: () => loadSmsThreads(), text: t("retry") })));
     return;
   }
@@ -3682,7 +3703,7 @@ async function smsLoadConvo(o) {
       loadSmsThreads();
       return;
     }
-    if (!(o && o.quiet) && !sms.convo) toast(t("err_load", { msg: e.message }), true);
+    if (!(o && o.quiet) && !sms.convo) toast(failText("err_load", e), true);
   }
 }
 function smsSelectingIn(el) {
@@ -3859,7 +3880,7 @@ async function smsSubmit() {
   } catch (e) {
     sms.pending = sms.pending.filter((p) => p !== temp);
     if (sms.open === op && !$("smsText").value) { $("smsText").value = text; smsGrow(); }
-    if (e.status !== 401) toast(e.data && e.data.code === "bad_number" ? t("sms_err_number") : e.message, true);
+    if (e.status !== 401) toast(e.data && e.data.code === "bad_number" ? t("sms_err_number") : failText("err_try_again", e), true);
     if (sms.open === op) smsRenderConvo(true);
   } finally {
     sms.sending--;
@@ -3875,20 +3896,20 @@ async function smsRetry(m) {
     const d = await api("/sms/" + encodeURIComponent(m.id) + "/retry", jsonBody("POST", {}));
     if (d.message) Object.assign(m, d.message);
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   }
   if (sms.open === op) { smsRenderConvo(true); smsLoadConvo(); }
   loadSmsThreads();
 }
 async function smsDeleteMessage(m) {
-  const yes = await ask({ title: t("sms_del_t"), ok: t("sms_del"), danger: true });
+  const yes = await ask({ title: t("sms_del_t"), body: t("sms_clear_b"), ok: t("sms_del"), danger: true });
   if (!yes) return;
   try {
     await api("/sms/" + encodeURIComponent(m.id), jsonBody("DELETE", {}));
   } catch (e) {
     if (e.status === 401) return;
     // Already gone (deleted elsewhere, or too old by now): the page just catches up.
-    if (e.status !== 404) { toast(e.message, true); return; }
+    if (e.status !== 404) { toast(failText("err_try_again", e), true); return; }
   }
   sms.msgs = sms.msgs.filter((x) => x.id !== m.id);
   smsRenderConvo(true);
@@ -3898,12 +3919,12 @@ async function smsDeleteMessage(m) {
 async function smsDeleteThread() {
   const c = sms.convo;
   if (!c) return;
-  const yes = await ask({ title: t("sms_del_thread_t", { name: smsWhoOf(c) }), ok: t("sms_del_thread"), danger: true });
+  const yes = await ask({ title: t("sms_del_thread_t", { name: smsWhoOf(c) }), body: t("sms_clear_b"), ok: t("sms_del_thread"), danger: true });
   if (!yes) return;
   try {
     await api("/sms/thread?number=" + encodeURIComponent(c.key), jsonBody("DELETE", {}));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
     return;
   }
   setHash("sms");
@@ -3919,7 +3940,7 @@ async function clearSms() {
     setHash("sms");
     await loadSmsThreads();
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   } finally {
     $("smsClear").disabled = false;
   }
@@ -3998,7 +4019,7 @@ async function loadContacts(o) {
   } catch (e) {
     if (seq !== cts.seq) return;
     cts.state = "error";
-    cts.error = e.message;
+    cts.error = failText("err_load", e);
   }
   renderContacts();
 }
@@ -4044,7 +4065,7 @@ function renderContacts() {
   }
   if (cts.state === "error") {
     box.append(h("div", { class: "card empty" },
-      h("h3", { text: t("err_load", { msg: cts.error }) }),
+      h("h3", { text: cts.error }),
       h("p", {}, h("button", { type: "button", class: "btn", style: "margin-top:12px", onclick: () => loadContacts(), text: t("retry") }))));
     return;
   }
@@ -4112,7 +4133,7 @@ $("blQuickMode").addEventListener("change", async () => {
   } catch (e) {
     sel.value = S && S.reject_mode === "announce" ? "announce" : "decline";
     $("blVoiceHelp").hidden = sel.value !== "announce";
-    if (e.status !== 401) toast(t("save_failed", { msg: e.message }), true);
+    if (e.status !== 401) toast(failText("save_failed", e), true);
   } finally {
     sel.disabled = false;
   }
@@ -4134,7 +4155,7 @@ function ctErr(msg, el) {
 function contactErrText(e) {
   if (e.data && e.data.code === "invalid_contact" && e.data.field === "prefix") return t("ct_bad_prefix");
   const other = e.data && e.data.code === "contact_exists" && e.data.contact;
-  return other ? t("ct_exists", { name: other.name }) : e.message;
+  return other ? t("ct_exists", { name: other.name }) : failText("save_failed", e);
 }
 // "End with *" is explained for the Blacklist only (the only list that takes it).
 const ctStarHelp = () => { $("ctPhonesStar").hidden = $("ctKind").value !== "blacklist"; };
@@ -4429,7 +4450,7 @@ async function loadSettings() {
   } catch (e) {
     if (S) return;
     $("setLoading").hidden = true;
-    $("setErrorText").textContent = t("err_load", { msg: e.message });
+    $("setErrorText").textContent = failText("err_load", e);
     $("setError").hidden = false;
   }
 }
@@ -5310,7 +5331,7 @@ async function saveSettings() {
     toast(t("saved"));
     if (view === "system") renderSystem();
   } catch (e) {
-    if (e.status !== 401) toast(t("save_failed", { msg: e.message }), true);
+    if (e.status !== 401) toast(failText("save_failed", e), true);
   } finally { $("btnSave").disabled = false; }
 }
 form.addEventListener("input", updateDirty);
@@ -5319,7 +5340,22 @@ form.addEventListener("submit", (e) => { e.preventDefault(); saveSettings(); });
 $("btnSave").addEventListener("click", saveSettings);
 $("btnDiscard").addEventListener("click", populate);
 window.addEventListener("beforeunload", (e) => { if (dirtyCount() > 0) { e.preventDefault(); e.returnValue = ""; } });
-$("btnUseThisUrl").addEventListener("click", () => { $("f-public_url").value = location.origin; updateDirty(); });
+// Fills in the address this page was opened at and saves that one field alone.
+$("btnUseThisUrl").addEventListener("click", async () => {
+  const btn = $("btnUseThisUrl");
+  btn.disabled = true;
+  try {
+    const d = await api("/settings", jsonBody("PUT", { public_url: location.origin }));
+    S = d.settings || S;
+    $("f-public_url").value = S && S.public_url != null ? String(S.public_url) : location.origin;
+    updateDirty();
+    toast(t("saved"));
+  } catch (e) {
+    if (e.status !== 401) toast(t("save_failed"), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
 // "Pair phones again": new pairing; phones on Wi-Fi must be plugged in by USB once more.
 $("btnRepairPhones").addEventListener("click", async () => {
   const yes = await ask({ title: t("repair_t"), body: t("repair_b"), ok: t("repair_btn"), danger: true });
@@ -5328,7 +5364,7 @@ $("btnRepairPhones").addEventListener("click", async () => {
     await api("/phone-pairing/renew", jsonBody("POST", {}));
     toast(t("repair_done"));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   }
   loadSystem();
 });
@@ -5344,7 +5380,7 @@ $("btnIpPair").addEventListener("click", async () => {
   } catch (e) {
     const why = String(((e && e.data) || {}).code || "");
     if (why === "need_password") toast(t("ippair_need_password"), true);
-    else if (e.status !== 401) toast(e.message, true);
+    else if (e.status !== 401) toast(failText("err_try_again", e), true);
     return;
   }
   const port = location.port || (location.protocol === "https:" ? "443" : "80");
@@ -5392,8 +5428,19 @@ function bkKind(k) {
   const key = "bk_kind_" + String(k || "");
   return bkHas(key) ? t(key) : String(k || "");
 }
+function bkItemsRender() {
+  const box = $("bkAutoBox");
+  box.hidden = !S || $("f-backup_schedule").value === "off";
+  if (box.hidden) return;
+  const names = BK_ORDER.filter((id) => bkSaved().includes(id)).map(bkName);
+  let list;
+  try { list = new Intl.ListFormat(loc(), { type: "unit", style: "short" }).format(names); }
+  catch (_) { list = names.join(", "); }
+  $("bkAutoList").textContent = t("bk_auto_has", { items: list });
+}
 function bkRender() {
   const d = bk;
+  bkItemsRender();
   // Backing up and restoring show here; picking a file or what to restore does not.
   const running = bkPhase === "run" || !!(d && d.running);
   const restoring = bkPhase === "apply";
@@ -5527,11 +5574,36 @@ function bkTicks(host, rows, onChange) {
   }));
 }
 const bkTicked = (host) => Array.from(host.querySelectorAll("input:checked"), (b) => b.value);
+const bkHint = (id) => (id === "keys" ? t("bk_exp_keys_h") : BK_BIG.has(id) ? t("bk_exp_big_h") : "");
+// What the automatic backups (and "Back up now") hold: the saved choice.
+const bkSaved = () => (S && Array.isArray(S.backup_items) && S.backup_items.length ? S.backup_items : Array.from(BK_EXPORT_ON));
+// The export dialog as it is used for exports (with the password) or only to pick items.
+function bkExpMode(title, ok, withPassword) {
+  $("bkExpTitle").textContent = title;
+  $("bkExpOk").textContent = ok;
+  $("bkExpEncRow").hidden = !withPassword;
+  if (!withPassword) { $("bkExpEnc").checked = false; $("bkExpPwBox").hidden = true; }
+}
+// The same dialog to pick items only: resolves the ticked ids on the button, null otherwise.
+function bkItemsAsk(title, ok, on) {
+  return new Promise((resolve) => {
+    const d = $("bkExpDlg"), host = $("bkExpItems");
+    if (typeof d.showModal !== "function") { resolve(null); return; }
+    bkExpMode(title, ok, false);
+    const sync = () => { $("bkExpOk").disabled = !bkTicked(host).length; };
+    bkTicks(host, BK_ORDER.map((id) => ({ id, label: bkName(id), hint: id === "keys" ? t("bk_auto_keys_h") : bkHint(id), on: on.includes(id) })), sync);
+    sync();
+    d.returnValue = "";
+    d.addEventListener("close", () => resolve(d.returnValue === "ok" ? bkTicked(host) : null), { once: true });
+    d.showModal();
+  });
+}
 // The export choices: resolves {items, password} on "Export", null otherwise.
 function bkExportAsk() {
   return new Promise((resolve) => {
     const d = $("bkExpDlg"), host = $("bkExpItems");
     if (typeof d.showModal !== "function") { resolve({ items: Array.from(BK_EXPORT_ON) }); return; }
+    bkExpMode(t("bk_exp_title"), t("bk_exp_ok"), true);
     const enc = $("bkExpEnc"), pw = $("bkExpPw"), pw2 = $("bkExpPw2"), err = $("bkExpPwErr");
     enc.checked = false;
     pw.value = "";
@@ -5552,7 +5624,7 @@ function bkExportAsk() {
     bkTicks(host, BK_ORDER.map((id) => ({
       id,
       label: bkName(id),
-      hint: id === "keys" ? t("bk_exp_keys_h") : BK_BIG.has(id) ? t("bk_exp_big_h") : "",
+      hint: bkHint(id),
       on: BK_EXPORT_ON.has(id),
     })), sync);
     sync();
@@ -5712,10 +5784,38 @@ async function bkGuard(work, phase = "") {
     await bkLoad();
   }
 }
-$("btnBkRun").addEventListener("click", () => bkGuard(async () => {
-  const d = await api("/backup/run", jsonBody("POST", {}));
-  toast(t("bk_done_run", { name: d.entry ? d.entry.name : "" }));
-}, "run"));
+// "Back up now" asks what to save this time (the saved choice stays); without a dialog it uses the saved choice.
+$("btnBkRun").addEventListener("click", async () => {
+  if (bkBusy) return;
+  let items = null;
+  if (typeof $("bkExpDlg").showModal === "function") {
+    items = await bkItemsAsk(t("bk_run_title"), t("bk_run_ok"), bkSaved());
+    if (!items) return;
+  }
+  bkGuard(async () => {
+    const d = await api("/backup/run", jsonBody("POST", items ? { items } : {}));
+    toast(t("bk_done_run", { name: d.entry ? d.entry.name : "" }));
+  }, "run");
+});
+// What automatic backups save: picked here, saved at once.
+$("btnBkItems").addEventListener("click", async () => {
+  const items = await bkItemsAsk(t("bk_auto_title"), t("bk_auto_ok"), bkSaved());
+  if (!items) return;
+  const btn = $("btnBkItems");
+  btn.disabled = true;
+  try {
+    const d = await api("/settings", jsonBody("PUT", { backup_items: items }));
+    S = d.settings || S;
+    bkRender();
+    updateDirty();
+    toast(t("saved"));
+  } catch (e) {
+    if (e.status !== 401) toast(t("save_failed", { msg: bkErr(e) }), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+$("f-backup_schedule").addEventListener("change", bkItemsRender);
 $("btnBkExport").addEventListener("click", async () => {
   const r = await bkExportAsk();
   if (!r || !r.items.length) return;
@@ -6289,7 +6389,7 @@ async function vpRun(path, opts, working, btn) {
     const ok = d.result === "installed" || d.result === "removed";
     toast(t(I18N.en[key] != null ? key : "vp_r_bad_pack"), !ok);
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   } finally {
     vpMsg = "";
     vpRender();
@@ -6329,7 +6429,7 @@ async function vpDownloadOffer(offer, btn) {
         toast(exErrText(d.result), true);
       }
     } catch (e) {
-      if (e.status !== 401) toast(e.message || t("err_network"), true);
+      if (e.status !== 401) toast(failText("err_try_again", e), true);
     } finally {
       vpMsg = "";
       vpRender();
@@ -7364,7 +7464,7 @@ async function loadSystem() {
     devices = dev.value;
     labels = { ...labels, ...(devices.labels || {}) };
     sysError = "";
-  } else sysError = dev.reason.message;
+  } else sysError = failText("err_load", dev.reason);
   health = hl.status === "fulfilled" ? hl.value : null;
   if (health && health.device_labels) labels = { ...labels, ...health.device_labels };
   if (!S) loadSettings();
@@ -7397,7 +7497,7 @@ async function saveSimNumber(serial, subId, country, rawVal) {
     erRenderPhones();
     if (view === "calls") { renderCalls(); renderLive(); if (detail.call) renderDetail(); }
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   } finally {
     delete simBusy[key];
     renderSystem();
@@ -7465,7 +7565,7 @@ async function forgetPhone(serial, name) {
     if (S && S.device_labels) delete S.device_labels[serial];
     toast(t("ph_forgot", { name }));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   } finally {
     delete forgetBusy[serial];
   }
@@ -7477,7 +7577,7 @@ function renderSystem() {
   // Phones
   const box = clear($("sysPhones"));
   if (sysError && !devices) {
-    box.append(sysItem("bad", t("err_load", { msg: sysError }), []));
+    box.append(sysItem("bad", sysError, []));
   } else if (devices) {
     const usb = devices.usb || {};
     const connected = devices.connected || [];
@@ -7506,7 +7606,10 @@ function renderSystem() {
     if (usb.enabled) {
       box.append(h("h3", { text: t("sys_usb") }));
       if (!usb.adb_found) box.append(sysItem("warn", t("usb_noadb"), [t("usb_noadb_d")]));
-      if (usb.error) box.append(sysItem("bad", t("usb_error"), [usb.error]));
+      if (usb.error) {
+        console.log("Bageo USB:", usb.error);
+        if (usb.adb_found) box.append(sysItem("bad", t("usb_error"), [t("err_try_again")]));
+      }
       const phones = usb.phones || [];
       if (usb.adb_found && !phones.length) box.append(sysItem("", t("usb_none"), [t("ph_none")]));
       for (const p of phones) {
@@ -7521,7 +7624,6 @@ function renderSystem() {
         const twin = p.model && phones.some((o) => o !== p && o.model === p.model);
         box.append(sysItem(level, p.model ? (twin ? `${p.model} (…${String(p.serial).slice(-4)})` : p.model) : p.serial, lines));
       }
-      if (usb.adb_path) box.append(h("p", { class: "help mono", text: "adb: " + usb.adb_path }));
     }
   }
 
@@ -7670,7 +7772,7 @@ async function answerAudioFit(serial, heard) {
   try {
     await api("/devices/" + encodeURIComponent(serial) + (heard ? "/audio-heard" : "/audio-problem"), jsonBody("POST", {}));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   }
   delete fitBusy[serial];
   await loadSystem();
@@ -8011,7 +8113,7 @@ async function saveCalApp(app) {
     if (d.settings) S = d.settings;
     updateDirty();
   } catch (e) {
-    if (e.status !== 401) toast(t("save_failed", { msg: e.message }), true);
+    if (e.status !== 401) toast(failText("save_failed", e), true);
   }
 }
 // One event into calendar `app`: that web calendar's form in a new tab, or the
@@ -8394,7 +8496,7 @@ async function loadErrands() {
   } catch (e) {
     if (seq !== er.seq || er.state === "ok") return; // keep what is shown
     er.state = "error";
-    er.error = e.message;
+    er.error = failText("err_load", e);
   }
   renderErrands();
 }
@@ -8752,6 +8854,7 @@ function erPreHide() {
   $("erPre").hidden = true;
   $("erPreNote").hidden = true;
   $("erPreOpt").hidden = true;
+  $("erGo").parentElement.hidden = false;
   clear($("erPreList"));
   clear($("erPreOptList"));
 }
@@ -8810,6 +8913,10 @@ function erPreRender() {
   $("erPreT").textContent = t(title);
   $("erPreD").hidden = erPre.remind;
   $("erPreOk").hidden = erPre.remind;
+  const goKey = erPre.remind ? "er_pre_dial" : "er_pre_go";
+  $("erPreGo").dataset.i18n = goKey;
+  $("erPreGo").textContent = t(goKey);
+  $("erGo").parentElement.hidden = true;
   $("erPreNoteT").textContent = erPre.note || "";
   $("erPreNote").hidden = !erPre.note;
   for (const m of erPre.missing) box.append(erPreField(m, number));
@@ -8855,7 +8962,7 @@ function renderErrands() {
     erLive.clear();
     if (er.state === "idle" || er.state === "loading") for (let i = 0; i < 2; i++) box.append(h("div", { class: "skel" }));
     else if (er.state === "error") {
-      box.append(h("div", { class: "card empty" }, h("h3", { text: t("err_load", { msg: er.error }) }),
+      box.append(h("div", { class: "card empty" }, h("h3", { text: er.error }),
         h("p", {}, h("button", { type: "button", class: "btn", style: "margin-top:12px", onclick: () => loadErrands(), text: t("retry") }))));
     } else box.append(h("div", { class: "card empty" }, h("h3", { text: t("er_empty_title") }), h("p", { text: t("er_empty_body") })));
     return;
@@ -9407,11 +9514,11 @@ async function checkInitialPassword() {
           // A code the page knows (password too short, too many tries) in its own words.
           $("pwSetupErr").textContent = errData && errData.code
             ? apiErrorText(errData, r.status)
-            : t("save_failed", { msg: t("err_save_failed") });
+            : t("save_failed");
           $("pwSetupErr").hidden = false;
         }
       } catch (err) {
-        $("pwSetupErr").textContent = t("save_failed", { msg: (err && err.message) || t("err_save_failed") });
+        $("pwSetupErr").textContent = t("save_failed");
         $("pwSetupErr").hidden = false;
       } finally {
         $("pwSetupSave").disabled = false;

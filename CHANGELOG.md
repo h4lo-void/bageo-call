@@ -3,9 +3,18 @@
 - **Receiving texts can be turned off.** *Settings → Advanced → Receive texts from the phone* (on by default). Off: texts the phone gets are not saved or notified and the *SMS* tab is hidden; texts Bageo sends for you still go out. See [Settings](docs/en/SETTINGS.md).
 - **可以關掉接收簡訊。** 「設定 → 進階 → 接收簡訊」（預設開）。關掉後，手機收到的簡訊不存也不通知，「簡訊」分頁會藏起來；Bageo 幫你往外傳的簡訊照常能用。見[設定參考](docs/zh-TW/SETTINGS.md)。
 - **可以关掉接收短信。** “设置 → 高级 → 接收短信”（默认开）。关掉后，手机收到的短信不存也不通知，“短信”标签页会藏起来；Bageo 帮你往外发的短信照常能用。见[设置参考](docs/zh-CN/SETTINGS.md)。
+- **Choose what backups save.** Under *Automatic backup*, a line lists what is saved and *Choose items* lets you tick the items, like in an export. *Back up now* asks what to save this time. See [Settings](docs/en/SETTINGS.md).
+- **可以選擇備份要存哪些項目。** 「自動備份」下面會列出現在會存哪些，按「選擇項目」可以像匯出一樣勾選。「立即備份」會先問這次要存哪些。見[設定參考](docs/zh-TW/SETTINGS.md)。
+- **可以选择备份要保存哪些项目。** “自动备份”下面会列出现在会保存哪些，点“选择项目”可以像导出一样勾选。“立即备份”会先问这次要保存哪些。见[设置参考](docs/zh-CN/SETTINGS.md)。
 - **Downloaded updates must be signed.** Data, prompt texts, scam lists, translations, extra languages and voice packs from *Check for updates* are used only when the official bageo-packs release signed them. A missing or wrong signature refuses the update, and Bageo keeps what it has. See [Settings](docs/en/SETTINGS.md).
 - **下載的更新一定要有簽章。** 「檢查更新」下載的資料、提示詞、詐騙詞庫、翻譯、其他語言和語音包，都要有 bageo-packs 官方發佈的簽章才會使用。沒有簽章或簽章不對就拒絕更新，繼續用現在的版本。見[設定參考](docs/zh-TW/SETTINGS.md)。
 - **下载的更新一定要有签名。** “检查更新”下载的数据、提示词、诈骗词库、翻译、其他语言和语音包，都要有 bageo-packs 官方发布的签名才会使用。没有签名或签名不对就拒绝更新，继续用现在的版本。见[设置参考](docs/zh-CN/SETTINGS.md)。
+- **Clearer console wording and fewer easy-to-miss traps.** Error messages say what to do instead of showing raw codes, a few buttons and fields were renamed or moved, and some actions now save right away or warn before they cannot be undone.
+- **控制台用字更好懂，也少了幾個容易按錯的地方。** 錯誤訊息改成告訴你下一步怎麼做，不再顯示代碼；部分按鈕與欄位改名或搬位置，有些操作會馬上儲存，刪除前也會提醒無法復原。
+- **控制台用字更好懂，也少了几个容易点错的地方。** 错误提示改成告诉你下一步怎么做，不再显示代码；部分按钮和选项改名或换位置，有些操作会立即保存，删除前也会提醒无法恢复。
+- **Chinese wording: the "stall" list and mode now read 拖延 instead of 陪聊.** Traditional and Simplified Chinese only; other languages are unchanged.
+- **中文用詞調整：「陪聊」改稱「拖延」。** 「陪聊名單」改為「拖延名單」，「陪聊模式」改為「拖延模式」，控制台、通知、聊天回覆與文件一起更新；其他語言不變。
+- **中文用词调整：“陪聊”改称“拖延”。** “陪聊名单”改为“拖延名单”，“陪聊模式”改为“拖延模式”，控制台、通知、聊天回复与文档一起更新；其他语言不变。
 
 # Bageo v2.3.0
 
