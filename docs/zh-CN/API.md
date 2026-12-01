@@ -727,7 +727,7 @@ Content-Type: application/json
 
 ## 当地数据
 
-五个路由用来查看和更新 AI 参考的各国生活习惯数据，以及核心九种语言以外的翻译，对应控制台设置“检查更新”页的“当地数据”。只有调用 `POST …/packs/update` 或 `POST …/packs/bageo-check` 时 Bageo 才会联网，不会自己检查；联网时直接从 GitHub 公开数据库 `h4lo-void/bageo-packs` 最新的 Release 下载清单、数据文件，有更新的翻译时再下载翻译文件（`bageo-locales.json.gz`），不会发送其他数据。每个文件各自检查，坏掉的那个被拒收，不影响另一个。它们遵循控制台的密码规则，两个 `POST` 也要遵循上面的 `Content-Type: application/json` 规则。
+五个路由用来查看和更新 AI 参考的各国生活习惯数据，以及核心九种语言以外的翻译，对应控制台设置“更新”页的“当地数据”。只有调用 `POST …/packs/update` 或 `POST …/packs/bageo-check` 时 Bageo 才会联网，不会自己检查；联网时直接从 GitHub 公开数据库 `h4lo-void/bageo-packs` 最新的 Release 下载清单、数据文件，有更新的翻译时再下载翻译文件（`bageo-locales.json.gz`），不会发送其他数据。每个文件各自检查，坏掉的那个被拒收，不影响另一个。它们遵循控制台的密码规则，两个 `POST` 也要遵循上面的 `Content-Type: application/json` 规则。
 
 同一次检查在 Release 有更新的提示词时，也会下载提示词文件（`bageo-prompts.json.gz`，最多 512 KiB）：里面只有跟 Bageo 内置不同的提示词，下一通电话起使用。每段提示词各自跟内置同一个 key 的文字比对（`{占位符}` 相同、首尾的空白与换行相同、长度最多是原来的两倍或多 400 字、不能有控制字符、方向控制字符或看不见的字符）；不合的那段沿用内置文字，其他段照常使用。锁定的提示词是 Bageo 一定要守的规则，只有新版 Bageo 才会改。
 
@@ -737,7 +737,7 @@ Content-Type: application/json
 | `POST /calls/api/packs/update` | Body `{}`。马上检查有没有新版，有就安装：字段同 `GET`，另加 `result`（任一个文件更新了就是 `updated`）。 |
 | `POST /calls/api/packs/restore` | Body `{}`。删掉下载的数据、翻译和提示词，以及下载的语音列表（`voice_list_kept`）和扩展包列表（`extras_index_kept`），改回 Bageo 内置的版本：字段同上，`result` 是 `restored`（正在检查时是 `busy`；有文件删不掉时是 `io`，删不掉的那个继续使用）。 |
 | `GET /calls/api/packs/regions` | 当前使用的当地数据里的地区列表，给控制台的国家菜单用（不含机密，也不联网）：`{version, regions: [{code, countries, name: {en, native, zh}, lang, other_langs, status, delivery: {en, zh}}], bubbles}`。 |
-| `POST /calls/api/packs/bageo-check` | Body `{}`。问 GitHub 最新的 Bageo 是哪一版，什么都不安装：`{ok, result, current, latest, url}`；`result` 是 `update_available`、`up_to_date` 或 `offline`（这时没有 `latest`）。`url` 是下载页。就是控制台“Bageo”下面的“检查更新”。 |
+| `POST /calls/api/packs/bageo-check` | Body `{}`。问 GitHub 最新的 Bageo 是哪一版，什么都不安装：`{ok, result, current, latest, url}`；`result` 是 `update_available`、`up_to_date` 或 `offline`（这时没有 `latest`）。`url` 是下载页。就是控制台“Bageo”下面的“检查 Bageo 新版”。 |
 | `GET /calls/api/extras` | 全部 70 种扩展语言与各自是否已下载：`{ok, version, running, langs}`。 |
 | `POST /calls/api/extras/download` | Body `{"lang": "<code>"}`。直接从 GitHub 下载并安装一个语言扩展包，连同主要语言是这个语言的地区插图，返回 `{..., result}`。 |
 | `POST /calls/api/extras/delete` | Body `{"lang": "<code>"}`。删除已下载的语言扩展包和它带来的地区插图（设置仍在使用时返回 `in_use`，其余为 `removed`、`not_listed`、`restart`）。 |
@@ -755,7 +755,7 @@ Content-Type: application/json
 
 ## 语音下载
 
-四个路由用来列出、下载、删除和导入语音包：一种语言（或某个地区的这种语言）预先录好的试听句和拒接语音。对应控制台设置“检查更新”页的“语音下载”，以及控制台用到还没下载的语音时出现的提示卡。只有调用 `POST …/voices/download` 时 Bageo 才会联网，直接连到 GitHub 上 `h4lo-void/bageo-packs` 最新的 Release。没有语音包也不会出问题：这种语言第一次试听时照旧请 Gemini 现场生成。这些路由遵循控制台的密码规则，`download` 和 `delete` 也要遵循上面的 `Content-Type: application/json` 规则。
+四个路由用来列出、下载、删除和导入语音包：一种语言（或某个地区的这种语言）预先录好的试听句和拒接语音。对应控制台设置“更新”页的“语音下载”，以及控制台用到还没下载的语音时出现的提示卡。只有调用 `POST …/voices/download` 时 Bageo 才会联网，直接连到 GitHub 上 `h4lo-void/bageo-packs` 最新的 Release。没有语音包也不会出问题：这种语言第一次试听时照旧请 Gemini 现场生成。这些路由遵循控制台的密码规则，`download` 和 `delete` 也要遵循上面的 `Content-Type: application/json` 规则。
 
 | 方法与路径 | 内容 |
 |---|---|

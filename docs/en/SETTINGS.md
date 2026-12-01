@@ -117,7 +117,6 @@ For example, a caller opens with a "pre-approved loan", or claims to be from you
 |---|---|---|
 | Keep them talking | on | The stalling described above. Off: the AI declines and ends the call. |
 | Longest such call | 30 min | 3 to 30 minutes. Longer calls use more of your Gemini quota. |
-| Model for these calls | `gemini-3.8-live` | The model a call switches to once it is judged sales or scam. Empty = keep the call's own model. |
 | Check every call for sales and scams | on | On: a low-cost model reads what the caller has said, so new scripts, other languages and garbled words are caught too. Off: only calls that use known sales or scam words are checked. |
 
 **How a call is judged.**
@@ -369,12 +368,12 @@ Before anything is restored, the console shows when the backup was made, which v
 3. Open the console and click *Import settings*, pick the file, and confirm with *Restore*.
 4. If the phones do not connect by themselves, plug each one in with USB once.
 
-**Check for updates** has its own page under *Settings* (between *Backup & restore* and *Advanced*). Nothing on it connects to the internet until you press a button, and everything comes straight from GitHub:
+**Updates** has its own page under *Settings* (between *Backup & restore* and *Advanced*). Nothing on it connects to the internet until you press a button, and everything comes straight from GitHub:
 
-- *Bageo*: shows your version. *Check for updates* opens the download page when a newer Bageo exists.
-- *Local data*: *Check for updates* downloads newer regional data, scam tables, translations and the wording the AI is told ([Prompts](PROMPTS.md#writing-or-editing-it-yourself)). The next call uses it; *Restore the built-in version* goes back.
+- *Bageo*: shows your version. *Check for a new Bageo* opens the download page when a newer Bageo exists.
+- *Local data*: *Check for data updates* downloads newer regional data, scam tables, translations and the wording the AI is told ([Prompts](PROMPTS.md#writing-or-editing-it-yourself)). The next call uses it; *Restore the built-in version* goes back.
 - *Voice downloads*: the voices on this computer (*No voices downloaded yet* when there are none). Delete one here, or *Import a file* when you have no internet.
-- *Other languages*: download or delete the 70 extra language packs. Calls work in all of them without a download; a pack adds the console or notifications in that language.
+- *Other languages*: press *Manage languages* to download or delete the 70 extra language packs. Calls work in all of them without a download; a pack adds the console or notifications in that language.
 
 Every download must be signed by the official bageo-packs release. If the signature is missing or wrong, Bageo refuses the update and keeps what it has.
 
@@ -384,6 +383,7 @@ Every download must be signed by the official bageo-packs release. If the signat
 |---|---|---|
 | Days to keep records | 15 | Calls and their recordings, text messages, AI errands and *To do* items older than this are deleted automatically (1 to 365). A change takes effect at once. Saved as `retention_days`; `CALLS_RETENTION_DAYS` only sets the default. |
 | Thinking level | Low | For Live models with "thinking" in their name only: Low, Medium or High. Low answers fastest. Saved as `gemini_thinking_level`. |
+| Model for keeping them talking | `gemini-3.8-live` | The model a call switches to once it is judged sales or scam. Empty = keep the call's own model. |
 | Console password | empty | Once set, the console and the API ask for the password (the browser remembers it). Needed to open the console on your phone or another computer. A new password needs at least 8 characters; after 10 wrong ones in a row, another device waits a minute. Saved as `ui_password`. |
 | Let other AI tools connect (MCP) | off | Lets AI tools such as Claude or ChatGPT look up your calls and *To do* items. Leave it off if you do not need it. |
 | Network name | `bageo` | The name phones and computers on your network can use instead of the IP: `http://bageo.local/`. Letters, digits and hyphens; empty, `off`, `0`, `none` or `false` turns it off. |
