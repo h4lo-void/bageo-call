@@ -940,7 +940,8 @@ pub fn merge_countries(db: &mut ScamDb, json: &str) -> Result<(), String> {
             };
             let typ_hard = db.typologies[ti].hard;
             let Some(mode) = db.mode_of(&s.lang) else {
-                return Err(format!("{}: unknown keyword language {}", s.id, s.lang));
+                warn!("scam database: {}: skipped, no keyword language {}", s.id, s.lang);
+                continue;
             };
             if s.name.trim().is_empty() || s.name_en.trim().is_empty() {
                 return Err(format!("{}: name and name_en required", s.id));
@@ -1031,6 +1032,10 @@ pub fn merge_countries(db: &mut ScamDb, json: &str) -> Result<(), String> {
                 bait_tactics: s.bait_tactics,
                 sources: s.sources,
             });
+        }
+        if scams.is_empty() {
+            warn!("scam database: country {code}: skipped, none of its scams has a known keyword language");
+            continue;
         }
         db.countries.insert(
             iso.clone(),
@@ -2246,6 +2251,31 @@ mod tests {
         assert!(br_bait.contains("Brazil") && br_bait.contains("Wi-Fi"), "{br_bait}");
         let de_bait = country_bait_addon("+4930123456", &[], "prize_lottery", &["gewinnspiel abo"], "").unwrap();
         assert!(de_bait.contains("Germany") && de_bait.contains("Notar"), "{de_bait}");
+    }
+
+    #[test]
+    fn country_scam_with_unknown_keyword_language_is_skipped_not_rejected() {
+        let scam = |id: &str, lang: &str| {
+            format!(
+                r#"{{"id": "{id}", "typology": "fake_bank_account_alert", "name": "Test", "name_en": "Test",
+                "prevalence": "high", "lang": "{lang}", "context_keywords": ["bank"],
+                "bait_tactics": ["Look for reading glasses"], "signals_en": "Test.", "legit_en": "Test."}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"countries": {{
+                "XX": {{"name": "Test", "iso": "xx", "calling_code": "+99", "scams": [{}, {}]}},
+                "YY": {{"name": "Test2", "iso": "yy", "calling_code": "+98", "scams": [{}]}}
+            }}}}"#,
+            scam("xx_known", "en"),
+            scam("xx_unknown", "qq"),
+            scam("yy_unknown", "qq"),
+        );
+        let mut base = parse(builtin_db_json()).unwrap();
+        merge_countries(&mut base, &json).expect("an unknown keyword language must not reject the file");
+        let xx = &base.countries["xx"];
+        assert_eq!(xx.scams.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["xx_known"]);
+        assert!(!base.countries.contains_key("yy"), "a country with no usable scam is skipped");
     }
 
     #[test]
