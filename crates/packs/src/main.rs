@@ -225,6 +225,9 @@ fn cmd_build(args: &[String]) -> ExitCode {
     }
     let (Some(dir), Some(version), Some(commit), Some(out)) = (dir, version, commit, out) else { return usage() };
     let Ok(version) = version.parse::<u64>() else { return usage() };
+    if builtin && index.is_some() {
+        return fail("--builtin makes the app's own bundle; it cannot write the download index (--index)");
+    }
 
     let sources = match load_sources(Path::new(&dir)) {
         Ok(s) => s,

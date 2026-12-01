@@ -55,11 +55,14 @@ fn sets() -> &'static Sets {
             pairs(TS_CHARACTERS).filter(|(k, v)| !v.contains(k) && !v.is_empty()).map(|(k, _)| k).collect();
         // Something that is both (a traditional form of one character, simplified form of another) proves nothing.
         let both: Vec<char> = simplified.intersection(&traditional).copied().collect();
-        // Taiwan's standard forms (峰 群 床 秘 痴 灶 粽...) are written the same in simplified; STCharacters still maps them to an older form.
-        let taiwan: Vec<char> = pairs(TW_VARIANTS).flat_map(|(_, v)| v).collect();
-        for c in both.iter().chain(shared.iter()).chain(taiwan.iter()) {
+        for c in both.iter().chain(shared.iter()) {
             simplified.remove(c);
             traditional.remove(c);
+        }
+        // Taiwan's standard forms (峰 群 床 秘 痴 灶 粽...) are written the same in simplified; STCharacters still maps them to an older form.
+        // They only stop counting as simplified; 么 stays simplified (traditional writes 麼).
+        for c in pairs(TW_VARIANTS).flat_map(|(_, v)| v).filter(|c| *c != '么') {
+            simplified.remove(&c);
         }
         Sets { simplified, traditional }
     })
@@ -79,6 +82,7 @@ pub fn traditional_char(s: &str) -> Option<char> {
 
 /// A word only Cantonese, Min or Hakka speakers write (a Mandarin text has none).
 pub fn dialect_word(s: &str) -> Option<String> {
+    let s = &crate::util::fold(s);
     if let Some(c) = s.chars().find(|c| DIALECT_CHARS.contains(*c)) {
         return Some(c.to_string());
     }
@@ -112,6 +116,10 @@ mod tests {
         // Common to both scripts: no verdict.
         assert_eq!(simplified_char("皇后 干 里"), None);
         assert_eq!(traditional_char("皇后 干 里"), None);
+        // 么 is still simplified, and the traditional-only forms still count.
+        assert_eq!(simplified_char("怎么了"), Some('么'));
+        assert_eq!(traditional_char("為什麼"), Some('為'));
+        assert_eq!(traditional_char("參加"), Some('參'));
     }
 
     #[test]
@@ -130,6 +138,7 @@ mod tests {
         assert!(dialect_word("冇問題").is_some());
         assert!(dialect_word("Boh 啦").is_some());
         assert!(dialect_word("bohemian").is_none());
+        assert!(dialect_word("ｂｏｈ 啦").is_some(), "full-width letters are folded first");
         assert!(dialect_word("哎呀 真的假的 啦 咯").is_none());
     }
 }

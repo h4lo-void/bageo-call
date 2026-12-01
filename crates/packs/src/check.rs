@@ -359,7 +359,7 @@ fn word_list(out: &mut Vec<Issue>, file: &str, field: &str, words: &[String], la
         if !zh {
             continue;
         }
-        if !ascii_ok && s.chars().any(|c| c.is_ascii_alphabetic()) {
+        if !ascii_ok && crate::util::fold(s).chars().any(|c| c.is_ascii_alphabetic()) {
             push(out, file, &f, rule::SCRIPT, format!("\"{s}\" has Latin letters; a Chinese phrase is written in Chinese only (a brand goes in lexicon.use)"));
         } else if !ascii_ok && s.is_ascii() {
             push(out, file, &f, rule::SCRIPT, format!("\"{s}\" has no Chinese in it"));
