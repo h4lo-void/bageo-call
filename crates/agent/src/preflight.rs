@@ -512,9 +512,48 @@ fn ampm_after(c: &[char], at: usize) -> (Option<Marker>, usize) {
     }
 }
 
+/// Countries whose whole phone numbers are seven digits long (Mauritius, the
+/// Maldives, Brunei, Iceland, the Pacific islands): there "212 3456" is a number.
+const SEVEN_DIGIT_COUNTRIES: &[&str] = &[
+    "mu", "mv", "bn", "fj", "to", "ws", "sb", "vu", "pg", "sc", "gy", "sr", "bz", "pa", "is", "ki", "nr", "tv", "fm", "mh", "pw", "ck", "nu", "ee",
+    "cv", "km", "st", "gm", "tl", "aw", "cw", "li", "lr",
+];
+
+/// The place called writes whole numbers of seven digits ([SEVEN_DIGIT_COUNTRIES]).
+fn seven_digit_place(region: Option<&crate::place_habits::Region>) -> bool {
+    region.is_some_and(|r| r.countries.iter().any(|c| SEVEN_DIGIT_COUNTRIES.contains(&c.as_str())))
+}
+
+/// Words that say a phone number follows ("tel", "teléfono", "電話").
+const PHONE_LEADS: &[&str] = &[
+    "phone", "tel", "tél", "telef", "teléf", "téléph", "mobile", "mob", "cell", "móvil", "movil", "celular", "whatsapp", "handy", "number", "número",
+    "numero", "nummer", "fone", "telemóvel", "contact", "contato", "contacto", "portable", "nombor", "telepon", "hp", "ph", "電話", "手機", "手机",
+    "號碼", "号码", "携帯", "전화", "휴대폰", "연락처",
+];
+/// Words that make the digits after them a code, not a number to call ("código 123-4567").
+const CODE_LEADS: &[&str] = &[
+    "code", "código", "codigo", "ref", "reference", "référence", "referencia", "referência", "order", "pedido", "commande", "bestell", "buchung",
+    "booking", "reserva", "réservation", "confirmation", "confirmación", "kode", "編號", "编号", "單號", "单号", "代碼", "代码", "訂單", "订单", "予約番号",
+    "注文番号", "예약번호", "주문번호",
+];
+
+/// Seven digits written 3-4 at `i` are a phone number: a word of a phone
+/// comes before them, or the place called has numbers that long; never right
+/// after a word of a code ("código 123-4567").
+fn seven_digits_call(c: &[char], i: usize, seven_place: bool) -> bool {
+    let before: String = c[i.saturating_sub(40)..i].iter().collect();
+    let near: Vec<&str> = before.split(|ch: char| !ch.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let last: String = near[near.len().saturating_sub(3)..].join(" ");
+    if CODE_LEADS.iter().any(|w| last.contains(w)) {
+        return false;
+    }
+    seven_place || PHONE_LEADS.iter().any(|w| if w.chars().count() <= 3 { has_word(&before, w) } else { before.contains(w) })
+}
+
 /// The longest stretch of the words that reads as a phone number (8 to 15
-/// digits, joined by spaces, dashes, brackets or the Japanese の; not a written date).
-fn has_phone(c: &[char]) -> bool {
+/// digits, or 7 written 3-4 where they make one ([seven_digits_call]), joined
+/// by spaces, dashes, brackets or the Japanese の; not a written date).
+fn phone_in(c: &[char], seven_place: bool) -> bool {
     let mut i = 0;
     while i < c.len() {
         if !(digit_of(c[i]).is_some() || c[i] == '+') {
@@ -538,7 +577,9 @@ fn has_phone(c: &[char]) -> bool {
         }
         let digits: usize = groups.iter().sum();
         let date = matches!(groups.as_slice(), [4, 2, 2] | [2, 2, 4]);
-        if (8..=15).contains(&digits) && !date {
+        // Seven digits written 3-4 are a whole number where numbers are that long
+        // (Mauritius, the Maldives, Brunei, the Pacific islands: "212 3456").
+        if ((8..=15).contains(&digits) && !date) || (groups == [3, 4] && seven_digits_call(c, i, seven_place)) {
             return true;
         }
         i = j.max(i + 1);
@@ -573,7 +614,7 @@ const PARTY_WORDS: &[&str] = &[
 /// 4", "party of 2", "somos 6", "wir sind 6"; "me + 3" is read apart).
 const PARTY_LEADS: &[&[&str]] = &[
     &["for"], &["party", "of"], &["group", "of"], &["just"], &["only"], &["we", "are"], &["we're"], &["para"], &["grupo", "de"], &["somos"],
-    &["pour"], &["sommes"], &["für"], &["sind"], &["são"],
+    &["pour"], &["sommes"], &["serons"], &["für"], &["sind"], &["são"], &["family", "of"],
     &["untuk"], &["per"], &["per", "a"], &["som"], &["voor"], &["fir"], &["sinn"], &["siamo"], &["siamo", "in"], &["somos", "em"],
     &["gruppo", "di"], &["grup", "de"], &["grupp", "vun"], &["gruppe", "von"], &["gruppe", "mit"], &["groep", "van"], &["groupe", "de"],
 ];
@@ -736,11 +777,32 @@ fn party_led(c: &[char], spans: &[(usize, usize)], words: &[String], k: usize) -
     PARTY_LEADS.iter().any(|lead| {
         k >= lead.len()
             && lead.iter().enumerate().all(|(j, l)| words[k - lead.len() + j] == *l)
-            // "2-for-1" is a deal, and "Set B for 2" is food for two.
+            // "2-for-1" and "2 for 1" are a deal, and "Set B for 2" is food for two.
             && c[spans[k - 1].1..start].iter().all(|x| *x == ' ')
+            && !(k > lead.len() && deal_count(c, spans, words, k - lead.len() - 1))
             && !words[k.saturating_sub(lead.len() + 2)..k - lead.len()].iter().any(|w| FOR_TWO_THINGS.contains(&w.as_str()))
     })
         || (k > 0 && words[k - 1] == "me" && c[spans[k - 1].1..start].contains(&'+'))
+}
+
+/// Whether the word `d`, right before a party lead, is the first number of a
+/// deal ("2 for 1", "buy 3 for 2"): a count on its own, not the minutes of a
+/// time ("19:00 for 4", "19.00 for 4"), nor an hour ("at 7 for 4", "7 pm for 4").
+fn deal_count(c: &[char], spans: &[(usize, usize)], words: &[String], d: usize) -> bool {
+    // Not the minutes after an hour word ("19 h 30", "19 Uhr 30"), a table or room
+    // number ("table 2 for 4"), or part of a date or range ("12/05 for 4").
+    const NOT_A_DEAL_AFTER: &[&str] = &[
+        "h", "uhr", "giờ", "heure", "heures", "hr", "hrs", "table", "tisch", "mesa", "tavolo", "tafel", "stolik", "masa", "room", "zimmer", "no",
+        "nr", "number", "numéro", "número", "numero",
+    ];
+    let (start, end) = spans[d];
+    words[d].chars().all(|x| x.is_ascii_digit())
+        && words[d].len() <= 2
+        && !(start > 0 && matches!(c[start - 1], ':' | '：' | '.' | 'h' | 'H' | '/' | '／' | '-'))
+        && !(d > 0 && NOT_A_DEAL_AFTER.contains(&words[d - 1].as_str()))
+        && !after_at_word(c, start)
+        && ampm_after(c, end).1 == end
+        && hour_unit_end(c, end).is_none()
 }
 
 /// Whether the number at word `k` is read as the number of people because of
@@ -755,8 +817,23 @@ fn led_as_people(c: &[char], spans: &[(usize, usize)], words: &[String], k: usiz
         None => true,
         Some((s, _)) => c[end..*s].iter().any(|x| ",;.!?()（）、，".contains(*x)),
     };
-    breaks || words.get(k + 1).is_some_and(|n| AFTER_LEAD.contains(&n.as_str()))
+    // "table for 4 in Lekki", "mesa para 4 em Malabo"; not "for 10 in the morning".
+    const DAY_PARTS: &[&str] = &["morning", "afternoon", "evening", "night", "mañana", "tarde", "noche", "manhã", "noite", "matin", "soir"];
+    let in_a_place = words.get(k + 1).is_some_and(|n| ["in", "en", "em"].contains(&n.as_str()))
+        && !words[(k + 2).min(words.len())..(k + 4).min(words.len())].iter().any(|w| DAY_PARTS.contains(&w.as_str()));
+    // After "a family of", "party of", "grupo de" the number is people whatever
+    // follows ("a family of five in the evening"), unless it is how long.
+    const HOW_LONG: &[&str] = &["hours", "hour", "hrs", "minutes", "mins", "min", "days", "weeks", "horas", "heures", "stunden", "minutos", "minuten"];
+    let group = k >= 2
+        && GROUP_WORDS.contains(&words[k - 2].as_str())
+        && ["of", "de", "di", "vun", "von", "mit", "van"].contains(&words[k - 1].as_str())
+        && words.get(k + 1).is_none_or(|n| !HOW_LONG.contains(&n.as_str()));
+    breaks || in_a_place || group || words.get(k + 1).is_some_and(|n| AFTER_LEAD.contains(&n.as_str()))
 }
+
+/// The first words of the leads that say a group ("party of", "family of",
+/// "grupo de"): no time ever follows them.
+const GROUP_WORDS: &[&str] = &["party", "group", "family", "grupo", "gruppo", "grup", "grupp", "gruppe", "groep", "groupe"];
 
 /// The number starting at `i` is read as the number of people ([led_as_people]):
 /// "table for 4 tonight" asks for four people, not for four o'clock. "For 10 in
@@ -792,7 +869,7 @@ pub fn names_party(text: &str) -> bool {
 /// The words name a day: a day in words (tomorrow, a weekday, a month) or in
 /// numbers ("11月25號", "25/11", "am 25.11.").
 fn has_date(low: &str, c: &[char]) -> bool {
-    if contains_any(low, DAY_WORDS) || contains_any(low, &["hoy", "demà", "avui"]) || has_any_word(low, &["muer", "tmr", "tmrw", "gaur"]) {
+    if contains_any(low, DAY_WORDS) || contains_any(low, &["hoy", "demà", "avui"]) || has_any_word(low, &["muer", "tmr", "tmrw", "tmw", "gaur"]) {
         return true;
     }
     let words: Vec<&str> = low.split(|ch: char| !ch.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
@@ -869,7 +946,7 @@ const DAY_WORDS: &[&str] = &[
 /// Months that are also other words or names ("may", "mai", "June", "Julia"): only next to a number.
 const SHORT_MONTHS: &[&str] = &[
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "mayo", "mai", "mei", "mars", "juin", "dic", "dez",
-    "april", "june", "july", "august", "juni", "juli",
+    "april", "june", "july", "august", "juni", "juli", "march",
 ];
 
 /// Hours written in words, 1 to 12, in the languages owners write ("half
@@ -931,6 +1008,20 @@ fn worded_clock(low: &str) -> bool {
             }) {
                 return true;
             }
+            // "eight in the evening", "huit heures du soir", "ocho de la noche"; not
+            // "a table for two in the evening", "a family of five in the evening" (people) or
+            // "once in the morning".
+            const NOT_ALONE: [&str; 14] = ["un", "une", "uno", "una", "um", "uma", "ein", "eins", "een", "eis", "set", "sis", "nou", "once"];
+            let for_people = (i > 0 && ["for", "pour", "para", "für", "per", "voor"].contains(&words[i - 1]))
+                || (i > 1 && GROUP_WORDS.contains(&words[i - 2]) && ["of", "de", "di", "vun", "von", "mit", "van"].contains(&words[i - 1]));
+            if !for_people && !NOT_ALONE.contains(&words[i]) {
+                let skip = usize::from(words.get(i + 1).is_some_and(|w| ["heures", "heure"].contains(w)));
+                let rest = words[(i + 1 + skip).min(words.len())..].join(" ");
+                let tonight = rest.starts_with("tonight") || rest.starts_with("ce soir");
+                if !tonight && marker_after(&rest.chars().collect::<Vec<char>>(), 0).is_some() {
+                    return true;
+                }
+            }
         }
     }
     false
@@ -985,7 +1076,12 @@ pub fn names_date(text: &str) -> bool {
 
 /// The words hold a phone number.
 pub fn names_phone(text: &str) -> bool {
-    has_phone(&fold(text).chars().collect::<Vec<char>>())
+    names_phone_in(text, None)
+}
+
+/// [names_phone] for a call to `region`.
+pub fn names_phone_in(text: &str, region: Option<&crate::place_habits::Region>) -> bool {
+    phone_in(&fold(text).chars().collect::<Vec<char>>(), seven_digit_place(region))
 }
 
 /// Titles and family words before a name ("Mr Tan", "Mme Bernard", "familia Gómez").
@@ -993,6 +1089,15 @@ const NAME_TITLES: &[&str] = &[
     "mr", "mr.", "mrs", "mrs.", "ms", "ms.", "miss", "m.", "mme", "mlle", "herr", "frau", "mag.", "dr.", "sr.", "sra.", "señor", "señora", "senhor",
     "senhora", "family", "familia", "família", "famille", "familie", "famill",
 ];
+/// A title before a name ([NAME_TITLES]); not "a family of five", "familia de 4" (people).
+fn titled_name(low: &str) -> bool {
+    let words: Vec<&str> = low.split(|ch: char| !(ch.is_alphanumeric() || ch == '.')).filter(|w| !w.is_empty()).collect();
+    let count = |w: &str| NUMBER_WORDS.contains(&w) || w.chars().all(|x| x.is_ascii_digit());
+    let people = |i: usize| words.get(i + 1).is_some_and(|n| ["of", "de", "da", "do", "von", "van"].contains(n)) && words.get(i + 2).is_some_and(|n| count(n));
+    let titles: Vec<usize> = (0..words.len()).filter(|i| NAME_TITLES.contains(&words[*i])).collect();
+    has_any_word(low, NAME_TITLES) && (titles.is_empty() || titles.iter().any(|i| !people(*i)))
+}
+
 /// Common Chinese family names that start few other words.
 const SURNAMES: &str = "王李張张劉刘陳陈楊杨黃黄趙赵吳吴徐孫孙朱胡郭林羅罗鄭郑梁謝谢宋唐韓韩馮冯鄧邓曹彭曾蕭萧董袁潘蔣蒋蔡杜葉叶蘇苏魏呂吕丁沈姚盧卢姜崔鍾钟譚谭陸陆汪范廖賈贾韋韦鄒邹孟熊秦邱尹薛侯陶賀贺顧顾郝龔龚邵錢钱嚴严戴湯汤";
 /// Common Korean family names that start few other words.
@@ -1006,6 +1111,10 @@ const NOT_NAMES: &[&str] = &[
     "reservierung", "zimmer", "mesa", "reserva", "reservar", "réserver", "réservation", "bitte", "hallo", "hi", "hello", "bonjour", "hola", "olá", "oi",
     "ask", "tell", "order", "get", "make", "can", "could", "would", "dear", "thanks", "thank", "airport", "station", "street", "road", "main", "bank",
     "holiday", "day", "good", "dinner", "lunch", "pizza", "café", "cafe", "bar", "grill",
+    // Feasts and occasions ("Reservation for Halloween", "mesa para Navidad").
+    "halloween", "christmas", "xmas", "easter", "thanksgiving", "valentine's", "valentines", "diwali", "eid", "ramadan", "hanukkah", "passover",
+    "birthday", "anniversary", "navidad", "nochebuena", "nochevieja", "pascua", "noël", "pâques", "réveillon", "weihnachten", "ostern", "silvester",
+    "natal", "páscoa", "carnaval", "carnival", "reveillon",
 ];
 /// Words before a place's name, not a person's ("at Luigi's Pizza").
 const PLACE_LEADS: &[&str] =
@@ -1054,16 +1163,26 @@ fn titled(w: &str) -> bool {
         && !DAY_WORDS.contains(&w.to_lowercase().as_str())
 }
 
-/// A first and last name written in Latin letters ("Alex Taylor", "Sofie Van den Berg").
+/// Small words inside a family name ("Amina dos Santos", "Ana da Silva").
+const NAME_PARTICLES: &[&str] = &["da", "das", "de", "del", "der", "di", "do", "dos", "du", "van", "von"];
+
+/// A first and last name written in Latin letters ("Alex Taylor", "Sofie Van
+/// den Berg", "Amina dos Santos"), or a booking for a named person ("booking
+/// for Otieno").
 fn latin_name(text: &str) -> bool {
     let words: Vec<&str> = text.split(name_gap).filter(|w| !w.is_empty()).collect();
-    words.windows(2).enumerate().any(|(i, p)| titled(p[0]) && titled(p[1]) && !(i > 0 && PLACE_LEADS.contains(&words[i - 1].to_lowercase().as_str())))
+    let place_led = |i: usize| i > 0 && PLACE_LEADS.contains(&words[i - 1].to_lowercase().as_str());
+    words.windows(2).enumerate().any(|(i, p)| titled(p[0]) && titled(p[1]) && !place_led(i))
+        || words.windows(3).enumerate().any(|(i, p)| titled(p[0]) && NAME_PARTICLES.contains(&p[1]) && titled(p[2]) && !place_led(i))
+        || words.windows(3).any(|p| {
+            ["booking", "reservation", "booked"].contains(&p[0].to_lowercase().as_str()) && p[1].eq_ignore_ascii_case("for") && titled(p[2]) && !p[2].ends_with("'s")
+        })
 }
 
 /// The words give a name to book under, in any way owners write one.
 fn name_in(text: &str, low: &str) -> bool {
     contains_any(low, NAME_WORDS)
-        || has_any_word(low, NAME_TITLES)
+        || titled_name(low)
         || text.split(name_gap).any(|t| chinese_name(t) || korean_name(t) || japanese_name(t))
         || latin_name(text)
 }
@@ -1309,10 +1428,16 @@ const PLACE_WORDS: [(&str, &[&str]); 9] = [
 /// A pet named (only when nothing else names the kind: "a table, pets welcome?" is a table).
 const PET_WORDS: &[&str] = &["寵物", "宠物", "pet", "pets", "ペット", "애견", "반려견", "펫", "mascota", "mascotas", "cachorro"];
 
-/// The kind of call, the kind of business, and whether only a word of
-/// asking named it (the model should look). In this order: a change, the
-/// kinds of [PLACE_WORDS], the word lists of a table, an order and an
-/// appointment, then the words owners use in every region of the data
+/// The languages of the data's words ([crate::place_habits::Writing]) this
+/// look reads a request in: the console's, Chinese in any of its written forms.
+/// A request named only by words of another language goes to the model.
+pub const LOOK_LANGS: [&str; 10] = ["en", "cmn", "yue-written", "nan-written", "ja", "ko", "es", "fr", "de", "pt"];
+
+/// The kind of call, the kind of business, and whether the look cannot vouch
+/// for it (the model should look): only a word of asking named it, or words
+/// of a language it does not read ([LOOK_LANGS]) did. In this order: a
+/// change, the kinds of [PLACE_WORDS], the word lists of a table, an order and
+/// an appointment, then the words owners use in every region of the data
 /// ([crate::place_habits::lexicon]). A room booked is a hotel's and a court
 /// an activity's: [PLACE_WORDS] read them first.
 fn read_type(low: &str, c: &[char]) -> (Kind, &'static str, bool) {
@@ -1328,19 +1453,54 @@ fn read_type(low: &str, c: &[char]) -> (Kind, &'static str, bool) {
     }
     let lx = crate::place_habits::lexicon();
     let said = |words: &[String]| words.iter().any(|w| has_word(low, w));
+    // Words of another language said ("reserve meza" is Swahili, though "reserve" alone is English).
+    let other = || other_language_said(low);
     if said(&lx.change) {
-        (Kind::Change, "change", false)
+        (Kind::Change, "change", other())
     } else if said(&lx.booking) {
-        (Kind::Restaurant, "restaurant", false)
+        (Kind::Restaurant, "restaurant", other())
     } else if said(&lx.appointment) {
-        (Kind::Appointment, place_of(low, Kind::Appointment), false)
+        (Kind::Appointment, place_of(low, Kind::Appointment), other())
     } else if said(&lx.order) {
-        (Kind::Order, "takeout", false)
+        (Kind::Order, "takeout", other())
     } else if has_any_word(low, PET_WORDS) {
         (Kind::Appointment, "pet", false)
     } else {
         (Kind::Contact, "contact", said(&lx.inquiry))
     }
+}
+
+/// Words owners use only in a language this look does not read
+/// ([crate::place_habits::Lexicon::other_language]) are in the request.
+fn other_language_said(low: &str) -> bool {
+    other_language_words().iter().any(|w| has_word(low, w))
+}
+
+/// [crate::place_habits::Lexicon::other_language] without the phrases the look
+/// reads itself: a phrase whose every word is, starts or is started by a word
+/// of the lists above ("booking", "bestellen", "consult", "postpone appointment")
+/// is English, German or another read language, however the data files it.
+fn other_language_words() -> &'static Vec<String> {
+    static W: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    W.get_or_init(|| {
+        let lists = [BOOK_WORDS, ORDER_WORDS, APPOINTMENT_WORDS, CHANGE_WORDS, RESTAURANT_WORDS, EATING_WORDS, SERVICE_WORDS];
+        let read: Vec<&str> = lists.iter().flat_map(|l| l.iter()).map(|w| w.trim()).filter(|w| w.chars().count() >= 4).collect();
+        let read_word = |t: &str| t.chars().count() >= 4 && read.iter().any(|r| r == &t || r.starts_with(t) || t.starts_with(r));
+        crate::place_habits::lexicon()
+            .other_language
+            .iter()
+            .filter(|p| !read.iter().any(|r| r.contains(' ') && p.as_str() == *r) && !p.split_whitespace().all(read_word))
+            .cloned()
+            .collect()
+    })
+}
+
+/// The look's own word lists name a kind of call ([read_type] without the data's words).
+#[cfg(test)]
+pub fn own_words_name_a_kind(task: &str) -> bool {
+    let low = fold(task);
+    let c: Vec<char> = low.chars().collect();
+    contains_any(&low, CHANGE_WORDS) || PLACE_WORDS.iter().any(|(_, w)| has_any_word(&low, w)) || classify_words(&low, &c) != Kind::Contact
 }
 
 /// Words of a doctor's, a hairdresser's and a repair appointment: which kind
@@ -1423,7 +1583,7 @@ pub fn local_with(task: &str, known: &Known) -> Local {
     let asks_time = contains_any(&low, ASKS_TIME_WORDS);
     // A time needs a time of day; a day alone still asks it.
     let time_ok = !clocks.is_empty() || asks_time || clock_in_for(&low, &c, kind);
-    let phone = has_phone(&c);
+    let phone = phone_in(&c, seven_digit_place(known.region));
     let name = name_in(task, &low);
     let mut miss: Vec<&'static str> = Vec::new();
     let mut unread = false;
@@ -1504,7 +1664,13 @@ pub fn local_with(task: &str, known: &Known) -> Local {
     }
     miss.truncate(MISSING_MAX);
     let has_digit = c.iter().any(|ch| digit_of(*ch).is_some());
-    let unsure = (kind == Kind::Contact && place == "contact" && (vague || foreign_script(&low) || (has_digit && c.len() >= 24)))
+    // A kind named only in another language, or words of a language this look does not
+    // read anywhere in the request (another script, words owners use only there),
+    // whatever named the kind: what it finds missing is no reading.
+    let foreign = !miss.is_empty() && (foreign_script(&low) || other_language_said(&low));
+    let unsure = (vague && kind != Kind::Contact)
+        || foreign
+        || (kind == Kind::Contact && place == "contact" && (vague || foreign_script(&low) || (has_digit && c.len() >= 24)))
         || (unread && miss.is_empty());
     Local { kind, place, missing: miss, unsure }
 }
@@ -1543,6 +1709,10 @@ pub struct Verdict {
     /// What the owner may add though the call goes without it
     /// ([crate::place_habits::nice_to_have]); only with questions or a reminder.
     pub optional: Vec<&'static str>,
+    /// The local look could not read the words and the model did not answer
+    /// (no key, too late, an error): nothing was checked, so nothing is asked,
+    /// and the owner confirms the call on the reminder ([Verdict::remind]).
+    pub unverified: bool,
 }
 
 /// What the model answered.
@@ -1665,7 +1835,9 @@ fn since_ms(t0: Instant) -> f64 {
 /// reads with nothing missing goes ahead at once. One where it finds
 /// something missing, or cannot read, asks the model, which has `limit` in
 /// all and knows where the number is and what Bageo knows: later than that
-/// (or any error) the local questions stand (none for words it cannot read).
+/// (or any error) the local questions stand. Words it cannot read and no
+/// answer (no key either): nothing is asked, the verdict is
+/// [Verdict::unverified] and the owner confirms the call first.
 /// A request with nothing missing to a kind of place worth a reminder asks
 /// the model too when the owner reads neither Chinese (the notes are written
 /// in Chinese): the model words the note. No key: the local look stands.
@@ -1676,8 +1848,16 @@ pub async fn check(http: &Client, base: &str, key: &str, task: &str, known: &Kno
     let ladder = ladder_of(task, l.kind);
     let settled = !l.unsure && l.missing.is_empty();
     let words_wanted = settled && !matches!(lang, Lang::ZhTw | Lang::ZhCn) && crate::place_habits::worth_a_reminder(known.region, l.place);
+    let unchecked = |l: Local, ladder: Vec<String>, source: &'static str| {
+        let missing = if l.unsure { Vec::new() } else { l.missing };
+        let mut v = verdict(task, known, lang, (l.kind, l.place, missing), ladder, "", source, t0);
+        if l.unsure {
+            unverified(&mut v, lang);
+        }
+        v
+    };
     if (settled && !words_wanted) || key.trim().is_empty() {
-        return verdict(task, known, lang, (l.kind, l.place, l.missing), ladder, "", "local", t0);
+        return unchecked(l, ladder, "local");
     }
     match tokio::time::timeout(limit, ask_model(http, base, key, task, &l, known, lang)).await {
         Ok(Some(a)) => {
@@ -1685,10 +1865,28 @@ pub async fn check(http: &Client, base: &str, key: &str, task: &str, known: &Kno
             let ladder = if kind == l.kind { ladder } else { ladder_of(task, kind) };
             verdict(task, known, lang, (kind, a.place, a.missing), ladder, &a.note, "model", t0)
         }
-        _ => {
-            let missing = if l.unsure { Vec::new() } else { l.missing };
-            verdict(task, known, lang, (l.kind, l.place, missing), ladder, "", "timeout", t0)
-        }
+        _ => unchecked(l, ladder, "timeout"),
+    }
+}
+
+/// Nothing could be checked: no questions, and a reminder that says so (with
+/// the local note of such places there, when there is one).
+fn unverified(v: &mut Verdict, lang: Lang) {
+    v.unverified = true;
+    v.remind = true;
+    let line = UNCHECKED[lang_index(lang)];
+    v.note = if v.note.is_empty() { line.to_string() } else { format!("{line} {}", v.note) };
+}
+
+/// For a chat's confirmation card, where the model is not asked: the local
+/// questions, none when the look cannot read the words (the card's note says
+/// so, [local_note]).
+pub fn chat_gaps(task: &str, known: &Known) -> Vec<&'static str> {
+    let l = local_with(task, known);
+    if l.unsure {
+        Vec::new()
+    } else {
+        l.missing
     }
 }
 
@@ -1710,7 +1908,7 @@ fn verdict(
     let card = remind || !missing.is_empty();
     let note = if card { note_for(lang, known.region, place, model_note) } else { String::new() };
     let optional = if card { optional_for(task, known, place, &missing, &ladder) } else { Vec::new() };
-    Verdict { kind, place: place.to_string(), missing, ladder, note, source, ms: since_ms(t0), remind, optional }
+    Verdict { kind, place: place.to_string(), missing, ladder, note, source, ms: since_ms(t0), remind, optional, unverified: false }
 }
 
 /// The local note of a kind of call there in the owner's language: the data's
@@ -1742,12 +1940,13 @@ fn note_for(lang: Lang, region: Option<&crate::place_habits::Region>, place: &st
 fn optional_for(task: &str, known: &Known, place: &str, missing: &[&str], ladder: &[String]) -> Vec<&'static str> {
     let low = fold(task);
     let c: Vec<char> = low.chars().collect();
+    let phone = phone_in(&c, seven_digit_place(known.region));
     let given = |k: &str| match k {
         "time" => clock_in(&low, &c) || contains_any(&low, ASKS_TIME_WORDS),
         "party" | "guests" => has_party(&low, &c),
-        "phone" => has_phone(&c),
+        "phone" => phone,
         "name" => name_in(task, &low),
-        "contact" => has_phone(&c) || name_in(task, &low),
+        "contact" => phone || name_in(task, &low),
         "backup" => ladder.len() >= 2 || contains_any(&low, BACKUP_WORDS),
         "spec" => has_qty(&low, &c),
         "question" => true,
@@ -1765,15 +1964,17 @@ fn optional_for(task: &str, known: &Known, place: &str, missing: &[&str], ladder
 /// For a call from a chat, where the model is not asked: the local note (in
 /// the owner's language, [note_for]) with the head the console shows, when
 /// the card has questions or the kind of place is worth a reminder; else "".
+/// Words it cannot read: that nothing was checked comes first.
 pub fn local_note(lang: Lang, task: &str, known: &Known) -> String {
     let l = local_with(task, known);
-    if l.missing.is_empty() && !crate::place_habits::worth_a_reminder(known.region, l.place) {
-        return String::new();
-    }
-    let note = note_for(lang, known.region, l.place, "");
-    if note.is_empty() {
-        return note;
-    }
+    let worth = !l.missing.is_empty() || crate::place_habits::worth_a_reminder(known.region, l.place);
+    let note = if worth { note_for(lang, known.region, l.place, "") } else { String::new() };
+    let note = match (l.unsure, note.is_empty()) {
+        (true, true) => UNCHECKED[lang_index(lang)].to_string(),
+        (true, false) => format!("{} {note}", UNCHECKED[lang_index(lang)]),
+        (false, true) => return note,
+        (false, false) => note,
+    };
     format!("{} {note}", NOTE_HEAD[lang_index(lang)])
 }
 
@@ -1802,6 +2003,18 @@ const OWNER_ID: [&str; 9] = [
     "On peut vous demander des informations d'identité (pièce d'identité, date de naissance) ; l'IA ne les donnera pas.",
     "Sie fragen vielleicht nach Ausweisdaten (Ausweisnummer, Geburtsdatum); die KI gibt sie nicht heraus.",
     "Podem pedir seus dados de identidade (como documento ou data de nascimento); a IA não vai informar.",
+];
+/// The words could not be checked for what the call needs ([Verdict::unverified]).
+const UNCHECKED: [&str; 9] = [
+    "這次沒辦法先檢查交辦有沒有缺資料。請再看一次，確定寫清楚了再撥。",
+    "这次没办法先检查交办有没有缺资料。请再看一次，确定写清楚了再拨。",
+    "Bageo couldn't check this errand for missing details. Read it once more, then call.",
+    "依頼に足りない情報があるか確認できませんでした。もう一度見直してから発信してください。",
+    "부탁에 빠진 정보가 있는지 확인하지 못했어요. 한 번 더 확인한 뒤 전화하세요.",
+    "Bageo no pudo comprobar si al encargo le faltan datos. Revísalo una vez más y luego llama.",
+    "Bageo n'a pas pu vérifier s'il manque des infos à la demande. Relis-la, puis appelle.",
+    "Bageo konnte nicht prüfen, ob dem Auftrag Angaben fehlen. Lies ihn noch einmal durch und ruf dann an.",
+    "O Bageo não conseguiu verificar se faltam dados no pedido. Revise mais uma vez e depois ligue.",
 ];
 
 // ---------------------------------------------------------------- the words of questions
@@ -2261,20 +2474,22 @@ mod tests {
         let base = stand_in(200, 700, gemini_json(r#"{"type":"restaurant","missing":["party"]}"#)).await;
         let t0 = Instant::now();
         let v = check(&Client::new(), &base, "key", RU, &Known::default(), Lang::En, Duration::from_millis(120)).await;
-        assert_eq!((v.source, v.missing.is_empty()), ("timeout", true));
+        // Nothing asked, and the owner confirms first: nothing was checked.
+        assert_eq!((v.source, v.missing.is_empty(), v.unverified, v.remind), ("timeout", true, true, true));
+        assert!(v.note.starts_with(UNCHECKED[lang_index(Lang::En)]), "{}", v.note);
         assert!(t0.elapsed() < Duration::from_millis(500), "{:?}", t0.elapsed());
         assert!(v.ms >= 100.0 && v.ms < 500.0, "{}", v.ms);
     }
 
     #[tokio::test]
-    async fn a_model_error_or_nonsense_also_lets_the_call_go_ahead() {
+    async fn a_model_error_or_nonsense_is_no_check_and_the_owner_confirms() {
         for (status, body) in [(500, "{}".to_string()), (200, "not json".to_string()), (200, gemini_json("no object here"))] {
             let base = stand_in(status, 5, body).await;
             let v = check(&Client::new(), &base, "key", RU, &Known::default(), Lang::En, MODEL_TIMEOUT).await;
-            assert_eq!((v.source, v.missing.is_empty()), ("timeout", true), "{status}");
+            assert_eq!((v.source, v.missing.is_empty(), v.unverified, v.remind), ("timeout", true, true, true), "{status}");
         }
         let gone = check(&Client::new(), "http://127.0.0.1:1", "key", RU, &Known::default(), Lang::En, MODEL_TIMEOUT).await;
-        assert_eq!((gone.source, gone.missing.is_empty()), ("timeout", true));
+        assert_eq!((gone.source, gone.missing.is_empty(), gone.unverified, gone.remind), ("timeout", true, true, true));
     }
 
     #[tokio::test]
@@ -2287,9 +2502,12 @@ mod tests {
             let most = if source == "local" { 50.0 } else { MODEL_TIMEOUT.as_millis() as f64 + 500.0 };
             assert!(v.ms < most, "{}", v.ms);
         }
-        // Unreadable words and no key: the local look stands.
+        // Unreadable words and no key: nothing checked, the owner confirms first.
         let v = check(&Client::new(), "http://127.0.0.1:1", " ", RU, &Known::default(), Lang::En, MODEL_TIMEOUT).await;
-        assert_eq!(v.source, "local");
+        assert_eq!((v.source, v.missing.is_empty(), v.unverified, v.remind), ("local", true, true, true));
+        // Readable words with gaps are checked by the look itself: not unverified.
+        let v = check(&Client::new(), "http://127.0.0.1:1", " ", "訂餐廳 7 點半，不行就 8 點半", &Known::default(), Lang::ZhTw, MODEL_TIMEOUT).await;
+        assert!(!v.unverified);
     }
 
     #[test]
@@ -2328,6 +2546,7 @@ mod tests {
                 assert!(!question(lang, key).is_empty(), "{lang:?} {key}");
             }
             assert!(!NOTE_HEAD[lang_index(lang)].is_empty() && !SELDOM_BY_PHONE[lang_index(lang)].is_empty() && !OWNER_ID[lang_index(lang)].is_empty());
+            assert!(!UNCHECKED[lang_index(lang)].is_empty());
             let card = card_text(lang, &["party", "phone", "name", "time"]);
             assert_eq!(card.lines().count(), 5, "{lang:?}: head, three questions, tail");
         }
@@ -2625,7 +2844,10 @@ mod tests {
         let l = local_with(task, &known);
         assert_eq!(l.missing, ["party", "phone", "name"]);
         let body = request_body(task, &l, &known, Lang::Es).to_string();
-        assert!(body.contains("the United States (us)") && body.contains("restaurant: needs time,party,name,phone"), "{body}");
+        let us = known.region.unwrap();
+        assert!(us.region_name == "the United States" && us.countries.first().is_some_and(|c| c == "us"), "{us:?}");
+        let place = format!("The number called is in {} ({}).", us.region_name, us.countries.join(", "));
+        assert!(body.contains(&place) && body.contains("restaurant: needs time,party,name,phone"), "{body}");
         assert!(body.contains("type=restaurant and missing=party,phone,name") && body.contains("Write the note in Spanish"), "{body}");
         // The model reads a party the local look missed: nothing to ask.
         let base = stand_in(200, 10, gemini_json(r#"{"type":"restaurant","missing":[],"note":""}"#)).await;
@@ -2772,6 +2994,149 @@ mod tests {
             let c: Vec<char> = low.chars().collect();
             assert_eq!(mentions_kids(&low, &c), kids, "{task}");
         }
+    }
+
+    /// "19:00 for 4": the 00 is the time's minutes, not the first number of a
+    /// deal ("2 for 1"), so the 4 stays the party and no 16:00 gets into the
+    /// times the owner gives way to.
+    #[test]
+    fn a_party_right_after_a_time_is_people_and_the_ladder_holds_only_the_times_written() {
+        for (task, lang) in [
+            ("Book a table at 19:00 for 4 tonight, or at 20:00.", Lang::En),
+            ("Réserver une table à 19:00 pour 4 ce soir, sinon à 20:00.", Lang::Fr),
+            ("Reservar una mesa a las 19:00 para 4 esta noche, si no a las 20:00.", Lang::Es),
+            ("Einen Tisch um 19:00 für 4 heute Abend reservieren, sonst um 20:00.", Lang::De),
+            ("Reservar uma mesa às 19.00 para 4 hoje à noite, senão às 20.00.", Lang::Pt),
+            ("今夜19:00に4名で予約、だめなら20:00", Lang::Ja),
+            ("訂今晚 19:00 4 位，不行就 20:00", Lang::ZhTw),
+        ] {
+            assert!(names_party(task), "{task}");
+            assert!(!local(task).missing.contains(&"party"), "{task}: {:?}", local(task).missing);
+            let low = fold(task);
+            assert_eq!(ladder_of(task, classify(&low, &low.chars().collect::<Vec<_>>())), ["19:00", "20:00"], "{task}");
+            let block = prompt_block(task, &[], lang);
+            assert!(block.contains("[NEGOTIATION LADDER] 19:00 > 20:00 (") && !block.contains("16:00"), "{task}: {block}");
+        }
+        // A deal is still no party.
+        for deal in ["2 for 1 pizzas tonight", "Buy 3 for 2 today", "2 pour 1 ce soir", "2-for-1 tonight"] {
+            assert!(!names_party(deal), "{deal}");
+        }
+        // Minutes after an hour word, a date or a table number are no deal either.
+        for task in [
+            "Réserver une table à 19 h 30 pour 4 ce soir, sinon à 20 h.",
+            "Einen Tisch um 19 Uhr 30 für 4 heute Abend reservieren.",
+            "Book a table on 12/05 for 4 tonight at 19:00.",
+            "Book table 2 for 4 tonight at 19:00.",
+        ] {
+            assert!(names_party(task), "{task}");
+            let low = fold(task);
+            assert!(!ladder_of(task, classify(&low, &low.chars().collect::<Vec<_>>())).iter().any(|t| t == "16:00"), "{task}");
+        }
+    }
+
+    /// Words the data files under another language but the look reads itself
+    /// (English, German, Spanish ...) do not make a plain request look unreadable.
+    #[test]
+    fn read_words_filed_under_other_languages_do_not_send_a_plain_request_to_the_model() {
+        for w in ["booking", "bestellen", "consult", "postpone appointment"] {
+            assert!(!other_language_words().iter().any(|p| p == w), "{w}");
+        }
+        for task in [
+            "Booking for 4 at 7 pm",
+            "Pizza bestellen",
+            "Consult with the dentist tomorrow",
+            "Postpone appointment to Friday",
+            "Reservar mesa para 4",
+            "Réserver une table pour 2 demain",
+        ] {
+            assert!(!other_language_said(&fold(task)), "{task}");
+        }
+        // A request really written in an unread language still goes to the model.
+        assert!(other_language_said(&fold("Prenotazione per quattro persone stasera")) || foreign_script(&fold("Забронировать столик")));
+    }
+
+    /// A request named by a core phrase but written partly in a language the
+    /// look cannot read goes to the model; when the model is not there, nothing
+    /// is asked and the owner confirms first, on the console and in a chat alike.
+    #[tokio::test]
+    async fn a_request_mixing_languages_goes_to_the_model_and_unchecked_asks_nothing() {
+        let mixed = [
+            "Book a table à 19:00 для четырёх человек",
+            "Reservar una mesa a las 20:00 для двоих",
+            "Réserver une table à 20h per quattro persone",
+            "Einen Tisch um 19 Uhr reservieren, สำหรับสี่คน",
+            "予約 19時 для четырёх человек",
+        ];
+        for t in mixed {
+            let l = local(t);
+            assert!(l.unsure, "{t}: {l:?}");
+            // A chat's card asks nothing it cannot vouch for, and says nothing was checked.
+            assert!(chat_gaps(t, &Known::default()).is_empty(), "{t}");
+            for lang in [Lang::En, Lang::Es, Lang::Fr, Lang::De, Lang::Ja, Lang::ZhTw] {
+                assert!(local_note(lang, t, &Known::default()).contains(UNCHECKED[lang_index(lang)]), "{t} {lang:?}");
+            }
+        }
+        let task = mixed[0];
+        // The model reads the party: only what it finds missing is asked.
+        let base = stand_in(200, 10, gemini_json(r#"{"type":"restaurant","missing":["phone"],"note":""}"#)).await;
+        let v = check(&Client::new(), &base, "key", task, &Known::default(), Lang::En, MODEL_TIMEOUT).await;
+        assert_eq!((v.source, v.missing.clone(), v.unverified), ("model", vec!["phone"], false));
+        // Too late, or no key: nothing asked, and a reminder the owner confirms.
+        let slow = stand_in(200, 700, gemini_json(r#"{"type":"restaurant","missing":["party"],"note":""}"#)).await;
+        for (base, key, lang) in [(slow.as_str(), "key", Lang::Es), ("http://127.0.0.1:1", " ", Lang::Fr)] {
+            let v = check(&Client::new(), base, key, task, &Known::default(), lang, Duration::from_millis(120)).await;
+            assert_eq!((v.missing.is_empty(), v.unverified, v.remind), (true, true, true), "{key:?}");
+            assert!(v.note.starts_with(UNCHECKED[lang_index(lang)]), "{}", v.note);
+        }
+        // A request the look reads keeps its questions in a chat, with no such line.
+        let plain = "Book a table for 4 tomorrow at 7 pm under Alex";
+        assert_eq!(chat_gaps(plain, &Known::default()), ["phone"]);
+        assert!(!local_note(Lang::En, plain, &Known::default()).contains(UNCHECKED[lang_index(Lang::En)]));
+    }
+
+    /// A reference code is no number to leave, a feast no name to book under,
+    /// and "a family of five in the evening" names the people, not the time.
+    #[test]
+    fn a_code_a_feast_and_a_family_are_read_for_what_they_are() {
+        for t in [
+            "Reservar una mesa para 4 a las 19; código 123-4567",
+            "Réserver une table pour 4 à 19h, référence 123-4567",
+            "Book a table for 4 at 7 pm, booking code 123-4567",
+            "Einen Tisch für 4 um 19 Uhr reservieren, Buchungscode 123-4567",
+            "Reservar uma mesa para 4 às 19h, código 123-4567",
+            "訂位 4 位 19:00，訂單編號 123-4567",
+        ] {
+            assert!(local(t).missing.contains(&"phone"), "{t}: {:?}", local(t).missing);
+        }
+        // Seven digits after a word of a phone, or to a place whose numbers are that long, are one.
+        assert!(!local("Book a table for 4 at 7 pm, phone 212 3456").missing.contains(&"phone"));
+        assert!(!local("Reservar una mesa para 4 a las 19, teléfono 123-4567").missing.contains(&"phone"));
+        let seven = crate::place_habits::regions().iter().find(|r| seven_digit_place(Some(*r))).expect("a region of seven-digit numbers");
+        assert!(names_phone_in("212 3456", Some(seven)) && !names_phone("212 3456"));
+        assert!(!names_phone_in("code 212 3456", Some(seven)));
+        for t in [
+            "Reservation for Halloween, 4 people at 19:00",
+            "Booking for Christmas, 6 people at 8 pm",
+            "Mesa para Navidad, 4 personas a las 21:00",
+            "Réservation pour Noël, 4 personnes à 20h",
+            "Reservierung für Weihnachten, 4 Personen um 19 Uhr",
+            "Reserva para o Natal, 4 pessoas às 20h",
+        ] {
+            assert!(!names_name(t), "{t}");
+            assert!(local(t).missing.contains(&"name"), "{t}: {:?}", local(t).missing);
+        }
+        assert!(names_name("Booking for Otieno, 4 people at 19:00"));
+        for t in [
+            "Book a table for a family of five in the evening",
+            "Book a table for a party of six in the evening",
+            "Reservar una mesa para un grupo de cinco por la noche",
+            "Réserver une table pour un groupe de cinq le soir",
+        ] {
+            let l = local(t);
+            assert!(names_party(t) && !names_clock(t), "{t}");
+            assert!(l.missing.contains(&"time") && !l.missing.contains(&"party"), "{t}: {:?}", l.missing);
+        }
+        assert!(names_name("Mesa para la familia Gómez a las 9"));
     }
 
     #[test]

@@ -2617,8 +2617,11 @@ mod tests {
     ///
     /// 560 before the region fillers ("Occasional fillers" and up to three words); 640 with
     /// them; raised to 876 (640 + 236) so PACK_ROOM fits PROMPT_SUM_MAX = (797, 455)
-    /// from the 341-pair core override measurement (see bageo_packs::check::PROMPT_SUM_MAX).
-    const STYLE_GROWTH_MAX: usize = 876;
+    /// from the 341-pair core override measurement (see bageo_packs::check::PROMPT_SUM_MAX);
+    /// then to 972 (876 + 96): the region's identity line ("You are from …", after
+    /// 610c661) goes in besides the pack's texts, 96 characters with the longest
+    /// name the pack allows (country_profile::identity_max).
+    const STYLE_GROWTH_MAX: usize = 972;
 
     /// Stalling prompts keep the stricter pre-override region growth limit (640),
     /// independent of STYLE_GROWTH_MAX.
@@ -2788,12 +2791,14 @@ mod tests {
     /// The pack's limit on a region's texts ([bageo_packs::check::PROMPT_SUM_MAX]:
     /// delivery + readback + fraud + habits + the longest talk-style cell) keeps
     /// every call's built-in prompt within its budget: for every setting
-    /// language and identity, the prompt without its region part, the headings
-    /// and the most text the limit lets in stay within the smallest 610c661
-    /// line of that language + 400.
+    /// language and identity, the prompt without its region part, the headings,
+    /// the longest identity line a region's name can make and the most text the
+    /// limit lets in stay within the smallest 610c661 line of that language +
+    /// [STYLE_GROWTH_MAX].
     #[test]
     fn the_packs_limit_keeps_every_prompt_within_the_budget() {
         let (n_en, n_zh) = bageo_packs::check::PROMPT_SUM_MAX;
+        let mut short = Vec::new();
         for lang in locale::ALL {
             for assistant in [false, true] {
                 let mut c = ctx(lang, assistant, StallPrompt::ListenFirst);
@@ -2801,12 +2806,16 @@ mod tests {
                 c.carrier_note = true;
                 let base = scope_to_region(&build(&c), lang, Scope::default()).chars().count();
                 let tightest = BASELINE_610C661.iter().filter(|e| e.0 == lang.code() && e.2 == assistant).map(|e| e.3).min().unwrap();
-                let room = tightest + STYLE_GROWTH_MAX - base - crate::country_profile::prompt_overhead(lang);
+                // The region's identity line goes in too, besides the pack's texts.
+                let room = tightest + STYLE_GROWTH_MAX - base - crate::country_profile::prompt_overhead(lang) - crate::country_profile::identity_max(lang);
                 let n = if lang.is_zh() { n_zh } else { n_en };
                 println!("PACK_ROOM lang={} assistant={assistant} base={base} tightest={tightest} room={room} limit={n}", lang.code());
-                assert!(n <= room, "{lang:?} assistant={assistant}: the pack lets in {n}, the budget has room for {room}");
+                if n > room {
+                    short.push(format!("{lang:?} assistant={assistant}: the pack lets in {n}, the budget has room for {room}"));
+                }
             }
         }
+        assert!(short.is_empty(), "{}", short.join("\n"));
     }
 
     /// The parts go in the order the plan gives (local rules, local ways, talk

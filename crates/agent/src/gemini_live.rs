@@ -17209,6 +17209,23 @@ mod opening_language_by_country {
         ("us", &["en", "es"]), ("uy", &["es"]), ("va", &["it"]), ("vc", &["en"]), ("ve", &["es"]), ("vg", &["en"]),
         ("vi", &["en"]), ("vn", &["vi"]), ("wf", &["fr"]), ("xk", &["sq", "sr"]), ("ye", &["ar"]), ("yt", &["fr"]),
         ("za", &["en", "af", "zu", "xh"]),
+        // The countries the data pack's regions took in on 2026-12-01.
+        ("ao", &["pt"]), ("aw", &["nl", "en", "es"]), ("ax", &["sv"]), ("bf", &["fr"]), ("bi", &["rn", "fr", "en"]), ("bj", &["fr"]),
+        ("bn", &["ms", "en"]), ("bq", &["nl", "en", "es"]), ("bt", &["dz", "en"]), ("bv", &["nb"]), ("bw", &["en", "tn"]),
+        ("bz", &["en", "es"]), ("cc", &["en", "ms"]), ("cd", &["fr", "ln", "sw"]), ("cf", &["fr", "sg"]), ("cg", &["fr", "ln"]),
+        ("ci", &["fr"]), ("ck", &["en"]), ("cm", &["fr", "en"]), ("cv", &["pt"]), ("cw", &["nl", "en", "es"]), ("cx", &["en", "zh", "ms"]),
+        ("dj", &["fr", "ar", "so"]), ("eh", &["ar", "es"]), ("er", &["ti", "ar", "en"]), ("fj", &["en", "fj", "hi"]), ("fk", &["en"]),
+        ("fm", &["en"]), ("fo", &["fo", "da"]), ("ga", &["fr"]), ("gh", &["en"]), ("gi", &["en", "es"]), ("gl", &["kl", "da"]),
+        ("gm", &["en"]), ("gn", &["fr"]), ("gq", &["es", "fr", "pt"]), ("gs", &["en"]), ("gw", &["pt"]), ("gy", &["en"]), ("hm", &["en"]),
+        ("io", &["en"]), ("kh", &["km", "en"]), ("ki", &["en"]), ("km", &["ar", "fr"]), ("lr", &["en"]), ("ls", &["st", "en"]),
+        ("mh", &["mh", "en"]), ("ml", &["fr", "bm"]), ("mr", &["ar", "fr"]), ("mt", &["mt", "en"]), ("mu", &["en", "fr"]),
+        ("mv", &["dv", "en"]), ("mw", &["en", "ny"]), ("mz", &["pt"]), ("na", &["en", "af", "de"]), ("ne", &["fr", "ha"]), ("nf", &["en"]),
+        ("ng", &["en", "ha", "yo", "ig"]), ("nr", &["na", "en"]), ("nu", &["en"]), ("pg", &["en"]), ("pn", &["en"]), ("pw", &["en"]),
+        ("rw", &["rw", "en", "fr", "sw"]), ("sb", &["en"]), ("sc", &["en", "fr"]), ("sh", &["en"]), ("sj", &["nb", "ru"]), ("sl", &["en"]),
+        ("sn", &["fr", "wo"]), ("so", &["so", "ar"]), ("ss", &["en", "ar"]), ("st", &["pt"]), ("sz", &["en", "ss"]), ("td", &["fr", "ar"]),
+        ("tf", &["fr"]), ("tg", &["fr"]), ("tj", &["tg", "ru"]), ("tk", &["en"]), ("tl", &["pt", "id", "en"]), ("tm", &["tk", "ru"]),
+        ("to", &["to", "en"]), ("tv", &["en"]), ("ug", &["en", "sw"]), ("um", &["en"]), ("uz", &["uz", "ru"]), ("vu", &["bi", "en", "fr"]),
+        ("ws", &["sm", "en"]), ("zm", &["en"]), ("zw", &["en", "sn", "nd"]),
     ];
 
     fn spoken(iso: &str) -> Option<&'static [&'static str]> {

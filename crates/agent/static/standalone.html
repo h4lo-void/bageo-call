@@ -4405,6 +4405,9 @@ function erPreRender() {
   $("erPreT").textContent = t(title);
   $("erPreD").hidden = erPre.remind;
   $("erPreOk").hidden = erPre.remind;
+  const goKey = erPre.remind ? "er_pre_dial" : "er_pre_go";
+  $("erPreGo").dataset.i18n = goKey;
+  $("erPreGo").textContent = t(goKey);
   $("erPreNoteT").textContent = erPre.note || "";
   $("erPreNote").hidden = !erPre.note;
   for (const m of erPre.missing) box.append(erPreField(m, number));
@@ -4419,7 +4422,8 @@ async function erCreate(body, answers) {
     const d = await erApi("", jsonBody("POST", body));
     erPreHide();
     erResetForm();
-    toast(t(d.errand && d.errand.status === "queued" ? "er_queued" : "er_started"));
+    const st = d.errand && d.errand.status;
+    toast(t(st === "failed" ? "er_st_failed" : st === "queued" ? "er_queued" : "er_started"));
     if (d.errand) { erPut(d.errand); renderErrands(); }
     loadErrands();
   } catch (e) {
@@ -4480,9 +4484,10 @@ $("erForm").addEventListener("submit", async (ev) => {
   } catch (_) { pre = null; }
   if (pre && typeof pre.type === "string" && pre.type) body.place_type = pre.type;
   const missing = pre && Array.isArray(pre.missing) ? pre.missing : [];
-  if (pre && (missing.length || pre.remind === true)) {
+  // No answer (failed or late): nothing was checked, so the owner confirms first.
+  if (!pre || missing.length || pre.remind === true) {
     erSending(false);
-    erPre = { body, missing, remind: !missing.length, optional: Array.isArray(pre.optional) ? pre.optional : [], note: typeof pre.note === "string" ? pre.note : "" };
+    erPre = { body, missing, remind: !missing.length, optional: pre && Array.isArray(pre.optional) ? pre.optional : [], note: pre && typeof pre.note === "string" ? pre.note : "" };
     erPreRender();
     return;
   }

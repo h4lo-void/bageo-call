@@ -249,25 +249,47 @@ pub fn identity_line(region: Region, lang: Lang) -> String {
             || place.contains('與')
             || place.ends_with('區')
             || place.ends_with('家');
-        let mandarin = if chinese_dialects_heard(region) { "，講普通話、不講方言" } else { "" };
-        let tw = if multi {
-            format!("你是{place}當地人，請多用當地人說話方式跟腔調{mandarin}。")
-        } else {
-            format!("你是{place}人，請多用{place}人說話方式跟腔調{mandarin}。")
-        };
-        if lang == Lang::ZhCn {
-            crate::zh_convert::to_cn(&tw)
-        } else {
-            tw
-        }
+        identity_text(place, multi, chinese_dialects_heard(region), lang)
     } else {
         let place = region.0.name.en.trim();
         if place.is_empty() {
             String::new()
         } else {
-            format!("You are from {place}; use the local speaking style and accent. ")
+            identity_text(place, false, false, lang)
         }
     }
+}
+
+/// [identity_line] for a place's name: in Chinese, `multi` names several
+/// places (「…當地人」), `dialects` adds that the speaking is Mandarin.
+fn identity_text(place: &str, multi: bool, dialects: bool, lang: Lang) -> String {
+    if !lang.is_zh() {
+        return format!("You are from {place}; use the local speaking style and accent. ");
+    }
+    let mandarin = if dialects { "，講普通話、不講方言" } else { "" };
+    let tw = if multi {
+        format!("你是{place}當地人，請多用當地人說話方式跟腔調{mandarin}。")
+    } else {
+        format!("你是{place}人，請多用{place}人說話方式跟腔調{mandarin}。")
+    };
+    if lang == Lang::ZhCn {
+        crate::zh_convert::to_cn(&tw)
+    } else {
+        tw
+    }
+}
+
+/// The longest [identity_line] in lang a region's name may make (the pack
+/// allows [bageo_packs::check::MAX_NAME] characters): it goes into every
+/// call's prompt besides the pack's texts.
+#[cfg(test)]
+pub fn identity_max(lang: Lang) -> usize {
+    let place = "x".repeat(bageo_packs::check::MAX_NAME);
+    [(false, false), (false, true), (true, false), (true, true)]
+        .iter()
+        .map(|(multi, dialects)| identity_text(&place, *multi, *dialects, lang).chars().count())
+        .max()
+        .unwrap_or(0)
 }
 
 fn multilang_styles() -> &'static BTreeMap<(String, String), MultilangEntry> {
@@ -634,7 +656,10 @@ mod tests {
     #[test]
     fn multilang_overrides_cover_every_builtin_pair_and_fit_budgets() {
         let map = multilang_styles();
-        assert!(map.len() >= 51, "expected at least the 51 region/lang overrides the built-in pack had, got {}", map.len());
+        // The built-in pack keeps exactly the pairs bageo-packs picks for it (`packs build --builtin`).
+        let mut builtin: Vec<(String, String)> = bageo_packs::check::BUILTIN_PAIRS.iter().map(|(r, l)| (r.to_string(), l.to_string())).collect();
+        builtin.sort();
+        assert_eq!(map.keys().cloned().collect::<Vec<_>>(), builtin);
         for ((code, lang_code), style) in map {
             let reg = r(code);
             let lang = Lang::parse_any(lang_code).unwrap_or_else(|| panic!("invalid lang {lang_code}"));
