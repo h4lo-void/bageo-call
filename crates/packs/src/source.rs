@@ -98,6 +98,10 @@ pub struct SrcRegion {
     #[serde(default)]
     pub talk_style: Option<SrcTalkStyle>,
     #[serde(default)]
+    pub phrases: Option<PhraseSet>,
+    #[serde(default)]
+    pub lexicon: Option<Lexicon>,
+    #[serde(default)]
     pub vocab: BTreeMap<String, Vec<String>>,
     pub status: String,
     #[serde(default)]
@@ -575,6 +579,8 @@ fn merge_region(r: &SourceFile<SrcRegion>, layer: Option<&SourceFile<SrcLayer>>,
         habits: habits?,
         stall_local,
         talk_style: TalkStyle { persona: persona.try_into().ok()?, assistant: assistant.try_into().ok()? },
+        phrases: d.phrases.clone(),
+        lexicon: d.lexicon.clone(),
         vocab,
         status: lower_status(&d.status, layer.map(|l| l.data.status.as_str())),
         reviewed_on: d.reviewed_on.clone(),
@@ -713,6 +719,8 @@ mod source_limit_tests {
             hello: Hello { hello: "Hello?".into(), hello_again: "Hello?".into() },
             habits: Text { en: "x".repeat(420), zh: "習慣".into() },
             talk_style: TalkStyle { persona: five_cells(), assistant: five_cells() },
+            phrases: None,
+            lexicon: None,
         };
         let entries: Vec<MultilangEntry> = (0..450).map(|i| make_entry(format!("r{i:03}"))).collect();
         let big = serde_json::to_vec(&serde_json::json!({ "schema": 1, "entries": entries })).unwrap();

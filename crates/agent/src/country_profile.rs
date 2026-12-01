@@ -148,12 +148,18 @@ struct Heads {
     stall: &'static str,
     sep: &'static str,
     end: &'static str,
+    /// Leads the fillers after the style cell: they are an option, never a line to say.
+    phrases: &'static str,
+    /// Between two fillers (bageo_packs::check::PHRASE_SEP_CHARS).
+    psep: &'static str,
+    /// Closes the style cell when it does not end a sentence yet.
+    stop: &'static str,
 }
 
 const HEADS_EN: Heads =
-    Heads { local: "[Local] ", ways: "[Local ways] ", style: "[Talk style] ", stall: "[Local snags] ", sep: "; ", end: "." };
-const HEADS_TW: Heads = Heads { local: "【當地】", ways: "【當地習慣】", style: "【講話風格】", stall: "【當地狀況】", sep: "；", end: "。" };
-const HEADS_CN: Heads = Heads { local: "【当地】", ways: "【当地习惯】", style: "【讲话风格】", stall: "【当地状况】", sep: "；", end: "。" };
+    Heads { local: "[Local] ", ways: "[Local ways] ", style: "[Talk style] ", stall: "[Local snags] ", sep: "; ", end: ".", phrases: " Occasional fillers (never every line): ", psep: " / ", stop: "." };
+const HEADS_TW: Heads = Heads { local: "【當地】", ways: "【當地習慣】", style: "【講話風格】", stall: "【當地狀況】", sep: "；", end: "。", phrases: "可偶爾穿插的口頭禪（別句句都用）：", psep: "／", stop: "。" };
+const HEADS_CN: Heads = Heads { local: "【当地】", ways: "【当地习惯】", style: "【讲话风格】", stall: "【当地状况】", sep: "；", end: "。", phrases: "可偶尔穿插的口头禅（别句句都用）：", psep: "／", stop: "。" };
 
 fn heads(lang: Lang) -> &'static Heads {
     match lang {
@@ -164,12 +170,13 @@ fn heads(lang: Lang) -> &'static Heads {
 }
 
 /// Most characters a normal call's region part adds besides the pack's texts:
-/// three line breaks, the three headings, two joins and the full stop.
+/// three line breaks, the three headings, two joins and the full stop, and the
+/// fillers' lead-in and the stop that closes the style cell before them.
 #[cfg(test)]
 pub fn prompt_overhead(lang: Lang) -> usize {
     let h = heads(lang);
     let n = |s: &str| s.chars().count();
-    3 + n(h.local) + n(h.ways) + n(h.style) + 2 * n(h.sep) + n(h.end)
+    3 + n(h.local) + n(h.ways) + n(h.style) + 2 * n(h.sep) + n(h.end) + n(h.phrases) + n(h.stop)
 }
 
 /// The same for the stalling prompt's region part ([stall_block]: the scams and the snags).
@@ -305,16 +312,65 @@ pub fn habits_block(region: Region, lang: Lang) -> String {
 /// It goes after the local rules and ways and before the owner's notes and the
 /// hard lines ([crate::prompts::scope_to_region]), which come last and win.
 pub fn style_line(region: Region, lang: Lang, assistant: bool, level: u8, owner: &str) -> String {
-    let ts = lang_override(region, lang).map(|m| &m.talk_style).unwrap_or(&region.0.talk_style);
+    style_text(region.0, lang_override(region, lang), lang, assistant, level, owner)
+}
+
+/// The fillers [style_line] adds for this level, when it adds any.
+#[cfg(test)]
+pub fn fillers(region: Region, lang: Lang, assistant: bool, level: u8) -> Option<Vec<String>> {
+    fillers_of(region.0, lang_override(region, lang), lang, assistant, level)
+}
+
+/// [style_line] on given data: the region and its (region, lang) override, if any.
+fn style_text(region: &RegionData, ml: Option<&MultilangEntry>, lang: Lang, assistant: bool, level: u8, owner: &str) -> String {
+    let level = level.clamp(1, 5);
+    let ts = ml.map(|m| &m.talk_style).unwrap_or(&region.talk_style);
     let cells = if assistant { &ts.assistant } else { &ts.persona };
-    let i = usize::from(level.clamp(1, 5)) - 1;
+    let i = usize::from(level) - 1;
     let text: String = pick(&cells[i], lang).replace("{owner}", owner).chars().filter(|c| *c != '{' && *c != '}').collect();
     if text.trim().is_empty() {
         return String::new();
     }
-    format!("\n{}{text}", heads(lang).style)
+    let h = heads(lang);
+    match fillers_of(region, ml, lang, assistant, level) {
+        None => format!("\n{}{text}", h.style),
+        Some(list) => {
+            let text = text.trim_end();
+            let stop = if text.ends_with(['.', '!', '?', '。', '！', '？', '…']) { "" } else { h.stop };
+            format!("\n{}{text}{stop}{}{}", h.style, h.phrases, list.join(h.psep))
+        }
+    }
 }
 
+/// The fillers a (region, lang) talk style may sprinkle in at a level: at most
+/// bageo_packs::check::PHRASE_SHOWN of them, cleaned like the style cell.
+/// 1. A (region, lang) override has its own `phrases` (none: no fillers; the
+///    region's are in another language). 2. Without one, the region's own
+///    `phrases` when lang is the region's main language (cmn: zh-TW or zh-CN,
+///    the traditional ones converted for zh-CN). 3. Otherwise none, so a
+///    Japanese region's fillers never go into an English call.
+fn fillers_of(region: &RegionData, ml: Option<&MultilangEntry>, lang: Lang, assistant: bool, level: u8) -> Option<Vec<String>> {
+    use bageo_packs::check::{lang_key, PHRASE_SHOWN};
+    let i = usize::from(level.clamp(1, 5)) - 1;
+    let level_list = |p: &bageo_packs::PhraseSet| if assistant { p.assistant[i].clone() } else { p.persona[i].clone() };
+    let list = match ml {
+        Some(m) => level_list(m.phrases.as_ref()?),
+        None => {
+            if lang_key(&region.lang) != lang_key(lang.code()) {
+                return None;
+            }
+            let l = level_list(region.phrases.as_ref()?);
+            if lang == Lang::ZhCn { l.iter().map(|s| crate::zh_convert::to_cn(s)).collect() } else { l }
+        }
+    };
+    let list: Vec<String> = list
+        .iter()
+        .map(|s| s.chars().filter(|c| *c != '{' && *c != '}').collect::<String>().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .take(PHRASE_SHOWN)
+        .collect();
+    (!list.is_empty()).then_some(list)
+}
 /// The region's own snags for keeping a sales / scam caller talking (the local
 /// bank app, the local payment tool…), led by a line break; empty when it has none.
 pub fn stall_line(region: Region, lang: Lang) -> String {
@@ -576,9 +632,9 @@ mod tests {
     }
 
     #[test]
-    fn multilang_overrides_cover_all_51_pairs_and_fit_budgets() {
+    fn multilang_overrides_cover_every_builtin_pair_and_fit_budgets() {
         let map = multilang_styles();
-        assert_eq!(map.len(), 51, "expected 51 region/lang overrides");
+        assert!(map.len() >= 51, "expected at least the 51 region/lang overrides the built-in pack had, got {}", map.len());
         for ((code, lang_code), style) in map {
             let reg = r(code);
             let lang = Lang::parse_any(lang_code).unwrap_or_else(|| panic!("invalid lang {lang_code}"));
@@ -605,9 +661,16 @@ mod tests {
             let base_zh = reg.0.delivery.zh.chars().count()
                 + reg.0.readback.as_ref().map_or(0, |t| t.zh.chars().count())
                 + reg.0.fraud.zh.chars().count();
-            let cells = style.talk_style.persona.iter().chain(style.talk_style.assistant.iter());
-            let max_cell_en = cells.clone().map(|t| t.en.chars().count()).max().unwrap_or(0);
-            let max_cell_zh = cells.map(|t| t.zh.chars().count()).max().unwrap_or(0);
+            // A level's cell and the fillers that go in with it (the packs' own count).
+            let zh_fillers = bageo_packs::check::lang_key(lang_code) == "zh";
+            let (mut max_cell_en, mut max_cell_zh) = (0, 0);
+            for (who, cells) in [(&style.talk_style.persona, 0), (&style.talk_style.assistant, 1)] {
+                for (i, t) in who.iter().enumerate() {
+                    let f = style.phrases.as_ref().map_or(0, |p| bageo_packs::check::shown_phrase_chars(&[&p.persona, &p.assistant][cells][i], zh_fillers));
+                    max_cell_en = max_cell_en.max(t.en.chars().count() + if zh_fillers { 0 } else { f });
+                    max_cell_zh = max_cell_zh.max(t.zh.chars().count() + if zh_fillers { f } else { 0 });
+                }
+            }
             let sum_en = base_en + style.habits.en.chars().count() + max_cell_en;
             let sum_zh = base_zh + style.habits.zh.chars().count() + max_cell_zh;
             assert!(
@@ -622,5 +685,114 @@ mod tests {
         assert!(habits_block(r("sg"), Lang::ZhCn).contains("组屋"));
         assert!(habits_block(r("ch"), Lang::Fr).contains("natel"));
         assert!(habits_block(r("us"), Lang::Es).contains("Zelle"));
+    }
+
+    fn pset(levels: [&[&str]; 5]) -> bageo_packs::PhraseSet {
+        let l = || levels.map(|w| w.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        bageo_packs::PhraseSet { persona: l(), assistant: l() }
+    }
+
+    fn any_ml() -> MultilangEntry {
+        multilang_styles().values().next().unwrap().clone()
+    }
+
+    /// The region with its main language and fillers set, as a pack would carry them.
+    fn with(code: &str, lang: &str, levels: [&[&str]; 5]) -> RegionData {
+        let mut d = r(code).0.clone();
+        d.lang = lang.into();
+        d.phrases = Some(pset(levels));
+        d
+    }
+
+    fn fillers_of_style(text: &str) -> &str {
+        text.split_once("：").or_else(|| text.split_once("): ")).map(|x| x.1).unwrap_or("")
+    }
+
+    #[test]
+    fn fillers_join_the_style_line_in_the_language_they_are_written_in() {
+        let same = |w: &'static [&'static str]| [w, w, w, w, w];
+        // English (Singapore): the first three of five, after the cell's own stop.
+        let sg = with("sg", "en", same(&["can lah", "ok lor", "aiyo", "sure", "fine"]));
+        let s = style_text(&sg, None, Lang::En, false, 2, "Alex");
+        assert!(s.starts_with("\n[Talk style] "), "{s}");
+        assert!(s.ends_with(" Occasional fillers (never every line): can lah / ok lor / aiyo"), "{s}");
+        let at = s.find(" Occasional").unwrap();
+        assert!(s[..at].ends_with(['.', '!', '?']), "{s}");
+        assert!(!s.contains('{') && !s.contains('}') && !s.contains("sure"), "{s}");
+        // Traditional Chinese (Taiwan): the region's own Mandarin; the simplified call gets converted words.
+        let tw = with("tw", "cmn", same(&["哎呀", "沒問題啦", "好喔"]));
+        let s = style_text(&tw, None, Lang::ZhTw, false, 3, "Alex");
+        assert!(s.ends_with("可偶爾穿插的口頭禪（別句句都用）：哎呀／沒問題啦／好喔"), "{s}");
+        let s = style_text(&tw, None, Lang::ZhCn, true, 3, "Alex");
+        assert!(s.ends_with("可偶尔穿插的口头禅（别句句都用）：哎呀／没问题啦／好喔"), "{s}");
+        // A call in a language the region does not speak gets none (Taiwan Mandarin in English).
+        assert_eq!(style_text(&tw, None, Lang::En, false, 3, "Alex"), style_text(&without(&tw), None, Lang::En, false, 3, "Alex"));
+        // Simplified Chinese (Singapore): the pair's own words, not the English ones of the region.
+        let mut cn = any_ml();
+        cn.phrases = Some(pset(same(&["没问题啦", "好咯", "哎呀"])));
+        let s = style_text(&sg, Some(&cn), Lang::ZhCn, false, 4, "Alex");
+        assert!(s.ends_with("可偶尔穿插的口头禅（别句句都用）：没问题啦／好咯／哎呀"), "{s}");
+        assert!(!s.contains("can lah"), "{s}");
+        // A pair without its own fillers has none, even where the region's main language matches.
+        let mut bare = any_ml();
+        bare.phrases = None;
+        assert_eq!(style_text(&sg, Some(&bare), Lang::En, false, 4, "Alex"), style_text(&without(&sg), Some(&bare), Lang::En, false, 4, "Alex"));
+        // Malay and Arabic (other languages of the official list) go under the English heading.
+        let mut ms = any_ml();
+        ms.phrases = Some(pset(same(&["boleh", "lah", "betul"])));
+        let s = style_text(&sg, Some(&ms), Lang::parse_any("ms").unwrap(), false, 1, "Alex");
+        assert_eq!(fillers_of_style(&s), "boleh / lah / betul", "{s}");
+        let mut ar = any_ml();
+        ar.phrases = Some(pset(same(&["يلا", "تمام", "ان شاء الله"])));
+        let s = style_text(&sg, Some(&ar), Lang::parse_any("ar").unwrap(), true, 5, "Alex");
+        assert_eq!(fillers_of_style(&s), "يلا / تمام / ان شاء الله", "{s}");
+        // Japanese: the Japanese region's words in a Japanese call, never in an English one.
+        let jp = with("jp", "ja-JP", same(&["えっと", "そうですね", "はい"]));
+        let s = style_text(&jp, None, Lang::Ja, false, 2, "Alex");
+        assert_eq!(fillers_of_style(&s), "えっと / そうですね / はい", "{s}");
+        assert_eq!(style_text(&jp, None, Lang::En, false, 2, "Alex"), style_text(&without(&jp), None, Lang::En, false, 2, "Alex"));
+        // Braces never get through.
+        let sg = with("sg", "en", same(&["a{b}", "c", "d"]));
+        let s = style_text(&sg, None, Lang::En, false, 1, "Alex");
+        assert_eq!(fillers_of_style(&s), "ab / c / d", "{s}");
+    }
+
+    fn without(d: &RegionData) -> RegionData {
+        let mut d = d.clone();
+        d.phrases = None;
+        d
+    }
+
+    /// Data without the new fields gives the very line the code gave before them.
+    #[test]
+    fn data_without_phrases_gives_the_line_it_always_did() {
+        let mut checked = 0;
+        for region in all() {
+            for lang in crate::locale::ALL.into_iter().chain(Lang::parse_any("ms")) {
+                let ml = lang_override(region, lang).cloned().map(|mut m| {
+                    m.phrases = None;
+                    m.lexicon = None;
+                    m
+                });
+                let mut data = region.0.clone();
+                data.phrases = None;
+                data.lexicon = None;
+                for assistant in [false, true] {
+                    for level in 0..=6u8 {
+                        let ts = ml.as_ref().map(|m| &m.talk_style).unwrap_or(&data.talk_style);
+                        let cells = if assistant { &ts.assistant } else { &ts.persona };
+                        let text: String = pick(&cells[usize::from(level.clamp(1, 5)) - 1], lang)
+                            .replace("{owner}", "Alex")
+                            .chars()
+                            .filter(|c| *c != '{' && *c != '}')
+                            .collect();
+                        let old = if text.trim().is_empty() { String::new() } else { format!("\n{}{text}", heads(lang).style) };
+                        assert_eq!(style_text(&data, ml.as_ref(), lang, assistant, level, "Alex"), old, "{region:?} {lang:?}");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 1000, "{checked}");
     }
 }

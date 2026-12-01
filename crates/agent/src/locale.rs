@@ -2875,7 +2875,12 @@ mod ext_tests {
                     assert!(!sl.is_empty() && sl != crate::country_profile::style_line(r, en, false, 3, "Alex"), "{r:?} {l:?}");
                 } else {
                     assert_eq!(crate::country_profile::habits_block(r, l), crate::country_profile::habits_block(r, en));
-                    assert_eq!(crate::country_profile::style_line(r, l, false, 3, "Alex"), crate::country_profile::style_line(r, en, false, 3, "Alex"));
+                    // The same line as English's, unless the region's own fillers are for this language.
+                    if crate::country_profile::fillers(r, l, false, 3).is_none() {
+                        assert_eq!(crate::country_profile::style_line(r, l, false, 3, "Alex"), crate::country_profile::style_line(r, en, false, 3, "Alex"));
+                    } else {
+                        assert!(!crate::country_profile::style_line(r, l, false, 3, "Alex").is_empty());
+                    }
                 }
                 assert_eq!(crate::country_profile::stall_line(r, l), crate::country_profile::stall_line(r, en));
                 assert_eq!(crate::country_profile::stall_block(r, l), crate::country_profile::stall_block(r, en));

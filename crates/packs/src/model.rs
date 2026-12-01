@@ -91,6 +91,66 @@ fn five(map: BTreeMap<String, Text>, who: &str) -> Result<[Text; 5], String> {
     <[Text; 5]>::try_from(out).map_err(|_| format!("talk_style.{who}: needs five levels"))
 }
 
+/// Fillers a region (or a region's second language) says at each style level:
+/// five lists for the owner's own voice and five for the assistant. They are
+/// the words as spoken, in the language of the entry. In JSON each is an
+/// object with exactly the keys "1".."5".
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PhraseSet {
+    pub persona: [Vec<String>; 5],
+    pub assistant: [Vec<String>; 5],
+}
+
+impl Serialize for PhraseSet {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Raw<'a> {
+            persona: BTreeMap<&'static str, &'a Vec<String>>,
+            assistant: BTreeMap<&'static str, &'a Vec<String>>,
+        }
+        Raw {
+            persona: KEYS.iter().copied().zip(self.persona.iter()).collect(),
+            assistant: KEYS.iter().copied().zip(self.assistant.iter()).collect(),
+        }
+        .serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for PhraseSet {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            persona: BTreeMap<String, Vec<String>>,
+            assistant: BTreeMap<String, Vec<String>>,
+        }
+        let raw = Raw::deserialize(d)?;
+        let persona = five_lists(raw.persona, "persona").map_err(serde::de::Error::custom)?;
+        let assistant = five_lists(raw.assistant, "assistant").map_err(serde::de::Error::custom)?;
+        Ok(PhraseSet { persona, assistant })
+    }
+}
+
+fn five_lists(mut map: BTreeMap<String, Vec<String>>, who: &str) -> Result<[Vec<String>; 5], String> {
+    if let Some(k) = map.keys().find(|k| !KEYS.contains(&k.as_str())) {
+        return Err(format!("phrases.{who}: unexpected key \"{k}\" (only \"1\" to \"5\")"));
+    }
+    let mut out = Vec::with_capacity(5);
+    for k in KEYS {
+        out.push(map.remove(k).ok_or_else(|| format!("phrases.{who}: key \"{k}\" is missing"))?);
+    }
+    <[Vec<String>; 5]>::try_from(out).map_err(|_| format!("phrases.{who}: needs five levels"))
+}
+
+/// Local words kept for later use (not in the prompt today): what people
+/// there say, and what they do not.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Lexicon {
+    #[serde(default, rename = "use")]
+    pub use_words: Vec<String>,
+    #[serde(default)]
+    pub avoid: Vec<String>,
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -120,6 +180,10 @@ pub struct RegionData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stall_local: Option<Text>,
     pub talk_style: TalkStyle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phrases: Option<PhraseSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lexicon: Option<Lexicon>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vocab: BTreeMap<String, Vec<String>>,
     pub status: String,
@@ -152,6 +216,10 @@ pub struct MultilangEntry {
     pub hello: Hello,
     pub habits: Text,
     pub talk_style: TalkStyle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phrases: Option<PhraseSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lexicon: Option<Lexicon>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
