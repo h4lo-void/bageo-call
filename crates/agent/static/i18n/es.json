@@ -1444,10 +1444,10 @@
     "er_redial_min": "Llamar hasta que contesten · {min} min",
     "er_err_bad_grab_min": "Escribe un número entero de minutos entre {low} y {high}.",
     "bk_pick": "Elegir elementos",
-    "bk_auto_has": "Se copia: {items}",
+    "bk_auto_has": "Se incluye en la copia: {items}",
     "bk_auto_title": "¿Qué quieres guardar en la copia automática?",
     "bk_auto_ok": "Guardar",
-    "bk_run_title": "¿Qué quieres copiar esta vez?",
-    "bk_run_ok": "Copiar"
+    "bk_run_title": "¿Qué quieres incluir en la copia esta vez?",
+    "bk_run_ok": "Hacer copia"
   }
 }

@@ -1443,7 +1443,7 @@
     "er_grab_min": "Neu wählen für",
     "er_redial_min": "Anrufen, bis jemand abnimmt · {min} Min.",
     "er_err_bad_grab_min": "Gib eine ganze Zahl an Minuten von {low} bis {high} ein.",
-    "bk_pick": "Auswählen",
+    "bk_pick": "Elemente auswählen",
     "bk_auto_has": "Wird gesichert: {items}",
     "bk_auto_title": "Was soll die automatische Sicherung enthalten?",
     "bk_auto_ok": "Speichern",
