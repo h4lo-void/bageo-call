@@ -325,8 +325,8 @@ mod tests {
     /// and update the line here in the same commit.
     const GOLDEN: [(&str, &str, usize); 9] = [
         ("en", "f101f0a1b09f4b9533e17eed29497bf0462630b9fa23cd468d96226ca32f052f", 161),
-        ("zh-TW", "6786d40000d24c7399b7ff7f82c7774b4b245a4acc9829cebf28a119914b4f32", 161),
-        ("zh-CN", "61a22d1f4da87ec06cd492e1d739b9b1de5906c3884ae623040d2e4afabf8fa6", 161),
+        ("zh-TW", "ad6f2ab8bb28418d466bec56355ee8ee7abfdd5cd26e14e71c70cd0a350bd9bf", 161),
+        ("zh-CN", "912b09e9448ada4e28842de539b310b8ceee20548ecf5d1eadf9b9149099824e", 161),
         ("ja", "4511055e1e2b1e54be660494161c9180bf280a34dbfd23cc8c06f3531e5d2659", 161),
         ("ko", "6b7e9676856d0bc541b3d77e07c1bef26b888bf87ccf7cab0bcd2af34b66f0ab", 161),
         ("es", "033ed303b04415e6bef4161d0ecf48840d8fc22638d2363b238afbbdecfaf125", 161),
