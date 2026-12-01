@@ -1067,6 +1067,8 @@
     "sms_err_generic": "The phone could not send it.",
     "sms_err_number": "Check the number and try again.",
     "sms_err_sim_not_found": "The chosen SIM card is not in the phone.",
+    "sms_receive": "Receive texts from the phone",
+    "sms_receive_h": "Off: texts the phone gets are not saved or notified. Texts Bageo sends for you, such as booking replies, still go out.",
     "f_keep": "Days to keep records",
     "f_keep_h": "Calls and recordings, texts, errands and to-dos older than this are deleted automatically.",
     "f_keep_h_phone": "Calls and recordings, errands and to-dos older than this are deleted automatically.",

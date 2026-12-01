@@ -481,6 +481,10 @@ pub struct RuntimeSettings {
     /// client as a patch, it adds or takes out `calls`, `sms` and `tasks`.
     #[serde(default)]
     pub backup_include_calls: bool,
+    /// Texts the phone receives are stored and notified. Off: they are dropped and the
+    /// console hides its Texts tab; sending texts is not affected.
+    #[serde(default = "default_true")]
+    pub sms_receive: bool,
     /// Backups ("Back up now", automatic ones, the copy made before an import)
     /// are encrypted with `backup_password` ([`crate::backup_crypt`]). Never
     /// on without a password.
@@ -1545,6 +1549,7 @@ impl RuntimeSettings {
             backup_keep: default_backup_keep(),
             backup_items: default_backup_items(),
             backup_include_calls: false,
+            sms_receive: true,
             backup_encrypt: false,
             backup_password: String::new(),
             calls_data_dir: base.calls_data_dir.clone(),
@@ -2099,6 +2104,9 @@ impl RuntimeSettings {
         let held = crate::backup::parse_items(&backup_items_of(ov)).unwrap_or_else(|| crate::backup::DEFAULT_ITEMS.to_vec());
         self.backup_items = held.iter().map(|s| s.to_string()).collect();
         self.backup_include_calls = held.contains(&"calls");
+        if let Some(v) = ov.sms_receive {
+            self.sms_receive = v;
+        }
         if let Some(v) = ov.backup_encrypt {
             self.backup_encrypt = v;
         }
@@ -2604,6 +2612,8 @@ struct Overrides {
     backup_items: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     backup_include_calls: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sms_receive: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     backup_encrypt: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3667,6 +3677,7 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
         ov.backup_keep = Some(v.clamp(1, 100));
     }
     patch_backup_items(ov, patch);
+    p_bool(patch, "sms_receive", &mut ov.sms_receive);
     p_bool(patch, "backup_encrypt", &mut ov.backup_encrypt);
     p_secret(patch, "backup_password", &mut ov.backup_password);
 }
@@ -4364,6 +4375,25 @@ mod tests {
         let p = off.gemini_system_prompt_for_call();
         assert!(!p.contains("陪他繞") && !p.contains(&pk.sales_listen_line));
         assert!(p.contains(&pk.sales_reject_default));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sms_receive_defaults_on_and_persists_off() {
+        let dir = std::env::temp_dir().join(format!(
+            "bageo-call-smsrx-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        assert!(store.snapshot().sms_receive);
+        assert_eq!(store.masked_json()["sms_receive"], json!(true));
+        let rt = store.apply_patch(&json!({ "sms_receive": false })).unwrap();
+        assert!(!rt.sms_receive);
+        assert_eq!(store.masked_json()["sms_receive"], json!(false));
+        assert!(!SettingsStore::load(base).snapshot().sms_receive);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

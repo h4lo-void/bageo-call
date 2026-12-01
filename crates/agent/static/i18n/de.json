@@ -1067,6 +1067,8 @@
     "sms_err_generic": "Das Telefon konnte sie nicht senden.",
     "sms_err_number": "Prüf die Nummer und versuch es noch einmal.",
     "sms_err_sim_not_found": "Die gewählte SIM-Karte wurde nicht gefunden.",
+    "sms_receive": "SMS empfangen",
+    "sms_receive_h": "Aus: SMS, die das Handy empfängt, werden weder gespeichert noch gemeldet. SMS, die Bageo für dich verschickt, etwa Antworten zu Terminen, gehen weiterhin raus.",
     "f_keep": "So viele Tage bleiben Daten gespeichert",
     "f_keep_h": "Ältere Anrufe und Aufnahmen, SMS, KI-Anrufe und offene Punkte werden automatisch gelöscht.",
     "f_keep_h_phone": "Ältere Anrufe und Aufnahmen, KI-Anrufe und offene Punkte werden automatisch gelöscht.",

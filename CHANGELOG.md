@@ -1,5 +1,8 @@
 # Unreleased
 
+- **Receiving texts can be turned off.** *Settings → Advanced → Receive texts from the phone* (on by default). Off: texts the phone gets are not saved or notified and the *SMS* tab is hidden; texts Bageo sends for you still go out. See [Settings](docs/en/SETTINGS.md).
+- **可以關掉接收簡訊。** 「設定 → 進階 → 接收簡訊」（預設開）。關掉後，手機收到的簡訊不存也不通知，「簡訊」分頁會藏起來；Bageo 幫你往外傳的簡訊照常能用。見[設定參考](docs/zh-TW/SETTINGS.md)。
+- **可以关掉接收短信。** “设置 → 高级 → 接收短信”（默认开）。关掉后，手机收到的短信不存也不通知，“短信”标签页会藏起来；Bageo 帮你往外发的短信照常能用。见[设置参考](docs/zh-CN/SETTINGS.md)。
 - **Choose what backups save.** Under *Automatic backup*, a line lists what is saved and *Choose items* lets you tick the items, like in an export. *Back up now* asks what to save this time. See [Settings](docs/en/SETTINGS.md).
 - **可以選擇備份要存哪些項目。** 「自動備份」下面會列出現在會存哪些，按「選擇項目」可以像匯出一樣勾選。「立即備份」會先問這次要存哪些。見[設定參考](docs/zh-TW/SETTINGS.md)。
 - **可以选择备份要保存哪些项目。** “自动备份”下面会列出现在会保存哪些，点“选择项目”可以像导出一样勾选。“立即备份”会先问这次要保存哪些。见[设置参考](docs/zh-CN/SETTINGS.md)。

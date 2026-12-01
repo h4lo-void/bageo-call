@@ -570,6 +570,16 @@ pub(crate) async fn handle_incoming_sms(state: &AppState, serial: &str, msg: &Va
             "notified": false,
         });
     }
+    if !state.settings_store.snapshot().sms_receive {
+        tracing::info!("incoming sms ignored: receiving texts is turned off");
+        return json!({
+            "type": "incoming_sms_ack",
+            "id": id,
+            "ok": true,
+            "stored": false,
+            "notified": false,
+        });
+    }
     if id.is_empty() {
         return json!({
             "type": "incoming_sms_ack",
@@ -841,6 +851,29 @@ mod tests {
         assert_eq!(page.total, 1);
         assert_eq!(page.messages[0].text, "Hello test SMS");
         assert_eq!(page.messages[0].sub_id, Some(2));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn incoming_sms_is_dropped_when_receiving_is_off() {
+        let (state, root) = make_test_app_state("incoming-sms-off");
+        state.settings_store.apply_patch(&json!({"sms_receive": false})).unwrap();
+        let msg = json!({
+            "type": "incoming_sms",
+            "id": "inbox:43",
+            "from": "0912345678",
+            "to": "SIM 1",
+            "text": "Hello test SMS",
+            "received_ms": sms_store::now_ms(),
+        });
+        let ack = handle_incoming_sms(&state, "pixel-123", &msg).await;
+        assert_eq!(ack["id"], "inbox:43");
+        assert_eq!(ack["ok"], true);
+        assert_eq!(ack["stored"], false);
+        assert_eq!(ack["notified"], false);
+        let page = state.sms.list(sms_store::now_ms(), 15, "", None, 20, &|_| String::new());
+        assert_eq!(page.total, 0);
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -88,6 +88,7 @@ h1,h2,h3,p{margin:0}
 .brand .logo svg{width:100%;height:100%;display:block}
 .nav{display:flex;gap:4px;margin-block:0;margin-inline:16px auto}
 .nav a{position:relative;display:flex;align-items:center;gap:6px;padding:6px 13px;border-radius:var(--radius-sm);color:var(--muted);font-weight:500;font-size:.92rem;text-decoration:none;white-space:nowrap;transition:background .14s,color .14s}
+.nav a[hidden]{display:none}
 .nav a:hover{background:var(--surface2);color:var(--text)}
 .nav a[aria-current=page]{background:var(--nav-active-bg);color:var(--nav-active-fg);font-weight:600}
 .nav .dot{position:absolute;top:5px;inset-inline-end:5px;width:6px;height:6px;border-radius:50%;background:var(--warn)}
@@ -1712,6 +1713,10 @@ html[data-embed="android"] .brand .word{display:none}
           </div>
 
           <div class="subbox" style="padding-top:14px">
+            <label class="sw"><input type="checkbox" data-k="sms_receive" data-t="bool" /><span><b data-i18n="sms_receive"></b><small data-i18n="sms_receive_h"></small></span></label>
+          </div>
+
+          <div class="subbox" style="padding-top:14px">
             <b data-i18n="g_answer"></b>
             <div class="two">
               <div class="field"><label for="f-gemini_live_model" data-i18n="f_model"></label>
@@ -2631,9 +2636,21 @@ function setHash(hash, replace) {
   if (replace) { history.replaceState(null, "", location.pathname + location.search + "#" + hash); route(); }
   else location.hash = hash;
 }
+// Receiving texts can be turned off in Settings (Advanced): the Texts tab is then hidden.
+const smsOn = () => !S || S.sms_receive !== false;
+function applySmsTab() {
+  const on = smsOn();
+  const a = document.querySelector('#nav a[data-tab="sms"]');
+  if (a) a.hidden = !on;
+  if (!on) {
+    $("navSms").hidden = true;
+    if (view === "sms") setHash("calls", true);
+  }
+}
 function route() {
   // A text conversation: everything after "sms/" is the number (it may hold a "/").
   const raw = location.hash.slice(1);
+  if ((raw === "sms" || raw.startsWith("sms/")) && !smsOn()) { setHash("calls", true); return; }
   if (raw === "sms" || raw.startsWith("sms/")) {
     let arg = raw.slice(4);
     try { arg = decodeURIComponent(arg); } catch (_) { /* keep raw */ }
@@ -3499,6 +3516,7 @@ function smsMarkRead(key, upTo) {
   api("/sms/thread/read?number=" + encodeURIComponent(key), jsonBody("POST", { up_to: upTo })).catch(() => {});
 }
 function smsDot() {
+  if (!smsOn()) { $("navSms").hidden = true; return; }
   if (sms.state !== "ok" || sms.q) return; // a search shows only part of the list
   const cur = smsOnScreen();
   $("navSms").hidden = !sms.threads.some((th) => th.key !== cur && smsUnread(th));
@@ -5193,6 +5211,7 @@ function updateDirty() {
 }
 function populate() {
   if (!S) return;
+  applySmsTab();
   buildMenus();
   for (const el of fieldEls()) {
     const k = el.dataset.k, v = S[k];
@@ -9444,7 +9463,7 @@ setInterval(() => {
   if (view === "errands") errandTick();
   if (view === "sms") smsTick();
   // Elsewhere: the dot on the SMS tab follows new texts every half minute.
-  else if (ticks % 30 === 2) loadSmsThreads();
+  else if (ticks % 30 === 2 && smsOn()) loadSmsThreads();
 }, 1000);
 document.addEventListener("visibilitychange", () => {
   if (!visible()) return;
