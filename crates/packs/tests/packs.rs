@@ -901,15 +901,16 @@ fn phrase_limits_and_duplicates_are_refused() {
         f(b.multilang[0].phrases.as_mut().unwrap());
         bundle_issues(&b)
     };
-    // 3 to 8 a level.
-    expect(&edit(&|p| p.persona[0].truncate(2)), rule::LENGTH, "phrases.persona.1");
-    expect(&edit(&|p| p.assistant[1] = (0..9).map(|n| format!("w{n}")).collect()), rule::LENGTH, "phrases.assistant.2");
+    // None to three a level: an empty level is fine, a fourth word is not.
+    assert!(edit(&|p| p.persona[0].clear()).is_empty());
+    expect(&edit(&|p| p.assistant[1] = (0..4).map(|n| format!("w{n}")).collect()), rule::LENGTH, "phrases.assistant.2");
     // 24 characters a phrase (English), the first three 48 together.
     expect(&edit(&|p| p.persona[2][1] = "x".repeat(25)), rule::LENGTH, "phrases.persona.3[1]");
     expect(&edit(&|p| p.persona[3] = vec!["a".repeat(20), "b".repeat(20), "c".repeat(20)]), rule::LENGTH, "phrases.persona.4");
-    // Twice in a level, and in two levels.
+    // Twice in a level (case, spaces and end punctuation do not make a new word); a neutral word may stand in two levels.
     expect(&edit(&|p| p.persona[0][1] = "Can Lah".into()), rule::DUPLICATE, "phrases.persona.1[1]");
-    expect(&edit(&|p| p.persona[4][2] = "aiyo".into()), rule::DUPLICATE, "phrases.persona.5");
+    expect(&edit(&|p| p.persona[0][1] = " aiyo!".into()), rule::DUPLICATE, "phrases.persona.1[1]");
+    assert!(edit(&|p| p.persona[4][2] = "aiyo".into()).is_empty());
     // The same words for the other voice are fine.
     assert!(edit(&|_| {}).is_empty());
     // The checker's own word rules reach the phrases.
@@ -927,14 +928,20 @@ fn chinese_phrases_are_mandarin_in_the_groups_own_script() {
     // Cantonese words, in either script.
     expect(&issues("zh-TW", ["唔該啦", "好喔", "哎呀"]), rule::SCRIPT, "phrases.persona.1[0]");
     expect(&issues("zh-CN", ["好冇", "好咯", "哎呀"]), rule::SCRIPT, "phrases.persona.1[0]");
-    expect(&issues("zh-TW", ["係咁", "好喔", "哎呀"]), rule::SCRIPT, "phrases.persona.1[0]");
-    // 關係 is Mandarin.
-    assert!(issues("zh-TW", ["沒關係啦", "好喔", "哎呀"]).is_empty());
+    expect(&issues("zh-TW", ["冇問題", "好喔", "哎呀"]), rule::SCRIPT, "phrases.persona.1[0]");
+    expect(&issues("zh-TW", ["Boh 啦", "好喔", "哎呀"]), rule::SCRIPT, "phrases.persona.1[0]");
+    // Local Mandarin words, and 關係 (so 係 alone is no verdict), pass in their own script.
+    assert!(issues("zh-TW", ["組屋", "巴剎", "德士"]).is_empty());
+    assert!(issues("zh-CN", ["组屋", "巴刹", "打包"]).is_empty());
+    assert!(issues("zh-TW", ["固本", "沒關係啦", "哎呀"]).is_empty());
     // A Chinese phrase has to have Chinese in it; a lexicon word may be a brand.
     expect(&issues("zh-CN", ["ok", "好咯", "哎呀"]), rule::SCRIPT, "phrases.persona.1[0]");
     let mut b = with_pair("zh-CN", ["没问题啦", "好咯", "哎呀"]);
-    b.multilang[0].lexicon = Some(Lexicon { use_words: vec!["Grab".into(), "组屋".into()], avoid: vec!["小區".into()] });
-    expect(&bundle_issues(&b), rule::SCRIPT, "lexicon.avoid[0]");
+    // The lexicon: use words keep the group's script; avoid words are just recorded.
+    b.multilang[0].lexicon = Some(Lexicon { use_words: vec!["Grab".into(), "组屋".into()], avoid: vec!["小區".into(), "hold on".into()] });
+    assert!(bundle_issues(&b).is_empty(), "{:?}", bundle_issues(&b));
+    b.multilang[0].lexicon = Some(Lexicon { use_words: vec!["組屋".into()], avoid: vec![] });
+    expect(&bundle_issues(&b), rule::SCRIPT, "lexicon.use[0]");
     // Ten characters a Chinese phrase.
     expect(&issues("zh-CN", ["没问题啦没问题啦没问题", "好咯", "哎呀"]), rule::LENGTH, "phrases.persona.1[0]");
     // A Mandarin region (cmn) keeps its words in traditional characters.
@@ -1001,4 +1008,48 @@ fn the_phrases_a_prompt_shows_count_in_the_region_total() {
     let after = check::prompt_sums(r);
     assert_eq!(after[0].1, before[0].1);
     assert_eq!(after[1].1, before[1].1 + 6 + 2 * check::PHRASE_SEP_CHARS.1);
+}
+#[test]
+fn the_default_region_has_no_local_words() {
+    let mut b = built();
+    b.regions.get_mut("jp").unwrap().code = "default".into();
+    b.regions.get_mut("jp").unwrap().phrases = Some(phrases_of(["a", "b", "c"]));
+    let i = bundle_issues(&b);
+    assert!(i.iter().any(|x| x.detail.contains("no local words")), "{i:?}");
+}
+
+#[test]
+fn a_pairs_total_with_its_regions_shared_texts_has_a_limit() {
+    let (n_en, _) = check::PROMPT_SUM_MAX;
+    let mut b = with_pair("ms", ["boleh", "lah", "betul"]);
+    let jp = b.regions.get("jp").unwrap().clone();
+    let shared = jp.delivery.en.chars().count() + jp.readback.as_ref().map_or(0, |t| t.en.chars().count()) + jp.fraud.en.chars().count();
+    let m = &mut b.multilang[0];
+    for c in m.talk_style.persona.iter_mut().chain(m.talk_style.assistant.iter_mut()) {
+        *c = t("c", "短");
+    }
+    // Each part is in its own limit; the sum with the region's texts and the phrases (3 words + 2 separators) is not.
+    let shown = "boleh".len() + "lah".len() + "betul".len() + 2 * check::PHRASE_SEP_CHARS.0;
+    m.habits = t(&"h".repeat(n_en - shared - 1 - shown), "短");
+    assert!(!has(&bundle_issues(&b), rule::LENGTH, "total.en"), "{:?}", bundle_issues(&b));
+    b.multilang[0].habits = t(&"h".repeat(n_en - shared - 1 - shown + 1), "短");
+    expect(&bundle_issues(&b), rule::LENGTH, "multilang[0].total.en");
+}
+
+/// A pack of up to 512 pairs passes; old pairs (no phrases, no lexicon) read as before.
+#[test]
+fn the_pair_limit_is_512_and_old_pairs_still_read() {
+    let old = r#"{"region":"jp","lang":"ms","hello":{"hello":"Hello?","hello_again":"Hello?"},"habits":{"en":"x","zh":"y"},
+      "talk_style":{"persona":{"1":{"en":"a","zh":"b"},"2":{"en":"a","zh":"b"},"3":{"en":"a","zh":"b"},"4":{"en":"a","zh":"b"},"5":{"en":"a","zh":"b"}},
+      "assistant":{"1":{"en":"a","zh":"b"},"2":{"en":"a","zh":"b"},"3":{"en":"a","zh":"b"},"4":{"en":"a","zh":"b"},"5":{"en":"a","zh":"b"}}}}"#;
+    let e: MultilangEntry = serde_json::from_str(old).expect("an old pair reads");
+    assert!(e.phrases.is_none() && e.lexicon.is_none());
+    for n in [256, 257, 300, 512] {
+        let mut b = built();
+        b.multilang = (0..n).map(|_| e.clone()).collect();
+        assert!(!bundle_issues(&b).iter().any(|i| i.rule == rule::LENGTH && i.field == "multilang"), "{n}");
+    }
+    let mut b = built();
+    b.multilang = (0..513).map(|_| e.clone()).collect();
+    assert!(bundle_issues(&b).iter().any(|i| i.rule == rule::LENGTH && i.field == "multilang"));
 }

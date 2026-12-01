@@ -17,8 +17,12 @@ const TS_CHARACTERS: &str = include_str!("../../agent/data/opencc/TSCharacters.t
 /// Characters both scripts use as they are.
 const SHARED: &str = "后干里台只云系征范谷周松采著於面";
 
-/// Cantonese-only (and Hakka / Min) written words. 係 is checked apart.
+/// Characters only Cantonese, Hakka or Min speakers write (唔該, 冇問題, 佢哋, 嘅, 咗...).
+/// 係 is not here: it is Mandarin inside 關係.
 const DIALECT_CHARS: &str = "唔冇佢嘅咗哋啲嚟喺嘢睇咁嗰噉嗮伓𠊎";
+
+/// Romanised Min / Cantonese words (whole words, any case).
+const DIALECT_WORDS: [&str; 3] = ["boh", "m", "mou"];
 
 struct Sets {
     simplified: HashSet<char>,
@@ -72,21 +76,20 @@ pub fn dialect_word(s: &str) -> Option<String> {
     if let Some(c) = s.chars().find(|c| DIALECT_CHARS.contains(*c)) {
         return Some(c.to_string());
     }
-    // 係 is Mandarin inside 關係 / 干係; alone it is Cantonese "is".
-    let rest = s.replace("關係", "").replace("干係", "");
-    rest.contains('係').then(|| "係".to_string())
+    let lower = s.to_lowercase();
+    lower.split(|c: char| !c.is_ascii_alphabetic()).find(|w| DIALECT_WORDS.contains(w)).map(str::to_string)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn scripts_are_told_apart() {
-        assert_eq!(simplified_char("组屋 巴刹 没问题啦"), Some('组'));
-        assert_eq!(simplified_char("組屋 巴剎 沒問題啦"), None);
-        assert_eq!(traditional_char("組屋 巴剎"), Some('組'));
-        assert_eq!(traditional_char("组屋 巴刹 没问题啦"), None);
+        assert_eq!(simplified_char("组屋"), Some('组'));
+        assert_eq!(simplified_char("巴刹"), None, "刹 is the simplified 巴刹");
+        assert_eq!(traditional_char("巴剎"), Some('剎'));
+        assert_eq!(simplified_char("組屋 巴剎 沒問題啦 德士 打包 固本 關係"), None);
+        assert_eq!(traditional_char("组屋 巴刹 没问题啦 德士 打包 固本 关系"), None);
         // Common to both scripts: no verdict.
         assert_eq!(simplified_char("皇后 干 里"), None);
         assert_eq!(traditional_char("皇后 干 里"), None);
@@ -96,8 +99,11 @@ mod tests {
     fn cantonese_words_are_found_but_guanxi_is_not() {
         assert!(dialect_word("唔該").is_some());
         assert!(dialect_word("好冇").is_some());
-        assert!(dialect_word("係咁").is_some());
         assert!(dialect_word("沒關係啦").is_none());
+        assert!(dialect_word("係咁").is_none());
+        assert!(dialect_word("冇問題").is_some());
+        assert!(dialect_word("Boh 啦").is_some());
+        assert!(dialect_word("bohemian").is_none());
         assert!(dialect_word("哎呀 真的假的 啦 咯").is_none());
     }
 }

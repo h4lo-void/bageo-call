@@ -33,9 +33,8 @@ pub(crate) const FRAUD_MAX: Pair = (110, 50);
 pub(crate) const HABITS_MAX: Pair = (420, 190);
 pub(crate) const STALL_MAX: Pair = (150, 70);
 pub(crate) const CELL_MAX: Pair = (200, 90);
-/// Phrases in one talk-style level: at least, at most.
-pub(crate) const PHRASE_CELL_MIN: usize = 3;
-pub(crate) const PHRASE_CELL_MAX: usize = 8;
+/// Phrases in one talk-style level: none to three (a level with none adds no fillers line).
+pub(crate) const PHRASE_CELL_MAX: usize = 3;
 /// Most characters (en, zh) of one phrase or lexicon word.
 pub const PHRASE_CHARS: Pair = (24, 10);
 /// How many of a level's phrases go into the prompt (the first ones).
@@ -88,16 +87,23 @@ pub fn lang_key(lang: &str) -> String {
 /// in) count with that level's cell; the headings are the agent's
 /// `prompt_overhead`.
 pub fn prompt_sums(r: &RegionData) -> [(&'static str, usize); 2] {
-    let parts = [Some(&r.delivery), r.readback.as_ref(), Some(&r.fraud), Some(&r.habits)];
+    sums(r, &r.habits, &r.talk_style, r.phrases.as_ref(), lang_key(&r.lang) == "zh")
+}
+
+/// The same for a (region, lang) pair: the region's delivery, readback and
+/// fraud with the pair's own habits, talk style and phrases.
+pub fn multilang_sums(r: &RegionData, m: &MultilangEntry) -> [(&'static str, usize); 2] {
+    sums(r, &m.habits, &m.talk_style, m.phrases.as_ref(), lang_key(&m.lang) == "zh")
+}
+
+fn sums(r: &RegionData, habits: &Text, ts: &TalkStyle, phrases: Option<&PhraseSet>, zh_phrases: bool) -> [(&'static str, usize); 2] {
+    let parts = [Some(&r.delivery), r.readback.as_ref(), Some(&r.fraud), Some(habits)];
     let base_en: usize = parts.iter().flatten().map(|t| t.en.chars().count()).sum();
     let base_zh: usize = parts.iter().flatten().map(|t| t.zh.chars().count()).sum();
-    let zh_phrases = lang_key(&r.lang) == "zh";
     let (mut en, mut zh) = (0, 0);
-    for (who, cells) in [(0, &r.talk_style.persona), (1, &r.talk_style.assistant)] {
+    for (who, cells) in [(0, &ts.persona), (1, &ts.assistant)] {
         for (i, t) in cells.iter().enumerate() {
-            let shown = r
-                .phrases
-                .as_ref()
+            let shown = phrases
                 .map(|p| shown_phrase_chars(&(if who == 0 { &p.persona } else { &p.assistant })[i], zh_phrases))
                 .unwrap_or(0);
             en = en.max(t.en.chars().count() + if zh_phrases { 0 } else { shown });
@@ -106,7 +112,6 @@ pub fn prompt_sums(r: &RegionData) -> [(&'static str, usize); 2] {
     }
     [("en", base_en + en), ("zh", base_zh + zh)]
 }
-
 /// (en, zh) of what [STALL_SUM_MAX] limits.
 pub fn stall_sums(r: &RegionData) -> [(&'static str, usize); 2] {
     let parts = [Some(&r.fraud), r.stall_local.as_ref()];
@@ -322,13 +327,17 @@ fn is_zh(lang: &str) -> bool {
     lang_key(lang) == "zh"
 }
 
+/// A word as duplicates compare it: folded, lower case, without spaces and
+/// without sentence-final or edge punctuation.
 fn norm_word(s: &str) -> String {
-    fold(s).trim().to_lowercase()
+    let f = fold(s).to_lowercase();
+    f.trim_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation() || "。！？，、；：…・「」『』（）“”‘’".contains(c)).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// One list of phrases or words: each one's limits and content, none twice.
-/// `script` is "zh-CN" or "zh-TW" for a Chinese entry (traditional also for a
-/// Mandarin region), empty otherwise.
+/// One list of phrases or words. `calls`: the words go into a call's prompt
+/// (full word rules: banned phrases and so on); otherwise (use words) only the
+/// safe-character rules. `script` is "zh-CN" or "zh-TW" for a Chinese entry.
+/// `ascii_ok`: a Chinese entry may hold a plain ASCII word (a brand).
 fn word_list(out: &mut Vec<Issue>, file: &str, field: &str, words: &[String], lang: &str, script: &str, ascii_ok: bool) {
     let w = Writing::of(lang);
     let zh = is_zh(lang);
@@ -349,49 +358,60 @@ fn word_list(out: &mut Vec<Issue>, file: &str, field: &str, words: &[String], la
         if let Some(d) = crate::zh_script::dialect_word(s) {
             push(out, file, &f, rule::SCRIPT, format!("\"{s}\" has \"{d}\", a word of Cantonese, Min or Hakka; Chinese here is Mandarin only"));
         }
-        match script {
-            "zh-CN" => {
-                if let Some(c) = crate::zh_script::traditional_char(s) {
-                    push(out, file, &f, rule::SCRIPT, format!("\"{s}\" has the traditional character \"{c}\"; this group is simplified Chinese"));
-                }
+        if script == "zh-CN" {
+            if let Some(c) = crate::zh_script::traditional_char(s) {
+                push(out, file, &f, rule::SCRIPT, format!("\"{s}\" has the traditional character \"{c}\"; this group is simplified Chinese"));
             }
-            _ => {
-                if let Some(c) = crate::zh_script::simplified_char(s) {
-                    push(out, file, &f, rule::SCRIPT, format!("\"{s}\" has the simplified character \"{c}\"; this group is traditional Chinese"));
-                }
-            }
+        } else if let Some(c) = crate::zh_script::simplified_char(s) {
+            push(out, file, &f, rule::SCRIPT, format!("\"{s}\" has the simplified character \"{c}\"; this group is traditional Chinese"));
         }
     }
 }
 
-/// The optional `phrases` of a region or a second language: three to eight
-/// words a level, the first three short enough together, none twice in a level
-/// or across levels. lang is the language the words are written in.
+/// The words `lexicon.avoid` records (what people there do not say). They are
+/// data, never in a prompt: only the length, safe characters and repeats are checked.
+fn avoid_list(out: &mut Vec<Issue>, file: &str, field: &str, words: &[String], lang: &str) {
+    let w = Writing::of(lang);
+    let max = if is_zh(lang) { PHRASE_CHARS.1 } else { PHRASE_CHARS.0 };
+    let mut seen = BTreeSet::new();
+    for (i, s) in words.iter().enumerate() {
+        let f = format!("{field}[{i}]");
+        if s.trim().is_empty() {
+            push(out, file, &f, rule::REQUIRED, "empty");
+            continue;
+        }
+        if s.chars().count() > max {
+            push(out, file, &f, rule::LENGTH, format!("{} characters, the limit is {max}", s.chars().count()));
+        }
+        if let Some(c) = hidden_char(s, w) {
+            push(out, file, &f, rule::CHARSET, format!("contains U+{:04X} ({})", c as u32, hidden_reason(c)));
+        }
+        if let Some(c) = fold(s).chars().find(|c| matches!(c, '[' | ']' | '【' | '】' | '<' | '>' | '&' | '{' | '}')) {
+            push(out, file, &f, rule::CHARSET, format!("contains '{c}'"));
+        }
+        if !seen.insert(norm_word(s)) {
+            push(out, file, &f, rule::DUPLICATE, format!("\"{s}\" is listed twice"));
+        }
+    }
+}
+
+/// The optional `phrases` of a region or a second language: none to three
+/// words a level, short enough together, none twice in a level (a neutral
+/// word may stand in several levels). lang is the language the words are
+/// written in.
 pub(crate) fn phrase_fields(out: &mut Vec<Issue>, file: &str, field: &str, p: &PhraseSet, lang: &str) {
     let script = if lang.eq_ignore_ascii_case("zh-CN") { "zh-CN" } else { "zh-TW" };
-    let zh = is_zh(lang);
-    let shown_max = if zh { PHRASE_SHOWN_CHARS.1 } else { PHRASE_SHOWN_CHARS.0 };
+    let shown_max = if is_zh(lang) { PHRASE_SHOWN_CHARS.1 } else { PHRASE_SHOWN_CHARS.0 };
     for (who, levels) in [("persona", &p.persona), ("assistant", &p.assistant)] {
-        let mut used: BTreeMap<String, usize> = BTreeMap::new();
         for (i, list) in levels.iter().enumerate() {
             let f = format!("{field}.{who}.{}", i + 1);
-            if !(PHRASE_CELL_MIN..=PHRASE_CELL_MAX).contains(&list.len()) {
-                push(out, file, &f, rule::LENGTH, format!("{} phrases, needs {PHRASE_CELL_MIN} to {PHRASE_CELL_MAX}", list.len()));
+            if list.len() > PHRASE_CELL_MAX {
+                push(out, file, &f, rule::LENGTH, format!("{} phrases, the limit is {PHRASE_CELL_MAX}", list.len()));
             }
             word_list(out, file, &f, list, lang, script, false);
             let shown: usize = list.iter().take(PHRASE_SHOWN).map(|s| s.trim().chars().count()).sum();
             if shown > shown_max {
-                push(out, file, &f, rule::LENGTH, format!("the first {PHRASE_SHOWN} phrases are {shown} characters together, the limit is {shown_max}"));
-            }
-            let mut here = BTreeSet::new();
-            for s in list {
-                let k = norm_word(s);
-                if !here.insert(k.clone()) {
-                    continue;
-                }
-                if let Some(first) = used.insert(k, i + 1) {
-                    push(out, file, &f, rule::DUPLICATE, format!("\"{s}\" is also in level {first}"));
-                }
+                push(out, file, &f, rule::LENGTH, format!("the phrases are {shown} characters together, the limit is {shown_max}"));
             }
         }
     }
@@ -400,13 +420,14 @@ pub(crate) fn phrase_fields(out: &mut Vec<Issue>, file: &str, field: &str, p: &P
 /// The optional `lexicon`: words to use and words to avoid.
 pub(crate) fn lexicon_fields(out: &mut Vec<Issue>, file: &str, field: &str, l: &Lexicon, lang: &str) {
     let script = if lang.eq_ignore_ascii_case("zh-CN") { "zh-CN" } else { "zh-TW" };
-    for (name, list, max) in [("use", &l.use_words, LEXICON_USE_MAX), ("avoid", &l.avoid, LEXICON_AVOID_MAX)] {
-        let f = format!("{field}.{name}");
-        if list.len() > max {
-            push(out, file, &f, rule::LENGTH, format!("{} words, the limit is {max}", list.len()));
-        }
-        word_list(out, file, &f, list, lang, script, true);
+    if l.use_words.len() > LEXICON_USE_MAX {
+        push(out, file, &format!("{field}.use"), rule::LENGTH, format!("{} words, the limit is {LEXICON_USE_MAX}", l.use_words.len()));
     }
+    if l.avoid.len() > LEXICON_AVOID_MAX {
+        push(out, file, &format!("{field}.avoid"), rule::LENGTH, format!("{} words, the limit is {LEXICON_AVOID_MAX}", l.avoid.len()));
+    }
+    word_list(out, file, &format!("{field}.use"), &l.use_words, lang, script, true);
+    avoid_list(out, file, &format!("{field}.avoid"), &l.avoid, lang);
     let avoid: BTreeSet<String> = l.avoid.iter().map(|s| norm_word(s)).collect();
     for s in &l.use_words {
         if avoid.contains(&norm_word(s)) {
@@ -414,7 +435,6 @@ pub(crate) fn lexicon_fields(out: &mut Vec<Issue>, file: &str, field: &str, l: &
         }
     }
 }
-
 pub(crate) fn date_field(out: &mut Vec<Issue>, file: &str, field: &str, s: &str, now: i64) {
     match parse_date(s) {
         None => push(out, file, field, rule::STATUS, format!("\"{s}\" is not a date (YYYY-MM-DD)")),
@@ -538,6 +558,9 @@ pub(crate) fn check_region(out: &mut Vec<Issue>, file: &str, p: &str, r: &Region
 
     vocab_fields(out, file, &fld("vocab"), &r.vocab, own);
     let region_zh_lang = if is_zh(&r.lang) { "zh-TW" } else { r.lang.as_str() };
+    if r.code == "default" && (r.phrases.is_some() || r.lexicon.is_some()) {
+        push(out, file, &fld("phrases"), rule::LENGTH, "the default region is nobody's place: it has no local words");
+    }
     if let Some(ph) = &r.phrases {
         phrase_fields(out, file, &fld("phrases"), ph, region_zh_lang);
     }
@@ -727,6 +750,14 @@ pub(crate) fn check_bundle_impl(b: &Bundle, sources_style: bool, now: i64) -> Ve
         }
         if let Some(ph) = &m.phrases {
             phrase_fields(&mut out, &mf, &format!("{mp}.phrases"), ph, &m.lang);
+        }
+        if let Some(region) = b.regions.get(&m.region) {
+            let what = "the region's delivery + readback + fraud + this pair's habits + its longest talk-style cell with its phrases";
+            for ((key, n), max) in multilang_sums(region, m).into_iter().zip([PROMPT_SUM_MAX.0, PROMPT_SUM_MAX.1]) {
+                if n > max {
+                    push(&mut out, &mf, &format!("{mp}.total.{key}"), rule::LENGTH, format!("{what} are {n} characters, the limit is {max}"));
+                }
+            }
         }
         if let Some(lx) = &m.lexicon {
             lexicon_fields(&mut out, &mf, &format!("{mp}.lexicon"), lx, &m.lang);

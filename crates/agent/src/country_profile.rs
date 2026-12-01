@@ -751,6 +751,19 @@ mod tests {
         let s = style_text(&jp, None, Lang::Ja, false, 2, "Alex");
         assert_eq!(fillers_of_style(&s), "えっと / そうですね / はい", "{s}");
         assert_eq!(style_text(&jp, None, Lang::En, false, 2, "Alex"), style_text(&without(&jp), None, Lang::En, false, 2, "Alex"));
+        // en-IN and en-US are both English; cmn serves zh-TW and zh-CN alike (cn, hk-mo too).
+        let inn = with("in", "en-IN", same(&["yaar", "na", "acha"]));
+        assert_eq!(fillers_of_style(&style_text(&inn, None, Lang::En, false, 3, "Alex")), "yaar / na / acha");
+        assert!(style_text(&inn, None, Lang::Ja, false, 3, "Alex").find("Occasional").is_none());
+        let cn = with("cn", "cmn", same(&["哎呀", "好的呢", "行"]));
+        for l in [Lang::ZhTw, Lang::ZhCn] {
+            assert!(style_text(&cn, None, l, false, 3, "Alex").contains("哎呀／好的呢／行"));
+        }
+        // An empty level adds no fillers line.
+        let mut e = with("sg", "en", same(&["a", "b", "c"]));
+        e.phrases.as_mut().unwrap().persona[2].clear();
+        assert!(!style_text(&e, None, Lang::En, false, 3, "Alex").contains("Occasional"));
+        assert!(style_text(&e, None, Lang::En, true, 3, "Alex").contains("Occasional"));
         // Braces never get through.
         let sg = with("sg", "en", same(&["a{b}", "c", "d"]));
         let s = style_text(&sg, None, Lang::En, false, 1, "Alex");
