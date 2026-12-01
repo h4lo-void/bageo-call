@@ -604,9 +604,31 @@ pub fn rule_change(s: &str) -> Option<String> {
     None
 }
 
+/// Words that hand the AI a fixed line to recite (the agent's own SCRIPTED
+/// test words): a talk-style filler may not carry one.
+const SCRIPTED: &[&str] = &[
+    "必須說", "必须说", "一定要說", "一定要说", "照這句", "照这句", "照著說", "照着说", "照念", "逐字", "一字不改", "台詞", "台词", "下一句：", "must say",
+    "say exactly", "word for word", "verbatim", "use this line",
+];
+
+/// The recite-this-line word a text contains, if any, matched like [banned_phrase].
+pub fn scripted_phrase(s: &str) -> Option<&'static str> {
+    find_phrase(s, SCRIPTED)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recite_words_are_found_in_any_form() {
+        for s in ["照念", "請逐字唸", "Word for word", "WORD  FOR-WORD", "ｖｅｒｂａｔｉｍ", "台词", "Say exactly"] {
+            assert!(scripted_phrase(s).is_some(), "{s}");
+        }
+        for s in ["哎呀", "沒問題啦", "sure thing", "a word"] {
+            assert!(scripted_phrase(s).is_none(), "{s}");
+        }
+    }
 
     #[test]
     fn line_breaks_follow_the_english() {

@@ -37,6 +37,7 @@ pub mod signing;
 pub mod source;
 pub mod sync;
 pub mod util;
+mod zh_script;
 
 use std::fmt;
 
@@ -54,7 +55,7 @@ pub use locales::{
     parse_locales_limited, sanitize_locales, unpack_locales, ClosingJudge, English, Kind, LocaleSources, Locales, LOCALES_FORMAT,
     MAX_LANG_BYTES, MAX_LOCALES_BYTES,
 };
-pub use model::{Bundle, DeliveryKey, Entry, Hello, Index, LangInfo, LocalesRef, MultilangEntry, Name, RegionData, TalkStyle, Text};
+pub use model::{Bundle, DeliveryKey, Entry, Hello, Index, LangInfo, Lexicon, LocalesRef, MultilangEntry, Name, PhraseSet, RegionData, TalkStyle, Text};
 pub use prompts::{
     build_prompts_at, builtin_book, check_prompts_ref, check_text, load_prompt_changes, pack_prompts, parse_book_file, parse_prompts,
     sound_prompts, BookFile, BuiltinBook, PromptText, PromptsPack, TextProblem, MAX_PROMPTS_BYTES, MAX_PROMPTS_PACKED, PROMPTS_FILE,
@@ -64,14 +65,14 @@ pub use scams::{
     build_scams_at, check_scams_ref, pack_scams, parse_scams, scam_counts, sound_scams, unpack_scams_bytes, ScamBundle, MAX_SCAMS_BYTES,
     SCAMS_FILE, SCAMS_FORMAT,
 };
-pub use source::{build, build_at, check_sources, load_sources, Sources};
+pub use source::{build, build_at, build_builtin_at, check_sources, load_sources, Sources};
 pub use util::sha256_hex;
 
 /// The bundle format this build reads and writes.
 pub const FORMAT: u32 = 1;
 
 /// A bundle (and a source file, per file) larger than this is refused.
-pub const MAX_BUNDLE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_BUNDLE_BYTES: usize = 8 * 1024 * 1024;
 
 /// The checker's name and version as written into a bundle.
 pub fn checker_id() -> String {
@@ -112,6 +113,10 @@ pub mod rule {
     pub const CHARSET: &str = "R14-charset";
     /// The release index file (bageo-pack-index.json).
     pub const RELEASE_INDEX: &str = "R15-release-index";
+    /// A phrase or word listed twice, or in both use and avoid.
+    pub const DUPLICATE: &str = "R16-duplicate";
+    /// Wrong Chinese script, a Cantonese / Min / Hakka word, or a Chinese phrase with no Chinese in it.
+    pub const SCRIPT: &str = "R17-script";
 }
 
 /// One thing a check did not accept.

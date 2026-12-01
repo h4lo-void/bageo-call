@@ -64,6 +64,15 @@ pub struct SrcTalkStyle {
     pub assistant: BTreeMap<String, SrcText>,
 }
 
+/// How a region's `habits` merges with its language layer's `common.habits`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HabitsMode {
+    #[default]
+    Append,
+    Replace,
+}
+
 /// regions/<code>.json
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,9 +103,15 @@ pub struct SrcRegion {
     #[serde(default)]
     pub habits: Option<SrcText>,
     #[serde(default)]
+    pub habits_mode: HabitsMode,
+    #[serde(default)]
     pub stall_local: Option<SrcText>,
     #[serde(default)]
     pub talk_style: Option<SrcTalkStyle>,
+    #[serde(default)]
+    pub phrases: Option<PhraseSet>,
+    #[serde(default)]
+    pub lexicon: Option<Lexicon>,
     #[serde(default)]
     pub vocab: BTreeMap<String, Vec<String>>,
     pub status: String,
@@ -199,7 +214,7 @@ struct SrcBubblesDoc {
 }
 
 const MAX_SOURCE_BYTES: usize = 256 * 1024;
-const MAX_AGGREGATE_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_AGGREGATE_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 
 pub(crate) fn sorted_paths(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut v = fs::read_dir(dir)?.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>()?;
@@ -511,7 +526,10 @@ fn merge_region(r: &SourceFile<SrcRegion>, layer: Option<&SourceFile<SrcLayer>>,
     let delivery = d.delivery.as_ref().or_else(|| c.and_then(|c| c.delivery.as_ref())).map(conv);
     let fraud = d.fraud.as_ref().or_else(|| c.and_then(|c| c.fraud.as_ref())).map(conv);
     let readback = d.readback.as_ref().or_else(|| c.and_then(|c| c.readback.as_ref())).map(conv);
-    let habits = join(c.and_then(|c| c.habits.as_ref()), d.habits.as_ref());
+    let habits = match d.habits_mode {
+        HabitsMode::Append => join(c.and_then(|c| c.habits.as_ref()), d.habits.as_ref()),
+        HabitsMode::Replace => d.habits.as_ref().map(conv),
+    };
     let stall_local = join(c.and_then(|c| c.stall_local.as_ref()), d.stall_local.as_ref());
     if delivery.is_none() {
         missing.push("delivery".into());
@@ -575,13 +593,31 @@ fn merge_region(r: &SourceFile<SrcRegion>, layer: Option<&SourceFile<SrcLayer>>,
         habits: habits?,
         stall_local,
         talk_style: TalkStyle { persona: persona.try_into().ok()?, assistant: assistant.try_into().ok()? },
+        phrases: d.phrases.clone(),
+        lexicon: d.lexicon.clone(),
         vocab,
         status: lower_status(&d.status, layer.map(|l| l.data.status.as_str())),
         reviewed_on: d.reviewed_on.clone(),
     })
 }
 
-fn pipeline(s: &Sources, version: u64, commit: &str, built_at: &str) -> (Bundle, Vec<Issue>) {
+/// What a bundle never carries: the lexicon is source data for the packs repo (a
+/// call does not use it). `builtin` also keeps only the selected built-in
+/// (region, lang) pairs ([crate::check::BUILTIN_PAIRS]): the other pairs come with
+/// the downloaded pack.
+fn strip_for_bundle(b: &mut Bundle, builtin: bool) {
+    for r in b.regions.values_mut() {
+        r.lexicon = None;
+    }
+    if builtin {
+        b.multilang.retain(|m| crate::check::BUILTIN_PAIRS.contains(&(m.region.as_str(), m.lang.as_str())));
+    }
+    for m in &mut b.multilang {
+        m.lexicon = None;
+    }
+}
+
+fn pipeline(s: &Sources, version: u64, commit: &str, built_at: &str, builtin: bool) -> (Bundle, Vec<Issue>) {
     let mut issues = Vec::new();
     let now = now_days();
 
@@ -643,7 +679,7 @@ fn pipeline(s: &Sources, version: u64, commit: &str, built_at: &str) -> (Bundle,
         regions.insert(data.code.clone(), data);
     }
 
-    let bundle = Bundle {
+    let mut bundle = Bundle {
         format: FORMAT,
         version,
         built_at: built_at.to_string(),
@@ -658,13 +694,14 @@ fn pipeline(s: &Sources, version: u64, commit: &str, built_at: &str) -> (Bundle,
         place_habits: s.place_habits.clone(),
     };
     issues.extend(check_bundle_impl(&bundle, true, now));
+    strip_for_bundle(&mut bundle, builtin);
     (bundle, issues)
 }
 
 /// Every rule on a set of source files (what CI runs): the files themselves,
 /// then each region merged with its layer.
 pub fn check_sources(s: &Sources) -> Vec<Issue> {
-    pipeline(s, today_version(), "0000000000000000000000000000000000000000", &now_rfc3339()).1
+    pipeline(s, today_version(), "0000000000000000000000000000000000000000", &now_rfc3339(), false).1
 }
 
 /// Merges, checks and packs the sources. version is YYYYMMDDNN; commit is the
@@ -675,7 +712,17 @@ pub fn build(s: &Sources, version: u64, commit: &str) -> Result<Bundle, Vec<Issu
 
 /// Same, with the build time given (for repeatable output).
 pub fn build_at(s: &Sources, version: u64, commit: &str, built_at: &str) -> Result<Bundle, Vec<Issue>> {
-    let (bundle, issues) = pipeline(s, version, commit, built_at);
+    build_mode(s, version, commit, built_at, false)
+}
+
+/// The bundle bageo-call ships inside the app: only the selected built-in
+/// (region, lang) pairs ([crate::check::BUILTIN_PAIRS]), and no lexicon.
+pub fn build_builtin_at(s: &Sources, version: u64, commit: &str, built_at: &str) -> Result<Bundle, Vec<Issue>> {
+    build_mode(s, version, commit, built_at, true)
+}
+
+fn build_mode(s: &Sources, version: u64, commit: &str, built_at: &str, builtin: bool) -> Result<Bundle, Vec<Issue>> {
+    let (bundle, issues) = pipeline(s, version, commit, built_at, builtin);
     if !issues.is_empty() {
         return Err(issues);
     }
@@ -713,6 +760,8 @@ mod source_limit_tests {
             hello: Hello { hello: "Hello?".into(), hello_again: "Hello?".into() },
             habits: Text { en: "x".repeat(420), zh: "習慣".into() },
             talk_style: TalkStyle { persona: five_cells(), assistant: five_cells() },
+            phrases: None,
+            lexicon: None,
         };
         let entries: Vec<MultilangEntry> = (0..450).map(|i| make_entry(format!("r{i:03}"))).collect();
         let big = serde_json::to_vec(&serde_json::json!({ "schema": 1, "entries": entries })).unwrap();
