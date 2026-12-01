@@ -1779,6 +1779,11 @@ async fn notify_send(
     if is_sms && state.sms.is_off() {
         return api_error(StatusCode::NOT_FOUND, "not_found", "text messages are not kept here");
     }
+    // Receiving texts is turned off: taken (so the forwarder stops sending it), not kept or sent on.
+    if is_sms && !rt.sms_receive {
+        info!("text message dropped: receiving texts is off");
+        return Json(json!({"ok": true, "skipped": "sms_receive_off"})).into_response();
+    }
     let repeated = is_sms
         && (!body.from.trim().is_empty() || !body.text.trim().is_empty())
         && state.sms.push(
@@ -4750,6 +4755,21 @@ pub(crate) mod tests {
         let ok = recent_json(recent_get(&state, Some("recent-test-pw"), Some("0")).await).await;
         assert_eq!(ok["ok"], true);
         assert!(ok["events"].as_array().unwrap().iter().all(|e| e["text"] != marker.as_str()));
+    }
+
+    #[tokio::test]
+    async fn forwarded_text_is_dropped_when_receiving_is_off() {
+        let state = recent_state("sms-receive-off");
+        state.settings_store.apply_patch(&json!({"sms_receive": false})).unwrap();
+        let marker = recent_marker("smsoff");
+        let r = recent_send(&state, None, json!({"body": marker, "kind": "sms", "from": "0912345678", "text": marker, "reference": "fwd:1"})).await;
+        let v = recent_json(r).await;
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["skipped"], "sms_receive_off");
+        let page = state.sms.list(crate::sms_store::now_ms(), 15, "", None, 20, &|_| String::new());
+        assert_eq!(page.total, 0);
+        let recent = recent_json(recent_get(&state, None, Some("0")).await).await;
+        assert!(recent["events"].as_array().unwrap().iter().all(|e| e["text"] != marker.as_str()));
     }
 
     #[tokio::test]
