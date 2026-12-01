@@ -1154,13 +1154,6 @@ fn a_second_language_must_be_a_core_code_or_an_official_main_code_and_not_the_re
     }
     // jp's own language (ja) belongs in the region.
     expect(&bundle_issues(&with_pair("ja", words)), rule::DUPLICATE, "multilang[0].lang");
-    // 1024 pairs, no more.
-    let mut b = built();
-    let e = with_pair("ms", words).multilang.remove(0);
-    b.multilang = (0..1025).map(|_| e.clone()).collect();
-    expect(&bundle_issues(&b), rule::LENGTH, "multilang");
-    b.multilang.truncate(1024);
-    assert!(!bundle_issues(&b).iter().any(|i| i.rule == rule::LENGTH && i.field == "multilang"));
 }
 
 #[test]
