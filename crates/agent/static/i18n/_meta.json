@@ -752,6 +752,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "bk_auto_keys_h": {
+    "where": "the hint under \"Keys, passwords and connections\" in the dialog that picks what backups save. English: If it's off, you'll have to enter your keys and passwords again after a restore.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "bk_exp_keys_h": {
     "where": "a label or sentence in the console. English: Turn this on when you move to another computer. Leave it off when you show your setting...",
     "who": "the owner",

@@ -1150,6 +1150,7 @@
     "bk_item_keys": "密钥、密码和连接",
     "bk_exp_title": "要导出哪些项目？",
     "bk_exp_keys_h": "换电脑要勾选；给别人看设置时不要勾选。",
+    "bk_auto_keys_h": "不勾选的话，还原后要重新填密钥和密码。",
     "bk_exp_keys_h_phone": "换手机要勾；给别人看设置时不要勾。",
     "bk_exp_big_h": "文件会大很多。",
     "bk_exp_ok": "导出",

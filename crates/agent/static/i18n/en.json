@@ -1150,6 +1150,7 @@
     "bk_item_keys": "Keys, passwords and connections",
     "bk_exp_title": "What do you want to export?",
     "bk_exp_keys_h": "Turn this on when you move to another computer. Leave it off when you show your settings to someone.",
+    "bk_auto_keys_h": "If it's off, you'll have to enter your keys and passwords again after a restore.",
     "bk_exp_keys_h_phone": "Turn this on when you move to a new phone. Leave it off when you show your settings to someone.",
     "bk_exp_big_h": "Makes the file much bigger.",
     "bk_exp_ok": "Export",

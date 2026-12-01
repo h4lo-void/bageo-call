@@ -5536,7 +5536,7 @@ function bkItemsAsk(title, ok, on) {
     if (typeof d.showModal !== "function") { resolve(null); return; }
     bkExpMode(title, ok, false);
     const sync = () => { $("bkExpOk").disabled = !bkTicked(host).length; };
-    bkTicks(host, BK_ORDER.map((id) => ({ id, label: bkName(id), hint: bkHint(id), on: on.includes(id) })), sync);
+    bkTicks(host, BK_ORDER.map((id) => ({ id, label: bkName(id), hint: id === "keys" ? t("bk_auto_keys_h") : bkHint(id), on: on.includes(id) })), sync);
     sync();
     d.returnValue = "";
     d.addEventListener("close", () => resolve(d.returnValue === "ok" ? bkTicked(host) : null), { once: true });

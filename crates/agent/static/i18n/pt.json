@@ -1150,6 +1150,7 @@
     "bk_item_keys": "Chaves, senhas e conexões",
     "bk_exp_title": "O que você quer exportar?",
     "bk_exp_keys_h": "Ative ao trocar de computador. Deixe desativado ao mostrar suas configurações a outra pessoa.",
+    "bk_auto_keys_h": "Se ficar desativado, você terá que digitar suas chaves e senhas de novo depois de restaurar.",
     "bk_exp_keys_h_phone": "Ative ao trocar de celular. Deixe desligado ao mostrar suas configurações a alguém.",
     "bk_exp_big_h": "O arquivo fica bem maior.",
     "bk_exp_ok": "Exportar",

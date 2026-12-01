@@ -1150,6 +1150,7 @@
     "bk_item_keys": "Claves, contraseñas y conexiones",
     "bk_exp_title": "¿Qué quieres exportar?",
     "bk_exp_keys_h": "Actívalo si te cambias de ordenador. Desactívalo si vas a enseñar tus ajustes a otra persona.",
+    "bk_auto_keys_h": "Si lo desactivas, tendrás que volver a escribir tus claves y contraseñas después de restaurar.",
     "bk_exp_keys_h_phone": "Actívalo al cambiar de teléfono. Déjalo apagado si vas a mostrar tus ajustes a alguien.",
     "bk_exp_big_h": "El archivo será mucho más grande.",
     "bk_exp_ok": "Exportar",

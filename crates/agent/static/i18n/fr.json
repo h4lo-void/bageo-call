@@ -1150,6 +1150,7 @@
     "bk_item_keys": "Clés, mots de passe et connexions",
     "bk_exp_title": "Que voulez-vous exporter ?",
     "bk_exp_keys_h": "Activez-le pour changer d'ordinateur. Laissez-le désactivé pour montrer vos réglages à quelqu'un.",
+    "bk_auto_keys_h": "S'il est désactivé, il faudra ressaisir vos clés et mots de passe après une restauration.",
     "bk_exp_keys_h_phone": "À activer quand vous changez de téléphone. À laisser désactivé si vous montrez vos réglages à quelqu'un.",
     "bk_exp_big_h": "Le fichier sera beaucoup plus gros.",
     "bk_exp_ok": "Exporter",

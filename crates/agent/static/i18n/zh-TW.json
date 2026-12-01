@@ -1150,6 +1150,7 @@
     "bk_item_keys": "金鑰、密碼和連線",
     "bk_exp_title": "要匯出哪些項目？",
     "bk_exp_keys_h": "換電腦要勾；給別人看設定時不要勾。",
+    "bk_auto_keys_h": "沒勾的話，還原後要重新填金鑰和密碼。",
     "bk_exp_keys_h_phone": "換手機要勾；給別人看設定時不要勾。",
     "bk_exp_big_h": "檔案會大很多。",
     "bk_exp_ok": "匯出",
