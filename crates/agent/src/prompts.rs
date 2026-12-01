@@ -2614,7 +2614,10 @@ mod tests {
 
     /// Most a call's built-in prompt may grow over 610c661 with the talk style
     /// and the local ways in (plan A2).
-    const STYLE_GROWTH_MAX: usize = 560;
+    ///
+    /// 560 before the region fillers ("Occasional fillers" and up to three words); 640 with
+    /// them, from the PACK_ROOM the pack limit needs (see bageo_packs::check::PROMPT_SUM_MAX).
+    const STYLE_GROWTH_MAX: usize = 640;
 
     /// 610c661's size for this setting language, region and identity; a region
     /// that had no line there takes the largest of its language's.

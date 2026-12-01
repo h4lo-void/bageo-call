@@ -56,7 +56,11 @@ pub(crate) const LEXICON_AVOID_MAX: usize = 12;
 /// Room on 2026-11-20: en 436 (Portuguese; English 445, Spanish 451, French
 /// 452, Korean 455, Japanese 465, German 499), zh 416 (Simplified; Traditional
 /// 422). With today's single-field limits the zh sum cannot pass it.
-pub const PROMPT_SUM_MAX: Pair = (430, 410);
+/// With the fillers (up to three words at the level of the longest cell, and their
+/// separators) counted, raised from (430, 410) to (525, 455) together with the agent's
+/// STYLE_GROWTH_MAX (560 to 640): PACK_ROOM before en 524 / zh 410 at the tightest, after
+/// with the fillers' lead-in en 483 / zh 392 plus the 80.
+pub const PROMPT_SUM_MAX: Pair = (525, 455);
 /// Most characters (en, zh) of fraud + stall_local: the stalling prompt's
 /// region part. en from the English stalling prompt's budget (3,000 besides
 /// the persona; agent test
