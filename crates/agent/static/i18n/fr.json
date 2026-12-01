@@ -1067,6 +1067,8 @@
     "sms_err_generic": "Le téléphone n'a pas pu l'envoyer.",
     "sms_err_number": "Vérifiez le numéro et réessayez.",
     "sms_err_sim_not_found": "La carte SIM choisie est introuvable.",
+    "sms_receive": "Recevoir les SMS",
+    "sms_receive_h": "Désactivé : les SMS reçus par le téléphone ne sont ni enregistrés ni notifiés. L’envoi de SMS pour un rendez-vous reste possible.",
     "f_keep": "Nombre de jours de conservation",
     "f_keep_h": "Les appels et enregistrements, les SMS, les appels IA et les éléments à traiter plus anciens sont supprimés automatiquement.",
     "f_keep_h_phone": "Les appels et enregistrements, les appels IA et les éléments à traiter plus anciens sont supprimés automatiquement.",

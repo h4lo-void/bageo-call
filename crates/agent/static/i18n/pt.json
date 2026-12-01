@@ -1067,6 +1067,8 @@
     "sms_err_generic": "O telefone não conseguiu enviar.",
     "sms_err_number": "Confira o número e tente novamente.",
     "sms_err_sim_not_found": "O chip SIM escolhido não foi encontrado.",
+    "sms_receive": "Receber SMS",
+    "sms_receive_h": "Desligado: os SMS recebidos pelo celular não são guardados nem notificados. O envio de SMS por um agendamento continua funcionando.",
     "f_keep": "Dias para guardar os registros",
     "f_keep_h": "Chamadas e gravações, SMS, ligações IA e pendências mais antigas são apagadas automaticamente.",
     "f_keep_h_phone": "Chamadas e gravações, ligações IA e pendências mais antigas são apagadas automaticamente.",

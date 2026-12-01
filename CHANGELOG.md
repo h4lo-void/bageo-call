@@ -1,5 +1,8 @@
 # Unreleased
 
+- **Receiving texts can be turned off.** *Settings → Advanced → Receive texts from the phone* (on by default). Off: texts the phone gets are not saved or notified and the *SMS* tab is hidden; texts Bageo sends for you still go out. See [Settings](docs/en/SETTINGS.md).
+- **可以關掉接收簡訊。** 「設定 → 進階 → 接收簡訊」（預設開）。關掉後，手機收到的簡訊不存也不通知，「簡訊」分頁會藏起來；Bageo 幫你往外傳的簡訊照常能用。見[設定參考](docs/zh-TW/SETTINGS.md)。
+- **可以关掉接收短信。** “设置 → 高级 → 接收短信”（默认开）。关掉后，手机收到的短信不存也不通知，“短信”标签页会藏起来；Bageo 帮你往外发的短信照常能用。见[设置参考](docs/zh-CN/SETTINGS.md)。
 - **Downloaded updates must be signed.** Data, prompt texts, scam lists, translations, extra languages and voice packs from *Check for updates* are used only when the official bageo-packs release signed them. A missing or wrong signature refuses the update, and Bageo keeps what it has. See [Settings](docs/en/SETTINGS.md).
 - **下載的更新一定要有簽章。** 「檢查更新」下載的資料、提示詞、詐騙詞庫、翻譯、其他語言和語音包，都要有 bageo-packs 官方發佈的簽章才會使用。沒有簽章或簽章不對就拒絕更新，繼續用現在的版本。見[設定參考](docs/zh-TW/SETTINGS.md)。
 - **下载的更新一定要有签名。** “检查更新”下载的数据、提示词、诈骗词库、翻译、其他语言和语音包，都要有 bageo-packs 官方发布的签名才会使用。没有签名或签名不对就拒绝更新，继续用现在的版本。见[设置参考](docs/zh-CN/SETTINGS.md)。

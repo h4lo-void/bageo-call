@@ -6663,6 +6663,16 @@
     "who": "the owner",
     "placeholders": []
   },
+  "sms_receive": {
+    "where": "Settings, Advanced, a switch. English: Receive texts from the phone",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sms_receive_h": {
+    "where": "Settings, Advanced, the note under the switch. English: Off: texts the phone gets are not saved or notified. Texts Bageo sends for you, such as booking replies, still go out.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "sms_retry": {
     "where": "the text-message page. English: Retry",
     "who": "the owner",
