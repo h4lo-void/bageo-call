@@ -2616,8 +2616,13 @@ mod tests {
     /// and the local ways in (plan A2).
     ///
     /// 560 before the region fillers ("Occasional fillers" and up to three words); 640 with
-    /// them, from the PACK_ROOM the pack limit needs (see bageo_packs::check::PROMPT_SUM_MAX).
-    const STYLE_GROWTH_MAX: usize = 640;
+    /// them; raised to 876 (640 + 236) so PACK_ROOM fits PROMPT_SUM_MAX = (797, 455)
+    /// from the 341-pair core override measurement (see bageo_packs::check::PROMPT_SUM_MAX).
+    const STYLE_GROWTH_MAX: usize = 876;
+
+    /// Stalling prompts keep the stricter pre-override region growth limit (640),
+    /// independent of STYLE_GROWTH_MAX.
+    const STALL_GROWTH_MAX: usize = 640;
 
     /// 610c661's size for this setting language, region and identity; a region
     /// that had no line there takes the largest of its language's.
@@ -2763,7 +2768,7 @@ mod tests {
                 }
                 let unscoped = scope_to_region(&p, lang, Scope::default()).chars().count();
                 let part = stalled.chars().count() - unscoped;
-                let limit = if lang.is_zh() { 90 } else { 200 } + STYLE_GROWTH_MAX;
+                let limit = if lang.is_zh() { 90 } else { 200 } + STALL_GROWTH_MAX;
                 if part > limit {
                     over.push(format!("{lang:?} {region:?}: {part} > {limit}"));
                 }

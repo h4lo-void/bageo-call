@@ -64,6 +64,15 @@ pub struct SrcTalkStyle {
     pub assistant: BTreeMap<String, SrcText>,
 }
 
+/// How a region's `habits` merges with its language layer's `common.habits`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HabitsMode {
+    #[default]
+    Append,
+    Replace,
+}
+
 /// regions/<code>.json
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,6 +102,8 @@ pub struct SrcRegion {
     pub fraud: Option<SrcText>,
     #[serde(default)]
     pub habits: Option<SrcText>,
+    #[serde(default)]
+    pub habits_mode: HabitsMode,
     #[serde(default)]
     pub stall_local: Option<SrcText>,
     #[serde(default)]
@@ -515,7 +526,10 @@ fn merge_region(r: &SourceFile<SrcRegion>, layer: Option<&SourceFile<SrcLayer>>,
     let delivery = d.delivery.as_ref().or_else(|| c.and_then(|c| c.delivery.as_ref())).map(conv);
     let fraud = d.fraud.as_ref().or_else(|| c.and_then(|c| c.fraud.as_ref())).map(conv);
     let readback = d.readback.as_ref().or_else(|| c.and_then(|c| c.readback.as_ref())).map(conv);
-    let habits = join(c.and_then(|c| c.habits.as_ref()), d.habits.as_ref());
+    let habits = match d.habits_mode {
+        HabitsMode::Append => join(c.and_then(|c| c.habits.as_ref()), d.habits.as_ref()),
+        HabitsMode::Replace => d.habits.as_ref().map(conv),
+    };
     let stall_local = join(c.and_then(|c| c.stall_local.as_ref()), d.stall_local.as_ref());
     if delivery.is_none() {
         missing.push("delivery".into());
@@ -588,14 +602,15 @@ fn merge_region(r: &SourceFile<SrcRegion>, layer: Option<&SourceFile<SrcLayer>>,
 }
 
 /// What a bundle never carries: the lexicon is source data for the packs repo (a
-/// call does not use it). `builtin` also keeps only the core nine languages'
-/// (region, lang) pairs: the other pairs come with the downloaded pack.
+/// call does not use it). `builtin` also keeps only the selected built-in
+/// (region, lang) pairs ([crate::check::BUILTIN_PAIRS]): the other pairs come with
+/// the downloaded pack.
 fn strip_for_bundle(b: &mut Bundle, builtin: bool) {
     for r in b.regions.values_mut() {
         r.lexicon = None;
     }
     if builtin {
-        b.multilang.retain(|m| crate::check::CORE_LANGS.contains(&m.lang.as_str()));
+        b.multilang.retain(|m| crate::check::BUILTIN_PAIRS.contains(&(m.region.as_str(), m.lang.as_str())));
     }
     for m in &mut b.multilang {
         m.lexicon = None;
@@ -700,8 +715,8 @@ pub fn build_at(s: &Sources, version: u64, commit: &str, built_at: &str) -> Resu
     build_mode(s, version, commit, built_at, false)
 }
 
-/// The bundle bageo-call ships inside the app: only the core nine languages'
-/// (region, lang) pairs, and no lexicon.
+/// The bundle bageo-call ships inside the app: only the selected built-in
+/// (region, lang) pairs ([crate::check::BUILTIN_PAIRS]), and no lexicon.
 pub fn build_builtin_at(s: &Sources, version: u64, commit: &str, built_at: &str) -> Result<Bundle, Vec<Issue>> {
     build_mode(s, version, commit, built_at, true)
 }

@@ -57,10 +57,10 @@ pub(crate) const LEXICON_AVOID_MAX: usize = 12;
 /// 452, Korean 455, Japanese 465, German 499), zh 416 (Simplified; Traditional
 /// 422). With today's single-field limits the zh sum cannot pass it.
 /// With the fillers (up to three words at the level of the longest cell, and their
-/// separators) counted, raised from (430, 410) to (525, 455) together with the agent's
-/// STYLE_GROWTH_MAX (560 to 640): PACK_ROOM before en 524 / zh 410 at the tightest, after
-/// with the fillers' lead-in en 483 / zh 392 plus the 80.
-pub const PROMPT_SUM_MAX: Pair = (525, 455);
+/// separators) counted, raised from (430, 410) to (525, 455), then to (797, 455)
+/// from the 341-pair core override measurement (max 797) together with the agent's
+/// STYLE_GROWTH_MAX (640 to 876).
+pub const PROMPT_SUM_MAX: Pair = (797, 455);
 /// Most characters (en, zh) of fraud + stall_local: the stalling prompt's
 /// region part. en from the English stalling prompt's budget (3,000 besides
 /// the persona; agent test
@@ -79,8 +79,18 @@ pub fn shown_phrase_chars(list: &[String], zh: bool) -> usize {
     shown.iter().map(|p| p.trim().chars().count()).sum::<usize>() + sep * shown.len().saturating_sub(1)
 }
 
-/// The nine core languages: what a built-in bundle keeps of the (region, lang) pairs.
+/// The nine core language codes.
 pub const CORE_LANGS: [&str; 9] = ["en", "zh-TW", "zh-CN", "ja", "ko", "es", "fr", "de", "pt"];
+
+/// The 19 (region, lang) pairs kept in a built-in bundle (`--builtin`); all
+/// other pairs come with the downloaded pack.
+pub const BUILTIN_PAIRS: [(&str, &str); 19] = [
+    ("au-nz", "zh-CN"), ("bd", "en"), ("be", "de"), ("ca", "fr"),
+    ("ca", "zh-CN"), ("ca", "zh-TW"), ("ch", "fr"), ("ch", "pt"),
+    ("hk-mo", "en"), ("ke-tz-et-mg-ht", "fr"), ("lu", "de"), ("maghreb", "fr"),
+    ("my", "en"), ("my", "zh-CN"), ("my", "zh-TW"), ("pk", "en"),
+    ("sg", "zh-CN"), ("sg", "zh-TW"), ("us", "es"),
+];
 
 /// The language a code stands for, for comparing: the primary subtag, lower
 /// case; Mandarin (cmn, zh, zh-TW, zh-CN) is "zh".

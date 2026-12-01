@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use bageo_packs::source::{SrcRegion, SrcText};
+use bageo_packs::source::{HabitsMode, SrcRegion, SrcText};
 use bageo_packs::*;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -99,6 +99,53 @@ fn the_valid_fixture_builds_merges_and_reads_back() {
 
     let back = parse_bundle(&json).expect("the bundle reads back");
     assert_eq!(back, b);
+}
+
+#[test]
+fn habits_mode_replace_overrides_without_appending_common_habits() {
+    let mut s = valid();
+    let mut raw: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(fixture("valid").join("regions/jp.json")).unwrap(),
+    )
+    .unwrap();
+    raw["habits_mode"] = serde_json::json!("replace");
+    let replaced: SrcRegion = serde_json::from_value(raw).unwrap();
+    assert_eq!(replaced.habits_mode, HabitsMode::Replace);
+    *region(&mut s, "jp") = replaced;
+
+    let b = build_at(&s, VERSION, COMMIT, BUILT).unwrap();
+    assert_eq!(b.regions["jp"].habits.en, "Polite です・ます speech with strangers; casual with friends.");
+    assert_eq!(b.regions["jp"].habits.zh, "對陌生人用敬體，對朋友用輕鬆口吻。");
+}
+
+#[test]
+fn habits_mode_replace_without_habits_reports_required() {
+    let issues = issues_of(|s| {
+        let jp = region(s, "jp");
+        jp.habits_mode = HabitsMode::Replace;
+        jp.habits = None;
+    });
+    expect(&issues, rule::REQUIRED, "habits");
+}
+
+#[test]
+fn omitting_habits_mode_still_appends_even_with_phrases_and_lexicon() {
+    let mut s = valid();
+    let mut raw: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(fixture("valid").join("regions/jp.json")).unwrap(),
+    )
+    .unwrap();
+    raw["phrases"] = serde_json::to_value(phrases_of(["えっと", "そうですね", "はい"])).unwrap();
+    raw["lexicon"] = serde_json::json!({"use": ["宅配便"], "avoid": ["パーセル"]});
+    let omitted: SrcRegion = serde_json::from_value(raw).unwrap();
+    assert_eq!(omitted.habits_mode, HabitsMode::Append);
+    *region(&mut s, "jp") = omitted;
+
+    let b = build_at(&s, VERSION, COMMIT, BUILT).unwrap();
+    assert_eq!(
+        b.regions["jp"].habits.en,
+        "Keep sentences short and friendly. Polite です・ます speech with strangers; casual with friends."
+    );
 }
 
 fn jp_free_fraud(b: &Bundle) -> Text {
@@ -321,16 +368,16 @@ fn jp_with(habits: usize, longest: usize, stall: Option<usize>, zh_full: bool) -
 #[test]
 fn a_regions_prompt_texts_with_its_longest_talk_style_cell_have_a_limit() {
     let (n_en, _) = check::PROMPT_SUM_MAX;
-    let fixed = 80 + 80 + 110 + 100;
+    let fixed = 80 + 80 + 110 + 190;
     // Exactly the limit passes; one more character of habits does not.
-    let i = jp_with(n_en - fixed, 100, None, false);
+    let i = jp_with(n_en - fixed, 190, None, false);
     assert!(!has(&i, rule::LENGTH, ".total.en"), "{i:?}");
-    let i = jp_with(n_en - fixed + 1, 100, None, false);
+    let i = jp_with(n_en - fixed + 1, 190, None, false);
     expect(&i, rule::LENGTH, ".total.en");
     // Each part is within its own limit: only the sum is refused.
     assert!(!has(&i, rule::LENGTH, "habits") && !has(&i, rule::LENGTH, "talk_style"), "{i:?}");
     // The longest of the ten cells counts, whichever it is.
-    expect(&jp_with(n_en - fixed, 101, None, false), rule::LENGTH, ".total.en");
+    expect(&jp_with(n_en - fixed, 191, None, false), rule::LENGTH, ".total.en");
 }
 
 #[test]
@@ -897,24 +944,42 @@ fn a_source_region_may_carry_phrases_and_they_reach_the_bundle() {
     expect(&check_sources(&s), rule::DUPLICATE, "lexicon.use[1]");
 }
 
+fn with_region_pair(region_code: &str, lang: &str, base: [&str; 3]) -> MultilangEntry {
+    let mut e = with_pair(lang, base).multilang.remove(0);
+    e.region = region_code.into();
+    e
+}
+
 fn source_with_pairs() -> Sources {
     let mut s = valid();
+    let mut ca = s.regions.iter().find(|r| r.id == "jp").unwrap().clone();
+    ca.id = "ca".into();
+    ca.file = "regions/ca.json".into();
+    ca.data.code = "ca".into();
+    ca.data.countries = vec!["ca".into()];
+    ca.data.name = source::SrcName { en: "Canada".into(), native: "Canada".into(), zh: Some("加拿大".into()) };
+    ca.data.lang = "en-US".into();
+    ca.data.stt = Some("en-US".into());
+    ca.data.hello = None;
+    ca.data.vocab.clear();
+    s.regions.push(ca);
+
     region(&mut s, "jp").lexicon = Some(Lexicon { use_words: vec!["宅配便".into()], avoid: vec![] });
-    for (lang, words) in [
-        ("en", ["can lah", "ok lor", "aiyo"]),
-        ("zh-TW", ["哎呀", "好喔", "沒事"]),
-        ("ms", ["boleh", "lah", "betul"]),
-        ("ar", ["يلا", "تمام", "طيب"]),
-        ("pt", ["pois", "claro", "tá"]),
+    for (reg, lang, words) in [
+        ("ca", "fr", ["bon", "d'accord", "ben"]),
+        ("jp", "en", ["well", "right", "okay"]),
+        ("jp", "zh-TW", ["哎呀", "好喔", "沒事"]),
+        ("jp", "ms", ["boleh", "lah", "betul"]),
+        ("jp", "ar", ["يلا", "تمام", "طيب"]),
     ] {
-        s.multilang.push(with_pair(lang, words).multilang.remove(0));
+        s.multilang.push(with_region_pair(reg, lang, words));
     }
     s.multilang[1].lexicon = Some(Lexicon { use_words: vec!["組屋".into()], avoid: vec![] });
     s
 }
 
 #[test]
-fn no_bundle_carries_a_lexicon_and_the_builtin_one_keeps_only_the_core_nine_languages() {
+fn no_bundle_carries_a_lexicon_and_the_builtin_one_keeps_only_the_selected_pairs() {
     let s = source_with_pairs();
     assert!(check_sources(&s).is_empty(), "{:?}", check_sources(&s));
     let full = build_at(&s, VERSION, COMMIT, BUILT).unwrap();
@@ -924,17 +989,17 @@ fn no_bundle_carries_a_lexicon_and_the_builtin_one_keeps_only_the_core_nine_lang
     assert!(!serde_json::to_string(&full).unwrap().contains("lexicon"));
 
     let builtin = build_builtin_at(&s, VERSION, COMMIT, BUILT).unwrap();
-    let langs: Vec<&str> = builtin.multilang.iter().map(|m| m.lang.as_str()).collect();
-    assert_eq!(langs, ["en", "zh-TW", "pt"]);
+    let pairs: Vec<(&str, &str)> = builtin.multilang.iter().map(|m| (m.region.as_str(), m.lang.as_str())).collect();
+    assert_eq!(pairs, [("ca", "fr")]);
     assert!(builtin.multilang.iter().all(|m| m.lexicon.is_none()));
-    assert!(builtin.multilang[1].phrases.is_some());
+    assert!(builtin.multilang[0].phrases.is_some());
     assert!(!serde_json::to_string(&builtin).unwrap().contains("lexicon"));
     assert_eq!(builtin.regions, full.regions);
     assert!(parse_bundle(&serde_json::to_string(&builtin).unwrap()).is_ok());
 
     // The check still looks at the pairs the built-in bundle drops.
     let mut bad = source_with_pairs();
-    bad.multilang[2].phrases.as_mut().unwrap().persona[0][0] = "hold on".into();
+    bad.multilang[3].phrases.as_mut().unwrap().persona[0][0] = "hold on".into();
     assert!(build_builtin_at(&bad, VERSION, COMMIT, BUILT).is_err());
 }
 
@@ -950,6 +1015,16 @@ fn packs_build_builtin_writes_the_built_in_bundle() {
         std::fs::copy(fixture("valid").join(f), to).unwrap();
     }
     let region_json = std::fs::read_to_string(dir.join("src/regions/jp.json")).unwrap();
+    let mut ca: serde_json::Value = serde_json::from_str(&region_json).unwrap();
+    ca["code"] = serde_json::json!("ca");
+    ca["countries"] = serde_json::json!(["ca"]);
+    ca["name"] = serde_json::json!({"en": "Canada", "native": "Canada", "zh": "加拿大"});
+    ca["lang"] = serde_json::json!("en-US");
+    ca["stt"] = serde_json::json!("en-US");
+    ca.as_object_mut().unwrap().remove("hello");
+    ca["vocab"] = serde_json::json!({});
+    std::fs::write(dir.join("src/regions/ca.json"), ca.to_string()).unwrap();
+
     let mut v: serde_json::Value = serde_json::from_str(&region_json).unwrap();
     v["lexicon"] = serde_json::json!({"use": ["宅配便"]});
     std::fs::write(dir.join("src/regions/jp.json"), v.to_string()).unwrap();
@@ -970,7 +1045,8 @@ fn packs_build_builtin_writes_the_built_in_bundle() {
     let all = run(&[], "all.json");
     let builtin = run(&["--builtin"], "builtin.json");
     assert_eq!(all.multilang.len(), 5);
-    assert_eq!(builtin.multilang.len(), 3);
+    assert_eq!(builtin.multilang.len(), 1);
+    assert_eq!((builtin.multilang[0].region.as_str(), builtin.multilang[0].lang.as_str()), ("ca", "fr"));
     for b in [&all, &builtin] {
         assert!(b.regions["jp"].lexicon.is_none() && b.multilang.iter().all(|m| m.lexicon.is_none()));
     }

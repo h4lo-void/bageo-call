@@ -4,7 +4,7 @@
 //! packs check <source folder>
 //! packs build <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-pack.json>
 //!             [--index <bageo-pack-index.json>] [--min-bageo <x.y.z>] [--builtin]
-//!             (--builtin: the bundle bageo-call ships in the app: only the core nine languages' multilang pairs)
+//!             (--builtin: the bundle bageo-call ships in the app: only the selected built-in multilang pairs)
 //! packs build-locales <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-locales.json.gz>
 //!             [--index <bageo-pack-index.json>] [--built-at <time>] [--min-bageo <x.y.z>] [--check]
 //!             [--call-only]
