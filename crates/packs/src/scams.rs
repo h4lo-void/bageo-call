@@ -176,6 +176,18 @@ pub fn build_scams_at(dir: &Path, version: u64, commit: &str, built_at: &str) ->
         push(&mut issues, "scams/countries", "", rule::REQUIRED, "no country scam files");
     }
 
+    for (iso, country) in &countries_map {
+        let Some(list) = country.get("scams").and_then(Value::as_array) else { continue };
+        for s in list {
+            let lang = s.get("lang").and_then(Value::as_str).unwrap_or("");
+            if !seen_kw.contains(lang) {
+                let id = s.get("id").and_then(Value::as_str).unwrap_or("");
+                let rel = format!("scams/countries/{}.json", iso.to_ascii_lowercase());
+                push(&mut issues, &rel, id, rule::CODE, format!("keyword language \"{lang}\" has no group in scams/base.json or scams/keywords.json"));
+            }
+        }
+    }
+
     if !issues.is_empty() {
         return Err(issues);
     }
@@ -323,3 +335,34 @@ pub fn scam_counts(b: &ScamBundle) -> (usize, usize, usize) {
 
 #[allow(dead_code)]
 fn _keep_btree(_: BTreeMap<String, String>) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(tag: &str, country_lang: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("bageo-scams-test-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("scams/countries")).unwrap();
+        let base = json!({"format": 1, "version": 1, "name_languages": ["en"], "typologies": [{}],
+            "keywords": [{"lang": "en", "match": "word", "words": []}], "own_matter": [], "number_rules": []});
+        fs::write(dir.join("scams/base.json"), base.to_string()).unwrap();
+        fs::write(dir.join("scams/keywords.json"), json!({"format": 1, "keywords": []}).to_string()).unwrap();
+        let country = json!({"scams": [{"id": "xx_test", "lang": country_lang}]});
+        fs::write(dir.join("scams/countries/xx.json"), country.to_string()).unwrap();
+        dir
+    }
+
+    #[test]
+    fn country_scam_language_needs_a_keyword_group() {
+        let built_at = "2026-12-01T00:00:00Z";
+        let commit = "0000000000000000000000000000000000000000";
+        let ok = source("ok", "en");
+        assert!(build_scams_at(&ok, 2026120101, commit, built_at).is_ok());
+        let bad = source("bad", "qq");
+        let issues = build_scams_at(&bad, 2026120101, commit, built_at).unwrap_err();
+        assert!(issues.iter().any(|i| i.detail.contains("keyword language \"qq\"")), "{issues:?}");
+        let _ = fs::remove_dir_all(ok);
+        let _ = fs::remove_dir_all(bad);
+    }
+}
