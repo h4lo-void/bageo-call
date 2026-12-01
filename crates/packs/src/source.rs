@@ -203,7 +203,7 @@ struct SrcBubblesDoc {
 }
 
 const MAX_SOURCE_BYTES: usize = 256 * 1024;
-const MAX_AGGREGATE_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_AGGREGATE_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 
 pub(crate) fn sorted_paths(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut v = fs::read_dir(dir)?.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>()?;

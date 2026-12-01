@@ -72,7 +72,7 @@ pub use util::sha256_hex;
 pub const FORMAT: u32 = 1;
 
 /// A bundle (and a source file, per file) larger than this is refused.
-pub const MAX_BUNDLE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_BUNDLE_BYTES: usize = 8 * 1024 * 1024;
 
 /// The checker's name and version as written into a bundle.
 pub fn checker_id() -> String {
