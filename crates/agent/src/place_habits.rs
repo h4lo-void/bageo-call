@@ -863,8 +863,9 @@ mod tests {
             }
         }
         assert!(!other.is_empty());
-        // Named only by such a word, the kind is the model's to read, and the look asks nothing.
-        let wrong: Vec<&String> = other
+        // Named only by such a word, the kind is the model's to read, and the look asks
+        // nothing; words the look reads itself ("booking", "bestellen") are left out.
+        let wrong: Vec<&String> = crate::preflight::other_language_words()
             .iter()
             .filter(|w| {
                 let l = crate::preflight::local(w);

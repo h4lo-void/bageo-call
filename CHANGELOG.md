@@ -1,3 +1,15 @@
+# Bageo v2.4.1
+
+- **Calls follow local speech.** Region data can now carry local fillers for each talk-style level and a local word list. In 91 regions and their main languages (for example Mandarin, Malay, Tamil and English in Singapore and Malaysia; English in the US, the UK and Ireland, Australia and New Zealand, India each on its own), the AI uses local wording and, now and then, a filler that suits the level you chose. The newest data comes with *Check for updates*.
+- **通話照當地說法。** 地區資料現在可以帶各講話風格等級的當地口頭禪和當地用詞。91 個地區和當地主流語言（例如新加坡、馬來西亞的華語、馬來語、泰米爾語、英語；美國、英國愛爾蘭、澳紐、印度的英語各自分開），AI 會用當地用詞，偶爾夾一句符合你選的等級的口頭禪。最新資料隨「檢查更新」下載。
+- **通话照当地说法。** 地区数据现在可以带各说话风格等级的当地口头禅和当地用词。91 个地区和当地主流语言（例如新加坡、马来西亚的华语、马来语、泰米尔语、英语；美国、英国爱尔兰、澳新、印度的英语各自分开），AI 会用当地用词，偶尔夹一句符合你选的等级的口头禅。最新数据随“检查更新”下载。
+- **Fewer false scam alerts.** Everyday words such as police, bank or a parcel no longer tip an ordinary call into a scam on their own.
+- **詐騙誤判變少。** 警察、銀行、包裹這類日常用詞，單獨出現不會再把一般來電判成詐騙。
+- **诈骗误判变少。** 警察、银行、包裹这类日常用词，单独出现不会再把普通来电判成诈骗。
+- **AI errands are safer.** An errand never dials while AI answering is off or has no Gemini key, whether new, scheduled, retried or from a chat. A request Bageo cannot check first shows *Call anyway* before it dials. "19:00 for 4" keeps 4 as the party, not 16:00.
+- **AI 代打更安全。** 沒開 AI 接聽或沒有 Gemini 金鑰時，新的、排程的、重試的或聊天室交辦的代打都不會撥出。Bageo 沒辦法先檢查的交辦，撥出前會先顯示「直接撥出」讓你確認。「19:00 四位」的 4 會讀成人數，不再變成 16:00。
+- **AI 代打更安全。** 没开 AI 接听或没有 Gemini 密钥时，新的、排程的、重试的或聊天室交办的代打都不会拨出。Bageo 没办法先检查的交办，拨出前会先显示“直接拨出”让你确认。“19:00 四位”的 4 会读成人数，不再变成 16:00。
+
 # Bageo v2.4.0
 
 - **Receiving texts can be turned off.** *Settings → Advanced → Receive texts from the phone* (on by default). Off: texts the phone gets are not saved or notified and the *SMS* tab is hidden; texts Bageo sends for you still go out. See [Settings](docs/en/SETTINGS.md).

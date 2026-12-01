@@ -1480,7 +1480,7 @@ fn other_language_said(low: &str) -> bool {
 /// reads itself: a phrase whose every word is, starts or is started by a word
 /// of the lists above ("booking", "bestellen", "consult", "postpone appointment")
 /// is English, German or another read language, however the data files it.
-fn other_language_words() -> &'static Vec<String> {
+pub(crate) fn other_language_words() -> &'static Vec<String> {
     static W: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     W.get_or_init(|| {
         let lists = [BOOK_WORDS, ORDER_WORDS, APPOINTMENT_WORDS, CHANGE_WORDS, RESTAURANT_WORDS, EATING_WORDS, SERVICE_WORDS];
