@@ -70,6 +70,19 @@ class PhoneModeOutcomeTest {
     }
 
     @Test
+    fun a_ring_volume_that_did_not_come_back_is_a_done_switch_with_a_warning() {
+        // The script made a normal phone but the ring volume still reads 0: the switch
+        // counts, and the warning reaches the screen so the owner turns the ringer up.
+        val log = ApplyLog("id6", normal, true, "", warning = PhoneModeManager.WARN_VOLUME)
+        val r = resolveOutcome(normal, ai, log, normal)
+        assertTrue(r.ok)
+        assertEquals(normal, r.mode)
+        assertEquals("", r.error)
+        assertEquals(PhoneModeManager.WARN_VOLUME, r.warning)
+        assertEquals("", resolveOutcome(normal, ai, ApplyLog("id7", normal, true, ""), normal).warning)
+    }
+
+    @Test
     fun an_unfinished_log_without_an_error_is_a_failure() {
         val r = resolveOutcome(ai, normal, ApplyLog("id5", ai, false, ""), normal)
         assertFalse(r.ok)

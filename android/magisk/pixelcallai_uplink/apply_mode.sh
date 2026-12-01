@@ -19,7 +19,9 @@
 #                                     finds it
 #                                     (a failed switch to AI that undid all its steps
 #                                     and put the phone back as a normal phone removes it)
-#   /data/adb/pixelcallai/last_apply  key=value lines: id, mode, step_<name>=ok|fail,
+#   /data/adb/pixelcallai/last_apply  key=value lines: id, mode, step_<name>=ok|warn|fail,
+#                                     warn=volume when a normal phone's ring volume did
+#                                     not come back (the switch still counts as done),
 #                                     then error=<code> or result=ok, and done=1 last
 #   /data/adb/pixelcallai/apply.lock  held while a run is going (its pid inside)
 trap '' HUP
@@ -133,22 +135,67 @@ echo "$MODE" > "$DIR/pending"
 (: > "$DIR/.mode.test" && rm -f "$DIR/.mode.test") || fail save save_failed
 
 # ---------------------------------------------------------------- normal phone
+# A volume, set every way a phone may take it: phones differ in which of these work.
 set_volume() { # stream index setting
   case "$2" in ''|*[!0-9]*) return 0 ;; esac
   [ "$2" -gt 0 ] || return 0
-  q cmd media_session volume --stream "$1" --set "$2" || q cmd audio set-volume "$1" "$2"
+  q cmd media_session volume --stream "$1" --set "$2"
+  q cmd audio set-volume "$1" "$2"
   [ -n "$3" ] && q settings put system "$3" "$2"
   return 0
 }
-ring_on() {
+# The normal phone's volumes from the script's arguments ($3 ring ... $8 system).
+set_volumes() {
+  set_volume 2 "$3" volume_ring
+  set_volume 5 "$4" volume_notification
+  set_volume 0 "$5" ""
+  set_volume 3 "$6" volume_music
+  set_volume 4 "$7" volume_alarm
+  set_volume 1 "$8" volume_system
+}
+# The ringer sounds again (not silent, not vibrate only). `cmd audio set-ringer-mode` only
+# exists on newer Android versions; see also ringer_by_dnd.
+ringer_normal() {
+  q cmd audio set-ringer-mode NORMAL
+  q settings put global mode_ringer 2
+}
+# The ring volume as Android reports it (0 while the ringer mode or Do Not Disturb mutes
+# it), read the first way this phone answers; empty when none does.
+ring_level() {
   v=$(o cmd media_session volume --stream 2 --get | sed -n 's/.*volume is \([0-9][0-9]*\).*/\1/p' | head -n 1)
+  [ -n "$v" ] || v=$(o cmd audio get-stream-volume 2 | sed -n 's/.*-> *\([0-9][0-9]*\).*/\1/p' | head -n 1)
+  [ -n "$v" ] || v=$(o dumpsys audio | sed -n '/^- STREAM_RING:/,/^- STREAM_/s/^ *streamVolume: *\([0-9][0-9]*\).*/\1/p' | head -n 1)
+  echo "$v"
+}
+# Android's own ringer mode (NORMAL, VIBRATE or SILENT); empty when it cannot be read.
+ringer_mode() { o dumpsys audio | sed -n 's/^- mode (internal) = *\([A-Z]*\).*/\1/p' | head -n 1; }
+ring_on() {
+  v=$(ring_level)
   if [ -n "$v" ]; then
-    [ "$v" -gt 0 ]
+    [ "$v" -gt 0 ] || return 1
+  fi
+  m=$(ringer_mode)
+  if [ -n "$m" ]; then
+    [ "$m" = NORMAL ]
     return
   fi
+  [ -n "$v" ] && return 0
   [ "$(o settings get global mode_ringer | tr -d "$STRIP")" = "2" ]
 }
 dnd_off() { [ "$(zen)" = "0" ]; }
+# Do Not Disturb going off puts back the ringer mode Android saved in zen_mode_ringer_level
+# when it came on, on every Android version. With no `set-ringer-mode`, that is the way to
+# a ringing phone when the ringer stayed silent (Do Not Disturb was already off, or it
+# saved a silent ringer): Do Not Disturb on, the saved mode set to normal, then off again.
+# False when Do Not Disturb then stays on.
+ringer_by_dnd() {
+  q cmd notification set_dnd on
+  until_ok dnd_on
+  q settings put global zen_mode_ringer_level 2
+  q cmd notification set_dnd off
+  q settings put global zen_mode 0
+  until_ok dnd_off
+}
 # Do Not Disturb stayed on: note in last_apply which mode keeps it on, so the app can
 # tell the owner what to turn off in Settings > Modes. Android 15+ prints each mode of the
 # current config in dumpsys as "ZenRule[id=..,state=STATE_TRUE,enabled=TRUE,..,name=..,
@@ -190,6 +237,30 @@ other_ready() {
   d=$(dialer)
   [ -n "$d" ] && [ "$d" != "$PKG" ] && [ "$d" != "null" ]
 }
+# Without Google Phone, the phone's own phone app among the installed packages ($1, as
+# `pm list packages` prints them): the one saved before Bageo took over, else the one
+# Android names as the system's, else the first other app that opens the dial pad.
+# Prints nothing when there is none: letting go of the role is then all that is left.
+own_dialer() {
+  for c in "$(tr -d "$STRIP" 2>/dev/null < "$DIR/orig_dialer")" "$(o telecom get-system-dialer | tr -d "$STRIP")" \
+      $(o cmd package query-activities --brief -a android.intent.action.DIAL -d tel: | sed -n 's#^ *\([A-Za-z0-9_.]*\)/.*#\1#p'); do
+    [ -n "$c" ] && [ "$c" != "$PKG" ] && [ "$c" != null ] || continue
+    echo "$1" | grep -qxF "package:$c" || continue
+    echo "$c"
+    return 0
+  done
+  return 0
+}
+# Hand the phone app role to the phone's own phone app (no Google Phone), Bageo lets go.
+give_own_dialer() {
+  od=$(own_dialer "$1")
+  if [ -n "$od" ]; then
+    q pm enable "$od"
+    add_holder android.app.role.DIALER "$od"
+    q telecom set-default-dialer "$od"
+  fi
+  remove_holder android.app.role.DIALER "$PKG"
+}
 # The phone app step failed: never leave the phone without a phone app. Go back to AI
 # mode (Bageo is the phone app again and answers), then report the failure.
 dialer_fail() {
@@ -218,40 +289,40 @@ apply_normal() {
   #    a mode that stays on fails here.
   if [ "$NODND" -eq 1 ]; then
     if [ -f "$DIR/bageo_dnd" ]; then
+      q settings put global zen_mode_ringer_level 2
       q cmd notification set_dnd off
       q settings put global zen_mode 0
       rm -f "$DIR/bageo_dnd" "$DIR/spare_mute"
     fi
     step dnd ok
     if [ "$(zen)" = "0" ] && [ "$(o settings get global mode_ringer | tr -d "$STRIP")" = "0" ]; then
-      q cmd audio set-ringer-mode NORMAL
-      q settings put global mode_ringer 2
+      ringer_normal
     fi
-    set_volume 2 "$3" volume_ring
-    set_volume 5 "$4" volume_notification
-    set_volume 0 "$5" ""
-    set_volume 3 "$6" volume_music
-    set_volume 4 "$7" volume_alarm
-    set_volume 1 "$8" volume_system
+    set_volumes "$@"
     step volume ok
   else
     rm -f "$DIR/bageo_dnd" "$DIR/spare_mute"
+    # Going off, Do Not Disturb puts back the ringer mode saved when it came on: normal.
+    q settings put global zen_mode_ringer_level 2
     q cmd notification set_dnd off
     q settings put global zen_mode 0
     until_ok dnd_off || { note_dnd_blocker; fail dnd dnd_failed; }
     step dnd ok
 
     # 3. Ringer on, volumes back (ring, notification, earpiece, media, alarm, system).
-    q cmd audio set-ringer-mode NORMAL
-    q settings put global mode_ringer 2
-    set_volume 2 "$3" volume_ring
-    set_volume 5 "$4" volume_notification
-    set_volume 0 "$5" ""
-    set_volume 3 "$6" volume_music
-    set_volume 4 "$7" volume_alarm
-    set_volume 1 "$8" volume_system
-    until_ok ring_on || fail volume volume_failed
-    step volume ok
+    #    Best effort: with the phone app back, no screening and Do Not Disturb off the
+    #    phone is a normal phone. A ring volume that does not come back is noted
+    #    (warn=volume, the app asks the owner to turn it up) and the switch goes on.
+    ringer_normal
+    set_volumes "$@"
+    if ! until_ok ring_on; then
+      ringer_by_dnd || { note_dnd_blocker; fail dnd dnd_failed; }
+      ringer_normal
+      set_volumes "$@"
+      if until_ok ring_on; then step volume ok; else step volume warn; note "warn=volume"; fi
+    else
+      step volume ok
+    fi
   fi
 
   # 4. Undo the AI mode's root microphone mutes (controls a phone lacks are ignored).
@@ -280,15 +351,8 @@ apply_normal() {
     q telecom set-default-dialer "$GD"
     until_ok google_ready || dialer_fail
   else
-    # No Google Phone: restore saved original dialer if present, else let go so Android
-    # falls back to the phone's own phone app.
-    orig=$(tr -d "$STRIP" < "$DIR/orig_dialer" 2>/dev/null)
-    if [ -n "$orig" ] && [ "$orig" != "$PKG" ] && echo "$pkgs" | grep -qx "package:$orig"; then
-      q pm enable "$orig"
-      add_holder android.app.role.DIALER "$orig"
-      q telecom set-default-dialer "$orig"
-    fi
-    remove_holder android.app.role.DIALER "$PKG"
+    # No Google Phone: the phone's own phone app takes the role (own_dialer).
+    give_own_dialer "$pkgs"
     until_ok other_ready || dialer_fail
   fi
   step dialer ok
@@ -328,7 +392,7 @@ revert_to_normal() {
       q telecom set-default-dialer "$GD"
       until_ok google_ready || good=0
     else
-      remove_holder android.app.role.DIALER "$PKG"
+      give_own_dialer "$(o pm list packages)"
       until_ok other_ready || good=0
     fi
   fi
@@ -387,12 +451,12 @@ apply_ai() {
     # now. Only removing the marker left Do Not Disturb on for good, because the later
     # switch to a normal phone turns it off only when the marker is there.
     if [ -f "$DIR/bageo_dnd" ]; then
+      q settings put global zen_mode_ringer_level 2
       q cmd notification set_dnd off
       q settings put global zen_mode 0
       until_ok dnd_off || { note_dnd_blocker; fail dnd dnd_failed; }
       if [ "$(o settings get global mode_ringer | tr -d "$STRIP")" = "0" ]; then
-        q cmd audio set-ringer-mode NORMAL
-        q settings put global mode_ringer 2
+        ringer_normal
       fi
       set_volume 2 "$3" volume_ring
       set_volume 5 "$4" volume_notification

@@ -20,7 +20,9 @@ GD=com.google.android.dialer
 
 # ---------------------------------------------------------------- the fake phone
 # State lives in files under $FAKE_ST: gd_enabled, dialer, screening, zen, vol_2 (ring),
-# vol_5 (notification), no_google. Every call is logged to $FAKE_ST/calls. A line
+# vol_5 (notification), no_google, system_dialer (what `telecom get-system-dialer` names),
+# dial_apps (`cmd package query-activities` lines), extra_pkgs (more installed packages).
+# Every call is logged to $FAKE_ST/calls. A line
 # "fail|<text>" or "noop|<text>" in $FAKE_ST/inject makes any command containing <text>
 # fail, or succeed without doing anything.
 cat > "$TMP/fake.sh" <<'FAKE'
@@ -39,7 +41,17 @@ if [ -f "$ST/inject" ]; then
 fi
 rd() { cat "$ST/$1" 2>/dev/null; }
 gd_ok() { [ ! -f "$ST/no_google" ] && [ "$(rd gd_enabled)" = 1 ]; }
-fallback() { if gd_ok; then echo "$GD"; else echo com.android.dialer; fi; }
+# no_fallback: a phone where letting go of the phone app role leaves no phone app.
+fallback() {
+  if gd_ok; then echo "$GD"; elif [ -f "$ST/no_fallback" ]; then echo; else echo com.android.dialer; fi
+}
+# With $ST/rm_int (Android's own ringer mode: 0 silent, 1 vibrate, 2 normal) the fake
+# mutes as Android does: ring and notification read 0 and take no volume unless the
+# ringer is normal; Do Not Disturb going on saves a sounding ringer mode in zen_level and
+# silences it, going off puts the saved one back. no_ringer_cmd: Android 14 and older,
+# without `cmd audio set-ringer-mode` and `set-volume`.
+model() { [ -f "$ST/rm_int" ]; }
+muted() { model && [ "$(rd rm_int)" != 2 ] && { [ "$1" = 2 ] || [ "$1" = 5 ]; }; }
 case "$name" in
   cmd)
     case "$1" in
@@ -64,12 +76,30 @@ case "$name" in
         esac ;;
       notification)
         if [ "$2" = set_dnd ]; then
-          if [ "$3" = on ]; then echo 2 > "$ST/zen"; else echo 0 > "$ST/zen"; fi
+          if [ "$3" = on ]; then
+            if model && [ "$(rd zen)" = 0 ] && [ "$(rd rm_int)" != 0 ]; then rd rm_int > "$ST/zen_level"; echo 0 > "$ST/rm_int"; fi
+            echo 2 > "$ST/zen"
+          else
+            if model && [ "$(rd zen)" != 0 ] && [ "$(rd rm_int)" = 0 ]; then l=$(rd zen_level); echo "${l:-2}" > "$ST/rm_int"; fi
+            echo 0 > "$ST/zen"
+          fi
         fi ;;
       media_session)
-        if [ "$4" = --get ]; then echo "volume is $(rd vol_$3)"; else echo "$5" > "$ST/vol_$3"; fi ;;
+        # cmd media_session volume --stream <n> --get | --set <index>
+        if [ "$5" = --get ]; then
+          if muted "$4"; then echo "volume is 0"; else echo "volume is $(rd vol_$4)"; fi
+        elif ! muted "$4"; then
+          echo "$6" > "$ST/vol_$4"
+        fi ;;
       audio)
-        if [ "$2" = set-ringer-mode ] && [ "$3" = NORMAL ]; then echo 2 > "$ST/ringer"; fi ;;
+        [ -f "$ST/no_ringer_cmd" ] && exit 255
+        if [ "$2" = set-ringer-mode ] && [ "$3" = NORMAL ]; then
+          echo 2 > "$ST/ringer"
+          if model; then echo 2 > "$ST/rm_int"; fi
+        fi
+        if [ "$2" = set-volume ] && ! muted "$3"; then echo "$4" > "$ST/vol_$3"; fi ;;
+      package)
+        if [ "$2" = query-activities ]; then rd dial_apps; fi ;;
     esac ;;
   settings)
     case "$1 $2 $3" in
@@ -78,13 +108,17 @@ case "$name" in
       "get system volume_notification") rd vol_5 ;;
       "get global mode_ringer") r=$(rd ringer); echo "${r:-2}" ;;
       "put global mode_ringer") echo "$4" > "$ST/ringer" ;;
-      "put global zen_mode") echo "$4" > "$ST/zen" ;;
-      "put system volume_ring") echo "$4" > "$ST/vol_2" ;;
-      "put system volume_notification") echo "$4" > "$ST/vol_5" ;;
+      # With the ringer model, Android writes its own Do Not Disturb back over the setting.
+      "put global zen_mode") model || echo "$4" > "$ST/zen" ;;
+      "put global zen_mode_ringer_level") echo "$4" > "$ST/zen_level" ;;
+      # With the ringer model the setting is only a number Android does not read back.
+      "put system volume_ring") if model; then echo "$4" > "$ST/setting_vol_2"; else echo "$4" > "$ST/vol_2"; fi ;;
+      "put system volume_notification") if model; then echo "$4" > "$ST/setting_vol_5"; else echo "$4" > "$ST/vol_5"; fi ;;
     esac ;;
   telecom)
     case "$1" in
       get-default-dialer) rd dialer ;;
+      get-system-dialer) rd system_dialer ;;
       set-default-dialer)
         if [ "$2" = "$GD" ] && ! gd_ok; then exit 1; fi
         echo "$2" > "$ST/dialer" ;;
@@ -97,6 +131,7 @@ case "$name" in
         else
           echo "package:com.pixelcallai.streamer"
           if [ ! -f "$ST/no_google" ]; then echo "package:$GD"; fi
+          rd extra_pkgs
         fi ;;
       enable) if [ "$2" = "$GD" ]; then echo 1 > "$ST/gd_enabled"; fi ;;
       disable-user) if [ "$4" = "$GD" ]; then echo 0 > "$ST/gd_enabled"; fi ;;
@@ -239,6 +274,54 @@ inject 'noop|add-role-holder android.app.role.DIALER com.google'; inject 'noop|s
 run_apply normal t9 4 3 4 5 5 5
 eq "exit" "$RC" 1; eq "error" "$(last error)" dialer_failed; is_ai_phone; eq "pending" "$(pending)" no
 
+# Android 14 (no `cmd audio set-ringer-mode` or `set-volume`), and Do Not Disturb saved a
+# silent ringer when it came on: going off it would put the silent ringer back, and no
+# volume takes while the ringer is silent. The switch still makes a ringing phone.
+setup normal_android14_saved_silent; ai_phone
+echo 0 > "$ST/rm_int"; echo 0 > "$ST/zen_level"; touch "$ST/no_ringer_cmd"
+run_apply normal t11 4 3 4 5 5 5
+eq "exit" "$RC" 0; is_normal_phone; eq "DND off" "$(rd zen)" 0
+eq "ringer normal" "$(rd rm_int)" 2; eq "ring" "$(rd vol_2)" 4; eq "notification" "$(rd vol_5)" 3
+eq "volume step" "$(last step_volume)" ok; eq "no warning" "$(last warn)" ""
+
+# Same phone, but Do Not Disturb was already off with the ringer silent: Do Not Disturb is
+# turned on and off once with a normal ringer to put back, and ends off.
+setup normal_android14_dnd_already_off; ai_phone
+echo 0 > "$ST/zen"; echo 0 > "$ST/rm_int"; echo 0 > "$ST/zen_level"; touch "$ST/no_ringer_cmd"
+run_apply normal t12 4 3 4 5 5 5
+eq "exit" "$RC" 0; is_normal_phone; eq "DND off" "$(rd zen)" 0
+eq "ringer normal" "$(rd rm_int)" 2; eq "ring" "$(rd vol_2)" 4; eq "no warning" "$(last warn)" ""
+
+# The ring volume never comes back, whatever is tried: the phone still becomes a normal
+# phone (phone app, no screening, Do Not Disturb off), with a warning for the app.
+setup normal_volume_warns; ai_phone
+inject 'noop|--stream 2 --set'; inject 'noop|set-volume 2'; inject 'noop|put system volume_ring'
+run_apply normal t13 4 3 4 5 5 5
+eq "exit" "$RC" 0; is_normal_phone; eq "DND off" "$(rd zen)" 0; eq "pending" "$(pending)" no
+eq "volume step" "$(last step_volume)" warn; eq "warning" "$(last warn)" volume
+eq "result" "$(last result)" ok; eq "no revert" "$(last revert)" ""
+
+# No Google Phone, nothing saved, and letting go of the role leaves no phone app: the
+# phone app Android names as the system's takes it.
+setup normal_no_google_system_dialer; ai_phone; touch "$ST/no_google" "$ST/no_fallback"
+echo package:com.android.contacts > "$ST/extra_pkgs"; echo com.android.contacts > "$ST/system_dialer"
+run_apply normal t14 4 3 4 5 5 5
+eq "exit" "$RC" 0; eq "mode file" "$(mode_file)" normal; eq "phone app" "$(rd dialer)" com.android.contacts
+eq "Bageo not screening" "$(rd screening)" ""
+
+# Same, but Android names none: the first other app that opens the dial pad.
+setup normal_no_google_dial_app; ai_phone; touch "$ST/no_google" "$ST/no_fallback"
+printf 'package:com.example.phone\n' > "$ST/extra_pkgs"
+printf '3 activities found:\n  %s/.TransparentDialerActivity\n  com.example.notinstalled/.Dial\n  com.example.phone/.Dial\n' "$PKG" > "$ST/dial_apps"
+run_apply normal t15 4 3 4 5 5 5
+eq "exit" "$RC" 0; eq "mode file" "$(mode_file)" normal; eq "phone app" "$(rd dialer)" com.example.phone
+
+# And with no phone app at all to hand over to, Bageo keeps the role and the phone stays AI.
+setup normal_no_google_no_dialer; ai_phone; touch "$ST/no_google" "$ST/no_fallback"
+run_apply normal t16 4 3 4 5 5 5
+eq "exit" "$RC" 1; eq "error" "$(last error)" dialer_failed; eq "mode file" "$(mode_file)" ai
+eq "phone app" "$(rd dialer)" "$PKG"
+
 # ---------------------------------------------------------------- boot: heal_mode.sh
 setup heal_fixes; ai_phone; echo normal > "$ST/data/mode"; echo 2 > "$ST/zen"; echo 4 > "$ST/vol_2"
 run_heal
@@ -270,6 +353,11 @@ eq "lock let go" "$([ -e "$ST/data/apply.lock" ] && echo held || echo free)" fre
 setup heal_no_google; ai_phone; echo normal > "$ST/data/mode"; touch "$ST/no_google"
 run_heal
 eq "exit" "$RC" 0; eq "phone app" "$([ "$(rd dialer)" = "$PKG" ] && echo bageo || echo system)" system
+
+setup heal_no_google_system_dialer; ai_phone; echo normal > "$ST/data/mode"; touch "$ST/no_google" "$ST/no_fallback"
+echo package:com.android.contacts > "$ST/extra_pkgs"; echo com.android.contacts > "$ST/system_dialer"
+run_heal
+eq "exit" "$RC" 0; eq "phone app" "$(rd dialer)" com.android.contacts
 
 # Standalone Daily Sound mode (app-nodnd-*): switches dialer without touching zen_mode or volumes.
 setup ai_nodnd; normal_phone; echo 0 > "$ST/zen"; echo 5 > "$ST/vol_2"; echo 6 > "$ST/vol_5"

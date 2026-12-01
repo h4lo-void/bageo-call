@@ -64,6 +64,12 @@ object PhoneModeManager {
     const val ERR_VOLUME = "volume_failed"
     const val ERR_FAILED = "failed"
 
+    /**
+     * A switch to a normal phone that is done, but the ring volume did not come back (the
+     * script's `warn=volume`): the owner is asked to turn it up.
+     */
+    const val WARN_VOLUME = "volume"
+
     /** Ids of switches started on the phone itself; their results are not sent to the agent. */
     const val LOCAL_ID_PREFIX = "app-"
 
@@ -74,16 +80,27 @@ object PhoneModeManager {
      * [mode] is the phone's mode after the attempt; [error] is empty when [ok].
      * [dndMode]: with [ERR_DND], the name of the phone's mode that kept Do Not Disturb on
      * (as Settings > Modes shows it); empty when the script could not tell.
+     * [warning]: a switch that is done but left something for the owner ([WARN_VOLUME]).
      */
-    class Result(val ok: Boolean, val mode: String, val error: String, val dndMode: String = "")
+    class Result(
+        val ok: Boolean,
+        val mode: String,
+        val error: String,
+        val dndMode: String = "",
+        val warning: String = "",
+    )
 
-    /** One run of the root script, read from `last_apply` ([dndMode] from `dnd_mode`). */
+    /**
+     * One run of the root script, read from `last_apply` ([dndMode] from `dnd_mode`,
+     * [warning] from `warn`).
+     */
     class ApplyLog(
         val id: String,
         val mode: String,
         val done: Boolean,
         val error: String,
         val dndMode: String = "",
+        val warning: String = "",
     ) {
         val ok: Boolean get() = done && error.isEmpty()
     }
@@ -91,6 +108,11 @@ object PhoneModeManager {
     fun interface Listener {
         /** The mode was (re)applied. Called on the switch thread. */
         fun onModeChanged(mode: String)
+    }
+
+    fun interface ResultListener {
+        /** A switch ended, however it was started and however it ended. Called on the switch thread. */
+        fun onSwitchResult(result: Result)
     }
 
     private const val TAG = "PhoneMode"
@@ -138,6 +160,10 @@ object PhoneModeManager {
     @Volatile
     private var switchTarget: String? = null
     private val listeners = CopyOnWriteArraySet<Listener>()
+    private val resultListeners = CopyOnWriteArraySet<ResultListener>()
+    /** How the last switch in this process ended; null before the first one. */
+    @Volatile
+    private var lastResult: Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var retryRunnable: Runnable? = null
 
@@ -164,6 +190,32 @@ object PhoneModeManager {
 
     fun removeListener(listener: Listener) {
         listeners.remove(listener)
+    }
+
+    fun addResultListener(listener: ResultListener) {
+        resultListeners.add(listener)
+    }
+
+    fun removeResultListener(listener: ResultListener) {
+        resultListeners.remove(listener)
+    }
+
+    /**
+     * How the last switch ended (one the owner started, a retry, a start-up re-apply or one
+     * the agent asked for), so a screen shows it even when it was not the one that asked or
+     * was opened again since. Null before the first switch since the app started.
+     */
+    fun lastResult(): Result? = lastResult
+
+    private fun publishResult(result: Result) {
+        lastResult = result
+        for (listener in resultListeners) {
+            try {
+                listener.onSwitchResult(result)
+            } catch (t: Throwable) {
+                Log.e(TAG, "switch result listener failed", t)
+            }
+        }
     }
 
     /** A switch (or the start-up check) is running. */
@@ -224,7 +276,9 @@ object PhoneModeManager {
         }
         if (refused != null) {
             Log.i(TAG, "switch to $target refused: $refused")
-            onDone(Result(false, current, refused))
+            val result = Result(false, current, refused)
+            publishResult(result)
+            onDone(result)
             return
         }
         executor.execute {
@@ -236,7 +290,11 @@ object PhoneModeManager {
             } finally {
                 busy.set(false)
             }
-            Log.i(TAG, "switch to $target id=$runId ok=${result.ok} mode=${result.mode} error=${result.error}")
+            Log.i(
+                TAG,
+                "switch to $target id=$runId ok=${result.ok} mode=${result.mode} error=${result.error} warning=${result.warning}",
+            )
+            publishResult(result)
             try {
                 onDone(result)
             } catch (t: Throwable) {
@@ -265,13 +323,15 @@ object PhoneModeManager {
                 Log.w(TAG, "start-up check skipped: no state from the Bageo module since boot")
             } else if (busy.compareAndSet(false, true)) {
                 executor.execute {
-                    try {
+                    val reapplied = try {
                         syncBlocking(ctx, onUnreported)
                     } catch (t: Throwable) {
                         Log.e(TAG, "start-up check failed", t)
+                        null
                     } finally {
                         busy.set(false)
                     }
+                    reapplied?.let(::publishResult)
                 }
             }
         }, "phone-mode-sync").apply { isDaemon = true }.start()
@@ -292,13 +352,15 @@ object PhoneModeManager {
         val log: ApplyLog?,
     )
 
-    private fun syncBlocking(ctx: Context, onUnreported: (ApplyLog) -> Unit) {
-        var state = readRootState(ctx) ?: return
+    /** The start-up check; the result of the switch it ran again, or null when it ran none. */
+    private fun syncBlocking(ctx: Context, onUnreported: (ApplyLog) -> Unit): Result? {
+        var state = readRootState(ctx) ?: return null
         if (state.running) {
             // A run started before the app was stopped: let it finish.
             if (state.request.isNotEmpty()) waitForRun(ctx, state.request)
-            state = readRootState(ctx) ?: return
+            state = readRootState(ctx) ?: return null
         }
+        var reapplied: Result? = null
         val unreported = state.log?.takeIf {
             it.done && !it.id.startsWith(LOCAL_ID_PREFIX) && it.id != "invalid" &&
                 it.id != Prefs.reportedApplyId(ctx)
@@ -321,9 +383,11 @@ object PhoneModeManager {
             Log.i(TAG, "start-up check: $why; applying ${state.mode} again")
             val r = switchBlocking(ctx, state.mode, newModeRequestId(ctx))
             if (r.ok) adoptMode(ctx, r.mode)
-            Log.i(TAG, "start-up re-apply ok=${r.ok} error=${r.error}")
+            Log.i(TAG, "start-up re-apply ok=${r.ok} error=${r.error} warning=${r.warning}")
+            reapplied = r
         }
         unreported?.let(onUnreported)
+        return reapplied
     }
 
     /** False while a call rings or is active (unknown state counts as idle unless the audio mode says otherwise). */
@@ -534,7 +598,38 @@ object PhoneModeManager {
         }
         clearRetry()
         Prefs.clearLegacyAiSwitch(ctx)
+        if (result.warning == WARN_VOLUME && result.mode == Prefs.PHONE_MODE_NORMAL &&
+            ringBackByApp(ctx, volumes)
+        ) {
+            Log.i(TAG, "the ring volume the script could not bring back was set by the app")
+            return Result(true, result.mode, "")
+        }
         return result
+    }
+
+    /**
+     * Last try after the script's `warn=volume`: the ringer and the ring and notification
+     * volumes ([volumes] as passed to the script) set through Android's own audio API. True
+     * when the phone now rings. Android may refuse some of it; that only keeps the warning.
+     */
+    private fun ringBackByApp(ctx: Context, volumes: List<Int>): Boolean {
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return false
+        try {
+            if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        } catch (e: Exception) {
+            Log.w(TAG, "ringer mode: ${e.message}")
+        }
+        for ((i, v) in VOLUMES.take(2).withIndex()) {
+            val index = volumes.getOrNull(i) ?: continue
+            if (index <= 0) continue
+            try {
+                am.setStreamVolume(v.stream, index, 0)
+            } catch (e: Exception) {
+                Log.w(TAG, "${v.key} volume: ${e.message}")
+            }
+        }
+        return (streamVolume(am, AudioManager.STREAM_RING) ?: 0) > 0 &&
+            am.ringerMode == AudioManager.RINGER_MODE_NORMAL
     }
 
     /**
@@ -712,7 +807,7 @@ object PhoneModeManager {
         val error = kv["error"].orEmpty().ifEmpty {
             if (done && kv["result"] != "ok") ERR_FAILED else ""
         }
-        return ApplyLog(id, kv["mode"].orEmpty(), done, error, kv["dnd_mode"].orEmpty())
+        return ApplyLog(id, kv["mode"].orEmpty(), done, error, kv["dnd_mode"].orEmpty(), kv["warn"].orEmpty())
     }
 
     /** False when the thread was interrupted. */
@@ -892,7 +987,7 @@ internal fun resolveOutcome(
 ): PhoneModeManager.Result {
     if (log == null) return PhoneModeManager.Result(false, before, PhoneModeManager.ERR_FAILED)
     val mode = rootMode ?: before
-    if (log.ok && mode == target) return PhoneModeManager.Result(true, mode, "")
+    if (log.ok && mode == target) return PhoneModeManager.Result(true, mode, "", warning = log.warning)
     return PhoneModeManager.Result(
         false,
         mode,
