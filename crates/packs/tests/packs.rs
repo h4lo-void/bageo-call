@@ -909,7 +909,7 @@ fn phrase_limits_and_duplicates_are_refused() {
     expect(&edit(&|p| p.persona[3] = vec!["a".repeat(20), "b".repeat(20), "c".repeat(20)]), rule::LENGTH, "phrases.persona.4");
     // Twice in a level (case, spaces and end punctuation do not make a new word); a neutral word may stand in two levels.
     expect(&edit(&|p| p.persona[0][1] = "Can Lah".into()), rule::DUPLICATE, "phrases.persona.1[1]");
-    expect(&edit(&|p| p.persona[0][1] = " aiyo!".into()), rule::DUPLICATE, "phrases.persona.1[1]");
+    expect(&edit(&|p| p.persona[0][1] = " aiyo!".into()), rule::DUPLICATE, "phrases.persona.1[2]");
     assert!(edit(&|p| p.persona[4][2] = "aiyo".into()).is_empty());
     // The same words for the other voice are fine.
     assert!(edit(&|_| {}).is_empty());
@@ -1000,14 +1000,14 @@ fn the_phrases_a_prompt_shows_count_in_the_region_total() {
     r.phrases = Some(phrases_of(["abcd", "efgh", "ijkl"]));
     r.phrases.as_mut().unwrap().persona[0].push("mnopqrstuvwxyz".into());
     let after = check::prompt_sums(r);
-    assert_eq!(after[0].1, before[0].1 + 12 + 2 * check::PHRASE_SEP_CHARS.0);
+    assert_eq!(after[0].1, before[0].1 + 15 + 2 * check::PHRASE_SEP_CHARS.0); // levels 2-5 carry a digit: the longest level counts
     assert_eq!(after[1].1, before[1].1);
     // A Mandarin region: the zh column.
     r.lang = "cmn".into();
     r.phrases = Some(phrases_of(["哎呀", "好喔", "沒事"]));
     let after = check::prompt_sums(r);
     assert_eq!(after[0].1, before[0].1);
-    assert_eq!(after[1].1, before[1].1 + 6 + 2 * check::PHRASE_SEP_CHARS.1);
+    assert_eq!(after[1].1, before[1].1 + 9 + 2 * check::PHRASE_SEP_CHARS.1);
 }
 #[test]
 fn the_default_region_has_no_local_words() {
@@ -1029,7 +1029,7 @@ fn a_pairs_total_with_its_regions_shared_texts_has_a_limit() {
         *c = t("c", "短");
     }
     // Each part is in its own limit; the sum with the region's texts and the phrases (3 words + 2 separators) is not.
-    let shown = "boleh".len() + "lah".len() + "betul".len() + 2 * check::PHRASE_SEP_CHARS.0;
+    let shown = "boleh2".len() + "lah2".len() + "betul2".len() + 2 * check::PHRASE_SEP_CHARS.0;
     m.habits = t(&"h".repeat(n_en - shared - 1 - shown), "短");
     assert!(!has(&bundle_issues(&b), rule::LENGTH, "total.en"), "{:?}", bundle_issues(&b));
     b.multilang[0].habits = t(&"h".repeat(n_en - shared - 1 - shown + 1), "短");
