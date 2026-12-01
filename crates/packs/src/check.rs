@@ -144,7 +144,6 @@ const MAX_VOCAB_SITUATIONS: usize = 8;
 const MAX_VOCAB_WORDS: usize = 6;
 const MAX_VOCAB_WORD_CHARS: usize = 24;
 const MAX_REGIONS: usize = 400;
-const MAX_MULTILANG: usize = 1024;
 const MAX_LANGUAGES: usize = 200;
 const MAX_MANIFEST: usize = 800;
 const MAX_COUNTRY_INDEX: usize = 400;
@@ -749,9 +748,7 @@ pub(crate) fn check_bundle_impl(b: &Bundle, sources_style: bool, now: i64) -> Ve
         check_region(&mut out, &file, &prefix, r, now);
     }
 
-    if b.multilang.len() > MAX_MULTILANG {
-        push(&mut out, hf, "multilang", rule::LENGTH, format!("{} entries, the limit is {MAX_MULTILANG}", b.multilang.len()));
-    }
+    // No cap on the number of pairs: MAX_BUNDLE_BYTES bounds the bundle.
     let mut seen_ml = BTreeSet::new();
     for (i, m) in b.multilang.iter().enumerate() {
         let mf = if sources_style { "regions_multilang.json".to_string() } else { hf.to_string() };

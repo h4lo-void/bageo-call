@@ -1211,20 +1211,18 @@ fn a_pairs_total_with_its_regions_shared_texts_has_a_limit() {
     expect(&bundle_issues(&b), rule::LENGTH, "multilang[0].total.en");
 }
 
-/// A pack of up to 1024 pairs passes; old pairs (no phrases, no lexicon) read as before.
+/// The number of pairs has no cap (the bundle's byte limit bounds it); old pairs
+/// (no phrases, no lexicon) read as before.
 #[test]
-fn the_pair_limit_is_1024_and_old_pairs_still_read() {
+fn any_number_of_pairs_passes_and_old_pairs_still_read() {
     let old = r#"{"region":"jp","lang":"ms","hello":{"hello":"Hello?","hello_again":"Hello?"},"habits":{"en":"x","zh":"y"},
       "talk_style":{"persona":{"1":{"en":"a","zh":"b"},"2":{"en":"a","zh":"b"},"3":{"en":"a","zh":"b"},"4":{"en":"a","zh":"b"},"5":{"en":"a","zh":"b"}},
       "assistant":{"1":{"en":"a","zh":"b"},"2":{"en":"a","zh":"b"},"3":{"en":"a","zh":"b"},"4":{"en":"a","zh":"b"},"5":{"en":"a","zh":"b"}}}}"#;
     let e: MultilangEntry = serde_json::from_str(old).expect("an old pair reads");
     assert!(e.phrases.is_none() && e.lexicon.is_none());
-    for n in [256, 257, 512, 1024] {
+    for n in [256, 257, 512, 1025, 2000] {
         let mut b = built();
         b.multilang = (0..n).map(|_| e.clone()).collect();
         assert!(!bundle_issues(&b).iter().any(|i| i.rule == rule::LENGTH && i.field == "multilang"), "{n}");
     }
-    let mut b = built();
-    b.multilang = (0..1025).map(|_| e.clone()).collect();
-    assert!(bundle_issues(&b).iter().any(|i| i.rule == rule::LENGTH && i.field == "multilang"));
 }
