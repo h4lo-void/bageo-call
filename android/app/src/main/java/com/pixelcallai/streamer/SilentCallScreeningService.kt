@@ -59,12 +59,16 @@ class SilentCallScreeningService : CallScreeningService() {
         }
 
         // This runs in its own process: read the mode file once per call (the switch is
-        // made in the main process, so this process's cached copy may be old).
-        if (Prefs.refreshPhoneMode(this) != Prefs.PHONE_MODE_AI) {
+        // made in the main process, so this process's cached copy may be old). The module's
+        // own report counts too: a normal phone there rings even when the app's copy is old
+        // or cannot be read (screeningSilences).
+        val appMode = Prefs.readPhoneModeOrNull(this)
+        val moduleMode = PhoneModeManager.settledModuleMode(this)
+        if (!screeningSilences(appMode, moduleMode)) {
             // Normal phone mode: the call rings like on any phone. (This app normally
             // no longer holds the screening role then; this covers the moment between.)
             respondAllowSilent(callDetails, silence = false)
-            Log.i(TAG, "normal phone mode: let the call ring")
+            Log.i(TAG, "normal phone mode (app ${appMode ?: "unreadable"}, module ${moduleMode ?: "unknown"}): let the call ring")
             return
         }
 

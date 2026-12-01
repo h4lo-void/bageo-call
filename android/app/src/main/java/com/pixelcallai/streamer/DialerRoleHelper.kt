@@ -51,17 +51,31 @@ object DialerRoleHelper {
         }
         // The app's copy still says AI while the script makes the phone a normal phone:
         // taking the phone app role back now would fight that script.
-        if (PhoneModeManager.isSwitchingTo(Prefs.PHONE_MODE_NORMAL)) {
-            Log.i(TAG, "switching to a normal phone: leave the phone app alone")
+        if (!PhoneModeManager.mayTakePhoneRoles(context)) {
+            Log.i(TAG, "switching to (or already) a normal phone: leave the phone app alone")
             return
         }
-        tryRootRoles(context)
-        suspendCompetingDialerUi()
+        synchronized(rootLock) {
+            if (!tryRootRoles(context)) return
+            suspendCompetingDialerUi(context)
+        }
         if (isDefaultDialer(context)) {
             Log.i(TAG, "already default dialer")
             return
         }
         Log.w(TAG, "not default dialer yet; root/role may still settle")
+    }
+
+    /** Held while [ensureRoles] runs its root commands. */
+    private val rootLock = Any()
+
+    /**
+     * A switch to a normal phone waits here (after it marked itself as running) until role
+     * commands already on their way are done: the next one sees the switch and stops, so
+     * none lands after the script has taken the roles away.
+     */
+    fun waitForRoleCommands() {
+        synchronized(rootLock) {}
     }
 
     fun requestDialerRole(activity: Activity) {
@@ -95,15 +109,27 @@ object DialerRoleHelper {
      * Suspend Google Dialer UI after we hold ROLE_DIALER.
      * Does NOT disable com.android.phone (telephony stack).
      */
-    fun suspendCompetingDialerUi() {
+    fun suspendCompetingDialerUi(context: Context) {
         for (c in SUSPEND_COMPONENTS) {
+            if (!stillAi(context)) return
             rootPm("pm disable $c")
         }
         for (pkg in SUSPEND_PACKAGES) {
+            if (!stillAi(context)) return
             // disable-user keeps package restorable; prefer after we are default dialer.
             rootPm("pm disable-user --user 0 $pkg")
         }
         Log.i(TAG, "suspended competing dialer UI packages/components")
+    }
+
+    /**
+     * Checked before every root command: each may take up to 5 seconds, and a switch to a
+     * normal phone that starts meanwhile must not get a role or Google Phone taken back.
+     */
+    private fun stillAi(context: Context): Boolean {
+        if (PhoneModeManager.mayTakePhoneRoles(context)) return true
+        Log.i(TAG, "a switch to a normal phone began: the remaining role commands are dropped")
+        return false
     }
 
     /**
@@ -126,7 +152,8 @@ object DialerRoleHelper {
         return ok
     }
 
-    private fun tryRootRoles(context: Context) {
+    /** False when a switch to a normal phone began on the way (the rest is left undone). */
+    private fun tryRootRoles(context: Context): Boolean {
         val pkg = context.packageName
         val cmds = listOf(
             "cmd role add-role-holder android.app.role.DIALER $pkg",
@@ -135,8 +162,10 @@ object DialerRoleHelper {
             "cmd appops set $pkg ACCESS_NOTIFICATION_POLICY allow",
         )
         for (c in cmds) {
+            if (!stillAi(context)) return false
             rootPm(c)
         }
+        return true
     }
 
     /** Runs under `toybox timeout` (see [RootShell]); true when the command exited 0. */

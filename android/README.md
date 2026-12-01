@@ -302,7 +302,9 @@ folder, in its own session.
 The script runs outside the app, so it finishes even if Android stops the app, which
 removing an app from the phone-app role can do. For the same reason the order towards
 a normal phone is call screening, Do Not Disturb, ringer and volumes, microphone, and
-**the phone app last**. That last step only counts as done when
+**the phone app last**, after which call screening is taken away and checked once more
+(a role command the app had already sent may have put it back). While a switch to a
+normal phone runs, the app sends no role commands of its own. That last step only counts as done when
 `telecom get-default-dialer` reports Google Dialer, Google Dialer is not in
 `pm list packages -d` and both in-call components were enabled (or, without Google
 Dialer, when the default phone app is no longer Bageo: the phone's own phone app takes

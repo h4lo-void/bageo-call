@@ -108,6 +108,17 @@ object Prefs {
         return normalizeMode(text).also { cachedPhoneMode = it }
     }
 
+    /**
+     * The app's copy of the mode read fresh, for the call screener: no file is AI (as
+     * [phoneMode]), but a file that is there and cannot be read is null, not AI.
+     */
+    fun readPhoneModeOrNull(ctx: Context): String? = try {
+        val f = phoneModeFile(ctx)
+        if (f.isFile) normalizeMode(f.readText()).also { cachedPhoneMode = it } else PHONE_MODE_AI
+    } catch (_: Exception) {
+        null
+    }
+
     /** "normal" after dropping blanks and a BOM; anything else is AI. */
     fun normalizeMode(raw: String): String =
         if (raw.filterNot { it in MODE_JUNK } == PHONE_MODE_NORMAL) PHONE_MODE_NORMAL else PHONE_MODE_AI

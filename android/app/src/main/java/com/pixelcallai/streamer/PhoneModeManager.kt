@@ -228,6 +228,29 @@ object PhoneModeManager {
      */
     fun isSwitchingTo(mode: String): Boolean = switchTarget == mode
 
+    /**
+     * Whether the app may take the phone app and call screening roles (root commands)
+     * right now: only an AI phone, never while this app switches to a normal phone, never
+     * when the module reports a normal phone, and never while a switch this app is not
+     * running itself (another instance of the app, say before Android restarted it) is
+     * going. Checked again before each command, so one that was already on its way stops.
+     */
+    fun mayTakePhoneRoles(ctx: Context): Boolean {
+        if (!Prefs.isAiCallEnabled(ctx) || isSwitchingTo(Prefs.PHONE_MODE_NORMAL)) return false
+        val state = readRootState(ctx) ?: return true
+        // A state from before this boot can still name the mode (the file survives reboots),
+        // but its run flag means nothing.
+        return decideTakeRoles(state.mode, state.running, isSwitchingTo(Prefs.PHONE_MODE_AI))
+    }
+
+    /**
+     * The module's mode as its helper reports it since this boot, with no run going; null
+     * when unknown (no state yet, written before this boot, or a run is going). Cheap: one
+     * small file read, usable from any process.
+     */
+    fun settledModuleMode(ctx: Context): String? =
+        readRootState(ctx)?.takeIf { it.current && !it.running && !it.pending }?.mode
+
     fun isValidMode(mode: String): Boolean =
         mode == Prefs.PHONE_MODE_AI || mode == Prefs.PHONE_MODE_NORMAL
 
@@ -569,7 +592,11 @@ object PhoneModeManager {
         val volumes = if (target == Prefs.PHONE_MODE_NORMAL || noDnd) normalVolumes(ctx, noDnd) else emptyList()
         // Android 15+: turn Bageo's own Do Not Disturb mode off now, before the script checks
         // that Do Not Disturb went off (the audio guard's release below is only queued).
-        if (target == Prefs.PHONE_MODE_NORMAL) LocalAudioGuard.turnOffOwnDndMode(ctx)
+        if (target == Prefs.PHONE_MODE_NORMAL) {
+            LocalAudioGuard.turnOffOwnDndMode(ctx)
+            // Role commands already on their way (each up to 5 s) end before the script runs.
+            DialerRoleHelper.waitForRoleCommands()
+        }
         val request = File(appDir(ctx), REQUEST_FILE)
         val line = (listOf(target, id) + volumes.map { it.toString() }).joinToString(" ")
         if (!writeRequest(request, line)) return Result(false, before, ERR_FAILED)
@@ -584,7 +611,7 @@ object PhoneModeManager {
         if (log == null) {
             // No result in time: the script may still be running. Keep the mode the app
             // had, and follow the mode file once the script has ended.
-            followLateFinish(ctx)
+            followLateFinish(ctx, target, id, before)
             return resolveOutcome(target, before, null, null)
         }
         // The mode file is the truth (a failed switch puts the old mode back).
@@ -649,15 +676,17 @@ object PhoneModeManager {
     }
 
     /**
-     * After a switch timed out: once the helper reports no run, take over the mode file's
-     * mode if it differs from the app's copy (a switch the app started again, or the next
-     * start-up check, does that itself).
+     * After a switch to [target] (run [id], the app had [before]) timed out: once the helper
+     * reports no run, take over the mode file's mode if it differs from the app's copy (a
+     * switch the app started again, or the next start-up check, does that itself), and
+     * replace the "did not finish" result with how the run really ended.
      */
-    private fun followLateFinish(ctx: Context) {
-        Thread({ followLateFinishBlocking(ctx) }, "phone-mode-follow").apply { isDaemon = true }.start()
+    private fun followLateFinish(ctx: Context, target: String, id: String, before: String) {
+        Thread({ followLateFinishBlocking(ctx, target, id, before) }, "phone-mode-follow")
+            .apply { isDaemon = true }.start()
     }
 
-    private fun followLateFinishBlocking(ctx: Context) {
+    private fun followLateFinishBlocking(ctx: Context, target: String, id: String, before: String) {
         val start = SystemClock.elapsedRealtime()
         while (SystemClock.elapsedRealtime() - start < SCRIPT_MAX_MS) {
             if (!pause(SYNC_POLL_MS) || busy.get()) return
@@ -667,6 +696,7 @@ object PhoneModeManager {
                 Log.i(TAG, "late finish: the module's mode file says ${state.mode}")
                 adoptMode(ctx, state.mode)
             }
+            if (!busy.get()) publishResult(lateOutcome(target, before, state.log?.takeIf { it.id == id }, state.mode))
             return
         }
     }
@@ -934,6 +964,28 @@ object PhoneModeManager {
 internal fun formatModeRequestId(noDnd: Boolean, suffix: String = UUID.randomUUID().toString()): String =
     if (noDnd) "${PhoneModeManager.LOCAL_ID_PREFIX}nodnd-$suffix" else "${PhoneModeManager.LOCAL_ID_PREFIX}$suffix"
 
+/**
+ * [PhoneModeManager.mayTakePhoneRoles] once the app's own copy says AI: [moduleMode] as the
+ * module's helper reports it, [running] a run is going, [switchingToAi] this app runs a switch
+ * to AI (whose script takes the roles anyway). A normal phone in the module, or a run that is
+ * not this app's switch to AI, leaves the roles alone.
+ */
+internal fun decideTakeRoles(moduleMode: String, running: Boolean, switchingToAi: Boolean): Boolean =
+    switchingToAi || (moduleMode != Prefs.PHONE_MODE_NORMAL && !running)
+
+/**
+ * Whether the call screener silences an incoming call. [appMode]: the app's copy of the mode,
+ * null when its file exists but cannot be read (no file is AI, as before the switch existed).
+ * [moduleMode]: the module's settled mode ([PhoneModeManager.settledModuleMode]), null when
+ * unknown. A normal phone in the module always rings; an unreadable copy silences only what
+ * the module confirms is an AI phone; otherwise the app's copy decides, as before.
+ */
+internal fun screeningSilences(appMode: String?, moduleMode: String?): Boolean = when {
+    moduleMode == Prefs.PHONE_MODE_NORMAL -> false
+    appMode == null -> moduleMode == Prefs.PHONE_MODE_AI
+    else -> appMode == Prefs.PHONE_MODE_AI
+}
+
 /** What the standalone mode check ([PhoneModeManager.reconcileStandalone]) does. */
 internal enum class ModeFix { KEEP, ADOPT_AI, ADOPT_NORMAL }
 
@@ -994,6 +1046,21 @@ internal fun resolveOutcome(
         log.error.ifEmpty { PhoneModeManager.ERR_FAILED },
         log.dndMode,
     )
+}
+
+/**
+ * How a switch to [target] that timed out really ended, once the helper reports no run:
+ * from its own [log] when that came in, else from the mode file ([rootMode]) alone.
+ */
+internal fun lateOutcome(
+    target: String,
+    before: String,
+    log: PhoneModeManager.ApplyLog?,
+    rootMode: String,
+): PhoneModeManager.Result = when {
+    log != null && log.done -> resolveOutcome(target, before, log, rootMode)
+    rootMode == target -> PhoneModeManager.Result(true, rootMode, "")
+    else -> PhoneModeManager.Result(false, rootMode, PhoneModeManager.ERR_FAILED)
 }
 
 /** Digits and `+`, `*`, `#` only, at most [DIALABLE_NUMBER_MAX] characters. */

@@ -117,6 +117,17 @@ until_ok() {
   done
   return 1
 }
+# Retry a check for at most $1 seconds of clock time (at least once), however long each
+# try takes: for checks whose reading may be slow on some phones.
+until_for() {
+  end=$(( $(date +%s) + $1 ))
+  shift
+  while :; do
+    "$@" && return 0
+    [ "$(date +%s)" -lt "$end" ] || return 1
+    sleep 0.4
+  done
+}
 dialer() { o telecom get-default-dialer | tr -d "$STRIP"; }
 zen() { o settings get global zen_mode | tr -d "$STRIP"; }
 remove_holder() { q cmd role remove-role-holder "$1" "$2" 1 || q cmd role remove-role-holder "$1" "$2"; }
@@ -153,6 +164,11 @@ set_volumes() {
   set_volume 4 "$7" volume_alarm
   set_volume 1 "$8" volume_system
 }
+# Only the two the ringer mode mutes (ring, notification), for the second try.
+set_ring_volumes() {
+  set_volume 2 "$3" volume_ring
+  set_volume 5 "$4" volume_notification
+}
 # The ringer sounds again (not silent, not vibrate only). `cmd audio set-ringer-mode` only
 # exists on newer Android versions; see also ringer_by_dnd.
 ringer_normal() {
@@ -160,16 +176,31 @@ ringer_normal() {
   q settings put global mode_ringer 2
 }
 # The ring volume as Android reports it (0 while the ringer mode or Do Not Disturb mutes
-# it), read the first way this phone answers; empty when none does.
+# it), read the way RING_READ names: media_session, cmd audio (newer Android) or dumpsys.
+# Empty when that way prints no number.
+RING_READ=
 ring_level() {
-  v=$(o cmd media_session volume --stream 2 --get | sed -n 's/.*volume is \([0-9][0-9]*\).*/\1/p' | head -n 1)
-  [ -n "$v" ] || v=$(o cmd audio get-stream-volume 2 | sed -n 's/.*-> *\([0-9][0-9]*\).*/\1/p' | head -n 1)
-  [ -n "$v" ] || v=$(o dumpsys audio | sed -n '/^- STREAM_RING:/,/^- STREAM_/s/^ *streamVolume: *\([0-9][0-9]*\).*/\1/p' | head -n 1)
-  echo "$v"
+  case "$RING_READ" in
+    media) o cmd media_session volume --stream 2 --get | sed -n 's/.*volume is \([0-9][0-9]*\).*/\1/p' | head -n 1 ;;
+    audio) o cmd audio get-stream-volume 2 | sed -n 's/.*-> *\([0-9][0-9]*\).*/\1/p' | head -n 1 ;;
+    dumpsys) o dumpsys audio | sed -n '/^- STREAM_RING:/,/^- STREAM_/s/^ *streamVolume: *\([0-9][0-9]*\).*/\1/p' | head -n 1 ;;
+  esac
+}
+# Which way this phone reports the ring volume: the first that prints a number, found
+# once, so each later check runs one reading only. "none" when no way works.
+pick_ring_read() {
+  [ -z "$RING_READ" ] || return 0
+  for RING_READ in media audio dumpsys; do
+    [ -n "$(ring_level)" ] && return 0
+  done
+  RING_READ=none
 }
 # Android's own ringer mode (NORMAL, VIBRATE or SILENT); empty when it cannot be read.
 ringer_mode() { o dumpsys audio | sed -n 's/^- mode (internal) = *\([A-Z]*\).*/\1/p' | head -n 1; }
+# The phone rings: a ring volume above 0, then (once) the ringer mode, when the phone tells.
+# With no way to read the volume, the ringer mode alone, else the mode_ringer setting.
 ring_on() {
+  pick_ring_read
   v=$(ring_level)
   if [ -n "$v" ]; then
     [ "$v" -gt 0 ] || return 1
@@ -190,11 +221,17 @@ dnd_off() { [ "$(zen)" = "0" ]; }
 # False when Do Not Disturb then stays on.
 ringer_by_dnd() {
   q cmd notification set_dnd on
-  until_ok dnd_on
+  until_for 3 dnd_on
   q settings put global zen_mode_ringer_level 2
   q cmd notification set_dnd off
   q settings put global zen_mode 0
-  until_ok dnd_off
+  until_for 6 dnd_off
+}
+# Bageo no longer screens calls; taking the role away again on each try.
+screening_gone() {
+  remove_holder android.app.role.CALL_SCREENING "$PKG"
+  holds android.app.role.CALL_SCREENING "$PKG"
+  [ $? -ne 0 ]
 }
 # Do Not Disturb stayed on: note in last_apply which mode keeps it on, so the app can
 # tell the owner what to turn off in Settings > Modes. Android 15+ prints each mode of the
@@ -276,6 +313,9 @@ dialer_fail() {
   exit 1
 }
 
+# Every wait on the way to a normal phone is clock-limited: 8 + 5 + 3 + 6 + 5 + 8 + 4 = 39 s
+# at most, plus about 70 commands and 5 dumpsys runs, so a run that ends as a normal phone
+# stays under the 90 s the app waits for a result (SCRIPT_MAX_MS in PhoneModeManager.kt).
 apply_normal() {
   IN_NORMAL=1
   # 1. Bageo no longer screens (silences) incoming calls.
@@ -306,20 +346,21 @@ apply_normal() {
     q settings put global zen_mode_ringer_level 2
     q cmd notification set_dnd off
     q settings put global zen_mode 0
-    until_ok dnd_off || { note_dnd_blocker; fail dnd dnd_failed; }
+    until_for 8 dnd_off || { note_dnd_blocker; fail dnd dnd_failed; }
     step dnd ok
 
     # 3. Ringer on, volumes back (ring, notification, earpiece, media, alarm, system).
     #    Best effort: with the phone app back, no screening and Do Not Disturb off the
     #    phone is a normal phone. A ring volume that does not come back is noted
     #    (warn=volume, the app asks the owner to turn it up) and the switch goes on.
+    #    Each wait is clock-limited (until_for), whatever reading this phone needs.
     ringer_normal
     set_volumes "$@"
-    if ! until_ok ring_on; then
+    if ! until_for 5 ring_on; then
       ringer_by_dnd || { note_dnd_blocker; fail dnd dnd_failed; }
       ringer_normal
-      set_volumes "$@"
-      if until_ok ring_on; then step volume ok; else step volume warn; note "warn=volume"; fi
+      set_ring_volumes "$@"
+      if until_for 5 ring_on; then step volume ok; else step volume warn; note "warn=volume"; fi
     else
       step volume ok
     fi
@@ -349,13 +390,19 @@ apply_normal() {
     # The DIALER role has one holder: adding Google Phone replaces Bageo.
     add_holder android.app.role.DIALER "$GD"
     q telecom set-default-dialer "$GD"
-    until_ok google_ready || dialer_fail
+    until_for 8 google_ready || dialer_fail
   else
     # No Google Phone: the phone's own phone app takes the role (own_dialer).
     give_own_dialer "$pkgs"
-    until_ok other_ready || dialer_fail
+    until_for 8 other_ready || dialer_fail
   fi
   step dialer ok
+
+  # 6. Call screening once more, now that the phone app has moved: a role command of the
+  #    app that was already on its way when the switch began can have put Bageo back
+  #    after step 1, and Bageo must not screen a normal phone's calls.
+  until_for 4 screening_gone || fail screening screening_failed
+  step screening_final ok
 }
 
 # ---------------------------------------------------------------- AI phone

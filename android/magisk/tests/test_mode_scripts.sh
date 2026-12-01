@@ -31,6 +31,24 @@ ST=$FAKE_ST
 GD=com.google.android.dialer
 echo "$name $*" >> "$ST/calls"
 full="$name $*"
+# The phone's clock ($ST/clock, tenths of a second; read by the fake date): every command
+# takes 0.3 s, dumpsys 1.5 s; on a slow phone ($ST/slow) 0.5 s and 2 s.
+cost=3
+[ "$name" = dumpsys ] && cost=15
+if [ -f "$ST/slow" ]; then cost=5; [ "$name" = dumpsys ] && cost=20; fi
+echo $(( $(cat "$ST/clock" 2>/dev/null || echo 0) + cost )) > "$ST/clock"
+# Another app puts Bageo back as the call screener once the command named in readd_after
+# has run: at every screening query from then on (only the first with readd_once).
+if [ -f "$ST/readd_after" ]; then
+  case "$full" in *"$(cat "$ST/readd_after")"*) touch "$ST/readd_active" ;; esac
+fi
+if [ -f "$ST/readd_active" ]; then
+  case "$full" in
+    *"get-role-holders android.app.role.CALL_SCREENING"*)
+      echo com.pixelcallai.streamer > "$ST/screening"
+      if [ -f "$ST/readd_once" ]; then rm -f "$ST/readd_active" "$ST/readd_after"; fi ;;
+  esac
+fi
 if [ -f "$ST/inject" ]; then
   while IFS='|' read -r kind pat; do
     [ -n "$kind" ] || continue
@@ -115,6 +133,13 @@ case "$name" in
       "put system volume_ring") if model; then echo "$4" > "$ST/setting_vol_2"; else echo "$4" > "$ST/vol_2"; fi ;;
       "put system volume_notification") if model; then echo "$4" > "$ST/setting_vol_5"; else echo "$4" > "$ST/vol_5"; fi ;;
     esac ;;
+  dumpsys)
+    # With $ST/dumpsys_audio: the ringer mode and the ring volume as dumpsys audio shows them.
+    if [ "$1" = audio ] && [ -f "$ST/dumpsys_audio" ]; then
+      case "$(rd rm_int)" in 0) m=SILENT ;; 1) m=VIBRATE ;; *) m=NORMAL ;; esac
+      if muted 2; then v=0; else v=$(rd vol_2); fi
+      printf -- '- mode (internal) = %s\n- STREAM_RING:\n   Muted: false\n   streamVolume:%s\n- STREAM_MUSIC:\n' "$m" "${v:-0}"
+    fi ;;
   telecom)
     case "$1" in
       get-default-dialer) rd dialer ;;
@@ -144,8 +169,23 @@ for n in cmd settings telecom pm dumpsys tinymix log; do
   printf '#!/bin/sh\nexec sh "%s" %s "$@"\n' "$TMP/fake.sh" "$n" > "$TMP/bin/$n"
   chmod +x "$TMP/bin/$n"
 done
-printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/sleep"
-chmod +x "$TMP/bin/sleep"
+# sleep and date run on the fake phone's clock: no real waiting, and `date +%s` shows how
+# long a run took on a phone whose commands take the times above.
+cat > "$TMP/bin/sleep" <<'FAKE'
+#!/bin/sh
+[ -n "$FAKE_ST" ] || exit 0
+t=$(echo "$1" | awk '{ printf "%d", $1 * 10 }')
+echo $(( $(cat "$FAKE_ST/clock" 2>/dev/null || echo 0) + t )) > "$FAKE_ST/clock"
+FAKE
+cat > "$TMP/bin/date" <<'FAKE'
+#!/bin/sh
+if [ "$1" = +%s ] && [ -n "$FAKE_ST" ]; then
+  echo $(( 1700000000 + $(cat "$FAKE_ST/clock" 2>/dev/null || echo 0) / 10 ))
+else
+  exec /bin/date "$@"
+fi
+FAKE
+chmod +x "$TMP/bin/sleep" "$TMP/bin/date"
 
 # ---------------------------------------------------------------- helpers
 PASS=0
@@ -321,6 +361,50 @@ setup normal_no_google_no_dialer; ai_phone; touch "$ST/no_google" "$ST/no_fallba
 run_apply normal t16 4 3 4 5 5 5
 eq "exit" "$RC" 1; eq "error" "$(last error)" dialer_failed; eq "mode file" "$(mode_file)" ai
 eq "phone app" "$(rd dialer)" "$PKG"
+
+# Only dumpsys reports the ring volume (media_session and cmd audio print no number), and it
+# never comes back: the reading way is found once, every wait is clock-limited, and the
+# whole switch (warning included) stays well inside the app's 90 s wait for a result, at
+# 0.3 s per command and 1.5 s per dumpsys.
+setup normal_dumpsys_only_warns; ai_phone; touch "$ST/dumpsys_audio"
+inject 'noop|--stream 2 --get'; inject 'noop|--stream 2 --set'; inject 'noop|set-volume 2'; inject 'noop|put system volume_ring'
+run_apply normal t17 4 3 4 5 5 5
+eq "exit" "$RC" 0; is_normal_phone; eq "warning" "$(last warn)" volume
+eq "media_session read tried once" "$(grep -c 'media_session volume --stream 2 --get' "$ST/calls")" 1
+took=$(( $(rd clock) / 10 ))
+eq "switch under 60 s on the phone's clock (took ${took} s)" "$([ "$took" -lt 60 ] && echo yes || echo no)" yes
+
+# The longest way to a normal phone: a slow phone, only dumpsys reads the volume, it never
+# comes back, Do Not Disturb never confirms the on of the on/off round, and Bageo is put
+# back as the screener once at the end. Still a normal phone, and well inside the 90 s.
+setup normal_slowest_way; ai_phone; touch "$ST/dumpsys_audio" "$ST/slow" "$ST/readd_once"
+echo 'set-default-dialer com.google' > "$ST/readd_after"
+inject 'noop|--stream 2 --get'; inject 'noop|--stream 2 --set'; inject 'noop|set-volume 2'; inject 'noop|put system volume_ring'
+inject 'noop|set_dnd on'
+run_apply normal t21 4 3 4 5 5 5
+eq "exit" "$RC" 0; is_normal_phone; eq "warning" "$(last warn)" volume
+took=$(( $(rd clock) / 10 ))
+eq "slowest way under 80 s on the phone's clock (took ${took} s)" "$([ "$took" -lt 80 ] && echo yes || echo no)" yes
+
+# Same reading, and the volume does come back: no warning.
+setup normal_dumpsys_only_ok; ai_phone; touch "$ST/dumpsys_audio"
+inject 'noop|--stream 2 --get'
+run_apply normal t18 4 3 4 5 5 5
+eq "exit" "$RC" 0; is_normal_phone; eq "volume step" "$(last step_volume)" ok; eq "no warning" "$(last warn)" ""
+
+# The app puts Bageo back as the call screener while the phone app moves (a role command
+# already on its way): the switch takes it away again before it ends.
+setup normal_screening_readded; ai_phone
+echo 'set-default-dialer com.google' > "$ST/readd_after"; touch "$ST/readd_once"
+run_apply normal t19 4 3 4 5 5 5
+eq "exit" "$RC" 0; is_normal_phone; eq "final screening check" "$(last step_screening_final)" ok
+
+# It keeps coming back: the switch does not end as a normal phone with Bageo screening;
+# it goes back to AI and says why.
+setup normal_screening_keeps_coming_back; ai_phone
+echo 'set-default-dialer com.google' > "$ST/readd_after"
+run_apply normal t20 4 3 4 5 5 5
+eq "exit" "$RC" 1; eq "error" "$(last error)" screening_failed; is_ai_phone; eq "pending" "$(pending)" no
 
 # ---------------------------------------------------------------- boot: heal_mode.sh
 setup heal_fixes; ai_phone; echo normal > "$ST/data/mode"; echo 2 > "$ST/zen"; echo 4 > "$ST/vol_2"
