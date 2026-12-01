@@ -1,5 +1,8 @@
 # Unreleased
 
+- **Choose what backups save.** Under *Automatic backup*, a line lists what is saved and *Choose items* lets you tick the items, like in an export. *Back up now* asks what to save this time. See [Settings](docs/en/SETTINGS.md).
+- **可以選擇備份要存哪些項目。** 「自動備份」下面會列出現在會存哪些，按「選擇項目」可以像匯出一樣勾選。「立即備份」會先問這次要存哪些。見[設定參考](docs/zh-TW/SETTINGS.md)。
+- **可以选择备份要保存哪些项目。** “自动备份”下面会列出现在会保存哪些，点“选择项目”可以像导出一样勾选。“立即备份”会先问这次要保存哪些。见[设置参考](docs/zh-CN/SETTINGS.md)。
 - **Downloaded updates must be signed.** Data, prompt texts, scam lists, translations, extra languages and voice packs from *Check for updates* are used only when the official bageo-packs release signed them. A missing or wrong signature refuses the update, and Bageo keeps what it has. See [Settings](docs/en/SETTINGS.md).
 - **下載的更新一定要有簽章。** 「檢查更新」下載的資料、提示詞、詐騙詞庫、翻譯、其他語言和語音包，都要有 bageo-packs 官方發佈的簽章才會使用。沒有簽章或簽章不對就拒絕更新，繼續用現在的版本。見[設定參考](docs/zh-TW/SETTINGS.md)。
 - **下载的更新一定要有签名。** “检查更新”下载的数据、提示词、诈骗词库、翻译、其他语言和语音包，都要有 bageo-packs 官方发布的签名才会使用。没有签名或签名不对就拒绝更新，继续用现在的版本。见[设置参考](docs/zh-CN/SETTINGS.md)。

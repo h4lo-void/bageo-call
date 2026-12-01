@@ -1096,7 +1096,6 @@
     "bk_import": "匯入設定",
     "bk_keep": "自動備份保留幾份",
     "bk_unit_copies": "份",
-    "bk_calls": "連通話紀錄、錄音和簡訊一起備份",
     "bk_calls_phone": "連通話紀錄和錄音一起備份",
     "bk_calls_h": "檔案會大很多。",
     "bk_files": "備份檔",
@@ -1151,6 +1150,7 @@
     "bk_item_keys": "金鑰、密碼和連線",
     "bk_exp_title": "要匯出哪些項目？",
     "bk_exp_keys_h": "換電腦要勾；給別人看設定時不要勾。",
+    "bk_auto_keys_h": "沒勾的話，還原後要重新填金鑰和密碼。",
     "bk_exp_keys_h_phone": "換手機要勾；給別人看設定時不要勾。",
     "bk_exp_big_h": "檔案會大很多。",
     "bk_exp_ok": "匯出",
@@ -1442,6 +1442,12 @@
     "er_err_time_skipped": "這個時間在夏令時間調整中不存在，請換一個時間。",
     "er_grab_min": "一直重撥多久",
     "er_redial_min": "撥到通 · {min} 分鐘",
-    "er_err_bad_grab_min": "一直重撥多久請填 {low} 到 {high} 的整數分鐘。"
+    "er_err_bad_grab_min": "一直重撥多久請填 {low} 到 {high} 的整數分鐘。",
+    "bk_pick": "選擇項目",
+    "bk_auto_has": "會備份：{items}",
+    "bk_auto_title": "自動備份要存哪些項目？",
+    "bk_auto_ok": "儲存",
+    "bk_run_title": "這次要備份哪些項目？",
+    "bk_run_ok": "備份"
   }
 }
