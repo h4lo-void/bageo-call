@@ -13,7 +13,7 @@
 //! cover several countries). The number called decides the region; a number
 //! outside every region gets none of it and the general rules apply.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use serde::Deserialize;
@@ -191,6 +191,19 @@ pub fn for_number(number: &str, home: &str) -> Option<&'static Region> {
     for_country(crate::phone_region::normalize(number, home)?.country)
 }
 
+/// A number of a country no region covers. Tests of what such a number gets
+/// rely on one: data covering every country fails here, not silently.
+#[cfg(test)]
+pub fn number_outside_every_region() -> String {
+    crate::phone_region::countries()
+        .find_map(|c| {
+            let code = crate::phone_region::calling_code(c)?;
+            let n = format!("+{code}612345678");
+            (crate::phone_region::country_of_code(code) == Some(c) && for_country(c).is_none() && for_number(&n, "tw").is_none()).then_some(n)
+        })
+        .expect("a country no region of the data covers")
+}
+
 /// A kind of call as the data names it, or `contact`; anything else is empty.
 pub fn clean_type(s: &str) -> String {
     let t = s.trim().to_ascii_lowercase();
@@ -336,6 +349,9 @@ pub struct Lexicon {
     pub order: Vec<String>,
     pub change: Vec<String>,
     pub inquiry: Vec<String>,
+    /// The phrases written only in languages the pre-dial look does not read
+    /// ([crate::preflight::LOOK_LANGS]): they name the kind, the model reads the rest.
+    pub other_language: BTreeSet<String>,
 }
 
 /// [Lexicon], read once.
@@ -343,7 +359,9 @@ pub fn lexicon() -> &'static Lexicon {
     static L: OnceLock<Lexicon> = OnceLock::new();
     L.get_or_init(|| {
         let mut l = Lexicon::default();
-        for w in regions().iter().flat_map(|r| r.how_owners_write.values()) {
+        let mut looked: BTreeSet<String> = BTreeSet::new();
+        for (lang, w) in regions().iter().flat_map(|r| r.how_owners_write.iter()) {
+            let ours = crate::preflight::LOOK_LANGS.contains(&lang.as_str());
             for (to, from) in [
                 (&mut l.booking, &w.booking_words),
                 (&mut l.appointment, &w.appointment_words),
@@ -352,12 +370,18 @@ pub fn lexicon() -> &'static Lexicon {
                 (&mut l.inquiry, &w.inquiry_words),
             ] {
                 for p in from.iter().flat_map(|s| phrases(s)) {
+                    if ours {
+                        looked.insert(p.clone());
+                    } else {
+                        l.other_language.insert(p.clone());
+                    }
                     if !to.contains(&p) {
                         to.push(p);
                     }
                 }
             }
         }
+        l.other_language.retain(|p| !looked.contains(p));
         l
     })
 }
@@ -543,11 +567,19 @@ mod tests {
         without_note(s).to_string()
     }
 
-    /// Every example of one field of how_owners_write: (region, language, example).
+    /// The pre-dial look reads requests in these languages of the data; one in
+    /// another language goes to the model (see
+    /// every_word_owners_use_in_another_language_sends_the_request_to_the_model).
+    fn looked(lang: &str) -> bool {
+        crate::preflight::LOOK_LANGS.contains(&lang)
+    }
+
+    /// Every example of one field of how_owners_write in a language the look
+    /// reads ([looked]): (region, language, example).
     fn written(field: &str) -> Vec<(String, String, String)> {
         let mut out = Vec::new();
         for r in regions() {
-            for (lang, w) in &r.how_owners_write {
+            for (lang, w) in r.how_owners_write.iter().filter(|(l, _)| looked(l)) {
                 let list = match field {
                     "time" => &w.time,
                     "date" => &w.date,
@@ -557,7 +589,10 @@ mod tests {
                     _ => unreachable!("{field}"),
                 };
                 for s in list {
-                    out.push((r.region.clone(), lang.clone(), example(s)));
+                    let s = example(s);
+                    // A phone number's X stands for any digit ("01X-123 4567").
+                    let s = if field == "phone" && s.chars().any(|c| c.is_ascii_digit()) { s.replace('X', "0") } else { s };
+                    out.push((r.region.clone(), lang.clone(), s));
                 }
             }
         }
@@ -576,29 +611,46 @@ mod tests {
         (wrong, all.len())
     }
 
-    /// Words that hand the AI a fixed line to recite (as in stall_script).
-    const SCRIPTED: [&str; 19] = [
-        "必須說", "必须说", "一定要說", "一定要说", "照這句", "照这句", "照著說", "照着说", "照念", "逐字", "一字不改",
-        "台詞", "台词", "下一句：", "must say", "say exactly", "word for word", "verbatim", "use this line",
+    /// Words that hand the AI a fixed line to recite (as in stall_script). Not
+    /// 逐字 alone: 「逐字拼」 (spell a name out letter by letter) is how to give
+    /// a name, no line.
+    const SCRIPTED: [&str; 23] = [
+        "必須說", "必须说", "一定要說", "一定要说", "照這句", "照这句", "照著說", "照着说", "照念", "逐字照", "逐字念", "逐字唸", "逐字說",
+        "逐字说", "一字不改", "台詞", "台词", "下一句：", "must say", "say exactly", "word for word", "verbatim", "use this line",
     ];
 
     #[test]
     fn every_region_reads_with_all_kinds_and_known_codes() {
         let regs = regions();
-        assert_eq!(
-            regs.iter().map(|r| r.region.as_str()).collect::<Vec<_>>(),
-            [
-                "ar-uy", "at", "au-nz", "be", "br", "ca", "ch", "cn", "de", "es", "fr", "gb-ie", "hk-mo", "jp", "kr", "latam", "lu", "mx", "pt", "sg",
-                "tw", "us"
-            ]
-        );
+        // Every region is one of the data pack's, once; the main country of every
+        // console language has one, with how owners write there.
+        let mut ids: Vec<&str> = Vec::new();
+        // None of the data's regions was dropped while reading (a field of the wrong type).
+        let d = data();
+        let mut raw: Vec<&str> = Vec::new();
+        for r in d["regions"].as_array().unwrap() {
+            raw.push(r["region"].as_str().unwrap_or_else(|| panic!("a region without its id: {r}")));
+        }
+        let mut read: Vec<&str> = regs.iter().map(|r| r.region.as_str()).collect();
+        raw.sort();
+        read.sort();
+        assert_eq!(raw, read, "regions of the data and regions read");
+        for r in regs {
+            assert!(crate::packs_store::current().region(&r.region).is_some(), "{} is no region of the data pack", r.region);
+            assert!(!ids.contains(&r.region.as_str()), "{} twice", r.region);
+            ids.push(&r.region);
+        }
+        for lang in crate::locale::ALL {
+            let home = crate::country_profile::lang_default_country(lang);
+            assert!(for_country(home).is_some_and(|r| !r.how_owners_write.is_empty()), "{lang:?}: {home} has no region with examples");
+        }
         let mut countries: Vec<&str> = Vec::new();
         for r in regs {
             assert!(!r.region_name.is_empty(), "{}", r.region);
             for field in [&r.ai_language_tip, &r.english_ok, &r.voice_menu, &r.avoid_calling, &r.closed_days, &r.callback_habits] {
                 assert!(!field.trim().is_empty(), "{}", r.region);
             }
-            assert!(!r.how_owners_write.is_empty(), "{}", r.region);
+            // A region may have no examples yet (Cambodia): its words name no kind of call.
             for (lang, w) in &r.how_owners_write {
                 // (Languages only read, like written Cantonese, may lack names and numbers.)
                 for (field, list) in [("party", &w.party), ("time", &w.time), ("false_friends", &w.false_friends)] {
@@ -657,38 +709,73 @@ mod tests {
     #[test]
     fn every_way_owners_write_a_party_there_reads_as_a_party_and_look_alikes_do_not() {
         let mut seen = 0;
+        let mut wrong: Vec<String> = Vec::new();
         for r in data()["regions"].as_array().unwrap() {
-            for (lang, w) in r["how_owners_write"].as_object().unwrap() {
+            for (lang, w) in r["how_owners_write"].as_object().unwrap().iter().filter(|(l, _)| looked(l)) {
                 for p in w["party"].as_array().unwrap() {
                     let p = example(p.as_str().unwrap());
-                    assert!(crate::preflight::names_party(&p), "{} {lang}: {p}", r["region"]);
+                    if !crate::preflight::names_party(&p) {
+                        wrong.push(format!("{} {lang}: {p}", r["region"]));
+                    }
                     seen += 1;
                 }
                 for f in w["false_friends"].as_array().unwrap() {
                     let f = example(f.as_str().unwrap());
-                    assert!(!crate::preflight::names_party(&f), "{} {lang}: {f}", r["region"]);
+                    if crate::preflight::names_party(&f) {
+                        wrong.push(format!("{} {lang}: look-alike {f}", r["region"]));
+                    }
                 }
             }
         }
+        assert!(wrong.is_empty(), "{wrong:#?}");
         assert!(seen >= 50, "{seen}");
     }
 
-    /// Times and dates the look cannot read, and why.
-    const WHEN_EXCEPTIONS: [&str; 1] = [
-        // Basque number words ("half past nine at night"): Basque is no language of the console.
-        "gaueko bederatziak eta erdietan",
+    /// Times the look cannot read, and why.
+    const WHEN_EXCEPTIONS: [&str; 10] = [
+        // A part of the day, no hour: the time is still to ask.
+        "por la tarde",
+        "ao fim da tarde",
+        "in the evening",
+        "after lunch",
+        // After a prayer: its hour moves with the sun every day.
+        "after Isha",
+        "after Maghrib",
+        // Only a lower bound, no time to book.
+        "after 7",
+        // Swahili time ("two o'clock" counted from dawn, 8 am), written in an English list.
+        "saa mbili",
+        // A dotted time without am or pm reads as a price ("12.30").
+        "lunch time 12.30",
+        // South African "in a while", no time.
+        "just now",
+    ];
+    /// Dates the look cannot read, and why.
+    const DATE_EXCEPTIONS: [&str; 4] = [
+        // "Sat" alone is also the past of "sit": read only next to a word of the week.
+        "Sat",
+        // "tom" is a name too.
+        "tom",
+        // A feast day: its date follows the moon.
+        "Eid day",
+        "le jour de l'Aïd",
     ];
     /// Look-alikes that do read as a time, and why.
-    const LOOK_ALIKE_TIMES: [&str; 1] = [
+    const LOOK_ALIKE_TIMES: [&str; 4] = [
         // It is a time (12:15), listed for how to read its minutes, not as a non-time.
         "12點3",
+        // In French "3 h" is three o'clock as often as three hours ("à 3 h").
+        "tresses 3 h",
+        "tresses 4 h",
+        // A Malaysian street is written like a date (4 May).
+        "Jalan 4/5",
     ];
 
     #[test]
     fn every_way_owners_write_a_time_or_a_date_there_is_read_and_look_alikes_are_not() {
         // A time example names a time of day; a date example names a day.
         let (wrong, n) = misread("time", crate::preflight::names_clock, &WHEN_EXCEPTIONS);
-        let (wrong_dates, m) = misread("date", crate::preflight::names_date, &[]);
+        let (wrong_dates, m) = misread("date", crate::preflight::names_date, &DATE_EXCEPTIONS);
         assert!(wrong.is_empty() && wrong_dates.is_empty(), "times {wrong:#?}\ndates {wrong_dates:#?}");
         assert!(n + m >= 300, "{n} {m}");
         let reads = |f: &str| crate::preflight::names_clock(f) || crate::preflight::names_date(f);
@@ -704,25 +791,57 @@ mod tests {
     }
 
     /// Phone numbers the look cannot read, and why.
-    const PHONE_EXCEPTIONS: [&str; 3] = [
-        // "My Taiwan mobile": no number written; the AI cannot know it.
+    const PHONE_EXCEPTIONS: [&str; 9] = [
+        // "My Taiwan mobile", "the same number on WhatsApp": no number written; the AI cannot know it.
         "留我台灣那支手機",
         "留我台灣彼支手機仔",
+        "WeChat same no",
+        "WhatsApp on same number",
+        "Viber same number",
+        "Messenger same name",
+        "Messenger",
+        "mesmo número no WhatsApp",
         // Six digits: part of a number, too short to tell from a price or a code.
         "312 345",
     ];
 
     #[test]
     fn every_phone_number_owners_write_there_is_read() {
-        let (wrong, n) = misread("phone", crate::preflight::names_phone, &PHONE_EXCEPTIONS);
+        // Read as a call to that region would read it (seven digits are a whole number in some).
+        let all = written("phone");
+        let reads = |region: &str, s: &str| crate::preflight::names_phone_in(s, regions().iter().find(|r| r.region == region));
+        let wrong: Vec<String> =
+            all.iter().filter(|(r, _, s)| !reads(r, s) && !PHONE_EXCEPTIONS.contains(&s.as_str())).map(|(r, l, s)| format!("{r} {l}: {s}")).collect();
+        for e in PHONE_EXCEPTIONS {
+            let found: Vec<&(String, String, String)> = all.iter().filter(|(_, _, s)| s == e).collect();
+            assert!(!found.is_empty(), "phone: exception {e} is no example any more");
+            assert!(found.iter().all(|(r, _, s)| !reads(r, s)), "phone: exception {e} is read now; take it off the list");
+        }
         assert!(wrong.is_empty(), "{wrong:#?}");
-        assert!(n >= 90, "{n}");
+        assert!(all.len() >= 90, "{}", all.len());
     }
 
     /// Names the look cannot read, and why.
-    const NAME_EXCEPTIONS: [&str; 1] = [
+    const NAME_EXCEPTIONS: [&str; 16] = [
         // One given name alone: any capitalized word could be one.
         "Ahmad",
+        "Ali",
+        "Seru",
+        "Mere",
+        "Sione",
+        "Losa",
+        // "pour" and a capitalized word is as often a place or a day ("pour Noël", "pour Paris").
+        "pour Jean-Baptiste",
+        "pour Rania",
+        "pour Fatima",
+        // Whom or what it is for, no name written: the name is still to ask.
+        "office booking",
+        "company booking",
+        "company name",
+        "for the company",
+        "church group booking",
+        "booking for my wife",
+        "for my father",
     ];
 
     #[test]
@@ -730,6 +849,30 @@ mod tests {
         let (wrong, n) = misread("name", crate::preflight::names_name, &NAME_EXCEPTIONS);
         assert!(wrong.is_empty(), "{wrong:#?}");
         assert!(n >= 100, "{n}");
+    }
+
+    #[test]
+    fn every_word_owners_use_in_another_language_sends_the_request_to_the_model() {
+        let other = &lexicon().other_language;
+        // A word of a language the look reads is its own.
+        for r in regions() {
+            for (lang, w) in r.how_owners_write.iter().filter(|(l, _)| looked(l)) {
+                for word in w.booking_words.iter().flat_map(|s| phrases(s)) {
+                    assert!(!other.contains(&word), "{} {lang}: {word}", r.region);
+                }
+            }
+        }
+        assert!(!other.is_empty());
+        // Named only by such a word, the kind is the model's to read, and the look asks
+        // nothing; words the look reads itself ("booking", "bestellen") are left out.
+        let wrong: Vec<&String> = crate::preflight::other_language_words()
+            .iter()
+            .filter(|w| {
+                let l = crate::preflight::local(w);
+                !l.unsure && !crate::preflight::own_words_name_a_kind(w)
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
@@ -796,8 +939,14 @@ mod tests {
         assert_eq!(id("+8613800138000"), Some("cn"));
         assert_eq!(id("+821012345678"), Some("kr"));
         assert_eq!(id("+5511912345678"), Some("br"));
-        // Places with no data, and no number at all.
-        assert_eq!(id("+390612345678"), None);
+        // Every country of a region picks it; a place with no data, and no number at all, none.
+        for r in regions() {
+            for c in &r.countries {
+                assert_eq!(for_country(c).map(|x| x.region.as_str()), Some(r.region.as_str()), "{c}");
+            }
+        }
+        let n = number_outside_every_region();
+        assert_eq!(id(&n), None, "{n}");
         assert_eq!(id(""), None);
     }
 

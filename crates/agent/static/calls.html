@@ -8792,19 +8792,20 @@ $("erForm").addEventListener("submit", async (ev) => {
   if (pre && typeof pre.type === "string" && pre.type) body.place_type = pre.type;
   const missing = pre && Array.isArray(pre.missing) ? pre.missing : [];
   // A card when details are missing, or when such places there are worth a word first.
-  if (pre && (missing.length || pre.remind === true)) {
+  // No answer (failed or late): nothing was checked, so the owner confirms first.
+  if (!pre || missing.length || pre.remind === true) {
     erSending(false);
     erPre = {
       body, missing, remind: !missing.length,
-      optional: Array.isArray(pre.optional) ? pre.optional : [],
-      note: typeof pre.note === "string" ? pre.note : "",
+      optional: pre && Array.isArray(pre.optional) ? pre.optional : [],
+      note: pre && typeof pre.note === "string" ? pre.note : "",
     };
     erPreRender();
     return;
   }
   await erCreate(body, null);
 });
-// The quick check before dialing: no answer within 3.5 seconds counts as nothing missing.
+// The quick check before dialing: no answer within 3.5 seconds is no check (the owner confirms).
 // The number tells it where the call goes (what businesses there usually ask).
 function erPreflight(task, number) {
   const late = new Promise((resolve) => setTimeout(() => resolve(null), 3500));
@@ -8818,7 +8819,7 @@ async function erCreate(body, answers) {
     erPreHide();
     erResetForm();
     const st = d.errand && d.errand.status;
-    toast(t(st === "scheduled" ? "er_scheduled_ok" : st === "queued" ? "er_queued" : "er_started"));
+    toast(t(st === "failed" ? "er_st_failed" : st === "scheduled" ? "er_scheduled_ok" : st === "queued" ? "er_queued" : "er_started"));
     if (d.errand) { erPut(d.errand); renderErrands(); erReveal(d.errand.id); }
     loadErrands();
   } catch (e) {
@@ -9300,7 +9301,7 @@ function erFollowForm(e) {
       if (e.contact_id) body.contact_id = e.contact_id;
       const d = await erApi("", jsonBody("POST", body));
       erFollow.delete(e.id);
-      toast(t(d.errand && d.errand.status === "queued" ? "er_queued" : "er_started"));
+      toast(t(d.errand && d.errand.status === "failed" ? "er_st_failed" : d.errand && d.errand.status === "queued" ? "er_queued" : "er_started"));
       if (d.errand) erPut(d.errand);
       renderErrands();
       if (d.errand) erReveal(d.errand.id);

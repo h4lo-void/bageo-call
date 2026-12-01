@@ -1222,10 +1222,17 @@ mod tests {
         install_file_counted(count, packs, &staged, in_use, None)
     }
 
+    /// The shipped file's version: a release of bageo-packs (YYYYMMDDNN), no
+    /// older than the one Bageo 2.2.0 shipped.
+    fn shipped_version_ok(v: u64) -> bool {
+        let (month, day) = (v / 10_000 % 100, v / 100 % 100);
+        (2026112702..10_000_000_000).contains(&v) && (1..=12).contains(&month) && (1..=31).contains(&day)
+    }
+
     #[test]
     fn builtin_translations_read_with_their_languages_and_desktop_english() {
         let t = builtin();
-        assert_eq!(t.version, 2026112702);
+        assert!(shipped_version_ok(t.version), "{}", t.version);
         assert_eq!(t.langs().count(), 70);
         assert!(t.get(ext("fa")).is_some());
         let en = &english().files[&Kind::Notify];
@@ -1240,7 +1247,10 @@ mod tests {
     #[test]
     fn the_shipped_translations_carry_seventy_call_only_languages() {
         let (loc, dropped) = parse_from(BUILTIN, Origin::Builtin, 0).unwrap_or_else(|i| panic!("{}", i[0]));
-        assert_eq!(loc.version, 2026112702);
+        assert!(shipped_version_ok(loc.version), "{}", loc.version);
+        assert_eq!(loc.version, builtin().version);
+        // Built from the same bageo-packs release as the built-in data pack: not an older translations file left behind.
+        assert_eq!(loc.version, crate::packs_store::builtin().version, "the built-in translations and data pack come from different releases");
         assert!(dropped.is_empty(), "{:?}", dropped.iter().map(|i| i.to_string()).collect::<Vec<_>>());
         let t = builtin();
         assert_eq!(t.langs().count(), 70);

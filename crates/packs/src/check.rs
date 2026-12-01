@@ -24,7 +24,8 @@ pub type Pair = (usize, usize);
 pub(crate) const BUNDLE_FILE: &str = "bageo-pack.json";
 pub(crate) const MAX_CODE: usize = 24;
 pub(crate) const MAX_COUNTRIES: usize = 30;
-pub(crate) const MAX_NAME: usize = 40;
+/// Most characters of a region's name (each of en, native, zh).
+pub const MAX_NAME: usize = 40;
 pub(crate) const MAX_KEY: usize = 12;
 pub(crate) const HELLO_MAX: Pair = (30, 60);
 pub(crate) const DELIVERY_MAX: Pair = (80, 36);
@@ -59,7 +60,8 @@ pub(crate) const LEXICON_AVOID_MAX: usize = 12;
 /// With the fillers (up to three words at the level of the longest cell, and their
 /// separators) counted, raised from (430, 410) to (525, 455), then to (797, 455)
 /// from the 341-pair core override measurement (max 797) together with the agent's
-/// STYLE_GROWTH_MAX (640 to 876).
+/// STYLE_GROWTH_MAX (640 to 876, then 972 with the region's identity line, whose
+/// name [MAX_NAME] bounds).
 pub const PROMPT_SUM_MAX: Pair = (797, 455);
 /// Most characters (en, zh) of fraud + stall_local: the stalling prompt's
 /// region part. en from the English stalling prompt's budget (3,000 besides

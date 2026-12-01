@@ -1291,7 +1291,7 @@ impl Controller {
                 let ask = words::ask_errand(w, &who, &number, &task);
                 let planned = if when.is_empty() { String::new() } else { format!("\n\n{}", self.plan_errand(&now, &number, &when, grab_min, &mut body)?.0) };
                 let known = errand_known(&now.rt, &number);
-                let gaps = crate::preflight::local_with(&task, &known).missing;
+                let gaps = crate::preflight::chat_gaps(&task, &known);
                 let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(locale::notify_lang(), &gaps, !planned.is_empty())) };
                 // What such places there are like, before the owner confirms.
                 let note = crate::preflight::local_note(locale::notify_lang(), &task, &known);
@@ -1584,7 +1584,7 @@ impl Controller {
         let w = words(locale::notify_lang());
         let ask = words::ask_errand(w, &who, &number, &task);
         let known = errand_known(&now.rt, &number);
-        let gaps = crate::preflight::local_with(&task, &known).missing;
+        let gaps = crate::preflight::chat_gaps(&task, &known);
         let asked = if gaps.is_empty() { String::new() } else { format!("\n\n{}", crate::preflight::card_text_for(locale::notify_lang(), &gaps, !planned.is_empty())) };
         let note = crate::preflight::local_note(locale::notify_lang(), &task, &known);
         let note = if note.is_empty() { String::new() } else { format!("\n\n{note}") };
@@ -1753,6 +1753,10 @@ mod p1_11_tests {
         let (sink, mut ph) = crate::callback::test_socket::phone_socket().await;
         rig.state.control.register_client("pixel-ctrl-q".into(), sink).await;
         let now = errands::now_of(&rig.state).await;
+        // An errand is dialed only with AI answering and a key (never used here: the chat has none).
+        let mut rt = (*now.rt).clone();
+        rt.gemini_live_enabled = true;
+        rt.gemini_api_key = "test-key".into();
         let env = errands::Env {
             phones: vec![errands::PhoneView {
                 serial: "pixel-ctrl-q".into(),
@@ -1760,6 +1764,7 @@ mod p1_11_tests {
                 busy: false,
                 sims: vec![(1, "tw".into())],
             }],
+            rt: &rt,
             ..errands::env_of(&rig.state, &now)
         };
         let created = errands::create(&env, &json!({"number": "0223459201", "task": "訂位"})).await.unwrap();
