@@ -594,7 +594,7 @@
     "usb_off": "Der USB-Helfer ist ausgeschaltet",
     "usb_off_d": "Telefone verbinden sich über das Netzwerk mit Bageo.",
     "usb_noadb": "Dieser Computer kann Telefone am USB noch nicht einrichten",
-    "usb_noadb_d": "Koppel stattdessen per WLAN oder lies die Anleitung, um das USB-Werkzeug hinzuzufügen.",
+    "usb_noadb_d": "Koppel stattdessen per WLAN oder lies die Anleitung, um das USB-Tool hinzuzufügen.",
     "usb_error": "USB-Problem",
     "usb_none": "Kein Telefon am USB gefunden",
     "chk_title": "Ist alles bereit?",

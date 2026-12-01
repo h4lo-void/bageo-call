@@ -62,7 +62,7 @@
     "f_failed": "Échec de l'IA",
     "f_hidden": "Numéro masqué",
     "f_live": "En cours",
-    "export_csv": "Télécharger en tableau",
+    "export_csv": "Télécharger en feuille de calcul",
     "load_more": "Afficher plus",
     "list_count": "{a} affichés sur {b}",
     "empty_title": "Aucun appel pour l'instant",

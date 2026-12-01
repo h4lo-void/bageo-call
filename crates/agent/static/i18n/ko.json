@@ -62,7 +62,7 @@
     "f_failed": "AI 실패",
     "f_hidden": "발신번호 표시 제한",
     "f_live": "진행 중",
-    "export_csv": "표로 내려받기",
+    "export_csv": "스프레드시트로 내려받기",
     "load_more": "더 보기",
     "list_count": "{b}건 중 {a}건 표시",
     "empty_title": "아직 통화가 없습니다",

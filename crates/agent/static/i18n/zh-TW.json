@@ -624,7 +624,7 @@
     "ph_link_bad": "USB 連線還沒建立好，請等幾秒。",
     "usb_off": "USB 輔助功能已關閉",
     "usb_off_d": "手機改由網路或其他連線連到 Bageo。",
-    "usb_noadb": "這台電腦還不能設定插上的手機",
+    "usb_noadb": "這台電腦還不能設定用 USB 插上的手機",
     "usb_noadb_d": "請改用 Wi-Fi 配對，或看說明文件安裝 USB 工具。",
     "usb_error": "USB 發生問題",
     "usb_none": "USB 上沒有找到手機",
