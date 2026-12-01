@@ -1624,7 +1624,8 @@ html[data-embed="android"] .brand .word{display:none}
           <div class="field"><label for="f-backup_schedule" data-i18n="bk_schedule"></label>
             <select id="f-backup_schedule" data-k="backup_schedule" data-t="text" style="max-width:20rem">
               <option value="off" data-i18n="bk_s_off"></option><option value="daily" data-i18n="bk_s_daily"></option><option value="weekly" data-i18n="bk_s_weekly"></option><option value="monthly" data-i18n="bk_s_monthly"></option>
-            </select></div>
+            </select>
+            <div class="help" id="bkAutoBox" hidden><span id="bkAutoList"></span> <button type="button" class="btn sm ghost" id="btnBkItems" data-i18n="bk_pick"></button></div></div>
           <div class="field"><label for="f-backup_dir" data-i18n="bk_dir"></label>
             <div class="with-btn" style="max-width:34rem">
               <input type="text" id="f-backup_dir" data-k="backup_dir" data-t="text" spellcheck="false" autocomplete="off" />
@@ -1763,7 +1764,6 @@ html[data-embed="android"] .brand .word{display:none}
             <b data-i18n="g_backup"></b>
             <div class="field"><label for="f-backup_keep" data-i18n="bk_keep"></label>
               <div class="inline"><input type="number" id="f-backup_keep" data-k="backup_keep" data-t="int" min="1" max="100" step="1" inputmode="numeric" /><span class="muted" data-i18n="bk_unit_copies"></span></div></div>
-            <label class="sw"><input type="checkbox" data-k="backup_include_calls" data-t="bool" /><span><b data-i18n="bk_calls"></b><small data-i18n="bk_calls_h"></small></span></label>
             <label class="sw"><input type="checkbox" id="f-backup_encrypt" data-k="backup_encrypt" data-t="bool" /><span><b data-i18n="bk_encrypt"></b><small data-i18n="bk_encrypt_h"></small></span></label>
             <div class="field"><label for="f-backup_password"><span data-i18n="bk_pw"></span><span class="tag" data-flag="backup_password"></span></label>
               <div data-secret="backup_password"></div>
@@ -1950,7 +1950,7 @@ html[data-embed="android"] .brand .word{display:none}
   <form method="dialog" id="bkExpForm">
     <h2 id="bkExpTitle" data-i18n="bk_exp_title"></h2>
     <div class="bk-items" id="bkExpItems"></div>
-    <label class="sw"><input type="checkbox" id="bkExpEnc" /><span><b data-i18n="bk_exp_enc"></b></span></label>
+    <label class="sw" id="bkExpEncRow"><input type="checkbox" id="bkExpEnc" /><span><b data-i18n="bk_exp_enc"></b></span></label>
     <div id="bkExpPwBox" hidden>
       <div class="field"><label for="bkExpPw" data-i18n="bk_exp_pw"></label>
         <input type="password" id="bkExpPw" autocomplete="new-password" spellcheck="false" /></div>
@@ -5373,8 +5373,19 @@ function bkKind(k) {
   const key = "bk_kind_" + String(k || "");
   return bkHas(key) ? t(key) : String(k || "");
 }
+function bkItemsRender() {
+  const box = $("bkAutoBox");
+  box.hidden = !S || $("f-backup_schedule").value === "off";
+  if (box.hidden) return;
+  const names = BK_ORDER.filter((id) => bkSaved().includes(id)).map(bkName);
+  let list;
+  try { list = new Intl.ListFormat(loc(), { type: "unit", style: "short" }).format(names); }
+  catch (_) { list = names.join(", "); }
+  $("bkAutoList").textContent = t("bk_auto_has", { items: list });
+}
 function bkRender() {
   const d = bk;
+  bkItemsRender();
   // Backing up and restoring show here; picking a file or what to restore does not.
   const running = bkPhase === "run" || !!(d && d.running);
   const restoring = bkPhase === "apply";
@@ -5508,11 +5519,36 @@ function bkTicks(host, rows, onChange) {
   }));
 }
 const bkTicked = (host) => Array.from(host.querySelectorAll("input:checked"), (b) => b.value);
+const bkHint = (id) => (id === "keys" ? t("bk_exp_keys_h") : BK_BIG.has(id) ? t("bk_exp_big_h") : "");
+// What the automatic backups (and "Back up now") hold: the saved choice.
+const bkSaved = () => (S && Array.isArray(S.backup_items) && S.backup_items.length ? S.backup_items : Array.from(BK_EXPORT_ON));
+// The export dialog as it is used for exports (with the password) or only to pick items.
+function bkExpMode(title, ok, withPassword) {
+  $("bkExpTitle").textContent = title;
+  $("bkExpOk").textContent = ok;
+  $("bkExpEncRow").hidden = !withPassword;
+  if (!withPassword) { $("bkExpEnc").checked = false; $("bkExpPwBox").hidden = true; }
+}
+// The same dialog to pick items only: resolves the ticked ids on the button, null otherwise.
+function bkItemsAsk(title, ok, on) {
+  return new Promise((resolve) => {
+    const d = $("bkExpDlg"), host = $("bkExpItems");
+    if (typeof d.showModal !== "function") { resolve(null); return; }
+    bkExpMode(title, ok, false);
+    const sync = () => { $("bkExpOk").disabled = !bkTicked(host).length; };
+    bkTicks(host, BK_ORDER.map((id) => ({ id, label: bkName(id), hint: bkHint(id), on: on.includes(id) })), sync);
+    sync();
+    d.returnValue = "";
+    d.addEventListener("close", () => resolve(d.returnValue === "ok" ? bkTicked(host) : null), { once: true });
+    d.showModal();
+  });
+}
 // The export choices: resolves {items, password} on "Export", null otherwise.
 function bkExportAsk() {
   return new Promise((resolve) => {
     const d = $("bkExpDlg"), host = $("bkExpItems");
     if (typeof d.showModal !== "function") { resolve({ items: Array.from(BK_EXPORT_ON) }); return; }
+    bkExpMode(t("bk_exp_title"), t("bk_exp_ok"), true);
     const enc = $("bkExpEnc"), pw = $("bkExpPw"), pw2 = $("bkExpPw2"), err = $("bkExpPwErr");
     enc.checked = false;
     pw.value = "";
@@ -5533,7 +5569,7 @@ function bkExportAsk() {
     bkTicks(host, BK_ORDER.map((id) => ({
       id,
       label: bkName(id),
-      hint: id === "keys" ? t("bk_exp_keys_h") : BK_BIG.has(id) ? t("bk_exp_big_h") : "",
+      hint: bkHint(id),
       on: BK_EXPORT_ON.has(id),
     })), sync);
     sync();
@@ -5693,10 +5729,38 @@ async function bkGuard(work, phase = "") {
     await bkLoad();
   }
 }
-$("btnBkRun").addEventListener("click", () => bkGuard(async () => {
-  const d = await api("/backup/run", jsonBody("POST", {}));
-  toast(t("bk_done_run", { name: d.entry ? d.entry.name : "" }));
-}, "run"));
+// "Back up now" asks what to save this time (the saved choice stays); without a dialog it uses the saved choice.
+$("btnBkRun").addEventListener("click", async () => {
+  if (bkBusy) return;
+  let items = null;
+  if (typeof $("bkExpDlg").showModal === "function") {
+    items = await bkItemsAsk(t("bk_run_title"), t("bk_run_ok"), bkSaved());
+    if (!items) return;
+  }
+  bkGuard(async () => {
+    const d = await api("/backup/run", jsonBody("POST", items ? { items } : {}));
+    toast(t("bk_done_run", { name: d.entry ? d.entry.name : "" }));
+  }, "run");
+});
+// What automatic backups save: picked here, saved at once.
+$("btnBkItems").addEventListener("click", async () => {
+  const items = await bkItemsAsk(t("bk_auto_title"), t("bk_auto_ok"), bkSaved());
+  if (!items) return;
+  const btn = $("btnBkItems");
+  btn.disabled = true;
+  try {
+    const d = await api("/settings", jsonBody("PUT", { backup_items: items }));
+    S = d.settings || S;
+    bkRender();
+    updateDirty();
+    toast(t("saved"));
+  } catch (e) {
+    if (e.status !== 401) toast(t("save_failed", { msg: bkErr(e) }), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+$("f-backup_schedule").addEventListener("change", bkItemsRender);
 $("btnBkExport").addEventListener("click", async () => {
   const r = await bkExportAsk();
   if (!r || !r.items.length) return;

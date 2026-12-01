@@ -1096,7 +1096,6 @@
     "bk_import": "导入设置",
     "bk_keep": "自动备份保留几份",
     "bk_unit_copies": "份",
-    "bk_calls": "连通话记录、录音和短信一起备份",
     "bk_calls_phone": "连通话记录和录音一起备份",
     "bk_calls_h": "文件会大很多。",
     "bk_files": "备份文件",
@@ -1442,6 +1441,12 @@
     "er_err_time_skipped": "这个时间在夏令时调整中不存在，请换一个时间。",
     "er_grab_min": "一直重拨多久",
     "er_redial_min": "拨到通 · {min} 分钟",
-    "er_err_bad_grab_min": "一直重拨多久请填 {low} 到 {high} 的整数分钟。"
+    "er_err_bad_grab_min": "一直重拨多久请填 {low} 到 {high} 的整数分钟。",
+    "bk_pick": "选择项目",
+    "bk_auto_has": "会备份：{items}",
+    "bk_auto_title": "自动备份要保存哪些项目？",
+    "bk_auto_ok": "保存",
+    "bk_run_title": "这次要备份哪些项目？",
+    "bk_run_ok": "备份"
   }
 }

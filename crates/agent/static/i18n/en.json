@@ -1096,7 +1096,6 @@
     "bk_import": "Import settings",
     "bk_keep": "Automatic backups to keep",
     "bk_unit_copies": "copies",
-    "bk_calls": "Include call records, recordings and texts",
     "bk_calls_phone": "Include call records and recordings",
     "bk_calls_h": "Backup files get much bigger.",
     "bk_files": "Backup files",
@@ -1442,6 +1441,12 @@
     "er_err_time_skipped": "That time doesn't exist: the clock skips it for summer time. Pick another time.",
     "er_grab_min": "Keep redialing for",
     "er_redial_min": "Redial until answered · {min} min",
-    "er_err_bad_grab_min": "Enter a whole number of minutes from {low} to {high}."
+    "er_err_bad_grab_min": "Enter a whole number of minutes from {low} to {high}.",
+    "bk_pick": "Choose items",
+    "bk_auto_has": "Backs up: {items}",
+    "bk_auto_title": "What should automatic backups save?",
+    "bk_auto_ok": "Save",
+    "bk_run_title": "What do you want to back up this time?",
+    "bk_run_ok": "Back up"
   }
 }

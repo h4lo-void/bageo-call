@@ -1096,7 +1096,6 @@
     "bk_import": "設定を読み込む",
     "bk_keep": "自動バックアップを残す数",
     "bk_unit_copies": "件",
-    "bk_calls": "通話記録・録音・SMS も一緒にバックアップ",
     "bk_calls_phone": "通話記録・録音も一緒にバックアップ",
     "bk_calls_h": "ファイルがかなり大きくなります。",
     "bk_files": "バックアップファイル",
@@ -1442,6 +1441,12 @@
     "er_err_time_skipped": "その時刻はサマータイムの切り替えで存在しません。別の時刻を選んでください。",
     "er_grab_min": "かけ直し続ける時間",
     "er_redial_min": "つながるまでかけ直す・{min} 分",
-    "er_err_bad_grab_min": "{low}〜{high} 分の整数で入力してください。"
+    "er_err_bad_grab_min": "{low}〜{high} 分の整数で入力してください。",
+    "bk_pick": "項目を選ぶ",
+    "bk_auto_has": "バックアップする項目：{items}",
+    "bk_auto_title": "自動バックアップで保存する項目を選んでください",
+    "bk_auto_ok": "保存",
+    "bk_run_title": "今回バックアップする項目を選んでください",
+    "bk_run_ok": "バックアップ"
   }
 }

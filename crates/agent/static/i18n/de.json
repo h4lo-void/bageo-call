@@ -1096,7 +1096,6 @@
     "bk_import": "Einstellungen importieren",
     "bk_keep": "Automatische Sicherungen behalten",
     "bk_unit_copies": "Sicherungen",
-    "bk_calls": "Anrufprotokoll, Aufnahmen und SMS mitsichern",
     "bk_calls_phone": "Anrufprotokoll und Aufnahmen mitsichern",
     "bk_calls_h": "Die Dateien werden viel größer.",
     "bk_files": "Sicherungsdateien",
@@ -1442,6 +1441,12 @@
     "er_err_time_skipped": "Diese Uhrzeit gibt es nicht: Die Uhr springt bei der Sommerzeit darüber. Wähl eine andere.",
     "er_grab_min": "Neu wählen für",
     "er_redial_min": "Anrufen, bis jemand abnimmt · {min} Min.",
-    "er_err_bad_grab_min": "Gib eine ganze Zahl an Minuten von {low} bis {high} ein."
+    "er_err_bad_grab_min": "Gib eine ganze Zahl an Minuten von {low} bis {high} ein.",
+    "bk_pick": "Auswählen",
+    "bk_auto_has": "Wird gesichert: {items}",
+    "bk_auto_title": "Was soll die automatische Sicherung enthalten?",
+    "bk_auto_ok": "Speichern",
+    "bk_run_title": "Was möchtest du diesmal sichern?",
+    "bk_run_ok": "Sichern"
   }
 }

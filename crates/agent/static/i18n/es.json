@@ -1096,7 +1096,6 @@
     "bk_import": "Importar ajustes",
     "bk_keep": "Copias automáticas que se conservan",
     "bk_unit_copies": "copias",
-    "bk_calls": "Incluir registro de llamadas, grabaciones y SMS",
     "bk_calls_phone": "Incluir registro de llamadas y grabaciones",
     "bk_calls_h": "Los archivos pesan mucho más.",
     "bk_files": "Archivos de copia",
@@ -1442,6 +1441,12 @@
     "er_err_time_skipped": "Esa hora no existe: el reloj se la salta por el horario de verano. Elige otra.",
     "er_grab_min": "Seguir rellamando durante",
     "er_redial_min": "Llamar hasta que contesten · {min} min",
-    "er_err_bad_grab_min": "Escribe un número entero de minutos entre {low} y {high}."
+    "er_err_bad_grab_min": "Escribe un número entero de minutos entre {low} y {high}.",
+    "bk_pick": "Elegir elementos",
+    "bk_auto_has": "Se copia: {items}",
+    "bk_auto_title": "¿Qué quieres guardar en la copia automática?",
+    "bk_auto_ok": "Guardar",
+    "bk_run_title": "¿Qué quieres copiar esta vez?",
+    "bk_run_ok": "Copiar"
   }
 }
