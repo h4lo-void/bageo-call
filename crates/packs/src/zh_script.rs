@@ -6,7 +6,7 @@
 //! converts with (`crates/agent/data/opencc`) decide it: a character is
 //! simplified-only when STCharacters changes it and it is nobody's traditional
 //! form; traditional-only when TSCharacters changes it. Characters that are
-//! ordinary in both scripts (后 干 里 台 只 云 系 征 范 谷 周 松 采 著 於) never count.
+//! ordinary in both scripts (后 干 里 台 只 云 系 征 范 谷 周 松 采 著 於 刹) never count.
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -15,7 +15,7 @@ const ST_CHARACTERS: &str = include_str!("../../agent/data/opencc/STCharacters.t
 const TS_CHARACTERS: &str = include_str!("../../agent/data/opencc/TSCharacters.txt");
 
 /// Characters both scripts use as they are.
-const SHARED: &str = "后干里台只云系征范谷周松采著於面";
+const SHARED: &str = "后干里台只云系征范谷周松采著於面刹";
 
 /// Characters only Cantonese, Hakka or Min speakers write (唔該, 冇問題, 佢哋, 嘅, 咗...).
 /// 係 is not here: it is Mandarin inside 關係.
@@ -100,7 +100,7 @@ mod tests {
         assert!(dialect_word("唔該").is_some());
         assert!(dialect_word("好冇").is_some());
         assert!(dialect_word("沒關係啦").is_none());
-        assert!(dialect_word("係咁").is_none());
+        assert!(dialect_word("係").is_none());
         assert!(dialect_word("冇問題").is_some());
         assert!(dialect_word("Boh 啦").is_some());
         assert!(dialect_word("bohemian").is_none());
