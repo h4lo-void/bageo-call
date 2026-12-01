@@ -272,8 +272,17 @@ reported as a code:
 | `busy` | Another switch is still running. |
 | `invalid_mode` | The request named neither `ai` nor `normal`. |
 | `no_root` | The module's helper did not take the request: the module is not running. Enable **Bageo Uplink** (computer edition) or **Bageo AI Call Agent** (phone-only edition) in Magisk or KernelSU and reboot. |
-| `dialer_failed`, `screening_failed`, `dnd_failed`, `volume_failed`, `save_failed` | That step did not take effect. With `dnd_failed` on the way to a normal phone, the app names the mode that kept Do Not Disturb on (`dnd_mode` below) and does not retry by itself. |
+| `dialer_failed`, `screening_failed`, `dnd_failed`, `save_failed` | That step did not take effect. With `dnd_failed` on the way to a normal phone, the app names the mode that kept Do Not Disturb on (`dnd_mode` below) and does not retry by itself. |
+| `volume_failed` | Only from module versions before the ring volume became best effort (see below). |
 | `failed` | Any other failure, for example the request could not be written or the helper gave no usable answer. |
+
+On the way to a normal phone, what decides the switch is the phone app, call screening
+and Do Not Disturb. Turning the ringer and the volumes back up is best effort: every
+generic way is tried (`cmd media_session`, `cmd audio`, the volume settings, Do Not
+Disturb putting back a normal ringer mode through `zen_mode_ringer_level`, which is how
+phones without `cmd audio set-ringer-mode` get there), then the app tries Android's own
+audio API. When the ring volume still reads 0 the switch is done anyway, `last_apply`
+notes `warn=volume`, and the app asks the owner to turn the ringer up.
 
 ### How the switch runs
 
@@ -293,10 +302,14 @@ folder, in its own session.
 The script runs outside the app, so it finishes even if Android stops the app, which
 removing an app from the phone-app role can do. For the same reason the order towards
 a normal phone is call screening, Do Not Disturb, ringer and volumes, microphone, and
-**the phone app last**. That last step only counts as done when
+**the phone app last**, after which call screening is taken away and checked once more
+(a role command the app had already sent may have put it back). While a switch to a
+normal phone runs, the app sends no role commands of its own. That last step only counts as done when
 `telecom get-default-dialer` reports Google Dialer, Google Dialer is not in
 `pm list packages -d` and both in-call components were enabled (or, without Google
-Dialer, when the default phone app is no longer Bageo). If `pm list packages` itself
+Dialer, when the default phone app is no longer Bageo: the phone's own phone app takes
+the role, the one saved before Bageo took over, else the one `telecom get-system-dialer`
+names, else the first other app that opens the dial pad). If `pm list packages` itself
 fails, the step fails (`dialer_failed`); it never assumes Google Dialer is absent.
 Every root command runs under `toybox timeout`.
 
@@ -306,7 +319,7 @@ Every root command runs under `toybox timeout`.
 |---|---|
 | `/data/adb/pixelcallai/mode` | `ai` or `normal`, written by the script when the app switches. Outside the module folder, so module updates keep it. `service.sh` reads it at every boot; **no file means `ai`**, so a phone that was never switched behaves as before. `service.sh`, the script and the app all drop blanks (space, tab, CR, LF, VT, FF) and a UTF-8 BOM before comparing. |
 | `/data/adb/pixelcallai/pending` | Exists from the start of a switch until every step worked. |
-| `/data/adb/pixelcallai/last_apply` | The last run as `key=value` lines: `id`, `mode`, `step_<name>=ok\|fail`, then `error=<code>` or `result=ok`, and `done=1`. When Do Not Disturb will not go off, also `dnd_blocker=app\|mode\|manual\|unknown` (Bageo's own mode, another mode, the phone's own Do Not Disturb, not found) and `dnd_mode=<name>` (the mode's name in Settings > Modes, Android 15+). |
+| `/data/adb/pixelcallai/last_apply` | The last run as `key=value` lines: `id`, `mode`, `step_<name>=ok\|warn\|fail`, `warn=volume` when a normal phone's ring volume did not come back, then `error=<code>` or `result=ok`, and `done=1`. When Do Not Disturb will not go off, also `dnd_blocker=app\|mode\|manual\|unknown` (Bageo's own mode, another mode, the phone's own Do Not Disturb, not found) and `dnd_mode=<name>` (the mode's name in Settings > Modes, Android 15+). |
 | `/data/adb/pixelcallai/apply.lock` | Held while a run is going (its pid inside). |
 | `/data/adb/pixelcallai/daemon.pid` | The helper's pid; `service.sh` removes it at boot. |
 | `files/mode/state` (app's device-protected storage) | The helper's answer, owned by the app and readable only by it. `key=value` lines: `daemon=1`, `mode`, `pending`, `running`, `updated` and `uptime` (the app ignores a state written before the last reboot), `request` and `exit` (the last request and the script's exit code once it ended), `error=invalid_request`, and every `last_apply` line as `log.<key>`. Written when the helper starts, before and after every run, and whenever the file is missing. |

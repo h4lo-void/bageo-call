@@ -15,6 +15,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -82,8 +83,6 @@ class StandaloneUi(private val activity: Activity) {
     private var embeddedSettingsSynced = false
     private var consoleLoaded = false
     private var pageReady = false
-    private var modeErrorCode: String? = null
-    private var modeErrorDndMode = ""
     private var grantRequestedAt = 0L
     private var grantRationaleBefore: Map<String, Boolean> = emptyMap()
     private var backCallback: Any? = null
@@ -110,6 +109,13 @@ class StandaloneUi(private val activity: Activity) {
     )
 
     private val modeListener = PhoneModeManager.Listener {
+        activity.runOnUiThread {
+            if (!activity.isDestroyed) pushNativeState()
+        }
+    }
+
+    /** Every switch's end, also a retry or one from the tile: the page shows how it went. */
+    private val resultListener = PhoneModeManager.ResultListener {
         activity.runOnUiThread {
             if (!activity.isDestroyed) pushNativeState()
         }
@@ -198,6 +204,7 @@ class StandaloneUi(private val activity: Activity) {
     fun onResume() {
         PhoneModeManager.reconcileLocalMirror(activity)
         PhoneModeManager.addListener(modeListener)
+        PhoneModeManager.addResultListener(resultListener)
         if (Prefs.isAiCallEnabled(activity) && hasRequiredPerms()) {
             val screeningHeld =
                 activity.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
@@ -217,6 +224,7 @@ class StandaloneUi(private val activity: Activity) {
 
     fun onPause() {
         PhoneModeManager.removeListener(modeListener)
+        PhoneModeManager.removeResultListener(resultListener)
         handler.removeCallbacks(pollRunnable)
     }
 
@@ -662,11 +670,14 @@ class StandaloneUi(private val activity: Activity) {
             .put("dnd_any", Prefs.isStandaloneDndAnyMode(activity))
             .put("whitelist_action", Prefs.standaloneWhitelistAction(activity))
 
-        val errCode = modeErrorCode
-        val errText = if (errCode != null && !switching) {
-            activity.getString(R.string.mode_failed, modeErrorText(errCode))
-        } else {
-            ""
+        // How the last switch went: why it failed, or a ring volume left for the owner to turn up.
+        val last = PhoneModeManager.lastResult()
+        val errText = when {
+            last == null || switching -> ""
+            !last.ok -> activity.getString(R.string.mode_failed, modeErrorText(last))
+            last.warning == PhoneModeManager.WARN_VOLUME && !ai && !ringIsOn() ->
+                activity.getString(R.string.mode_err_volume)
+            else -> ""
         }
 
         val sims = try {
@@ -1092,8 +1103,6 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     private fun startModeSwitch(target: String) {
-        modeErrorCode = null
-        modeErrorDndMode = ""
         PhoneModeManager.requestSwitch(
             activity,
             target,
@@ -1101,8 +1110,6 @@ class StandaloneUi(private val activity: Activity) {
         ) { result ->
             activity.runOnUiThread {
                 if (activity.isDestroyed) return@runOnUiThread
-                modeErrorCode = if (result.ok) null else result.error
-                modeErrorDndMode = if (result.ok) "" else result.dndMode
                 if (result.ok && result.mode == Prefs.PHONE_MODE_AI && hasRequiredPerms()) {
                     DialerRoleHelper.ensureRoles(activity)
                     CallAudioService.ensureArmed(activity)
@@ -1114,12 +1121,18 @@ class StandaloneUi(private val activity: Activity) {
         pushNativeState()
     }
 
-    private fun modeErrorText(code: String): String {
-        if (code == PhoneModeManager.ERR_DND && modeErrorDndMode.isNotEmpty()) {
-            return activity.getString(R.string.mode_err_dnd_mode, modeErrorDndMode)
+    private fun ringIsOn(): Boolean = try {
+        (activity.getSystemService(AudioManager::class.java)?.getStreamVolume(AudioManager.STREAM_RING) ?: 0) > 0
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun modeErrorText(result: PhoneModeManager.Result): String {
+        if (result.error == PhoneModeManager.ERR_DND && result.dndMode.isNotEmpty()) {
+            return activity.getString(R.string.mode_err_dnd_mode, result.dndMode)
         }
         return activity.getString(
-            when (code) {
+            when (result.error) {
                 PhoneModeManager.ERR_IN_CALL -> R.string.mode_err_in_call
                 PhoneModeManager.ERR_BUSY -> R.string.mode_err_busy
                 PhoneModeManager.ERR_NO_ROOT -> R.string.mode_err_no_root
