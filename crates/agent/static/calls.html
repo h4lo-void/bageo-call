@@ -2999,7 +2999,7 @@ async function deleteCallRecord(c) {
     loadAppts();
     toast(t("d_del_call_done"));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   }
 }
 async function clearAllCalls() {
@@ -3013,7 +3013,7 @@ async function clearAllCalls() {
     await refreshCalls();
     toast(t("calls_cleared", { n: d.deleted ?? 0 }));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   } finally {
     $("btnClearCalls").disabled = false;
   }
@@ -3862,7 +3862,7 @@ async function smsSubmit() {
   } catch (e) {
     sms.pending = sms.pending.filter((p) => p !== temp);
     if (sms.open === op && !$("smsText").value) { $("smsText").value = text; smsGrow(); }
-    if (e.status !== 401) toast(e.data && e.data.code === "bad_number" ? t("sms_err_number") : e.message, true);
+    if (e.status !== 401) toast(e.data && e.data.code === "bad_number" ? t("sms_err_number") : failText("err_try_again", e), true);
     if (sms.open === op) smsRenderConvo(true);
   } finally {
     sms.sending--;
@@ -3878,7 +3878,7 @@ async function smsRetry(m) {
     const d = await api("/sms/" + encodeURIComponent(m.id) + "/retry", jsonBody("POST", {}));
     if (d.message) Object.assign(m, d.message);
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   }
   if (sms.open === op) { smsRenderConvo(true); smsLoadConvo(); }
   loadSmsThreads();
@@ -3891,7 +3891,7 @@ async function smsDeleteMessage(m) {
   } catch (e) {
     if (e.status === 401) return;
     // Already gone (deleted elsewhere, or too old by now): the page just catches up.
-    if (e.status !== 404) { toast(e.message, true); return; }
+    if (e.status !== 404) { toast(failText("err_try_again", e), true); return; }
   }
   sms.msgs = sms.msgs.filter((x) => x.id !== m.id);
   smsRenderConvo(true);
@@ -3906,7 +3906,7 @@ async function smsDeleteThread() {
   try {
     await api("/sms/thread?number=" + encodeURIComponent(c.key), jsonBody("DELETE", {}));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
     return;
   }
   setHash("sms");
@@ -3922,7 +3922,7 @@ async function clearSms() {
     setHash("sms");
     await loadSmsThreads();
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   } finally {
     $("smsClear").disabled = false;
   }
@@ -5345,7 +5345,7 @@ $("btnRepairPhones").addEventListener("click", async () => {
     await api("/phone-pairing/renew", jsonBody("POST", {}));
     toast(t("repair_done"));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   }
   loadSystem();
 });
@@ -5361,7 +5361,7 @@ $("btnIpPair").addEventListener("click", async () => {
   } catch (e) {
     const why = String(((e && e.data) || {}).code || "");
     if (why === "need_password") toast(t("ippair_need_password"), true);
-    else if (e.status !== 401) toast(e.message, true);
+    else if (e.status !== 401) toast(failText("err_try_again", e), true);
     return;
   }
   const port = location.port || (location.protocol === "https:" ? "443" : "80");
@@ -6306,7 +6306,7 @@ async function vpRun(path, opts, working, btn) {
     const ok = d.result === "installed" || d.result === "removed";
     toast(t(I18N.en[key] != null ? key : "vp_r_bad_pack"), !ok);
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   } finally {
     vpMsg = "";
     vpRender();
@@ -6346,7 +6346,7 @@ async function vpDownloadOffer(offer, btn) {
         toast(exErrText(d.result), true);
       }
     } catch (e) {
-      if (e.status !== 401) toast(e.message || t("err_network"), true);
+      if (e.status !== 401) toast(failText("err_try_again", e), true);
     } finally {
       vpMsg = "";
       vpRender();
@@ -7414,7 +7414,7 @@ async function saveSimNumber(serial, subId, country, rawVal) {
     erRenderPhones();
     if (view === "calls") { renderCalls(); renderLive(); if (detail.call) renderDetail(); }
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   } finally {
     delete simBusy[key];
     renderSystem();
@@ -7482,7 +7482,7 @@ async function forgetPhone(serial, name) {
     if (S && S.device_labels) delete S.device_labels[serial];
     toast(t("ph_forgot", { name }));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   } finally {
     delete forgetBusy[serial];
   }
@@ -7689,7 +7689,7 @@ async function answerAudioFit(serial, heard) {
   try {
     await api("/devices/" + encodeURIComponent(serial) + (heard ? "/audio-heard" : "/audio-problem"), jsonBody("POST", {}));
   } catch (e) {
-    if (e.status !== 401) toast(e.message, true);
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
   }
   delete fitBusy[serial];
   await loadSystem();
