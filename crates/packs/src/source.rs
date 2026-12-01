@@ -587,7 +587,22 @@ fn merge_region(r: &SourceFile<SrcRegion>, layer: Option<&SourceFile<SrcLayer>>,
     })
 }
 
-fn pipeline(s: &Sources, version: u64, commit: &str, built_at: &str) -> (Bundle, Vec<Issue>) {
+/// What a bundle never carries: the lexicon is source data for the packs repo (a
+/// call does not use it). `builtin` also keeps only the core nine languages'
+/// (region, lang) pairs: the other pairs come with the downloaded pack.
+fn strip_for_bundle(b: &mut Bundle, builtin: bool) {
+    for r in b.regions.values_mut() {
+        r.lexicon = None;
+    }
+    if builtin {
+        b.multilang.retain(|m| crate::check::CORE_LANGS.contains(&m.lang.as_str()));
+    }
+    for m in &mut b.multilang {
+        m.lexicon = None;
+    }
+}
+
+fn pipeline(s: &Sources, version: u64, commit: &str, built_at: &str, builtin: bool) -> (Bundle, Vec<Issue>) {
     let mut issues = Vec::new();
     let now = now_days();
 
@@ -649,7 +664,7 @@ fn pipeline(s: &Sources, version: u64, commit: &str, built_at: &str) -> (Bundle,
         regions.insert(data.code.clone(), data);
     }
 
-    let bundle = Bundle {
+    let mut bundle = Bundle {
         format: FORMAT,
         version,
         built_at: built_at.to_string(),
@@ -664,13 +679,14 @@ fn pipeline(s: &Sources, version: u64, commit: &str, built_at: &str) -> (Bundle,
         place_habits: s.place_habits.clone(),
     };
     issues.extend(check_bundle_impl(&bundle, true, now));
+    strip_for_bundle(&mut bundle, builtin);
     (bundle, issues)
 }
 
 /// Every rule on a set of source files (what CI runs): the files themselves,
 /// then each region merged with its layer.
 pub fn check_sources(s: &Sources) -> Vec<Issue> {
-    pipeline(s, today_version(), "0000000000000000000000000000000000000000", &now_rfc3339()).1
+    pipeline(s, today_version(), "0000000000000000000000000000000000000000", &now_rfc3339(), false).1
 }
 
 /// Merges, checks and packs the sources. version is YYYYMMDDNN; commit is the
@@ -681,7 +697,17 @@ pub fn build(s: &Sources, version: u64, commit: &str) -> Result<Bundle, Vec<Issu
 
 /// Same, with the build time given (for repeatable output).
 pub fn build_at(s: &Sources, version: u64, commit: &str, built_at: &str) -> Result<Bundle, Vec<Issue>> {
-    let (bundle, issues) = pipeline(s, version, commit, built_at);
+    build_mode(s, version, commit, built_at, false)
+}
+
+/// The bundle bageo-call ships inside the app: only the core nine languages'
+/// (region, lang) pairs, and no lexicon.
+pub fn build_builtin_at(s: &Sources, version: u64, commit: &str, built_at: &str) -> Result<Bundle, Vec<Issue>> {
+    build_mode(s, version, commit, built_at, true)
+}
+
+fn build_mode(s: &Sources, version: u64, commit: &str, built_at: &str, builtin: bool) -> Result<Bundle, Vec<Issue>> {
+    let (bundle, issues) = pipeline(s, version, commit, built_at, builtin);
     if !issues.is_empty() {
         return Err(issues);
     }

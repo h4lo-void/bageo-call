@@ -12,7 +12,7 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 
 use crate::data::*;
-use crate::guard::{has_web_address, hidden_char, hidden_reason, rule_change, Writing};
+use crate::guard::{has_web_address, hidden_char, hidden_reason, rule_change, scripted_phrase, Writing};
 use crate::locales::{check_locales_ref, LOCALES_FILE};
 use crate::model::*;
 use crate::util::*;
@@ -78,6 +78,9 @@ pub fn shown_phrase_chars(list: &[String], zh: bool) -> usize {
     let sep = if zh { PHRASE_SEP_CHARS.1 } else { PHRASE_SEP_CHARS.0 };
     shown.iter().map(|p| p.trim().chars().count()).sum::<usize>() + sep * shown.len().saturating_sub(1)
 }
+
+/// The nine core languages: what a built-in bundle keeps of the (region, lang) pairs.
+pub const CORE_LANGS: [&str; 9] = ["en", "zh-TW", "zh-CN", "ja", "ko", "es", "fr", "de", "pt"];
 
 /// The language a code stands for, for comparing: the primary subtag, lower
 /// case; Mandarin (cmn, zh, zh-TW, zh-CN) is "zh".
@@ -356,7 +359,9 @@ fn word_list(out: &mut Vec<Issue>, file: &str, field: &str, words: &[String], la
         if !zh {
             continue;
         }
-        if !ascii_ok && s.is_ascii() {
+        if !ascii_ok && s.chars().any(|c| c.is_ascii_alphabetic()) {
+            push(out, file, &f, rule::SCRIPT, format!("\"{s}\" has Latin letters; a Chinese phrase is written in Chinese only (a brand goes in lexicon.use)"));
+        } else if !ascii_ok && s.is_ascii() {
             push(out, file, &f, rule::SCRIPT, format!("\"{s}\" has no Chinese in it"));
         }
         if let Some(d) = crate::zh_script::dialect_word(s) {
@@ -413,6 +418,11 @@ pub(crate) fn phrase_fields(out: &mut Vec<Issue>, file: &str, field: &str, p: &P
                 push(out, file, &f, rule::LENGTH, format!("{} phrases, the limit is {PHRASE_CELL_MAX}", list.len()));
             }
             word_list(out, file, &f, list, lang, script, false);
+            for (k, s) in list.iter().enumerate() {
+                if let Some(w) = scripted_phrase(s) {
+                    push(out, file, &format!("{f}[{k}]"), rule::BANNED, format!("contains \"{w}\": a filler is an option, never a line to recite"));
+                }
+            }
             let shown: usize = list.iter().take(PHRASE_SHOWN).map(|s| s.trim().chars().count()).sum();
             if shown > shown_max {
                 push(out, file, &f, rule::LENGTH, format!("the phrases are {shown} characters together, the limit is {shown_max}"));
@@ -743,7 +753,7 @@ pub(crate) fn check_bundle_impl(b: &Bundle, sources_style: bool, now: i64) -> Ve
             push(&mut out, &mf, &mp, rule::CODE, format!("duplicate ({}, {})", m.region, m.lang));
         }
         let w = Writing::of(primary_subtag(&m.lang));
-        let core = ["en", "zh-TW", "zh-CN", "ja", "ko", "es", "fr", "de", "pt"].contains(&m.lang.as_str());
+        let core = CORE_LANGS.contains(&m.lang.as_str());
         if !core && official_ext_index(&m.lang).is_none() {
             push(&mut out, &mf, &format!("{mp}.lang"), rule::LANG, format!("\"{}\" is neither one of the nine core language codes nor the main code of a language on the official list", m.lang));
         }

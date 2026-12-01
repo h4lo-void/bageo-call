@@ -65,7 +65,7 @@ pub use scams::{
     build_scams_at, check_scams_ref, pack_scams, parse_scams, scam_counts, sound_scams, unpack_scams_bytes, ScamBundle, MAX_SCAMS_BYTES,
     SCAMS_FILE, SCAMS_FORMAT,
 };
-pub use source::{build, build_at, check_sources, load_sources, Sources};
+pub use source::{build, build_at, build_builtin_at, check_sources, load_sources, Sources};
 pub use util::sha256_hex;
 
 /// The bundle format this build reads and writes.

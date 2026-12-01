@@ -3,7 +3,8 @@
 
 //! packs check <source folder>
 //! packs build <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-pack.json>
-//!             [--index <bageo-pack-index.json>] [--min-bageo <x.y.z>]
+//!             [--index <bageo-pack-index.json>] [--min-bageo <x.y.z>] [--builtin]
+//!             (--builtin: the bundle bageo-call ships in the app: only the core nine languages' multilang pairs)
 //! packs build-locales <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-locales.json.gz>
 //!             [--index <bageo-pack-index.json>] [--built-at <time>] [--min-bageo <x.y.z>] [--check]
 //!             [--call-only]
@@ -32,7 +33,7 @@ use bageo_packs::signing::{self, SIGNING_KEY_ENV, SIG_SUFFIX};
 use bageo_packs::sync::{keep_same_ok, sync_source};
 use bageo_packs::util::{now_rfc3339, valid_rfc3339_utc};
 use bageo_packs::{
-    build, build_art_bundle, build_extras, build_locales_at, build_locales_call_at, build_prompts_at, build_scams_at, check_art_sources,
+    build, build_art_bundle, build_builtin_at, build_extras, build_locales_at, build_locales_call_at, build_prompts_at, build_scams_at, check_art_sources,
     check_index, check_locales, check_locales_ref, check_prompts_ref, check_scams_ref, check_sources, load_art, load_locales,
     load_prompt_changes, load_region_langs, load_sources,
     pack_bundle, pack_locales, pack_prompts, pack_scams, parse_bundle_bytes, parse_index, parse_locales, parse_prompts, parse_scams,
@@ -42,7 +43,7 @@ use bageo_packs::{
 
 const USAGE: &str = "usage:
   packs check <source folder>
-  packs build <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-pack.json[.gz]> [--index <bageo-pack-index.json>] [--min-bageo <x.y.z>]
+  packs build <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-pack.json[.gz]> [--index <bageo-pack-index.json>] [--min-bageo <x.y.z>] [--builtin]
   packs build-locales <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-locales.json.gz> [--index <bageo-pack-index.json>] [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>] [--check] [--call-only]
   packs build-scams <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-scams.json.gz> [--index <bageo-pack-index.json>] [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>]
   packs build-extras <source folder> --version <YYYYMMDDNN> --commit <text> --out <folder> [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>]
@@ -194,6 +195,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
     let mut dir = None;
     let (mut version, mut commit, mut out, mut index) = (None, None, None, None);
     let mut min_bageo = default_min_bageo();
+    let mut builtin = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let slot = match a.as_str() {
@@ -201,6 +203,10 @@ fn cmd_build(args: &[String]) -> ExitCode {
             "--commit" => &mut commit,
             "--out" => &mut out,
             "--index" => &mut index,
+            "--builtin" => {
+                builtin = true;
+                continue;
+            }
             "--min-bageo" => {
                 let Some(v) = it.next() else { return usage() };
                 min_bageo = v.clone();
@@ -227,7 +233,12 @@ fn cmd_build(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let bundle = match build(&sources, version, &commit) {
+    let built = if builtin {
+        build_builtin_at(&sources, version, &commit, &now_rfc3339())
+    } else {
+        build(&sources, version, &commit)
+    };
+    let bundle = match built {
         Ok(b) => b,
         Err(issues) => {
             report(&issues);

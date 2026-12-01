@@ -891,7 +891,90 @@ fn a_source_region_may_carry_phrases_and_they_reach_the_bundle() {
     assert!(check_sources(&s).is_empty());
     let b = build_at(&s, VERSION, COMMIT, BUILT).unwrap();
     assert_eq!(b.regions["jp"].phrases.as_ref().unwrap().persona[0][1], "そうですね");
-    assert_eq!(b.regions["jp"].lexicon.as_ref().unwrap().avoid, ["パーセル"]);
+    // The lexicon is checked in the source but no bundle carries it.
+    assert!(b.regions["jp"].lexicon.is_none());
+    region(&mut s, "jp").lexicon = Some(Lexicon { use_words: vec!["宅配便".into(), "宅配便".into()], avoid: vec![] });
+    expect(&check_sources(&s), rule::DUPLICATE, "lexicon.use[1]");
+}
+
+fn source_with_pairs() -> Sources {
+    let mut s = valid();
+    region(&mut s, "jp").lexicon = Some(Lexicon { use_words: vec!["宅配便".into()], avoid: vec![] });
+    for (lang, words) in [
+        ("en", ["can lah", "ok lor", "aiyo"]),
+        ("zh-TW", ["哎呀", "好喔", "沒事"]),
+        ("ms", ["boleh", "lah", "betul"]),
+        ("ar", ["يلا", "تمام", "طيب"]),
+        ("pt", ["pois", "claro", "tá"]),
+    ] {
+        s.multilang.push(with_pair(lang, words).multilang.remove(0));
+    }
+    s.multilang[1].lexicon = Some(Lexicon { use_words: vec!["組屋".into()], avoid: vec![] });
+    s
+}
+
+#[test]
+fn no_bundle_carries_a_lexicon_and_the_builtin_one_keeps_only_the_core_nine_languages() {
+    let s = source_with_pairs();
+    assert!(check_sources(&s).is_empty(), "{:?}", check_sources(&s));
+    let full = build_at(&s, VERSION, COMMIT, BUILT).unwrap();
+    assert_eq!(full.multilang.len(), 5);
+    assert!(full.multilang.iter().all(|m| m.lexicon.is_none() && m.phrases.is_some()));
+    assert!(full.regions.values().all(|r| r.lexicon.is_none()));
+    assert!(!serde_json::to_string(&full).unwrap().contains("lexicon"));
+
+    let builtin = build_builtin_at(&s, VERSION, COMMIT, BUILT).unwrap();
+    let langs: Vec<&str> = builtin.multilang.iter().map(|m| m.lang.as_str()).collect();
+    assert_eq!(langs, ["en", "zh-TW", "pt"]);
+    assert!(builtin.multilang.iter().all(|m| m.lexicon.is_none()));
+    assert!(builtin.multilang[1].phrases.is_some());
+    assert!(!serde_json::to_string(&builtin).unwrap().contains("lexicon"));
+    assert_eq!(builtin.regions, full.regions);
+    assert!(parse_bundle(&serde_json::to_string(&builtin).unwrap()).is_ok());
+
+    // The check still looks at the pairs the built-in bundle drops.
+    let mut bad = source_with_pairs();
+    bad.multilang[2].phrases.as_mut().unwrap().persona[0][0] = "hold on".into();
+    assert!(build_builtin_at(&bad, VERSION, COMMIT, BUILT).is_err());
+}
+
+#[test]
+fn packs_build_builtin_writes_the_built_in_bundle() {
+    use std::process::Command;
+    let s = source_with_pairs();
+    let dir = std::env::temp_dir().join(format!("bageo-builtin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for f in ["regions/jp.json", "regions/th.json", "languages/en/call.json"] {
+        let to = dir.join("src").join(f);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(fixture("valid").join(f), to).unwrap();
+    }
+    let region_json = std::fs::read_to_string(dir.join("src/regions/jp.json")).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&region_json).unwrap();
+    v["lexicon"] = serde_json::json!({"use": ["宅配便"]});
+    std::fs::write(dir.join("src/regions/jp.json"), v.to_string()).unwrap();
+    let entries = serde_json::to_string(&s.multilang).unwrap();
+    std::fs::write(dir.join("src/regions_multilang.json"), format!("{{\"schema\":1,\"entries\":{entries}}}")).unwrap();
+    let run = |extra: &[&str], out: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_packs"))
+            .arg("build")
+            .arg(dir.join("src"))
+            .args(["--version", &VERSION.to_string(), "--commit", COMMIT, "--out"])
+            .arg(dir.join(out))
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        parse_bundle_bytes(&std::fs::read(dir.join(out)).unwrap()).unwrap()
+    };
+    let all = run(&[], "all.json");
+    let builtin = run(&["--builtin"], "builtin.json");
+    assert_eq!(all.multilang.len(), 5);
+    assert_eq!(builtin.multilang.len(), 3);
+    for b in [&all, &builtin] {
+        assert!(b.regions["jp"].lexicon.is_none() && b.multilang.iter().all(|m| m.lexicon.is_none()));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -934,11 +1017,27 @@ fn chinese_phrases_are_mandarin_in_the_groups_own_script() {
     assert!(issues("zh-TW", ["組屋", "巴剎", "德士"]).is_empty());
     assert!(issues("zh-CN", ["组屋", "巴刹", "打包"]).is_empty());
     assert!(issues("zh-TW", ["固本", "沒關係啦", "哎呀"]).is_empty());
+    // Taiwan's standard characters are traditional, not "simplified".
+    assert!(issues("zh-TW", ["群組", "尖峰", "起床"]).is_empty());
+    assert!(issues("zh-TW", ["秘書", "粽子", "好喔"]).is_empty());
+    // 係 counts unless it is inside a Mandarin word; more Cantonese-only characters.
+    for w in ["係呀", "係咪", "係囉", "得㗎", "啱啱好", "搵人", "乜事"] {
+        expect(&issues("zh-TW", [w, "好喔", "哎呀"]), rule::SCRIPT, "phrases.persona.1[0]");
+    }
+    assert!(issues("zh-TW", ["沒關係啦", "關係", "哎呀"]).is_empty());
+    // A Chinese phrase has no Latin letters (Singlish, Hokkien romanisation, brands); a lexicon word may be a brand.
+    for w in ["好lah", "ok啦lor", "paiseh啦", "buay啦", "M1好"] {
+        expect(&issues("zh-CN", [w, "好咯", "哎呀"]), rule::SCRIPT, "phrases.persona.1[0]");
+    }
+    // A filler is never a line to recite.
+    expect(&issues("zh-TW", ["照念", "好喔", "哎呀"]), rule::BANNED, "phrases.persona.1[0]");
+    expect(&issues("en", ["Word for word", "ok lor", "aiyo"]), rule::BANNED, "phrases.persona.1[0]");
+    expect(&issues("en", ["ok lor", "must  say", "aiyo"]), rule::BANNED, "phrases.persona.1[1]");
     // A Chinese phrase has to have Chinese in it; a lexicon word may be a brand.
     expect(&issues("zh-CN", ["ok", "好咯", "哎呀"]), rule::SCRIPT, "phrases.persona.1[0]");
     let mut b = with_pair("zh-CN", ["没问题啦", "好咯", "哎呀"]);
     // The lexicon: use words keep the group's script; avoid words are just recorded.
-    b.multilang[0].lexicon = Some(Lexicon { use_words: vec!["Grab".into(), "组屋".into()], avoid: vec!["小區".into(), "hold on".into()] });
+    b.multilang[0].lexicon = Some(Lexicon { use_words: vec!["Grab".into(), "M1".into(), "组屋".into()], avoid: vec!["小區".into(), "hold on".into()] });
     assert!(bundle_issues(&b).is_empty(), "{:?}", bundle_issues(&b));
     b.multilang[0].lexicon = Some(Lexicon { use_words: vec!["組屋".into()], avoid: vec![] });
     expect(&bundle_issues(&b), rule::SCRIPT, "lexicon.use[0]");

@@ -13,16 +13,20 @@ use std::sync::OnceLock;
 
 const ST_CHARACTERS: &str = include_str!("../../agent/data/opencc/STCharacters.txt");
 const TS_CHARACTERS: &str = include_str!("../../agent/data/opencc/TSCharacters.txt");
+const TW_VARIANTS: &str = include_str!("../../agent/data/opencc/TWVariants.txt");
 
 /// Characters both scripts use as they are.
 const SHARED: &str = "后干里台只云系征范谷周松采著於面刹";
 
 /// Characters only Cantonese, Hakka or Min speakers write (唔該, 冇問題, 佢哋, 嘅, 咗...).
-/// 係 is not here: it is Mandarin inside 關係.
-const DIALECT_CHARS: &str = "唔冇佢嘅咗哋啲嚟喺嘢睇咁嗰噉嗮伓𠊎";
+/// 係 is not here: it is Mandarin inside 關係 (see [MANDARIN_XI]).
+const DIALECT_CHARS: &str = "唔冇佢嘅咗哋啲嚟喺嘢睇咁嗰噉嗮伓𠊎㗎啱搵揾乜嘥冚攞喎啫噃嚿";
 
-/// Romanised Min / Cantonese words (whole words, any case).
-const DIALECT_WORDS: [&str; 3] = ["boh", "m", "mou"];
+/// Mandarin words that hold 係; a 係 left after they are taken out is Cantonese (係呀, 係咪).
+const MANDARIN_XI: [&str; 4] = ["關係", "聯係", "係數", "干係"];
+
+/// Romanised Min / Cantonese words (whole words, any case; a space between words stands for any gap).
+const DIALECT_WORDS: [&str; 5] = ["boh", "m goi", "m sai", "mou man tai", "mou wen tai"];
 
 struct Sets {
     simplified: HashSet<char>,
@@ -51,7 +55,9 @@ fn sets() -> &'static Sets {
             pairs(TS_CHARACTERS).filter(|(k, v)| !v.contains(k) && !v.is_empty()).map(|(k, _)| k).collect();
         // Something that is both (a traditional form of one character, simplified form of another) proves nothing.
         let both: Vec<char> = simplified.intersection(&traditional).copied().collect();
-        for c in both.iter().chain(shared.iter()) {
+        // Taiwan's standard forms (峰 群 床 秘 痴 灶 粽...) are written the same in simplified; STCharacters still maps them to an older form.
+        let taiwan: Vec<char> = pairs(TW_VARIANTS).flat_map(|(_, v)| v).collect();
+        for c in both.iter().chain(shared.iter()).chain(taiwan.iter()) {
             simplified.remove(c);
             traditional.remove(c);
         }
@@ -76,9 +82,19 @@ pub fn dialect_word(s: &str) -> Option<String> {
     if let Some(c) = s.chars().find(|c| DIALECT_CHARS.contains(*c)) {
         return Some(c.to_string());
     }
+    let mut rest = s.to_string();
+    for w in MANDARIN_XI {
+        rest = rest.replace(w, "");
+    }
+    if rest.contains('係') {
+        return Some("係".to_string());
+    }
     let lower = s.to_lowercase();
-    lower.split(|c: char| !c.is_ascii_alphabetic()).find(|w| DIALECT_WORDS.contains(w)).map(str::to_string)
+    let words: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).collect();
+    let spaced = format!(" {} ", words.join(" "));
+    DIALECT_WORDS.iter().find(|w| spaced.contains(&format!(" {w} "))).map(|w| w.to_string())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +106,9 @@ mod tests {
         assert_eq!(traditional_char("巴剎"), Some('剎'));
         assert_eq!(simplified_char("組屋 巴剎 沒問題啦 德士 打包 固本 關係"), None);
         assert_eq!(traditional_char("组屋 巴刹 没问题啦 德士 打包 固本 关系"), None);
+        // Taiwan standard forms that simplified writes the same way.
+        assert_eq!(simplified_char("LINE群組 尖峰時段 起床 秘書 粽子 痴 灶"), None);
+        assert_eq!(simplified_char("群"), None);
         // Common to both scripts: no verdict.
         assert_eq!(simplified_char("皇后 干 里"), None);
         assert_eq!(traditional_char("皇后 干 里"), None);
@@ -100,7 +119,14 @@ mod tests {
         assert!(dialect_word("唔該").is_some());
         assert!(dialect_word("好冇").is_some());
         assert!(dialect_word("沒關係啦").is_none());
-        assert!(dialect_word("係").is_none());
+        for w in ["關係", "沒關係啦", "聯係", "係數"] {
+            assert!(dialect_word(w).is_none(), "{w}");
+        }
+        for w in ["係", "係呀", "係咪", "係囉", "係啦", "得㗎", "啱啱好", "搵人", "乜事", "M goi", "mou man tai"] {
+            assert!(dialect_word(w).is_some(), "{w}");
+        }
+        assert!(dialect_word("M1 好用").is_none(), "a brand is not Cantonese");
+        assert!(dialect_word("I'm sure").is_none());
         assert!(dialect_word("冇問題").is_some());
         assert!(dialect_word("Boh 啦").is_some());
         assert!(dialect_word("bohemian").is_none());

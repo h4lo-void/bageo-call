@@ -770,6 +770,39 @@ mod tests {
         assert_eq!(fillers_of_style(&s), "ab / c / d", "{s}");
     }
 
+    /// What the packs' budget counts (the shown phrases and their separators, plus
+    /// prompt_overhead's lead-in and stop) is what style_text really adds, in English,
+    /// Traditional Chinese and Simplified Chinese (converted from the region's own words).
+    #[test]
+    fn the_packs_phrase_budget_is_what_the_style_line_really_grows_by() {
+        let n = |s: &str| s.chars().count();
+        let cases: [(&str, &str, Lang, &[&str]); 3] = [
+            ("sg", "en", Lang::En, &["sixteen chars ok", "sixteen chars ok", "sixteen chars ok"]),
+            ("tw", "cmn", Lang::ZhTw, &["謝謝你們的幫忙喔", "這樣子沒問題啦", "真的很不好意思"]),
+            ("tw", "cmn", Lang::ZhCn, &["謝謝你們的幫忙喔", "這樣子沒問題啦", "真的很不好意思"]),
+        ];
+        for (code, lang_code, lang, words) in cases {
+            let zh = lang.is_zh();
+            let h = heads(lang);
+            let list: Vec<String> = words.iter().map(|s| s.to_string()).collect();
+            let shown = bageo_packs::check::shown_phrase_chars(&list, zh);
+            assert!(words.iter().all(|w| n(w) <= if zh { bageo_packs::check::PHRASE_CHARS.1 } else { bageo_packs::check::PHRASE_CHARS.0 }));
+            let full = with(code, lang_code, [words; 5]);
+            let bare = without(&full);
+            for assistant in [false, true] {
+                for level in 1..=5u8 {
+                    let a = style_text(&full, None, lang, assistant, level, "Alex");
+                    let b = style_text(&bare, None, lang, assistant, level, "Alex");
+                    assert!(!b.is_empty(), "{code} {lang:?} {level}");
+                    let closed = b.trim_end().ends_with(['.', '!', '?', '。', '！', '？', '…']);
+                    let expect = shown + n(h.phrases) + if closed { 0 } else { n(h.stop) };
+                    assert_eq!(n(&a) - n(b.trim_end()), expect, "{code} {lang:?} assistant={assistant} level={level}: {a}");
+                    assert!(n(&a) - n(&b) <= shown + n(h.phrases) + n(h.stop), "{code} {lang:?}");
+                }
+            }
+        }
+    }
+
     fn without(d: &RegionData) -> RegionData {
         let mut d = d.clone();
         d.phrases = None;
