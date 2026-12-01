@@ -325,8 +325,8 @@ mod tests {
     /// and update the line here in the same commit.
     const GOLDEN: [(&str, &str, usize); 9] = [
         ("en", "f101f0a1b09f4b9533e17eed29497bf0462630b9fa23cd468d96226ca32f052f", 161),
-        ("zh-TW", "6786d40000d24c7399b7ff7f82c7774b4b245a4acc9829cebf28a119914b4f32", 161),
-        ("zh-CN", "61a22d1f4da87ec06cd492e1d739b9b1de5906c3884ae623040d2e4afabf8fa6", 161),
+        ("zh-TW", "ad6f2ab8bb28418d466bec56355ee8ee7abfdd5cd26e14e71c70cd0a350bd9bf", 161),
+        ("zh-CN", "912b09e9448ada4e28842de539b310b8ceee20548ecf5d1eadf9b9149099824e", 161),
         ("ja", "4511055e1e2b1e54be660494161c9180bf280a34dbfd23cc8c06f3531e5d2659", 161),
         ("ko", "6b7e9676856d0bc541b3d77e07c1bef26b888bf87ccf7cab0bcd2af34b66f0ab", 161),
         ("es", "033ed303b04415e6bef4161d0ecf48840d8fc22638d2363b238afbbdecfaf125", 161),
@@ -355,13 +355,13 @@ mod tests {
         ("h_ai_fail_voicemail", "AI 失敗，改走語音留言", "the AI failed; the call went to voicemail"),
         ("h_reject_hidden", "未顯示號碼，播拒接語音後掛斷（AI 沒有接）", "hidden number: the refusal announcement was played, then hung up (the AI did not answer)"),
         ("h_reject_list", "黑名單：播無法接通語音後掛斷（AI 沒有接）", "blocked number: the unavailable announcement was played, then hung up (the AI did not answer)"),
-        ("h_urgent_merged", "來電者說有急事：手機打給主人，主人接起來後直接跟來電者通話，AI 退出；這通沒有被當成推銷或詐騙陪聊拖時間", "the caller said it was urgent: the phone called the owner, who picked up and was put through to the caller, and the AI left; this call was not treated as a sales or scam call to stall"),
-        ("h_urgent_failed", "來電者說有急事：手機打給主人但沒接通，AI 跟對方說主人會盡快回電；這通沒有被當成推銷或詐騙陪聊拖時間，「要處理」寫盡快回電給對方", "the caller said it was urgent: the phone called the owner but did not get through, and the AI told the caller the owner would call back soon; this call was not treated as a sales or scam call to stall, so the to-do is to call them back as soon as possible"),
-        ("h_urgent_transfer", "來電者說有急事，系統已馬上通知主人；這通沒有被當成推銷或詐騙陪聊拖時間，「要處理」寫盡快回電給對方", "the caller said it was urgent and the owner was alerted at once; this call was not treated as a sales or scam call to stall, so the to-do is to call them back as soon as possible"),
+        ("h_urgent_merged", "來電者說有急事：手機打給主人，主人接起來後直接跟來電者通話，AI 退出；這通沒有被當成推銷或詐騙拖延時間", "the caller said it was urgent: the phone called the owner, who picked up and was put through to the caller, and the AI left; this call was not treated as a sales or scam call to stall"),
+        ("h_urgent_failed", "來電者說有急事：手機打給主人但沒接通，AI 跟對方說主人會盡快回電；這通沒有被當成推銷或詐騙拖延時間，「要處理」寫盡快回電給對方", "the caller said it was urgent: the phone called the owner but did not get through, and the AI told the caller the owner would call back soon; this call was not treated as a sales or scam call to stall, so the to-do is to call them back as soon as possible"),
+        ("h_urgent_transfer", "來電者說有急事，系統已馬上通知主人；這通沒有被當成推銷或詐騙拖延時間，「要處理」寫盡快回電給對方", "the caller said it was urgent and the owner was alerted at once; this call was not treated as a sales or scam call to stall, so the to-do is to call them back as soon as possible"),
         ("h_stall_released", "系統一度以為是推銷／詐騙，再確認一次是正常電話，AI 回到正常應對", "the system first took it for a sales / scam call; a second check found an ordinary call and the AI went back to talking normally"),
         ("h_stall_spam", "系統判斷是推銷／詐騙（{t}），AI 改成故意陪他聊、拖時間", "the system judged it a sales / scam call ({t}), so the AI deliberately kept the caller talking to waste their time"),
         ("h_stall_spam_nokind", "系統判斷像推銷／詐騙，AI 改成故意陪他聊、拖時間", "the system judged it a sales / scam call, so the AI deliberately kept the caller talking to waste their time"),
-        ("h_scam_stalling_off", "系統判斷是推銷／詐騙（{t}）；陪聊功能關著，AI 照一般方式應對", "the system judged it a sales / scam call ({t}); stalling is off, so the AI answered as usual"),
+        ("h_scam_stalling_off", "系統判斷是推銷／詐騙（{t}）；拖延功能關著，AI 照一般方式應對", "the system judged it a sales / scam call ({t}); stalling is off, so the AI answered as usual"),
         ("h_ai_ended", "AI 接聽並對話後結束（AI 說掰掰掛斷，或對方先掛）", "the AI answered and talked; the call ended normally (the AI said goodbye and hung up, or the caller hung up first)"),
     ];
 

@@ -13447,7 +13447,7 @@ mod summary_fallback_tests {
         let hint = summary_end_hint(&["persona_stall_spam".to_string()], Some(&judged));
         assert!(hint.contains("疑似詐騙：假冒檢警要求監管帳戶") && hint.contains("陪他聊"), "{hint}");
         let off = summary_end_hint(&["persona_scam_detected".to_string()], Some(&judged));
-        assert!(off.contains("陪聊功能關著"), "{off}");
+        assert!(off.contains("拖延功能關著"), "{off}");
         let let_go = summary_end_hint(&["persona_stall_spam".to_string(), "persona_stall_released".to_string()], Some(&judged));
         assert!(let_go.contains("正常電話"), "{let_go}");
         // A kind the database does not know: the old wording.
