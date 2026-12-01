@@ -1,4 +1,4 @@
-# Unreleased
+# Bageo v2.4.0
 
 - **Receiving texts can be turned off.** *Settings → Advanced → Receive texts from the phone* (on by default). Off: texts the phone gets are not saved or notified and the *SMS* tab is hidden; texts Bageo sends for you still go out. See [Settings](docs/en/SETTINGS.md).
 - **可以關掉接收簡訊。** 「設定 → 進階 → 接收簡訊」（預設開）。關掉後，手機收到的簡訊不存也不通知，「簡訊」分頁會藏起來；Bageo 幫你往外傳的簡訊照常能用。見[設定參考](docs/zh-TW/SETTINGS.md)。
@@ -9,6 +9,9 @@
 - **Downloaded updates must be signed.** Data, prompt texts, scam lists, translations, extra languages and voice packs from *Check for updates* are used only when the official bageo-packs release signed them. A missing or wrong signature refuses the update, and Bageo keeps what it has. See [Settings](docs/en/SETTINGS.md).
 - **下載的更新一定要有簽章。** 「檢查更新」下載的資料、提示詞、詐騙詞庫、翻譯、其他語言和語音包，都要有 bageo-packs 官方發佈的簽章才會使用。沒有簽章或簽章不對就拒絕更新，繼續用現在的版本。見[設定參考](docs/zh-TW/SETTINGS.md)。
 - **下载的更新一定要有签名。** “检查更新”下载的数据、提示词、诈骗词库、翻译、其他语言和语音包，都要有 bageo-packs 官方发布的签名才会使用。没有签名或签名不对就拒绝更新，继续用现在的版本。见[设置参考](docs/zh-CN/SETTINGS.md)。
+- **Switching the phone back to a normal phone is more reliable.** If the ringer volume cannot be set back, Bageo only warns you and does not undo the switch, and it finds the phone's original dialer app again by itself. Bageo no longer stays the call screener of a normal phone.
+- **手機切回一般手機更可靠。** 鈴聲音量調不回來時，Bageo 只會提醒你，不會把切換退回去，也會自動找回手機原本的電話 App。切成一般手機後，Bageo 不再留著當來電過濾 App。
+- **手机切回普通手机更可靠。** 铃声音量调不回来时，Bageo 只会提醒你，不会把切换退回去，也会自动找回手机原本的电话应用。切成普通手机后，Bageo 不再留着当来电过滤应用。
 - **Clearer console wording and fewer easy-to-miss traps.** Error messages say what to do instead of showing raw codes, a few buttons and fields were renamed or moved, and some actions now save right away or warn before they cannot be undone.
 - **控制台用字更好懂，也少了幾個容易按錯的地方。** 錯誤訊息改成告訴你下一步怎麼做，不再顯示代碼；部分按鈕與欄位改名或搬位置，有些操作會馬上儲存，刪除前也會提醒無法復原。
 - **控制台用字更好懂，也少了几个容易点错的地方。** 错误提示改成告诉你下一步怎么做，不再显示代码；部分按钮和选项改名或换位置，有些操作会立即保存，删除前也会提醒无法恢复。
