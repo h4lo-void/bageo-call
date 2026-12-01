@@ -147,7 +147,7 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 `events` 的事件名称：
 
 - `persona_stall_spam`：判定是推销或诈骗。
-- `persona_scam_detected`：陪聊关闭时判定是推销或诈骗。
+- `persona_scam_detected`：拖延关闭时判定是推销或诈骗。
 - `persona_stall_released`：之后确认是正常电话、改回正常应对。
 - `reject_list`／`reject_list_declined`：黑名单上的号码（播语音／直接拒接）。
 - `call_waiting_rejected`：通话中拒接的第二通。
@@ -176,7 +176,7 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 | `summary` | 用通知语言写的摘要。 |
 | `dialogue` | 文字记录，一行一次发言，开头是说话人标签。标签用 Bageo 设置的语言，对照见下方；每一行保留当时说的语言。 |
 | `dialogue_translations` | 有翻译时才出现：跟 `dialogue` 一行对一条（同样的索引）。用别的语言说的那一行，这里是翻成通知语言的译文；本来就是你的语言、太短或没翻译的是 `null`。网页控制台把译文显示在原文下面。 |
-| `recording_text` | 对方声音另外做的语音转文字，作为备份（AI 拖时间陪聊的推销、诈骗电话为空）。 |
+| `recording_text` | 对方声音另外做的语音转文字，作为备份（AI 拖延时间的推销、诈骗电话为空）。 |
 | `end_hint`、`source`、`updated_at` | 通话怎么结束、谁写的、什么时候写的。 |
 | `calendar` | 通话中约定了日期时：`{title, start, end, all_day}`（当地时间，`YYYY-MM-DDTHH:MM`）。 |
 | `appointment` | 预约目前的状态。 |
@@ -240,11 +240,11 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 | `appointment_mode` | `off`（默认）／`confirm`。旧的 `auto` 视为 `confirm`。 |
 | `appointment_sms` | `true`／`false`：要不要发短信告诉对方你的决定。 |
 | `appointment_reply` | `auto`（默认）、`sms` 或 `call`。 |
-| `reject_numbers` | 旧版的黑名单写法，`PUT` 仍然接受：`{number, reason}` 的列表。号码会加进黑名单（普通联系人改成黑名单；白名单、陪聊名单上的保持原样），不保存进设置。读回来的是旧版保存的列表，`reject_numbers_moved` 为 `true` 后就不再生效。 |
+| `reject_numbers` | 旧版的黑名单写法，`PUT` 仍然接受：`{number, reason}` 的列表。号码会加进黑名单（普通联系人改成黑名单；白名单、拖延名单上的保持原样），不保存进设置。读回来的是旧版保存的列表，`reject_numbers_moved` 为 `true` 后就不再生效。 |
 | `reject_mode` | 黑名单来电怎么拒接：`decline`（默认：响铃时直接拒接）或 `announce`（接起来播放语音）。 |
 | `whitelist_mode` | `off`（默认：照常由 AI 接听）、`direct`（直接挂断触发运营商遇忙转移并推送通知）或 `emergency`（AI 接听并在对方有急事时告知 `whitelist_forward_number` 并发送通知）。只对 `transfer_whitelist`、`transfer_contacts`、`transfer_others` 允许的来电生效。 |
 | `whitelist_forward_number` | 直接转接或有急事转接时使用的真实电话号码。 |
-| `transfer_whitelist`、`transfer_contacts`、`transfer_others` | 哪些人可以转：白名单（默认 `true`）、其他联系人（默认 `false`）、不在联系人里的号码，包括未显示号码（默认 `false`）。黑名单和陪聊名单永远不转。不在联系人里的号码 30 分钟内最多拨给主人一次；判定为推销或诈骗的来电不发急事通知、不拨号。 |
+| `transfer_whitelist`、`transfer_contacts`、`transfer_others` | 哪些人可以转：白名单（默认 `true`）、其他联系人（默认 `false`）、不在联系人里的号码，包括未显示号码（默认 `false`）。黑名单和拖延名单永远不转。不在联系人里的号码 30 分钟内最多拨给主人一次；判定为推销或诈骗的来电不发急事通知、不拨号。 |
 | `ui_password` | 外部访问网页控制台与 API 的密码（读取时掩码；`"ui_password_clear": true` 可清空）。 |
 | `country_code` | 只有数字（`86`、`1`）。控制台不显示；这里有值时优先于 `COUNTRY_CODE`。 |
 | `gemini_thinking_level` | `low`（默认）／`medium`／`high`，只对 thinking 模型有效。 |
@@ -635,7 +635,7 @@ curl -s -X POST "http://127.0.0.1:8787/calls/api/errands/e3f1a29c0b7d4e55/say" \
 一位联系人是 `{id, name, phones: [...], note, kind, source, updated_at}`。
 
 - 最多 10 个号码，名字最多 80 字、备注最多 500 字。
-- `kind`：`contact`（默认，一般联系人）、`whitelist`（白名单，家人或重要的人，配合 `whitelist_mode` 使用）、`blacklist`（黑名单，来电直接拒接）或 `stall`（陪聊名单，来电直接进入 AI 陪聊反制模式）。
+- `kind`：`contact`（默认，一般联系人）、`whitelist`（白名单，家人或重要的人，配合 `whitelist_mode` 使用）、`blacklist`（黑名单，来电直接拒接）或 `stall`（拖延名单，来电直接进入 AI 拖延反制模式）。
 - `source`：`manual`、`vcf`、`csv`、`text` 或 `ai`（Gemini 读出来的）。
 - 只有黑名单的号码可以在结尾加 `*`（`0800*`；开头的 0 不算，至少三位，所以 `080*`、`0000*` 不行），拦下同一个开头的所有号码；其他名单用 `*` 会返回 400 `invalid_contact`，`field` 是 `prefix`。
 - 一个号码只属于一位联系人；通讯录最多 10,000 位（`too_many_contacts`）。

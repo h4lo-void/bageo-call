@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 548" width="760" height="548" role="img" aria-labelledby="t" xml:lang="zh-Hans" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC','Noto Sans CJK SC',sans-serif">
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
-  <title id="t">一通贷款推销电话。对方说你有一笔低息信用贷款额度批下来了，AI 问利息是按月还是按年；对方要核对身份证号，AI 继续提问。27 分钟后对方想挂电话，AI 说：诶等一下，我还有一个问题。结果：陪聊 27 分钟，没有给出任何个人信息，录音和摘要已保存。</title>
+  <title id="t">一通贷款推销电话。对方说你有一笔低息信用贷款额度批下来了，AI 问利息是按月还是按年；对方要核对身份证号，AI 继续提问。27 分钟后对方想挂电话，AI 说：诶等一下，我还有一个问题。结果：拖延 27 分钟，没有给出任何个人信息，录音和摘要已保存。</title>
   <style>
     .a0{animation:k0 17.4s ease-out infinite}
     @keyframes k0{0%,4.6%{opacity:0;transform:translateY(10px)}7.2%,96%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(0)}}
@@ -26,7 +26,7 @@
   <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="50" y1="26" x2="38" y2="38"/><polyline points="38,29 38,38 47,38"/></g>
   <text x="74" y="38" font-size="18" font-weight="700" fill="#FFFFFF">来电：自称“旭日金融”</text>
   <rect x="650" y="18" width="86" height="28" rx="14" fill="#FF8A1F"/>
-  <text x="693" y="37" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1B1B1F">陪聊模式</text>
+  <text x="693" y="37" text-anchor="middle" font-size="13.5" font-weight="700" fill="#1B1B1F">拖延模式</text>
   <line x1="0" y1="64" x2="760" y2="64" stroke="#34343B" stroke-width="1.5"/>
   <g class="a0">
     <circle cx="46" cy="105" r="18" fill="#3A3A44"/>
@@ -75,6 +75,6 @@
   </g>
   <g class="a7">
     <g clip-path="url(#card)"><rect x="0" y="492" width="760" height="56" fill="#0E8F8F"/></g>
-    <text x="380" y="525.8" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">陪聊 27 分钟 ・ 给出的个人信息 0 条 ・ 录音和摘要已保存</text>
+    <text x="380" y="525.8" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">拖延 27 分钟 ・ 给出的个人信息 0 条 ・ 录音和摘要已保存</text>
   </g>
 </svg>

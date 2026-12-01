@@ -9804,7 +9804,7 @@ pub async fn run_session(
                                     } else if !own_matter && looks_like_own_matter(&in_tx_window) {
                                         own_matter = true;
                                         info!(
-                                            "Persona caller follows up on the owner's own matter — no 陪聊 this call serial={serial} stall={stall_on} text={s}",
+                                            "Persona caller follows up on the owner's own matter — no 拖延 this call serial={serial} stall={stall_on} text={s}",
                                             s = Said(s)
                                         );
                                     }
@@ -15909,18 +15909,18 @@ mod tests {
             "systemInstruction": {"parts": [{"text": "一般"}]}
         }});
         // Sales / scam goes on with gemini-3.8-live (refuses thinkingConfig).
-        let s = stall_session_setup(&setup, "陪聊", "gemini-3.8-live", "low");
+        let s = stall_session_setup(&setup, "拖延", "gemini-3.8-live", "low");
         assert_eq!(s.pointer("/setup/model").unwrap(), "models/gemini-3.8-live");
         assert!(s.pointer("/setup/generationConfig/thinkingConfig").is_none());
         assert_eq!(s.pointer("/setup/generationConfig/responseModalities/0").unwrap(), "AUDIO");
-        assert_eq!(s.pointer("/setup/systemInstruction/parts/0/text").unwrap(), "陪聊");
+        assert_eq!(s.pointer("/setup/systemInstruction/parts/0/text").unwrap(), "拖延");
         // No stall model: same model and thinking, only the prompt changes.
-        let s = stall_session_setup(&setup, "陪聊", " ", "low");
+        let s = stall_session_setup(&setup, "拖延", " ", "low");
         assert_eq!(s.pointer("/setup/model").unwrap(), &json!(format!("models/{think}")));
         assert_eq!(s.pointer("/setup/generationConfig/thinkingConfig/thinkingLevel").unwrap(), "low");
         // A thinking stall model gets its level; plain → thinking adds it.
         let plain = stall_session_setup(&setup, "", "models/gemini-3.8-live", "high");
-        let s = stall_session_setup(&plain, "陪聊", think, "high");
+        let s = stall_session_setup(&plain, "拖延", think, "high");
         assert_eq!(s.pointer("/setup/generationConfig/thinkingConfig/thinkingLevel").unwrap(), "high");
         // Same prompt and model: nothing to switch.
         let same = stall_session_setup(&plain, "", "gemini-3.8-live", "low");
@@ -15953,9 +15953,9 @@ mod tests {
         with_appointment_tools(&mut nb, true, true);
         assert_eq!(nb.pointer("/setup/tools/0/functionDeclarations/1/behavior"), Some(&json!("NON_BLOCKING")));
         assert!(nb.pointer("/setup/tools/0/functionDeclarations/0/behavior").is_none());
-        assert!(stall_session_setup(&nb, "陪聊", "gemini-3.8-live", "low").pointer("/setup/tools").is_none());
+        assert!(stall_session_setup(&nb, "拖延", "gemini-3.8-live", "low").pointer("/setup/tools").is_none());
         // The stalling session never has them, whichever way it is built…
-        let s = stall_session_setup(&on, "陪聊", "gemini-3.8-live", "low");
+        let s = stall_session_setup(&on, "拖延", "gemini-3.8-live", "low");
         assert!(s.pointer("/setup/tools").is_none());
         assert!(stall_session_setup(&on, "", " ", "low").pointer("/setup/tools").is_none());
         // …while a rotation of the normal call keeps them (only the prompt changes).

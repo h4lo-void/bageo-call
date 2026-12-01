@@ -6,6 +6,9 @@
 - **Clearer console wording and fewer easy-to-miss traps.** Error messages say what to do instead of showing raw codes, a few buttons and fields were renamed or moved, and some actions now save right away or warn before they cannot be undone.
 - **控制台用字更好懂，也少了幾個容易按錯的地方。** 錯誤訊息改成告訴你下一步怎麼做，不再顯示代碼；部分按鈕與欄位改名或搬位置，有些操作會馬上儲存，刪除前也會提醒無法復原。
 - **控制台用字更好懂，也少了几个容易点错的地方。** 错误提示改成告诉你下一步怎么做，不再显示代码；部分按钮和选项改名或换位置，有些操作会立即保存，删除前也会提醒无法恢复。
+- **Chinese wording: the "stall" list and mode now read 拖延 instead of 陪聊.** Traditional and Simplified Chinese only; other languages are unchanged.
+- **中文用詞調整：「陪聊」改稱「拖延」。** 「陪聊名單」改為「拖延名單」，「陪聊模式」改為「拖延模式」，控制台、通知、聊天回覆與文件一起更新；其他語言不變。
+- **中文用词调整：“陪聊”改称“拖延”。** “陪聊名单”改为“拖延名单”，“陪聊模式”改为“拖延模式”，控制台、通知、聊天回复与文档一起更新；其他语言不变。
 
 # Bageo v2.3.0
 

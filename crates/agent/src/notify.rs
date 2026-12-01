@@ -2186,8 +2186,8 @@ pub async fn notify_ai_request(
     if !console.trim().is_empty() && caller_id.chars().filter(char::is_ascii_digit).count() >= 3 {
         let name_hint = contact.as_deref().unwrap_or("");
         let (lbl_blk, lbl_stl, lbl_wht) = match locale::notify_lang() {
-            locale::Lang::ZhTw => ("加入黑名單", "設為陪聊", "加入白名單"),
-            locale::Lang::ZhCn => ("加入黑名单", "设为陪聊", "加入白名单"),
+            locale::Lang::ZhTw => ("加入黑名單", "設為拖延", "加入白名單"),
+            locale::Lang::ZhCn => ("加入黑名单", "设为拖延", "加入白名单"),
             locale::Lang::Ja => ("着信拒否", "引き延ばし", "ホワイトリスト"),
             locale::Lang::Ko => ("차단 목록", "시간 끌기", "화이트리스트"),
             locale::Lang::Es => ("Lista negra", "Entretener", "Lista blanca"),
