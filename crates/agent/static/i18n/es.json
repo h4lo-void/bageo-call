@@ -1068,7 +1068,7 @@
     "sms_err_number": "Revisa el número e inténtalo de nuevo.",
     "sms_err_sim_not_found": "No se encontró la tarjeta SIM elegida.",
     "sms_receive": "Recibir SMS",
-    "sms_receive_h": "Desactivado: los SMS que recibe el teléfono no se guardan ni se notifican. El envío de SMS por una cita sigue funcionando.",
+    "sms_receive_h": "Desactivado: los SMS que recibe el teléfono no se guardan ni se notifican. Los SMS que Bageo envía por ti, como las respuestas de reserva, se siguen enviando.",
     "f_keep": "Días que se guardan los registros",
     "f_keep_h": "Las llamadas y grabaciones, los SMS, los encargos y los pendientes más antiguos se borran solos.",
     "f_keep_h_phone": "Las llamadas y grabaciones, los encargos y los pendientes más antiguos se borran solos.",
