@@ -1,7 +1,7 @@
 {
   "format": 1,
   "lang": "zh-TW",
-  "locked": ["live_persona_guard", "guard_assistant", "ai_identity_assistant", "ai_identity_stall", "assistant_not_human", "live_persona_stall_head", "live_persona_stall_block", "injection_guard", "live_persona_hold_off_default", "live_persona_hold_off_line", "live_persona_hold_off_stall", "contacts_caller_block_self", "contacts_caller_block_assistant", "contacts_caller_block_self_cn", "contacts_caller_block_assistant_cn"],
+  "locked": ["live_persona_guard", "guard_assistant", "ai_identity_assistant", "ai_identity_stall", "assistant_not_human", "live_persona_stall_head", "live_persona_stall_block", "injection_guard", "live_persona_hold_off_default", "live_persona_hold_off_line", "live_persona_hold_off_stall", "contacts_caller_block_self", "contacts_caller_block_assistant", "contacts_caller_block_self_cn", "contacts_caller_block_assistant_cn", "locked_away_swaps"],
   "texts": {
     "kick_open_persona": "【系統指令·不是對方說的話】電話剛接起來。像平常接電話一樣只說一句很短的開頭，例如「喂？」或「喂，你好。」，說完就停，等對方開口。不要自我介紹，不要問有什麼事，不要說再見。",
     "kick_open_assistant": "【系統指令·不是對方說的話】電話剛接起來。照【接起來】說的，用一句很短的話說明你是 AI 助理、本人現在不方便接電話，問對方有什麼事要轉達（每次自己換說法），說完就停，等對方開口。不要說再見。",
@@ -114,6 +114,16 @@
       "「說放門口就好」",
       "分享螢幕、加 LINE）",
       "分享螢幕、加通訊軟體）"
+    ],
+    "locked_away_swaps": [
+      "網拍賣場金流認證、投資理財",
+      "網購平台認證、投資理財",
+      "檢察官、健保局）",
+      "檢察官、政府機關）",
+      "做網拍金流認證、分享螢幕畫面、給資料、加 LINE、按鍵",
+      "做網購平台認證、分享螢幕畫面、給資料、加通訊軟體、按鍵",
+      "送包裹、管理室，照一般電話處理",
+      "送包裹、大樓管理人員，照一般電話處理"
     ],
     "kick_open_persona_away": "【系統指令·不是對方說的話】電話剛接起來。照當地人平常接電話的樣子只說一句很短的開頭{hello_example}，說完就停，等對方開口。不要自我介紹，不要問有什麼事，不要說再見。",
     "kick_open_away_example": "，例如「{hello}」",

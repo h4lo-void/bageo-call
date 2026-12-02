@@ -121,6 +121,9 @@ pub struct Pack {
     /// ([crate::country_profile::is_home]): (sentence of the home place, the
     /// one said instead), for the parts of the prompt that are not locked.
     pub away_swaps: Vec<(String, String)>,
+    /// The same pairs for the locked stalling block ([Pack::stall_block]):
+    /// locked themselves, never changed by a download.
+    pub locked_away_swaps: Vec<(String, String)>,
     /// The persona's opening there; `{hello_example}` = [Pack::kick_open_away_example]
     /// with the region's own `{hello}`, or nothing.
     pub kick_open_persona_away: String,
@@ -263,6 +266,9 @@ crate::prompt_book::prompt_texts! {
     ZH_REGION_AWAY_SWAPS = "zh-TW/region_away_swaps";
     EN_REGION_AWAY_SWAPS = "en/region_away_swaps";
     PT_REGION_AWAY_SWAPS = "pt/region_away_swaps";
+    /// The same for the locked stalling block (a home place's institutions,
+    /// chat app and building office): a locked text, so only a new Bageo changes it.
+    ZH_LOCKED_AWAY_SWAPS = "zh-TW/locked_away_swaps";
     /// The persona's opening there: the way people of that place answer,
     /// `{hello_example}` = the example below with the region's own `{hello}`, or nothing.
     ZH_KICK_OPEN_PERSONA_AWAY = "zh-TW/kick_open_persona_away";
@@ -437,6 +443,7 @@ fn zh_tw_pack() -> Pack {
         preview_system: ZH_PREVIEW_SYSTEM.get().to_string(),
         announce_system: ZH_ANNOUNCE_SYSTEM.get().to_string(),
         away_swaps: swap_pairs(ZH_REGION_AWAY_SWAPS.get()),
+        locked_away_swaps: swap_pairs(ZH_LOCKED_AWAY_SWAPS.get()),
         kick_open_persona_away: ZH_KICK_OPEN_PERSONA_AWAY.get().to_string(),
         kick_open_away_example: ZH_KICK_OPEN_AWAY_EXAMPLE.get().to_string(),
     }
@@ -501,6 +508,7 @@ fn zh_cn_pack() -> Pack {
         preview_system: to_cn(&p.preview_system),
         announce_system: to_cn(&p.announce_system),
         away_swaps: p.away_swaps.iter().map(|(from, to)| (to_cn(from), to_cn(to))).collect(),
+        locked_away_swaps: p.locked_away_swaps.iter().map(|(from, to)| (to_cn(from), to_cn(to))).collect(),
         kick_open_persona_away: to_cn(&p.kick_open_persona_away),
         kick_open_away_example: to_cn(&p.kick_open_away_example),
     }
@@ -718,6 +726,8 @@ fn generic_pack(lang: Lang) -> Pack {
             .chain(swap_pairs(st.away_swaps))
             .map(|(from, to)| (fill(&from), fill(&to)))
             .collect(),
+        // The English stalling block names no place's institutions.
+        locked_away_swaps: Vec::new(),
         kick_open_persona_away: sys(EN_KICK_OPEN_PERSONA_AWAY.get()),
         kick_open_away_example: fill(EN_KICK_OPEN_AWAY_EXAMPLE.get()),
         ack_line,
@@ -886,9 +896,10 @@ pub fn kick_open_region(lang: Lang, region: Region) -> Option<String> {
 }
 
 /// `prompt` with the home place's sentences of `lang`'s prompts swapped for the
-/// ones said elsewhere ([Pack::away_swaps]).
+/// ones said elsewhere ([Pack::away_swaps], [Pack::locked_away_swaps]).
 pub(crate) fn away_text(prompt: &str, lang: Lang) -> String {
-    pack(lang).away_swaps.iter().fold(prompt.to_string(), |t, (from, to)| t.replace(from.as_str(), to))
+    let p = pack(lang);
+    p.away_swaps.iter().chain(&p.locked_away_swaps).fold(prompt.to_string(), |t, (from, to)| t.replace(from.as_str(), to))
 }
 
 /// An instruction of `lang` for a call in `region`: as it is in the place its
@@ -3778,6 +3789,63 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// The locked swaps (a home place's institutions, chat app and building
+    /// office in the stalling block) are a locked text themselves and hit the
+    /// locked stalling block only. Outside Taiwan and the mainland, its stalling
+    /// prompt has none of those words; its moves and hard lines stay word for word.
+    #[test]
+    fn the_locked_swaps_touch_only_the_locked_stalling_block() {
+        let book = bageo_packs::prompts::builtin_book();
+        let lists = ["region_away_swaps", "locked_away_swaps"];
+        let mut seen = 0;
+        for (lang, file) in &book.langs {
+            let Some(text) = file.texts.get("locked_away_swaps") else {
+                continue;
+            };
+            assert!(file.locked.contains("locked_away_swaps") && file.locked.contains("live_persona_stall_block"), "{lang}");
+            for (from, to) in swap_pairs(text) {
+                assert!(!to.contains(from.as_str()), "{lang}: {from}");
+                let hits: Vec<&str> =
+                    file.texts.iter().filter(|(k, t)| !lists.contains(&k.as_str()) && t.contains(from.as_str())).map(|(k, _)| k.as_str()).collect();
+                assert_eq!(hits, ["live_persona_stall_block"], "{lang}: {from}");
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 4);
+        for lang in [Lang::ZhTw, Lang::ZhCn] {
+            let p = pack(lang);
+            assert_eq!(p.locked_away_swaps.len(), 4, "{lang:?}");
+            let swapped = away_text(&p.stall_block, lang);
+            for (from, to) in &p.locked_away_swaps {
+                assert!(p.stall_block.contains(from.as_str()) && !swapped.contains(from.as_str()) && swapped.contains(to.as_str()), "{lang:?}: {from}");
+            }
+            for w in ["健保局", "網拍", "网拍", "加 LINE", "管理室", "物业", "物業"] {
+                assert!(!swapped.contains(w), "{lang:?}: {w}");
+            }
+            // Moves and hard lines as they were.
+            for m in ["可以用的招", "嚇一跳", "不要懷疑他、不要質問他", "任何真的資料都不能給", "不說已經轉了", "真的錢一毛都不會動"] {
+                let m = zh_text(lang, m.to_string());
+                assert_eq!(swapped.matches(m.as_str()).count(), p.stall_block.matches(m.as_str()).count(), "{lang:?}: {m}");
+                assert!(swapped.contains(m.as_str()), "{lang:?}: {m}");
+            }
+            // The stalling prompt: in Singapore, Malaysia and Hong Kong, none of those
+            // words; Taiwan's and the mainland's own, as they were.
+            let mut c = ctx(lang, false, StallPrompt::Full);
+            c.auto_language = true;
+            let built = build(&c);
+            for code in ["sg", "my", "hk-mo"] {
+                let s = scope_to_region(&built, lang, Scope { region: Some(r(code)), stall: true, owner: "Alex", ..Default::default() });
+                assert!(s.contains(&swapped), "{lang:?} {code}");
+                assert!(!s.contains("健保局") && !s.contains("網拍") && !s.contains("网拍"), "{lang:?} {code}");
+            }
+            let own = scope_to_region(&built, lang, Scope { region: Some(home(lang)), stall: true, owner: "Alex", ..Default::default() });
+            assert!(own.contains(p.stall_block.as_str()), "{lang:?}");
+        }
+        for lang in [Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+            assert!(pack(lang).locked_away_swaps.is_empty(), "{lang:?}");
         }
     }
 
