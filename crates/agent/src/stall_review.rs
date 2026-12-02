@@ -285,7 +285,9 @@ fn fenced_dialogue(dialogue: &str) -> String {
 }
 
 /// The full instruction: the rules, then every kind of call in the database by
-/// id and name (built once; the same text on every request).
+/// id and name, each kind of scam with what its caller says and wants and the
+/// ordinary call it is mistaken for: a call no keyword flagged gets no details
+/// in its request, and is judged against these.
 fn system_instruction() -> &'static str {
     static TEXT: OnceLock<String> = OnceLock::new();
     TEXT.get_or_init(|| {
@@ -293,7 +295,11 @@ fn system_instruction() -> &'static str {
         let mut s = format!("{SYSTEM_PROMPT}\n\n{ANSWER_RULES}\n\n{EN_STALL_REVIEW_TYPES_HEADER}\n");
         for t in &db.typologies {
             let bang = if t.hard { "!" } else { "" };
-            s.push_str(&format!("- {} ({}{bang}): {}\n", t.id, t.category.as_str(), t.name(crate::locale::Lang::En)));
+            s.push_str(&format!("- {} ({}{bang}): {}", t.id, t.category.as_str(), t.name(crate::locale::Lang::En)));
+            if t.category == crate::scam_db::Category::Scam {
+                s.push_str(&format!(" — {} Ordinary: {}", t.signals.trim(), t.legit.trim()));
+            }
+            s.push('\n');
         }
         s.trim_end().to_string()
     })
@@ -1475,6 +1481,39 @@ mod tests {
         let user = body["contents"][0]["parts"][0]["text"].as_str().unwrap();
         assert!(user.contains("Regional scam patterns:") && user.contains("[ES -> fake_utility]"), "{user}");
         assert!(user.chars().count() < MAX_DIALOGUE_CHARS + 200, "{}", user.chars().count());
+    }
+
+    /// A call no keyword flagged names no kinds of call in its request: the
+    /// instruction carries what each scam's caller says and the ordinary call it
+    /// is mistaken for (a sales kind only its name), so the look has them anyway.
+    #[test]
+    fn a_request_without_keywords_still_has_each_scams_signals_and_look_alike() {
+        let ctx = CallerContext { number: "+12025550143".into(), ..CallerContext::default() };
+        let official = crate::scam_db::typology("fake_official").unwrap();
+        let line = format!(
+            "- fake_official (scam!): {} — {} Ordinary: {}\n",
+            official.name(crate::locale::Lang::En),
+            official.signals.trim(),
+            official.legit.trim()
+        );
+        for dialogue in [
+            "對方：警察局這邊通知你，為了保護你的錢，請你去提款機操作一下",
+            "Caller: This is your bank's fraud team, please transfer your savings to a new protected account.",
+            "Caller: Le habla la Guardia Civil. Tiene una multa y debe pagarla ahora con tarjetas regalo.",
+            "Caller: 警視庁の者です。この捜査は極秘なので、ご家族にも話さないでください。",
+            "Caller: Ben Cumhuriyet Savcısı. Paranızı korumak için güvenli hesaba aktarmanız gerekiyor.",
+        ] {
+            let body = request_body_for(dialogue, &[], &ctx, Purpose::Content, true);
+            let user = body["contents"][0]["parts"][0]["text"].as_str().unwrap();
+            assert!(!user.contains("Types they point to"), "{user}");
+            let system = body["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+            assert!(system.contains(&line), "{system}");
+        }
+        let system = system_instruction();
+        let sales = crate::scam_db::typology("insurance_sales").unwrap();
+        assert!(system.contains(&format!("- insurance_sales (sales): {}\n", sales.name(crate::locale::Lang::En))), "{system}");
+        assert!(!system.contains(sales.legit.trim()), "{system}");
+        assert!(system.chars().count() < MAX_INSTRUCTION_CHARS, "{}", system.chars().count());
     }
 
     /// The real card desk was kept talking (2026-11-14): its opening line
