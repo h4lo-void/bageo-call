@@ -63,6 +63,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "contacts_caller_block_assistant",
                 "contacts_caller_block_self_cn",
                 "contacts_caller_block_assistant_cn",
+                "locked_away_swaps",
             ][..],
         ),
         (

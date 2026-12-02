@@ -3643,7 +3643,14 @@ mod tests {
                     }
                 }
             }
-            assert!(kick_open_region(lang, region).is_none(), "{lang:?}");
+            let own = locale::phrases(lang).hello;
+            let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+            let local = crate::country_profile::hello_in(region, lang).filter(|h| bare(h) != bare(own));
+            match (kick_open_region(lang, region), local) {
+                (None, _) => {}
+                (Some(open), Some(h)) => assert!(open.contains(h) && open != pack(lang).kick_open_persona, "{lang:?}"),
+                (Some(_), None) => panic!("{lang:?}: the home place opens with a hello the pack does not give"),
+            }
             assert_eq!(away_wording(&pack(lang).kick_open_persona, lang, Some(region)), pack(lang).kick_open_persona, "{lang:?}");
         }
         assert_eq!(n, 9 * 2 * 3 * 2 * 2 * 6);
@@ -3655,6 +3662,17 @@ mod tests {
         let built = build(&ctx(Lang::ZhTw, false, StallPrompt::Off));
         let scope = Scope { region: Some(default), style: Some(StyleSel { level: 3, assistant: false }), owner: "Alex", ..Default::default() };
         assert_eq!(scope_to_region(&built, Lang::ZhTw, scope), scope_as_before(&built, Lang::ZhTw, scope));
+    }
+
+    /// Mexico is Spanish's home place and the pack gives it its own hello, so a
+    /// Spanish call there opens with it.
+    #[test]
+    fn spanish_in_mexico_opens_with_the_mexican_hello() {
+        let mx = Region::of_country("mx").unwrap();
+        assert!(crate::country_profile::is_home(mx, Lang::Es));
+        let open = kick_open_region(Lang::Es, mx).expect("the pack's hello for Mexico takes the place of the language's");
+        assert!(open.contains("¿Bueno?"), "{open}");
+        assert!(!open.contains(locale::phrases(Lang::Es).hello), "{open}");
     }
 
     /// A call in another place than the one its language's prompts are written
