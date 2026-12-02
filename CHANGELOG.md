@@ -1,3 +1,9 @@
+# Bageo v2.4.2
+
+- **Fake police and bank calls are caught in every language.** A caller who claims to be the police, a bank or another office and asks you to move money, hand over cash or cards, give a code, switch to a chat app or keep it secret is treated as a scam, whatever the story or language. Fewer everyday calls are mistaken for scams.
+- **冒充警察、銀行的詐騙，各種語言都認得出。** 對方自稱警察、銀行或其他機關，又要你轉帳、交現金或卡片、給驗證碼、改用通訊軟體或保密，不管什麼理由、講哪種語言，都當成詐騙。一般來電更少被誤判成詐騙。
+- **冒充警察、银行的诈骗，各种语言都认得出。** 对方自称警察、银行或其他机关，又要你转账、交现金或卡片、给验证码、改用通讯软件或保密，不管什么理由、讲哪种语言，都当成诈骗。普通来电更少被误判成诈骗。
+
 # Bageo v2.4.1
 
 - **Calls follow local speech.** Region data can now carry local fillers for each talk-style level and a local word list. In 91 regions and their main languages (for example Mandarin, Malay, Tamil and English in Singapore and Malaysia; English in the US, the UK and Ireland, Australia and New Zealand, India each on its own), the AI uses local wording and, now and then, a filler that suits the level you chose. The newest data comes with *Check for updates*.

@@ -3,7 +3,7 @@
 
 [package]
 name = "bageo-status"
-version = "2.4.1"
+version = "2.4.2"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Tray status app for Bageo"

@@ -15,11 +15,11 @@ The phone does no AI work itself. The package name and module id keep the projec
 earlier working name, so phones already running the computer edition of the module
 update in place. The phone-only edition has its own module id (see below).
 
-**Version 2.4.1:** app `versionName` `2.4.1`, `versionCode` 43; module `version`
-`v2.4.1`, `versionCode` 35 (`module.prop`); release files
-`bageo-phone-module-2.4.1.zip` (**Bageo Uplink**, the bridge edition paired with a
+**Version 2.4.2:** app `versionName` `2.4.2`, `versionCode` 44; module `version`
+`v2.4.2`, `versionCode` 36 (`module.prop`); release files
+`bageo-phone-module-2.4.2.zip` (**Bageo Uplink**, the bridge edition paired with a
 computer, module id `pixelcallai_uplink`) and
-`bageo-phone-standalone-2.4.1.zip` (**Bageo AI Call Agent**, the all-in-one
+`bageo-phone-standalone-2.4.2.zip` (**Bageo AI Call Agent**, the all-in-one
 phone-only edition running Bageo directly inside the Android app via
 `libbageo_agent.so`, bundled `bageo_assets`, and an embedded `WebView` console;
 module id `bageo_ai_call_agent`). A SIM is always picked by its subscription id
