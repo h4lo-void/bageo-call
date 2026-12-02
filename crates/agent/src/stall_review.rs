@@ -1497,6 +1497,20 @@ mod tests {
         assert!(!p.contains("\nIf you are unsure, answer scam_or_sales."), "{p}");
     }
 
+    /// A caller who claims an authority or an institution and asks the owner to
+    /// move money, give a code, go on in a chat app or tell nobody is a scam in
+    /// every language, whatever reason they give; the owner's own bill paid the
+    /// usual way is not.
+    #[test]
+    fn an_authority_asking_for_money_is_a_scam_in_every_language() {
+        let p = SYSTEM_PROMPT.get();
+        assert!(p.contains("One test holds in every language and country"), "{p}");
+        assert!(p.contains("Both together are scam_or_sales with high confidence, whatever reason is given"), "{p}");
+        assert!(p.contains("cash, bank cards or gold given to an officer or courier, bail, a fine or a fee, gift cards, crypto"), "{p}");
+        assert!(p.contains("(counter, official app, cash on delivery) is not such a demand"), "{p}");
+        assert!(p.ends_with("If the caller has said what they want and you are still unsure, answer scam_or_sales."), "{p}");
+    }
+
     /// A one-request-per-connection HTTP server: answers each request in turn
     /// with (status, body, delay) and hands back what it was sent.
     async fn serve(replies: Vec<(u16, &'static str, Duration)>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
