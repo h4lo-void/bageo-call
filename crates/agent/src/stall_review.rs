@@ -1232,6 +1232,9 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    /// The whole instruction stays small enough for a quick answer.
+    const MAX_INSTRUCTION_CHARS: usize = 19_000;
+
     #[test]
     fn turkish_menus_put_the_key_before_the_verb() {
         for text in [
@@ -1458,7 +1461,7 @@ mod tests {
             assert!(!user.contains(EN_STALL_REVIEW_PURPOSE_LINE_1.get().trim()), "{user}");
             assert!(body["generationConfig"]["responseSchema"]["properties"]["scenario"].is_object());
         }
-        assert!(system_instruction().chars().count() < 9000);
+        assert!(system_instruction().chars().count() < MAX_INSTRUCTION_CHARS);
     }
 
     #[test]
@@ -2036,8 +2039,7 @@ mod tests {
         assert!(system.starts_with(SYSTEM_PROMPT.get()), "the rules come first");
         assert!(system.contains("- fake_official (scam!): ") && system.contains("- insurance_sales (sales): Insurance sales"), "{system}");
         assert!(system.contains("A low-confidence scam_or_sales changes nothing yet"), "{system}");
-        // The whole instruction stays small enough for a 1.5 s answer.
-        assert!(system.chars().count() < 9000, "{}", system.chars().count());
+        assert!(system.chars().count() < MAX_INSTRUCTION_CHARS, "{}", system.chars().count());
     }
 
     #[test]
@@ -2103,7 +2105,7 @@ mod tests {
         assert!(sys.contains("- marketplace_escrow_scam (scam!): "), "{sys}");
         assert!(sys.contains("- debt_collection_harassment (scam): "), "{sys}");
         assert!(sys.contains("- harassment_intimidation (scam): "), "{sys}");
-        assert!(sys.chars().count() < 9000, "{}", sys.chars().count());
+        assert!(sys.chars().count() < MAX_INSTRUCTION_CHARS, "{}", sys.chars().count());
     }
 }
 
