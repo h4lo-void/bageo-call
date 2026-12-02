@@ -3786,12 +3786,44 @@ mod tests {
 
     /// The sentences a call elsewhere swaps are in the texts a call gets (none
     /// is left over from an old wording), and none is in a locked text: the hard
-    /// lines are the same everywhere.
+    /// lines are the same everywhere. Locked: every key the book's files list as
+    /// locked, in every language, as written, in Simplified Chinese, and as the
+    /// packs fill them in.
     #[test]
     fn the_swapped_sentences_are_live_and_never_in_a_locked_text() {
+        let book = bageo_packs::prompts::builtin_book();
+        assert!(book.errors.is_empty(), "{:?}", book.errors);
+        let mut locked: Vec<String> = book
+            .langs
+            .values()
+            .flat_map(|f| f.locked.iter().map(|k| f.texts[k].clone()))
+            .collect();
+        // The lists cover more than the guards: the compact stall block, the
+        // contact parts, the system mark, the errand's AI line.
+        for (lang, key) in [
+            ("en", "stall_script_en_compact_block"),
+            ("en", "sys"),
+            ("en", "errands_ai_disclosure"),
+            ("en", "contacts_caller_block_self"),
+            ("zh-TW", "contacts_caller_block_assistant"),
+            ("zh-TW", "contacts_caller_block_self_cn"),
+            ("zh-TW", "live_persona_stall_block"),
+        ] {
+            assert!(book.locked(lang, key), "{lang}/{key}");
+        }
+        let converted: Vec<String> = locked.iter().map(|t| to_cn(t)).collect();
+        locked.extend(converted);
+        // The raw pairs of every file, against every locked text as written.
+        for (lang, file) in &book.langs {
+            for (from, _) in swap_pairs(file.texts.get("region_away_swaps").map(String::as_str).unwrap_or("")) {
+                for t in &locked {
+                    assert!(!t.contains(from.as_str()), "{lang}: {from} is in a locked text");
+                }
+            }
+        }
         for lang in locale::ALL {
             let p = pack(lang);
-            let locked = [
+            let filled = [
                 &p.guard_persona,
                 &p.guard_assistant,
                 &p.guard_persona_stall,
@@ -3804,6 +3836,7 @@ mod tests {
                 &p.hold_off_default,
                 &p.assistant_not_human,
             ];
+            let locked: Vec<&String> = locked.iter().chain(filled).collect();
             let mut live = vec![p.readback_note.clone(), p.auto_language_note.clone(), p.hello_loop_note.clone(), p.persona_default.clone(), p.preview_system.clone(), p.announce_system.clone()];
             live.push(dialect_note(r("hk-mo"), lang));
             if lang.is_zh() {
@@ -3816,7 +3849,7 @@ mod tests {
             assert!(!p.away_swaps.is_empty() || !matches!(lang, Lang::ZhTw | Lang::ZhCn | Lang::En | Lang::Pt), "{lang:?}");
             for (from, to) in &p.away_swaps {
                 assert!(!from.is_empty() && !to.contains(from.as_str()), "{lang:?}: {from}");
-                for t in locked {
+                for t in &locked {
                     assert!(!t.contains(from.as_str()), "{lang:?}: {from} is in a locked text");
                 }
                 // Simplified Chinese takes Traditional's pairs converted; the summary's go in before its conversion.

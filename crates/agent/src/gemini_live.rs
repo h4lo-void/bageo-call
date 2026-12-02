@@ -2402,27 +2402,42 @@ fn without_other_script(text: &str) -> Option<String> {
 /// another country than the SIM that took the call — only then does the
 /// instruction say so (a US number on a US SIM set to English is a local call).
 fn persona_kick_client_content(opening: Option<crate::locale::Lang>, from_abroad: bool) -> String {
-    persona_kick_with_local(opening, None, from_abroad, None)
+    persona_kick_with_local(opening, None, from_abroad, None, crate::locale::active().lang)
 }
 
 /// [persona_kick_client_content], or the local way of answering when the call has
-/// no opening language ([`CallLangPlan::local_hello`]). Answering as the owner
-/// in the setting's language, the opening goes the way people of the call's
-/// `region` answer when the pack says how ([crate::prompts::kick_open_region]).
+/// no opening language ([`CallLangPlan::local_hello`]). With no opening language
+/// the opening is in `prompt_lang`, the language of the call's prompt (a SIM's
+/// own, [`CallLangPlan::prompt_lang`]); answering as the owner, the way people
+/// of the call's `region` answer when the pack says how ([crate::prompts::kick_open_region]).
 fn persona_kick_with_local(
     opening: Option<crate::locale::Lang>,
     local: Option<&crate::prompts::LocalHello>,
     from_abroad: bool,
     region: Option<crate::country_profile::Region>,
+    prompt_lang: crate::locale::Lang,
 ) -> String {
     let active = crate::locale::active();
-    let local_way = || region.filter(|_| !active.assistant).and_then(|r| crate::prompts::kick_open_region(active.lang, r));
-    let text = match (opening, local) {
-        (None, Some(h)) => crate::prompts::kick_open_local(active.lang, active.assistant, h, from_abroad),
-        (None, None) => local_way().unwrap_or_else(|| crate::prompts::kick_open_call(active.lang, active.assistant, None, from_abroad)),
-        _ => crate::prompts::kick_open_call(active.lang, active.assistant, opening, from_abroad),
-    };
-    crate::prompts::client_turn(&text)
+    crate::prompts::client_turn(&persona_kick_text(active.lang, active.assistant, opening, local, from_abroad, region, prompt_lang))
+}
+
+/// [persona_kick_with_local]'s instruction for the setting's language `lang`
+/// and answer style.
+fn persona_kick_text(
+    lang: crate::locale::Lang,
+    assistant: bool,
+    opening: Option<crate::locale::Lang>,
+    local: Option<&crate::prompts::LocalHello>,
+    from_abroad: bool,
+    region: Option<crate::country_profile::Region>,
+    prompt_lang: crate::locale::Lang,
+) -> String {
+    let local_way = || region.filter(|_| !assistant).and_then(|r| crate::prompts::kick_open_region(prompt_lang, r));
+    match (opening, local) {
+        (None, Some(h)) => crate::prompts::kick_open_local(lang, assistant, h, from_abroad),
+        (None, None) => local_way().unwrap_or_else(|| crate::prompts::kick_open_call(prompt_lang, assistant, None, from_abroad)),
+        _ => crate::prompts::kick_open_call(lang, assistant, opening, from_abroad),
+    }
 }
 
 /// Whether the opening line calls the number foreign: only with an opening in
@@ -6968,7 +6983,7 @@ pub async fn run_session(
         let from_abroad = opening_from_abroad(opening_lang, lang_plan.sim_local, || intl_caller());
         let local = lang_plan.local_hello.filter(|_| opening_lang.is_none());
         let from_abroad = from_abroad || (local.is_some() && lang_plan.sim_local == Some(false));
-        persona_kick_with_local(opening_lang, local, from_abroad, scope_region)
+        persona_kick_with_local(opening_lang, local, from_abroad, scope_region, prompt_lang)
     } else {
         greets_kick_client_content_for(&owner_status, legacy_region)
     };
@@ -12153,6 +12168,48 @@ mod tests {
         assert_ne!(jp_en.region, Some(r("jp")));
         let us_tw = call_lang_plan("2025550143", Some("us"), Lang::ZhTw, "886", &set("us", "zh-TW"));
         assert_eq!(us_tw.region, Some(r("tw")));
+    }
+
+    /// With no opening language, the opening is in the language of the call's
+    /// prompt: a mainland SIM set to Simplified Chinese under a Traditional
+    /// Chinese setting opens as the mainland's Simplified prompt does, a US SIM
+    /// set to Spanish under an English setting the US Spanish way; in the
+    /// setting's own place and language nothing changes.
+    #[test]
+    fn the_opening_follows_the_calls_prompt_language() {
+        use crate::country_profile::Region;
+        use crate::locale::Lang;
+        let r = |c: &str| Region::of_code(c);
+        let cn = persona_kick_text(Lang::ZhTw, false, None, None, false, r("cn"), Lang::ZhCn);
+        assert_eq!(cn, crate::prompts::kick_open_call(Lang::ZhCn, false, None, false));
+        assert_ne!(cn, crate::prompts::kick_open_call(Lang::ZhTw, false, None, false));
+        let plan: std::collections::BTreeMap<String, String> = [("cn".to_string(), "zh-CN".to_string())].into_iter().collect();
+        let p = call_lang_plan("13812345678", Some("cn"), Lang::ZhTw, "886", &plan);
+        assert_eq!((p.opening, p.prompt_lang, p.region), (None, Some(Lang::ZhCn), r("cn")));
+        let us = persona_kick_text(Lang::En, false, None, None, false, r("us"), Lang::Es);
+        assert_eq!(us, crate::prompts::kick_open_region(Lang::Es, r("us").unwrap()).unwrap());
+        assert!(us.contains("¿Hola?") && !us.contains("¿Sí? ¿Diga?"), "{us}");
+        let my = persona_kick_text(Lang::ZhTw, false, None, None, false, r("my"), Lang::ZhCn);
+        assert!(my.contains("照当地人") && !my.contains("照當地人"), "{my}");
+        // The setting's own place and language: as before; the assistant keeps its opening.
+        for (lang, code) in [(Lang::ZhTw, "tw"), (Lang::En, "us"), (Lang::Fr, "fr"), (Lang::De, "de")] {
+            for assistant in [false, true] {
+                assert_eq!(
+                    persona_kick_text(lang, assistant, None, None, false, r(code), lang),
+                    crate::prompts::kick_open_call(lang, assistant, None, false),
+                    "{lang:?} {assistant}"
+                );
+            }
+        }
+        assert_eq!(
+            persona_kick_text(Lang::ZhTw, true, None, None, false, r("my"), Lang::ZhCn),
+            crate::prompts::kick_open_call(Lang::ZhCn, true, None, false)
+        );
+        // An opening in another language stays in the setting's instructions.
+        assert_eq!(
+            persona_kick_text(Lang::ZhTw, false, Some(Lang::En), None, true, r("tw"), Lang::ZhTw),
+            crate::prompts::kick_open_call(Lang::ZhTw, false, Some(Lang::En), true)
+        );
     }
 
     /// Speech-to-text hints follow the region's code for the setting's language
