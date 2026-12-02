@@ -48,7 +48,7 @@ pub const FORMAT: u64 = rules::BOOK_FORMAT;
 /// The version of the built-in texts (YYYYMMDDNN). A download is used only
 /// when it is newer. Raise it whenever a file in data/prompts changes (the
 /// test `the_builtin_texts_match_their_version` says so).
-pub const BUILTIN_VERSION: u64 = 2026120201;
+pub const BUILTIN_VERSION: u64 = 2026120202;
 
 /// The installed download, in the packs folder.
 pub const FILE_NAME: &str = rules::PROMPTS_FILE;
@@ -643,7 +643,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "c826a7e45b2f73f34498db8c876f665e63eb9b692d60f15de7196c86be98d43e";
+    const BUILTIN_DIGEST: &str = "6339cf192a00879aee6092451a615d1f1429f44fa0fc102ee2e74c122f1547da";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version.

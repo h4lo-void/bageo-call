@@ -34,6 +34,10 @@
       "{END}"
     ],
     "short_text_not_human": " e não finge ser uma pessoa",
+    "region_away_swaps": [
+      "[Picking up] Dê um alô curto e deixe a outra pessoa falar.",
+      "[Picking up] Cumprimente brevemente e deixe a outra pessoa falar."
+    ],
     "errands_check_assistant": "Vou confirmar com {owner}, um momento por favor",
     "errands_example_question": "Não há mesa às 7; às 7:30 tudo bem?",
     "errands_readback": "Então fica para hoje às 16:30, certo?",

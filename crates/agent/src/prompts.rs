@@ -117,6 +117,25 @@ pub struct Pack {
     pub read_line: String,
     pub preview_system: String,
     pub announce_system: String,
+    /// A call in another region than the one these prompts are written for
+    /// ([crate::country_profile::is_home]): (sentence of the home place, the
+    /// one said instead), for the parts of the prompt that are not locked.
+    pub away_swaps: Vec<(String, String)>,
+    /// The persona's opening there; `{hello_example}` = [Pack::kick_open_away_example]
+    /// with the region's own `{hello}`, or nothing.
+    pub kick_open_persona_away: String,
+    pub kick_open_away_example: String,
+}
+
+/// The pairs of [Pack::away_swaps] in a text of the book: one sentence per
+/// line, a home place's, then the one said in its place.
+fn swap_pairs(text: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .chunks_exact(2)
+        .filter(|p| !p[0].is_empty())
+        .map(|p| (p[0].to_string(), p[1].to_string()))
+        .collect()
 }
 
 impl Pack {
@@ -238,6 +257,18 @@ crate::prompt_book::prompt_texts! {
     ZH_FOLLOW_LANGUAGE = "zh-TW/follow_language";
     ZH_DIALECT_NOTE = "zh-TW/dialect_note";
     EN_DIALECT_NOTE = "en/dialect_note";
+    /// A call in another region than the one a language's prompts are written
+    /// for ([crate::country_profile::is_home]): lines, one per line, in pairs — a home place's sentence,
+    /// then the one said in its place ([Pack::away_swaps]).
+    ZH_REGION_AWAY_SWAPS = "zh-TW/region_away_swaps";
+    EN_REGION_AWAY_SWAPS = "en/region_away_swaps";
+    PT_REGION_AWAY_SWAPS = "pt/region_away_swaps";
+    /// The persona's opening there: the way people of that place answer,
+    /// `{hello_example}` = the example below with the region's own `{hello}`, or nothing.
+    ZH_KICK_OPEN_PERSONA_AWAY = "zh-TW/kick_open_persona_away";
+    ZH_KICK_OPEN_AWAY_EXAMPLE = "zh-TW/kick_open_away_example";
+    EN_KICK_OPEN_PERSONA_AWAY = "en/kick_open_persona_away";
+    EN_KICK_OPEN_AWAY_EXAMPLE = "en/kick_open_away_example";
     EN_SHORT_TEXT_LANGUAGE = "en/short_text_language";
     EN_SHORT_TEXT_HOLD = "en/short_text_hold";
     EN_SHORT_TEXT_SALES = "en/short_text_sales";
@@ -405,6 +436,9 @@ fn zh_tw_pack() -> Pack {
         read_line: ZH_READ_LINE.get().to_string(),
         preview_system: ZH_PREVIEW_SYSTEM.get().to_string(),
         announce_system: ZH_ANNOUNCE_SYSTEM.get().to_string(),
+        away_swaps: swap_pairs(ZH_REGION_AWAY_SWAPS.get()),
+        kick_open_persona_away: ZH_KICK_OPEN_PERSONA_AWAY.get().to_string(),
+        kick_open_away_example: ZH_KICK_OPEN_AWAY_EXAMPLE.get().to_string(),
     }
 }
 
@@ -466,6 +500,9 @@ fn zh_cn_pack() -> Pack {
         read_line: to_cn(&p.read_line),
         preview_system: to_cn(&p.preview_system),
         announce_system: to_cn(&p.announce_system),
+        away_swaps: p.away_swaps.iter().map(|(from, to)| (to_cn(from), to_cn(to))).collect(),
+        kick_open_persona_away: to_cn(&p.kick_open_persona_away),
+        kick_open_away_example: to_cn(&p.kick_open_away_example),
     }
 }
 
@@ -501,6 +538,8 @@ struct ShortText {
     assistant: &'static str,
     /// [Pack::assistant_not_human] in `assistant`.
     not_human: &'static str,
+    /// The language's own [Pack::away_swaps] (in the book's line pairs), besides English's.
+    away_swaps: &'static str,
 }
 
 fn short_text(lang: Lang) -> ShortText {
@@ -513,6 +552,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: EN_SHORT_TEXT_PERSONA.get(),
             assistant: EN_SHORT_TEXT_ASSISTANT.get(),
             not_human: EN_SHORT_TEXT_NOT_HUMAN.get(),
+            away_swaps: "",
         },
         Lang::Ja => ShortText {
             language: JA_SHORT_TEXT_LANGUAGE.get(),
@@ -522,6 +562,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: JA_SHORT_TEXT_PERSONA.get(),
             assistant: JA_SHORT_TEXT_ASSISTANT.get(),
             not_human: JA_SHORT_TEXT_NOT_HUMAN.get(),
+            away_swaps: "",
         },
         Lang::Ko => ShortText {
             language: KO_SHORT_TEXT_LANGUAGE.get(),
@@ -531,6 +572,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: KO_SHORT_TEXT_PERSONA.get(),
             assistant: KO_SHORT_TEXT_ASSISTANT.get(),
             not_human: KO_SHORT_TEXT_NOT_HUMAN.get(),
+            away_swaps: "",
         },
         Lang::Es => ShortText {
             language: ES_SHORT_TEXT_LANGUAGE.get(),
@@ -540,6 +582,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: ES_SHORT_TEXT_PERSONA.get(),
             assistant: ES_SHORT_TEXT_ASSISTANT.get(),
             not_human: ES_SHORT_TEXT_NOT_HUMAN.get(),
+            away_swaps: "",
         },
         Lang::Fr => ShortText {
             language: FR_SHORT_TEXT_LANGUAGE.get(),
@@ -549,6 +592,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: FR_SHORT_TEXT_PERSONA.get(),
             assistant: FR_SHORT_TEXT_ASSISTANT.get(),
             not_human: FR_SHORT_TEXT_NOT_HUMAN.get(),
+            away_swaps: "",
         },
         Lang::De => ShortText {
             language: DE_SHORT_TEXT_LANGUAGE.get(),
@@ -558,6 +602,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: DE_SHORT_TEXT_PERSONA.get(),
             assistant: DE_SHORT_TEXT_ASSISTANT.get(),
             not_human: DE_SHORT_TEXT_NOT_HUMAN.get(),
+            away_swaps: "",
         },
         Lang::Pt => ShortText {
             language: PT_SHORT_TEXT_LANGUAGE.get(),
@@ -567,9 +612,10 @@ fn short_text(lang: Lang) -> ShortText {
             persona: PT_SHORT_TEXT_PERSONA.get(),
             assistant: PT_SHORT_TEXT_ASSISTANT.get(),
             not_human: PT_SHORT_TEXT_NOT_HUMAN.get(),
+            away_swaps: PT_REGION_AWAY_SWAPS.get(),
         },
         // The Chinese prompts are written in `zh_tw_pack`.
-        Lang::ZhTw | Lang::ZhCn => ShortText { language: "", hold: "", sales: "", end: "", persona: "", assistant: "", not_human: "" },
+        Lang::ZhTw | Lang::ZhCn => ShortText { language: "", hold: "", sales: "", end: "", persona: "", assistant: "", not_human: "", away_swaps: "" },
     }
 }
 
@@ -667,6 +713,13 @@ fn generic_pack(lang: Lang) -> Pack {
         read_line: fill(EN_READ_LINE.get()),
         preview_system: fill(EN_PREVIEW_SYSTEM.get()),
         announce_system: fill(EN_ANNOUNCE_SYSTEM.get()),
+        away_swaps: swap_pairs(EN_REGION_AWAY_SWAPS.get())
+            .into_iter()
+            .chain(swap_pairs(st.away_swaps))
+            .map(|(from, to)| (fill(&from), fill(&to)))
+            .collect(),
+        kick_open_persona_away: sys(EN_KICK_OPEN_PERSONA_AWAY.get()),
+        kick_open_away_example: fill(EN_KICK_OPEN_AWAY_EXAMPLE.get()),
         ack_line,
         hold_off_line,
         sales_reject_line,
@@ -807,6 +860,67 @@ pub fn kick_open_local(lang: Lang, assistant: bool, hello: &LocalHello, from_abr
         .replace("{caller_hello_again}", hello.hello_again)
         .replace("{caller_hello}", hello.hello)
         .replace("{abroad}", if from_abroad { p.kick_open_abroad.as_str() } else { "" })
+}
+
+/// The persona's opening instruction in `lang` for a call in `region`, with the
+/// hello people there use in `lang` ([crate::country_profile::hello_in]: the
+/// region's own for that language, else the region's when it speaks it). In
+/// another place than the one `lang`'s prompts are written for
+/// ([crate::country_profile::is_home]) it opens the way people there answer,
+/// with that hello as the example when there is one, never the home place's.
+/// In the home place, its hello takes the place of the language's when the pack
+/// gives one. None: the language's own opening ([kick_open_call]) stays.
+pub fn kick_open_region(lang: Lang, region: Region) -> Option<String> {
+    let p = pack(lang);
+    if crate::country_profile::is_home(region, lang) {
+        let own = locale::phrases(lang).hello;
+        let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        return crate::country_profile::hello_in(region, lang)
+            .filter(|h| bare(h) != bare(own) && p.kick_open_persona.contains(own))
+            .map(|h| p.kick_open_persona.replace(own, h));
+    }
+    let example = crate::country_profile::hello_in(region, lang)
+        .map(|h| crate::prompt_book::fill_in(&p.kick_open_away_example, &[("hello", &h)]))
+        .unwrap_or_default();
+    Some(crate::prompt_book::fill_in(&p.kick_open_persona_away, &[("hello_example", &example)]))
+}
+
+/// `prompt` with the home place's sentences of `lang`'s prompts swapped for the
+/// ones said elsewhere ([Pack::away_swaps]).
+pub(crate) fn away_text(prompt: &str, lang: Lang) -> String {
+    pack(lang).away_swaps.iter().fold(prompt.to_string(), |t, (from, to)| t.replace(from.as_str(), to))
+}
+
+/// An instruction of `lang` for a call in `region`: as it is in the place its
+/// prompts are written for, else without that place's own sentences
+/// ([Pack::away_swaps]; the older answering flow's opening).
+pub fn away_wording(text: &str, lang: Lang, region: Option<Region>) -> String {
+    match region {
+        Some(r) if !crate::country_profile::is_home(r, lang) => away_text(text, lang),
+        _ => text.to_string(),
+    }
+}
+
+/// An instruction with no region part of its own for `region`: the older
+/// answering flow's system prompt (Traditional Chinese only, setting
+/// `gemini_persona_mode` off), a voice sample's. In another place than the one
+/// `lang`'s prompts are written for, its own place's sentences go
+/// ([away_wording]) and the region's identity line goes in front. Unchanged in
+/// that place, or empty.
+pub fn scope_plain(prompt: &str, lang: Lang, region: Option<Region>) -> String {
+    let Some(r) = region.filter(|r| !crate::country_profile::is_home(*r, lang)) else {
+        return prompt.to_string();
+    };
+    if prompt.trim().is_empty() {
+        return prompt.to_string();
+    }
+    let out = away_text(prompt, lang);
+    let line = crate::country_profile::identity_line(r, lang);
+    if line.is_empty() || out.starts_with(&line) {
+        out
+    } else {
+        format!("{line}{out}")
+    }
 }
 
 /// A call's system prompt ([`build`] with `lang`) plus the note to answer in the
@@ -1716,11 +1830,18 @@ pub fn scope_to_region(prompt: &str, lang: Lang, scope: Scope<'_>) -> String {
     let Some(region) = scope.region else {
         return out;
     };
+    // Another place than the one these prompts are written for (Malaysia with
+    // Taiwan's Chinese, Canada with France's French): the home place's sentences
+    // go, and the region's identity, local ways and talk style are the only word
+    // on how to speak. The home place's prompt stays as it is.
+    let away = !crate::country_profile::is_home(region, lang);
+    let out = if away { away_text(&out, lang) } else { out };
     let out = prepend_identity(&out, lang, region);
     // The owner's own parcel place (the about block) wins over the region's.
     let skip_delivery = crate::country_profile::delivery_key(region, lang).is_some_and(|k| out.contains(k))
         || out.contains(about_parcel_label(lang).as_str());
     let dialects = if follow_note { String::new() } else { dialect_note(region, lang) };
+    let dialects = if away { away_text(&dialects, lang) } else { dialects };
     if scope.stall {
         let block = format!("{dialects}{}", crate::country_profile::stall_block(region, lang));
         return insert_before_guard(&out, lang, &block);
@@ -2620,8 +2741,11 @@ mod tests {
     /// from the 341-pair core override measurement (see bageo_packs::check::PROMPT_SUM_MAX);
     /// then to 972 (876 + 96): the region's identity line ("You are from …", after
     /// 610c661) goes in besides the pack's texts, 96 characters with the longest
-    /// name the pack allows (country_profile::identity_max).
-    const STYLE_GROWTH_MAX: usize = 972;
+    /// name the pack allows (country_profile::identity_max); then to 1020 (972 +
+    /// 48): in another place than its language's own, the identity line says the
+    /// prompt's wording is no accent (39) and the home place's sentences give way
+    /// to neutral ones a little longer (Portuguese, 8).
+    const STYLE_GROWTH_MAX: usize = 1020;
 
     /// Stalling prompts keep the stricter pre-override region growth limit (640),
     /// independent of STYLE_GROWTH_MAX.
@@ -2706,7 +2830,8 @@ mod tests {
                         // The rest is left as it was: the identity guard last, the rules in.
                         let guard = if assistant { &pack(lang).guard_assistant } else { &pack(lang).guard_persona };
                         assert!(scoped.ends_with(&guard.replace("{owner}", "Alex")), "{lang:?} {region:?}");
-                        assert!(scoped.contains(pack(lang).auto_language_note.as_str()) && scoped.contains(pack(lang).readback_note.as_str()));
+                        let kept = |t: &str| if crate::country_profile::is_home(*region, lang) { t.to_string() } else { away_text(t, lang) };
+                        assert!(scoped.contains(&kept(&pack(lang).auto_language_note)) && scoped.contains(&kept(&pack(lang).readback_note)));
                         assert!(!scoped.contains("【電信提示音】"));
                         assert!(!seen.contains(&scoped), "{lang:?} {region:?} level {level} is the same as a lower one");
                         seen.push(scoped);
@@ -2806,8 +2931,13 @@ mod tests {
                 c.carrier_note = true;
                 let base = scope_to_region(&build(&c), lang, Scope::default()).chars().count();
                 let tightest = BASELINE_610C661.iter().filter(|e| e.0 == lang.code() && e.2 == assistant).map(|e| e.3).min().unwrap();
-                // The region's identity line goes in too, besides the pack's texts.
-                let room = tightest + STYLE_GROWTH_MAX - base - crate::country_profile::prompt_overhead(lang) - crate::country_profile::identity_max(lang);
+                // The region's identity line goes in too, besides the pack's texts,
+                // and in another place than the prompts' own, the note on their wording
+                // and what the swapped sentences add.
+                let p = pack(lang);
+                let swapped: usize = p.away_swaps.iter().map(|(f, t)| t.chars().count().saturating_sub(f.chars().count())).sum();
+                let away = swapped;
+                let room = tightest + STYLE_GROWTH_MAX - base - crate::country_profile::prompt_overhead(lang) - crate::country_profile::identity_max(lang) - away;
                 let n = if lang.is_zh() { n_zh } else { n_en };
                 println!("PACK_ROOM lang={} assistant={assistant} base={base} tightest={tightest} room={room} limit={n}", lang.code());
                 if n > room {
@@ -3330,21 +3460,23 @@ mod tests {
             Lang::ZhTw,
             Scope { region: Some(r("hk-mo")), owner: "Alex", ..Default::default() },
         );
-        assert!(hk.contains("說話方式跟腔調，講普通話、不講方言。你就是Alex本人"), "{hk}");
+        assert!(hk.contains("說話方式跟腔調，講普通話、不講方言，說明的用字不是你的口音。你就是Alex本人"), "{hk}");
         // A place without such dialects keeps the plain sentence, in every language.
         let jp = scope_to_region(
             &build(&ctx(Lang::ZhTw, false, StallPrompt::Off)),
             Lang::ZhTw,
             Scope { region: Some(r("jp")), owner: "Alex", ..Default::default() },
         );
-        assert!(jp.contains("說話方式跟腔調。你就是Alex本人") && !jp.contains("不講方言。你就是"), "{jp}");
+        assert!(jp.contains("說話方式跟腔調，說明的用字不是你的口音。你就是Alex本人") && !jp.contains("不講方言"), "{jp}");
         for (lang, region) in [(Lang::Ja, "jp"), (Lang::Ko, "kr"), (Lang::Es, "mx"), (Lang::Fr, "fr"), (Lang::De, "de"), (Lang::Pt, "br"), (Lang::En, "hk-mo")] {
             let p = scope_to_region(
                 &build(&ctx(lang, false, StallPrompt::Off)),
                 lang,
                 Scope { region: Some(r(region)), owner: "Alex", ..Default::default() },
             );
-            assert!(p.contains("use the local speaking style and accent. ") && !p.contains("不講方言"), "{lang:?} {region}: {p}");
+            assert!(p.contains("use the local speaking style and accent") && !p.contains("不講方言"), "{lang:?} {region}: {p}");
+            // The wording of the prompts is no accent only outside their home place.
+            assert_eq!(p.contains("not the wording of these instructions"), region == "hk-mo", "{lang:?} {region}");
         }
         let us = scope_to_region(
             &build(&ctx(Lang::En, false, StallPrompt::Off)),
@@ -3414,5 +3546,284 @@ mod tests {
         let (pub_cn, priv_cn) = split_knowledge(raw_cn);
         assert_eq!(pub_cn, "快递放前台");
         assert_eq!(priv_cn, "周四去外地");
+    }
+
+    /// [scope_to_region] as it was before a call in another place than the
+    /// prompts' own lost that place's sentences: what the home place must still get.
+    fn scope_as_before(prompt: &str, lang: Lang, scope: Scope<'_>) -> String {
+        if prompt.trim().is_empty() {
+            return prompt.to_string();
+        }
+        let p = pack(lang);
+        let mut out = prompt.to_string();
+        if !scope.carrier_note && !p.carrier_note.is_empty() {
+            out = out.replace(p.carrier_note.as_str(), "");
+        }
+        if scope.carrier_note && p.carrier_note.is_empty() {
+            let note = scoped_carrier_note(lang);
+            if !note.is_empty() && !out.contains(note.as_str()) {
+                out = insert_before_guard(&out, lang, &note);
+            }
+        }
+        let follow_note = out.contains(p.auto_language_note.trim());
+        if lang.is_zh() && follow_note {
+            out = out.replacen(zh_text(lang, ZH_FOLLOW_LANGUAGE.get().to_string()).as_str(), "", 1);
+        }
+        let Some(region) = scope.region else {
+            return out;
+        };
+        let out = prepend_identity(&out, lang, region);
+        let skip_delivery = crate::country_profile::delivery_key(region, lang).is_some_and(|k| out.contains(k))
+            || out.contains(about_parcel_label(lang).as_str());
+        let dialects = if follow_note { String::new() } else { dialect_note(region, lang) };
+        if scope.stall {
+            let block = format!("{dialects}{}", crate::country_profile::stall_block(region, lang));
+            return insert_before_guard(&out, lang, &block);
+        }
+        let mut block = format!("{dialects}{}", crate::country_profile::block(region, lang, skip_delivery));
+        if let Some(st) = scope.style {
+            block.push_str(&crate::country_profile::habits_block(region, lang));
+            let owner = owner_label(lang, scope.owner);
+            block.push_str(&crate::country_profile::style_line(region, lang, st.assistant, st.level, &owner));
+        }
+        insert_before_guard(&out, lang, &block)
+    }
+
+    /// The region of the place `lang`'s prompts are written for.
+    fn home(lang: Lang) -> Region {
+        Region::of_country(crate::country_profile::lang_default_country(lang)).unwrap()
+    }
+
+    /// In the place each language's prompts are written for (Taiwan with
+    /// Traditional Chinese, the mainland with Simplified, the US with English,
+    /// Mexico with Spanish, Brazil with Portuguese…), a call's prompt is word for
+    /// word what it was: both identities, every stalling stage, the note on other
+    /// languages on and off, the carrier note on and off, every talk-style level
+    /// and none; and so are its opening and the older flow's prompt.
+    #[test]
+    fn home_places_keep_their_prompts_word_for_word() {
+        let mut n = 0;
+        for lang in locale::ALL {
+            let region = home(lang);
+            assert!(crate::country_profile::is_home(region, lang), "{lang:?}");
+            for assistant in [false, true] {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                    for auto_language in [false, true] {
+                        let mut c = ctx(lang, assistant, stall);
+                        c.auto_language = auto_language;
+                        let built = build(&c);
+                        for carrier_note in [false, true] {
+                            for style in [None, Some(1), Some(2), Some(3), Some(4), Some(5)] {
+                                let scope = Scope {
+                                    region: Some(region),
+                                    carrier_note,
+                                    style: style.map(|level| StyleSel { level, assistant }),
+                                    stall: stall == StallPrompt::Full,
+                                    owner: "Alex",
+                                };
+                                let now = scope_to_region(&built, lang, scope);
+                                assert_eq!(now, scope_as_before(&built, lang, scope), "{lang:?} assistant={assistant} {stall:?} {scope:?}");
+                                for w in ["not the wording of these instructions", "說明的用字不是你的口音", "说明的用字不是你的口音"] {
+                                    assert!(!now.contains(w), "{lang:?}");
+                                }
+                                n += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(kick_open_region(lang, region).is_none(), "{lang:?}");
+            assert_eq!(away_wording(&pack(lang).kick_open_persona, lang, Some(region)), pack(lang).kick_open_persona, "{lang:?}");
+        }
+        assert_eq!(n, 9 * 2 * 3 * 2 * 2 * 6);
+        let legacy = gl::default_system_prompt();
+        assert_eq!(scope_plain(legacy, Lang::ZhTw, Some(home(Lang::ZhTw))), legacy);
+        assert_eq!(scope_plain(legacy, Lang::ZhTw, None), legacy);
+        // The generic region is no other place either.
+        let default = Region::of_code("default").unwrap();
+        let built = build(&ctx(Lang::ZhTw, false, StallPrompt::Off));
+        let scope = Scope { region: Some(default), style: Some(StyleSel { level: 3, assistant: false }), owner: "Alex", ..Default::default() };
+        assert_eq!(scope_to_region(&built, Lang::ZhTw, scope), scope_as_before(&built, Lang::ZhTw, scope));
+    }
+
+    /// A call in another place than the one its language's prompts are written
+    /// for, in the region × language pairs people there speak (Malaysia and
+    /// Singapore with either Chinese and with English, Hong Kong with Traditional
+    /// Chinese, Canada with French, the US with Spanish, Portugal with
+    /// Portuguese, Austria with German, Britain with English): the home place's
+    /// sentences are gone, and the region's identity line, local ways and talk
+    /// style are in it, with the note that the wording is no accent. Its opening
+    /// goes the way people there answer, with their own hello where the pack has one.
+    #[test]
+    fn other_places_get_their_own_speech_and_none_of_the_home_places() {
+        let cases: [(Lang, &str, &[&str]); 12] = [
+            (Lang::ZhTw, "my", &["台灣", "台語", "02-1234-5678", "1,250 元"]),
+            (Lang::ZhCn, "my", &["台湾", "台语", "02-1234-5678", "1,250 元"]),
+            (Lang::ZhTw, "sg", &["台灣", "台語", "02-1234-5678"]),
+            (Lang::ZhCn, "sg", &["台湾", "台语", "02-1234-5678"]),
+            (Lang::ZhTw, "hk-mo", &["台灣", "台語", "02-1234-5678"]),
+            (Lang::En, "my", &["Answer \"Yes, I'm here"]),
+            (Lang::En, "sg", &["Answer \"Yes, I'm here"]),
+            (Lang::En, "gb-ie", &["Answer \"Yes, I'm here"]),
+            (Lang::Fr, "ca", &["Answer \"Oui, je suis là"]),
+            (Lang::Es, "us", &["¿Diga?", "le oigo", "Dígame"]),
+            (Lang::Pt, "pt", &["Dê um alô", "Alô?", "estou ouvindo"]),
+            (Lang::De, "at", &["Answer \"Ja, ich bin dran"]),
+        ];
+        for (lang, code, home_words) in cases {
+            let region = r(code);
+            assert!(!crate::country_profile::is_home(region, lang), "{lang:?} {code}");
+            let p = pack(lang);
+            for assistant in [false, true] {
+                for level in [1u8, 3, 5] {
+                    let mut c = ctx(lang, assistant, StallPrompt::ListenFirst);
+                    c.auto_language = true;
+                    let scope = Scope { region: Some(region), style: Some(StyleSel { level, assistant }), owner: "Alex", ..Default::default() };
+                    let s = scope_to_region(&build(&c), lang, scope);
+                    for w in home_words {
+                        assert!(!s.contains(w), "{lang:?} {code}: {w}\n{s}");
+                    }
+                    for (from, _) in &p.away_swaps {
+                        assert!(!s.contains(from.as_str()), "{lang:?} {code}: {from}");
+                    }
+                    let identity = crate::country_profile::identity_line(region, lang);
+                    let style = crate::country_profile::style_line(region, lang, assistant, level, "Alex");
+                    let habits = crate::country_profile::habits_block(region, lang);
+                    assert!(!identity.is_empty() && s.contains(&identity), "{lang:?} {code}");
+                    assert!(!style.trim().is_empty() && s.contains(style.trim()), "{lang:?} {code}");
+                    assert!(s.contains(habits.trim()), "{lang:?} {code}");
+                    // The identity line says the prompt's own wording is no accent.
+                    let away = if lang == Lang::ZhCn { "说明的用字不是你的口音" } else if lang.is_zh() { "說明的用字不是你的口音" } else { "not the wording of these instructions" };
+                    assert!(identity.contains(away), "{lang:?} {code}: {identity}");
+                    assert_eq!(s.matches(away).count(), 1, "{lang:?} {code}");
+                    // Said once, not again by a second pass.
+                    assert_eq!(scope_to_region(&s, lang, scope).matches(away).count(), 1, "{lang:?} {code}");
+                    assert!(!s.contains('{') && !s.contains('}'), "{lang:?} {code}");
+                }
+            }
+            // Stalling keeps the note too.
+            let mut c = ctx(lang, false, StallPrompt::Full);
+            c.auto_language = true;
+            let stalled = scope_to_region(&build(&c), lang, Scope { region: Some(region), stall: true, owner: "Alex", ..Default::default() });
+            assert!(stalled.contains(&crate::country_profile::identity_line(region, lang)), "{lang:?} {code}");
+            // The opening: the way people there answer.
+            let kick = kick_open_region(lang, region).unwrap_or_else(|| panic!("{lang:?} {code}"));
+            assert!(!kick.contains('{') && !kick.contains('}'), "{kick}");
+            for w in home_words {
+                assert!(!kick.contains(w), "{lang:?} {code}: {w} in {kick}");
+            }
+            match crate::country_profile::hello_in(region, lang) {
+                Some(h) => assert!(kick.contains(h), "{lang:?} {code}: {kick}"),
+                None => assert!(!kick.contains(locale::phrases(lang).hello), "{lang:?} {code}: {kick}"),
+            }
+        }
+        // Where the pack has the place's own hello for the language.
+        assert_eq!(crate::country_profile::hello_in(r("us"), Lang::Es), Some("¿Hola?"));
+        assert!(kick_open_region(Lang::ZhTw, r("my")).unwrap().contains("「喂？」"));
+        assert!(kick_open_region(Lang::Fr, r("ca")).unwrap().contains("Allô"));
+        // Portugal's opening no longer gives Brazil's 「Alô?」 as its example.
+        assert!(!kick_open_region(Lang::Pt, r("pt")).unwrap().contains("Alô"));
+    }
+
+    /// The hello a call opens with: the region's own for the language first
+    /// (Spanish in the US, English in Malaysia, Chinese in Singapore), then the
+    /// region's own opening when it speaks the language (Spain), else the
+    /// language's; the home place keeps the language's opening when its hello
+    /// is the same (France's 「Allô ?」).
+    #[test]
+    fn the_opening_takes_the_regions_hello_for_the_language_first() {
+        use crate::country_profile::hello_in;
+        assert_eq!(hello_in(r("us"), Lang::Es), Some("¿Hola?"));
+        assert_eq!(hello_in(r("my"), Lang::En), Some("Hello?"));
+        assert_eq!(hello_in(r("sg"), Lang::ZhCn), Some("喂？"));
+        assert_eq!(hello_in(r("es"), Lang::Es), Some("¿Diga?"));
+        assert_eq!(hello_in(r("jp"), Lang::En), None);
+        assert_eq!(hello_in(r("my"), Lang::Ja), None);
+        let es = kick_open_region(Lang::Es, r("es")).unwrap();
+        assert!(es.contains("¿Diga?") && !es.contains("¿Sí? ¿Diga?"), "{es}");
+        assert!(kick_open_region(Lang::Fr, r("fr")).is_none());
+        assert!(kick_open_region(Lang::ZhTw, r("tw")).is_none());
+        assert!(kick_open_region(Lang::En, r("us")).is_none());
+    }
+
+    /// The older flow (Traditional Chinese, setting `gemini_persona_mode` off)
+    /// in Malaysia: no Taiwan Mandarin rule, the region's identity line first.
+    #[test]
+    fn the_older_flow_drops_taiwan_wording_in_another_place() {
+        let legacy = gl::default_system_prompt();
+        assert!(legacy.contains("台灣華語"));
+        for code in ["my", "sg", "hk-mo"] {
+            let s = scope_plain(legacy, Lang::ZhTw, Some(r(code)));
+            assert!(!s.contains("台灣") && !s.contains("中國大陸"), "{code}: {s}");
+            assert!(s.starts_with(&crate::country_profile::identity_line(r(code), Lang::ZhTw)), "{code}");
+            assert_eq!(scope_plain(&s, Lang::ZhTw, Some(r(code))), s, "{code}: said once");
+        }
+    }
+
+    /// The stalling scripts of both Chinese in Malaysia and Singapore: none of
+    /// Taiwan's own words (fixed deposit, passbook and card, ID number, LINE);
+    /// in their home places, as they are.
+    #[test]
+    fn stalling_scripts_drop_the_home_places_words_in_another_place() {
+        use crate::stall_script::Family as F;
+        let families = [F::Investment, F::Insurance, F::Credit, F::Impersonation, F::Collection, F::Harassment];
+        for lang in [Lang::ZhTw, Lang::ZhCn] {
+            for f in families {
+                let s = crate::stall_script::script(f, lang).unwrap();
+                assert_eq!(away_wording(&s, lang, Some(home(lang))), s, "{lang:?} {f:?}");
+                for code in ["my", "sg"] {
+                    let a = away_wording(&s, lang, Some(r(code)));
+                    for w in ["定存", "LINE", "存摺提款卡", "存折提款卡", "身分證字號", "身份证字号"] {
+                        assert!(!a.contains(w), "{lang:?} {f:?} {code}: {w} in {a}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The older flow's opening (gemini_live), read here to see what it says.
+    static ZH_LIVE_GREET_KICK_FOR_TEST: crate::prompt_book::Text = crate::prompt_book::Text::new("zh-TW/live_greet_kick_open");
+
+    /// The sentences a call elsewhere swaps are in the texts a call gets (none
+    /// is left over from an old wording), and none is in a locked text: the hard
+    /// lines are the same everywhere.
+    #[test]
+    fn the_swapped_sentences_are_live_and_never_in_a_locked_text() {
+        for lang in locale::ALL {
+            let p = pack(lang);
+            let locked = [
+                &p.guard_persona,
+                &p.guard_assistant,
+                &p.guard_persona_stall,
+                &p.guard_assistant_stall,
+                &p.injection_guard,
+                &p.stall_head,
+                &p.stall_block,
+                &p.hold_off_line,
+                &p.hold_off_stall,
+                &p.hold_off_default,
+                &p.assistant_not_human,
+            ];
+            let mut live = vec![p.readback_note.clone(), p.auto_language_note.clone(), p.hello_loop_note.clone(), p.persona_default.clone(), p.preview_system.clone(), p.announce_system.clone()];
+            live.push(dialect_note(r("hk-mo"), lang));
+            if lang.is_zh() {
+                live.push(zh_text(lang, gl::default_system_prompt().to_string()));
+                live.push(crate::summary::summary_system_prompt(lang, "Alex", &[]));
+                live.push(zh_text(lang, ZH_LIVE_GREET_KICK_FOR_TEST.get().to_string()));
+                use crate::stall_script::Family as F;
+                live.extend([F::Investment, F::Insurance, F::Credit, F::Impersonation, F::Collection, F::Harassment].into_iter().filter_map(|f| crate::stall_script::script(f, lang)));
+            }
+            assert!(!p.away_swaps.is_empty() || !matches!(lang, Lang::ZhTw | Lang::ZhCn | Lang::En | Lang::Pt), "{lang:?}");
+            for (from, to) in &p.away_swaps {
+                assert!(!from.is_empty() && !to.contains(from.as_str()), "{lang:?}: {from}");
+                for t in locked {
+                    assert!(!t.contains(from.as_str()), "{lang:?}: {from} is in a locked text");
+                }
+                // Simplified Chinese takes Traditional's pairs converted; the summary's go in before its conversion.
+                if lang != Lang::ZhCn {
+                    assert!(live.iter().any(|t| t.contains(from.as_str())), "{lang:?}: {from} is in no text a call gets");
+                }
+            }
+        }
     }
 }

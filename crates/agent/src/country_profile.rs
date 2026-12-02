@@ -95,6 +95,51 @@ pub fn lang_default_country(lang: Lang) -> &'static str {
     }
 }
 
+/// Whether `region` is the place `lang`'s built-in prompts are written for (the
+/// region of [lang_default_country]: Taiwan for Traditional Chinese, the
+/// mainland for Simplified, the US for English…), or the generic one. Anywhere
+/// else, the prompts' own wording is not how people there speak
+/// ([crate::prompts::scope_to_region]).
+pub fn is_home(region: Region, lang: Lang) -> bool {
+    region.code() == "default" || Region::of_country(lang_default_country(lang)).is_none_or(|home| home == region)
+}
+
+/// How people in `region` answer the phone in `lang`, when the pack says so:
+/// the region's entry for that language, else the region's own opening when
+/// its language is `lang`.
+pub fn hello_in(region: Region, lang: Lang) -> Option<&'static str> {
+    let key = bageo_packs::check::lang_key;
+    lang_hello(region, lang)
+        .or_else(|| region.0.hello.as_ref().filter(|_| key(&region.0.lang) == key(lang.code())))
+        .map(|h| h.hello.trim())
+        .filter(|h| !h.is_empty())
+}
+
+/// Whether people in `region` speak `lang` as one of its languages the pack
+/// covers: its own entry for that language, or its main language. Never the
+/// generic region.
+pub fn speaks(region: Region, lang: Lang) -> bool {
+    let key = bageo_packs::check::lang_key;
+    region.code() != "default" && (has_lang_override(region, lang) || key(&region.0.lang) == key(lang.code()))
+}
+
+/// The speech-to-text code for `lang` in `region`: the region's own code for
+/// its main language when that is `lang` and on Gemini Live's list (English in
+/// India en-IN, Spanish anywhere es-US), else the language's ([crate::locale::phrases]).
+/// Chinese keeps its own codes: they set the script the words come back in.
+pub fn stt_in(region: Option<Region>, lang: Lang) -> &'static str {
+    let own = crate::locale::phrases(lang).stt;
+    if lang.is_zh() {
+        return own;
+    }
+    let key = bageo_packs::check::lang_key;
+    region
+        .filter(|r| r.code() != "default")
+        .map(|r| r.0.lang.as_str())
+        .filter(|code| bageo_packs::data::is_official_lang(code) && key(code) == key(lang.code()))
+        .unwrap_or(own)
+}
+
 /// A call's region ([resolve_with]) with the owner's home country from the settings.
 pub fn resolve(sim: Option<&str>, lang: Lang) -> Option<Region> {
     let home = crate::locale::active().home_country;
@@ -249,28 +294,33 @@ pub fn identity_line(region: Region, lang: Lang) -> String {
             || place.contains('與')
             || place.ends_with('區')
             || place.ends_with('家');
-        identity_text(place, multi, chinese_dialects_heard(region), lang)
+        identity_text(place, multi, chinese_dialects_heard(region), !is_home(region, lang), lang)
     } else {
         let place = region.0.name.en.trim();
         if place.is_empty() {
             String::new()
         } else {
-            identity_text(place, false, false, lang)
+            identity_text(place, false, false, !is_home(region, lang), lang)
         }
     }
 }
 
 /// [identity_line] for a place's name: in Chinese, `multi` names several
-/// places (「…當地人」), `dialects` adds that the speaking is Mandarin.
-fn identity_text(place: &str, multi: bool, dialects: bool, lang: Lang) -> String {
+/// places (「…當地人」), `dialects` adds that the speaking is Mandarin. `away`:
+/// the place is not the one `lang`'s prompts are written for ([is_home]), so
+/// their wording (Taiwan's Chinese, the mainland's, Brazil's Portuguese…) is
+/// said to be no accent.
+fn identity_text(place: &str, multi: bool, dialects: bool, away: bool, lang: Lang) -> String {
     if !lang.is_zh() {
-        return format!("You are from {place}; use the local speaking style and accent. ");
+        let away = if away { ", not the wording of these instructions" } else { "" };
+        return format!("You are from {place}; use the local speaking style and accent{away}. ");
     }
     let mandarin = if dialects { "，講普通話、不講方言" } else { "" };
+    let away = if away { "，說明的用字不是你的口音" } else { "" };
     let tw = if multi {
-        format!("你是{place}當地人，請多用當地人說話方式跟腔調{mandarin}。")
+        format!("你是{place}當地人，請多用當地人說話方式跟腔調{mandarin}{away}。")
     } else {
-        format!("你是{place}人，請多用{place}人說話方式跟腔調{mandarin}。")
+        format!("你是{place}人，請多用{place}人說話方式跟腔調{mandarin}{away}。")
     };
     if lang == Lang::ZhCn {
         crate::zh_convert::to_cn(&tw)
@@ -287,7 +337,7 @@ pub fn identity_max(lang: Lang) -> usize {
     let place = "x".repeat(bageo_packs::check::MAX_NAME);
     [(false, false), (false, true), (true, false), (true, true)]
         .iter()
-        .map(|(multi, dialects)| identity_text(&place, *multi, *dialects, lang).chars().count())
+        .flat_map(|(multi, dialects)| [false, true].map(|away| identity_text(&place, *multi, *dialects, away, lang).chars().count()))
         .max()
         .unwrap_or(0)
 }
