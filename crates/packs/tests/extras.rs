@@ -331,22 +331,24 @@ fn a_language_file_without_art_still_reads() {
 // ---- the drawings built into Bageo --------------------------------------------------------------
 
 #[test]
-fn the_bundle_holds_core_language_and_built_in_regions_and_reads_back() {
+fn the_bundle_holds_every_region_and_reads_back() {
     // gulf speaks Arabic and tr Turkish, both extra languages, yet they are built-in regions.
     let (art, langs) = more_art(&[("eg", "ar-EG"), ("mx", "es-US"), ("hk-mo", "cmn"), ("in", "en-IN"), ("gulf", "ar-EG"), ("tr", "tr-TR")]);
     let (gz, regions) = build_art_bundle(&art, &langs, VERSION, COMMIT, BUILT).unwrap_or_else(|e| panic!("{}", show(&e)));
-    assert_eq!(regions, ["gulf", "hk-mo", "in", "mx", "tr"]);
+    // The regions of extra languages (eg, it, th) are in it too.
+    assert_eq!(regions, ["eg", "gulf", "hk-mo", "in", "it", "mx", "th", "tr"]);
     let (bundle, issues) = parse_art_bundle(&gz).unwrap();
     assert!(issues.is_empty(), "{}", show(&issues));
-    assert_eq!(bundle.art.keys().collect::<Vec<_>>(), ["gulf", "hk-mo", "in", "mx", "tr"]);
+    assert_eq!(bundle.art.keys().collect::<Vec<_>>(), ["eg", "gulf", "hk-mo", "in", "it", "mx", "th", "tr"]);
     assert_eq!(bundle.version, VERSION);
     let b = build_extras(&sources(), &art, &langs, VERSION, COMMIT, BUILT, "1.6.9").unwrap_or_else(|e| panic!("{}", show(&e)));
     let file: Value = serde_json::from_slice(&b.files["art-mx.json"]).unwrap();
     assert_eq!(bundle.art["mx"], file);
-    // The Arabic file carries eg but not gulf; tr needs no Turkish file.
+    // The Arabic file still carries eg (older Bageo reads it there) but not gulf; tr needs no Turkish file.
     let (ar, issues) = parse_lang_file(&b.files["lang-ar.json.gz"], "ar", &sources().english).unwrap();
     assert!(issues.is_empty(), "{}", show(&issues));
     assert!(ar.art.contains_key("eg") && !ar.art.contains_key("gulf"));
+    assert_eq!(bundle.art["eg"], serde_json::from_slice::<Value>(&b.files["art-eg.json"]).unwrap());
     assert!(!b.files.contains_key("lang-tr.json.gz"));
     for region in BUILTIN_ART_REGIONS {
         let (homes, issues) = art_homes(&BTreeMap::from([(region.to_string(), Vec::new())]), &BTreeMap::from([(region.to_string(), "th-TH".to_string())]));
@@ -355,14 +357,19 @@ fn the_bundle_holds_core_language_and_built_in_regions_and_reads_back() {
     }
     // Building twice gives the same bytes.
     assert_eq!(build_art_bundle(&art, &langs, VERSION, COMMIT, BUILT).unwrap().0, gz);
-    // Only extra-language regions: nothing to build.
-    let err = build_art_bundle(&art_sources(), &region_langs(), VERSION, COMMIT, BUILT).unwrap_err();
+    // No drawing: nothing to build.
+    let err = build_art_bundle(&BTreeMap::new(), &region_langs(), VERSION, COMMIT, BUILT).unwrap_err();
     expect(&err, arule::FORMAT, "art");
+    // A drawing without a region is still refused.
+    let mut no_region = langs.clone();
+    no_region.remove("th");
+    let err = build_art_bundle(&art, &no_region, VERSION, COMMIT, BUILT).unwrap_err();
+    expect(&err, arule::HOME, "region");
     // A broken drawing in the bundle is left out alone; a newer format refuses it.
     let mut v = unpacked(&gz);
     v["art"]["mx"]["draw"]["print"] = json!([["image", {}]]);
     let (bundle, issues) = parse_art_bundle(&gzip(&serde_json::to_vec(&v).unwrap())).unwrap();
-    assert_eq!(bundle.art.keys().collect::<Vec<_>>(), ["gulf", "hk-mo", "in", "tr"]);
+    assert_eq!(bundle.art.keys().collect::<Vec<_>>(), ["eg", "gulf", "hk-mo", "in", "it", "th", "tr"]);
     expect(&issues, arule::ELEMENT, "art.mx.draw.print[0]");
     v["format"] = json!(2);
     let err = parse_art_bundle(&gzip(&serde_json::to_vec(&v).unwrap())).unwrap_err();
@@ -778,7 +785,7 @@ fn build_extras_writes_the_files_and_an_index_that_matches_them() {
 }
 
 #[test]
-fn build_art_writes_the_core_language_drawings() {
+fn build_art_writes_every_region_drawing() {
     let d = tmp("cli-art");
     let src = d.join("src");
     copy_tree(&fixture("extras"), &src);
@@ -792,8 +799,18 @@ fn build_art_writes_the_core_language_drawings() {
             .output()
             .unwrap()
     };
-    // Only extra-language regions: nothing to build, nothing written.
+    // The extra-language regions of the fixture are built in too.
     let r = run(&src);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+    let (bundle, issues) = parse_art_bundle(&fs::read(&out).unwrap()).unwrap();
+    assert!(issues.is_empty());
+    assert_eq!(bundle.art.keys().collect::<Vec<_>>(), ["it", "th"]);
+    // No drawing at all: nothing to build, nothing written.
+    fs::remove_file(&out).unwrap();
+    let empty = d.join("empty");
+    fs::create_dir_all(empty.join("art")).unwrap();
+    fs::create_dir_all(empty.join("regions")).unwrap();
+    let r = run(&empty);
     assert_eq!(r.status.code(), Some(1), "{}", String::from_utf8_lossy(&r.stdout));
     assert!(!out.exists());
     let mut mx: Value = serde_json::from_slice(&art_sources()["it"]).unwrap();
@@ -804,7 +821,7 @@ fn build_art_writes_the_core_language_drawings() {
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
     let (bundle, issues) = parse_art_bundle(&fs::read(&out).unwrap()).unwrap();
     assert!(issues.is_empty());
-    assert_eq!(bundle.art.keys().collect::<Vec<_>>(), ["mx"]);
+    assert_eq!(bundle.art.keys().collect::<Vec<_>>(), ["it", "mx", "th"]);
     let _ = fs::remove_dir_all(&d);
 }
 

@@ -17,7 +17,7 @@
 //!   short list of elements, attributes and colours and refuses the whole
 //!   file on the first thing outside it. Still built and listed for Bageo
 //!   versions that download drawings one by one; newer ones take them from
-//!   the language files.
+//!   the built-in file (bageo-art.json.gz) or the language files.
 //!
 //! An art file is {"format":1,"region","version","look","draw"}.
 //! look is {"bow":bool,"print":name,"pal":{o1…:colour},"scenes":[[sky,[prop names]]]}.
@@ -28,7 +28,10 @@
 //! Where a drawing ships follows its region's main language (lang in
 //! regions/<code>.json, [art_home]): an extra language's file carries it; a
 //! region of a core language, and each of [BUILTIN_ART_REGIONS], has its
-//! drawing built into Bageo ([ART_BUNDLE_FILE], made by [build_art_bundle]).
+//! drawing built into Bageo only. Every drawing, whatever its region, is also
+//! built into Bageo ([ART_BUNDLE_FILE], made by [build_art_bundle]), so no
+//! region needs a download to show its drawing; an extra language's file keeps
+//! carrying its own regions' drawings for Bageo versions that read them there.
 //!
 //! art in a language file needs no new format number: a Bageo that does not
 //! know the field ignores it (unknown fields are ignored), and one that does
@@ -74,8 +77,8 @@ pub const MAX_LANG_ART: usize = 16;
 pub const ART_BUNDLE_FILE: &str = "bageo-art.json.gz";
 /// The built-in drawings, packed and unpacked, may not be larger than this
 /// or hold more than [MAX_BUNDLE_ART] regions.
-pub const MAX_ART_BUNDLE_BYTES: usize = 512 * 1024;
-pub const MAX_BUNDLE_ART: usize = 64;
+pub const MAX_ART_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_BUNDLE_ART: usize = 128;
 /// How far a language file's text goes, lowest first. basic: names and
 /// whatever text there is; notify: at least [READY_PERCENT] percent of the
 /// notification keys; console: notify plus console text. Only for the menu;
@@ -448,10 +451,11 @@ pub const BUILTIN_ART_REGIONS: [&str; 9] = ["tw", "jp", "kr", "us", "de", "fr", 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtHome {
     /// One of [BUILTIN_ART_REGIONS], or the region's main language is one of
-    /// the nine core languages, which have no language file: the drawing is
-    /// built into Bageo ([ART_BUNDLE_FILE]).
+    /// the nine core languages, which have no language file: only Bageo
+    /// ([ART_BUNDLE_FILE]) carries the drawing.
     Builtin,
-    /// The extra language (primary code: ar, nb …) whose file carries it.
+    /// The extra language (primary code: ar, nb …) whose file carries it
+    /// (and, like every drawing, [ART_BUNDLE_FILE]).
     Lang(String),
 }
 
@@ -517,7 +521,8 @@ pub fn art_homes(art: &BTreeMap<String, Vec<u8>>, region_langs: &BTreeMap<String
 /// What packs check runs on art/: every drawing passes the art rules and
 /// belongs to a region, and a region of an extra language has that
 /// language's notify or console text to ride in (a language file is built
-/// only then). Returns the number of drawings and the issues.
+/// only then), and all of them fit the built-in bundle ([MAX_BUNDLE_ART]).
+/// Returns the number of drawings and the issues.
 pub fn check_art_sources(dir: &Path, locales: &LocaleSources) -> (usize, Vec<Issue>) {
     let art = match load_art(dir) {
         Ok(a) => a,
@@ -531,6 +536,9 @@ pub fn check_art_sources(dir: &Path, locales: &LocaleSources) -> (usize, Vec<Iss
         if let Err(issues) = read_art_source(&format!("art/{region}.json"), src, region) {
             out.extend(issues);
         }
+    }
+    if art.len() > MAX_BUNDLE_ART {
+        push(&mut out, "art", "", arule::SIZE, format!("{} drawings, the built-in bundle holds at most {MAX_BUNDLE_ART}", art.len()));
     }
     let (homes, issues) = art_homes(&art, &region_langs);
     out.extend(issues);
@@ -1047,9 +1055,9 @@ pub fn build_extras(
 
 // ---- the drawings built into Bageo -----------------------------------------------------------
 
-/// bageo-art.json.gz: the drawings of [BUILTIN_ART_REGIONS] and of the
-/// regions whose main language is a core language ([ArtHome::Builtin]); no
-/// language file carries them, so Bageo ships them.
+/// bageo-art.json.gz: the drawing of every region in art/ (the page draws tw
+/// itself and Bageo skips it), so Bageo shows any region without a language
+/// download.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtBundle {
     pub format: u32,
@@ -1062,9 +1070,9 @@ pub struct ArtBundle {
     pub art: BTreeMap<String, Value>,
 }
 
-/// Builds the built-in drawings from the sources: every drawing of art that
-/// ships built in ([art_homes]). Returns the gzipped file and
-/// the regions in it. Every drawing must pass and belong to a region, and
+/// Builds the built-in drawings from the sources: every drawing of art
+/// ([art_homes] only checks each belongs to a region). Returns the gzipped
+/// file and the regions in it. Every drawing must pass and belong to a region, and
 /// the file reads back through [parse_art_bundle].
 pub fn build_art_bundle(
     art: &BTreeMap<String, Vec<u8>>,
@@ -1092,7 +1100,7 @@ pub fn build_art_bundle(
     let mut bundle = ArtBundle { format: EXTRAS_FORMAT, version, built_at: built_at.to_string(), source_commit: commit.to_string(), art: BTreeMap::new() };
     for (region, src) in art {
         match ship_art(region, src, version) {
-            Ok((value, _)) if homes.get(region) == Some(&ArtHome::Builtin) => {
+            Ok((value, _)) if homes.contains_key(region) => {
                 bundle.art.insert(region.clone(), value);
             }
             Ok(_) => {}
@@ -1100,7 +1108,7 @@ pub fn build_art_bundle(
         }
     }
     if out.is_empty() && bundle.art.is_empty() {
-        out.push(head("art", "nothing to build: no drawing of a built-in region or of a region whose main language is a core language"));
+        out.push(head("art", "nothing to build: no drawing in art/"));
     }
     if bundle.art.len() > MAX_BUNDLE_ART {
         out.push(Issue::new(ART_BUNDLE_FILE, "art", arule::SIZE, format!("{} drawings, the limit is {MAX_BUNDLE_ART}", bundle.art.len())));

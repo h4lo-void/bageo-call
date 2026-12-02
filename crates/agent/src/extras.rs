@@ -17,10 +17,13 @@
 //!   ([crate::locales_store::MAX_NEW_BYTES]).
 //! - Region drawings: each at most 64 KiB, 800 SVG nodes, depth 6
 //!   ([bageo_packs::extras::check_art]), checked one by one when a pack is
-//!   read; a bad one is left out and the language still installs. Deleting a
-//!   language takes its drawings with it. Regions whose main language is a
-//!   core language have no pack: their drawings are built in
-//!   ([bageo_packs::extras::ART_BUNDLE_FILE]). Both are served public at
+//!   read; a bad one is left out and the language still installs. The
+//!   drawings of every region in bageo-packs `art/` are built in
+//!   ([bageo_packs::extras::ART_BUNDLE_FILE]; tw is drawn into the page), so
+//!   no region needs a pack to show its drawing. A language pack still
+//!   carries its own regions' drawings, for older Bageo versions and for
+//!   regions added later that are not built in yet. Deleting a language
+//!   takes its pack's drawings with it and leaves the built-in ones. Both are served public at
 //!   `/calls/extras/art/` with `X-Content-Type-Options: nosniff`; serving
 //!   never triggers a download. Bageo no longer downloads drawings one by one.
 
@@ -64,9 +67,8 @@ fn valid_code(s: &str) -> bool {
 /// Regions whose mascot art is drawn into `calls.html` itself.
 pub(crate) const PAGE_ART_REGIONS: [&str; 1] = ["tw"];
 
-/// The drawings of the other built-in regions and of the regions whose main
-/// language is a core language (no language pack carries them), built by
-/// `packs build-art` from bageo-packs.
+/// The drawings of every region except the page's own, so no region needs a
+/// language pack to show its mascot; built by `packs build-art` from bageo-packs.
 const BUILTIN_ART: &[u8] = include_bytes!("../data/packs/bageo-art.json.gz");
 
 /// The built-in drawings that passed, as JSON text by region; read once.
@@ -585,11 +587,14 @@ mod tests {
     const LATEST: &str = "/h4lo-void/bageo-packs/releases/latest/download/bageo-extras-index.json";
     const TAGGED: &str = "/h4lo-void/bageo-packs/releases/download/v9/";
 
-    /// The regions whose main language is a core language (bageo-packs regions/*.json).
-    const CORE_LANG_REGIONS: [&str; 33] = [
-        "ao-mz-gw-cv-st", "ar-uy", "at", "au-nz", "be", "bt", "ca", "cd-cg-cm-ga-cf-td-bi", "ch", "cn", "es", "gb-ie", "gq", "hk-mo", "in",
-        "ke-tz-et-mg-ht", "kh", "latam", "lu", "mt", "mu-sc-km", "mv", "mx", "ng-gh-sl-lr-gm", "pg-fj-sb-vu", "ph", "pt", "sg",
-        "sn-ci-bf-ml-ne-tg-bj-gn", "tl", "ws-to-ki-fm-mh-pw-nr-tv", "za", "zm-zw-mw",
+    /// Every drawing in bageo-packs `art/` (commit 099c4a7); `tw` has none, the page draws it.
+    const BAGEO_PACKS_ART_REGIONS: [&str; 90] = [
+        "af", "al-xk", "am", "ao-mz-gw-cv-st", "ar-uy", "at", "au-nz", "aw-cw-bq", "az", "bd", "be", "bg", "bn", "br", "bt", "by", "ca",
+        "cd-cg-cm-ga-cf-td-bi", "ch", "cn", "cz", "de", "dk", "ee", "eg", "es", "fi", "fr", "gb-ie", "ge", "gq", "gr-cy", "gulf", "hk-mo",
+        "hr", "hu", "id", "il", "in", "ir", "is", "it", "jp", "ke-tz-et-mg-ht", "kh", "kr", "la", "latam", "levant", "lk", "lt", "lu", "lv",
+        "maghreb", "mk", "mm", "mn", "mt", "mu-sc-km", "mv", "mx", "my", "ng-gh-sl-lr-gm", "nl", "no", "np", "pg-fj-sb-vu", "ph", "pk",
+        "pl", "pt", "ro-md", "rs", "ru", "se", "sg", "si", "sk", "sn-ci-bf-ml-ne-tg-bj-gn", "so-er-dj", "th", "tl", "tr", "ua", "us",
+        "uz-tj-tm", "vn", "ws-to-ki-fm-mh-pw-nr-tv", "za", "zm-zw-mw",
     ];
 
     fn sha256(bytes: &[u8]) -> String {
@@ -757,7 +762,7 @@ mod tests {
         inm.insert(axum::http::header::IF_NONE_MATCH, etag);
         assert_eq!(serve_art_in(table, "art-th.json", &inm).status(), StatusCode::NOT_MODIFIED);
         assert_eq!(serve_art_in(table, "art-la.json", &HeaderMap::new()).status(), StatusCode::OK);
-        assert_eq!(serve_art_in(table, "art-mm.json", &HeaderMap::new()).status(), StatusCode::NOT_FOUND);
+        assert!(locales_store::region_art_in(table, "mm").is_none());
         let body: Value = serde_json::from_str(&art_text_in(table, "la").unwrap()).unwrap();
         assert_eq!(body["region"], "la");
         // Regions drawn into the page, default and odd names are never served here.
@@ -776,8 +781,9 @@ mod tests {
         // Deleting the language deletes its drawings; the built-in ones stay.
         let (after, removed) = locales_store::remove_extra_lang_counted(&count, &packs_dir, thai).unwrap();
         assert!(removed);
-        assert_eq!(serve_art_in(after, "art-th.json", &HeaderMap::new()).status(), StatusCode::NOT_FOUND);
-        assert_eq!(serve_art_in(after, "art-la.json", &HeaderMap::new()).status(), StatusCode::NOT_FOUND);
+        assert!(locales_store::region_art_in(after, "th").is_none());
+        assert!(locales_store::region_art_in(after, "la").is_none());
+        assert_eq!(serve_art_in(after, "art-th.json", &HeaderMap::new()).status(), StatusCode::OK);
         assert_eq!(serve_art_in(after, "art-mx.json", &HeaderMap::new()).status(), StatusCode::OK);
         assert!(!root.join(lang_file_name("th")).exists());
     }
@@ -794,14 +800,14 @@ mod tests {
         assert_eq!(out, Outcome::Installed);
         let table = table.unwrap();
         assert_eq!(table.stage(Ext::from_code("th").unwrap()), locales_store::Stage::Console);
-        assert_eq!(serve_art_in(table, "art-th.json", &HeaderMap::new()).status(), StatusCode::NOT_FOUND);
+        assert!(locales_store::region_art_in(table, "th").is_none());
     }
 
     #[test]
-    fn builtin_drawings_cover_the_built_in_and_core_language_regions() {
-        let mut want: Vec<&str> = CORE_LANG_REGIONS.to_vec();
-        want.extend(BUILTIN_ART_REGIONS.iter().filter(|r| !PAGE_ART_REGIONS.contains(r)));
+    fn builtin_drawings_cover_every_region_bageo_packs_draws() {
+        let mut want: Vec<&str> = BAGEO_PACKS_ART_REGIONS.iter().filter(|r| !PAGE_ART_REGIONS.contains(r)).copied().collect();
         want.sort();
+        assert_eq!(want.len(), BAGEO_PACKS_ART_REGIONS.len());
         let have: Vec<&str> = builtin_art().keys().map(String::as_str).collect();
         assert_eq!(have, want);
         let table = locales_store::builtin();
@@ -817,8 +823,9 @@ mod tests {
             assert!(!builtin_art().contains_key(region), "{region} is drawn into the page");
             assert!(art_text_in(table, region).is_none(), "{region}");
         }
-        // A region of an extra language comes only with its language pack.
-        assert!(art_text_in(table, "pl").is_none());
+        // A region of an extra language needs no language pack either.
+        assert!(art_text_in(table, "pl").is_some());
+        assert!(BUILTIN_ART_REGIONS.iter().filter(|r| !PAGE_ART_REGIONS.contains(r)).all(|r| builtin_art().contains_key(*r)));
     }
 
     #[test]
