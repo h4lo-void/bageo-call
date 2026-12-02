@@ -242,29 +242,54 @@ impl VoicePreviews {
         Ok(lines)
     }
 
-    fn reject_path(&self, model: &str, voice: &str, lang: Lang) -> PathBuf {
+    /// Where the announcement made here is kept; `region`: one `lang`'s prompts
+    /// are not written for ([reject_region]), said with its accent.
+    fn reject_path(&self, model: &str, voice: &str, lang: Lang, region: Option<crate::country_profile::Region>) -> PathBuf {
+        let place = region.map(|r| format!("_{}", r.code())).unwrap_or_default();
         self.dir
             .join(model_dir(model))
             .join(lang.code())
-            .join(format!("{}{}_reject.pcm", made_prefix(lang), file_voice(voice)))
+            .join(format!("{}{}_reject{place}.pcm", made_prefix(lang), file_voice(voice)))
     }
 
-    /// The announcement as `lang` itself says it: made here before, else a voice
-    /// pack's or the bundled one.
+    /// The announcement as `lang` itself says it in the owner's region: made here
+    /// before, else a voice pack's or the bundled one. In a region `lang`'s
+    /// prompts are not written for ([reject_region]), only one made there or
+    /// that region's voice pack counts: the language's own carries its home accent.
     fn own_reject_clip(&self, model: &str, voice: &str, lang: Lang, sample_rate: u32) -> Option<Vec<u8>> {
-        std::fs::read(self.reject_path(model, voice, lang))
-            .ok()
-            .filter(|b| b.len() >= 3_200)
-            .or_else(|| self.bundled_clip(lang, voice, "reject", sample_rate))
+        let region = reject_region(lang);
+        let made = std::fs::read(self.reject_path(model, voice, lang, region)).ok().filter(|b| b.len() >= 3_200);
+        match region {
+            None => made.or_else(|| self.bundled_clip(lang, voice, "reject", sample_rate)),
+            Some(r) => made.or_else(|| self.region_pack_clip(lang, r.code(), voice, "reject", sample_rate)),
+        }
+    }
+
+    /// A clip of the voice pack of `lang` in `region` only.
+    fn region_pack_clip(&self, lang: Lang, region: &str, voice: &str, part: &str, sample_rate: u32) -> Option<Vec<u8>> {
+        let dir = crate::voice_packs::pack_dirs(self.packs.as_deref()?, lang.code(), Some(region)).into_iter().next()?;
+        let name = format!("{}_{part}.wav", file_voice(voice));
+        let (rate, pcm) = crate::adpcm::decode_wav(&std::fs::read(dir.join(name)).ok()?).ok()?;
+        (rate == sample_rate && pcm.len() >= 3_200).then_some(pcm)
     }
 
     /// The blocked-number announcement in `voice` and `lang`: [Self::own_reject_clip],
-    /// else (a language with words of its own that has none yet) the bundled
-    /// English one, better than silence. The call path only ever reads this — it never calls Gemini.
+    /// else, in a region of its own, the language's (made here, a pack's or the
+    /// bundled one) until the region's is made; else, for one of the nine
+    /// languages, the bundled English one, better than silence. A language
+    /// beyond the nine with words of its own never plays another language's: it
+    /// plays nothing until [prepare_reject_clip] makes its own. The call path
+    /// only ever reads this — it never calls Gemini.
     pub fn cached_reject_clip(&self, model: &str, voice: &str, lang: Lang, sample_rate: u32) -> Option<Vec<u8>> {
-        self.own_reject_clip(model, voice, lang, sample_rate).or_else(|| {
-            if own_words(lang) { self.bundled_clip(Lang::En, voice, "reject", sample_rate) } else { None }
-        })
+        self.own_reject_clip(model, voice, lang, sample_rate)
+            .or_else(|| {
+                reject_region(lang)?;
+                std::fs::read(self.reject_path(model, voice, lang, None))
+                    .ok()
+                    .filter(|b| b.len() >= 3_200)
+                    .or_else(|| self.bundled_clip(lang, voice, "reject", sample_rate))
+            })
+            .or_else(|| (!matches!(lang, Lang::Ext(_))).then(|| self.bundled_clip(Lang::En, voice, "reject", sample_rate)).flatten())
     }
 
     /// Make the announcement once (one short Live session, ~2 s) and keep it on
@@ -289,12 +314,13 @@ impl VoicePreviews {
         }
         // Where it goes is settled with the words, before the call: a language
         // pack that comes or goes meanwhile must not rename what was spoken.
-        let path = self.reject_path(model, voice, lang);
+        let region = reject_region(lang);
+        let path = self.reject_path(model, voice, lang, region);
         let words = reject_announce_text_in(lang);
         let t0 = std::time::Instant::now();
         let pcm = crate::gemini_live::speak_lines_as(
             lang,
-            &crate::prompts::pack(lang).announce_system,
+            &crate::prompts::scope_plain(&crate::prompts::pack(lang).announce_system, lang, region),
             api_key,
             model,
             thinking_level,
@@ -370,6 +396,13 @@ pub async fn prepare_reject_clip(
             false
         }
     }
+}
+
+/// The owner's region ([crate::voice_packs::region_for]) when `lang`'s prompts
+/// are not written for it ([crate::country_profile::is_home]): its announcement
+/// is made with that region's accent and kept apart. None in the home place.
+fn reject_region(lang: Lang) -> Option<crate::country_profile::Region> {
+    crate::country_profile::resolve(None, lang).filter(|r| !crate::country_profile::is_home(*r, lang))
 }
 
 /// `agent make-voice-samples [dir]`: record every voice's preview lines and
@@ -679,8 +712,11 @@ fn region_system(base: &str, region: crate::country_profile::Region, lang: Lang)
     let owner = crate::prompts::owner_label(lang, "");
     let ways = crate::country_profile::habits_block(region, lang);
     let style = crate::country_profile::style_line(region, lang, false, 3, &owner);
+    // Another place than the one the language's prompts are written for: its own
+    // place's accent goes, and the region's identity line goes in front.
+    let base = crate::prompts::scope_plain(base, lang, Some(region));
     if ways.is_empty() && style.is_empty() {
-        return base.to_string();
+        return base;
     }
     let note = match lang {
         Lang::ZhTw => NOTE_TW.to_string(),
@@ -693,11 +729,18 @@ fn region_system(base: &str, region: crate::country_profile::Region, lang: Lang)
 /// The missing samples of one voice in one language (of one region's lines when `region` is given).
 async fn make_voice(out: &Path, key: &str, model: &str, lang: Lang, region: Option<&str>, voice: &str, sr: u32) -> Result<()> {
     let pack = crate::prompts::pack(lang);
-    let (dir, previews, preview_system, reject, code_in) = match region {
+    let (dir, previews, preview_system, announce_system, reject, code_in) = match region {
         None => {
             let phrases = crate::locale::phrases(lang);
             let previews: Vec<String> = phrases.preview.iter().map(|l| l.to_string()).collect();
-            (out.join(lang.base().code()), previews, pack.preview_system.clone(), phrases.unavailable.to_string(), official_stt(lang).to_string())
+            (
+                out.join(lang.base().code()),
+                previews,
+                pack.preview_system.clone(),
+                pack.announce_system.clone(),
+                phrases.unavailable.to_string(),
+                official_stt(lang).to_string(),
+            )
         }
         Some(code) => {
             let lines = crate::voice_lines::for_region(code).with_context(|| format!("no lines for the region {code}"))?;
@@ -706,6 +749,7 @@ async fn make_voice(out: &Path, key: &str, model: &str, lang: Lang, region: Opti
                 out.join(crate::voice_packs::folder_id(lang.code(), Some(code))),
                 lines.preview.clone(),
                 region_system(&pack.preview_system, r, lang),
+                crate::prompts::scope_plain(&pack.announce_system, lang, Some(r)),
                 lines.reject.clone(),
                 lines.gemini_lang.clone(),
             )
@@ -716,7 +760,7 @@ async fn make_voice(out: &Path, key: &str, model: &str, lang: Lang, region: Opti
         .iter()
         .enumerate()
         .map(|(i, line)| (i.to_string(), preview_system.as_str(), line.as_str()))
-        .chain(std::iter::once(("reject".to_string(), pack.announce_system.as_str(), reject.as_str())));
+        .chain(std::iter::once(("reject".to_string(), announce_system.as_str(), reject.as_str())));
     for (part, system, line) in parts {
         let path = dir.join(format!("{voice}_{part}.wav"));
         if path.exists() {
@@ -908,7 +952,7 @@ mod tests {
         let p = VoicePreviews::new(dir.clone(), dir.join("bundled"));
         let zh = Lang::ZhTw;
         assert!(p.cached_reject_clip("gemini-3.8-live", "Rasalgethi", zh, 16_000).is_none());
-        let path = p.reject_path("models/gemini-3.8-live", "Rasalgethi", zh);
+        let path = p.reject_path("models/gemini-3.8-live", "Rasalgethi", zh, None);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, vec![7u8; 8_000]).unwrap();
         assert_eq!(p.cached_reject_clip("gemini-3.8-live", "Rasalgethi", zh, 16_000).unwrap().len(), 8_000);
@@ -922,6 +966,31 @@ mod tests {
         assert!(reject_announce_text().contains("無法接通"));
         assert!(reject_announce_text_in(Lang::En).contains("not available"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The announcement for an owner in another region than the one the
+    /// language's prompts are written for (Malaysia with Traditional Chinese,
+    /// the US with Spanish…) is kept apart and recorded with that region's
+    /// identity line, no Taiwan accent; the home place's stays where it was.
+    #[test]
+    fn an_announcement_for_another_region_is_kept_apart_and_said_its_way() {
+        use crate::country_profile::Region;
+        let p = VoicePreviews::new(PathBuf::from("cache"), PathBuf::from("bundled"));
+        let model = "models/gemini-3.8-live";
+        assert_eq!(p.reject_path(model, "Kore", Lang::ZhTw, Region::of_code("my")).file_name().unwrap(), "Kore_reject_my.pcm");
+        assert_eq!(p.reject_path(model, "Kore", Lang::Es, Region::of_code("us")).file_name().unwrap(), "Kore_reject_us.pcm");
+        assert_eq!(p.reject_path(model, "Kore", Lang::ZhTw, None).file_name().unwrap(), "Kore_reject.pcm");
+        for (lang, code) in [(Lang::ZhTw, "my"), (Lang::ZhCn, "sg"), (Lang::Es, "us"), (Lang::Pt, "pt"), (Lang::Fr, "ca"), (Lang::En, "sg")] {
+            let r = Region::of_code(code);
+            let base = &crate::prompts::pack(lang).announce_system;
+            let a = crate::prompts::scope_plain(base, lang, r);
+            assert!(a.starts_with(&crate::country_profile::identity_line(r.unwrap(), lang)), "{lang:?} {code}: {a}");
+            assert!(!a.contains("台灣") && !a.contains("台湾"), "{lang:?} {code}: {a}");
+        }
+        for (lang, code) in [(Lang::ZhTw, "tw"), (Lang::ZhCn, "cn"), (Lang::En, "us"), (Lang::Fr, "fr")] {
+            let base = &crate::prompts::pack(lang).announce_system;
+            assert_eq!(&crate::prompts::scope_plain(base, lang, Region::of_code(code)), base, "{lang:?}");
+        }
     }
 
     fn ext(code: &str) -> Lang {
@@ -949,11 +1018,11 @@ mod tests {
             let p = VoicePreviews::new(std::path::PathBuf::from("cache"), std::path::PathBuf::from("bundled"));
             let model = "models/gemini-3.8-live";
             let en = p.paths(model, "Kore", Lang::En);
-            let en_reject = p.reject_path(model, "Kore", Lang::En);
+            let en_reject = p.reject_path(model, "Kore", Lang::En, None);
             for code in ["it", "th", "vi", "ar", "hi"] {
                 let l = ext(code);
                 let own = p.paths(model, "Kore", l);
-                let reject = p.reject_path(model, "Kore", l);
+                let reject = p.reject_path(model, "Kore", l, None);
                 assert_ne!(own, en, "{code} words={with_words}");
                 assert_ne!(reject, en_reject, "{code} words={with_words}");
                 for path in own.iter().chain([&reject]) {
@@ -965,7 +1034,7 @@ mod tests {
             for (l, code) in [(Lang::En, "en"), (Lang::Ja, "ja"), (Lang::De, "de"), (Lang::ZhTw, "zh-TW")] {
                 let dir = PathBuf::from("cache").join("gemini-3.8-live").join(code);
                 assert_eq!(p.paths(model, "Kore", l), (0..LINES).map(|i| dir.join(format!("Kore_{i}.pcm"))).collect::<Vec<_>>(), "{code}");
-                assert_eq!(p.reject_path(model, "Kore", l), dir.join("Kore_reject.pcm"), "{code}");
+                assert_eq!(p.reject_path(model, "Kore", l, None), dir.join("Kore_reject.pcm"), "{code}");
             }
         }
         crate::locales_store::testing::use_builtin();
@@ -999,14 +1068,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn english_is_never_taken_for_the_announcement_of_a_language_with_words() {
+    async fn english_is_never_played_for_the_announcement_of_a_language_with_words() {
         crate::locales_store::testing::use_table();
         let dir = std::env::temp_dir().join(format!("vp-ext-words-{}", uuid::Uuid::new_v4()));
         let p = VoicePreviews::new(dir.join("cache"), dir.join("bundled"));
         let model = "gemini-3.8-live";
         let english = bundle_english(&dir.join("bundled"), 6_000);
         // An English owner made the announcement here before.
-        let en_made = p.reject_path(model, "Kore", Lang::En);
+        let en_made = p.reject_path(model, "Kore", Lang::En, None);
         std::fs::create_dir_all(en_made.parent().unwrap()).unwrap();
         std::fs::write(&en_made, vec![7u8; 9_000]).unwrap();
         for code in ["it", "th", "ar"] {
@@ -1014,10 +1083,12 @@ mod tests {
             // Not its own: neither the English cache nor the bundled English sample.
             assert!(p.own_reject_clip(model, "Kore", l, 16_000).is_none(), "{code}");
             assert!(p.disk_lines(model, "Kore", l, 16_000).is_none(), "{code}");
-            // On a call, until its own is made, the bundled English one beats silence.
-            assert_eq!(p.cached_reject_clip(model, "Kore", l, 16_000).unwrap().len(), english, "{code}");
+            // On a call, until its own is made, nothing is played: never another
+            // language's announcement (the settings make its own, [prepare_reject_clip]).
+            assert!(p.cached_reject_clip(model, "Kore", l, 16_000).is_none(), "{code}");
+            assert!(english > 0);
             // Made for it: its own folder only, and the English owner is unaffected.
-            let own = p.reject_path(model, "Kore", l);
+            let own = p.reject_path(model, "Kore", l, None);
             std::fs::create_dir_all(own.parent().unwrap()).unwrap();
             std::fs::write(&own, vec![3u8; 5_000]).unwrap();
             assert_eq!(p.own_reject_clip(model, "Kore", l, 16_000).unwrap().len(), 5_000, "{code}");
@@ -1037,7 +1108,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vp-ext-nowords-{}", uuid::Uuid::new_v4()));
         let p = VoicePreviews::new(dir.join("cache"), dir.join("bundled"));
         let model = "gemini-3.8-live";
-        let en_made = p.reject_path(model, "Kore", Lang::En);
+        let en_made = p.reject_path(model, "Kore", Lang::En, None);
         std::fs::create_dir_all(en_made.parent().unwrap()).unwrap();
         std::fs::write(&en_made, vec![7u8; 9_000]).unwrap();
         for code in ["vi", "hi", "ru"] {
@@ -1054,7 +1125,7 @@ mod tests {
             assert!(!p.ensure_reject_clip("", model, "", "Kore", l, 16_000).await.unwrap(), "{code}");
             assert_eq!(p.disk_lines(model, "Kore", l, 16_000).unwrap()[0].len(), english, "{code}");
             // What gets made for it (English words) is kept apart from its own, future, recordings.
-            let made = p.reject_path(model, "Kore", l);
+            let made = p.reject_path(model, "Kore", l, None);
             assert_eq!(made.file_name().unwrap(), "en_Kore_reject.pcm", "{code}");
             assert_eq!(made.parent().unwrap().file_name().unwrap(), code, "{code}");
             std::fs::create_dir_all(made.parent().unwrap()).unwrap();
@@ -1064,7 +1135,7 @@ mod tests {
         }
         // Once the language pack arrives its own announcement is still to be made.
         crate::locales_store::testing::use_table();
-        assert_eq!(p.reject_path(model, "Kore", ext("it")).file_name().unwrap(), "Kore_reject.pcm");
+        assert_eq!(p.reject_path(model, "Kore", ext("it"), None).file_name().unwrap(), "Kore_reject.pcm");
         let _ = std::fs::remove_dir_all(&dir);
         crate::locales_store::testing::use_builtin();
     }
@@ -1254,9 +1325,11 @@ mod tests {
             std::fs::remove_file(bundled.join(l.code()).join("Kore_reject.wav")).unwrap();
             assert_eq!(p.cached_reject_clip(model, "Kore", *l, 16_000).map(|c| c.len()), Some(lens[0]), "{l:?}");
         }
-        // A language beyond the nine that has no words here reads English: the bundled English one.
+        // A language beyond the nine reads English only when it has no words of
+        // its own; one that has them never plays English's in their place.
         let vi = Lang::Ext(crate::locale::Ext::from_code("vi").expect("vi"));
-        assert_eq!(p.cached_reject_clip(model, "Kore", vi, 16_000).map(|c| c.len()), Some(lens[0]));
+        let english = (!own_words(vi)).then_some(lens[0]);
+        assert_eq!(p.cached_reject_clip(model, "Kore", vi, 16_000).map(|c| c.len()), english);
         // Nothing recorded at all: nothing to play (and nothing is made: the call path never asks Gemini).
         std::fs::remove_file(bundled.join("en").join("Kore_reject.wav")).unwrap();
         for l in langs.into_iter().chain([vi]) {
@@ -1283,7 +1356,10 @@ mod tests {
             let r = Region::of_code(code).unwrap_or_else(|| panic!("region {code}"));
             let base = crate::prompts::pack(lang).preview_system.clone();
             let s = region_system(&base, r, lang);
-            assert!(s.starts_with(&base), "{code}");
+            // The language's own instruction as it is in its home place; elsewhere
+            // it is led by the region's identity line (latam with Spanish).
+            assert!(s.starts_with(&crate::prompts::scope_plain(&base, lang, Some(r))), "{code}");
+            assert_eq!(s.starts_with(&base), crate::country_profile::is_home(r, lang), "{code}");
             let owner = crate::prompts::owner_label(lang, "");
             for part in [habits_block(r, lang), style_line(r, lang, false, 3, &owner)] {
                 assert!(s.contains(part.trim()), "{code}: {part:?}");
@@ -1296,6 +1372,20 @@ mod tests {
         let r = Region::of_code("tw").unwrap();
         assert!(region_system("x", r, Lang::ZhTw).contains("一個字"));
         assert!(region_system("x", r, Lang::ZhCn).contains("一个字"));
+        // Malaysia and Singapore with either Chinese: no Taiwan accent, and the
+        // place's own identity line first; Taiwan's own stays as it is.
+        for (code, lang) in [("my", Lang::ZhTw), ("my", Lang::ZhCn), ("sg", Lang::ZhTw), ("sg", Lang::ZhCn)] {
+            let r = Region::of_code(code).unwrap();
+            let p = crate::prompts::pack(lang);
+            let s = region_system(&p.preview_system, r, lang);
+            let announce = crate::prompts::scope_plain(&p.announce_system, lang, Some(r));
+            for t in [&s, &announce] {
+                assert!(!t.contains("台灣") && !t.contains("台湾"), "{code} {lang:?}: {t}");
+                assert!(t.starts_with(&crate::country_profile::identity_line(r, lang)), "{code} {lang:?}: {t}");
+            }
+        }
+        let p = crate::prompts::pack(Lang::ZhTw);
+        assert_eq!(crate::prompts::scope_plain(&p.announce_system, Lang::ZhTw, Region::of_code("tw")), p.announce_system);
     }
 
     #[test]

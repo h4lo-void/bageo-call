@@ -168,6 +168,12 @@
       "",
       "[Dialects] A caller in Cantonese, Hokkien or Hakka: understand what you can and answer in Mandarin, never in the dialect."
     ],
+    "region_away_swaps": [
+      "[Hello again and again] Answer \"{p_im_here}\", not just \"{p_hello}\".",
+      "[Hello again and again] Say in one full line, the local way, that you are here and hear them."
+    ],
+    "kick_open_persona_away": "The call has just been picked up. Say one very short opening the way people there answer the phone{hello_example}, then stop and wait for the caller. Do not introduce yourself, do not ask what the call is about, do not say goodbye.",
+    "kick_open_away_example": ", such as \"{hello}\"",
     "live_callback_kick_client_content": "[System note, not said by the other person] They have picked up and spoken (their words did not reach you). Start the call now as your instructions say: who is calling and why, the answer, then one goodbye — all of it, once.",
     "live_callback_unheard_client_content_1": "[System note, not said by the other person] They did not hear what you just said: nobody was speaking to you. Say nothing more unless they speak to you.",
     "live_callback_unheard_client_content_2": "[System note, not said by the other person] They did not hear what you just said: the line was still ringing or quiet. Say nothing now; once they have picked up and spoken, say all of it, as your instructions say.",

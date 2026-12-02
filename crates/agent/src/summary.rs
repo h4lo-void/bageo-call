@@ -46,17 +46,29 @@ crate::prompt_book::prompt_texts! {
     EN_TRANSLATE_ALIASES_RULE = "en/summary_translate_aliases_rule";
 }
 
-/// The summary model's instructions in the language the owner reads.
+/// The summary model's instructions in the language the owner reads, for the
+/// owner's region ([crate::country_profile::resolve]: the home country, else the
+/// language's own).
 pub fn summary_system_prompt(lang: Lang, owner: &str, aliases: &[String]) -> String {
+    summary_prompt_in(lang, owner, aliases, crate::country_profile::resolve(None, lang))
+}
+
+/// [summary_system_prompt] for `region`: outside the place the Chinese
+/// instructions are written for ([crate::country_profile::is_home]), none of
+/// that place's own words (Taiwan usage, its couriers, carrier and building
+/// office, LINE; [crate::prompts::away_text], before the Simplified conversion).
+fn summary_prompt_in(lang: Lang, owner: &str, aliases: &[String], region: Option<crate::country_profile::Region>) -> String {
     let names = crate::prompts::alias_list(lang, owner, aliases);
     let owner = crate::prompts::owner_label(lang, owner);
     let rule = |r: &str| if names.is_empty() { String::new() } else { r.to_string() };
+    let away = region.is_some_and(|r| !crate::country_profile::is_home(r, lang));
+    let local = |t: &str| if away { crate::prompts::away_text(t, Lang::ZhTw) } else { t.to_string() };
     let prompt = match lang {
-        Lang::ZhTw => format!("{TG_SUMMARY_SYSTEM_PROMPT}{}", rule(TG_SUMMARY_ALIASES_RULE.get())).replace("{owner}", &owner),
+        Lang::ZhTw => format!("{}{}", local(TG_SUMMARY_SYSTEM_PROMPT.get()), rule(TG_SUMMARY_ALIASES_RULE.get())).replace("{owner}", &owner),
         Lang::ZhCn => crate::zh_convert::to_cn(
             &format!(
                 "{}{}",
-                TG_SUMMARY_SYSTEM_PROMPT.get().replace("一律繁體中文、台灣用語", "一律簡體中文"),
+                local(TG_SUMMARY_SYSTEM_PROMPT.get()).replace("一律繁體中文、台灣用語", "一律簡體中文").replace("一律繁體中文", "一律簡體中文"),
                 rule(TG_SUMMARY_ALIASES_RULE.get())
             )
             .replace("{owner}", &owner),
@@ -2204,5 +2216,32 @@ mod translate_tests {
         s.summary_model = "gpt-4o-mini".into();
         let ep2 = summary_endpoint_for(&s, Provider::Gemini).unwrap();
         assert!(!ep2.models.iter().any(|m| m == "gpt-4o-mini"));
+    }
+
+    /// The summary instructions of the owner's region: outside Taiwan (and the
+    /// mainland for Simplified Chinese), no Taiwan usage, couriers, carrier,
+    /// building office or LINE; in the home place, as they were. Other
+    /// languages' instructions carry no place of their own.
+    #[test]
+    fn the_summary_instructions_follow_the_owners_region() {
+        let r = |c: &str| crate::country_profile::Region::of_code(c);
+        for lang in [Lang::ZhTw, Lang::ZhCn] {
+            let p = summary_prompt_in(lang, "Alex", &[], None);
+            let home = r(if lang == Lang::ZhTw { "tw" } else { "cn" });
+            assert_eq!(summary_prompt_in(lang, "Alex", &[], home), p, "{lang:?}");
+            assert!(p.contains(if lang == Lang::ZhTw { "一律繁體中文" } else { "一律简体中文" }), "{lang:?}");
+            for code in ["my", "sg", "hk-mo"] {
+                let s = summary_prompt_in(lang, "Alex", &[], r(code));
+                assert!(s.contains(if lang == Lang::ZhTw { "一律繁體中文（" } else { "一律简体中文（" }), "{lang:?} {code}");
+                for w in ["台灣用語", "台湾用语", "黑貓宅急便", "黑猫宅急便", "中華電信", "中华电信", "放管理室", "放物业", "加 LINE"] {
+                    assert!(!s.contains(w), "{lang:?} {code}: {w}");
+                }
+                assert!(s.contains("推銷電話") || s.contains("推销电话"), "{lang:?} {code}");
+            }
+        }
+        for (lang, code) in [(Lang::En, "sg"), (Lang::Es, "us"), (Lang::Fr, "ca"), (Lang::Pt, "pt"), (Lang::De, "at")] {
+            let p = summary_prompt_in(lang, "Alex", &[], None);
+            assert_eq!(summary_prompt_in(lang, "Alex", &[], r(code)), p, "{lang:?} {code}");
+        }
     }
 }

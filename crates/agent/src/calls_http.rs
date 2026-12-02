@@ -1675,6 +1675,8 @@ async fn settings_put(
                 "gemini_live_model",
                 "gemini_api_key",
                 "language",
+                // The owner's country sets the announcement's accent (voice_preview::reject_region).
+                "home_country",
             ]
             .iter()
             .any(|k| patch.get(*k).is_some())

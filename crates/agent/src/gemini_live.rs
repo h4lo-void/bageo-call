@@ -865,20 +865,24 @@ pub fn output_covers_owner_status(text: &str, status: &str) -> bool {
 
 /// First-turn kick after call connects (warm pre-gen or cold post-unmute).
 fn greets_kick_client_content() -> String {
-    greets_kick_client_content_for("")
+    greets_kick_client_content_for("", None)
 }
 
-fn greets_kick_client_content_for(owner_status: &str) -> String {
+/// The older flow's opening (Traditional Chinese only); in a `region` its
+/// prompts are not written for, without Taiwan's own wording
+/// ([crate::prompts::away_wording]).
+fn greets_kick_client_content_for(owner_status: &str, region: Option<crate::country_profile::Region>) -> String {
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
+    let text = greets_kick_user_text_for(greets_kick_style_index(seed), owner_status);
     json!({
         "clientContent": {
             "turns": [{
                 "role": "user",
                 "parts": [{
-                    "text": greets_kick_user_text_for(greets_kick_style_index(seed), owner_status)
+                    "text": crate::prompts::away_wording(&text, crate::locale::Lang::ZhTw, region)
                 }]
             }],
             "turnComplete": true
@@ -1998,7 +2002,39 @@ pub fn call_lang_plan_for(
         (Some(n), Some(own)) => n.country != own,
         _ => false,
     };
-    let usual = || stt_codes(&[lang, Lang::En]);
+    // When a SIM is explicitly assigned a language in `sim_languages` that does
+    // not belong to that SIM's country (e.g. a US roaming/eSIM card set to
+    // `zh-TW`), use that language's region instead of the SIM's country so the
+    // call's speaking style and local habits match the language configured for it.
+    // A region the owner set for the SIM's main language wins. A language people
+    // of the SIM's region speak (the pack has the region in it, or it is the
+    // region's main language: English on a Malaysian SIM, French on a Swiss one)
+    // keeps the SIM's region. Chinese goes by the places where it is spoken, as before.
+    let sim_speaks =
+        |s: &str, l: Lang| !l.is_zh() && crate::country_profile::Region::of_country(s).is_some_and(|r| crate::country_profile::speaks(r, l));
+    let region_sim = match (sim, sim_lang) {
+        _ if sim_region.is_some() => sim_region,
+        (Some(s), Some(sl)) if sim_speaks(s, sl) => sim,
+        (Some(s), Some(sl))
+            if (sl.is_zh() && !bageo_packs::data::DIALECT_COUNTRIES.contains(&s))
+                || (!sl.is_zh()
+                    && country_lang(s) != Some(sl)
+                    && !(s == "ca" && sl == Lang::Fr)) =>
+        {
+            None
+        }
+        (Some(_), None) if crate::locale::active().home_country.is_some() => None,
+        _ => sim,
+    };
+    let region = crate::country_profile::resolve(region_sim, sim_lang.unwrap_or(lang));
+    // The setting's language heard the way the call's region writes it on Gemini
+    // Live's list (English in India, Spanish as es-US), and English.
+    let usual = || {
+        let own = crate::country_profile::stt_in(region, lang);
+        let mut codes = vec![own];
+        codes.extend(stt_codes(&[Lang::En]).into_iter().filter(|c| *c != own));
+        codes
+    };
     let caller_stt = match caller_lang {
         _ if !abroad => Some(usual()),
         Some(l) if l == lang || (l.is_zh() && lang.is_zh()) => Some(usual()),
@@ -2013,25 +2049,6 @@ pub fn call_lang_plan_for(
         .as_ref()
         .filter(|n| country_lang(n.country).is_none())
         .and_then(|n| other_lang_stt_of_country(n.country));
-    // When a SIM is explicitly assigned a language in `sim_languages` that does
-    // not belong to that SIM's country (e.g. a US roaming/eSIM card set to
-    // `zh-TW`), use that language's region instead of the SIM's country so the
-    // call's speaking style and local habits match the language configured for it.
-    // A region the owner set for the SIM's main language wins.
-    let region_sim = match (sim, sim_lang) {
-        _ if sim_region.is_some() => sim_region,
-        (Some(s), Some(sl))
-            if (sl.is_zh() && !bageo_packs::data::DIALECT_COUNTRIES.contains(&s))
-                || (!sl.is_zh()
-                    && country_lang(s) != Some(sl)
-                    && !(s == "ca" && sl == Lang::Fr)) =>
-        {
-            None
-        }
-        (Some(_), None) if crate::locale::active().home_country.is_some() => None,
-        _ => sim,
-    };
-    let region = crate::country_profile::resolve(region_sim, sim_lang.unwrap_or(lang));
     CallLangPlan {
         opening,
         caller_stt,
@@ -2385,22 +2402,42 @@ fn without_other_script(text: &str) -> Option<String> {
 /// another country than the SIM that took the call — only then does the
 /// instruction say so (a US number on a US SIM set to English is a local call).
 fn persona_kick_client_content(opening: Option<crate::locale::Lang>, from_abroad: bool) -> String {
-    persona_kick_with_local(opening, None, from_abroad)
+    persona_kick_with_local(opening, None, from_abroad, None, crate::locale::active().lang)
 }
 
 /// [persona_kick_client_content], or the local way of answering when the call has
-/// no opening language ([`CallLangPlan::local_hello`]).
+/// no opening language ([`CallLangPlan::local_hello`]). With no opening language
+/// the opening is in `prompt_lang`, the language of the call's prompt (a SIM's
+/// own, [`CallLangPlan::prompt_lang`]); answering as the owner, the way people
+/// of the call's `region` answer when the pack says how ([crate::prompts::kick_open_region]).
 fn persona_kick_with_local(
     opening: Option<crate::locale::Lang>,
     local: Option<&crate::prompts::LocalHello>,
     from_abroad: bool,
+    region: Option<crate::country_profile::Region>,
+    prompt_lang: crate::locale::Lang,
 ) -> String {
     let active = crate::locale::active();
-    let text = match (opening, local) {
-        (None, Some(h)) => crate::prompts::kick_open_local(active.lang, active.assistant, h, from_abroad),
-        _ => crate::prompts::kick_open_call(active.lang, active.assistant, opening, from_abroad),
-    };
-    crate::prompts::client_turn(&text)
+    crate::prompts::client_turn(&persona_kick_text(active.lang, active.assistant, opening, local, from_abroad, region, prompt_lang))
+}
+
+/// [persona_kick_with_local]'s instruction for the setting's language `lang`
+/// and answer style.
+fn persona_kick_text(
+    lang: crate::locale::Lang,
+    assistant: bool,
+    opening: Option<crate::locale::Lang>,
+    local: Option<&crate::prompts::LocalHello>,
+    from_abroad: bool,
+    region: Option<crate::country_profile::Region>,
+    prompt_lang: crate::locale::Lang,
+) -> String {
+    let local_way = || region.filter(|_| !assistant).and_then(|r| crate::prompts::kick_open_region(prompt_lang, r));
+    match (opening, local) {
+        (None, Some(h)) => crate::prompts::kick_open_local(lang, assistant, h, from_abroad),
+        (None, None) => local_way().unwrap_or_else(|| crate::prompts::kick_open_call(prompt_lang, assistant, None, from_abroad)),
+        _ => crate::prompts::kick_open_call(lang, assistant, opening, from_abroad),
+    }
 }
 
 /// Whether the opening line calls the number foreign: only with an opening in
@@ -6732,7 +6769,14 @@ pub async fn run_session(
         .map_or_else(|| goodbye_hangup_delay_ms.clamp(200, 15_000), |t| t.ms);
     // The stored prompt stays as it is; appointments add their part after it
     // (with the current local time), and the tools.
-    let base_prompt = scoped(&session_prompt(system_prompt, outbound));
+    // The older flow (Traditional Chinese only, an answered call) gets no region
+    // part; in another place than Taiwan its Taiwan wording goes and the
+    // region's identity line goes in front.
+    let legacy_region = lang_plan.region.filter(|_| !persona && outbound == Outbound::Incoming);
+    let base_prompt = match scope {
+        Some(_) => scoped(&session_prompt(system_prompt, outbound)),
+        None => crate::prompts::scope_plain(&session_prompt(system_prompt, outbound), prompt_lang, legacy_region),
+    };
     // An answered persona call: the AI may end it itself (end_call) and is told
     // how to pick up and close; never an errand or a call-back.
     let end_call_on = persona && outbound == Outbound::Incoming && !END_CALL_REFUSED.load(Ordering::Relaxed);
@@ -6939,9 +6983,9 @@ pub async fn run_session(
         let from_abroad = opening_from_abroad(opening_lang, lang_plan.sim_local, || intl_caller());
         let local = lang_plan.local_hello.filter(|_| opening_lang.is_none());
         let from_abroad = from_abroad || (local.is_some() && lang_plan.sim_local == Some(false));
-        persona_kick_with_local(opening_lang, local, from_abroad)
+        persona_kick_with_local(opening_lang, local, from_abroad, scope_region, prompt_lang)
     } else {
-        greets_kick_client_content_for(&owner_status)
+        greets_kick_client_content_for(&owner_status, legacy_region)
     };
     info!(
         "Gemini Live greets kick ready serial={serial} persona={persona} owner_status_chars={} opening_lang={}",
@@ -7783,6 +7827,12 @@ pub async fn run_session(
                     // lists of every move and topic give way to it.
                     let (stall_prompt, script_lang) =
                         crate::stall_script::slim_stall_prompt(&full_prompt, &judged.typology);
+                    // In another place than the one its language's prompts are written
+                    // for, the script's home-place words go too (the locked block stays).
+                    let stall_prompt = match script_lang {
+                        Some(l) => crate::prompts::away_wording(&stall_prompt, l, scope_region),
+                        None => stall_prompt,
+                    };
                     let engine = crate::stall_script::StallEngine::new(
                         &judged.typology,
                         script_lang.unwrap_or_else(|| crate::locale::Lang::parse(call_lang)),
@@ -12089,6 +12139,100 @@ mod tests {
             [("us".to_string(), "zh-TW".to_string())].into_iter().collect();
         let mapped = call_lang_plan("+12025550143", Some("us"), Lang::ZhTw, "886", &us_tw);
         assert_eq!(mapped.region, Some(r("tw")));
+    }
+
+    /// A SIM set to a language people of its region speak keeps that region:
+    /// English on a Malaysian or Singaporean SIM, Spanish on a US one, French
+    /// on a Swiss or Canadian one, Malay and Chinese in Malaysia; a language the
+    /// region has nothing for (English on a Japanese SIM) goes by the language,
+    /// as before, and Chinese on a US SIM stays Taiwan's.
+    #[test]
+    fn a_sim_set_to_a_language_its_region_speaks_keeps_its_region() {
+        use crate::country_profile::Region;
+        use crate::locale::Lang;
+        let r = |c: &str| Region::of_code(c).unwrap();
+        let set = |sim: &str, lang: &str| -> std::collections::BTreeMap<String, String> { [(sim.to_string(), lang.to_string())].into_iter().collect() };
+        for (sim, lang, number, region) in [
+            ("my", "en", "0123456789", "my"),
+            ("sg", "en", "81234567", "sg"),
+            ("us", "es", "2025550143", "us"),
+            ("ch", "fr", "0441234567", "ch"),
+            ("ca", "fr", "5145550143", "ca"),
+            ("my", "zh-TW", "0123456789", "my"),
+            ("my", "ms", "0123456789", "my"),
+        ] {
+            let p = call_lang_plan(number, Some(sim), Lang::ZhTw, "886", &set(sim, lang));
+            assert_eq!(p.region, Some(r(region)), "{sim} {lang}");
+        }
+        let jp_en = call_lang_plan("0312345678", Some("jp"), Lang::En, "1", &set("jp", "en"));
+        assert_ne!(jp_en.region, Some(r("jp")));
+        let us_tw = call_lang_plan("2025550143", Some("us"), Lang::ZhTw, "886", &set("us", "zh-TW"));
+        assert_eq!(us_tw.region, Some(r("tw")));
+    }
+
+    /// With no opening language, the opening is in the language of the call's
+    /// prompt: a mainland SIM set to Simplified Chinese under a Traditional
+    /// Chinese setting opens as the mainland's Simplified prompt does, a US SIM
+    /// set to Spanish under an English setting the US Spanish way; in the
+    /// setting's own place and language nothing changes.
+    #[test]
+    fn the_opening_follows_the_calls_prompt_language() {
+        use crate::country_profile::Region;
+        use crate::locale::Lang;
+        let r = |c: &str| Region::of_code(c);
+        let cn = persona_kick_text(Lang::ZhTw, false, None, None, false, r("cn"), Lang::ZhCn);
+        assert_eq!(cn, crate::prompts::kick_open_call(Lang::ZhCn, false, None, false));
+        assert_ne!(cn, crate::prompts::kick_open_call(Lang::ZhTw, false, None, false));
+        let plan: std::collections::BTreeMap<String, String> = [("cn".to_string(), "zh-CN".to_string())].into_iter().collect();
+        let p = call_lang_plan("13812345678", Some("cn"), Lang::ZhTw, "886", &plan);
+        assert_eq!((p.opening, p.prompt_lang, p.region), (None, Some(Lang::ZhCn), r("cn")));
+        let us = persona_kick_text(Lang::En, false, None, None, false, r("us"), Lang::Es);
+        assert_eq!(us, crate::prompts::kick_open_region(Lang::Es, r("us").unwrap()).unwrap());
+        assert!(us.contains("¿Hola?") && !us.contains("¿Sí? ¿Diga?"), "{us}");
+        let my = persona_kick_text(Lang::ZhTw, false, None, None, false, r("my"), Lang::ZhCn);
+        assert!(my.contains("照当地人") && !my.contains("照當地人"), "{my}");
+        // The setting's own place and language: as before; the assistant keeps its opening.
+        for (lang, code) in [(Lang::ZhTw, "tw"), (Lang::En, "us"), (Lang::Fr, "fr"), (Lang::De, "de")] {
+            for assistant in [false, true] {
+                assert_eq!(
+                    persona_kick_text(lang, assistant, None, None, false, r(code), lang),
+                    crate::prompts::kick_open_call(lang, assistant, None, false),
+                    "{lang:?} {assistant}"
+                );
+            }
+        }
+        assert_eq!(
+            persona_kick_text(Lang::ZhTw, true, None, None, false, r("my"), Lang::ZhCn),
+            crate::prompts::kick_open_call(Lang::ZhCn, true, None, false)
+        );
+        // An opening in another language stays in the setting's instructions.
+        assert_eq!(
+            persona_kick_text(Lang::ZhTw, false, Some(Lang::En), None, true, r("tw"), Lang::ZhTw),
+            crate::prompts::kick_open_call(Lang::ZhTw, false, Some(Lang::En), true)
+        );
+    }
+
+    /// Speech-to-text hints follow the region's code for the setting's language
+    /// where Gemini Live lists one (English in India, Spanish as es-US); Chinese
+    /// and every language in its own place keep theirs.
+    #[test]
+    fn the_callers_speech_hints_follow_the_regions_listed_code() {
+        use crate::locale::Lang;
+        let none = std::collections::BTreeMap::new();
+        for (number, sim, lang, code, first) in [
+            ("9812345678", "in", Lang::En, "91", "en-IN"),
+            ("5512345678", "mx", Lang::Es, "52", "es-US"),
+            ("2025550143", "us", Lang::En, "1", "en-US"),
+            ("0912345678", "tw", Lang::ZhTw, "886", "zh-TW"),
+            ("0612345678", "fr", Lang::Fr, "33", "fr-FR"),
+            ("030123456", "de", Lang::De, "49", "de-DE"),
+        ] {
+            let p = call_lang_plan(number, Some(sim), lang, code, &none);
+            let stt = p.caller_stt.unwrap_or_else(|| panic!("{sim}"));
+            assert_eq!(stt.first().copied(), Some(first), "{sim} {lang:?}");
+            assert!(stt.contains(&"en-US"), "{sim}");
+            assert!(stt.iter().all(|c| *c == "zh-TW" || bageo_packs::data::is_official_lang(c)), "{sim}: {stt:?}");
+        }
     }
 
     #[test]
@@ -16475,6 +16619,16 @@ mod tests {
         let retry = status_retry_kick_client_content("如果是快遞 稅金放在外送桌");
         assert!(retry.contains("補講現況"));
         assert!(retry.contains("如果是快遞 稅金放在外送桌"));
+        // The older flow's opening: Taiwan Mandarin in Taiwan only; in Malaysia
+        // or Hong Kong the way people there speak.
+        let r = |c: &str| crate::country_profile::Region::of_code(c);
+        let tw: Value = serde_json::from_str(&greets_kick_client_content_for("", r("tw"))).unwrap();
+        assert!(tw["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap().contains("台灣華語開場"));
+        for code in ["my", "hk-mo"] {
+            let k: Value = serde_json::from_str(&greets_kick_client_content_for("", r(code))).unwrap();
+            let text = k["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap();
+            assert!(!text.contains("台灣") && text.contains("照當地人講法的開場"), "{code}: {text}");
+        }
         assert!(output_covers_owner_status(
             "嗨我是AI助理。如果是快遞 稅金放在外送桌。還有要轉達的直接說。",
             "如果是快遞 稅金放在外送桌"
