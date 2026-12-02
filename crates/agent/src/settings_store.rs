@@ -3703,22 +3703,12 @@ pub fn blocklist_hit(_list: &[String], _caller: &str) -> bool {
     false
 }
 
-/// The country each language is mainly spoken in (ISO 3166 alpha-2): where a
-/// number without a country code is dialled when no SIM or setting says.
+/// The country a language stands for (ISO 3166 alpha-2): where a number
+/// without a country code is dialled when no SIM or setting says. The same
+/// table the voice uses, so dialling and speech agree (Spanish: Mexico,
+/// Portuguese: Brazil).
 fn language_country(lang: crate::locale::Lang) -> &'static str {
-    use crate::locale::Lang;
-    match lang {
-        Lang::ZhTw => "tw",
-        Lang::ZhCn => "cn",
-        Lang::En => "us",
-        Lang::Ext(e) => e.country(),
-        Lang::Ja => "jp",
-        Lang::Ko => "kr",
-        Lang::Es => "es",
-        Lang::Fr => "fr",
-        Lang::De => "de",
-        Lang::Pt => "pt",
-    }
+    crate::country_profile::lang_default_country(lang)
 }
 
 /// `public_url` as stored: only a web address (`http://` or `https://`) is
@@ -5631,10 +5621,10 @@ mod review_t4_tests {
             ("en", "1", "us"),
             ("ja", "81", "jp"),
             ("ko", "82", "kr"),
-            ("es", "34", "es"),
+            ("es", "52", "mx"),
             ("fr", "33", "fr"),
             ("de", "49", "de"),
-            ("pt", "351", "pt"),
+            ("pt", "55", "br"),
         ] {
             rt.language = lang.into();
             assert_eq!(rt.effective_country_code_with(&none), want, "{lang}");
@@ -5657,6 +5647,36 @@ mod review_t4_tests {
         assert_eq!(rt.effective_country_code_with(&["us".to_string()]), "49");
         rt.home_country.clear();
         assert_eq!(rt.effective_country_code_with(&["us".to_string()]), "44");
+    }
+
+    #[test]
+    fn a_set_home_country_beats_the_spoken_language_country() {
+        let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+        rt.country_code.clear();
+        let none: Vec<String> = Vec::new();
+        for (lang, home, want) in [("es", "es", "34"), ("pt", "pt", "351"), ("es", "mx", "52"), ("pt", "br", "55")] {
+            rt.language = lang.into();
+            rt.home_country = home.into();
+            assert_eq!(rt.effective_country_code_with(&none), want, "{lang}/{home}");
+        }
+    }
+
+    #[test]
+    fn only_spanish_and_portuguese_default_countries_follow_the_voice() {
+        use crate::locale::Lang;
+        for (lang, want) in [
+            (Lang::ZhTw, "tw"),
+            (Lang::ZhCn, "cn"),
+            (Lang::En, "us"),
+            (Lang::Ja, "jp"),
+            (Lang::Ko, "kr"),
+            (Lang::Es, "mx"),
+            (Lang::Fr, "fr"),
+            (Lang::De, "de"),
+            (Lang::Pt, "br"),
+        ] {
+            assert_eq!(language_country(lang), want);
+        }
     }
 
     #[test]
