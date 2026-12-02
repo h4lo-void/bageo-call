@@ -1538,7 +1538,7 @@ async fn packs_regions(State(state): State<CallsState>, headers: HeaderMap, Quer
                 "lang": r.lang,
                 "other_langs": r.other_langs,
                 "status": r.status,
-                "delivery": { "en": r.delivery.en, "zh": r.delivery.zh },
+                "delivery": { "en": r.delivery.en, "zh": r.delivery.zh, "zh_cn": crate::zh_convert::to_cn(&r.delivery.zh) },
             })
         })
         .collect();
@@ -1547,7 +1547,53 @@ async fn packs_regions(State(state): State<CallsState>, headers: HeaderMap, Quer
     } else {
         &crate::packs_store::builtin().bubbles
     };
+    let cmn: Vec<&str> = pack
+        .regions
+        .values()
+        .filter(|r| matches!(r.lang.split(['-', '_']).next().unwrap_or(""), "cmn" | "zh"))
+        .map(|r| r.code.as_str())
+        .collect();
+    let bubbles = bubbles_both_scripts(bubbles, &cmn);
     Json(json!({ "version": pack.version, "regions": regions, "bubbles": bubbles })).into_response()
+}
+
+/// The sample lines in both Chinese scripts, so the console never has to show
+/// Traditional lines to a Simplified reader (or the other way round).
+/// `cmn` lists the regions whose own lines are Chinese without a language key
+/// (Simplified for `cn`, Traditional for the others).
+fn bubbles_both_scripts(bubbles: &std::collections::BTreeMap<String, Value>, cmn: &[&str]) -> Value {
+    fn convert(v: &Value, f: fn(&str) -> String) -> Value {
+        match v {
+            Value::String(s) => Value::String(f(s)),
+            Value::Array(a) => Value::Array(a.iter().map(|x| convert(x, f)).collect()),
+            Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), convert(x, f))).collect()),
+            other => other.clone(),
+        }
+    }
+    let mut out = serde_json::Map::new();
+    for (code, entry) in bubbles {
+        let mut entry = entry.clone();
+        if let Value::Object(o) = &mut entry {
+            if o.contains_key("p") || o.contains_key("a") {
+                if cmn.contains(&code.as_str()) {
+                    let own = Value::Object(std::mem::take(o));
+                    let (cn, tw) = if code == "cn" {
+                        (own.clone(), convert(&own, crate::zh_convert::to_tw))
+                    } else {
+                        (convert(&own, crate::zh_convert::to_cn), own.clone())
+                    };
+                    o.insert("zh-CN".into(), cn);
+                    o.insert("zh-TW".into(), tw);
+                }
+            } else if let (Some(tw), false) = (o.get("zh-TW").cloned(), o.contains_key("zh-CN")) {
+                o.insert("zh-CN".into(), convert(&tw, crate::zh_convert::to_cn));
+            } else if let (Some(cn), false) = (o.get("zh-CN").cloned(), o.contains_key("zh-TW")) {
+                o.insert("zh-TW".into(), convert(&cn, crate::zh_convert::to_tw));
+            }
+        }
+        out.insert(code.clone(), entry);
+    }
+    Value::Object(out)
 }
 
 /// The console's address as other devices open it (empty: this computer only).
@@ -6124,8 +6170,16 @@ pub(crate) mod tests {
             }
             assert!(r["lang"].as_str().is_some_and(|s| !s.is_empty()), "{code}: lang");
             assert!(r["status"].as_str().is_some_and(|s| !s.is_empty()), "{code}: status");
-            for key in ["en", "zh"] {
+            for key in ["en", "zh", "zh_cn"] {
                 assert!(r["delivery"][key].as_str().is_some_and(|s| !s.is_empty()), "{code}: delivery.{key}");
+            }
+        }
+        let bubbles = got["bubbles"].as_object().expect("bubbles is a map");
+        for code in ["tw", "cn", "hk-mo"] {
+            if let Some(b) = bubbles.get(code) {
+                for script in ["zh-CN", "zh-TW"] {
+                    assert!(b[script]["p"].is_array() && b[script]["a"].is_array(), "{code}: bubbles.{script}");
+                }
             }
         }
         let tw = regions.iter().find(|r| r["code"] == json!("tw")).expect("the pack has tw");
