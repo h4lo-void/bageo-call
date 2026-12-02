@@ -229,10 +229,16 @@ fn slim_block(block: &str, script: &str) -> Option<String> {
 pub fn slim_stall_prompt(prompt: &str, typology: &str) -> (String, Option<Lang>) {
     let family = Family::of(typology);
     for lang in crate::locale::ALL {
-        let block = crate::prompts::pack(lang).stall_block.as_str();
-        if block.trim().is_empty() || !prompt.contains(block) {
+        let own = crate::prompts::pack(lang).stall_block.as_str();
+        if own.trim().is_empty() {
             continue;
         }
+        // In another place than the one the language's prompts are written for,
+        // the block came with that place's words swapped ([crate::prompts::scope_to_region]).
+        let away = crate::prompts::away_text(own, lang);
+        let Some(block) = [own, away.as_str()].into_iter().find(|b| prompt.contains(*b)) else {
+            continue;
+        };
         if !lang.is_zh() {
             return (prompt.replacen(block, &compact_block(lang, family), 1), Some(lang));
         }
@@ -876,6 +882,44 @@ mod tests {
     }
 
     const STALL_ADDITION_BUDGET: usize = 3_100;
+
+    /// A stalled call in another place than the one its Chinese prompts are
+    /// written for (Singapore, Malaysia, Hong Kong) comes with the stalling
+    /// block's place words swapped: the block is still found and the call's
+    /// script still goes in, as in Taiwan and on the mainland.
+    #[test]
+    fn a_stall_prompt_said_another_places_way_still_takes_its_script() {
+        use crate::country_profile::Region;
+        for (lang, code) in [
+            (Lang::ZhCn, "sg"),
+            (Lang::ZhCn, "my"),
+            (Lang::ZhTw, "sg"),
+            (Lang::ZhTw, "my"),
+            (Lang::ZhTw, "hk-mo"),
+            (Lang::ZhTw, "tw"),
+            (Lang::ZhCn, "cn"),
+        ] {
+            let c = crate::prompts::Ctx { lang, auto_language: false, ..english_stall_ctx() };
+            let region = Region::of_code(code);
+            let scope = crate::prompts::Scope { region, stall: true, owner: "Sam", ..Default::default() };
+            let p = crate::prompts::scope_to_region(&crate::prompts::build(&c), lang, scope);
+            let away = !crate::country_profile::is_home(region.unwrap(), lang);
+            assert_eq!(p.contains(crate::prompts::pack(lang).stall_block.as_str()), !away, "{lang:?} {code}");
+            for typology in ["investment_group_scam", "fake_official", "fake_debt_collection"] {
+                let (slim, found) = slim_stall_prompt(&p, typology);
+                assert_eq!(found, Some(lang), "{lang:?} {code} {typology}");
+                let own = script(Family::of(typology), lang).unwrap();
+                assert!(slim.contains(&own), "{lang:?} {code} {typology}");
+                assert!(!slim.contains("可以用的招") && !slim.contains("可以聊的方向"), "{lang:?} {code} {typology}");
+                assert!(slim.chars().count() < p.chars().count(), "{lang:?} {code} {typology}");
+                if away {
+                    for w in ["健保局", "網拍", "网拍", "加 LINE、", "管理室，", "物业，", "物業，"] {
+                        assert!(!slim.contains(w), "{lang:?} {code} {typology}: {w}");
+                    }
+                }
+            }
+        }
+    }
 
     fn english_stall_ctx() -> crate::prompts::Ctx<'static> {
         crate::prompts::Ctx {
