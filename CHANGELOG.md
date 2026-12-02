@@ -1,3 +1,9 @@
+# Bageo v2.4.3
+
+- **Calls and the console follow each region's own wording.** Greetings, the SIM region, the reject voice, summaries and amounts in a call follow the local way of speaking. Console examples and hints no longer show another language or region. All 90 bird illustrations are built in. Spanish and Portuguese with no country set now default to Mexico and Brazil to match the speech. Companion chat in Singapore, Malaysia and nearby no longer uses Taiwan wording.
+- **通話和控制台都照各地區自己的講法。** 通話的開場詞、手機卡地區、拒接語音、摘要和金額照當地說法；控制台的例句與提示不再顯示別的語言或地區。90 區小鳥插圖全部內建。西語、葡語沒設國家時，預設墨西哥、巴西，跟講話一致。新加坡、馬來西亞等地的陪聊不再用台灣說法。
+- **通话和控制台都照各地区自己的讲法。** 通话的开场词、手机卡地区、拒接语音、摘要和金额照当地说法；控制台的例句与提示不再显示别的语言或地区。90 区小鸟插图全部内建。西语、葡语没设国家时，默认墨西哥、巴西，跟讲话一致。新加坡、马来西亚等地的陪聊不再用台湾说法。
+
 # Bageo v2.4.2
 
 - **Fake police and bank calls are caught in every language.** A caller who claims to be the police, a bank or another office and asks you to move money, hand over cash or cards, give a code, switch to a chat app or keep it secret is treated as a scam, whatever the story or language. Fewer everyday calls are mistaken for scams.
