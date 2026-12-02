@@ -39,7 +39,7 @@
 //! the second try waits only for what is left. A try that never answers is not
 //! asked again.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -289,9 +289,16 @@ fn fenced_dialogue(dialogue: &str) -> String {
 /// ordinary call it is mistaken for: a call no keyword flagged gets no details
 /// in its request, and is judged against these.
 fn system_instruction() -> &'static str {
-    static TEXT: OnceLock<String> = OnceLock::new();
-    TEXT.get_or_init(|| {
-        let db = crate::scam_db::db();
+    // Built once per version of the scam database, so an installed update is in
+    // the next request; each kept until Bageo restarts, like the databases.
+    static TEXTS: Mutex<Vec<(u64, &'static str)>> = Mutex::new(Vec::new());
+    let scams = crate::scam_db::current_scams();
+    let mut texts = TEXTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&(_, text)) = texts.iter().find(|(v, _)| *v == scams.version) {
+        return text;
+    }
+    let text = {
+        let db = &scams.db;
         let mut s = format!("{SYSTEM_PROMPT}\n\n{ANSWER_RULES}\n\n{EN_STALL_REVIEW_TYPES_HEADER}\n");
         for t in &db.typologies {
             let bang = if t.hard { "!" } else { "" };
@@ -302,7 +309,10 @@ fn system_instruction() -> &'static str {
             s.push('\n');
         }
         s.trim_end().to_string()
-    })
+    };
+    let text: &'static str = Box::leak(text.into_boxed_str());
+    texts.push((scams.version, text));
+    text
 }
 
 /// One client for the life of the agent, its connections kept open between
@@ -2101,6 +2111,26 @@ mod tests {
         let user = body["contents"][0]["parts"][0]["text"].as_str().unwrap();
         assert!(!user.contains("小心詐騙"), "{user}");
         assert!(user.contains("Caller: 喂，請問王先生在嗎"), "{user}");
+    }
+
+    /// An installed scam database update is in the next request's instruction,
+    /// not only after a restart.
+    #[test]
+    fn the_instruction_follows_the_scam_database_version() {
+        let line = |name: &str| format!("- fake_official (scam!): {name}");
+        let old = crate::scam_db::typology("fake_official").unwrap().name(crate::locale::Lang::En).to_string();
+        assert!(system_instruction().contains(&line(&old)));
+        let new = "Fake police who want cash handed to a courier (update)";
+        crate::scam_db::use_changed_builtin_for_test(crate::scam_db::current_version() + 1_000_000, |db| {
+            let t = db.typologies.iter_mut().find(|t| t.id == "fake_official").unwrap();
+            t.names.insert("en".to_string(), new.to_string());
+        });
+        let body = request_body_for("Caller: Hello, this is the police.", &[], &CallerContext::default(), Purpose::Content, true);
+        let system = body["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+        assert!(system.contains(&line(new)), "{system}");
+        assert!(!system.contains(&line(&old)), "{system}");
+        assert_eq!(system_instruction(), system);
+        assert!(std::ptr::eq(system_instruction(), system_instruction()), "built once for the new version");
     }
 
     #[test]
