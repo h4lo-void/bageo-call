@@ -1262,6 +1262,16 @@ pub(crate) fn install_file(staged: &Path, want: u64) -> Result<u64, Vec<bageo_pa
     res
 }
 
+/// Puts a copy of the built-in database, as `version` and changed by `change`,
+/// in use on this test's thread, as an installed update would be.
+#[cfg(test)]
+pub(crate) fn use_changed_builtin_for_test(version: u64, change: impl FnOnce(&mut ScamDb)) {
+    let mut s = parse_scam_bundle(BUILTIN_GZ).expect("built-in scams gz");
+    s.version = version;
+    change(&mut s.db);
+    set_current_scams(Box::leak(Box::new(s)));
+}
+
 pub fn restore_builtin() -> std::io::Result<()> {
     let _guard = SCAM_INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = crate::packs_store::installed_dir().join(SCAMS_FILE_NAME);

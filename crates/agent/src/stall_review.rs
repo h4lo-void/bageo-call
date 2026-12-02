@@ -39,7 +39,7 @@
 //! the second try waits only for what is left. A try that never answers is not
 //! asked again.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -285,18 +285,34 @@ fn fenced_dialogue(dialogue: &str) -> String {
 }
 
 /// The full instruction: the rules, then every kind of call in the database by
-/// id and name (built once; the same text on every request).
+/// id and name, each kind of scam with what its caller says and wants and the
+/// ordinary call it is mistaken for: a call no keyword flagged gets no details
+/// in its request, and is judged against these.
 fn system_instruction() -> &'static str {
-    static TEXT: OnceLock<String> = OnceLock::new();
-    TEXT.get_or_init(|| {
-        let db = crate::scam_db::db();
+    // Built once per version of the scam database, so an installed update is in
+    // the next request; each kept until Bageo restarts, like the databases.
+    static TEXTS: Mutex<Vec<(u64, &'static str)>> = Mutex::new(Vec::new());
+    let scams = crate::scam_db::current_scams();
+    let mut texts = TEXTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&(_, text)) = texts.iter().find(|(v, _)| *v == scams.version) {
+        return text;
+    }
+    let text = {
+        let db = &scams.db;
         let mut s = format!("{SYSTEM_PROMPT}\n\n{ANSWER_RULES}\n\n{EN_STALL_REVIEW_TYPES_HEADER}\n");
         for t in &db.typologies {
             let bang = if t.hard { "!" } else { "" };
-            s.push_str(&format!("- {} ({}{bang}): {}\n", t.id, t.category.as_str(), t.name(crate::locale::Lang::En)));
+            s.push_str(&format!("- {} ({}{bang}): {}", t.id, t.category.as_str(), t.name(crate::locale::Lang::En)));
+            if t.category == crate::scam_db::Category::Scam {
+                s.push_str(&format!(" — {} Ordinary: {}", t.signals.trim(), t.legit.trim()));
+            }
+            s.push('\n');
         }
         s.trim_end().to_string()
-    })
+    };
+    let text: &'static str = Box::leak(text.into_boxed_str());
+    texts.push((scams.version, text));
+    text
 }
 
 /// One client for the life of the agent, its connections kept open between
@@ -1232,6 +1248,9 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    /// The whole instruction stays small enough for a quick answer.
+    const MAX_INSTRUCTION_CHARS: usize = 19_000;
+
     #[test]
     fn turkish_menus_put_the_key_before_the_verb() {
         for text in [
@@ -1458,7 +1477,7 @@ mod tests {
             assert!(!user.contains(EN_STALL_REVIEW_PURPOSE_LINE_1.get().trim()), "{user}");
             assert!(body["generationConfig"]["responseSchema"]["properties"]["scenario"].is_object());
         }
-        assert!(system_instruction().chars().count() < 9000);
+        assert!(system_instruction().chars().count() < MAX_INSTRUCTION_CHARS);
     }
 
     #[test]
@@ -1472,6 +1491,39 @@ mod tests {
         let user = body["contents"][0]["parts"][0]["text"].as_str().unwrap();
         assert!(user.contains("Regional scam patterns:") && user.contains("[ES -> fake_utility]"), "{user}");
         assert!(user.chars().count() < MAX_DIALOGUE_CHARS + 200, "{}", user.chars().count());
+    }
+
+    /// A call no keyword flagged names no kinds of call in its request: the
+    /// instruction carries what each scam's caller says and the ordinary call it
+    /// is mistaken for (a sales kind only its name), so the look has them anyway.
+    #[test]
+    fn a_request_without_keywords_still_has_each_scams_signals_and_look_alike() {
+        let ctx = CallerContext { number: "+12025550143".into(), ..CallerContext::default() };
+        let official = crate::scam_db::typology("fake_official").unwrap();
+        let line = format!(
+            "- fake_official (scam!): {} — {} Ordinary: {}\n",
+            official.name(crate::locale::Lang::En),
+            official.signals.trim(),
+            official.legit.trim()
+        );
+        for dialogue in [
+            "對方：警察局這邊通知你，為了保護你的錢，請你去提款機操作一下",
+            "Caller: This is your bank's fraud team, please transfer your savings to a new protected account.",
+            "Caller: Le habla la Guardia Civil. Tiene una multa y debe pagarla ahora con tarjetas regalo.",
+            "Caller: 警視庁の者です。この捜査は極秘なので、ご家族にも話さないでください。",
+            "Caller: Ben Cumhuriyet Savcısı. Paranızı korumak için güvenli hesaba aktarmanız gerekiyor.",
+        ] {
+            let body = request_body_for(dialogue, &[], &ctx, Purpose::Content, true);
+            let user = body["contents"][0]["parts"][0]["text"].as_str().unwrap();
+            assert!(!user.contains("Types they point to"), "{user}");
+            let system = body["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+            assert!(system.contains(&line), "{system}");
+        }
+        let system = system_instruction();
+        let sales = crate::scam_db::typology("insurance_sales").unwrap();
+        assert!(system.contains(&format!("- insurance_sales (sales): {}\n", sales.name(crate::locale::Lang::En))), "{system}");
+        assert!(!system.contains(sales.legit.trim()), "{system}");
+        assert!(system.chars().count() < MAX_INSTRUCTION_CHARS, "{}", system.chars().count());
     }
 
     /// The real card desk was kept talking (2026-11-14): its opening line
@@ -1492,6 +1544,20 @@ mod tests {
         assert!(p.contains("Asking for a password, a one-time code, a PIN or ATM steps is scam_or_sales"), "{p}");
         assert!(p.ends_with("If the caller has said what they want and you are still unsure, answer scam_or_sales."), "{p}");
         assert!(!p.contains("\nIf you are unsure, answer scam_or_sales."), "{p}");
+    }
+
+    /// A caller who claims an authority or an institution and asks the owner to
+    /// move money, give a code, go on in a chat app or tell nobody is a scam in
+    /// every language, whatever reason they give; the owner's own bill paid the
+    /// usual way is not.
+    #[test]
+    fn an_authority_asking_for_money_is_a_scam_in_every_language() {
+        let p = SYSTEM_PROMPT.get();
+        assert!(p.contains("One test holds in every language and country"), "{p}");
+        assert!(p.contains("Both together are scam_or_sales with high confidence, whatever reason is given"), "{p}");
+        assert!(p.contains("cash, bank cards or gold given to an officer or courier, bail, a fine or a fee, gift cards, crypto"), "{p}");
+        assert!(p.contains("(counter, official app, cash on delivery) is not such a demand"), "{p}");
+        assert!(p.ends_with("If the caller has said what they want and you are still unsure, answer scam_or_sales."), "{p}");
     }
 
     /// A one-request-per-connection HTTP server: answers each request in turn
@@ -2036,8 +2102,7 @@ mod tests {
         assert!(system.starts_with(SYSTEM_PROMPT.get()), "the rules come first");
         assert!(system.contains("- fake_official (scam!): ") && system.contains("- insurance_sales (sales): Insurance sales"), "{system}");
         assert!(system.contains("A low-confidence scam_or_sales changes nothing yet"), "{system}");
-        // The whole instruction stays small enough for a 1.5 s answer.
-        assert!(system.chars().count() < 9000, "{}", system.chars().count());
+        assert!(system.chars().count() < MAX_INSTRUCTION_CHARS, "{}", system.chars().count());
     }
 
     #[test]
@@ -2046,6 +2111,26 @@ mod tests {
         let user = body["contents"][0]["parts"][0]["text"].as_str().unwrap();
         assert!(!user.contains("小心詐騙"), "{user}");
         assert!(user.contains("Caller: 喂，請問王先生在嗎"), "{user}");
+    }
+
+    /// An installed scam database update is in the next request's instruction,
+    /// not only after a restart.
+    #[test]
+    fn the_instruction_follows_the_scam_database_version() {
+        let line = |name: &str| format!("- fake_official (scam!): {name}");
+        let old = crate::scam_db::typology("fake_official").unwrap().name(crate::locale::Lang::En).to_string();
+        assert!(system_instruction().contains(&line(&old)));
+        let new = "Fake police who want cash handed to a courier (update)";
+        crate::scam_db::use_changed_builtin_for_test(crate::scam_db::current_version() + 1_000_000, |db| {
+            let t = db.typologies.iter_mut().find(|t| t.id == "fake_official").unwrap();
+            t.names.insert("en".to_string(), new.to_string());
+        });
+        let body = request_body_for("Caller: Hello, this is the police.", &[], &CallerContext::default(), Purpose::Content, true);
+        let system = body["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+        assert!(system.contains(&line(new)), "{system}");
+        assert!(!system.contains(&line(&old)), "{system}");
+        assert_eq!(system_instruction(), system);
+        assert!(std::ptr::eq(system_instruction(), system_instruction()), "built once for the new version");
     }
 
     #[test]
@@ -2103,7 +2188,7 @@ mod tests {
         assert!(sys.contains("- marketplace_escrow_scam (scam!): "), "{sys}");
         assert!(sys.contains("- debt_collection_harassment (scam): "), "{sys}");
         assert!(sys.contains("- harassment_intimidation (scam): "), "{sys}");
-        assert!(sys.chars().count() < 9000, "{}", sys.chars().count());
+        assert!(sys.chars().count() < MAX_INSTRUCTION_CHARS, "{}", sys.chars().count());
     }
 }
 
