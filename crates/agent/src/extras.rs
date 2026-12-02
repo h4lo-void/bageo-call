@@ -17,10 +17,13 @@
 //!   ([crate::locales_store::MAX_NEW_BYTES]).
 //! - Region drawings: each at most 64 KiB, 800 SVG nodes, depth 6
 //!   ([bageo_packs::extras::check_art]), checked one by one when a pack is
-//!   read; a bad one is left out and the language still installs. Deleting a
-//!   language takes its drawings with it. Regions whose main language is a
-//!   core language have no pack: their drawings are built in
-//!   ([bageo_packs::extras::ART_BUNDLE_FILE]). Both are served public at
+//!   read; a bad one is left out and the language still installs. The
+//!   drawings of every region in bageo-packs `art/` are built in
+//!   ([bageo_packs::extras::ART_BUNDLE_FILE]; tw is drawn into the page), so
+//!   no region needs a pack to show its drawing. A language pack still
+//!   carries its own regions' drawings, for older Bageo versions and for
+//!   regions added later that are not built in yet. Deleting a language
+//!   takes its pack's drawings with it and leaves the built-in ones. Both are served public at
 //!   `/calls/extras/art/` with `X-Content-Type-Options: nosniff`; serving
 //!   never triggers a download. Bageo no longer downloads drawings one by one.
 

@@ -17,7 +17,7 @@
 //!   short list of elements, attributes and colours and refuses the whole
 //!   file on the first thing outside it. Still built and listed for Bageo
 //!   versions that download drawings one by one; newer ones take them from
-//!   the language files.
+//!   the built-in file (bageo-art.json.gz) or the language files.
 //!
 //! An art file is {"format":1,"region","version","look","draw"}.
 //! look is {"bow":bool,"print":name,"pal":{o1…:colour},"scenes":[[sky,[prop names]]]}.
