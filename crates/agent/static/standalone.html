@@ -5224,21 +5224,21 @@ function countryName(cc) {
   } catch (_) { return code; }
 }
 const LANG_COUNTRIES = {
-  "zh-TW": ["tw", "hk", "mo", "sg", "my"], "zh-CN": ["cn", "sg", "my"],
-  en: ["us", "gb", "ca", "au", "nz", "sg", "ie", "in", "ph", "za", "my", "hk", "pk", "ke", "tz", "mo"],
+  "zh-TW": ["tw", "hk", "mo", "sg", "my", "cn"], "zh-CN": ["cn", "sg", "my"],
+  en: ["us", "gb", "ca", "au", "nz", "sg", "ie", "in", "ph", "za", "my", "hk", "pk", "ke", "tz", "mo", "ae", "sa", "qa", "kw", "bh", "om", "bt", "lk", "kh", "mv", "mt", "mu", "sc", "bw", "na", "ls", "sz", "zm", "zw", "mw", "ng", "gh", "sl", "lr", "gm", "ug", "rw", "ss", "pg", "fj", "sb", "vu", "ws", "to", "ki", "fm", "mh", "pw", "nr", "tv", "jm", "bb", "bs", "tt", "gd", "lc", "vc", "dm", "kn", "ag", "bz", "gy"],
   ja: ["jp"], ko: ["kr"],
-  es: ["mx", "es", "us", "ar", "co", "cl", "pe", "uy", "ve", "ec", "gt", "cu", "bo", "do", "hn", "py", "sv", "ni", "cr", "pa", "pr", "ad"],
-  fr: ["fr", "ca", "be", "ch", "lu", "mc", "ht", "ma", "dz", "tn", "mg"],
-  de: ["de", "at", "ch", "li", "be", "lu"], pt: ["br", "pt"],
-  ar: ["eg", "sa", "ae", "qa", "kw", "bh", "om", "jo", "lb", "iq", "ma", "dz", "tn", "ly", "ps", "sy", "sd", "ye"],
-  ru: ["ru", "kz", "by", "kg"], it: ["it", "ch", "sm", "va"], nl: ["nl", "be"], pl: ["pl"], th: ["th"], tr: ["tr"], vi: ["vn"],
-  ro: ["ro", "md"], uk: ["ua"], bn: ["bd", "in"], id: ["id"], ms: ["my", "sg"], hi: ["in"], mr: ["in"], ta: ["in", "lk", "sg", "my"],
+  es: ["mx", "es", "us", "ar", "co", "cl", "pe", "uy", "ve", "ec", "gt", "cu", "bo", "do", "hn", "py", "sv", "ni", "cr", "pa", "pr", "ad", "gq"],
+  fr: ["fr", "ca", "be", "ch", "lu", "mc", "ht", "ma", "dz", "tn", "mg", "sn", "ci", "bf", "ml", "ne", "tg", "bj", "gn", "cd", "cg", "cm", "ga", "cf", "td", "bi", "gq", "mu", "sc", "km", "mr", "rw"],
+  de: ["de", "at", "ch", "li", "be", "lu"], pt: ["br", "pt", "tl", "ao", "mz", "gw", "cv", "st"],
+  ar: ["eg", "sa", "ae", "qa", "kw", "bh", "om", "jo", "lb", "iq", "ma", "dz", "tn", "ly", "ps", "sy", "sd", "ye", "il", "mr", "km", "so", "dj"],
+  ru: ["ru", "kz", "by", "kg", "il", "ee", "lv", "ua", "uz", "tj", "tm"], it: ["it", "ch", "sm", "va"], nl: ["nl", "be", "aw", "cw", "bq"], pl: ["pl"], th: ["th"], tr: ["tr", "cy"], vi: ["vn"],
+  ro: ["ro", "md"], uk: ["ua"], bn: ["bd", "in"], id: ["id"], ms: ["my", "sg", "bn"], hi: ["in", "fj"], mr: ["in"], ta: ["in", "lk", "sg", "my"],
   te: ["in"], gu: ["in"], kn: ["in"], kok: ["in"], mai: ["in"], ml: ["in"], or: ["in"], pa: ["in", "pk"], ur: ["pk", "in"],
-  sd: ["pk", "in"], fa: ["ir", "af"], ps: ["af", "pk"], af: ["za"], sq: ["al", "xk"], am: ["et"], hy: ["am"], az: ["az"],
+  sd: ["pk", "in"], fa: ["ir", "af"], ps: ["af", "pk"], af: ["za"], sq: ["al", "xk", "mk"], am: ["et"], hy: ["am"], az: ["az", "ir"],
   eu: ["es"], be: ["by"], bg: ["bg"], my: ["mm"], ca: ["es", "ad"], ceb: ["ph"], fil: ["ph"], hr: ["hr"], cs: ["cz"],
   da: ["dk"], et: ["ee"], fi: ["fi"], gl: ["es"], ka: ["ge"], el: ["gr", "cy"], ht: ["ht"], he: ["il"], hu: ["hu"],
   is: ["is"], jv: ["id"], lo: ["la"], la: ["va", "it"], lv: ["lv"], lt: ["lt"], lb: ["lu"], mk: ["mk"], mg: ["mg"],
-  mn: ["mn"], ne: ["np"], nb: ["no"], nn: ["no"], sr: ["rs", "ba", "me"], si: ["lk"], sk: ["sk"], sl: ["si"], sw: ["ke", "tz"], sv: ["se", "fi"],
+  mn: ["mn"], ne: ["np"], nb: ["no"], nn: ["no"], sr: ["rs", "ba", "me"], si: ["lk"], sk: ["sk"], sl: ["si"], sw: ["ke", "tz", "cd", "ug", "rw"], sv: ["se", "fi"],
 };
 let packRegions = null;
 let packAsked = false;
@@ -5393,16 +5393,29 @@ function tsRegion() {
   return "default";
 }
 function tsSkyNow() { const hr = new Date().getHours(); return hr >= 6 && hr < 17 ? "day" : hr >= 17 && hr < 19 ? "dusk" : "night"; }
-function tsSampleLine(rCode, level, asMe, callLang) {
-  let entry = TS_LINES[rCode] || TS_LINES["default"];
-  if (!entry) return "";
-  if (!Array.isArray(entry) && typeof entry === "object" && !Array.isArray(entry.p) && !Array.isArray(entry.a)) {
-    const cl = String(callLang || "").trim();
-    const base = cl.toLowerCase().split(/[-_]/)[0];
-    entry = entry[cl] || entry[base] || (base === "zh" && (entry["zh-TW"] || entry["zh-CN"])) || Object.values(entry)[0];
+const tsLangBase = (l) => {
+  const b = String(l || "").toLowerCase().split(/[-_]/)[0];
+  return b === "tl" ? "fil" : b === "no" ? "nb" : b === "cmn" ? "zh" : b === "iw" ? "he" : b === "in" ? "id" : b;
+};
+// The lines of one region in the call language, or null: never another language.
+function tsPickLang(entry, rCode, callLang) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const cl = String(callLang || "").trim();
+  const base = tsLangBase(cl);
+  if (Array.isArray(entry.p) || Array.isArray(entry.a)) {
+    const reg = (packRegions || []).find((x) => x.code === rCode);
+    const own = rCode === "default" ? "en" : reg ? tsLangBase(reg.lang) : "";
+    return own && own === base ? entry : null;
   }
-  if (!Array.isArray(entry) && typeof entry === "object") entry = (asMe ? entry.p : entry.a) || entry.p || entry.a || Object.values(entry)[0];
-  return Array.isArray(entry) ? String(entry[level - 1] || entry[2] || "") : "";
+  const keys = Object.keys(entry);
+  const hit = keys.find((k) => k.toLowerCase() === cl.toLowerCase())
+    || (base === "zh" ? (cl.toLowerCase() === "zh" ? keys.find((k) => tsLangBase(k) === "zh") : null) : keys.find((k) => tsLangBase(k) === base));
+  return hit ? entry[hit] : null;
+}
+function tsSampleLine(rCode, level, asMe, callLang) {
+  const entry = tsPickLang(TS_LINES[rCode], rCode, callLang) || tsPickLang(TS_LINES["default"], "default", callLang);
+  const lines = entry && ((asMe ? entry.p : entry.a) || entry.p || entry.a);
+  return Array.isArray(lines) ? String(lines[level - 1] || lines[2] || "") : "";
 }
 const tsLevel = () => { const n = Math.round(Number($("f-talk_style_level").value)); return n >= 1 && n <= 5 ? n : 3; };
 function pickedStyle() {
@@ -5553,9 +5566,9 @@ for (const id of ["f-about_say", "f-about_avoid"]) {
 }
 function renderAboutHints() {
   const r = regionOfCountry(homeCountryNow()) || (packRegions || []).find((x) => x.code === "default");
-  let d = r && r.delivery ? String((lang === "en" ? r.delivery.en : lang.startsWith("zh") ? r.delivery.zh : "") || "") : "";
-  // A Chinese example with another script or English words in it ("porch") reads as a mistake.
-  if (lang.startsWith("zh") && (/[^\u0000-\u024F\u2000-\u206F\u3000-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]/.test(d) || /[A-Za-z]{2,}/.test(d))) d = "";
+  let d = r && r.delivery ? String((lang === "en" ? r.delivery.en : lang === "zh-CN" ? (r.delivery.zh_cn || r.delivery.zh) : lang.startsWith("zh") ? r.delivery.zh : "") || "") : "";
+  // Local words in Latin letters ("porch", "Packstation") are fine; another script is not.
+  if (lang.startsWith("zh") && /[^\u0000-\u024F\u2000-\u206F\u3000-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]/.test(d)) d = "";
   $("f-about_parcel").placeholder = d ? t("ab_parcel_ph", { x: d }) : t("ab_parcel_ph0");
   abSyncBox($("f-about_say"));
   abSyncBox($("f-about_avoid"));
@@ -6665,6 +6678,7 @@ function vpName(p, inLang) {
 function vpIsBundled(p) {
   return !!(p && (p.bundled || (p.lang === "en" && (!p.region || p.region === "us" || p.region === "default"))));
 }
+const VP_LANG_HOME = { en: "us", es: "latam", "zh-TW": "tw", "zh-CN": "cn", zh: "tw", fr: "fr", de: "de", pt: "br", nl: "nl", ru: "ru", ar: "eg" };
 function vpPackFor(l, preferCountry) {
   const raw = String(l || "").trim();
   if (!raw) return null;
@@ -6676,8 +6690,9 @@ function vpPackFor(l, preferCountry) {
   if (!packs.length) return null;
   const prefReg = preferCountry ? regionOfCountry(String(preferCountry).toLowerCase()) : null;
   const prefCode = prefReg ? prefReg.code : String(preferCountry || "").toLowerCase();
-  const def = code === "en" ? packs.find((p) => p.region === "us") : code === "es" ? packs.find((p) => p.region === "es") : null;
-  const match = (prefCode && packs.find((p) => p.region === prefCode)) || packs.find((p) => !p.region) || def || packs[0];
+  const def = VP_LANG_HOME[code] || VP_LANG_HOME[norm];
+  const match = (prefCode && packs.find((p) => p.region === prefCode)) || packs.find((p) => !p.region)
+    || (def && packs.find((p) => p.region === def)) || packs[0];
   return match && !match.downloaded && !vpIsBundled(match) ? match : null;
 }
 let vpManualOffer = null;

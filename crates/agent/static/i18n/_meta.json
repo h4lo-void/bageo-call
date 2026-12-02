@@ -114,7 +114,7 @@
     ]
   },
   "ab_parcel_ph0": {
-    "where": "the About you section. English: e.g. Leave it at the front desk",
+    "where": "the About you section, under the parcel field when the country has no example of its own. Keep it neutral, not tied to one country. English: e.g. Leave it at the front desk",
     "who": "the owner",
     "placeholders": []
   },

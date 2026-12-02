@@ -1294,7 +1294,7 @@
     "ab_ask_urgency": "急ぎかどうか",
     "ab_parcel": "荷物や出前の置き場所",
     "ab_parcel_ph": "例：{x}",
-    "ab_parcel_ph0": "例：宅配ボックスに入れてください",
+    "ab_parcel_ph0": "例：受付に預けてください",
     "ab_extra": "ほかに AI に知っておいてほしいこと",
     "adv_opts": "詳細設定",
     "lang_unreviewed": "（ネイティブ確認待ち）",
