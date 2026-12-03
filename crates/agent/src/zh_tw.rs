@@ -59,7 +59,7 @@ pub fn for_reading(text: &str) -> String {
 
 /// Kanji only Japanese writes this way (neither Simplified nor Traditional
 /// Chinese): 「駅」「営業」「斉藤」「沢田」.
-const JAPANESE_ONLY: &str = "駅営沢斉広図売読険円気様辺変鉄県関対応発総済桜薬楽転伝帰単権検験経続実価処拡雑剣恵黒渋塩銭戦歳歴継覚観譲豊頼顔駆騒齢霊絵栄蔵縄両亜悪圧囲穏仮帯";
+use crate::core_pack::words::zh_tw::JAPANESE_ONLY;
 
 /// Written the same in Simplified Chinese and in Japanese, another way in
 /// Traditional Chinese: 「失礼」「番号」「会社」 alone may be either.
@@ -69,7 +69,7 @@ const JAPANESE_ONLY: &str = "駅営沢斉広図売読険円気様辺変鉄県関
 /// (the call record, summaries and notifications go through [`for_reading`]),
 /// so 「手机」 still reads 「手機」 in everything the owner keeps. A fragment with
 /// another Simplified-only character in it (「手机没电」) is converted at once.
-const SHARED_WITH_JAPANESE: &str = "会号礼体国学声区当写旧万与乱争党画担胆恋双参来麦点断辞献尽属数楼状将条窃誉宝灯炉虫励践浅残径茎痴届内携医寝盗湿机";
+use crate::core_pack::words::zh_tw::SHARED_WITH_JAPANESE;
 
 /// One line as the zh-TW owner reads it. `fragment`: the line may be a piece of
 /// one still coming in, so Chinese that reads the same in Japanese waits.
@@ -144,6 +144,35 @@ pub fn norm(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod kept {
+        pub(super) const JAPANESE_ONLY: &str = "駅営沢斉広図売読険円気様辺変鉄県関対応発総済桜薬楽転伝帰単権検験経続実価処拡雑剣恵黒渋塩銭戦歳歴継覚観譲豊頼顔駆騒齢霊絵栄蔵縄両亜悪圧囲穏仮帯";
+        pub(super) const SHARED_WITH_JAPANESE: &str = "会号礼体国学声区当写旧万与乱争党画担胆恋双参来麦点断辞献尽属数楼状将条窃誉宝灯炉虫励践浅残径茎痴届内携医寝盗湿机";
+    }
+
+    fn same_str(got: &str, old: &str) {
+        assert_eq!(got.as_bytes(), old.as_bytes());
+    }
+    /// The pack reads the same bytes as the constants it replaced, kept here.
+    #[test]
+    fn the_pack_reads_the_old_word_lists() {
+        same_str(*JAPANESE_ONLY, kept::JAPANESE_ONLY);
+        same_str(*SHARED_WITH_JAPANESE, kept::SHARED_WITH_JAPANESE);
+        let bytes = std::fs::read(crate::core_pack::export::words_dir().join("zh_tw.json")).unwrap();
+        assert!(!bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "no byte-order mark");
+        assert!(!bytes.contains(&b'\r'), "lf line ends");
+        let file = String::from_utf8(bytes).unwrap();
+        assert!(file.ends_with('\n'));
+        let lists: std::collections::BTreeMap<String, serde_json::Value> =
+            serde_json::from_str(&file).unwrap();
+        let mut expect = std::collections::BTreeMap::new();
+        expect.insert("JAPANESE_ONLY".to_string(), crate::core_pack::export::entry(&kept::JAPANESE_ONLY));
+        expect.insert("SHARED_WITH_JAPANESE".to_string(), crate::core_pack::export::entry(&kept::SHARED_WITH_JAPANESE));
+        assert_eq!(lists.len(), expect.len());
+        for (k, v) in &expect {
+            assert_eq!(&lists[k], v, "{k}");
+        }
+        assert_eq!(crate::core_pack::export::render(&expect), file);
+    }
 
     #[test]
     fn converts_common_call_phrases() {

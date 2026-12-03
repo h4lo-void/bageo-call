@@ -7242,7 +7242,7 @@ async fn adopt_ring_prewarm(
         if let Some(c) = slot.as_mut() {
             c.share_barge_in_flag(core.barge_in.clone());
             // The call goes on with the data it started ringing with.
-            c.adopt_snap(snap);
+            c.adopt_snap(snap.clone());
             c.push_event("gemini_ring_prewarm");
         }
     }
@@ -7256,26 +7256,31 @@ async fn adopt_ring_prewarm(
         setup_ready.load(Ordering::Relaxed),
         opening_text = log_text::Said(&opening_text)
     );
-    tokio::spawn(run_gemini_session_to_end(
-        core,
-        sink.clone(),
-        state.clone(),
-        serial.to_string(),
-        active_call.clone(),
-        cancel,
-        gemini_uplink_tx.clone(),
-        transcript,
-        Some(cfg),
-        sample_rate,
-        audio_open,
-        audio_opened_at,
-        setup_ready,
-        connect_failed,
-        true,
-        Some((phase.clone(), busy.clone())),
-        goodbye_hangup_delay_ms,
-        media_call_guard.clone(),
-        persona,
+    // The rest of the call (its end, a fresh retry, the urgent call) reads the
+    // data it started ringing with.
+    tokio::spawn(call_snap::scope(
+        snap,
+        run_gemini_session_to_end(
+            core,
+            sink.clone(),
+            state.clone(),
+            serial.to_string(),
+            active_call.clone(),
+            cancel,
+            gemini_uplink_tx.clone(),
+            transcript,
+            Some(cfg),
+            sample_rate,
+            audio_open,
+            audio_opened_at,
+            setup_ready,
+            connect_failed,
+            true,
+            Some((phase.clone(), busy.clone())),
+            goodbye_hangup_delay_ms,
+            media_call_guard.clone(),
+            persona,
+        ),
     ));
     true
 }
@@ -7361,7 +7366,6 @@ fn start_gemini_connect_at_answer(
     let busy = busy.clone();
     let api_key = rt.gemini_api_key.clone();
     let model = rt.gemini_live_model.clone();
-    let system = rt.gemini_system_prompt_for_call();
     let voice_name = if rt.gemini_voice_name.trim().is_empty() {
         gemini_live::default_voice_name().to_string()
     } else {
@@ -7393,7 +7397,8 @@ fn start_gemini_connect_at_answer(
             info!("ConnectAtAnswer spawn invalidated serial={serial}");
             return;
         }
-        spawn_gemini_session_tasks(
+        let snap = call_data(&active_call).await;
+        call_snap::scope(snap, spawn_gemini_session_tasks(
             sink,
             state,
             serial,
@@ -7404,7 +7409,7 @@ fn start_gemini_connect_at_answer(
             gemini_transcript,
             api_key,
             model,
-            system,
+            None, // the call's prompt, made from the call's data
             sample_rate,
             audio_open,
             audio_opened_at,
@@ -7418,12 +7423,24 @@ fn start_gemini_connect_at_answer(
             persona,
             true, // 0 audio after unmute → one fresh Live session first
             caller_id,
-        )
+        ))
         .await;
     });
 }
 
+/// The data the call in `active_call` reads ([call_snap]); the one published
+/// last when the slot is empty.
+async fn call_data(active_call: &ActiveCallSlot) -> Arc<call_snap::CallSnap> {
+    match active_call.lock().await.as_ref() {
+        Some(c) => c.snap(),
+        None => call_snap::for_this_call(),
+    }
+}
+
 /// Shared Gemini Live runtime (warm or cold): session + paced downlink player.
+/// Runs inside the call's `call_snap::scope` (its callers set it): the
+/// prompts, the session and the call's end read the call's data. `system`:
+/// the prompt of a fresh retry (made from the same data); None makes it here.
 async fn spawn_gemini_session_tasks(
     sink: WsSink,
     state: AppState,
@@ -7435,7 +7452,7 @@ async fn spawn_gemini_session_tasks(
     gemini_transcript: Arc<std::sync::Mutex<String>>,
     api_key: String,
     model: String,
-    system: String,
+    system: Option<String>,
     sample_rate: u32,
     audio_open: Arc<AtomicBool>,
     audio_opened_at: GeminiAudioOpenedAt,
@@ -7455,11 +7472,6 @@ async fn spawn_gemini_session_tasks(
         return;
     }
     let rt = state.settings_store.snapshot();
-    // The call's data: its prompts are read from it here and in the session.
-    let snap = match active_call.lock().await.as_ref() {
-        Some(c) => c.snap(),
-        None => call_snap::for_this_call(),
-    };
     // The AI's call-back with an appointment's answer: only the call this phone
     // reported dialing for it (`outbound_ready` with its task and number) —
     // never an incoming call or a ring prewarm (which starts elsewhere).
@@ -7517,15 +7529,17 @@ async fn spawn_gemini_session_tasks(
     // An appointment's call-back speaks the language its script is in (the call
     // it answers, else the setting's: appointments::callback_lang), whatever the
     // number and the SIM suggest. An errand's call plans its languages as any call.
-    let lang = call_snap::sync_scope(snap.clone(), || match callback.as_ref().filter(|c| !c.errand).and_then(|c| c.lang) {
+    let lang = match callback.as_ref().filter(|c| !c.errand).and_then(|c| c.lang) {
         Some(spoken) => gemini_live::callback_lang_plan(spoken, rt.lang()),
         None => call_lang_plan(&rt, &caller_id, call_sim_country(&serial).as_deref()),
-    });
+    };
     // A SIM's own number in that SIM's language (setting `sim_languages`): the
-    // call's prompt in it. A call-back follows its own script.
-    let system = match lang.prompt_lang {
-        Some(l) if callback.is_none() => call_snap::sync_scope(snap.clone(), || rt.gemini_system_prompt_for_call_in(Some(l))),
-        _ => system,
+    // call's prompt in it. A call-back follows its own script. Made here, from
+    // the call's data (a fresh retry brings the one made for the call).
+    let system = match (lang.prompt_lang, system) {
+        (Some(l), _) if callback.is_none() => rt.gemini_system_prompt_for_call_in(Some(l)),
+        (_, Some(system)) => system,
+        (_, None) => rt.gemini_system_prompt_for_call(),
     };
     let cfg = GeminiRetryCfg {
         api_key,
@@ -7540,27 +7554,25 @@ async fn spawn_gemini_session_tasks(
         Some(c) => c.barge_in_flag(),
         None => Arc::new(AtomicBool::new(false)),
     };
-    let core = call_snap::sync_scope(snap, || {
-        start_gemini_session_core(
-            &serial,
-            &rt,
-            &cfg,
-            sample_rate,
-            persona,
-            cancel.clone(),
-            up_rx,
-            gemini_transcript.clone(),
-            audio_open.clone(),
-            audio_opened_at.clone(),
-            setup_ready.clone(),
-            goodbye_hangup_delay_ms,
-            barge_in,
-            Some(media_call_guard.clone()),
-            callback.as_ref().map(|c| c.script.clone()),
-            errand,
-            state.trtc_talk.clone(),
-        )
-    });
+    let core = start_gemini_session_core(
+        &serial,
+        &rt,
+        &cfg,
+        sample_rate,
+        persona,
+        cancel.clone(),
+        up_rx,
+        gemini_transcript.clone(),
+        audio_open.clone(),
+        audio_opened_at.clone(),
+        setup_ready.clone(),
+        goodbye_hangup_delay_ms,
+        barge_in,
+        Some(media_call_guard.clone()),
+        callback.as_ref().map(|c| c.script.clone()),
+        errand,
+        state.trtc_talk.clone(),
+    );
     // Kept for one fresh-socket retry if this session never delivers audio
     // (not for a call-back: nobody may have answered, and a retry would greet).
     let retry_cfg = (fresh_retry_left && callback.is_none()).then_some(cfg);
@@ -7870,8 +7882,8 @@ fn start_gemini_session_core(
         let barge_in = barge_in.clone();
         let urgent_cb = urgent_ctl.clone();
         // The session reads the data of the call it was started for (the
-        // caller's `call_snap::sync_scope`) to its end.
-        tokio::spawn(call_snap::scope(call_snap::current(), async move {
+        // caller's `call_snap::scope` / `sync_scope`) to its end.
+        call_snap::spawn_in_scope(async move {
             gemini_live::run_session(
                 &api_key,
                 &model,
@@ -7923,7 +7935,7 @@ fn start_gemini_session_core(
                 reply_metrics,
             )
             .await
-        }))
+        })
     };
     GeminiSessionCore {
         session,
@@ -8617,7 +8629,8 @@ async fn run_gemini_session_to_end(
         let urgent_coord_w = urgent_coord.clone();
         let delivered_bytes = delivered_bytes.clone();
         let transcript_w = gemini_transcript.clone();
-        tokio::spawn(async move {
+        // The call's data: the urgent call's turns (`urgent_call::*_turn`) are made here.
+        call_snap::spawn_in_scope(async move {
             let mut stall_recorded = false;
             let mut urgent_recorded = false;
             let mut judged_seen: Option<calls::ScamJudgement> = None;
@@ -8723,7 +8736,7 @@ async fn run_gemini_session_to_end(
                                 .is_none_or(|k| urgent_call::stranger_dials().take(k, std::time::Instant::now()));
                             if use_local_prompt {
                                 if can_allow {
-                                    tokio::spawn(run_local_urgent_prompt(
+                                    call_snap::spawn_in_scope(run_local_urgent_prompt(
                                         sink.clone(),
                                         serial.clone(),
                                         caller_num.clone(),
@@ -8750,7 +8763,7 @@ async fn run_gemini_session_to_end(
                                 match urgent_call::number_to_call(&rt) {
                                     // A number not in the contacts: its allowance is used now.
                                     Some(number) if can_allow => {
-                                        tokio::spawn(run_urgent_call(
+                                        call_snap::spawn_in_scope(run_urgent_call(
                                             sink.clone(),
                                             state.clone(),
                                             serial.clone(),
@@ -9233,7 +9246,7 @@ fn spawn_gemini_fresh_retry(
             gemini_transcript,
             cfg.api_key,
             cfg.model,
-            cfg.system,
+            Some(cfg.system),
             sample_rate,
             audio_open,
             audio_opened_at,
@@ -9252,7 +9265,8 @@ fn spawn_gemini_fresh_retry(
     };
     // Boxed + Send: this fn is reached from inside `spawn_gemini_session_tasks`.
     let fut: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(fut);
-    tokio::spawn(fut);
+    // The retry goes on with the call's data (this runs in the call's scope).
+    call_snap::spawn_in_scope(fut);
     true
 }
 
@@ -9461,7 +9475,6 @@ fn start_gemini_live_after_choice(
     let busy = busy.clone();
     let api_key = rt.gemini_api_key.clone();
     let model = rt.gemini_live_model.clone();
-    let system = rt.gemini_system_prompt_for_call();
     let voice_name = if rt.gemini_voice_name.trim().is_empty() {
         gemini_live::default_voice_name().to_string()
     } else {
@@ -9586,7 +9599,8 @@ fn start_gemini_live_after_choice(
         }
         info!("Gemini AI segment capture ON serial={serial}");
 
-        spawn_gemini_session_tasks(
+        let snap = call_data(&active_call).await;
+        call_snap::scope(snap, spawn_gemini_session_tasks(
             sink,
             state,
             serial,
@@ -9597,7 +9611,7 @@ fn start_gemini_live_after_choice(
             gemini_transcript,
             api_key,
             model,
-            system,
+            None, // the call's prompt, made from the call's data
             sample_rate,
             audio_open,
             audio_opened_at,
@@ -9611,7 +9625,7 @@ fn start_gemini_live_after_choice(
             persona,
             true, // 0 audio → one fresh Live session first
             String::new(), // cold start after the menu: nothing held to drop
-        )
+        ))
         .await;
     });
 }
@@ -10407,7 +10421,8 @@ fn maybe_notify_voicemail(state: &AppState, call: &ActiveCall, notified: &Arc<At
     let secs = call.voicemail_secs();
     let vm_rel = call.voicemail_path().map(str::to_string);
     let call_id = call.id.clone();
-    tokio::spawn(async move {
+    // The voicemail is read with the data of the call it was left on.
+    tokio::spawn(call_snap::scope(call.snap(), async move {
         let rt = settings_store.snapshot();
         let eff = rt.effective(&settings);
         let backend = notify_primary_backend(&eff).unwrap_or("none");
@@ -10488,7 +10503,7 @@ fn maybe_notify_voicemail(state: &AppState, call: &ActiveCall, notified: &Arc<At
         info!(
             "voicemail TG notify serial={serial} call_id={call_id} backend={backend} ok={ok} whisper_chars={whisper_chars}"
         );
-    });
+    }));
     spawn_voicemail_task(state, call);
 }
 
@@ -10519,7 +10534,8 @@ fn spawn_voicemail_task(state: &AppState, call: &ActiveCall) {
     let control = state.control.clone();
     let sim_sub_id = call.sim_sub_id();
 
-    tokio::spawn(async move {
+    // The voicemail is read with the data of the call it was left on.
+    tokio::spawn(call_snap::scope(call.snap(), async move {
         let draft = draft_from_voicemail(
             &call_id,
             &serial,
@@ -10634,7 +10650,7 @@ fn spawn_voicemail_task(state: &AppState, call: &ActiveCall) {
                 warn!("telegram task card failed id={task_id}: {e:#}");
             }
         }
-    });
+    }));
 }
 
 async fn whisper_call_wav(
@@ -11106,7 +11122,7 @@ fn spawn_ai_talk_tg_summary(
             let eff = eff.clone();
             let transcript = transcript.clone();
             let serial = serial.clone();
-            Some(tokio::spawn(async move {
+            Some(call_snap::spawn_in_scope(async move {
                 let ev = calendar::suggest(&http, &eff, &transcript).await;
                 if let Some(ev) = &ev {
                     info!("calendar suggestion serial={serial} start={} all_day={}", ev.start, ev.all_day);

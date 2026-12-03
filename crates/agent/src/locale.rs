@@ -1055,7 +1055,7 @@ fn word_list(text: &str) -> Vec<String> {
 
 /// Punctuation that ends a clause: what stands between "No" and "that's all" in
 /// "No, that's all", and before a closing "falou" in "Certo, falou".
-const CLAUSE_MARKS: &str = ",.;:!?…，。；：！？、";
+use crate::core_pack::words::locale::CLAUSE_MARKS;
 
 /// The same words as [`words`], and for each of them whether one of
 /// [`CLAUSE_MARKS`] stands between it and the word before.
@@ -1121,14 +1121,11 @@ fn phrase_near_end(words: &[String], after_mark: &[bool], phrase: &str, slack: u
 
 /// Asked "anything else?", callers answer "No, that's all" / "No, nada más":
 /// the "no" before these is their answer, not a negation.
-const NOTHING_MORE: &[&str] = &[
-    "that's all", "that is all", "that's it", "that's everything", "nothing else", "nada más",
-    "eso es todo", "eso sería todo", "mais nada",
-];
+use crate::core_pack::words::locale::NOTHING_MORE;
 /// The same in Portuguese, where these words also follow a real negation
 /// ("Isso não é tudo", "Não só isso": there is more to come). The "não" is the
 /// answer only with a comma or a full stop after it: "Não, é só isso".
-const NOTHING_MORE_AFTER_A_MARK: &[&str] = &["é só isso", "só isso", "é tudo"];
+use crate::core_pack::words::locale::NOTHING_MORE_AFTER_A_MARK;
 
 /// The "no" (`word_before`) right before the phrase `key` answers a question
 /// rather than negating it. `mark_between`: punctuation stands between the two.
@@ -1139,80 +1136,22 @@ fn no_is_the_answer(key: &str, word_before: &str, mark_between: bool) -> bool {
 
 /// What is left with someone, or what they are left to do, after "je vous
 /// laisse" / "je te laisse": "Je vous laisse mon numéro", "Je vous laisse réfléchir".
-const FR_LEFT_WITH: &[&str] = &[
-    "mon", "ma", "mes", "un", "une", "le", "la", "les", "du", "des", "ce", "cet", "cette", "ces", "votre",
-    "vos", "ton", "ta", "tes", "son", "sa", "ses", "notre", "nos", "leur", "quelques", "réfléchir", "voir",
-    "faire", "choisir", "décider", "regarder", "vérifier", "parler", "finir", "continuer", "y", "deux", "trois",
-    "quatre", "cinq", "six", "dix", "vingt", "plusieurs", "tout", "toutes",
-];
+#[cfg(test)]
+use crate::core_pack::words::locale::FR_LEFT_WITH;
 /// The same after "le dejo" / "te dejo": "Te dejo mi número", "Le dejo el paquete".
-const ES_LEFT_WITH: &[&str] = &[
-    "el", "la", "los", "las", "un", "una", "unos", "unas", "mi", "mis", "tu", "tus", "su", "sus", "este",
-    "esta", "esto", "eso", "aquí", "todo", "dicho", "saber", "pensar", "ver", "elegir", "decidir", "dos", "tres",
-    "cuatro", "cinco", "diez", "veinte", "varios", "varias", "algunos", "algunas",
-];
+#[cfg(test)]
+use crate::core_pack::words::locale::ES_LEFT_WITH;
 
 /// Phrases that are no goodbye when one of these words comes right after them:
 /// "I'll take care of it", "That's all right", "C'est tout à fait", "Je vous
 /// laisse mon numéro", "Na razie nie wiem" ("I don't know yet"). Any other word
 /// after them — a name, a title, a particle, another goodbye — leaves them one:
 /// "Je vous laisse, madame", "Das ist alles, Herr Müller", "No to na razie, Ania".
-const CANCELLED_BY: &[(&str, &[&str])] = &[
-    ("take care", &["of"]),
-    ("that's all", &["right", "good", "fine", "true", "wrong"]),
-    ("that is all", &["right", "good", "fine", "true", "wrong"]),
-    ("c'est tout", &["à", "près", "de", "ce", "le", "la"]),
-    ("je vous rappelle", &["que"]),
-    (
-        "nada más",
-        &["quería", "queria", "quiero", "para", "que", "llamaba", "llamo", "llamar", "un", "una", "le", "te"],
-    ),
-    ("je vous laisse", FR_LEFT_WITH),
-    ("je te laisse", FR_LEFT_WITH),
-    ("à plus", &["de", "cher", "ou"]),
-    // "Ciao, sono Marco" is a greeting: the words that go on after it.
-    (
-        "ciao",
-        &[
-            "sono", "mi", "chiamo", "volevo", "vorrei", "ho", "sei", "senti", "scusa", "scusi", "posso", "parlo", "ti", "chi", "come",
-            "c'è", "dimmi", "dammi", "ascolta", "dove", "quando", "hai", "puoi", "è",
-        ],
-    ),
-    ("le dejo", ES_LEFT_WITH),
-    ("te dejo", ES_LEFT_WITH),
-    (
-        "das ist alles",
-        &[
-            "sehr", "zu", "ganz", "ziemlich", "total", "völlig", "nicht", "noch", "nur", "was", "in", "im",
-            "kein", "keine", "quatsch", "unsinn", "falsch", "richtig", "teuer", "kompliziert", "schwierig",
-            "egal", "bereits", "schon", "gelogen", "bezahlt", "erledigt", "andere", "anders", "gut", "klar",
-            "wahr", "neu", "kaputt", "weg", "fertig", "möglich",
-        ],
-    ),
-    (
-        "é tudo",
-        &[
-            "verdade", "mentira", "que", "o", "isso", "muito", "culpa", "igual", "novo", "diferente", "a",
-            "um", "uma", "meu", "minha", "bem", "errado", "caro", "barato", "mais", "tão", "tao",
-        ],
-    ),
-    (
-        "na razie",
-        &[
-            "nie", "nic", "to", "jest", "tak", "tylko", "mam", "jestem", "wiem", "mogę", "będę", "bez",
-            "wszystko", "w", "na", "z", "po", "się", "jeszcze", "mi", "nam", "brak", "nikogo", "czekam",
-            "czekamy", "są", "sa", "był", "byl",
-        ],
-    ),
-];
+use crate::core_pack::words::locale::CANCELLED_BY;
 
 /// The same for a next word that starts like this: "Je vous laisse l'adresse",
 /// "à plus d'un titre".
-const CANCELLED_BY_START: &[(&str, &[&str])] = &[
-    ("je vous laisse", &["l'", "d'"]),
-    ("je te laisse", &["l'", "d'"]),
-    ("à plus", &["d'"]),
-];
+use crate::core_pack::words::locale::CANCELLED_BY_START;
 
 /// The words after a phrase (its words joined by spaces: key) leave it a goodbye.
 fn followed_as_a_goodbye(key: &str, after: &[String]) -> bool {
@@ -1234,11 +1173,7 @@ fn followed_as_a_goodbye(key: &str, after: &[String]) -> bool {
 }
 
 /// Words that turn a following goodbye phrase into something else.
-const NEGATIONS: &[&str] = &[
-    "no", "not", "never", "nunca", "pas", "nicht", "nie", "não", "nao",
-    // Vietnamese, Indonesian ("đừng tạm biệt vội", "jangan dadah dulu")
-    "không", "khong", "đừng", "chưa", "chẳng", "jangan", "tidak", "tak", "belum", "bukan",
-];
+use crate::core_pack::words::locale::NEGATIONS;
 
 /// `marker` sits within `slack` characters of the end of a text without spaces.
 fn run_near_end(compact: &str, marker: &str, slack: usize) -> bool {
@@ -1270,24 +1205,7 @@ fn is_question(text: &str) -> bool {
 /// Thanks that people add after their goodbye or wrap-up (「好的，那就先這樣，謝謝您」,
 /// "That's all, thank you so much"). Longer ones first: "muchas gracias" before
 /// "gracias", so nothing of them is left behind.
-const THANKS: &[&str] = &[
-    "thank you so much", "thank you very much", "thanks so much", "thanks a lot", "many thanks",
-    "thank you", "thanks", "thx",
-    "muchísimas gracias", "muchas gracias", "gracias", "merci beaucoup", "merci bien", "merci",
-    "vielen dank", "danke schön", "danke schon", "dankeschön", "danke",
-    "muito obrigado", "muito obrigada", "obrigado", "obrigada", "valeu",
-    "grazie mille", "molte grazie", "mille grazie", "grazie tante", "grazie infinite", "grazie",
-    "どうもありがとうございました", "どうもありがとうございます", "ありがとうございました",
-    "ありがとうございます", "ありがとう",
-    "감사합니다", "고맙습니다", "감사해요", "고마워요",
-    "謝謝您", "謝謝你", "謝謝妳", "謝謝", "谢谢您", "谢谢你", "谢谢", "感謝您", "感謝你", "感謝",
-    "感谢您", "感谢你", "感谢", "多謝", "多谢",
-    "cảm ơn", "cám ơn", "terima kasih", "makasih",
-    "большое спасибо", "спасибо",
-    "شكرا جزيلا", "شكراً جزيلاً", "شكرا لك", "شكراً لك", "شكرا", "شكراً",
-    "बहुत धन्यवाद", "बहुत शुक्रिया", "धन्यवाद", "शुक्रिया",
-    "çok teşekkür ederim", "teşekkür ederim", "teşekkürler", "sağ olun", "sağ ol", "sağolun", "sağol",
-];
+use crate::core_pack::words::locale::THANKS;
 
 fn is_latin_letter(c: char) -> bool {
     c.is_ascii_alphabetic() || ('\u{00C0}'..='\u{024F}').contains(&c) || ('\u{1E00}'..='\u{1EFF}').contains(&c)
@@ -1322,7 +1240,7 @@ fn trim_end_marks(t: &str) -> &str {
 pub fn strip_trailing_thanks(text: &str) -> &str {
     let mut t = trim_end_marks(text);
     'again: loop {
-        for thanks in THANKS {
+        for thanks in *THANKS {
             if let Some(head) = strip_suffix_nocase(t, thanks) {
                 t = trim_end_marks(head);
                 continue 'again;
@@ -1336,18 +1254,8 @@ pub fn strip_trailing_thanks(text: &str) -> &str {
 /// while or putting us through, so a long quiet line is expected. Matched
 /// anywhere in what they said: Chinese as requests only ([`zh_asks_to_hold`]),
 /// Japanese, Korean and Thai as runs of letters, the others as whole words.
-const HOLD_RUNS: &[&str] = &[
-    "少々お待ち", "ちょっと待って", "お待ちください",
-    "잠시만요", "잠깐만요", "잠시만기다려",
-    "รอสักครู่", "รอแป๊บ", "แป๊บนึง",
-];
-const HOLD_WORDS: &[&str] = &[
-    "hold on", "one moment", "just a sec", "just a second", "let me check", "hang on",
-    "un momento", "espere", "um momento", "só um minuto", "so um minuto", "un instant",
-    "ne quittez pas", "einen moment", "bleiben sie dran",
-    "chờ chút", "đợi chút", "chờ một chút", "đợi một chút", "cho chut",
-    "tunggu sebentar", "sebentar ya", "mohon tunggu",
-];
+use crate::core_pack::words::locale::HOLD_RUNS;
+use crate::core_pack::words::locale::HOLD_WORDS;
 
 pub fn asks_to_hold(text: &str) -> bool {
     if zh_asks_to_hold(text) {
@@ -1364,10 +1272,7 @@ pub fn asks_to_hold(text: &str) -> bool {
 /// Chinese asking us to hold on. 「等一下」 is also "later" (「我等一下要出門」「那我等
 /// 一下再打給你」): it counts only as a request — in one of these forms, or on
 /// its own (「好，等一下。」).
-const ZH_HOLD_REQUESTS: &[&str] = &[
-    "等一下喔", "等一下哦", "等一下下", "等我一下", "你等一下", "您等一下", "妳等一下", "請等一下",
-    "稍等", "我查一下", "我去拿", "幫你轉", "幫您轉", "轉接", "等等喔", "等等哦",
-];
+use crate::core_pack::words::locale::ZH_HOLD_REQUESTS;
 
 fn zh_asks_to_hold(text: &str) -> bool {
     let t: String = crate::zh_tw::norm(text).chars().filter(|c| !c.is_whitespace()).collect();
@@ -1394,63 +1299,46 @@ fn zh_asks_to_hold(text: &str) -> bool {
 /// the end. Vietnamese also without its tone marks: speech-to-text sometimes
 /// drops them. Arabic with and without its hamza and tanween, as speech-to-text
 /// writes it either way.
-const EXTRA_WORD_FAREWELLS: &[&str] = &[
-    "tạm biệt", "tam biet", "hẹn gặp lại", "hen gap lai", "chào nhé", "chao nhe",
-    // "That's it then": how many Vietnamese calls end.
-    "thế nhé", "vậy nhé", "thôi nhé", "thoi nhe", "bye nhé", "bye nhe",
-    // "(Have) a good day": "Chúc anh một ngày tốt lành".
-    "một ngày tốt lành", "ngày tốt lành",
-    // …a good afternoon / morning / evening: "Chúc anh một buổi chiều tốt lành".
-    "buổi chiều tốt lành", "buổi sáng tốt lành", "buổi tối tốt lành", "chiều tốt lành", "tối tốt lành",
-    "sampai jumpa", "sampai ketemu", "selamat tinggal", "dadah", "daah",
-    "sampai nanti", "sudah dulu ya", "udah dulu ya", "segitu dulu ya",
-    // Russian: "goodbye", "all the best", "have a good day", "see you", "bye-bye".
-    "до свидания", "до свиданья", "всего доброго", "всего хорошего", "хорошего дня",
-    "хорошего вечера", "до встречи", "до связи", "пока пока",
-    // Arabic: "with safety", "until we meet", "in God's safety", "farewell", "a happy day".
-    "مع السلامة", "مع السلامه", "إلى اللقاء", "الى اللقاء", "إلي اللقاء", "في أمان الله",
-    "في امان الله", "وداعا", "وداعاً", "يوما سعيدا", "يوماً سعيداً", "باي باي",
-    // Hindi: "farewell", "we'll meet again", "talk later", "have a good day", "bye-bye"
-    // (also in Latin letters, as speech-to-text writes it at times).
-    "अलविदा", "फिर मिलेंगे", "फिर मिलते हैं", "फिर बात करते हैं", "बाद में बात करते हैं",
-    "आपका दिन शुभ हो", "बाय बाय", "alvida", "phir milenge", "phir milte hain",
-    // Italian / Spanish / French / German / Korean / Cantonese additions
-    "arrivederci", "arrivederla", "buona giornata", "buongiornata", "buonanotte", "grazie a lei",
-    "stammi bene", "stia bene", "a domani", "ci vediamo",
-    "buona serata", "a presto", "ci sentiamo", "ci risentiamo", "a risentirci", "buon proseguimento",
-    "buona continuazione", "ciao ciao",
-    "que le vaya bien", "que te vaya bien", "que tenga buen día", "que tengas buen día",
-    "je raccroche", "bonne continuation", "gute nacht",
-    "잘 가", "잘 가요", "끊을게", "끊을게요", "得閒再傾", "得闲再倾", "收線啦", "收线啦",
-    // Dutch / Polish / Romanian / Ukrainian / Bengali / Marathi / Tamil / Telugu
-    "tot ziens", "tot spreeks", "doei", "fijne dag nog",
-    "do widzenia", "na razie", "do usłyszenia", "do uslyszenia", "miłego dnia", "milego dnia",
-    "la revedere", "o zi bună", "o zi buna", "toate cele bune", "pe curând", "pe curand",
-    "до побачення", "на все добре", "гарного дня", "бувайте", "до зустрічі",
-    "বিদায়", "আল্লাহ হাফেজ", "ভালো থাকবেন", "আবার কথা হবে", "শুভ দিন",
-    "नमस्कार पुन्हा बोलू", "काळजी घ्या", "शुभ दिवस", "आता ठेवतो", "बाय बाय",
-    // Tamil / Telugu "I am coming" (வருகிறேன், వస్తాను) is no goodbye: only "I'll go and come".
-    "போய் வருகிறேன்", "போயிட்டு வருகிறேன்", "போயிட்டு வரேன்", "பை பை", "பிறகு பேசலாம்", "நல்ல நாள்",
-    "వెళ్ళొస్తాను", "వెళ్లొస్తాను", "సరే ఉంటాను", "ఇక ఉంటాను", "బై బై", "మళ్ళీ మాట్లాడుదాం", "శుభ దినం",
-    // Turkish
-    "hoşça kal", "hoşça kalın", "hoşçakal", "hoşçakalın", "görüşürüz", "görüşmek üzere", "iyi geceler",
-    "kendine iyi bak", "kendinize iyi bakın", "güle güle", "allaha ısmarladık", "bay bay",
-];
+use crate::core_pack::words::locale::EXTRA_WORD_FAREWELLS;
 
 /// A goodbye that also opens calls: "chào anh", "selamat pagi", "sawasdee ka".
 /// It counts only as the very last words, and only right after a closing cue
 /// ("Cảm ơn anh, chào anh.", see [`cue_window`]) or with a word after it that only
 /// a goodbye has ("chào anh nhé") — so a caller's "Alo, chào anh." at the start of
 /// a call is no goodbye.
-struct GreetingBye {
-    heads: &'static [&'static str],
+pub(crate) struct GreetingBye {
+    pub(crate) heads: &'static [&'static str],
     /// Words that may follow it (whom it is said to, polite particles), at most
     /// [`GREETING_BYE_TAIL`] of them.
-    tail: &'static [&'static str],
+    pub(crate) tail: &'static [&'static str],
     /// Words after it that make it a goodbye by themselves.
-    closing_tail: &'static [&'static str],
+    pub(crate) closing_tail: &'static [&'static str],
     /// Words just before it that mark the end of a call.
-    cues: &'static [&'static str],
+    pub(crate) cues: &'static [&'static str],
+}
+
+impl crate::core_pack::FromWord for GreetingBye {
+    fn from_word(v: cretula::frozen::pack::ValueRef<'static>, key: &str) -> Self {
+        use crate::core_pack::read;
+        GreetingBye {
+            heads: read::field(v, key, "heads"),
+            tail: read::field(v, key, "tail"),
+            closing_tail: read::field(v, key, "closing_tail"),
+            cues: read::field(v, key, "cues"),
+        }
+    }
+}
+
+#[cfg(test)]
+impl crate::core_pack::export::ToWord for GreetingBye {
+    fn to_word(&self) -> serde_json::Value {
+        serde_json::json!({
+            "heads": self.heads.to_word(),
+            "tail": self.tail.to_word(),
+            "closing_tail": self.closing_tail.to_word(),
+            "cues": self.cues.to_word(),
+        })
+    }
 }
 
 const GREETING_BYE_TAIL: usize = 3;
@@ -1460,96 +1348,9 @@ const GREETING_BYE_TAIL: usize = 3;
 const GREETING_BYE_CUE_WORDS: usize = 6;
 /// How a call is answered: a closing cue before one of these belongs to an
 /// earlier talk ("…nhé. Alo, em chào anh ạ." — the phone was handed over).
-const HELLOS: &[&str] = &["alo", "a lô", "a lo", "allo", "halo", "hallo", "hello", "helo", "喂"];
+use crate::core_pack::words::locale::HELLOS;
 
-const GREETING_BYES: &[GreetingBye] = &[
-    // Vietnamese: "Cảm ơn anh, chào anh." "Thôi chào em nhé." "Cảm ơn, chào."
-    GreetingBye {
-        heads: &["chào", "chao"],
-        tail: &[
-            "anh", "chị", "chi", "em", "bạn", "ban", "cô", "co", "chú", "chu", "ông", "ong", "bà",
-            "ba", "cháu", "chau", "con", "cả", "ca", "nhà", "mọi", "moi", "người", "nguoi", "ạ", "a",
-            "nhé", "nhe", "nhá", "nha",
-        ],
-        closing_tail: &["nhé", "nhe", "nhá", "nha"],
-        // Not "dạ" / "vâng": those open a call too ("Alo, dạ chào anh ạ").
-        cues: &[
-            "cảm ơn", "cám ơn", "cam on", "thôi", "thoi", "hiểu rồi", "được rồi", "ok", "oke", "okay", "thanks",
-            "thank you",
-        ],
-    },
-    // Indonesian: "Baik, terima kasih, selamat siang."
-    // Speech-to-text set to Chinese writes "terima kasih" as 「謝謝」.
-    GreetingBye {
-        heads: &["selamat pagi", "selamat siang", "selamat sore", "selamat malam"],
-        tail: &["ya", "pak", "bu", "bapak", "ibu", "mas", "mbak", "kak", "semua"],
-        closing_tail: &[],
-        cues: &[
-            "terima kasih", "trima kasih", "makasih", "trims", "itu saja", "sudah dulu", "ya sudah",
-            "segitu dulu", "ok", "oke", "okay", "thanks", "thank you", "謝謝", "谢谢",
-        ],
-    },
-    // Thai as speech-to-text sometimes writes it, in Latin letters.
-    GreetingBye {
-        heads: &["sawasdee", "sawatdee", "sawadee", "sawaddee"],
-        tail: &["ka", "kha", "krub", "krab", "khrap", "krap", "kub", "na"],
-        closing_tail: &[],
-        cues: &[
-            "khob khun", "khob kun", "kob kun", "khop khun", "kop khun", "ok", "okay", "thanks",
-            "thank you",
-        ],
-    },
-    // Russian "bye" (пока) is also "while / for now" (「Я пока не знаю」): only as
-    // the last words, right after a closing cue ("Ладно, спасибо, пока!").
-    GreetingBye {
-        heads: &["пока"],
-        tail: &["всем", "тебе", "вам"],
-        closing_tail: &[],
-        cues: &[
-            "спасибо", "всё", "все", "ладно", "хорошо", "давай", "давайте", "ну", "ок", "окей", "ok",
-            "okay", "thanks", "thank you",
-        ],
-    },
-    // Hindi "hello / goodbye" (नमस्ते, नमस्कार) and "bye" (बाय): a goodbye only
-    // right after thanks or "okay" ("धन्यवाद, नमस्ते").
-    GreetingBye {
-        heads: &["नमस्ते", "नमस्कार", "बाय"],
-        tail: &["जी"],
-        closing_tail: &[],
-        cues: &[
-            "धन्यवाद", "शुक्रिया", "ठीक है", "अच्छा", "ok", "okay", "thanks", "thank you", "dhanyavaad",
-            "shukriya",
-        ],
-    },
-    // Korean casual "안녕" / Spanish "buen día": only counts as farewell after a closing cue.
-    GreetingBye {
-        heads: &["안녕", "buen día", "buen dia"],
-        tail: &[],
-        closing_tail: &[],
-        cues: &["감사합니다", "고마워요", "알겠습니다", "gracias", "ok", "okay", "thanks", "thank you"],
-    },
-    // Tamil / Telugu polite greeting-farewells.
-    GreetingBye {
-        heads: &["வணக்கம்", "నమస్కారం"],
-        tail: &[],
-        closing_tail: &[],
-        cues: &["நன்றி", "సరే", "ధన్యవాదాలు", "ok", "okay", "thanks", "thank you"],
-    },
-    // Turkish: "Tamam, teşekkürler, iyi günler."
-    GreetingBye {
-        heads: &["iyi günler", "iyi akşamlar", "kolay gelsin"],
-        tail: &["efendim", "hanım", "bey"],
-        closing_tail: &[],
-        cues: &["teşekkürler", "teşekkür ederim", "sağ olun", "sağ ol", "tamam", "peki", "ok", "okay"],
-    },
-    // Italian: "Grazie, ciao." "Va bene, grazie, buonasera." These open calls too, so only after a closing cue.
-    GreetingBye {
-        heads: &["ciao", "buongiorno", "buonasera", "buon pomeriggio"],
-        tail: &["a", "tutti", "signora", "signore", "ciao"],
-        closing_tail: &[],
-        cues: &["grazie", "va bene", "perfetto", "benissimo", "ok", "okay", "thanks", "thank you"],
-    },
-];
+use crate::core_pack::words::locale::GREETING_BYES;
 
 impl GreetingBye {
     fn ends(&self, ws: &[String]) -> bool {
@@ -1575,7 +1376,7 @@ impl GreetingBye {
 /// [`GREETING_BYE_CUE_WORDS`] words, and only after the last of [`HELLOS`].
 fn cue_window(before: &[String]) -> &[String] {
     let mut start = before.len().saturating_sub(GREETING_BYE_CUE_WORDS);
-    for h in HELLOS {
+    for h in *HELLOS {
         let p = word_list(h);
         if p.is_empty() || before.len() < p.len() {
             continue;
@@ -1604,31 +1405,22 @@ fn has_cue(ws: &[String], cue: &str) -> bool {
 }
 
 /// Thai goodbyes (Thai is written without spaces: matched in the squeezed text).
-const TH_FAREWELLS: &[&str] = &[
-    "ลาก่อน", "บ๊ายบาย", "บายบาย", "บ๊ายบ๊าย",
-    // "Talk again later", "that's all for now".
-    "ไว้คุยกันใหม่", "ไว้ค่อยคุยกัน", "แค่นี้ก่อน", "แค่นี้นะ", "วางสายนะ", "แล้วคุยกันใหม่", "แล้วค่อยคุยกัน",
-    "แล้วพบกันใหม่", "พบกันใหม่",
-    // "See you (again)".
-    "ไว้เจอกัน", "ไว้เจอกันใหม่",
-    // "Good luck", "have a good day": how the AI's own Thai calls end.
-    "โชคดี", "ขอให้มีวันที่ดี",
-];
+use crate::core_pack::words::locale::TH_FAREWELLS;
 /// Thai "hello / goodbye" (สวัสดีค่ะ), also as Chinese speech-to-text writes it:
 /// a goodbye only right after one of [`TH_CUES`] (see [`thai_cue_window`]).
-const TH_GREETING_BYES: &[&str] = &["สวัสดี", "沙瓦迪卡", "薩瓦迪卡", "萨瓦迪卡"];
-const TH_CUES: &[&str] = &["ขอบคุณ", "แค่นี้", "ไปก่อน", "วางสาย", "โอเค", "ok", "thank", "謝謝", "谢谢"];
+use crate::core_pack::words::locale::TH_GREETING_BYES;
+use crate::core_pack::words::locale::TH_CUES;
 /// A Thai closing cue counts within this many letters before the goodbye (about
 /// [`GREETING_BYE_CUE_WORDS`] words).
 const TH_CUE_CHARS: usize = 18;
-const TH_HELLOS: &[&str] = &["ฮัลโหล", "ฮัลโล", "ฮาโหล", "hello", "halo", "喂"];
+use crate::core_pack::words::locale::TH_HELLOS;
 /// Polite particles that end a Thai sentence; they do not count against the slack.
-const TH_PARTICLES: &[&str] = &["ครับ", "คับ", "ค่ะ", "คะ", "นะ", "จ้า", "จ้ะ", "ฮะ"];
+use crate::core_pack::words::locale::TH_PARTICLES;
 /// What may come right before a Thai goodbye inside one run of letters
 /// ("ขอบคุณค่ะลาก่อน"); anything else is part of another word ("ขอเวลาก่อน",
 /// "give me a moment first", holds "ลาก่อน").
-const TH_LEADS: &[&str] = &["ครับ", "คับ", "ค่ะ", "คะ", "นะ", "จ้า", "ขอ", "ขอตัว", "งั้น", "แล้ว", "โอเค"];
-const TH_NEGATIONS: &[&str] = &["อย่า", "อย่าเพิ่ง", "ไม่", "ไม่ต้อง", "ยังไม่"];
+use crate::core_pack::words::locale::TH_LEADS;
+use crate::core_pack::words::locale::TH_NEGATIONS;
 
 /// Lowercase letters and digits only. Thai tone marks drop out, so spellings
 /// that differ only in them match.
@@ -1667,7 +1459,7 @@ fn ends_with_any(text: &str, list: &[&str]) -> bool {
 /// `before`, and only after the last of [`TH_HELLOS`].
 fn thai_cue_window(before: &str) -> &str {
     let mut start = 0;
-    for h in TH_HELLOS {
+    for h in *TH_HELLOS {
         let h = squeeze(h);
         if h.is_empty() {
             continue;
@@ -1689,7 +1481,7 @@ fn thai_farewell(text: &str, slack_chars: usize) -> bool {
     let (all, starts) = squeeze_runs(text);
     let mut t = all.as_str();
     'trim: loop {
-        for p in TH_PARTICLES {
+        for p in *TH_PARTICLES {
             let p = squeeze(p);
             if p.is_empty() {
                 continue;
@@ -1712,13 +1504,13 @@ fn thai_farewell(text: &str, slack_chars: usize) -> bool {
     TH_FAREWELLS.iter().any(|&m| {
         near_end(m).is_some_and(|i| {
             let before = &t[..i];
-            !ends_with_any(before, TH_NEGATIONS)
-                && (i == 0 || starts.contains(&i) || ends_with_any(before, TH_LEADS))
+            !ends_with_any(before, *TH_NEGATIONS)
+                && (i == 0 || starts.contains(&i) || ends_with_any(before, *TH_LEADS))
         })
     }) || TH_GREETING_BYES.iter().any(|&m| {
         near_end(m).is_some_and(|i| {
             let before = &t[..i];
-            !ends_with_any(before, TH_NEGATIONS)
+            !ends_with_any(before, *TH_NEGATIONS)
                 && TH_CUES
                     .iter()
                     .any(|c| thai_cue_window(before).contains(squeeze(c).as_str()))
@@ -1729,13 +1521,13 @@ fn thai_farewell(text: &str, slack_chars: usize) -> bool {
 /// [`ends_with_farewell`] for Vietnamese, Thai and Indonesian.
 /// Italian goodbyes said as the very last words only: "La saluto mia madre"
 /// passes a greeting on, "Perfetto, la saluto" ends the call.
-const IT_LAST_FAREWELLS: &[&str] = &["la saluto", "ti saluto"];
+use crate::core_pack::words::locale::IT_LAST_FAREWELLS;
 
 /// Italian goodbyes that are everyday words too ("cerco un buon lavoro", "alla
 /// prossima fermata scendo"): a goodbye only as the very last words, with thanks
 /// or an "okay" right before them ("Grazie, buon lavoro", "Va bene, alla prossima").
-const IT_CUED_FAREWELLS: &[&str] = &["buon lavoro", "alla prossima"];
-const IT_FAREWELL_CUES: &[&str] = &["grazie", "va bene", "perfetto", "ok", "okay", "d'accordo"];
+use crate::core_pack::words::locale::IT_CUED_FAREWELLS;
+use crate::core_pack::words::locale::IT_FAREWELL_CUES;
 /// Words right before a cued goodbye that may hold its cue ("grazie mille, buon lavoro").
 const IT_FAREWELL_CUE_WORDS: usize = 2;
 
@@ -1763,13 +1555,7 @@ fn extra_farewell(text: &str, slack: usize) -> bool {
 
 /// Words right before a closing Portuguese "falou" ("Beleza, valeu falou!").
 /// "Então" only after another cue: "E então falou" is "and then he said".
-const FALOU_CUES: &[&str] = &[
-    "valeu", "obrigado", "obrigada", "beleza", "tá bom", "ta bom", "então tá", "combinado", "ok", "okay",
-    "tchau", "abraço", "até mais", "certo", "fechou", "fechado", "tá", "ta", "tranquilo",
-    "show", "joia", "jóia", "blz", "beleza então", "beleza entao", "combinado então", "combinado entao",
-    "certo então", "certo entao", "fechado então", "fechado entao", "ok então", "ok entao", "tá bom então",
-    "ta bom entao",
-];
+use crate::core_pack::words::locale::FALOU_CUES;
 
 /// "Falou" is "bye" in Brazilian speech, and also just "said" ("Foi o que ele
 /// falou."). It is a goodbye only as the very last word: alone, set off by
@@ -1821,20 +1607,392 @@ fn ja_thanks_closing(text: &str) -> bool {
 /// ("Em cảm ơn anh ạ", "Cảm ơn anh nhé"): a courier's call never hung up after
 /// it. Thanks then a particle (ạ / nhé / nha) as the very last words; the
 /// caller's side only — the AI's own 「cảm ơn anh ạ」 is no goodbye.
-const VI_THANKS_CLOSING: GreetingBye = GreetingBye {
-    heads: &["cảm ơn", "cám ơn", "cam on"],
-    tail: &[
-        "anh", "chị", "chi", "em", "bạn", "ban", "cô", "co", "chú", "chu", "ông", "ong", "bà", "ba", "cháu",
-        "chau", "nhiều", "nhieu", "lắm", "ạ", "nhé", "nhe", "nha", "nhá",
-    ],
-    closing_tail: &["ạ", "nhé", "nhe", "nha", "nhá"],
-    cues: &[],
-};
+use crate::core_pack::words::locale::VI_THANKS_CLOSING;
 
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod kept {
+        use crate::locale::GreetingBye;
+
+        pub(super) const CLAUSE_MARKS: &str = ",.;:!?…，。；：！？、";
+        pub(super) const NOTHING_MORE: &[&str] = &[
+            "that's all", "that is all", "that's it", "that's everything", "nothing else", "nada más",
+            "eso es todo", "eso sería todo", "mais nada",
+        ];
+        pub(super) const NOTHING_MORE_AFTER_A_MARK: &[&str] = &["é só isso", "só isso", "é tudo"];
+        pub(super) const FR_LEFT_WITH: &[&str] = &[
+            "mon", "ma", "mes", "un", "une", "le", "la", "les", "du", "des", "ce", "cet", "cette", "ces", "votre",
+            "vos", "ton", "ta", "tes", "son", "sa", "ses", "notre", "nos", "leur", "quelques", "réfléchir", "voir",
+            "faire", "choisir", "décider", "regarder", "vérifier", "parler", "finir", "continuer", "y", "deux", "trois",
+            "quatre", "cinq", "six", "dix", "vingt", "plusieurs", "tout", "toutes",
+        ];
+        pub(super) const ES_LEFT_WITH: &[&str] = &[
+            "el", "la", "los", "las", "un", "una", "unos", "unas", "mi", "mis", "tu", "tus", "su", "sus", "este",
+            "esta", "esto", "eso", "aquí", "todo", "dicho", "saber", "pensar", "ver", "elegir", "decidir", "dos", "tres",
+            "cuatro", "cinco", "diez", "veinte", "varios", "varias", "algunos", "algunas",
+        ];
+        pub(super) const CANCELLED_BY: &[(&str, &[&str])] = &[
+            ("take care", &["of"]),
+            ("that's all", &["right", "good", "fine", "true", "wrong"]),
+            ("that is all", &["right", "good", "fine", "true", "wrong"]),
+            ("c'est tout", &["à", "près", "de", "ce", "le", "la"]),
+            ("je vous rappelle", &["que"]),
+            (
+                "nada más",
+                &["quería", "queria", "quiero", "para", "que", "llamaba", "llamo", "llamar", "un", "una", "le", "te"],
+            ),
+            ("je vous laisse", FR_LEFT_WITH),
+            ("je te laisse", FR_LEFT_WITH),
+            ("à plus", &["de", "cher", "ou"]),
+            // "Ciao, sono Marco" is a greeting: the words that go on after it.
+            (
+                "ciao",
+                &[
+                    "sono", "mi", "chiamo", "volevo", "vorrei", "ho", "sei", "senti", "scusa", "scusi", "posso", "parlo", "ti", "chi", "come",
+                    "c'è", "dimmi", "dammi", "ascolta", "dove", "quando", "hai", "puoi", "è",
+                ],
+            ),
+            ("le dejo", ES_LEFT_WITH),
+            ("te dejo", ES_LEFT_WITH),
+            (
+                "das ist alles",
+                &[
+                    "sehr", "zu", "ganz", "ziemlich", "total", "völlig", "nicht", "noch", "nur", "was", "in", "im",
+                    "kein", "keine", "quatsch", "unsinn", "falsch", "richtig", "teuer", "kompliziert", "schwierig",
+                    "egal", "bereits", "schon", "gelogen", "bezahlt", "erledigt", "andere", "anders", "gut", "klar",
+                    "wahr", "neu", "kaputt", "weg", "fertig", "möglich",
+                ],
+            ),
+            (
+                "é tudo",
+                &[
+                    "verdade", "mentira", "que", "o", "isso", "muito", "culpa", "igual", "novo", "diferente", "a",
+                    "um", "uma", "meu", "minha", "bem", "errado", "caro", "barato", "mais", "tão", "tao",
+                ],
+            ),
+            (
+                "na razie",
+                &[
+                    "nie", "nic", "to", "jest", "tak", "tylko", "mam", "jestem", "wiem", "mogę", "będę", "bez",
+                    "wszystko", "w", "na", "z", "po", "się", "jeszcze", "mi", "nam", "brak", "nikogo", "czekam",
+                    "czekamy", "są", "sa", "był", "byl",
+                ],
+            ),
+        ];
+        pub(super) const CANCELLED_BY_START: &[(&str, &[&str])] = &[
+            ("je vous laisse", &["l'", "d'"]),
+            ("je te laisse", &["l'", "d'"]),
+            ("à plus", &["d'"]),
+        ];
+        pub(super) const NEGATIONS: &[&str] = &[
+            "no", "not", "never", "nunca", "pas", "nicht", "nie", "não", "nao",
+            // Vietnamese, Indonesian ("đừng tạm biệt vội", "jangan dadah dulu")
+            "không", "khong", "đừng", "chưa", "chẳng", "jangan", "tidak", "tak", "belum", "bukan",
+        ];
+        pub(super) const THANKS: &[&str] = &[
+            "thank you so much", "thank you very much", "thanks so much", "thanks a lot", "many thanks",
+            "thank you", "thanks", "thx",
+            "muchísimas gracias", "muchas gracias", "gracias", "merci beaucoup", "merci bien", "merci",
+            "vielen dank", "danke schön", "danke schon", "dankeschön", "danke",
+            "muito obrigado", "muito obrigada", "obrigado", "obrigada", "valeu",
+            "grazie mille", "molte grazie", "mille grazie", "grazie tante", "grazie infinite", "grazie",
+            "どうもありがとうございました", "どうもありがとうございます", "ありがとうございました",
+            "ありがとうございます", "ありがとう",
+            "감사합니다", "고맙습니다", "감사해요", "고마워요",
+            "謝謝您", "謝謝你", "謝謝妳", "謝謝", "谢谢您", "谢谢你", "谢谢", "感謝您", "感謝你", "感謝",
+            "感谢您", "感谢你", "感谢", "多謝", "多谢",
+            "cảm ơn", "cám ơn", "terima kasih", "makasih",
+            "большое спасибо", "спасибо",
+            "شكرا جزيلا", "شكراً جزيلاً", "شكرا لك", "شكراً لك", "شكرا", "شكراً",
+            "बहुत धन्यवाद", "बहुत शुक्रिया", "धन्यवाद", "शुक्रिया",
+            "çok teşekkür ederim", "teşekkür ederim", "teşekkürler", "sağ olun", "sağ ol", "sağolun", "sağol",
+        ];
+        pub(super) const HOLD_RUNS: &[&str] = &[
+            "少々お待ち", "ちょっと待って", "お待ちください",
+            "잠시만요", "잠깐만요", "잠시만기다려",
+            "รอสักครู่", "รอแป๊บ", "แป๊บนึง",
+        ];
+        pub(super) const HOLD_WORDS: &[&str] = &[
+            "hold on", "one moment", "just a sec", "just a second", "let me check", "hang on",
+            "un momento", "espere", "um momento", "só um minuto", "so um minuto", "un instant",
+            "ne quittez pas", "einen moment", "bleiben sie dran",
+            "chờ chút", "đợi chút", "chờ một chút", "đợi một chút", "cho chut",
+            "tunggu sebentar", "sebentar ya", "mohon tunggu",
+        ];
+        pub(super) const ZH_HOLD_REQUESTS: &[&str] = &[
+            "等一下喔", "等一下哦", "等一下下", "等我一下", "你等一下", "您等一下", "妳等一下", "請等一下",
+            "稍等", "我查一下", "我去拿", "幫你轉", "幫您轉", "轉接", "等等喔", "等等哦",
+        ];
+        pub(super) const EXTRA_WORD_FAREWELLS: &[&str] = &[
+            "tạm biệt", "tam biet", "hẹn gặp lại", "hen gap lai", "chào nhé", "chao nhe",
+            // "That's it then": how many Vietnamese calls end.
+            "thế nhé", "vậy nhé", "thôi nhé", "thoi nhe", "bye nhé", "bye nhe",
+            // "(Have) a good day": "Chúc anh một ngày tốt lành".
+            "một ngày tốt lành", "ngày tốt lành",
+            // …a good afternoon / morning / evening: "Chúc anh một buổi chiều tốt lành".
+            "buổi chiều tốt lành", "buổi sáng tốt lành", "buổi tối tốt lành", "chiều tốt lành", "tối tốt lành",
+            "sampai jumpa", "sampai ketemu", "selamat tinggal", "dadah", "daah",
+            "sampai nanti", "sudah dulu ya", "udah dulu ya", "segitu dulu ya",
+            // Russian: "goodbye", "all the best", "have a good day", "see you", "bye-bye".
+            "до свидания", "до свиданья", "всего доброго", "всего хорошего", "хорошего дня",
+            "хорошего вечера", "до встречи", "до связи", "пока пока",
+            // Arabic: "with safety", "until we meet", "in God's safety", "farewell", "a happy day".
+            "مع السلامة", "مع السلامه", "إلى اللقاء", "الى اللقاء", "إلي اللقاء", "في أمان الله",
+            "في امان الله", "وداعا", "وداعاً", "يوما سعيدا", "يوماً سعيداً", "باي باي",
+            // Hindi: "farewell", "we'll meet again", "talk later", "have a good day", "bye-bye"
+            // (also in Latin letters, as speech-to-text writes it at times).
+            "अलविदा", "फिर मिलेंगे", "फिर मिलते हैं", "फिर बात करते हैं", "बाद में बात करते हैं",
+            "आपका दिन शुभ हो", "बाय बाय", "alvida", "phir milenge", "phir milte hain",
+            // Italian / Spanish / French / German / Korean / Cantonese additions
+            "arrivederci", "arrivederla", "buona giornata", "buongiornata", "buonanotte", "grazie a lei",
+            "stammi bene", "stia bene", "a domani", "ci vediamo",
+            "buona serata", "a presto", "ci sentiamo", "ci risentiamo", "a risentirci", "buon proseguimento",
+            "buona continuazione", "ciao ciao",
+            "que le vaya bien", "que te vaya bien", "que tenga buen día", "que tengas buen día",
+            "je raccroche", "bonne continuation", "gute nacht",
+            "잘 가", "잘 가요", "끊을게", "끊을게요", "得閒再傾", "得闲再倾", "收線啦", "收线啦",
+            // Dutch / Polish / Romanian / Ukrainian / Bengali / Marathi / Tamil / Telugu
+            "tot ziens", "tot spreeks", "doei", "fijne dag nog",
+            "do widzenia", "na razie", "do usłyszenia", "do uslyszenia", "miłego dnia", "milego dnia",
+            "la revedere", "o zi bună", "o zi buna", "toate cele bune", "pe curând", "pe curand",
+            "до побачення", "на все добре", "гарного дня", "бувайте", "до зустрічі",
+            "বিদায়", "আল্লাহ হাফেজ", "ভালো থাকবেন", "আবার কথা হবে", "শুভ দিন",
+            "नमस्कार पुन्हा बोलू", "काळजी घ्या", "शुभ दिवस", "आता ठेवतो", "बाय बाय",
+            // Tamil / Telugu "I am coming" (வருகிறேன், వస్తాను) is no goodbye: only "I'll go and come".
+            "போய் வருகிறேன்", "போயிட்டு வருகிறேன்", "போயிட்டு வரேன்", "பை பை", "பிறகு பேசலாம்", "நல்ல நாள்",
+            "వెళ్ళొస్తాను", "వెళ్లొస్తాను", "సరే ఉంటాను", "ఇక ఉంటాను", "బై బై", "మళ్ళీ మాట్లాడుదాం", "శుభ దినం",
+            // Turkish
+            "hoşça kal", "hoşça kalın", "hoşçakal", "hoşçakalın", "görüşürüz", "görüşmek üzere", "iyi geceler",
+            "kendine iyi bak", "kendinize iyi bakın", "güle güle", "allaha ısmarladık", "bay bay",
+        ];
+        pub(super) const HELLOS: &[&str] = &["alo", "a lô", "a lo", "allo", "halo", "hallo", "hello", "helo", "喂"];
+        pub(super) const GREETING_BYES: &[GreetingBye] = &[
+            // Vietnamese: "Cảm ơn anh, chào anh." "Thôi chào em nhé." "Cảm ơn, chào."
+            GreetingBye {
+                heads: &["chào", "chao"],
+                tail: &[
+                    "anh", "chị", "chi", "em", "bạn", "ban", "cô", "co", "chú", "chu", "ông", "ong", "bà",
+                    "ba", "cháu", "chau", "con", "cả", "ca", "nhà", "mọi", "moi", "người", "nguoi", "ạ", "a",
+                    "nhé", "nhe", "nhá", "nha",
+                ],
+                closing_tail: &["nhé", "nhe", "nhá", "nha"],
+                // Not "dạ" / "vâng": those open a call too ("Alo, dạ chào anh ạ").
+                cues: &[
+                    "cảm ơn", "cám ơn", "cam on", "thôi", "thoi", "hiểu rồi", "được rồi", "ok", "oke", "okay", "thanks",
+                    "thank you",
+                ],
+            },
+            // Indonesian: "Baik, terima kasih, selamat siang."
+            // Speech-to-text set to Chinese writes "terima kasih" as 「謝謝」.
+            GreetingBye {
+                heads: &["selamat pagi", "selamat siang", "selamat sore", "selamat malam"],
+                tail: &["ya", "pak", "bu", "bapak", "ibu", "mas", "mbak", "kak", "semua"],
+                closing_tail: &[],
+                cues: &[
+                    "terima kasih", "trima kasih", "makasih", "trims", "itu saja", "sudah dulu", "ya sudah",
+                    "segitu dulu", "ok", "oke", "okay", "thanks", "thank you", "謝謝", "谢谢",
+                ],
+            },
+            // Thai as speech-to-text sometimes writes it, in Latin letters.
+            GreetingBye {
+                heads: &["sawasdee", "sawatdee", "sawadee", "sawaddee"],
+                tail: &["ka", "kha", "krub", "krab", "khrap", "krap", "kub", "na"],
+                closing_tail: &[],
+                cues: &[
+                    "khob khun", "khob kun", "kob kun", "khop khun", "kop khun", "ok", "okay", "thanks",
+                    "thank you",
+                ],
+            },
+            // Russian "bye" (пока) is also "while / for now" (「Я пока не знаю」): only as
+            // the last words, right after a closing cue ("Ладно, спасибо, пока!").
+            GreetingBye {
+                heads: &["пока"],
+                tail: &["всем", "тебе", "вам"],
+                closing_tail: &[],
+                cues: &[
+                    "спасибо", "всё", "все", "ладно", "хорошо", "давай", "давайте", "ну", "ок", "окей", "ok",
+                    "okay", "thanks", "thank you",
+                ],
+            },
+            // Hindi "hello / goodbye" (नमस्ते, नमस्कार) and "bye" (बाय): a goodbye only
+            // right after thanks or "okay" ("धन्यवाद, नमस्ते").
+            GreetingBye {
+                heads: &["नमस्ते", "नमस्कार", "बाय"],
+                tail: &["जी"],
+                closing_tail: &[],
+                cues: &[
+                    "धन्यवाद", "शुक्रिया", "ठीक है", "अच्छा", "ok", "okay", "thanks", "thank you", "dhanyavaad",
+                    "shukriya",
+                ],
+            },
+            // Korean casual "안녕" / Spanish "buen día": only counts as farewell after a closing cue.
+            GreetingBye {
+                heads: &["안녕", "buen día", "buen dia"],
+                tail: &[],
+                closing_tail: &[],
+                cues: &["감사합니다", "고마워요", "알겠습니다", "gracias", "ok", "okay", "thanks", "thank you"],
+            },
+            // Tamil / Telugu polite greeting-farewells.
+            GreetingBye {
+                heads: &["வணக்கம்", "నమస్కారం"],
+                tail: &[],
+                closing_tail: &[],
+                cues: &["நன்றி", "సరే", "ధన్యవాదాలు", "ok", "okay", "thanks", "thank you"],
+            },
+            // Turkish: "Tamam, teşekkürler, iyi günler."
+            GreetingBye {
+                heads: &["iyi günler", "iyi akşamlar", "kolay gelsin"],
+                tail: &["efendim", "hanım", "bey"],
+                closing_tail: &[],
+                cues: &["teşekkürler", "teşekkür ederim", "sağ olun", "sağ ol", "tamam", "peki", "ok", "okay"],
+            },
+            // Italian: "Grazie, ciao." "Va bene, grazie, buonasera." These open calls too, so only after a closing cue.
+            GreetingBye {
+                heads: &["ciao", "buongiorno", "buonasera", "buon pomeriggio"],
+                tail: &["a", "tutti", "signora", "signore", "ciao"],
+                closing_tail: &[],
+                cues: &["grazie", "va bene", "perfetto", "benissimo", "ok", "okay", "thanks", "thank you"],
+            },
+        ];
+        pub(super) const TH_FAREWELLS: &[&str] = &[
+            "ลาก่อน", "บ๊ายบาย", "บายบาย", "บ๊ายบ๊าย",
+            // "Talk again later", "that's all for now".
+            "ไว้คุยกันใหม่", "ไว้ค่อยคุยกัน", "แค่นี้ก่อน", "แค่นี้นะ", "วางสายนะ", "แล้วคุยกันใหม่", "แล้วค่อยคุยกัน",
+            "แล้วพบกันใหม่", "พบกันใหม่",
+            // "See you (again)".
+            "ไว้เจอกัน", "ไว้เจอกันใหม่",
+            // "Good luck", "have a good day": how the AI's own Thai calls end.
+            "โชคดี", "ขอให้มีวันที่ดี",
+        ];
+        pub(super) const TH_GREETING_BYES: &[&str] = &["สวัสดี", "沙瓦迪卡", "薩瓦迪卡", "萨瓦迪卡"];
+        pub(super) const TH_CUES: &[&str] = &["ขอบคุณ", "แค่นี้", "ไปก่อน", "วางสาย", "โอเค", "ok", "thank", "謝謝", "谢谢"];
+        pub(super) const TH_HELLOS: &[&str] = &["ฮัลโหล", "ฮัลโล", "ฮาโหล", "hello", "halo", "喂"];
+        pub(super) const TH_PARTICLES: &[&str] = &["ครับ", "คับ", "ค่ะ", "คะ", "นะ", "จ้า", "จ้ะ", "ฮะ"];
+        pub(super) const TH_LEADS: &[&str] = &["ครับ", "คับ", "ค่ะ", "คะ", "นะ", "จ้า", "ขอ", "ขอตัว", "งั้น", "แล้ว", "โอเค"];
+        pub(super) const TH_NEGATIONS: &[&str] = &["อย่า", "อย่าเพิ่ง", "ไม่", "ไม่ต้อง", "ยังไม่"];
+        pub(super) const IT_LAST_FAREWELLS: &[&str] = &["la saluto", "ti saluto"];
+        pub(super) const IT_CUED_FAREWELLS: &[&str] = &["buon lavoro", "alla prossima"];
+        pub(super) const IT_FAREWELL_CUES: &[&str] = &["grazie", "va bene", "perfetto", "ok", "okay", "d'accordo"];
+        pub(super) const FALOU_CUES: &[&str] = &[
+            "valeu", "obrigado", "obrigada", "beleza", "tá bom", "ta bom", "então tá", "combinado", "ok", "okay",
+            "tchau", "abraço", "até mais", "certo", "fechou", "fechado", "tá", "ta", "tranquilo",
+            "show", "joia", "jóia", "blz", "beleza então", "beleza entao", "combinado então", "combinado entao",
+            "certo então", "certo entao", "fechado então", "fechado entao", "ok então", "ok entao", "tá bom então",
+            "ta bom entao",
+        ];
+        pub(super) const VI_THANKS_CLOSING: GreetingBye = GreetingBye {
+            heads: &["cảm ơn", "cám ơn", "cam on"],
+            tail: &[
+                "anh", "chị", "chi", "em", "bạn", "ban", "cô", "co", "chú", "chu", "ông", "ong", "bà", "ba", "cháu",
+                "chau", "nhiều", "nhieu", "lắm", "ạ", "nhé", "nhe", "nha", "nhá",
+            ],
+            closing_tail: &["ạ", "nhé", "nhe", "nha", "nhá"],
+            cues: &[],
+        };
+    }
+
+    fn same_strs(got: &[&str], old: &[&str]) {
+        assert_eq!(got.len(), old.len());
+        for (n, o) in got.iter().zip(old) {
+            assert_eq!(n.as_bytes(), o.as_bytes());
+        }
+    }
+    fn same_str(got: &str, old: &str) {
+        assert_eq!(got.as_bytes(), old.as_bytes());
+    }
+    #[allow(clippy::type_complexity)]
+    fn same_pairs(got: &[(&str, &[&str])], old: &[(&str, &[&str])]) {
+        assert_eq!(got.len(), old.len());
+        for ((gn, gv), (on, ov)) in got.iter().zip(old) {
+            assert_eq!(gn.as_bytes(), on.as_bytes());
+            same_strs(gv, ov);
+        }
+    }
+    fn same_bye(got: &GreetingBye, old: &GreetingBye) {
+        same_strs(got.heads, old.heads);
+        same_strs(got.tail, old.tail);
+        same_strs(got.closing_tail, old.closing_tail);
+        same_strs(got.cues, old.cues);
+    }
+    fn same_byes(got: &[GreetingBye], old: &[GreetingBye]) {
+        assert_eq!(got.len(), old.len());
+        for (g, o) in got.iter().zip(old) {
+            same_bye(g, o);
+        }
+    }
+    /// The pack reads the same bytes as the constants it replaced, kept here.
+    #[test]
+    fn the_pack_reads_the_old_word_lists() {
+        same_str(*CLAUSE_MARKS, kept::CLAUSE_MARKS);
+        same_strs(*NOTHING_MORE, kept::NOTHING_MORE);
+        same_strs(*NOTHING_MORE_AFTER_A_MARK, kept::NOTHING_MORE_AFTER_A_MARK);
+        same_strs(*FR_LEFT_WITH, kept::FR_LEFT_WITH);
+        same_strs(*ES_LEFT_WITH, kept::ES_LEFT_WITH);
+        same_pairs(*CANCELLED_BY, kept::CANCELLED_BY);
+        same_pairs(*CANCELLED_BY_START, kept::CANCELLED_BY_START);
+        same_strs(*NEGATIONS, kept::NEGATIONS);
+        same_strs(*THANKS, kept::THANKS);
+        same_strs(*HOLD_RUNS, kept::HOLD_RUNS);
+        same_strs(*HOLD_WORDS, kept::HOLD_WORDS);
+        same_strs(*ZH_HOLD_REQUESTS, kept::ZH_HOLD_REQUESTS);
+        same_strs(*EXTRA_WORD_FAREWELLS, kept::EXTRA_WORD_FAREWELLS);
+        same_strs(*HELLOS, kept::HELLOS);
+        same_byes(*GREETING_BYES, kept::GREETING_BYES);
+        same_strs(*TH_FAREWELLS, kept::TH_FAREWELLS);
+        same_strs(*TH_GREETING_BYES, kept::TH_GREETING_BYES);
+        same_strs(*TH_CUES, kept::TH_CUES);
+        same_strs(*TH_HELLOS, kept::TH_HELLOS);
+        same_strs(*TH_PARTICLES, kept::TH_PARTICLES);
+        same_strs(*TH_LEADS, kept::TH_LEADS);
+        same_strs(*TH_NEGATIONS, kept::TH_NEGATIONS);
+        same_strs(*IT_LAST_FAREWELLS, kept::IT_LAST_FAREWELLS);
+        same_strs(*IT_CUED_FAREWELLS, kept::IT_CUED_FAREWELLS);
+        same_strs(*IT_FAREWELL_CUES, kept::IT_FAREWELL_CUES);
+        same_strs(*FALOU_CUES, kept::FALOU_CUES);
+        same_bye(&VI_THANKS_CLOSING, &kept::VI_THANKS_CLOSING);
+        let bytes = std::fs::read(crate::core_pack::export::words_dir().join("locale.json")).unwrap();
+        assert!(!bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "no byte-order mark");
+        assert!(!bytes.contains(&b'\r'), "lf line ends");
+        let file = String::from_utf8(bytes).unwrap();
+        assert!(file.ends_with('\n'));
+        let lists: std::collections::BTreeMap<String, serde_json::Value> =
+            serde_json::from_str(&file).unwrap();
+        let mut expect = std::collections::BTreeMap::new();
+        expect.insert("CLAUSE_MARKS".to_string(), crate::core_pack::export::entry(&kept::CLAUSE_MARKS));
+        expect.insert("NOTHING_MORE".to_string(), crate::core_pack::export::entry(&kept::NOTHING_MORE));
+        expect.insert("NOTHING_MORE_AFTER_A_MARK".to_string(), crate::core_pack::export::entry(&kept::NOTHING_MORE_AFTER_A_MARK));
+        expect.insert("FR_LEFT_WITH".to_string(), crate::core_pack::export::entry(&kept::FR_LEFT_WITH));
+        expect.insert("ES_LEFT_WITH".to_string(), crate::core_pack::export::entry(&kept::ES_LEFT_WITH));
+        expect.insert("CANCELLED_BY".to_string(), crate::core_pack::export::entry(&kept::CANCELLED_BY));
+        expect.insert("CANCELLED_BY_START".to_string(), crate::core_pack::export::entry(&kept::CANCELLED_BY_START));
+        expect.insert("NEGATIONS".to_string(), crate::core_pack::export::entry(&kept::NEGATIONS));
+        expect.insert("THANKS".to_string(), crate::core_pack::export::entry(&kept::THANKS));
+        expect.insert("HOLD_RUNS".to_string(), crate::core_pack::export::entry(&kept::HOLD_RUNS));
+        expect.insert("HOLD_WORDS".to_string(), crate::core_pack::export::entry(&kept::HOLD_WORDS));
+        expect.insert("ZH_HOLD_REQUESTS".to_string(), crate::core_pack::export::entry(&kept::ZH_HOLD_REQUESTS));
+        expect.insert("EXTRA_WORD_FAREWELLS".to_string(), crate::core_pack::export::entry(&kept::EXTRA_WORD_FAREWELLS));
+        expect.insert("HELLOS".to_string(), crate::core_pack::export::entry(&kept::HELLOS));
+        expect.insert("GREETING_BYES".to_string(), crate::core_pack::export::entry(&kept::GREETING_BYES));
+        expect.insert("TH_FAREWELLS".to_string(), crate::core_pack::export::entry(&kept::TH_FAREWELLS));
+        expect.insert("TH_GREETING_BYES".to_string(), crate::core_pack::export::entry(&kept::TH_GREETING_BYES));
+        expect.insert("TH_CUES".to_string(), crate::core_pack::export::entry(&kept::TH_CUES));
+        expect.insert("TH_HELLOS".to_string(), crate::core_pack::export::entry(&kept::TH_HELLOS));
+        expect.insert("TH_PARTICLES".to_string(), crate::core_pack::export::entry(&kept::TH_PARTICLES));
+        expect.insert("TH_LEADS".to_string(), crate::core_pack::export::entry(&kept::TH_LEADS));
+        expect.insert("TH_NEGATIONS".to_string(), crate::core_pack::export::entry(&kept::TH_NEGATIONS));
+        expect.insert("IT_LAST_FAREWELLS".to_string(), crate::core_pack::export::entry(&kept::IT_LAST_FAREWELLS));
+        expect.insert("IT_CUED_FAREWELLS".to_string(), crate::core_pack::export::entry(&kept::IT_CUED_FAREWELLS));
+        expect.insert("IT_FAREWELL_CUES".to_string(), crate::core_pack::export::entry(&kept::IT_FAREWELL_CUES));
+        expect.insert("FALOU_CUES".to_string(), crate::core_pack::export::entry(&kept::FALOU_CUES));
+        expect.insert("VI_THANKS_CLOSING".to_string(), crate::core_pack::export::entry(&kept::VI_THANKS_CLOSING));
+        assert_eq!(lists.len(), expect.len());
+        for (k, v) in &expect {
+            assert_eq!(&lists[k], v, "{k}");
+        }
+        assert_eq!(crate::core_pack::export::render(&expect), file);
+    }
 
     #[test]
     fn goodbyes_in_thai_russian_arabic_and_hindi_end_the_call() {

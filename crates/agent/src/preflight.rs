@@ -184,15 +184,11 @@ fn has_any_word(low: &str, words: &[&str]) -> bool {
     words.iter().any(|w| has_word(low, w))
 }
 
-/// Children in a request, in the nine languages ("kids", "2大1小", "2a1c", "子ども").
-const KID_WORDS: &[&str] = &[
-    "kid", "kids", "child", "children", "baby", "babies", "toddler", "toddlers", "infant", "high chair", "小孩", "小朋友", "兒童", "儿童",
-    "寶寶", "宝宝", "嬰兒", "婴儿", "幼兒", "幼儿", "子ども", "子供", "こども", "お子", "赤ちゃん", "幼児", "아이", "어린이", "아기", "유아", "niño", "niña",
-    "niños", "niñas", "bebé", "bebés", "enfant", "enfants", "bébé", "bébés", "kinder", "kleinkind", "criança", "crianças", "bebê", "bebês",
-];
+// Children in a request, in the nine languages ("kids", "2大1小", "2a1c", "子ども").
+use crate::core_pack::words::preflight::KID_WORDS;
 
 fn mentions_kids(low: &str, c: &[char]) -> bool {
-    if has_any_word(low, KID_WORDS) {
+    if has_any_word(low, *KID_WORDS) {
         return true;
     }
     // "2大1小" / "兩大一小" (not "1小時", an hour), and "2a1c".
@@ -288,13 +284,8 @@ fn it_marker_before(c: &[char], i: usize) -> Option<Marker> {
 /// The part of the day written after a time ("20h de la noche", "8 Uhr abends",
 /// "7 giờ tối"): the marker, skipping spaces.
 fn marker_after(c: &[char], at: usize) -> Option<Marker> {
-    const PM: &[&str] = &[
-        "de la tarde", "de la noche", "du soir", "de l'après-midi", "de l'apres-midi", "nachmittags", "abends", "da tarde", "da noite", "della sera",
-        "di sera", "di pomeriggio", "tối", "chiều", "malam", "sore", "petang", "in the evening", "in the afternoon", "at night", "tonight", "ce soir",
-        "del vespre", "da nit", "am abend", "am abig", "owes", "'s avonds", "'s middags",
-    ];
-    const MORNING: &[&str] =
-        &["de la mañana", "du matin", "morgens", "vormittags", "da manhã", "da manha", "di mattina", "sáng", "pagi", "in the morning", "'s ochtends", "moies"];
+    use crate::core_pack::words::preflight::PM;
+    use crate::core_pack::words::preflight::MORNING;
     let j = skip_spaces(c, at);
     let word: String = c[j.min(c.len())..].iter().take(16).collect();
     if PM.iter().any(|p| word.starts_with(p)) {
@@ -321,13 +312,9 @@ fn hour_unit_end(c: &[char], after: usize) -> Option<usize> {
     None
 }
 
-/// The words for "at" (and "around") before a time, in the languages that
-/// write one ("alle 20", "a las 8", "pukul 19.30", "saat 20.30", "um 9", "at 7").
-const AT_WORDS: [&str; 30] = [
-    "alle ", "ore ", "pukul ", "jam ", "a las ", "a la ", "às ", "ás ", "saat ", "a les ", "entre las ", "y las ", "para las ", "verso le ", "at ",
-    "um ", "ëm ", "am ", "gegen ", "géint ", "rond ", "vers ", "around ", "sobre las ", "sobre as ", "tipo ", "por volta das ", "lá pelas ", "until ",
-    "by ",
-];
+// The words for "at" (and "around") before a time, in the languages that
+// write one ("alle 20", "a las 8", "pukul 19.30", "saat 20.30", "um 9", "at 7").
+use crate::core_pack::words::preflight::AT_WORDS;
 
 /// A number written after the word for "at" ([AT_WORDS]).
 fn after_at_word(c: &[char], i: usize) -> bool {
@@ -512,30 +499,19 @@ fn ampm_after(c: &[char], at: usize) -> (Option<Marker>, usize) {
     }
 }
 
-/// Countries whose whole phone numbers are seven digits long (Mauritius, the
-/// Maldives, Brunei, Iceland, the Pacific islands): there "212 3456" is a number.
-const SEVEN_DIGIT_COUNTRIES: &[&str] = &[
-    "mu", "mv", "bn", "fj", "to", "ws", "sb", "vu", "pg", "sc", "gy", "sr", "bz", "pa", "is", "ki", "nr", "tv", "fm", "mh", "pw", "ck", "nu", "ee",
-    "cv", "km", "st", "gm", "tl", "aw", "cw", "li", "lr",
-];
+// Countries whose whole phone numbers are seven digits long (Mauritius, the
+// Maldives, Brunei, Iceland, the Pacific islands): there "212 3456" is a number.
+use crate::core_pack::words::preflight::SEVEN_DIGIT_COUNTRIES;
 
 /// The place called writes whole numbers of seven digits ([SEVEN_DIGIT_COUNTRIES]).
 fn seven_digit_place(region: Option<&crate::place_habits::Region>) -> bool {
     region.is_some_and(|r| r.countries.iter().any(|c| SEVEN_DIGIT_COUNTRIES.contains(&c.as_str())))
 }
 
-/// Words that say a phone number follows ("tel", "teléfono", "電話").
-const PHONE_LEADS: &[&str] = &[
-    "phone", "tel", "tél", "telef", "teléf", "téléph", "mobile", "mob", "cell", "móvil", "movil", "celular", "whatsapp", "handy", "number", "número",
-    "numero", "nummer", "fone", "telemóvel", "contact", "contato", "contacto", "portable", "nombor", "telepon", "hp", "ph", "電話", "手機", "手机",
-    "號碼", "号码", "携帯", "전화", "휴대폰", "연락처",
-];
-/// Words that make the digits after them a code, not a number to call ("código 123-4567").
-const CODE_LEADS: &[&str] = &[
-    "code", "código", "codigo", "ref", "reference", "référence", "referencia", "referência", "order", "pedido", "commande", "bestell", "buchung",
-    "booking", "reserva", "réservation", "confirmation", "confirmación", "kode", "編號", "编号", "單號", "单号", "代碼", "代码", "訂單", "订单", "予約番号",
-    "注文番号", "예약번호", "주문번호",
-];
+// Words that say a phone number follows ("tel", "teléfono", "電話").
+use crate::core_pack::words::preflight::PHONE_LEADS;
+// Words that make the digits after them a code, not a number to call ("código 123-4567").
+use crate::core_pack::words::preflight::CODE_LEADS;
 
 /// Seven digits written 3-4 at `i` are a phone number: a word of a phone
 /// comes before them, or the place called has numbers that long; never right
@@ -587,71 +563,32 @@ fn phone_in(c: &[char], seven_place: bool) -> bool {
     false
 }
 
-/// Units after a number that make it a number of people in Chinese, Japanese,
-/// Korean and Tamil ("4位", "7個大人", "大人7名", "어른 7명", "4인", "4 பேர்").
-const PARTY_UNITS: &[&str] = &[
-    "位", "人", "個人", "个人", "個大人", "个大人", "大人", "名", "명", "인", "個囡仔", "个囡仔", "個小孩", "个小孩", "個小朋友", "个小朋友", "位小朋友",
-    "பேர்", "பெரியவர்",
-];
-/// Right after such a unit: the number counts something else ("2人份" and
-/// "4人前" servings, "3位數", "3인분", "2人餐" and "4人套餐" set meals).
-const NOT_PEOPLE_AFTER: &[char] = &['份', '分', '前', '民', '數', '数', '置', '분', '字', '單', '单', '餐', '套'];
-/// Words right before a number that make it people ("おとな3、こども1", "어른 7").
-const PARTY_BEFORE: &[&str] = &["大人", "おとな", "子ども", "子供", "こども", "어른", "아이", "성인"];
-/// Words after a number that make it a number of people ("4 people", "2 adultos y 1 niño").
-const PARTY_WORDS: &[&str] = &[
-    "people", "persons", "person", "ppl", "pax", "guests", "guest", "adults", "adult", "kids", "kid", "children", "child", "babies", "baby",
-    "personas", "persona", "adultos", "adulto", "niños", "niño", "niñas", "niña", "bebés", "bebé", "personnes", "personne", "adultes", "adulte",
-    "enfants", "enfant", "personen", "erwachsene", "erwachsener", "kinder", "pessoas", "pessoa", "crianças", "criança", "pers",
-    // English "covers", Malay, Catalan, Galician, Basque, French "couverts", Spanish "cubiertos", Dutch, German, Luxembourgish, Swiss German,
-    // Italian and Portuguese "lugares".
-    "covers", "cover", "orang", "dewasa", "kanak", "persones", "nen", "nens", "nena", "nenes", "neno", "nenos", "nenas", "persoas", "persoa",
-    "heldu", "haur", "lagun", "lagunentzako", "pertsona", "pertsonak", "pertsonentzat", "pertsonentzako", "gara", "cubiertos", "cubierto",
-    "couverts", "couvert", "persoon", "volwassenen", "volwassene", "kind", "kinderen", "leute", "leuten", "leit", "lüüt", "persounen", "persoun",
-    "erwuessener", "kand", "kanner", "adulti", "bambino", "bambini", "bambina", "persone", "erwachseni", "chind", "chinder", "lugares",
-];
-/// Words right before a number that make it the number of people ("table for
-/// 4", "party of 2", "somos 6", "wir sind 6"; "me + 3" is read apart).
-const PARTY_LEADS: &[&[&str]] = &[
-    &["for"], &["party", "of"], &["group", "of"], &["just"], &["only"], &["we", "are"], &["we're"], &["para"], &["grupo", "de"], &["somos"],
-    &["pour"], &["sommes"], &["serons"], &["für"], &["sind"], &["são"], &["family", "of"],
-    &["untuk"], &["per"], &["per", "a"], &["som"], &["voor"], &["fir"], &["sinn"], &["siamo"], &["siamo", "in"], &["somos", "em"],
-    &["gruppo", "di"], &["grup", "de"], &["grupp", "vun"], &["gruppe", "von"], &["gruppe", "mit"], &["groep", "van"], &["groupe", "de"],
-];
-/// A set, a deal or a pack "for 2" is food for two, not two people ("Meal deal
-/// for 2", "menú para 2", "Pack for 4"). Looked for in the two words before the lead.
-const FOR_TWO_THINGS: &[&str] = &[
-    "menu", "menü", "menú", "meal", "deal", "set", "combo", "pack", "paquete", "paquet", "promo", "promoción", "promocion", "formule", "formula",
-    "bundle", "offer", "special", "package", "pakej", "pakket", "platter", "combinado", "oferta", "plateau", "assiette", "kit", "box",
-];
-/// What may come right after "for 4" when the 4 is people ("for 4 at 7",
-/// "para 4 mañana"); anything else ("for 2 hours", "for 2 pizzas") is not.
-const AFTER_LEAD: &[&str] = &[
-    "at", "on", "tomorrow", "tonight", "today", "this", "next", "under", "please", "and", "with", "around", "a", "al", "à", "um", "mañana",
-    "hoy", "esta", "este", "demain", "ce", "heute", "morgen", "amanhã", "hoje", "às", "y", "et", "und", "e", "con", "avec", "mit", "com",
-    "inside", "outside", "indoors", "outdoors",
-];
-/// Numbers written as words, one to twelve or so, in the Latin-script languages
-/// read here (Italian is left to the model, [OTHER_LATIN_WORDS]).
-const NUMBER_WORDS: &[&str] = &[
-    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "uno", "una", "dos", "tres", "cuatro",
-    "cinco", "seis", "siete", "ocho", "nueve", "diez", "un", "une", "deux", "trois", "quatre", "cinq", "sept", "huit", "neuf", "dix", "ein",
-    "eine", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "um", "uma", "dois", "duas", "três", "quatro", "sete",
-    "oito", "nove", "dez",
-    // Catalan, Galician and Basque ("per a dues persones", "para dúas persoas", "bi pertsonentzat").
-    "dues", "cinc", "sis", "vuit", "deu", "dúas", "catro", "bi", "hiru", "lau", "bost", "sei", "zazpi", "zortzi", "bederatzi", "hamar",
-];
-/// Whole phrases that give the party without a number to read.
-const PARTY_PHRASES: &[&str] = &[
-    "para mí solo", "para mi solo", "solo yo", "just me", "only me", "pour moi seul", "nur ich", "só eu", "apenas eu", "ひとり", "ふたり", "한 명",
-    "두 명", "세 명", "네 명", "다섯 명", "여섯 명", "일곱 명", "여덟 명", "아홉 명", "열 명", "두명", "세명", "네명", "한 분", "두 분", "세 분", "네 분",
-    "혼자", "어른 하나", "어른 둘", "어른 셋", "어른 넷", "어른 다섯", "어른 여섯", "성인 하나", "성인 둘", "성인 셋", "성인 넷",
-    "zu zweit", "zu dritt", "zu viert", "zu fünft", "zu sechst", "zu zweet", "zu drëtt", "z'n tweeën", "z'n drieën", "z'n vieren", "z'n vijven",
-    "இருவர்", "மூவர்", "நால்வர்", "இரண்டு பேர்", "மூன்று பேர்", "நான்கு பேர்", "ஐந்து பேர்", "ஆறு பேர்", "ஏழு பேர்", "எட்டு பேர்",
-];
-/// One word that is the whole answer and gives a party of one ("solo", "seorang", "alleine").
-const ALONE_WORDS: &[&str] =
-    &["solo", "sola", "alone", "alleine", "allein", "eleng", "seul", "seule", "sozinho", "sozinha", "seorang", "单人", "單人"];
+// Units after a number that make it a number of people in Chinese, Japanese,
+// Korean and Tamil ("4位", "7個大人", "大人7名", "어른 7명", "4인", "4 பேர்").
+use crate::core_pack::words::preflight::PARTY_UNITS;
+// Right after such a unit: the number counts something else ("2人份" and
+// "4人前" servings, "3位數", "3인분", "2人餐" and "4人套餐" set meals).
+use crate::core_pack::words::preflight::NOT_PEOPLE_AFTER;
+// Words right before a number that make it people ("おとな3、こども1", "어른 7").
+use crate::core_pack::words::preflight::PARTY_BEFORE;
+// Words after a number that make it a number of people ("4 people", "2 adultos y 1 niño").
+use crate::core_pack::words::preflight::PARTY_WORDS;
+// Words right before a number that make it the number of people ("table for
+// 4", "party of 2", "somos 6", "wir sind 6"; "me + 3" is read apart).
+use crate::core_pack::words::preflight::PARTY_LEADS;
+// A set, a deal or a pack "for 2" is food for two, not two people ("Meal deal
+// for 2", "menú para 2", "Pack for 4"). Looked for in the two words before the lead.
+use crate::core_pack::words::preflight::FOR_TWO_THINGS;
+// What may come right after "for 4" when the 4 is people ("for 4 at 7",
+// "para 4 mañana"); anything else ("for 2 hours", "for 2 pizzas") is not.
+use crate::core_pack::words::preflight::AFTER_LEAD;
+// Numbers written as words, one to twelve or so, in the Latin-script languages
+// read here (Italian is left to the model, [OTHER_LATIN_WORDS]).
+use crate::core_pack::words::preflight::NUMBER_WORDS;
+// Whole phrases that give the party without a number to read.
+use crate::core_pack::words::preflight::PARTY_PHRASES;
+// One word that is the whole answer and gives a party of one ("solo", "seorang", "alleine").
+use crate::core_pack::words::preflight::ALONE_WORDS;
 
 /// A number of people in the Chinese, Japanese and Korean way: a number and
 /// a unit ("7個大人", "大人7名"), or adults and children ("兩大一小", "四大兩細").
@@ -685,7 +622,7 @@ fn has_party_cjk(c: &[char]) -> bool {
             if i > 0 && c[i - 1] == '家' && rest.first() == Some(&'口') {
                 return true;
             }
-            for unit in PARTY_UNITS {
+            for unit in *PARTY_UNITS {
                 let unit: Vec<char> = unit.chars().collect();
                 // "2인 세트" is a set meal for two.
                 let set_meal = rest.starts_with(&unit) && rest[unit.len()..].iter().collect::<String>().trim_start().starts_with("세트");
@@ -791,10 +728,7 @@ fn party_led(c: &[char], spans: &[(usize, usize)], words: &[String], k: usize) -
 fn deal_count(c: &[char], spans: &[(usize, usize)], words: &[String], d: usize) -> bool {
     // Not the minutes after an hour word ("19 h 30", "19 Uhr 30"), a table or room
     // number ("table 2 for 4"), or part of a date or range ("12/05 for 4").
-    const NOT_A_DEAL_AFTER: &[&str] = &[
-        "h", "uhr", "giờ", "heure", "heures", "hr", "hrs", "table", "tisch", "mesa", "tavolo", "tafel", "stolik", "masa", "room", "zimmer", "no",
-        "nr", "number", "numéro", "número", "numero",
-    ];
+    use crate::core_pack::words::preflight::NOT_A_DEAL_AFTER;
     let (start, end) = spans[d];
     words[d].chars().all(|x| x.is_ascii_digit())
         && words[d].len() <= 2
@@ -818,12 +752,12 @@ fn led_as_people(c: &[char], spans: &[(usize, usize)], words: &[String], k: usiz
         Some((s, _)) => c[end..*s].iter().any(|x| ",;.!?()（）、，".contains(*x)),
     };
     // "table for 4 in Lekki", "mesa para 4 em Malabo"; not "for 10 in the morning".
-    const DAY_PARTS: &[&str] = &["morning", "afternoon", "evening", "night", "mañana", "tarde", "noche", "manhã", "noite", "matin", "soir"];
+    use crate::core_pack::words::preflight::DAY_PARTS;
     let in_a_place = words.get(k + 1).is_some_and(|n| ["in", "en", "em"].contains(&n.as_str()))
         && !words[(k + 2).min(words.len())..(k + 4).min(words.len())].iter().any(|w| DAY_PARTS.contains(&w.as_str()));
     // After "a family of", "party of", "grupo de" the number is people whatever
     // follows ("a family of five in the evening"), unless it is how long.
-    const HOW_LONG: &[&str] = &["hours", "hour", "hrs", "minutes", "mins", "min", "days", "weeks", "horas", "heures", "stunden", "minutos", "minuten"];
+    use crate::core_pack::words::preflight::HOW_LONG;
     let group = k >= 2
         && GROUP_WORDS.contains(&words[k - 2].as_str())
         && ["of", "de", "di", "vun", "von", "mit", "van"].contains(&words[k - 1].as_str())
@@ -831,9 +765,9 @@ fn led_as_people(c: &[char], spans: &[(usize, usize)], words: &[String], k: usiz
     breaks || in_a_place || group || words.get(k + 1).is_some_and(|n| AFTER_LEAD.contains(&n.as_str()))
 }
 
-/// The first words of the leads that say a group ("party of", "family of",
-/// "grupo de"): no time ever follows them.
-const GROUP_WORDS: &[&str] = &["party", "group", "family", "grupo", "gruppo", "grup", "grupp", "gruppe", "groep", "groupe"];
+// The first words of the leads that say a group ("party of", "family of",
+// "grupo de"): no time ever follows them.
+use crate::core_pack::words::preflight::GROUP_WORDS;
 
 /// The number starting at `i` is read as the number of people ([led_as_people]):
 /// "table for 4 tonight" asks for four people, not for four o'clock. "For 10 in
@@ -855,7 +789,7 @@ fn adults_and_children_code(rest: &str) -> bool {
 }
 
 fn has_party(low: &str, c: &[char]) -> bool {
-    has_party_cjk(c) || has_party_words(c) || contains_any(low, PARTY_PHRASES) || ALONE_WORDS.contains(&low.trim_matches(|ch: char| !ch.is_alphanumeric()))
+    has_party_cjk(c) || has_party_words(c) || contains_any(low, *PARTY_PHRASES) || ALONE_WORDS.contains(&low.trim_matches(|ch: char| !ch.is_alphanumeric()))
 }
 
 /// Whether the words give a number of people, in any of the ways above.
@@ -869,7 +803,7 @@ pub fn names_party(text: &str) -> bool {
 /// The words name a day: a day in words (tomorrow, a weekday, a month) or in
 /// numbers ("11月25號", "25/11", "am 25.11.").
 fn has_date(low: &str, c: &[char]) -> bool {
-    if contains_any(low, DAY_WORDS) || contains_any(low, &["hoy", "demà", "avui"]) || has_any_word(low, &["muer", "tmr", "tmrw", "tmw", "gaur"]) {
+    if contains_any(low, *DAY_WORDS) || contains_any(low, &["hoy", "demà", "avui"]) || has_any_word(low, &["muer", "tmr", "tmrw", "tmw", "gaur"]) {
         return true;
     }
     let words: Vec<&str> = low.split(|ch: char| !ch.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
@@ -927,54 +861,23 @@ fn has_date(low: &str, c: &[char]) -> bool {
     false
 }
 
-/// Days and months in words, in the languages owners write ([has_date]).
-const DAY_WORDS: &[&str] = &[
-    "明天", "後天", "后天", "今天", "今晚", "明晚", "明早", "週", "周", "星期", "禮拜", "礼拜", "明仔載", "今仔日", "後日", "聽日", "听日", "明日", "今日",
-    "今夜", "あさって", "来週", "来周", "今週", "今月", "来月", "月末", "連休", "曜", "내일", "오늘", "모레", "요일", "주말", "tomorrow", "tonight",
-    "today", "weekend", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mañana", "esta noche", "fin de semana", "lunes",
-    "martes", "miércoles", "jueves", "viernes", "sábado", "domingo", "demain", "aujourd", "ce soir", "week-end", "lundi", "mardi", "mercredi", "jeudi",
-    "vendredi", "samedi", "dimanche", "morgen", "heute", "wochenende", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag",
-    "sonntag", "vandaag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag", "iwermuer", "méindeg", "dënschdeg",
-    "mëttwoch", "donneschdeg", "freideg", "samschdeg", "sonndeg", "amanhã", "hoje", "fim de semana", "segunda", "terça", "quarta-feira",
-    "quinta-feira", "sexta", "domani", "oggi", "stasera", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica", "dilluns",
-    "dimarts", "dimecres", "dijous", "divendres", "dissabte", "diumenge", "mañá", "bihar", "january", "february", "september", "october", "november",
-    "december", "enero", "febrero", "marzo", "abril", "junio", "julio", "agosto", "septiembre", "octubre",
-    "noviembre", "diciembre", "janvier", "février", "avril", "juillet", "août", "septembre", "octobre", "novembre", "décembre", "januar", "jänner",
-    "februar", "märz", "oktober", "dezember", "janeiro", "fevereiro", "março", "maio", "junho", "julho", "setembro", "outubro",
-    "novembro", "dezembro", "januari", "februari", "maart", "augustus",
-];
-/// Months that are also other words or names ("may", "mai", "June", "Julia"): only next to a number.
-const SHORT_MONTHS: &[&str] = &[
-    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "mayo", "mai", "mei", "mars", "juin", "dic", "dez",
-    "april", "june", "july", "august", "juni", "juli", "march",
-];
+// Days and months in words, in the languages owners write ([has_date]).
+use crate::core_pack::words::preflight::DAY_WORDS;
+// Months that are also other words or names ("may", "mai", "June", "Julia"): only next to a number.
+use crate::core_pack::words::preflight::SHORT_MONTHS;
 
-/// Hours written in words, 1 to 12, in the languages owners write ("half
-/// seven", "a las cinco", "sieben Uhr", "sete e meia").
-const CLOCK_NUMBERS: &[&str] = &[
-    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "una", "uno", "dos", "tres", "cuatro", "cinco",
-    "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "dues", "quatre", "cinc", "sis", "set", "vuit", "nou", "deu", "onze", "dotze", "unha",
-    "dúas", "catro", "sete", "oito", "nove", "dez", "une", "un", "deux", "trois", "cinq", "sept", "huit", "neuf", "dix", "douze", "eins", "ein",
-    "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf", "een", "twee", "drie", "zes", "zeven", "negen",
-    "tien", "twaalf", "eent", "zwee", "dräi", "véier", "fënnef", "siwen", "aacht", "néng", "zéng", "eelef", "zwielef", "eis", "drü", "vieri",
-    "föifi", "sächsi", "sibe", "achti", "nüni", "zäni", "elfi", "zwölfi", "um", "uma", "duas", "dois", "três", "quatro", "doze", "due", "tre",
-    "quattro", "cinque", "sei", "sette", "otto", "dieci", "undici", "dodici",
-];
-/// The parts of an hour that make a number next to them a time ("quarter past
-/// 5", "nueve y media", "viertel nach sechs").
-const CLOCK_PARTS: &[&str] = &[
-    "half past", "quarter past", "quarter to", "quarter after", "y media", "y cuarto", "menos cuarto", "cuarto para", "et demie", "et demi", "et quart",
-    "moins le quart", "moins quart", "viertel", "e meia", "e media", "e mezza", "pras", "para as", "quarts de", "quart de", "kwart", "véierel",
-];
-/// Parts that make a time only with the hour right after them ("half seven"; not "half price for 2").
-const CLOCK_PARTS_BEFORE: &[&str] = &["half", "halb", "halwer", "halbi", "dreiviertel"];
-/// Noon and midnight in words.
-const NOON_WORDS: &[&str] = &[
-    "noon", "midday", "midnight", "lunchtime", "mediodía", "medio día", "midi", "minuit", "mittag", "mittags", "mezzogiorno", "mezzanotte", "meio-dia",
-    "meia-noite", "zmittag",
-];
-/// Korean hours in native numbers ("세 시"; not "세 시간", hours long).
-const KO_HOURS: &[&str] = &["한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열", "열한", "열두"];
+// Hours written in words, 1 to 12, in the languages owners write ("half
+// seven", "a las cinco", "sieben Uhr", "sete e meia").
+use crate::core_pack::words::preflight::CLOCK_NUMBERS;
+// The parts of an hour that make a number next to them a time ("quarter past
+// 5", "nueve y media", "viertel nach sechs").
+use crate::core_pack::words::preflight::CLOCK_PARTS;
+// Parts that make a time only with the hour right after them ("half seven"; not "half price for 2").
+use crate::core_pack::words::preflight::CLOCK_PARTS_BEFORE;
+// Noon and midnight in words.
+use crate::core_pack::words::preflight::NOON_WORDS;
+// Korean hours in native numbers ("세 시"; not "세 시간", hours long).
+use crate::core_pack::words::preflight::KO_HOURS;
 
 /// A time written in words ([CLOCK_NUMBERS], [CLOCK_PARTS]).
 fn worded_clock(low: &str) -> bool {
@@ -985,7 +888,7 @@ fn worded_clock(low: &str) -> bool {
         words.len() >= i + p.len() && words[i..i + p.len()] == p[..]
     };
     for i in 0..words.len() {
-        for part in CLOCK_PARTS {
+        for part in *CLOCK_PARTS {
             if at(i, part) {
                 let n = part.split(' ').count();
                 let near = words[i.saturating_sub(2)..i].iter().chain(&words[i + n..(i + n + 2).min(words.len())]).any(|w| number(w));
@@ -1011,7 +914,7 @@ fn worded_clock(low: &str) -> bool {
             // "eight in the evening", "huit heures du soir", "ocho de la noche"; not
             // "a table for two in the evening", "a family of five in the evening" (people) or
             // "once in the morning".
-            const NOT_ALONE: [&str; 14] = ["un", "une", "uno", "una", "um", "uma", "ein", "eins", "een", "eis", "set", "sis", "nou", "once"];
+            use crate::core_pack::words::preflight::NOT_ALONE;
             let for_people = (i > 0 && ["for", "pour", "para", "für", "per", "voor"].contains(&words[i - 1]))
                 || (i > 1 && GROUP_WORDS.contains(&words[i - 2]) && ["of", "de", "di", "vun", "von", "mit", "van"].contains(&words[i - 1]));
             if !for_people && !NOT_ALONE.contains(&words[i]) {
@@ -1037,11 +940,11 @@ fn clock_in(low: &str, c: &[char]) -> bool {
 /// [clock_in] for a request of one kind: at a restaurant "for 4 tonight" names
 /// the party, not a time ([clocks_of]).
 fn clock_in_for(low: &str, c: &[char], kind: Kind) -> bool {
-    if !clocks_of(c, kind).is_empty() || worded_clock(low) || has_any_word(low, NOON_WORDS) {
+    if !clocks_of(c, kind).is_empty() || worded_clock(low) || has_any_word(low, *NOON_WORDS) {
         return true;
     }
     // 세 시, 세시: not 세 시간.
-    for h in KO_HOURS {
+    for h in *KO_HOURS {
         for form in [format!("{h} 시"), format!("{h}시")] {
             if low.match_indices(&form).any(|(i, _)| !low[i + form.len()..].starts_with('간') && !low[..i].ends_with(|ch: char| ('\u{AC00}'..='\u{D7A3}').contains(&ch))) {
                 return true;
@@ -1084,41 +987,27 @@ pub fn names_phone_in(text: &str, region: Option<&crate::place_habits::Region>) 
     phone_in(&fold(text).chars().collect::<Vec<char>>(), seven_digit_place(region))
 }
 
-/// Titles and family words before a name ("Mr Tan", "Mme Bernard", "familia Gómez").
-const NAME_TITLES: &[&str] = &[
-    "mr", "mr.", "mrs", "mrs.", "ms", "ms.", "miss", "m.", "mme", "mlle", "herr", "frau", "mag.", "dr.", "sr.", "sra.", "señor", "señora", "senhor",
-    "senhora", "family", "familia", "família", "famille", "familie", "famill",
-];
+// Titles and family words before a name ("Mr Tan", "Mme Bernard", "familia Gómez").
+use crate::core_pack::words::preflight::NAME_TITLES;
 /// A title before a name ([NAME_TITLES]); not "a family of five", "familia de 4" (people).
 fn titled_name(low: &str) -> bool {
     let words: Vec<&str> = low.split(|ch: char| !(ch.is_alphanumeric() || ch == '.')).filter(|w| !w.is_empty()).collect();
     let count = |w: &str| NUMBER_WORDS.contains(&w) || w.chars().all(|x| x.is_ascii_digit());
     let people = |i: usize| words.get(i + 1).is_some_and(|n| ["of", "de", "da", "do", "von", "van"].contains(n)) && words.get(i + 2).is_some_and(|n| count(n));
     let titles: Vec<usize> = (0..words.len()).filter(|i| NAME_TITLES.contains(&words[*i])).collect();
-    has_any_word(low, NAME_TITLES) && (titles.is_empty() || titles.iter().any(|i| !people(*i)))
+    has_any_word(low, *NAME_TITLES) && (titles.is_empty() || titles.iter().any(|i| !people(*i)))
 }
 
-/// Common Chinese family names that start few other words.
-const SURNAMES: &str = "王李張张劉刘陳陈楊杨黃黄趙赵吳吴徐孫孙朱胡郭林羅罗鄭郑梁謝谢宋唐韓韩馮冯鄧邓曹彭曾蕭萧董袁潘蔣蒋蔡杜葉叶蘇苏魏呂吕丁沈姚盧卢姜崔鍾钟譚谭陸陆汪范廖賈贾韋韦鄒邹孟熊秦邱尹薛侯陶賀贺顧顾郝龔龚邵錢钱嚴严戴湯汤";
-/// Common Korean family names that start few other words.
-const KO_SURNAMES: &str = "김박최홍윤황송류권배허곽백";
-/// Japanese words that come before で and are no name ("電話で", "現金で").
-const NOT_NAMES_JA: &[&str] =
-    &["電話", "現金", "予約", "個室", "店内", "全員", "今日", "明日", "当日", "本日", "窓側", "禁煙", "喫煙", "大人", "子供", "一人", "二人", "家族"];
-/// Capitalized words that are no name ("Book", "Friday", "Hotel").
-const NOT_NAMES: &[&str] = &[
-    "book", "call", "please", "reserve", "reservation", "table", "hotel", "taxi", "restaurant", "the", "my", "new", "york", "tisch", "termin", "uhr",
-    "reservierung", "zimmer", "mesa", "reserva", "reservar", "réserver", "réservation", "bitte", "hallo", "hi", "hello", "bonjour", "hola", "olá", "oi",
-    "ask", "tell", "order", "get", "make", "can", "could", "would", "dear", "thanks", "thank", "airport", "station", "street", "road", "main", "bank",
-    "holiday", "day", "good", "dinner", "lunch", "pizza", "café", "cafe", "bar", "grill",
-    // Feasts and occasions ("Reservation for Halloween", "mesa para Navidad").
-    "halloween", "christmas", "xmas", "easter", "thanksgiving", "valentine's", "valentines", "diwali", "eid", "ramadan", "hanukkah", "passover",
-    "birthday", "anniversary", "navidad", "nochebuena", "nochevieja", "pascua", "noël", "pâques", "réveillon", "weihnachten", "ostern", "silvester",
-    "natal", "páscoa", "carnaval", "carnival", "reveillon",
-];
-/// Words before a place's name, not a person's ("at Luigi's Pizza").
-const PLACE_LEADS: &[&str] =
-    &["at", "to", "from", "in", "near", "call", "llama", "llame", "en", "à", "au", "chez", "bei", "im", "no", "na", "em", "ao", "zum", "zur"];
+// Common Chinese family names that start few other words.
+use crate::core_pack::words::preflight::SURNAMES;
+// Common Korean family names that start few other words.
+use crate::core_pack::words::preflight::KO_SURNAMES;
+// Japanese words that come before で and are no name ("電話で", "現金で").
+use crate::core_pack::words::preflight::NOT_NAMES_JA;
+// Capitalized words that are no name ("Book", "Friday", "Hotel").
+use crate::core_pack::words::preflight::NOT_NAMES;
+// Words before a place's name, not a person's ("at Luigi's Pizza").
+use crate::core_pack::words::preflight::PLACE_LEADS;
 
 fn han(ch: char) -> bool {
     ('\u{4E00}'..='\u{9FFF}').contains(&ch)
@@ -1163,8 +1052,8 @@ fn titled(w: &str) -> bool {
         && !DAY_WORDS.contains(&w.to_lowercase().as_str())
 }
 
-/// Small words inside a family name ("Amina dos Santos", "Ana da Silva").
-const NAME_PARTICLES: &[&str] = &["da", "das", "de", "del", "der", "di", "do", "dos", "du", "van", "von"];
+// Small words inside a family name ("Amina dos Santos", "Ana da Silva").
+use crate::core_pack::words::preflight::NAME_PARTICLES;
 
 /// A first and last name written in Latin letters ("Alex Taylor", "Sofie Van
 /// den Berg", "Amina dos Santos"), or a booking for a named person ("booking
@@ -1181,7 +1070,7 @@ fn latin_name(text: &str) -> bool {
 
 /// The words give a name to book under, in any way owners write one.
 fn name_in(text: &str, low: &str) -> bool {
-    contains_any(low, NAME_WORDS)
+    contains_any(low, *NAME_WORDS)
         || titled_name(low)
         || text.split(name_gap).any(|t| chinese_name(t) || korean_name(t) || japanese_name(t))
         || latin_name(text)
@@ -1193,10 +1082,7 @@ pub fn names_name(text: &str) -> bool {
 }
 
 fn has_qty(low: &str, c: &[char]) -> bool {
-    const UNITS: [&str; 27] = [
-        "份", "個", "个", "杯", "碗", "盒", "包", "瓶", "隻", "只", "張", "件", "塊", "pcs", "piece", "x", "orders", "order", "portion", "cup",
-        "box", "bottle", "serving", "つ", "개", "인분", "잔",
-    ];
+    use crate::core_pack::words::preflight::UNITS;
     let mut i = 0;
     while i < c.len() {
         match read_number(c, i) {
@@ -1217,11 +1103,9 @@ fn has_qty(low: &str, c: &[char]) -> bool {
             None => i += 1,
         }
     }
-    const WORDS: [&str; 18] = [
-        "one", "two", "three", "four", "five", "six", "dozen", "uno", "dos", "tres", "un", "une", "deux", "trois", "ein", "eine", "zwei", "drei",
-    ];
+    use crate::core_pack::words::preflight::WORDS;
     // Korean counts in native numbers ("치킨 두 마리", "커피 세 잔").
-    const KO_UNITS: [&str; 10] = ["마리", "개", "잔", "판", "병", "인분", "박스", "세트", "그릇", "봉지"];
+    use crate::core_pack::words::preflight::KO_UNITS;
     let korean = KO_HOURS.iter().any(|n| KO_UNITS.iter().any(|u| low.contains(&format!("{n} {u}")) || low.contains(&format!("{n}{u}"))));
     korean
         || low.split(|ch: char| !ch.is_alphabetic()).any(|w| WORDS.contains(&w))
@@ -1236,90 +1120,38 @@ fn foreign_script(low: &str) -> bool {
             c as u32,
             0x0400..=0x04FF | 0x0590..=0x05FF | 0x0600..=0x06FF | 0x0900..=0x097F | 0x0E00..=0x0E7F | 0x0110..=0x0111 | 0x01A0..=0x01A1 | 0x01AF..=0x01B0 | 0x1EA0..=0x1EF9
         )
-    }) || contains_any(low, OTHER_LATIN_WORDS)
+    }) || contains_any(low, *OTHER_LATIN_WORDS)
 }
 
-/// Words of booking, eating and ordering in Latin-script languages the word lists
-/// above do not read (Italian, Indonesian, Dutch, Polish, Turkish, ...). Matching
-/// one only sends the request to the model, which is cheap; missing one asks the
-/// owner questions the request already answered.
-const OTHER_LATIN_WORDS: &[&str] = &[
-    "prenot", "ristorante", "tavolo", "appuntamento", "stasera", "domani", "ordinare", "pesan", "meja", "restoran", "reservasi", "janji temu", "dokter",
-    "besok", "reserveer", "tafel", "afspraak", "stolik", "rezerwac", "wizyt", "rezervasyon", "randevu", "akşam", "yarın",
-    "ayırt", "kişilik", "sipariş", "bugün", "doktor", "kuaför", "berber", "iptal", "ertele", "öğleden sonra",
-    "pranzo", "la cena", "a cena", "parrucchier", "barbiere", "disdire", "annullare", "spostare", "dottore", "oggi", "dopodomani",
-    "persone", "asporto",
-];
+// Words of booking, eating and ordering in Latin-script languages the word lists
+// above do not read (Italian, Indonesian, Dutch, Polish, Turkish, ...). Matching
+// one only sends the request to the model, which is cheap; missing one asks the
+// owner questions the request already answered.
+use crate::core_pack::words::preflight::OTHER_LATIN_WORDS;
 
-const CHANGE_WORDS: &[&str] = &[
-    "改期", "改時間", "改时间", "改到", "取消", "延期", "改約", "改约", "換時間", "换时间", "reschedule", "cancel", "postpone", "rebook",
-    "move my appointment", "move the reservation", "move my reservation", "change my reservation", "change my appointment",
-    "change the reservation", "change the appointment", "change the booking", "変更", "キャンセル", "取り消し", "延期", "취소", "변경", "바꿔",
-    "cancelar", "cambiar mi", "reprogramar", "annuler", "modifier ma", "reporter", "déplacer", "stornieren", "verschieben", "absagen", "umbuchen",
-    "remarcar",
-];
-const RESTAURANT_WORDS: &[&str] = &[
-    "訂位", "订位", "訂桌", "订桌", "訂座", "订座", "book a table", "table for", "reserve a table", "a table at", "reservation", "reservar una mesa",
-    "reservar mesa", "réservation", "réserver une table", "reservierung", "einen tisch", "reservar uma mesa", "mesa para",
-];
-/// A place to eat: a table booking only together with a word of booking ([BOOK_WORDS]).
-const EATING_WORDS: &[&str] = &[
-    "餐廳", "餐厅", "吃飯", "聚餐", "用餐", "restaurant", "dinner", "lunch", "レストラン", "食事", "ディナー", "ランチ", "식당", "레스토랑", "restaurante",
-];
-const BOOK_WORDS: &[&str] = &["訂", "订", "預約", "预约", "預定", "book", "reserv", "予約", "예약", "réserver"];
-const ORDER_WORDS: &[&str] = &[
-    "外帶", "外带", "外賣", "外卖", "訂購", "订购", "點餐", "点餐", "訂餐", "订餐", "購買", "购买", "預購", "预购", "下單", "下单", "訂一份", "點一份",
-    "takeout", "take-out", "take away", "takeaway", "for pickup", "to go", "place an order", "order a", "order some", "テイクアウト", "注文", "持ち帰り",
-    "出前", "주문", "포장", "배달", "pedido", "para llevar", "recoger", "commande", "à emporter", "bestellen", "bestellung", "zum mitnehmen", "abholen",
-    "encomenda",
-];
-const APPOINTMENT_WORDS: &[&str] = &[
-    "預約", "预约", "預定", "約診", "掛號", "挂号", "看診", "看医生", "看醫生", "剪髮", "剪头发", "剪頭髮", "剪发", "燙髮", "染髮", "護髮", "美髮", "理髮",
-    "診所", "诊所", "牙醫", "牙医", "洗牙", "維修", "维修", "修理", "保養", "保养", "換機油", "按摩", "美甲", "appointment", "haircut", "hair cut",
-    "hairdresser", "barber", "salon", "dentist", "doctor", "clinic", "checkup", "check-up", "massage", "repair", "予約", "美容院", "美容室", "散髪",
-    "カット", "診察", "病院", "歯医者", "예약", "미용실", "병원", "진료", "치과", "수리", "cita", "peluquería", "médico", "dentista", "corte de pelo",
-    "reparación", "rendez-vous", "coiffeur", "médecin", "dentiste", "réparation", "termin", "friseur", "arzt", "zahnarzt", "reparatur", "consulta",
-    "cabeleireiro", "conserto",
-];
-/// What an appointment is for, named: the item or the symptom.
-const SERVICE_WORDS: &[&str] = &[
-    "剪", "燙", "烫", "染", "護髮", "洗牙", "洗頭", "洗头", "檢查", "检查", "維修", "维修", "修", "換", "换", "保養", "保养", "按摩", "美甲", "症", "痛", "咳",
-    "燒", "感冒", "過敏", "过敏", "haircut", "hair cut", "cut", "color", "colour", "trim", "massage", "checkup", "check-up", "repair", "fix", "clean", "tire",
-    "oil", "screen", "pain", "fever", "cough", "ache", "hurt", "symptom", "カット", "カラー", "診察", "歯", "修理", "커트", "염색", "진료", "치과", "수리",
-    "corte", "revisión", "reparación", "coupe", "contrôle", "réparation", "haarschnitt", "reparatur", "kontrolle", "reparo", "conserto",
-];
-const NAME_WORDS: &[&str] = &[
-    "姓", "名字", "稱呼", "称呼", "名義", "名义", "先生", "小姐", "太太", "女士", "under ", "name is", "my name", "name:", "under the name", " mr", " mrs",
-    " ms ", "名前", "様", "で予約", "이름", "성함", "님", "으로 예약", "a nombre", "nombre", "au nom", "nom de", "sous le nom", "auf den namen", "unter dem namen",
-    "name ist", "em nome", "nome", "予約名", "代表者", "예약자", "カタカナ", "的名", "個名", "name ", "booking name", "op naam", "op den numm",
-];
-const ASKS_TIME_WORDS: &[&str] = &[
-    "幾點", "几点", "什麼時候", "什么时候", "哪天", "哪一天", "when ", "what time", "which day", "いつ", "何時", "몇 시", "언제", "a qué hora", "cuándo",
-    "à quelle heure", "quand ", "wann", "um wie viel uhr", "que horas", "quando ",
-];
-const PICKUP_WORDS: &[&str] = &[
-    "asap", "馬上", "马上", "現在", "现在", "盡快", "尽快", "immediately", "right away", "すぐ", "바로", "ahora", "maintenant", "sofort", "agora", "等一下", "待會",
-    "待会",
-];
-const SUBSTITUTE_WORDS: &[&str] = &[
-    "缺貨", "缺货", "沒有的話", "沒有就", "没有的话", "没有就", "替代", "換成", "换成", "換別", "或是", "或者", "if not", "if they don't", "if out", "sold out",
-    "instead", "otherwise", "or else", "substitute", "なければ", "品切れ", "代わり", "없으면", "품절", "대신", "si no", "sin existencias", "en su lugar",
-    "sinon", "à défaut", "ersatz", "stattdessen", "falls nicht", "se não", "em vez",
-];
-const BACKUP_WORDS: &[&str] = &[
-    "不行就", "不行的話", "不行的话", "不然", "沒有的話", "没有的话", "備案", "备案", "或者", "或是", "也可以", "都可以", "也行", "if not", "otherwise", "or else",
-    "alternatively", "backup", "if that's full", "if full", "fallback", "だめなら", "だめだったら", "ダメなら", "難しければ", "でも可", "でもいい", "안 되면",
-    "안되면", "아니면", "si no", "en caso de", "sinon", "ou bien", "falls nicht", "andernfalls", "sonst", "ou então", "caso contrário", "se não",
-];
+use crate::core_pack::words::preflight::CHANGE_WORDS;
+use crate::core_pack::words::preflight::RESTAURANT_WORDS;
+// A place to eat: a table booking only together with a word of booking ([BOOK_WORDS]).
+use crate::core_pack::words::preflight::EATING_WORDS;
+use crate::core_pack::words::preflight::BOOK_WORDS;
+use crate::core_pack::words::preflight::ORDER_WORDS;
+use crate::core_pack::words::preflight::APPOINTMENT_WORDS;
+// What an appointment is for, named: the item or the symptom.
+use crate::core_pack::words::preflight::SERVICE_WORDS;
+use crate::core_pack::words::preflight::NAME_WORDS;
+use crate::core_pack::words::preflight::ASKS_TIME_WORDS;
+use crate::core_pack::words::preflight::PICKUP_WORDS;
+use crate::core_pack::words::preflight::SUBSTITUTE_WORDS;
+use crate::core_pack::words::preflight::BACKUP_WORDS;
 
 fn kind_of(low: &str) -> Kind {
-    if contains_any(low, CHANGE_WORDS) {
+    if contains_any(low, *CHANGE_WORDS) {
         Kind::Change
-    } else if contains_any(low, RESTAURANT_WORDS) || (contains_any(low, EATING_WORDS) && contains_any(low, BOOK_WORDS)) {
+    } else if contains_any(low, *RESTAURANT_WORDS) || (contains_any(low, *EATING_WORDS) && contains_any(low, *BOOK_WORDS)) {
         Kind::Restaurant
-    } else if contains_any(low, ORDER_WORDS) {
+    } else if contains_any(low, *ORDER_WORDS) {
         Kind::Order
-    } else if contains_any(low, APPOINTMENT_WORDS) {
+    } else if contains_any(low, *APPOINTMENT_WORDS) {
         Kind::Appointment
     } else {
         Kind::Contact
@@ -1331,7 +1163,7 @@ fn kind_of(low: &str) -> Kind {
 fn classify_words(low: &str, c: &[char]) -> Kind {
     let kind = kind_of(low);
     if matches!(kind, Kind::Contact | Kind::Appointment)
-        && !contains_any(low, SERVICE_WORDS)
+        && !contains_any(low, *SERVICE_WORDS)
         && has_party(low, c)
         && !clocks_of(c, Kind::Restaurant).is_empty()
     {
@@ -1345,88 +1177,12 @@ fn classify(low: &str, c: &[char]) -> Kind {
     read_type(low, c).0
 }
 
-/// Words of the other kinds of business ([crate::place_habits::TYPES]), read
-/// before the words of a table, an order or an appointment: "Taxi bestellen"
-/// is a ride, "訂房" a room and "トリミング" the pet's.
-const PLACE_WORDS: [(&str, &[&str]); 9] = [
-    (
-        "tracking",
-        &[
-            "包裹", "快遞", "快递", "宅配", "物流", "貨運", "货运", "查件", "運單", "运单", "tracking", "parcel", "shipment", "courier", "my package",
-            "the package", "a package", "荷物", "再配達", "追跡", "宅急便", "택배", "배송", "paquetería", "mi paquete", "el paquete", "colis", "paket",
-            "sendung", "rastreio", "rastrear", "encomenda dos correios",
-        ],
-    ),
-    (
-        "customer_service",
-        &[
-            "客服", "退款", "退費", "退费", "帳單", "账单", "customer service", "support line", "refund", "billing", "カスタマーサポート", "カスタマーセンター",
-            "返金", "고객센터", "환불", "atención al cliente", "servicio al cliente", "reembolso", "service client", "service clients", "remboursement",
-            "kundenservice", "kundendienst", "rückerstattung", "atendimento ao cliente",
-        ],
-    ),
-    (
-        "transport",
-        &[
-            "叫車", "叫车", "計程車", "计程车", "出租車", "出租车", "的士", "包車", "包车", "接送", "taxi", "cab", "uber", "lyft", "shuttle", "airport transfer",
-            "limo", "タクシー", "送迎", "택시", "콜택시", "remis", "remís", "vtc", "chauffeur", "táxi",
-        ],
-    ),
-    (
-        "hotel",
-        &[
-            "飯店", "酒店", "旅館", "旅馆", "民宿", "訂房", "订房", "退房", "入住", "房型", "hotel", "motel", "hostel", "check-in", "checkin", "checkout",
-            "check-out", "late check", "early check", "a room", "room booking", "ホテル", "宿泊", "部屋", "チェックイン", "チェックアウト", "호텔", "숙소", "객실",
-            "체크인", "체크아웃", "펜션", "habitación", "hostal", "reservar cuarto", "hôtel", "chambre", "zimmer", "reservar quarto", "reservar um quarto",
-            "quarto duplo", "pousada", "hospedagem", "kamer", "zëmmer", "cabin", "cabaña",
-        ],
-    ),
-    (
-        "pet",
-        &[
-            "寵物美容", "宠物美容", "寵物店", "宠物店", "獸醫", "兽医", "動物醫院", "动物医院", "grooming", "groomer", "vet", "veterinarian", "pet shop",
-            "トリミング", "ペットサロン", "動物病院", "애견미용", "동물병원", "peluquería canina", "veterinario", "toilettage", "vétérinaire", "tierarzt",
-            "hundesalon", "banho e tosa", "veterinário",
-        ],
-    ),
-    (
-        "home_service",
-        &[
-            "水電", "水电", "清潔", "清洁", "打掃", "打扫", "搬家", "冷氣", "空调", "抓漏", "plumber", "electrician", "house cleaning", "cleaner",
-            "cleaners", "cleaning service", "movers", "moving company", "handyman", "exterminator", "pest control", "aircon", "hvac", "水道", "引越し",
-            "ハウスクリーニング", "エアコン", "청소", "이사", "에어컨", "plomero", "fontanero", "electricista", "mudanza", "plombier", "électricien", "ménage",
-            "déménagement", "klempner", "elektriker", "umzug", "encanador", "eletricista", "faxina", "mudança",
-        ],
-    ),
-    (
-        "property",
-        &[
-            "房東", "房东", "租屋", "看房", "租房", "物業", "物业", "landlord", "leasing office", "viewing", "property manager", "realtor", "不動産", "内見",
-            "管理会社", "부동산", "집주인", "inmobiliaria", "agence immobilière", "vermieter", "hausverwaltung", "besichtigung", "makler", "imobiliária",
-        ],
-    ),
-    (
-        "government_school",
-        &[
-            "區公所", "区公所", "戶政", "户政", "市政府", "監理", "监理", "學校", "学校", "幼兒園", "幼儿园", "city hall", "dmv", "school", "kindergarten",
-            "city office", "county office", "town office", "municipal office", "council office", "government office", "passport office",
-            "social security office", "courthouse", "oficina municipal", "registro civil",
-            "daycare", "town hall", "embassy", "consulate", "市役所", "区役所", "役所", "保育園", "幼稚園", "園見学", "주민센터", "구청", "학교", "유치원",
-            "ayuntamiento", "colegio", "escuela", "guardería", "mairie", "école", "crèche", "préfecture", "bürgeramt", "rathaus", "schule", "kita",
-            "prefeitura", "escola", "creche", "embaixada", "consulado",
-        ],
-    ),
-    (
-        "activity",
-        &[
-            "球場", "球场", "場地", "场地", "包場", "包场", "約個場", "约个场", "密室", "露營", "ktv", "golf", "tennis", "court", "lane", "pitch", "tee time",
-            "escape room", "bowling", "bowls", "karaoke", "padel", "pádel", "cancha", "pista", "terrain", "bahn", "kegelbahn", "quadra", "campo de padel",
-            "ゴルフ", "カラオケ", "体験", "볼링", "골프", "노래방", "체험", "대관", "padelplein",
-        ],
-    ),
-];
-/// A pet named (only when nothing else names the kind: "a table, pets welcome?" is a table).
-const PET_WORDS: &[&str] = &["寵物", "宠物", "pet", "pets", "ペット", "애견", "반려견", "펫", "mascota", "mascotas", "cachorro"];
+// Words of the other kinds of business ([crate::place_habits::TYPES]), read
+// before the words of a table, an order or an appointment: "Taxi bestellen"
+// is a ride, "訂房" a room and "トリミング" the pet's.
+use crate::core_pack::words::preflight::PLACE_WORDS;
+// A pet named (only when nothing else names the kind: "a table, pets welcome?" is a table).
+use crate::core_pack::words::preflight::PET_WORDS;
 
 /// The languages of the data's words ([crate::place_habits::Writing]) this
 /// look reads a request in: the console's, Chinese in any of its written forms.
@@ -1441,7 +1197,7 @@ pub const LOOK_LANGS: [&str; 10] = ["en", "cmn", "yue-written", "nan-written", "
 /// ([crate::place_habits::lexicon]). A room booked is a hotel's and a court
 /// an activity's: [PLACE_WORDS] read them first.
 fn read_type(low: &str, c: &[char]) -> (Kind, &'static str, bool) {
-    if contains_any(low, CHANGE_WORDS) {
+    if contains_any(low, *CHANGE_WORDS) {
         return (Kind::Change, "change", false);
     }
     if let Some(&(place, _)) = PLACE_WORDS.iter().find(|(_, words)| has_any_word(low, words)) {
@@ -1463,7 +1219,7 @@ fn read_type(low: &str, c: &[char]) -> (Kind, &'static str, bool) {
         (Kind::Appointment, place_of(low, Kind::Appointment), other())
     } else if said(&lx.order) {
         (Kind::Order, "takeout", other())
-    } else if has_any_word(low, PET_WORDS) {
+    } else if has_any_word(low, *PET_WORDS) {
         (Kind::Appointment, "pet", false)
     } else {
         (Kind::Contact, "contact", said(&lx.inquiry))
@@ -1483,7 +1239,7 @@ fn other_language_said(low: &str) -> bool {
 pub(crate) fn other_language_words() -> &'static Vec<String> {
     static W: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     W.get_or_init(|| {
-        let lists = [BOOK_WORDS, ORDER_WORDS, APPOINTMENT_WORDS, CHANGE_WORDS, RESTAURANT_WORDS, EATING_WORDS, SERVICE_WORDS];
+        let lists = [*BOOK_WORDS, *ORDER_WORDS, *APPOINTMENT_WORDS, *CHANGE_WORDS, *RESTAURANT_WORDS, *EATING_WORDS, *SERVICE_WORDS];
         let read: Vec<&str> = lists.iter().flat_map(|l| l.iter()).map(|w| w.trim()).filter(|w| w.chars().count() >= 4).collect();
         let read_word = |t: &str| t.chars().count() >= 4 && read.iter().any(|r| r == &t || r.starts_with(t) || t.starts_with(r));
         crate::place_habits::lexicon()
@@ -1500,23 +1256,14 @@ pub(crate) fn other_language_words() -> &'static Vec<String> {
 pub fn own_words_name_a_kind(task: &str) -> bool {
     let low = fold(task);
     let c: Vec<char> = low.chars().collect();
-    contains_any(&low, CHANGE_WORDS) || PLACE_WORDS.iter().any(|(_, w)| has_any_word(&low, w)) || classify_words(&low, &c) != Kind::Contact
+    contains_any(&low, *CHANGE_WORDS) || PLACE_WORDS.iter().any(|(_, w)| has_any_word(&low, w)) || classify_words(&low, &c) != Kind::Contact
 }
 
-/// Words of a doctor's, a hairdresser's and a repair appointment: which kind
-/// of business an appointment is ([crate::place_habits::TYPES]).
-const CLINIC_WORDS: &[&str] = &[
-    "診所", "诊所", "看診", "看诊", "看醫生", "看医生", "掛號", "挂号", "約診", "约诊", "牙醫", "牙医", "洗牙", "醫院", "医院", "dentist", "doctor", "clinic",
-    "checkup", "check-up", "病院", "歯医者", "診察", "병원", "진료", "치과", "médico", "dentista", "médecin", "dentiste", "arzt", "zahnarzt", "consulta",
-];
-const BEAUTY_WORDS: &[&str] = &[
-    "剪髮", "剪发", "剪頭髮", "剪头发", "燙髮", "烫发", "染髮", "染发", "護髮", "护发", "美髮", "美发", "理髮", "理发", "按摩", "美甲", "美睫", "haircut", "hair cut",
-    "hairdresser", "barber", "salon", "massage", "nail", "manicure", "美容", "散髪", "カット", "미용실", "네일", "peluquería", "corte de pelo", "coiffeur",
-    "friseur", "cabeleireiro",
-];
-const REPAIR_WORDS: &[&str] = &[
-    "維修", "维修", "修理", "保養", "保养", "換機油", "换机油", "repair", "fix", "수리", "reparación", "réparation", "reparatur", "conserto",
-];
+// Words of a doctor's, a hairdresser's and a repair appointment: which kind
+// of business an appointment is ([crate::place_habits::TYPES]).
+use crate::core_pack::words::preflight::CLINIC_WORDS;
+use crate::core_pack::words::preflight::BEAUTY_WORDS;
+use crate::core_pack::words::preflight::REPAIR_WORDS;
 
 /// The kind of business call a kind of request is: `contact` for a personal
 /// call, empty for an appointment the words do not place.
@@ -1526,9 +1273,9 @@ fn place_of(low: &str, kind: Kind) -> &'static str {
         Kind::Order => "takeout",
         Kind::Change => "change",
         Kind::Contact => "contact",
-        Kind::Appointment if contains_any(low, CLINIC_WORDS) => "clinic",
-        Kind::Appointment if contains_any(low, BEAUTY_WORDS) => "beauty",
-        Kind::Appointment if contains_any(low, REPAIR_WORDS) => "repair",
+        Kind::Appointment if contains_any(low, *CLINIC_WORDS) => "clinic",
+        Kind::Appointment if contains_any(low, *BEAUTY_WORDS) => "beauty",
+        Kind::Appointment if contains_any(low, *REPAIR_WORDS) => "repair",
         Kind::Appointment => "",
     }
 }
@@ -1580,7 +1327,7 @@ pub fn local_with(task: &str, known: &Known) -> Local {
     let c: Vec<char> = low.chars().collect();
     let (kind, place, vague) = read_type(&low, &c);
     let clocks = clocks_of(&c, kind);
-    let asks_time = contains_any(&low, ASKS_TIME_WORDS);
+    let asks_time = contains_any(&low, *ASKS_TIME_WORDS);
     // A time needs a time of day; a day alone still asks it.
     let time_ok = !clocks.is_empty() || asks_time || clock_in_for(&low, &c, kind);
     let phone = phone_in(&c, seven_digit_place(known.region));
@@ -1607,13 +1354,13 @@ pub fn local_with(task: &str, known: &Known) -> Local {
             if !time_ok {
                 miss.push("time");
             }
-            if !contains_any(&low, SERVICE_WORDS) {
+            if !contains_any(&low, *SERVICE_WORDS) {
                 miss.push("item");
             }
             if !phone && !name {
                 miss.push("contact");
             }
-            if !miss.is_empty() && time_ok && !(clocks.len() >= 2 || contains_any(&low, BACKUP_WORDS)) {
+            if !miss.is_empty() && time_ok && !(clocks.len() >= 2 || contains_any(&low, *BACKUP_WORDS)) {
                 miss.push("backup");
             }
         }
@@ -1621,10 +1368,10 @@ pub fn local_with(task: &str, known: &Known) -> Local {
             if !has_qty(&low, &c) {
                 miss.push("spec");
             }
-            if !time_ok && !contains_any(&low, PICKUP_WORDS) {
+            if !time_ok && !contains_any(&low, *PICKUP_WORDS) {
                 miss.push("pickup");
             }
-            if !miss.is_empty() && !contains_any(&low, SUBSTITUTE_WORDS) {
+            if !miss.is_empty() && !contains_any(&low, *SUBSTITUTE_WORDS) {
                 miss.push("substitute");
             }
         }
@@ -1647,7 +1394,7 @@ pub fn local_with(task: &str, known: &Known) -> Local {
                     "name" => !name && !owner_name,
                     "contact" => !phone && !name,
                     "spec" => !has_qty(&low, &c),
-                    "pickup" => !time_ok && !contains_any(&low, PICKUP_WORDS),
+                    "pickup" => !time_ok && !contains_any(&low, *PICKUP_WORDS),
                     "question" => false,
                     _ => {
                         unread = true;
@@ -1942,12 +1689,12 @@ fn optional_for(task: &str, known: &Known, place: &str, missing: &[&str], ladder
     let c: Vec<char> = low.chars().collect();
     let phone = phone_in(&c, seven_digit_place(known.region));
     let given = |k: &str| match k {
-        "time" => clock_in(&low, &c) || contains_any(&low, ASKS_TIME_WORDS),
+        "time" => clock_in(&low, &c) || contains_any(&low, *ASKS_TIME_WORDS),
         "party" | "guests" => has_party(&low, &c),
         "phone" => phone,
         "name" => name_in(task, &low),
         "contact" => phone || name_in(task, &low),
-        "backup" => ladder.len() >= 2 || contains_any(&low, BACKUP_WORDS),
+        "backup" => ladder.len() >= 2 || contains_any(&low, *BACKUP_WORDS),
         "spec" => has_qty(&low, &c),
         "question" => true,
         // Ages and a high chair only matter when the owner wrote of children.
@@ -1978,44 +1725,14 @@ pub fn local_note(lang: Lang, task: &str, known: &Known) -> String {
     format!("{} {note}", NOTE_HEAD[lang_index(lang)])
 }
 
-/// The head of the local note, as the console shows it.
-const NOTE_HEAD: [&str; 9] = ["撥號前提醒：", "拨号前提醒：", "Good to know:", "発信前のメモ：", "전화 전 참고:", "Ten en cuenta:", "À savoir :", "Gut zu wissen:", "Bom saber:"];
-/// When the data's note cannot be shown in the owner's language: such places seldom do it by phone.
-const SELDOM_BY_PHONE: [&str; 9] = [
-    "這類店家多半不接電話預約，可能要改用網路或到現場辦。",
-    "这类店家大多不接电话预约，可能要改用网上或到现场办理。",
-    "Places like this seldom take bookings by phone; you may need to book online or in person.",
-    "この種の店は電話予約をあまり受け付けていません。ネットか店頭での手続きが必要かもしれません。",
-    "이런 곳은 전화 예약을 잘 받지 않아요. 온라인이나 직접 방문해서 해야 할 수 있어요.",
-    "Estos sitios casi nunca aceptan reservas por teléfono; quizá tengas que hacerlo en línea o en persona.",
-    "Ce type d'endroit prend rarement les réservations par téléphone ; il faudra peut-être passer par internet ou sur place.",
-    "Solche Orte nehmen selten telefonische Buchungen an; vielleicht musst du online oder vor Ort buchen.",
-    "Esse tipo de lugar quase não aceita reservas por telefone; talvez seja preciso fazer online ou pessoalmente.",
-];
-/// ... or they may ask for the owner's identity papers.
-const OWNER_ID: [&str; 9] = [
-    "對方可能要你本人的證件資料（例如身分證號碼、生日），AI 不會提供。",
-    "对方可能要你本人的证件资料（比如身份证号、生日），AI 不会提供。",
-    "They may ask for your ID details (like an ID number or date of birth); the AI won't give them.",
-    "本人確認の情報（身分証の番号や生年月日など）を聞かれることがあります。AI は答えません。",
-    "본인 신분 정보(신분증 번호, 생년월일 등)를 물어볼 수 있어요. AI는 알려 주지 않아요.",
-    "Pueden pedirte datos de identidad (como tu documento o fecha de nacimiento); la IA no los dará.",
-    "On peut vous demander des informations d'identité (pièce d'identité, date de naissance) ; l'IA ne les donnera pas.",
-    "Sie fragen vielleicht nach Ausweisdaten (Ausweisnummer, Geburtsdatum); die KI gibt sie nicht heraus.",
-    "Podem pedir seus dados de identidade (como documento ou data de nascimento); a IA não vai informar.",
-];
-/// The words could not be checked for what the call needs ([Verdict::unverified]).
-const UNCHECKED: [&str; 9] = [
-    "這次沒辦法先檢查交辦有沒有缺資料。請再看一次，確定寫清楚了再撥。",
-    "这次没办法先检查交办有没有缺资料。请再看一次，确定写清楚了再拨。",
-    "Bageo couldn't check this errand for missing details. Read it once more, then call.",
-    "依頼に足りない情報があるか確認できませんでした。もう一度見直してから発信してください。",
-    "부탁에 빠진 정보가 있는지 확인하지 못했어요. 한 번 더 확인한 뒤 전화하세요.",
-    "Bageo no pudo comprobar si al encargo le faltan datos. Revísalo una vez más y luego llama.",
-    "Bageo n'a pas pu vérifier s'il manque des infos à la demande. Relis-la, puis appelle.",
-    "Bageo konnte nicht prüfen, ob dem Auftrag Angaben fehlen. Lies ihn noch einmal durch und ruf dann an.",
-    "O Bageo não conseguiu verificar se faltam dados no pedido. Revise mais uma vez e depois ligue.",
-];
+// The head of the local note, as the console shows it.
+use crate::core_pack::words::preflight::NOTE_HEAD;
+// When the data's note cannot be shown in the owner's language: such places seldom do it by phone.
+use crate::core_pack::words::preflight::SELDOM_BY_PHONE;
+// ... or they may ask for the owner's identity papers.
+use crate::core_pack::words::preflight::OWNER_ID;
+// The words could not be checked for what the call needs ([Verdict::unverified]).
+use crate::core_pack::words::preflight::UNCHECKED;
 
 // ---------------------------------------------------------------- the words of questions
 
@@ -2033,63 +1750,19 @@ fn lang_index(lang: Lang) -> usize {
     }
 }
 
-/// Per key, the question in zh-TW, zh-CN, en, ja, ko, es, fr, de, pt.
-const QUESTIONS: [(&str, [&str; 9]); 23] = [
-    ("time", ["哪一天、幾點？", "哪一天、几点？", "What day and time?", "何日の何時ですか？", "며칠 몇 시인가요?", "¿Qué día y a qué hora?", "Quel jour et à quelle heure ?", "Welcher Tag, welche Uhrzeit?", "Que dia e a que horas?"]),
-    ("party", ["幾位用餐？（幾大幾小）", "几位用餐？（几大几小）", "How many people (adults and kids)?", "何名様ですか？（大人と子ども）", "몇 명인가요? (어른, 아이)", "¿Cuántas personas (adultos y niños)?", "Combien de personnes (adultes et enfants) ?", "Wie viele Personen (Erwachsene, Kinder)?", "Quantas pessoas (adultos e crianças)?"]),
-    ("phone", ["留哪支聯絡電話？", "留哪个联系电话？", "Which phone number should they note?", "連絡先の電話番号は？", "연락처 전화번호는?", "¿Qué teléfono de contacto dejo?", "Quel numéro de téléphone laisser ?", "Welche Telefonnummer soll ich angeben?", "Qual telefone de contato deixo?"]),
-    ("name", ["訂位用什麼稱呼？有座位要求嗎？", "订位用什么称呼？有座位要求吗？", "Name for the booking? Any seating limits?", "予約のお名前は？席の希望は？", "예약 이름은? 좌석 요청이 있나요?", "¿A nombre de quién? ¿Alguna preferencia de mesa?", "Nom pour la réservation ? Une préférence de place ?", "Name für die Reservierung? Sitzwünsche?", "Em nome de quem? Alguma preferência de mesa?"]),
-    ("item", ["要預約什麼項目、症狀或型號？", "要预约什么项目、症状或型号？", "What is it for (service, symptom or model)?", "何の予約ですか？（内容・症状・型番）", "어떤 내용인가요? (항목, 증상, 모델)", "¿Para qué es (servicio, síntoma o modelo)?", "C'est pour quoi (service, symptôme ou modèle) ?", "Worum geht es (Leistung, Beschwerde oder Modell)?", "É para quê (serviço, sintoma ou modelo)?"]),
-    ("contact", ["要報什麼稱呼和電話？", "要报什么称呼和电话？", "Which name and phone number may I give?", "伝えてよいお名前と電話番号は？", "알려도 되는 이름과 전화번호는?", "¿Qué nombre y teléfono puedo dar?", "Quel nom et quel numéro puis-je donner ?", "Welchen Namen und welche Nummer darf ich nennen?", "Qual nome e telefone posso informar?"]),
-    ("backup", ["備選時段有哪些？", "备选时段有哪些？", "Any backup times that work?", "第二希望の日時は？", "대체 가능한 시간은?", "¿Algún horario alternativo?", "Un autre créneau possible ?", "Gibt es Ausweichtermine?", "Algum horário alternativo?"]),
-    ("spec", ["要訂什麼、幾份？", "要订什么、几份？", "What and how many?", "何をいくつ注文しますか？", "무엇을 몇 개 주문하나요?", "¿Qué y cuántos?", "Quoi et combien ?", "Was und wie viele?", "O quê e quantos?"]),
-    ("pickup", ["幾點取貨？", "几点取货？", "What time to pick up?", "受け取りは何時？", "몇 시에 가져가나요?", "¿A qué hora se recoge?", "À quelle heure passer ?", "Um wie viel Uhr abholen?", "A que horas retirar?"]),
-    ("substitute", ["缺貨時可以換什麼？", "缺货时可以换什么？", "What if it is out of stock?", "品切れなら代わりは？", "품절이면 대체는?", "¿Y si no hay existencias?", "Et en cas de rupture ?", "Was tun, wenn es ausverkauft ist?", "E se estiver esgotado?"]),
-    ("orig_time", ["原本預約是哪天幾點？", "原来预约是哪天几点？", "When was the original booking?", "元の予約は何日の何時？", "원래 예약은 언제인가요?", "¿Cuándo era la reserva original?", "Quand était la réservation initiale ?", "Wann war die ursprüngliche Buchung?", "Quando era a reserva original?"]),
-    ("for_whom", ["幫誰辦的？對方叫什麼名字？", "帮谁办的？对方叫什么名字？", "Who is it for, and what is their name?", "どなたの用件ですか？お名前は？", "누구 일인가요? 이름은요?", "¿Para quién es y cómo se llama?", "C'est pour qui, et quel est son nom ?", "Für wen ist es, und wie heißt die Person?", "É para quem, e qual é o nome?"]),
-    ("visit_type", ["第一次去，還是回診？", "第一次去，还是复诊？", "First visit or a return visit?", "初めてですか、2回目以降ですか？", "처음 가는 건가요, 다시 가는 건가요?", "¿Es la primera vez o ya has ido antes?", "Première visite ou suivi ?", "Zum ersten Mal oder schon mal dort gewesen?", "É a primeira vez ou retorno?"]),
-    ("question", ["想問對方什麼？", "想问对方什么？", "What should I ask them?", "何を聞きますか？", "무엇을 물어볼까요?", "¿Qué les pregunto?", "Que dois-je leur demander ?", "Was soll ich fragen?", "O que devo perguntar?"]),
-    ("checkin_out", ["哪天入住、哪天退房？", "哪天入住、哪天退房？", "Check-in and check-out dates?", "チェックインとチェックアウトの日は？", "체크인, 체크아웃 날짜는?", "¿Fechas de entrada y salida?", "Dates d'arrivée et de départ ?", "An- und Abreisetag?", "Datas de entrada e saída?"]),
-    ("guests", ["共幾位？（幾大幾小）", "共几位？（几大几小）", "How many guests (adults and kids)?", "何名ですか？（大人と子ども）", "모두 몇 명인가요? (어른, 아이)", "¿Cuántas personas (adultos y niños)?", "Combien de personnes (adultes et enfants) ?", "Wie viele Personen (Erwachsene, Kinder)?", "Quantas pessoas (adultos e crianças)?"]),
-    ("address", ["地址在哪裡？", "地址在哪里？", "What is the address?", "住所はどこですか？", "주소가 어떻게 되나요?", "¿Cuál es la dirección?", "Quelle est l'adresse ?", "Wie lautet die Adresse?", "Qual é o endereço?"]),
-    ("pet_detail", ["什麼寵物？品種、體重？", "什么宠物？品种、体重？", "What pet (breed and weight)?", "どんなペットですか？（種類・体重）", "어떤 반려동물인가요? (품종, 몸무게)", "¿Qué mascota (raza y peso)?", "Quel animal (race et poids) ?", "Welches Tier (Rasse, Gewicht)?", "Qual animal (raça e peso)?"]),
-    ("reference_no", ["訂單或貨運單號是多少？", "订单或运单号是多少？", "What is the order or tracking number?", "注文番号か追跡番号は？", "주문 번호나 송장 번호는?", "¿Número de pedido o de seguimiento?", "Numéro de commande ou de suivi ?", "Bestell- oder Sendungsnummer?", "Número do pedido ou de rastreio?"]),
-    ("pickup_place", ["在哪裡上車？", "在哪里上车？", "Where should they pick you up?", "どこで乗りますか？", "어디서 타나요?", "¿Dónde te recogen?", "Où doit-on vous prendre ?", "Wo soll man dich abholen?", "Onde vão te buscar?"]),
-    ("dropoff_place", ["要到哪裡？", "要到哪里？", "Where are you going?", "行き先はどこですか？", "어디로 가나요?", "¿A dónde vas?", "Où allez-vous ?", "Wohin geht es?", "Para onde você vai?"]),
-    ("room_type", ["要什麼房型？", "要什么房型？", "What kind of room?", "部屋のタイプは？", "어떤 객실로 할까요?", "¿Qué tipo de habitación?", "Quel type de chambre ?", "Welche Zimmerart?", "Que tipo de quarto?"]),
-    ("duration", ["要用多久？", "要用多久？", "For how long?", "利用時間はどのくらいですか？", "얼마 동안 이용하나요?", "¿Por cuánto tiempo?", "Pour combien de temps ?", "Wie lange?", "Por quanto tempo?"]),
-];
+// Per key, the question in zh-TW, zh-CN, en, ja, ko, es, fr, de, pt.
+use crate::core_pack::words::preflight::QUESTIONS;
 
-/// Per optional key ([OPTIONAL_KEYS]), the question in zh-TW, zh-CN, en, ja, ko, es, fr, de, pt.
-const OPTIONAL_QUESTIONS: [(&str, [&str; 9]); 9] = [
-    ("kids_detail", ["小孩幾歲？要兒童椅嗎？", "小孩几岁？要儿童椅吗？", "How old are the kids? Need a high chair?", "お子さまの年齢は？子ども用の椅子は要りますか？", "아이는 몇 살인가요? 아기 의자가 필요한가요?", "¿Qué edad tienen los niños? ¿Necesitan trona?", "Quel âge ont les enfants ? Besoin d'une chaise haute ?", "Wie alt sind die Kinder? Braucht ihr einen Hochstuhl?", "Qual a idade das crianças? Precisa de cadeirinha?"]),
-    ("seating_pref", ["座位有什麼偏好？", "座位有什么偏好？", "Any seating preference?", "席の希望はありますか？", "원하는 자리가 있나요?", "¿Alguna preferencia de sitio?", "Une préférence de place ?", "Ein Sitzwunsch?", "Alguma preferência de lugar?"]),
-    ("staff_pref", ["要指定哪位醫師、設計師或師傅嗎？", "要指定哪位医生、发型师或师傅吗？", "Want a particular doctor, stylist or technician?", "指名したい担当者はいますか？", "원하는 담당자가 있나요?", "¿Quieres a alguien en concreto (médico, peluquero, técnico)?", "Une personne en particulier (médecin, coiffeur, technicien) ?", "Eine bestimmte Person (Ärztin, Friseur, Techniker)?", "Quer alguém específico (médico, cabeleireiro, técnico)?"]),
-    ("budget", ["預算大概多少？", "预算大概多少？", "What's your budget?", "ご予算はどのくらいですか？", "예산은 어느 정도인가요?", "¿Cuál es tu presupuesto?", "Quel est votre budget ?", "Wie hoch ist dein Budget?", "Qual é o seu orçamento?"]),
-    ("vehicle_plate", ["車牌號碼是多少？", "车牌号是多少？", "What's the licence plate?", "車のナンバーは？", "차량 번호는요?", "¿Cuál es la matrícula?", "Quelle est l'immatriculation ?", "Wie lautet das Kennzeichen?", "Qual é a placa do carro?"]),
-    ("floor_elevator", ["住幾樓？有電梯嗎？", "住几楼？有电梯吗？", "Which floor? Is there a lift?", "何階ですか？エレベーターはありますか？", "몇 층인가요? 엘리베이터가 있나요?", "¿Qué piso? ¿Hay ascensor?", "Quel étage ? Y a-t-il un ascenseur ?", "Welches Stockwerk? Gibt es einen Aufzug?", "Qual andar? Tem elevador?"]),
-    ("customization", ["甜度、冰塊、辣度有要求嗎？", "甜度、冰量、辣度有要求吗？", "Any sweetness, ice or spice preference?", "甘さ・氷・辛さの希望は？", "당도, 얼음, 맵기 요청이 있나요?", "¿Alguna preferencia de azúcar, hielo o picante?", "Une préférence pour le sucre, la glace ou le piquant ?", "Wünsche zu Süße, Eis oder Schärfe?", "Alguma preferência de açúcar, gelo ou pimenta?"]),
-    ("name_kana", ["名字的日文讀音（片假名）？", "名字的日文读音（片假名）？", "How does the name read in katakana?", "お名前のフリガナは？", "이름을 가타카나로 어떻게 읽나요?", "¿Cómo se lee el nombre en katakana?", "Comment le nom se lit-il en katakana ?", "Wie liest sich der Name in Katakana?", "Como o nome se lê em katakana?"]),
-    ("allergy", ["有過敏或不吃的東西嗎？", "有过敏或忌口吗？", "Any allergies or foods to avoid?", "アレルギーや苦手な食材はありますか？", "알레르기나 못 먹는 음식이 있나요?", "¿Alguna alergia o algo que no comáis?", "Des allergies ou des aliments à éviter ?", "Allergien oder etwas, das ihr nicht esst?", "Alguma alergia ou algo que vocês não comem?"]),
-];
+// Per optional key ([OPTIONAL_KEYS]), the question in zh-TW, zh-CN, en, ja, ko, es, fr, de, pt.
+use crate::core_pack::words::preflight::OPTIONAL_QUESTIONS;
 
 /// The question for a key in a language ("" for an unknown key).
 pub fn question(lang: Lang, key: &str) -> &'static str {
-    QUESTIONS.iter().chain(&OPTIONAL_QUESTIONS).find(|(k, _)| *k == key).map(|(_, q)| q[lang_index(lang)]).unwrap_or("")
+    QUESTIONS.iter().chain(OPTIONAL_QUESTIONS.iter()).find(|(k, _)| *k == key).map(|(_, q)| q[lang_index(lang)]).unwrap_or("")
 }
 
-/// The name to leave, for a call other than a table booking.
-const NAME_ANY: [&str; 9] = [
-    "要留什麼稱呼？",
-    "要留什么称呼？",
-    "What name should I leave?",
-    "お名前は何とお伝えしますか？",
-    "어떤 이름으로 남길까요?",
-    "¿A nombre de quién lo dejo?",
-    "À quel nom ?",
-    "Auf welchen Namen?",
-    "Em nome de quem?",
-];
+// The name to leave, for a call other than a table booking.
+use crate::core_pack::words::preflight::NAME_ANY;
 
 /// [question] for a kind of call ([crate::place_habits::TYPES]): the name is
 /// a booking name with seating wishes only at a restaurant.
@@ -2106,66 +1779,16 @@ pub fn question_for(lang: Lang, key: &str, place: &str) -> &'static str {
     question(lang, key)
 }
 
-/// The number of a booking or an order, for a call that is not about a parcel.
-const REF_ANY: [&str; 9] = [
-    "預約或訂單編號是多少？",
-    "预约或订单编号是多少？",
-    "What is the booking or order number?",
-    "予約番号か注文番号は？",
-    "예약 번호나 주문 번호는?",
-    "¿Número de reserva o de pedido?",
-    "Numéro de réservation ou de commande ?",
-    "Buchungs- oder Bestellnummer?",
-    "Número da reserva ou do pedido?",
-];
+// The number of a booking or an order, for a call that is not about a parcel.
+use crate::core_pack::words::preflight::REF_ANY;
 
-/// How many people, for a call that is not about a meal (a taxi, a room, a court).
-const PARTY_ANY: [&str; 9] = [
-    "幾位？（幾大幾小）",
-    "几位？（几大几小）",
-    "How many people (adults and kids)?",
-    "何名ですか？（大人と子ども）",
-    "몇 명인가요? (어른, 아이)",
-    "¿Cuántas personas (adultos y niños)?",
-    "Combien de personnes (adultes et enfants) ?",
-    "Wie viele Personen (Erwachsene, Kinder)?",
-    "Quantas pessoas (adultos e crianças)?",
-];
+// How many people, for a call that is not about a meal (a taxi, a room, a court).
+use crate::core_pack::words::preflight::PARTY_ANY;
 
-const CARD_HEAD: [&str; 9] = [
-    "撥出前還缺：",
-    "拨出前还缺：",
-    "Still missing before the call:",
-    "発信前に足りない情報：",
-    "전화 전에 부족한 정보:",
-    "Falta antes de llamar:",
-    "Il manque avant l'appel :",
-    "Vor dem Anruf fehlt noch:",
-    "Falta antes de ligar:",
-];
-const CARD_TAIL: [&str; 9] = [
-    "回覆這則訊息補上答案，就會帶著撥出。",
-    "回复这条消息补上答案，就会带着拨出。",
-    "Reply to this message with the answers and the AI calls with them.",
-    "このメッセージに返信で答えると、その内容で発信します。",
-    "이 메시지에 답을 회신하면 그 내용으로 전화합니다.",
-    "Responde a este mensaje con los datos y la IA llamará con ellos.",
-    "Répondez à ce message avec les infos et l'IA appellera avec elles.",
-    "Antworte auf diese Nachricht mit den Angaben, dann ruft die KI damit an.",
-    "Responda a esta mensagem com os dados e a IA liga com eles.",
-];
-/// A scheduled call's card: the reply brings the card again for a yes.
-const CARD_TAIL_SCHEDULED: [&str; 9] = [
-    "回覆這則訊息補上答案，會再請你確認一次才排定。",
-    "回复这条消息补上答案，会再请你确认一次才安排。",
-    "Reply to this message with the answers. You'll confirm once more before it's scheduled.",
-    "このメッセージに返信で答えると、もう一度確認してから予約します。",
-    "이 메시지에 답을 회신하면 한 번 더 확인한 뒤 예약합니다.",
-    "Responde a este mensaje con los datos. Confirmarás una vez más antes de programarla.",
-    "Répondez à ce message avec les infos. Vous confirmerez encore une fois avant de la programmer.",
-    "Antworte auf diese Nachricht mit den Angaben. Vor dem Planen bestätigst du noch einmal.",
-    "Responda a esta mensagem com os dados. Você confirma mais uma vez antes de agendar.",
-];
+use crate::core_pack::words::preflight::CARD_HEAD;
+use crate::core_pack::words::preflight::CARD_TAIL;
+// A scheduled call's card: the reply brings the card again for a yes.
+use crate::core_pack::words::preflight::CARD_TAIL_SCHEDULED;
 
 /// The questions as lines for a confirmation card in a chat (a call now:
 /// the reply sends it).
@@ -2227,44 +1850,10 @@ pub fn sanitize_answers(v: Option<&Value>) -> BTreeMap<String, String> {
     out
 }
 
-/// The answers in the order of their weight, each with the words it goes by
-/// (the details the owner added though nothing asked for them last: the
-/// first to go when the block is full).
-const DETAIL_LABELS: [(&str, &str); 33] = [
-    ("phone", "phone"),
-    ("name", "booking name"),
-    ("contact", "name and phone"),
-    ("party", "people"),
-    ("for_whom", "for whom"),
-    ("item", "for"),
-    ("visit_type", "visit"),
-    ("pet_detail", "pet"),
-    ("guests", "guests"),
-    ("checkin_out", "stay"),
-    ("room_type", "room"),
-    ("duration", "how long"),
-    ("address", "address"),
-    ("pickup_place", "pickup place"),
-    ("dropoff_place", "destination"),
-    ("reference_no", "reference"),
-    ("question", "question"),
-    ("spec", "order"),
-    ("pickup", "pickup"),
-    ("substitute", "if out"),
-    ("backup", "backup"),
-    ("time", "when"),
-    ("orig_time", "original time"),
-    ("kids_detail", "children"),
-    ("allergy", "allergies"),
-    ("seating_pref", "seating"),
-    ("staff_pref", "preferred staff"),
-    ("customization", "how they like it"),
-    ("name_kana", "name in kana"),
-    ("vehicle_plate", "licence plate"),
-    ("floor_elevator", "floor and lift"),
-    ("budget", "budget"),
-    ("note", "note"),
-];
+// The answers in the order of their weight, each with the words it goes by
+// (the details the owner added though nothing asked for them last: the
+// first to go when the block is full).
+use crate::core_pack::words::preflight::DETAIL_LABELS;
 
 fn assemble(ladder: &[String], details: &[String], lang: Lang) -> String {
     let mut lines: Vec<String> = Vec::new();
@@ -3170,4 +2759,523 @@ mod tests {
         // A change names the booking by its day alone.
         assert!(!local("取消明天的訂位，姓王").missing.contains(&"orig_time"));
     }
+}
+
+/// Word lists moved into the data pack (`data/words/preflight.json`): each constant
+/// is kept here as it was; the pack reads the same, and the file is what the
+/// exporter writes for them.
+#[cfg(test)]
+mod moved_words {
+    use std::collections::BTreeMap;
+
+    use crate::core_pack::{export, words};
+
+    const KID_WORDS: &[&str] = &[
+        "kid", "kids", "child", "children", "baby", "babies", "toddler", "toddlers", "infant", "high chair", "小孩", "小朋友", "兒童", "儿童",
+        "寶寶", "宝宝", "嬰兒", "婴儿", "幼兒", "幼儿", "子ども", "子供", "こども", "お子", "赤ちゃん", "幼児", "아이", "어린이", "아기", "유아", "niño", "niña",
+        "niños", "niñas", "bebé", "bebés", "enfant", "enfants", "bébé", "bébés", "kinder", "kleinkind", "criança", "crianças", "bebê", "bebês",
+    ];
+        const PM: &[&str] = &[
+            "de la tarde", "de la noche", "du soir", "de l'après-midi", "de l'apres-midi", "nachmittags", "abends", "da tarde", "da noite", "della sera",
+            "di sera", "di pomeriggio", "tối", "chiều", "malam", "sore", "petang", "in the evening", "in the afternoon", "at night", "tonight", "ce soir",
+            "del vespre", "da nit", "am abend", "am abig", "owes", "'s avonds", "'s middags",
+        ];
+        const MORNING: &[&str] =
+            &["de la mañana", "du matin", "morgens", "vormittags", "da manhã", "da manha", "di mattina", "sáng", "pagi", "in the morning", "'s ochtends", "moies"];
+    const AT_WORDS: [&str; 30] = [
+        "alle ", "ore ", "pukul ", "jam ", "a las ", "a la ", "às ", "ás ", "saat ", "a les ", "entre las ", "y las ", "para las ", "verso le ", "at ",
+        "um ", "ëm ", "am ", "gegen ", "géint ", "rond ", "vers ", "around ", "sobre las ", "sobre as ", "tipo ", "por volta das ", "lá pelas ", "until ",
+        "by ",
+    ];
+    const SEVEN_DIGIT_COUNTRIES: &[&str] = &[
+        "mu", "mv", "bn", "fj", "to", "ws", "sb", "vu", "pg", "sc", "gy", "sr", "bz", "pa", "is", "ki", "nr", "tv", "fm", "mh", "pw", "ck", "nu", "ee",
+        "cv", "km", "st", "gm", "tl", "aw", "cw", "li", "lr",
+    ];
+    const PHONE_LEADS: &[&str] = &[
+        "phone", "tel", "tél", "telef", "teléf", "téléph", "mobile", "mob", "cell", "móvil", "movil", "celular", "whatsapp", "handy", "number", "número",
+        "numero", "nummer", "fone", "telemóvel", "contact", "contato", "contacto", "portable", "nombor", "telepon", "hp", "ph", "電話", "手機", "手机",
+        "號碼", "号码", "携帯", "전화", "휴대폰", "연락처",
+    ];
+    const CODE_LEADS: &[&str] = &[
+        "code", "código", "codigo", "ref", "reference", "référence", "referencia", "referência", "order", "pedido", "commande", "bestell", "buchung",
+        "booking", "reserva", "réservation", "confirmation", "confirmación", "kode", "編號", "编号", "單號", "单号", "代碼", "代码", "訂單", "订单", "予約番号",
+        "注文番号", "예약번호", "주문번호",
+    ];
+    const PARTY_UNITS: &[&str] = &[
+        "位", "人", "個人", "个人", "個大人", "个大人", "大人", "名", "명", "인", "個囡仔", "个囡仔", "個小孩", "个小孩", "個小朋友", "个小朋友", "位小朋友",
+        "பேர்", "பெரியவர்",
+    ];
+    const NOT_PEOPLE_AFTER: &[char] = &['份', '分', '前', '民', '數', '数', '置', '분', '字', '單', '单', '餐', '套'];
+    const PARTY_BEFORE: &[&str] = &["大人", "おとな", "子ども", "子供", "こども", "어른", "아이", "성인"];
+    const PARTY_WORDS: &[&str] = &[
+        "people", "persons", "person", "ppl", "pax", "guests", "guest", "adults", "adult", "kids", "kid", "children", "child", "babies", "baby",
+        "personas", "persona", "adultos", "adulto", "niños", "niño", "niñas", "niña", "bebés", "bebé", "personnes", "personne", "adultes", "adulte",
+        "enfants", "enfant", "personen", "erwachsene", "erwachsener", "kinder", "pessoas", "pessoa", "crianças", "criança", "pers",
+        // English "covers", Malay, Catalan, Galician, Basque, French "couverts", Spanish "cubiertos", Dutch, German, Luxembourgish, Swiss German,
+        // Italian and Portuguese "lugares".
+        "covers", "cover", "orang", "dewasa", "kanak", "persones", "nen", "nens", "nena", "nenes", "neno", "nenos", "nenas", "persoas", "persoa",
+        "heldu", "haur", "lagun", "lagunentzako", "pertsona", "pertsonak", "pertsonentzat", "pertsonentzako", "gara", "cubiertos", "cubierto",
+        "couverts", "couvert", "persoon", "volwassenen", "volwassene", "kind", "kinderen", "leute", "leuten", "leit", "lüüt", "persounen", "persoun",
+        "erwuessener", "kand", "kanner", "adulti", "bambino", "bambini", "bambina", "persone", "erwachseni", "chind", "chinder", "lugares",
+    ];
+    const PARTY_LEADS: &[&[&str]] = &[
+        &["for"], &["party", "of"], &["group", "of"], &["just"], &["only"], &["we", "are"], &["we're"], &["para"], &["grupo", "de"], &["somos"],
+        &["pour"], &["sommes"], &["serons"], &["für"], &["sind"], &["são"], &["family", "of"],
+        &["untuk"], &["per"], &["per", "a"], &["som"], &["voor"], &["fir"], &["sinn"], &["siamo"], &["siamo", "in"], &["somos", "em"],
+        &["gruppo", "di"], &["grup", "de"], &["grupp", "vun"], &["gruppe", "von"], &["gruppe", "mit"], &["groep", "van"], &["groupe", "de"],
+    ];
+    const FOR_TWO_THINGS: &[&str] = &[
+        "menu", "menü", "menú", "meal", "deal", "set", "combo", "pack", "paquete", "paquet", "promo", "promoción", "promocion", "formule", "formula",
+        "bundle", "offer", "special", "package", "pakej", "pakket", "platter", "combinado", "oferta", "plateau", "assiette", "kit", "box",
+    ];
+    const AFTER_LEAD: &[&str] = &[
+        "at", "on", "tomorrow", "tonight", "today", "this", "next", "under", "please", "and", "with", "around", "a", "al", "à", "um", "mañana",
+        "hoy", "esta", "este", "demain", "ce", "heute", "morgen", "amanhã", "hoje", "às", "y", "et", "und", "e", "con", "avec", "mit", "com",
+        "inside", "outside", "indoors", "outdoors",
+    ];
+    const NUMBER_WORDS: &[&str] = &[
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "uno", "una", "dos", "tres", "cuatro",
+        "cinco", "seis", "siete", "ocho", "nueve", "diez", "un", "une", "deux", "trois", "quatre", "cinq", "sept", "huit", "neuf", "dix", "ein",
+        "eine", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "um", "uma", "dois", "duas", "três", "quatro", "sete",
+        "oito", "nove", "dez",
+        // Catalan, Galician and Basque ("per a dues persones", "para dúas persoas", "bi pertsonentzat").
+        "dues", "cinc", "sis", "vuit", "deu", "dúas", "catro", "bi", "hiru", "lau", "bost", "sei", "zazpi", "zortzi", "bederatzi", "hamar",
+    ];
+    const PARTY_PHRASES: &[&str] = &[
+        "para mí solo", "para mi solo", "solo yo", "just me", "only me", "pour moi seul", "nur ich", "só eu", "apenas eu", "ひとり", "ふたり", "한 명",
+        "두 명", "세 명", "네 명", "다섯 명", "여섯 명", "일곱 명", "여덟 명", "아홉 명", "열 명", "두명", "세명", "네명", "한 분", "두 분", "세 분", "네 분",
+        "혼자", "어른 하나", "어른 둘", "어른 셋", "어른 넷", "어른 다섯", "어른 여섯", "성인 하나", "성인 둘", "성인 셋", "성인 넷",
+        "zu zweit", "zu dritt", "zu viert", "zu fünft", "zu sechst", "zu zweet", "zu drëtt", "z'n tweeën", "z'n drieën", "z'n vieren", "z'n vijven",
+        "இருவர்", "மூவர்", "நால்வர்", "இரண்டு பேர்", "மூன்று பேர்", "நான்கு பேர்", "ஐந்து பேர்", "ஆறு பேர்", "ஏழு பேர்", "எட்டு பேர்",
+    ];
+    const ALONE_WORDS: &[&str] =
+        &["solo", "sola", "alone", "alleine", "allein", "eleng", "seul", "seule", "sozinho", "sozinha", "seorang", "单人", "單人"];
+        const NOT_A_DEAL_AFTER: &[&str] = &[
+            "h", "uhr", "giờ", "heure", "heures", "hr", "hrs", "table", "tisch", "mesa", "tavolo", "tafel", "stolik", "masa", "room", "zimmer", "no",
+            "nr", "number", "numéro", "número", "numero",
+        ];
+        const DAY_PARTS: &[&str] = &["morning", "afternoon", "evening", "night", "mañana", "tarde", "noche", "manhã", "noite", "matin", "soir"];
+        const HOW_LONG: &[&str] = &["hours", "hour", "hrs", "minutes", "mins", "min", "days", "weeks", "horas", "heures", "stunden", "minutos", "minuten"];
+    const GROUP_WORDS: &[&str] = &["party", "group", "family", "grupo", "gruppo", "grup", "grupp", "gruppe", "groep", "groupe"];
+    const DAY_WORDS: &[&str] = &[
+        "明天", "後天", "后天", "今天", "今晚", "明晚", "明早", "週", "周", "星期", "禮拜", "礼拜", "明仔載", "今仔日", "後日", "聽日", "听日", "明日", "今日",
+        "今夜", "あさって", "来週", "来周", "今週", "今月", "来月", "月末", "連休", "曜", "내일", "오늘", "모레", "요일", "주말", "tomorrow", "tonight",
+        "today", "weekend", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mañana", "esta noche", "fin de semana", "lunes",
+        "martes", "miércoles", "jueves", "viernes", "sábado", "domingo", "demain", "aujourd", "ce soir", "week-end", "lundi", "mardi", "mercredi", "jeudi",
+        "vendredi", "samedi", "dimanche", "morgen", "heute", "wochenende", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag",
+        "sonntag", "vandaag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag", "iwermuer", "méindeg", "dënschdeg",
+        "mëttwoch", "donneschdeg", "freideg", "samschdeg", "sonndeg", "amanhã", "hoje", "fim de semana", "segunda", "terça", "quarta-feira",
+        "quinta-feira", "sexta", "domani", "oggi", "stasera", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica", "dilluns",
+        "dimarts", "dimecres", "dijous", "divendres", "dissabte", "diumenge", "mañá", "bihar", "january", "february", "september", "october", "november",
+        "december", "enero", "febrero", "marzo", "abril", "junio", "julio", "agosto", "septiembre", "octubre",
+        "noviembre", "diciembre", "janvier", "février", "avril", "juillet", "août", "septembre", "octobre", "novembre", "décembre", "januar", "jänner",
+        "februar", "märz", "oktober", "dezember", "janeiro", "fevereiro", "março", "maio", "junho", "julho", "setembro", "outubro",
+        "novembro", "dezembro", "januari", "februari", "maart", "augustus",
+    ];
+    const SHORT_MONTHS: &[&str] = &[
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "mayo", "mai", "mei", "mars", "juin", "dic", "dez",
+        "april", "june", "july", "august", "juni", "juli", "march",
+    ];
+    const CLOCK_NUMBERS: &[&str] = &[
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "una", "uno", "dos", "tres", "cuatro", "cinco",
+        "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "dues", "quatre", "cinc", "sis", "set", "vuit", "nou", "deu", "onze", "dotze", "unha",
+        "dúas", "catro", "sete", "oito", "nove", "dez", "une", "un", "deux", "trois", "cinq", "sept", "huit", "neuf", "dix", "douze", "eins", "ein",
+        "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf", "een", "twee", "drie", "zes", "zeven", "negen",
+        "tien", "twaalf", "eent", "zwee", "dräi", "véier", "fënnef", "siwen", "aacht", "néng", "zéng", "eelef", "zwielef", "eis", "drü", "vieri",
+        "föifi", "sächsi", "sibe", "achti", "nüni", "zäni", "elfi", "zwölfi", "um", "uma", "duas", "dois", "três", "quatro", "doze", "due", "tre",
+        "quattro", "cinque", "sei", "sette", "otto", "dieci", "undici", "dodici",
+    ];
+    const CLOCK_PARTS: &[&str] = &[
+        "half past", "quarter past", "quarter to", "quarter after", "y media", "y cuarto", "menos cuarto", "cuarto para", "et demie", "et demi", "et quart",
+        "moins le quart", "moins quart", "viertel", "e meia", "e media", "e mezza", "pras", "para as", "quarts de", "quart de", "kwart", "véierel",
+    ];
+    const CLOCK_PARTS_BEFORE: &[&str] = &["half", "halb", "halwer", "halbi", "dreiviertel"];
+    const NOON_WORDS: &[&str] = &[
+        "noon", "midday", "midnight", "lunchtime", "mediodía", "medio día", "midi", "minuit", "mittag", "mittags", "mezzogiorno", "mezzanotte", "meio-dia",
+        "meia-noite", "zmittag",
+    ];
+    const KO_HOURS: &[&str] = &["한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열", "열한", "열두"];
+                const NOT_ALONE: [&str; 14] = ["un", "une", "uno", "una", "um", "uma", "ein", "eins", "een", "eis", "set", "sis", "nou", "once"];
+    const NAME_TITLES: &[&str] = &[
+        "mr", "mr.", "mrs", "mrs.", "ms", "ms.", "miss", "m.", "mme", "mlle", "herr", "frau", "mag.", "dr.", "sr.", "sra.", "señor", "señora", "senhor",
+        "senhora", "family", "familia", "família", "famille", "familie", "famill",
+    ];
+    const SURNAMES: &str = "王李張张劉刘陳陈楊杨黃黄趙赵吳吴徐孫孙朱胡郭林羅罗鄭郑梁謝谢宋唐韓韩馮冯鄧邓曹彭曾蕭萧董袁潘蔣蒋蔡杜葉叶蘇苏魏呂吕丁沈姚盧卢姜崔鍾钟譚谭陸陆汪范廖賈贾韋韦鄒邹孟熊秦邱尹薛侯陶賀贺顧顾郝龔龚邵錢钱嚴严戴湯汤";
+    const KO_SURNAMES: &str = "김박최홍윤황송류권배허곽백";
+    const NOT_NAMES_JA: &[&str] =
+        &["電話", "現金", "予約", "個室", "店内", "全員", "今日", "明日", "当日", "本日", "窓側", "禁煙", "喫煙", "大人", "子供", "一人", "二人", "家族"];
+    const NOT_NAMES: &[&str] = &[
+        "book", "call", "please", "reserve", "reservation", "table", "hotel", "taxi", "restaurant", "the", "my", "new", "york", "tisch", "termin", "uhr",
+        "reservierung", "zimmer", "mesa", "reserva", "reservar", "réserver", "réservation", "bitte", "hallo", "hi", "hello", "bonjour", "hola", "olá", "oi",
+        "ask", "tell", "order", "get", "make", "can", "could", "would", "dear", "thanks", "thank", "airport", "station", "street", "road", "main", "bank",
+        "holiday", "day", "good", "dinner", "lunch", "pizza", "café", "cafe", "bar", "grill",
+        // Feasts and occasions ("Reservation for Halloween", "mesa para Navidad").
+        "halloween", "christmas", "xmas", "easter", "thanksgiving", "valentine's", "valentines", "diwali", "eid", "ramadan", "hanukkah", "passover",
+        "birthday", "anniversary", "navidad", "nochebuena", "nochevieja", "pascua", "noël", "pâques", "réveillon", "weihnachten", "ostern", "silvester",
+        "natal", "páscoa", "carnaval", "carnival", "reveillon",
+    ];
+    const PLACE_LEADS: &[&str] =
+        &["at", "to", "from", "in", "near", "call", "llama", "llame", "en", "à", "au", "chez", "bei", "im", "no", "na", "em", "ao", "zum", "zur"];
+    const NAME_PARTICLES: &[&str] = &["da", "das", "de", "del", "der", "di", "do", "dos", "du", "van", "von"];
+        const UNITS: [&str; 27] = [
+            "份", "個", "个", "杯", "碗", "盒", "包", "瓶", "隻", "只", "張", "件", "塊", "pcs", "piece", "x", "orders", "order", "portion", "cup",
+            "box", "bottle", "serving", "つ", "개", "인분", "잔",
+        ];
+        const WORDS: [&str; 18] = [
+            "one", "two", "three", "four", "five", "six", "dozen", "uno", "dos", "tres", "un", "une", "deux", "trois", "ein", "eine", "zwei", "drei",
+        ];
+        const KO_UNITS: [&str; 10] = ["마리", "개", "잔", "판", "병", "인분", "박스", "세트", "그릇", "봉지"];
+    const OTHER_LATIN_WORDS: &[&str] = &[
+        "prenot", "ristorante", "tavolo", "appuntamento", "stasera", "domani", "ordinare", "pesan", "meja", "restoran", "reservasi", "janji temu", "dokter",
+        "besok", "reserveer", "tafel", "afspraak", "stolik", "rezerwac", "wizyt", "rezervasyon", "randevu", "akşam", "yarın",
+        "ayırt", "kişilik", "sipariş", "bugün", "doktor", "kuaför", "berber", "iptal", "ertele", "öğleden sonra",
+        "pranzo", "la cena", "a cena", "parrucchier", "barbiere", "disdire", "annullare", "spostare", "dottore", "oggi", "dopodomani",
+        "persone", "asporto",
+    ];
+    const CHANGE_WORDS: &[&str] = &[
+        "改期", "改時間", "改时间", "改到", "取消", "延期", "改約", "改约", "換時間", "换时间", "reschedule", "cancel", "postpone", "rebook",
+        "move my appointment", "move the reservation", "move my reservation", "change my reservation", "change my appointment",
+        "change the reservation", "change the appointment", "change the booking", "変更", "キャンセル", "取り消し", "延期", "취소", "변경", "바꿔",
+        "cancelar", "cambiar mi", "reprogramar", "annuler", "modifier ma", "reporter", "déplacer", "stornieren", "verschieben", "absagen", "umbuchen",
+        "remarcar",
+    ];
+    const RESTAURANT_WORDS: &[&str] = &[
+        "訂位", "订位", "訂桌", "订桌", "訂座", "订座", "book a table", "table for", "reserve a table", "a table at", "reservation", "reservar una mesa",
+        "reservar mesa", "réservation", "réserver une table", "reservierung", "einen tisch", "reservar uma mesa", "mesa para",
+    ];
+    const EATING_WORDS: &[&str] = &[
+        "餐廳", "餐厅", "吃飯", "聚餐", "用餐", "restaurant", "dinner", "lunch", "レストラン", "食事", "ディナー", "ランチ", "식당", "레스토랑", "restaurante",
+    ];
+    const BOOK_WORDS: &[&str] = &["訂", "订", "預約", "预约", "預定", "book", "reserv", "予約", "예약", "réserver"];
+    const ORDER_WORDS: &[&str] = &[
+        "外帶", "外带", "外賣", "外卖", "訂購", "订购", "點餐", "点餐", "訂餐", "订餐", "購買", "购买", "預購", "预购", "下單", "下单", "訂一份", "點一份",
+        "takeout", "take-out", "take away", "takeaway", "for pickup", "to go", "place an order", "order a", "order some", "テイクアウト", "注文", "持ち帰り",
+        "出前", "주문", "포장", "배달", "pedido", "para llevar", "recoger", "commande", "à emporter", "bestellen", "bestellung", "zum mitnehmen", "abholen",
+        "encomenda",
+    ];
+    const APPOINTMENT_WORDS: &[&str] = &[
+        "預約", "预约", "預定", "約診", "掛號", "挂号", "看診", "看医生", "看醫生", "剪髮", "剪头发", "剪頭髮", "剪发", "燙髮", "染髮", "護髮", "美髮", "理髮",
+        "診所", "诊所", "牙醫", "牙医", "洗牙", "維修", "维修", "修理", "保養", "保养", "換機油", "按摩", "美甲", "appointment", "haircut", "hair cut",
+        "hairdresser", "barber", "salon", "dentist", "doctor", "clinic", "checkup", "check-up", "massage", "repair", "予約", "美容院", "美容室", "散髪",
+        "カット", "診察", "病院", "歯医者", "예약", "미용실", "병원", "진료", "치과", "수리", "cita", "peluquería", "médico", "dentista", "corte de pelo",
+        "reparación", "rendez-vous", "coiffeur", "médecin", "dentiste", "réparation", "termin", "friseur", "arzt", "zahnarzt", "reparatur", "consulta",
+        "cabeleireiro", "conserto",
+    ];
+    const SERVICE_WORDS: &[&str] = &[
+        "剪", "燙", "烫", "染", "護髮", "洗牙", "洗頭", "洗头", "檢查", "检查", "維修", "维修", "修", "換", "换", "保養", "保养", "按摩", "美甲", "症", "痛", "咳",
+        "燒", "感冒", "過敏", "过敏", "haircut", "hair cut", "cut", "color", "colour", "trim", "massage", "checkup", "check-up", "repair", "fix", "clean", "tire",
+        "oil", "screen", "pain", "fever", "cough", "ache", "hurt", "symptom", "カット", "カラー", "診察", "歯", "修理", "커트", "염색", "진료", "치과", "수리",
+        "corte", "revisión", "reparación", "coupe", "contrôle", "réparation", "haarschnitt", "reparatur", "kontrolle", "reparo", "conserto",
+    ];
+    const NAME_WORDS: &[&str] = &[
+        "姓", "名字", "稱呼", "称呼", "名義", "名义", "先生", "小姐", "太太", "女士", "under ", "name is", "my name", "name:", "under the name", " mr", " mrs",
+        " ms ", "名前", "様", "で予約", "이름", "성함", "님", "으로 예약", "a nombre", "nombre", "au nom", "nom de", "sous le nom", "auf den namen", "unter dem namen",
+        "name ist", "em nome", "nome", "予約名", "代表者", "예약자", "カタカナ", "的名", "個名", "name ", "booking name", "op naam", "op den numm",
+    ];
+    const ASKS_TIME_WORDS: &[&str] = &[
+        "幾點", "几点", "什麼時候", "什么时候", "哪天", "哪一天", "when ", "what time", "which day", "いつ", "何時", "몇 시", "언제", "a qué hora", "cuándo",
+        "à quelle heure", "quand ", "wann", "um wie viel uhr", "que horas", "quando ",
+    ];
+    const PICKUP_WORDS: &[&str] = &[
+        "asap", "馬上", "马上", "現在", "现在", "盡快", "尽快", "immediately", "right away", "すぐ", "바로", "ahora", "maintenant", "sofort", "agora", "等一下", "待會",
+        "待会",
+    ];
+    const SUBSTITUTE_WORDS: &[&str] = &[
+        "缺貨", "缺货", "沒有的話", "沒有就", "没有的话", "没有就", "替代", "換成", "换成", "換別", "或是", "或者", "if not", "if they don't", "if out", "sold out",
+        "instead", "otherwise", "or else", "substitute", "なければ", "品切れ", "代わり", "없으면", "품절", "대신", "si no", "sin existencias", "en su lugar",
+        "sinon", "à défaut", "ersatz", "stattdessen", "falls nicht", "se não", "em vez",
+    ];
+    const BACKUP_WORDS: &[&str] = &[
+        "不行就", "不行的話", "不行的话", "不然", "沒有的話", "没有的话", "備案", "备案", "或者", "或是", "也可以", "都可以", "也行", "if not", "otherwise", "or else",
+        "alternatively", "backup", "if that's full", "if full", "fallback", "だめなら", "だめだったら", "ダメなら", "難しければ", "でも可", "でもいい", "안 되면",
+        "안되면", "아니면", "si no", "en caso de", "sinon", "ou bien", "falls nicht", "andernfalls", "sonst", "ou então", "caso contrário", "se não",
+    ];
+    const PLACE_WORDS: [(&str, &[&str]); 9] = [
+        (
+            "tracking",
+            &[
+                "包裹", "快遞", "快递", "宅配", "物流", "貨運", "货运", "查件", "運單", "运单", "tracking", "parcel", "shipment", "courier", "my package",
+                "the package", "a package", "荷物", "再配達", "追跡", "宅急便", "택배", "배송", "paquetería", "mi paquete", "el paquete", "colis", "paket",
+                "sendung", "rastreio", "rastrear", "encomenda dos correios",
+            ],
+        ),
+        (
+            "customer_service",
+            &[
+                "客服", "退款", "退費", "退费", "帳單", "账单", "customer service", "support line", "refund", "billing", "カスタマーサポート", "カスタマーセンター",
+                "返金", "고객센터", "환불", "atención al cliente", "servicio al cliente", "reembolso", "service client", "service clients", "remboursement",
+                "kundenservice", "kundendienst", "rückerstattung", "atendimento ao cliente",
+            ],
+        ),
+        (
+            "transport",
+            &[
+                "叫車", "叫车", "計程車", "计程车", "出租車", "出租车", "的士", "包車", "包车", "接送", "taxi", "cab", "uber", "lyft", "shuttle", "airport transfer",
+                "limo", "タクシー", "送迎", "택시", "콜택시", "remis", "remís", "vtc", "chauffeur", "táxi",
+            ],
+        ),
+        (
+            "hotel",
+            &[
+                "飯店", "酒店", "旅館", "旅馆", "民宿", "訂房", "订房", "退房", "入住", "房型", "hotel", "motel", "hostel", "check-in", "checkin", "checkout",
+                "check-out", "late check", "early check", "a room", "room booking", "ホテル", "宿泊", "部屋", "チェックイン", "チェックアウト", "호텔", "숙소", "객실",
+                "체크인", "체크아웃", "펜션", "habitación", "hostal", "reservar cuarto", "hôtel", "chambre", "zimmer", "reservar quarto", "reservar um quarto",
+                "quarto duplo", "pousada", "hospedagem", "kamer", "zëmmer", "cabin", "cabaña",
+            ],
+        ),
+        (
+            "pet",
+            &[
+                "寵物美容", "宠物美容", "寵物店", "宠物店", "獸醫", "兽医", "動物醫院", "动物医院", "grooming", "groomer", "vet", "veterinarian", "pet shop",
+                "トリミング", "ペットサロン", "動物病院", "애견미용", "동물병원", "peluquería canina", "veterinario", "toilettage", "vétérinaire", "tierarzt",
+                "hundesalon", "banho e tosa", "veterinário",
+            ],
+        ),
+        (
+            "home_service",
+            &[
+                "水電", "水电", "清潔", "清洁", "打掃", "打扫", "搬家", "冷氣", "空调", "抓漏", "plumber", "electrician", "house cleaning", "cleaner",
+                "cleaners", "cleaning service", "movers", "moving company", "handyman", "exterminator", "pest control", "aircon", "hvac", "水道", "引越し",
+                "ハウスクリーニング", "エアコン", "청소", "이사", "에어컨", "plomero", "fontanero", "electricista", "mudanza", "plombier", "électricien", "ménage",
+                "déménagement", "klempner", "elektriker", "umzug", "encanador", "eletricista", "faxina", "mudança",
+            ],
+        ),
+        (
+            "property",
+            &[
+                "房東", "房东", "租屋", "看房", "租房", "物業", "物业", "landlord", "leasing office", "viewing", "property manager", "realtor", "不動産", "内見",
+                "管理会社", "부동산", "집주인", "inmobiliaria", "agence immobilière", "vermieter", "hausverwaltung", "besichtigung", "makler", "imobiliária",
+            ],
+        ),
+        (
+            "government_school",
+            &[
+                "區公所", "区公所", "戶政", "户政", "市政府", "監理", "监理", "學校", "学校", "幼兒園", "幼儿园", "city hall", "dmv", "school", "kindergarten",
+                "city office", "county office", "town office", "municipal office", "council office", "government office", "passport office",
+                "social security office", "courthouse", "oficina municipal", "registro civil",
+                "daycare", "town hall", "embassy", "consulate", "市役所", "区役所", "役所", "保育園", "幼稚園", "園見学", "주민센터", "구청", "학교", "유치원",
+                "ayuntamiento", "colegio", "escuela", "guardería", "mairie", "école", "crèche", "préfecture", "bürgeramt", "rathaus", "schule", "kita",
+                "prefeitura", "escola", "creche", "embaixada", "consulado",
+            ],
+        ),
+        (
+            "activity",
+            &[
+                "球場", "球场", "場地", "场地", "包場", "包场", "約個場", "约个场", "密室", "露營", "ktv", "golf", "tennis", "court", "lane", "pitch", "tee time",
+                "escape room", "bowling", "bowls", "karaoke", "padel", "pádel", "cancha", "pista", "terrain", "bahn", "kegelbahn", "quadra", "campo de padel",
+                "ゴルフ", "カラオケ", "体験", "볼링", "골프", "노래방", "체험", "대관", "padelplein",
+            ],
+        ),
+    ];
+    const PET_WORDS: &[&str] = &["寵物", "宠物", "pet", "pets", "ペット", "애견", "반려견", "펫", "mascota", "mascotas", "cachorro"];
+    const CLINIC_WORDS: &[&str] = &[
+        "診所", "诊所", "看診", "看诊", "看醫生", "看医生", "掛號", "挂号", "約診", "约诊", "牙醫", "牙医", "洗牙", "醫院", "医院", "dentist", "doctor", "clinic",
+        "checkup", "check-up", "病院", "歯医者", "診察", "병원", "진료", "치과", "médico", "dentista", "médecin", "dentiste", "arzt", "zahnarzt", "consulta",
+    ];
+    const BEAUTY_WORDS: &[&str] = &[
+        "剪髮", "剪发", "剪頭髮", "剪头发", "燙髮", "烫发", "染髮", "染发", "護髮", "护发", "美髮", "美发", "理髮", "理发", "按摩", "美甲", "美睫", "haircut", "hair cut",
+        "hairdresser", "barber", "salon", "massage", "nail", "manicure", "美容", "散髪", "カット", "미용실", "네일", "peluquería", "corte de pelo", "coiffeur",
+        "friseur", "cabeleireiro",
+    ];
+    const REPAIR_WORDS: &[&str] = &[
+        "維修", "维修", "修理", "保養", "保养", "換機油", "换机油", "repair", "fix", "수리", "reparación", "réparation", "reparatur", "conserto",
+    ];
+    const NOTE_HEAD: [&str; 9] = ["撥號前提醒：", "拨号前提醒：", "Good to know:", "発信前のメモ：", "전화 전 참고:", "Ten en cuenta:", "À savoir :", "Gut zu wissen:", "Bom saber:"];
+    const SELDOM_BY_PHONE: [&str; 9] = [
+        "這類店家多半不接電話預約，可能要改用網路或到現場辦。",
+        "这类店家大多不接电话预约，可能要改用网上或到现场办理。",
+        "Places like this seldom take bookings by phone; you may need to book online or in person.",
+        "この種の店は電話予約をあまり受け付けていません。ネットか店頭での手続きが必要かもしれません。",
+        "이런 곳은 전화 예약을 잘 받지 않아요. 온라인이나 직접 방문해서 해야 할 수 있어요.",
+        "Estos sitios casi nunca aceptan reservas por teléfono; quizá tengas que hacerlo en línea o en persona.",
+        "Ce type d'endroit prend rarement les réservations par téléphone ; il faudra peut-être passer par internet ou sur place.",
+        "Solche Orte nehmen selten telefonische Buchungen an; vielleicht musst du online oder vor Ort buchen.",
+        "Esse tipo de lugar quase não aceita reservas por telefone; talvez seja preciso fazer online ou pessoalmente.",
+    ];
+    const OWNER_ID: [&str; 9] = [
+        "對方可能要你本人的證件資料（例如身分證號碼、生日），AI 不會提供。",
+        "对方可能要你本人的证件资料（比如身份证号、生日），AI 不会提供。",
+        "They may ask for your ID details (like an ID number or date of birth); the AI won't give them.",
+        "本人確認の情報（身分証の番号や生年月日など）を聞かれることがあります。AI は答えません。",
+        "본인 신분 정보(신분증 번호, 생년월일 등)를 물어볼 수 있어요. AI는 알려 주지 않아요.",
+        "Pueden pedirte datos de identidad (como tu documento o fecha de nacimiento); la IA no los dará.",
+        "On peut vous demander des informations d'identité (pièce d'identité, date de naissance) ; l'IA ne les donnera pas.",
+        "Sie fragen vielleicht nach Ausweisdaten (Ausweisnummer, Geburtsdatum); die KI gibt sie nicht heraus.",
+        "Podem pedir seus dados de identidade (como documento ou data de nascimento); a IA não vai informar.",
+    ];
+    const UNCHECKED: [&str; 9] = [
+        "這次沒辦法先檢查交辦有沒有缺資料。請再看一次，確定寫清楚了再撥。",
+        "这次没办法先检查交办有没有缺资料。请再看一次，确定写清楚了再拨。",
+        "Bageo couldn't check this errand for missing details. Read it once more, then call.",
+        "依頼に足りない情報があるか確認できませんでした。もう一度見直してから発信してください。",
+        "부탁에 빠진 정보가 있는지 확인하지 못했어요. 한 번 더 확인한 뒤 전화하세요.",
+        "Bageo no pudo comprobar si al encargo le faltan datos. Revísalo una vez más y luego llama.",
+        "Bageo n'a pas pu vérifier s'il manque des infos à la demande. Relis-la, puis appelle.",
+        "Bageo konnte nicht prüfen, ob dem Auftrag Angaben fehlen. Lies ihn noch einmal durch und ruf dann an.",
+        "O Bageo não conseguiu verificar se faltam dados no pedido. Revise mais uma vez e depois ligue.",
+    ];
+    const QUESTIONS: [(&str, [&str; 9]); 23] = [
+        ("time", ["哪一天、幾點？", "哪一天、几点？", "What day and time?", "何日の何時ですか？", "며칠 몇 시인가요?", "¿Qué día y a qué hora?", "Quel jour et à quelle heure ?", "Welcher Tag, welche Uhrzeit?", "Que dia e a que horas?"]),
+        ("party", ["幾位用餐？（幾大幾小）", "几位用餐？（几大几小）", "How many people (adults and kids)?", "何名様ですか？（大人と子ども）", "몇 명인가요? (어른, 아이)", "¿Cuántas personas (adultos y niños)?", "Combien de personnes (adultes et enfants) ?", "Wie viele Personen (Erwachsene, Kinder)?", "Quantas pessoas (adultos e crianças)?"]),
+        ("phone", ["留哪支聯絡電話？", "留哪个联系电话？", "Which phone number should they note?", "連絡先の電話番号は？", "연락처 전화번호는?", "¿Qué teléfono de contacto dejo?", "Quel numéro de téléphone laisser ?", "Welche Telefonnummer soll ich angeben?", "Qual telefone de contato deixo?"]),
+        ("name", ["訂位用什麼稱呼？有座位要求嗎？", "订位用什么称呼？有座位要求吗？", "Name for the booking? Any seating limits?", "予約のお名前は？席の希望は？", "예약 이름은? 좌석 요청이 있나요?", "¿A nombre de quién? ¿Alguna preferencia de mesa?", "Nom pour la réservation ? Une préférence de place ?", "Name für die Reservierung? Sitzwünsche?", "Em nome de quem? Alguma preferência de mesa?"]),
+        ("item", ["要預約什麼項目、症狀或型號？", "要预约什么项目、症状或型号？", "What is it for (service, symptom or model)?", "何の予約ですか？（内容・症状・型番）", "어떤 내용인가요? (항목, 증상, 모델)", "¿Para qué es (servicio, síntoma o modelo)?", "C'est pour quoi (service, symptôme ou modèle) ?", "Worum geht es (Leistung, Beschwerde oder Modell)?", "É para quê (serviço, sintoma ou modelo)?"]),
+        ("contact", ["要報什麼稱呼和電話？", "要报什么称呼和电话？", "Which name and phone number may I give?", "伝えてよいお名前と電話番号は？", "알려도 되는 이름과 전화번호는?", "¿Qué nombre y teléfono puedo dar?", "Quel nom et quel numéro puis-je donner ?", "Welchen Namen und welche Nummer darf ich nennen?", "Qual nome e telefone posso informar?"]),
+        ("backup", ["備選時段有哪些？", "备选时段有哪些？", "Any backup times that work?", "第二希望の日時は？", "대체 가능한 시간은?", "¿Algún horario alternativo?", "Un autre créneau possible ?", "Gibt es Ausweichtermine?", "Algum horário alternativo?"]),
+        ("spec", ["要訂什麼、幾份？", "要订什么、几份？", "What and how many?", "何をいくつ注文しますか？", "무엇을 몇 개 주문하나요?", "¿Qué y cuántos?", "Quoi et combien ?", "Was und wie viele?", "O quê e quantos?"]),
+        ("pickup", ["幾點取貨？", "几点取货？", "What time to pick up?", "受け取りは何時？", "몇 시에 가져가나요?", "¿A qué hora se recoge?", "À quelle heure passer ?", "Um wie viel Uhr abholen?", "A que horas retirar?"]),
+        ("substitute", ["缺貨時可以換什麼？", "缺货时可以换什么？", "What if it is out of stock?", "品切れなら代わりは？", "품절이면 대체는?", "¿Y si no hay existencias?", "Et en cas de rupture ?", "Was tun, wenn es ausverkauft ist?", "E se estiver esgotado?"]),
+        ("orig_time", ["原本預約是哪天幾點？", "原来预约是哪天几点？", "When was the original booking?", "元の予約は何日の何時？", "원래 예약은 언제인가요?", "¿Cuándo era la reserva original?", "Quand était la réservation initiale ?", "Wann war die ursprüngliche Buchung?", "Quando era a reserva original?"]),
+        ("for_whom", ["幫誰辦的？對方叫什麼名字？", "帮谁办的？对方叫什么名字？", "Who is it for, and what is their name?", "どなたの用件ですか？お名前は？", "누구 일인가요? 이름은요?", "¿Para quién es y cómo se llama?", "C'est pour qui, et quel est son nom ?", "Für wen ist es, und wie heißt die Person?", "É para quem, e qual é o nome?"]),
+        ("visit_type", ["第一次去，還是回診？", "第一次去，还是复诊？", "First visit or a return visit?", "初めてですか、2回目以降ですか？", "처음 가는 건가요, 다시 가는 건가요?", "¿Es la primera vez o ya has ido antes?", "Première visite ou suivi ?", "Zum ersten Mal oder schon mal dort gewesen?", "É a primeira vez ou retorno?"]),
+        ("question", ["想問對方什麼？", "想问对方什么？", "What should I ask them?", "何を聞きますか？", "무엇을 물어볼까요?", "¿Qué les pregunto?", "Que dois-je leur demander ?", "Was soll ich fragen?", "O que devo perguntar?"]),
+        ("checkin_out", ["哪天入住、哪天退房？", "哪天入住、哪天退房？", "Check-in and check-out dates?", "チェックインとチェックアウトの日は？", "체크인, 체크아웃 날짜는?", "¿Fechas de entrada y salida?", "Dates d'arrivée et de départ ?", "An- und Abreisetag?", "Datas de entrada e saída?"]),
+        ("guests", ["共幾位？（幾大幾小）", "共几位？（几大几小）", "How many guests (adults and kids)?", "何名ですか？（大人と子ども）", "모두 몇 명인가요? (어른, 아이)", "¿Cuántas personas (adultos y niños)?", "Combien de personnes (adultes et enfants) ?", "Wie viele Personen (Erwachsene, Kinder)?", "Quantas pessoas (adultos e crianças)?"]),
+        ("address", ["地址在哪裡？", "地址在哪里？", "What is the address?", "住所はどこですか？", "주소가 어떻게 되나요?", "¿Cuál es la dirección?", "Quelle est l'adresse ?", "Wie lautet die Adresse?", "Qual é o endereço?"]),
+        ("pet_detail", ["什麼寵物？品種、體重？", "什么宠物？品种、体重？", "What pet (breed and weight)?", "どんなペットですか？（種類・体重）", "어떤 반려동물인가요? (품종, 몸무게)", "¿Qué mascota (raza y peso)?", "Quel animal (race et poids) ?", "Welches Tier (Rasse, Gewicht)?", "Qual animal (raça e peso)?"]),
+        ("reference_no", ["訂單或貨運單號是多少？", "订单或运单号是多少？", "What is the order or tracking number?", "注文番号か追跡番号は？", "주문 번호나 송장 번호는?", "¿Número de pedido o de seguimiento?", "Numéro de commande ou de suivi ?", "Bestell- oder Sendungsnummer?", "Número do pedido ou de rastreio?"]),
+        ("pickup_place", ["在哪裡上車？", "在哪里上车？", "Where should they pick you up?", "どこで乗りますか？", "어디서 타나요?", "¿Dónde te recogen?", "Où doit-on vous prendre ?", "Wo soll man dich abholen?", "Onde vão te buscar?"]),
+        ("dropoff_place", ["要到哪裡？", "要到哪里？", "Where are you going?", "行き先はどこですか？", "어디로 가나요?", "¿A dónde vas?", "Où allez-vous ?", "Wohin geht es?", "Para onde você vai?"]),
+        ("room_type", ["要什麼房型？", "要什么房型？", "What kind of room?", "部屋のタイプは？", "어떤 객실로 할까요?", "¿Qué tipo de habitación?", "Quel type de chambre ?", "Welche Zimmerart?", "Que tipo de quarto?"]),
+        ("duration", ["要用多久？", "要用多久？", "For how long?", "利用時間はどのくらいですか？", "얼마 동안 이용하나요?", "¿Por cuánto tiempo?", "Pour combien de temps ?", "Wie lange?", "Por quanto tempo?"]),
+    ];
+    const OPTIONAL_QUESTIONS: [(&str, [&str; 9]); 9] = [
+        ("kids_detail", ["小孩幾歲？要兒童椅嗎？", "小孩几岁？要儿童椅吗？", "How old are the kids? Need a high chair?", "お子さまの年齢は？子ども用の椅子は要りますか？", "아이는 몇 살인가요? 아기 의자가 필요한가요?", "¿Qué edad tienen los niños? ¿Necesitan trona?", "Quel âge ont les enfants ? Besoin d'une chaise haute ?", "Wie alt sind die Kinder? Braucht ihr einen Hochstuhl?", "Qual a idade das crianças? Precisa de cadeirinha?"]),
+        ("seating_pref", ["座位有什麼偏好？", "座位有什么偏好？", "Any seating preference?", "席の希望はありますか？", "원하는 자리가 있나요?", "¿Alguna preferencia de sitio?", "Une préférence de place ?", "Ein Sitzwunsch?", "Alguma preferência de lugar?"]),
+        ("staff_pref", ["要指定哪位醫師、設計師或師傅嗎？", "要指定哪位医生、发型师或师傅吗？", "Want a particular doctor, stylist or technician?", "指名したい担当者はいますか？", "원하는 담당자가 있나요?", "¿Quieres a alguien en concreto (médico, peluquero, técnico)?", "Une personne en particulier (médecin, coiffeur, technicien) ?", "Eine bestimmte Person (Ärztin, Friseur, Techniker)?", "Quer alguém específico (médico, cabeleireiro, técnico)?"]),
+        ("budget", ["預算大概多少？", "预算大概多少？", "What's your budget?", "ご予算はどのくらいですか？", "예산은 어느 정도인가요?", "¿Cuál es tu presupuesto?", "Quel est votre budget ?", "Wie hoch ist dein Budget?", "Qual é o seu orçamento?"]),
+        ("vehicle_plate", ["車牌號碼是多少？", "车牌号是多少？", "What's the licence plate?", "車のナンバーは？", "차량 번호는요?", "¿Cuál es la matrícula?", "Quelle est l'immatriculation ?", "Wie lautet das Kennzeichen?", "Qual é a placa do carro?"]),
+        ("floor_elevator", ["住幾樓？有電梯嗎？", "住几楼？有电梯吗？", "Which floor? Is there a lift?", "何階ですか？エレベーターはありますか？", "몇 층인가요? 엘리베이터가 있나요?", "¿Qué piso? ¿Hay ascensor?", "Quel étage ? Y a-t-il un ascenseur ?", "Welches Stockwerk? Gibt es einen Aufzug?", "Qual andar? Tem elevador?"]),
+        ("customization", ["甜度、冰塊、辣度有要求嗎？", "甜度、冰量、辣度有要求吗？", "Any sweetness, ice or spice preference?", "甘さ・氷・辛さの希望は？", "당도, 얼음, 맵기 요청이 있나요?", "¿Alguna preferencia de azúcar, hielo o picante?", "Une préférence pour le sucre, la glace ou le piquant ?", "Wünsche zu Süße, Eis oder Schärfe?", "Alguma preferência de açúcar, gelo ou pimenta?"]),
+        ("name_kana", ["名字的日文讀音（片假名）？", "名字的日文读音（片假名）？", "How does the name read in katakana?", "お名前のフリガナは？", "이름을 가타카나로 어떻게 읽나요?", "¿Cómo se lee el nombre en katakana?", "Comment le nom se lit-il en katakana ?", "Wie liest sich der Name in Katakana?", "Como o nome se lê em katakana?"]),
+        ("allergy", ["有過敏或不吃的東西嗎？", "有过敏或忌口吗？", "Any allergies or foods to avoid?", "アレルギーや苦手な食材はありますか？", "알레르기나 못 먹는 음식이 있나요?", "¿Alguna alergia o algo que no comáis?", "Des allergies ou des aliments à éviter ?", "Allergien oder etwas, das ihr nicht esst?", "Alguma alergia ou algo que vocês não comem?"]),
+    ];
+    const NAME_ANY: [&str; 9] = [
+        "要留什麼稱呼？",
+        "要留什么称呼？",
+        "What name should I leave?",
+        "お名前は何とお伝えしますか？",
+        "어떤 이름으로 남길까요?",
+        "¿A nombre de quién lo dejo?",
+        "À quel nom ?",
+        "Auf welchen Namen?",
+        "Em nome de quem?",
+    ];
+    const REF_ANY: [&str; 9] = [
+        "預約或訂單編號是多少？",
+        "预约或订单编号是多少？",
+        "What is the booking or order number?",
+        "予約番号か注文番号は？",
+        "예약 번호나 주문 번호는?",
+        "¿Número de reserva o de pedido?",
+        "Numéro de réservation ou de commande ?",
+        "Buchungs- oder Bestellnummer?",
+        "Número da reserva ou do pedido?",
+    ];
+    const PARTY_ANY: [&str; 9] = [
+        "幾位？（幾大幾小）",
+        "几位？（几大几小）",
+        "How many people (adults and kids)?",
+        "何名ですか？（大人と子ども）",
+        "몇 명인가요? (어른, 아이)",
+        "¿Cuántas personas (adultos y niños)?",
+        "Combien de personnes (adultes et enfants) ?",
+        "Wie viele Personen (Erwachsene, Kinder)?",
+        "Quantas pessoas (adultos e crianças)?",
+    ];
+    const CARD_HEAD: [&str; 9] = [
+        "撥出前還缺：",
+        "拨出前还缺：",
+        "Still missing before the call:",
+        "発信前に足りない情報：",
+        "전화 전에 부족한 정보:",
+        "Falta antes de llamar:",
+        "Il manque avant l'appel :",
+        "Vor dem Anruf fehlt noch:",
+        "Falta antes de ligar:",
+    ];
+    const CARD_TAIL: [&str; 9] = [
+        "回覆這則訊息補上答案，就會帶著撥出。",
+        "回复这条消息补上答案，就会带着拨出。",
+        "Reply to this message with the answers and the AI calls with them.",
+        "このメッセージに返信で答えると、その内容で発信します。",
+        "이 메시지에 답을 회신하면 그 내용으로 전화합니다.",
+        "Responde a este mensaje con los datos y la IA llamará con ellos.",
+        "Répondez à ce message avec les infos et l'IA appellera avec elles.",
+        "Antworte auf diese Nachricht mit den Angaben, dann ruft die KI damit an.",
+        "Responda a esta mensagem com os dados e a IA liga com eles.",
+    ];
+    const CARD_TAIL_SCHEDULED: [&str; 9] = [
+        "回覆這則訊息補上答案，會再請你確認一次才排定。",
+        "回复这条消息补上答案，会再请你确认一次才安排。",
+        "Reply to this message with the answers. You'll confirm once more before it's scheduled.",
+        "このメッセージに返信で答えると、もう一度確認してから予約します。",
+        "이 메시지에 답을 회신하면 한 번 더 확인한 뒤 예약합니다.",
+        "Responde a este mensaje con los datos. Confirmarás una vez más antes de programarla.",
+        "Répondez à ce message avec les infos. Vous confirmerez encore une fois avant de la programmer.",
+        "Antworte auf diese Nachricht mit den Angaben. Vor dem Planen bestätigst du noch einmal.",
+        "Responda a esta mensagem com os dados. Você confirma mais uma vez antes de agendar.",
+    ];
+    const DETAIL_LABELS: [(&str, &str); 33] = [
+        ("phone", "phone"),
+        ("name", "booking name"),
+        ("contact", "name and phone"),
+        ("party", "people"),
+        ("for_whom", "for whom"),
+        ("item", "for"),
+        ("visit_type", "visit"),
+        ("pet_detail", "pet"),
+        ("guests", "guests"),
+        ("checkin_out", "stay"),
+        ("room_type", "room"),
+        ("duration", "how long"),
+        ("address", "address"),
+        ("pickup_place", "pickup place"),
+        ("dropoff_place", "destination"),
+        ("reference_no", "reference"),
+        ("question", "question"),
+        ("spec", "order"),
+        ("pickup", "pickup"),
+        ("substitute", "if out"),
+        ("backup", "backup"),
+        ("time", "when"),
+        ("orig_time", "original time"),
+        ("kids_detail", "children"),
+        ("allergy", "allergies"),
+        ("seating_pref", "seating"),
+        ("staff_pref", "preferred staff"),
+        ("customization", "how they like it"),
+        ("name_kana", "name in kana"),
+        ("vehicle_plate", "licence plate"),
+        ("floor_elevator", "floor and lift"),
+        ("budget", "budget"),
+        ("note", "note"),
+    ];
+
+    macro_rules! same_as_the_pack {
+        ($($name:ident),+ $(,)?) => {
+            #[test]
+            fn the_pack_reads_the_same_as_the_old_constants() {
+                let file = std::fs::read_to_string(export::words_dir().join("preflight.json")).unwrap();
+                let lists: BTreeMap<String, serde_json::Value> = serde_json::from_str(&file).unwrap();
+                let mut alone = BTreeMap::new();
+                $(
+                    assert_eq!(export::entry(&*words::preflight::$name), export::entry(&$name), "{}", stringify!($name));
+                    assert_eq!(lists[stringify!($name)], export::entry(&$name), "{}", stringify!($name));
+                    alone.insert(stringify!($name).to_string(), export::entry(&$name));
+                )+
+                assert_eq!(lists.len(), alone.len());
+                assert_eq!(export::render(&alone), file, "the file is the exporter's output");
+            }
+
+            mod exporter {
+                #[test]
+                #[ignore = "writes data/words"]
+                fn export_words() {
+                    crate::core_pack::export_words!("preflight", $($name),+);
+                }
+            }
+        };
+    }
+    same_as_the_pack!(KID_WORDS, PM, MORNING, AT_WORDS, SEVEN_DIGIT_COUNTRIES, PHONE_LEADS, CODE_LEADS, PARTY_UNITS, NOT_PEOPLE_AFTER, PARTY_BEFORE, PARTY_WORDS, PARTY_LEADS, FOR_TWO_THINGS, AFTER_LEAD, NUMBER_WORDS, PARTY_PHRASES, ALONE_WORDS, NOT_A_DEAL_AFTER, DAY_PARTS, HOW_LONG, GROUP_WORDS, DAY_WORDS, SHORT_MONTHS, CLOCK_NUMBERS, CLOCK_PARTS, CLOCK_PARTS_BEFORE, NOON_WORDS, KO_HOURS, NOT_ALONE, NAME_TITLES, SURNAMES, KO_SURNAMES, NOT_NAMES_JA, NOT_NAMES, PLACE_LEADS, NAME_PARTICLES, UNITS, WORDS, KO_UNITS, OTHER_LATIN_WORDS, CHANGE_WORDS, RESTAURANT_WORDS, EATING_WORDS, BOOK_WORDS, ORDER_WORDS, APPOINTMENT_WORDS, SERVICE_WORDS, NAME_WORDS, ASKS_TIME_WORDS, PICKUP_WORDS, SUBSTITUTE_WORDS, BACKUP_WORDS, PLACE_WORDS, PET_WORDS, CLINIC_WORDS, BEAUTY_WORDS, REPAIR_WORDS, NOTE_HEAD, SELDOM_BY_PHONE, OWNER_ID, UNCHECKED, QUESTIONS, OPTIONAL_QUESTIONS, NAME_ANY, REF_ANY, PARTY_ANY, CARD_HEAD, CARD_TAIL, CARD_TAIL_SCHEDULED, DETAIL_LABELS);
 }

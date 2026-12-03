@@ -1,0 +1,553 @@
+{
+  "ACK_CHARS": {
+    "type": "&str",
+    "value": "嗯喔哦噢好對对的欸啊阿呃恩唔啦呀耶囉"
+  },
+  "ACK_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "ok",
+      "okay",
+      "mm",
+      "mhm",
+      "hm",
+      "hmm",
+      "uh",
+      "huh",
+      "yeah",
+      "yes",
+      "right",
+      "sure",
+      "はい",
+      "うん",
+      "네",
+      "예",
+      "sí",
+      "si",
+      "oui",
+      "ja",
+      "sim",
+      "vâng",
+      "dạ",
+      "ya"
+    ]
+  },
+  "CALLBACK_NOT_SPEECH": {
+    "type": "&[&str]",
+    "value": [
+      "謝謝觀看",
+      "感謝觀看",
+      "國際電話",
+      "國際來電",
+      "國外來電",
+      "這是",
+      "此為",
+      "請您",
+      "請",
+      "注意",
+      "小心",
+      "詐騙",
+      "接通",
+      "掛斷",
+      "字幕"
+    ]
+  },
+  "CALLER_OPENERS": {
+    "type": "&[&str]",
+    "value": [
+      "喂你好",
+      "喂您好",
+      "你好",
+      "您好",
+      "哈囉",
+      "唔該",
+      "唔该",
+      "多謝",
+      "多谢",
+      "係",
+      "嗯",
+      "好的",
+      "對",
+      "对",
+      "hello",
+      "hi",
+      "hey",
+      "hola",
+      "diga",
+      "bueno",
+      "allô",
+      "allo",
+      "oui",
+      "hallo",
+      "ja",
+      "olá",
+      "alô",
+      "sim",
+      "pronto",
+      "yes",
+      "okay",
+      "ok",
+      "もしもし",
+      "はい",
+      "여보세요",
+      "네",
+      "예"
+    ]
+  },
+  "CALLER_WRAPS_UP_PARTICLES": {
+    "type": "&str",
+    "value": "喔哦囉啦呢吧耶齁欸啊喇嘞"
+  },
+  "HAS_RELAY_MATTER_MARKS": {
+    "type": "&[&str]",
+    "value": [
+      "水費",
+      "水费",
+      "繳水",
+      "缴水",
+      "交水",
+      "房租",
+      "租金",
+      "電費",
+      "电费",
+      "瓦斯",
+      "管理費",
+      "管理费",
+      "停車",
+      "停车",
+      "包裹",
+      "開會",
+      "开会",
+      "會議",
+      "会议",
+      "電話",
+      "电话",
+      "學費",
+      "学费",
+      "繳學",
+      "缴学"
+    ]
+  },
+  "HK_NEW_SIM_MARKS": {
+    "type": "&[&str]",
+    "value": [
+      "來電由新儲值卡打出",
+      "來電由新儲值咭打出",
+      "thiscallismadefromanewprepaidsimcard",
+      "callmadefromanewprepaidsimcard"
+    ]
+  },
+  "KR_PROMPTS": {
+    "type": "&[&str]",
+    "value": [
+      "해외에서걸려온전화입니다",
+      "국제전화입니다"
+    ]
+  },
+  "LATIN_LANG_WORDS": {
+    "type": "[(bageo_agent::locale::Lang, &[&str]); 5]",
+    "value": [
+      [
+        "en",
+        [
+          "the",
+          "and",
+          "is",
+          "are",
+          "you",
+          "your",
+          "i",
+          "i'm",
+          "it",
+          "to",
+          "of",
+          "for",
+          "this",
+          "that",
+          "what",
+          "yes",
+          "hello",
+          "thanks",
+          "thank",
+          "okay",
+          "bye",
+          "goodbye",
+          "will",
+          "can",
+          "at",
+          "we",
+          "be",
+          "not",
+          "with",
+          "on",
+          "see",
+          "about",
+          "calling"
+        ]
+      ],
+      [
+        "es",
+        [
+          "el",
+          "la",
+          "los",
+          "las",
+          "que",
+          "de",
+          "y",
+          "es",
+          "usted",
+          "para",
+          "por",
+          "con",
+          "hola",
+          "gracias",
+          "sí",
+          "está",
+          "muy",
+          "bien",
+          "pero",
+          "un",
+          "una",
+          "adiós",
+          "llamo"
+        ]
+      ],
+      [
+        "fr",
+        [
+          "le",
+          "la",
+          "les",
+          "de",
+          "des",
+          "et",
+          "est",
+          "vous",
+          "je",
+          "pas",
+          "que",
+          "un",
+          "une",
+          "bonjour",
+          "merci",
+          "oui",
+          "c'est",
+          "pour",
+          "avec",
+          "au",
+          "revoir"
+        ]
+      ],
+      [
+        "de",
+        [
+          "der",
+          "die",
+          "das",
+          "und",
+          "ist",
+          "sie",
+          "ich",
+          "nicht",
+          "ein",
+          "eine",
+          "zu",
+          "mit",
+          "danke",
+          "ja",
+          "bitte",
+          "guten",
+          "tag",
+          "wir",
+          "auf",
+          "wiedersehen",
+          "ihnen"
+        ]
+      ],
+      [
+        "pt",
+        [
+          "o",
+          "os",
+          "as",
+          "que",
+          "de",
+          "e",
+          "é",
+          "você",
+          "para",
+          "com",
+          "não",
+          "um",
+          "uma",
+          "olá",
+          "obrigado",
+          "obrigada",
+          "sim",
+          "está",
+          "bom",
+          "tchau"
+        ]
+      ]
+    ]
+  },
+  "LOOKS_LIKE_BACKCHANNEL_MARKS": {
+    "type": "&[&str]",
+    "value": [
+      "好的",
+      "好",
+      "嗯",
+      "喔",
+      "哦",
+      "啊",
+      "了解",
+      "收到",
+      "嗯哼",
+      "好喔",
+      "好哦",
+      "ok",
+      "OK",
+      "Okay",
+      "okay"
+    ]
+  },
+  "LOOKS_LIKE_GOODBYE_MARKS": {
+    "type": "&[&str]",
+    "value": [
+      "再见",
+      "再見",
+      "拜了",
+      "再会",
+      "再會"
+    ]
+  },
+  "LOOKS_LIKE_NOTED_ACK_MARKS": {
+    "type": "&[&str]",
+    "value": [
+      "已記下",
+      "已记下",
+      "記下來了",
+      "记下来了",
+      "已經記下",
+      "已经记下",
+      "幫您記下",
+      "帮您记下"
+    ]
+  },
+  "LOOKS_LIKE_OPENING_ASK_MARKS": {
+    "type": "&[&str]",
+    "value": [
+      "您說",
+      "您请说",
+      "您請說",
+      "请说",
+      "請說",
+      "有什麼需要",
+      "有什么需要",
+      "有什麼要",
+      "有什么要",
+      "要幫忙轉達什麼",
+      "要帮忙转达什么",
+      "要轉達什麼",
+      "要转达什么",
+      "方便說一下",
+      "方便说一下",
+      "有要留話",
+      "有要留话",
+      "直接說就好",
+      "直接说就好",
+      "我可以幫您轉達",
+      "我可以帮您转达",
+      "記下來轉達",
+      "记下来转达",
+      "找哪位",
+      "找誰",
+      "找谁",
+      "找王先生"
+    ]
+  },
+  "LOOKS_LIKE_RELAY_VERB_MARKS": {
+    "type": "&[&str]",
+    "value": [
+      "會幫您轉達",
+      "会帮您转达",
+      "會幫你轉達",
+      "会帮你转达",
+      "幫您轉達",
+      "帮您转达",
+      "幫你轉達",
+      "帮你转达",
+      "幫忙轉達",
+      "帮忙转达",
+      "我會轉達",
+      "我会转达",
+      "會轉達",
+      "会转达",
+      "轉達給",
+      "转达给",
+      "轉達關於",
+      "转达关于",
+      "轉告",
+      "转告",
+      "幫您記下",
+      "帮您记下",
+      "已記下",
+      "已记下",
+      "記下來了",
+      "记下来了",
+      "已經記下",
+      "已经记下",
+      "會提醒",
+      "会提醒",
+      "我會提醒",
+      "我会提醒",
+      "幫您提醒",
+      "帮您提醒",
+      "幫你提醒",
+      "帮你提醒",
+      "幫忙提醒",
+      "帮忙提醒",
+      "提醒王先生",
+      "提醒給",
+      "提醒给"
+    ]
+  },
+  "NARRATION_MARKS": {
+    "type": "&[&str]",
+    "value": [
+      "user confirmed",
+      "end_call",
+      "function call",
+      "tool call",
+      "(system",
+      "system note",
+      "internal note",
+      "{\"",
+      "{ \""
+    ]
+  },
+  "NARRATION_OPENERS": {
+    "type": "&[&str]",
+    "value": [
+      "the user ",
+      "the user'",
+      "the user’",
+      "the user,",
+      "the user."
+    ]
+  },
+  "OWNER_STATUS_CONTENT_END": {
+    "type": "&str",
+    "value": "說完再用一兩句請對方說要轉達什麼。"
+  },
+  "OWNER_STATUS_CONTENT_PREFIX": {
+    "type": "&str",
+    "value": "內容："
+  },
+  "PROMPT_ABROAD": {
+    "type": "&[&str]",
+    "value": [
+      "國際電話",
+      "國際來電",
+      "香港境外",
+      "callisfromoutsidehongkong"
+    ]
+  },
+  "PROMPT_BEWARE": {
+    "type": "&[&str]",
+    "value": [
+      "詐騙",
+      "騙去",
+      "bewareofdeception"
+    ]
+  },
+  "PROMPT_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "callisfromoutsidehongkong",
+      "bewareofdeception",
+      "hello",
+      "這通是",
+      "來電源自",
+      "香港境外",
+      "要小心喔",
+      "要小心哦",
+      "毋通",
+      "無通",
+      "不通",
+      "乎人",
+      "呼人",
+      "互人",
+      "給人",
+      "騙去",
+      "這是",
+      "此為",
+      "這裡是",
+      "國際電話",
+      "國際來電",
+      "國外來電",
+      "請您",
+      "請",
+      "注意",
+      "小心",
+      "詐騙",
+      "接通",
+      "掛斷",
+      "防範",
+      "謹防",
+      "慎防",
+      "提防",
+      "以免",
+      "受騙",
+      "喂"
+    ]
+  },
+  "TW_HIDDEN_MARKS": {
+    "type": "&[&str]",
+    "value": [
+      "隱藏號碼電話",
+      "嘸號碼電話",
+      "無號碼電話",
+      "沒號碼電話"
+    ]
+  },
+  "TW_HIDDEN_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "這通是",
+      "這是",
+      "要小心喔",
+      "要小心哦",
+      "要小心",
+      "請注意",
+      "注意",
+      "小心"
+    ]
+  },
+  "TW_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "這是",
+      "此為",
+      "這裡是",
+      "國際電話",
+      "國際來電",
+      "國外來電",
+      "請您",
+      "請",
+      "注意",
+      "小心",
+      "詐騙",
+      "接通",
+      "掛斷",
+      "防範",
+      "謹防",
+      "慎防",
+      "提防",
+      "以免",
+      "受騙",
+      "喂"
+    ]
+  }
+}

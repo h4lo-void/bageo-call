@@ -18,6 +18,13 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tracing::{info, warn};
 
+use crate::core_pack::words::gemini_live::{
+    ACK_CHARS, ACK_WORDS, CALLBACK_NOT_SPEECH, CALLER_OPENERS, CALLER_WRAPS_UP_PARTICLES, HAS_RELAY_MATTER_MARKS,
+    HK_NEW_SIM_MARKS, KR_PROMPTS, LATIN_LANG_WORDS, LOOKS_LIKE_BACKCHANNEL_MARKS, LOOKS_LIKE_GOODBYE_MARKS,
+    LOOKS_LIKE_NOTED_ACK_MARKS, LOOKS_LIKE_OPENING_ASK_MARKS, LOOKS_LIKE_RELAY_VERB_MARKS, NARRATION_MARKS,
+    NARRATION_OPENERS, OWNER_STATUS_CONTENT_END, OWNER_STATUS_CONTENT_PREFIX, PROMPT_ABROAD, PROMPT_BEWARE, PROMPT_WORDS,
+    TW_HIDDEN_MARKS, TW_HIDDEN_WORDS, TW_WORDS,
+};
 use crate::hold_music::resample_s16le_mono_pub;
 use crate::log_text::Said;
 
@@ -730,8 +737,10 @@ fn greets_kick_style_index(seed: u128) -> usize {
 
 pub const OWNER_STATUS_MAX_CHARS: usize = 400;
 pub const OWNER_STATUS_BEGIN: &str = "【目前狀態（必須先說）】";
-const OWNER_STATUS_CONTENT_PREFIX: &str = "內容：";
-const OWNER_STATUS_CONTENT_END: &str = "說完再用一兩句請對方說要轉達什麼。";
+#[cfg(test)]
+const OLD_OWNER_STATUS_CONTENT_PREFIX: &str = "內容：";
+#[cfg(test)]
+const OLD_OWNER_STATUS_CONTENT_END: &str = "說完再用一兩句請對方說要轉達什麼。";
 
 /// Strip controls and cap length for the desk-status note shown in greetings.
 pub fn sanitize_owner_status(text: &str) -> String {
@@ -780,20 +789,20 @@ pub fn with_owner_status(system: &str, enabled: bool, text: &str) -> String {
     let base = neutralize_opening_conflicts(system);
     ZH_LIVE_OWNER_STATUS_BLOCK.fill(&[
         ("status_begin", &OWNER_STATUS_BEGIN),
-        ("content_prefix", &OWNER_STATUS_CONTENT_PREFIX),
+        ("content_prefix", &*OWNER_STATUS_CONTENT_PREFIX),
         ("status", &status),
-        ("content_end", &OWNER_STATUS_CONTENT_END),
+        ("content_end", &*OWNER_STATUS_CONTENT_END),
         ("base", &base),
     ])
 }
 
 /// Pull the desk-status note back out of a system prompt (empty if unset).
 pub fn extract_owner_status(system: &str) -> String {
-    let Some((_, after)) = system.split_once(OWNER_STATUS_CONTENT_PREFIX) else {
+    let Some((_, after)) = system.split_once(*OWNER_STATUS_CONTENT_PREFIX) else {
         return String::new();
     };
     let body = after
-        .split_once(OWNER_STATUS_CONTENT_END)
+        .split_once(*OWNER_STATUS_CONTENT_END)
         .map(|(body, _)| body)
         .unwrap_or(after);
     sanitize_owner_status(body)
@@ -1011,7 +1020,7 @@ fn tw_carrier_prompt(caller_text: &str) -> bool {
     // of non-Han auto-detect garble right after the prompt (경품기 / हेलो) do not
     // count; a Japanese caller's 「もしもし、国際電話ですが…」 leaves more.
     let mut rest = t;
-    for w in TW_WORDS {
+    for w in *TW_WORDS {
         rest = rest.replace(w, "");
     }
     rest.chars().filter(is_han).count() <= 5
@@ -1019,7 +1028,8 @@ fn tw_carrier_prompt(caller_text: &str) -> bool {
 }
 
 /// [tw_carrier_prompt]'s own words, dropped before counting what is left.
-const TW_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_TW_WORDS: &[&str] = &[
     "這是", "此為", "這裡是", "國際電話", "國際來電", "國外來電", "請您", "請", "注意", "小心",
     "詐騙", "接通", "掛斷", "防範", "謹防", "慎防", "提防", "以免", "受騙", "喂",
 ];
@@ -1030,16 +1040,19 @@ const TW_WORDS: &[&str] = &[
 /// from outside Hong Kong (「來電源自香港境外」 / "Call is from outside Hong Kong").
 /// The mainland's and Thailand's carriers show a notice on screen only; no
 /// recording of theirs is played on the line, so none of their words are here.
-const PROMPT_ABROAD: &[&str] = &["國際電話", "國際來電", "香港境外", "callisfromoutsidehongkong"];
+#[cfg(test)]
+const OLD_PROMPT_ABROAD: &[&str] = &["國際電話", "國際來電", "香港境外", "callisfromoutsidehongkong"];
 
 /// "Beware of fraud" in the same warnings: a caller who only mentions calling from
 /// abroad, or only warns of fraud, has said one of the two, the carrier says both.
-const PROMPT_BEWARE: &[&str] = &["詐騙", "騙去", "bewareofdeception"];
+#[cfg(test)]
+const OLD_PROMPT_BEWARE: &[&str] = &["詐騙", "騙去", "bewareofdeception"];
 
 /// The warnings' own words, longest first, dropped before counting what is left.
 /// Taiwan's Taiwanese line 「要小心喔，毋通乎人騙去」 comes out of speech-to-text
 /// as Mandarin characters that sound alike (「要小心哦。无通呼人骗去」).
-const PROMPT_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_PROMPT_WORDS: &[&str] = &[
     "callisfromoutsidehongkong", "bewareofdeception", "hello",
     "這通是", "來電源自", "香港境外", "要小心喔", "要小心哦", "毋通", "無通", "不通", "乎人", "呼人", "互人", "給人", "騙去",
     "這是", "此為", "這裡是", "國際電話", "國際來電", "國外來電", "請您", "請", "注意", "小心",
@@ -1093,7 +1106,7 @@ fn paired_carrier_prompt(caller_text: &str) -> bool {
     if !both || t.chars().filter(is_han).count() > 40 || t.chars().count() > 160 {
         return false;
     }
-    prompt_rest_is_noise(t, PROMPT_WORDS, 5)
+    prompt_rest_is_noise(t, *PROMPT_WORDS, 5)
 }
 
 /// Taiwan's warning on a hidden number, with no fraud half: 「這通是隱藏號碼電話，
@@ -1105,12 +1118,14 @@ fn tw_hidden_number_prompt(caller_text: &str) -> bool {
     if !TW_HIDDEN_MARKS.iter().any(|m| t.contains(m)) || t.chars().count() > 40 {
         return false;
     }
-    let words: Vec<&str> = TW_HIDDEN_MARKS.iter().chain(TW_HIDDEN_WORDS).copied().chain(["喂"]).collect();
+    let words: Vec<&str> = TW_HIDDEN_MARKS.iter().chain(*TW_HIDDEN_WORDS).copied().chain(["喂"]).collect();
     prompt_rest_is_noise(t, &words, 3)
 }
 
-const TW_HIDDEN_MARKS: &[&str] = &["隱藏號碼電話", "嘸號碼電話", "無號碼電話", "沒號碼電話"];
-const TW_HIDDEN_WORDS: &[&str] = &["這通是", "這是", "要小心喔", "要小心哦", "要小心", "請注意", "注意", "小心"];
+#[cfg(test)]
+const OLD_TW_HIDDEN_MARKS: &[&str] = &["隱藏號碼電話", "嘸號碼電話", "無號碼電話", "沒號碼電話"];
+#[cfg(test)]
+const OLD_TW_HIDDEN_WORDS: &[&str] = &["這通是", "這是", "要小心喔", "要小心哦", "要小心", "請注意", "注意", "小心"];
 
 /// Korea's three carriers (and the budget ones) on pickup of every call from
 /// abroad, since July 2023: 「국제전화입니다」 or 「해외에서 걸려온 전화입니다」, one sentence
@@ -1128,7 +1143,8 @@ fn kr_carrier_prompt(caller_text: &str) -> bool {
     rest.is_empty()
 }
 
-const KR_PROMPTS: &[&str] = &["해외에서걸려온전화입니다", "국제전화입니다"];
+#[cfg(test)]
+const OLD_KR_PROMPTS: &[&str] = &["해외에서걸려온전화입니다", "국제전화입니다"];
 
 /// Hong Kong's carriers, before putting through a call from a newly activated
 /// local pre-paid SIM (from 2024-12-31), in Cantonese and Putonghua:
@@ -1145,7 +1161,8 @@ fn hk_new_sim_prompt(caller_text: &str) -> bool {
     prompt_rest_is_noise(t, &words, 2)
 }
 
-const HK_NEW_SIM_MARKS: &[&str] =
+#[cfg(test)]
+const OLD_HK_NEW_SIM_MARKS: &[&str] =
     &["來電由新儲值卡打出", "來電由新儲值咭打出", "thiscallismadefromanewprepaidsimcard", "callmadefromanewprepaidsimcard"];
 
 /// How many letters of `text` are not the warnings' own words, not counting the
@@ -1173,11 +1190,11 @@ fn carrier_words() -> &'static [&'static str] {
     WORDS.get_or_init(|| {
         let mut w: Vec<&'static str> = PROMPT_WORDS
             .iter()
-            .chain(TW_WORDS)
-            .chain(TW_HIDDEN_MARKS)
-            .chain(TW_HIDDEN_WORDS)
-            .chain(KR_PROMPTS)
-            .chain(HK_NEW_SIM_MARKS)
+            .chain(*TW_WORDS)
+            .chain(*TW_HIDDEN_MARKS)
+            .chain(*TW_HIDDEN_WORDS)
+            .chain(*KR_PROMPTS)
+            .chain(*HK_NEW_SIM_MARKS)
             .copied()
             .filter(|w| !matches!(*w, "喂" | "hello"))
             .collect();
@@ -1189,7 +1206,8 @@ fn carrier_words() -> &'static [&'static str] {
 
 /// Short first words of a caller, in the languages the AI answers in, normalized
 /// as [prompt_norm] reads them (Simplified forms too: the transcript may be in either).
-const CALLER_OPENERS: &[&str] = &[
+#[cfg(test)]
+const OLD_CALLER_OPENERS: &[&str] = &[
     "喂你好", "喂您好", "你好", "您好", "哈囉", "唔該", "唔该", "多謝", "多谢", "係", "嗯", "好的", "對", "对", "hello",
     "hi", "hey", "hola", "diga",
     "bueno", "allô", "allo", "oui", "hallo", "ja", "olá", "alô", "sim", "pronto", "yes", "okay", "ok", "もしもし",
@@ -2280,7 +2298,8 @@ fn looks_like_leaked_internals(text: &str) -> bool {
 /// more information needed…"). Lower-case ASCII; nobody says these to a caller.
 /// Tool words and the like count wherever they stand; "The user …" only when a
 /// sentence opens with it ([`NARRATION_OPENERS`]).
-const NARRATION_MARKS: &[&str] = &[
+#[cfg(test)]
+const OLD_NARRATION_MARKS: &[&str] = &[
     "user confirmed", "end_call", "function call", "tool call", "(system", "system note", "internal note",
     // A JSON object the model printed instead of speaking (seen: `{"camera_state": …}`).
     "{\"", "{ \"",
@@ -2289,7 +2308,8 @@ const NARRATION_MARKS: &[&str] = &[
 /// The model talking about "the user" in the third person. Said to a caller it
 /// shows up inside an ordinary sentence ("the user name", "the user manual"), so
 /// it is narration only as the first words of a sentence.
-const NARRATION_OPENERS: &[&str] = &["the user ", "the user'", "the user\u{2019}", "the user,", "the user."];
+#[cfg(test)]
+const OLD_NARRATION_OPENERS: &[&str] = &["the user ", "the user'", "the user\u{2019}", "the user,", "the user."];
 
 /// Where the sentence holding byte `at` of `text` starts.
 fn sentence_start(text: &str, at: usize) -> usize {
@@ -2555,7 +2575,8 @@ fn ringback_like(pcm16: &[u8]) -> bool {
 /// (they were vocabulary on the caller's side, and a silent call-back line came
 /// out as 「國際電話」 twice — the AI gave its answer twice) and subtitle lines
 /// speech-to-text makes up on silence. Longest first.
-const CALLBACK_NOT_SPEECH: &[&str] = &[
+#[cfg(test)]
+const OLD_CALLBACK_NOT_SPEECH: &[&str] = &[
     "謝謝觀看", "感謝觀看", "國際電話", "國際來電", "國外來電", "這是", "此為", "請您", "請", "注意", "小心", "詐騙",
     "接通", "掛斷", "字幕",
 ];
@@ -2568,7 +2589,7 @@ pub(crate) fn callee_said_words(text: &str) -> bool {
         .chars()
         .filter(|c| c.is_alphanumeric())
         .collect();
-    for w in CALLBACK_NOT_SPEECH {
+    for w in *CALLBACK_NOT_SPEECH {
         t = t.replace(w, "");
     }
     !t.is_empty()
@@ -2835,7 +2856,8 @@ fn drop_ai_lines_after(text: &mut String, mark: usize) -> String {
 
 /// Common short words of the Latin-script languages the AI speaks: which one a
 /// line is in.
-const LATIN_LANG_WORDS: [(crate::locale::Lang, &[&str]); 5] = [
+#[cfg(test)]
+const OLD_LATIN_LANG_WORDS: [(crate::locale::Lang, &[&str]); 5] = [
     (crate::locale::Lang::En, &[
         "the", "and", "is", "are", "you", "your", "i", "i'm", "it", "to", "of", "for", "this", "that", "what",
         "yes", "hello", "thanks", "thank", "okay", "bye", "goodbye", "will", "can", "at", "we", "be", "not",
@@ -3135,6 +3157,10 @@ fn arm_on_farewells_exchanged(
     true
 }
 
+/// Sentence-final particles a wrap-up may end with (「好，那就先這樣囉」).
+#[cfg(test)]
+const OLD_CALLER_WRAPS_UP_PARTICLES: &str = "喔哦囉啦呢吧耶齁欸啊喇嘞";
+
 /// The caller's latest words end the call: a goodbye or a wrap-up phrase at the
 /// very end of what they said (「…謝謝您，好，拜拜。」「好，那就先這樣囉」
 /// 「那也不打擾您了」). Only the end counts — 「先這樣算的話一個月多少？」,
@@ -3148,15 +3174,14 @@ fn caller_wraps_up(text: &str) -> bool {
         return false;
     }
     let t: String = tw.chars().filter(|c| c.is_alphanumeric()).collect();
-    const PARTICLES: &str = "喔哦囉啦呢吧耶齁欸啊喇嘞";
-    let mut t = t.trim_end_matches(|c: char| PARTICLES.contains(c));
+    let mut t = t.trim_end_matches(|c: char| CALLER_WRAPS_UP_PARTICLES.contains(c));
     if t.ends_with('嗎') {
         return false;
     }
     // Thanks after the closing do not count (「好的，那就先這樣，謝謝您」); thanks
     // alone leave nothing to match.
     loop {
-        let bare = crate::locale::strip_trailing_thanks(t).trim_end_matches(|c: char| PARTICLES.contains(c));
+        let bare = crate::locale::strip_trailing_thanks(t).trim_end_matches(|c: char| CALLER_WRAPS_UP_PARTICLES.contains(c));
         if bare.len() == t.len() {
             break;
         }
@@ -4701,7 +4726,7 @@ fn spawn_stall_review(
     let key = key.to_string();
     let hits: Vec<String> = hits.iter().map(|h| h.to_string()).collect();
     let tx = tx.clone();
-    tokio::spawn(async move {
+    crate::call_snap::spawn_in_scope(async move {
         let review = crate::stall_review::review_with_context(&key, &dialogue, &hits, &ctx, purpose).await;
         let _ = tx.send((score, review));
     });
@@ -5629,9 +5654,11 @@ fn prompt_reply_step(until: tokio::time::Instant, now: tokio::time::Instant, tur
 }
 
 /// Characters of a short reply in Chinese (「嗯嗯」「好」「對啊」「好的」).
-const ACK_CHARS: &str = "嗯喔哦噢好對对的欸啊阿呃恩唔啦呀耶囉";
+#[cfg(test)]
+const OLD_ACK_CHARS: &str = "嗯喔哦噢好對对的欸啊阿呃恩唔啦呀耶囉";
 /// Short replies as words of their own ("okay", "mm", 「はい」, "vâng").
-const ACK_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_ACK_WORDS: &[&str] = &[
     "ok", "okay", "mm", "mhm", "hm", "hmm", "uh", "huh", "yeah", "yes", "right", "sure", "はい", "うん", "네",
     "예", "sí", "si", "oui", "ja", "sim", "vâng", "dạ", "ya",
 ];
@@ -5778,12 +5805,14 @@ fn api_send_deadline(
     }
 }
 
+#[cfg(test)]
+const OLD_LOOKS_LIKE_GOODBYE_MARKS: &[&str] = &["再见", "再見", "拜了", "再会", "再會"];
+
 fn looks_like_goodbye(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
     // Only clear farewells — do NOT treat "hang up" / "bad line" phrases as end (model used to
     // bail too early on noisy lines and hang up mid-message).
-    const MARKS: &[&str] = &["再见", "再見", "拜了", "再会", "再會"];
-    if MARKS.iter().any(|m| t.contains(m)) || zh_bye_in(text) || crate::locale::ends_with_farewell(text, 3) {
+    if LOOKS_LIKE_GOODBYE_MARKS.iter().any(|m| t.contains(m)) || zh_bye_in(text) || crate::locale::ends_with_farewell(text, 3) {
         return true;
     }
     // AI wrap-up lines often end with 感謝您的來電 / 感谢来电 without 再見.
@@ -5792,10 +5821,8 @@ fn looks_like_goodbye(text: &str) -> bool {
     thanks && call
 }
 
-/// Relay-verb phrases. Greeting 「我幫您轉達」 also matches — hangup must use
-/// [`looks_like_complete_relay_ack`] so an opening line cannot arm goodbye.
-fn looks_like_relay_verb(text: &str) -> bool {
-    const MARKS: &[&str] = &[
+#[cfg(test)]
+const OLD_LOOKS_LIKE_RELAY_VERB_MARKS: &[&str] = &[
         "會幫您轉達",
         "会帮您转达",
         "會幫你轉達",
@@ -5838,8 +5865,12 @@ fn looks_like_relay_verb(text: &str) -> bool {
         "提醒王先生",
         "提醒給",
         "提醒给",
-    ];
-    MARKS.iter().any(|m| text.contains(m))
+];
+
+/// Relay-verb phrases. Greeting 「我幫您轉達」 also matches — hangup must use
+/// [`looks_like_complete_relay_ack`] so an opening line cannot arm goodbye.
+fn looks_like_relay_verb(text: &str) -> bool {
+    LOOKS_LIKE_RELAY_VERB_MARKS.iter().any(|m| text.contains(m))
 }
 
 fn has_zh_relay(text: &str) -> bool {
@@ -5850,19 +5881,20 @@ fn has_zh_relay(text: &str) -> bool {
         || text.contains("提醒")
 }
 
+#[cfg(test)]
+const OLD_HAS_RELAY_MATTER_MARKS: &[&str] = &[
+    "水費", "水费", "繳水", "缴水", "交水", "房租", "租金", "電費", "电费", "瓦斯",
+    "管理費", "管理费", "停車", "停车", "包裹", "開會", "开会", "會議", "会议",
+    "電話", "电话", "學費", "学费", "繳學", "缴学",
+];
+
 /// Matter words that mean the recap actually named the request (ASR 腳水費 still hits 水費).
 fn has_relay_matter(text: &str) -> bool {
-    const MARKS: &[&str] = &[
-        "水費", "水费", "繳水", "缴水", "交水", "房租", "租金", "電費", "电费", "瓦斯",
-        "管理費", "管理费", "停車", "停车", "包裹", "開會", "开会", "會議", "会议",
-        "電話", "电话", "學費", "学费", "繳學", "缴学",
-    ];
-    MARKS.iter().any(|m| text.contains(m))
+    HAS_RELAY_MATTER_MARKS.iter().any(|m| text.contains(m))
 }
 
-/// Opening / "what should I relay?" — must not arm hangup.
-fn looks_like_opening_ask(text: &str) -> bool {
-    const MARKS: &[&str] = &[
+#[cfg(test)]
+const OLD_LOOKS_LIKE_OPENING_ASK_MARKS: &[&str] = &[
         "您說",
         "您请说",
         "您請說",
@@ -5890,8 +5922,11 @@ fn looks_like_opening_ask(text: &str) -> bool {
         "找誰",
         "找谁",
         "找王先生",
-    ];
-    MARKS.iter().any(|m| text.contains(m))
+];
+
+/// Opening / "what should I relay?" — must not arm hangup.
+fn looks_like_opening_ask(text: &str) -> bool {
+    LOOKS_LIKE_OPENING_ASK_MARKS.iter().any(|m| text.contains(m))
         && !has_relay_matter(text)
         && topic_after_guanyu(text).is_none()
         && !text.contains("轉達給王先生")
@@ -5977,18 +6012,20 @@ fn topic_after_guanyu(text: &str) -> Option<&str> {
     }
 }
 
+#[cfg(test)]
+const OLD_LOOKS_LIKE_NOTED_ACK_MARKS: &[&str] = &[
+    "已記下",
+    "已记下",
+    "記下來了",
+    "记下来了",
+    "已經記下",
+    "已经记下",
+    "幫您記下",
+    "帮您记下",
+];
+
 fn looks_like_noted_ack(text: &str) -> bool {
-    const MARKS: &[&str] = &[
-        "已記下",
-        "已记下",
-        "記下來了",
-        "记下来了",
-        "已經記下",
-        "已经记下",
-        "幫您記下",
-        "帮您记下",
-    ];
-    MARKS.iter().any(|m| text.contains(m))
+    LOOKS_LIKE_NOTED_ACK_MARKS.iter().any(|m| text.contains(m))
 }
 
 /// Content-ack that may arm hangup: a COMPLETE recap including the matter
@@ -6039,6 +6076,12 @@ fn recap_names_matter(text: &str) -> bool {
     has_relay_matter(&text) || topic_after_guanyu(&text).is_some()
 }
 
+#[cfg(test)]
+const OLD_LOOKS_LIKE_BACKCHANNEL_MARKS: &[&str] = &[
+    "好的", "好", "嗯", "喔", "哦", "啊", "了解", "收到", "嗯哼", "好喔", "好哦",
+    "ok", "OK", "Okay", "okay",
+];
+
 /// Short backchannel — must not arm hangup (the model said 「好的」, then the goodbye WAV played).
 fn looks_like_backchannel(text: &str) -> bool {
     let t = strip_end_punct(text.trim());
@@ -6048,12 +6091,8 @@ fn looks_like_backchannel(text: &str) -> bool {
     if recap_names_matter(t) || has_zh_relay(t) {
         return false;
     }
-    const MARKS: &[&str] = &[
-        "好的", "好", "嗯", "喔", "哦", "啊", "了解", "收到", "嗯哼", "好喔", "好哦",
-        "ok", "OK", "Okay", "okay",
-    ];
     // Other languages' backchannels too ("Vale, vale", 「なるほど」, "Genau").
-    if MARKS.iter().any(|m| t.eq_ignore_ascii_case(m)) || crate::closing::is_backchannel(t) {
+    if LOOKS_LIKE_BACKCHANNEL_MARKS.iter().any(|m| t.eq_ignore_ascii_case(m)) || crate::closing::is_backchannel(t) {
         return true;
     }
     t.chars().count() <= 4 && !looks_like_clarifying_question(t)
@@ -9258,7 +9297,7 @@ pub async fn run_session(
                                             let tx = tool_tx.clone();
                                             let gen = live_gen;
                                             tool_tasks.retain(|h| !h.is_finished());
-                                            tool_tasks.push(tokio::spawn(async move {
+                                            tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
                                                 let response = e.ask(&call.args).await;
                                                 let _ = tx.send(ToolDone {
                                                     gen,
@@ -9319,7 +9358,7 @@ pub async fn run_session(
                                         let tx = tool_tx.clone();
                                         let gen = live_gen;
                                         tool_tasks.retain(|h| !h.is_finished());
-                                        tool_tasks.push(tokio::spawn(async move {
+                                        tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
                                             let response = a.run_tool(&call).await;
                                             let _ = tx.send(ToolDone {
                                                 gen,
@@ -18327,5 +18366,86 @@ mod call_language_tests {
             assert_eq!(c.caller_turn(said), None, "{said}");
         }
         assert_eq!(c.lang(), Some(Lang::Fr));
+    }
+}
+
+#[cfg(test)]
+mod words_pack {
+    use std::collections::BTreeMap;
+
+    fn same_slice(new: &[&str], old: &[&str]) {
+        assert_eq!(new.len(), old.len());
+        for (n, o) in new.iter().zip(old) {
+            assert_eq!(n.as_bytes(), o.as_bytes());
+        }
+    }
+
+    fn keep(
+        lists: &BTreeMap<String, serde_json::Value>,
+        alone: &mut BTreeMap<String, serde_json::Value>,
+        key: &str,
+        old: &impl crate::core_pack::export::ToWord,
+    ) {
+        let entry = crate::core_pack::export::entry(old);
+        assert_eq!(lists[key], entry, "{key}");
+        alone.insert(key.to_string(), entry);
+    }
+
+    /// The pack reads each list as the constant it replaced (kept here), and the
+    /// words file is what the exporter writes for those constants.
+    #[test]
+    fn reads_as_the_old_constants() {
+        let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("gemini_live.json")).unwrap();
+        let lists: BTreeMap<String, serde_json::Value> = serde_json::from_str(&file).unwrap();
+        let mut alone = BTreeMap::new();
+        macro_rules! slices {
+            ($($name:ident => $old:ident),+ $(,)?) => {$(
+                same_slice(*super::$name, super::$old);
+                keep(&lists, &mut alone, stringify!($name), &super::$old);
+            )+};
+        }
+        macro_rules! texts {
+            ($($name:ident => $old:ident),+ $(,)?) => {$(
+                assert_eq!((*super::$name).as_bytes(), super::$old.as_bytes());
+                keep(&lists, &mut alone, stringify!($name), &super::$old);
+            )+};
+        }
+        slices!(
+            ACK_WORDS => OLD_ACK_WORDS,
+            CALLBACK_NOT_SPEECH => OLD_CALLBACK_NOT_SPEECH,
+            CALLER_OPENERS => OLD_CALLER_OPENERS,
+            HAS_RELAY_MATTER_MARKS => OLD_HAS_RELAY_MATTER_MARKS,
+            HK_NEW_SIM_MARKS => OLD_HK_NEW_SIM_MARKS,
+            KR_PROMPTS => OLD_KR_PROMPTS,
+            LOOKS_LIKE_BACKCHANNEL_MARKS => OLD_LOOKS_LIKE_BACKCHANNEL_MARKS,
+            LOOKS_LIKE_GOODBYE_MARKS => OLD_LOOKS_LIKE_GOODBYE_MARKS,
+            LOOKS_LIKE_NOTED_ACK_MARKS => OLD_LOOKS_LIKE_NOTED_ACK_MARKS,
+            LOOKS_LIKE_OPENING_ASK_MARKS => OLD_LOOKS_LIKE_OPENING_ASK_MARKS,
+            LOOKS_LIKE_RELAY_VERB_MARKS => OLD_LOOKS_LIKE_RELAY_VERB_MARKS,
+            NARRATION_MARKS => OLD_NARRATION_MARKS,
+            NARRATION_OPENERS => OLD_NARRATION_OPENERS,
+            PROMPT_ABROAD => OLD_PROMPT_ABROAD,
+            PROMPT_BEWARE => OLD_PROMPT_BEWARE,
+            PROMPT_WORDS => OLD_PROMPT_WORDS,
+            TW_HIDDEN_MARKS => OLD_TW_HIDDEN_MARKS,
+            TW_HIDDEN_WORDS => OLD_TW_HIDDEN_WORDS,
+            TW_WORDS => OLD_TW_WORDS,
+        );
+        texts!(
+            ACK_CHARS => OLD_ACK_CHARS,
+            CALLER_WRAPS_UP_PARTICLES => OLD_CALLER_WRAPS_UP_PARTICLES,
+            OWNER_STATUS_CONTENT_END => OLD_OWNER_STATUS_CONTENT_END,
+            OWNER_STATUS_CONTENT_PREFIX => OLD_OWNER_STATUS_CONTENT_PREFIX,
+        );
+        let new = *super::LATIN_LANG_WORDS;
+        let old = super::OLD_LATIN_LANG_WORDS;
+        assert_eq!(new.len(), old.len());
+        for (n, o) in new.iter().zip(old.iter()) {
+            assert_eq!(n.0.code(), o.0.code());
+            same_slice(n.1, o.1);
+        }
+        keep(&lists, &mut alone, "LATIN_LANG_WORDS", &super::OLD_LATIN_LANG_WORDS);
+        assert_eq!(lists.len(), alone.len());
+        assert_eq!(crate::core_pack::export::render(&alone), file, "the file is the exporter's output");
     }
 }

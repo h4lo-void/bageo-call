@@ -193,22 +193,9 @@ pub fn callable(number: &str) -> bool {
     number.chars().filter(char::is_ascii_digit).count() >= 3
 }
 
-/// Toll-free, premium and shared-cost numbers (national number prefixes) a
-/// call-back never dials, by country.
-const NO_CALLBACK_PREFIXES: &[(&str, &[&str])] = &[
-    // 0800 / 0809 toll-free; 0203 / 0204 / 0205 / 0209 premium (Taipei
-    // numbers never start 02-0).
-    ("tw", &["800", "809", "20"]),
-    ("jp", &["120", "800", "570", "990"]),
-    ("kr", &["80", "60"]),
-    ("cn", &["400", "800"]),
-    ("hk", &["800", "900"]),
-    ("sg", &["800", "1800", "1900"]),
-    ("gb", &["800", "808", "84", "87", "9"]),
-    ("de", &["800", "137", "138", "180", "900"]),
-    ("fr", &["80", "81", "82", "89"]),
-    ("au", &["1800", "1300", "190", "13"]),
-];
+// Toll-free, premium and shared-cost numbers (national number prefixes) a
+// call-back never dials, by country.
+use crate::core_pack::words::appointments::NO_CALLBACK_PREFIXES;
 
 /// A number an AI call-back may dial on a line of country `region` (the SIM
 /// that took the call, ISO 3166 alpha-2; None: Taiwan): a number of that same
@@ -260,7 +247,7 @@ pub fn callable_on(caller_id: &str, region: Option<&str>) -> bool {
         return false;
     }
     let blocked: &[&str] = if code == "1" {
-        NANP_NO_TEXT
+        *NANP_NO_TEXT
     } else {
         NO_CALLBACK_PREFIXES.iter().find(|(c, _)| *c == region).map_or(&[], |(_, p)| p)
     };
@@ -1763,54 +1750,8 @@ pub fn prompt_note(reply: Reply, active: &locale::Active, now: NaiveDateTime, ut
 pub fn time_talk(text: &str) -> bool {
     // Not bare 約／幾點／何時 / "meet" / "available": couriers ask those too
     // (「大約十分鐘」, "nice to meet you", "be available to sign").
-    const RUNS: &[&str] = &[
-        "約好", "約個", "約一下", "約時間", "相約", "有約", "邀約", "约好", "约个", "约一下", "约时间", "相约", "有约",
-        "邀约", "有空", "有沒有空", "有没有空", "在不在", "見面", "见面", "碰面", "聚一下", "聚聚", "拜訪", "拜访", "開會",
-        "开会", "會議", "会议", "預約", "预约", "改天", "改期", "改到", "改成", "行程", "吃飯", "吃饭", "吃個飯", "吃个饭",
-        "喝咖啡", "予約", "打ち合わせ", "ご都合", "空いて", "お時間", "お会い", "会いませんか", "日程", "お食事", "飲みに",
-        "伺い", "약속", "예약", "미팅", "회의", "방문", "시간 있", "시간있", "만날", "밥 먹", "밥먹",
-        // th (Thai: non-spaced script + combining marks)
-        "นัดหมาย", "นัดเจอ", "นัดพบ", "นัดกัน", "จองเวลา", "เลื่อนนัด", "ประชุม", "ว่างไหม", "สะดวกไหม", "กินข้าว", "ทานข้าว", "เจอกัน", "พบกัน",
-        // hi (Hindi: Devanagari vowel matras are non-alphanumeric in is_alphanumeric)
-        "अपॉइंटमेंट", "मुलाकात", "मीटिंग", "मिलने", "मिल सकते", "कब मिल", "फ्री हैं", "फ्री हो", "खाली हैं", "समय है", "वक्त है", "डिनर", "लंच", "शेड्यूल",
-        // ar (Arabic: supports optional diacritics and attached prefixes)
-        "موعد", "ميعاد", "اجتماع", "نتقابل", "مقابلة", "لقاء", "متفرغ", "فاضي", "فاضية", "عندك وقت", "لديك وقت", "نحدد وقت", "تغيير الموعد", "تأجيل الموعد", "عشاء", "غداء",
-        // bn, mr, ta, te (Indic vowel matras split in is_alphanumeric)
-        "অ্যাপয়েন্টমেন্ট", "দেখা কর", "मीटिंग", "भेट", "சந்திப்பு", "நேரம்", "అపాయింట్‌మెంట్", "కలుద్దాం",
-        // tr (Turkish: suffixes pile onto the stem, so stems and whole phrases)
-        "randevu", "rezervasyon", "toplantı", "toplanti", "görüşelim", "görüşebilir miyiz", "buluşalım", "buluşalim", "buluşma", "buluşabilir",
-        "müsait misiniz", "müsait misin", "müsait mi", "müsaitseniz", "vaktiniz var", "vaktin var", "boş musunuz", "boş musun", "yemeğe çık",
-        "akşam yemeği", "öğle yemeği", "kahve içelim", "ertele",
-    ];
-    const WORDS: &[&str] = &[
-        "appointment", "meeting", "meet up", "schedule", "reschedule", "you available", "are you free", "you free",
-        "free on", "free at", "free this", "free tomorrow", "have time", "get together", "dinner", "lunch", "grab a",
-        "come by", "visit",
-        // es
-        "cita", "reunión", "reunion", "quedar", "quedamos", "cenamos", "cenar", "almorzar", "almorzamos", "almuerzo",
-        "nos vemos", "tienes tiempo", "libre", "disponible",
-        // fr
-        "rendez-vous", "réunion", "on se voit", "tu es libre", "vous êtes libre", "disponible", "déjeuner", "dejeuner", "dîner",
-        // de
-        "termin", "treffen", "besprechung", "zeit", "frei", "mittagessen", "abendessen",
-        // pt
-        "marcar", "reunião", "reuniao", "horário", "horario", "consulta", "jantar", "jantamos", "almoço", "almoco", "almoçar", "almocar", "almoçamos", "disponível", "disponivel", "livre", "a gente se vê", "a gente se ve",
-        // it
-        "appuntamento", "riunione", "incontro", "vediamoci", "ci vediamo", "sei libero", "sei libera", "hai tempo",
-        "ceniamo", "cenare", "pranziamo", "pranzare", "rimandare", "riprogrammare",
-        "cena", "pranzo", "caffè", "spostare", "libero", "libera",
-        // ru
-        "встреча", "встретимся", "встретиться", "свидание", "запись", "записаться", "совещание", "свободен", "свободна",
-        "свободны", "есть время", "поужинаем", "пообедаем", "перенести", "договориться", "расписание", "когда удобно",
-        // id
-        "janji", "janjian", "pertemuan", "ketemuan", "bertemu", "jadwal", "jadwalkan", "rapat", "makan malam", "makan siang",
-        "ada waktu", "punya waktu", "luang", "bisa ketemu", "kapan bisa",
-        // vi
-        "cuộc hẹn", "hẹn gặp", "lịch hẹn", "đặt lịch", "đổi lịch", "dời lịch", "cuộc họp", "gặp nhau", "gặp mặt",
-        "có rảnh", "rảnh", "có thời gian", "ăn tối", "ăn trưa", "uống cà phê",
-        // nl, pl, ro, uk
-        "afspraak", "vergadering", "spotkanie", "umówić", "umowic", "întâlnire", "intalnire", "programare", "зустріч", "домовитися",
-    ];
+    use crate::core_pack::words::appointments::RUNS;
+    use crate::core_pack::words::appointments::WORDS;
     // Turkish İ lower-cases to "i" plus U+0307; the dot goes, so "İyi" reads as "iyi".
     let low = text.to_lowercase().replace('\u{307}', "");
     if RUNS.iter().any(|r| low.contains(r)) {
@@ -1854,40 +1795,16 @@ fn caller_region(rt: &RuntimeSettings, appt: &Appointment, serial: &str) -> Opti
         .or_else(|| home_region(rt))
 }
 
-/// Countries whose mobile numbers can be told from their landlines: national
-/// prefixes and the national number's length. A number of any other country is
-/// taken when its length is plausible; +1 numbers (the United States, Canada…)
-/// always are — mobile and landline look alike there, and Google Voice numbers
-/// take texts.
-const MOBILE_NUMBERS: &[(&str, &[&str], usize, usize)] = &[
-    ("tw", &["9"], 9, 9),
-    ("jp", &["70", "80", "90"], 10, 10),
-    ("kr", &["10"], 10, 10),
-    ("cn", &["13", "14", "15", "16", "17", "18", "19"], 11, 11),
-    ("hk", &["4", "5", "6", "7", "9"], 8, 8),
-    ("mo", &["6"], 8, 8),
-    ("sg", &["8", "9"], 8, 8),
-    ("my", &["1"], 9, 10),
-    ("th", &["6", "8", "9"], 9, 9),
-    ("vn", &["3", "5", "7", "8", "9"], 9, 9),
-    ("ph", &["9"], 10, 10),
-    ("id", &["8"], 9, 12),
-    ("in", &["6", "7", "8", "9"], 10, 10),
-    ("au", &["4"], 9, 9),
-    ("nz", &["2"], 8, 10),
-    ("gb", &["7"], 10, 10),
-    ("de", &["15", "16", "17"], 10, 11),
-    ("fr", &["6", "7"], 9, 9),
-    ("es", &["6", "7"], 9, 9),
-    ("it", &["3"], 9, 10),
-    ("nl", &["6"], 9, 9),
-    ("tr", &["5"], 10, 10),
-    ("pt", &["9"], 9, 9),
-];
+// Countries whose mobile numbers can be told from their landlines: national
+// prefixes and the national number's length. A number of any other country is
+// taken when its length is plausible; +1 numbers (the United States, Canada…)
+// always are — mobile and landline look alike there, and Google Voice numbers
+// take texts.
+use crate::core_pack::words::appointments::MOBILE_NUMBERS;
 
-/// +1 toll-free (800, 833…888) and premium (900) codes: business lines, not
-/// phones a text reaches.
-const NANP_NO_TEXT: &[&str] = &["800", "833", "844", "855", "866", "877", "888", "900"];
+// +1 toll-free (800, 833…888) and premium (900) codes: business lines, not
+// phones a text reaches.
+use crate::core_pack::words::appointments::NANP_NO_TEXT;
 
 fn takes_texts(country: &str, code: &str, national: &str) -> bool {
     if code == "1" {
@@ -6994,4 +6911,130 @@ mod prompt_note_edges {
             }
         }
     }
+}
+
+/// Word lists moved into the data pack (`data/words/appointments.json`): each constant
+/// is kept here as it was; the pack reads the same, and the file is what the
+/// exporter writes for them.
+#[cfg(test)]
+mod moved_words {
+    use std::collections::BTreeMap;
+
+    use crate::core_pack::{export, words};
+
+    const NO_CALLBACK_PREFIXES: &[(&str, &[&str])] = &[
+        // 0800 / 0809 toll-free; 0203 / 0204 / 0205 / 0209 premium (Taipei
+        // numbers never start 02-0).
+        ("tw", &["800", "809", "20"]),
+        ("jp", &["120", "800", "570", "990"]),
+        ("kr", &["80", "60"]),
+        ("cn", &["400", "800"]),
+        ("hk", &["800", "900"]),
+        ("sg", &["800", "1800", "1900"]),
+        ("gb", &["800", "808", "84", "87", "9"]),
+        ("de", &["800", "137", "138", "180", "900"]),
+        ("fr", &["80", "81", "82", "89"]),
+        ("au", &["1800", "1300", "190", "13"]),
+    ];
+        const RUNS: &[&str] = &[
+            "約好", "約個", "約一下", "約時間", "相約", "有約", "邀約", "约好", "约个", "约一下", "约时间", "相约", "有约",
+            "邀约", "有空", "有沒有空", "有没有空", "在不在", "見面", "见面", "碰面", "聚一下", "聚聚", "拜訪", "拜访", "開會",
+            "开会", "會議", "会议", "預約", "预约", "改天", "改期", "改到", "改成", "行程", "吃飯", "吃饭", "吃個飯", "吃个饭",
+            "喝咖啡", "予約", "打ち合わせ", "ご都合", "空いて", "お時間", "お会い", "会いませんか", "日程", "お食事", "飲みに",
+            "伺い", "약속", "예약", "미팅", "회의", "방문", "시간 있", "시간있", "만날", "밥 먹", "밥먹",
+            // th (Thai: non-spaced script + combining marks)
+            "นัดหมาย", "นัดเจอ", "นัดพบ", "นัดกัน", "จองเวลา", "เลื่อนนัด", "ประชุม", "ว่างไหม", "สะดวกไหม", "กินข้าว", "ทานข้าว", "เจอกัน", "พบกัน",
+            // hi (Hindi: Devanagari vowel matras are non-alphanumeric in is_alphanumeric)
+            "अपॉइंटमेंट", "मुलाकात", "मीटिंग", "मिलने", "मिल सकते", "कब मिल", "फ्री हैं", "फ्री हो", "खाली हैं", "समय है", "वक्त है", "डिनर", "लंच", "शेड्यूल",
+            // ar (Arabic: supports optional diacritics and attached prefixes)
+            "موعد", "ميعاد", "اجتماع", "نتقابل", "مقابلة", "لقاء", "متفرغ", "فاضي", "فاضية", "عندك وقت", "لديك وقت", "نحدد وقت", "تغيير الموعد", "تأجيل الموعد", "عشاء", "غداء",
+            // bn, mr, ta, te (Indic vowel matras split in is_alphanumeric)
+            "অ্যাপয়েন্টমেন্ট", "দেখা কর", "मीटिंग", "भेट", "சந்திப்பு", "நேரம்", "అపాయింట్‌మెంట్", "కలుద్దాం",
+            // tr (Turkish: suffixes pile onto the stem, so stems and whole phrases)
+            "randevu", "rezervasyon", "toplantı", "toplanti", "görüşelim", "görüşebilir miyiz", "buluşalım", "buluşalim", "buluşma", "buluşabilir",
+            "müsait misiniz", "müsait misin", "müsait mi", "müsaitseniz", "vaktiniz var", "vaktin var", "boş musunuz", "boş musun", "yemeğe çık",
+            "akşam yemeği", "öğle yemeği", "kahve içelim", "ertele",
+        ];
+        const WORDS: &[&str] = &[
+            "appointment", "meeting", "meet up", "schedule", "reschedule", "you available", "are you free", "you free",
+            "free on", "free at", "free this", "free tomorrow", "have time", "get together", "dinner", "lunch", "grab a",
+            "come by", "visit",
+            // es
+            "cita", "reunión", "reunion", "quedar", "quedamos", "cenamos", "cenar", "almorzar", "almorzamos", "almuerzo",
+            "nos vemos", "tienes tiempo", "libre", "disponible",
+            // fr
+            "rendez-vous", "réunion", "on se voit", "tu es libre", "vous êtes libre", "disponible", "déjeuner", "dejeuner", "dîner",
+            // de
+            "termin", "treffen", "besprechung", "zeit", "frei", "mittagessen", "abendessen",
+            // pt
+            "marcar", "reunião", "reuniao", "horário", "horario", "consulta", "jantar", "jantamos", "almoço", "almoco", "almoçar", "almocar", "almoçamos", "disponível", "disponivel", "livre", "a gente se vê", "a gente se ve",
+            // it
+            "appuntamento", "riunione", "incontro", "vediamoci", "ci vediamo", "sei libero", "sei libera", "hai tempo",
+            "ceniamo", "cenare", "pranziamo", "pranzare", "rimandare", "riprogrammare",
+            "cena", "pranzo", "caffè", "spostare", "libero", "libera",
+            // ru
+            "встреча", "встретимся", "встретиться", "свидание", "запись", "записаться", "совещание", "свободен", "свободна",
+            "свободны", "есть время", "поужинаем", "пообедаем", "перенести", "договориться", "расписание", "когда удобно",
+            // id
+            "janji", "janjian", "pertemuan", "ketemuan", "bertemu", "jadwal", "jadwalkan", "rapat", "makan malam", "makan siang",
+            "ada waktu", "punya waktu", "luang", "bisa ketemu", "kapan bisa",
+            // vi
+            "cuộc hẹn", "hẹn gặp", "lịch hẹn", "đặt lịch", "đổi lịch", "dời lịch", "cuộc họp", "gặp nhau", "gặp mặt",
+            "có rảnh", "rảnh", "có thời gian", "ăn tối", "ăn trưa", "uống cà phê",
+            // nl, pl, ro, uk
+            "afspraak", "vergadering", "spotkanie", "umówić", "umowic", "întâlnire", "intalnire", "programare", "зустріч", "домовитися",
+        ];
+    const MOBILE_NUMBERS: &[(&str, &[&str], usize, usize)] = &[
+        ("tw", &["9"], 9, 9),
+        ("jp", &["70", "80", "90"], 10, 10),
+        ("kr", &["10"], 10, 10),
+        ("cn", &["13", "14", "15", "16", "17", "18", "19"], 11, 11),
+        ("hk", &["4", "5", "6", "7", "9"], 8, 8),
+        ("mo", &["6"], 8, 8),
+        ("sg", &["8", "9"], 8, 8),
+        ("my", &["1"], 9, 10),
+        ("th", &["6", "8", "9"], 9, 9),
+        ("vn", &["3", "5", "7", "8", "9"], 9, 9),
+        ("ph", &["9"], 10, 10),
+        ("id", &["8"], 9, 12),
+        ("in", &["6", "7", "8", "9"], 10, 10),
+        ("au", &["4"], 9, 9),
+        ("nz", &["2"], 8, 10),
+        ("gb", &["7"], 10, 10),
+        ("de", &["15", "16", "17"], 10, 11),
+        ("fr", &["6", "7"], 9, 9),
+        ("es", &["6", "7"], 9, 9),
+        ("it", &["3"], 9, 10),
+        ("nl", &["6"], 9, 9),
+        ("tr", &["5"], 10, 10),
+        ("pt", &["9"], 9, 9),
+    ];
+    const NANP_NO_TEXT: &[&str] = &["800", "833", "844", "855", "866", "877", "888", "900"];
+
+    macro_rules! same_as_the_pack {
+        ($($name:ident),+ $(,)?) => {
+            #[test]
+            fn the_pack_reads_the_same_as_the_old_constants() {
+                let file = std::fs::read_to_string(export::words_dir().join("appointments.json")).unwrap();
+                let lists: BTreeMap<String, serde_json::Value> = serde_json::from_str(&file).unwrap();
+                let mut alone = BTreeMap::new();
+                $(
+                    assert_eq!(export::entry(&*words::appointments::$name), export::entry(&$name), "{}", stringify!($name));
+                    assert_eq!(lists[stringify!($name)], export::entry(&$name), "{}", stringify!($name));
+                    alone.insert(stringify!($name).to_string(), export::entry(&$name));
+                )+
+                assert_eq!(lists.len(), alone.len());
+                assert_eq!(export::render(&alone), file, "the file is the exporter's output");
+            }
+
+            mod exporter {
+                #[test]
+                #[ignore = "writes data/words"]
+                fn export_words() {
+                    crate::core_pack::export_words!("appointments", $($name),+);
+                }
+            }
+        };
+    }
+    same_as_the_pack!(NO_CALLBACK_PREFIXES, RUNS, WORDS, MOBILE_NUMBERS, NANP_NO_TEXT);
 }

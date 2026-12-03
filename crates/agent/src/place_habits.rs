@@ -280,17 +280,7 @@ pub fn hard_by_phone(region: Option<&Region>, kind: &str) -> bool {
 /// birth, a health insurance card, a social security number. Not a card
 /// number, a deposit, a password, a door or verification code, a driving
 /// licence (car hire) or a tax number (CPF, NIF): the AI handles those on the call.
-const OWNER_ID_WORDS: &[&str] = &[
-    "national id", "id number", "id card", "citizen id", "resident id", "resident registration", "registration number", "national insurance",
-    "passport", "passaport", "residence card", "residence permit", "arc", "birth date", "date of birth", "dob", "birth certificate", "ssn",
-    "social security", "social insurance", "health card", "health insurance", "insurance card", "insurance member", "medical insurance", "medicare",
-    "nhi", "nhs", "pps", "carte vitale", "sécurité sociale", "sv-nummer", "e-card", "versichertennummer", "krankenkassenkarte", "veka", "ahv",
-    "ausweis", "ausweisnummer", "ausländerausweis", "geburtsdatum", "matricule", "cns", "rijksregisternummer", "registre national", "numéro national", "nric", "hkid",
-    "bir number", "home return permit", "dni", "nie", "cédula", "rut", "curp", "cartão de cidadão", "utente", "niss", "segurança social",
-    "carteirinha", "obra social", "prepaga", "my number", "身分證", "身份證", "身份证", "身分证", "居留證", "居留证", "護照", "护照", "通行证", "回鄉證",
-    "生日", "出生", "健保卡", "醫療卡", "医保卡", "社保", "マイナンバー", "在留カード", "保険証番号", "生年月日", "パスポート", "身分証", "주민등록",
-    "외국인등록", "여권", "생년월일",
-];
+use crate::core_pack::words::place_habits::OWNER_ID_WORDS;
 
 /// A thing asked that is part of the owner's identity papers ([OWNER_ID_WORDS]).
 pub fn names_owner_id(what: &str) -> bool {
@@ -1045,5 +1035,29 @@ mod tests {
         assert!(us.len() > 900, "{us}");
         let jp = call_block(for_country("jp").unwrap(), "clinic");
         assert!(jp.contains("how the name reads in kana"), "{jp}");
+    }
+
+    #[test]
+    fn place_habits_owner_id_words_reads_as_the_old_constant() {
+        const OLD: &[&str] = &[
+            "national id", "id number", "id card", "citizen id", "resident id", "resident registration", "registration number", "national insurance",
+            "passport", "passaport", "residence card", "residence permit", "arc", "birth date", "date of birth", "dob", "birth certificate", "ssn",
+            "social security", "social insurance", "health card", "health insurance", "insurance card", "insurance member", "medical insurance", "medicare",
+            "nhi", "nhs", "pps", "carte vitale", "sécurité sociale", "sv-nummer", "e-card", "versichertennummer", "krankenkassenkarte", "veka", "ahv",
+            "ausweis", "ausweisnummer", "ausländerausweis", "geburtsdatum", "matricule", "cns", "rijksregisternummer", "registre national", "numéro national", "nric", "hkid",
+            "bir number", "home return permit", "dni", "nie", "cédula", "rut", "curp", "cartão de cidadão", "utente", "niss", "segurança social",
+            "carteirinha", "obra social", "prepaga", "my number", "身分證", "身份證", "身份证", "身分证", "居留證", "居留证", "護照", "护照", "通行证", "回鄉證",
+            "生日", "出生", "健保卡", "醫療卡", "医保卡", "社保", "マイナンバー", "在留カード", "保険証番号", "生年月日", "パスポート", "身分証", "주민등록",
+            "외국인등록", "여권", "생년월일",
+        ];
+        let new: &'static [&'static str] = *OWNER_ID_WORDS;
+        assert_eq!(new.len(), OLD.len());
+        for (n, o) in new.iter().zip(OLD) {
+            assert_eq!(n.as_bytes(), o.as_bytes());
+        }
+        let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("place_habits.json")).unwrap();
+        let mut expected = std::collections::BTreeMap::new();
+        expected.insert("OWNER_ID_WORDS".to_string(), crate::core_pack::export::entry(&OLD));
+        assert_eq!(crate::core_pack::export::render(&expected), file);
     }
 }
