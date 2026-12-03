@@ -329,82 +329,10 @@ impl ColdGap {
     }
 }
 
-/// Question words that may stand anywhere in a sentence (scripts written
-/// without spaces, and languages that put them in place): Chinese, Japanese,
-/// Korean, Thai, Vietnamese.
-const ASK_ANYWHERE: &[&str] = &[
-    "幾點", "几点", "什麼", "什么", "哪裡", "哪里", "哪天", "哪個", "哪个", "多少", "怎麼", "怎么", "為什麼", "为什么",
-    "是不是", "有沒有", "有没有", "可不可以", "能不能", "要不要", "對不對", "对不对", "好不好", "誰", "谁",
-    "どこ", "なぜ", "何時", "どうして", "いくら",
-    "언제", "어디", "몇", "뭐", "왜", "무엇", "어떻게",
-    "ไหม", "มั้ย", "หรือเปล่า", "หรือยัง", "อะไร", "ยังไง", "อย่างไร", "ใคร", "ทำไม", "ที่ไหน", "เมื่อไหร่", "กี่", "เท่าไหร่",
-    "bao giờ", "mấy giờ", "ở đâu", "tại sao", "thế nào", "bao nhiêu",
-];
-
-/// Phrases that hold a question word but say "nothing" / "never mind": taken
-/// out before looking (「沒什麼事了」, "ไม่มีอะไรแล้ว").
-const NOT_ASKING: &[&str] = &[
-    "沒什麼", "没什么", "沒有什麼", "没有什么", "沒有沒有", "没有没有", "不怎麼", "不怎么", "ไม่มีอะไร", "ไม่เป็นไร",
-];
-
-/// Endings that make a question in scripts without spaces: Chinese, Japanese, Korean.
-const ASK_ENDINGS: &[&str] = &[
-    "嗎", "吗", "ですか", "ますか", "でしょうか", "か", "까요", "나요", "습니까", "니까", "인가요", "어때요",
-    // -세요 is also the polite command ("하세요", "계세요", "되세요"): only these stems ask.
-    "괜찮으세요", "괜찮으신가요", "있으세요", "없으세요", "맞으세요", "편하세요", "가능하세요",
-];
-
-/// Words that end a question in Vietnamese ("…có ở nhà không").
-const ASK_LAST_WORDS: &[&str] = &["không", "chưa", "nhỉ"];
-
-/// Words a question opens with in languages written with spaces.
-const ASK_OPENERS: &[&str] = &[
-    // English
-    "what", "when", "where", "which", "who", "whose", "why", "how", "can you", "could you", "can i", "could i",
-    "may i", "is it", "is there", "is that", "are you", "are there", "do you", "does", "did you", "will you",
-    "would you", "should i", "have you",
-    // Spanish
-    "qué", "cuándo", "dónde", "cómo", "cuál", "cuáles", "cuánto", "cuánta", "quién", "por qué", "puede", "puedes",
-    "podría",
-    // German
-    "wann", "wo", "wie", "was", "welche", "welcher", "welches", "wer", "warum", "wieso", "können sie", "kannst du",
-    "haben sie", "hast du", "ist das", "gibt es", "sind sie",
-    // French
-    "quand", "où", "comment", "quel", "quelle", "pourquoi", "qui", "est-ce que", "pouvez-vous",
-    // Portuguese, Italian
-    "quando", "onde", "qual", "quem", "por que", "dove", "quale", "chi", "perché", "può", "puoi",
-    // Arabic
-    "هل", "وهل", "ماذا", "لماذا", "متى", "ومتى", "أين", "كيف", "وكيف", "كم", "أي",
-    // Russian
-    "когда", "где", "сколько", "почему", "как", "что", "кто", "какой", "можно",
-    // Hindi
-    "क्या", "कब", "कहाँ", "कितना", "कैसे", "क्यों", "कौन",
-    // Indonesian
-    "apa", "apakah", "kapan", "di mana", "berapa", "bagaimana", "kenapa", "mengapa", "siapa",
-    // Turkish
-    "ne zaman", "nerede", "nasıl", "neden", "kaç",
-];
-
-/// Hindi and Indonesian put the question word anywhere too ("आप कब घर पर होंगे").
-const ASK_WORDS_ANYWHERE: &[&str] = &["कब", "कहाँ", "कितना", "कैसे", "क्यों", "कौन", "kapan", "berapa", "di mana", "siapa"];
-
-/// Question particles that are words of their own, at the end of a sentence (Turkish).
-const ASK_PARTICLES: &[&str] = &["mi", "mı", "mu", "mü", "misiniz", "mısınız", "musunuz", "müsünüz"];
-
-/// "Anything else?" in Spanish and Portuguese, asked without a mark.
-const ASK_ANYTHING_ELSE: &[&str] = &[
-    "algo más", "algo mas", "alguna otra cosa", "alguna cosa más", "mais alguma", "alguma coisa mais",
-    "alguma coisa a mais", "algo mais", "alguma outra",
-];
-
-/// Words that make "algo más" a statement or a condition ("si necesita algo más, llámenos").
-const NOT_ASKING_ELSE: &[&str] = &["si", "se", "no", "não", "nada", "nunca", "nem", "cuando", "quando"];
-
-/// A first word that does not change what the sentence is ("and when…", "y dónde…").
-const LEAD_FILLERS: &[&str] = &[
-    "and", "so", "but", "oh", "um", "also", "y", "pero", "und", "aber", "et", "mais", "e", "ma", "و", "а", "и", "और",
-    "ve", "dan",
-];
+use crate::core_pack::words::end_call::{
+    ASK_ANYTHING_ELSE, ASK_ANYWHERE, ASK_ENDINGS, ASK_LAST_WORDS, ASK_OPENERS, ASK_PARTICLES,
+    ASK_WORDS_ANYWHERE, LEAD_FILLERS, NOT_ASKING, NOT_ASKING_ELSE, WAIT_ANYWHERE, WAIT_WORDS,
+};
 
 /// Words end on a question (the caller's turn, or the AI's last words): a
 /// question mark, or a last sentence that asks (a question word or ending in
@@ -436,7 +364,7 @@ pub fn ends_on_question(turn: &str) -> bool {
         last
     };
     let mut lower = last.to_lowercase();
-    for n in NOT_ASKING {
+    for n in *NOT_ASKING {
         lower = lower.replace(n, " ");
     }
     if ASK_ANYWHERE.iter().any(|w| lower.contains(w)) {
@@ -487,55 +415,6 @@ pub fn ends_on_question(turn: &str) -> bool {
     }
     !head.is_empty() && ASK_OPENERS.iter().any(|o| head == *o || head.starts_with(&format!("{o} ")))
 }
-
-/// Words of the AI's that ask the caller to wait now ("one moment", 「稍等」,
-/// "Chị đợi em một tí nhé"): it cannot look anything up on a call, and the caller
-/// is left waiting for nothing. Checking later and getting back to them is fine
-/// and not in here. Whole words, in the languages written with spaces.
-const WAIT_WORDS: &[&str] = &[
-    // English
-    "hold on", "hang on", "one moment", "just a moment", "one sec", "just a sec", "just a second", "give me a moment",
-    "give me a second", "give me a sec", "bear with me", "wait a moment", "wait a second", "please hold",
-    // Spanish
-    "un momento", "un momentito", "un segundito", "espera un", "espere un", "espérame", "espéreme",
-    // French
-    "un instant", "un petit instant", "une petite seconde", "attendez un", "attends un", "patientez", "ne quittez pas",
-    // German
-    "moment mal", "einen moment", "einen augenblick", "warte kurz", "warten sie kurz", "bleiben sie dran", "bleib dran",
-    // Portuguese
-    "um momento", "só um momento", "um minutinho", "espera aí", "espere um", "aguarde",
-    // Italian
-    "attenda", "aspetti un", "aspetta un", "solo un attimo", "un attimo solo", "un attimo per favore", "un attimino",
-    // Vietnamese
-    "đợi một chút", "đợi một tí", "đợi chút", "đợi tí", "đợi em một", "đợi tôi một", "chờ một chút", "chờ một tí", "chờ chút",
-    "chờ tí", "chờ em một", "chờ tôi một", "giữ máy",
-    // Indonesian
-    "tunggu sebentar", "sebentar ya", "mohon tunggu",
-    // Russian
-    "минутку", "одну минуту", "секунду", "одну секунду", "подождите", "подожди",
-    // Turkish
-    "bir dakika", "bir saniye", "bekleyin",
-    // Dutch
-    "momentje", "een moment", "wacht even",
-    // Polish
-    "chwileczkę", "proszę poczekać", "poczekaj",
-    // Hindi
-    "एक मिनट", "रुकिए", "ज़रा रुकिए",
-    // Arabic
-    "لحظة", "انتظر", "انتظري",
-];
-
-/// The same in Chinese, Japanese, Korean and Thai, anywhere in the words.
-const WAIT_ANYWHERE: &[&str] = &[
-    // Chinese (folded to simplified)
-    "稍等", "等我一下", "你等一下", "您等一下", "先等一下", "我查一下", "我帮你查", "让我查",
-    // Japanese
-    "少々お待ち", "お待ちください", "ちょっと待って", "お調べします",
-    // Korean
-    "잠깐만", "잠시만", "기다려",
-    // Thai
-    "รอสักครู่", "รอแป๊บ", "รอเดี๋ยว",
-];
 
 /// The AI's words ask the caller to wait or say it is looking something up
 /// ([`WAIT_WORDS`], [`WAIT_ANYWHERE`]); both sides folded alike (case, accents,
@@ -1291,5 +1170,111 @@ mod thanks_after_end_call_tests {
             let v = PendingView { caller_spoke: false, ..view(caller_done(&m, false, false)) };
             assert_eq!(step(&v), Step::HangUp, "{lang}");
         }
+    }
+
+    #[test]
+    fn end_call_word_lists_read_as_the_old_constants() {
+        const OLD_ASK_ANYWHERE: &[&str] = &[
+            "幾點", "几点", "什麼", "什么", "哪裡", "哪里", "哪天", "哪個", "哪个", "多少", "怎麼", "怎么", "為什麼", "为什么",
+            "是不是", "有沒有", "有没有", "可不可以", "能不能", "要不要", "對不對", "对不对", "好不好", "誰", "谁",
+            "どこ", "なぜ", "何時", "どうして", "いくら",
+            "언제", "어디", "몇", "뭐", "왜", "무엇", "어떻게",
+            "ไหม", "มั้ย", "หรือเปล่า", "หรือยัง", "อะไร", "ยังไง", "อย่างไร", "ใคร", "ทำไม", "ที่ไหน", "เมื่อไหร่", "กี่", "เท่าไหร่",
+            "bao giờ", "mấy giờ", "ở đâu", "tại sao", "thế nào", "bao nhiêu",
+        ];
+        const OLD_NOT_ASKING: &[&str] = &[
+            "沒什麼", "没什么", "沒有什麼", "没有什么", "沒有沒有", "没有没有", "不怎麼", "不怎么", "ไม่มีอะไร", "ไม่เป็นไร",
+        ];
+        const OLD_ASK_ENDINGS: &[&str] = &[
+            "嗎", "吗", "ですか", "ますか", "でしょうか", "か", "까요", "나요", "습니까", "니까", "인가요", "어때요",
+            "괜찮으세요", "괜찮으신가요", "있으세요", "없으세요", "맞으세요", "편하세요", "가능하세요",
+        ];
+        const OLD_ASK_LAST_WORDS: &[&str] = &["không", "chưa", "nhỉ"];
+        const OLD_ASK_OPENERS: &[&str] = &[
+            "what", "when", "where", "which", "who", "whose", "why", "how", "can you", "could you", "can i", "could i",
+            "may i", "is it", "is there", "is that", "are you", "are there", "do you", "does", "did you", "will you",
+            "would you", "should i", "have you",
+            "qué", "cuándo", "dónde", "cómo", "cuál", "cuáles", "cuánto", "cuánta", "quién", "por qué", "puede", "puedes",
+            "podría",
+            "wann", "wo", "wie", "was", "welche", "welcher", "welches", "wer", "warum", "wieso", "können sie", "kannst du",
+            "haben sie", "hast du", "ist das", "gibt es", "sind sie",
+            "quand", "où", "comment", "quel", "quelle", "pourquoi", "qui", "est-ce que", "pouvez-vous",
+            "quando", "onde", "qual", "quem", "por que", "dove", "quale", "chi", "perché", "può", "puoi",
+            "هل", "وهل", "ماذا", "لماذا", "متى", "ومتى", "أين", "كيف", "وكيف", "كم", "أي",
+            "когда", "где", "сколько", "почему", "как", "что", "кто", "какой", "можно",
+            "क्या", "कब", "कहाँ", "कितना", "कैसे", "क्यों", "कौन",
+            "apa", "apakah", "kapan", "di mana", "berapa", "bagaimana", "kenapa", "mengapa", "siapa",
+            "ne zaman", "nerede", "nasıl", "neden", "kaç",
+        ];
+        const OLD_ASK_WORDS_ANYWHERE: &[&str] = &["कब", "कहाँ", "कितना", "कैसे", "क्यों", "कौन", "kapan", "berapa", "di mana", "siapa"];
+        const OLD_ASK_PARTICLES: &[&str] = &["mi", "mı", "mu", "mü", "misiniz", "mısınız", "musunuz", "müsünüz"];
+        const OLD_ASK_ANYTHING_ELSE: &[&str] = &[
+            "algo más", "algo mas", "alguna otra cosa", "alguna cosa más", "mais alguma", "alguma coisa mais",
+            "alguma coisa a mais", "algo mais", "alguma outra",
+        ];
+        const OLD_NOT_ASKING_ELSE: &[&str] = &["si", "se", "no", "não", "nada", "nunca", "nem", "cuando", "quando"];
+        const OLD_LEAD_FILLERS: &[&str] = &[
+            "and", "so", "but", "oh", "um", "also", "y", "pero", "und", "aber", "et", "mais", "e", "ma", "و", "а", "и", "और",
+            "ve", "dan",
+        ];
+        const OLD_WAIT_WORDS: &[&str] = &[
+            "hold on", "hang on", "one moment", "just a moment", "one sec", "just a sec", "just a second", "give me a moment",
+            "give me a second", "give me a sec", "bear with me", "wait a moment", "wait a second", "please hold",
+            "un momento", "un momentito", "un segundito", "espera un", "espere un", "espérame", "espéreme",
+            "un instant", "un petit instant", "une petite seconde", "attendez un", "attends un", "patientez", "ne quittez pas",
+            "moment mal", "einen moment", "einen augenblick", "warte kurz", "warten sie kurz", "bleiben sie dran", "bleib dran",
+            "um momento", "só um momento", "um minutinho", "espera aí", "espere um", "aguarde",
+            "attenda", "aspetti un", "aspetta un", "solo un attimo", "un attimo solo", "un attimo per favore", "un attimino",
+            "đợi một chút", "đợi một tí", "đợi chút", "đợi tí", "đợi em một", "đợi tôi một", "chờ một chút", "chờ một tí", "chờ chút",
+            "chờ tí", "chờ em một", "chờ tôi một", "giữ máy",
+            "tunggu sebentar", "sebentar ya", "mohon tunggu",
+            "минутку", "одну минуту", "секунду", "одну секунду", "подождите", "подожди",
+            "bir dakika", "bir saniye", "bekleyin",
+            "momentje", "een moment", "wacht even",
+            "chwileczkę", "proszę poczekać", "poczekaj",
+            "एक मिनट", "रुकिए", "ज़रा रुकिए",
+            "لحظة", "انتظر", "انتظري",
+        ];
+        const OLD_WAIT_ANYWHERE: &[&str] = &[
+            "稍等", "等我一下", "你等一下", "您等一下", "先等一下", "我查一下", "我帮你查", "让我查",
+            "少々お待ち", "お待ちください", "ちょっと待って", "お調べします",
+            "잠깐만", "잠시만", "기다려",
+            "รอสักครู่", "รอแป๊บ", "รอเดี๋ยว",
+        ];
+
+        let assert_eq_slice = |new: &[&str], old: &[&str]| {
+            assert_eq!(new.len(), old.len());
+            for (n, o) in new.iter().zip(old) {
+                assert_eq!(n.as_bytes(), o.as_bytes());
+            }
+        };
+        assert_eq_slice(*super::ASK_ANYWHERE, OLD_ASK_ANYWHERE);
+        assert_eq_slice(*super::NOT_ASKING, OLD_NOT_ASKING);
+        assert_eq_slice(*super::ASK_ENDINGS, OLD_ASK_ENDINGS);
+        assert_eq_slice(*super::ASK_LAST_WORDS, OLD_ASK_LAST_WORDS);
+        assert_eq_slice(*super::ASK_OPENERS, OLD_ASK_OPENERS);
+        assert_eq_slice(*super::ASK_WORDS_ANYWHERE, OLD_ASK_WORDS_ANYWHERE);
+        assert_eq_slice(*super::ASK_PARTICLES, OLD_ASK_PARTICLES);
+        assert_eq_slice(*super::ASK_ANYTHING_ELSE, OLD_ASK_ANYTHING_ELSE);
+        assert_eq_slice(*super::NOT_ASKING_ELSE, OLD_NOT_ASKING_ELSE);
+        assert_eq_slice(*super::LEAD_FILLERS, OLD_LEAD_FILLERS);
+        assert_eq_slice(*super::WAIT_WORDS, OLD_WAIT_WORDS);
+        assert_eq_slice(*super::WAIT_ANYWHERE, OLD_WAIT_ANYWHERE);
+
+        let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("end_call.json")).unwrap();
+        let mut expected = std::collections::BTreeMap::new();
+        expected.insert("ASK_ANYWHERE".to_string(), crate::core_pack::export::entry(&OLD_ASK_ANYWHERE));
+        expected.insert("NOT_ASKING".to_string(), crate::core_pack::export::entry(&OLD_NOT_ASKING));
+        expected.insert("ASK_ENDINGS".to_string(), crate::core_pack::export::entry(&OLD_ASK_ENDINGS));
+        expected.insert("ASK_LAST_WORDS".to_string(), crate::core_pack::export::entry(&OLD_ASK_LAST_WORDS));
+        expected.insert("ASK_OPENERS".to_string(), crate::core_pack::export::entry(&OLD_ASK_OPENERS));
+        expected.insert("ASK_WORDS_ANYWHERE".to_string(), crate::core_pack::export::entry(&OLD_ASK_WORDS_ANYWHERE));
+        expected.insert("ASK_PARTICLES".to_string(), crate::core_pack::export::entry(&OLD_ASK_PARTICLES));
+        expected.insert("ASK_ANYTHING_ELSE".to_string(), crate::core_pack::export::entry(&OLD_ASK_ANYTHING_ELSE));
+        expected.insert("NOT_ASKING_ELSE".to_string(), crate::core_pack::export::entry(&OLD_NOT_ASKING_ELSE));
+        expected.insert("LEAD_FILLERS".to_string(), crate::core_pack::export::entry(&OLD_LEAD_FILLERS));
+        expected.insert("WAIT_WORDS".to_string(), crate::core_pack::export::entry(&OLD_WAIT_WORDS));
+        expected.insert("WAIT_ANYWHERE".to_string(), crate::core_pack::export::entry(&OLD_WAIT_ANYWHERE));
+        assert_eq!(crate::core_pack::export::render(&expected), file);
     }
 }
