@@ -2005,6 +2005,7 @@
     "placeholders": []
   },
   "end_by_bageo_why": {
+    "same_ok": true,
     "where": "Call record, value of \"Hung up by\" when Bageo ended the call and why is known. {why} is one of the end_why_* texts. Keep the name Bageo. English: Bageo ({why})",
     "who": "the owner",
     "placeholders": [
