@@ -1,0 +1,9 @@
+{
+  "ID_SEE_YOU": {
+    "type": "&[&str]",
+    "value": [
+      "sampai jumpa",
+      "sampai ketemu"
+    ]
+  }
+}

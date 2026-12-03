@@ -192,6 +192,7 @@ name = "bageo-packs"
 version = "2.4.4"
 dependencies = [
  "chrono",
+ "cretula",
  "flate2",
  "ring",
  "serde",

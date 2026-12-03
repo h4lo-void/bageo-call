@@ -23,6 +23,8 @@
 //! The [prompts] module holds the words Bageo tells the models and the
 //! download of changed ones, bageo-prompts.json.gz.
 //! The [signing] module signs the release indexes and checks their signatures.
+//! With the `vpk` feature, the `vpk` module builds the frozen data pack
+//! (cretula `.vpk`) the agent reads its call data from.
 
 pub mod check;
 pub mod data;
@@ -37,6 +39,8 @@ pub mod signing;
 pub mod source;
 pub mod sync;
 pub mod util;
+#[cfg(feature = "vpk")]
+pub mod vpk;
 mod zh_script;
 
 use std::fmt;

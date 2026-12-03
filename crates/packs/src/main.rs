@@ -14,6 +14,8 @@
 //!             [--built-at <time>]
 //! packs build-prompts <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-prompts.json.gz>
 //!             [--index <bageo-pack-index.json>] [--built-at <time>] [--min-bageo <x.y.z>]
+//! packs build-vpk --words <crates/agent/data/words> --out <bageo-core.vpk[.gz]>
+//!             (needs the vpk feature: the same build as the agent's built-in pack)
 //! packs sync-source --bageo-call <checkout> --out <packs folder> [--commit <text>]
 //! packs export-app --packs <packs folder> --android <res folder> --desktop <i18n.ext.json> [--commit <text>] [--check]
 //! packs new-signing-key --out <signing key file>
@@ -49,6 +51,7 @@ const USAGE: &str = "usage:
   packs build-extras <source folder> --version <YYYYMMDDNN> --commit <text> --out <folder> [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>]
   packs build-art <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-art.json.gz> [--built-at <YYYY-MM-DDTHH:MM:SSZ>]
   packs build-prompts <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-prompts.json.gz> [--index <bageo-pack-index.json>] [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>]
+  packs build-vpk --words <crates/agent/data/words> --out <bageo-core.vpk[.gz]>   (built with --features vpk)
   packs sync-source --bageo-call <checkout> --out <packs folder> [--commit <text>]
   packs export-app --packs <packs folder> --android <res folder> --desktop <i18n.ext.json> [--commit <text>] [--check]
   packs new-signing-key --out <signing key file>
@@ -86,6 +89,7 @@ fn main() -> ExitCode {
         Some("build-extras") => cmd_build_extras(&args[1..]),
         Some("build-art") => cmd_build_art(&args[1..]),
         Some("build-prompts") => cmd_build_prompts(&args[1..]),
+        Some("build-vpk") => cmd_build_vpk(&args[1..]),
         Some("sync-source") => cmd_sync_source(&args[1..]),
         Some("export-app") => cmd_export_app(&args[1..]),
         Some("new-signing-key") => cmd_new_signing_key(&args[1..]),
@@ -540,6 +544,34 @@ fn cmd_build_art(args: &[String]) -> ExitCode {
     }
     println!("wrote {out}: {} bytes, sha256 {}, {} drawing(s): {}", gz.len(), &sha256_hex(&gz)[..8], regions.len(), regions.join(" "));
     ExitCode::SUCCESS
+}
+
+/// build-vpk: the frozen data pack of the word lists in a folder, the same
+/// bytes the agent's build script builds into the program.
+#[cfg(feature = "vpk")]
+fn cmd_build_vpk(args: &[String]) -> ExitCode {
+    use bageo_packs::vpk;
+    let Some(a) = parse_args(args, &["--words", "--out"], &[]) else { return usage() };
+    let ([], Some(words), Some(out)) = (a.pos.as_slice(), a.opts.get("--words"), a.opts.get("--out")) else { return usage() };
+    let lists = match vpk::load_words(Path::new(words)) {
+        Ok(l) => l,
+        Err(e) => return fail(e),
+    };
+    let pack = match vpk::build_words(&lists) {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    let bytes = if out.ends_with(".gz") { vpk::gzip(&pack) } else { pack.clone() };
+    if let Err(e) = fs::write(out, &bytes) {
+        return fail(format!("cannot write {out}: {e}"));
+    }
+    println!("wrote {out}: {} bytes, sha256 {}; pack {} bytes, sha256 {}, {} word list(s)", bytes.len(), sha256_hex(&bytes), pack.len(), sha256_hex(&pack), lists.len());
+    ExitCode::SUCCESS
+}
+
+#[cfg(not(feature = "vpk"))]
+fn cmd_build_vpk(_args: &[String]) -> ExitCode {
+    fail("this packs was built without the vpk feature: cargo build -p bageo-packs --features vpk".to_string())
 }
 
 /// An existing index with its locales entry added or replaced, the rest kept.

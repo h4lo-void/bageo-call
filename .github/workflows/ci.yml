@@ -26,21 +26,42 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # cretula's writable store and tools stay out of the agent: only "frozen".
+      # cretula's writable store and tools stay out of the agent: only "frozen"
+      # in the program. (Its build script builds the data pack with "build";
+      # --edges normal leaves build scripts out.)
       - name: Check cretula features
         if: runner.os == 'Linux'
         run: |
-          tree=$(cargo tree -e features -p agent --target all)
+          tree=$(cargo tree --edges normal -e features -p agent --target all)
           echo "$tree" | grep -o 'cretula feature "[a-z-]*"' | sort -u
           echo "$tree" | grep -q 'cretula feature "frozen"' || { echo "cretula frozen feature not found"; exit 1; }
-          if echo "$tree" | grep -E 'cretula feature "(store|admin|raw|install|fault-injection|accel|build)"'; then
+          if echo "$tree" | grep -o 'cretula feature "[a-z-]*"' | grep -v -x 'cretula feature "frozen"'; then
             echo "cretula features other than frozen are on"
             exit 1
           fi
+      # The same word lists build the same data pack, byte for byte, in two
+      # clean folders.
+      - name: Build the data pack twice
+        if: runner.os == 'Linux'
+        run: |
+          cargo build -p bageo-packs --features vpk --bin packs
+          for d in a b; do
+            mkdir -p "$RUNNER_TEMP/vpk-$d"
+            cp -R crates/agent/data/words "$RUNNER_TEMP/vpk-$d/words"
+            (cd "$RUNNER_TEMP/vpk-$d" && "$GITHUB_WORKSPACE/target/debug/packs" build-vpk --words words --out bageo-core.vpk)
+          done
+          a=$(sha256sum "$RUNNER_TEMP/vpk-a/bageo-core.vpk" | cut -d' ' -f1)
+          b=$(sha256sum "$RUNNER_TEMP/vpk-b/bageo-core.vpk" | cut -d' ' -f1)
+          echo "a: $a"
+          echo "b: $b"
+          test "$a" = "$b"
       - name: Test
         run: cargo test -p agent
       - name: Test packs
         run: cargo test -p bageo-packs
+      - name: Test packs (data pack builder)
+        if: runner.os == 'Linux'
+        run: cargo test -p bageo-packs --features vpk --lib vpk
       - name: Build
         run: cargo build --release -p agent
 

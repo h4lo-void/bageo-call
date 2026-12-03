@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
+// SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
+
+//! The frozen data pack Bageo reads its call data from (cretula `.vpk`):
+//! what goes into it and how it is built. Compiled with the `vpk` feature
+//! only. The agent builds its built-in pack (bageo-core.vpk) in its
+//! `build.rs` with [build]; `packs build-vpk` makes the same file with the
+//! same function.
+//!
+//! Only cretula's plain build is used: no proof section, nothing compressed,
+//! no cold blocks, no bundles, two-letter tables, digit tries, pools or
+//! groups ([profile]). A table is rows, each an id and named fields; Bageo
+//! reads a row with `Frozen::get(table, id)` or walks the rows in order.
+//!
+//! Tables (docs/PACK_SCHEMA.md):
+//! - `words`: one row per word list of the agent, id `<module>/<NAME>`,
+//!   fields `type` (the Rust type of the list as the code declares it) and
+//!   `value` (the list: the same structure, order, repeats and text as in the
+//!   code). The source is `crates/agent/data/words/<module>.json`
+//!   ([load_words]).
+//!
+//! More tables (prompts, call_locale, regions, places, bubbles, scam_*,
+//! opencc) are added as [PackInput] tables by the steps that move them.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use cretula::build::{build_pack, DumpSource, FreezeProfile};
+use cretula::ce::Value;
+use cretula::record::Field;
+use cretula::vtx::{Dump, Record};
+use flate2::write::GzEncoder;
+use flate2::Compression;
+use serde_json::Value as Json;
+
+/// The table of word lists.
+pub const WORDS_TABLE: &str = "words";
+/// The built-in pack's file name.
+pub const CORE_FILE: &str = "bageo-core.vpk";
+/// The one partition every row is in (there are no cold blocks).
+const SCOPE: &str = "core";
+/// A words file larger than this is refused.
+pub const MAX_WORDS_FILE_BYTES: u64 = 8 * 1024 * 1024;
+/// The key cretula requires on a map inside a list; a words file may not use it.
+const ELEMENT_KEY: &str = "_k";
+
+/// One row: its id and its fields, in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub id: String,
+    pub fields: Vec<(String, Json)>,
+}
+
+/// What goes into a pack: tables by name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PackInput {
+    tables: BTreeMap<String, Vec<Row>>,
+}
+
+impl PackInput {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds `rows` as table `name`. A table added twice, or a row id used
+    /// twice in it, is an error.
+    pub fn add_table(&mut self, name: &str, rows: Vec<Row>) -> Result<(), String> {
+        if self.tables.contains_key(name) {
+            return Err(format!("table {name}: added twice"));
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for r in &rows {
+            if !ids.insert(r.id.as_str()) {
+                return Err(format!("table {name}: row {} twice", r.id));
+            }
+        }
+        self.tables.insert(name.to_string(), rows);
+        Ok(())
+    }
+
+    /// The tables, by name.
+    pub fn tables(&self) -> impl Iterator<Item = (&str, &[Row])> {
+        self.tables.iter().map(|(n, r)| (n.as_str(), r.as_slice()))
+    }
+}
+
+/// One word list of `data/words/<module>.json`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordList {
+    pub module: String,
+    pub name: String,
+    /// The Rust type of the list, as the code declares it (`&[&str]`).
+    pub ty: String,
+    pub value: Json,
+}
+
+impl WordList {
+    /// Its row id in the `words` table.
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.module, self.name)
+    }
+}
+
+fn is_module_name(s: &str) -> bool {
+    s.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && s.len() <= 64
+}
+
+fn is_const_name(s: &str) -> bool {
+    s.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+        && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        && s.len() <= 128
+}
+
+/// The words files in `dir`: `<module>.json` directly in it, by name. Any
+/// other file or folder there is left alone (not read).
+pub fn words_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let rd = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut out = Vec::new();
+    for entry in rd {
+        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(module) = name.strip_suffix(".json") else { continue };
+        if !is_module_name(module) {
+            continue;
+        }
+        let ft = entry.file_type().map_err(|e| format!("{name}: {e}"))?;
+        if ft.is_file() {
+            out.push(entry.path());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Every word list in `dir` ([words_files]), files in name order, lists in
+/// name order within a file.
+pub fn load_words(dir: &Path) -> Result<Vec<WordList>, String> {
+    let mut out = Vec::new();
+    for path in words_files(dir)? {
+        let shown = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        let len = fs::metadata(&path).map_err(|e| format!("{shown}: {e}"))?.len();
+        if len > MAX_WORDS_FILE_BYTES {
+            return Err(format!("{shown}: {len} bytes, more than {MAX_WORDS_FILE_BYTES}"));
+        }
+        let bytes = fs::read(&path).map_err(|e| format!("{shown}: {e}"))?;
+        let module = shown.trim_end_matches(".json");
+        out.extend(parse_words_file(module, &bytes).map_err(|e| format!("{shown}: {e}"))?);
+    }
+    Ok(out)
+}
+
+/// Reads one words file: UTF-8 without a byte-order mark, LF line ends, a
+/// JSON object `{"<NAME>": {"type": "<Rust type>", "value": <list>}}`.
+pub fn parse_words_file(module: &str, bytes: &[u8]) -> Result<Vec<WordList>, String> {
+    if !is_module_name(module) {
+        return Err(format!("module name {module:?}: lower-case letters, digits and _ only"));
+    }
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return Err("starts with a byte-order mark; save as UTF-8 without one".into());
+    }
+    if bytes.contains(&b'\r') {
+        return Err("has CR line ends; use LF".into());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8".to_string())?;
+    let root: Json = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+    let obj = root.as_object().ok_or("not a JSON object")?;
+    let mut out = Vec::with_capacity(obj.len());
+    for (name, entry) in obj {
+        if !is_const_name(name) {
+            return Err(format!("{name:?}: a list name is upper-case letters, digits and _"));
+        }
+        let e = entry.as_object().ok_or_else(|| format!("{name}: not an object with \"type\" and \"value\""))?;
+        if let Some(k) = e.keys().find(|k| !matches!(k.as_str(), "type" | "value")) {
+            return Err(format!("{name}: field {k:?} is not part of this format"));
+        }
+        let ty = e.get("type").and_then(Json::as_str).filter(|t| !t.trim().is_empty()).ok_or_else(|| format!("{name}: no \"type\""))?;
+        let value = e.get("value").ok_or_else(|| format!("{name}: no \"value\""))?;
+        to_value(value).map_err(|err| format!("{name}: {err}"))?;
+        out.push(WordList { module: module.to_string(), name: name.clone(), ty: ty.to_string(), value: value.clone() });
+    }
+    Ok(out)
+}
+
+/// The `words` table's rows for `words`.
+pub fn words_rows(words: &[WordList]) -> Vec<Row> {
+    words
+        .iter()
+        .map(|w| Row { id: w.key(), fields: vec![("type".to_string(), Json::String(w.ty.clone())), ("value".to_string(), w.value.clone())] })
+        .collect()
+}
+
+/// The build settings: plain and reproducible (the same input always gives
+/// the same bytes).
+pub fn profile() -> FreezeProfile {
+    let mut p = FreezeProfile::default();
+    p.generation = 1;
+    p.proof = false;
+    p.compress_cold = false;
+    p.compress_hot = false;
+    p.partition_field = String::new();
+    p.cold.clear();
+    p.drop_tables.clear();
+    p.id_prefixes.clear();
+    p.drop_fields.clear();
+    p.bundles.clear();
+    p.letters.clear();
+    p.pools.clear();
+    p.tries.clear();
+    p.groups.clear();
+    p
+}
+
+/// A JSON value as cretula stores it. A map inside a list gets the element
+/// key cretula requires (`_k`, numbered from 1 in list order); readers skip it.
+pub fn to_value(json: &Json) -> Result<Value, String> {
+    to_value_at(json, 0)
+}
+
+fn to_value_at(json: &Json, depth: usize) -> Result<Value, String> {
+    if depth > 32 {
+        return Err("nested deeper than 32".into());
+    }
+    Ok(match json {
+        Json::Null => Value::Null,
+        Json::Bool(b) => Value::Bool(*b),
+        Json::Number(n) => match n.as_i64() {
+            Some(i) => Value::Int(i),
+            None => Value::Num(n.to_string()),
+        },
+        Json::String(s) => Value::Str(s.clone()),
+        Json::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for (i, item) in items.iter().enumerate() {
+                let v = to_value_at(item, depth + 1)?;
+                out.push(match v {
+                    Value::Map(mut pairs) => {
+                        pairs.insert(0, (ELEMENT_KEY.to_string(), Value::Str(format!("{:012x}-{}", 0, i + 1))));
+                        Value::Map(pairs)
+                    }
+                    other => other,
+                });
+            }
+            Value::List(out)
+        }
+        Json::Object(map) => {
+            let mut pairs = Vec::with_capacity(map.len());
+            for (k, v) in map {
+                if k == ELEMENT_KEY {
+                    return Err(format!("the key {ELEMENT_KEY:?} is reserved"));
+                }
+                pairs.push((k.clone(), to_value_at(v, depth + 1)?));
+            }
+            Value::Map(pairs)
+        }
+    })
+}
+
+/// Builds a pack of `input`'s tables ([profile]).
+pub fn build(input: &PackInput) -> Result<Vec<u8>, String> {
+    let mut src = DumpSource::new();
+    for (table, rows) in input.tables() {
+        let mut records = Vec::with_capacity(rows.len());
+        for r in rows {
+            let mut fields = Vec::with_capacity(r.fields.len());
+            for (name, json) in &r.fields {
+                let value = to_value(json).map_err(|e| format!("{table}/{}: {name}: {e}", r.id))?;
+                fields.push(Field { name: name.clone(), nonce: [0; 16], value });
+            }
+            records.push(Record::Live { id: r.id.clone(), fields });
+        }
+        src.add_dump(Dump { table: table.to_string(), scope: SCOPE.to_string(), records }).map_err(|e| format!("table {table}: {e}"))?;
+    }
+    build_pack(&src, &profile()).map_err(|e| format!("cretula: {e}"))
+}
+
+/// A pack holding the `words` table of `words`.
+pub fn build_words(words: &[WordList]) -> Result<Vec<u8>, String> {
+    let mut input = PackInput::new();
+    input.add_table(WORDS_TABLE, words_rows(words))?;
+    build(&input)
+}
+
+/// `bytes` gzip-compressed, the same way every time (no file name or time in
+/// the header).
+pub fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let mut gz = GzEncoder::new(Vec::with_capacity(bytes.len() / 2), Compression::best());
+    gz.write_all(bytes).expect("writing to memory");
+    gz.finish().expect("writing to memory")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cretula::frozen::pack::{Frozen, OpenCheck, ValueRef};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn back(v: ValueRef<'_>) -> Json {
+        match v {
+            ValueRef::Null => Json::Null,
+            ValueRef::Bool(b) => Json::Bool(b),
+            ValueRef::Int(i) => json!(i),
+            ValueRef::Num(s) => serde_json::from_str(s).unwrap(),
+            ValueRef::Str(s) => Json::String(s.to_string()),
+            ValueRef::List(l) => Json::Array(l.iter().map(|x| back(x.unwrap())).collect()),
+            ValueRef::Map(m) => {
+                let mut o = serde_json::Map::new();
+                for kv in m.iter() {
+                    let (k, v) = kv.unwrap();
+                    if k != ELEMENT_KEY {
+                        o.insert(k.to_string(), back(v));
+                    }
+                }
+                Json::Object(o)
+            }
+            ValueRef::Bytes(_) | ValueRef::Ref(_) => panic!("not written by this module"),
+        }
+    }
+
+    fn sample() -> Vec<WordList> {
+        let file = r#"{
+  "ODD_TEXT": {
+    "type": "&[&str]",
+    "value": [" a ", "a", "a", "", "ｂ", "e\u0301", "é", "שלום עולם", "مرحبا", "👍🏽", "👨‍👩‍👧", "\u200b", "ສະບາຍດີ", "សួស្តី", "မင်္ဂလာပါ", "नमस्ते", "আমি", "สวัสดี", "Ελλάδα", "привет", "Xin chào", "你好", "妳好", "こんにちは", "안녕"]
+  },
+  "PAIRS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [["zh", ["掰掰", "拜拜"]], ["en", []], ["id", ["sampai jumpa"]]]
+  },
+  "ROWS": {
+    "type": "&[Row]",
+    "value": [{"word": "x", "weight": 2, "ratio": 0.5, "on": true}, {"word": "y", "weight": -3, "ratio": 1e300, "on": false}]
+  }
+}
+"#;
+        parse_words_file("sample", file.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn the_profile_is_the_plain_one() {
+        let p = profile();
+        assert!(!p.proof && !p.compress_cold && !p.compress_hot);
+        assert!(p.cold.is_empty() && p.bundles.is_empty() && p.letters.is_empty());
+        assert!(p.pools.is_empty() && p.tries.is_empty() && p.groups.is_empty());
+        assert!(p.drop_tables.is_empty() && p.drop_fields.is_empty() && p.id_prefixes.is_empty());
+    }
+
+    #[test]
+    fn the_same_words_build_the_same_bytes() {
+        let w = sample();
+        let a = build_words(&w).unwrap();
+        let b = build_words(&w).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(gzip(&a), gzip(&b));
+        let mut rev = w.clone();
+        rev.reverse();
+        assert_eq!(build_words(&rev).unwrap(), a, "rows are stored by id, not by input order");
+    }
+
+    #[test]
+    fn a_pack_reads_back_every_list_as_written() {
+        let w = sample();
+        let bytes = build_words(&w).unwrap();
+        let pack = Frozen::open(Arc::from(bytes), OpenCheck::Full).unwrap();
+        pack.selftest().unwrap();
+        assert_eq!(pack.table(WORDS_TABLE).unwrap().len(), w.len());
+        for list in &w {
+            let row = pack.get(WORDS_TABLE, &list.key()).unwrap().unwrap();
+            let ty = row.field("type").unwrap().unwrap();
+            assert!(matches!(ty, ValueRef::Str(t) if t == list.ty), "{}", list.key());
+            let value = row.field("value").unwrap().unwrap();
+            assert_eq!(back(value), list.value, "{}", list.key());
+        }
+        // Text is kept byte for byte: spaces at the ends, repeats, order,
+        // combining marks, right-to-left, emoji sequences, zero-width space.
+        let row = pack.get(WORDS_TABLE, "sample/ODD_TEXT").unwrap().unwrap();
+        let ValueRef::List(l) = row.field("value").unwrap().unwrap() else { panic!() };
+        let got: Vec<&str> = l.iter().map(|x| match x.unwrap() { ValueRef::Str(s) => s, _ => panic!() }).collect();
+        assert_eq!(&got[..6], &[" a ", "a", "a", "", "ｂ", "e\u{301}"]);
+        assert_ne!(got[5], got[6], "no Unicode normalization");
+        assert!(pack.get(WORDS_TABLE, "sample/NOT_THERE").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_damaged_pack_does_not_open() {
+        let mut bytes = build_words(&sample()).unwrap();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0x55;
+        assert!(Frozen::open(Arc::from(bytes), OpenCheck::Full).is_err());
+    }
+
+    #[test]
+    fn words_files_are_strict() {
+        let ok = br#"{"A": {"type": "&[&str]", "value": ["x"]}}"#;
+        assert_eq!(parse_words_file("m", ok).unwrap()[0].key(), "m/A");
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend_from_slice(ok);
+        assert!(parse_words_file("m", &bom).unwrap_err().contains("byte-order mark"));
+        assert!(parse_words_file("m", b"{\"A\": {\"type\": \"&[&str]\",\r\n \"value\": []}}").unwrap_err().contains("CR"));
+        assert!(parse_words_file("M", ok).is_err());
+        assert!(parse_words_file("m", br#"{"a": {"type": "&[&str]", "value": []}}"#).is_err());
+        assert!(parse_words_file("m", br#"{"A": {"type": "&[&str]", "value": [], "note": 1}}"#).is_err());
+        assert!(parse_words_file("m", br#"{"A": {"value": []}}"#).is_err());
+        assert!(parse_words_file("m", br#"{"A": {"type": "&[&str]"}}"#).is_err());
+        assert!(parse_words_file("m", br#"{"A": {"type": "&[X]", "value": [{"_k": "x"}]}}"#).is_err());
+        assert!(parse_words_file("m", b"[1]").is_err());
+    }
+
+    #[test]
+    fn only_module_files_in_the_folder_are_read() {
+        let dir = std::env::temp_dir().join(format!("bageo-vpk-words-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("nested.json")).unwrap();
+        fs::write(dir.join("alpha.json"), br#"{"A": {"type": "&[&str]", "value": ["x"]}}"#).unwrap();
+        fs::write(dir.join("beta_2.json"), br#"{"B": {"type": "&[&str]", "value": []}}"#).unwrap();
+        for junk in [".alpha.json.swp", "alpha.json~", "Gamma.json", "notes.txt", "alpha.tmp"] {
+            fs::write(dir.join(junk), b"not json").unwrap();
+        }
+        let names: Vec<String> = words_files(&dir).unwrap().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["alpha.json", "beta_2.json"]);
+        let keys: Vec<String> = load_words(&dir).unwrap().iter().map(WordList::key).collect();
+        assert_eq!(keys, ["alpha/A", "beta_2/B"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tables_and_rows_are_not_doubled() {
+        let mut input = PackInput::new();
+        input.add_table("t", vec![Row { id: "a".into(), fields: vec![] }]).unwrap();
+        assert!(input.add_table("t", vec![]).is_err());
+        let row = Row { id: "a".into(), fields: vec![] };
+        assert!(input.add_table("u", vec![row.clone(), row]).is_err());
+    }
+}

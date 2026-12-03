@@ -31,6 +31,8 @@
 
 use tracing::info;
 
+use crate::core_pack::words::closing::ID_SEE_YOU;
+
 /// Where the call stands on its way to an end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClosingState {
@@ -1921,7 +1923,6 @@ const ID_TIME_WORDS: &[&str] = &[
     "hari", "senin", "selasa", "rabu", "kamis", "jumat", "sabtu", "minggu", "besok", "lusa", "pagi", "siang", "sore",
     "malam", "depan", "nanti", "lagi", "ya", "pak", "bu", "bapak", "ibu", "mas", "mbak", "kak",
 ];
-const ID_SEE_YOU: &[&str] = &["sampai jumpa", "sampai ketemu"];
 
 fn id_time_after_bye(t: &str) -> Option<&str> {
     let mut rest = t.trim_end();
