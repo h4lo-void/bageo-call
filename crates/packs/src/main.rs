@@ -14,8 +14,8 @@
 //!             [--built-at <time>]
 //! packs build-prompts <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-prompts.json.gz>
 //!             [--index <bageo-pack-index.json>] [--built-at <time>] [--min-bageo <x.y.z>]
-//! packs build-vpk --words <crates/agent/data/words> --prompts <crates/agent/data/prompts> --data <crates/agent/data>
-//!             --out <bageo-core.vpk[.gz]>
+//! packs build-vpk --words <crates/agent/data/words> --prompts <crates/agent/data/prompts> [--opencc <crates/agent/data/opencc>]
+//!             --data <crates/agent/data> --out <bageo-core.vpk[.gz]>
 //!             (needs the vpk feature: the same build as the agent's built-in pack; of --data only
 //!             packs/bageo-pack.json.gz and packs/bageo-locales.json.gz are read)
 //! packs sync-source --bageo-call <checkout> --out <packs folder> [--commit <text>]
@@ -53,7 +53,7 @@ const USAGE: &str = "usage:
   packs build-extras <source folder> --version <YYYYMMDDNN> --commit <text> --out <folder> [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>]
   packs build-art <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-art.json.gz> [--built-at <YYYY-MM-DDTHH:MM:SSZ>]
   packs build-prompts <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-prompts.json.gz> [--index <bageo-pack-index.json>] [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>]
-  packs build-vpk --words <crates/agent/data/words> --prompts <crates/agent/data/prompts> --data <crates/agent/data> --out <bageo-core.vpk[.gz]>   (built with --features vpk)
+  packs build-vpk --words <crates/agent/data/words> --prompts <crates/agent/data/prompts> [--opencc <crates/agent/data/opencc>] --data <crates/agent/data> --out <bageo-core.vpk[.gz]>   (built with --features vpk)
   packs sync-source --bageo-call <checkout> --out <packs folder> [--commit <text>]
   packs export-app --packs <packs folder> --android <res folder> --desktop <i18n.ext.json> [--commit <text>] [--check]
   packs new-signing-key --out <signing key file>
@@ -554,11 +554,18 @@ fn cmd_build_art(args: &[String]) -> ExitCode {
 #[cfg(feature = "vpk")]
 fn cmd_build_vpk(args: &[String]) -> ExitCode {
     use bageo_packs::vpk;
-    let Some(a) = parse_args(args, &["--words", "--prompts", "--data", "--out"], &[]) else { return usage() };
+    let Some(a) = parse_args(args, &["--words", "--prompts", "--opencc", "--data", "--out"], &[]) else { return usage() };
     let ([], Some(words), Some(prompts), Some(data), Some(out)) =
         (a.pos.as_slice(), a.opts.get("--words"), a.opts.get("--prompts"), a.opts.get("--data"), a.opts.get("--out"))
     else {
         return usage();
+    };
+    let dict = match a.opts.get("--opencc") {
+        Some(dir) => match vpk::load_opencc(Path::new(dir)) {
+            Ok(d) => d,
+            Err(e) => return fail(e),
+        },
+        None => Vec::new(),
     };
     let lists = match vpk::load_words(Path::new(words)) {
         Ok(l) => l,
@@ -568,7 +575,7 @@ fn cmd_build_vpk(args: &[String]) -> ExitCode {
         Ok(t) => t,
         Err(e) => return fail(e),
     };
-    let pack = match vpk::core_input(&lists, &texts)
+    let pack = match vpk::core_input(&lists, &texts, &dict)
         .and_then(|mut input| vpk::call_data::add_tables(&mut input, Path::new(data)).map(|()| input))
         .and_then(|input| vpk::build(&input))
     {
@@ -580,13 +587,14 @@ fn cmd_build_vpk(args: &[String]) -> ExitCode {
         return fail(format!("cannot write {out}: {e}"));
     }
     println!(
-        "wrote {out}: {} bytes, sha256 {}; pack {} bytes, sha256 {}, {} word list(s), {} prompt text(s)",
+        "wrote {out}: {} bytes, sha256 {}; pack {} bytes, sha256 {}, {} word list(s), {} prompt text(s), {} OpenCC file(s)",
         bytes.len(),
         sha256_hex(&bytes),
         pack.len(),
         sha256_hex(&pack),
         lists.len(),
-        texts.len()
+        texts.len(),
+        dict.len()
     );
     ExitCode::SUCCESS
 }

@@ -24,12 +24,15 @@
 //!   `crates/agent/data/prompts/<language>.json` ([load_prompts]), read by
 //!   [crate::prompts::parse_book_file].
 //!
+//! - `opencc`: one row per OpenCC dictionary file, id the file name, field
+//!   `body` (the file's text as it is). The source is
+//!   `crates/agent/data/opencc` ([load_opencc], the seven files by name).
 //! - The region data and the call wording of the other languages
 //!   ([call_data]: `regions`, `places`, `bubbles`, `countries`, `call_locale`,
 //!   ... and their heads in `heads`), from the agent's `data/packs`.
 //!
-//! More tables (scam_*, opencc) are added as [PackInput] tables by the steps
-//! that move them: the built-in pack is [core_input] with each step's tables
+//! More tables (scam_*) are added as [PackInput] tables by the steps that
+//! move them: the built-in pack is [core_input] with each step's tables
 //! added, then [build].
 
 pub mod call_data;
@@ -46,6 +49,9 @@ use cretula::vtx::{Dump, Record};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use serde_json::Value as Json;
+
+mod opencc;
+pub use opencc::{load_opencc, opencc_rows, OpenCcFile, OPENCC_FILES, OPENCC_TABLE};
 
 /// The table of word lists.
 pub const WORDS_TABLE: &str = "words";
@@ -380,17 +386,26 @@ pub fn build_words(words: &[WordList]) -> Result<Vec<u8>, String> {
 /// A pack of the `words` table of `words` and the `prompts` table of
 /// `prompts` only.
 pub fn build_core(words: &[WordList], prompts: &[PromptRow]) -> Result<Vec<u8>, String> {
-    build(&core_input(words, prompts)?)
+    build_core_with(words, prompts, &[])
+}
+
+/// [build_core] with the `opencc` table of `opencc` (none when it is empty).
+pub fn build_core_with(words: &[WordList], prompts: &[PromptRow], opencc: &[OpenCcFile]) -> Result<Vec<u8>, String> {
+    build(&core_input(words, prompts, opencc)?)
 }
 
 /// What the built-in pack (bageo-core.vpk) starts from: the `words` table of
-/// `words` and the `prompts` table of `prompts`. The agent's build script
-/// and `packs build-vpk` add the other tables to it ([call_data::add_tables])
-/// and [build] it.
-pub fn core_input(words: &[WordList], prompts: &[PromptRow]) -> Result<PackInput, String> {
+/// `words`, the `prompts` table of `prompts` and the `opencc` table of
+/// `opencc` (none when it is empty). The agent's build script and `packs
+/// build-vpk` add the other tables to it ([call_data::add_tables]) and
+/// [build] it.
+pub fn core_input(words: &[WordList], prompts: &[PromptRow], opencc: &[OpenCcFile]) -> Result<PackInput, String> {
     let mut input = PackInput::new();
     input.add_table(WORDS_TABLE, words_rows(words))?;
     input.add_table(PROMPTS_TABLE, prompts_rows(prompts))?;
+    if !opencc.is_empty() {
+        input.add_table(OPENCC_TABLE, opencc_rows(opencc))?;
+    }
     Ok(input)
 }
 

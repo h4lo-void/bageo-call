@@ -405,11 +405,14 @@ fn polish_summary(lang: Lang, text: &str, transcript: &str) -> String {
     }
 }
 
+use crate::core_pack::words::summary::{
+    AI_LABELS, CALLER_LABELS, EMPTY_TRANSCRIPT_SUMMARY_TW, MATTER_MARKS, NOT_A_PITCH,
+};
+
 fn empty_transcript_summary(lang: Lang) -> String {
-    const TW: &str = "對方：沒說是誰\n事情：（沒有逐字稿，請聽錄音）\nAI 回覆：不明\n要處理：請聽錄音確認";
     match lang {
-        Lang::ZhTw => TW.to_string(),
-        Lang::ZhCn => crate::zh_convert::to_cn(TW),
+        Lang::ZhTw => EMPTY_TRANSCRIPT_SUMMARY_TW.to_string(),
+        Lang::ZhCn => crate::zh_convert::to_cn(*EMPTY_TRANSCRIPT_SUMMARY_TW),
         _ => {
             let p = locale::words(lang);
             format!("{}{}{}", p.s_matter, p.sep, p.s_no_summary)
@@ -566,21 +569,6 @@ pub fn without_sales_labels(lang: Lang, summary: &str) -> String {
         .join("\n")
 }
 
-/// Words of a matter line about fraud that is not itself a pitch or a scam: a
-/// bank's fraud desk, the police, a report the owner made.
-const NOT_A_PITCH: &[&str] = &[
-    "防詐", "防诈", "反詐", "反诈", "報案", "报案", "165", "筆錄", "笔录", "警察", "派出所",
-    "被詐騙", "被诈骗", "不是推銷", "不是推销", "不是詐騙", "不是诈骗",
-    "fraud department", "fraud alert", "fraud team", "fraud prevention", "anti-fraud", "antifraud",
-    "police", "not a sales", "not sales", "not a scam",
-    "詐欺対策", "被害届", "不正利用",
-    "사기 예방", "경찰", "피해 신고", "부정 사용",
-    "departamento de fraude", "policía", "denuncia", "no es una estafa",
-    "anti-fraude", "service fraude", "gendarmerie", "plainte", "pas une arnaque",
-    "betrugsabteilung", "betrugsprävention", "polizei", "anzeige", "kein betrug",
-    "departamento de fraudes", "polícia", "boletim de ocorrência", "não é golpe",
-];
-
 /// The summary's "what they wanted" line marks the call as a sales call or a
 /// likely scam in the words the summary prompt prescribes — a call the keyword
 /// check during the call missed. Only those words count: "fraud" or 詐騙 alone
@@ -691,28 +679,11 @@ fn clip_chars(s: &str, n: usize) -> String {
     }
 }
 
-/// Matter words the caller may have said (ASR 腳水費 still hits 水費).
-const MATTER_MARKS: &[&str] = &[
-    "水費", "水费", "繳水", "缴水", "交水", "交稅", "交税", "繳稅", "缴税", "房租", "租金",
-    "電費", "电费", "瓦斯", "管理費", "管理费", "停車", "停车", "包裹", "開會", "开会",
-    "會議", "会议",
-];
-
-/// Labels of the caller's lines in what the summary model reads
-/// ([`build_summary_input`]; 來電 in older voicemail transcripts), and of the
-/// AI's. Both Whisper passes are the caller's uplink: the whole call, and
-/// "AI 對話段" — the caller while the AI was on (`calls.rs` `ai_remote_pcm`).
-const CALLER_LABELS: &[&str] = &[
-    "對方：", "对方：", "來電：", "来电：", "Caller:", "整通對方側：", "Caller's side, whole call:",
-    "AI 對話段：", "AI part of the call:",
-];
-const AI_LABELS: &[&str] = &["接聽：", "接听：", "助理：", "AI:"];
-
 /// What the caller said. A transcript without speaker labels (a voicemail
 /// recording) is all the caller's.
 fn caller_side(transcript: &str) -> String {
     let labelled = transcript.lines().map(str::trim).any(|l| {
-        CALLER_LABELS.iter().chain(AI_LABELS).any(|p| l.starts_with(p))
+        CALLER_LABELS.iter().chain(AI_LABELS.iter()).any(|p| l.starts_with(p))
     });
     if !labelled {
         return transcript.to_string();
@@ -2243,5 +2214,53 @@ mod translate_tests {
             let p = summary_prompt_in(lang, "Alex", &[], None);
             assert_eq!(summary_prompt_in(lang, "Alex", &[], r(code)), p, "{lang:?} {code}");
         }
+    }
+
+    #[test]
+    fn summary_word_lists_read_as_the_old_constants() {
+        const OLD_TW: &str = "對方：沒說是誰\n事情：（沒有逐字稿，請聽錄音）\nAI 回覆：不明\n要處理：請聽錄音確認";
+        const OLD_NOT_A_PITCH: &[&str] = &[
+            "防詐", "防诈", "反詐", "反诈", "報案", "报案", "165", "筆錄", "笔录", "警察", "派出所",
+            "被詐騙", "被诈骗", "不是推銷", "不是推销", "不是詐騙", "不是诈骗",
+            "fraud department", "fraud alert", "fraud team", "fraud prevention", "anti-fraud", "antifraud",
+            "police", "not a sales", "not sales", "not a scam",
+            "詐欺対策", "被害届", "不正利用",
+            "사기 예방", "경찰", "피해 신고", "부정 사용",
+            "departamento de fraude", "policía", "denuncia", "no es una estafa",
+            "anti-fraude", "service fraude", "gendarmerie", "plainte", "pas une arnaque",
+            "betrugsabteilung", "betrugsprävention", "polizei", "anzeige", "kein betrug",
+            "departamento de fraudes", "polícia", "boletim de ocorrência", "não é golpe",
+        ];
+        const OLD_MATTER_MARKS: &[&str] = &[
+            "水費", "水费", "繳水", "缴水", "交水", "交稅", "交税", "繳稅", "缴税", "房租", "租金",
+            "電費", "电费", "瓦斯", "管理費", "管理费", "停車", "停车", "包裹", "開會", "开会",
+            "會議", "会议",
+        ];
+        const OLD_CALLER_LABELS: &[&str] = &[
+            "對方：", "对方：", "來電：", "来电：", "Caller:", "整通對方側：", "Caller's side, whole call:",
+            "AI 對話段：", "AI part of the call:",
+        ];
+        const OLD_AI_LABELS: &[&str] = &["接聽：", "接听：", "助理：", "AI:"];
+
+        assert_eq!(EMPTY_TRANSCRIPT_SUMMARY_TW.as_bytes(), OLD_TW.as_bytes());
+        let assert_eq_slice = |new: &[&str], old: &[&str]| {
+            assert_eq!(new.len(), old.len());
+            for (n, o) in new.iter().zip(old) {
+                assert_eq!(n.as_bytes(), o.as_bytes());
+            }
+        };
+        assert_eq_slice(*NOT_A_PITCH, OLD_NOT_A_PITCH);
+        assert_eq_slice(*MATTER_MARKS, OLD_MATTER_MARKS);
+        assert_eq_slice(*CALLER_LABELS, OLD_CALLER_LABELS);
+        assert_eq_slice(*AI_LABELS, OLD_AI_LABELS);
+
+        let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("summary.json")).unwrap();
+        let mut expected = std::collections::BTreeMap::new();
+        expected.insert("EMPTY_TRANSCRIPT_SUMMARY_TW".to_string(), crate::core_pack::export::entry(&OLD_TW));
+        expected.insert("NOT_A_PITCH".to_string(), crate::core_pack::export::entry(&OLD_NOT_A_PITCH));
+        expected.insert("MATTER_MARKS".to_string(), crate::core_pack::export::entry(&OLD_MATTER_MARKS));
+        expected.insert("CALLER_LABELS".to_string(), crate::core_pack::export::entry(&OLD_CALLER_LABELS));
+        expected.insert("AI_LABELS".to_string(), crate::core_pack::export::entry(&OLD_AI_LABELS));
+        assert_eq!(crate::core_pack::export::render(&expected), file);
     }
 }

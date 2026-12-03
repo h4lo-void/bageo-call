@@ -8,9 +8,10 @@
 //! variable; else `unknown`.
 //!
 //! Also builds the frozen data pack the program reads its word lists and
-//! prompt texts from (`bageo-core.vpk`, gzip-compressed into `OUT_DIR`) out of
-//! `data/words/<module>.json` and `data/prompts/<language>.json` (and the
-//! region data and call wording of `data/packs`, `bageo_packs::vpk::call_data`), and
+//! prompt texts and OpenCC dictionaries from (`bageo-core.vpk`, gzip-compressed
+//! into `OUT_DIR`) out of `data/words/<module>.json`,
+//! `data/prompts/<language>.json` and `data/opencc/*.txt` (and the region
+//! data and call wording of `data/packs`, `bageo_packs::vpk::call_data`), and
 //! `OUT_DIR/words.rs`: one reader per list, named and typed like the constant
 //! it replaces (`src/core_pack.rs`).
 
@@ -27,6 +28,7 @@ const NOTIFY_META_REL: &str = "data/i18n/notify/_meta.json";
 /// The folders the data pack is built from (nothing else is read for it).
 const WORDS_REL: &str = "data/words";
 const PROMPTS_REL: &str = "data/prompts";
+const OPENCC_REL: &str = "data/opencc";
 
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
@@ -79,11 +81,13 @@ fn core_pack(dir: &Path, out_dir: &Path) {
     let words_dir = dir.join(WORDS_REL);
     println!("cargo:rerun-if-changed={WORDS_REL}");
     println!("cargo:rerun-if-changed={PROMPTS_REL}");
+    println!("cargo:rerun-if-changed={OPENCC_REL}");
     let lists = vpk::load_words(&words_dir).unwrap_or_else(|e| panic!("{WORDS_REL}: {e}"));
     let decls: Vec<WordDecl<'_>> = lists.iter().map(|w| WordDecl { module: &w.module, name: &w.name, ty: &w.ty, value: &w.value }).collect();
     let code = words_rs(&decls, BUILTIN_WORD).unwrap_or_else(|e| panic!("{WORDS_REL}: {e}"));
     let prompts = vpk::load_prompts(&dir.join(PROMPTS_REL)).unwrap_or_else(|e| panic!("{PROMPTS_REL}: {e}"));
-    let mut input = vpk::core_input(&lists, &prompts).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
+    let opencc = vpk::load_opencc(&dir.join(OPENCC_REL)).unwrap_or_else(|e| panic!("{OPENCC_REL}: {e}"));
+    let mut input = vpk::core_input(&lists, &prompts, &opencc).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
     // The region data and the other languages' call wording (data/packs).
     vpk::call_data::add_tables(&mut input, &dir.join("data")).unwrap_or_else(|e| panic!("data: {e}"));
     let pack = vpk::build(&input).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));

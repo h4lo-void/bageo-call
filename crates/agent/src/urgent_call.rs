@@ -347,89 +347,13 @@ pub fn is_strong_hold_line(ai_said: &str) -> bool {
     hold_cues(true, ai_said)
 }
 
+use crate::core_pack::words::urgent_call::{HOLD_CUES_STRONG, HOLD_CUES_WEAK};
+
 fn hold_cues(strong_only: bool, ai_said: &str) -> bool {
-    const STRONG: &[&str] = &[
-        // Chinese (folded to simplified)
-        "不要挂", "别挂", "先别走", "别走开", "不要走开",
-        // English
-        "don't hang up", "do not hang up", "stay on the line", "stay on the phone", "please hold", "hold the line", "don't go anywhere",
-        // Japanese
-        "切らないで", "切らずに", "そのままお待ち", "そのまま待って", "そのままで待って", "そのままでいて",
-        // Korean
-        "끊지 마", "끊지 말", "끊지 않",
-        // Spanish
-        "no cuelgue", "no cuelgues", "no cortes", "no corte", "quédese en la línea", "quédate en la línea", "siga en la línea", "sigue en la línea",
-        "no se vaya", "no te vayas",
-        // French
-        "ne raccroche", "ne quittez pas", "ne quitte pas", "ne coupez pas", "ne coupe pas", "restez en ligne", "reste en ligne",
-        // German
-        "nicht auflegen", "leg nicht auf", "legen sie nicht auf", "legt nicht auf", "bleib dran", "bleiben sie dran", "bleiben sie bitte dran",
-        "bleib bitte dran", "bleib am apparat", "bleiben sie am apparat",
-        // Portuguese
-        "não desligue", "não desliga", "não desliguem", "fique na linha", "fica na linha", "aguarde na linha",
-        // Italian
-        "non riattaccare", "non riattacchi", "non chiudere", "non chiuda", "rimani in linea", "rimanga in linea", "resti in linea", "resta in linea",
-        "attenda in linea", "aspetti in linea",
-        "non attacchi", "non attaccare", "non metta giù", "non mettere giù", "resti in attesa", "rimanga in attesa", "rimani in attesa",
-        "non si allontani", "non andare via",
-        // Russian
-        "не кладите трубку", "не клади трубку", "не вешайте трубку", "не вешай трубку", "оставайтесь на линии", "оставайся на линии",
-        "подождите на линии", "будьте на линии",
-        // Hindi
-        "फोन मत काटिए", "फ़ोन मत काटिए", "फोन मत काटना", "लाइन पर रहिए", "लाइन पर रहें", "लाइन पर बने रहिए", "कॉल मत काटिए", "हटिएगा नहीं",
-        // Arabic
-        "لا تقفل الخط", "لا تغلق الخط", "لا تسكر الخط", "ابقي على الخط", "ابق على الخط", "خليك على الخط", "خلك على الخط", "انتظر على الخط",
-        // Dutch
-        "hang niet op", "niet ophangen", "blijf aan de lijn", "blijft u aan de lijn", "wacht aan de lijn",
-        // Polish
-        "nie rozlaczaj sie", "nie rozłączaj się", "prosze sie nie rozlaczac", "proszę się nie rozłączać",
-        "nie odkladaj sluchawki", "nie odkładaj słuchawki", "zostan na linii", "zostań na linii", "prosze zostac na linii", "proszę zostać na linii",
-        // Romanian
-        "nu inchide", "nu închide", "nu inchideti", "nu închideți", "ramaneti pe fir", "rămâneți pe fir", "ramai pe fir", "rămâi pe fir",
-        "asteptati pe fir", "așteptați pe fir",
-        // Ukrainian
-        "не кладіть слухавку", "не клади слухавку", "не вибивайте", "залишайтесь на лінії", "залишайтеся на лінії", "будьте на лінії",
-        // Bengali
-        "ফোন কাটবেন না", "কল কাটবেন না", "লাইনে থাকুন", "লাইন ধরে থাকুন",
-        // Marathi
-        "फोन ठेवू नका", "कॉल कट करू नका", "लाईनवर राहा", "लाइनवर थांबा",
-        // Tamil
-        "போனை வைக்காதீர்கள்", "அழைப்பை துண்டிக்காதீர்கள்", "லைனில் இருங்கள்", "லைனில் காத்திருங்கள்",
-        // Telugu
-        "ఫోన్ కట్ చేయకండి", "కాల్ కట్ చేయవద్దు", "లైన్లో ఉండండి", "లైన్ లోనే ఉండండి",
-        // Cantonese (folded to simplified: 唔好掛線 and 唔好挂线 read the same)
-        "唔好挂", "唔好收线", "咪挂", "咪收线", "唔好走开", "咪走开", "唔好挂线", "咪挂线",
-        // Vietnamese (accents folded)
-        "đừng cúp máy", "đừng gác máy", "đừng cắt máy", "đừng ngắt máy", "đừng tắt máy", "đừng cúp điện thoại", "không được cúp máy",
-        "vui lòng giữ máy", "xin giữ máy", "giữ máy nhé", "giữ máy giúp", "giữ máy chút", "giữ máy một",
-        // Indonesian
-        "jangan tutup telepon", "jangan tutup telpon", "jangan ditutup telepon", "jangan ditutup telpon", "jangan menutup telepon",
-        "jangan matikan telepon", "jangan matikan telpon", "jangan dimatikan telepon", "jangan putus telepon",
-        "jangan tutup dulu", "jangan ditutup dulu", "jangan matikan dulu", "tetap di telepon", "tetap di saluran", "tetap di line", "tetap tersambung",
-        // Thai
-        "อย่าวางสาย", "อย่าเพิ่งวางสาย", "ห้ามวางสาย", "ถือสายไว้", "ถือสายรอ", "รออยู่ในสาย", "อยู่ในสายก่อน", "อยู่ในสายนะ", "กรุณารอสาย", "โปรดรอสาย",
-        // Filipino (Tagalog)
-        "huwag ibaba", "huwag mong ibaba", "huwag mo munang ibaba", "huwag munang ibaba", "huwag po munang ibaba", "huwag po ibaba",
-        "huwag po ninyong ibaba", "huwag po kayong magbaba", "huwag magbaba", "huwag mong patayin", "wag ibaba", "wag mong ibaba",
-        "wag mo munang ibaba", "wag munang ibaba", "wag po munang ibaba", "manatili sa linya", "manatili po sa linya",
-        "dito lang po kayo sa linya", "dito ka lang sa linya", "maghintay po sa linya",
-        // Turkish
-        "kapatmayın", "telefonu kapatmayın", "kapatma", "hatta kalın", "hatta kal", "hatta bekleyin", "hattan ayrılmayın", "ayrılmayın",
-    ];
-    const WEAK: &[&str] = &[
-        "请稍候", "请稍等", "稍等一下", "你等一下", "等我一下", "先等一下", "hold on", "hang on", "少々お待ち", "お待ちください", "ちょっと待って", "待っててね", "待ってて",
-        "잠깐만 기다려", "잠시만 기다려", "기다려 주세요", "기다려 줘", "espera un momento", "espere un momento", "patientez",
-        "ne bougez pas", "ne bouge pas", "nicht weggehen", "aguarde um pouco", "espera um pouco", "espere um pouco",
-        // Turkish
-        "bir dakika", "bir saniye", "lütfen bekleyin",
-        // Italian
-        "aspetti un attimo", "aspetta un attimo", "aspetti un momento", "aspetta un momento", "attenda un attimo", "attenda un momento",
-        "solo un attimo", "solo un momento", "un attimo di pazienza", "un secondo",
-    ];
     static FOLDED: std::sync::OnceLock<(Vec<String>, Vec<String>)> = std::sync::OnceLock::new();
     let (strong, weak) = FOLDED.get_or_init(|| {
         let fold = |l: &[&str]| l.iter().map(|c| crate::urgency::fold_compact(c)).collect::<Vec<_>>();
-        (fold(STRONG), fold(WEAK))
+        (fold(*HOLD_CUES_STRONG), fold(*HOLD_CUES_WEAK))
     });
     let said = crate::urgency::fold_compact(ai_said);
     strong.iter().chain(if strong_only { [].iter() } else { weak.iter() }).any(|c| said.contains(c.as_str()))
@@ -1831,5 +1755,72 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn urgent_call_hold_cues_read_as_the_old_constants() {
+        const OLD_STRONG: &[&str] = &[
+            "不要挂", "别挂", "先别走", "别走开", "不要走开",
+            "don't hang up", "do not hang up", "stay on the line", "stay on the phone", "please hold", "hold the line", "don't go anywhere",
+            "切らないで", "切らずに", "そのままお待ち", "そのまま待って", "そのままで待って", "そのままでいて",
+            "끊지 마", "끊지 말", "끊지 않",
+            "no cuelgue", "no cuelgues", "no cortes", "no corte", "quédese en la línea", "quédate en la línea", "siga en la línea", "sigue en la línea",
+            "no se vaya", "no te vayas",
+            "ne raccroche", "ne quittez pas", "ne quitte pas", "ne coupez pas", "ne coupe pas", "restez en ligne", "reste en ligne",
+            "nicht auflegen", "leg nicht auf", "legen sie nicht auf", "legt nicht auf", "bleib dran", "bleiben sie dran", "bleiben sie bitte dran",
+            "bleib bitte dran", "bleib am apparat", "bleiben sie am apparat",
+            "não desligue", "não desliga", "não desliguem", "fique na linha", "fica na linha", "aguarde na linha",
+            "non riattaccare", "non riattacchi", "non chiudere", "non chiuda", "rimani in linea", "rimanga in linea", "resti in linea", "resta in linea",
+            "attenda in linea", "aspetti in linea",
+            "non attacchi", "non attaccare", "non metta giù", "non mettere giù", "resti in attesa", "rimanga in attesa", "rimani in attesa",
+            "non si allontani", "non andare via",
+            "не кладите трубку", "не клади трубку", "не вешайте трубку", "не вешай трубку", "оставайтесь на линии", "оставайся на линии",
+            "подождите на линии", "будьте на линии",
+            "फोन मत काटिए", "फ़ोन मत काटिए", "फोन मत काटना", "लाइन पर रहिए", "लाइन पर रहें", "लाइन पर बने रहिए", "कॉल मत काटिए", "हटिएगा नहीं",
+            "لا تقفل الخط", "لا تغلق الخط", "لا تسكر الخط", "ابقي على الخط", "ابق على الخط", "خليك على الخط", "خلك على الخط", "انتظر على الخط",
+            "hang niet op", "niet ophangen", "blijf aan de lijn", "blijft u aan de lijn", "wacht aan de lijn",
+            "nie rozlaczaj sie", "nie rozłączaj się", "prosze sie nie rozlaczac", "proszę się nie rozłączać",
+            "nie odkladaj sluchawki", "nie odkładaj słuchawki", "zostan na linii", "zostań na linii", "prosze zostac na linii", "proszę zostać na linii",
+            "nu inchide", "nu închide", "nu inchideti", "nu închideți", "ramaneti pe fir", "rămâneți pe fir", "ramai pe fir", "rămâi pe fir",
+            "asteptati pe fir", "așteptați pe fir",
+            "не кладіть слухавку", "не клади слухавку", "не вибивайте", "залишайтесь на лінії", "залишайтеся на лінії", "будьте на лінії",
+            "ফোন কাটবেন না", "কল কাটবেন না", "লাইনে থাকুন", "লাইন ধরে থাকুন",
+            "फोन ठेवू नका", "कॉल कट करू नका", "लाईनवर राहा", "लाइनवर थांबा",
+            "போனை வைக்காதீர்கள்", "அழைப்பை துண்டிக்காதீர்கள்", "லைனில் இருங்கள்", "லைனில் காத்திருங்கள்",
+            "ఫోన్ కట్ చేయకండి", "కాల్ కట్ చేయవద్దు", "లైన్లో ఉండండి", "లైన్ లోనే ఉండండి",
+            "唔好挂", "唔好收线", "咪挂", "咪收线", "唔好走开", "咪走开", "唔好挂线", "咪挂线",
+            "đừng cúp máy", "đừng gác máy", "đừng cắt máy", "đừng ngắt máy", "đừng tắt máy", "đừng cúp điện thoại", "không được cúp máy",
+            "vui lòng giữ máy", "xin giữ máy", "giữ máy nhé", "giữ máy giúp", "giữ máy chút", "giữ máy một",
+            "jangan tutup telepon", "jangan tutup telpon", "jangan ditutup telepon", "jangan ditutup telpon", "jangan menutup telepon",
+            "jangan matikan telepon", "jangan matikan telpon", "jangan dimatikan telepon", "jangan putus telepon",
+            "jangan tutup dulu", "jangan ditutup dulu", "jangan matikan dulu", "tetap di telepon", "tetap di saluran", "tetap di line", "tetap tersambung",
+            "อย่าวางสาย", "อย่าเพิ่งวางสาย", "ห้ามวางสาย", "ถือสายไว้", "ถือสายรอ", "รออยู่ในสาย", "อยู่ในสายก่อน", "อยู่ในสายนะ", "กรุณารอสาย", "โปรดรอสาย",
+            "huwag ibaba", "huwag mong ibaba", "huwag mo munang ibaba", "huwag munang ibaba", "huwag po munang ibaba", "huwag po ibaba",
+            "huwag po ninyong ibaba", "huwag po kayong magbaba", "huwag magbaba", "huwag mong patayin", "wag ibaba", "wag mong ibaba",
+            "wag mo munang ibaba", "wag munang ibaba", "wag po munang ibaba", "manatili sa linya", "manatili po sa linya",
+            "dito lang po kayo sa linya", "dito ka lang sa linya", "maghintay po sa linya",
+            "kapatmayın", "telefonu kapatmayın", "kapatma", "hatta kalın", "hatta kal", "hatta bekleyin", "hattan ayrılmayın", "ayrılmayın",
+        ];
+        const OLD_WEAK: &[&str] = &[
+            "请稍候", "请稍等", "稍等一下", "你等一下", "等我一下", "先等一下", "hold on", "hang on", "少々お待ち", "お待ちください", "ちょっと待って", "待っててね", "待ってて",
+            "잠깐만 기다려", "잠시만 기다려", "기다려 주세요", "기다려 줘", "espera un momento", "espere un momento", "patientez",
+            "ne bougez pas", "ne bouge pas", "nicht weggehen", "aguarde um pouco", "espera um pouco", "espere um pouco",
+            "bir dakika", "bir saniye", "lütfen bekleyin",
+            "aspetti un attimo", "aspetta un attimo", "aspetti un momento", "aspetta un momento", "attenda un attimo", "attenda un momento",
+            "solo un attimo", "solo un momento", "un attimo di pazienza", "un secondo",
+        ];
+        let assert_eq_slice = |new: &[&str], old: &[&str]| {
+            assert_eq!(new.len(), old.len());
+            for (n, o) in new.iter().zip(old) {
+                assert_eq!(n.as_bytes(), o.as_bytes());
+            }
+        };
+        assert_eq_slice(*HOLD_CUES_STRONG, OLD_STRONG);
+        assert_eq_slice(*HOLD_CUES_WEAK, OLD_WEAK);
+        let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("urgent_call.json")).unwrap();
+        let mut expected = std::collections::BTreeMap::new();
+        expected.insert("HOLD_CUES_STRONG".to_string(), crate::core_pack::export::entry(&OLD_STRONG));
+        expected.insert("HOLD_CUES_WEAK".to_string(), crate::core_pack::export::entry(&OLD_WEAK));
+        assert_eq!(crate::core_pack::export::render(&expected), file);
     }
 }

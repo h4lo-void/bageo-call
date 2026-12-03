@@ -347,30 +347,11 @@ crate::prompt_book::prompt_texts! {
     EN_RENDER_7 = "en/render_7";
 }
 
-/// Sentences of the Chinese prompts that differ on the mainland.
-const ZH_CN_SWAPS: &[(&str, &str)] = &[
-    // The language line of the built-in prompt before it let the AI follow a
-    // caller's language (still converted for a saved copy, see `legacy_templates`).
-    (
-        gl::PERSONA_LANGUAGE_LINE_CAF7BC4,
-        "用大陸平常講的普通話口語；不要講英文（OK 可以）。",
-    ),
-    // Also the start of today's persona language line.
-    (
-        "用台灣平常講的中文、繁體用詞；不要中國大陸的說法（不要「没事、行、挺好、回拨、咱们」）。",
-        "用大陸平常講的普通話口語。",
-    ),
-    ("也不要刻意裝台、裝懶、裝可愛", "也不要刻意裝懶、裝可愛"),
-    ("台灣口音、", ""),
-    ("用台灣國語", "用普通話"),
-    ("掰掰", "拜拜"),
-    ("管理室", "物業"),
-    ("欸等一下", "哎等一下"),
-];
+use crate::core_pack::words::prompts::ZH_CN_SWAPS;
 
 fn to_cn(text: &str) -> String {
     let mut t = text.to_string();
-    for (from, to) in ZH_CN_SWAPS {
+    for (from, to) in *ZH_CN_SWAPS {
         t = t.replace(from, to);
     }
     crate::zh_convert::to_cn(&t)
@@ -3944,5 +3925,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn prompts_zh_cn_swaps_reads_as_the_old_constant() {
+        const OLD: &[(&str, &str)] = &[
+            (
+                gl::PERSONA_LANGUAGE_LINE_CAF7BC4,
+                "用大陸平常講的普通話口語；不要講英文（OK 可以）。",
+            ),
+            (
+                "用台灣平常講的中文、繁體用詞；不要中國大陸的說法（不要「没事、行、挺好、回拨、咱们」）。",
+                "用大陸平常講的普通話口語。",
+            ),
+            ("也不要刻意裝台、裝懶、裝可愛", "也不要刻意裝懶、裝可愛"),
+            ("台灣口音、", ""),
+            ("用台灣國語", "用普通話"),
+            ("掰掰", "拜拜"),
+            ("管理室", "物業"),
+            ("欸等一下", "哎等一下"),
+        ];
+        let new: &'static [(&'static str, &'static str)] = *ZH_CN_SWAPS;
+        assert_eq!(new.len(), OLD.len());
+        for ((nf, nt), (of, ot)) in new.iter().zip(OLD) {
+            assert_eq!(nf.as_bytes(), of.as_bytes());
+            assert_eq!(nt.as_bytes(), ot.as_bytes());
+        }
+        let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("prompts.json")).unwrap();
+        let mut expected = std::collections::BTreeMap::new();
+        expected.insert("ZH_CN_SWAPS".to_string(), crate::core_pack::export::entry(&OLD));
+        assert_eq!(crate::core_pack::export::render(&expected), file);
     }
 }

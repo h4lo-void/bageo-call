@@ -19,14 +19,18 @@ path = "src/lib.rs"
 [[bin]]
 name = "packs"
 path = "src/main.rs"
-required-features = ["builtin-prompts"]
+required-features = ["builtin-prompts", "builtin-opencc"]
 
 [features]
-default = ["builtin-prompts"]
+default = ["builtin-prompts", "builtin-opencc"]
 # The agent's prompt files compiled in (`prompts::builtin_book`), for the tool
 # that checks and builds the prompts download. The agent reads its prompts
 # from its data pack and leaves this off, so the program holds one copy.
 builtin-prompts = []
+# Three OpenCC dictionary files compiled in (`zh_script`, the script check of
+# word lists), for the tool. The agent reads them from its data pack, leaves
+# this off and calls `provide_opencc`, so the program holds one copy.
+builtin-opencc = []
 # The frozen data pack builder (`vpk` module, `packs build-vpk`). Off by default:
 # the agent turns it on for its build script only, never for the program.
 vpk = ["dep:cretula"]

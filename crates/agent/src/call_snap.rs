@@ -25,8 +25,9 @@
 //! Code that does not (most of the prompt building) reads [current]: the
 //! snapshot of the call it runs for, set around the call's work with [scope]
 //! (a task) or [sync_scope] (a stretch of plain code), else the one published
-//! last. A task spawned from a call's task without [scope] reads the one
-//! published last.
+//! last. A task a call's code starts is spawned with [spawn_in_scope] so it
+//! keeps the call's snapshot; one spawned with plain `tokio::spawn` reads the
+//! one published last.
 //!
 //! The readers move onto the snapshot step by step (prompts, scam data,
 //! regions and call wording); a function that reads data then takes a
@@ -133,6 +134,13 @@ pub(crate) fn scope<'a, T: 'a>(snap: Arc<CallSnap>, fut: impl Future<Output = T>
     IN_CALL.scope(snap, fut)
 }
 
+/// `tokio::spawn` for work of a call: the task reads the snapshot the code
+/// spawning it reads ([current]), so a task a call starts keeps the call's
+/// data. Outside a call it is the one published last, as with `tokio::spawn`.
+pub(crate) fn spawn_in_scope<T: Send + 'static>(fut: impl Future<Output = T> + Send + 'static) -> tokio::task::JoinHandle<T> {
+    tokio::spawn(scope(current(), fut))
+}
+
 /// `f` reads `snap` ([current]).
 pub(crate) fn sync_scope<R>(snap: Arc<CallSnap>, f: impl FnOnce() -> R) -> R {
     IN_CALL.sync_scope(snap, f)
@@ -206,5 +214,22 @@ mod tests {
         .await;
         assert!(Arc::ptr_eq(&seen.0, &call) && Arc::ptr_eq(&seen.1, &call));
         assert!(current().generation > call.generation);
+    }
+
+    #[tokio::test]
+    async fn a_task_a_call_spawns_keeps_the_calls_snapshot() {
+        let call = for_this_call();
+        let (kept, plain) = scope(call.clone(), async {
+            publish(|_| {});
+            let kept = spawn_in_scope(async { current() }).await.unwrap();
+            let plain = tokio::spawn(async { current() }).await.unwrap();
+            (kept, plain)
+        })
+        .await;
+        assert!(Arc::ptr_eq(&kept, &call));
+        assert!(plain.generation > call.generation, "plain tokio::spawn reads the one published last");
+        // Outside a call: the one published last, as tokio::spawn.
+        let outside = spawn_in_scope(async { current() }).await.unwrap();
+        assert!(Arc::ptr_eq(&outside, &for_this_call()));
     }
 }

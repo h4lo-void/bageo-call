@@ -1,0 +1,677 @@
+{
+  "ASK_AFTER_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "please",
+      "favor",
+      "bitte",
+      "plaît",
+      "plait"
+    ]
+  },
+  "A_NOT_A": {
+    "type": "&[&str]",
+    "value": [
+      "能不能",
+      "會不會",
+      "会不会",
+      "可不可以",
+      "要不要",
+      "行不行",
+      "好不好",
+      "可以不可以",
+      "有沒有辦法",
+      "有没有办法",
+      "講不講",
+      "讲不讲",
+      "說不說",
+      "说不说",
+      "用不用"
+    ]
+  },
+  "CJK_GREETINGS": {
+    "type": "&[&str]",
+    "value": [
+      "안녕하세요",
+      "여보세요",
+      "こんにちは",
+      "こんばんは",
+      "もしもし",
+      "喂你好",
+      "喂您好",
+      "你好",
+      "您好",
+      "哈囉",
+      "哈啰",
+      "是的",
+      "好的",
+      "はい",
+      "ええ",
+      "うん",
+      "喂",
+      "嗨",
+      "嗯",
+      "對",
+      "对",
+      "네",
+      "예",
+      "응"
+    ]
+  },
+  "JA_ASK_VERBS": {
+    "type": "&[&str]",
+    "value": [
+      "話",
+      "でき",
+      "しゃべ"
+    ]
+  },
+  "JA_POLITE_ASK": {
+    "type": "&str",
+    "value": "ませんか"
+  },
+  "LANGUAGE_NAMES": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      [
+        "en",
+        [
+          "english",
+          "inglés",
+          "ingles",
+          "anglais",
+          "englisch",
+          "inglês",
+          "inglese",
+          "английски",
+          "英文",
+          "英語",
+          "英语",
+          "영어"
+        ]
+      ],
+      [
+        "zh-TW",
+        [
+          "chinese",
+          "mandarin",
+          "chino",
+          "chinois",
+          "chinesisch",
+          "chinês",
+          "cinese",
+          "китайски",
+          "中文",
+          "國語",
+          "国语",
+          "普通話",
+          "普通话",
+          "華語",
+          "华语",
+          "中国語",
+          "중국어"
+        ]
+      ],
+      [
+        "ja",
+        [
+          "japanese",
+          "japonés",
+          "japones",
+          "japonais",
+          "japanisch",
+          "japonês",
+          "giapponese",
+          "японски",
+          "日文",
+          "日語",
+          "日语",
+          "日本語",
+          "일본어"
+        ]
+      ],
+      [
+        "ko",
+        [
+          "korean",
+          "coreano",
+          "coréen",
+          "koreanisch",
+          "корейски",
+          "韓文",
+          "韩文",
+          "韓語",
+          "韩语",
+          "韓国語",
+          "한국어"
+        ]
+      ],
+      [
+        "es",
+        [
+          "spanish",
+          "español",
+          "espanol",
+          "castellano",
+          "espagnol",
+          "spanisch",
+          "espanhol",
+          "spagnolo",
+          "испански",
+          "西班牙文",
+          "西班牙語",
+          "西班牙语",
+          "スペイン語",
+          "스페인어"
+        ]
+      ],
+      [
+        "fr",
+        [
+          "french",
+          "francés",
+          "frances",
+          "français",
+          "francais",
+          "französisch",
+          "francês",
+          "francese",
+          "французски",
+          "法文",
+          "法語",
+          "法语",
+          "フランス語",
+          "프랑스어"
+        ]
+      ],
+      [
+        "de",
+        [
+          "german",
+          "alemán",
+          "aleman",
+          "allemand",
+          "deutsch",
+          "alemão",
+          "tedesco",
+          "немецки",
+          "德文",
+          "德語",
+          "德语",
+          "ドイツ語",
+          "독일어"
+        ]
+      ],
+      [
+        "pt",
+        [
+          "portuguese",
+          "portugués",
+          "portugues",
+          "portugais",
+          "portugiesisch",
+          "português",
+          "portoghese",
+          "葡萄牙文",
+          "葡萄牙語",
+          "葡萄牙语",
+          "ポルトガル語",
+          "포르투갈어"
+        ]
+      ],
+      [
+        "it",
+        [
+          "italian",
+          "italiano",
+          "italien",
+          "italienisch",
+          "義大利文",
+          "意大利文",
+          "意大利语",
+          "イタリア語",
+          "이탈리아어"
+        ]
+      ],
+      [
+        "th",
+        [
+          "thai",
+          "tailandés",
+          "thaï",
+          "thailändisch",
+          "ภาษาไทย",
+          "泰文",
+          "泰語",
+          "泰语",
+          "タイ語",
+          "태국어"
+        ]
+      ],
+      [
+        "vi",
+        [
+          "vietnamese",
+          "vietnamita",
+          "vietnamien",
+          "vietnamesisch",
+          "tiếng việt",
+          "越南文",
+          "越南語",
+          "越南语",
+          "ベトナム語",
+          "베트남어"
+        ]
+      ],
+      [
+        "ru",
+        [
+          "russian",
+          "ruso",
+          "russe",
+          "russisch",
+          "russo",
+          "русски",
+          "русский",
+          "俄文",
+          "俄語",
+          "俄语",
+          "ロシア語",
+          "러시아어"
+        ]
+      ],
+      [
+        "id",
+        [
+          "indonesian",
+          "indonesio",
+          "indonésien",
+          "indonesisch",
+          "bahasa indonesia",
+          "印尼文",
+          "印尼語",
+          "印尼语",
+          "インドネシア語",
+          "인도네시아어"
+        ]
+      ]
+    ]
+  },
+  "LATIN_GREETINGS": {
+    "type": "&[&str]",
+    "value": [
+      "hello",
+      "hi",
+      "hey",
+      "yes",
+      "yeah",
+      "yep",
+      "ok",
+      "okay",
+      "hallo",
+      "ja",
+      "nein",
+      "genau",
+      "guten",
+      "tag",
+      "morgen",
+      "abend",
+      "hola",
+      "sí",
+      "si",
+      "aló",
+      "alo",
+      "diga",
+      "dígame",
+      "digame",
+      "bueno",
+      "buenas",
+      "oi",
+      "olá",
+      "ola",
+      "alô",
+      "sim",
+      "oui",
+      "allô",
+      "allo",
+      "salut",
+      "bonjour",
+      "bonsoir",
+      "pronto",
+      "ciao",
+      "halo"
+    ]
+  },
+  "NEGATION_AFTER_NAME": {
+    "type": "&[&str]",
+    "value": [
+      "怎麼",
+      "怎么",
+      "什麼意思",
+      "什么意思",
+      "不太",
+      "できない",
+      "できません",
+      "話せない",
+      "話せません",
+      "分からない",
+      "わからない",
+      "分かりません",
+      "わかりません",
+      "どう言",
+      "못",
+      "모르",
+      "몰라",
+      "안 돼",
+      "안돼",
+      "뭐라고",
+      "말아",
+      "마세",
+      "마십",
+      "말고"
+    ]
+  },
+  "NEGATION_BEFORE_NAME": {
+    "type": "&[&str]",
+    "value": [
+      "不會",
+      "不会",
+      "不懂",
+      "不能",
+      "不行",
+      "不要",
+      "不想",
+      "不講",
+      "不讲",
+      "不說",
+      "不说",
+      "不用",
+      "不必",
+      "不需要",
+      "不太",
+      "沒辦法",
+      "没办法",
+      "別",
+      "别",
+      "怎麼",
+      "怎么"
+    ]
+  },
+  "NEGATION_NEAR_ONLY": {
+    "type": "&[&str]",
+    "value": [
+      "no",
+      "ne"
+    ]
+  },
+  "NEGATION_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "not",
+      "don't",
+      "dont",
+      "doesn't",
+      "didn't",
+      "can't",
+      "cant",
+      "cannot",
+      "won't",
+      "wouldn't",
+      "shouldn't",
+      "couldn't",
+      "never",
+      "stop",
+      "no",
+      "ne",
+      "pas",
+      "nicht",
+      "kein",
+      "keine",
+      "não",
+      "nao",
+      "nunca",
+      "не"
+    ]
+  },
+  "REQUEST_BEFORE": {
+    "type": "&[&str]",
+    "value": [
+      "in",
+      "en",
+      "auf",
+      "em",
+      "по"
+    ]
+  },
+  "REQUEST_CUES": {
+    "type": "&[&str]",
+    "value": [
+      "嗎",
+      "吗",
+      "可以",
+      "能不能",
+      "能否",
+      "請",
+      "请",
+      "好不好",
+      "拜託",
+      "拜托",
+      "吧",
+      "か",
+      "ください",
+      "주세요",
+      "주실",
+      "줄래",
+      "해줘",
+      "해 줘",
+      "할 수",
+      "돼",
+      "되나",
+      "되세요",
+      "ไหม",
+      "หน่อย"
+    ]
+  },
+  "REQUEST_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "speak",
+      "speaks",
+      "talk",
+      "please",
+      "switch",
+      "understand",
+      "habla",
+      "hablar",
+      "hable",
+      "hablas",
+      "hablamos",
+      "hablo",
+      "falo",
+      "parlo",
+      "favor",
+      "entiende",
+      "entiendes",
+      "cambiar",
+      "parle",
+      "parler",
+      "parlez",
+      "parles",
+      "parlons",
+      "comprenez",
+      "plaît",
+      "plait",
+      "sprechen",
+      "sprichst",
+      "spreche",
+      "sprich",
+      "bitte",
+      "verstehen",
+      "verstehst",
+      "wechseln",
+      "falar",
+      "fala",
+      "fale",
+      "falas",
+      "falamos",
+      "entende",
+      "mudar",
+      "parla",
+      "parlare",
+      "parli",
+      "говорите",
+      "говорить",
+      "говоришь",
+      "nói",
+      "bisa",
+      "berbicara"
+    ]
+  },
+  "STRONG_AFTER": {
+    "type": "&[&str]",
+    "value": [
+      "で話",
+      "でお願い",
+      "できます",
+      "できる",
+      "話せ",
+      "でしゃべ",
+      "할 줄",
+      " 할 줄",
+      "가능",
+      " 가능",
+      "ได้"
+    ]
+  },
+  "STRONG_BEFORE": {
+    "type": "&[&str]",
+    "value": [
+      "請用",
+      "请用",
+      "改用",
+      "改講",
+      "改讲",
+      "改說",
+      "改说",
+      "請講",
+      "请讲",
+      "請說",
+      "请说",
+      "พูด"
+    ]
+  },
+  "WEAK_AFTER": {
+    "type": "&[&str]",
+    "value": [
+      "로",
+      "으로",
+      "可以",
+      "好嗎",
+      "好吗",
+      "嗎",
+      "吗",
+      "行嗎",
+      "行吗",
+      "でいい",
+      "で大丈夫",
+      "돼",
+      " 돼",
+      "되",
+      " 되"
+    ]
+  },
+  "WEAK_BEFORE": {
+    "type": "&[&str]",
+    "value": [
+      "講",
+      "讲",
+      "說",
+      "说",
+      "會",
+      "会",
+      "用"
+    ]
+  },
+  "WORDS": {
+    "type": "&[(bageo_agent::locale::Lang, &[&str])]",
+    "value": [
+      [
+        "en",
+        [
+          "yes",
+          "yeah",
+          "yep",
+          "hi",
+          "hello",
+          "hey"
+        ]
+      ],
+      [
+        "es",
+        [
+          "sí",
+          "hola",
+          "aló"
+        ]
+      ],
+      [
+        "pt",
+        [
+          "sim",
+          "oi",
+          "olá",
+          "alô"
+        ]
+      ],
+      [
+        "fr",
+        [
+          "oui",
+          "allô",
+          "salut",
+          "bonjour",
+          "bonsoir"
+        ]
+      ],
+      [
+        "de",
+        [
+          "ja",
+          "hallo",
+          "nein",
+          "genau"
+        ]
+      ],
+      [
+        "ja",
+        [
+          "はい",
+          "もしもし",
+          "ええ",
+          "うん"
+        ]
+      ],
+      [
+        "ko",
+        [
+          "네",
+          "예",
+          "여보세요",
+          "응"
+        ]
+      ],
+      [
+        "zh-TW",
+        [
+          "喂",
+          "你好",
+          "嗯",
+          "是的",
+          "對",
+          "对",
+          "好的"
+        ]
+      ]
+    ]
+  }
+}
