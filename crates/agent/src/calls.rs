@@ -98,6 +98,13 @@ pub struct CallRecord {
     /// What the owner said about it on the console (`scam` / `sales` / `safe`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scam_feedback: Option<String>,
+    /// Who ended the call: `remote` (the other side), `bageo` or `unknown`
+    /// ([`crate::ended_by`]). None: a record from before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_by: Option<String>,
+    /// Why Bageo ended it, when it did and said ([`crate::ended_by::why`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_why: Option<String>,
 }
 
 /// How a call was judged as sales / scam during the call.
@@ -307,11 +314,25 @@ pub struct ActiveCall {
     sim_sub_id: Option<i64>,
     /// How the call was judged as sales / scam (set while it goes on).
     scam: Option<ScamJudgement>,
+    /// Who ended it and why ([`crate::ended_by`]), set as it ends.
+    ended_by: Option<(&'static str, Option<&'static str>)>,
 }
 
 impl ActiveCall {
     pub fn push_event(&mut self, ev: &str) {
         self.events.push(ev.to_string());
+    }
+
+    /// Who ended the call: from how its end came (`how`) and the hangup Bageo
+    /// asked the phone for during it, if any.
+    pub fn note_ended(&mut self, how: crate::ended_by::LineEnd) {
+        let ours = crate::ended_by::take_hangup_sent(&self.serial, self.started_instant);
+        self.ended_by = Some(crate::ended_by::decide(how, ours.as_deref(), &self.events));
+    }
+
+    /// Bageo turned the call away while it rang.
+    pub fn note_turned_away(&mut self) {
+        self.ended_by = Some((crate::ended_by::BAGEO, Some("rejected")));
     }
 
     pub fn has_event(&self, ev: &str) -> bool {
@@ -1594,6 +1615,7 @@ impl CallStore {
             sim_country: None,
             sim_sub_id: None,
             scam: None,
+            ended_by: None,
         }
     }
 
@@ -1697,6 +1719,10 @@ impl CallStore {
                 }
                 if final_record.scam_feedback.is_none() {
                     final_record.scam_feedback = slot.scam_feedback.take();
+                }
+                if final_record.ended_by.is_none() {
+                    final_record.ended_by = slot.ended_by.take();
+                    final_record.ended_why = slot.ended_why.take();
                 }
                 *slot = final_record.clone();
             } else {
@@ -2228,6 +2254,8 @@ impl ActiveCall {
             sim_sub_id: self.sim_sub_id,
             scam: self.scam.clone(),
             scam_feedback: None,
+            ended_by: self.ended_by.map(|(by, _)| by.to_string()),
+            ended_why: self.ended_by.and_then(|(_, why)| why).map(str::to_string),
         }
     }
 }
@@ -2610,6 +2638,7 @@ mod tests {
             sim_country: None,
             sim_sub_id: None,
             scam: None,
+            ended_by: None,
         }
     }
 
@@ -3347,6 +3376,8 @@ mod tests {
             sim_sub_id: None,
             scam: None,
             scam_feedback: None,
+            ended_by: None,
+            ended_why: None,
         };
         let mut transcripts = std::collections::HashMap::new();
         transcripts.insert("abc".into(), "請回撥明天開會".into());

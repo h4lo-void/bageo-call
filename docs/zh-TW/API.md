@@ -139,6 +139,8 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 | `events` | 依序發生的事，例如 `active`、`ended`。事件名稱和意思見下方。 |
 | `scam` | 判定是推銷或詐騙時才有：`{kind, typology, confidence, source, released}`。各欄位見下方。 |
 | `scam_feedback` | 你在通話頁的標記：`scam`、`sales` 或 `safe`。 |
+| `ended_by` | 誰掛斷的：`remote`（對方）、`bageo`，或 `unknown`（跟手機的連線斷了，或你也在通話上）。舊紀錄沒有這欄。 |
+| `ended_why` | Bageo 掛斷時的原因：`wrap_up`、`time_limit`、`rejected`、`cant_communicate`、`recording`、`ai_fail` 或 `message_done`。 |
 | `summary` | 寫好後的摘要文字。 |
 | `appointment` | 對方跟 AI 約了時間時：通話結束當下的預約（見[行程預約與待處理事項](#行程預約與任務)）。之後的變化（你的決定、簡訊和回電結果）更新在 `notes.appointment`。 |
 | `sim_country`、`sim_sub_id` | 這通電話是哪張 SIM 卡接的（手機有回報時）。 |
@@ -174,7 +176,7 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 | 欄位 | 意思 |
 |---|---|
 | `summary` | 用通知語言寫的摘要。 |
-| `dialogue` | 逐字稿，一行一次發言，開頭是說話者標籤。標籤用 Bageo 設定的語言，對照見下方；每一行保留當時講的語言。 |
+| `dialogue` | 逐字稿，一行一次發言，開頭是說話者標籤。標籤用 Bageo 設定的語言，對照見下方；每一行保留當時講的語言。AI 的聲音中途被切掉（對方插話或掛斷）時，那一行只留實際播出的部分，結尾是 `…` 加一個看不見的 U+2060。 |
 | `dialogue_translations` | 有翻譯時才出現：跟 `dialogue` 一行對一筆（同樣的索引）。別種語言講的那一行，這裡是翻成通知語言的譯文；本來就是你的語言、太短或沒翻的是 `null`。網頁控制台把譯文顯示在原文下面。 |
 | `recording_text` | 對方聲音另外做的語音轉文字，當備份（AI 拖延時間的推銷、詐騙電話是空的）。 |
 | `end_hint`、`source`、`updated_at` | 通話怎麼結束、誰寫的、什麼時候寫的。 |

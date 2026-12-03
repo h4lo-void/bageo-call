@@ -293,6 +293,7 @@ audio{width:100%;height:42px;margin-top:10px;display:block}
 .msg.sys{align-self:center;max-width:100%;align-items:center}
 .msg.sys .bub{background:transparent;border:1px dashed var(--line-strong);color:var(--muted);font-size:.84rem;border-radius:9px}
 .msg .bub .tr{display:block;margin-top:4px;font-size:.85em;color:var(--muted)}
+.msg .bub .cut{margin-inline-start:4px;font-size:.85em;color:var(--muted)}
 .trsw{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;color:var(--muted);cursor:pointer}
 .trsw input{width:17px;height:17px;accent-color:var(--accent);margin:0}
 .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;font-size:.88rem;margin:8px 0 0}
@@ -916,6 +917,8 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
 
       <div class="card d-sec" id="dEndSec" hidden>
         <h3 data-i18n="d_ended"></h3>
+        <!-- Who hung up, then what happened on the call (records from before it was kept: the text only) -->
+        <dl class="kv" id="dEndKv" hidden></dl>
         <p class="small" id="dEnd"></p>
       </div>
 
@@ -2897,6 +2900,15 @@ function endKey(c) {
   if (has("ai_segment_end") || has("gemini_unmute_after_greet")) return "end_normal";
   return "";
 }
+// Who hung up (the record's ended_by, and ended_why when Bageo did); "" for a
+// record from before it was kept.
+const END_WHY = ["wrap_up", "time_limit", "rejected", "cant_communicate", "recording", "ai_fail", "message_done"];
+function endByText(c) {
+  if (c.ended_by === "remote") return t("end_by_remote");
+  if (c.ended_by === "unknown") return t("end_by_unknown");
+  if (c.ended_by !== "bageo") return "";
+  return END_WHY.includes(c.ended_why) ? t("end_by_bageo_why", { why: t("end_why_" + c.ended_why) }) : t("end_by_bageo");
+}
 const SUMMARY_LABELS = {
   caller: ["Caller", "對方", "对方", "相手", "상대", "Quién", "Qui", "Anrufer", "Quem"],
   about: ["About", "事情", "用件", "용건", "Asunto", "Objet", "Anliegen", "Assunto"],
@@ -3228,6 +3240,9 @@ const DIALOGUE_LABELS = {
   caller: ["對方", "对方", "Caller", "相手", "상대", "Llamante", "Appelant", "Anrufer", "Chamador"],
   ai: ["接聽", "接听", "AI", "KI", "IA"],
 };
+// Where the AI's voice was cut off, its words end in "…" and an invisible
+// word joiner (U+2060): the bubble ends there and says it was cut off (`cut`).
+const CUT_TAG = "\u2060";
 function dialogueTurns(text, trs) {
   const out = [];
   let ended = true;
@@ -3235,18 +3250,21 @@ function dialogueTurns(text, trs) {
   for (let i = 0; i < lines.length; i++) {
     const m = lines[i].trim().match(/^([^:：]{1,12}?)\s*[：:]\s*(.*)$/);
     if (!m || (!DIALOGUE_LABELS.caller.includes(m[1]) && !DIALOGUE_LABELS.ai.includes(m[1]))) continue;
-    const body = m[2].replace(/<[^<>]*>/g, "").trim();
+    let body = m[2].replace(/<[^<>]*>/g, "").trim();
+    const cut = body.endsWith(CUT_TAG);
+    body = body.split(CUT_TAG).join("").trim();
     if (!body) continue;
     let who = DIALOGUE_LABELS.caller.includes(m[1]) ? "caller" : "ai";
     if (who === "caller" && isCarrierPrompt(body)) who = "carrier";
-    const tr = Array.isArray(trs) && typeof trs[i] === "string" ? trs[i].trim() : "";
+    const tr = Array.isArray(trs) && typeof trs[i] === "string" ? trs[i].split(CUT_TAG).join("").trim() : "";
     const last = out[out.length - 1];
     if (last && last.who === who && (!ended || who === "carrier")) {
       const glue = CJK.test(last.text.slice(-1)) || CJK.test(body[0]) ? "" : " ";
       last.text += glue + body;
       if (tr) last.tr = last.tr ? last.tr + (CJK.test(last.tr.slice(-1)) || CJK.test(tr[0]) ? "" : " ") + tr : tr;
-    } else out.push({ who, text: body, tr });
-    ended = /[。？！?!…⋯.]$/.test(body);
+      if (cut) last.cut = true;
+    } else out.push({ who, text: body, tr, cut });
+    ended = cut || /[。？！?!…⋯.]$/.test(body);
   }
   return out;
 }
@@ -3254,7 +3272,7 @@ function dialogueText(turns, withTr) {
   const wide = /^(zh|ja)/.test(lang);
   const sep = wide ? "：" : ": ";
   return turns.map((x) => {
-    const line = t("who_" + x.who) + sep + x.text;
+    const line = t("who_" + x.who) + sep + x.text + (x.cut ? (wide ? "" : " ") + t("d_cut_off") : "");
     return withTr && x.tr ? line + "\n" + (wide ? "（" + x.tr + "）" : "(" + x.tr + ")") : line;
   }).join("\n");
 }
@@ -3325,10 +3343,20 @@ function renderDetail() {
 
   renderDialogue();
 
+  // Who hung up, then what happened on the call, labelled apart so the one is
+  // not read as the cause of the other. Older records: the text only.
   const ek = isLive(c) ? "" : endKey(c);
   const endText = ek ? t(ek) : (!isLive(c) && n && n.end_hint) || "";
-  $("dEndSec").hidden = !endText;
-  $("dEnd").textContent = endText;
+  const endBy = isLive(c) ? "" : endByText(c);
+  $("dEndSec").hidden = !endText && !endBy;
+  const endKv = clear($("dEndKv"));
+  endKv.hidden = !endBy;
+  if (endBy) {
+    endKv.append(h("dt", { text: t("d_end_by") }), h("dd", { text: endBy }));
+    if (endText) endKv.append(h("dt", { text: t("d_end_what") }), h("dd", { text: endText }));
+  }
+  $("dEnd").hidden = !!endBy;
+  $("dEnd").textContent = endBy ? "" : endText;
 
   $("dScamSec").hidden = isLive(c);
   const sj = c.scam;
@@ -3475,7 +3503,9 @@ function renderDialogue() {
     const cls = turn.who === "ai" ? " ai" : turn.who === "carrier" ? " sys" : "";
     chat.append(h("div", { class: "msg" + cls },
       h("span", { class: "who2", text: t("who_" + turn.who) }),
-      h("div", { class: "bub", text: turn.text }, turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)));
+      h("div", { class: "bub", text: turn.text },
+        turn.cut ? h("span", { class: "cut", text: t("d_cut_off") }) : null,
+        turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)));
   }
   if (atEnd && turns.length) window.scrollTo(0, document.documentElement.scrollHeight);
   if (live && showTr) liveTranslate();

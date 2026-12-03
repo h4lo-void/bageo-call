@@ -366,6 +366,7 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 .msg.sys .bub{background:transparent;border:1px dashed var(--line-strong);color:var(--muted);font-size:.86rem;border-radius:8px}
 /* A line said in another language: its translation under it, in the bubble */
 .msg .bub .tr{display:block;margin-top:4px;font-size:.85em;color:var(--muted)}
+.msg .bub .cut{margin-inline-start:4px;font-size:.85em;color:var(--muted)}
 .d-sec>h3.h3row{display:flex;align-items:center;gap:8px;justify-content:space-between}
 .h3row .btn{text-transform:none;letter-spacing:0;margin-block:-4px;margin-inline:auto 0}
 /* "Show translation" switch in the call's header */
@@ -1008,6 +1009,8 @@ html[data-embed="android"] .brand .word{display:none}
           </div>
           <div class="d-sec" id="dEndSec" hidden>
             <h3 data-i18n="d_ended"></h3>
+            <!-- Who hung up, then what happened on the call (records from before it was kept: the text only) -->
+            <dl class="kv" id="dEndKv" hidden></dl>
             <p id="dEnd"></p>
           </div>
           <div class="d-sec" id="dScamSec" hidden>
@@ -2899,6 +2902,15 @@ function endKey(c) {
   if (has("ai_segment_end") || has("gemini_unmute_after_greet")) return "end_normal";
   return "";
 }
+// Who hung up (the record's ended_by, and ended_why when Bageo did); "" for a
+// record from before it was kept.
+const END_WHY = ["wrap_up", "time_limit", "rejected", "cant_communicate", "recording", "ai_fail", "message_done"];
+function endByText(c) {
+  if (c.ended_by === "remote") return t("end_by_remote");
+  if (c.ended_by === "unknown") return t("end_by_unknown");
+  if (c.ended_by !== "bageo") return "";
+  return END_WHY.includes(c.ended_why) ? t("end_by_bageo_why", { why: t("end_why_" + c.ended_why) }) : t("end_by_bageo");
+}
 // Summary lines are "Label: text" in the agent's language at the time of the call.
 function summaryLines(s) {
   return String(s || "").split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
@@ -3272,6 +3284,9 @@ const DIALOGUE_LABELS = {
 // `trs` (the record's dialogue_translations): the owner's-language
 // translation of each line of `text`, by line; a bubble made of several
 // lines carries their translations joined.
+// Where the AI's voice was cut off, its words end in "…" and an invisible
+// word joiner (U+2060): the bubble ends there and says it was cut off (`cut`).
+const CUT_TAG = "\u2060";
 function dialogueTurns(text, trs) {
   const out = [];
   let ended = true;
@@ -3280,18 +3295,21 @@ function dialogueTurns(text, trs) {
     const raw = lines[i];
     const m = raw.trim().match(/^([^:：]{1,12}?)\s*[：:]\s*(.*)$/);
     if (!m || (!DIALOGUE_LABELS.caller.includes(m[1]) && !DIALOGUE_LABELS.ai.includes(m[1]))) continue;
-    const body = m[2].replace(/<[^<>]*>/g, "").trim(); // STT placeholders such as <noise>
+    let body = m[2].replace(/<[^<>]*>/g, "").trim(); // STT placeholders such as <noise>
+    const cut = body.endsWith(CUT_TAG);
+    body = body.split(CUT_TAG).join("").trim();
     if (!body) continue;
     let who = DIALOGUE_LABELS.caller.includes(m[1]) ? "caller" : "ai";
     if (who === "caller" && isCarrierPrompt(body)) who = "carrier";
-    const tr = Array.isArray(trs) && typeof trs[i] === "string" ? trs[i].trim() : "";
+    const tr = Array.isArray(trs) && typeof trs[i] === "string" ? trs[i].split(CUT_TAG).join("").trim() : "";
     const last = out[out.length - 1];
     if (last && last.who === who && (!ended || who === "carrier")) {
       const glue = CJK.test(last.text.slice(-1)) || CJK.test(body[0]) ? "" : " ";
       last.text += glue + body;
       if (tr) last.tr = last.tr ? last.tr + (CJK.test(last.tr.slice(-1)) || CJK.test(tr[0]) ? "" : " ") + tr : tr;
-    } else out.push({ who, text: body, tr });
-    ended = /[。？！?!…⋯.]$/.test(body);
+      if (cut) last.cut = true;
+    } else out.push({ who, text: body, tr, cut });
+    ended = cut || /[。？！?!…⋯.]$/.test(body);
   }
   return out;
 }
@@ -3301,7 +3319,7 @@ function dialogueText(turns, withTr) {
   const wide = /^(zh|ja)/.test(lang);
   const sep = wide ? "：" : ": ";
   return turns.map((x) => {
-    const line = t("who_" + x.who) + sep + x.text;
+    const line = t("who_" + x.who) + sep + x.text + (x.cut ? (wide ? "" : " ") + t("d_cut_off") : "");
     return withTr && x.tr ? line + "\n" + (wide ? "（" + x.tr + "）" : "(" + x.tr + ")") : line;
   }).join("\n");
 }
@@ -3387,14 +3405,25 @@ function renderDetail() {
     const cls = turn.who === "ai" ? " ai" : turn.who === "carrier" ? " sys" : "";
     chat.append(h("div", { class: "msg" + cls },
       h("span", { class: "who2", text: t("who_" + turn.who) }),
-      h("div", { class: "bub", text: turn.text }, turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)));
+      h("div", { class: "bub", text: turn.text },
+        turn.cut ? h("span", { class: "cut", text: t("d_cut_off") }) : null,
+        turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)));
   }
 
-  // How it ended
+  // How it ended: who hung up, then what happened on the call, labelled apart so
+  // the one is not read as the cause of the other. Older records: the text only.
   const ek = isLive(c) ? "" : endKey(c);
   const endText = ek ? t(ek) : (!isLive(c) && n && n.end_hint) || "";
-  $("dEndSec").hidden = !endText;
-  $("dEnd").textContent = endText;
+  const endBy = isLive(c) ? "" : endByText(c);
+  $("dEndSec").hidden = !endText && !endBy;
+  const endKv = clear($("dEndKv"));
+  endKv.hidden = !endBy;
+  if (endBy) {
+    endKv.append(h("dt", { text: t("d_end_by") }), h("dd", { text: endBy }));
+    if (endText) endKv.append(h("dt", { text: t("d_end_what") }), h("dd", { text: endText }));
+  }
+  $("dEnd").hidden = !!endBy;
+  $("dEnd").textContent = endBy ? "" : endText;
 
   // Sales / scam: what the call was judged (and the kind of call, when named)
   // and the owner's mark, which the number's next calls are judged with.

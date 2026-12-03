@@ -4949,7 +4949,8 @@ pub(crate) fn merge_dialogue_fragments(transcript: &str) -> String {
             continue;
         }
         match runs.last_mut() {
-            Some((l, acc)) if *l == label => {
+            // Where the AI was cut off its words end; what it says next is a new line.
+            Some((l, acc)) if *l == label && !crate::heard::ends_cut(acc) => {
                 // Keep the carrier's recorded warning on its own line when the
                 // real caller speaks right after it with no AI line in between.
                 if label == "對方" && looks_like_carrier_intl_prompt(acc) {
@@ -6139,6 +6140,8 @@ pub struct DownlinkPlayHead {
     speech_tail: std::sync::Mutex<Option<tokio::time::Instant>>,
     /// The model is still streaming the current reply (set by the session).
     generating: AtomicBool,
+    /// All audio ever handed to the player (bytes), played or dropped.
+    handed: AtomicU64,
 }
 
 impl DownlinkPlayHead {
@@ -6159,6 +6162,12 @@ impl DownlinkPlayHead {
             return;
         }
         self.queued_bytes.fetch_add(n, Ordering::Relaxed);
+        self.handed.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// All audio ever handed to the player (bytes), played or dropped.
+    pub fn handed_total(&self) -> u64 {
+        self.handed.load(Ordering::Relaxed)
     }
 
     pub fn dequeue(&self, n: u64) {
@@ -7390,6 +7399,9 @@ pub async fn run_session(
     // ends without any audio played was never heard and leaves the transcript.
     let mut ai_turn_tx_mark: Option<usize> = None;
     let mut last_turn_complete_at: Option<tokio::time::Instant> = None;
+    // The model's current reply: how much of it played when its voice was cut
+    // off, so the transcript keeps only the words heard (crate::heard).
+    let mut heard_turn = crate::heard::TurnHeard::default();
     // Stall quiet-line nudge: audio count when the last one went out (the next one
     // waits for the model's answer to it) and when.
     let mut stall_nudge_chunks: Option<u64> = None;
@@ -7960,6 +7972,7 @@ pub async fn run_session(
                 stall_keep_after_turn = false;
                 repeat_guard.clear();
                 if play_head.ai_audible(Duration::ZERO) {
+                    note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                     play_head.request_flush();
                 }
                 play_head.set_generating(false);
@@ -8057,6 +8070,8 @@ pub async fn run_session(
                     loop {
                         if cancel.load(Ordering::Relaxed) {
                             info!("Gemini Live rotate aborted (hangup) serial={serial}");
+                            note_reply_cut(&mut heard_turn, &play_head, phone_sr, true);
+                            settle_reply_cut(&mut heard_turn, &transcript_out, serial, "call_end");
                             let _ = sink.send(WsMessage::Close(None)).await;
                             let _ = sink.close().await;
                             return Ok(resolve_cancel(goodbye_pending));
@@ -9353,6 +9368,13 @@ pub async fn run_session(
                                 // of the turn before and is written down as usual.
                                 let has_audio = server_msg_has_audio(&v);
                                 let model_output = has_audio || output_transcription_text(&v).is_some();
+                                // A new reply: the one before, if cut off, keeps only the
+                                // words heard (its late words are in by now). Before any
+                                // mark of this reply is taken: the cut moves what follows.
+                                if has_audio && !model_generating {
+                                    settle_reply_cut(&mut heard_turn, &transcript_out, serial, "next_reply");
+                                    heard_turn.begin(play_head.handed_total());
+                                }
                                 // An appointment's call-back: this reply of the model's is held
                                 // off the line until the callee has really spoken (CallbackFloor).
                                 let cb_hold = cb_once
@@ -9448,6 +9470,11 @@ pub async fn run_session(
                                 } else {
                                     &v
                                 };
+                                // Its audio counts while its words are written down (a muted
+                                // rest after a cut is, a dropped repeat or leak is not).
+                                if has_audio && !(out_leak_turn || repeat_drop || intl_drop) {
+                                    heard_turn.model_audio(model_audio_bytes(&v));
+                                }
                                 // Words that come in just after a turn ended with no new audio
                                 // are that turn's late tail, not a new turn.
                                 if ai_turn_tx_mark.is_none()
@@ -9462,7 +9489,9 @@ pub async fn run_session(
                                 // answering them: written before that answer, unless the
                                 // caller is talking now (then they cut in over it).
                                 let caller_before = if activity_open { None } else { ai_turn_tx_mark.as_mut() };
-                                append_transcriptions_ordered(v_tx, &transcript_out, caller_before);
+                                if let Some(at) = append_transcriptions_ordered(v_tx, &transcript_out, caller_before) {
+                                    heard_turn.words_at(at);
+                                }
                                 let (in_tx, out_tx) = extract_transcription_snippets(v_tx);
                                 // An errand: live captions for the owner's web console.
                                 if let Some(e) = &errand {
@@ -9619,6 +9648,9 @@ pub async fn run_session(
                                                 let preview: String = stall_tx.chars().rev().take(30).collect::<Vec<_>>().into_iter().rev().collect();
                                                 stall_tx.clear();
                                                 let cut = play_head.ai_audible(Duration::ZERO);
+                                                if cut || model_generating {
+                                                    note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                                }
                                                 if cut {
                                                     play_head.request_flush();
                                                 }
@@ -10086,6 +10118,7 @@ pub async fn run_session(
                                     {
                                         barged_at_chunks = Some(audio_chunks_out);
                                         barge_ins += 1;
+                                        note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                                         play_head.request_flush();
                                         info!(
                                             "Gemini Live barge-in serial={serial} source=server n={barge_ins} — caller cut in, stop our playback"
@@ -11493,6 +11526,7 @@ pub async fn run_session(
                                             || left > Duration::from_millis(BARGE_IN_FINISH_MS)
                                         {
                                             barge_ins += 1;
+                                            note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                                             play_head.request_flush();
                                             play_head.set_generating(false);
                                             mute_model_audio = model_generating;
@@ -11592,6 +11626,7 @@ pub async fn run_session(
                             barged_at_chunks = Some(audio_chunks_out);
                             barge_ins += 1;
                             reply_clock.cut_in();
+                            note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                             play_head.request_flush();
                             play_head.set_generating(false);
                             mute_model_audio = model_generating;
@@ -11853,6 +11888,12 @@ pub async fn run_session(
             }
         }
     }
+    // The call is gone while the AI still spoke: the rest of its reply was never
+    // heard. Done before anything else, so the record reads it cut.
+    if end_reason == SessionEndReason::Cancelled {
+        note_reply_cut(&mut heard_turn, &play_head, phone_sr, true);
+    }
+    settle_reply_cut(&mut heard_turn, &transcript_out, serial, "session_end");
     // Immediate close on hangup — stops Gemini Live token burn.
     let _ = sink.send(WsMessage::Close(None)).await;
     let _ = sink.close().await;
@@ -11920,13 +11961,62 @@ fn truncate_transcript(transcript_out: &Option<Arc<std::sync::Mutex<String>>>, m
     dropped
 }
 
+/// Model audio in a server message (bytes at 24 kHz), counted without decoding it.
+fn model_audio_bytes(v: &Value) -> u64 {
+    ["/serverContent/modelTurn/parts", "/modelTurn/parts"]
+        .iter()
+        .filter_map(|p| v.pointer(p).and_then(Value::as_array))
+        .flatten()
+        .filter_map(|part| part.pointer("/inlineData/data").and_then(Value::as_str))
+        .map(crate::heard::b64_len)
+        .sum()
+}
+
+/// The AI's current reply stops playing now: how much of it was heard is
+/// noted ([`crate::heard`]). `call_gone`: the call is over, so not even what
+/// the phone still holds plays. False: no reply to cut, or it was cut already.
+fn note_reply_cut(
+    turn: &mut crate::heard::TurnHeard,
+    play_head: &DownlinkPlayHead,
+    phone_sr: u32,
+    call_gone: bool,
+) -> bool {
+    let left = play_head.speech_left(phone_sr);
+    // After a cut the phone drops its queue; what its player holds still plays.
+    let left = if call_gone { left } else { left.saturating_sub(crate::AMBIENCE_PHONE_BUFFER) };
+    let left_bytes = (left.as_millis() as u64).saturating_mul(u64::from(phone_sr.max(8_000)) * 2) / 1000;
+    turn.cut(play_head.handed_total(), left_bytes.max(play_head.queued()), phone_sr)
+}
+
+/// A reply that was cut off keeps only the words heard ([`crate::heard`]).
+fn settle_reply_cut(
+    turn: &mut crate::heard::TurnHeard,
+    transcript_out: &Option<Arc<std::sync::Mutex<String>>>,
+    serial: &str,
+    when: &str,
+) {
+    let Some((mark, share)) = turn.take() else {
+        return;
+    };
+    let Some(mut g) = transcript_out.as_ref().and_then(|b| b.lock().ok()) else {
+        return;
+    };
+    if let Some(dropped) = crate::heard::cut_ai_words(&mut g, mark, share) {
+        info!(
+            "Gemini Live AI words cut to what was heard serial={serial} heard_share={share:.2} dropped_chars={} at={when}",
+            dropped.chars().count()
+        );
+    }
+}
+
 /// How long after a turn ended the model's words are still taken as that
 /// turn's late tail (its speech-to-text can trail the audio).
 const LATE_TRANSCRIPT_TAIL: Duration = Duration::from_millis(1500);
 
-fn append_transcriptions(v: &Value, transcript_out: &Option<Arc<std::sync::Mutex<String>>>) {
+/// Returns where the AI's words of `v` start in the transcript (None: none).
+fn append_transcriptions(v: &Value, transcript_out: &Option<Arc<std::sync::Mutex<String>>>) -> Option<usize> {
     let Some(buf) = transcript_out else {
-        return;
+        return None;
     };
     let mut pieces: Vec<String> = Vec::new();
     for (path, label) in [
@@ -11950,33 +12040,40 @@ fn append_transcriptions(v: &Value, transcript_out: &Option<Arc<std::sync::Mutex
         }
     }
     if pieces.is_empty() {
-        return;
+        return None;
     }
+    let mut ai_at = None;
     if let Ok(mut g) = buf.lock() {
         for p in pieces {
+            if ai_at.is_none() && p.starts_with("接聽：") {
+                ai_at = Some(g.len());
+            }
             if !g.is_empty() {
                 g.push('\n');
             }
             g.push_str(&p);
         }
     }
+    ai_at
 }
 
 /// [append_transcriptions], with the caller's words (`對方：`) put in at
 /// `caller_before` (where the AI's current turn starts, moved on past them)
 /// instead of at the end. None, or a turn that starts the transcript: at the end.
+/// Returns where the AI's words of `v` start (None: none).
 fn append_transcriptions_ordered(
     v: &Value,
     transcript_out: &Option<Arc<std::sync::Mutex<String>>>,
     caller_before: Option<&mut usize>,
-) {
+) -> Option<usize> {
     let Some(at) = caller_before.filter(|at| **at > 0) else {
         return append_transcriptions(v, transcript_out);
     };
     let Some(buf) = transcript_out else {
-        return;
+        return None;
     };
     let (input, output) = extract_transcription_snippets(v);
+    let mut ai_at = None;
     if let Ok(mut g) = buf.lock() {
         if *at <= g.len() && g.is_char_boundary(*at) {
             for t in &input {
@@ -11990,12 +12087,16 @@ fn append_transcriptions_ordered(
             }
         }
         for t in &output {
+            if ai_at.is_none() {
+                ai_at = Some(g.len());
+            }
             if !g.is_empty() {
                 g.push('\n');
             }
             g.push_str(&format!("接聽：{t}"));
         }
     }
+    ai_at
 }
 
 #[cfg(test)]
@@ -15082,6 +15183,79 @@ mod tests {
             let p = crate::locale::words(l);
             assert!(!p.d_caller.is_empty() && !p.d_ai.is_empty() && p.d_caller != p.d_ai, "{l:?}");
         }
+    }
+
+    /// A reply the caller talked over (a call on 2026-12-03 dropped the last ~3 s
+    /// of the AI's sentence four times, yet the record showed every sentence
+    /// whole): the record keeps the words that played, says they were cut off,
+    /// keeps the caller's words, and the AI's next reply is a line of its own.
+    #[test]
+    fn a_reply_talked_over_keeps_only_what_played_in_any_language() {
+        use crate::heard::{TurnHeard, CUT_MARK};
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let cases = [
+            ("en", "Hello?", ["Hi, this is the assistant, ", "he's not available right now, ", "can I take a message for him?"], "Sorry, who?", "Sure, go ahead.", "message"),
+            ("es", "¿Diga?", ["Hola, soy la asistente, ", "ahora mismo no está disponible, ", "¿quiere dejarle un mensaje?"], "Perdón, ¿quién?", "Claro, dígame.", "mensaje"),
+            ("de", "Hallo?", ["Hallo, hier ist die Assistenz, ", "er ist gerade nicht erreichbar, ", "möchten Sie eine Nachricht hinterlassen?"], "Wie bitte?", "Gern, bitte.", "Nachricht"),
+            ("fr", "Allô ?", ["Bonjour, ici l'assistante, ", "il n'est pas disponible pour le moment, ", "voulez-vous laisser un message ?"], "Pardon, c'est qui", "Bien sûr, allez-y.", "laisser"),
+            ("ja", "もしもし", ["はい、アシスタントです。", "ただいま席を外しております。", "ご伝言を承りましょうか。"], "え、どなた？", "どうぞ。", "伝言"),
+            ("zh-TW", "喂？", ["你好，我是助理，", "他現在不方便接電話，", "需要幫你留言嗎？"], "你說誰？", "好的，請說。", "留言"),
+        ];
+        for (lang, caller, pieces, cut_in, next, gone) in cases {
+            let t = Some(Arc::new(std::sync::Mutex::new(format!("對方：{caller}"))));
+            let head = DownlinkPlayHead::new();
+            let mut turn = TurnHeard::default();
+            turn.begin(head.handed_total());
+            // Three pieces of 2 s each; the player (16 kHz) is handed all of them.
+            for p in pieces {
+                let audio = STANDARD.encode(vec![0u8; 96_000]);
+                let v = json!({"serverContent": {"modelTurn": {"parts": [{"inlineData": {"data": audio}}]}, "outputTranscription": {"text": p}}});
+                turn.model_audio(model_audio_bytes(&v));
+                head.enqueue(64_000);
+                if let Some(at) = append_transcriptions(&v, &t) {
+                    turn.words_at(at);
+                }
+            }
+            // The caller cuts in after 3 s have played: the other 3 s are dropped.
+            head.dequeue(96_000);
+            assert!(note_reply_cut(&mut turn, &head, 16_000, false), "{lang}");
+            append_transcriptions(&json!({"serverContent": {"inputTranscription": {"text": cut_in}}}), &t);
+            // The AI's next reply begins: the one before keeps what was heard.
+            settle_reply_cut(&mut turn, &t, "test", "next_reply");
+            turn.begin(head.handed_total());
+            append_transcriptions(&json!({"serverContent": {"outputTranscription": {"text": next}}}), &t);
+            let merged = merge_dialogue_fragments(&t.as_ref().unwrap().lock().unwrap());
+            let lines: Vec<&str> = merged.lines().collect();
+            assert_eq!(lines.len(), 4, "{lang}: {merged:?}");
+            assert_eq!(lines[0], format!("對方：{caller}"), "{lang}");
+            assert!(lines[1].starts_with(&format!("接聽：{}", pieces[0].trim_end().trim_end_matches([',', '，', '、']))), "{lang}: {merged:?}");
+            assert!(lines[1].ends_with(CUT_MARK) && !lines[1].contains(gone), "{lang}: {merged:?}");
+            assert_eq!(lines[2], format!("對方：{cut_in}"), "{lang}");
+            assert_eq!(lines[3], format!("接聽：{next}"), "{lang}");
+        }
+    }
+
+    /// The AI's words that come in a message are found where they start, and a
+    /// message's audio is counted without decoding it.
+    #[test]
+    fn where_the_ais_words_start_and_how_much_audio_came() {
+        let t = Some(Arc::new(std::sync::Mutex::new(String::new())));
+        let both = json!({"serverContent": {"inputTranscription": {"text": "Bonjour"}, "outputTranscription": {"text": "Oui ?"}}});
+        assert_eq!(append_transcriptions(&both, &t), Some("對方：Bonjour".len()));
+        assert_eq!(append_transcriptions(&json!({"serverContent": {"inputTranscription": {"text": "Allô"}}}), &t), None);
+        let mut mark = "對方：Bonjour".len();
+        let at = append_transcriptions_ordered(&json!({"serverContent": {"outputTranscription": {"text": "Je vous écoute."}}}), &t, Some(&mut mark));
+        assert_eq!(at, Some(t.as_ref().unwrap().lock().unwrap().len() - "\n接聽：Je vous écoute.".len()));
+        let v = json!({"serverContent": {"modelTurn": {"parts": [{"inlineData": {"data": "AAAAAAAA"}}, {"inlineData": {"data": "AAA="}}]}}});
+        assert_eq!(model_audio_bytes(&v), 8);
+        assert_eq!(model_audio_bytes(&json!({"serverContent": {"turnComplete": true}})), 0);
+    }
+
+    /// The cut mark lives through the Traditional Chinese reading form.
+    #[test]
+    fn the_cut_mark_survives_the_reading_form() {
+        let s = format!("好的，我会转告{}", crate::heard::CUT_MARK);
+        assert!(crate::zh_tw::for_reading(&s).ends_with(crate::heard::CUT_MARK));
     }
 
     #[test]
