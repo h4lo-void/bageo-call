@@ -227,7 +227,6 @@ pub struct CountryScam {
     pub signals_en: String,
     pub legit_en: String,
     pub bait_tactics: Vec<String>,
-    pub sources: Vec<String>,
 }
 
 /// A strong region-specific red-flag phrase (`weight` 1 or 2).
@@ -901,8 +900,6 @@ struct RawCountryScam {
     legit_en: String,
     #[serde(default)]
     bait_tactics: Vec<String>,
-    #[serde(default)]
-    sources: Vec<String>,
 }
 
 fn normalize_country_iso(s: &str) -> String {
@@ -1037,7 +1034,6 @@ pub fn merge_countries(db: &mut ScamDb, json: &str) -> Result<(), String> {
                 signals_en: s.signals_en,
                 legit_en: s.legit_en,
                 bait_tactics: s.bait_tactics,
-                sources: s.sources,
             });
         }
         if scams.is_empty() {

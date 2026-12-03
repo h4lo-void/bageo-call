@@ -3,7 +3,8 @@
 
 //! The scam database as the data pack holds it (tables `scam_*`, built by
 //! `bageo_packs::vpk::scams`), read back into the bundle it was built from:
-//! rows in `seq` order, every field as it was. The database is then read from
+//! rows in `seq` order, every field as it was (less the `sources` of country
+//! scams, which the pack leaves out). The database is then read from
 //! that bundle as a downloaded one is ([super::parse], [super::merge_countries]).
 
 use cretula::frozen::pack::{Frozen, RecordRef, ValueRef};

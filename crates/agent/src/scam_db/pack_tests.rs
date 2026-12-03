@@ -89,7 +89,15 @@ fn same_on<T: PartialEq + std::fmt::Debug>(inputs: &[String], f: impl Fn(&str) -
 
 #[test]
 fn the_pack_holds_the_bundle_it_was_built_from() {
-    let file = bageo_packs::parse_scams(SOURCE_GZ).unwrap();
+    let mut file = bageo_packs::parse_scams(SOURCE_GZ).unwrap();
+    // Less the sources of the country scams, which Bageo does not read.
+    let mut left_out = 0;
+    for c in file.countries["countries"].as_object_mut().unwrap().values_mut() {
+        for s in c["scams"].as_array_mut().unwrap() {
+            left_out += usize::from(s.as_object_mut().unwrap().remove("sources").is_some());
+        }
+    }
+    assert!(left_out > 0);
     assert_eq!(builtin_bundle().unwrap(), file);
     assert_eq!(builtin_scams().version, from_file().version);
     assert!(builtin_scams().version > 0);

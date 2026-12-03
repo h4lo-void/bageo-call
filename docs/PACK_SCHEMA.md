@@ -152,7 +152,8 @@ One row per prompt text: the words the models are told (`crates/agent/src/prompt
 ### Scam tables (`scam_*`)
 
 The scam database (`crates/agent/src/scam_db.rs`): the bundle `bageo-scams.json.gz` as bageo-packs
-builds it (`scams/base.json`, `scams/keywords.json`, `scams/countries/*.json`), every field kept.
+builds it (`scams/base.json`, `scams/keywords.json`, `scams/countries/*.json`), every field Bageo reads
+(only the `sources` of a country's scam, citations for the people who keep the data, are left out).
 Built by `bageo_packs::vpk::scams` from `crates/agent/data/packs/bageo-scams.json.gz`.
 
 | Table | Row id | Fields |
@@ -164,7 +165,7 @@ Built by `bageo_packs::vpk::scams` from `crates/agent/data/packs/bageo-scams.jso
 | `scam_keywords` | language (`lang`) | `seq` and the group's fields: `lang`, `match`, `words` (`[text, weight, typology]` or `[text, weight, typology, "hard"]`, in order) |
 | `scam_own_matter` | language (`lang`) | `seq` and `lang`, `phrases` |
 | `scam_number_rules` | rule `id` | `seq` and `id`, `kind`, `sim_countries`, `raw_prefixes`, `e164_prefixes`, `note` |
-| `scam_countries` | country code (`TW`) | `seq` and the country's fields: `name`, `name_local`, `iso`, `calling_code`, `languages`, `prevalence_note`, `cross_border_note`, `scams` (with `context_keywords`, `red_flag_keywords`, `bait_tactics`, ... in order) |
+| `scam_countries` | country code (`TW`) | `seq` and the country's fields: `name`, `name_local`, `iso`, `calling_code`, `languages`, `prevalence_note`, `cross_border_note`, `scams` (with `context_keywords`, `red_flag_keywords`, `bait_tactics`, ... in order; without `sources`, which Bageo does not read) |
 
 - `seq` is the item's place in its list in the bundle (from 0). The pack keeps rows by id; the program
   reads every row and puts them back in `seq` order, then reads the database exactly as from the

@@ -12,6 +12,8 @@
 //!   group's `lang`), `scam_own_matter` (`lang`), `scam_number_rules` (`id`),
 //!   `scam_countries` (the country's code, `TW`): one row per item, its fields
 //!   as in the bundle, and `seq`, its place in the bundle's list (from 0).
+//!   A country's scams leave out what Bageo does not read
+//!   ([COUNTRY_SCAM_UNREAD]).
 //!
 //! The pack keeps rows by id; a reader puts them back in `seq` order, which
 //! the database needs (keyword languages are matched in it; on a tie the
@@ -37,6 +39,11 @@ pub const SEQ: &str = "seq";
 pub const INFO_BUNDLE: &str = "bundle";
 pub const INFO_DB: &str = "db";
 pub const INFO_COUNTRIES: &str = "countries";
+
+/// Fields of a country's scam that Bageo does not read, left out of the pack:
+/// `sources` (where the facts came from, for the people who keep the data;
+/// about a tenth of the bundle).
+pub const COUNTRY_SCAM_UNREAD: &[&str] = &["sources"];
 
 /// The database's lists: its field, the table and the item field that is the row id.
 pub const DB_LISTS: [(&str, &str, &str); 4] = [
@@ -122,8 +129,15 @@ pub fn add_tables(input: &mut PackInput, b: &ScamBundle) -> Result<(), String> {
     let mut rows = Vec::with_capacity(countries.len());
     for (seq, (code, c)) in countries.iter().enumerate() {
         let here = format!("scams countries.{code}");
-        let obj = c.as_object().ok_or_else(|| format!("{here}: not an object"))?;
-        rows.push(item_row(code, seq, obj, &here)?);
+        let mut obj = c.as_object().ok_or_else(|| format!("{here}: not an object"))?.clone();
+        if let Some(Json::Array(scams)) = obj.get_mut("scams") {
+            for s in scams.iter_mut().filter_map(Json::as_object_mut) {
+                for f in COUNTRY_SCAM_UNREAD {
+                    s.remove(*f);
+                }
+            }
+        }
+        rows.push(item_row(code, seq, &obj, &here)?);
     }
     if !rows.is_empty() {
         input.add_table(COUNTRIES_TABLE, rows)?;
@@ -197,7 +211,7 @@ mod tests {
                 "number_rules": [{"id": "hidden", "kind": "hidden", "note": "n"}, {"id": "tw_plus", "kind": "prefix", "sim_countries": ["tw"], "raw_prefixes": ["+886"], "note": "n"}]
             }),
             countries: json!({"countries": {"TW": {"name": "Taiwan", "iso": "tw", "calling_code": "+886", "scams": [
-                {"id": "tw_b", "lang": "zh-TW", "red_flag_keywords": [{"text": "安全帳戶", "weight": 2, "hard": true}], "bait_tactics": ["一", "二"]},
+                {"id": "tw_b", "lang": "zh-TW", "red_flag_keywords": [{"text": "安全帳戶", "weight": 2, "hard": true}], "bait_tactics": ["一", "二"], "sources": ["https://example.org/a"]},
                 {"id": "tw_a", "lang": "zh-TW", "red_flag_keywords": []}
             ]}, "GB": {"name": "UK", "iso": "uk", "calling_code": "+44", "scams": []}}}),
         }
@@ -221,11 +235,15 @@ mod tests {
             }
         }
         let got = items(&pack, COUNTRIES_TABLE);
-        let want = b.countries["countries"].as_object().unwrap();
+        let want = without_unread(&b.countries["countries"]);
+        let want = want.as_object().unwrap();
         assert_eq!(got.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), want.keys().map(String::as_str).collect::<Vec<_>>());
         for (id, v) in &got {
             assert_eq!(v, &want[id]);
         }
+        assert!(b.countries["countries"]["TW"]["scams"][0].get("sources").is_some());
+        assert!(want["TW"]["scams"][0].get("sources").is_none(), "what Bageo does not read is left out");
+        assert_eq!(want["TW"]["scams"][0]["bait_tactics"], json!(["一", "二"]));
         let info = pack.get(INFO_TABLE, INFO_BUNDLE).unwrap().unwrap();
         assert!(matches!(info.field("version").unwrap().unwrap(), ValueRef::Int(2026120301)));
         let db = pack.get(INFO_TABLE, INFO_DB).unwrap().unwrap();
@@ -267,6 +285,19 @@ mod tests {
             assert_eq!(&got, b.db[field].as_array().unwrap(), "{table}");
         }
         let got: Map<String, Json> = items(&pack, COUNTRIES_TABLE).into_iter().collect();
-        assert_eq!(&Json::Object(got), &b.countries["countries"]);
+        assert_eq!(Json::Object(got), without_unread(&b.countries["countries"]));
+    }
+
+    /// `countries` (code → country) without the fields the pack leaves out.
+    fn without_unread(countries: &Json) -> Json {
+        let mut c = countries.clone();
+        for country in c.as_object_mut().unwrap().values_mut() {
+            for s in country["scams"].as_array_mut().unwrap() {
+                for f in COUNTRY_SCAM_UNREAD {
+                    s.as_object_mut().unwrap().remove(*f);
+                }
+            }
+        }
+        c
     }
 }
