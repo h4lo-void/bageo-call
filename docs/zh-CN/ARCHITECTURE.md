@@ -49,12 +49,13 @@ flowchart LR
 | `gemini_live.rs` | 每通电话一条 Live 连接：音频转发、回声检查、插话、挂断规则、推销检测与切换到拖延模式、连接续接，以及拨出用的模式（等对方接起、回铃音过滤、工具调用）。 |
 | `reply_latency.rs` | 量测来电者每次等了多久才听到 AI 回话，写进日志，不影响通话。 |
 | `prompts.rs`、`locale.rs` | 按语言和接听身份组装每通电话的系统提示词；每种语言要说和要听的语句。 |
-| `prompt_book.rs` | 提示词簿：给 AI 的说法以数据存放（`data/prompts/<语言>.json`），“检查更新”可以带来新版。 |
+| `core_pack.rs` | 内置数据包 `bageo-core.vpk`（cretula）：程序读取的通话说法、提示词、诈骗关键词与各地数据。编译 Bageo 时由 `data/` 里的文件建成。 |
+| `prompt_book.rs` | 提示词簿：给 AI 的说法，从内置数据包读取（由 `data/prompts/<语言>.json` 建成），“检查更新”可以带来新版。 |
 | `closing.rs` | 跨 26 种语言词表的本地挂断状态机：判断准备挂断、道别语、继续说话与兼作问候的道别词。 |
 | `scenario.rs`、`preflight.rs` | 来电场景小提示（快递、银行核对刷卡、打错电话…）与代打拨出前补问／可接受时间整理。 |
 | `place_habits.rs` | 各地各类店家在电话里常问什么（来自当地数据），给 AI 代打用。 |
 | `stall_review.rs` | 进入拖延前的复审：`gemini-flash-lite-latest` 在 3 秒内把通话判为 `scam_or_sales`、`normal`、`ivr_recording` 或 `too_early`，并说出是数据库里哪一种话术、有多确定。 |
-| `scam_db.rs` | 推销与诈骗数据库（内置 `data/packs/bageo-scams.json.gz`：话术类型、各语言关键词、号码提示）、你在 `config/scam_db.local.json` 加的内容，以及每个号码的标记。 |
+| `scam_db.rs` | 推销与诈骗数据库（从内置数据包读取，由 `data/packs/bageo-scams.json.gz` 建成：话术类型、各语言关键词、号码提示）、你在 `config/scam_db.local.json` 加的内容，以及每个号码的标记。 |
 | `appointments.rs` | 普通通话的预约工具、由它们生成的待处理事项、同意／不同意、用短信或 AI 回拨告诉对方，以及共用的拨出队列。 |
 | `urgent_call.rs`、`urgency.rs` | 多语言急事检测，以及转接来电试验用的三方通话合并（`add_call`）。 |
 | `callback.rs` | 手机的控制连接：`place_call`、`send_sms` 及其结果，发到正确的手机。 |

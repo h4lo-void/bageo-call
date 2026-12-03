@@ -68,9 +68,8 @@ pub(crate) struct CallSnap {
 }
 
 /// The scam data of a snapshot, built from the packs' scam tables and the
-/// owner's scam words file. Empty until scam data moves onto the snapshot.
-#[derive(Default)]
-pub(crate) struct ScamSet {}
+/// owner's scam words file.
+pub(crate) use crate::scam_db::ScamSet;
 
 /// The call wording of a snapshot ([crate::locales_store]): the other
 /// languages' wording of the packs merged with the language packs installed
@@ -87,7 +86,7 @@ impl CallSnap {
             builtin: crate::core_pack::builtin(),
             update: None,
             prompts: crate::prompt_book::first_overrides(),
-            scams: Arc::default(),
+            scams: crate::scam_db::first_scams(),
             locales: Arc::new(LocaleSet { table: crate::locales_store::first_table() }),
             regions: crate::packs_store::first_table(),
             generation: 0,
@@ -111,6 +110,13 @@ tokio::task_local! {
 
 /// The snapshot a call (or an operation) starting now uses to its end.
 pub(crate) fn for_this_call() -> Arc<CallSnap> {
+    // The owner's scam words file, read again when it changed.
+    crate::scam_db::refresh_local();
+    latest()
+}
+
+/// The snapshot published last.
+fn latest() -> Arc<CallSnap> {
     #[cfg(test)]
     {
         if let Some(s) = TEST_PUBLISHED.with(|t| t.borrow().clone()) {
@@ -151,7 +157,7 @@ pub(crate) fn sync_scope<R>(snap: Arc<CallSnap>, f: impl FnOnce() -> R) -> R {
 pub(crate) fn publish(change: impl FnOnce(&mut CallSnap)) -> Arc<CallSnap> {
     #[cfg(test)]
     {
-        let published = for_this_call();
+        let published = latest();
         let mut next = CallSnap::clone(&published);
         change(&mut next);
         next.generation = published.generation + 1;

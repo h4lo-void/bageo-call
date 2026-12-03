@@ -10,8 +10,9 @@
 //! Also builds the frozen data pack the program reads its word lists and
 //! prompt texts and OpenCC dictionaries from (`bageo-core.vpk`, gzip-compressed
 //! into `OUT_DIR`) out of `data/words/<module>.json`,
-//! `data/prompts/<language>.json` and `data/opencc/*.txt` (and the region
-//! data and call wording of `data/packs`, `bageo_packs::vpk::call_data`), and
+//! `data/prompts/<language>.json`, `data/opencc/*.txt` (and the region data
+//! and call wording of `data/packs`, `bageo_packs::vpk::call_data`) and the
+//! scam database `data/packs/bageo-scams.json.gz`, and
 //! `OUT_DIR/words.rs`: one reader per list, named and typed like the constant
 //! it replaces (`src/core_pack.rs`).
 
@@ -29,6 +30,9 @@ const NOTIFY_META_REL: &str = "data/i18n/notify/_meta.json";
 const WORDS_REL: &str = "data/words";
 const PROMPTS_REL: &str = "data/prompts";
 const OPENCC_REL: &str = "data/opencc";
+/// The scam database bundle (tables `scam_*`).
+#[cfg(not(test))]
+const SCAMS_REL: &str = "data/packs/bageo-scams.json.gz";
 
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
@@ -90,6 +94,9 @@ fn core_pack(dir: &Path, out_dir: &Path) {
     let mut input = vpk::core_input(&lists, &prompts, &opencc).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
     // The region data and the other languages' call wording (data/packs).
     vpk::call_data::add_tables(&mut input, &dir.join("data")).unwrap_or_else(|e| panic!("data: {e}"));
+    println!("cargo:rerun-if-changed={SCAMS_REL}");
+    let scams = vpk::scams::load(&dir.join(SCAMS_REL)).unwrap_or_else(|e| panic!("{SCAMS_REL}: {e}"));
+    vpk::scams::add_tables(&mut input, &scams).unwrap_or_else(|e| panic!("{SCAMS_REL}: {e}"));
     let pack = vpk::build(&input).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
     write_if_changed(&out_dir.join(format!("{}.gz", vpk::CORE_FILE)), &vpk::gzip(&pack));
     write_if_changed(&out_dir.join("words.rs"), code.as_bytes());

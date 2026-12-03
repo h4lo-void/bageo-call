@@ -145,7 +145,7 @@ AI 要能替你接電話，先把這幾項填好。
 }
 ```
 
-`weight` 是 1（要搭配其他字才算）或 2（單獨出現就算）；`hard` 只對不管誰要都是詐騙的話術類型有效。`typology` 要用 `crates/agent/data/scam_db.json` 裡的內建類型；放不進去的項目會跳過，並在紀錄裡寫出原因。
+`weight` 是 1（要搭配其他字才算）或 2（單獨出現就算）；`hard` 只對不管誰要都是詐騙的話術類型有效。`typology` 要用 詐騙資料（由 `crates/agent/data/packs/bageo-scams.json.gz` 建成）裡的內建類型；放不進去的項目會跳過，並在紀錄裡寫出原因。
 
 ### 關於你
 

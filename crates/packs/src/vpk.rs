@@ -30,12 +30,14 @@
 //! - The region data and the call wording of the other languages
 //!   ([call_data]: `regions`, `places`, `bubbles`, `countries`, `call_locale`,
 //!   ... and their heads in `heads`), from the agent's `data/packs`.
+//! - `scam_*`: the scam database bundle ([scams]), read from
+//!   `crates/agent/data/packs/bageo-scams.json.gz`.
 //!
-//! More tables (scam_*) are added as [PackInput] tables by the steps that
-//! move them: the built-in pack is [core_input] with each step's tables
-//! added, then [build].
+//! The built-in pack is [core_input] with each step's tables added, then
+//! [build].
 
 pub mod call_data;
+pub mod scams;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -397,8 +399,8 @@ pub fn build_core_with(words: &[WordList], prompts: &[PromptRow], opencc: &[Open
 /// What the built-in pack (bageo-core.vpk) starts from: the `words` table of
 /// `words`, the `prompts` table of `prompts` and the `opencc` table of
 /// `opencc` (none when it is empty). The agent's build script and `packs
-/// build-vpk` add the other tables to it ([call_data::add_tables]) and
-/// [build] it.
+/// build-vpk` add the other tables to it ([call_data::add_tables],
+/// [scams::add_tables]) and [build] it.
 pub fn core_input(words: &[WordList], prompts: &[PromptRow], opencc: &[OpenCcFile]) -> Result<PackInput, String> {
     let mut input = PackInput::new();
     input.add_table(WORDS_TABLE, words_rows(words))?;

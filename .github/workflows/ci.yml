@@ -45,8 +45,8 @@ jobs:
             echo "bageo-packs features for the tool are on in the program"
             exit 1
           fi
-      # The same word lists, prompt texts, OpenCC dictionaries, region data and call wording build
-      # the same data pack, byte for byte, in two clean folders.
+      # The same word lists, prompt texts, OpenCC dictionaries, region data, call wording and scam
+      # data build the same data pack, byte for byte, in two clean folders.
       - name: Build the data pack twice
         if: runner.os == 'Linux'
         run: |
@@ -57,7 +57,8 @@ jobs:
             cp -R crates/agent/data/prompts "$RUNNER_TEMP/vpk-$d/prompts"
             cp -R crates/agent/data/opencc "$RUNNER_TEMP/vpk-$d/opencc"
             cp crates/agent/data/packs/bageo-pack.json.gz crates/agent/data/packs/bageo-locales.json.gz "$RUNNER_TEMP/vpk-$d/data/packs/"
-            (cd "$RUNNER_TEMP/vpk-$d" && "$GITHUB_WORKSPACE/target/debug/packs" build-vpk --words words --prompts prompts --opencc opencc --data data --out bageo-core.vpk)
+            cp crates/agent/data/packs/bageo-scams.json.gz "$RUNNER_TEMP/vpk-$d/"
+            (cd "$RUNNER_TEMP/vpk-$d" && "$GITHUB_WORKSPACE/target/debug/packs" build-vpk --words words --prompts prompts --opencc opencc --data data --scams bageo-scams.json.gz --out bageo-core.vpk)
           done
           a=$(sha256sum "$RUNNER_TEMP/vpk-a/bageo-core.vpk" | cut -d' ' -f1)
           b=$(sha256sum "$RUNNER_TEMP/vpk-b/bageo-core.vpk" | cut -d' ' -f1)

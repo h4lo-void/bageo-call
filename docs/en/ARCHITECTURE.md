@@ -58,12 +58,13 @@ flowchart LR
 | `gemini_live.rs` | One Live session per call: audio relay, echo check, interruptions, hang-up rules, sales detection and the switch to Stall Mode, session renewal, and the outbound modes (wait for the callee, ringback filter, tool calls). |
 | `reply_latency.rs` | Measures how long the caller waits for each reply and writes it to the log; it changes nothing in the call. |
 | `prompts.rs`, `locale.rs` | The system prompt of each call, built per language and answer style; the phrases each language says and listens for. |
-| `prompt_book.rs` | The prompt book: the wording the AI is told, kept as data in `data/prompts/<language>.json`; *Check for updates* can bring a newer version. |
+| `core_pack.rs` | The built-in data pack `bageo-core.vpk` (cretula): the call wording, prompts, scam words and region data the program reads. It is built from the files in `data/` when Bageo is compiled. |
+| `prompt_book.rs` | The prompt book: the wording the AI is told, read from the built-in pack (built from `data/prompts/<language>.json`); *Check for updates* can bring a newer version. |
 | `closing.rs` | Local closing state machine across 26 language word sets: detects pre-closings, farewells, resumptions and greetings that also mean goodbye. |
 | `scenario.rs`, `preflight.rs` | Call-situation hints (courier, bank charge check, wrong number, …) and errand preflight question/ladder extraction. |
 | `place_habits.rs` | What each kind of shop usually asks on the phone in each region (from the local data), for AI errands. |
 | `stall_review.rs` | The second look before Stall Mode: `gemini-flash-lite-latest` labels the call `scam_or_sales`, `normal`, `ivr_recording` or `too_early` within 3 s, naming the kind of call from the scam database and how sure it is. |
-| `scam_db.rs` | The sales and scam database (built in as `data/packs/bageo-scams.json.gz`: kinds of call, keywords, number hints), your additions in `config/scam_db.local.json`, and the marks per number. |
+| `scam_db.rs` | The sales and scam database (read from the built-in pack, built from `data/packs/bageo-scams.json.gz`: kinds of call, keywords, number hints), your additions in `config/scam_db.local.json`, and the marks per number. |
 | `appointments.rs` | The appointment tools on normal calls, the to-do items they create, Accept / Decline, the text or AI call-back that tells the caller, and the shared outbound queue. |
 | `urgent_call.rs`, `urgency.rs` | Urgent caller detection across languages and the trial 3-way conference merge (`add_call`) for forwarded calls. |
 | `callback.rs` | The phones' control connections: `place_call`, `send_sms` and their results, routed to the right phone. |
