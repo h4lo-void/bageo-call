@@ -5,6 +5,7 @@
 name = "agent"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -62,6 +63,8 @@ getrandom = "0.2"
 # Where the AI's voice was cut off, its words are cut between letters as written
 # (Unicode grapheme clusters): never between a letter and its vowel signs or tone marks.
 unicode-segmentation = "1.12"
+# Scam keywords: one Aho-Corasick automaton per way the caller's words are read.
+cretula.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Free room on the disk before a backup's call records are restored (statvfs).

@@ -26,6 +26,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # cretula's writable store and tools stay out of the agent: only "frozen".
+      - name: Check cretula features
+        if: runner.os == 'Linux'
+        run: |
+          tree=$(cargo tree -e features -p agent --target all)
+          echo "$tree" | grep -o 'cretula feature "[a-z-]*"' | sort -u
+          echo "$tree" | grep -q 'cretula feature "frozen"' || { echo "cretula frozen feature not found"; exit 1; }
+          if echo "$tree" | grep -E 'cretula feature "(store|admin|raw|install|fault-injection|accel|build)"'; then
+            echo "cretula features other than frozen are on"
+            exit 1
+          fi
       - name: Test
         run: cargo test -p agent
       - name: Test packs

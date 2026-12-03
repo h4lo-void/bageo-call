@@ -30,6 +30,7 @@ dependencies = [
  "bytes",
  "chacha20poly1305",
  "chrono",
+ "cretula",
  "encoding_rs",
  "flate2",
  "futures-util",
@@ -368,6 +369,12 @@ checksum = "9481c1c90cbf2ac953f07c8d4a58aa3945c425b7185c9154d67a65e4230da511"
 dependencies = [
  "cfg-if",
 ]
+
+[[package]]
+name = "cretula"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d203b65c69a2b3368dd1b15d5a7b14cfc083980a0a5830274ca802287284a0b8"
 
 [[package]]
 name = "crypto-common"
