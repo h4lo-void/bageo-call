@@ -34,6 +34,7 @@ mod audio_fit;
 mod backup;
 mod backup_crypt;
 mod calendar;
+mod call_snap;
 mod callback;
 mod calls;
 mod calls_http;
@@ -42,6 +43,7 @@ mod config;
 mod console_i18n;
 mod contacts;
 mod control;
+mod core_pack;
 mod country_profile;
 mod debug_probe;
 mod dialect;
@@ -355,6 +357,8 @@ struct RingPrewarm {
     plan: CallerPlan,
     persona: bool,
     goodbye_hangup_delay_ms: u64,
+    /// The data the call reads, taken when it started ringing ([call_snap]).
+    snap: Arc<call_snap::CallSnap>,
 }
 
 impl RingPrewarmRegistry {
@@ -1309,6 +1313,10 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
     // The local data pack: an installed update is checked and loaded now, and
     // a download a crash left unfinished is cleared.
     let _ = packs_store::current();
+    // The data pack built into the program: unpacked and checked now, so one
+    // that does not open stops the start, not the first call.
+    let snap = call_snap::for_this_call();
+    info!("built-in data pack: {} bytes, publish {}", snap.builtin.len(), snap.generation);
     // The prompt texts: an installed download is checked and used from the
     // first call, and one a crash left unfinished is cleared.
     prompt_book::load_at_start();
@@ -4458,6 +4466,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     maybe_notify_voicemail(&state, &call, &vm_notified);
                                     call.note_ended(ended_by::LineEnd::PhoneSaid);
                                     let appointment_book = call.appointment_book();
+                                    let snap = call.snap();
                                     let record = state.calls.finalize(call, "ended").await;
                                     save_reject_list_notes(&state, &record);
                                     // Press-1 Gemini/TRTC: notification with full transcript (brief delay for last STT).
@@ -4470,6 +4479,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                             &record,
                                             gemini_transcript.clone(),
                                             appointment_book,
+                                            snap,
                                         );
                                     }
                                 }
@@ -5241,10 +5251,12 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                 );
                 call.note_ended(ended_by::LineEnd::ConnectionLost);
                 let appointment_book = call.appointment_book();
+                // The parked call kept its data: the summary reads that.
+                let snap = call.snap();
                 let record = store.finalize(call, "ended").await;
                 save_reject_list_notes(&notify_state, &record);
                 if should_run_ai_call_summary(trtc_ai_ended, &record.events) {
-                    spawn_ai_talk_tg_summary(&notify_state, &record, transcript, appointment_book);
+                    spawn_ai_talk_tg_summary(&notify_state, &record, transcript, appointment_book, snap);
                 }
             }
         });
@@ -7040,6 +7052,9 @@ fn start_ring_prewarm(
     rt: &RuntimeSettings,
     ring_ms: u32,
 ) -> bool {
+    // The call's data, before anything of it is read: pickup, reconnect and the
+    // summary keep this one.
+    let snap = call_snap::for_this_call();
     // `incoming` often comes before the phone has looked up the SIM: the SIM of the
     // phone's last call stands in, and the pickup checks the guess
     // (`RingPrewarmRegistry::take`).
@@ -7128,6 +7143,7 @@ fn start_ring_prewarm(
             plan,
             persona: true,
             goodbye_hangup_delay_ms,
+            snap,
         },
     );
     let registry = state.ring_prewarm.clone();
@@ -7190,6 +7206,7 @@ async fn adopt_ring_prewarm(
         persona,
         goodbye_hangup_delay_ms,
         sample_rate,
+        snap,
         ..
     } = pw;
     let _ = core.media_guard.set(media_call_guard.clone());
@@ -7220,6 +7237,8 @@ async fn adopt_ring_prewarm(
         let mut slot = active_call.lock().await;
         if let Some(c) = slot.as_mut() {
             c.share_barge_in_flag(core.barge_in.clone());
+            // The call goes on with the data it started ringing with.
+            c.adopt_snap(snap);
             c.push_event("gemini_ring_prewarm");
         }
     }
@@ -10715,11 +10734,13 @@ fn trusted_end_hint(events: &[String], scam: Option<&calls::ScamJudgement>, trus
 
 /// Press-1 hangup: Gemini live STT (+ optional Whisper AI segment) → **summary** → notification.
 /// The notification body is the summary only (not raw fragment dump). Hangup already stopped Live.
+/// `snap`: the data the call read ([call_snap]); the summary keeps it to its end.
 fn spawn_ai_talk_tg_summary(
     state: &AppState,
     record: &CallRecord,
     live_transcript: Arc<std::sync::Mutex<String>>,
     appointment_book: Option<Arc<appointments::CallAppointments>>,
+    snap: Arc<call_snap::CallSnap>,
 ) {
     let http = state.http.clone();
     let settings = state.settings.clone();
@@ -10788,6 +10809,7 @@ fn spawn_ai_talk_tg_summary(
     let call_record = record.clone();
 
     tokio::spawn(async move {
+        let _snap = snap;
         let rt = settings_store.snapshot();
         let eff = rt.effective(&settings);
         // The appointment the caller agreed to. A proposal may still be writing
@@ -12756,6 +12778,7 @@ mod ring_prewarm_tests {
             plan: plan_of(usual()),
             persona: true,
             goodbye_hangup_delay_ms: 1_000,
+            snap: call_snap::for_this_call(),
         };
         (pw, cancel)
     }
@@ -13437,6 +13460,35 @@ mod call_reattach_tests {
     fn reattach_window_is_short() {
         assert_eq!(CALL_REATTACH_WINDOW, Duration::from_secs(20));
         assert!(CALL_REATTACH_WINDOW <= INCOMING_NOTIFY_DEDUP_WINDOW);
+    }
+
+    /// Ring, pickup, reconnect, summary after the reconnect window: the call
+    /// reads the data it started ringing with, though new data was published
+    /// before each step.
+    #[tokio::test]
+    async fn a_call_keeps_its_ringing_data_to_the_summary() {
+        use crate::call_snap::{for_this_call, publish};
+        let rang = for_this_call();
+        publish(|_| {});
+        let store = temp_store().await;
+        let mut call = store
+            .start("pixel-1", "0911111111", 16000, "active")
+            .await
+            .unwrap();
+        assert!(call.snap().generation > rang.generation, "a record started now has the newer data");
+        // Pickup adopts the ring prewarm's session.
+        call.adopt_snap(rang.clone());
+        publish(|_| {});
+        let id = call.id.clone();
+        let registry = CallReattachRegistry::default();
+        registry.park("pixel-1", "0911111111", call).await;
+        publish(|_| {});
+        let back = registry.steal("pixel-1", "0911111111").await.unwrap();
+        assert!(Arc::ptr_eq(&back.snap(), &rang));
+        registry.park("pixel-1", "0911111111", back).await;
+        publish(|_| {});
+        let ended = registry.take_parked_by_id(&id).await.unwrap();
+        assert!(Arc::ptr_eq(&ended.snap(), &rang), "the summary reads the ringing data");
     }
 }
 

@@ -20,7 +20,14 @@ path = "src/lib.rs"
 name = "packs"
 path = "src/main.rs"
 
+[features]
+# The frozen data pack builder (`vpk` module, `packs build-vpk`). Off by default:
+# the agent turns it on for its build script only, never for the program.
+vpk = ["dep:cretula"]
+
 [dependencies]
+# Builds frozen packs only (plain build: no store, no install, no tools).
+cretula = { version = "=0.1.0", default-features = false, features = ["build"], optional = true }
 chrono.workspace = true
 flate2.workspace = true
 ring.workspace = true

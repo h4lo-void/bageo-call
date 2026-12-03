@@ -322,11 +322,25 @@ pub struct ActiveCall {
     scam: Option<ScamJudgement>,
     /// Who ended it and why ([`crate::ended_by`]), set as it ends.
     ended_by: Option<(&'static str, Option<&'static str>)>,
+    /// The data the call reads ([`crate::call_snap`]): taken when its record
+    /// started, or the ring prewarm's when it adopts that session; kept through
+    /// a reconnect and handed to the summary.
+    snap: Arc<crate::call_snap::CallSnap>,
 }
 
 impl ActiveCall {
     pub fn push_event(&mut self, ev: &str) {
         self.events.push(ev.to_string());
+    }
+
+    /// The data this call reads.
+    pub(crate) fn snap(&self) -> Arc<crate::call_snap::CallSnap> {
+        self.snap.clone()
+    }
+
+    /// The call goes on with the data it started ringing with (a ring prewarm's).
+    pub(crate) fn adopt_snap(&mut self, snap: Arc<crate::call_snap::CallSnap>) {
+        self.snap = snap;
     }
 
     /// Who ended the call: from how its end came (`how`) and the hangup Bageo
@@ -1622,6 +1636,7 @@ impl CallStore {
             sim_sub_id: None,
             scam: None,
             ended_by: None,
+            snap: crate::call_snap::for_this_call(),
         }
     }
 
@@ -2645,6 +2660,7 @@ mod tests {
             sim_sub_id: None,
             scam: None,
             ended_by: None,
+            snap: crate::call_snap::for_this_call(),
         }
     }
 

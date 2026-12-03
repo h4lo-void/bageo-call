@@ -6,6 +6,11 @@
 //! the short git commit (`-dirty` when the files differ from it); without git
 //! (a Docker build, a source download) the `BAGEO_BUILD_ID` environment
 //! variable; else `unknown`.
+//!
+//! Also builds the frozen data pack the program reads its word lists from
+//! (`bageo-core.vpk`, gzip-compressed into `OUT_DIR`) out of
+//! `data/words/<module>.json`, and `OUT_DIR/words.rs`: one reader per list,
+//! named and typed like the constant it replaces (`src/core_pack.rs`).
 
 use std::path::Path;
 use std::process::Command;
@@ -17,6 +22,8 @@ const MAX_LEN: usize = 32;
 
 const CONSOLE_META_REL: &str = "static/i18n/_meta.json";
 const NOTIFY_META_REL: &str = "data/i18n/notify/_meta.json";
+/// The only folder the data pack is built from.
+const WORDS_REL: &str = "data/words";
 
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
@@ -39,6 +46,9 @@ fn main() {
     let out_dir = Path::new(&out_dir);
     write_slim_meta(&dir.join(CONSOLE_META_REL), &out_dir.join("console_meta_slim.json"));
     write_slim_meta(&dir.join(NOTIFY_META_REL), &out_dir.join("notify_meta_slim.json"));
+    // (The agent's tests compile this file without the pack builder.)
+    #[cfg(not(test))]
+    core_pack(dir, out_dir);
 }
 
 fn write_slim_meta(src: &Path, dst: &Path) {
@@ -46,10 +56,352 @@ fn write_slim_meta(src: &Path, dst: &Path) {
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", src.display()));
     let slim = slim_meta_json(&raw)
         .unwrap_or_else(|e| panic!("failed to slim {}: {e}", src.display()));
-    if std::fs::read_to_string(dst).ok().as_deref() != Some(slim.as_str()) {
-        std::fs::write(dst, slim.as_bytes())
-            .unwrap_or_else(|e| panic!("failed to write {}: {e}", dst.display()));
+    write_if_changed(dst, slim.as_bytes());
+}
+
+fn write_if_changed(dst: &Path, bytes: &[u8]) {
+    if std::fs::read(dst).ok().as_deref() != Some(bytes) {
+        std::fs::write(dst, bytes).unwrap_or_else(|e| panic!("failed to write {}: {e}", dst.display()));
     }
+}
+
+/// `bageo-core.vpk.gz` and `words.rs` from `data/words` (only `<module>.json`
+/// files directly in it are read), and the test pack `words_fixture.vpk.gz`
+/// with its readers `words_fixture.rs` from [FIXTURE] (and the fixture itself,
+/// `words_fixture.json`, for the exporter's test).
+#[cfg(not(test))]
+fn core_pack(dir: &Path, out_dir: &Path) {
+    use bageo_packs::vpk;
+    let words_dir = dir.join(WORDS_REL);
+    println!("cargo:rerun-if-changed={WORDS_REL}");
+    let lists = vpk::load_words(&words_dir).unwrap_or_else(|e| panic!("{WORDS_REL}: {e}"));
+    let decls: Vec<WordDecl<'_>> = lists.iter().map(|w| WordDecl { module: &w.module, name: &w.name, ty: &w.ty, value: &w.value }).collect();
+    let code = words_rs(&decls, BUILTIN_WORD).unwrap_or_else(|e| panic!("{WORDS_REL}: {e}"));
+    let pack = vpk::build_words(&lists).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
+    write_if_changed(&out_dir.join(format!("{}.gz", vpk::CORE_FILE)), &vpk::gzip(&pack));
+    write_if_changed(&out_dir.join("words.rs"), code.as_bytes());
+
+    let fixture = vpk::parse_words_file("fixture", FIXTURE.as_bytes()).unwrap_or_else(|e| panic!("words fixture: {e}"));
+    let decls: Vec<WordDecl<'_>> = fixture.iter().map(|w| WordDecl { module: &w.module, name: &w.name, ty: &w.ty, value: &w.value }).collect();
+    let code = words_rs(&decls, FIXTURE_WORD).unwrap_or_else(|e| panic!("words fixture: {e}"));
+    let pack = vpk::build_words(&fixture).unwrap_or_else(|e| panic!("words fixture: {e}"));
+    write_if_changed(&out_dir.join("words_fixture.vpk.gz"), &vpk::gzip(&pack));
+    write_if_changed(&out_dir.join("words_fixture.rs"), code.as_bytes());
+    write_if_changed(&out_dir.join("words_fixture.json"), FIXTURE.as_bytes());
+}
+
+/// How a generated reader gets its list's value from the built-in pack.
+const BUILTIN_WORD: &str = "crate::core_pack::read::word(K)";
+/// ... and from the test pack.
+const FIXTURE_WORD: &str = "crate::core_pack::tests::fixture_word(K)";
+
+/// One list of every shape the readers support, for the agent's tests
+/// (`core_pack::tests`): each must read back equal to its constant there.
+const FIXTURE: &str = r#"{
+  "ARRAY": {"type": "[&str; 3]", "value": [" a ", "", "b"]},
+  "CHARS": {"type": "&[char]", "value": ["掰", "é", "ไ"]},
+  "NESTED": {"type": "&[&[&str]]", "value": [["x", "x"], [], ["שלום"]]},
+  "NUMBERS": {"type": "&[(i32, u8, f32, f64, bool)]", "value": [[-7, 255, 0.5, 1e-3, true], [0, 0, -2.25, 12, false]]},
+  "PAIRS": {"type": "&[(&str, &[&str])]", "value": [["zh", ["掰掰", "拜拜"]], ["id", []]]},
+  "TRIPLES": {"type": "&[(&str, &str, usize)]", "value": [["a", "b", 3]]},
+  "TUPLE": {"type": "(&str, u16)", "value": ["one", 1]},
+  "WORDS": {"type": "&[&str]", "value": ["sampai jumpa", " x", "x ", "x"]},
+  "CUES": {"type": "&[bageo_agent::core_pack::tests::shapes::Cue]", "value": [
+    {"langs": ["zh-TW", "zh-CN"], "note": null, "side": "caller", "weight": 3, "word": "掰掰"},
+    {"langs": [], "note": "only after thanks", "side": "ai", "weight": 0, "word": " bye "}
+  ]},
+  "ONE_CUE": {"type": "&bageo_agent::core_pack::tests::shapes::Cue", "value":
+    {"langs": ["he"], "note": null, "side": "caller", "weight": 1, "word": "להתראות"}
+  },
+  "SIDES": {"type": "&[(bageo_agent::core_pack::tests::shapes::Side, &str)]", "value": [["ai", "x"], ["caller", "y"]]},
+  "MAYBE": {"type": "&[core::option::Option<&str>]", "value": ["a", null]},
+  "LANGS": {"type": "&[(bageo_agent::locale::Lang, &[&str])]", "value": [["zh-TW", ["掰掰"]], ["it", ["ciao"]], ["fil", []]]}
+}
+"#;
+
+/// One word list, as build.rs turns it into a reader.
+struct WordDecl<'a> {
+    module: &'a str,
+    name: &'a str,
+    ty: &'a str,
+    value: &'a Value,
+}
+
+/// The Rust types a word list may have (what `std::any::type_name` writes
+/// for the constants: `&[&str]`, `&[(&str, &[&str])]`, `[&str; 4]`,
+/// `&[bageo_agent::closing::Cue]`, ...).
+#[derive(Debug, Clone, PartialEq)]
+enum Ty {
+    Str,
+    Char,
+    Bool,
+    Int(&'static str),
+    Float(&'static str),
+    Slice(Box<Ty>),
+    Array(Box<Ty>, usize),
+    Tuple(Vec<Ty>),
+    Option(Box<Ty>),
+    /// `&'static T` of a type of the agent.
+    Ref(Box<Ty>),
+    /// A struct or enum of the agent, by path (`crate::closing::Cue`): its
+    /// module reads it (`impl crate::core_pack::FromWord`).
+    Custom(String),
+}
+
+/// The crate's own name as `type_name` writes it, and how the code names it.
+const CRATE_NAME: &str = "bageo_agent";
+
+const INTS: [&str; 12] = ["u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize"];
+
+fn parse_ty(s: &str) -> Result<Ty, String> {
+    let mut p = TyParser { rest: s };
+    let t = p.ty()?;
+    if !p.rest.trim().is_empty() {
+        return Err(format!("type {s:?}: unexpected {:?}", p.rest.trim()));
+    }
+    Ok(t)
+}
+
+struct TyParser<'a> {
+    rest: &'a str,
+}
+
+impl TyParser<'_> {
+    fn eat(&mut self, tok: &str) -> bool {
+        match self.rest.trim_start().strip_prefix(tok) {
+            Some(r) => {
+                self.rest = r;
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn expect(&mut self, tok: &str) -> Result<(), String> {
+        if self.eat(tok) {
+            Ok(())
+        } else {
+            Err(format!("expected {tok:?} at {:?}", self.rest.trim_start()))
+        }
+    }
+
+    fn word(&mut self) -> &str {
+        let r = self.rest.trim_start();
+        let n = r.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+        let (w, rest) = r.split_at(n);
+        self.rest = rest;
+        w
+    }
+
+    /// A path: `a::b::C`, or one word.
+    fn path(&mut self) -> String {
+        let mut p = self.word().to_string();
+        while !p.is_empty() && self.rest.starts_with("::") {
+            self.rest = &self.rest[2..];
+            p.push_str("::");
+            p.push_str(self.word());
+        }
+        p
+    }
+
+    fn ty(&mut self) -> Result<Ty, String> {
+        if self.eat("&") {
+            self.eat("'static");
+            if self.eat("[") {
+                let t = self.ty()?;
+                self.expect("]")?;
+                return Ok(Ty::Slice(Box::new(t)));
+            }
+            let p = self.path();
+            if p == "str" {
+                return Ok(Ty::Str);
+            }
+            return match custom(&p) {
+                Ok(t) => Ok(Ty::Ref(Box::new(t))),
+                Err(e) => Err(format!("unsupported type &{p}: {e}")),
+            };
+        }
+        if self.eat("[") {
+            let t = self.ty()?;
+            self.expect(";")?;
+            let n = self.word().parse::<usize>().map_err(|_| "array length is not a number".to_string())?;
+            self.expect("]")?;
+            return Ok(Ty::Array(Box::new(t), n));
+        }
+        if self.eat("(") {
+            let mut items = Vec::new();
+            while !self.eat(")") {
+                items.push(self.ty()?);
+                if !self.eat(",") {
+                    self.expect(")")?;
+                    break;
+                }
+            }
+            if items.is_empty() {
+                return Err("the empty tuple holds no words".into());
+            }
+            return Ok(Ty::Tuple(items));
+        }
+        let w = self.path();
+        if let Some(i) = INTS.iter().find(|i| **i == w) {
+            return Ok(Ty::Int(i));
+        }
+        match w.as_str() {
+            "char" => Ok(Ty::Char),
+            "bool" => Ok(Ty::Bool),
+            "f32" => Ok(Ty::Float("f32")),
+            "f64" => Ok(Ty::Float("f64")),
+            "" => Err(format!("expected a type at {:?}", self.rest.trim_start())),
+            "Option" | "core::option::Option" | "std::option::Option" => {
+                self.expect("<")?;
+                let t = self.ty()?;
+                self.expect(">")?;
+                Ok(Ty::Option(Box::new(t)))
+            }
+            p => custom(p),
+        }
+    }
+}
+
+/// A type of the agent by its path (`bageo_agent::m::T` as `type_name`
+/// writes it, or `crate::m::T`), as the generated code names it.
+fn custom(path: &str) -> Result<Ty, String> {
+    let rest = path
+        .strip_prefix(CRATE_NAME)
+        .or_else(|| path.strip_prefix("crate"))
+        .and_then(|r| r.strip_prefix("::"))
+        .ok_or_else(|| format!("unsupported type {path} (a type of the agent is written with its path: crate::<module>::<Type>)"))?;
+    let segs: Vec<&str> = rest.split("::").collect();
+    let ok = segs.iter().all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        && segs.last().is_some_and(|s| s.as_bytes()[0].is_ascii_uppercase());
+    if !ok {
+        return Err(format!("unsupported type {path}"));
+    }
+    Ok(Ty::Custom(format!("crate::{rest}")))
+}
+
+fn rust_ty(t: &Ty) -> String {
+    match t {
+        Ty::Str => "&'static str".into(),
+        Ty::Char => "char".into(),
+        Ty::Bool => "bool".into(),
+        Ty::Int(n) | Ty::Float(n) => (*n).into(),
+        Ty::Slice(t) => format!("&'static [{}]", rust_ty(t)),
+        Ty::Array(t, n) => format!("[{}; {n}]", rust_ty(t)),
+        Ty::Tuple(ts) if ts.len() == 1 => format!("({},)", rust_ty(&ts[0])),
+        Ty::Tuple(ts) => format!("({})", ts.iter().map(rust_ty).collect::<Vec<_>>().join(", ")),
+        Ty::Option(t) => format!("Option<{}>", rust_ty(t)),
+        Ty::Ref(t) => format!("&'static {}", rust_ty(t)),
+        Ty::Custom(p) => p.clone(),
+    }
+}
+
+/// The lowest and highest value of an integer type a word list can hold
+/// (cretula keeps integers as i64).
+fn int_range(n: &str) -> (i128, i128) {
+    match n {
+        "u8" => (0, u8::MAX.into()),
+        "u16" => (0, u16::MAX.into()),
+        "u32" => (0, u32::MAX.into()),
+        "i8" => (i8::MIN.into(), i8::MAX.into()),
+        "i16" => (i16::MIN.into(), i16::MAX.into()),
+        "i32" => (i32::MIN.into(), i32::MAX.into()),
+        "u64" | "u128" | "usize" => (0, i64::MAX.into()),
+        _ => (i64::MIN.into(), i64::MAX.into()),
+    }
+}
+
+/// `v` has the shape of `t`. `at` names the place for the message.
+fn check_value(v: &Value, t: &Ty, at: &str) -> Result<(), String> {
+    let bad = |what: &str| Err(format!("{at}: {what}"));
+    match t {
+        Ty::Str if v.is_string() => Ok(()),
+        Ty::Str => bad("not text"),
+        Ty::Char if v.as_str().is_some_and(|s| s.chars().count() == 1) => Ok(()),
+        Ty::Char => bad("not one character"),
+        Ty::Bool if v.is_boolean() => Ok(()),
+        Ty::Bool => bad("not true or false"),
+        Ty::Int(n) => {
+            let (lo, hi) = int_range(n);
+            match v.as_i64() {
+                Some(i) if (lo..=hi).contains(&i128::from(i)) => Ok(()),
+                _ => bad(&format!("not an {n}")),
+            }
+        }
+        Ty::Float(_) if v.is_number() => Ok(()),
+        Ty::Float(n) => bad(&format!("not an {n}")),
+        Ty::Slice(t) => match v.as_array() {
+            Some(items) => items.iter().enumerate().try_for_each(|(i, x)| check_value(x, t, &format!("{at}[{i}]"))),
+            None => bad("not a list"),
+        },
+        Ty::Array(t, n) => match v.as_array() {
+            Some(items) if items.len() == *n => items.iter().enumerate().try_for_each(|(i, x)| check_value(x, t, &format!("{at}[{i}]"))),
+            _ => bad(&format!("not a list of {n}")),
+        },
+        Ty::Tuple(ts) => match v.as_array() {
+            Some(items) if items.len() == ts.len() => items.iter().zip(ts).enumerate().try_for_each(|(i, (x, t))| check_value(x, t, &format!("{at}.{i}"))),
+            _ => bad(&format!("not a list of {}", ts.len())),
+        },
+        Ty::Option(_) if v.is_null() => Ok(()),
+        Ty::Option(t) | Ty::Ref(t) => check_value(v, t, at),
+        // The type's own reader checks the rest when the tests read every list.
+        Ty::Custom(_) if v.is_object() || v.is_array() || v.is_string() => Ok(()),
+        Ty::Custom(p) => bad(&format!("not a {p} (an object, a list or a name)")),
+    }
+}
+
+fn is_ident(s: &str, upper: bool) -> bool {
+    let first_ok = |b: u8| if upper { b.is_ascii_uppercase() } else { b.is_ascii_lowercase() };
+    s.bytes().next().is_some_and(first_ok)
+        && s.bytes().all(|b| b.is_ascii_digit() || b == b'_' || if upper { b.is_ascii_uppercase() } else { b.is_ascii_lowercase() })
+}
+
+/// The readers of `decls`: a module per source module, a `LazyLock` per list
+/// with the list's name and type, reading `word` (an expression of the key
+/// `K`). Tests get `KEYS` and `read_all`.
+fn words_rs(decls: &[WordDecl<'_>], word: &str) -> Result<String, String> {
+    use std::fmt::Write as _;
+    let mut sorted: Vec<&WordDecl<'_>> = decls.iter().collect();
+    sorted.sort_by(|a, b| (a.module, a.name).cmp(&(b.module, b.name)));
+    let mut out = String::from("// Generated by build.rs from data/words/*.json. Do not edit.\n");
+    let mut keys = Vec::new();
+    let mut open: Option<&str> = None;
+    for d in &sorted {
+        if !is_ident(d.module, false) || !is_ident(d.name, true) {
+            return Err(format!("{}/{}: not a module and constant name", d.module, d.name));
+        }
+        let key = format!("{}/{}", d.module, d.name);
+        if keys.contains(&key) {
+            return Err(format!("{key}: listed twice"));
+        }
+        let t = parse_ty(d.ty).map_err(|e| format!("{key}: {e}"))?;
+        check_value(d.value, &t, &key)?;
+        if open != Some(d.module) {
+            if open.is_some() {
+                out.push_str("}\n");
+            }
+            let _ = writeln!(out, "pub(crate) mod {} {{", d.module);
+            open = Some(d.module);
+        }
+        let _ = writeln!(out, "    /// `{key}` of the data pack (data/words/{}.json).", d.module);
+        let _ = writeln!(out, "    #[allow(clippy::type_complexity)]");
+        let _ = writeln!(out, "    pub(crate) static {}: ::std::sync::LazyLock<{}> = ::std::sync::LazyLock::new(|| {{", d.name, rust_ty(&t));
+        let _ = writeln!(out, "        const K: &str = \"{key}\";");
+        let _ = writeln!(out, "        <{} as crate::core_pack::FromWord>::from_word({word}, K)", rust_ty(&t));
+        let _ = writeln!(out, "    }});");
+        keys.push(key);
+    }
+    if open.is_some() {
+        out.push_str("}\n");
+    }
+    out.push_str("/// Every word list of the pack.\n#[cfg(test)]\npub(crate) const KEYS: &[&str] = &[");
+    out.push_str(&keys.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", "));
+    out.push_str("];\n/// Reads every word list once (one that does not read panics).\n#[cfg(test)]\npub(crate) fn read_all() {\n");
+    for k in &keys {
+        let _ = writeln!(out, "    ::std::sync::LazyLock::force(&{});", k.replace('/', "::"));
+    }
+    out.push_str("}\n");
+    Ok(out)
 }
 
 /// Strip translator-only fields (`where`, `who`) from a `_meta.json` file,
@@ -241,5 +593,119 @@ mod tests {
         assert!(slim_meta_json("[]").is_err());
         assert!(slim_meta_json(r#"{"k": 123}"#).is_err());
         assert!(slim_meta_json(r#"{"k": {"placeholders": "bad"}}"#).is_err());
+    }
+
+    /// `(module, name, type, value)` of each list in a words file.
+    fn lists_of(module: &str, json: &str) -> Vec<(String, String, String, Value)> {
+        let root: Value = serde_json::from_str(json).unwrap();
+        root.as_object()
+            .unwrap()
+            .iter()
+            .map(|(name, e)| (module.to_string(), name.clone(), e["type"].as_str().unwrap().to_string(), e["value"].clone()))
+            .collect()
+    }
+
+    fn decls(lists: &[(String, String, String, Value)]) -> Vec<WordDecl<'_>> {
+        lists.iter().map(|(m, n, t, v)| WordDecl { module: m, name: n, ty: t, value: v }).collect()
+    }
+
+    #[test]
+    fn the_types_the_exporter_writes_are_read() {
+        use Ty::*;
+        let slice = |t: Ty| Slice(Box::new(t));
+        assert_eq!(parse_ty(std::any::type_name::<&[&str]>()).unwrap(), slice(Str));
+        assert_eq!(parse_ty(std::any::type_name::<&[(&str, &[&str])]>()).unwrap(), slice(Tuple(vec![Str, slice(Str)])));
+        assert_eq!(parse_ty(std::any::type_name::<[&str; 4]>()).unwrap(), Array(Box::new(Str), 4));
+        assert_eq!(parse_ty(std::any::type_name::<&[(char, u8, f32, bool)]>()).unwrap(), slice(Tuple(vec![Char, Int("u8"), Float("f32"), Bool])));
+        assert_eq!(parse_ty("&'static [&'static str]").unwrap(), slice(Str));
+        assert_eq!(parse_ty("(&str,)").unwrap(), Tuple(vec![Str]));
+        for bad in ["&[Cue]", "Vec<&str>", "()", "&[&str", "&[&str]]", "[&str; n]", "&String", ""] {
+            assert!(parse_ty(bad).is_err(), "{bad}");
+        }
+        assert_eq!(rust_ty(&parse_ty("&[(&str, &[&str])]").unwrap()), "&'static [(&'static str, &'static [&'static str])]");
+        assert_eq!(rust_ty(&parse_ty("(&str,)").unwrap()), "(&'static str,)");
+        assert_eq!(rust_ty(&parse_ty("[u8; 2]").unwrap()), "[u8; 2]");
+    }
+
+    #[test]
+    fn types_of_the_agent_are_read_by_their_path() {
+        use Ty::*;
+        let custom = |p: &str| Custom(p.to_string());
+        assert_eq!(parse_ty("&[bageo_agent::closing::Cue]").unwrap(), Slice(Box::new(custom("crate::closing::Cue"))));
+        assert_eq!(parse_ty("&[crate::closing::Cue]").unwrap(), Slice(Box::new(custom("crate::closing::Cue"))));
+        assert_eq!(parse_ty("&bageo_agent::urgency::Cues").unwrap(), Ref(Box::new(custom("crate::urgency::Cues"))));
+        assert_eq!(
+            parse_ty("&[(bageo_agent::locale::Lang, &[&str])]").unwrap(),
+            Slice(Box::new(Tuple(vec![custom("crate::locale::Lang"), Slice(Box::new(Str))])))
+        );
+        assert_eq!(parse_ty("&[core::option::Option<&str>]").unwrap(), Slice(Box::new(Option(Box::new(Str)))));
+        assert_eq!(rust_ty(&parse_ty("&[(bageo_agent::locale::Lang, Option<u8>)]").unwrap()), "&'static [(crate::locale::Lang, Option<u8>)]");
+        assert_eq!(rust_ty(&parse_ty("&bageo_agent::urgency::Cues").unwrap()), "&'static crate::urgency::Cues");
+        for bad in ["&[Cue]", "&[other::m::Cue]", "&[crate::m::cue]", "&[crate::]", "Option<&str", "&[crate::m::Cue<u8>]"] {
+            assert!(parse_ty(bad).is_err(), "{bad}");
+        }
+        let check = |ty: &str, v: Value| check_value(&v, &parse_ty(ty).unwrap(), "m/A");
+        assert!(check("&[crate::m::Cue]", serde_json::json!([{"word": "x"}, ["a", 1], "Caller"])).is_ok());
+        assert!(check("&[crate::m::Cue]", serde_json::json!([3])).unwrap_err().contains("m/A[0]"));
+        assert!(check("&[Option<u8>]", serde_json::json!([null, 3])).is_ok());
+        assert!(check("&[Option<u8>]", serde_json::json!(["x"])).is_err());
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_shape_stops_the_build() {
+        let check = |ty: &str, v: Value| check_value(&v, &parse_ty(ty).unwrap(), "m/A");
+        assert!(check("&[&str]", serde_json::json!(["a", "b"])).is_ok());
+        assert!(check("&[&str]", serde_json::json!(["a", 1])).unwrap_err().contains("m/A[1]"));
+        assert!(check("&[&str]", serde_json::json!("a")).is_err());
+        assert!(check("[&str; 2]", serde_json::json!(["a"])).is_err());
+        assert!(check("&[(&str, u8)]", serde_json::json!([["a", 300]])).unwrap_err().contains("m/A[0].1"));
+        assert!(check("&[(&str, u8)]", serde_json::json!([["a", 3, 4]])).is_err());
+        assert!(check("&[char]", serde_json::json!(["ab"])).is_err());
+        assert!(check("&[u64]", serde_json::json!([u64::MAX])).is_err());
+        assert!(check("&[f32]", serde_json::json!([1, 2.5])).is_ok());
+    }
+
+    #[test]
+    fn readers_are_named_and_typed_like_the_constants() {
+        let lists = lists_of("fixture", FIXTURE);
+        let code = words_rs(&decls(&lists), FIXTURE_WORD).unwrap();
+        assert!(code.contains("pub(crate) mod fixture {"), "{code}");
+        assert!(code.contains(
+            "pub(crate) static PAIRS: ::std::sync::LazyLock<&'static [(&'static str, &'static [&'static str])]> = ::std::sync::LazyLock::new(|| {"
+        ));
+        assert!(code.contains("const K: &str = \"fixture/PAIRS\";"));
+        assert!(code.contains("pub(crate) static ARRAY: ::std::sync::LazyLock<[&'static str; 3]>"));
+        assert!(code.contains("::std::sync::LazyLock::force(&fixture::WORDS);"));
+        assert!(code.contains(
+            "<&'static [crate::core_pack::tests::shapes::Cue] as crate::core_pack::FromWord>::from_word(crate::core_pack::tests::fixture_word(K), K)"
+        ));
+        // The same lists in another order make the same code.
+        let mut rev = lists.clone();
+        rev.reverse();
+        assert_eq!(words_rs(&decls(&rev), FIXTURE_WORD).unwrap(), code);
+        let mut twice = lists.clone();
+        twice.push(lists[0].clone());
+        assert!(words_rs(&decls(&twice), FIXTURE_WORD).unwrap_err().contains("twice"));
+        let mut bad = lists_of("Fixture", r#"{"A": {"type": "&[&str]", "value": []}}"#);
+        assert!(words_rs(&decls(&bad), FIXTURE_WORD).is_err());
+        bad[0].0 = "fixture".into();
+        bad[0].2 = "&[Cue]".into();
+        assert!(words_rs(&decls(&bad), FIXTURE_WORD).unwrap_err().contains("fixture/A"));
+    }
+
+    #[test]
+    fn every_words_file_of_the_agent_makes_readers() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(WORDS_REL);
+        let mut lists = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let Some(module) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else { continue };
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.starts_with('\u{feff}') && !text.contains('\r'), "{module}: UTF-8 without BOM, LF");
+            lists.extend(lists_of(module, &text));
+        }
+        assert!(!lists.is_empty());
+        let code = words_rs(&decls(&lists), BUILTIN_WORD).unwrap();
+        assert!(code.contains("crate::core_pack::read::word(K)"));
     }
 }

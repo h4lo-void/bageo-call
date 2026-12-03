@@ -72,3 +72,6 @@ libc = "0.2"
 
 [build-dependencies]
 serde_json.workspace = true
+# Builds the frozen data pack (data/words) for build.rs only; the program reads
+# it with cretula's "frozen" alone (resolver 2 keeps the two apart).
+bageo-packs = { path = "../packs", features = ["vpk"] }
