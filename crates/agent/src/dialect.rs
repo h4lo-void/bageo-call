@@ -12,30 +12,16 @@
 
 /// Words of Hokkien alone (its grammar and core words), as speech-to-text
 /// writes them (in Traditional script: see [marker_hits]).
-const HOKKIEN: &[&str] = &[
-    "佇咧", "啥物", "按怎", "無要緊", "毋是", "毋免", "毋知", "袂", "恁", "阮", "汝", "遐", "攏",
-    "閣", "厝", "明仔載", "下晡", "足感謝", "免客氣", "免煩惱", "按呢", "阿捏", "食飽", "好勢", "敢有", "有影",
-    "真濟", "今嘛", "這馬", "佮", "今暗", "暗時", "阮兜", "恁兜", "食飽未", "呷飽未", "食飯未", "好料",
-    "共你講", "共我講", "共恁講",
-    // As speech-to-text writes them in Mandarin letters (「汝吃飽未？」「有空才吼我知」).
-    "吃飽未", "吃飯未", "予我知", "互我知", "吼我知",
-    // 「知影」「啥米」「無閒」, and 「按呢」「食飯」 as speech-to-text also writes them.
-    "知影", "安捏", "啥米", "無閒", "甲飯", "呷飯",
-];
+use crate::core_pack::words::dialect::HOKKIEN;
 
-const HAKKA: &[&str] = &[
-    "屋下", "仰般", "承蒙", "麼个", "𠊎", "佢兜", "毋使", "恁仔細", "食飯吂", "吂", "這兜", "該兜", "樣般", "做麼",
-    "恁靚", "毋會", "今晡日",
-];
+use crate::core_pack::words::dialect::HAKKA;
 
 /// Passive Cantonese markers (STT only; never spoken or switched to).
-const CANTONESE: &[&str] = &[
-    "唔該", "係咪", "點解", "邊度", "邊個", "咁樣", "冇問題", "唔係", "唔知", "收線", "得閒",
-];
+use crate::core_pack::words::dialect::CANTONESE;
 
 /// Hokkien words everyone mixes into Mandarin (「歹勢」「阿嬤」 in Taiwan):
 /// everyday speech, never a sign of the dialect.
-const LOANS: &[&str] = &["歹勢", "阿嬤"];
+use crate::core_pack::words::dialect::LOANS;
 
 /// A question ending on 「無」 (「你佇咧無？」「今暗愛來食飯無？」「好無？」): Hokkien
 /// (and Hakka) asks so, Mandarin does not (「有無」「毫無」 are left out).
@@ -56,7 +42,7 @@ fn bo_question(text: &str) -> bool {
 /// 「来阮兜…好无？」): read in Traditional.
 fn marker_hits(markers: &[&str], text: &str) -> usize {
     let mut t = crate::zh_tw::norm(text);
-    for l in LOANS {
+    for l in *LOANS {
         t = t.replace(&crate::zh_tw::norm(l), "");
     }
     let mut seen: Vec<String> = Vec::new();
@@ -72,12 +58,64 @@ fn marker_hits(markers: &[&str], text: &str) -> usize {
 /// The caller's words show Taiwanese / Hokkien, Hakka, or Cantonese markers
 /// (one own word or a 「無」 question is enough; loans like 「歹勢」 are not).
 pub fn hokkien_or_hakka_words(text: &str) -> bool {
-    marker_hits(HOKKIEN, text) > 0 || marker_hits(HAKKA, text) > 0 || marker_hits(CANTONESE, text) > 0
+    marker_hits(*HOKKIEN, text) > 0 || marker_hits(*HAKKA, text) > 0 || marker_hits(*CANTONESE, text) > 0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod kept {
+        pub(super) const HOKKIEN: &[&str] = &[
+            "佇咧", "啥物", "按怎", "無要緊", "毋是", "毋免", "毋知", "袂", "恁", "阮", "汝", "遐", "攏",
+            "閣", "厝", "明仔載", "下晡", "足感謝", "免客氣", "免煩惱", "按呢", "阿捏", "食飽", "好勢", "敢有", "有影",
+            "真濟", "今嘛", "這馬", "佮", "今暗", "暗時", "阮兜", "恁兜", "食飽未", "呷飽未", "食飯未", "好料",
+            "共你講", "共我講", "共恁講",
+            // As speech-to-text writes them in Mandarin letters (「汝吃飽未？」「有空才吼我知」).
+            "吃飽未", "吃飯未", "予我知", "互我知", "吼我知",
+            // 「知影」「啥米」「無閒」, and 「按呢」「食飯」 as speech-to-text also writes them.
+            "知影", "安捏", "啥米", "無閒", "甲飯", "呷飯",
+        ];
+        pub(super) const HAKKA: &[&str] = &[
+            "屋下", "仰般", "承蒙", "麼个", "𠊎", "佢兜", "毋使", "恁仔細", "食飯吂", "吂", "這兜", "該兜", "樣般", "做麼",
+            "恁靚", "毋會", "今晡日",
+        ];
+        pub(super) const CANTONESE: &[&str] = &[
+            "唔該", "係咪", "點解", "邊度", "邊個", "咁樣", "冇問題", "唔係", "唔知", "收線", "得閒",
+        ];
+        pub(super) const LOANS: &[&str] = &["歹勢", "阿嬤"];
+    }
+
+    fn same_strs(got: &[&str], old: &[&str]) {
+        assert_eq!(got.len(), old.len());
+        for (n, o) in got.iter().zip(old) {
+            assert_eq!(n.as_bytes(), o.as_bytes());
+        }
+    }
+    /// The pack reads the same bytes as the constants it replaced, kept here.
+    #[test]
+    fn the_pack_reads_the_old_word_lists() {
+        same_strs(*HOKKIEN, kept::HOKKIEN);
+        same_strs(*HAKKA, kept::HAKKA);
+        same_strs(*CANTONESE, kept::CANTONESE);
+        same_strs(*LOANS, kept::LOANS);
+        let bytes = std::fs::read(crate::core_pack::export::words_dir().join("dialect.json")).unwrap();
+        assert!(!bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "no byte-order mark");
+        assert!(!bytes.contains(&b'\r'), "lf line ends");
+        let file = String::from_utf8(bytes).unwrap();
+        assert!(file.ends_with('\n'));
+        let lists: std::collections::BTreeMap<String, serde_json::Value> =
+            serde_json::from_str(&file).unwrap();
+        let mut expect = std::collections::BTreeMap::new();
+        expect.insert("HOKKIEN".to_string(), crate::core_pack::export::entry(&kept::HOKKIEN));
+        expect.insert("HAKKA".to_string(), crate::core_pack::export::entry(&kept::HAKKA));
+        expect.insert("CANTONESE".to_string(), crate::core_pack::export::entry(&kept::CANTONESE));
+        expect.insert("LOANS".to_string(), crate::core_pack::export::entry(&kept::LOANS));
+        assert_eq!(lists.len(), expect.len());
+        for (k, v) in &expect {
+            assert_eq!(&lists[k], v, "{k}");
+        }
+        assert_eq!(crate::core_pack::export::render(&expect), file);
+    }
 
     #[test]
     fn hokkien_words_through_speech_to_text() {
