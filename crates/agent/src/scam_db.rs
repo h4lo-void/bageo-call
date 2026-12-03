@@ -1372,6 +1372,16 @@ pub(crate) fn use_changed_builtin_for_test(version: u64, change: impl FnOnce(&mu
     set_official(Box::leak(Box::new(s)));
 }
 
+/// Publishes `text` as the owner's file (`None`: no file) on this test's
+/// thread, as a change to the file read when the next call starts would.
+#[cfg(test)]
+pub(crate) fn use_owner_file_for_test(text: Option<&str>) {
+    with_local_file(|lf| {
+        lf.text = text.map(Arc::from);
+        publish_scams(None, lf);
+    });
+}
+
 /// Deletes the installed download; the next call reads the built-in database.
 pub fn restore_builtin() -> std::io::Result<()> {
     let _guard = SCAM_INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());

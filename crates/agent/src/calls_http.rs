@@ -648,16 +648,31 @@ async fn call_scam_feedback(
     if !task_id_safe(&id) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_id", "invalid call id");
     }
-    let (verdict, typology) = match parse_scam_feedback_body(&body) {
-        Ok(x) => x,
-        Err(code) => {
-            return api_error(StatusCode::BAD_REQUEST, code, "the body must be {\"verdict\": \"scam\" | \"sales\" | \"safe\"} with an optional known \"typology\"")
-        }
-    };
-    match apply_scam_feedback(&state.store, crate::scam_db::numbers(), &id, verdict, &typology).await {
+    // One request reads one snapshot of the scam data, taken here.
+    match scam_feedback_with(crate::call_snap::for_this_call(), &state.store, crate::scam_db::numbers(), &id, &body).await {
         Ok(v) => Json(v).into_response(),
+        Err((StatusCode::BAD_REQUEST, code)) => {
+            api_error(StatusCode::BAD_REQUEST, code, "the body must be {\"verdict\": \"scam\" | \"sales\" | \"safe\"} with an optional known \"typology\"")
+        }
         Err((status, code)) => api_error(status, code, "call not found"),
     }
+}
+
+/// The owner's mark of `body` for call `id` ([parse_scam_feedback_body],
+/// [apply_scam_feedback]), reading the scam data of `snap` throughout.
+/// Err: (status, code); 400 for a body that does not read.
+async fn scam_feedback_with(
+    snap: std::sync::Arc<crate::call_snap::CallSnap>,
+    store: &CallStore,
+    book: &crate::scam_db::NumberBook,
+    id: &str,
+    body: &[u8],
+) -> Result<Value, (StatusCode, &'static str)> {
+    crate::call_snap::scope(snap, async move {
+        let (verdict, typology) = parse_scam_feedback_body(body).map_err(|code| (StatusCode::BAD_REQUEST, code))?;
+        apply_scam_feedback(store, book, id, verdict, &typology).await
+    })
+    .await
 }
 
 
@@ -4250,6 +4265,30 @@ pub(crate) mod tests {
         let res = asset_response(&h, &asset, "text/html; charset=utf-8", "Cookie");
         assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(res.headers().get("x-frame-options").unwrap(), "DENY");
+    }
+
+    /// A mark reads the scam data of the request's own snapshot from start to
+    /// end, whatever is published meanwhile.
+    #[tokio::test]
+    async fn scam_feedback_reads_one_snapshot_of_the_scam_data() {
+        let dir = std::env::temp_dir().join(format!("bageo-scam-feedback-{}", uuid::Uuid::new_v4()));
+        let store = crate::calls::CallStore::new(dir.clone(), true, false);
+        let call = store.start("pixel-1", "+12025550143", 16000, "active").await.unwrap();
+        let id = call.id.clone();
+        store.finalize(call, "ended").await;
+        let book = crate::scam_db::NumberBook::open(None);
+        let request = crate::call_snap::for_this_call();
+        // A download published while the request is handled names the kind of call otherwise.
+        crate::scam_db::use_changed_builtin_for_test(crate::scam_db::current_version() + 1_000_000, |db| {
+            db.typologies.iter_mut().find(|t| t.id == "fake_official").unwrap().id = "renamed_in_update".into();
+        });
+        let body = br#"{"verdict": "scam", "typology": "fake_official"}"#;
+        let v = scam_feedback_with(request, &store, &book, &id, body).await.unwrap();
+        assert_eq!(v["number"]["typology"], "fake_official");
+        let v = scam_feedback_with(crate::call_snap::for_this_call(), &store, &book, &id, body).await.unwrap();
+        assert_eq!(v["number"]["typology"], "renamed_in_update");
+        assert_eq!(scam_feedback_with(crate::call_snap::for_this_call(), &store, &book, &id, b"{}").await.unwrap_err().0, StatusCode::BAD_REQUEST);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     pub(crate) fn quick_state(root: &std::path::Path) -> CallsState {

@@ -10761,6 +10761,46 @@ fn trusted_end_hint(events: &[String], scam: Option<&calls::ScamJudgement>, trus
     summary_end_hint(&kept, None)
 }
 
+/// What the summary takes from the call's sales / scam data.
+#[derive(Debug, PartialEq)]
+struct ScamAtEnd {
+    /// A saved contact, a whitelisted number or one marked safe: never marked
+    /// sales / scam, remembered as one, or voided as one after the call.
+    trusted: bool,
+    /// The owner marked the number sales / scam: an everyday call's keywords
+    /// still count after the call.
+    owner_flagged: bool,
+    /// Judged sales / scam during the call (stalling on or off), not let go again.
+    scam: Option<calls::ScamJudgement>,
+    end_hint: String,
+    /// The judgement is to be remembered for the number ([`remembers_scam_number`]).
+    remembers: bool,
+    /// The key the number is remembered under (`None`: hidden), when it is.
+    number_key: Option<String>,
+}
+
+/// [`ScamAtEnd`] of a call, read from the call's own data (`snap`): a scam
+/// download or a change of the owner's scam file published during the call
+/// does not change how the call is summed up.
+fn scam_at_end(
+    snap: &Arc<call_snap::CallSnap>,
+    caller: &str,
+    sim: Option<&str>,
+    events: &[String],
+    judged: Option<&calls::ScamJudgement>,
+    transcript: &str,
+) -> ScamAtEnd {
+    call_snap::sync_scope(snap.clone(), || {
+        let trusted = caller_is_trusted(caller, sim);
+        let owner_flagged = scam_db::caller_facts(caller, sim).owner_flagged;
+        let scam = standing_scam(judged, trusted);
+        let end_hint = trusted_end_hint(events, scam.as_ref(), trusted);
+        let remembers = scam.as_ref().is_some_and(|j| remembers_scam_number(j, transcript));
+        let number_key = if remembers { scam_db::number_key(caller, sim) } else { None };
+        ScamAtEnd { trusted, owner_flagged, scam, end_hint, remembers, number_key }
+    })
+}
+
 /// Press-1 hangup: Gemini live STT (+ optional Whisper AI segment) → **summary** → notification.
 /// The notification body is the summary only (not raw fragment dump). Hangup already stopped Live.
 /// `snap`: the data the call read ([call_snap]); the summary keeps it to its end.
@@ -10798,35 +10838,26 @@ fn spawn_ai_talk_tg_summary(
     // Stalled and not let go again by the later check.
     let stalled = record.events.iter().any(|e| e == "persona_stall_spam")
         && !record.events.iter().any(|e| e == "persona_stall_released");
-    // Judged sales / scam during the call (stalling on or off), not let go again.
-    // A saved contact, a whitelisted number or one marked safe is never marked
-    // sales / scam, remembered as one, or voided as one after the call.
-    let trusted = {
-        let sim = record.sim_country.clone().or_else(|| phone_region::last_sim(&canonical_device_serial(&serial)));
-        caller_is_trusted(&caller, sim.as_deref())
-    };
-    // The owner marked the number sales / scam: an everyday call's keywords still
-    // count after the call.
-    let owner_flagged = {
-        let sim = record.sim_country.clone().or_else(|| phone_region::last_sim(&canonical_device_serial(&serial)));
-        scam_db::caller_facts(&caller, sim.as_deref()).owner_flagged
-    };
-    let scam = standing_scam(record.scam.as_ref(), trusted);
-    let end_hint = trusted_end_hint(&record.events, scam.as_ref(), trusted);
+    let sim = record.sim_country.clone().or_else(|| phone_region::last_sim(&canonical_device_serial(&serial)));
+    let transcript_at_end = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
+    let ScamAtEnd { trusted, owner_flagged, scam, end_hint, remembers, number_key } =
+        scam_at_end(&snap, &caller, sim.as_deref(), &record.events, record.scam.as_ref(), &transcript_at_end);
     let judged = scam.is_some();
     // Remembered for the number's next calls (hidden numbers are not): the owner's
     // own marks stand over this. Not when the look alone said so.
-    let transcript_at_end = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
-    if let Some(j) = scam.as_ref().filter(|j| remembers_scam_number(j, &transcript_at_end)) {
-        let sim = record.sim_country.clone().or_else(|| phone_region::last_sim(&canonical_device_serial(&serial)));
-        if let Some(key) = scam_db::number_key(&caller, sim.as_deref()) {
-            match scam_db::numbers().record_auto(&key, &j.kind, &j.typology) {
-                Some(e) => info!("scam number remembered call_id={call_id} kind={} typology={} times={}", j.kind, j.typology, e.count),
-                None => info!("scam number already marked by the owner call_id={call_id}"),
+    match scam.as_ref() {
+        Some(j) if remembers => {
+            if let Some(key) = number_key {
+                match scam_db::numbers().record_auto(&key, &j.kind, &j.typology) {
+                    Some(e) => info!("scam number remembered call_id={call_id} kind={} typology={} times={}", j.kind, j.typology, e.count),
+                    None => info!("scam number already marked by the owner call_id={call_id}"),
+                }
             }
         }
-    } else if scam.is_some() {
-        info!("scam number not remembered call_id={call_id} — only the look said so, no keywords crossed the line and no scam-only words");
+        Some(_) => {
+            info!("scam number not remembered call_id={call_id} — only the look said so, no keywords crossed the line and no scam-only words");
+        }
+        None => {}
     }
     // Nothing from the AI reached the caller: Gemini's own transcript is text it
     // generated but never played (e.g. 「喂？你好。」 with 0 audio) — drop it.
@@ -13662,6 +13693,47 @@ mod summary_fallback_tests {
         }
         // Without a contacts store or any mark nobody is trusted.
         assert!(!caller_is_trusted("0912345678", Some("tw")));
+    }
+
+    /// The summary sums the call up with the call's own scam data: a download
+    /// or a change of the owner's scam file published during the call is read
+    /// from the next call on.
+    #[test]
+    fn the_summary_reads_the_scam_data_of_its_call() {
+        let caller = "+886 2 2345 6789";
+        let sim = Some("tw");
+        let judged = calls::ScamJudgement { kind: "scam".into(), typology: "fake_official".into(), source: "hard_words".into(), ..Default::default() };
+        let events = vec!["persona_stall_spam".to_string()];
+        let at_end = |snap: &Arc<call_snap::CallSnap>| scam_at_end(snap, caller, sim, &events, Some(&judged), "");
+        let call = call_snap::for_this_call();
+        let before = at_end(&call);
+        assert!(!before.trusted && !before.owner_flagged && before.scam.is_some() && before.remembers);
+        assert_eq!(before.number_key.as_deref(), Some("+886223456789"));
+
+        // A download names the kind of call otherwise.
+        let renamed = "Renamed during the call";
+        scam_db::use_changed_builtin_for_test(scam_db::current_version() + 1_000_000, |db| {
+            let t = db.typologies.iter_mut().find(|t| t.id == "fake_official").unwrap();
+            for name in t.names.values_mut() {
+                *name = renamed.to_string();
+            }
+        });
+        assert_eq!(at_end(&call), before, "the call keeps its database");
+        let next = at_end(&call_snap::for_this_call());
+        assert!(next.end_hint.contains(renamed), "{}", next.end_hint);
+        assert!(!before.end_hint.contains(renamed));
+
+        // The owner marks the number safe in their file.
+        scam_db::use_owner_file_for_test(Some(r#"{"numbers": [{"number": "+886 2 2345 6789", "verdict": "safe"}]}"#));
+        assert_eq!(at_end(&call), before, "the call keeps the owner's file it started with");
+        let next = at_end(&call_snap::for_this_call());
+        assert!(next.trusted && next.scam.is_none() && !next.remembers && next.number_key.is_none(), "{next:?}");
+
+        // Marked scam instead: flagged from the next call on.
+        scam_db::use_owner_file_for_test(Some(r#"{"numbers": [{"number": "+886 2 2345 6789", "verdict": "scam"}]}"#));
+        assert!(!at_end(&call).owner_flagged);
+        assert!(at_end(&call_snap::for_this_call()).owner_flagged);
+        scam_db::use_owner_file_for_test(None);
     }
 
     #[test]
