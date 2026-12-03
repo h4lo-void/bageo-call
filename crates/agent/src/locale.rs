@@ -770,7 +770,6 @@ impl crate::core_pack::FromWord for Phrases {
 #[cfg(test)]
 impl crate::core_pack::export::ToWord for Phrases {
     fn to_word(&self) -> serde_json::Value {
-        use crate::core_pack::export::ToWord as _;
         serde_json::json!({
             "name_en": self.name_en.to_word(),
             "stt": self.stt.to_word(),
