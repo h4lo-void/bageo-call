@@ -18,7 +18,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macos-15-intel, not macos-latest: GitHub's Apple Silicon runners are
+        # often not assigned for 15+ minutes (capacity shortage). The Apple
+        # Silicon build is cross-compiled in the desktop job below and in Release.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -36,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel]
     defaults:
       run:
         working-directory: desktop
@@ -53,10 +56,17 @@ jobs:
         run: cargo test
       - name: Build
         run: cargo build --release
+      # Apple Silicon build, cross-compiled on the Intel runner (build only: it
+      # cannot run arm64 binaries).
+      - name: Build for Apple Silicon (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin
       - name: Package app (macOS)
         if: runner.os == 'macOS'
         run: |
-          sh scripts/package-macos.sh target/release/bageo-status dist
+          sh scripts/package-macos.sh target/aarch64-apple-darwin/release/bageo-status dist
           tar -C dist -czf bageo-status-macos-arm64.tar.gz "Bageo Status.app"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: runner.os == 'Windows'
