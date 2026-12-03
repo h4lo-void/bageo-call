@@ -1,0 +1,472 @@
+{
+  "CARD_NAMES": {
+    "type": "&[&str]",
+    "value": [
+      "卡",
+      "card",
+      "カード",
+      "카드",
+      "tarjeta",
+      "carte",
+      "karte",
+      "cartão",
+      "kredit"
+    ]
+  },
+  "CLAUSE_SEPS": {
+    "type": "&str",
+    "value": "，,、；;：:。.！!？?\n"
+  },
+  "FILLERS": {
+    "type": "&[&str]",
+    "value": [
+      "and",
+      "or",
+      "y",
+      "o",
+      "et",
+      "ou",
+      "und",
+      "oder",
+      "e",
+      "atau",
+      "dan",
+      "và",
+      "hoặc",
+      "please",
+      "bitte",
+      "silakan",
+      "veuillez",
+      "vui",
+      "lòng",
+      "por",
+      "favor"
+    ]
+  },
+  "HAN_KEY_SUFFIXES": {
+    "type": "&[&str]",
+    "value": [
+      "字鍵",
+      "字键",
+      "號鍵",
+      "号键",
+      "鍵",
+      "键",
+      "字",
+      "號",
+      "号"
+    ]
+  },
+  "HAN_NAMED_KEYS": {
+    "type": "&[&str]",
+    "value": [
+      "井字鍵",
+      "井字键",
+      "井號鍵",
+      "井号键",
+      "井號",
+      "井号",
+      "米字鍵",
+      "米字键",
+      "星號鍵",
+      "星号键",
+      "星號",
+      "星号",
+      "星字鍵",
+      "星字键"
+    ]
+  },
+  "HAN_NUMERALS": {
+    "type": "&str",
+    "value": "零〇一二三四五六七八九"
+  },
+  "HAN_PURPOSES": {
+    "type": "&[&str]",
+    "value": [
+      "若要",
+      "如要",
+      "如需",
+      "如果要",
+      "欲",
+      "查詢",
+      "查询",
+      "轉接",
+      "转接",
+      "重聽",
+      "重听",
+      "專人",
+      "专人",
+      "人工",
+      "客服",
+      "服務",
+      "服务",
+      "國語",
+      "国语",
+      "台語",
+      "台语",
+      "華語",
+      "华语",
+      "英語",
+      "英语",
+      "客語",
+      "客语",
+      "粵語",
+      "粤语",
+      "普通話",
+      "普通话",
+      "廣東話",
+      "广东话",
+      "english",
+      "返回",
+      "主選單",
+      "主选单",
+      "上一層",
+      "上一层",
+      "結束",
+      "结束",
+      "繳費",
+      "缴费",
+      "帳單",
+      "帐单",
+      "账单",
+      "餘額",
+      "余额",
+      "掛失",
+      "挂失",
+      "預約",
+      "预约",
+      "留言"
+    ]
+  },
+  "HAN_VERBS": {
+    "type": "&[&str]",
+    "value": [
+      "請按",
+      "请按",
+      "請撳",
+      "请撳",
+      "按",
+      "撳"
+    ]
+  },
+  "JA_PRESSES_LEADS": {
+    "type": "&[&str]",
+    "value": [
+      "は",
+      "場合",
+      "なら",
+      "方"
+    ]
+  },
+  "JA_PRESSES_NAMED": {
+    "type": "&[&str]",
+    "value": [
+      "シャープ",
+      "米印",
+      "アスタリスク"
+    ]
+  },
+  "KEY_ARTICLES": {
+    "type": "&[&str]",
+    "value": [
+      "the",
+      "la",
+      "el",
+      "le",
+      "a",
+      "o",
+      "die",
+      "il",
+      "lo"
+    ]
+  },
+  "KEY_NOUNS": {
+    "type": "&[&str]",
+    "value": [
+      "touche",
+      "taste",
+      "tecla",
+      "tasto",
+      "phím",
+      "số"
+    ]
+  },
+  "KEY_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "zero",
+      "one",
+      "two",
+      "three",
+      "four",
+      "five",
+      "six",
+      "seven",
+      "eight",
+      "nine",
+      "pound",
+      "star",
+      "hash",
+      "cero",
+      "uno",
+      "dos",
+      "tres",
+      "cuatro",
+      "cinco",
+      "seis",
+      "siete",
+      "ocho",
+      "nueve",
+      "asterisco",
+      "zéro",
+      "deux",
+      "trois",
+      "quatre",
+      "cinq",
+      "sept",
+      "huit",
+      "neuf",
+      "dièse",
+      "étoile",
+      "null",
+      "eins",
+      "zwei",
+      "drei",
+      "vier",
+      "fünf",
+      "sechs",
+      "sieben",
+      "acht",
+      "neun",
+      "dois",
+      "três",
+      "quatro",
+      "sete",
+      "oito",
+      "nove",
+      "due",
+      "tre",
+      "quattro",
+      "cinque",
+      "sei",
+      "sette",
+      "otto",
+      "cancelletto",
+      "nol",
+      "satu",
+      "dua",
+      "tiga",
+      "empat",
+      "lima",
+      "enam",
+      "tujuh",
+      "delapan",
+      "sembilan"
+    ]
+  },
+  "KO_PRESSES_LEADS": {
+    "type": "&[&str]",
+    "value": [
+      "려면",
+      "원하시면",
+      "경우"
+    ]
+  },
+  "KO_PRESSES_PRESS": {
+    "type": "&[&str]",
+    "value": [
+      "번을눌러",
+      "번을누르",
+      "번눌러",
+      "번누르"
+    ]
+  },
+  "PRESS_VERBS": {
+    "type": "&[&[&str]]",
+    "value": [
+      [
+        "appuyez",
+        "sur"
+      ],
+      [
+        "drücken",
+        "sie"
+      ],
+      [
+        "press"
+      ],
+      [
+        "pulse"
+      ],
+      [
+        "marque"
+      ],
+      [
+        "oprima"
+      ],
+      [
+        "presione"
+      ],
+      [
+        "pressione"
+      ],
+      [
+        "tapez"
+      ],
+      [
+        "digite"
+      ],
+      [
+        "prema"
+      ],
+      [
+        "premi"
+      ],
+      [
+        "premere"
+      ],
+      [
+        "digiti"
+      ],
+      [
+        "digita"
+      ],
+      [
+        "tecle"
+      ],
+      [
+        "tekan"
+      ],
+      [
+        "nhấn"
+      ],
+      [
+        "bấm"
+      ]
+    ]
+  },
+  "PURPOSE_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "for",
+      "to",
+      "if",
+      "para",
+      "pour",
+      "si",
+      "se",
+      "für",
+      "um",
+      "wenn",
+      "falls",
+      "untuk",
+      "jika",
+      "kalau",
+      "per",
+      "nếu",
+      "để"
+    ]
+  },
+  "SENTENCE_ENDS": {
+    "type": "&str",
+    "value": "。.！!？?\n"
+  },
+  "TH_PRESSES_AFTER": {
+    "type": "&[&str]",
+    "value": [
+      "เพื่อ",
+      "หาก",
+      "ถ้า",
+      "สำหรับ",
+      "กด",
+      "ค่ะ",
+      "คะ",
+      "ครับ",
+      "หรือ"
+    ]
+  },
+  "TH_PRESSES_LEADS": {
+    "type": "&[&str]",
+    "value": [
+      "หาก",
+      "ถ้า",
+      "ต้องการ",
+      "สำหรับ",
+      "เพื่อ"
+    ]
+  },
+  "TH_PRESSES_NUMERALS": {
+    "type": "&[&str]",
+    "value": [
+      "ศูนย์",
+      "หนึ่ง",
+      "สอง",
+      "สาม",
+      "สี่",
+      "ห้า",
+      "หก",
+      "เจ็ด",
+      "แปด",
+      "เก้า"
+    ]
+  },
+  "TR_KEY_ENDINGS": {
+    "type": "&[&str]",
+    "value": [
+      "e",
+      "a",
+      "i",
+      "u",
+      "ye",
+      "ya",
+      "yi",
+      "yu"
+    ]
+  },
+  "TR_KEY_NOUNS": {
+    "type": "&[&str]",
+    "value": [
+      "tusuna",
+      "tusa",
+      "tusu",
+      "tusunu",
+      "tusun"
+    ]
+  },
+  "TR_KEY_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "sifir",
+      "bir",
+      "iki",
+      "uc",
+      "dort",
+      "bes",
+      "alti",
+      "yedi",
+      "sekiz",
+      "dokuz",
+      "yildiz",
+      "kare",
+      "diyez"
+    ]
+  },
+  "TR_PURPOSE": {
+    "type": "&[&str]",
+    "value": [
+      "icin",
+      "isterseniz"
+    ]
+  },
+  "TR_VERBS": {
+    "type": "&[&str]",
+    "value": [
+      "basin",
+      "basiniz",
+      "tuslayin",
+      "tuslayiniz",
+      "secin",
+      "seciniz"
+    ]
+  }
+}

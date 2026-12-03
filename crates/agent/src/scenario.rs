@@ -22,6 +22,10 @@
 //! or a card desk checking one purchase, as long as the caller asks for nothing
 //! a scammer asks for and threatens nothing a scammer threatens. Pure in-memory work.
 
+use crate::core_pack::words::scenario::{
+    BANK_WORDS, CARD_WORDS, CHARGE_WORDS, COD_WORDS, DELIVERY_WORDS, NOTICE_FROM_WORDS, NOTICE_WHAT_WORDS, OWNER_CHECK_WORDS,
+    SCAM_ASK_WORDS, THREAT_WORDS,
+};
 use crate::country_profile::Region;
 use crate::locale::Lang;
 use crate::prompt_book::Text;
@@ -255,7 +259,8 @@ pub fn note_mark(lang: Lang) -> &'static str {
 }
 
 /// Words of a courier or a delivery, in the languages of the cues.
-const DELIVERY_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_DELIVERY_WORDS: &[&str] = &[
     "快遞", "快递", "宅配", "包裹", "貨運", "货运", "送貨", "送货", "派件", "派送", "收件", "速遞", "速递", "外送", "外賣",
     "外卖", "順豐", "顺丰", "物流", "簽收", "签收", "送件", "お届け", "配達", "荷物", "置き配", "택배", "배송", "배달",
     "courier", "parcel", "package", "delivery", "deliver", "paquete", "envío", "envio", "repartidor", "mensajería",
@@ -268,7 +273,8 @@ const DELIVERY_WORDS: &[&str] = &[
 ];
 
 /// A card or the bank it belongs to.
-const CARD_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_CARD_WORDS: &[&str] = &[
     "卡", "銀行", "银行", "カード", "카드", "card", "bank", "tarjeta", "banco", "carte", "banque", "karte", "cartão",
     "cartao", "carta", "banca", "карта", "банк", "thẻ", "ngân hàng", "kartu", "บัตร", "ธนาคาร", "कार्ड", "बैंक",
     "بطاقة", "البنك",
@@ -277,7 +283,8 @@ const CARD_WORDS: &[&str] = &[
 ];
 
 /// One purchase or charge on it.
-const CHARGE_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_CHARGE_WORDS: &[&str] = &[
     "刷卡", "消費", "消费", "交易", "簽賬", "签账", "簽帳", "扣款", "一筆", "一笔", "ご利用", "決済", "取引", "결제", "거래",
     "승인", "purchase", "charge", "transaction", "compra", "cargo", "transacción", "transaccion", "movimiento", "achat",
     "paiement", "débit", "kauf", "zahlung", "umsatz", "transaktion", "abbuchung", "transação", "transacao", "cobrança",
@@ -288,7 +295,8 @@ const CHARGE_WORDS: &[&str] = &[
 ];
 
 /// Asking whether it was the owner's.
-const OWNER_CHECK_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_OWNER_CHECK_WORDS: &[&str] = &[
     "本人", "是不是您", "是不是你", "是您", "確認", "确认", "係咪你", "係唔係你", "ご本人", "본인", "확인", "verify",
     "confirm", "did you", "was it you", "yourself", "recognize", "recognise", "authorize", "confirmar", "verificar",
     "usted mismo", "reconoce", "confirmer", "vérifier", "verifier", "vous même", "bestätigen", "bestatigen",
@@ -302,7 +310,8 @@ const OWNER_CHECK_WORDS: &[&str] = &[
 /// What only a scammer asks a card holder for (or a step a real card desk never
 /// takes): any of it and the call is no plain card check. Kept wide: a miss here
 /// only leaves the decision to the call loop's rules.
-const SCAM_ASK_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_SCAM_ASK_WORDS: &[&str] = &[
     "密碼", "密码", "驗證碼", "验证码", "認證碼", "认证码", "簡訊碼", "卡號", "卡号", "安全碼", "安全码", "背面三碼", "身分證",
     "身份证", "atm", "提款機", "提款机", "轉帳", "转账", "匯款", "汇款", "分期", "解除", "監管", "监管", "安全帳戶", "安全账户",
     "加line", "加 line", "add line", "add me on line", "line id", "on line", "下載", "下载", "遠端", "远程", "螢幕", "屏幕",
@@ -354,7 +363,8 @@ const SCAM_ASK_WORDS: &[&str] = &[
 /// something on the phone (不能告訴你), a card desk worried the card was misused
 /// (盜刷, 不正利用, 도용 alone: only an ID or insurance card misused counts), the
 /// French "seize" (sixteen), a rent deposit (保證金 alone).
-const THREAT_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_THREAT_WORDS: &[&str] = &[
     "cajero automático", "cajero automatico", "caixa eletrônico", "caixa eletronico", "distributeur automatique",
     "distributeur de billets", "geldautomat*", "bancomat", "atm'*",
     "enlace", "lien", "liên kết", "đường link", "tautan", "ลิงก์",
@@ -428,7 +438,8 @@ const THREAT_WORDS: &[&str] = &[
 
 /// Paying the courier at the door: what a real courier asks for ("付款" alone
 /// is a scammer's ask).
-const COD_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_COD_WORDS: &[&str] = &[
     "貨到付款", "货到付款", "代金引換", "代引き", "착불", "cash on delivery", "contra reembolso", "pago contra entrega",
     "paiement à la livraison", "nachnahme", "pagamento na entrega", "contrassegno", "thanh toán khi nhận hàng",
     "เก็บเงินปลายทาง", "bayar di tempat", "kapıda ödeme",
@@ -438,7 +449,7 @@ const COD_WORDS: &[&str] = &[
 /// the scammer's asks.
 fn ask_words(text: &str) -> Words {
     let mut lower = text.to_lowercase();
-    for c in COD_WORDS {
+    for c in *COD_WORDS {
         lower = lower.replace(c, " ");
     }
     Words::of(&lower)
@@ -449,7 +460,7 @@ fn ask_words(text: &str) -> Words {
 /// no such ask.
 pub fn scam_ask(caller: &str) -> bool {
     let w = ask_words(caller);
-    w.any(SCAM_ASK_WORDS) || w.any(THREAT_WORDS)
+    w.any(*SCAM_ASK_WORDS) || w.any(*THREAT_WORDS)
 }
 
 /// Letters of words in Latin script (the rest are compared as they are).
@@ -513,12 +524,13 @@ impl Words {
 /// your card… did you make it yourself?").
 pub fn card_check(caller: &str) -> bool {
     let w = Words::of(caller);
-    w.any(CARD_WORDS) && w.any(CHARGE_WORDS) && w.any(OWNER_CHECK_WORDS) && !w.any(SCAM_ASK_WORDS) && !w.any(THREAT_WORDS)
+    w.any(*CARD_WORDS) && w.any(*CHARGE_WORDS) && w.any(*OWNER_CHECK_WORDS) && !w.any(*SCAM_ASK_WORDS) && !w.any(*THREAT_WORDS)
 }
 
 /// Who sends an important notice, or what it is about: a clinic, a hospital, a
 /// checkup, a school, an office's front desk.
-const NOTICE_FROM_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_NOTICE_FROM_WORDS: &[&str] = &[
     "診所", "诊所", "醫院", "医院", "健檢", "健检", "體檢", "体检", "學校", "学校", "區公所", "区公所", "戶政", "户政",
     "事務所", "事务所", "櫃檯", "柜台", "前臺", "前台", "健康檢查", "健康检查", "クリニック", "病院", "健診", "検診",
     "健康診断", "人間ドック", "区役所", "市役所", "受付", "병원", "의원", "검진", "건강검진", "학교", "주민센터", "clinic",
@@ -528,7 +540,8 @@ const NOTICE_FROM_WORDS: &[&str] = &[
 ];
 
 /// What it tells: a change, a deadline, results, a number or extension to call back.
-const NOTICE_WHAT_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_NOTICE_WHAT_WORDS: &[&str] = &[
     "改到", "改期", "改時間", "改时间", "調整", "调整", "變更", "变更", "延期", "期限", "截止", "回電", "回电", "分機",
     "分机", "複診", "复诊", "報告", "报告", "結果", "结果", "通知", "変更", "締切", "折り返し", "内線", "변경", "기한",
     "마감", "회신", "내선", "결과", "reschedule", "moved", "changed", "deadline", "call back", "call us back",
@@ -554,18 +567,19 @@ pub fn local_guess(caller: &str) -> Scenario {
         return Scenario::None;
     }
     let w = Words::of(caller);
-    if w.any(DELIVERY_WORDS) {
+    if w.any(*DELIVERY_WORDS) {
         return Scenario::Delivery;
     }
     // A bank is no notice desk here (「銀行櫃檯…期限快到了，請回電」): left to the review.
-    if w.any(NOTICE_FROM_WORDS) && w.any(NOTICE_WHAT_WORDS) && !w.any(BANK_WORDS) {
+    if w.any(*NOTICE_FROM_WORDS) && w.any(*NOTICE_WHAT_WORDS) && !w.any(*BANK_WORDS) {
         return Scenario::ImportantNotice;
     }
     Scenario::None
 }
 
 /// A bank or card company calling.
-const BANK_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_BANK_WORDS: &[&str] = &[
     "銀行", "银行", "信用卡", "卡片中心", "カード会社", "은행", "카드사", "bank", "credit card", "banco", "banque", "sparkasse", "banca",
     "carta di credito",
 ];
@@ -596,7 +610,7 @@ pub fn ordinary(known: Option<Scenario>, caller: &str) -> Option<Scenario> {
     if !eases_the_check(s) || (s == Scenario::BankVerify && !card_check(caller)) {
         return None;
     }
-    if matches!(s, Scenario::ImportantNotice | Scenario::ScheduleInvite) && Words::of(caller).any(BANK_WORDS) {
+    if matches!(s, Scenario::ImportantNotice | Scenario::ScheduleInvite) && Words::of(caller).any(*BANK_WORDS) {
         return None;
     }
     Some(s)
@@ -1421,5 +1435,46 @@ mod everyday_calls {
         assert!(text.starts_with(note_mark(Lang::Fr)), "{text}");
         assert_eq!(r.on_scenario(Scenario::ScheduleInvite, Confidence::High, true), RouteAction::Stalling);
         assert!(r.take_pending(false, None, false).is_none());
+    }
+}
+
+#[cfg(test)]
+mod words_pack {
+    use std::collections::BTreeMap;
+
+    /// The pack reads each list as the constant it replaced (kept here), and the
+    /// words file is what the exporter writes for those constants.
+    #[test]
+    fn reads_as_the_old_constants() {
+        let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("scenario.json")).unwrap();
+        let lists: BTreeMap<String, serde_json::Value> = serde_json::from_str(&file).unwrap();
+        let mut alone = BTreeMap::new();
+        macro_rules! slices {
+            ($($name:ident => $old:ident),+ $(,)?) => {$(
+                let new: &[&str] = *super::$name;
+                let old: &[&str] = super::$old;
+                assert_eq!(new.len(), old.len());
+                for (n, o) in new.iter().zip(old) {
+                    assert_eq!(n.as_bytes(), o.as_bytes());
+                }
+                let entry = crate::core_pack::export::entry(&old);
+                assert_eq!(lists[stringify!($name)], entry);
+                alone.insert(stringify!($name).to_string(), entry);
+            )+};
+        }
+        slices!(
+            BANK_WORDS => OLD_BANK_WORDS,
+            CARD_WORDS => OLD_CARD_WORDS,
+            CHARGE_WORDS => OLD_CHARGE_WORDS,
+            COD_WORDS => OLD_COD_WORDS,
+            DELIVERY_WORDS => OLD_DELIVERY_WORDS,
+            NOTICE_FROM_WORDS => OLD_NOTICE_FROM_WORDS,
+            NOTICE_WHAT_WORDS => OLD_NOTICE_WHAT_WORDS,
+            OWNER_CHECK_WORDS => OLD_OWNER_CHECK_WORDS,
+            SCAM_ASK_WORDS => OLD_SCAM_ASK_WORDS,
+            THREAT_WORDS => OLD_THREAT_WORDS,
+        );
+        assert_eq!(lists.len(), alone.len());
+        assert_eq!(crate::core_pack::export::render(&alone), file, "the file is the exporter's output");
     }
 }

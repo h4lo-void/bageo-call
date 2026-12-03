@@ -15,6 +15,7 @@
 //! compare characters, so they work the same in every language. Pure in-memory
 //! work: no I/O, no model call, no waiting.
 
+use crate::core_pack::words::stall_script::{AI_ACRONYMS, AI_PHRASES, AI_WORDS};
 use crate::locale::Lang;
 use crate::prompt_book::Text;
 use std::collections::VecDeque;
@@ -626,14 +627,17 @@ pub fn client_note(text: &str) -> String {
 /// Words of a caller asking whether they talk to a robot, an AI, a real person
 /// or a recording that stand alone (a letter next to one makes it part of
 /// another word: "said", "Kita"), lower-cased.
-const AI_WORDS: &[&str] = &["bot", "chatbot", "robot", "robô", "roboter", "бот", "робот"];
+#[cfg(test)]
+const OLD_AI_WORDS: &[&str] = &["bot", "chatbot", "robot", "robô", "roboter", "бот", "робот"];
 
 /// The same for "AI" as written in capitals, the case kept: lower-cased they
 /// are everyday words ("j'ai", Portuguese "ia" for "was going").
-const AI_ACRONYMS: &[&str] = &["AI", "A.I.", "IA", "I.A.", "KI", "K.I.", "ИИ"];
+#[cfg(test)]
+const OLD_AI_ACRONYMS: &[&str] = &["AI", "A.I.", "IA", "I.A.", "KI", "K.I.", "ИИ"];
 
 /// The same as phrases, found anywhere in the turn (lower-cased).
-const AI_PHRASES: &[&str] = &[
+#[cfg(test)]
+const OLD_AI_PHRASES: &[&str] = &[
     "real person", "a human", "human being", "a machine", "artificial intelligence", "a recording", "recorded message",
     "機器人", "机器人", "人工智慧", "人工智能", "真人", "錄音", "录音",
     "ロボット", "人工知能", "本物の人", "人間ですか", "録音",
@@ -1499,3 +1503,32 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod words_pack {
+    use std::collections::BTreeMap;
+
+    /// The pack reads each list as the constant it replaced (kept here), and the
+    /// words file is what the exporter writes for those constants.
+    #[test]
+    fn reads_as_the_old_constants() {
+        let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("stall_script.json")).unwrap();
+        let lists: BTreeMap<String, serde_json::Value> = serde_json::from_str(&file).unwrap();
+        let mut alone = BTreeMap::new();
+        macro_rules! slices {
+            ($($name:ident => $old:ident),+ $(,)?) => {$(
+                let new: &[&str] = *super::$name;
+                let old: &[&str] = super::$old;
+                assert_eq!(new.len(), old.len());
+                for (n, o) in new.iter().zip(old) {
+                    assert_eq!(n.as_bytes(), o.as_bytes());
+                }
+                let entry = crate::core_pack::export::entry(&old);
+                assert_eq!(lists[stringify!($name)], entry);
+                alone.insert(stringify!($name).to_string(), entry);
+            )+};
+        }
+        slices!(AI_ACRONYMS => OLD_AI_ACRONYMS, AI_PHRASES => OLD_AI_PHRASES, AI_WORDS => OLD_AI_WORDS);
+        assert_eq!(lists.len(), alone.len());
+        assert_eq!(crate::core_pack::export::render(&alone), file, "the file is the exporter's output");
+    }
+}

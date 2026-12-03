@@ -39,6 +39,12 @@
 //! the second try waits only for what is left. A try that never answers is not
 //! asked again.
 
+use crate::core_pack::words::stall_review::{
+    CARD_NAMES, CLAUSE_SEPS, FILLERS, HAN_KEY_SUFFIXES, HAN_NAMED_KEYS, HAN_NUMERALS, HAN_PURPOSES, HAN_VERBS, JA_PRESSES_LEADS,
+    JA_PRESSES_NAMED, KEY_ARTICLES, KEY_NOUNS, KEY_WORDS, KO_PRESSES_LEADS, KO_PRESSES_PRESS, PRESS_VERBS, PURPOSE_WORDS,
+    SENTENCE_ENDS, TH_PRESSES_AFTER, TH_PRESSES_LEADS, TH_PRESSES_NUMERALS, TR_KEY_ENDINGS, TR_KEY_NOUNS, TR_KEY_WORDS,
+    TR_PURPOSE, TR_VERBS,
+};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -471,7 +477,8 @@ fn caller_text(dialogue: &str) -> String {
 }
 
 /// Names of a card among the keywords (「信用卡」, "credit card"): a card desk says them.
-const CARD_NAMES: &[&str] = &["卡", "card", "カード", "카드", "tarjeta", "carte", "karte", "cartão", "kredit"];
+#[cfg(test)]
+const OLD_CARD_NAMES: &[&str] = &["卡", "card", "カード", "카드", "tarjeta", "carte", "karte", "cartão", "kredit"];
 
 /// What the caller's own words show for sure when the model did not answer: a
 /// card desk checking one purchase ([`crate::scenario::card_check`]) or a
@@ -825,7 +832,8 @@ impl Presses {
     }
 }
 
-const HAN_NUMERALS: &str = "零〇一二三四五六七八九";
+#[cfg(test)]
+const OLD_HAN_NUMERALS: &str = "零〇一二三四五六七八九";
 
 fn is_digit(c: char) -> bool {
     c.is_ascii_digit() || ('０'..='９').contains(&c)
@@ -847,8 +855,10 @@ fn skip_ws(chars: &[char], mut i: usize) -> usize {
     i
 }
 
-const CLAUSE_SEPS: &str = "，,、；;：:。.！!？?\n";
-const SENTENCE_ENDS: &str = "。.！!？?\n";
+#[cfg(test)]
+const OLD_CLAUSE_SEPS: &str = "，,、；;：:。.！!？?\n";
+#[cfg(test)]
+const OLD_SENTENCE_ENDS: &str = "。.！!？?\n";
 
 /// The words before a key press that can say what it is for: its own clause,
 /// or the clause before when the press opens one ("若要查詢餘額，請按1"). Never
@@ -871,14 +881,18 @@ fn lead_in(chars: &[char], at: usize, floor: usize) -> String {
 }
 
 /// Chinese and Cantonese.
-const HAN_VERBS: &[&str] = &["請按", "请按", "請撳", "请撳", "按", "撳"];
-const HAN_NAMED_KEYS: &[&str] = &[
+#[cfg(test)]
+const OLD_HAN_VERBS: &[&str] = &["請按", "请按", "請撳", "请撳", "按", "撳"];
+#[cfg(test)]
+const OLD_HAN_NAMED_KEYS: &[&str] = &[
     "井字鍵", "井字键", "井號鍵", "井号键", "井號", "井号", "米字鍵", "米字键", "星號鍵", "星号键",
     "星號", "星号", "星字鍵", "星字键",
 ];
-const HAN_KEY_SUFFIXES: &[&str] = &["字鍵", "字键", "號鍵", "号键", "鍵", "键", "字", "號", "号"];
+#[cfg(test)]
+const OLD_HAN_KEY_SUFFIXES: &[&str] = &["字鍵", "字键", "號鍵", "号键", "鍵", "键", "字", "號", "号"];
 /// What a menu option is for: 若要…、查詢…、轉接…、國語…
-const HAN_PURPOSES: &[&str] = &[
+#[cfg(test)]
+const OLD_HAN_PURPOSES: &[&str] = &[
     "若要", "如要", "如需", "如果要", "欲", "查詢", "查询", "轉接", "转接", "重聽", "重听", "專人", "专人",
     "人工", "客服", "服務", "服务", "國語", "国语", "台語", "台语", "華語", "华语", "英語", "英语", "客語",
     "客语", "粵語", "粤语", "普通話", "普通话", "廣東話", "广东话", "english", "返回", "主選單", "主选单",
@@ -889,7 +903,7 @@ const HAN_PURPOSES: &[&str] = &[
 /// The end of a key right after a Chinese press verb: one digit or numeral
 /// (with 字／號／鍵 after it), # or *, or a named key such as 井字鍵.
 fn han_key(chars: &[char], j: usize) -> Option<usize> {
-    if let Some(n) = match_any(chars, j, HAN_NAMED_KEYS) {
+    if let Some(n) = match_any(chars, j, *HAN_NAMED_KEYS) {
         return Some(j + n);
     }
     let c = *chars.get(j)?;
@@ -903,14 +917,14 @@ fn han_key(chars: &[char], j: usize) -> Option<usize> {
     }
     // Speech-to-text may leave a space before the suffix: 請按 1 字 (粵語 撳一字).
     let suffix_at = skip_ws(chars, j + 1);
-    Some(suffix_at + match_any(chars, suffix_at, HAN_KEY_SUFFIXES).unwrap_or(0))
+    Some(suffix_at + match_any(chars, suffix_at, *HAN_KEY_SUFFIXES).unwrap_or(0))
 }
 
 fn han_presses(chars: &[char]) -> Presses {
     let mut p = Presses::default();
     let (mut i, mut floor) = (0, 0);
     while i < chars.len() {
-        let Some(v) = match_any(chars, i, HAN_VERBS) else {
+        let Some(v) = match_any(chars, i, *HAN_VERBS) else {
             i += 1;
             continue;
         };
@@ -921,7 +935,7 @@ fn han_presses(chars: &[char]) -> Presses {
         // The key ends at punctuation, the end, or the next option's purpose
         // (按1查詢、國語請按1台語請按2); 按5樓、按2下、請按八折 go on with a word.
         let after = skip_ws(chars, key_end);
-        let purpose_after = match_any(chars, after, HAN_PURPOSES).is_some();
+        let purpose_after = match_any(chars, after, *HAN_PURPOSES).is_some();
         if after == chars.len() || !chars[after].is_alphanumeric() || purpose_after {
             let before = lead_in(chars, i, floor);
             p.add(purpose_after || HAN_PURPOSES.iter().any(|w| before.contains(w)));
@@ -933,9 +947,12 @@ fn han_presses(chars: &[char]) -> Presses {
 }
 
 /// Japanese: 1を押して / 1番を押して / シャープを押して, "for" = …は／…場合.
+#[cfg(test)]
+const OLD_JA_PRESSES_NAMED: &[&str] = &["シャープ", "米印", "アスタリスク"];
+#[cfg(test)]
+const OLD_JA_PRESSES_LEADS: &[&str] = &["は", "場合", "なら", "方"];
+
 fn ja_presses(chars: &[char]) -> Presses {
-    const NAMED: &[&str] = &["シャープ", "米印", "アスタリスク"];
-    const LEADS: &[&str] = &["は", "場合", "なら", "方"];
     let mut p = Presses::default();
     let mut floor = 0;
     for b in 0..chars.len() {
@@ -943,7 +960,7 @@ fn ja_presses(chars: &[char]) -> Presses {
             continue;
         }
         let k = if b > 0 && chars[b - 1] == '番' { b - 1 } else { b };
-        let named = NAMED.iter().find_map(|s| {
+        let named = JA_PRESSES_NAMED.iter().find_map(|s| {
             let n = s.chars().count();
             (k >= n && starts_at(chars, k - n, s)).then_some(n)
         });
@@ -964,25 +981,28 @@ fn ja_presses(chars: &[char]) -> Presses {
             continue;
         }
         let before = lead_in(chars, key_start, floor);
-        p.add(LEADS.iter().any(|l| before.contains(l)));
+        p.add(JA_PRESSES_LEADS.iter().any(|l| before.contains(l)));
         floor = b;
     }
     p
 }
 
 /// Korean (spaces removed): 0번을 눌러, "for" = …은／는／…면.
+#[cfg(test)]
+const OLD_KO_PRESSES_PRESS: &[&str] = &["번을눌러", "번을누르", "번눌러", "번누르"];
+#[cfg(test)]
+const OLD_KO_PRESSES_LEADS: &[&str] = &["려면", "원하시면", "경우"];
+
 fn ko_presses(s: &[char]) -> Presses {
-    const PRESS: &[&str] = &["번을눌러", "번을누르", "번눌러", "번누르"];
-    const LEADS: &[&str] = &["려면", "원하시면", "경우"];
     let mut p = Presses::default();
     let mut floor = 0;
     for b in 1..s.len() {
-        if match_any(s, b, PRESS).is_none() || !is_digit(s[b - 1]) || (b >= 2 && is_digit(s[b - 2])) {
+        if match_any(s, b, *KO_PRESSES_PRESS).is_none() || !is_digit(s[b - 1]) || (b >= 2 && is_digit(s[b - 2])) {
             continue;
         }
         let before = lead_in(s, b - 1, floor);
         let purposed = before.chars().last().is_some_and(|c| matches!(c, '은' | '는' | '면'))
-            || LEADS.iter().any(|l| before.contains(l));
+            || KO_PRESSES_LEADS.iter().any(|l| before.contains(l));
         p.add(purposed);
         floor = b;
     }
@@ -990,11 +1010,15 @@ fn ko_presses(s: &[char]) -> Presses {
 }
 
 /// Thai (spaces removed): กด 1 / กดหนึ่ง, "for" = หาก／ถ้า／สำหรับ… before or เพื่อ after.
+#[cfg(test)]
+const OLD_TH_PRESSES_NUMERALS: &[&str] = &["ศูนย์", "หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า"];
+/// What may follow a Thai key: what it is for, the next option, a polite ending.
+#[cfg(test)]
+const OLD_TH_PRESSES_AFTER: &[&str] = &["เพื่อ", "หาก", "ถ้า", "สำหรับ", "กด", "ค่ะ", "คะ", "ครับ", "หรือ"];
+#[cfg(test)]
+const OLD_TH_PRESSES_LEADS: &[&str] = &["หาก", "ถ้า", "ต้องการ", "สำหรับ", "เพื่อ"];
+
 fn th_presses(s: &[char]) -> Presses {
-    const NUMERALS: &[&str] = &["ศูนย์", "หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า"];
-    // What may follow a key: what it is for, the next option, a polite ending.
-    const AFTER: &[&str] = &["เพื่อ", "หาก", "ถ้า", "สำหรับ", "กด", "ค่ะ", "คะ", "ครับ", "หรือ"];
-    const LEADS: &[&str] = &["หาก", "ถ้า", "ต้องการ", "สำหรับ", "เพื่อ"];
     let thai_digit = |c: char| is_digit(c) || ('๐'..='๙').contains(&c);
     let mut p = Presses::default();
     let (mut i, mut floor) = (0, 0);
@@ -1006,16 +1030,16 @@ fn th_presses(s: &[char]) -> Presses {
         let j = i + 2;
         let key_end = if s.get(j).is_some_and(|&c| thai_digit(c)) && !s.get(j + 1).is_some_and(|&c| thai_digit(c)) {
             j + 1
-        } else if let Some(n) = match_any(s, j, NUMERALS) {
+        } else if let Some(n) = match_any(s, j, *TH_PRESSES_NUMERALS) {
             j + n
         } else {
             i = j;
             continue;
         };
         // กดสองครั้ง is "press twice".
-        if key_end == s.len() || !s[key_end].is_alphanumeric() || match_any(s, key_end, AFTER).is_some() {
+        if key_end == s.len() || !s[key_end].is_alphanumeric() || match_any(s, key_end, *TH_PRESSES_AFTER).is_some() {
             let before: String = s[floor.max(i.saturating_sub(40))..i].iter().collect();
-            p.add(starts_at(s, key_end, "เพื่อ") || LEADS.iter().any(|l| before.contains(l)));
+            p.add(starts_at(s, key_end, "เพื่อ") || TH_PRESSES_LEADS.iter().any(|l| before.contains(l)));
             floor = key_end;
         }
         i = key_end;
@@ -1024,7 +1048,8 @@ fn th_presses(s: &[char]) -> Presses {
 }
 
 /// Press verbs of the word languages (en, es, fr, de, pt, vi, id).
-const PRESS_VERBS: &[&[&str]] = &[
+#[cfg(test)]
+const OLD_PRESS_VERBS: &[&[&str]] = &[
     &["appuyez", "sur"],
     &["drücken", "sie"],
     &["press"],
@@ -1047,12 +1072,15 @@ const PRESS_VERBS: &[&[&str]] = &[
 ];
 
 /// Words that may stand between the verb and the key ("press the pound key").
-const KEY_ARTICLES: &[&str] = &["the", "la", "el", "le", "a", "o", "die", "il", "lo"];
+#[cfg(test)]
+const OLD_KEY_ARTICLES: &[&str] = &["the", "la", "el", "le", "a", "o", "die", "il", "lo"];
 /// The key's own name before it: "la touche 2", "die Taste 1", "phím 1".
-const KEY_NOUNS: &[&str] = &["touche", "taste", "tecla", "tasto", "phím", "số"];
+#[cfg(test)]
+const OLD_KEY_NOUNS: &[&str] = &["touche", "taste", "tecla", "tasto", "phím", "số"];
 
 /// Keys by name: en, es, fr, de, pt, id.
-const KEY_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_KEY_WORDS: &[&str] = &[
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "pound", "star", "hash",
     "cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "asterisco",
     "zéro", "deux", "trois", "quatre", "cinq", "sept", "huit", "neuf", "dièse", "étoile",
@@ -1063,13 +1091,15 @@ const KEY_WORDS: &[&str] = &[
 ];
 
 /// What an option is for: "for billing, press 1", "press 1 to …", "para …".
-const PURPOSE_WORDS: &[&str] = &[
+#[cfg(test)]
+const OLD_PURPOSE_WORDS: &[&str] = &[
     "for", "to", "if", "para", "pour", "si", "se", "für", "um", "wenn", "falls", "untuk", "jika", "kalau", "per",
     "nếu", "để",
 ];
 
 /// Words a clause may open with before its purpose or verb.
-const FILLERS: &[&str] = &[
+#[cfg(test)]
+const OLD_FILLERS: &[&str] = &[
     "and", "or", "y", "o", "et", "ou", "und", "oder", "e", "atau", "dan", "và", "hoặc", "please", "bitte",
     "silakan", "veuillez", "vui", "lòng", "por", "favor",
 ];
@@ -1170,15 +1200,20 @@ fn word_presses(lower: &str) -> Presses {
 }
 
 /// Turkish press verbs, folded (see [`tr_fold`]): "basın", "tuşlayın", "seçin".
-const TR_VERBS: &[&str] = &["basin", "basiniz", "tuslayin", "tuslayiniz", "secin", "seciniz"];
+#[cfg(test)]
+const OLD_TR_VERBS: &[&str] = &["basin", "basiniz", "tuslayin", "tuslayiniz", "secin", "seciniz"];
 /// The ending a key takes ("1'e", "2'ye", "1'i"); the apostrophe splits it off.
-const TR_KEY_ENDINGS: &[&str] = &["e", "a", "i", "u", "ye", "ya", "yi", "yu"];
+#[cfg(test)]
+const OLD_TR_KEY_ENDINGS: &[&str] = &["e", "a", "i", "u", "ye", "ya", "yi", "yu"];
 /// "tuşuna basın" (press the key): the key noun with its ending.
-const TR_KEY_NOUNS: &[&str] = &["tusuna", "tusa", "tusu", "tusunu", "tusun"];
-const TR_KEY_WORDS: &[&str] =
+#[cfg(test)]
+const OLD_TR_KEY_NOUNS: &[&str] = &["tusuna", "tusa", "tusu", "tusunu", "tusun"];
+#[cfg(test)]
+const OLD_TR_KEY_WORDS: &[&str] =
     &["sifir", "bir", "iki", "uc", "dort", "bes", "alti", "yedi", "sekiz", "dokuz", "yildiz", "kare", "diyez"];
 /// What an option is for comes first in Turkish: "fatura için 1'e basın".
-const TR_PURPOSE: &[&str] = &["icin", "isterseniz"];
+#[cfg(test)]
+const OLD_TR_PURPOSE: &[&str] = &["icin", "isterseniz"];
 
 /// A word without Turkish letters, so capitals (the dotless I lower-cases to
 /// "i") and text without accents read the same.
@@ -1210,12 +1245,12 @@ fn tr_presses(lower: &str) -> Presses {
         }
         let is = |k: usize, list: &[&str]| k > floor && list.contains(&ws[k - 1].as_str());
         let mut k = v;
-        if is(k, TR_KEY_NOUNS) {
+        if is(k, *TR_KEY_NOUNS) {
             k -= 1;
             if is(k, &["numarali"]) {
                 k -= 1;
             }
-        } else if is(k, TR_KEY_ENDINGS) {
+        } else if is(k, *TR_KEY_ENDINGS) {
             k -= 1;
         } else {
             continue;
@@ -2229,5 +2264,83 @@ mod dialect_garble {
         let text = |d: &str| request_body_for(d, &[], &ctx, Purpose::Content, true).to_string();
         assert!(text("對方：今晚得空無。來軟都示範好無。").contains("speech-to-text of Hokkien or Hakka"));
         assert!(!text("對方：您好，我們有免費的體驗課程。").contains("speech-to-text of Hokkien"));
+    }
+}
+
+#[cfg(test)]
+mod words_pack {
+    use std::collections::BTreeMap;
+
+    fn same_slice(new: &[&str], old: &[&str]) {
+        assert_eq!(new.len(), old.len());
+        for (n, o) in new.iter().zip(old) {
+            assert_eq!(n.as_bytes(), o.as_bytes());
+        }
+    }
+
+    fn keep(
+        lists: &BTreeMap<String, serde_json::Value>,
+        alone: &mut BTreeMap<String, serde_json::Value>,
+        key: &str,
+        old: &impl crate::core_pack::export::ToWord,
+    ) {
+        let entry = crate::core_pack::export::entry(old);
+        assert_eq!(lists[key], entry, "{key}");
+        alone.insert(key.to_string(), entry);
+    }
+
+    /// The pack reads each list as the constant it replaced (kept here), and the
+    /// words file is what the exporter writes for those constants.
+    #[test]
+    fn reads_as_the_old_constants() {
+        let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("stall_review.json")).unwrap();
+        let lists: BTreeMap<String, serde_json::Value> = serde_json::from_str(&file).unwrap();
+        let mut alone = BTreeMap::new();
+        macro_rules! slices {
+            ($($name:ident => $old:ident),+ $(,)?) => {$(
+                same_slice(*super::$name, super::$old);
+                keep(&lists, &mut alone, stringify!($name), &super::$old);
+            )+};
+        }
+        macro_rules! texts {
+            ($($name:ident => $old:ident),+ $(,)?) => {$(
+                assert_eq!((*super::$name).as_bytes(), super::$old.as_bytes());
+                keep(&lists, &mut alone, stringify!($name), &super::$old);
+            )+};
+        }
+        slices!(
+            CARD_NAMES => OLD_CARD_NAMES,
+            HAN_VERBS => OLD_HAN_VERBS,
+            HAN_NAMED_KEYS => OLD_HAN_NAMED_KEYS,
+            HAN_KEY_SUFFIXES => OLD_HAN_KEY_SUFFIXES,
+            HAN_PURPOSES => OLD_HAN_PURPOSES,
+            JA_PRESSES_NAMED => OLD_JA_PRESSES_NAMED,
+            JA_PRESSES_LEADS => OLD_JA_PRESSES_LEADS,
+            KEY_ARTICLES => OLD_KEY_ARTICLES,
+            KEY_NOUNS => OLD_KEY_NOUNS,
+            KEY_WORDS => OLD_KEY_WORDS,
+            KO_PRESSES_PRESS => OLD_KO_PRESSES_PRESS,
+            KO_PRESSES_LEADS => OLD_KO_PRESSES_LEADS,
+            PURPOSE_WORDS => OLD_PURPOSE_WORDS,
+            FILLERS => OLD_FILLERS,
+            TH_PRESSES_NUMERALS => OLD_TH_PRESSES_NUMERALS,
+            TH_PRESSES_AFTER => OLD_TH_PRESSES_AFTER,
+            TH_PRESSES_LEADS => OLD_TH_PRESSES_LEADS,
+            TR_VERBS => OLD_TR_VERBS,
+            TR_KEY_ENDINGS => OLD_TR_KEY_ENDINGS,
+            TR_KEY_NOUNS => OLD_TR_KEY_NOUNS,
+            TR_KEY_WORDS => OLD_TR_KEY_WORDS,
+            TR_PURPOSE => OLD_TR_PURPOSE,
+        );
+        texts!(HAN_NUMERALS => OLD_HAN_NUMERALS, CLAUSE_SEPS => OLD_CLAUSE_SEPS, SENTENCE_ENDS => OLD_SENTENCE_ENDS);
+        let new: &[&[&str]] = *super::PRESS_VERBS;
+        let old: &[&[&str]] = super::OLD_PRESS_VERBS;
+        assert_eq!(new.len(), old.len());
+        for (n, o) in new.iter().zip(old) {
+            same_slice(n, o);
+        }
+        keep(&lists, &mut alone, "PRESS_VERBS", &super::OLD_PRESS_VERBS);
+        assert_eq!(lists.len(), alone.len());
+        assert_eq!(crate::core_pack::export::render(&alone), file, "the file is the exporter's output");
     }
 }
