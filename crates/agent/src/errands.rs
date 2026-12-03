@@ -205,23 +205,12 @@ pub const SCHEDULED: &str = "scheduled";
 const LINE_QUIET: Duration = Duration::from_millis(1200);
 /// Lines of the earlier call a follow-up's script carries.
 const FOLLOW_UP_LINES: usize = 20;
-/// Premium-rate numbers (national number prefixes, after the trunk 0) an
-/// errand never dials. Toll-free numbers are fine: the owner may want a
-/// company's service line.
-const PREMIUM: &[(&str, &[&str])] = &[
-    // 0203 / 0204 / 0205 / 0209 (Taipei numbers never start 02-0).
-    ("tw", &["20"]),
-    ("jp", &["990"]),
-    ("kr", &["60"]),
-    ("hk", &["900"]),
-    ("sg", &["1900"]),
-    ("gb", &["9"]),
-    ("de", &["900", "137", "138"]),
-    ("fr", &["89"]),
-    ("au", &["190"]),
-];
-/// +1 premium-rate area codes.
-const NANP_PREMIUM: &[&str] = &["900", "976"];
+// Premium-rate numbers (national number prefixes, after the trunk 0) an
+// errand never dials. Toll-free numbers are fine: the owner may want a
+// company's service line.
+use crate::core_pack::words::errands::PREMIUM;
+// +1 premium-rate area codes.
+use crate::core_pack::words::errands::NANP_PREMIUM;
 
 // ---------------------------------------------------------------- the record
 
@@ -794,7 +783,7 @@ fn validate_normalized_number(n: &str, region: &str, code: &str) -> Result<Strin
         return Err("not_allowed");
     }
     let premium: &[&str] = if code == "1" {
-        NANP_PREMIUM
+        *NANP_PREMIUM
     } else {
         PREMIUM.iter().find(|(c, _)| *c == region).map_or(&[], |(_, p)| p)
     };
@@ -2695,59 +2684,11 @@ pub fn owner_says_client_content(text: &str) -> String {
     crate::prompts::client_turn(&EN_ERRANDS_OWNER_SAYS.fill(&[("owner", &owner), ("text", &text), ("call_language", &CALL_LANGUAGE)]))
 }
 
-/// What voicemail says: it takes a message.
-///
-/// Turkish İ lower-cases to "i" plus U+0307: [`fold`] drops the dot, so the
-/// Turkish entries below are written with a plain i.
-const VOICEMAIL: &[&str] = &[
-    // zh-TW / zh-CN
-    "請留言", "请留言", "請在嗶聲後", "请在哔声后", "請在嘟聲後", "请在嘟声后", "嗶聲後留言", "哔声后留言",
-    "嘟聲後留言", "嘟声后留言", "嗶聲", "哔声", "嘟聲", "嘟声", "語音信箱", "语音信箱", "留言信箱",
-    "自動語音信箱", "自动语音信箱", "轉入語音", "转入语音", "無法接聽，請", "无法接听，请",
-    // en
-    "voicemail", "voice mail", "leave a message", "leave your message", "after the tone", "after the beep",
-    // ja
-    "留守番電話", "留守電", "メッセージをどうぞ", "発信音の後", "ピーという音の後",
-    // ko
-    "음성 사서함", "음성사서함", "메시지를 남겨", "메시지를 남기", "삐 소리",
-    // es
-    "buzón de voz", "buzon de voz", "contestador automático", "contestador automatico", "deje su mensaje", "deja tu mensaje",
-    "después del tono", "despues del tono", "después de la señal", "despues de la senal",
-    // fr
-    "messagerie vocale", "boîte vocale", "boite vocale", "sur le répondeur", "sur le repondeur",
-    "laissez votre message", "laissez un message", "après le bip", "apres le bip", "après le signal sonore",
-    "apres le signal sonore", "après le signal", "apres le signal",
-    // de
-    "hier ist die mailbox", "die mailbox von", "mailbox von", "nachrichten in der mailbox",
-    "ihre mailbox", "meine mailbox", "auf meine mailbox", "auf die mailbox",
-    "anrufbeantworter", "hinterlassen sie eine nachricht", "nachricht hinterlassen", "nach dem signalton", "nach dem piepton",
-    // pt
-    "caixa postal", "correio de voz", "atendedor automático", "atendedor automatico",
-    "deixe sua mensagem", "deixe a sua mensagem", "após o sinal", "apos o sinal", "depois do sinal",
-    // it
-    "segreteria telefonica", "casella vocale", "lasciare un messaggio", "lasci un messaggio", "lascia un messaggio",
-    "dopo il segnale", "dopo il bip", "dopo il tono",
-    "dopo il beep", "posta vocale", "lasciate un messaggio", "lasci il suo messaggio", "lascia il tuo messaggio",
-    "risponde la segreteria telefonica",
-    // ru
-    "голосовая почта", "голосовую почту", "голосовой почтовый ящик", "автоответчик", "оставьте сообщение",
-    "оставьте ваше сообщение", "после сигнала", "после звукового сигнала", "после гудка",
-    // th
-    "ฝากข้อความ", "ระบบฝากข้อความ", "กล่องข้อความเสียง", "หลังสัญญาณ", "หลังเสียงสัญญาณ",
-    // vi
-    "hộp thư thoại", "hop thu thoai", "để lại lời nhắn", "de lai loi nhan", "để lại tin nhắn",
-    "sau tiếng bíp", "sau tieng bip", "sau hồi chuông",
-    // id
-    "pesan suara", "kotak suara", "tinggalkan pesan", "setelah nada", "setelah bunyi bip",
-    // hi
-    "वॉइसमेल", "वॉयसमेल", "संदेश छोड़ें", "अपना संदेश छोड़ें", "बीप के बाद", "टोन के बाद",
-    // ar
-    "البريد الصوتي", "رسالة صوتية", "اترك رسالة", "اترك رسالتك", "بعد سماع الصافرة", "بعد النغمة", "بعد الصافرة",
-    // tr
-    "sesli mesaj kutusu", "sesli mesaj bırak", "sesli posta", "telesekreter", "mesajınızı bırakın", "mesajınızı bırakınız", "mesajinizi birakin",
-    "mesaj bırakın", "mesaj bırakınız", "mesaj birakin", "sinyal sesinden sonra", "sinyal sesinin ardından", "bip sesinden sonra",
-    "bip sesinin ardından", "ton sesinden sonra",
-];
+// What voicemail says: it takes a message.
+//
+// Turkish İ lower-cases to "i" plus U+0307: [`fold`] drops the dot, so the
+// Turkish entries below are written with a plain i.
+use crate::core_pack::words::errands::VOICEMAIL;
 
 /// Text lower case for matching: Turkish İ comes out as "i" plus U+0307, and
 /// the dot goes ("İyi" reads as "iyi").
@@ -2759,131 +2700,13 @@ fn fold(text: &str) -> String {
 /// service, the phone is off or out of reach. Not voicemail (that takes a
 /// message).
 pub fn carrier_message(text: &str) -> bool {
-    const CARRIER: &[&str] = &[
-        // zh-TW / zh-CN
-        "空號", "空号", "未開機", "未开机", "已停機", "已停机", "停話", "無法接通", "无法接通",
-        "收不到訊號", "收不到信号", "不在服務區", "不在服务区", "查明後再撥", "查明后再拨",
-        // en
-        "not in service", "no longer in service", "has been disconnected", "cannot be completed as dialed", "call cannot be completed",
-        // ja
-        "現在使われておりません", "使われておりません", "おかけになった電話番号は", "電源が入っていないか", "電波の届かない",
-        // ko
-        "없는 번호", "결번", "전원이 꺼져", "전파가 닿지 않는", "서비스 지역을 벗어나",
-        // es
-        "marcado no existe", "marcó no existe", "apagado o fuera de cobertura", "fuera del área de cobertura",
-        "fuera del area de cobertura", "llamada no puede ser atendida", "llamada no se puede completar",
-        // fr
-        "n'est pas attribué", "n'est pas attribue", "n'est plus attribué", "n'est plus attribue",
-        "n'est pas en service", "n'est plus en service", "ne peut aboutir",
-        // de
-        "kein anschluss unter dieser nummer", "diese nummer ist nicht vergeben",
-        // pt
-        "número não existe", "numero nao existe", "discado não existe", "discado nao existe", "chamado não existe", "chamado nao existe",
-        "não se encontra atribuído", "nao se encontra atribuido", "desligado ou fora da área", "desligado ou fora da area",
-        "fora de área de cobertura", "fora de area de cobertura", "chamada não pode ser completada", "chamada nao pode ser completada",
-        // it
-        "numero inesistente", "numero da lei composto è inesistente", "numero da lei composto e inesistente",
-        "numero selezionato è inesistente", "numero selezionato e inesistente", "numero non è attivo", "numero non e attivo",
-        "fuori copertura",
-        "spento o non raggiungibile", "spento o fuori copertura", "al di fuori dell'area di copertura",
-        // ru
-        "неправильно набран номер", "номер не существует", "не обслуживается", "выключен или находится вне зоны",
-        "вне зоны действия сети", "аппарат абонента выключен", "абонент временно недоступен",
-        // th
-        "เลขหมายที่ท่านเรียกไม่สามารถติดต่อได้", "ไม่สามารถติดต่อได้ในขณะนี้", "ไม่มีเลขหมายที่ท่านเรียก",
-        "เลขหมายยังไม่เปิดใช้บริการ", "เลขหมายที่ท่านเรียกยังไม่เปิดใช้บริการ", "อยู่นอกพื้นที่ให้บริการ", "นอกเขตพื้นที่ให้บริการ",
-        // vi
-        "số máy quý khách vừa gọi không đúng", "so may quy khach vua goi khong dung", "số điện thoại không tồn tại",
-        "tắt máy hoặc nằm ngoài vùng phủ sóng", "ngoài vùng phủ sóng", "ngoai vung phu song", "tạm khóa", "tam khoa",
-        // id
-        "nomor yang anda tuju tidak terdaftar", "nomor yang anda hubungi tidak terdaftar",
-        "tidak aktif atau berada di luar jangkauan", "di luar jangkauan",
-        // hi
-        "डायल किया गया नंबर उपलब्ध नहीं", "डायल किया गया नंबर अमान्य", "नंबर अमान्य है", "सेवा में नहीं है",
-        "स्विच ऑफ है", "पहुंच से बाहर", "कवरेज क्षेत्र से बाहर",
-        // ar
-        "الرقم الذي طلبته غير صحيح", "الرقم غير صحيح", "غير موجود في الخدمة", "الرقم غير مستعمل",
-        "مغلق أو خارج نطاق التغطية", "خارج نطاق التغطية", "الهاتف مغلق",
-        // tr
-        "kullanılmamaktadır", "kullanilmamaktadir", "kullanılmıyor", "numara mevcut değil", "böyle bir numara yok", "hizmet dışı",
-        "kapsama alanı dışında", "kapsama alani disinda", "kapalı veya kapsama", "kapali veya kapsama",
-    ];
+    use crate::core_pack::words::errands::CARRIER;
     // Phrases a person says as well (「Herr Müller ist zurzeit nicht erreichbar」,
     // 「La señora García no está disponible en este momento」): the carrier's
     // recording only when the same text also names the number, the subscriber or
     // the caller's line.
-    const CARRIER_IF_NAMED: &[&str] = &[
-        // zh-TW / zh-CN
-        "暫停使用", "暂停使用", "停機", "停机",
-        // en
-        "is not available", "cannot be reached", "can not be reached", "is not reachable", "is switched off", "is turned off",
-        // ja
-        "お繋ぎできません", "おつなぎできません",
-        // ko
-        "연결할 수 없습니다", "통화가 불가능",
-        // es
-        "no está disponible", "no esta disponible", "fuera de servicio", "no puede ser atendida", "no se puede completar",
-        // fr
-        "injoignable", "n'est pas joignable", "n'est pas disponible", "hors service", "hors de portée", "hors de portee", "est éteint", "est eteint",
-        // de
-        "nicht erreichbar", "nicht in betrieb", "ist ausgeschaltet", "ist zurzeit nicht", "ist derzeit nicht",
-        // pt
-        "não está disponível", "nao esta disponivel", "fora de serviço", "fora de servico", "não pode ser completada", "nao pode ser completada",
-        // it
-        "spento", "non è raggiungibile", "non e raggiungibile", "non è disponibile", "non e disponibile",
-        "irraggiungibile", "non raggiungibile", "fuori servizio", "non è in servizio", "non e in servizio", "non è più in servizio",
-        "non e piu in servizio", "non è assegnato", "non e assegnato",
-        // ru
-        "недоступен", "выключен", "не отвечает",
-        // th
-        "ปิดเครื่อง", "ไม่สามารถติดต่อได้", "ระงับการใช้งาน", "ไม่พร้อมให้บริการ",
-        // vi
-        "không liên lạc được", "khong lien lac duoc", "không thể kết nối", "tắt máy", "tat may",
-        // id
-        "tidak dapat menerima panggilan", "sedang tidak aktif", "tidak dapat dihubungi",
-        // hi
-        "उपलब्ध नहीं है", "बंद है", "संपर्क नहीं हो सकता",
-        // ar
-        "غير متاح", "مغلق", "خارج الخدمة", "لا يمكن الوصول",
-        // tr
-        "ulaşılamıyor", "ulaşılamamaktadır", "ulasilamiyor", "erişilemiyor", "müsait değil", "telefonu kapalı", "telefon kapalı", "kapalıdır",
-    ];
-    const NAMES_THE_LINE: &[&str] = &[
-        // zh-TW / zh-CN
-        "您撥", "您拨", "您所撥", "您所拨", "號碼", "号码", "門號", "门号", "本電話", "本电话",
-        // en
-        "number you", "you have dialed", "you have dialled", "you dialed", "you dialled", "number dialed", "number dialled", "subscriber",
-        "person you are trying", "party you", "customer you", "you are trying to reach", "you have called",
-        // ja
-        "おかけ", "電話番号", "契約者",
-        // ko
-        "걸으신", "거신", "전화번호", "고객님이", "고객이",
-        // es
-        "número marcado", "numero marcado", "número al que", "numero al que", "abonado", "al que llama", "al que usted llama", "cliente al que",
-        // fr
-        "numéro composé", "numero compose", "numéro que vous", "numero que vous", "correspondant", "abonné", "abonne",
-        // de
-        "teilnehmer", "diese nummer", "gewählte nummer",
-        // pt
-        "número que ligou", "numero que ligou", "número chamado", "numero chamado", "número discado", "numero discado", "telefone chamado", "assinante",
-        // it
-        "il numero", "numero chiamato", "numero composto", "numero selezionato", "cliente chiamato", "utente",
-        "da lei chiamato", "da lei selezionato", "abbonato",
-        // ru
-        "вызываемый номер", "набранный номер", "абонент",
-        // th
-        "เลขหมาย", "หมายเลข", "ผู้รับบริการ",
-        // vi
-        "thuê bao", "thue bao", "số máy", "so may", "số quý khách", "quý khách vừa gọi",
-        // id
-        "nomor yang anda", "pelanggan yang anda",
-        // hi
-        "डायल किया गया नंबर", "आपके द्वारा डायल", "उपभोक्ता", "ग्राहक",
-        // ar
-        "الرقم الذي", "المشترك", "الهاتف المطلوب",
-        // tr
-        "aradığınız", "aradiginiz", "çevirdiğiniz", "aranan", "abone", "arama yaptığınız", "ulaşmaya çalıştığınız",
-    ];
+    use crate::core_pack::words::errands::CARRIER_IF_NAMED;
+    use crate::core_pack::words::errands::NAMES_THE_LINE;
     let t = fold(text);
     if VOICEMAIL.iter().any(|v| t.contains(v)) {
         return false;
@@ -2903,68 +2726,9 @@ pub fn voicemail_message(text: &str) -> bool {
 /// queue's recording ("all our agents are busy, please hold") is not: it asks
 /// to hold and not to call again later, and hanging up would lose the place.
 pub fn busy_message(text: &str) -> bool {
-    const BUSY: &[&str] = &[
-        "忙線", "忙线", "占線", "占线", "佔線", "line is busy", "話し中", "línea ocupada", "linea ocupada", "ligne occupée", "ligne occupee",
-        "linha ocupada",
-        // it
-        "la linea è occupata", "la linea e occupata", "linea occupata",
-        "linea impegnata", "la linea è impegnata", "la linea e impegnata", "impegnato in un'altra conversazione",
-        "impegnata in un'altra conversazione",
-        // ru
-        "линия занята", "абонент занят",
-        // th
-        "เลขหมายที่ท่านเรียกกำลังใช้งานอยู่", "คู่สายไม่ว่าง",
-        // vi
-        "thuê bao đang bận", "thue bao dang ban", "đường dây đang bận", "duong day dang ban",
-        // id
-        "nomor yang anda tuju sedang sibuk", "saluran sedang sibuk",
-        // hi
-        "लाइन व्यस्त है", "नंबर व्यस्त है",
-        // ar
-        "الخط مشغول", "الهاتف مشغول",
-        // tr
-        "hat meşgul", "hattı meşgul", "hat mesgul", "başka bir görüşme yapıyor", "baska bir gorusme yapiyor", "başka bir görüşmede",
-    ];
-    const BUSY_IF_NAMED: &[&str] = &[
-        "通話中", "通话中", "is busy", "통화 중", "통화중", "ocupado", "comunicando", "occupé", "occupe", "besetzt",
-        // it
-        "è occupato", "e occupato", "occupato",
-        // ru
-        "занят", "занято",
-        // th
-        "ไม่ว่าง", "กำลังใช้งาน",
-        // vi
-        "đang bận", "dang ban",
-        // id
-        "sedang sibuk", "sibuk",
-        // hi
-        "व्यस्त है",
-        // ar
-        "مشغول",
-        // tr
-        "meşgul", "mesgul",
-    ];
-    const THE_LINE: &[&str] = &[
-        "您撥的", "您拨的", "您所撥", "您所拨", "撥打的", "拨打的", "用戶", "用户", "number you", "you have dialed", "you dialed", "you are calling",
-        "subscriber", "party you", "おかけ", "걸으신", "거신", "고객", "número", "numero", "abonado", "abonné", "abonne", "correspondant",
-        "teilnehmer", "gesprächspartner", "nummer", "anschluss", "assinante",
-        // it
-        "numero chiamato", "numero selezionato", "utente",
-        // ru
-        "вызываемый номер", "набранный номер", "абонент",
-        // th
-        "เลขหมาย", "หมายเลข",
-        // vi
-        "thuê bao", "thue bao", "số máy", "so may",
-        // id
-        "nomor yang anda", "pelanggan",
-        // hi
-        "डायल किया गया नंबर", "आपके द्वारा डायल", "ग्राहक",
-        // ar
-        "الرقم الذي", "المشترك", "الخط",
-        // tr
-        "aradığınız", "aradiginiz", "çevirdiğiniz", "aranan", "abone", "arama yaptığınız",
-    ];
+    use crate::core_pack::words::errands::BUSY;
+    use crate::core_pack::words::errands::BUSY_IF_NAMED;
+    use crate::core_pack::words::errands::THE_LINE;
     let t = fold(text);
     let hold = holds(text, &t);
     if hold && !CALL_LATER.iter().any(|c| t.contains(c)) {
@@ -2984,45 +2748,20 @@ fn holds(text: &str, t: &str) -> bool {
 /// word such as "agent" or "queue" in what a person says. Never "call again
 /// later" nor voicemail.
 pub fn queue_message(text: &str) -> bool {
-    const QUEUE: &[&str] = &[
-        // zh-TW / zh-CN
-        "將依序", "将依序", "依序為您", "依序为您", "依照順序為您", "依照顺序为您", "按顺序为您", "線路忙碌", "线路忙碌", "線路忙線", "所有客服人員", "所有客服人员", "客服人員忙線",
-        "客服人员忙", "將由專人為您服務", "将由专人为您服务", "等候人數", "等候人数",
-        // en
-        "next available", "your call is important", "in the order received", "in the order it was received", "in the order they were received",
-        "in the order in which", "you are number", "you are caller number", "your call will be answered",
-        "all of our agents", "all our agents", "all of our representatives", "all our representatives", "all our operators", "estimated wait",
-        "position in the queue", "position in queue",
-        // ja
-        "順番におつなぎ", "電話が混み合って", "電話が大変混み合って", "オペレーターにおつなぎ", "そのままお待ちいただく",
-        // ko
-        "순서대로 연결", "모든 상담원이", "상담원 연결을 위해", "대기 순서", "대기 인원",
-        // es
-        "todos nuestros agentes", "todos nuestros operadores", "en breve le atenderemos", "en breve será atendido", "su llamada es importante",
-        "por orden de llegada", "su posición en la cola",
-        // fr
-        "tous nos conseillers", "tous nos opérateurs", "votre appel va être traité", "dans l'ordre d'arrivée", "prochain conseiller disponible",
-        "votre position dans la file",
-        // de
-        "alle mitarbeiter sind", "alle unsere mitarbeiter", "der nächste freie", "befinden sich in der warteschleife", "in unserer warteschleife",
-        "in der reihenfolge ihres anrufs", "in der reihenfolge des eingangs",
-        // pt
-        "todos os nossos atendentes", "em breve você será atendido", "em breve sera atendido", "sua ligação é importante", "posição na fila",
-        "posicao na fila", "por ordem de chegada",
-    ];
+    use crate::core_pack::words::errands::QUEUE;
     let t = fold(text);
     if CALL_LATER.iter().any(|c| t.contains(c)) || voicemail_message(text) {
         return false;
     }
     // "您是第3位", "前面還有 5 位": a place in line, with its number (not
     // "您是第一次來嗎", "前面還有兩組客人", "前面還有位子").
-    const PLACE: &[&str] = &["您是第", "前面還有", "前面还有"];
+    use crate::core_pack::words::errands::PLACE;
     QUEUE.iter().any(|q| t.contains(q)) || PLACE.iter().any(|p| numbered_place(&t, p))
 }
 
 /// `t` has `prefix`, then a number (digits or Chinese numerals), then 位 or 人.
 fn numbered_place(t: &str, prefix: &str) -> bool {
-    const NUMERALS: &str = "0123456789０１２３４５６７８９一二三四五六七八九十百兩两零〇";
+    use crate::core_pack::words::errands::NUMERALS;
     t.match_indices(prefix).any(|(i, _)| {
         let rest = t[i + prefix.len()..].trim_start();
         let digits: String = rest.chars().take_while(|c| NUMERALS.contains(*c)).collect();
@@ -3033,14 +2772,7 @@ fn numbered_place(t: &str, prefix: &str) -> bool {
 /// The other side says bookings (or the line for them) are not open yet
 /// (`text`: their own last lines only).
 pub fn not_open_yet(text: &str) -> bool {
-    const NOT_OPEN: &[&str] = &[
-        "還沒開放", "还没开放", "尚未開放", "尚未开放", "還沒開始收", "还没开始收", "還沒開始接受", "还没开始接受", "還沒開始訂", "还没开始订", "還不能訂", "还不能订",
-        "not open yet", "aren't open yet", "are not open yet", "isn't open yet", "not taking bookings yet", "not taking reservations yet",
-        "まだ受付前", "受付開始前", "まだ予約を受け付けて", "아직 예약을 받지 않", "아직 예약 안 받", "아직 예약 접수 전", "예약 접수 전", "aún no abrimos",
-        "aun no abrimos", "todavía no abrimos", "todavia no abrimos", "todavía no aceptamos reservas", "aún no aceptamos reservas",
-        "pas encore ouvert", "pas encore ouvertes", "ne prenons pas encore", "noch nicht offen", "noch nicht geöffnet", "noch keine reservierungen",
-        "ainda não abriu", "ainda nao abriu", "ainda não abriram", "ainda nao abriram", "ainda não abrimos", "ainda nao abrimos",
-    ];
+    use crate::core_pack::words::errands::NOT_OPEN;
     let t = fold(text);
     NOT_OPEN.iter().any(|w| t.match_indices(w).any(|(i, _)| !turns_to_yes(&t[i + w.len()..])))
 }
@@ -3048,10 +2780,10 @@ pub fn not_open_yet(text: &str) -> bool {
 /// After "not open yet", a "but … yes" ("pas encore ouvert à midi, mais le
 /// soir oui"): it is open at another time, not closed to bookings.
 fn turns_to_yes(rest: &str) -> bool {
-    const BUT: &[&str] = &["但是", "不過", "不过", "可是", "しかし", "けど", "でも", "하지만", "그런데"];
-    const BUT_WORDS: &[&str] = &["but", "pero", "mais", "aber", "mas"];
-    const YES: &[&str] = &["有位", "有空位", "空いて", "있어요", "가능해요"];
-    const YES_WORDS: &[&str] = &["oui", "sí", "yes", "ja", "sim", "ok", "okay", "sure", "claro"];
+    use crate::core_pack::words::errands::BUT;
+    use crate::core_pack::words::errands::BUT_WORDS;
+    use crate::core_pack::words::errands::YES;
+    use crate::core_pack::words::errands::YES_WORDS;
     let cut = BUT
         .iter()
         .filter_map(|b| rest.find(b).map(|i| i + b.len()))
@@ -3078,91 +2810,15 @@ fn find_word(s: &str, w: &str) -> Option<usize> {
 /// How many of the other side's last lines "not open yet" is looked for in.
 const NOT_OPEN_LINES: usize = 3;
 
-const HOLD: &[&str] = &[
-        "請稍候", "请稍候", "請勿掛斷", "请勿挂断", "please hold", "stay on the line", "remain on the line", "お待ちください", "잠시만 기다려",
-        "끊지 말고", "espere", "no cuelgue", "patientez", "restez en ligne", "bleiben sie dran", "bitte warten", "aguarde", "não desligue",
-        // it
-        "rimanga in linea", "resti in linea", "attenda in linea",
-        "resti in attesa", "rimanga in attesa", "non riattacchi", "non attacchi", "la preghiamo di attendere", "attendere prego",
-        "un attimo di pazienza",
-        // ru
-        "оставайтесь на линии", "подождите на линии", "не кладите трубку",
-        // th
-        "กรุณารอสักครู่", "ถือสายรอ",
-        // vi
-        "xin vui lòng giữ máy", "giữ máy", "vui lòng chờ",
-        // id
-        "mohon tunggu sebentar", "tetap di saluran",
-        // hi
-        "कृपया लाइन पर बने रहें", "प्रतीक्षा करें",
-        // ar
-        "يرجى الانتظار", "ابق على الخط",
-        // tr
-        "hatta kalın", "hatta kalınız", "lütfen bekleyin", "lütfen bekleyiniz", "kapatmayın",
-    ];
+use crate::core_pack::words::errands::HOLD;
 // 「稍後」 (later), not 「稍候」 (a moment).
-const CALL_LATER: &[&str] = &[
-        "稍後再撥", "稍后再拨", "稍後再打", "try again later", "call again later", "おかけ直し", "다시 걸어", "más tarde", "plus tard", "später",
-        "mais tarde",
-        // it
-        "riprovi più tardi", "riprovi piu tardi", "richiamare più tardi",
-        "riprovare più tardi", "riprovare piu tardi", "richiami più tardi", "richiami piu tardi", "richiamare piu tardi", "riprovi tra",
-        "riprovi dopo", "riprovi in seguito", "richiami in seguito",
-        // ru
-        "перезвоните позже", "позвоните позже",
-        // th
-        "โทรใหม่ภายหลัง", "กรุณาติดต่อใหม่ภายหลัง", "ติดต่อใหม่อีกครั้ง",
-        // vi
-        "gọi lại sau", "goi lai sau",
-        // id
-        "hubungi kembali beberapa saat lagi", "coba lagi nanti",
-        // hi
-        "बाद में पुनः प्रयास करें", "बाद में कॉल करें",
-        // ar
-        "عاود الاتصال لاحقا", "حاول مرة أخرى لاحقا",
-        // tr
-        "daha sonra tekrar", "daha sonra arayın", "daha sonra deneyin", "tekrar deneyin",
-    ];
+use crate::core_pack::words::errands::CALL_LATER;
 
 /// The carrier's recording `said` is about a number worth dialing again (the
 /// line busy, the phone off or out of reach); false for a number that does not
 /// work (not in service, disconnected, dialed wrong).
 pub fn carrier_worth_redialing(said: &str) -> bool {
-    const GONE: &[&str] = &[
-        "空號", "空号", "暫停使用", "暂停使用", "停話", "停機", "停机", "查明後再撥", "查明后再拨", "不存在",
-        "not in service", "no longer in service", "has been disconnected", "cannot be completed as dialed", "call cannot be completed",
-        // ja
-        "使われておりません",
-        // ko
-        "없는 번호", "결번",
-        // es
-        "marcado no existe", "marcó no existe", "llamada no se puede completar",
-        // fr
-        "n'est pas attribué", "n'est pas attribue", "n'est plus attribué", "n'est plus attribue",
-        "n'est pas en service", "n'est plus en service", "ne peut aboutir",
-        // de
-        "kein anschluss unter dieser nummer", "diese nummer ist nicht vergeben",
-        // pt
-        "número não existe", "numero nao existe", "discado não existe", "discado nao existe", "chamado não existe", "chamado nao existe",
-        "não se encontra atribuído", "nao se encontra atribuido", "chamada não pode ser completada", "chamada nao pode ser completada",
-        // it
-        "numero inesistente", "è inesistente", "e inesistente", "non è attivo", "non e attivo", "non è più attivo", "non e piu attivo",
-        "non è assegnato", "non e assegnato", "non è in servizio", "non e in servizio", "non è più in servizio", "non e piu in servizio",
-        // ru
-        "неправильно набран номер", "номер не существует", "не обслуживается",
-        // th
-        "ไม่มีเลขหมายที่ท่านเรียก", "ยังไม่เปิดใช้บริการ", "ระงับการใช้งาน", "ยกเลิกบริการ",
-        // vi
-        "số máy quý khách vừa gọi không đúng", "so may quy khach vua goi khong dung", "không tồn tại", "khong ton tai",
-        // id
-        "tidak terdaftar", "nomor salah",
-        // hi
-        "नंबर अमान्य है", "सेवा में नहीं है", "डायल किया गया नंबर अमान्य",
-        // ar
-        "الرقم الذي طلبته غير صحيح", "الرقم غير صحيح", "الرقم غير مستعمل", "غير موجود في الخدمة", "خارج الخدمة",
-        // tr
-        "kullanılmamaktadır", "kullanilmamaktadir", "kullanılmıyor", "numara mevcut değil", "böyle bir numara yok", "hizmet dışı",
-    ];
+    use crate::core_pack::words::errands::GONE;
     let t = fold(said);
     busy_message(said) || !GONE.iter().any(|g| t.contains(g))
 }
@@ -8495,4 +8151,406 @@ mod tests {
         assert_eq!(notices("e-grab-over"), 1);
         hold.abort();
     }
+}
+
+/// Word lists moved into the data pack (`data/words/errands.json`): each constant
+/// is kept here as it was; the pack reads the same, and the file is what the
+/// exporter writes for them.
+#[cfg(test)]
+mod moved_words {
+    use std::collections::BTreeMap;
+
+    use crate::core_pack::{export, words};
+
+    const PREMIUM: &[(&str, &[&str])] = &[
+        // 0203 / 0204 / 0205 / 0209 (Taipei numbers never start 02-0).
+        ("tw", &["20"]),
+        ("jp", &["990"]),
+        ("kr", &["60"]),
+        ("hk", &["900"]),
+        ("sg", &["1900"]),
+        ("gb", &["9"]),
+        ("de", &["900", "137", "138"]),
+        ("fr", &["89"]),
+        ("au", &["190"]),
+    ];
+    const NANP_PREMIUM: &[&str] = &["900", "976"];
+    const VOICEMAIL: &[&str] = &[
+        // zh-TW / zh-CN
+        "請留言", "请留言", "請在嗶聲後", "请在哔声后", "請在嘟聲後", "请在嘟声后", "嗶聲後留言", "哔声后留言",
+        "嘟聲後留言", "嘟声后留言", "嗶聲", "哔声", "嘟聲", "嘟声", "語音信箱", "语音信箱", "留言信箱",
+        "自動語音信箱", "自动语音信箱", "轉入語音", "转入语音", "無法接聽，請", "无法接听，请",
+        // en
+        "voicemail", "voice mail", "leave a message", "leave your message", "after the tone", "after the beep",
+        // ja
+        "留守番電話", "留守電", "メッセージをどうぞ", "発信音の後", "ピーという音の後",
+        // ko
+        "음성 사서함", "음성사서함", "메시지를 남겨", "메시지를 남기", "삐 소리",
+        // es
+        "buzón de voz", "buzon de voz", "contestador automático", "contestador automatico", "deje su mensaje", "deja tu mensaje",
+        "después del tono", "despues del tono", "después de la señal", "despues de la senal",
+        // fr
+        "messagerie vocale", "boîte vocale", "boite vocale", "sur le répondeur", "sur le repondeur",
+        "laissez votre message", "laissez un message", "après le bip", "apres le bip", "après le signal sonore",
+        "apres le signal sonore", "après le signal", "apres le signal",
+        // de
+        "hier ist die mailbox", "die mailbox von", "mailbox von", "nachrichten in der mailbox",
+        "ihre mailbox", "meine mailbox", "auf meine mailbox", "auf die mailbox",
+        "anrufbeantworter", "hinterlassen sie eine nachricht", "nachricht hinterlassen", "nach dem signalton", "nach dem piepton",
+        // pt
+        "caixa postal", "correio de voz", "atendedor automático", "atendedor automatico",
+        "deixe sua mensagem", "deixe a sua mensagem", "após o sinal", "apos o sinal", "depois do sinal",
+        // it
+        "segreteria telefonica", "casella vocale", "lasciare un messaggio", "lasci un messaggio", "lascia un messaggio",
+        "dopo il segnale", "dopo il bip", "dopo il tono",
+        "dopo il beep", "posta vocale", "lasciate un messaggio", "lasci il suo messaggio", "lascia il tuo messaggio",
+        "risponde la segreteria telefonica",
+        // ru
+        "голосовая почта", "голосовую почту", "голосовой почтовый ящик", "автоответчик", "оставьте сообщение",
+        "оставьте ваше сообщение", "после сигнала", "после звукового сигнала", "после гудка",
+        // th
+        "ฝากข้อความ", "ระบบฝากข้อความ", "กล่องข้อความเสียง", "หลังสัญญาณ", "หลังเสียงสัญญาณ",
+        // vi
+        "hộp thư thoại", "hop thu thoai", "để lại lời nhắn", "de lai loi nhan", "để lại tin nhắn",
+        "sau tiếng bíp", "sau tieng bip", "sau hồi chuông",
+        // id
+        "pesan suara", "kotak suara", "tinggalkan pesan", "setelah nada", "setelah bunyi bip",
+        // hi
+        "वॉइसमेल", "वॉयसमेल", "संदेश छोड़ें", "अपना संदेश छोड़ें", "बीप के बाद", "टोन के बाद",
+        // ar
+        "البريد الصوتي", "رسالة صوتية", "اترك رسالة", "اترك رسالتك", "بعد سماع الصافرة", "بعد النغمة", "بعد الصافرة",
+        // tr
+        "sesli mesaj kutusu", "sesli mesaj bırak", "sesli posta", "telesekreter", "mesajınızı bırakın", "mesajınızı bırakınız", "mesajinizi birakin",
+        "mesaj bırakın", "mesaj bırakınız", "mesaj birakin", "sinyal sesinden sonra", "sinyal sesinin ardından", "bip sesinden sonra",
+        "bip sesinin ardından", "ton sesinden sonra",
+    ];
+        const CARRIER: &[&str] = &[
+            // zh-TW / zh-CN
+            "空號", "空号", "未開機", "未开机", "已停機", "已停机", "停話", "無法接通", "无法接通",
+            "收不到訊號", "收不到信号", "不在服務區", "不在服务区", "查明後再撥", "查明后再拨",
+            // en
+            "not in service", "no longer in service", "has been disconnected", "cannot be completed as dialed", "call cannot be completed",
+            // ja
+            "現在使われておりません", "使われておりません", "おかけになった電話番号は", "電源が入っていないか", "電波の届かない",
+            // ko
+            "없는 번호", "결번", "전원이 꺼져", "전파가 닿지 않는", "서비스 지역을 벗어나",
+            // es
+            "marcado no existe", "marcó no existe", "apagado o fuera de cobertura", "fuera del área de cobertura",
+            "fuera del area de cobertura", "llamada no puede ser atendida", "llamada no se puede completar",
+            // fr
+            "n'est pas attribué", "n'est pas attribue", "n'est plus attribué", "n'est plus attribue",
+            "n'est pas en service", "n'est plus en service", "ne peut aboutir",
+            // de
+            "kein anschluss unter dieser nummer", "diese nummer ist nicht vergeben",
+            // pt
+            "número não existe", "numero nao existe", "discado não existe", "discado nao existe", "chamado não existe", "chamado nao existe",
+            "não se encontra atribuído", "nao se encontra atribuido", "desligado ou fora da área", "desligado ou fora da area",
+            "fora de área de cobertura", "fora de area de cobertura", "chamada não pode ser completada", "chamada nao pode ser completada",
+            // it
+            "numero inesistente", "numero da lei composto è inesistente", "numero da lei composto e inesistente",
+            "numero selezionato è inesistente", "numero selezionato e inesistente", "numero non è attivo", "numero non e attivo",
+            "fuori copertura",
+            "spento o non raggiungibile", "spento o fuori copertura", "al di fuori dell'area di copertura",
+            // ru
+            "неправильно набран номер", "номер не существует", "не обслуживается", "выключен или находится вне зоны",
+            "вне зоны действия сети", "аппарат абонента выключен", "абонент временно недоступен",
+            // th
+            "เลขหมายที่ท่านเรียกไม่สามารถติดต่อได้", "ไม่สามารถติดต่อได้ในขณะนี้", "ไม่มีเลขหมายที่ท่านเรียก",
+            "เลขหมายยังไม่เปิดใช้บริการ", "เลขหมายที่ท่านเรียกยังไม่เปิดใช้บริการ", "อยู่นอกพื้นที่ให้บริการ", "นอกเขตพื้นที่ให้บริการ",
+            // vi
+            "số máy quý khách vừa gọi không đúng", "so may quy khach vua goi khong dung", "số điện thoại không tồn tại",
+            "tắt máy hoặc nằm ngoài vùng phủ sóng", "ngoài vùng phủ sóng", "ngoai vung phu song", "tạm khóa", "tam khoa",
+            // id
+            "nomor yang anda tuju tidak terdaftar", "nomor yang anda hubungi tidak terdaftar",
+            "tidak aktif atau berada di luar jangkauan", "di luar jangkauan",
+            // hi
+            "डायल किया गया नंबर उपलब्ध नहीं", "डायल किया गया नंबर अमान्य", "नंबर अमान्य है", "सेवा में नहीं है",
+            "स्विच ऑफ है", "पहुंच से बाहर", "कवरेज क्षेत्र से बाहर",
+            // ar
+            "الرقم الذي طلبته غير صحيح", "الرقم غير صحيح", "غير موجود في الخدمة", "الرقم غير مستعمل",
+            "مغلق أو خارج نطاق التغطية", "خارج نطاق التغطية", "الهاتف مغلق",
+            // tr
+            "kullanılmamaktadır", "kullanilmamaktadir", "kullanılmıyor", "numara mevcut değil", "böyle bir numara yok", "hizmet dışı",
+            "kapsama alanı dışında", "kapsama alani disinda", "kapalı veya kapsama", "kapali veya kapsama",
+        ];
+        const CARRIER_IF_NAMED: &[&str] = &[
+            // zh-TW / zh-CN
+            "暫停使用", "暂停使用", "停機", "停机",
+            // en
+            "is not available", "cannot be reached", "can not be reached", "is not reachable", "is switched off", "is turned off",
+            // ja
+            "お繋ぎできません", "おつなぎできません",
+            // ko
+            "연결할 수 없습니다", "통화가 불가능",
+            // es
+            "no está disponible", "no esta disponible", "fuera de servicio", "no puede ser atendida", "no se puede completar",
+            // fr
+            "injoignable", "n'est pas joignable", "n'est pas disponible", "hors service", "hors de portée", "hors de portee", "est éteint", "est eteint",
+            // de
+            "nicht erreichbar", "nicht in betrieb", "ist ausgeschaltet", "ist zurzeit nicht", "ist derzeit nicht",
+            // pt
+            "não está disponível", "nao esta disponivel", "fora de serviço", "fora de servico", "não pode ser completada", "nao pode ser completada",
+            // it
+            "spento", "non è raggiungibile", "non e raggiungibile", "non è disponibile", "non e disponibile",
+            "irraggiungibile", "non raggiungibile", "fuori servizio", "non è in servizio", "non e in servizio", "non è più in servizio",
+            "non e piu in servizio", "non è assegnato", "non e assegnato",
+            // ru
+            "недоступен", "выключен", "не отвечает",
+            // th
+            "ปิดเครื่อง", "ไม่สามารถติดต่อได้", "ระงับการใช้งาน", "ไม่พร้อมให้บริการ",
+            // vi
+            "không liên lạc được", "khong lien lac duoc", "không thể kết nối", "tắt máy", "tat may",
+            // id
+            "tidak dapat menerima panggilan", "sedang tidak aktif", "tidak dapat dihubungi",
+            // hi
+            "उपलब्ध नहीं है", "बंद है", "संपर्क नहीं हो सकता",
+            // ar
+            "غير متاح", "مغلق", "خارج الخدمة", "لا يمكن الوصول",
+            // tr
+            "ulaşılamıyor", "ulaşılamamaktadır", "ulasilamiyor", "erişilemiyor", "müsait değil", "telefonu kapalı", "telefon kapalı", "kapalıdır",
+        ];
+        const NAMES_THE_LINE: &[&str] = &[
+            // zh-TW / zh-CN
+            "您撥", "您拨", "您所撥", "您所拨", "號碼", "号码", "門號", "门号", "本電話", "本电话",
+            // en
+            "number you", "you have dialed", "you have dialled", "you dialed", "you dialled", "number dialed", "number dialled", "subscriber",
+            "person you are trying", "party you", "customer you", "you are trying to reach", "you have called",
+            // ja
+            "おかけ", "電話番号", "契約者",
+            // ko
+            "걸으신", "거신", "전화번호", "고객님이", "고객이",
+            // es
+            "número marcado", "numero marcado", "número al que", "numero al que", "abonado", "al que llama", "al que usted llama", "cliente al que",
+            // fr
+            "numéro composé", "numero compose", "numéro que vous", "numero que vous", "correspondant", "abonné", "abonne",
+            // de
+            "teilnehmer", "diese nummer", "gewählte nummer",
+            // pt
+            "número que ligou", "numero que ligou", "número chamado", "numero chamado", "número discado", "numero discado", "telefone chamado", "assinante",
+            // it
+            "il numero", "numero chiamato", "numero composto", "numero selezionato", "cliente chiamato", "utente",
+            "da lei chiamato", "da lei selezionato", "abbonato",
+            // ru
+            "вызываемый номер", "набранный номер", "абонент",
+            // th
+            "เลขหมาย", "หมายเลข", "ผู้รับบริการ",
+            // vi
+            "thuê bao", "thue bao", "số máy", "so may", "số quý khách", "quý khách vừa gọi",
+            // id
+            "nomor yang anda", "pelanggan yang anda",
+            // hi
+            "डायल किया गया नंबर", "आपके द्वारा डायल", "उपभोक्ता", "ग्राहक",
+            // ar
+            "الرقم الذي", "المشترك", "الهاتف المطلوب",
+            // tr
+            "aradığınız", "aradiginiz", "çevirdiğiniz", "aranan", "abone", "arama yaptığınız", "ulaşmaya çalıştığınız",
+        ];
+        const BUSY: &[&str] = &[
+            "忙線", "忙线", "占線", "占线", "佔線", "line is busy", "話し中", "línea ocupada", "linea ocupada", "ligne occupée", "ligne occupee",
+            "linha ocupada",
+            // it
+            "la linea è occupata", "la linea e occupata", "linea occupata",
+            "linea impegnata", "la linea è impegnata", "la linea e impegnata", "impegnato in un'altra conversazione",
+            "impegnata in un'altra conversazione",
+            // ru
+            "линия занята", "абонент занят",
+            // th
+            "เลขหมายที่ท่านเรียกกำลังใช้งานอยู่", "คู่สายไม่ว่าง",
+            // vi
+            "thuê bao đang bận", "thue bao dang ban", "đường dây đang bận", "duong day dang ban",
+            // id
+            "nomor yang anda tuju sedang sibuk", "saluran sedang sibuk",
+            // hi
+            "लाइन व्यस्त है", "नंबर व्यस्त है",
+            // ar
+            "الخط مشغول", "الهاتف مشغول",
+            // tr
+            "hat meşgul", "hattı meşgul", "hat mesgul", "başka bir görüşme yapıyor", "baska bir gorusme yapiyor", "başka bir görüşmede",
+        ];
+        const BUSY_IF_NAMED: &[&str] = &[
+            "通話中", "通话中", "is busy", "통화 중", "통화중", "ocupado", "comunicando", "occupé", "occupe", "besetzt",
+            // it
+            "è occupato", "e occupato", "occupato",
+            // ru
+            "занят", "занято",
+            // th
+            "ไม่ว่าง", "กำลังใช้งาน",
+            // vi
+            "đang bận", "dang ban",
+            // id
+            "sedang sibuk", "sibuk",
+            // hi
+            "व्यस्त है",
+            // ar
+            "مشغول",
+            // tr
+            "meşgul", "mesgul",
+        ];
+        const THE_LINE: &[&str] = &[
+            "您撥的", "您拨的", "您所撥", "您所拨", "撥打的", "拨打的", "用戶", "用户", "number you", "you have dialed", "you dialed", "you are calling",
+            "subscriber", "party you", "おかけ", "걸으신", "거신", "고객", "número", "numero", "abonado", "abonné", "abonne", "correspondant",
+            "teilnehmer", "gesprächspartner", "nummer", "anschluss", "assinante",
+            // it
+            "numero chiamato", "numero selezionato", "utente",
+            // ru
+            "вызываемый номер", "набранный номер", "абонент",
+            // th
+            "เลขหมาย", "หมายเลข",
+            // vi
+            "thuê bao", "thue bao", "số máy", "so may",
+            // id
+            "nomor yang anda", "pelanggan",
+            // hi
+            "डायल किया गया नंबर", "आपके द्वारा डायल", "ग्राहक",
+            // ar
+            "الرقم الذي", "المشترك", "الخط",
+            // tr
+            "aradığınız", "aradiginiz", "çevirdiğiniz", "aranan", "abone", "arama yaptığınız",
+        ];
+        const QUEUE: &[&str] = &[
+            // zh-TW / zh-CN
+            "將依序", "将依序", "依序為您", "依序为您", "依照順序為您", "依照顺序为您", "按顺序为您", "線路忙碌", "线路忙碌", "線路忙線", "所有客服人員", "所有客服人员", "客服人員忙線",
+            "客服人员忙", "將由專人為您服務", "将由专人为您服务", "等候人數", "等候人数",
+            // en
+            "next available", "your call is important", "in the order received", "in the order it was received", "in the order they were received",
+            "in the order in which", "you are number", "you are caller number", "your call will be answered",
+            "all of our agents", "all our agents", "all of our representatives", "all our representatives", "all our operators", "estimated wait",
+            "position in the queue", "position in queue",
+            // ja
+            "順番におつなぎ", "電話が混み合って", "電話が大変混み合って", "オペレーターにおつなぎ", "そのままお待ちいただく",
+            // ko
+            "순서대로 연결", "모든 상담원이", "상담원 연결을 위해", "대기 순서", "대기 인원",
+            // es
+            "todos nuestros agentes", "todos nuestros operadores", "en breve le atenderemos", "en breve será atendido", "su llamada es importante",
+            "por orden de llegada", "su posición en la cola",
+            // fr
+            "tous nos conseillers", "tous nos opérateurs", "votre appel va être traité", "dans l'ordre d'arrivée", "prochain conseiller disponible",
+            "votre position dans la file",
+            // de
+            "alle mitarbeiter sind", "alle unsere mitarbeiter", "der nächste freie", "befinden sich in der warteschleife", "in unserer warteschleife",
+            "in der reihenfolge ihres anrufs", "in der reihenfolge des eingangs",
+            // pt
+            "todos os nossos atendentes", "em breve você será atendido", "em breve sera atendido", "sua ligação é importante", "posição na fila",
+            "posicao na fila", "por ordem de chegada",
+        ];
+        const PLACE: &[&str] = &["您是第", "前面還有", "前面还有"];
+        const NUMERALS: &str = "0123456789０１２３４５６７８９一二三四五六七八九十百兩两零〇";
+        const NOT_OPEN: &[&str] = &[
+            "還沒開放", "还没开放", "尚未開放", "尚未开放", "還沒開始收", "还没开始收", "還沒開始接受", "还没开始接受", "還沒開始訂", "还没开始订", "還不能訂", "还不能订",
+            "not open yet", "aren't open yet", "are not open yet", "isn't open yet", "not taking bookings yet", "not taking reservations yet",
+            "まだ受付前", "受付開始前", "まだ予約を受け付けて", "아직 예약을 받지 않", "아직 예약 안 받", "아직 예약 접수 전", "예약 접수 전", "aún no abrimos",
+            "aun no abrimos", "todavía no abrimos", "todavia no abrimos", "todavía no aceptamos reservas", "aún no aceptamos reservas",
+            "pas encore ouvert", "pas encore ouvertes", "ne prenons pas encore", "noch nicht offen", "noch nicht geöffnet", "noch keine reservierungen",
+            "ainda não abriu", "ainda nao abriu", "ainda não abriram", "ainda nao abriram", "ainda não abrimos", "ainda nao abrimos",
+        ];
+        const BUT: &[&str] = &["但是", "不過", "不过", "可是", "しかし", "けど", "でも", "하지만", "그런데"];
+        const BUT_WORDS: &[&str] = &["but", "pero", "mais", "aber", "mas"];
+        const YES: &[&str] = &["有位", "有空位", "空いて", "있어요", "가능해요"];
+        const YES_WORDS: &[&str] = &["oui", "sí", "yes", "ja", "sim", "ok", "okay", "sure", "claro"];
+    const HOLD: &[&str] = &[
+            "請稍候", "请稍候", "請勿掛斷", "请勿挂断", "please hold", "stay on the line", "remain on the line", "お待ちください", "잠시만 기다려",
+            "끊지 말고", "espere", "no cuelgue", "patientez", "restez en ligne", "bleiben sie dran", "bitte warten", "aguarde", "não desligue",
+            // it
+            "rimanga in linea", "resti in linea", "attenda in linea",
+            "resti in attesa", "rimanga in attesa", "non riattacchi", "non attacchi", "la preghiamo di attendere", "attendere prego",
+            "un attimo di pazienza",
+            // ru
+            "оставайтесь на линии", "подождите на линии", "не кладите трубку",
+            // th
+            "กรุณารอสักครู่", "ถือสายรอ",
+            // vi
+            "xin vui lòng giữ máy", "giữ máy", "vui lòng chờ",
+            // id
+            "mohon tunggu sebentar", "tetap di saluran",
+            // hi
+            "कृपया लाइन पर बने रहें", "प्रतीक्षा करें",
+            // ar
+            "يرجى الانتظار", "ابق على الخط",
+            // tr
+            "hatta kalın", "hatta kalınız", "lütfen bekleyin", "lütfen bekleyiniz", "kapatmayın",
+        ];
+    const CALL_LATER: &[&str] = &[
+            "稍後再撥", "稍后再拨", "稍後再打", "try again later", "call again later", "おかけ直し", "다시 걸어", "más tarde", "plus tard", "später",
+            "mais tarde",
+            // it
+            "riprovi più tardi", "riprovi piu tardi", "richiamare più tardi",
+            "riprovare più tardi", "riprovare piu tardi", "richiami più tardi", "richiami piu tardi", "richiamare piu tardi", "riprovi tra",
+            "riprovi dopo", "riprovi in seguito", "richiami in seguito",
+            // ru
+            "перезвоните позже", "позвоните позже",
+            // th
+            "โทรใหม่ภายหลัง", "กรุณาติดต่อใหม่ภายหลัง", "ติดต่อใหม่อีกครั้ง",
+            // vi
+            "gọi lại sau", "goi lai sau",
+            // id
+            "hubungi kembali beberapa saat lagi", "coba lagi nanti",
+            // hi
+            "बाद में पुनः प्रयास करें", "बाद में कॉल करें",
+            // ar
+            "عاود الاتصال لاحقا", "حاول مرة أخرى لاحقا",
+            // tr
+            "daha sonra tekrar", "daha sonra arayın", "daha sonra deneyin", "tekrar deneyin",
+        ];
+        const GONE: &[&str] = &[
+            "空號", "空号", "暫停使用", "暂停使用", "停話", "停機", "停机", "查明後再撥", "查明后再拨", "不存在",
+            "not in service", "no longer in service", "has been disconnected", "cannot be completed as dialed", "call cannot be completed",
+            // ja
+            "使われておりません",
+            // ko
+            "없는 번호", "결번",
+            // es
+            "marcado no existe", "marcó no existe", "llamada no se puede completar",
+            // fr
+            "n'est pas attribué", "n'est pas attribue", "n'est plus attribué", "n'est plus attribue",
+            "n'est pas en service", "n'est plus en service", "ne peut aboutir",
+            // de
+            "kein anschluss unter dieser nummer", "diese nummer ist nicht vergeben",
+            // pt
+            "número não existe", "numero nao existe", "discado não existe", "discado nao existe", "chamado não existe", "chamado nao existe",
+            "não se encontra atribuído", "nao se encontra atribuido", "chamada não pode ser completada", "chamada nao pode ser completada",
+            // it
+            "numero inesistente", "è inesistente", "e inesistente", "non è attivo", "non e attivo", "non è più attivo", "non e piu attivo",
+            "non è assegnato", "non e assegnato", "non è in servizio", "non e in servizio", "non è più in servizio", "non e piu in servizio",
+            // ru
+            "неправильно набран номер", "номер не существует", "не обслуживается",
+            // th
+            "ไม่มีเลขหมายที่ท่านเรียก", "ยังไม่เปิดใช้บริการ", "ระงับการใช้งาน", "ยกเลิกบริการ",
+            // vi
+            "số máy quý khách vừa gọi không đúng", "so may quy khach vua goi khong dung", "không tồn tại", "khong ton tai",
+            // id
+            "tidak terdaftar", "nomor salah",
+            // hi
+            "नंबर अमान्य है", "सेवा में नहीं है", "डायल किया गया नंबर अमान्य",
+            // ar
+            "الرقم الذي طلبته غير صحيح", "الرقم غير صحيح", "الرقم غير مستعمل", "غير موجود في الخدمة", "خارج الخدمة",
+            // tr
+            "kullanılmamaktadır", "kullanilmamaktadir", "kullanılmıyor", "numara mevcut değil", "böyle bir numara yok", "hizmet dışı",
+        ];
+
+    macro_rules! same_as_the_pack {
+        ($($name:ident),+ $(,)?) => {
+            #[test]
+            fn the_pack_reads_the_same_as_the_old_constants() {
+                let file = std::fs::read_to_string(export::words_dir().join("errands.json")).unwrap();
+                let lists: BTreeMap<String, serde_json::Value> = serde_json::from_str(&file).unwrap();
+                let mut alone = BTreeMap::new();
+                $(
+                    assert_eq!(export::entry(&*words::errands::$name), export::entry(&$name), "{}", stringify!($name));
+                    assert_eq!(lists[stringify!($name)], export::entry(&$name), "{}", stringify!($name));
+                    alone.insert(stringify!($name).to_string(), export::entry(&$name));
+                )+
+                assert_eq!(lists.len(), alone.len());
+                assert_eq!(export::render(&alone), file, "the file is the exporter's output");
+            }
+
+            mod exporter {
+                #[test]
+                #[ignore = "writes data/words"]
+                fn export_words() {
+                    crate::core_pack::export_words!("errands", $($name),+);
+                }
+            }
+        };
+    }
+    same_as_the_pack!(PREMIUM, NANP_PREMIUM, VOICEMAIL, CARRIER, CARRIER_IF_NAMED, NAMES_THE_LINE, BUSY, BUSY_IF_NAMED, THE_LINE, QUEUE, PLACE, NUMERALS, NOT_OPEN, BUT, BUT_WORDS, YES, YES_WORDS, HOLD, CALL_LATER, GONE);
 }
