@@ -677,8 +677,9 @@ pub(crate) mod tests {
     }
 
     /// Word list `closing/ID_SEE_YOU`: the pack reads the same as the constant
-    /// it replaced (kept here as it was), and its file is what the exporter
-    /// writes for that constant.
+    /// it replaced (kept here as it was), and its entry in the file is what the
+    /// exporter writes for that constant (`closing.json` holds more lists now:
+    /// `closing/old_words.rs` checks the whole file).
     #[test]
     fn closing_id_see_you_reads_as_the_old_constant() {
         const OLD: &[&str] = &["sampai jumpa", "sampai ketemu"];
@@ -690,8 +691,5 @@ pub(crate) mod tests {
         let file = std::fs::read_to_string(export::words_dir().join("closing.json")).unwrap();
         let lists: BTreeMap<String, serde_json::Value> = serde_json::from_str(&file).unwrap();
         assert_eq!(lists["ID_SEE_YOU"], export::entry(&OLD));
-        let mut alone = BTreeMap::new();
-        alone.insert("ID_SEE_YOU".to_string(), export::entry(&OLD));
-        assert_eq!(export::render(&alone), file, "the file is the exporter's output");
     }
 }
