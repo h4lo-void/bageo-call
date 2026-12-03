@@ -235,12 +235,35 @@ fn default_red_flag_weight() -> u32 {
     2
 }
 
+/// Where the keywords may be in what the caller said: one Aho-Corasick
+/// automaton (cretula) per form of the words the keywords are matched in.
+/// It only finds candidates; `Keyword::found_in` decides each one.
 #[derive(Debug, Clone, Default)]
 pub struct KeywordIndex {
-    han_first: HashMap<char, Vec<usize>>,
-    word_prefix: HashMap<(char, char), Vec<usize>>,
-    run_first: HashMap<char, Vec<usize>>,
-    compact_first: HashMap<char, Vec<usize>>,
+    /// Chinese keywords, searched in `Prepared::han`.
+    han: ViewIndex,
+    /// Word-language keywords, in `Prepared::padded`.
+    padded: ViewIndex,
+    /// Run keywords, in `Prepared::lower`.
+    lower: ViewIndex,
+    /// Thai and squeezed Korean keywords, in `Prepared::compact`.
+    compact: ViewIndex,
+}
+
+/// Matches one search of a view can report. A sentence with more (one keyword
+/// said hundreds of times) takes every keyword of that view as a candidate.
+const VIEW_HITS: usize = 1024;
+
+/// The keywords of one view and their automaton.
+#[derive(Debug, Clone, Default)]
+struct ViewIndex {
+    /// Pattern `i` is the needle of keyword `keywords[i]`.
+    needles: Vec<String>,
+    keywords: Vec<usize>,
+    /// Built once all the keywords are in (a keyword added later builds it
+    /// again); `None` if cretula refused the patterns: every keyword of the
+    /// view is then a candidate.
+    automaton: OnceLock<Option<cretula::frozen::Automaton>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -475,7 +498,6 @@ fn needs_word_end(lang: &str) -> bool {
 /// The caller's words in every form the match modes read.
 struct Prepared {
     han: String,
-    words_list: Vec<String>,
     padded: String,
     lower: String,
     compact: String,
@@ -488,13 +510,11 @@ struct Prepared {
 
 impl Prepared {
     fn of(text: &str) -> Prepared {
-        let words_list = words(&fold_accents(text));
-        let padded = format!(" {} ", words_list.join(" "));
+        let padded = format!(" {} ", words(&fold_accents(text)).join(" "));
         let (own, han) = script_counts(text);
         let (compact, gaps) = compact_gaps(text);
         Prepared {
             han: han_text(text),
-            words_list,
             padded,
             lower: halfwidth(text).to_lowercase(),
             compact,
@@ -504,73 +524,74 @@ impl Prepared {
     }
 }
 
+impl ViewIndex {
+    fn push(&mut self, idx: usize, needle: &str) {
+        self.needles.push(needle.to_string());
+        self.keywords.push(idx);
+        self.automaton = OnceLock::new();
+    }
+
+    fn automaton(&self) -> Option<&cretula::frozen::Automaton> {
+        self.automaton
+            .get_or_init(|| {
+                let patterns: Vec<&[u8]> = self.needles.iter().map(|n| n.as_bytes()).collect();
+                cretula::frozen::Automaton::build(&patterns)
+                    .map_err(|e| warn!("scam database: keyword automaton not built ({e}); every keyword is checked"))
+                    .ok()
+            })
+            .as_ref()
+    }
+
+    /// Adds to `out` the keywords whose needle is somewhere in `text`, or all
+    /// of them when the automaton cannot tell (more matches than `buf` holds).
+    fn candidates(&self, text: &str, buf: &mut [cretula::frozen::Hit], out: &mut Vec<usize>) {
+        if self.keywords.is_empty() {
+            return;
+        }
+        match self.automaton().map(|ac| ac.find(text.as_bytes(), buf)) {
+            Some(Ok(n)) => out.extend(buf[..n].iter().map(|h| self.keywords[h.pattern as usize])),
+            _ => out.extend_from_slice(&self.keywords),
+        }
+    }
+}
+
 impl KeywordIndex {
     fn insert(&mut self, idx: usize, kw: &Keyword) {
-        match kw.mode {
-            Match::Han => {
-                if let Some(c0) = kw.needle.chars().next() {
-                    self.han_first.entry(c0).or_default().push(idx);
-                }
-            }
-            Match::Word => {
-                let first_word = kw.needle.trim_start_matches(' ').split(' ').next().unwrap_or("");
-                let mut chars = first_word.chars();
-                if let Some(c0) = chars.next() {
-                    let c1 = chars.next().unwrap_or('\0');
-                    self.word_prefix.entry((c0, c1)).or_default().push(idx);
-                }
-            }
-            Match::Run => {
-                if let Some(c0) = kw.needle.chars().next() {
-                    self.run_first.entry(c0).or_default().push(idx);
-                }
-            }
-            Match::Compact => {
-                if let Some(c0) = kw.needle.chars().next() {
-                    self.compact_first.entry(c0).or_default().push(idx);
-                }
-            }
+        // A shadow keyword is never matched; an empty needle never was a candidate.
+        if kw.shadow || kw.needle.is_empty() {
+            return;
+        }
+        let view = match kw.mode {
+            Match::Han => &mut self.han,
+            Match::Word => &mut self.padded,
+            Match::Run if kw.squeeze => &mut self.compact,
+            Match::Run => &mut self.lower,
+            Match::Compact => &mut self.compact,
+        };
+        view.push(idx, &kw.needle);
+    }
+
+    /// Builds the automata now, as the keywords are read, rather than on the
+    /// first thing a caller says.
+    fn build(&self) {
+        for view in [&self.han, &self.padded, &self.lower, &self.compact] {
+            view.automaton();
         }
     }
 
+    /// Keyword indexes, in order and each once, that may be in `p`.
     fn candidates(&self, p: &Prepared) -> Vec<usize> {
+        self.candidates_with(p, &mut [cretula::frozen::Hit::default(); VIEW_HITS])
+    }
+
+    fn candidates_with(&self, p: &Prepared, buf: &mut [cretula::frozen::Hit]) -> Vec<usize> {
         let mut out = Vec::new();
-        if !self.han_first.is_empty() {
-            for c in p.han.chars().filter(|_| !p.skip_han) {
-                if let Some(list) = self.han_first.get(&c) {
-                    out.extend_from_slice(list);
-                }
-            }
+        if !p.skip_han {
+            self.han.candidates(&p.han, buf, &mut out);
         }
-        if !self.word_prefix.is_empty() {
-            for w in &p.words_list {
-                let mut chars = w.chars();
-                if let Some(c0) = chars.next() {
-                    if let Some(list) = self.word_prefix.get(&(c0, '\0')) {
-                        out.extend_from_slice(list);
-                    }
-                    if let Some(c1) = chars.next() {
-                        if let Some(list) = self.word_prefix.get(&(c0, c1)) {
-                            out.extend_from_slice(list);
-                        }
-                    }
-                }
-            }
-        }
-        if !self.run_first.is_empty() {
-            for c in p.lower.chars() {
-                if let Some(list) = self.run_first.get(&c) {
-                    out.extend_from_slice(list);
-                }
-            }
-        }
-        if !self.compact_first.is_empty() {
-            for c in p.compact.chars() {
-                if let Some(list) = self.compact_first.get(&c) {
-                    out.extend_from_slice(list);
-                }
-            }
-        }
+        self.padded.candidates(&p.padded, buf, &mut out);
+        self.lower.candidates(&p.lower, buf, &mut out);
+        self.compact.candidates(&p.compact, buf, &mut out);
         out.sort_unstable();
         out.dedup();
         out
@@ -1071,6 +1092,7 @@ fn parse_scam_bundle(gz: &[u8]) -> Result<InstalledScams, Vec<bageo_packs::Issue
     let mut parsed = parse(&db_str).map_err(|e| scam_issue(bageo_packs::rule::FORMAT, e))?;
     merge_countries(&mut parsed, &cc_str).map_err(|e| scam_issue(bageo_packs::rule::FORMAT, e))?;
     supplement_otp_demands(&mut parsed);
+    parsed.index.build();
     Ok(InstalledScams { version: sb.version, db: parsed })
 }
 
@@ -1414,6 +1436,7 @@ pub fn parse_local(json: &str) -> Result<LocalDb, String> {
         }
         out.numbers.push(n);
     }
+    out.index.build();
     Ok(out)
 }
 
@@ -2163,6 +2186,9 @@ pub fn country_bait_addon(
         _ => EN_COUNTRY_BAIT_ADDON.fill(&[("country", &cp.name), ("scam", &sc.name_en), ("hooks", &sc.bait_tactics.join("; "))]),
     })
 }
+
+#[cfg(test)]
+mod automaton_tests;
 
 #[cfg(test)]
 mod tests {

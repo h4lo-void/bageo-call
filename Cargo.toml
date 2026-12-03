@@ -12,6 +12,7 @@ exclude = ["desktop"]
 [workspace.package]
 version = "2.4.4"
 edition = "2021"
+rust-version = "1.97"
 license = "AGPL-3.0-only"
 authors = ["h4lo-void"]
 repository = "https://github.com/h4lo-void/bageo-call"
@@ -47,3 +48,5 @@ hmac = "0.12"
 sha2 = "0.10"
 base64 = "0.22"
 flate2 = "1"
+# Read-only frozen part only: default features would add the writable store.
+cretula = { version = "=0.1.0", default-features = false, features = ["frozen"] }

@@ -13,7 +13,7 @@
 # host's IP and the code. Phones use the console's port (8787, or the host
 # port you map to it), so no other port is needed. Running the agent directly
 # on the computer the phones are plugged into also works.
-FROM rust:bookworm AS builder
+FROM rust:1.97.0-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
