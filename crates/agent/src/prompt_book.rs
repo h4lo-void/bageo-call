@@ -451,6 +451,28 @@ pub(crate) mod testing {
     pub(crate) fn gz(version: u64, texts: &[(&str, &str, &str)]) -> Vec<u8> {
         pack_prompts(&pack(version, texts)).unwrap()
     }
+
+    /// Publishes (for this test's thread) a download that changes every text a
+    /// download may change: ` ZZQ` added before its last spaces.
+    pub(crate) fn publish_every_text_changed() {
+        let builtin = crate::core_pack::builtin();
+        let table = builtin.table(PROMPTS_TABLE).expect("prompts table");
+        let mut texts = Vec::new();
+        for i in 0..table.len() {
+            let id = table.id(i).unwrap();
+            let b = builtin_text(builtin, id).unwrap();
+            if b.locked {
+                continue;
+            }
+            let (lang, key) = id.split_once('/').unwrap();
+            let core = b.text.trim_end();
+            texts.push((lang.to_string(), key.to_string(), format!("{core} ZZQ{}", &b.text[core.len()..])));
+        }
+        let texts: Vec<(&str, &str, &str)> = texts.iter().map(|(l, k, t)| (l.as_str(), k.as_str(), t.as_str())).collect();
+        let over = overlay(&pack(BUILTIN_VERSION + 1, &texts));
+        assert_eq!(over.texts.len(), texts.len(), "every text that may change is changed");
+        call_snap::publish(|s| s.prompts = Arc::new(over));
+    }
 }
 
 #[cfg(test)]
@@ -877,6 +899,85 @@ mod tests {
         assert!(std::ptr::eq(before, builtin_de) && std::ptr::eq(after, builtin_de));
         assert_eq!(h.get(), NEW[2].2, "outside the call: the new texts");
         restore_at(&d.0).unwrap();
+    }
+
+    /// A call's work that runs as its own task (`call_snap::spawn_in_scope` /
+    /// `call_snap::scope` where the code starts it) reads, after a download
+    /// is published mid-call, what the call started with; the next call the
+    /// new texts. `read` is what that work reads.
+    async fn a_calls_task_reads_the_old_texts(site: &str, read: fn() -> String) {
+        let before = read();
+        let call = call_snap::for_this_call();
+        let (in_call, in_task, in_scope) = call_snap::scope(call.clone(), async move {
+            testing::publish_every_text_changed();
+            let in_call = read();
+            let in_task = call_snap::spawn_in_scope(async move { read() }).await.unwrap();
+            let in_scope = tokio::spawn(call_snap::scope(call, async move { read() })).await.unwrap();
+            (in_call, in_task, in_scope)
+        })
+        .await;
+        assert_eq!(in_call, before, "{site}");
+        assert_eq!(in_task, before, "{site}: a task the call spawns");
+        assert_eq!(in_scope, before, "{site}: a task started in the call's scope");
+        assert_ne!(read(), before, "{site}: the next call reads the new texts");
+    }
+
+    fn all_of(texts: &[&Text]) -> String {
+        texts.iter().map(|t| t.get()).collect()
+    }
+
+    /// gemini_live `spawn_stall_review`: the review's request (`stall_review`).
+    #[tokio::test]
+    async fn the_stall_review_task_reads_the_calls_texts() {
+        a_calls_task_reads_the_old_texts("stall review", || all_of(crate::stall_review::ALL_TEXTS)).await;
+    }
+
+    /// gemini_live errand tool `ask`: the question to the owner (`errands`).
+    #[tokio::test]
+    async fn the_errand_ask_task_reads_the_calls_texts() {
+        a_calls_task_reads_the_old_texts("errand ask", || all_of(crate::errands::ALL_TEXTS)).await;
+    }
+
+    /// gemini_live appointment tools (`appointments::run_tool`).
+    #[tokio::test]
+    async fn the_appointment_tool_task_reads_the_calls_texts() {
+        a_calls_task_reads_the_old_texts("appointment tool", || all_of(crate::appointments::ALL_TEXTS)).await;
+    }
+
+    /// The summary's calendar suggestion (`calendar::suggest`).
+    #[tokio::test]
+    async fn the_calendar_suggestion_task_reads_the_calls_texts() {
+        let read = || {
+            let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap().and_hms_opt(9, 30, 0).unwrap();
+            [Lang::En, Lang::Ja, Lang::De].map(|l| crate::calendar::extraction_prompt(l, "Alex", now)).concat()
+        };
+        a_calls_task_reads_the_old_texts("calendar suggestion", read).await;
+    }
+
+    /// The call's end (`run_gemini_session_to_end`): the urgent call's turns.
+    #[tokio::test]
+    async fn the_calls_end_reads_the_calls_urgent_turns() {
+        let read = || {
+            let mut s = String::new();
+            for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ko] {
+                s += &crate::urgent_call::not_answered_turn(lang, false, "Alex");
+                s += &crate::urgent_call::callback_turn(lang, false, "Alex");
+            }
+            s
+        };
+        a_calls_task_reads_the_old_texts("urgent call turns", read).await;
+    }
+
+    /// `spawn_gemini_session_tasks`: the call's system prompt, made inside the
+    /// call's scope (`prompts`, `contacts`, `scam_db`, `scenario`).
+    #[tokio::test]
+    async fn the_calls_system_prompt_is_made_from_the_calls_texts() {
+        let read = || {
+            [crate::prompts::ALL_TEXTS, crate::contacts::ALL_TEXTS, crate::scam_db::ALL_TEXTS, crate::scenario::ALL_TEXTS]
+                .map(all_of)
+                .concat()
+        };
+        a_calls_task_reads_the_old_texts("system prompt", read).await;
     }
 
     #[test]
