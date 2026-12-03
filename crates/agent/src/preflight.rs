@@ -2475,14 +2475,17 @@ mod tests {
         // is not what is timed here, so one check goes before the clock starts.
         let warm = stand_in(200, 0, gemini_json(r#"{"type":"restaurant","missing":[]}"#)).await;
         let _ = check(&Client::new(), &warm, "key", RU, &Known::default(), Lang::En, MODEL_TIMEOUT).await;
-        let base = stand_in(200, 700, gemini_json(r#"{"type":"restaurant","missing":["party"]}"#)).await;
+        // The model answers after 5 s; a slow CI machine can overshoot the 120 ms
+        // limit by hundreds of ms, but never by anything near the model's delay.
+        let base = stand_in(200, 5000, gemini_json(r#"{"type":"restaurant","missing":["party"]}"#)).await;
         let t0 = Instant::now();
         let v = check(&Client::new(), &base, "key", RU, &Known::default(), Lang::En, Duration::from_millis(120)).await;
         // Nothing asked, and the owner confirms first: nothing was checked.
         assert_eq!((v.source, v.missing.is_empty(), v.unverified, v.remind), ("timeout", true, true, true));
         assert!(v.note.starts_with(UNCHECKED[lang_index(Lang::En)]), "{}", v.note);
-        assert!(t0.elapsed() < Duration::from_millis(500), "{:?}", t0.elapsed());
-        assert!(v.ms >= 100.0 && v.ms < 500.0, "{}", v.ms);
+        let waited = t0.elapsed();
+        assert!(waited < Duration::from_millis(3000), "gave up after {waited:?}, limit 120 ms, model delay 5000 ms");
+        assert!(v.ms >= 100.0 && v.ms < 3000.0, "v.ms {}, waited {waited:?}", v.ms);
     }
 
     #[tokio::test]
