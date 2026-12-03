@@ -1,0 +1,432 @@
+{
+  "DE": {
+    "type": "bageo_agent::locale::Phrases",
+    "value": {
+      "bye": "Tschüss",
+      "farewells": [
+        "tschüss",
+        "tschüs",
+        "tschuess",
+        "auf wiederhören",
+        "auf wiedersehen",
+        "wiederhören",
+        "bis bald",
+        "bis später",
+        "bis dann",
+        "schönen tag noch",
+        "schönen tag",
+        "einen schönen tag",
+        "schönen abend noch",
+        "mach's gut",
+        "machs gut",
+        "ciao"
+      ],
+      "go_ahead": "Ja klar, schießen Sie los",
+      "hello": "Hallo?",
+      "hello_again": "Hallo? Hören Sie mich?",
+      "im_here": "Ja, ich bin dran, ich höre Sie gut. Bitte.",
+      "name_en": "German",
+      "no_thanks": "Ach nein, danke",
+      "no_wait": "„Moment mal“, „warte, ich schau nach“, „lass mich kurz nachsehen“",
+      "owner_fallback": "der Besitzer",
+      "preview": [
+        "Hallo?",
+        "Ach, ein Paket? Gut, stellen Sie es einfach vor die Tür, vielen Dank.",
+        "Okay, tschüss."
+      ],
+      "still_there": "Hallo? Sind Sie noch dran?",
+      "stt": "de-DE",
+      "think_about_it": "Das müsste ich mir noch überlegen",
+      "unavailable": "Der gewünschte Gesprächspartner ist zurzeit nicht erreichbar. Bitte versuchen Sie es später noch einmal.",
+      "wait_one_more": "Ach, eine Frage hab ich noch",
+      "wrapups": [
+        "das war's",
+        "das wars",
+        "das wäre alles",
+        "das ist alles",
+        "sonst nichts",
+        "ich muss los",
+        "ich muss auflegen",
+        "ich melde mich wieder",
+        "ich rufe später an"
+      ]
+    }
+  },
+  "EN": {
+    "type": "bageo_agent::locale::Phrases",
+    "value": {
+      "bye": "Bye",
+      "farewells": [
+        "bye",
+        "bye bye",
+        "bye now",
+        "goodbye",
+        "good bye",
+        "see you",
+        "see ya",
+        "see you later",
+        "talk to you later",
+        "talk later",
+        "talk soon",
+        "speak soon",
+        "take care",
+        "have a good day",
+        "have a nice day",
+        "have a great day",
+        "have a wonderful day",
+        "have a lovely day",
+        "have a good one",
+        "have a good evening",
+        "have a great evening",
+        "have a good night",
+        "good night",
+        "cheers",
+        "byebye"
+      ],
+      "go_ahead": "Sure, go ahead",
+      "hello": "Hello?",
+      "hello_again": "Hello? Hi?",
+      "im_here": "Yes, I'm here, I can hear you. Go ahead.",
+      "name_en": "English",
+      "no_thanks": "Oh, no thanks",
+      "no_wait": "\"just a sec\", \"give me a moment\", \"let me see\"",
+      "owner_fallback": "the owner",
+      "preview": [
+        "Hello?",
+        "Oh, a package? Sure, just leave it at the front door, thanks a lot.",
+        "Okay, bye."
+      ],
+      "still_there": "Hello? Are you still there?",
+      "stt": "en-US",
+      "think_about_it": "I'd have to think about that",
+      "unavailable": "The number you have dialed is not available right now. Please try again later.",
+      "wait_one_more": "Oh wait, I've got one more question",
+      "wrapups": [
+        "that's all",
+        "that is all",
+        "that's it",
+        "that's everything",
+        "nothing else",
+        "i'll let you go",
+        "won't keep you",
+        "gotta go",
+        "got to go",
+        "have to go",
+        "i'll call back",
+        "call back later",
+        "i'll try again later"
+      ]
+    }
+  },
+  "ES": {
+    "type": "bageo_agent::locale::Phrases",
+    "value": {
+      "bye": "Adiós",
+      "farewells": [
+        "adiós",
+        "adios",
+        "hasta luego",
+        "hasta pronto",
+        "hasta mañana",
+        "nos vemos",
+        "chao",
+        "chau",
+        "que tenga buen día",
+        "que tenga un buen día",
+        "que tengas buen día",
+        "que tenga un excelente día",
+        "que tengas un excelente día",
+        "que tenga excelente día",
+        "que tenga un lindo día",
+        "que tengas un lindo día",
+        "que tenga un feliz día",
+        "que tengas un feliz día",
+        "que tenga buena tarde",
+        "que tenga una buena tarde",
+        "que tenga excelente tarde",
+        "cuídese",
+        "cuídate",
+        "un saludo",
+        "órale gracias",
+        "orale gracias"
+      ],
+      "go_ahead": "Sí, claro, dígame",
+      "hello": "¿Sí? ¿Diga?",
+      "hello_again": "¿Hola? ¿Me oye?",
+      "im_here": "Sí, estoy aquí, le oigo bien. Dígame.",
+      "name_en": "Spanish",
+      "no_thanks": "Ah, no, gracias",
+      "no_wait": "\"un momento\", \"espera, que lo miro\", \"déjame ver\"",
+      "owner_fallback": "el dueño",
+      "preview": [
+        "¿Sí? ¿Diga?",
+        "Ah, ¿un paquete? Vale, déjelo en la puerta, muchas gracias.",
+        "Vale, adiós."
+      ],
+      "still_there": "¿Hola? ¿Sigue ahí?",
+      "stt": "es-ES",
+      "think_about_it": "Eso tendría que pensarlo",
+      "unavailable": "El número al que llama no está disponible en este momento. Por favor, inténtelo más tarde.",
+      "wait_one_more": "Ay, una cosa más, tengo otra pregunta",
+      "wrapups": [
+        "eso es todo",
+        "nada más",
+        "eso sería todo",
+        "le dejo",
+        "te dejo",
+        "tengo que irme",
+        "me tengo que ir",
+        "le llamo luego",
+        "vuelvo a llamar"
+      ]
+    }
+  },
+  "FR": {
+    "type": "bageo_agent::locale::Phrases",
+    "value": {
+      "bye": "Au revoir",
+      "farewells": [
+        "au revoir",
+        "à bientôt",
+        "a bientot",
+        "à plus",
+        "à plus tard",
+        "à tout à l'heure",
+        "à demain",
+        "bonne journée",
+        "bonne journee",
+        "excellente journée",
+        "très bonne journée",
+        "bonne soirée",
+        "bonne fin de journée",
+        "ciao"
+      ],
+      "go_ahead": "Oui, bien sûr, allez-y",
+      "hello": "Allô ?",
+      "hello_again": "Allô ? Vous m'entendez ?",
+      "im_here": "Oui, je suis là, je vous entends bien. Allez-y.",
+      "name_en": "French",
+      "no_thanks": "Ah non, merci",
+      "no_wait": "« un instant », « attendez, je regarde », « laissez-moi vérifier »",
+      "owner_fallback": "le propriétaire",
+      "preview": [
+        "Allô ?",
+        "Ah, un colis ? D'accord, laissez-le devant la porte, merci beaucoup.",
+        "D'accord, au revoir."
+      ],
+      "still_there": "Allô ? Vous êtes toujours là ?",
+      "stt": "fr-FR",
+      "think_about_it": "Ça, il faudrait que j'y réfléchisse",
+      "unavailable": "Le numéro que vous avez composé n'est pas disponible pour le moment. Veuillez rappeler ultérieurement.",
+      "wait_one_more": "Ah, attendez, j'ai encore une question",
+      "wrapups": [
+        "c'est tout",
+        "rien d'autre",
+        "je vous laisse",
+        "je te laisse",
+        "je vous laisse à vos occupations",
+        "je te laisse à tes occupations",
+        "je dois y aller",
+        "je rappellerai",
+        "je vous rappelle"
+      ]
+    }
+  },
+  "JA": {
+    "type": "bageo_agent::locale::Phrases",
+    "value": {
+      "bye": "失礼します",
+      "farewells": [
+        "さようなら",
+        "失礼します",
+        "失礼いたします",
+        "失礼致します",
+        "じゃあね",
+        "じゃあまた",
+        "ではまた",
+        "またね",
+        "バイバイ",
+        "ばいばい",
+        "切りますね",
+        "お疲れ様でした",
+        "お疲れさまでした"
+      ],
+      "go_ahead": "はい、大丈夫ですよ、どうぞ",
+      "hello": "もしもし？",
+      "hello_again": "もしもし？聞こえますか？",
+      "im_here": "はい、聞こえてますよ。どうぞ。",
+      "name_en": "Japanese",
+      "no_thanks": "あ、結構です",
+      "no_wait": "「ちょっと待って」「確認するから待って」「調べてみるね」「少々お待ちください」",
+      "owner_fallback": "持ち主",
+      "preview": [
+        "もしもし？",
+        "あ、荷物ですか。じゃあ玄関の前に置いといてください、ありがとうございます。",
+        "はい、失礼します。"
+      ],
+      "still_there": "もしもし？聞こえてますか？",
+      "stt": "ja-JP",
+      "think_about_it": "それはちょっと考えさせてください",
+      "unavailable": "おかけになった電話は、現在おつなぎできません。しばらくしてからおかけ直しください。",
+      "wait_one_more": "あ、すみません、もう一つだけ聞いてもいいですか",
+      "wrapups": [
+        "以上です",
+        "それだけです",
+        "また連絡します",
+        "またご連絡します",
+        "またかけます",
+        "かけ直します",
+        "掛け直します",
+        "ではよろしくお願いいたします",
+        "ではよろしくお願いします",
+        "じゃあよろしくお願いします"
+      ]
+    }
+  },
+  "KO": {
+    "type": "bageo_agent::locale::Phrases",
+    "value": {
+      "bye": "네, 들어가세요",
+      "farewells": [
+        "안녕히 계세요",
+        "안녕히계세요",
+        "안녕히 가세요",
+        "들어가세요",
+        "끊을게요",
+        "끊겠습니다",
+        "수고하세요",
+        "좋은 하루 되세요",
+        "좋은 하루 보내세요",
+        "바이바이",
+        "다음에 봬요",
+        "다음에 뵙겠습니다"
+      ],
+      "go_ahead": "네, 괜찮아요. 말씀하세요",
+      "hello": "여보세요?",
+      "hello_again": "여보세요? 들리세요?",
+      "im_here": "네, 듣고 있어요. 말씀하세요.",
+      "name_en": "Korean",
+      "no_thanks": "아, 괜찮습니다",
+      "no_wait": "\"잠깐만요\", \"확인해 볼게요\", \"잠시만 기다려 주세요\", \"조금만 기다려 주세요\", \"기다려 줄래?\"",
+      "owner_fallback": "주인",
+      "preview": [
+        "여보세요?",
+        "아, 택배요? 네, 그럼 문 앞에 놔 주세요. 감사합니다.",
+        "네, 들어가세요."
+      ],
+      "still_there": "여보세요? 아직 계세요?",
+      "stt": "ko-KR",
+      "think_about_it": "그건 좀 생각해 볼게요",
+      "unavailable": "지금은 전화를 받을 수 없습니다. 잠시 후 다시 걸어 주시기 바랍니다.",
+      "wait_one_more": "아 그런데요, 하나만 더 물어볼게요",
+      "wrapups": [
+        "이상입니다",
+        "그게 다예요",
+        "다시 전화드릴게요",
+        "다시 전화드리겠습니다",
+        "다시 연락드릴게요",
+        "다시 연락드리겠습니다"
+      ]
+    }
+  },
+  "PT": {
+    "type": "bageo_agent::locale::Phrases",
+    "value": {
+      "bye": "Tchau",
+      "farewells": [
+        "tchau",
+        "adeus",
+        "até logo",
+        "até mais",
+        "até breve",
+        "até amanhã",
+        "tenha um bom dia",
+        "tenha um ótimo dia",
+        "tenha uma boa tarde",
+        "tenha uma ótima tarde",
+        "tenha uma boa noite",
+        "um abraço"
+      ],
+      "go_ahead": "Claro, pode falar",
+      "hello": "Alô?",
+      "hello_again": "Alô? Está me ouvindo?",
+      "im_here": "Sim, estou aqui, estou ouvindo bem. Pode falar.",
+      "name_en": "Portuguese",
+      "no_thanks": "Ah, não, obrigado",
+      "no_wait": "\"só um momento\", \"espera que eu vou ver\", \"deixa eu verificar\"",
+      "owner_fallback": "o dono",
+      "preview": [
+        "Alô?",
+        "Ah, uma encomenda? Tá bom, pode deixar na porta, muito obrigado.",
+        "Tá bom, tchau."
+      ],
+      "still_there": "Alô? Ainda está aí?",
+      "stt": "pt-BR",
+      "think_about_it": "Isso eu teria que pensar",
+      "unavailable": "O número chamado não está disponível no momento. Por favor, tente novamente mais tarde.",
+      "wait_one_more": "Ah, espera, tenho mais uma pergunta",
+      "wrapups": [
+        "é só isso",
+        "só isso",
+        "mais nada",
+        "é tudo",
+        "tenho que ir",
+        "preciso desligar",
+        "ligo depois",
+        "volto a ligar"
+      ]
+    }
+  },
+  "ZH_CN": {
+    "type": "bageo_agent::locale::Phrases",
+    "value": {
+      "bye": "拜拜",
+      "farewells": [],
+      "go_ahead": "可以，你说",
+      "hello": "喂？",
+      "hello_again": "喂？你好？",
+      "im_here": "在的，我在，听得到，你说",
+      "name_en": "Simplified Chinese (Mainland Mandarin)",
+      "no_thanks": "哦不用了，谢谢",
+      "no_wait": "“等一下”“我查一下”“我看一下行程”“稍等”",
+      "owner_fallback": "机主",
+      "preview": [
+        "喂？你好。",
+        "哦，是快递啊，行，那你先帮我放门口就好，谢谢啊。",
+        "好，拜拜。"
+      ],
+      "still_there": "喂？还在吗？",
+      "stt": "cmn-CN",
+      "think_about_it": "这个我得再想想",
+      "unavailable": "您拨打的号码暂时无法接通，请稍后再拨。",
+      "wait_one_more": "哎等一下，我还有个问题",
+      "wrapups": []
+    }
+  },
+  "ZH_TW": {
+    "type": "bageo_agent::locale::Phrases",
+    "value": {
+      "bye": "掰掰",
+      "farewells": [],
+      "go_ahead": "可以啊，你說",
+      "hello": "喂？",
+      "hello_again": "喂？你好？",
+      "im_here": "有，我在，聽得到，請說",
+      "name_en": "Traditional Chinese (Taiwan Mandarin)",
+      "no_thanks": "喔不用了，謝謝",
+      "no_wait": "「等一下」「我查一下」「我看一下行程」「稍等」",
+      "owner_fallback": "機主",
+      "preview": [
+        "喂？你好。",
+        "喔，是包裹喔，好啊，那你先幫我放管理室就好，謝謝喔。",
+        "好，掰掰。"
+      ],
+      "still_there": "喂？還在嗎？",
+      "stt": "zh-TW",
+      "think_about_it": "這個我要再想一下",
+      "unavailable": "此號碼目前無法接通，請稍後再撥。",
+      "wait_one_more": "欸等一下，我還有一個問題",
+      "wrapups": []
+    }
+  }
+}

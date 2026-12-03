@@ -32,7 +32,10 @@
 //! The readers move onto the snapshot step by step (prompts, scam data,
 //! regions and call wording); a function that reads data then takes a
 //! `&CallSnap`. Until a part has moved, its field here is empty and the
-//! modules still read their own tables.
+//! modules still read their own tables. The region data and the call wording
+//! have moved: `packs_store::current()` and `locales_store::current()` read
+//! this snapshot ([current]), and their installs, removals and restores
+//! publish.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -57,6 +60,9 @@ pub(crate) struct CallSnap {
     pub(crate) scams: Arc<ScamSet>,
     /// Call wording of the core languages and of the extra languages installed.
     pub(crate) locales: Arc<LocaleSet>,
+    /// The region data in use ([crate::packs_store]): the built-in one or a
+    /// newer one installed.
+    pub(crate) regions: &'static crate::packs_store::Table,
     /// Which publish this is: 0 for the first one, one more for each after.
     pub(crate) generation: u64,
 }
@@ -66,11 +72,14 @@ pub(crate) struct CallSnap {
 #[derive(Default)]
 pub(crate) struct ScamSet {}
 
-/// The call wording of a snapshot: the core languages from the packs merged
-/// with the extra languages installed. Empty until call wording moves onto
-/// the snapshot.
-#[derive(Default)]
-pub(crate) struct LocaleSet {}
+/// The call wording of a snapshot ([crate::locales_store]): the other
+/// languages' wording of the packs merged with the language packs installed
+/// (installing, removing or restoring one publishes a new one). The core
+/// languages' own wording is a word list of the built-in pack
+/// (`locale_phrases`).
+pub(crate) struct LocaleSet {
+    pub(crate) table: &'static crate::locales_store::LocaleTable,
+}
 
 impl CallSnap {
     fn first() -> Self {
@@ -79,7 +88,8 @@ impl CallSnap {
             update: None,
             prompts: crate::prompt_book::first_overrides(),
             scams: Arc::default(),
-            locales: Arc::default(),
+            locales: Arc::new(LocaleSet { table: crate::locales_store::first_table() }),
+            regions: crate::packs_store::first_table(),
             generation: 0,
         }
     }

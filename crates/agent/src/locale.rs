@@ -734,10 +734,70 @@ pub struct Phrases {
     /// A goodbye when it ends what was said.
     pub farewells: &'static [&'static str],
     /// The caller is done ("that's all") when it ends what they said.
+    /// Japanese has no 「それでは」 alone: it opens what comes next too
+    /// (「それでは伝言です」); 「それでは失礼します」「それではまた」 end on their
+    /// own farewells. Alone, 「よろしくお願いします」 also ends a caller's
+    /// introduction at the start of a business call: only after 「では」 does it
+    /// close one.
     pub wrapups: &'static [&'static str],
 }
 
+impl crate::core_pack::FromWord for Phrases {
+    fn from_word(v: cretula::frozen::pack::ValueRef<'static>, key: &str) -> Self {
+        use crate::core_pack::read::field;
+        Phrases {
+            name_en: field(v, key, "name_en"),
+            stt: field(v, key, "stt"),
+            hello: field(v, key, "hello"),
+            hello_again: field(v, key, "hello_again"),
+            im_here: field(v, key, "im_here"),
+            still_there: field(v, key, "still_there"),
+            bye: field(v, key, "bye"),
+            go_ahead: field(v, key, "go_ahead"),
+            no_thanks: field(v, key, "no_thanks"),
+            think_about_it: field(v, key, "think_about_it"),
+            wait_one_more: field(v, key, "wait_one_more"),
+            no_wait: field(v, key, "no_wait"),
+            owner_fallback: field(v, key, "owner_fallback"),
+            unavailable: field(v, key, "unavailable"),
+            preview: field(v, key, "preview"),
+            farewells: field(v, key, "farewells"),
+            wrapups: field(v, key, "wrapups"),
+        }
+    }
+}
+
+#[cfg(test)]
+impl crate::core_pack::export::ToWord for Phrases {
+    fn to_word(&self) -> serde_json::Value {
+        serde_json::json!({
+            "name_en": self.name_en.to_word(),
+            "stt": self.stt.to_word(),
+            "hello": self.hello.to_word(),
+            "hello_again": self.hello_again.to_word(),
+            "im_here": self.im_here.to_word(),
+            "still_there": self.still_there.to_word(),
+            "bye": self.bye.to_word(),
+            "go_ahead": self.go_ahead.to_word(),
+            "no_thanks": self.no_thanks.to_word(),
+            "think_about_it": self.think_about_it.to_word(),
+            "wait_one_more": self.wait_one_more.to_word(),
+            "no_wait": self.no_wait.to_word(),
+            "owner_fallback": self.owner_fallback.to_word(),
+            "unavailable": self.unavailable.to_word(),
+            "preview": self.preview.to_word(),
+            "farewells": self.farewells.to_word(),
+            "wrapups": self.wrapups.to_word(),
+        })
+    }
+}
+
+/// The call wording of a language. The core languages' is in the built-in
+/// data pack (word lists `locale_phrases/<LANG>`, data/words/locale_phrases.json).
+/// The Chinese word lists stay in `gemini_live` (they predate this module and
+/// carry their own tests): Chinese has display phrases only here.
 pub fn phrases(lang: Lang) -> &'static Phrases {
+    use crate::core_pack::words::locale_phrases::{DE, EN, ES, FR, JA, KO, PT, ZH_CN, ZH_TW};
     match lang {
         Lang::ZhTw => &ZH_TW,
         Lang::ZhCn => &ZH_CN,
@@ -753,284 +813,6 @@ pub fn phrases(lang: Lang) -> &'static Phrases {
         Lang::Pt => &PT,
     }
 }
-
-// The Chinese word lists stay in `gemini_live` (they predate this module and
-// carry their own tests); the entries here are only the display phrases.
-static ZH_TW: Phrases = Phrases {
-    name_en: "Traditional Chinese (Taiwan Mandarin)",
-    stt: "zh-TW",
-    hello: "喂？",
-    hello_again: "喂？你好？",
-    im_here: "有，我在，聽得到，請說",
-    still_there: "喂？還在嗎？",
-    bye: "掰掰",
-    go_ahead: "可以啊，你說",
-    no_thanks: "喔不用了，謝謝",
-    think_about_it: "這個我要再想一下",
-    wait_one_more: "欸等一下，我還有一個問題",
-    no_wait: "「等一下」「我查一下」「我看一下行程」「稍等」",
-    owner_fallback: "機主",
-    unavailable: "此號碼目前無法接通，請稍後再撥。",
-    preview: [
-        "喂？你好。",
-        "喔，是包裹喔，好啊，那你先幫我放管理室就好，謝謝喔。",
-        "好，掰掰。",
-    ],
-    farewells: &[],
-    wrapups: &[],
-};
-
-static ZH_CN: Phrases = Phrases {
-    name_en: "Simplified Chinese (Mainland Mandarin)",
-    stt: "cmn-CN",
-    hello: "喂？",
-    hello_again: "喂？你好？",
-    im_here: "在的，我在，听得到，你说",
-    still_there: "喂？还在吗？",
-    bye: "拜拜",
-    go_ahead: "可以，你说",
-    no_thanks: "哦不用了，谢谢",
-    think_about_it: "这个我得再想想",
-    wait_one_more: "哎等一下，我还有个问题",
-    no_wait: "“等一下”“我查一下”“我看一下行程”“稍等”",
-    owner_fallback: "机主",
-    unavailable: "您拨打的号码暂时无法接通，请稍后再拨。",
-    preview: [
-        "喂？你好。",
-        "哦，是快递啊，行，那你先帮我放门口就好，谢谢啊。",
-        "好，拜拜。",
-    ],
-    farewells: &[],
-    wrapups: &[],
-};
-
-static EN: Phrases = Phrases {
-    name_en: "English",
-    stt: "en-US",
-    hello: "Hello?",
-    hello_again: "Hello? Hi?",
-    im_here: "Yes, I'm here, I can hear you. Go ahead.",
-    still_there: "Hello? Are you still there?",
-    bye: "Bye",
-    go_ahead: "Sure, go ahead",
-    no_thanks: "Oh, no thanks",
-    think_about_it: "I'd have to think about that",
-    wait_one_more: "Oh wait, I've got one more question",
-    no_wait: "\"just a sec\", \"give me a moment\", \"let me see\"",
-    owner_fallback: "the owner",
-    unavailable: "The number you have dialed is not available right now. Please try again later.",
-    preview: [
-        "Hello?",
-        "Oh, a package? Sure, just leave it at the front door, thanks a lot.",
-        "Okay, bye.",
-    ],
-    farewells: &[
-        "bye", "bye bye", "bye now", "goodbye", "good bye", "see you", "see ya", "see you later",
-        "talk to you later", "talk later", "talk soon", "speak soon", "take care",
-        "have a good day", "have a nice day", "have a great day", "have a wonderful day",
-        "have a lovely day", "have a good one", "have a good evening", "have a great evening",
-        "have a good night", "good night", "cheers", "byebye",
-    ],
-    wrapups: &[
-        "that's all", "that is all", "that's it", "that's everything", "nothing else",
-        "i'll let you go", "won't keep you", "gotta go", "got to go", "have to go",
-        "i'll call back", "call back later", "i'll try again later",
-    ],
-};
-
-static JA: Phrases = Phrases {
-    name_en: "Japanese",
-    stt: "ja-JP",
-    hello: "もしもし？",
-    hello_again: "もしもし？聞こえますか？",
-    im_here: "はい、聞こえてますよ。どうぞ。",
-    still_there: "もしもし？聞こえてますか？",
-    bye: "失礼します",
-    go_ahead: "はい、大丈夫ですよ、どうぞ",
-    no_thanks: "あ、結構です",
-    think_about_it: "それはちょっと考えさせてください",
-    wait_one_more: "あ、すみません、もう一つだけ聞いてもいいですか",
-    no_wait: "「ちょっと待って」「確認するから待って」「調べてみるね」「少々お待ちください」",
-    owner_fallback: "持ち主",
-    unavailable: "おかけになった電話は、現在おつなぎできません。しばらくしてからおかけ直しください。",
-    preview: [
-        "もしもし？",
-        "あ、荷物ですか。じゃあ玄関の前に置いといてください、ありがとうございます。",
-        "はい、失礼します。",
-    ],
-    farewells: &[
-        "さようなら", "失礼します", "失礼いたします", "失礼致します", "じゃあね", "じゃあまた",
-        "ではまた", "またね", "バイバイ", "ばいばい", "切りますね", "お疲れ様でした",
-        "お疲れさまでした",
-    ],
-    wrapups: &[
-        "以上です", "それだけです", "また連絡します", "またご連絡します", "またかけます",
-        "かけ直します", "掛け直します",
-        // Not 「それでは」 alone: it opens what comes next too (「それでは伝言です」).
-        // 「それでは失礼します」「それではまた」 end on their own farewells.
-        // Alone, 「よろしくお願いします」 also ends a caller's introduction at the
-        // start of a business call: only after 「では」 does it close one.
-        "ではよろしくお願いいたします", "ではよろしくお願いします", "じゃあよろしくお願いします",
-    ],
-};
-
-static KO: Phrases = Phrases {
-    name_en: "Korean",
-    stt: "ko-KR",
-    hello: "여보세요?",
-    hello_again: "여보세요? 들리세요?",
-    im_here: "네, 듣고 있어요. 말씀하세요.",
-    still_there: "여보세요? 아직 계세요?",
-    bye: "네, 들어가세요",
-    go_ahead: "네, 괜찮아요. 말씀하세요",
-    no_thanks: "아, 괜찮습니다",
-    think_about_it: "그건 좀 생각해 볼게요",
-    wait_one_more: "아 그런데요, 하나만 더 물어볼게요",
-    no_wait: "\"잠깐만요\", \"확인해 볼게요\", \"잠시만 기다려 주세요\", \"조금만 기다려 주세요\", \"기다려 줄래?\"",
-    owner_fallback: "주인",
-    unavailable: "지금은 전화를 받을 수 없습니다. 잠시 후 다시 걸어 주시기 바랍니다.",
-    preview: [
-        "여보세요?",
-        "아, 택배요? 네, 그럼 문 앞에 놔 주세요. 감사합니다.",
-        "네, 들어가세요.",
-    ],
-    farewells: &[
-        "안녕히 계세요", "안녕히계세요", "안녕히 가세요", "들어가세요", "끊을게요", "끊겠습니다",
-        "수고하세요", "좋은 하루 되세요", "좋은 하루 보내세요", "바이바이", "다음에 봬요", "다음에 뵙겠습니다",
-    ],
-    wrapups: &[
-        "이상입니다", "그게 다예요", "다시 전화드릴게요", "다시 전화드리겠습니다",
-        "다시 연락드릴게요", "다시 연락드리겠습니다",
-    ],
-};
-
-static ES: Phrases = Phrases {
-    name_en: "Spanish",
-    stt: "es-ES",
-    hello: "¿Sí? ¿Diga?",
-    hello_again: "¿Hola? ¿Me oye?",
-    im_here: "Sí, estoy aquí, le oigo bien. Dígame.",
-    still_there: "¿Hola? ¿Sigue ahí?",
-    bye: "Adiós",
-    go_ahead: "Sí, claro, dígame",
-    no_thanks: "Ah, no, gracias",
-    think_about_it: "Eso tendría que pensarlo",
-    wait_one_more: "Ay, una cosa más, tengo otra pregunta",
-    no_wait: "\"un momento\", \"espera, que lo miro\", \"déjame ver\"",
-    owner_fallback: "el dueño",
-    unavailable: "El número al que llama no está disponible en este momento. Por favor, inténtelo más tarde.",
-    preview: [
-        "¿Sí? ¿Diga?",
-        "Ah, ¿un paquete? Vale, déjelo en la puerta, muchas gracias.",
-        "Vale, adiós.",
-    ],
-    farewells: &[
-        "adiós", "adios", "hasta luego", "hasta pronto", "hasta mañana", "nos vemos", "chao",
-        "chau", "que tenga buen día", "que tenga un buen día", "que tengas buen día",
-        "que tenga un excelente día", "que tengas un excelente día", "que tenga excelente día",
-        "que tenga un lindo día", "que tengas un lindo día", "que tenga un feliz día",
-        "que tengas un feliz día", "que tenga buena tarde", "que tenga una buena tarde",
-        "que tenga excelente tarde", "cuídese", "cuídate", "un saludo", "órale gracias", "orale gracias",
-    ],
-    wrapups: &[
-        "eso es todo", "nada más", "eso sería todo", "le dejo", "te dejo", "tengo que irme",
-        "me tengo que ir", "le llamo luego", "vuelvo a llamar",
-    ],
-};
-
-static FR: Phrases = Phrases {
-    name_en: "French",
-    stt: "fr-FR",
-    hello: "Allô ?",
-    hello_again: "Allô ? Vous m'entendez ?",
-    im_here: "Oui, je suis là, je vous entends bien. Allez-y.",
-    still_there: "Allô ? Vous êtes toujours là ?",
-    bye: "Au revoir",
-    go_ahead: "Oui, bien sûr, allez-y",
-    no_thanks: "Ah non, merci",
-    think_about_it: "Ça, il faudrait que j'y réfléchisse",
-    wait_one_more: "Ah, attendez, j'ai encore une question",
-    no_wait: "« un instant », « attendez, je regarde », « laissez-moi vérifier »",
-    owner_fallback: "le propriétaire",
-    unavailable: "Le numéro que vous avez composé n'est pas disponible pour le moment. Veuillez rappeler ultérieurement.",
-    preview: [
-        "Allô ?",
-        "Ah, un colis ? D'accord, laissez-le devant la porte, merci beaucoup.",
-        "D'accord, au revoir.",
-    ],
-    farewells: &[
-        "au revoir", "à bientôt", "a bientot", "à plus", "à plus tard", "à tout à l'heure",
-        "à demain", "bonne journée", "bonne journee", "excellente journée", "très bonne journée",
-        "bonne soirée", "bonne fin de journée", "ciao",
-    ],
-    wrapups: &[
-        "c'est tout", "rien d'autre", "je vous laisse", "je te laisse", "je vous laisse à vos occupations",
-        "je te laisse à tes occupations", "je dois y aller",
-        "je rappellerai", "je vous rappelle",
-    ],
-};
-
-static DE: Phrases = Phrases {
-    name_en: "German",
-    stt: "de-DE",
-    hello: "Hallo?",
-    hello_again: "Hallo? Hören Sie mich?",
-    im_here: "Ja, ich bin dran, ich höre Sie gut. Bitte.",
-    still_there: "Hallo? Sind Sie noch dran?",
-    bye: "Tschüss",
-    go_ahead: "Ja klar, schießen Sie los",
-    no_thanks: "Ach nein, danke",
-    think_about_it: "Das müsste ich mir noch überlegen",
-    wait_one_more: "Ach, eine Frage hab ich noch",
-    no_wait: "„Moment mal“, „warte, ich schau nach“, „lass mich kurz nachsehen“",
-    owner_fallback: "der Besitzer",
-    unavailable: "Der gewünschte Gesprächspartner ist zurzeit nicht erreichbar. Bitte versuchen Sie es später noch einmal.",
-    preview: [
-        "Hallo?",
-        "Ach, ein Paket? Gut, stellen Sie es einfach vor die Tür, vielen Dank.",
-        "Okay, tschüss.",
-    ],
-    farewells: &[
-        "tschüss", "tschüs", "tschuess", "auf wiederhören", "auf wiedersehen", "wiederhören",
-        "bis bald", "bis später", "bis dann", "schönen tag noch", "schönen tag", "einen schönen tag",
-        "schönen abend noch", "mach's gut", "machs gut", "ciao",
-    ],
-    wrapups: &[
-        "das war's", "das wars", "das wäre alles", "das ist alles", "sonst nichts",
-        "ich muss los", "ich muss auflegen", "ich melde mich wieder", "ich rufe später an",
-    ],
-};
-
-static PT: Phrases = Phrases {
-    name_en: "Portuguese",
-    stt: "pt-BR",
-    hello: "Alô?",
-    hello_again: "Alô? Está me ouvindo?",
-    im_here: "Sim, estou aqui, estou ouvindo bem. Pode falar.",
-    still_there: "Alô? Ainda está aí?",
-    bye: "Tchau",
-    go_ahead: "Claro, pode falar",
-    no_thanks: "Ah, não, obrigado",
-    think_about_it: "Isso eu teria que pensar",
-    wait_one_more: "Ah, espera, tenho mais uma pergunta",
-    no_wait: "\"só um momento\", \"espera que eu vou ver\", \"deixa eu verificar\"",
-    owner_fallback: "o dono",
-    unavailable: "O número chamado não está disponível no momento. Por favor, tente novamente mais tarde.",
-    preview: [
-        "Alô?",
-        "Ah, uma encomenda? Tá bom, pode deixar na porta, muito obrigado.",
-        "Tá bom, tchau.",
-    ],
-    farewells: &[
-        "tchau", "adeus", "até logo", "até mais", "até breve", "até amanhã", "tenha um bom dia",
-        "tenha um ótimo dia", "tenha uma boa tarde", "tenha uma ótima tarde",
-        "tenha uma boa noite", "um abraço",
-    ],
-    wrapups: &[
-        "é só isso", "só isso", "mais nada", "é tudo", "tenho que ir", "preciso desligar",
-        "ligo depois", "volto a ligar",
-    ],
-};
 
 /// Languages whose word lists are matched as whole words (spaces between words).
 const WORD_LANGS: [Lang; 5] = [Lang::En, Lang::Es, Lang::Fr, Lang::De, Lang::Pt];
