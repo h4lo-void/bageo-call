@@ -39,16 +39,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, name: windows-x64, exe: agent.exe }
-          - { os: macos-latest, name: macos-arm64, exe: agent }
-          - { os: macos-15-intel, name: macos-x64, exe: agent }
-          - { os: ubuntu-22.04, name: linux-x64, exe: agent }
+          - { os: windows-latest, name: windows-x64, exe: agent.exe, bin_dir: target/release, status_dir: desktop/target/release }
+          # GitHub's Apple Silicon (macos-latest / macos-15) runners are often not
+          # assigned for 15+ minutes (capacity shortage), so the arm64 build is cross-
+          # compiled on an Intel runner. That runner cannot run arm64 tests; the
+          # x64 job runs the same cargo test on the same sources.
+          - { os: macos-15-intel, name: macos-arm64, exe: agent, target: aarch64-apple-darwin, target_flag: '--target aarch64-apple-darwin', bin_dir: target/aarch64-apple-darwin/release, status_dir: desktop/target/aarch64-apple-darwin/release, skip_test: true }
+          - { os: macos-15-intel, name: macos-x64, exe: agent, bin_dir: target/release, status_dir: desktop/target/release }
+          - { os: ubuntu-22.04, name: linux-x64, exe: agent, bin_dir: target/release, status_dir: desktop/target/release }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.target }}
       # No build cache: a release is built from scratch. (A cache saved by CI
       # on a newer Ubuntu image does not link on ubuntu-22.04.)
       - name: Test
+        if: ${{ !matrix.skip_test }}
         run: cargo test -p agent
       - name: Configure reproducible path remapping
         shell: bash
@@ -56,12 +63,12 @@ jobs:
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           echo "RUSTFLAGS=--remap-path-prefix=${GITHUB_WORKSPACE}=/bageo --remap-path-prefix=${cargo_home}=/cargo" >> "$GITHUB_ENV"
       - name: Build
-        run: cargo build --release -p agent
+        run: cargo build --release -p agent ${{ matrix.target_flag }}
       # The tray / menu bar status program (desktop/), for Windows and macOS.
       - name: Build the status program
         if: runner.os != 'Linux'
         working-directory: desktop
-        run: cargo build --release
+        run: cargo build --release ${{ matrix.target_flag }}
       - name: Package
         shell: bash
         run: |
@@ -80,7 +87,7 @@ jobs:
           if [ "${{ runner.os }}" = "macOS" ]; then
             # One app holds Bageo, its status icon and its sounds.
             mkdir -p dist/dmg
-            sh desktop/scripts/package-macos.sh desktop/target/release/bageo-status dist/dmg target/release/agent .
+            sh desktop/scripts/package-macos.sh ${{ matrix.status_dir }}/bageo-status dist/dmg ${{ matrix.bin_dir }}/agent .
             ln -s /Applications dist/dmg/Applications
             # hdiutil on build machines now and then reports "Resource busy": try again.
             for i in 1 2 3; do
@@ -93,14 +100,14 @@ jobs:
             exit 0
           fi
           mkdir -p "dist/$dir"
-          cp "target/release/${{ matrix.exe }}" "dist/$dir/"
+          cp "${{ matrix.bin_dir }}/${{ matrix.exe }}" "dist/$dir/"
           cp -R docs LICENSES "dist/$dir/"
           # Only English (US) voices are bundled; the others are downloaded when needed.
           sh scripts/bundle-assets.sh copy assets "dist/$dir/assets"
           cp README*.md CHANGELOG.md LICENSE LICENSING.md COMMERCIAL_LICENSE.md CLA.md LEGAL.md AUDIT_REPORT.md NOTICE.md SECURITY.md .env.example "dist/$dir/"
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp start.ps1 start.cmd "dist/$dir/"
-            cp desktop/target/release/bageo-status.exe "dist/$dir/"
+            cp ${{ matrix.status_dir }}/bageo-status.exe "dist/$dir/"
           else
             cp start.sh start.command "dist/$dir/"
             chmod +x "dist/$dir/agent" "dist/$dir/start.sh" "dist/$dir/start.command"
