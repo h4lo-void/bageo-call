@@ -69,6 +69,7 @@ mod mcp;
 mod mdns;
 mod notify;
 mod openclaw;
+mod pack_docs;
 mod pack_update;
 mod packs_store;
 mod locales_store;

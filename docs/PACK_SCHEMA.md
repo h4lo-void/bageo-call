@@ -16,15 +16,15 @@ reads them.
 ## How it is built
 
 - One function builds both: `bageo_packs::vpk` (crate `bageo-packs`, feature `vpk`), called by the
-  agent's `build.rs` and by `packs build-vpk --words <folder> --prompts <folder> [--opencc <folder>] [--scams <file>] --out <file>`.
+  agent's `build.rs` and by `packs build-vpk --words <folder> --prompts <folder> [--opencc <folder>] --data <folder> [--scams <file>] --out <file>`.
 - cretula's plain build only: no proof section, nothing compressed, no cold blocks, no bundles,
   two-letter tables, digit tries, pools or groups. The same input always gives the same bytes (CI
   builds the pack twice in two clean folders and compares SHA-256).
 - Only `crates/agent/data/words/<module>.json` files (`<module>`: lower-case letters, digits and `_`),
   `crates/agent/data/prompts/<language>.json` files (`<language>`: `en`, `zh-TW`, ...), the seven
-  `crates/agent/data/opencc/*.txt` files (by name) and the scam database bundle
-  `crates/agent/data/packs/bageo-scams.json.gz` are read; nothing else in the repository or on the
-  machine (not the owner's `scam_db.local.json`).
+  `crates/agent/data/opencc/*.txt` files (by name), `crates/agent/data/packs/bageo-pack.json.gz` and
+  `bageo-locales.json.gz` and the scam database bundle `crates/agent/data/packs/bageo-scams.json.gz`
+  are read; nothing else in the repository or on the machine (not the owner's `scam_db.local.json`).
 - The program uses cretula with the `frozen` feature only; `build` is used by the build script.
 - At start-up the program unpacks the built-in pack once and opens it with the full check
   (`OpenCheck::Full`). A pack that does not open stops the start; the agent's tests open it and read
@@ -150,6 +150,52 @@ One row per prompt text: the words the models are told (`crates/agent/src/prompt
 - The program does not hold the source files themselves any more: `bageo-packs` compiles them in only
   with its `builtin-prompts` feature (the `packs` tool's), which the agent leaves off.
 
+### The core languages' call wording: word lists `locale_phrases/<LANG>`
+
+The greeting, the status lines, the goodbye, the voice sample and the closing words (`farewells`,
+`wrapups`) of the nine core languages (`crate::locale::Phrases`, read by `locale::phrases`) are nine
+word lists of the `words` table: `locale_phrases/ZH_TW`, `ZH_CN`, `EN`, `JA`, `KO`, `ES`, `FR`, `DE`,
+`PT`, type `bageo_agent::locale::Phrases`, an object of the struct's fields. Source file
+`crates/agent/data/words/locale_phrases.json`, written by the exporter from the statics they
+replaced. Built in only, like every word list.
+
+### The region data and the other languages' call wording: documents
+
+Two files of a bageo-packs release, kept in `crates/agent/data/packs`, are built into the pack as
+tables (`bageo_packs::vpk::call_data`) and read back by the program (`crates/agent/src/pack_docs.rs`)
+as the same JSON value as the file; the region store and the translations store then read and check
+it as before. Only these two files of the folder are read.
+
+| Document (row of `heads`) | File | Part → table |
+|---|---|---|
+| `bageo-pack` | `packs/bageo-pack.json.gz` | `regions` → `regions`, `place_habits` → `places`, `bubbles` → `bubbles`, `countries` → `countries`, `languages` → `region_langs`, `multilang` → `multilang`, `manifest` → `region_files` |
+| `bageo-locales` | `packs/bageo-locales.json.gz` | `langs` → `call_locale` (names, review status, call speech with the closing's `verified` and `examples`, notifications, console text) |
+
+`heads`: one row per document.
+
+| Field | Type | Meaning |
+|---|---|---|
+| (row id) | text | The document: `bageo-pack`, `bageo-locales` |
+| `value` | object | The document's fields that are no part below: `format`, `version` (the data version of all the document's tables), `built_at`, `source_commit`, `checker`, ... |
+| `sections` | list | `[field, table, "map" or "list"]` for each part moved into a table |
+
+Each part's table: one row per entry.
+
+| Field | Type | Meaning |
+|---|---|---|
+| (row id) | text | A map's entry: its key (`tw`, `hk-mo`, `it`); a list's item: its place, six digits (`000000`) |
+| `seq` | number | The entry's place in the file, from 0; readers restore the order from it |
+| `json` | text | The entry as the file has it, as compact JSON text |
+
+- The entries are kept as JSON text, not as cretula values: the files are mostly text, and as text they
+  pack about as small as the gzip files they replace (as cretula values they came out about 15 % larger
+  after gzip, over the 50 KB limit of PACKS_RULES).
+- The language packs downloaded one by one (`extras/lang-<code>.json.gz`) stay files on disk: they are
+  laid over `call_locale` when the translations in use are made (start-up, installing or removing one,
+  a restore), which publishes a new snapshot for the next call.
+- The downloads of these two files are still the JSON files (unchanged); they move into
+  `bageo-update.vpk` later.
+
 ### `opencc`
 
 One row per OpenCC dictionary file `zh_convert` converts Chinese scripts with.
@@ -199,12 +245,7 @@ Built by `bageo_packs::vpk::scams` from `crates/agent/data/packs/bageo-scams.jso
 
 ### Planned tables
 
-Added by the steps that move the rest of the call data; the field names are fixed when each moves.
-
-| Table | Row id | Fields |
-|---|---|---|
-| `call_locale` | language | the call wording of one language (greetings, closings, status words, names) |
-| `regions`, `places`, `bubbles` | region / place / bubble code | the fields of the bageo-packs sources |
+None left: the call data of the plan is in the tables above.
 
 Every table that can be updated carries `version` (the data version it came from) and, where order
 matters, `seq` on each row; readers restore the order from `seq`.

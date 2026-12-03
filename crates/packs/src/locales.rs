@@ -1561,8 +1561,18 @@ pub fn parse_locales_limited(gz: &[u8], max: usize) -> Result<Locales, Vec<Issue
 /// ahead, so a computer whose clock is behind still reads it.
 pub fn parse_locales_at(gz: &[u8], max: usize, today: i64) -> Result<Locales, Vec<Issue>> {
     let json = unpack_locales(gz, max)?;
+    parse_locales_json_at(&json, max, today)
+}
+
+/// [parse_locales_at] of the JSON already unpacked (the agent's built-in
+/// translations, read back from its data pack): the same checks after
+/// unpacking.
+pub fn parse_locales_json_at(json: &[u8], max: usize, today: i64) -> Result<Locales, Vec<Issue>> {
     let one = |rule: &'static str, field: &str, d: String| vec![Issue::new(LOCALES_FILE, field, rule, d)];
-    let head: Head = serde_json::from_slice(&json).map_err(|e| one(lrule::FORMAT, "", e.to_string()))?;
+    if json.len() > max {
+        return Err(one(lrule::SIZE, "", format!("more than {max} bytes unpacked")));
+    }
+    let head: Head = serde_json::from_slice(json).map_err(|e| one(lrule::FORMAT, "", e.to_string()))?;
     match head.format {
         Some(n) if n > LOCALES_FORMAT as u64 => {
             return Err(one(lrule::FORMAT, "format", format!("format {n} is newer than this Bageo reads ({LOCALES_FORMAT}); update Bageo first")))
@@ -1578,7 +1588,7 @@ pub fn parse_locales_at(gz: &[u8], max: usize, today: i64) -> Result<Locales, Ve
             format!("{} bytes unpacked for {} language(s); the limit is {cap} ({MAX_LANG_BYTES} a language)", json.len(), head.langs),
         ));
     }
-    let loc: Locales = serde_json::from_slice(&json).map_err(|e| one(lrule::FORMAT, "", e.to_string()))?;
+    let loc: Locales = serde_json::from_slice(json).map_err(|e| one(lrule::FORMAT, "", e.to_string()))?;
     let mut out = Vec::new();
     check_header(&mut out, &loc, today);
     if out.is_empty() {
