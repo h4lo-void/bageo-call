@@ -30,8 +30,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -56,12 +55,9 @@ crate::prompt_book::prompt_texts! {
 use crate::core_pack::words::scam_db::{ANTI_STALL_MARKERS, EXTRA_HARD, EXTRA_STRONG, NAME_LANGS, SHORT_WORD_ENDINGS, WEAK_OWN_MATTER};
 
 // The built-in database is read from the data pack's `scam_*` tables
-// (built from data/packs/bageo-scams.json.gz, [from_pack]). Downloads are
-// still bageo-scams.json.gz files.
+// (built from data/packs/bageo-scams.json.gz, [from_pack]); a newer one comes
+// with the data pack download ([crate::update_pack]), the same tables.
 pub const SCAMS_FILE_NAME: &str = bageo_packs::SCAMS_FILE;
-pub const MAX_INSTALLS: usize = 8;
-const SCAMS_INCOMING_PREFIX: &str = ".incoming-scams-";
-const SCAMS_INCOMING_SUFFIX: &str = ".json.gz";
 
 /// Times a number must have been judged sales / scam during calls before it is
 /// looked at sooner: once may have been a mistake.
@@ -169,11 +165,11 @@ pub struct Keyword {
 }
 
 /// A keyword heard on the call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hit {
-    pub text: &'static str,
+    pub text: String,
     pub weight: u32,
-    pub typology: &'static str,
+    pub typology: String,
     pub hard: bool,
 }
 
@@ -656,11 +652,11 @@ impl Keyword {
     }
 }
 
-fn hit_of(kw: &'static Keyword) -> Hit {
+fn hit_of(kw: &Keyword) -> Hit {
     Hit {
-        text: &kw.text,
+        text: kw.text.clone(),
         weight: kw.weight,
-        typology: &kw.typology,
+        typology: kw.typology.clone(),
         hard: kw.hard,
     }
 }
@@ -1115,24 +1111,39 @@ fn supplement_otp_demands(db: &mut ScamDb) {
     }
 }
 
-/// The built-in database: the data pack's `scam_*` tables ([from_pack]).
-pub fn builtin_scams() -> &'static InstalledScams {
-    static B: OnceLock<&'static InstalledScams> = OnceLock::new();
-    B.get_or_init(|| match builtin_bundle().map_err(|e| scam_issue(bageo_packs::rule::FORMAT, e)).and_then(installed_of) {
-        Ok(s) => Box::leak(Box::new(s)),
+/// The built-in database: the data pack's `scam_*` tables ([from_pack]), for
+/// the life of the program.
+static BUILTIN: LazyLock<Arc<InstalledScams>> =
+    LazyLock::new(|| match builtin_bundle().map_err(|e| scam_issue(bageo_packs::rule::FORMAT, e)).and_then(installed_of) {
+        Ok(s) => Arc::new(s),
         Err(issues) => {
-            warn!(
-                "built-in scam database unreadable: {}",
-                issues.first().map(|i| i.to_string()).unwrap_or_default()
-            );
-            Box::leak(Box::new(InstalledScams { version: 0, db: ScamDb::default() }))
+            warn!("built-in scam database unreadable: {}", issues.first().map(|i| i.to_string()).unwrap_or_default());
+            Arc::new(InstalledScams { version: 0, db: ScamDb::default() })
         }
-    })
+    });
+
+pub fn builtin_scams() -> Arc<InstalledScams> {
+    BUILTIN.clone()
 }
 
 /// The scam database bundle the built-in data pack holds.
 fn builtin_bundle() -> Result<bageo_packs::ScamBundle, String> {
     from_pack::bundle(crate::core_pack::builtin())
+}
+
+/// The built-in bundle (tests that build a download of it).
+#[cfg(test)]
+pub(crate) fn builtin_bundle_for_test() -> bageo_packs::ScamBundle {
+    builtin_bundle().expect("built-in scam tables")
+}
+
+/// The database of a data pack download ([crate::update_pack]): its
+/// `scam_*` tables read back into the bundle, its header checked as a
+/// download's, then read as the built-in one is.
+pub(crate) fn scams_from_pack(pack: &cretula::frozen::pack::Frozen) -> Result<InstalledScams, Vec<bageo_packs::Issue>> {
+    let bundle = from_pack::bundle(pack).map_err(|e| scam_issue(bageo_packs::rule::FORMAT, e))?;
+    bageo_packs::check_scams_bundle(&bundle)?;
+    installed_of(bundle)
 }
 
 /// The scam data of a snapshot of the call data
@@ -1141,22 +1152,25 @@ fn builtin_bundle() -> Result<bageo_packs::ScamBundle, String> {
 /// keeps the one it started with: a download installed or the owner's file
 /// changed during a call is used from the next call on.
 pub(crate) struct ScamSet {
-    official: &'static InstalledScams,
+    official: Arc<InstalledScams>,
     local: LocalDb,
+    /// The owner's file as it was read, and where.
+    text: Option<Arc<str>>,
+    path: Option<PathBuf>,
 }
 
 impl Default for ScamSet {
     /// The built-in database without the owner's file.
     fn default() -> Self {
-        ScamSet { official: builtin_scams(), local: LocalDb::default() }
+        ScamSet { official: builtin_scams(), local: LocalDb::default(), text: None, path: None }
     }
 }
 
 impl ScamSet {
-    /// `official` and the owner's file (`local`, its text; `None`: no file)
-    /// read against it. A broken file is ignored and logged.
-    fn new(official: &'static InstalledScams, local: Option<&str>, path: Option<&Path>) -> ScamSet {
-        let local = match local {
+    /// `official` and the owner's file (`text`; `None`: no file) read against
+    /// it. A broken file is ignored and logged.
+    fn new(official: Arc<InstalledScams>, text: Option<Arc<str>>, path: Option<PathBuf>) -> ScamSet {
+        let local = match text.as_deref() {
             None => LocalDb::default(),
             Some(text) => match parse_local_on(&official.db, text) {
                 Ok(local) => {
@@ -1164,7 +1178,7 @@ impl ScamSet {
                         "scam database: {} own keyword(s), {} own number(s) from {} (left out: {:?})",
                         local.keywords.len(),
                         local.numbers.len(),
-                        path.map(|p| p.display().to_string()).unwrap_or_default(),
+                        path.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
                         local.skipped
                     );
                     local
@@ -1175,24 +1189,19 @@ impl ScamSet {
                 }
             },
         };
-        ScamSet { official, local }
+        ScamSet { official, local, text, path }
+    }
+
+    /// The same owner's file read against `official` instead.
+    pub(crate) fn with_official(&self, official: Arc<InstalledScams>) -> ScamSet {
+        ScamSet::new(official, self.text.clone(), self.path.clone())
+    }
+
+    /// The version of its database.
+    pub(crate) fn version(&self) -> u64 {
+        self.official.version
     }
 }
-
-/// The scam data the first snapshot starts with: an installed download newer
-/// than the built-in database when it reads, else the built-in one (unit
-/// tests: the built-in one). The owner's file comes with [refresh_local].
-pub(crate) fn first_scams() -> Arc<ScamSet> {
-    let official = if cfg!(test) {
-        builtin_scams()
-    } else {
-        load_installed_scams(&crate::packs_store::data_dir(), builtin_scams().version).unwrap_or_else(builtin_scams)
-    };
-    Arc::new(ScamSet { official, local: LocalDb::default() })
-}
-
-static SCAM_INSTALLS: AtomicUsize = AtomicUsize::new(0);
-static SCAM_INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
 /// The owner's file (`config/scam_db.local.json`) as last read.
 #[derive(Default)]
@@ -1227,19 +1236,13 @@ fn with_local_file<R>(f: impl FnOnce(&mut LocalFile) -> R) -> R {
     }
 }
 
-/// Publishes the scam data for the next call: `official` (`None`: the one in
-/// use) with the owner's file as last read, read against it again.
-fn publish_scams(official: Option<&'static InstalledScams>, lf: &LocalFile) {
+/// Publishes the scam data for the next call: the database in use with the
+/// owner's file as last read, read against it again.
+fn publish_scams(lf: &LocalFile) {
     let (text, path) = (lf.text.clone(), lf.path.clone());
     crate::call_snap::publish(|s| {
-        let official = official.unwrap_or(s.scams.official);
-        s.scams = Arc::new(ScamSet::new(official, text.as_deref(), path.as_deref()));
+        s.scams = Arc::new(ScamSet::new(s.scams.official.clone(), text, path));
     });
-}
-
-/// Puts `official` in use from the next call on.
-fn set_official(official: &'static InstalledScams) {
-    with_local_file(|lf| publish_scams(Some(official), lf));
 }
 
 /// Reads the owner's file again when it changed (looked at every
@@ -1260,36 +1263,8 @@ pub(crate) fn refresh_local() {
         }
         lf.stamp = stamp;
         lf.text = stamp.and_then(|_| std::fs::read_to_string(&path).ok()).map(Arc::from);
-        publish_scams(None, lf);
+        publish_scams(lf);
     });
-}
-
-fn load_installed_scams(dir: &Path, builtin_ver: u64) -> Option<&'static InstalledScams> {
-    let packs = dir.join("packs");
-    if let Ok(entries) = std::fs::read_dir(&packs) {
-        for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if name.starts_with(SCAMS_INCOMING_PREFIX) && name.ends_with(SCAMS_INCOMING_SUFFIX) {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
-    let path = packs.join(SCAMS_FILE_NAME);
-    let bytes = std::fs::read(&path).ok()?;
-    match parse_scam_bundle(&bytes) {
-        Ok(s) if s.version > builtin_ver => {
-            info!("scam database {} in use ({} countries)", s.version, s.db.countries.len());
-            Some(Box::leak(Box::new(s)))
-        }
-        Ok(_) => None,
-        Err(issues) => {
-            warn!(
-                "installed scam database rejected ({}); using built-in",
-                issues.first().map(|i| i.to_string()).unwrap_or_default()
-            );
-            None
-        }
-    }
 }
 
 /// The scam data the code runs on: the call's ([crate::call_snap::current]).
@@ -1297,15 +1272,25 @@ fn scams() -> Arc<ScamSet> {
     crate::call_snap::current().scams.clone()
 }
 
-/// The database the code runs on (an installed download when newer, else the
-/// built-in one): the call's ([crate::call_snap::current]).
-pub fn current_scams() -> &'static InstalledScams {
-    scams().official
+/// The database the code runs on (a download when newer, else the built-in
+/// one): the call's ([crate::call_snap::current]).
+pub fn current_scams() -> Arc<InstalledScams> {
+    scams().official.clone()
 }
 
-/// The active scam database (installed hot-update when newer, else built-in).
-pub fn db() -> &'static ScamDb {
-    &current_scams().db
+/// The database the code runs on, held while it is read ([db]).
+pub struct Db(Arc<InstalledScams>);
+
+impl std::ops::Deref for Db {
+    type Target = ScamDb;
+    fn deref(&self) -> &ScamDb {
+        &self.0.db
+    }
+}
+
+/// The active scam database (a download when newer, else built-in).
+pub fn db() -> Db {
+    Db(current_scams())
 }
 
 pub fn current_version() -> u64 {
@@ -1313,63 +1298,27 @@ pub fn current_version() -> u64 {
 }
 
 pub(crate) fn builtin_in_use() -> bool {
-    std::ptr::eq(current_scams(), builtin_scams())
-}
-
-pub(crate) fn installs_left() -> usize {
-    MAX_INSTALLS.saturating_sub(SCAM_INSTALLS.load(Ordering::SeqCst))
-}
-
-pub(crate) fn incoming_path(packs: &Path) -> PathBuf {
-    packs.join(format!(
-        "{SCAMS_INCOMING_PREFIX}{}-{}{SCAMS_INCOMING_SUFFIX}",
-        std::process::id(),
-        uuid::Uuid::new_v4().simple()
-    ))
-}
-
-/// Installs a checked download (staged in the packs folder) of version
-/// `want`: read in full again, newer than the database in use, renamed into
-/// place, published for the next call. The staged file never stays behind.
-pub(crate) fn install_file(staged: &Path, want: u64) -> Result<u64, Vec<bageo_packs::Issue>> {
-    let _guard = SCAM_INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let res = (|| {
-        if SCAM_INSTALLS.load(Ordering::SeqCst) >= MAX_INSTALLS {
-            return Err(scam_issue(
-                bageo_packs::rule::STATUS,
-                format!("{MAX_INSTALLS} updates installed since Bageo started; restart Bageo first"),
-            ));
-        }
-        let bytes = std::fs::read(staged).map_err(|e| scam_issue(bageo_packs::rule::FORMAT, format!("cannot read scams pack: {e}")))?;
-        let parsed = parse_scam_bundle(&bytes)?;
-        if parsed.version != want {
-            return Err(scam_issue(bageo_packs::rule::STATUS, format!("version {} is not {want}", parsed.version)));
-        }
-        let in_use = current_version();
-        if parsed.version <= in_use {
-            return Err(scam_issue(bageo_packs::rule::STATUS, format!("version {} is not newer than {in_use}", parsed.version)));
-        }
-        let dest = crate::packs_store::installed_dir().join(SCAMS_FILE_NAME);
-        std::fs::rename(staged, dest).map_err(|e| scam_issue(bageo_packs::rule::FORMAT, format!("cannot install scams pack: {e}")))?;
-        SCAM_INSTALLS.fetch_add(1, Ordering::SeqCst);
-        let leaked: &'static InstalledScams = Box::leak(Box::new(parsed));
-        set_official(leaked);
-        Ok(leaked.version)
-    })();
-    if res.is_err() {
-        let _ = std::fs::remove_file(staged);
-    }
-    res
+    Arc::ptr_eq(&current_scams(), &BUILTIN)
 }
 
 /// Puts a copy of the built-in database, as `version` and changed by `change`,
-/// in use on this test's thread, as an installed update would be.
+/// in use on this test's thread, as a download would be.
 #[cfg(test)]
 pub(crate) fn use_changed_builtin_for_test(version: u64, change: impl FnOnce(&mut ScamDb)) {
     let mut s = installed_of(builtin_bundle().expect("built-in scam tables")).expect("built-in scam database");
     s.version = version;
     change(&mut s.db);
-    set_official(Box::leak(Box::new(s)));
+    set_official(Arc::new(s));
+}
+
+/// Puts `official` in use from the next call on, with the owner's file as
+/// last read on this test's thread, as a download installed would.
+#[cfg(test)]
+pub(crate) fn set_official(official: Arc<InstalledScams>) {
+    with_local_file(|lf| {
+        let (text, path) = (lf.text.clone(), lf.path.clone());
+        crate::call_snap::publish(|s| s.scams = Arc::new(ScamSet::new(official, text, path)));
+    });
 }
 
 /// Publishes `text` as the owner's file (`None`: no file) on this test's
@@ -1378,20 +1327,8 @@ pub(crate) fn use_changed_builtin_for_test(version: u64, change: impl FnOnce(&mu
 pub(crate) fn use_owner_file_for_test(text: Option<&str>) {
     with_local_file(|lf| {
         lf.text = text.map(Arc::from);
-        publish_scams(None, lf);
+        publish_scams(lf);
     });
-}
-
-/// Deletes the installed download; the next call reads the built-in database.
-pub fn restore_builtin() -> std::io::Result<()> {
-    let _guard = SCAM_INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let path = crate::packs_store::installed_dir().join(SCAMS_FILE_NAME);
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    set_official(builtin_scams());
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1406,8 +1343,8 @@ fn builtin_countries_json() -> &'static str {
     S.get_or_init(|| serde_json::to_string(&builtin_bundle().expect("built-in scam tables").countries).unwrap())
 }
 
-pub fn typology(id: &str) -> Option<&'static Typology> {
-    db().typology(id)
+pub fn typology(id: &str) -> Option<Typology> {
+    db().typology(id).cloned()
 }
 
 // ---------------------------------------------------------------- the owner's own file
@@ -1450,20 +1387,11 @@ fn default_weight() -> u32 {
 /// The owner's additions, as read from their file.
 #[derive(Debug, Default)]
 pub struct LocalDb {
-    pub keywords: Vec<&'static Keyword>,
+    pub keywords: Vec<Keyword>,
     pub numbers: Vec<LocalNumber>,
     /// Entries left out, and why.
     pub skipped: Vec<String>,
     index: KeywordIndex,
-}
-
-/// Local keywords live as long as the agent (hits are `&'static str`); the
-/// same entry read again after the file changed is not stored twice.
-fn intern(kw: Keyword) -> &'static Keyword {
-    static SEEN: OnceLock<Mutex<HashMap<(String, String, u32, String, bool), &'static Keyword>>> = OnceLock::new();
-    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    let key = (kw.lang.clone(), kw.text.clone(), kw.weight, kw.typology.clone(), kw.hard);
-    seen.entry(key).or_insert_with(|| Box::leak(Box::new(kw)))
 }
 
 /// Read the owner's file. Entries the built-in database cannot place (an
@@ -1472,7 +1400,7 @@ fn intern(kw: Keyword) -> &'static Keyword {
 /// left out and named; an entry with the same `(lang, text)` but changed
 /// weight, typology, or hard flag overrides the prior definition.
 pub fn parse_local(json: &str) -> Result<LocalDb, String> {
-    parse_local_on(db(), json)
+    parse_local_on(&db(), json)
 }
 
 /// [parse_local] against `base`.
@@ -1496,11 +1424,11 @@ pub fn parse_local_on(base: &ScamDb, json: &str) -> Result<LocalDb, String> {
         let kw = Keyword::new(&k.text, k.weight, &t.id, k.hard && t.hard, &k.lang, mode);
         let key = (kw.lang.clone(), kw.text.clone());
         if let Some(&prev_idx) = seen.get(&key) {
-            let prev = out.keywords[prev_idx];
+            let prev = &out.keywords[prev_idx];
             if prev.weight == kw.weight && prev.typology == kw.typology && prev.hard == kw.hard {
                 out.skipped.push(format!("{}: already listed", kw.text));
             } else {
-                out.keywords[prev_idx] = intern(kw);
+                out.keywords[prev_idx] = kw;
             }
             continue;
         }
@@ -1512,9 +1440,8 @@ pub fn parse_local_on(base: &ScamDb, json: &str) -> Result<LocalDb, String> {
         }
         let idx = out.keywords.len();
         seen.insert(key, idx);
-        let interned = intern(kw);
-        out.index.insert(idx, interned);
-        out.keywords.push(interned);
+        out.index.insert(idx, &kw);
+        out.keywords.push(kw);
     }
     for n in raw.numbers {
         if !["scam", "sales", "safe"].contains(&n.verdict.as_str()) || number_key(&n.number, None).is_none() {
@@ -1548,7 +1475,7 @@ fn keyword_hits_in(text: &str, local: &LocalDb) -> Vec<Hit> {
         .collect();
     if !local.keywords.is_empty() {
         for i in local.index.candidates(&p) {
-            let k = local.keywords[i];
+            let k = &local.keywords[i];
             if !k.found_in(&p) {
                 continue;
             }
@@ -1592,7 +1519,7 @@ pub fn keyword_hits(text: &str) -> Vec<Hit> {
 
 /// A keyword by the text a hit reports (owner overrides take precedence).
 pub fn keyword(text: &str) -> Option<Hit> {
-    if let Some(hit) = with_local(|local| local.keywords.iter().find(|k| k.text == text).map(|&k| hit_of(k))) {
+    if let Some(hit) = with_local(|local| local.keywords.iter().find(|k| k.text == text).map(hit_of)) {
         return Some(hit);
     }
     db().keyword(text).map(hit_of)
@@ -1611,16 +1538,16 @@ pub fn has_hard_hit(text: &str) -> bool {
 
 /// The kind of call the hits point to: the typology with the most weight among
 /// them (the first heard on a tie).
-pub fn typology_for_hits(hits: &[&str]) -> Option<&'static str> {
-    let mut sums: Vec<(&'static str, u32)> = Vec::new();
-    for h in hits.iter().filter_map(|t| keyword(t)) {
+pub fn typology_for_hits<S: AsRef<str>>(hits: &[S]) -> Option<String> {
+    let mut sums: Vec<(String, u32)> = Vec::new();
+    for h in hits.iter().filter_map(|t| keyword(t.as_ref())) {
         match sums.iter_mut().find(|(t, _)| *t == h.typology) {
             Some((_, w)) => *w += h.weight,
             None => sums.push((h.typology, h.weight)),
         }
     }
-    let best = sums.iter().map(|&(_, w)| w).max()?;
-    sums.into_iter().find(|&(_, w)| w == best).map(|(t, _)| t)
+    let best = sums.iter().map(|(_, w)| *w).max()?;
+    sums.into_iter().find(|(_, w)| *w == best).map(|(t, _)| t)
 }
 
 // WEAK_OWN_MATTER (data/words/scam_db.json): phrases that scam and sales openers use as well ("your claim", "votre
@@ -1650,7 +1577,8 @@ pub fn own_matter(text: &str) -> bool {
     let folded = fold_accents(text);
     let squeezed = compact(&folded);
     let mut weak: Vec<&str> = Vec::new();
-    for (lang, phrases) in &db().own_matter {
+    let base = db();
+    for (lang, phrases) in &base.own_matter {
         for p in phrases {
             let found = if lang.starts_with("zh") {
                 han.contains(p.as_str())
@@ -1699,7 +1627,7 @@ pub fn number_key(raw: &str, sim: Option<&str>) -> Option<String> {
 }
 
 /// The number rules that apply to a caller ID on a SIM of `sim` (ISO country).
-pub fn number_rules(raw: &str, sim: Option<&str>) -> Vec<&'static NumberRule> {
+pub fn number_rules(raw: &str, sim: Option<&str>) -> Vec<NumberRule> {
     let hidden = is_hidden(raw);
     let sim = sim.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
     let shown: String = raw.trim().chars().filter(|c| c.is_ascii_digit() || *c == '+').collect();
@@ -1719,6 +1647,7 @@ pub fn number_rules(raw: &str, sim: Option<&str>) -> Vec<&'static NumberRule> {
                         || normal.as_ref().is_some_and(|n| r.e164_prefixes.iter().any(|p| n.e164.starts_with(p.as_str()))))
             }
         })
+        .cloned()
         .collect()
 }
 
@@ -2062,22 +1991,22 @@ pub fn resolve_call_countries(
         }
     }
     if let Some(ref s) = sim_iso {
-        push_iso(&mut active, base, s);
+        push_iso(&mut active, &base, s);
     }
     if let Some(ref c) = caller_iso {
-        push_iso(&mut active, base, c);
+        push_iso(&mut active, &base, c);
     }
     for h in hits {
         let key = normalized_hit_key(h);
         if let Some(pairs) = base.country_kw_map.get(&key) {
             for (iso, _) in pairs {
-                push_iso(&mut active, base, iso);
+                push_iso(&mut active, &base, iso);
             }
         }
     }
     if active.is_empty() {
         if let Some(s) = dialogue_script_iso(dialogue) {
-            push_iso(&mut active, base, s);
+            push_iso(&mut active, &base, s);
         }
     }
     (sim_iso, caller_iso, active)
@@ -2155,12 +2084,11 @@ pub fn country_bait_addon(
     raw_number: &str,
     number_notes: &[String],
     typology_id: &str,
-    hits: &[&str],
+    hits: &[String],
     dialogue: &str,
 ) -> Option<String> {
     let base = db();
-    let hit_strings: Vec<String> = hits.iter().map(|s| (*s).to_string()).collect();
-    let (_, _, active) = resolve_call_countries(raw_number, number_notes, &hit_strings, dialogue);
+    let (_, _, active) = resolve_call_countries(raw_number, number_notes, hits, dialogue);
     let mut matched_ids: Vec<(String, String)> = Vec::new();
     for h in hits {
         let key = normalized_hit_key(h);
@@ -2302,11 +2230,11 @@ mod tests {
         assert!(brief.chars().count() <= COUNTRY_BRIEF_MAX_CHARS, "{}", brief.chars().count());
 
         // Localized Stall Mode bait hooks resolve cleanly without police/hang-up giveaways.
-        let tw_bait = country_bait_addon("+886912345678", &notes, "fake_official", &["視訊筆錄"], "").unwrap();
+        let tw_bait = country_bait_addon("+886912345678", &notes, "fake_official", &["視訊筆錄".to_string()], "").unwrap();
         assert!(tw_bait.contains("台灣") && !tw_bait.contains("165"), "{tw_bait}");
-        let br_bait = country_bait_addon("+5511987654321", &[], "fake_bank_account_alert", &["chave pix"], "").unwrap();
+        let br_bait = country_bait_addon("+5511987654321", &[], "fake_bank_account_alert", &["chave pix".to_string()], "").unwrap();
         assert!(br_bait.contains("Brazil") && br_bait.contains("Wi-Fi"), "{br_bait}");
-        let de_bait = country_bait_addon("+4930123456", &[], "prize_lottery", &["gewinnspiel abo"], "").unwrap();
+        let de_bait = country_bait_addon("+4930123456", &[], "prize_lottery", &["gewinnspiel abo".to_string()], "").unwrap();
         assert!(de_bait.contains("Germany") && de_bait.contains("Notar"), "{de_bait}");
     }
 
@@ -2386,7 +2314,7 @@ mod tests {
         let full_scan = |s: &str| -> Vec<Hit> {
             let p = Prepared::of(s);
             let mut out: Vec<Hit> = base.keywords.iter().filter(|k| k.found_in(&p)).map(hit_of).collect();
-            for &k in &local.keywords {
+            for k in &local.keywords {
                 if k.found_in(&p) && !out.iter().any(|h| h.text == k.text) {
                     out.push(hit_of(k));
                 }
@@ -2537,7 +2465,7 @@ mod tests {
 
             let hit_refs: Vec<&str> = hit_words.iter().map(|s| s.as_str()).collect();
             let top_typology = typology_for_hits(&hit_refs).expect("scam typology");
-            let bait = country_bait_addon(num, &notes, top_typology, &hit_refs, scam)
+            let bait = country_bait_addon(num, &notes, &top_typology, &hit_words, scam)
                 .unwrap_or_else(|| panic!("{iso}: expected country_bait_addon for {top_typology}"));
             assert!(!bait.trim().is_empty(), "{iso}: empty bait");
 
@@ -2615,7 +2543,7 @@ mod tests {
     #[test]
     fn keywords_match_whole_word_starts_like_the_old_lists() {
         let hits = keyword_hits("Hi, I'm calling about your car's extended warranty and a low interest loan");
-        let kws: Vec<&str> = hits.iter().map(|h| h.text).collect();
+        let kws: Vec<&str> = hits.iter().map(|h| h.text.as_str()).collect();
         assert!(kws.contains(&"warranty") && kws.contains(&"loan"), "{kws:?}");
         // Only the start of a word counts: "bank" does not hit "embankment".
         assert!(keyword_hits("the embankment by the river").is_empty());
@@ -2623,7 +2551,8 @@ mod tests {
         assert_eq!(keyword("warranty").map(|h| h.weight), Some(2));
         assert_eq!(keyword("nonsense"), None);
         // Chinese: Simplified speech, 賬 for 帳, ASCII words whole.
-        let zh: Vec<&str> = keyword_hits("您的账户已被冻结，请去ATM").iter().map(|h| h.text).collect();
+        let zh_hits = keyword_hits("您的账户已被冻结，请去ATM");
+        let zh: Vec<&str> = zh_hits.iter().map(|h| h.text.as_str()).collect();
         assert!(zh.contains(&"帳戶") && zh.contains(&"凍結") && zh.contains(&"atm"), "{zh:?}");
         assert!(keyword_hits("we help teams streamline things online").iter().all(|h| h.text != "line"));
     }
@@ -2656,9 +2585,9 @@ mod tests {
 
     #[test]
     fn the_kind_of_call_follows_the_heaviest_keywords() {
-        assert_eq!(typology_for_hits(&["銀行", "atm", "分期"]), Some("fake_bank_installment"));
-        assert_eq!(typology_for_hits(&["保險", "保單健檢", "方案"]), Some("insurance_sales"));
-        assert_eq!(typology_for_hits(&[]), None);
+        assert_eq!(typology_for_hits(&["銀行", "atm", "分期"]).as_deref(), Some("fake_bank_installment"));
+        assert_eq!(typology_for_hits(&["保險", "保單健檢", "方案"]).as_deref(), Some("insurance_sales"));
+        assert_eq!(typology_for_hits::<&str>(&[]), None);
         assert_eq!(typology("fake_official").unwrap().name(Lang::ZhTw), "假冒檢警要求監管帳戶");
         assert_eq!(typology("fake_official").unwrap().category, Category::Scam);
         assert_eq!(typology("insurance_sales").unwrap().category, Category::Sales);
@@ -2823,9 +2752,9 @@ mod tests {
         assert!(hits.iter().any(|h| h.text == "幫你處理退費" && h.weight == 2), "{hits:?}");
         let hits = keyword_hits_in("Hi, this is the wellness club", &local);
         assert!(hits.iter().any(|h| h.text == "wellness club" && h.weight == 1), "{hits:?}");
-        // Read again: the same entries are not stored twice.
+        // Read again: the same entry.
         let again = parse_local(r#"{"keywords":[{"text":"幫你處理退費","weight":2,"typology":"fake_shop_order_error","lang":"zh-TW"}]}"#).unwrap();
-        assert!(std::ptr::eq(again.keywords[0], local.keywords[0]));
+        assert_eq!(hit_of(&again.keywords[0]), hit_of(&local.keywords[0]));
         assert!(parse_local("{oops").is_err());
         assert!(parse_local("{}").unwrap().keywords.is_empty());
         // The owner's list marks numbers.
@@ -3040,7 +2969,7 @@ mod tests {
         }
     }
 
-    fn hit_texts(text: &str) -> Vec<&'static str> {
+    fn hit_texts(text: &str) -> Vec<String> {
         keyword_hits(text).into_iter().map(|h| h.text).collect()
     }
 
@@ -3063,13 +2992,13 @@ mod tests {
             "Robot pembersih lantai itu bagus sekali",
         ] {
             let hits = hit_texts(said);
-            assert!(!hits.contains(&"otp"), "{said}: {hits:?}");
+            assert!(!hits.iter().any(|h| h == "otp"), "{said}: {hits:?}");
             assert!(!has_hard_hit(said), "{said}: {hits:?}");
         }
         // The same words are still read when they are one word of a Thai, Lao,
         // Burmese or Sinhala sentence, or the speaker writes the code in full width.
         for said in ["ກະລຸນາບອກ OTP ໃຫ້ຂ້ອຍ", "ကျေးဇူးပြု၍ OTP ပေးပါ", "කරුණාකර OTP කියන්න", "บอกรหัส OTP ให้ฉันหน่อย", "ＯＴＰ ကိုပြောပါ"] {
-            assert!(has_hard_hit(said) || hit_texts(said).contains(&"otp"), "{said}: {:?}", hit_texts(said));
+            assert!(has_hard_hit(said) || hit_texts(said).iter().any(|h| h == "otp"), "{said}: {:?}", hit_texts(said));
         }
     }
 
@@ -3092,8 +3021,8 @@ mod tests {
 
     #[test]
     fn full_width_letters_read_like_plain_ones_in_japanese() {
-        assert!(hit_texts("ＡＴＭで還付金を受け取れます").contains(&"atmで還付金"));
-        assert!(hit_texts("ATMで還付金を受け取れます").contains(&"atmで還付金"));
+        assert!(hit_texts("ＡＴＭで還付金を受け取れます").iter().any(|h| h == "atmで還付金"));
+        assert!(hit_texts("ATMで還付金を受け取れます").iter().any(|h| h == "atmで還付金"));
     }
 
     /// Scam sentences in every kind of script keep being caught.
@@ -3126,53 +3055,53 @@ mod tests {
         let said = "calling from your contacts to demonstrate the Pixel";
         let hits = hit_texts(said);
         for kw in ["pix", "conta", "demo"] {
-            assert!(!hits.contains(&kw), "{kw} in {said:?}: {hits:?}");
+            assert!(!hits.iter().any(|h| h == kw), "{kw} in {said:?}: {hits:?}");
         }
         let weight: u32 = keyword_hits(said).iter().map(|h| h.weight).sum();
         assert!(weight < 5, "{said:?} must not reach the scam threshold: {hits:?}");
         // The word itself, with an ordinary ending, still counts.
-        assert!(hit_texts("we can book a demo for you").contains(&"demo"));
-        assert!(hit_texts("two demos this week").contains(&"demo"));
-        assert!(hit_texts("faz um pix agora").contains(&"pix"));
-        assert!(hit_texts("minhas contas").contains(&"conta"));
-        assert!(hit_texts("we have loans and refinancing").contains(&"loan"));
-        assert!(hit_texts("we have loans and refinancing").contains(&"refinanc"));
+        assert!(hit_texts("we can book a demo for you").iter().any(|h| h == "demo"));
+        assert!(hit_texts("two demos this week").iter().any(|h| h == "demo"));
+        assert!(hit_texts("faz um pix agora").iter().any(|h| h == "pix"));
+        assert!(hit_texts("minhas contas").iter().any(|h| h == "conta"));
+        assert!(hit_texts("we have loans and refinancing").iter().any(|h| h == "loan"));
+        assert!(hit_texts("we have loans and refinancing").iter().any(|h| h == "refinanc"));
     }
 
     #[test]
     fn a_japanese_sentence_is_not_read_with_the_chinese_keywords() {
         let said = "保険証を持って銀行の前で待っています";
         for h in keyword_hits(said) {
-            let lang = &db().keyword(h.text).map(|k| k.lang.clone()).unwrap_or_default();
+            let lang = &db().keyword(&h.text).map(|k| k.lang.clone()).unwrap_or_default();
             assert!(!lang.starts_with("zh"), "{} ({lang}) read in a Japanese sentence", h.text);
         }
         // Chinese still reads them.
         let zh = hit_texts("請帶保險證到銀行");
-        assert!(zh.contains(&"保險") && zh.contains(&"銀行"), "{zh:?}");
+        assert!(zh.iter().any(|h| h == "保險") && zh.iter().any(|h| h == "銀行"), "{zh:?}");
         // A Chinese call with a few Japanese words in it keeps its Chinese reading.
         let mixed = hit_texts("我們是保險公司，請問有興趣了解保險規劃嗎，ありがとう");
-        assert!(mixed.contains(&"保險"), "{mixed:?}");
+        assert!(mixed.iter().any(|h| h == "保險"), "{mixed:?}");
     }
 
     #[test]
     fn accents_and_korean_spaces_do_not_hide_a_keyword() {
         // "código de verificación", "prêt", "empréstimo", "mã otp", "đầu tư", spoken or written bare.
-        assert!(hit_texts("dame el código de verificación").contains(&"código de verificación"));
-        assert!(hit_texts("dame el codigo de verificacion").contains(&"código de verificación"));
-        assert!(hit_texts("dame el co\u{301}digo de verificacio\u{301}n").contains(&"código de verificación"));
-        assert!(hit_texts("je vous propose un pret rapide").contains(&"prêt"));
-        assert!(hit_texts("je vous propose un pre\u{302}t rapide").contains(&"prêt"));
-        assert!(hit_texts("um emprestimo sem consulta").contains(&"empréstimo"));
-        assert!(hit_texts("cho tôi mã OTP").contains(&"mã otp"));
-        assert!(hit_texts("cho toi ma otp").contains(&"mã otp"));
-        assert!(hit_texts("cơ hội dau tu tốt").contains(&"đầu tư"));
+        assert!(hit_texts("dame el código de verificación").iter().any(|h| h == "código de verificación"));
+        assert!(hit_texts("dame el codigo de verificacion").iter().any(|h| h == "código de verificación"));
+        assert!(hit_texts("dame el co\u{301}digo de verificacio\u{301}n").iter().any(|h| h == "código de verificación"));
+        assert!(hit_texts("je vous propose un pret rapide").iter().any(|h| h == "prêt"));
+        assert!(hit_texts("je vous propose un pre\u{302}t rapide").iter().any(|h| h == "prêt"));
+        assert!(hit_texts("um emprestimo sem consulta").iter().any(|h| h == "empréstimo"));
+        assert!(hit_texts("cho tôi mã OTP").iter().any(|h| h == "mã otp"));
+        assert!(hit_texts("cho toi ma otp").iter().any(|h| h == "mã otp"));
+        assert!(hit_texts("cơ hội dau tu tốt").iter().any(|h| h == "đầu tư"));
         // The folded short word still ends where the word ends.
-        assert!(!hit_texts("it is pretty good, we pretend nothing").contains(&"prêt"));
+        assert!(!hit_texts("it is pretty good, we pretend nothing").iter().any(|h| h == "prêt"));
         // Korean: a keyword with a space matches the text with or without spaces.
-        assert!(hit_texts("카드 배송 일정 안내").contains(&"카드 배송"));
-        assert!(hit_texts("카드배송 일정 안내").contains(&"카드 배송"));
-        assert!(hit_texts("카 드 배 송 일정").contains(&"카드 배송"));
-        assert!(hit_texts("화면공유 앱을 설치하세요").contains(&"화면 공유"));
+        assert!(hit_texts("카드 배송 일정 안내").iter().any(|h| h == "카드 배송"));
+        assert!(hit_texts("카드배송 일정 안내").iter().any(|h| h == "카드 배송"));
+        assert!(hit_texts("카 드 배 송 일정").iter().any(|h| h == "카드 배송"));
+        assert!(hit_texts("화면공유 앱을 설치하세요").iter().any(|h| h == "화면 공유"));
     }
 
     #[test]
@@ -3453,10 +3382,10 @@ mod tests {
             let mut seen: Vec<&str> = Vec::new();
             let (mut score, mut strong, mut hard) = (0, false, false);
             for h in hits {
-                if seen.contains(&h.text) {
+                if seen.contains(&h.text.as_str()) {
                     continue;
                 }
-                seen.push(h.text);
+                seen.push(&h.text);
                 score += h.weight;
                 strong |= h.weight >= 2;
                 hard |= h.hard;
@@ -3466,7 +3395,7 @@ mod tests {
         let from_country = |iso: &str, hits: &[Hit]| {
             hits.iter().any(|h| {
                 db().country_kw_map
-                    .get(&normalized_hit_key(h.text))
+                    .get(&normalized_hit_key(&h.text))
                     .is_some_and(|pairs| pairs.iter().any(|(i, _)| i == iso))
             })
         };
@@ -3583,17 +3512,17 @@ mod review_probe_tests {
     /// Hits are distinct keywords, as a call accumulates them.
     fn engaged(text: &str) -> (bool, u32, Vec<String>) {
         let hits = keyword_hits(text);
-        let mut seen: Vec<&'static str> = Vec::new();
+        let mut seen: Vec<&str> = Vec::new();
         let mut score = 0;
         let mut strong = false;
         let mut hard = false;
         let mut shown = Vec::new();
         for h in &hits {
             shown.push(format!("{}({}{})", h.text, h.weight, if h.hard { ",hard" } else { "" }));
-            if seen.contains(&h.text) {
+            if seen.contains(&h.text.as_str()) {
                 continue;
             }
-            seen.push(h.text);
+            seen.push(&h.text);
             score += h.weight;
             strong |= h.weight >= 2;
             hard |= h.hard;
@@ -3740,7 +3669,7 @@ mod review_probe_tests {
     fn review_probe_weights_listed() {
         let mut lines = Vec::new();
         for iso in ["hk", "ca", "au", "mx", "ar", "at", "ch"] {
-            let mut by_w = std::collections::BTreeMap::<u32, Vec<&str>>::new();
+            let mut by_w = std::collections::BTreeMap::<u32, Vec<String>>::new();
             for (k, pairs) in db().country_kw_map.iter() {
                 if pairs.iter().any(|(i, _)| i == iso) {
                     if let Some(h) = keyword(k) {
@@ -3772,10 +3701,10 @@ mod added_countries_2_tests {
         let mut seen: Vec<&str> = Vec::new();
         let (mut score, mut strong, mut hard) = (0, false, false);
         for h in hits {
-            if seen.contains(&h.text) {
+            if seen.contains(&h.text.as_str()) {
                 continue;
             }
-            seen.push(h.text);
+            seen.push(&h.text);
             score += h.weight;
             strong |= h.weight >= 2;
             hard |= h.hard;
@@ -3786,7 +3715,7 @@ mod added_countries_2_tests {
     fn from_country(iso: &str, hits: &[Hit]) -> bool {
         hits.iter().any(|h| {
             db().country_kw_map
-                .get(&normalized_hit_key(h.text))
+                .get(&normalized_hit_key(&h.text))
                 .is_some_and(|pairs| pairs.iter().any(|(i, _)| i == iso))
         })
     }
@@ -3945,26 +3874,26 @@ mod added_countries_2_tests {
 mod review_probe3_tests {
     use super::*;
 
-    fn live(text: &str, skip_new: bool) -> (bool, u32, Vec<&'static str>) {
-        let found: Vec<(&'static str, u32, bool)> = keyword_hits(text)
+    fn live(text: &str, skip_new: bool) -> (bool, u32, Vec<String>) {
+        let found: Vec<(String, u32, bool)> = keyword_hits(text)
             .into_iter()
             .filter(|h| {
                 !(skip_new
                     && db()
                         .country_kw_map
-                        .get(&normalized_hit_key(h.text))
+                        .get(&normalized_hit_key(&h.text))
                         .is_some_and(|p| !p.is_empty() && p.iter().all(|(i, _)| ["ro", "md", "ua"].contains(&i.as_str()))))
             })
             .map(|h| (h.text, h.weight, h.hard))
             .collect();
         let longer = |kw: &str, k: &str| k.len() > kw.len() && k.contains(kw);
-        let mut hits: Vec<&'static str> = Vec::new();
+        let mut hits: Vec<String> = Vec::new();
         let mut score = 0;
-        for &(kw, w, _) in &found {
-            if hits.contains(&kw) || found.iter().any(|&(k, _, _)| longer(kw, k)) || hits.iter().any(|&h| longer(kw, h)) {
+        for (kw, w, _) in &found {
+            if hits.contains(kw) || found.iter().any(|(k, _, _)| longer(kw, k)) || hits.iter().any(|h| longer(kw, h)) {
                 continue;
             }
-            hits.push(kw);
+            hits.push(kw.clone());
             score += w;
         }
         let engaged = hits.iter().any(|h| is_hard(h))
@@ -4068,10 +3997,10 @@ mod review_probe2_tests {
         let mut seen: Vec<&str> = Vec::new();
         let (mut score, mut strong, mut hard) = (0, false, false);
         for h in hits {
-            if seen.contains(&h.text) {
+            if seen.contains(&h.text.as_str()) {
                 continue;
             }
-            seen.push(h.text);
+            seen.push(&h.text);
             score += h.weight;
             strong |= h.weight >= 2;
             hard |= h.hard;
@@ -4082,7 +4011,7 @@ mod review_probe2_tests {
     fn from_country(iso: &str, hits: &[Hit]) -> bool {
         hits.iter().any(|h| {
             db().country_kw_map
-                .get(&normalized_hit_key(h.text))
+                .get(&normalized_hit_key(&h.text))
                 .is_some_and(|pairs| pairs.iter().any(|(i, _)| i == iso))
         })
     }
@@ -4210,9 +4139,9 @@ mod review_probe2_tests {
         for (iso, normal, warn, _) in rows() {
             for t in normal.iter().chain(warn.iter()) {
                 let hits = keyword_hits(t);
-                let without: Vec<Hit> = hits.iter().copied().filter(|h| !from_country(iso, &[*h])).collect();
+                let without: Vec<Hit> = hits.iter().filter(|h| !from_country(iso, std::slice::from_ref(*h))).cloned().collect();
                 if engages(&hits) && !engages(&without) {
-                    bad.push(format!("{iso}: new words tip it: {t} own={:?}", hits.iter().filter(|h| from_country(iso, &[**h])).map(|h| (h.text, h.weight, h.hard)).collect::<Vec<_>>()));
+                    bad.push(format!("{iso}: new words tip it: {t} own={:?}", hits.iter().filter(|h| from_country(iso, std::slice::from_ref(*h))).map(|h| (h.text.clone(), h.weight, h.hard)).collect::<Vec<_>>()));
                 }
             }
         }
@@ -4225,7 +4154,7 @@ mod review_probe2_tests {
         for (iso, _, _, scams) in rows() {
             for t in scams {
                 let hits = keyword_hits(t);
-                println!("SCAM {iso} engaged={} own={} hits={:?}", engages(&hits), from_country(iso, &hits), hits.iter().map(|h| (h.text, h.weight, h.hard)).collect::<Vec<_>>());
+                println!("SCAM {iso} engaged={} own={} hits={:?}", engages(&hits), from_country(iso, &hits), hits.iter().map(|h| (h.text.clone(), h.weight, h.hard)).collect::<Vec<_>>());
                 if !engages(&hits) {
                     bad.push(format!("{iso}: reworded scam not engaged: {t}"));
                 }
@@ -4247,10 +4176,10 @@ mod added_countries_3_tests {
         let mut seen: Vec<&str> = Vec::new();
         let (mut score, mut strong, mut hard) = (0, false, false);
         for h in hits {
-            if seen.contains(&h.text) {
+            if seen.contains(&h.text.as_str()) {
                 continue;
             }
-            seen.push(h.text);
+            seen.push(&h.text);
             score += h.weight;
             strong |= h.weight >= 2;
             hard |= h.hard;
@@ -4261,7 +4190,7 @@ mod added_countries_3_tests {
     fn from_country(iso: &str, hits: &[Hit]) -> bool {
         hits.iter().any(|h| {
             db().country_kw_map
-                .get(&normalized_hit_key(h.text))
+                .get(&normalized_hit_key(&h.text))
                 .is_some_and(|pairs| pairs.iter().any(|(i, _)| i == iso))
         })
     }
@@ -4387,11 +4316,11 @@ mod added_countries_3_tests {
         let rows = ROWS.iter().flat_map(|(iso, _, normal, warn)| normal.iter().chain(warn.iter()).map(move |t| (*iso, *t)));
         for (iso, t) in rows.chain(ENGAGE_ON_EXISTING_WORDS.iter().copied()) {
             let hits = keyword_hits(t);
-            let without: Vec<Hit> = hits.iter().copied().filter(|h| !from_country(iso, &[*h])).collect();
+            let without: Vec<Hit> = hits.iter().filter(|h| !from_country(iso, std::slice::from_ref(*h))).cloned().collect();
             if engages(&hits) && !engages(&without) {
                 bad.push(format!("{iso}: new words tip it: {t} {hits:?}"));
             }
-            if hits.iter().any(|h| h.weight >= 2 && from_country(iso, &[*h])) {
+            if hits.iter().any(|h| h.weight >= 2 && from_country(iso, std::slice::from_ref(h))) {
                 bad.push(format!("{iso}: a weight-2 country word in an ordinary call or warning: {t} {hits:?}"));
             }
         }
@@ -4428,22 +4357,22 @@ mod review_probe3_recheck_tests {
 
     fn is_new(h: &Hit) -> bool {
         db().country_kw_map
-            .get(&normalized_hit_key(h.text))
+            .get(&normalized_hit_key(&h.text))
             .is_some_and(|p| !p.is_empty() && p.iter().all(|(i, _)| ["ro", "md", "ua"].contains(&i.as_str())))
     }
 
     /// gemini_live::stall_score_add + stall_engages, step by step.
-    fn live(text: &str, skip_new: bool) -> (bool, u32, Vec<&'static str>) {
-        let found: Vec<(&'static str, u32)> =
+    fn live(text: &str, skip_new: bool) -> (bool, u32, Vec<String>) {
+        let found: Vec<(String, u32)> =
             keyword_hits(text).into_iter().filter(|h| !(skip_new && is_new(h))).map(|h| (h.text, h.weight)).collect();
         let longer = |kw: &str, k: &str| k.len() > kw.len() && k.contains(kw);
-        let mut hits: Vec<&'static str> = Vec::new();
+        let mut hits: Vec<String> = Vec::new();
         let mut score = 0;
-        for &(kw, w) in &found {
-            if hits.contains(&kw) || found.iter().any(|&(k, _)| longer(kw, k)) || hits.iter().any(|&h| longer(kw, h)) {
+        for (kw, w) in &found {
+            if hits.contains(kw) || found.iter().any(|(k, _)| longer(kw, k)) || hits.iter().any(|h| longer(kw, h)) {
                 continue;
             }
-            hits.push(kw);
+            hits.push(kw.clone());
             score += w;
         }
         let engaged = hits.iter().any(|h| is_hard(h))
@@ -4474,7 +4403,7 @@ mod review_probe3_recheck_tests {
         for (iso, t) in NORMAL {
             let (e, s, h) = live(t, false);
             let (e0, _, _) = live(t, true);
-            let new_hits: Vec<&str> = keyword_hits(t).iter().filter(|h| is_new(h)).map(|h| h.text).collect();
+            let new_hits: Vec<String> = keyword_hits(t).into_iter().filter(is_new).map(|h| h.text).collect();
             println!("RECHECK [{iso}] engaged={e} without_new={e0} score={s} hits={h:?} new={new_hits:?}");
             if e {
                 bad.push(format!("[{iso}] engaged (without the new words: {e0}) score={s} hits={h:?}: {t}"));
@@ -4498,16 +4427,16 @@ mod added_countries_4_tests {
 
     /// gemini_live::stall_score_add + stall_engages, step by step: a keyword inside a
     /// longer one heard with it counts once, as the longer one.
-    fn live(text: &str) -> (bool, u32, Vec<&'static str>) {
-        let found: Vec<(&'static str, u32)> = keyword_hits(text).into_iter().map(|h| (h.text, h.weight)).collect();
+    fn live(text: &str) -> (bool, u32, Vec<String>) {
+        let found: Vec<(String, u32)> = keyword_hits(text).into_iter().map(|h| (h.text, h.weight)).collect();
         let longer = |kw: &str, k: &str| k.len() > kw.len() && k.contains(kw);
-        let mut hits: Vec<&'static str> = Vec::new();
+        let mut hits: Vec<String> = Vec::new();
         let mut score = 0;
-        for &(kw, w) in &found {
-            if hits.contains(&kw) || found.iter().any(|&(k, _)| longer(kw, k)) || hits.iter().any(|&h| longer(kw, h)) {
+        for (kw, w) in &found {
+            if hits.contains(kw) || found.iter().any(|(k, _)| longer(kw, k)) || hits.iter().any(|h| longer(kw, h)) {
                 continue;
             }
-            hits.push(kw);
+            hits.push(kw.clone());
             score += w;
         }
         let engaged = hits.iter().any(|h| is_hard(h)) || (score >= 3 && hits.iter().any(|h| keyword(h).map_or(0, |k| k.weight) >= 2));
@@ -4517,7 +4446,7 @@ mod added_countries_4_tests {
     fn from_country(iso: &str, text: &str) -> bool {
         keyword_hits(text).iter().any(|h| {
             db().country_kw_map
-                .get(&normalized_hit_key(h.text))
+                .get(&normalized_hit_key(&h.text))
                 .is_some_and(|pairs| pairs.iter().any(|(i, _)| i == iso))
         })
     }
@@ -4902,7 +4831,8 @@ mod added_countries_4_tests {
     #[test]
     fn every_new_country_has_a_profile_in_its_languages() {
         for iso in NEW_COUNTRIES {
-            let cp = db().countries.get(iso).unwrap_or_else(|| panic!("missing {iso}"));
+            let base = db();
+            let cp = base.countries.get(iso).unwrap_or_else(|| panic!("missing {iso}"));
             assert!(!cp.scams.is_empty(), "{iso}");
             for sc in &cp.scams {
                 assert!(cp.languages.contains(&sc.lang), "{iso}/{}: {} not among {:?}", sc.id, sc.lang, cp.languages);
@@ -4935,7 +4865,7 @@ mod added_countries_4_tests {
                 let (e, s, h) = live(t);
                 // A post office or a bank may name itself (a weight-1 context word); no
                 // weight-2 country word may turn up.
-                let strong = keyword_hits(t).iter().any(|k| k.weight >= 2 && from_country(iso, k.text));
+                let strong = keyword_hits(t).iter().any(|k| k.weight >= 2 && from_country(iso, &k.text));
                 if e || strong {
                     bad.push(format!("{iso}: ordinary call hit (engaged={e} score={s} hits={h:?}): {t}"));
                 }
@@ -5040,7 +4970,7 @@ mod added_countries_4_tests {
             if e {
                 bad.push(format!("engaged (score={s} hits={h:?}): {t}"));
             }
-            if keyword_hits(t).iter().any(|k| NEW_LANGS.contains(&db().keyword(k.text).map_or("", |kw| kw.lang.as_str()))) {
+            if keyword_hits(t).iter().any(|k| NEW_LANGS.contains(&db().keyword(&k.text).map_or("", |kw| kw.lang.as_str()))) {
                 bad.push(format!("a new-language word heard in: {t} {h:?}"));
             }
         }
@@ -5068,16 +4998,16 @@ mod added_countries_5_tests {
 
     /// gemini_live::stall_score_add + stall_engages, step by step: a keyword inside a
     /// longer one heard with it counts once, as the longer one.
-    fn live(text: &str) -> (bool, u32, Vec<&'static str>) {
-        let found: Vec<(&'static str, u32)> = keyword_hits(text).into_iter().map(|h| (h.text, h.weight)).collect();
+    fn live(text: &str) -> (bool, u32, Vec<String>) {
+        let found: Vec<(String, u32)> = keyword_hits(text).into_iter().map(|h| (h.text, h.weight)).collect();
         let longer = |kw: &str, k: &str| k.len() > kw.len() && k.contains(kw);
-        let mut hits: Vec<&'static str> = Vec::new();
+        let mut hits: Vec<String> = Vec::new();
         let mut score = 0;
-        for &(kw, w) in &found {
-            if hits.contains(&kw) || found.iter().any(|&(k, _)| longer(kw, k)) || hits.iter().any(|&h| longer(kw, h)) {
+        for (kw, w) in &found {
+            if hits.contains(kw) || found.iter().any(|(k, _)| longer(kw, k)) || hits.iter().any(|h| longer(kw, h)) {
                 continue;
             }
-            hits.push(kw);
+            hits.push(kw.clone());
             score += w;
         }
         let engaged = hits.iter().any(|h| is_hard(h)) || (score >= 3 && hits.iter().any(|h| keyword(h).map_or(0, |k| k.weight) >= 2));
@@ -5087,7 +5017,7 @@ mod added_countries_5_tests {
     fn from_country(iso: &str, text: &str) -> bool {
         keyword_hits(text).iter().any(|h| {
             db().country_kw_map
-                .get(&normalized_hit_key(h.text))
+                .get(&normalized_hit_key(&h.text))
                 .is_some_and(|pairs| pairs.iter().any(|(i, _)| i == iso))
         })
     }
@@ -5478,7 +5408,8 @@ mod added_countries_5_tests {
     #[test]
     fn every_new_country_has_a_profile_in_its_languages() {
         for iso in NEW_COUNTRIES {
-            let cp = db().countries.get(iso).unwrap_or_else(|| panic!("missing {iso}"));
+            let base = db();
+            let cp = base.countries.get(iso).unwrap_or_else(|| panic!("missing {iso}"));
             assert!(!cp.scams.is_empty(), "{iso}");
             for sc in &cp.scams {
                 assert!(cp.languages.contains(&sc.lang), "{iso}/{}: {} not among {:?}", sc.id, sc.lang, cp.languages);
@@ -5509,7 +5440,7 @@ mod added_countries_5_tests {
         for (iso, _, ordinary) in ROWS {
             for t in ordinary.iter() {
                 let (e, s, h) = live(t);
-                let strong = keyword_hits(t).iter().any(|k| k.weight >= 2 && from_country(iso, k.text));
+                let strong = keyword_hits(t).iter().any(|k| k.weight >= 2 && from_country(iso, &k.text));
                 if e || strong {
                     bad.push(format!("{iso}: ordinary call hit (engaged={e} score={s} hits={h:?}): {t}"));
                 }
@@ -5626,7 +5557,7 @@ mod added_countries_5_tests {
             if e {
                 bad.push(format!("engaged (score={s} hits={h:?}): {t}"));
             }
-            if keyword_hits(t).iter().any(|k| NEW_LANGS.contains(&db().keyword(k.text).map_or("", |kw| kw.lang.as_str()))) {
+            if keyword_hits(t).iter().any(|k| NEW_LANGS.contains(&db().keyword(&k.text).map_or("", |kw| kw.lang.as_str()))) {
                 bad.push(format!("a new-language word heard in: {t} {h:?}"));
             }
         }

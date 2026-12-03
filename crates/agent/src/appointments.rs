@@ -41,7 +41,7 @@ use tracing::{info, warn};
 
 use crate::callback::{ControlRegistry, SmsOutcome, SMS_RESULT_WAIT};
 use crate::calls::{CallRecord, CallStore};
-use crate::locale::{self, Lang, Words};
+use crate::locale::{self, Lang};
 use crate::settings_store::RuntimeSettings;
 use crate::tasks::{ReplyMethod, TaskIntent, TaskPatch, TaskRecord, TaskStatus, TaskStore};
 
@@ -595,16 +595,16 @@ impl Earlier {
 
 /// What the owner reads (cards, results, calendar entries): the notification
 /// language. Texts to the caller use the AI's ([`sms_text`]).
-fn texts() -> &'static Words {
+fn texts() -> crate::locale::Held<crate::locale::Words> {
     locale::notify_words()
 }
 
-fn display_caller(caller_id: &str) -> &str {
+fn display_caller(caller_id: &str) -> std::borrow::Cow<'_, str> {
     let t = caller_id.trim();
     if t.is_empty() {
-        &texts().n_hidden
+        std::borrow::Cow::Owned(texts().n_hidden.clone())
     } else {
-        t
+        std::borrow::Cow::Borrowed(t)
     }
 }
 
@@ -1689,20 +1689,20 @@ pub fn prompt_block(
     };
     s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_DATES.fill(&[("now", &now.format("%Y-%m-%d %H:%M")), ("weekday", &now.format("%A")), ("utc_offset", &utc_offset), ("dates", &days.join(", ")), ("this_week", &week(0)), ("next_week", &week(7))]));
     s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_ASK.fill(&[("owner", &owner)]));
-    s.push_str(JA_APPOINTMENTS_PROMPT_BLOCK.get());
+    s.push_str(&JA_APPOINTMENTS_PROMPT_BLOCK.get());
     s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_READ_BACK.fill(&[("owner", &owner), ("example", &example), ("said", &said), ("language", &language)]));
     match reply {
         Reply::Sms => {}
-        Reply::Call => s.push_str(EN_APPOINTMENTS_PROMPT_BLOCK_1.get()),
-        Reply::None => s.push_str(EN_APPOINTMENTS_PROMPT_BLOCK_2.get()),
+        Reply::Call => s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_1.get()),
+        Reply::None => s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_2.get()),
     }
     s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_PROPOSE.fill(&[("language", &language)]));
     s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_PENDING.fill(&[("said", &said)]));
-    s.push_str(EN_APPOINTMENTS_PROMPT_BLOCK_3.get());
-    s.push_str(EN_APPOINTMENTS_PROMPT_BLOCK_4.get());
-    s.push_str(EN_APPOINTMENTS_PROMPT_BLOCK_5.get());
-    s.push_str(EN_APPOINTMENTS_PROMPT_BLOCK_6.get());
-    s.push_str(EN_APPOINTMENTS_PROMPT_BLOCK_7.get());
+    s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_3.get());
+    s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_4.get());
+    s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_5.get());
+    s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_6.get());
+    s.push_str(&EN_APPOINTMENTS_PROMPT_BLOCK_7.get());
     s
 }
 
@@ -1737,7 +1737,7 @@ pub fn prompt_note(reply: Reply, active: &locale::Active, now: NaiveDateTime, ut
             .join(", ")
     };
     let reply_line = match reply {
-        Reply::Sms => "",
+        Reply::Sms => std::borrow::Cow::Borrowed(""),
         Reply::Call => EN_APPOINTMENTS_PROMPT_NOTE_CALL.get(),
         Reply::None => EN_APPOINTMENTS_PROMPT_NOTE.get(),
     };
@@ -1901,7 +1901,7 @@ fn sms_report(out: &SmsOutcome, shown_number: &str) -> (String, String) {
         // The phone's code in words; only one this agent does not know as it came.
         SmsOutcome::Failed(code) => (
             code.clone(),
-            not_sent(&sms_code_text(locale::notify_lang(), code).map_or_else(|| locale::fill(&p.ap_sms_code, code), str::to_string)),
+            not_sent(&sms_code_text(locale::notify_lang(), code).unwrap_or_else(|| locale::fill(&p.ap_sms_code, code))),
         ),
     }
 }
@@ -1949,18 +1949,18 @@ pub fn task_json(rt: &RuntimeSettings, task: &TaskRecord) -> Value {
 /// Why a text to the caller did not go out ([`Appointment::sms`]: the agent's
 /// own codes and the phone's) in the owner's words, in `lang`. None for a code
 /// this agent does not know, which is then shown as it came.
-pub fn sms_code_text(lang: Lang, code: &str) -> Option<&'static str> {
+pub fn sms_code_text(lang: Lang, code: &str) -> Option<String> {
     let p = locale::words(lang);
     let code = code.trim();
     let own = match code {
-        "offline" => Some(p.ap_sms_offline.as_str()),
-        "old_app" => Some(p.ap_sms_old_app.as_str()),
-        "timeout" => Some(p.ap_sms_timeout.as_str()),
-        "busy" => Some(p.ap_sms_busy.as_str()),
-        "no_number" => Some(p.ap_sms_cannot.as_str()),
+        "offline" => Some(p.ap_sms_offline.clone()),
+        "old_app" => Some(p.ap_sms_old_app.clone()),
+        "timeout" => Some(p.ap_sms_timeout.clone()),
+        "busy" => Some(p.ap_sms_busy.clone()),
+        "no_number" => Some(p.ap_sms_cannot.clone()),
         _ => None,
     };
-    own.or_else(|| phone_sms_code(lang, code))
+    own.or_else(|| phone_sms_code(lang, code).map(str::to_string))
 }
 
 /// The codes a phone answers a text with ([`crate::callback::SMS_ERROR_CODES`]).
@@ -3559,7 +3559,7 @@ pub fn callback_prompt_in(active: &locale::Active, lang: Option<Lang>, appt: &Ap
     let lang = lang.unwrap_or(Lang::En);
     let owner = crate::prompts::owner_label(lang, &active.owner);
     let language = match lang_given {
-        Some(l) => locale::phrases(l).name_en,
+        Some(l) => std::borrow::Cow::Borrowed(locale::phrases(l).name_en),
         None => EN_APPOINTMENTS_CALLBACK_LANGUAGE_UNKNOWN.get(),
     };
     let when = appt.start_text(lang);
@@ -3580,7 +3580,7 @@ pub fn callback_prompt_in(active: &locale::Active, lang: Option<Lang>, appt: &Ap
     let ai_disclosure = if active.assistant {
         EN_APPOINTMENTS_CALLBACK_PROMPT_IN.get()
     } else {
-        ""
+        std::borrow::Cow::Borrowed("")
     };
     EN_APPOINTMENTS_CALLBACK_SCRIPT.fill(&[("owner", &owner), ("when", &when), ("about", &about), ("who", &who), ("answer", &answer), ("language", &language), ("ai_disclosure", &ai_disclosure)])
 }
@@ -5695,7 +5695,7 @@ mod tests {
             assert_eq!(sms_code_text(l, "weird_code"), None);
             assert_eq!(sms_code_text(l, "sent"), None);
         }
-        assert_eq!(sms_code_text(Lang::ZhTw, " generic_failure "), Some("電信端沒有收下這則簡訊"));
+        assert_eq!(sms_code_text(Lang::ZhTw, " generic_failure ").as_deref(), Some("電信端沒有收下這則簡訊"));
         for code in crate::callback::SMS_ERROR_CODES {
             assert!(sms_code_text(Lang::En, code).is_some(), "{code}");
         }
@@ -6080,7 +6080,8 @@ mod tests {
         let mut a = old.clone();
         a.time_unconfirmed = true;
         assert_eq!(serde_json::to_value(&a).unwrap()["time_unconfirmed"], true);
-        let warn = locale::words(locale::notify_lang()).ap_time_unconfirmed.as_str();
+        let warn_held = locale::words(locale::notify_lang());
+        let warn = warn_held.ap_time_unconfirmed.as_str();
         assert!(!warn.is_empty());
         assert!(summary_line(&a, "").contains(&warn) && !summary_line(&old, "").contains(&warn));
         let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());

@@ -64,19 +64,19 @@ fn summary_prompt_in(lang: Lang, owner: &str, aliases: &[String], region: Option
     let away = region.is_some_and(|r| !crate::country_profile::is_home(r, lang));
     let local = |t: &str| if away { crate::prompts::away_text(t, Lang::ZhTw) } else { t.to_string() };
     let prompt = match lang {
-        Lang::ZhTw => format!("{}{}", local(TG_SUMMARY_SYSTEM_PROMPT.get()), rule(TG_SUMMARY_ALIASES_RULE.get())).replace("{owner}", &owner),
+        Lang::ZhTw => format!("{}{}", local(&TG_SUMMARY_SYSTEM_PROMPT.get()), rule(&TG_SUMMARY_ALIASES_RULE.get())).replace("{owner}", &owner),
         Lang::ZhCn => crate::zh_convert::to_cn(
             &format!(
                 "{}{}",
-                local(TG_SUMMARY_SYSTEM_PROMPT.get()).replace("一律繁體中文、台灣用語", "一律簡體中文").replace("一律繁體中文", "一律簡體中文"),
-                rule(TG_SUMMARY_ALIASES_RULE.get())
+                local(&TG_SUMMARY_SYSTEM_PROMPT.get()).replace("一律繁體中文、台灣用語", "一律簡體中文").replace("一律繁體中文", "一律簡體中文"),
+                rule(&TG_SUMMARY_ALIASES_RULE.get())
             )
             .replace("{owner}", &owner),
         ),
         other => {
             let (p, w) = (locale::phrases(other), locale::words(other));
             let (sales, scam) = sales_labels(other);
-            format!("{SUMMARY_SYSTEM_PROMPT_EN}{}", rule(SUMMARY_ALIASES_RULE_EN.get()))
+            format!("{SUMMARY_SYSTEM_PROMPT_EN}{}", rule(&SUMMARY_ALIASES_RULE_EN.get()))
                 .replace("{owner}", &owner)
                 .replace("{language}", p.name_en)
                 .replace("{s_caller}", &w.s_caller)
@@ -535,8 +535,10 @@ fn find_ci(hay: &str, needle_lc: &str) -> Option<(usize, usize)> {
 /// stays; a line left empty points to the transcript.
 pub fn without_sales_labels(lang: Lang, summary: &str) -> String {
     let markers = sales_markers();
-    let label = locale::words(lang).s_matter.as_str();
-    let en_label = locale::words(Lang::En).s_matter.as_str();
+    let label_held = locale::words(lang);
+    let label = label_held.s_matter.as_str();
+    let en_label_held = locale::words(Lang::En);
+    let en_label = en_label_held.s_matter.as_str();
     let is_sep = |c: char| c.is_whitespace() || matches!(c, ':' | '：' | ',' | '，' | '、' | '-' | '—' | '–' | ';' | '；');
     summary
         .lines()
@@ -590,9 +592,11 @@ pub fn summary_says_sales(lang: Lang, summary: &str) -> bool {
         Lang::De => &["verkaufsanruf", "betrugsversuch", "aggressives inkasso", "belästigungsanruf", "drohanruf"],
         Lang::Pt => &["ligação comercial", "tentativa de golpe", "cobrança abusiva", "ligação de assédio"],
     };
-    let label = locale::words(lang).s_matter.as_str();
+    let label_held = locale::words(lang);
+    let label = label_held.s_matter.as_str();
     // A translated label is a draft the model may not copy: English's counts too.
-    let en_label = (!lang.is_core()).then(|| locale::words(Lang::En).s_matter.as_str());
+    let en_words = locale::words(Lang::En);
+    let en_label = (!lang.is_core()).then(|| en_words.s_matter.as_str());
     summary
         .lines()
         .map(str::trim)

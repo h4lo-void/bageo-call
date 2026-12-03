@@ -360,13 +360,13 @@ pub fn notify_lang() -> Lang {
 /// The call phrases in the language the owner reads (the blocked-number
 /// announcement quoted in notifications); everything else the owner reads is
 /// in [`notify_words`].
-pub fn notify_phrases() -> &'static Phrases {
+pub fn notify_phrases() -> Held<Phrases> {
     phrases(notify_lang())
 }
 
 /// [`kv_sep`] for what the owner reads.
-pub fn notify_kv_sep() -> &'static str {
-    &notify_words().sep
+pub fn notify_kv_sep() -> String {
+    notify_words().sep.clone()
 }
 
 /// [`fill_in`] for what the owner reads.
@@ -666,8 +666,8 @@ pub fn country_lang(iso: &str) -> Option<Lang> {
 }
 
 /// Between a label and its value in the agent's language ("Number: …", "號碼：…").
-pub fn kv_sep() -> &'static str {
-    &words(current()).sep
+pub fn kv_sep() -> String {
+    words(current()).sep.clone()
 }
 
 /// A phrase template with its `{}` filled in.
@@ -705,6 +705,35 @@ pub fn duration(lang: Lang, secs: f64) -> String {
     }
 }
 
+/// Data of the built-in pack, kept for the life of the program, or of the
+/// call data in use ([crate::call_snap]), kept while it is held.
+pub enum Held<T: 'static> {
+    Builtin(&'static T),
+    Snap(std::sync::Arc<T>),
+}
+
+impl<T> std::ops::Deref for Held<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        match self {
+            Held::Builtin(t) => t,
+            Held::Snap(t) => t,
+        }
+    }
+}
+
+impl<T> Clone for Held<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Held::Builtin(t) => Held::Builtin(t),
+            Held::Snap(t) => Held::Snap(t.clone()),
+        }
+    }
+}
+
+/// A phrase: the built-in pack's text itself, or a translation's own copy.
+pub type Said = std::borrow::Cow<'static, str>;
+
 /// Everything language-specific that is a short phrase or a word list.
 pub struct Phrases {
     /// English name of the language, for the model's instructions.
@@ -712,25 +741,25 @@ pub struct Phrases {
     /// Speech-to-text hint (BCP-47).
     pub stt: &'static str,
     /// How a person answers the phone.
-    pub hello: &'static str,
-    pub hello_again: &'static str,
+    pub hello: Said,
+    pub hello_again: Said,
     /// Answer to a caller who keeps saying hello.
-    pub im_here: &'static str,
-    pub still_there: &'static str,
-    pub bye: &'static str,
-    pub go_ahead: &'static str,
-    pub no_thanks: &'static str,
-    pub think_about_it: &'static str,
-    pub wait_one_more: &'static str,
+    pub im_here: Said,
+    pub still_there: Said,
+    pub bye: Said,
+    pub go_ahead: Said,
+    pub no_thanks: Said,
+    pub think_about_it: Said,
+    pub wait_one_more: Said,
     /// Lines that make the caller wait or say the AI is looking something up,
     /// in this language (the prompt names them as things not to say).
-    pub no_wait: &'static str,
+    pub no_wait: Said,
     /// Stand-in when no owner name is set.
-    pub owner_fallback: &'static str,
+    pub owner_fallback: Said,
     /// Blocked-number announcement.
-    pub unavailable: &'static str,
+    pub unavailable: Said,
     /// Voice sample on the settings page (AI's three lines).
-    pub preview: [&'static str; 3],
+    pub preview: [Said; 3],
     /// A goodbye when it ends what was said.
     pub farewells: &'static [&'static str],
     /// The caller is done ("that's all") when it ends what they said.
@@ -796,22 +825,25 @@ impl crate::core_pack::export::ToWord for Phrases {
 /// data pack (word lists `locale_phrases/<LANG>`, data/words/locale_phrases.json).
 /// The Chinese word lists stay in `gemini_live` (they predate this module and
 /// carry their own tests): Chinese has display phrases only here.
-pub fn phrases(lang: Lang) -> &'static Phrases {
+pub fn phrases(lang: Lang) -> Held<Phrases> {
     use crate::core_pack::words::locale_phrases::{DE, EN, ES, FR, JA, KO, PT, ZH_CN, ZH_TW};
-    match lang {
+    Held::Builtin(match lang {
         Lang::ZhTw => &ZH_TW,
         Lang::ZhCn => &ZH_CN,
         Lang::En => &EN,
         // A language with call speech in the translations uses it; any other
         // reads English.
-        Lang::Ext(e) => crate::locales_store::current().phrases(e).unwrap_or(&EN),
+        Lang::Ext(e) => match crate::locales_store::current().phrases(e) {
+            Some(p) => return Held::Snap(p),
+            None => &EN,
+        },
         Lang::Ja => &JA,
         Lang::Ko => &KO,
         Lang::Es => &ES,
         Lang::Fr => &FR,
         Lang::De => &DE,
         Lang::Pt => &PT,
-    }
+    })
 }
 
 /// Languages whose word lists are matched as whole words (spaces between words).
@@ -969,14 +1001,14 @@ fn ends_on(text: &str, pick: fn(&Phrases) -> &'static [&'static str], slack_word
     let (ws, after_mark) = words_after_marks(text);
     if WORD_LANGS
         .iter()
-        .any(|l| pick(phrases(*l)).iter().any(|m| phrase_near_end(&ws, &after_mark, m, slack_words)))
+        .any(|l| pick(&phrases(*l)).iter().any(|m| phrase_near_end(&ws, &after_mark, m, slack_words)))
     {
         return true;
     }
     let compact: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
     RUN_LANGS
         .iter()
-        .any(|l| pick(phrases(*l)).iter().any(|m| run_near_end(&compact, m, slack_chars)))
+        .any(|l| pick(&phrases(*l)).iter().any(|m| run_near_end(&compact, m, slack_chars)))
 }
 
 fn is_question(text: &str) -> bool {
@@ -2259,7 +2291,7 @@ mod tests {
     fn stall_keywords_match_whole_words() {
         // The lists that lived here are in the scam database now, and match as they did.
         let hits = crate::scam_db::keyword_hits("Hi, I'm calling about your car's extended warranty and a low interest loan");
-        let kws: Vec<&str> = hits.iter().map(|h| h.text).collect();
+        let kws: Vec<&str> = hits.iter().map(|h| h.text.as_str()).collect();
         assert!(kws.contains(&"warranty") && kws.contains(&"loan"), "{kws:?}");
         // Only the start of a word counts: "bank" does not hit "embankment".
         assert!(crate::scam_db::keyword_hits("the embankment by the river").is_empty());
@@ -2754,8 +2786,8 @@ mod ext_tests {
         ];
         for e in Ext::all() {
             let l = Lang::Ext(e);
-            assert!(std::ptr::eq(phrases(l), phrases(en)), "{l:?}");
-            assert!(std::ptr::eq(crate::prompts::pack(l), crate::prompts::pack(en)), "{l:?}");
+            assert!(std::ptr::eq(&*phrases(l), &*phrases(en)), "{l:?}");
+            assert!(std::sync::Arc::ptr_eq(&crate::prompts::pack(l), &crate::prompts::pack(en)), "{l:?}");
             assert!(std::ptr::eq(crate::control::words::words(l), crate::control::words::words(en)));
             for a in [false, true] {
                 assert_eq!(crate::prompts::kick_open(l, a, None), crate::prompts::kick_open(en, a, None));

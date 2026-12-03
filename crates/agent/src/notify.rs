@@ -1750,7 +1750,8 @@ pub fn listen_recording_line(settings: &Settings, call_id: &str, note: &str) -> 
     if url.is_empty() {
         return String::new();
     }
-    let label = locale::notify_words().n_recording.as_str();
+    let label_held = locale::notify_words();
+    let label = label_held.n_recording.as_str();
     let sep = kv_sep();
     match note.trim() {
         "" => format!("{label}{sep}{url}"),
@@ -1768,7 +1769,7 @@ pub fn call_detail_line(settings: &Settings, call_id: &str) -> String {
 }
 
 /// Between a label and its value, as the owner's language writes it.
-fn kv_sep() -> &'static str {
+fn kv_sep() -> String {
     locale::notify_kv_sep()
 }
 
@@ -2017,7 +2018,7 @@ async fn deliver_limited(
                         .unwrap_or_else(|e| e.into_inner())
                         .take_skipped(&key);
                     if count > 0 {
-                        let msg = repeat_calls_message(locale::notify_words(), kind, &caller_id, count);
+                        let msg = repeat_calls_message(&locale::notify_words(), kind, &caller_id, count);
                         deliver(&http, &settings, &msg).await;
                     }
                 });
@@ -2106,7 +2107,7 @@ fn blocked_outcome(declined: bool) -> String {
         locale::notify_words().n_blocked_declined.clone()
     } else {
         let p = locale::notify_words();
-        p.n_blocked_done.replace("{}", locale::notify_phrases().unavailable)
+        p.n_blocked_done.replace("{}", &locale::notify_phrases().unavailable)
     }
 }
 
@@ -2442,7 +2443,7 @@ pub async fn notify_audio_fit(http: &Client, settings: &Settings, serial: &str, 
     if !settings.call_notify {
         return false;
     }
-    let msg = audio_fit_message(locale::notify_words(), notice, &device_label(serial), &now_stamp());
+    let msg = audio_fit_message(&locale::notify_words(), notice, &device_label(serial), &now_stamp());
     deliver(http, settings, &msg).await
 }
 
@@ -2666,7 +2667,7 @@ mod tests {
             let p = locale::words(lang);
             let mut bodies = std::collections::BTreeSet::new();
             for n in notices {
-                let m = audio_fit_message(p, n, "Desk phone", "Nov 5, 09:30");
+                let m = audio_fit_message(&p, n, "Desk phone", "Nov 5, 09:30");
                 assert_eq!(m.event, "audio_fit");
                 assert!(!m.title.trim().is_empty() && !m.body.contains("{}"), "{lang:?} {n:?}");
                 assert!(m.body.contains("Desk phone") && m.body.contains("Nov 5, 09:30"), "{lang:?} {n:?}: {}", m.body);
@@ -2674,9 +2675,9 @@ mod tests {
                 bodies.insert(m.body);
             }
             assert_eq!(bodies.len(), notices.len(), "{lang:?}: every message reads differently");
-            let ask = audio_fit_message(p, Notice::AskTest, "d", "t");
-            let ok = audio_fit_message(p, Notice::Result(AudioFit::Ok), "d", "t");
-            let bad = audio_fit_message(p, Notice::Failed(AudioFit::Problem), "d", "t");
+            let ask = audio_fit_message(&p, Notice::AskTest, "d", "t");
+            let ok = audio_fit_message(&p, Notice::Result(AudioFit::Ok), "d", "t");
+            let bad = audio_fit_message(&p, Notice::Failed(AudioFit::Problem), "d", "t");
             assert_ne!(ask.title, ok.title, "{lang:?}");
             assert_ne!(ok.title, bad.title, "{lang:?}");
         }
@@ -2717,9 +2718,9 @@ mod tests {
     #[test]
     fn blocked_card_says_announced_unless_declined() {
         // An app that cannot decline picked up: the card names the announcement.
-        let unavailable = locale::notify_phrases().unavailable;
-        assert!(blocked_outcome(false).contains(unavailable));
-        assert!(!blocked_outcome(true).contains(unavailable));
+        let unavailable = &locale::notify_phrases().unavailable.clone();
+        assert!(blocked_outcome(false).contains(&**unavailable));
+        assert!(!blocked_outcome(true).contains(&**unavailable));
     }
 
     #[test]
@@ -3909,7 +3910,7 @@ mod tests {
     #[test]
     fn the_summary_is_written_in_every_language_with_the_count() {
         for l in locale::ALL {
-            let m = repeat_calls_message(locale::words(l), "incoming", "+15550100123", 7);
+            let m = repeat_calls_message(&locale::words(l), "incoming", "+15550100123", 7);
             assert!(!m.title.trim().is_empty() && m.title.contains("+15550100123"), "{l:?}");
             assert!(m.body.contains("+15550100123") && m.body.contains('7'), "{l:?}: {}", m.body);
             assert!(!m.body.contains('{'), "{l:?}: {}", m.body);

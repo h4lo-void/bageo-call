@@ -152,13 +152,13 @@ mod tests {
         assert_eq!((format!("{:x}", Sha256::digest(text.as_bytes())), text.len()), (OLD_SHA256.to_string(), OLD_LEN));
         let langs = [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt];
         for (lang, p) in langs.into_iter().zip(all) {
-            assert!(std::ptr::eq(crate::locale::phrases(lang), p), "{lang:?}");
+            assert!(std::ptr::eq(&*crate::locale::phrases(lang), p), "{lang:?}");
         }
         assert_eq!(langs.len(), CORE.len());
         // An extra language without call wording reads English.
         let none = Ext::all().find(|e| crate::locales_store::current().phrases(*e).is_none());
         if let Some(e) = none {
-            assert!(std::ptr::eq(crate::locale::phrases(Lang::Ext(e)), &*w::EN));
+            assert!(std::ptr::eq(&*crate::locale::phrases(Lang::Ext(e)), &*w::EN));
         }
     }
 
@@ -191,9 +191,9 @@ mod tests {
 
     /// What every region, language and country makes with region table `t`
     /// published: (what, SHA-256 of the text).
-    fn renders(t: &'static Table) -> Vec<(String, String)> {
-        crate::call_snap::publish(|s| s.regions = t);
-        assert!(std::ptr::eq(crate::packs_store::current(), t));
+    fn renders(t: &std::sync::Arc<Table>) -> Vec<(String, String)> {
+        crate::call_snap::publish(|s| s.regions = t.clone());
+        assert!(std::sync::Arc::ptr_eq(&crate::packs_store::current(), t));
         let mut out = Vec::new();
         let mut put = |what: String, text: &str| out.push((what, format!("{:x}", Sha256::digest(text.as_bytes()))));
         let langs = langs();
@@ -237,9 +237,9 @@ mod tests {
                 put(format!("resolve {iso} {}", lang.code()), &format!("{:?}", cp::resolve_with(Some(iso), None, *lang)));
             }
             let Some(place) = crate::place_habits::for_country(iso) else { continue };
-            put(format!("place {iso}"), &format!("{}\n{}", crate::place_habits::confirm_habits(place), crate::place_habits::model_brief(Some(place))));
+            put(format!("place {iso}"), &format!("{}\n{}", crate::place_habits::confirm_habits(&place), crate::place_habits::model_brief(Some(&place))));
             for kind in crate::place_habits::TYPES {
-                let block = crate::place_habits::call_block(place, kind);
+                let block = crate::place_habits::call_block(&place, kind);
                 put(format!("place {iso} {kind}"), &block);
                 if kind != "restaurant" {
                     continue;
@@ -274,10 +274,10 @@ mod tests {
     fn every_region_language_and_country_renders_as_from_the_file() {
         let old = crate::packs_store::table_of(std::str::from_utf8(&shipped("bageo-pack.json.gz")).unwrap());
         let new = crate::packs_store::builtin();
-        assert!(!std::ptr::eq(old, new));
+        assert!(!std::sync::Arc::ptr_eq(&old, &new));
         assert_eq!((old.version, old.regions.len(), old.countries.len()), (new.version, new.regions.len(), new.countries.len()));
-        let a = renders(old);
-        let b = renders(new);
+        let a = renders(&old);
+        let b = renders(&new);
         assert!(a.len() > 20_000, "{}", a.len());
         assert_eq!(a.len(), b.len());
         for (x, y) in a.iter().zip(&b) {

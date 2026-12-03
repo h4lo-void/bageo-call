@@ -128,11 +128,11 @@ impl Confidence {
 }
 
 /// The model's answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
     pub verdict: Verdict,
     /// The scam database's kind of call, when the model named a known one.
-    pub typology: Option<&'static str>,
+    pub typology: Option<String>,
     /// An answer without one counts as medium.
     pub confidence: Confidence,
     /// Unavailable because there is no Gemini key (asking again will not help).
@@ -392,7 +392,7 @@ async fn review_at_with_context(
     match tokio::time::timeout(REVIEW_TIMEOUT, ask(http, base, key, dialogue, hits, ctx, purpose)).await {
         Ok(Ok(mut review)) => {
             review.ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
-            if let Some(unsure) = unsure_on_dialect(review, dialogue, hits) {
+            if let Some(unsure) = unsure_on_dialect(review.clone(), dialogue, hits) {
                 info!(
                     "stall review ({purpose:?}) sales answer on Hokkien / Hakka words, no keyword: confidence {} → low caller={caller_tail}",
                     review.confidence.as_str()
@@ -451,7 +451,7 @@ fn unsure_on_dialect(review: Review, dialogue: &str, hits: &[String]) -> Option<
     if review.verdict != Verdict::ScamOrSales || review.confidence == Confidence::Low || !hits.is_empty() {
         return None;
     }
-    if let Some(t) = review.typology.and_then(crate::scam_db::typology) {
+    if let Some(t) = review.typology.as_deref().and_then(crate::scam_db::typology) {
         if t.hard || t.category != crate::scam_db::Category::Sales {
             return None;
         }
@@ -580,9 +580,9 @@ fn request_body_with_context(dialogue: &str, hits: &[String], ctx: &CallerContex
 }
 
 /// What the request says about why the call is looked at.
-fn purpose_line(purpose: Purpose) -> &'static str {
+fn purpose_line(purpose: Purpose) -> std::borrow::Cow<'static, str> {
     match purpose {
-        Purpose::Keywords => "",
+        Purpose::Keywords => std::borrow::Cow::Borrowed(""),
         Purpose::Content => EN_STALL_REVIEW_PURPOSE_LINE_1.get(),
         Purpose::Confirm => EN_STALL_REVIEW_PURPOSE_LINE_2.get(),
         Purpose::Scenario => EN_STALL_REVIEW_PURPOSE_LINE_3.get(),
@@ -603,8 +603,8 @@ fn without_carrier_prompt(dialogue: &str) -> String {
 }
 
 /// The kinds of call the keywords point to, heaviest first.
-fn hit_types(hits: &[String]) -> Vec<&'static str> {
-    let mut sums: Vec<(&'static str, u32)> = Vec::new();
+fn hit_types(hits: &[String]) -> Vec<String> {
+    let mut sums: Vec<(String, u32)> = Vec::new();
     for h in hits {
         let Some(k) = crate::scam_db::keyword(&h.trim().to_lowercase()).or_else(|| crate::scam_db::keyword(h.trim())) else {
             continue;
@@ -614,7 +614,7 @@ fn hit_types(hits: &[String]) -> Vec<&'static str> {
             None => sums.push((k.typology, k.weight)),
         }
     }
-    sums.sort_by_key(|&(_, w)| std::cmp::Reverse(w));
+    sums.sort_by_key(|(_, w)| std::cmp::Reverse(*w));
     sums.into_iter().map(|(t, _)| t).collect()
 }
 
@@ -654,9 +654,9 @@ fn request_body_for(dialogue: &str, hits: &[String], ctx: &CallerContext, purpos
         head.push_str(&regional);
     }
     if crate::dialect::hokkien_or_hakka_words(&caller_text(&dialogue)) {
-        head.push_str(DIALECT_STT_NOTE.get());
+        head.push_str(&DIALECT_STT_NOTE.get());
     }
-    head.push_str(purpose_line(purpose));
+    head.push_str(&purpose_line(purpose));
     let fence = DIALOGUE_OPEN.len() + DIALOGUE_CLOSE.len() + 2;
     let budget = MAX_DIALOGUE_CHARS.saturating_sub(head.chars().count() + fence).max(MIN_DIALOGUE_CHARS);
     let user = format!(
@@ -669,7 +669,8 @@ fn request_body_for(dialogue: &str, hits: &[String], ctx: &CallerContext, purpos
         "responseMimeType": "application/json",
     });
     if strict {
-        let mut ids: Vec<&str> = crate::scam_db::db().typologies.iter().map(|t| t.id.as_str()).collect();
+        let base = crate::scam_db::db();
+        let mut ids: Vec<&str> = base.typologies.iter().map(|t| t.id.as_str()).collect();
         ids.push("none");
         generation["thinkingConfig"] = json!({"thinkingLevel": "minimal"});
         generation["responseSchema"] = json!({
@@ -707,7 +708,7 @@ fn parse_review(body: &str) -> Option<Review> {
                     .get("typology")
                     .and_then(Value::as_str)
                     .and_then(|t| crate::scam_db::typology(t.trim()))
-                    .map(|t| t.id.as_str()),
+                    .map(|t| t.id),
                 confidence: v
                     .get("confidence")
                     .and_then(Value::as_str)
@@ -2066,12 +2067,12 @@ mod tests {
     #[test]
     fn a_typed_answer_carries_its_kind_and_how_sure_it_is() {
         let r = parse_review(r#"{"verdict":"scam_or_sales","typology":"fake_official","confidence":"low"}"#).unwrap();
-        assert_eq!((r.verdict, r.typology, r.confidence), (Verdict::ScamOrSales, Some("fake_official"), Confidence::Low));
+        assert_eq!((r.verdict, r.typology.as_deref(), r.confidence), (Verdict::ScamOrSales, Some("fake_official"), Confidence::Low));
         let r = parse_review(r#"{"candidates":[{"content":{"parts":[{"text":"{\"verdict\":\"normal\",\"typology\":\"none\",\"confidence\":\"high\"}"}]}}]}"#).unwrap();
-        assert_eq!((r.verdict, r.typology, r.confidence), (Verdict::Normal, None, Confidence::High));
+        assert_eq!((r.verdict, r.typology.as_deref(), r.confidence), (Verdict::Normal, None, Confidence::High));
         // A type the database does not know is dropped; no confidence is medium.
         let r = parse_review(r#"{"verdict":"scam_or_sales","typology":"made_up"}"#).unwrap();
-        assert_eq!((r.typology, r.confidence), (None, Confidence::Medium));
+        assert_eq!((r.typology.as_deref(), r.confidence), (None, Confidence::Medium));
         assert_eq!(Review::of(Verdict::Normal).confidence, Confidence::High);
     }
 
@@ -2104,7 +2105,7 @@ mod tests {
         let (base, server) = serve(vec![(200, typed, Duration::ZERO)]).await;
         let ctx = CallerContext::default();
         let r = review_at_with_context(&Client::new(), &base, "test-key", "對方：請你去ATM解除分期", &["atm".into(), "分期".into()], &ctx, Purpose::Keywords).await;
-        assert_eq!((r.verdict, r.typology, r.confidence), (Verdict::ScamOrSales, Some("fake_bank_installment"), Confidence::High));
+        assert_eq!((r.verdict, r.typology.as_deref(), r.confidence), (Verdict::ScamOrSales, Some("fake_bank_installment"), Confidence::High));
         server.await.unwrap();
     }
 
@@ -2134,7 +2135,7 @@ mod tests {
         assert!(types.contains(&json!("fake_official")) && types.contains(&json!("none")), "{schema}");
         assert_eq!(schema["properties"]["confidence"]["enum"], json!(["high", "medium", "low"]));
         let system = body["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
-        assert!(system.starts_with(SYSTEM_PROMPT.get()), "the rules come first");
+        assert!(system.starts_with(&*SYSTEM_PROMPT.get()), "the rules come first");
         assert!(system.contains("- fake_official (scam!): ") && system.contains("- insurance_sales (sales): Insurance sales"), "{system}");
         assert!(system.contains("A low-confidence scam_or_sales changes nothing yet"), "{system}");
         assert!(system.chars().count() < MAX_INSTRUCTION_CHARS, "{}", system.chars().count());
@@ -2231,8 +2232,8 @@ mod tests {
 mod dialect_garble {
     use super::*;
 
-    fn sales(confidence: Confidence, typology: Option<&'static str>) -> Review {
-        Review { typology, confidence, ..Review::of(Verdict::ScamOrSales) }
+    fn sales(confidence: Confidence, typology: Option<&str>) -> Review {
+        Review { typology: typology.map(str::to_string), confidence, ..Review::of(Verdict::ScamOrSales) }
     }
 
     /// 2026-11-17 bench d_sg_nan_dinner: a friend's dinner invite in Hokkien, as
@@ -2241,7 +2242,7 @@ mod dialect_garble {
     fn a_garbled_hokkien_invite_is_only_unsure() {
         let d = "接聽：Hello?\n對方：喂,王先生啊。你加方位。\n接聽：對,我是。\n對方：今晚得空無。來軟都示範好無。";
         let r = unsure_on_dialect(sales(Confidence::High, Some("course_trial_sales")), d, &[]).unwrap();
-        assert_eq!((r.verdict, r.confidence, r.typology), (Verdict::ScamOrSales, Confidence::Low, Some("course_trial_sales")));
+        assert_eq!((r.verdict, r.confidence, r.typology.as_deref()), (Verdict::ScamOrSales, Confidence::Low, Some("course_trial_sales")));
         assert!(unsure_on_dialect(sales(Confidence::Medium, None), d, &[]).is_some());
     }
 

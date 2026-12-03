@@ -285,8 +285,8 @@ pub(crate) fn restore_builtin_index(root: &Path) -> std::io::Result<()> {
 
 /// The region of the data pack for samples in lang: the home country's, else
 /// the language's own country.
-pub(crate) fn region_for(lang: crate::locale::Lang) -> Option<&'static str> {
-    crate::country_profile::resolve(None, lang).map(|r| r.code())
+pub(crate) fn region_for(lang: crate::locale::Lang) -> Option<String> {
+    crate::country_profile::resolve(None, lang).map(|r| r.code().to_string())
 }
 
 /// The downloaded folders to look in for lang, best first: the region's pack,
@@ -625,8 +625,7 @@ fn outcome_of(r: &Result<u64, Stop>) -> Outcome {
         Err(Stop::Fail(Fail::Offline(_))) => Outcome::Offline,
         Err(Stop::Fail(Fail::UpdateBageo(_))) => Outcome::UpdateBageo,
         Err(Stop::Fail(Fail::Io(_))) => Outcome::Io,
-        // Restart is the local data's install cap; a voice download never ends so.
-        Err(Stop::Fail(Fail::Bad(_) | Fail::UpToDate | Fail::Restart)) => Outcome::BadPack,
+        Err(Stop::Fail(Fail::Bad(_) | Fail::UpToDate)) => Outcome::BadPack,
     }
 }
 
@@ -1636,7 +1635,7 @@ mod tests {
         assert!(kept_index(&d.0));
         assert_eq!((known_index(&d.0).version, known_index(&d.0).voices.len()), (builtin().version + 1, 1));
         // "Restore the built-in version" of the local data puts the built-in list back.
-        assert_eq!(crate::pack_update::restore_all(&d.0), "restored");
+        assert_eq!(crate::pack_update::restore_all(&d.0.join("packs"), &d.0), "restored");
         assert!(!kept_index(&d.0) && known_index(&d.0) == *builtin());
         assert!(d.0.join("fr").is_dir(), "the downloaded voices stay");
         restore_builtin_index(&d.0).unwrap();

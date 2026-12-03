@@ -166,27 +166,27 @@ pub struct Writing {
 }
 
 /// All regions of the data (read from `packs_store`, hot-updated with `bageo-pack`).
-pub fn regions() -> &'static [Region] {
+pub fn regions() -> Vec<std::sync::Arc<Region>> {
     let cur = crate::packs_store::current();
     if !cur.place_habits.is_empty() {
-        &cur.place_habits
+        cur.place_habits.clone()
     } else {
-        &crate::packs_store::builtin().place_habits
+        crate::packs_store::builtin().place_habits.clone()
     }
 }
 
 /// The region a country (ISO 3166 alpha-2) belongs to.
-pub fn for_country(iso: &str) -> Option<&'static Region> {
+pub fn for_country(iso: &str) -> Option<std::sync::Arc<Region>> {
     let iso = iso.trim();
     if iso.is_empty() {
         return None;
     }
-    regions().iter().find(|r| r.countries.iter().any(|c| c.eq_ignore_ascii_case(iso)))
+    regions().into_iter().find(|r| r.countries.iter().any(|c| c.eq_ignore_ascii_case(iso)))
 }
 
 /// The region of the number called; `home` (the owner's country) reads a
 /// number written without its country code.
-pub fn for_number(number: &str, home: &str) -> Option<&'static Region> {
+pub fn for_number(number: &str, home: &str) -> Option<std::sync::Arc<Region>> {
     let home = Some(home.trim()).filter(|h| !h.is_empty());
     for_country(crate::phone_region::normalize(number, home)?.country)
 }
@@ -236,7 +236,7 @@ pub fn must_have(region: Option<&Region>, kind: &str) -> Vec<&'static str> {
     }
     let all = regions();
     let mut out: Vec<&'static str> = Vec::new();
-    for r in all {
+    for r in &all {
         for c in r.types.get(kind).map(|p| p.must_have.as_slice()).unwrap_or_default() {
             let Some(c) = code(c) else { continue };
             let named = all.iter().filter(|x| x.types.get(kind).is_some_and(|p| p.must_have.iter().any(|m| m == c))).count();
@@ -505,10 +505,10 @@ pub fn call_block(r: &Region, kind: &str) -> String {
                 .take(HANDLED_MAX)
                 .collect()
         };
-        push_within(&mut out, EN_PLACE_HABITS_CALL_BLOCK_1.get(), &handled("owner_only"), room);
+        push_within(&mut out, &EN_PLACE_HABITS_CALL_BLOCK_1.get(), &handled("owner_only"), room);
         push_within(&mut out, "Politely decline", &handled("decline"), room);
-        push_within(&mut out, EN_PLACE_HABITS_CALL_BLOCK_2.get(), &handled("ask_owner"), room);
-        push_within(&mut out, EN_PLACE_HABITS_CALL_BLOCK_3.get(), &handled("ai_can_answer"), room);
+        push_within(&mut out, &EN_PLACE_HABITS_CALL_BLOCK_2.get(), &handled("ask_owner"), room);
+        push_within(&mut out, &EN_PLACE_HABITS_CALL_BLOCK_3.get(), &handled("ai_can_answer"), room);
     }
     if !language.is_empty() {
         push_list(&mut out, LANGUAGE, &[language]);
@@ -625,7 +625,7 @@ mod tests {
         raw.sort();
         read.sort();
         assert_eq!(raw, read, "regions of the data and regions read");
-        for r in regs {
+        for r in &regs {
             assert!(crate::packs_store::current().region(&r.region).is_some(), "{} is no region of the data pack", r.region);
             assert!(!ids.contains(&r.region.as_str()), "{} twice", r.region);
             ids.push(&r.region);
@@ -635,7 +635,7 @@ mod tests {
             assert!(for_country(home).is_some_and(|r| !r.how_owners_write.is_empty()), "{lang:?}: {home} has no region with examples");
         }
         let mut countries: Vec<&str> = Vec::new();
-        for r in regs {
+        for r in &regs {
             assert!(!r.region_name.is_empty(), "{}", r.region);
             for field in [&r.ai_language_tip, &r.english_ok, &r.voice_menu, &r.avoid_calling, &r.closed_days, &r.callback_habits] {
                 assert!(!field.trim().is_empty(), "{}", r.region);
@@ -688,11 +688,11 @@ mod tests {
             }
         }
         // The new details sit where they are asked.
-        assert!(nice_to_have(for_country("us"), "repair").contains(&"vehicle_plate"));
-        assert!(nice_to_have(for_country("de"), "home_service").contains(&"floor_elevator"));
-        assert!(nice_to_have(for_country("tw"), "takeout").contains(&"customization"));
-        assert!(nice_to_have(for_country("jp"), "restaurant").contains(&"name_kana"));
-        assert!(!nice_to_have(for_country("us"), "restaurant").contains(&"name_kana"));
+        assert!(nice_to_have(for_country("us").as_deref(), "repair").contains(&"vehicle_plate"));
+        assert!(nice_to_have(for_country("de").as_deref(), "home_service").contains(&"floor_elevator"));
+        assert!(nice_to_have(for_country("tw").as_deref(), "takeout").contains(&"customization"));
+        assert!(nice_to_have(for_country("jp").as_deref(), "restaurant").contains(&"name_kana"));
+        assert!(!nice_to_have(for_country("us").as_deref(), "restaurant").contains(&"name_kana"));
         assert!(nice_to_have(None, "restaurant").is_empty());
     }
 
@@ -799,7 +799,7 @@ mod tests {
     fn every_phone_number_owners_write_there_is_read() {
         // Read as a call to that region would read it (seven digits are a whole number in some).
         let all = written("phone");
-        let reads = |region: &str, s: &str| crate::preflight::names_phone_in(s, regions().iter().find(|r| r.region == region));
+        let reads = |region: &str, s: &str| crate::preflight::names_phone_in(s, regions().iter().find(|r| r.region == region).map(|r| &**r));
         let wrong: Vec<String> =
             all.iter().filter(|(r, _, s)| !reads(r, s) && !PHONE_EXCEPTIONS.contains(&s.as_str())).map(|(r, l, s)| format!("{r} {l}: {s}")).collect();
         for e in PHONE_EXCEPTIONS {
@@ -914,36 +914,36 @@ mod tests {
 
     #[test]
     fn the_number_called_picks_the_region() {
-        let id = |n: &str| for_number(n, "tw").map(|r| r.region.as_str());
-        assert_eq!(id("+12125550123"), Some("us"));
-        assert_eq!(id("0223456789"), Some("tw"));
-        assert_eq!(id("+886912345678"), Some("tw"));
-        assert_eq!(id("+85221234567"), Some("hk-mo"));
-        assert_eq!(id("+85328123456"), Some("hk-mo"));
-        assert_eq!(id("+81312345678"), Some("jp"));
-        assert_eq!(for_number("09012345678", "jp").map(|r| r.region.as_str()), Some("jp"));
+        let id = |n: &str| for_number(n, "tw").map(|r| r.region.clone());
+        assert_eq!(id("+12125550123").as_deref(), Some("us"));
+        assert_eq!(id("0223456789").as_deref(), Some("tw"));
+        assert_eq!(id("+886912345678").as_deref(), Some("tw"));
+        assert_eq!(id("+85221234567").as_deref(), Some("hk-mo"));
+        assert_eq!(id("+85328123456").as_deref(), Some("hk-mo"));
+        assert_eq!(id("+81312345678").as_deref(), Some("jp"));
+        assert_eq!(for_number("09012345678", "jp").as_deref().map(|r| r.region.as_str()), Some("jp"));
         // A number without its country code is the owner's country's.
-        assert_eq!(for_number("2125550123", "us").map(|r| r.region.as_str()), Some("us"));
-        assert_eq!(id("+4930123456"), Some("de"));
-        assert_eq!(id("+33123456789"), Some("fr"));
-        assert_eq!(id("+8613800138000"), Some("cn"));
-        assert_eq!(id("+821012345678"), Some("kr"));
-        assert_eq!(id("+5511912345678"), Some("br"));
+        assert_eq!(for_number("2125550123", "us").as_deref().map(|r| r.region.as_str()), Some("us"));
+        assert_eq!(id("+4930123456").as_deref(), Some("de"));
+        assert_eq!(id("+33123456789").as_deref(), Some("fr"));
+        assert_eq!(id("+8613800138000").as_deref(), Some("cn"));
+        assert_eq!(id("+821012345678").as_deref(), Some("kr"));
+        assert_eq!(id("+5511912345678").as_deref(), Some("br"));
         // Every country of a region picks it; a place with no data, and no number at all, none.
         for r in regions() {
             for c in &r.countries {
-                assert_eq!(for_country(c).map(|x| x.region.as_str()), Some(r.region.as_str()), "{c}");
+                assert_eq!(for_country(c).as_deref().map(|x| x.region.as_str()), Some(r.region.as_str()), "{c}");
             }
         }
         let n = number_outside_every_region();
         assert_eq!(id(&n), None, "{n}");
-        assert_eq!(id(""), None);
+        assert_eq!(id("").as_deref(), None);
     }
 
     #[test]
     fn a_kind_without_a_region_needs_what_most_regions_say() {
         assert_eq!(must_have(None, "restaurant"), ["time", "party", "name", "phone"]);
-        assert_eq!(must_have(for_country("us"), "restaurant"), ["time", "party", "name", "phone"]);
+        assert_eq!(must_have(for_country("us").as_deref(), "restaurant"), ["time", "party", "name", "phone"]);
         assert!(must_have(None, "nothing").is_empty());
         assert!(for_whom_matters(None, "clinic"));
         assert!(!for_whom_matters(None, "restaurant"));
@@ -954,18 +954,19 @@ mod tests {
 
     #[test]
     fn what_is_worth_a_word_before_dialing() {
-        let tw = for_country("tw");
+        let tw_held = for_country("tw");
+        let tw = tw_held.as_deref();
         // A clinic there asks for an ID number the AI will not give.
         assert!(asks_owner_id(tw, "clinic") && worth_a_reminder(tw, "clinic"));
         assert!(before_dialing(tw, "clinic").contains("身分證"));
         // Customer service seldom works by phone anywhere.
-        assert!(hard_by_phone(for_country("de"), "customer_service"));
+        assert!(hard_by_phone(for_country("de").as_deref(), "customer_service"));
         // A hotel there seldom books by phone.
-        assert!(hard_by_phone(for_country("us"), "hotel") && worth_a_reminder(for_country("us"), "hotel"));
+        assert!(hard_by_phone(for_country("us").as_deref(), "hotel") && worth_a_reminder(for_country("us").as_deref(), "hotel"));
         // A card for a deposit, a pet's insurance policy, a driving licence or a tax
         // number is no identity paper: no reminder on its own.
         for (r, kind) in [("fr", "restaurant"), ("es", "restaurant"), ("br", "restaurant"), ("jp", "pet"), ("kr", "takeout"), ("de", "transport")] {
-            assert!(!worth_a_reminder(for_country(r), kind), "{r} {kind}");
+            assert!(!worth_a_reminder(for_country(r).as_deref(), kind), "{r} {kind}");
         }
         for what in [
             "National ID number, ARC/passport number, or birth date (身分證字號、居留證號、生日)",
@@ -994,12 +995,12 @@ mod tests {
         }
         // No region, no reminder.
         assert!(!worth_a_reminder(None, "clinic") && before_dialing(None, "clinic").is_empty());
-        assert!(!confirm_habits(for_country("us").unwrap()).is_empty());
+        assert!(!confirm_habits(&for_country("us").unwrap()).is_empty());
     }
 
     #[test]
     fn the_model_brief_names_every_kind_and_the_local_notes() {
-        let tw = model_brief(for_country("tw"));
+        let tw = model_brief(for_country("tw").as_deref());
         assert_eq!(tw.lines().count(), TYPES.len());
         assert!(tw.contains("restaurant: needs time,party,name,phone; phone bookings: often; local note: "), "{tw}");
         let none = model_brief(None);
@@ -1010,7 +1011,7 @@ mod tests {
     fn the_script_block_fits_gives_directions_and_skips_personal_calls() {
         for r in regions() {
             for kind in TYPES.iter().copied().chain(["", "unknown"]) {
-                let b = call_block(r, kind);
+                let b = call_block(&r, kind);
                 assert!(b.starts_with("[LOCAL WAYS] The other side is in "), "{b}");
                 assert!(b.chars().count() <= CALL_BLOCK_MAX, "{} {kind}: {}", r.region, b.chars().count());
                 let low = b.to_lowercase();
@@ -1025,15 +1026,15 @@ mod tests {
                     assert!(b.contains("you cannot press keys"), "{} {kind}: {b}", r.region);
                 }
             }
-            assert_eq!(call_block(r, "contact"), "");
+            assert_eq!(call_block(&r, "contact"), "");
         }
-        let us = call_block(for_country("us").unwrap(), "restaurant");
+        let us = call_block(&for_country("us").unwrap(), "restaurant");
         assert!(us.contains("the United States; this is a restaurant call"), "{us}");
         assert!(us.contains("- Do not give these"), "{us}");
         assert!(us.contains("- They may also ask about these") && us.contains("allergies"), "{us}");
         assert!(us.find("- Language there").unwrap() < us.find("- They may also ask").unwrap(), "{us}");
         assert!(us.len() > 900, "{us}");
-        let jp = call_block(for_country("jp").unwrap(), "clinic");
+        let jp = call_block(&for_country("jp").unwrap(), "clinic");
         assert!(jp.contains("how the name reads in kana"), "{jp}");
     }
 

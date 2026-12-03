@@ -253,9 +253,9 @@ pub fn cue(scenario: Scenario, lang: Lang, _region: Option<Region>, booking: boo
 
 /// The note mark the cues of `lang` start with (Traditional for both Chinese
 /// scripts: the caller converts the whole note).
-pub fn note_mark(lang: Lang) -> &'static str {
+pub fn note_mark(lang: Lang) -> std::borrow::Cow<'static, str> {
     let row_lang = if lang == Lang::ZhCn { Lang::ZhTw } else { lang.base() };
-    CUES.iter().find(|(l, _, _)| *l == row_lang).map_or("[Note] ", |(_, mark, _)| mark.get())
+    CUES.iter().find(|(l, _, _)| *l == row_lang).map_or(std::borrow::Cow::Borrowed("[Note] "), |(_, mark, _)| mark.get())
 }
 
 /// Words of a courier or a delivery, in the languages of the cues.
@@ -740,7 +740,7 @@ impl Router {
         self.sent.push(s);
         if other {
             let en = cue(s, Lang::En, self.region, self.booking)?;
-            let text = en.strip_prefix(note_mark(Lang::En)).unwrap_or(&en);
+            let text = en.strip_prefix(&*note_mark(Lang::En)).unwrap_or(&en);
             return Some((s, format!("{EN_OTHER_LANGUAGE_MARK}{text}")));
         }
         let lang = match spoken {
@@ -936,7 +936,7 @@ mod tests {
         let mut r = Router::new(Lang::ZhTw, Some(self::r("tw")), false);
         r.on_review(Scenario::Delivery, Verdict::Normal, Confidence::High, false);
         let (_, text) = r.take_pending(false, Some(Lang::ZhTw), true).unwrap();
-        assert!(text.starts_with(EN_OTHER_LANGUAGE_MARK.get()) && !text.contains("系統小抄") && !text.contains("[Note] "), "{text}");
+        assert!(text.starts_with(&*EN_OTHER_LANGUAGE_MARK.get()) && !text.contains("系統小抄") && !text.contains("[Note] "), "{text}");
         assert!(text.chars().count() <= MAX_CUE_CHARS + EN_OTHER_LANGUAGE_MARK.get().len(), "{text}");
     }
 }
@@ -1407,7 +1407,7 @@ mod everyday_calls {
         assert_eq!(r.on_local(Scenario::Delivery, false), RouteAction::None, "already owed");
         let (s, text) = r.take_pending(false, Some(Lang::Es), false).unwrap();
         assert_eq!(s, Scenario::Delivery);
-        assert!(text.starts_with(note_mark(Lang::Es)), "{text}");
+        assert!(text.starts_with(&*note_mark(Lang::Es)), "{text}");
         assert_eq!(r.on_local(Scenario::Delivery, false), RouteAction::AlreadySent);
         // A look's cue owed first stays.
         let mut r = Router::new(Lang::Ja, None, false);
@@ -1432,7 +1432,7 @@ mod everyday_calls {
         assert_eq!(r.on_scenario(Scenario::CasualChat, Confidence::Medium, false), RouteAction::Queued);
         assert_eq!(r.known(), Some(Scenario::CasualChat));
         let (_, text) = r.take_pending(false, Some(Lang::Fr), false).unwrap();
-        assert!(text.starts_with(note_mark(Lang::Fr)), "{text}");
+        assert!(text.starts_with(&*note_mark(Lang::Fr)), "{text}");
         assert_eq!(r.on_scenario(Scenario::ScheduleInvite, Confidence::High, true), RouteAction::Stalling);
         assert!(r.take_pending(false, None, false).is_none());
     }

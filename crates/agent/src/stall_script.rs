@@ -163,7 +163,7 @@ fn compact_block(lang: Lang, family: Family) -> String {
         Lang::En => EN_GENERAL_SCRIPT.get().to_string(),
         _ => format!("{EN_GENERAL_SCRIPT}{EN_IN_CALLER_LANGUAGE}"),
     });
-    format!("{}{script}", EN_COMPACT_BLOCK.get().replace("{wait}", crate::prompts::wait_one_more(lang)))
+    format!("{}{script}", EN_COMPACT_BLOCK.get().replace("{wait}", &crate::prompts::wait_one_more(lang)))
 }
 
 /// The script of `family` in the call's language (Traditional Chinese, Simplified
@@ -172,9 +172,9 @@ fn compact_block(lang: Lang, family: Family) -> String {
 pub fn script(family: Family, lang: Lang) -> Option<String> {
     let pick = |table: &[(Family, &'static Text)]| table.iter().find(|(f, _)| *f == family).map(|(_, s)| s.get());
     match lang.base() {
-        Lang::ZhTw => pick(&ZH_SCRIPTS).map(str::to_string),
-        Lang::ZhCn => pick(&ZH_SCRIPTS).map(crate::zh_convert::to_cn),
-        Lang::En => pick(&EN_SCRIPTS).map(str::to_string),
+        Lang::ZhTw => pick(&ZH_SCRIPTS).map(|s| s.to_string()),
+        Lang::ZhCn => pick(&ZH_SCRIPTS).map(|s| crate::zh_convert::to_cn(&s)),
+        Lang::En => pick(&EN_SCRIPTS).map(|s| s.to_string()),
         _ => pick(&EN_SCRIPTS).map(|s| format!("{s}{EN_IN_CALLER_LANGUAGE}")),
     }
 }
@@ -230,7 +230,8 @@ fn slim_block(block: &str, script: &str) -> Option<String> {
 pub fn slim_stall_prompt(prompt: &str, typology: &str) -> (String, Option<Lang>) {
     let family = Family::of(typology);
     for lang in crate::locale::ALL {
-        let own = crate::prompts::pack(lang).stall_block.as_str();
+        let own_held = crate::prompts::pack(lang);
+        let own = own_held.stall_block.as_str();
         if own.trim().is_empty() {
             continue;
         }
@@ -779,7 +780,7 @@ mod tests {
             }
         }
         assert!(script(Family::General, Lang::ZhTw).is_none());
-        assert!(script(Family::Investment, Lang::Ja).unwrap().ends_with(EN_IN_CALLER_LANGUAGE.get()));
+        assert!(script(Family::Investment, Lang::Ja).unwrap().ends_with(&*EN_IN_CALLER_LANGUAGE.get()));
     }
 
     #[test]
@@ -851,7 +852,7 @@ mod tests {
                 assert!(!slim.contains(block.trim()), "{lang:?}");
                 assert!(slim.contains("never about them: no name, staff number, extension, case number"), "{lang:?}");
                 assert!(slim.contains("never admit owing money") && slim.contains("Never give or invent real data"), "{lang:?}");
-                assert!(slim.contains(crate::prompts::wait_one_more(lang)), "{lang:?}");
+                assert!(slim.contains(&*crate::prompts::wait_one_more(lang)), "{lang:?}");
                 assert!(!slim.to_lowercase().contains("hang on") && !slim.to_lowercase().contains("hold on"), "{lang:?}");
             }
             // General: the full Chinese block; elsewhere the short one with general moves.
@@ -859,7 +860,7 @@ mod tests {
             if lang.is_zh() {
                 assert_eq!(same, prompt);
             } else {
-                assert!(same.contains(EN_GENERAL_SCRIPT.get()) && same.chars().count() * 2 < prompt.chars().count(), "{lang:?}");
+                assert!(same.contains(&*EN_GENERAL_SCRIPT.get()) && same.chars().count() * 2 < prompt.chars().count(), "{lang:?}");
             }
         }
         // No stall block: unchanged.
@@ -1009,7 +1010,7 @@ mod tests {
         let mut e = StallEngine::new("insurance_sales", Lang::ZhTw);
         assert!(e.on_ai_turn("好險你有打來，我正想問保險").is_none());
         let a = e.on_ai_turn("好險你有打來，我正想問保險耶").unwrap();
-        assert!(a.looped && a.stage == Stage::Loop && a.text.starts_with(ZH_MARK.get()) && a.text.contains("換"), "{}", a.text);
+        assert!(a.looped && a.stage == Stage::Loop && a.text.starts_with(&*ZH_MARK.get()) && a.text.contains("換"), "{}", a.text);
         assert!(e.on_ai_turn("那等待期要多久？哪些情況不賠？").is_none());
         let b = e.on_ai_turn("那等待期要多久？哪些情況不賠啊？").unwrap();
         assert_ne!(a.tactic, b.tactic, "the hints take turns");
@@ -1063,8 +1064,8 @@ mod tests {
             e.on_ai_turn("so how much could I borrow at that rate then?").unwrap().text
         };
         assert!(looped(Lang::ZhCn).contains("系统小抄"));
-        assert!(looped(Lang::Ja).starts_with(EN_OTHER_MARK.get()));
-        assert!(looped(Lang::En).starts_with(EN_MARK.get()));
+        assert!(looped(Lang::Ja).starts_with(&*EN_OTHER_MARK.get()));
+        assert!(looped(Lang::En).starts_with(&*EN_MARK.get()));
     }
 
     /// In each language: three replies that have nothing to do with each other,
@@ -1297,10 +1298,10 @@ mod tests {
             e.on_caller_turn(REPEATS[0].1[6]);
             e.on_ai_turn(REPEATS[0].1[0]).unwrap().text
         };
-        assert!(hint(Lang::ZhTw).starts_with(ZH_MARK.get()) && hint(Lang::ZhTw).contains("講過"), "{}", hint(Lang::ZhTw));
+        assert!(hint(Lang::ZhTw).starts_with(&*ZH_MARK.get()) && hint(Lang::ZhTw).contains("講過"), "{}", hint(Lang::ZhTw));
         assert!(hint(Lang::ZhCn).contains("讲过"), "{}", hint(Lang::ZhCn));
-        assert!(hint(Lang::En).starts_with(EN_MARK.get()));
-        assert!(hint(Lang::Ja).starts_with(EN_OTHER_MARK.get()));
+        assert!(hint(Lang::En).starts_with(&*EN_MARK.get()));
+        assert!(hint(Lang::Ja).starts_with(&*EN_OTHER_MARK.get()));
     }
 
     /// The call this was written for: the caller's whole pitch comes round a

@@ -1289,13 +1289,13 @@ pub fn place_type_of(task: &str) -> &'static str {
 }
 
 /// What Bageo knows besides the owner's words.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Known {
     /// The owner's name is set: a booking can go under it (unless the call is
     /// for someone else where that counts).
     pub owner_named: bool,
     /// Where the number called is; None: no local data, the general needs.
-    pub region: Option<&'static crate::place_habits::Region>,
+    pub region: Option<std::sync::Arc<crate::place_habits::Region>>,
 }
 
 /// What the quick local look found.
@@ -1330,7 +1330,7 @@ pub fn local_with(task: &str, known: &Known) -> Local {
     let asks_time = contains_any(&low, *ASKS_TIME_WORDS);
     // A time needs a time of day; a day alone still asks it.
     let time_ok = !clocks.is_empty() || asks_time || clock_in_for(&low, &c, kind);
-    let phone = phone_in(&c, seven_digit_place(known.region));
+    let phone = phone_in(&c, seven_digit_place(known.region.as_deref()));
     let name = name_in(task, &low);
     let mut miss: Vec<&'static str> = Vec::new();
     let mut unread = false;
@@ -1345,7 +1345,7 @@ pub fn local_with(task: &str, known: &Known) -> Local {
             if !phone {
                 miss.push("phone");
             }
-            let owner_name = known.owner_named && !crate::place_habits::for_whom_matters(known.region, "restaurant");
+            let owner_name = known.owner_named && !crate::place_habits::for_whom_matters(known.region.as_deref(), "restaurant");
             if !name && !owner_name {
                 miss.push("name");
             }
@@ -1385,8 +1385,8 @@ pub fn local_with(task: &str, known: &Known) -> Local {
         }
         "contact" => {}
         _ => {
-            let owner_name = known.owner_named && !crate::place_habits::for_whom_matters(known.region, place);
-            for code in crate::place_habits::must_have(known.region, place) {
+            let owner_name = known.owner_named && !crate::place_habits::for_whom_matters(known.region.as_deref(), place);
+            for code in crate::place_habits::must_have(known.region.as_deref(), place) {
                 let gap = match code {
                     "time" => !time_ok,
                     "party" | "guests" => !has_party(&low, &c),
@@ -1473,7 +1473,7 @@ pub struct Answer {
 
 pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
     let task: String = task.trim().chars().take(TASK_FOR_MODEL_CHARS).collect();
-    let place = match known.region {
+    let place = match known.region.as_deref() {
         Some(r) => format!("The number called is in {} ({}).", r.region_name, r.countries.join(", ")),
         None => "The number called is in no region with local notes: use the general needs below.".to_string(),
     };
@@ -1484,7 +1484,7 @@ pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
     };
     let user = format!(
         "Request:\n{task}\n\n{place}\nWhat each type of call needs before dialing there (detail codes):\n{}\n\n{knows}\nA fast local check read it as type={} and missing={}.\nWrite the note in {}.",
-        crate::place_habits::model_brief(known.region),
+        crate::place_habits::model_brief(known.region.as_deref()),
         if l.place.is_empty() { "unknown" } else { l.place },
         l.missing.join(","),
         crate::locale::phrases(lang).name_en,
@@ -1546,8 +1546,8 @@ pub fn parse_answer(body: &str, known: &Known) -> Option<Answer> {
     let answer: Value = serde_json::from_str(&text[start..=end]).ok()?;
     let t = answer.get("type")?.as_str()?.trim().to_ascii_lowercase();
     let place: &'static str = if t == "contact" { "contact" } else { crate::place_habits::TYPES.iter().copied().find(|x| *x == t)? };
-    let needs = if place == "contact" { Vec::new() } else { crate::place_habits::must_have(known.region, place) };
-    let owner_name = known.owner_named && !crate::place_habits::for_whom_matters(known.region, place);
+    let needs = if place == "contact" { Vec::new() } else { crate::place_habits::must_have(known.region.as_deref(), place) };
+    let owner_name = known.owner_named && !crate::place_habits::for_whom_matters(known.region.as_deref(), place);
     let mut missing: Vec<&'static str> = Vec::new();
     for k in answer.get("missing").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
         let Some(key) = KEYS.iter().copied().find(|x| *x == k.trim() && needs.contains(x)) else { continue };
@@ -1561,7 +1561,7 @@ pub fn parse_answer(body: &str, known: &Known) -> Option<Answer> {
     }
     missing.truncate(MISSING_MAX);
     // Kept as the model wrote it; [check] shows it only with questions or a reminder.
-    let note = if known.region.is_some() { note_line(answer.get("note").and_then(Value::as_str).unwrap_or("")) } else { String::new() };
+    let note = if known.region.as_deref().is_some() { note_line(answer.get("note").and_then(Value::as_str).unwrap_or("")) } else { String::new() };
     Some(Answer { place, missing, note })
 }
 
@@ -1594,7 +1594,7 @@ pub async fn check(http: &Client, base: &str, key: &str, task: &str, known: &Kno
     let l = local_with(task, known);
     let ladder = ladder_of(task, l.kind);
     let settled = !l.unsure && l.missing.is_empty();
-    let words_wanted = settled && !matches!(lang, Lang::ZhTw | Lang::ZhCn) && crate::place_habits::worth_a_reminder(known.region, l.place);
+    let words_wanted = settled && !matches!(lang, Lang::ZhTw | Lang::ZhCn) && crate::place_habits::worth_a_reminder(known.region.as_deref(), l.place);
     let unchecked = |l: Local, ladder: Vec<String>, source: &'static str| {
         let missing = if l.unsure { Vec::new() } else { l.missing };
         let mut v = verdict(task, known, lang, (l.kind, l.place, missing), ladder, "", source, t0);
@@ -1651,9 +1651,9 @@ fn verdict(
     source: &'static str,
     t0: Instant,
 ) -> Verdict {
-    let remind = missing.is_empty() && crate::place_habits::worth_a_reminder(known.region, place);
+    let remind = missing.is_empty() && crate::place_habits::worth_a_reminder(known.region.as_deref(), place);
     let card = remind || !missing.is_empty();
-    let note = if card { note_for(lang, known.region, place, model_note) } else { String::new() };
+    let note = if card { note_for(lang, known.region.as_deref(), place, model_note) } else { String::new() };
     let optional = if card { optional_for(task, known, place, &missing, &ladder) } else { Vec::new() };
     Verdict { kind, place: place.to_string(), missing, ladder, note, source, ms: since_ms(t0), remind, optional, unverified: false }
 }
@@ -1687,7 +1687,7 @@ fn note_for(lang: Lang, region: Option<&crate::place_habits::Region>, place: &st
 fn optional_for(task: &str, known: &Known, place: &str, missing: &[&str], ladder: &[String]) -> Vec<&'static str> {
     let low = fold(task);
     let c: Vec<char> = low.chars().collect();
-    let phone = phone_in(&c, seven_digit_place(known.region));
+    let phone = phone_in(&c, seven_digit_place(known.region.as_deref()));
     let given = |k: &str| match k {
         "time" => clock_in(&low, &c) || contains_any(&low, *ASKS_TIME_WORDS),
         "party" | "guests" => has_party(&low, &c),
@@ -1701,7 +1701,7 @@ fn optional_for(task: &str, known: &Known, place: &str, missing: &[&str], ladder
         "kids_detail" => !mentions_kids(&low, &c),
         _ => false,
     };
-    crate::place_habits::nice_to_have(known.region, place)
+    crate::place_habits::nice_to_have(known.region.as_deref(), place)
         .into_iter()
         .filter(|k| !missing.contains(k) && !given(k) && !question(Lang::En, k).is_empty())
         .take(OPTIONAL_MAX)
@@ -1714,8 +1714,8 @@ fn optional_for(task: &str, known: &Known, place: &str, missing: &[&str], ladder
 /// Words it cannot read: that nothing was checked comes first.
 pub fn local_note(lang: Lang, task: &str, known: &Known) -> String {
     let l = local_with(task, known);
-    let worth = !l.missing.is_empty() || crate::place_habits::worth_a_reminder(known.region, l.place);
-    let note = if worth { note_for(lang, known.region, l.place, "") } else { String::new() };
+    let worth = !l.missing.is_empty() || crate::place_habits::worth_a_reminder(known.region.as_deref(), l.place);
+    let note = if worth { note_for(lang, known.region.as_deref(), l.place, "") } else { String::new() };
     let note = match (l.unsure, note.is_empty()) {
         (true, true) => UNCHECKED[lang_index(lang)].to_string(),
         (true, false) => format!("{} {note}", UNCHECKED[lang_index(lang)]),
@@ -2337,7 +2337,7 @@ mod tests {
     async fn the_owners_request_for_seven_adults_asks_nothing() {
         let task = "預約明天三點餐廳 7個大人 電話0912345678";
         let known = Known { owner_named: true, region: crate::place_habits::for_number("+12125550123", "tw") };
-        assert_eq!(known.region.map(|r| r.region.as_str()), Some("us"));
+        assert_eq!(known.region.as_deref().map(|r| r.region.as_str()), Some("us"));
         let l = local_with(task, &known);
         assert_eq!((l.kind, l.place, l.missing.clone()), (Kind::Restaurant, "restaurant", vec![]));
         let v = check(&Client::new(), "http://127.0.0.1:1", "key", task, &known, Lang::ZhTw, MODEL_TIMEOUT).await;
@@ -2440,7 +2440,7 @@ mod tests {
         let l = local_with(task, &known);
         assert_eq!(l.missing, ["party", "phone", "name"]);
         let body = request_body(task, &l, &known, Lang::Es).to_string();
-        let us = known.region.unwrap();
+        let us = known.region.as_deref().unwrap();
         assert!(us.region_name == "the United States" && us.countries.first().is_some_and(|c| c == "us"), "{us:?}");
         let place = format!("The number called is in {} ({}).", us.region_name, us.countries.join(", "));
         assert!(body.contains(&place) && body.contains("restaurant: needs time,party,name,phone"), "{body}");
@@ -2450,7 +2450,7 @@ mod tests {
         let v = check(&Client::new(), &base, "key", task, &known, Lang::En, MODEL_TIMEOUT).await;
         assert_eq!((v.source, v.missing.is_empty()), ("model", true));
         // Nothing missing: a note only as a reminder, in the owner's language.
-        assert_eq!(v.remind, crate::place_habits::worth_a_reminder(known.region, "restaurant"));
+        assert_eq!(v.remind, crate::place_habits::worth_a_reminder(known.region.as_deref(), "restaurant"));
         assert_eq!(v.note.is_empty(), !v.remind, "{}", v.note);
         // Another type, with a note; codes that type does not need there are dropped.
         let base = stand_in(200, 10, gemini_json(r#"{"type":"clinic","missing":["for_whom","party","visit_type","phone"],"note":"Muchas clínicas contestan con un menú de voz."}"#)).await;
@@ -2707,7 +2707,8 @@ mod tests {
         // Seven digits after a word of a phone, or to a place whose numbers are that long, are one.
         assert!(!local("Book a table for 4 at 7 pm, phone 212 3456").missing.contains(&"phone"));
         assert!(!local("Reservar una mesa para 4 a las 19, teléfono 123-4567").missing.contains(&"phone"));
-        let seven = crate::place_habits::regions().iter().find(|r| seven_digit_place(Some(*r))).expect("a region of seven-digit numbers");
+        let regs = crate::place_habits::regions();
+        let seven: &crate::place_habits::Region = regs.iter().find(|r| seven_digit_place(Some(&***r))).expect("a region of seven-digit numbers");
         assert!(names_phone_in("212 3456", Some(seven)) && !names_phone("212 3456"));
         assert!(!names_phone_in("code 212 3456", Some(seven)));
         for t in [

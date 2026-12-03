@@ -268,6 +268,52 @@ pub struct Index {
     /// them. Tolerant just like `locales`; older Bageo ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "tolerant_locales")]
     pub prompts: Option<LocalesRef>,
+    /// The data pack download (bageo-update.vpk) Bageo 2.5 and later take
+    /// instead of the four files above, when the release has one. Tolerant
+    /// just like `locales`; older Bageo ignores it and keeps reading the files.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "tolerant_core_vpk")]
+    pub core_vpk: Option<CoreVpkRef>,
+}
+
+/// The data versions (YYYYMMDDNN) of the parts of a data pack download, one
+/// per kind of data: the region data, the call wording of the other
+/// languages, the scam database and the prompt texts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct VpkVersions {
+    pub packs: u64,
+    pub locales: u64,
+    pub scams: u64,
+    pub prompts: u64,
+}
+
+impl VpkVersions {
+    /// The four, with their names.
+    pub fn named(&self) -> [(&'static str, u64); 4] {
+        [("packs", self.packs), ("locales", self.locales), ("scams", self.scams), ("prompts", self.prompts)]
+    }
+}
+
+/// The data pack download (bageo-update.vpk) listed in the release index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoreVpkRef {
+    /// A plain file name, never a path.
+    #[serde(default = "default_core_vpk_file")]
+    pub file: String,
+    pub bytes: u64,
+    pub sha256: String,
+    /// The data version of each part of the pack.
+    pub versions: VpkVersions,
+    /// The oldest Bageo that can use this pack (x.y.z).
+    pub min_bageo: String,
+}
+
+fn default_core_vpk_file() -> String {
+    crate::UPDATE_VPK_FILE.to_string()
+}
+
+fn tolerant_core_vpk<'de, D: Deserializer<'de>>(d: D) -> Result<Option<CoreVpkRef>, D::Error> {
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok()))
 }
 
 /// The translations file listed in the release index.

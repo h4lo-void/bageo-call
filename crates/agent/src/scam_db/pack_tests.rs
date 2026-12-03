@@ -24,9 +24,9 @@ use crate::call_snap::{for_this_call, sync_scope, CallSnap};
 const SOURCE_GZ: &[u8] = include_bytes!("../../data/packs/bageo-scams.json.gz");
 
 /// The database as read from the bundle file.
-fn from_file() -> &'static InstalledScams {
-    static S: OnceLock<&'static InstalledScams> = OnceLock::new();
-    S.get_or_init(|| Box::leak(Box::new(parse_scam_bundle(SOURCE_GZ).expect("bageo-scams.json.gz reads"))))
+fn from_file() -> Arc<InstalledScams> {
+    static S: LazyLock<Arc<InstalledScams>> = LazyLock::new(|| Arc::new(parse_scam_bundle(SOURCE_GZ).expect("bageo-scams.json.gz reads")));
+    S.clone()
 }
 
 /// Puts the built-in database back on this thread, without the owner's file.
@@ -35,7 +35,7 @@ struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
         with_local_file(|lf| *lf = LocalFile::default());
-        set_official(builtin_scams());
+        crate::call_snap::publish(|s| s.scams = Arc::default());
     }
 }
 
@@ -57,14 +57,14 @@ struct Outcome {
 
 fn outcome(said: &str) -> Outcome {
     let hits = keyword_hits(said);
-    let texts: Vec<&str> = hits.iter().map(|h| h.text).collect();
+    let texts: Vec<&str> = hits.iter().map(|h| h.text.as_str()).collect();
     let dialogue = format!("對方：{said}");
     Outcome {
         hits: hits.iter().map(|h| (h.text.to_string(), h.typology.to_string(), h.weight, h.hard)).collect(),
-        typology: typology_for_hits(&texts).map(str::to_string),
+        typology: typology_for_hits(&texts),
         own_matter: own_matter(said),
         has_hard: has_hard_hit(said),
-        stall_hits: crate::gemini_live::stall_keyword_hits(said).into_iter().map(str::to_string).collect(),
+        stall_hits: crate::gemini_live::stall_keyword_hits(said).into_iter().map(|h| h.to_string()).collect(),
         sales: crate::gemini_live::dialogue_is_sales_for(&dialogue, false),
         backs_scam: crate::gemini_live::caller_words_back_a_scam(&dialogue),
     }
@@ -74,12 +74,12 @@ fn outcome(said: &str) -> Outcome {
 /// read from the pack (the owner's file of this thread read against each);
 /// fails on the first input they differ on. The pack's results.
 fn same_on<T: PartialEq + std::fmt::Debug>(inputs: &[String], f: impl Fn(&str) -> T) -> Vec<T> {
-    assert!(!std::ptr::eq(from_file(), builtin_scams()));
+    assert!(!Arc::ptr_eq(&from_file(), &builtin_scams()));
     set_official(from_file());
-    assert!(std::ptr::eq(current_scams(), from_file()));
+    assert!(Arc::ptr_eq(&current_scams(), &from_file()));
     let old: Vec<T> = inputs.iter().map(|s| f(s)).collect();
     set_official(builtin_scams());
-    assert!(std::ptr::eq(current_scams(), builtin_scams()));
+    assert!(Arc::ptr_eq(&current_scams(), &builtin_scams()));
     let new: Vec<T> = inputs.iter().map(|s| f(s)).collect();
     for ((n, o), input) in new.iter().zip(&old).zip(inputs) {
         assert_eq!(n, o, "pack and file differ on {input:?}");
@@ -322,15 +322,14 @@ fn country_cards_apply_alike() {
         let mut parts = input.split('\u{1}');
         let (iso, typology, said, code) = (parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap());
         let hits: Vec<String> = keyword_hits(said).iter().map(|h| h.text.to_string()).collect();
-        let hit_refs: Vec<&str> = hits.iter().map(String::as_str).collect();
         let notes = vec![format!("Phone SIM region: {}", iso.to_ascii_uppercase())];
         let number = format!("{code}23456789");
         let dialogue = format!("對方：{said}");
         (
             resolve_call_countries(&number, &notes, &hits, &dialogue),
             country_review_brief(&number, &notes, &hits, &dialogue),
-            country_bait_addon(&number, &notes, typology, &hit_refs, &dialogue),
-            country_bait_addon("", &[], typology, &hit_refs, &dialogue),
+            country_bait_addon(&number, &notes, typology, &hits, &dialogue),
+            country_bait_addon("", &[], typology, &hits, &dialogue),
         )
     });
     assert!(outs.iter().any(|o| o.2.is_some()) && outs.iter().any(|o| !o.1.is_empty()));
@@ -339,8 +338,8 @@ fn country_cards_apply_alike() {
 
 /// The made-up keywords (giraffe, zebra) heard in `said` by code running for
 /// `snap`'s call.
-fn heard(snap: &Arc<CallSnap>, said: &str) -> Vec<&'static str> {
-    sync_scope(snap.clone(), || keyword_hits(said).iter().map(|h| h.text).filter(|t| t.contains("giraffe") || t.contains("zebra")).collect())
+fn heard(snap: &Arc<CallSnap>, said: &str) -> Vec<String> {
+    sync_scope(snap.clone(), || keyword_hits(said).into_iter().map(|h| h.text).filter(|t| t.contains("giraffe") || t.contains("zebra")).collect())
 }
 
 #[test]
@@ -399,7 +398,26 @@ fn a_download_installed_during_a_call_is_read_from_the_next_call() {
     assert!(heard(&for_this_call(), said).is_empty());
 }
 
-/// [restore_builtin] without the installed file (tests do not touch the data folder).
+/// "Restore" for the scam data (tests do not touch the data folder).
 fn restore_builtin_for_test() {
     set_official(builtin_scams());
+}
+
+/// Downloads replaced again and again (more than the 8 a run once allowed):
+/// each database is freed once no call holds it; a call going on keeps its own.
+#[test]
+fn databases_replaced_again_and_again_are_freed() {
+    let _restore = Restore;
+    let call = for_this_call();
+    let mut old = Vec::new();
+    for i in 1..=12u64 {
+        use_changed_builtin_for_test(builtin_scams().version + i, |_| {});
+        old.push(Arc::downgrade(&current_scams()));
+    }
+    let last = old.pop().unwrap();
+    assert!(old.iter().all(|w| w.upgrade().is_none()), "replaced databases are freed");
+    assert!(last.upgrade().is_some());
+    assert_eq!(call.scams.official.version, builtin_scams().version, "the call keeps its own");
+    restore_builtin_for_test();
+    assert!(last.upgrade().is_none());
 }

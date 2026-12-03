@@ -51,8 +51,8 @@ pub use zh_script::provide_opencc;
 use std::fmt;
 
 pub use check::{
-    check_bundle, check_bundle_at, check_index, pack_bundle, parse_bundle, parse_bundle_bytes, parse_index, parse_index_noting,
-    sound_locales,
+    check_bundle, check_bundle_at, check_core_vpk_ref, check_index, pack_bundle, parse_bundle, parse_bundle_bytes, parse_index,
+    parse_index_noting, sound_core_vpk, sound_locales,
 };
 pub use extras::{
     art_home, art_homes, build_art_bundle, build_extras, check_art, check_art_sources, load_art, load_region_langs, parse_art_bundle,
@@ -64,7 +64,10 @@ pub use locales::{
     parse_locales_limited, sanitize_locales, unpack_locales, ClosingJudge, English, Kind, LocaleSources, Locales, LOCALES_FORMAT,
     MAX_LANG_BYTES, MAX_LOCALES_BYTES,
 };
-pub use model::{Bundle, DeliveryKey, Entry, Hello, Index, LangInfo, Lexicon, LocalesRef, MultilangEntry, Name, PhraseSet, RegionData, TalkStyle, Text};
+pub use model::{
+    Bundle, CoreVpkRef, DeliveryKey, Entry, Hello, Index, LangInfo, Lexicon, LocalesRef, MultilangEntry, Name, PhraseSet, RegionData, TalkStyle, Text,
+    VpkVersions,
+};
 pub use prompts::{
     check_prompts_ref, check_text, pack_prompts, parse_book_file, parse_prompts, sound_prompts, BookFile, BuiltinBook, PromptText,
     PromptsPack, TextProblem, MAX_PROMPTS_BYTES, MAX_PROMPTS_PACKED, PROMPTS_FILE, PROMPTS_FORMAT,
@@ -72,8 +75,8 @@ pub use prompts::{
 #[cfg(feature = "builtin-prompts")]
 pub use prompts::{build_prompts_at, builtin_book, load_prompt_changes};
 pub use scams::{
-    build_scams_at, check_scams_ref, pack_scams, parse_scams, scam_counts, sound_scams, unpack_scams_bytes, ScamBundle, MAX_SCAMS_BYTES,
-    SCAMS_FILE, SCAMS_FORMAT,
+    build_scams_at, check_scams_bundle, check_scams_ref, pack_scams, parse_scams, scam_counts, sound_scams, unpack_scams_bytes, ScamBundle,
+    MAX_SCAMS_BYTES, SCAMS_FILE, SCAMS_FORMAT,
 };
 pub use source::{build, build_at, build_builtin_at, check_sources, load_sources, Sources};
 pub use util::sha256_hex;
@@ -83,6 +86,12 @@ pub const FORMAT: u32 = 1;
 
 /// A bundle (and a source file, per file) larger than this is refused.
 pub const MAX_BUNDLE_BYTES: usize = 8 * 1024 * 1024;
+
+/// The data pack download's file name (cretula `.vpk`, [model::CoreVpkRef]).
+pub const UPDATE_VPK_FILE: &str = "bageo-update.vpk";
+
+/// The data pack download may not be larger than this.
+pub const MAX_UPDATE_VPK_BYTES: u64 = 32 * 1024 * 1024;
 
 /// The checker's name and version as written into a bundle.
 pub fn checker_id() -> String {

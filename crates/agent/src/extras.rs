@@ -12,9 +12,9 @@
 //! - Index: at most [MAX_INDEX_BYTES] (256 KiB), format <= [EXTRAS_FORMAT],
 //!   used only with its signature ([crate::pack_update::fetch_index]).
 //! - Language pack: at most [MAX_EXTRA_LANG_BYTES] (600 KiB) both compressed
-//!   and unpacked ([crate::locales_store::install_extra_lang]); installs and
-//!   deletions share the translations' per-run memory cap
-//!   ([crate::locales_store::MAX_NEW_BYTES]).
+//!   and unpacked ([crate::locales_store::install_extra_lang]); an install or
+//!   a deletion publishes the translations with it for the next call, and
+//!   the table it replaces is freed once no call holds it.
 //! - Region drawings: each at most 64 KiB, 800 SVG nodes, depth 6
 //!   ([bageo_packs::extras::check_art]), checked one by one when a pack is
 //!   read; a bad one is left out and the language still installs. The
@@ -40,7 +40,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use bageo_packs::extras::{parse_art_bundle, parse_extras_index, ExtrasIndex, EXTRAS_INDEX_FILE, MAX_INDEX_BYTES};
-use bageo_packs::locales::lrule;
 use bageo_packs::Issue;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -98,7 +97,6 @@ pub(crate) enum Outcome {
     Offline,
     BadPack,
     UpdateBageo,
-    Restart,
     Io,
     Busy,
 }
@@ -114,7 +112,6 @@ impl Outcome {
             Outcome::Offline => "offline",
             Outcome::BadPack => "bad_pack",
             Outcome::UpdateBageo => "update_bageo",
-            Outcome::Restart => "restart",
             Outcome::Io => "io",
             Outcome::Busy => "busy",
         }
@@ -139,7 +136,6 @@ fn outcome_of(r: &Result<u64, Stop>) -> Outcome {
         Err(Stop::Fail(Fail::UpToDate)) => Outcome::UpToDate,
         Err(Stop::Fail(Fail::Offline(_))) => Outcome::Offline,
         Err(Stop::Fail(Fail::UpdateBageo(_))) => Outcome::UpdateBageo,
-        Err(Stop::Fail(Fail::Restart)) => Outcome::Restart,
         Err(Stop::Fail(Fail::Io(_))) => Outcome::Io,
         Err(Stop::Fail(Fail::Bad(_))) => Outcome::BadPack,
     }
@@ -266,9 +262,6 @@ fn map_lang_issues(issues: &[Issue]) -> Fail {
     if issues.iter().any(|i| i.field == "format" && i.detail.contains("newer")) {
         return Fail::UpdateBageo(issues.first().map(|i| i.detail.clone()).unwrap_or_default());
     }
-    if issues.iter().any(|i| i.rule == lrule::FORMAT && i.detail.contains("restart Bageo")) {
-        return Fail::Restart;
-    }
     Fail::Bad(issues.first().map(|i| i.to_string()).unwrap_or_else(|| "bad language pack".into()))
 }
 
@@ -368,7 +361,6 @@ where
     match remove_fn() {
         Ok(true) => Outcome::Removed,
         Ok(false) => Outcome::NotListed,
-        Err(e) if e.to_string().contains("restart Bageo") => Outcome::Restart,
         Err(e) => {
             tracing::warn!("extra language pack: cannot delete ({e})");
             Outcome::Io
@@ -547,7 +539,7 @@ fn serve_art_in(table: &LocaleTable, file: &str, headers: &HeaderMap) -> Respons
 /// downloaded language pack brought (public like `/calls/i18n/`, never
 /// triggers a download).
 async fn serve_art(UrlPath(file): UrlPath<String>, headers: HeaderMap) -> Response {
-    serve_art_in(locales_store::current(), &file, &headers)
+    serve_art_in(&locales_store::current(), &file, &headers)
 }
 
 /// `GET /calls/i18n/desktop/<code>.json`: one extra language's desktop strings
@@ -713,21 +705,21 @@ mod tests {
         })
     }
 
-    type Slot = Arc<Mutex<Option<&'static LocaleTable>>>;
+    type Slot = Arc<Mutex<Option<Arc<LocaleTable>>>>;
 
     /// Downloads and installs one language the way the route does, keeping the table it built.
-    async fn get_lang(srv: &Server, packs_dir: &Path, count: &Arc<AtomicUsize>, code: &str) -> (Outcome, Option<&'static LocaleTable>) {
+    async fn get_lang(srv: &Server, packs_dir: &Path, _count: &Arc<AtomicUsize>, code: &str) -> (Outcome, Option<Arc<LocaleTable>>) {
         let root = locales_store::extras_dir(packs_dir);
         let slot: Slot = Arc::new(Mutex::new(None));
-        let (c, pd, s) = (count.clone(), packs_dir.to_path_buf(), slot.clone());
+        let (pd, s) = (packs_dir.to_path_buf(), slot.clone());
         let client = pack_update::client_with(TOTAL_TIMEOUT).unwrap();
         let out = download_with(&client, &srv.source(), &root, Ext::from_code(code).unwrap(), TOTAL_TIMEOUT, (), move |staged, ext, ver| {
-            let t = locales_store::install_extra_lang_counted(&c, &pd, staged, ext, Some(ver))?;
+            let t = locales_store::install_extra_lang_in(&pd, staged, ext, Some(ver), None)?;
             *s.lock().unwrap() = Some(t);
             Ok(())
         })
         .await;
-        let t = *slot.lock().unwrap();
+        let t = slot.lock().unwrap().clone();
         (out, t)
     }
 
@@ -753,21 +745,21 @@ mod tests {
         assert!(kept_index(&root));
 
         // Its drawings are served; the broken one was left out alone.
-        let resp = serve_art_in(table, "art-th.json", &HeaderMap::new());
+        let resp = serve_art_in(&table, "art-th.json", &HeaderMap::new());
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
         assert_eq!(resp.headers()[axum::http::header::CACHE_CONTROL], "no-cache");
         let etag = resp.headers()[axum::http::header::ETAG].clone();
         let mut inm = HeaderMap::new();
         inm.insert(axum::http::header::IF_NONE_MATCH, etag);
-        assert_eq!(serve_art_in(table, "art-th.json", &inm).status(), StatusCode::NOT_MODIFIED);
-        assert_eq!(serve_art_in(table, "art-la.json", &HeaderMap::new()).status(), StatusCode::OK);
-        assert!(locales_store::region_art_in(table, "mm").is_none());
-        let body: Value = serde_json::from_str(&art_text_in(table, "la").unwrap()).unwrap();
+        assert_eq!(serve_art_in(&table, "art-th.json", &inm).status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(serve_art_in(&table, "art-la.json", &HeaderMap::new()).status(), StatusCode::OK);
+        assert!(locales_store::region_art_in(&table, "mm").is_none());
+        let body: Value = serde_json::from_str(&art_text_in(&table, "la").unwrap()).unwrap();
         assert_eq!(body["region"], "la");
         // Regions drawn into the page, default and odd names are never served here.
         for file in ["art-tw.json", "art-default.json", "art-TH.json", "th.json", "art-../x.json"] {
-            assert_eq!(serve_art_in(table, file, &HeaderMap::new()).status(), StatusCode::NOT_FOUND, "{file}");
+            assert_eq!(serve_art_in(&table, file, &HeaderMap::new()).status(), StatusCode::NOT_FOUND, "{file}");
         }
 
         // Same version again -> UpToDate.
@@ -779,12 +771,12 @@ mod tests {
         assert!(!kept_index(&root));
 
         // Deleting the language deletes its drawings; the built-in ones stay.
-        let (after, removed) = locales_store::remove_extra_lang_counted(&count, &packs_dir, thai).unwrap();
+        let (after, removed) = locales_store::remove_extra_lang_in(&packs_dir, thai, None).unwrap();
         assert!(removed);
-        assert!(locales_store::region_art_in(after, "th").is_none());
-        assert!(locales_store::region_art_in(after, "la").is_none());
-        assert_eq!(serve_art_in(after, "art-th.json", &HeaderMap::new()).status(), StatusCode::OK);
-        assert_eq!(serve_art_in(after, "art-mx.json", &HeaderMap::new()).status(), StatusCode::OK);
+        assert!(locales_store::region_art_in(&after, "th").is_none());
+        assert!(locales_store::region_art_in(&after, "la").is_none());
+        assert_eq!(serve_art_in(&after, "art-th.json", &HeaderMap::new()).status(), StatusCode::OK);
+        assert_eq!(serve_art_in(&after, "art-mx.json", &HeaderMap::new()).status(), StatusCode::OK);
         assert!(!root.join(lang_file_name("th")).exists());
     }
 
@@ -800,7 +792,7 @@ mod tests {
         assert_eq!(out, Outcome::Installed);
         let table = table.unwrap();
         assert_eq!(table.stage(Ext::from_code("th").unwrap()), locales_store::Stage::Console);
-        assert!(locales_store::region_art_in(table, "th").is_none());
+        assert!(locales_store::region_art_in(&table, "th").is_none());
     }
 
     #[test]
@@ -812,19 +804,19 @@ mod tests {
         assert_eq!(have, want);
         let table = locales_store::builtin();
         for region in want {
-            let resp = serve_art_in(table, &format!("art-{region}.json"), &HeaderMap::new());
+            let resp = serve_art_in(&table, &format!("art-{region}.json"), &HeaderMap::new());
             assert_eq!(resp.status(), StatusCode::OK, "{region}");
-            let text = art_text_in(table, region).unwrap();
+            let text = art_text_in(&table, region).unwrap();
             let v: Value = serde_json::from_str(&text).unwrap();
             assert_eq!(v["region"], region);
             assert!(check_art(&format!("art-{region}.json"), text.as_bytes(), region).is_empty(), "{region}");
         }
         for region in PAGE_ART_REGIONS {
             assert!(!builtin_art().contains_key(region), "{region} is drawn into the page");
-            assert!(art_text_in(table, region).is_none(), "{region}");
+            assert!(art_text_in(&table, region).is_none(), "{region}");
         }
         // A region of an extra language needs no language pack either.
-        assert!(art_text_in(table, "pl").is_some());
+        assert!(art_text_in(&table, "pl").is_some());
         assert!(BUILTIN_ART_REGIONS.iter().filter(|r| !PAGE_ART_REGIONS.contains(r)).all(|r| builtin_art().contains_key(*r)));
     }
 
@@ -973,17 +965,16 @@ mod tests {
         let d = tmp();
         let packs = d.0.join("packs");
         let th = Ext::from_code("th").unwrap();
-        let count = AtomicUsize::new(0);
         assert_eq!(locales_store::builtin().stage(th), locales_store::Stage::Call);
 
         let staged = packs.join(".tmp-th.json.gz");
         std::fs::create_dir_all(&packs).unwrap();
         std::fs::write(&staged, sample_lang_gz("th", 2026112101, true, true)).unwrap();
-        let tbl = locales_store::install_extra_lang_counted(&count, &packs, &staged, th, Some(2026112101)).unwrap();
+        let tbl = locales_store::install_extra_lang_in(&packs, &staged, th, Some(2026112101), None).unwrap();
         assert_eq!(tbl.stage(th), locales_store::Stage::Console);
         assert!(tbl.get(th).unwrap().downloaded);
 
-        let (tbl2, removed) = locales_store::remove_extra_lang_counted(&count, &packs, th).unwrap();
+        let (tbl2, removed) = locales_store::remove_extra_lang_in(&packs, th, None).unwrap();
         assert!(removed);
         assert_eq!(tbl2.stage(th), locales_store::Stage::Call);
     }
@@ -1045,18 +1036,18 @@ mod tests {
         }
     }
 
+    /// Language packs have no cap per run any more: one that does not read
+    /// is a bad pack, never "restart Bageo".
     #[test]
-    fn install_cap_returns_restart_on_extra_lang() {
-        let count = AtomicUsize::new(locales_store::MAX_NEW_BYTES);
-        let res = locales_store::install_extra_lang_counted(&count, Path::new("/nonexistent"), Path::new("/nonexistent"), Ext::from_code("th").unwrap(), Some(1));
-        let Err(issues) = res else { panic!("expected install cap error"); };
-        assert_eq!(map_lang_issues(&issues).outcome_for_test(), Outcome::Restart);
+    fn a_language_pack_that_does_not_read_is_a_bad_pack() {
+        let res = locales_store::install_extra_lang_in(Path::new("/nonexistent"), Path::new("/nonexistent"), Ext::from_code("th").unwrap(), Some(1), None);
+        let Err(issues) = res else { panic!("expected an error") };
+        assert_eq!(map_lang_issues(&issues).outcome_for_test(), Outcome::BadPack);
     }
 
     impl Fail {
         fn outcome_for_test(&self) -> Outcome {
             match self {
-                Fail::Restart => Outcome::Restart,
                 Fail::UpdateBageo(_) => Outcome::UpdateBageo,
                 Fail::UpToDate => Outcome::UpToDate,
                 Fail::Offline(_) => Outcome::Offline,

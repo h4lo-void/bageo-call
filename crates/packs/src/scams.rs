@@ -269,6 +269,18 @@ pub fn parse_scams(gz: &[u8]) -> Result<ScamBundle, Vec<Issue>> {
         None => return Err(one(rule::FORMAT, "format", "missing".into())),
     }
     let bundle: ScamBundle = serde_json::from_value(val).map_err(|e| one(rule::FORMAT, "", e.to_string()))?;
+    check_scams_bundle(&bundle)?;
+    Ok(bundle)
+}
+
+/// The fields of a bundle besides its database: format, version, build time
+/// and commit, as a download is checked ([parse_scams]; a data pack download
+/// holds the same bundle as tables).
+pub fn check_scams_bundle(bundle: &ScamBundle) -> Result<(), Vec<Issue>> {
+    let one = |r: &'static str, f: &str, d: String| vec![Issue::new(SCAMS_FILE, f, r, d)];
+    if bundle.format != SCAMS_FORMAT {
+        return Err(one(rule::FORMAT, "format", format!("format {} is not {SCAMS_FORMAT}", bundle.format)));
+    }
     if !valid_version(bundle.version, now_days()) {
         return Err(one(rule::STATUS, "version", format!("{} is not YYYYMMDDNN", bundle.version)));
     }
@@ -278,7 +290,7 @@ pub fn parse_scams(gz: &[u8]) -> Result<ScamBundle, Vec<Issue>> {
     if !valid_commit(&bundle.source_commit) {
         return Err(one(rule::FORMAT, "source_commit", "invalid commit string".into()));
     }
-    Ok(bundle)
+    Ok(())
 }
 
 pub fn check_scams_ref(r: &LocalesRef) -> Vec<Issue> {

@@ -8,7 +8,7 @@ constants in the code. This file lists the pack's tables and their fields.
 | Pack | What it holds | Where it comes from |
 |---|---|---|
 | `bageo-core.vpk` (built in) | Every table below | Built at compile time by `crates/agent/build.rs` into the build's `OUT_DIR`, gzip-compressed into the program. Not committed. |
-| `bageo-update.vpk` (download) | Full copies of the tables that can be updated without a new Bageo: regions, call wording, scam data, prompt overrides | `packs build-vpk` in a bageo-packs release (planned) |
+| `bageo-update.vpk` (download) | Full copies of the tables that can be updated without a new Bageo: regions, call wording, scam data, prompt overrides | `packs build-update-vpk` in a bageo-packs release; see [The download](#the-download-bageo-updatevpk) |
 
 Word lists and OpenCC tables are only in the built-in pack: they change together with the code that
 reads them.
@@ -143,7 +143,8 @@ One row per prompt text: the words the models are told (`crates/agent/src/prompt
   is installed and may take its place (not locked, same `{placeholders}`, passes `check_text`), else
   the built-in one. A download's texts are published as a new snapshot of the call data: the next
   call reads them, a call going on keeps its own.
-- The download is still `bageo-prompts.json.gz` (unchanged); it moves into `bageo-update.vpk` later.
+- In the download the table holds only texts that are not locked, without the `locked` field; a
+  locked text is never replaced.
 - The digest the prompt book's version is checked against (`BUILTIN_DIGEST`) is computed from this
   table read back from the built-in pack, with the same algorithm as before (language, key, locked
   mark, text).
@@ -193,8 +194,7 @@ Each part's table: one row per entry.
 - The language packs downloaded one by one (`extras/lang-<code>.json.gz`) stay files on disk: they are
   laid over `call_locale` when the translations in use are made (start-up, installing or removing one,
   a restore), which publishes a new snapshot for the next call.
-- The downloads of these two files are still the JSON files (unchanged); they move into
-  `bageo-update.vpk` later.
+- The download carries the same `heads` rows and part tables, built from a release's two files.
 
 ### `opencc`
 
@@ -241,7 +241,38 @@ Built by `bageo_packs::vpk::scams` from `crates/agent/data/packs/bageo-scams.jso
   the SIM's country, `+` and international forms); no digit trie or two-letter table is used.
 - The owner's `scam_db.local.json` is not in the pack. It is read against the database in use into
   each snapshot of the call data: a change to it, or a scam download, is used from the next call on.
-- Downloads are still `bageo-scams.json.gz`; they move into `bageo-update.vpk` later.
+- The download carries the same scam tables, built from a release's bundle.
+
+### The download (`bageo-update.vpk`)
+
+Built by `packs build-update-vpk --data <folder> --scams <bageo-scams.json.gz> --prompts
+<bageo-prompts.json.gz> --out bageo-update.vpk [--index <bageo-pack-index.json>]`
+(`bageo_packs::vpk::update`), with the same plain build as the built-in pack: the same input gives
+the same bytes (CI builds it twice and compares SHA-256). With `--index` it writes the file's
+`core_vpk` entry into the index.
+
+| Table | Rows |
+|---|---|
+| `heads` and the region and call wording tables | as in the built-in pack (`bageo-pack`, `bageo-locales`) |
+| `scam_*` | as in the built-in pack |
+| `prompts` | `<language>/<key>` of the texts that are not locked; field `text` |
+| `versions` | `packs`, `locales`, `scams`, `prompts`; field `version` (`YYYYMMDDNN`) |
+
+- `words` and `opencc` are never in it; a download that has either is refused.
+- The signed index (`bageo-pack-index.json`) names it in an optional `core_vpk` entry: `file`
+  (default `bageo-update.vpk`), `bytes` (at most 32 MiB), `sha256`, `versions` (the four above) and
+  `min_bageo` (the oldest Bageo that can use it). An index without the entry, or with an entry
+  that does not read, means there is nothing to download.
+- "Check for updates" checks, in this order: the index's signature; the entry's versions against
+  the ones in use (none may be older, all the same is "up to date": nothing is downloaded); the
+  file's size and SHA-256; `Frozen::open` with the full check; `Frozen::selftest`; the tables and
+  rows it must have; every part read the way the program uses it, with the same versions as the
+  entry and none older than in use. Then the file is written to the packs folder, read back and
+  hashed, and only then published for the next call. Any failure removes the file downloaded and
+  keeps the data in use.
+- At start-up the installed file is checked again and only its parts newer than the built-in data
+  are used. The JSON files 2.4.x downloaded are never read; "Restore" deletes them together with
+  the download. The language packs in `extras/` stay.
 
 ### Planned tables
 

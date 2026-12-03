@@ -118,7 +118,7 @@ fn hits_from(text: &str, local: &LocalDb, base_candidates: Option<&FirstLetterIn
         .collect();
     if !local.keywords.is_empty() {
         for i in local_candidates.map_or_else(|| (0..local.keywords.len()).collect(), |ix| ix.candidates(&p)) {
-            let k = local.keywords[i];
+            let k = &local.keywords[i];
             if !k.found_in(&p) {
                 continue;
             }
@@ -144,7 +144,7 @@ impl Both {
     fn new(local: LocalDb) -> Both {
         Both {
             old: FirstLetterIndex::of(&db().keywords),
-            old_local: FirstLetterIndex::of(local.keywords.iter().copied()),
+            old_local: FirstLetterIndex::of(local.keywords.iter()),
             local,
         }
     }
@@ -163,29 +163,27 @@ impl Both {
         let new = self.hits(text);
         assert_eq!(new, hits_from(text, &self.local, None, None), "automata and full scan differ on {text:?}");
         let p = Prepared::of(text);
-        let found = |cands: Vec<usize>, kws: &dyn Fn(usize) -> &'static Keyword| -> Vec<usize> {
-            cands.into_iter().filter(|&i| kws(i).found_in(&p)).collect()
-        };
+        let found = |cands: Vec<usize>, kws: &[Keyword]| -> Vec<usize> { cands.into_iter().filter(|&i| kws[i].found_in(&p)).collect() };
         let base = db();
-        let base_kw = |i: usize| -> &'static Keyword { &base.keywords[i] };
-        let local_kw = |i: usize| -> &'static Keyword { self.local.keywords[i] };
+        let base_kw: &[Keyword] = &base.keywords;
+        let local_kw: &[Keyword] = &self.local.keywords;
         let mut one = [AcHit::default(); 1];
         assert_eq!(
-            found(base.index.candidates_with(&p, &mut one), &base_kw),
-            found(base.index.candidates(&p), &base_kw),
+            found(base.index.candidates_with(&p, &mut one), base_kw),
+            found(base.index.candidates(&p), base_kw),
             "a full buffer changed the built-in hits on {text:?}"
         );
         assert_eq!(
-            found(self.local.index.candidates_with(&p, &mut one), &local_kw),
-            found(self.local.index.candidates(&p), &local_kw),
+            found(self.local.index.candidates_with(&p, &mut one), local_kw),
+            found(self.local.index.candidates(&p), local_kw),
             "a full buffer changed the owner's hits on {text:?}"
         );
         new
     }
 }
 
-fn texts(hits: &[Hit]) -> Vec<&'static str> {
-    hits.iter().map(|h| h.text).collect()
+fn texts(hits: &[Hit]) -> Vec<String> {
+    hits.iter().map(|h| h.text.clone()).collect()
 }
 
 /// Made-up keywords for edge cases no built-in keyword has: Korean squeezed
@@ -365,7 +363,7 @@ fn run_cases(both: &Both) -> BTreeMap<&'static str, [usize; 3]> {
         }
         if c.kind == Kind::Miss && c.must_not.is_empty() {
             assert!(
-                hits.iter().all(|h| made_up.iter().any(|m| m == h.text)),
+                hits.iter().all(|h| made_up.contains(&h.text)),
                 "{}: {:?} should hit nothing, hits {:?}",
                 c.lang,
                 c.text,

@@ -815,6 +815,7 @@ fn good_index() -> Index {
         locales: None,
         scams: None,
         prompts: None,
+        core_vpk: None,
     }
 }
 
@@ -824,6 +825,52 @@ fn a_good_index_passes_and_unknown_fields_are_ignored() {
     let mut v = serde_json::to_value(good_index()).unwrap();
     v["later"] = serde_json::json!(1);
     assert!(parse_index(&v.to_string()).is_ok());
+}
+
+fn core_vpk_entry() -> serde_json::Value {
+    serde_json::json!({
+        "file": "bageo-update.vpk", "bytes": 4096, "sha256": sha256_hex(b"vpk"), "min_bageo": "2.5.0",
+        "versions": {"packs": VERSION, "locales": VERSION, "scams": VERSION, "prompts": VERSION}
+    })
+}
+
+/// The data pack download entry reads where it is sound; one that is not is
+/// left out alone (the files an older Bageo reads stay), and an index without
+/// one reads as before.
+#[test]
+fn the_core_vpk_entry_is_read_or_left_out_alone() {
+    let mut v = serde_json::to_value(good_index()).unwrap();
+    assert!(v.get("core_vpk").is_none(), "an index without one writes none");
+    v["core_vpk"] = core_vpk_entry();
+    let ix = parse_index(&v.to_string()).unwrap();
+    let r = ix.core_vpk.expect("the entry reads");
+    assert_eq!((r.file.as_str(), r.bytes, r.versions.scams), ("bageo-update.vpk", 4096, VERSION));
+    // The file name may be left out.
+    let mut e = core_vpk_entry();
+    e.as_object_mut().unwrap().remove("file");
+    v["core_vpk"] = e;
+    assert_eq!(parse_index(&v.to_string()).unwrap().core_vpk.unwrap().file, bageo_packs::UPDATE_VPK_FILE);
+    // A broken entry is left out, the rest of the index is fine.
+    for (field, bad) in [
+        ("file", serde_json::json!("../bageo-update.vpk")),
+        ("file", serde_json::json!("bageo-update.json")),
+        ("bytes", serde_json::json!(0)),
+        ("bytes", serde_json::json!(bageo_packs::MAX_UPDATE_VPK_BYTES + 1)),
+        ("sha256", serde_json::json!("ABC")),
+        ("min_bageo", serde_json::json!("2.5")),
+        ("versions", serde_json::json!({"packs": 1, "locales": VERSION, "scams": VERSION, "prompts": VERSION})),
+        ("versions", serde_json::json!({"packs": VERSION})),
+    ] {
+        let mut e = core_vpk_entry();
+        e[field] = bad.clone();
+        v["core_vpk"] = e;
+        let (ix, note) = bageo_packs::parse_index_noting(&v.to_string()).unwrap_or_else(|i| panic!("{field} {bad}: {i:?}"));
+        assert!(ix.core_vpk.is_none(), "{field} {bad}");
+        assert_eq!(ix.version, VERSION);
+        if field != "versions" || bad.get("locales").is_some() {
+            assert!(note.is_some_and(|n| n.field == "core_vpk"), "{field} {bad}");
+        }
+    }
 }
 
 #[test]

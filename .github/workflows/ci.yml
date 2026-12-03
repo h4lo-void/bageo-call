@@ -45,8 +45,27 @@ jobs:
             echo "bageo-packs features for the tool are on in the program"
             exit 1
           fi
+      # A task gemini_live.rs starts reads the call's snapshot of the call data
+      # only when it is spawned with call_snap::spawn_in_scope: a plain
+      # tokio::spawn outside its test modules is refused.
+      - name: No plain tokio::spawn in gemini_live.rs
+        if: runner.os == 'Linux'
+        run: |
+          found=$(awk '
+            /^#\[cfg\(test\)\]$/ { pending = 1; next }
+            pending && /^(pub(\(crate\))? )?mod [a-z0-9_]+ \{$/ { skip = 1; pending = 0; next }
+            { pending = 0 }
+            skip && /^\}$/ { skip = 0; next }
+            !skip && !/^[[:space:]]*\/\// && /tokio::(task::)?spawn(_local)?\(/ { print FILENAME ":" FNR ": " $0 }
+          ' crates/agent/src/gemini_live.rs)
+          if [ -n "$found" ]; then
+            echo "$found"
+            echo "spawn a call's task with crate::call_snap::spawn_in_scope"
+            exit 1
+          fi
       # The same word lists, prompt texts, OpenCC dictionaries, region data, call wording and scam
-      # data build the same data pack, byte for byte, in two clean folders.
+      # data build the same data pack, byte for byte, in two clean folders; so do the region data,
+      # call wording, scam data and prompt texts the same data pack download.
       - name: Build the data pack twice
         if: runner.os == 'Linux'
         run: |
@@ -58,13 +77,17 @@ jobs:
             cp -R crates/agent/data/opencc "$RUNNER_TEMP/vpk-$d/opencc"
             cp crates/agent/data/packs/bageo-pack.json.gz crates/agent/data/packs/bageo-locales.json.gz "$RUNNER_TEMP/vpk-$d/data/packs/"
             cp crates/agent/data/packs/bageo-scams.json.gz "$RUNNER_TEMP/vpk-$d/"
+            printf '{"format":1,"version":2026120401,"built_at":"2026-12-04T00:00:00Z","source_commit":"0000000000000000000000000000000000000000","langs":{"ja":{"short_text_language":"x"}}}' | gzip -n > "$RUNNER_TEMP/vpk-$d/bageo-prompts.json.gz"
             (cd "$RUNNER_TEMP/vpk-$d" && "$GITHUB_WORKSPACE/target/debug/packs" build-vpk --words words --prompts prompts --opencc opencc --data data --scams bageo-scams.json.gz --out bageo-core.vpk)
+            (cd "$RUNNER_TEMP/vpk-$d" && "$GITHUB_WORKSPACE/target/debug/packs" build-update-vpk --data data --scams bageo-scams.json.gz --prompts bageo-prompts.json.gz --out bageo-update.vpk)
           done
-          a=$(sha256sum "$RUNNER_TEMP/vpk-a/bageo-core.vpk" | cut -d' ' -f1)
-          b=$(sha256sum "$RUNNER_TEMP/vpk-b/bageo-core.vpk" | cut -d' ' -f1)
-          echo "a: $a"
-          echo "b: $b"
-          test "$a" = "$b"
+          for f in bageo-core.vpk bageo-update.vpk; do
+            a=$(sha256sum "$RUNNER_TEMP/vpk-a/$f" | cut -d' ' -f1)
+            b=$(sha256sum "$RUNNER_TEMP/vpk-b/$f" | cut -d' ' -f1)
+            echo "$f a: $a"
+            echo "$f b: $b"
+            test "$a" = "$b"
+          done
       - name: Test
         run: cargo test -p agent
       - name: Test packs

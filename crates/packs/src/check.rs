@@ -923,6 +923,44 @@ pub fn sound_locales(ix: &Index) -> (Option<LocalesRef>, Option<Issue>) {
     (None, Some(note))
 }
 
+/// Every field of the index's data pack download entry (core_vpk).
+pub fn check_core_vpk_ref(r: &CoreVpkRef) -> Vec<Issue> {
+    let f = INDEX_FILE;
+    let mut out = Vec::new();
+    if !plain_file_name(&r.file) || !r.file.ends_with(".vpk") {
+        push(&mut out, f, "core_vpk.file", rule::RELEASE_INDEX, "must be a plain .vpk file name");
+    }
+    if r.bytes == 0 || r.bytes > crate::MAX_UPDATE_VPK_BYTES {
+        push(&mut out, f, "core_vpk.bytes", rule::LENGTH, format!("{} bytes, must be 1 to {}", r.bytes, crate::MAX_UPDATE_VPK_BYTES));
+    }
+    if !is_sha256_hex(&r.sha256) {
+        push(&mut out, f, "core_vpk.sha256", rule::RELEASE_INDEX, "must be 64 lower-case hex digits");
+    }
+    for (name, v) in r.versions.named() {
+        if !crate::scams::valid_version(v, now_days()) {
+            push(&mut out, f, &format!("core_vpk.versions.{name}"), rule::STATUS, format!("{v} is not YYYYMMDDNN"));
+        }
+    }
+    if !valid_min_bageo(&r.min_bageo) {
+        push(&mut out, f, "core_vpk.min_bageo", rule::RELEASE_INDEX, "must look like 1.6.9");
+    }
+    out
+}
+
+/// The data pack download entry of an index when every field of it is
+/// sound; otherwise None and one issue saying why it was left out. A broken
+/// entry never costs the files an older Bageo reads.
+pub fn sound_core_vpk(ix: &Index) -> (Option<CoreVpkRef>, Option<Issue>) {
+    let Some(r) = &ix.core_vpk else { return (None, None) };
+    let bad = check_core_vpk_ref(r);
+    if bad.is_empty() {
+        return (Some(r.clone()), None);
+    }
+    let why = bad.iter().map(|i| format!("{}: {}", i.field, i.detail)).collect::<Vec<_>>().join("; ");
+    let note = Issue::new(INDEX_FILE, "core_vpk", rule::RELEASE_INDEX, format!("the core_vpk entry is left out ({why}); {} is not downloaded", r.file));
+    (None, Some(note))
+}
+
 /// Every field of an index, the translations entry included.
 pub fn check_index(ix: &Index) -> Vec<Issue> {
     let f = INDEX_FILE;
@@ -946,6 +984,7 @@ pub fn check_index(ix: &Index) -> Vec<Issue> {
     out.extend(sound_locales(ix).1);
     out.extend(crate::scams::sound_scams(ix).1);
     out.extend(crate::prompts::sound_prompts(ix).1);
+    out.extend(sound_core_vpk(ix).1);
     out
 }
 
@@ -968,9 +1007,11 @@ pub fn parse_index_noting(json: &str) -> Result<(Index, Option<Issue>), Vec<Issu
     ix.scams = scams;
     let (prompts, prompts_note) = crate::prompts::sound_prompts(&ix);
     ix.prompts = prompts;
+    let (core_vpk, vpk_note) = sound_core_vpk(&ix);
+    ix.core_vpk = core_vpk;
     let issues = check_index(&ix);
     if issues.is_empty() {
-        Ok((ix, note.or(scam_note).or(prompts_note)))
+        Ok((ix, note.or(scam_note).or(prompts_note).or(vpk_note)))
     } else {
         Err(issues)
     }
