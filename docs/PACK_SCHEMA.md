@@ -16,13 +16,14 @@ reads them.
 ## How it is built
 
 - One function builds both: `bageo_packs::vpk` (crate `bageo-packs`, feature `vpk`), called by the
-  agent's `build.rs` and by `packs build-vpk --words <folder> --prompts <folder> --out <file>`.
+  agent's `build.rs` and by `packs build-vpk --words <folder> --prompts <folder> [--opencc <folder>] --out <file>`.
 - cretula's plain build only: no proof section, nothing compressed, no cold blocks, no bundles,
   two-letter tables, digit tries, pools or groups. The same input always gives the same bytes (CI
   builds the pack twice in two clean folders and compares SHA-256).
-- Only `crates/agent/data/words/<module>.json` files (`<module>`: lower-case letters, digits and `_`)
-  and `crates/agent/data/prompts/<language>.json` files (`<language>`: `en`, `zh-TW`, ...) are read;
-  nothing else in the repository or on the machine.
+- Only `crates/agent/data/words/<module>.json` files (`<module>`: lower-case letters, digits and `_`),
+  `crates/agent/data/prompts/<language>.json` files (`<language>`: `en`, `zh-TW`, ...) and the seven
+  `crates/agent/data/opencc/*.txt` files (by name) are read; nothing else in the repository or on the
+  machine.
 - The program uses cretula with the `frozen` feature only; `build` is used by the build script.
 - At start-up the program unpacks the built-in pack once and opens it with the full check
   (`OpenCheck::Full`). A pack that does not open stops the start; the agent's tests open it and read
