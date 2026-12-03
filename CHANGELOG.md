@@ -1,3 +1,15 @@
+# Bageo v2.4.4
+
+- **Call records keep only what the other side heard.** When the other side talks over the AI, or the call ends while it speaks, the record keeps only the words that actually played, so summaries, notifications, translation and chat replies no longer see words nobody heard. The words it did not get to say are kept apart and shown in grey after the words heard in the console and the phone app; copied text leaves them out. Older records look as before. See [API](docs/en/API.md).
+- **通話紀錄只留對方聽到的話。** 對方插話、或通話在 AI 講話時結束，紀錄只留下真正播出去的字，摘要、通知、翻譯和聊天回覆不再看到沒人聽到的字。沒講完的字另外保存，在控制台與手機 App 接在聽到的字後面用灰字顯示，複製時不包含；舊紀錄照舊。見 [API](docs/zh-TW/API.md)。
+- **通话记录只留对方听到的话。** 对方插话、或通话在 AI 讲话时结束，记录只留下真正播出去的字，摘要、通知、翻译和聊天回复不再看到没人听到的字。没讲完的字另外保存，在控制台与手机应用里接在听到的字后面用灰字显示，复制时不包含；旧记录照旧。见 [API](docs/zh-CN/API.md)。
+- **Each record notes who hung up.** The other side or Bageo, and when Bageo hung up, why. "How it ended" shows "Hung up by", with "What happened" on its own row.
+- **每筆紀錄會記下誰掛電話。** 是對方還是 Bageo；Bageo 掛的話也會記原因。「結束方式」顯示「由誰掛斷」，「發生什麼事」另成一列。
+- **每条记录会记下谁挂电话。** 是对方还是 Bageo；Bageo 挂的话也会记原因。“结束方式”显示“由谁挂断”，“发生了什么”另成一行。
+- **Every script displays correctly.** The cut falls between whole letters and, where words have spaces, whole words. Thai, Lao, Khmer, Burmese and Tibetan lines have no stray gaps between lines, text from callers follows its own direction, and Arabic and Hebrew lines read right to left in any console language.
+- **各種文字都顯示正確。** 斷字落在完整字母之間，有空格的語言則落在整個字詞之間。泰文、寮文、高棉文、緬文、藏文的行與行之間不再有多餘空隙，來電者的文字照自己的方向顯示，阿拉伯文、希伯來文在任何控制台語言下都由右到左。
+- **各种文字都显示正确。** 断字落在完整字母之间，有空格的语言则落在整个字词之间。泰文、老挝文、高棉文、缅文、藏文的行与行之间不再有多余空隙，来电者的文字按自己的方向显示，阿拉伯文、希伯来文在任何控制台语言下都由右到左。
+
 # Bageo v2.4.3
 
 - **Calls and the console follow each region's own wording.** Greetings, the SIM region, the reject voice, summaries and amounts in a call follow the local way of speaking. Console examples and hints no longer show another language or region. All 90 bird illustrations are built in. Spanish and Portuguese with no country set now default to Mexico and Brazil to match the speech. Companion chat in Singapore, Malaysia and nearby no longer uses Taiwan wording.
