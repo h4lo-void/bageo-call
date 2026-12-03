@@ -221,6 +221,7 @@ fn parse_from(json: &str, origin: Origin, today: i64) -> Result<(Bundle, Vec<Str
     }
     let mut bundle: Bundle = serde_json::from_value(value).map_err(|e| issue(rule::FORMAT, e.to_string()))?;
     let skipped = prune(&mut bundle);
+    crate::zh_convert::provide_to_packs();
     let issues = check_bundle_at(&bundle, today);
     if issues.is_empty() {
         Ok((bundle, skipped))

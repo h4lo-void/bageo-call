@@ -11,9 +11,39 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-const ST_CHARACTERS: &str = include_str!("../../agent/data/opencc/STCharacters.txt");
-const TS_CHARACTERS: &str = include_str!("../../agent/data/opencc/TSCharacters.txt");
-const TW_VARIANTS: &str = include_str!("../../agent/data/opencc/TWVariants.txt");
+/// The three OpenCC files this module reads: STCharacters, TSCharacters, TWVariants.
+type Dicts = [&'static str; 3];
+
+/// The files compiled in, for the tool (feature `builtin-opencc`, on by
+/// default). The agent leaves it off and hands over the copy of its data pack
+/// ([provide_opencc]), so the program holds the dictionaries once.
+#[cfg(feature = "builtin-opencc")]
+const BUILTIN: Dicts = [
+    include_str!("../../agent/data/opencc/STCharacters.txt"),
+    include_str!("../../agent/data/opencc/TSCharacters.txt"),
+    include_str!("../../agent/data/opencc/TWVariants.txt"),
+];
+
+static PROVIDED: OnceLock<Dicts> = OnceLock::new();
+
+/// Hands over the text of `STCharacters.txt`, `TSCharacters.txt` and
+/// `TWVariants.txt`, to be read instead of any compiled-in copy. The first
+/// call counts; later calls change nothing.
+pub fn provide_opencc(st_characters: &'static str, ts_characters: &'static str, tw_variants: &'static str) {
+    let _ = PROVIDED.set([st_characters, ts_characters, tw_variants]);
+}
+
+fn dicts() -> Dicts {
+    if let Some(d) = PROVIDED.get() {
+        return *d;
+    }
+    #[cfg(feature = "builtin-opencc")]
+    {
+        BUILTIN
+    }
+    #[cfg(not(feature = "builtin-opencc"))]
+    panic!("bageo-packs was built without `builtin-opencc`: the program must call provide_opencc before it checks Chinese text")
+}
 
 /// Characters both scripts use as they are.
 const SHARED: &str = "后干里台只云系征范谷周松采著於面刹";
@@ -48,11 +78,12 @@ fn pairs(raw: &'static str) -> impl Iterator<Item = (char, Vec<char>)> {
 fn sets() -> &'static Sets {
     static SETS: OnceLock<Sets> = OnceLock::new();
     SETS.get_or_init(|| {
+        let [st_characters, ts_characters, tw_variants] = dicts();
         let shared: HashSet<char> = SHARED.chars().collect();
         let mut simplified: HashSet<char> =
-            pairs(ST_CHARACTERS).filter(|(k, v)| !v.contains(k) && !v.is_empty()).map(|(k, _)| k).collect();
+            pairs(st_characters).filter(|(k, v)| !v.contains(k) && !v.is_empty()).map(|(k, _)| k).collect();
         let mut traditional: HashSet<char> =
-            pairs(TS_CHARACTERS).filter(|(k, v)| !v.contains(k) && !v.is_empty()).map(|(k, _)| k).collect();
+            pairs(ts_characters).filter(|(k, v)| !v.contains(k) && !v.is_empty()).map(|(k, _)| k).collect();
         // Something that is both (a traditional form of one character, simplified form of another) proves nothing.
         let both: Vec<char> = simplified.intersection(&traditional).copied().collect();
         for c in both.iter().chain(shared.iter()) {
@@ -61,7 +92,7 @@ fn sets() -> &'static Sets {
         }
         // Taiwan's standard forms (峰 群 床 秘 痴 灶 粽...) are written the same in simplified; STCharacters still maps them to an older form.
         // They only stop counting as simplified; 么 stays simplified (traditional writes 麼).
-        for c in pairs(TW_VARIANTS).flat_map(|(_, v)| v).filter(|c| *c != '么') {
+        for c in pairs(tw_variants).flat_map(|(_, v)| v).filter(|c| *c != '么') {
             simplified.remove(&c);
         }
         Sets { simplified, traditional }

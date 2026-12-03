@@ -23,7 +23,9 @@
 //! The [prompts] module holds the words Bageo tells the models and the
 //! download of changed ones, bageo-prompts.json.gz. The prompt files
 //! themselves are compiled in only with the `builtin-prompts` feature (on by
-//! default, for the tool); the agent reads them from its data pack.
+//! default, for the tool); the agent reads them from its data pack. The same
+//! goes for the three OpenCC files the script check reads (`builtin-opencc`;
+//! the agent hands its copy over with [provide_opencc]).
 //! The [signing] module signs the release indexes and checks their signatures.
 //! With the `vpk` feature, the `vpk` module builds the frozen data pack
 //! (cretula `.vpk`) the agent reads its call data from.
@@ -44,6 +46,7 @@ pub mod util;
 #[cfg(feature = "vpk")]
 pub mod vpk;
 mod zh_script;
+pub use zh_script::provide_opencc;
 
 use std::fmt;
 

@@ -13,13 +13,31 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const ST_CHARACTERS: &str = include_str!("../data/opencc/STCharacters.txt");
-const ST_PHRASES: &str = include_str!("../data/opencc/STPhrases.txt");
-const TW_VARIANTS: &str = include_str!("../data/opencc/TWVariants.txt");
-const TW_VARIANTS_PHRASES: &str = include_str!("../data/opencc/TWVariantsPhrases.txt");
-const TW_VARIANTS_REV_PHRASES: &str = include_str!("../data/opencc/TWVariantsRevPhrases.txt");
-const TS_CHARACTERS: &str = include_str!("../data/opencc/TSCharacters.txt");
-const TS_PHRASES: &str = include_str!("../data/opencc/TSPhrases.txt");
+use cretula::frozen::pack::ValueRef;
+
+/// The table of the built-in data pack that holds the dictionary files, one
+/// row per file named like it, field `body` the file's text
+/// (`bageo_packs::vpk::OPENCC_TABLE`).
+const OPENCC_TABLE: &str = "opencc";
+
+/// The text of dictionary file `name` in the built-in pack.
+fn dict(name: &str) -> &'static str {
+    let key = format!("{OPENCC_TABLE}/{name}");
+    match crate::core_pack::builtin().get(OPENCC_TABLE, name) {
+        Ok(Some(row)) => match row.field("body") {
+            Ok(Some(ValueRef::Str(s))) => s,
+            _ => crate::core_pack::read::broken(&key, "no body text"),
+        },
+        Ok(None) => crate::core_pack::read::broken(&key, "not in the data pack"),
+        Err(e) => crate::core_pack::read::broken(&key, &e.to_string()),
+    }
+}
+
+/// Gives the script check of bageo-packs (rule R17) the same three files, so
+/// the program holds them once. Safe to call again.
+pub(crate) fn provide_to_packs() {
+    bageo_packs::provide_opencc(dict("STCharacters.txt"), dict("TSCharacters.txt"), dict("TWVariants.txt"));
+}
 
 struct Stage {
     single: HashMap<char, String>,
@@ -165,15 +183,13 @@ struct Tables {
     t2s_stage: Stage,
 }
 
-fn tables() -> &'static Tables {
-    static TABLES: OnceLock<Tables> = OnceLock::new();
-    TABLES.get_or_init(|| {
-        let s2t_stage = Stage::from_pairs(parse_dict(ST_PHRASES).chain(parse_dict(ST_CHARACTERS)));
-        let tw_stage =
-            Stage::from_pairs(parse_dict(TW_VARIANTS_PHRASES).chain(parse_dict(TW_VARIANTS)));
-        let tw_rev_stage =
-            Stage::from_pairs(parse_dict(TW_VARIANTS_REV_PHRASES).chain(reverse_dict(TW_VARIANTS)));
-        let t2s_stage = Stage::from_pairs(parse_dict(TS_PHRASES).chain(parse_dict(TS_CHARACTERS)));
+impl Tables {
+    /// The four stages from the dictionary files, each read by `file(name)`.
+    fn from_files(file: impl Fn(&str) -> &'static str) -> Self {
+        let s2t_stage = Stage::from_pairs(parse_dict(file("STPhrases.txt")).chain(parse_dict(file("STCharacters.txt"))));
+        let tw_stage = Stage::from_pairs(parse_dict(file("TWVariantsPhrases.txt")).chain(parse_dict(file("TWVariants.txt"))));
+        let tw_rev_stage = Stage::from_pairs(parse_dict(file("TWVariantsRevPhrases.txt")).chain(reverse_dict(file("TWVariants.txt"))));
+        let t2s_stage = Stage::from_pairs(parse_dict(file("TSPhrases.txt")).chain(parse_dict(file("TSCharacters.txt"))));
 
         Tables {
             s2t_stage,
@@ -181,7 +197,30 @@ fn tables() -> &'static Tables {
             tw_rev_stage,
             t2s_stage,
         }
-    })
+    }
+
+    fn to_tw(&self, text: &str) -> String {
+        self.tw_stage.apply(&self.s2t_stage.apply(text))
+    }
+
+    fn to_cn(&self, text: &str) -> String {
+        self.t2s_stage
+            .apply(&self.tw_rev_stage.apply(text))
+            .chars()
+            .map(|c| match c {
+                '「' => '“',
+                '」' => '”',
+                '『' => '‘',
+                '』' => '’',
+                other => other,
+            })
+            .collect()
+    }
+}
+
+fn tables() -> &'static Tables {
+    static TABLES: OnceLock<Tables> = OnceLock::new();
+    TABLES.get_or_init(|| Tables::from_files(dict))
 }
 
 /// Simplified → Traditional Chinese (Taiwan standard character forms).
@@ -189,8 +228,7 @@ pub fn to_tw(text: &str) -> String {
     if text.is_empty() || !has_cjk(text) {
         return text.to_string();
     }
-    let t = tables();
-    t.tw_stage.apply(&t.s2t_stage.apply(text))
+    tables().to_tw(text)
 }
 
 /// Traditional Chinese (Taiwan) → Simplified Chinese.
@@ -198,18 +236,7 @@ pub fn to_cn(text: &str) -> String {
     if text.is_empty() || (!has_cjk(text) && !has_corner_quotes(text)) {
         return text.to_string();
     }
-    let t = tables();
-    t.t2s_stage
-        .apply(&t.tw_rev_stage.apply(text))
-        .chars()
-        .map(|c| match c {
-            '「' => '“',
-            '」' => '”',
-            '『' => '‘',
-            '』' => '’',
-            other => other,
-        })
-        .collect()
+    tables().to_cn(text)
 }
 
 fn has_corner_quotes(text: &str) -> bool {
@@ -253,6 +280,80 @@ mod tests {
         );
         assert_eq!(to_cn("裡面著重說明為什麼"), "里面着重说明为什么");
         assert_eq!(to_cn("也不要說「沒印象」"), "也不要说“没印象”");
+    }
+
+    /// The dictionary files as the program held them before they moved into
+    /// the data pack (the files the pack is built from).
+    fn old_file(name: &str) -> &'static str {
+        match name {
+            "STCharacters.txt" => include_str!("../data/opencc/STCharacters.txt"),
+            "STPhrases.txt" => include_str!("../data/opencc/STPhrases.txt"),
+            "TWVariants.txt" => include_str!("../data/opencc/TWVariants.txt"),
+            "TWVariantsPhrases.txt" => include_str!("../data/opencc/TWVariantsPhrases.txt"),
+            "TWVariantsRevPhrases.txt" => include_str!("../data/opencc/TWVariantsRevPhrases.txt"),
+            "TSCharacters.txt" => include_str!("../data/opencc/TSCharacters.txt"),
+            "TSPhrases.txt" => include_str!("../data/opencc/TSPhrases.txt"),
+            other => panic!("no such file {other}"),
+        }
+    }
+
+    #[test]
+    fn the_pack_holds_every_dictionary_file_unchanged() {
+        let table = crate::core_pack::builtin().table(OPENCC_TABLE).expect("the built-in pack has the opencc table");
+        assert_eq!(table.len(), 7);
+        for name in [
+            "STCharacters.txt",
+            "STPhrases.txt",
+            "TSCharacters.txt",
+            "TSPhrases.txt",
+            "TWVariants.txt",
+            "TWVariantsPhrases.txt",
+            "TWVariantsRevPhrases.txt",
+        ] {
+            assert_eq!(dict(name).as_bytes(), old_file(name).as_bytes(), "{name}");
+        }
+        assert!(dict("TWVariants.txt").contains("# @reverse-prefer:"));
+        let (old_lines, new_lines): (Vec<_>, Vec<_>) = (old_file("STPhrases.txt").lines().collect(), dict("STPhrases.txt").lines().collect());
+        assert_eq!(old_lines, new_lines);
+    }
+
+    #[test]
+    fn the_pack_converts_like_the_old_files() {
+        let old = Tables::from_files(old_file);
+        let corpus = [
+            "对方表示没有事情要转达，请回复消息",
+            "我这边是管理室，你有一个包裹，里面着重说明为什么",
+            "對方：沒說是誰，裡面著重說明為什麼，也不要說「沒印象」",
+            "軟體、網路、記憶體、印表機、滑鼠、資料庫；软件、网络、内存、打印机、鼠标、数据库",
+            "張棟樑 张栋梁 什麼 什么 幺 么 峰 群 床 秘 痴 灶 粽",
+            "日本語の漢字：検索、図書館、国際、経済、駅、辺、桜、竜、麺 and 繁體字體 混じり",
+            "Hello 你好 こんにちは 안녕하세요 привет שלום مرحبا สวัสดี ជំរាបសួរ 0900-000-000",
+            "ID: 台灣 台湾 臺灣 裏面 里面 後來 后来 乾淨 干净 發財 发财",
+            "『引用』と「かぎ括弧」，“quotes”",
+            "検索結果：図書館の経済学、国際会議に参加しました。繁體 简体",
+            "한국어 문장 안의 漢字 學校 学校 と 電話 电话 입니다",
+            "Please call 联系人 张先生 back, 對方說「沒印象」 thanks",
+            "Xin chào, số điện thoại 电话 是 0900 的 軟體 软件, cảm ơn",
+            "สวัสดีครับ ติดต่อ 联系 對方 沒有 转达 ขอบคุณ",
+            "مرحبا 你好 联系人 對方 沒說 谢谢 شكرا",
+            "שלום 对方 沒有 事情 转达 תודה",
+            "Привет 里面 裡面 著重 着重 здравствуйте 什麼 什么",
+            "👨‍👩‍👧 家人 联系 😀 對方 沒說 🙏 谢谢 e\u{301}",
+            "ＡＢＣ　全角 ６７８ 台灣 台湾 ｶﾀｶﾅ 軟體 \u{200f}עברית 网络",
+            "",
+        ];
+        for s in corpus {
+            assert_eq!(to_tw(s), old.to_tw(s), "to_tw {s:?}");
+            assert_eq!(to_cn(s), old.to_cn(s), "to_cn {s:?}");
+        }
+        assert_eq!(to_tw("要联系"), "要聯繫");
+    }
+
+    #[test]
+    fn the_packs_script_check_reads_the_same_files() {
+        provide_to_packs();
+        provide_to_packs();
+        assert!(dict("STCharacters.txt").len() > 30_000);
     }
 
     #[test]

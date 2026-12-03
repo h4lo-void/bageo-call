@@ -39,9 +39,9 @@ jobs:
             echo "cretula features other than frozen are on"
             exit 1
           fi
-          # The program reads its prompt texts from the data pack only: no
-          # second copy of the prompt files compiled in.
-          if echo "$tree" | grep -E 'bageo-packs feature "(default|builtin-prompts|vpk)"'; then
+          # The program reads its prompt texts and OpenCC dictionaries from the
+          # data pack only: no second copy of those files compiled in.
+          if echo "$tree" | grep -E 'bageo-packs feature "(default|builtin-prompts|builtin-opencc|vpk)"'; then
             echo "bageo-packs features for the tool are on in the program"
             exit 1
           fi
@@ -55,7 +55,8 @@ jobs:
             mkdir -p "$RUNNER_TEMP/vpk-$d"
             cp -R crates/agent/data/words "$RUNNER_TEMP/vpk-$d/words"
             cp -R crates/agent/data/prompts "$RUNNER_TEMP/vpk-$d/prompts"
-            (cd "$RUNNER_TEMP/vpk-$d" && "$GITHUB_WORKSPACE/target/debug/packs" build-vpk --words words --prompts prompts --out bageo-core.vpk)
+            cp -R crates/agent/data/opencc "$RUNNER_TEMP/vpk-$d/opencc"
+            (cd "$RUNNER_TEMP/vpk-$d" && "$GITHUB_WORKSPACE/target/debug/packs" build-vpk --words words --prompts prompts --opencc opencc --out bageo-core.vpk)
           done
           a=$(sha256sum "$RUNNER_TEMP/vpk-a/bageo-core.vpk" | cut -d' ' -f1)
           b=$(sha256sum "$RUNNER_TEMP/vpk-b/bageo-core.vpk" | cut -d' ' -f1)
