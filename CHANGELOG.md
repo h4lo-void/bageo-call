@@ -3,9 +3,9 @@
 - **The data a call needs is built in.** Word lists for every language, prompts, Traditional and Simplified Chinese conversion, regional and call wording, and scam data now ship inside Bageo as built-in data packs. Calls give the same results as 2.4.4 (PRs #203 to #213).
 - **通話要用的資料改成內建。** 各語言的詞表、提示詞、繁簡轉換、地區與通話說法、詐騙資料，現在都放在 Bageo 內建的資料包裡，判斷結果和 2.4.4 相同（PR #203 至 #213）。
 - **通话要用的数据改为内置。** 各语言的词表、提示词、繁简转换、地区与通话说法、诈骗数据，现在都放在 Bageo 内置的数据包里，判断结果和 2.4.4 相同（PR #203 至 #213）。
-- **Scam check uses a faster matching method.** Scam wording is found with the cretula matcher, which picks out candidates quickly; the answers are the same as before (PR #203).
-- **詐騙比對改用更快的方法。** 詐騙用語改用 cretula 比對器先找出候選，結果和以前相同（PR #203）。
-- **诈骗比对改用更快的方法。** 诈骗用语改用 cretula 比对器先找出候选，结果和以前相同（PR #203）。
+- **Scam check uses the built-in data pack's matcher.** Scam wording is now found with the matching engine of the built-in data pack (cretula); the answers are the same as before (PR #203).
+- **詐騙比對改用內建資料包的比對方式。** 比對詐騙用語改用內建資料包（cretula）的比對方式，結果和以前相同（PR #203）。
+- **诈骗比对改用内置数据包的比对方式。** 比对诈骗用语改用内置数据包（cretula）的比对方式，结果和以前相同（PR #203）。
 - **One set of data per call.** A call uses the same data from the first ring to the summary after hang-up. Updated data applies from the next call.
 - **一通電話用同一份資料。** 從響鈴到掛斷後的摘要都用同一份資料；更新的資料從下一通電話開始生效。
 - **一通电话用同一份数据。** 从响铃到挂断后的摘要都用同一份数据；更新的数据从下一通电话开始生效。
