@@ -41,26 +41,7 @@ crate::prompt_book::prompt_texts! {
 }
 
 /// Traditional-Chinese spam / telemarketing phrases (keyword path; no OpenRouter required).
-pub const SPAM_KEYWORDS_ZH: &[&str] = &[
-    "貸款",
-    "投資",
-    "保險",
-    "優惠專線",
-    "恭喜中獎",
-    "房貸",
-    "降額",
-    "廣告",
-    "信用卡",
-    "債務協商",
-    "免費領取",
-    "抽獎",
-    "辦卡",
-    "利率優惠",
-    "推銷",
-    "健康食品",
-    "綠能光電",
-    "補助專案",
-];
+use crate::core_pack::words::extract::SPAM_KEYWORDS_ZH;
 
 /// Resolve effective keywords: empty custom list → built-in defaults.
 pub fn effective_spam_keywords(custom: &[String]) -> Vec<&str> {
@@ -503,83 +484,14 @@ fn looks_question(text: &str) -> bool {
 }
 
 /// Pull a short natural-language datetime snippet for GCal hint parsing.
+use crate::core_pack::words::extract::MARKERS;
+
 fn extract_datetime_hint_keywords(text: &str) -> Option<String> {
-    const MARKERS: &[&str] = &[
-        "大後天",
-        "大后天",
-        "後天",
-        "后天",
-        "明天",
-        "明日",
-        "今天",
-        "今日",
-        "下星期一",
-        "下星期二",
-        "下星期三",
-        "下星期四",
-        "下星期五",
-        "下星期六",
-        "下星期日",
-        "下星期天",
-        "下週一",
-        "下週二",
-        "下週三",
-        "下週四",
-        "下週五",
-        "下週六",
-        "下週日",
-        "下周一",
-        "下周二",
-        "下周三",
-        "下周四",
-        "下周五",
-        "下周六",
-        "下周日",
-        "下星期",
-        "下週",
-        "下周",
-        "星期一",
-        "星期二",
-        "星期三",
-        "星期四",
-        "星期五",
-        "星期六",
-        "星期日",
-        "星期天",
-        "週一",
-        "週二",
-        "週三",
-        "週四",
-        "週五",
-        "週六",
-        "週日",
-        "周一",
-        "周二",
-        "周三",
-        "周四",
-        "周五",
-        "周六",
-        "周日",
-        "上午",
-        "下午",
-        "中午",
-        "晚上",
-        "凌晨",
-        "tomorrow",
-        "next week",
-        "monday",
-        "tuesday",
-        "wednesday",
-        "thursday",
-        "friday",
-        "saturday",
-        "sunday",
-    ];
     let lower = text.to_ascii_lowercase();
     let mut best: Option<(usize, usize)> = None; // start, end in char indices via byte? use char positions
     let chars: Vec<char> = text.chars().collect();
     let lower_chars: Vec<char> = lower.chars().collect();
-    for marker in MARKERS {
+    for marker in *MARKERS {
         let mchars: Vec<char> = marker.chars().collect();
         if mchars.is_empty() {
             continue;
@@ -1068,6 +980,127 @@ fn normalize_reply_method(v: Option<&Value>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod kept {
+        pub const SPAM_KEYWORDS_ZH: &[&str] = &[
+            "貸款",
+            "投資",
+            "保險",
+            "優惠專線",
+            "恭喜中獎",
+            "房貸",
+            "降額",
+            "廣告",
+            "信用卡",
+            "債務協商",
+            "免費領取",
+            "抽獎",
+            "辦卡",
+            "利率優惠",
+            "推銷",
+            "健康食品",
+            "綠能光電",
+            "補助專案",
+        ];
+        pub(super) const MARKERS: &[&str] = &[
+                "大後天",
+                "大后天",
+                "後天",
+                "后天",
+                "明天",
+                "明日",
+                "今天",
+                "今日",
+                "下星期一",
+                "下星期二",
+                "下星期三",
+                "下星期四",
+                "下星期五",
+                "下星期六",
+                "下星期日",
+                "下星期天",
+                "下週一",
+                "下週二",
+                "下週三",
+                "下週四",
+                "下週五",
+                "下週六",
+                "下週日",
+                "下周一",
+                "下周二",
+                "下周三",
+                "下周四",
+                "下周五",
+                "下周六",
+                "下周日",
+                "下星期",
+                "下週",
+                "下周",
+                "星期一",
+                "星期二",
+                "星期三",
+                "星期四",
+                "星期五",
+                "星期六",
+                "星期日",
+                "星期天",
+                "週一",
+                "週二",
+                "週三",
+                "週四",
+                "週五",
+                "週六",
+                "週日",
+                "周一",
+                "周二",
+                "周三",
+                "周四",
+                "周五",
+                "周六",
+                "周日",
+                "上午",
+                "下午",
+                "中午",
+                "晚上",
+                "凌晨",
+                "tomorrow",
+                "next week",
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday",
+        ];
+    }
+
+    fn same_strs(got: &[&str], old: &[&str]) {
+        assert_eq!(got.len(), old.len());
+        for (n, o) in got.iter().zip(old) {
+            assert_eq!(n.as_bytes(), o.as_bytes());
+        }
+    }
+    /// The pack reads the same bytes as the constants it replaced, kept here.
+    #[test]
+    fn the_pack_reads_the_old_word_lists() {
+        same_strs(*SPAM_KEYWORDS_ZH, kept::SPAM_KEYWORDS_ZH);
+        same_strs(*MARKERS, kept::MARKERS);
+        let bytes = std::fs::read(crate::core_pack::export::words_dir().join("extract.json")).unwrap();
+        assert!(!bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "no byte-order mark");
+        assert!(!bytes.contains(&b'\r'), "lf line ends");
+        let file = String::from_utf8(bytes).unwrap();
+        assert!(file.ends_with('\n'));
+        let lists: std::collections::BTreeMap<String, serde_json::Value> =
+            serde_json::from_str(&file).unwrap();
+        let mut expect = std::collections::BTreeMap::new();
+        expect.insert("SPAM_KEYWORDS_ZH".to_string(), crate::core_pack::export::entry(&kept::SPAM_KEYWORDS_ZH));
+        expect.insert("MARKERS".to_string(), crate::core_pack::export::entry(&kept::MARKERS));
+        assert_eq!(lists.len(), expect.len());
+        for (k, v) in &expect {
+            assert_eq!(&lists[k], v, "{k}");
+        }
+        assert_eq!(crate::core_pack::export::render(&expect), file);
+    }
 
     #[test]
     fn intent_summary_is_asked_for_in_the_agents_language() {

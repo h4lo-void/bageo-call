@@ -375,23 +375,16 @@ impl CallLanguage {
 }
 
 /// Hellos and one-word answers, in Chinese, Japanese and Korean letters…
-const CJK_GREETINGS: &[&str] = &[
-    "안녕하세요", "여보세요", "こんにちは", "こんばんは", "もしもし", "喂你好", "喂您好", "你好", "您好", "哈囉", "哈啰", "是的",
-    "好的", "はい", "ええ", "うん", "喂", "嗨", "嗯", "對", "对", "네", "예", "응",
-];
+use crate::core_pack::words::lang_lock::CJK_GREETINGS;
 /// …and in Latin letters.
-const LATIN_GREETINGS: &[&str] = &[
-    "hello", "hi", "hey", "yes", "yeah", "yep", "ok", "okay", "hallo", "ja", "nein", "genau", "guten", "tag", "morgen",
-    "abend", "hola", "sí", "si", "aló", "alo", "diga", "dígame", "digame", "bueno", "buenas", "oi", "olá", "ola", "alô",
-    "sim", "oui", "allô", "allo", "salut", "bonjour", "bonsoir", "pronto", "ciao", "halo",
-];
+use crate::core_pack::words::lang_lock::LATIN_GREETINGS;
 
 /// `said` holds hellos and one-word answers only ([CJK_GREETINGS],
 /// [LATIN_GREETINGS]): 「여보세요」, 「もしもし」, "Hola, buenas", "Guten Tag".
 fn greeting_only(said: &str) -> bool {
     let lower = said.to_lowercase();
     let mut rest = lower.clone();
-    for g in CJK_GREETINGS {
+    for g in *CJK_GREETINGS {
         rest = rest.replace(g, " ");
     }
     let words: Vec<&str> = rest
@@ -416,108 +409,46 @@ fn whole_sentence(said: &str) -> bool {
 
 /// Names of languages a caller may ask for, by language code: in English and
 /// the language itself, in the core languages' words for it.
-const LANGUAGE_NAMES: &[(&str, &[&str])] = &[
-    (
-        "en",
-        &["english", "inglés", "ingles", "anglais", "englisch", "inglês", "inglese", "английски", "英文", "英語", "英语", "영어"],
-    ),
-    (
-        "zh-TW",
-        &[
-            "chinese", "mandarin", "chino", "chinois", "chinesisch", "chinês", "cinese", "китайски", "中文", "國語", "国语",
-            "普通話", "普通话", "華語", "华语", "中国語", "중국어",
-        ],
-    ),
-    ("ja", &["japanese", "japonés", "japones", "japonais", "japanisch", "japonês", "giapponese", "японски", "日文", "日語", "日语", "日本語", "일본어"]),
-    ("ko", &["korean", "coreano", "coréen", "koreanisch", "корейски", "韓文", "韩文", "韓語", "韩语", "韓国語", "한국어"]),
-    (
-        "es",
-        &[
-            "spanish", "español", "espanol", "castellano", "espagnol", "spanisch", "espanhol", "spagnolo", "испански", "西班牙文",
-            "西班牙語", "西班牙语", "スペイン語", "스페인어",
-        ],
-    ),
-    (
-        "fr",
-        &["french", "francés", "frances", "français", "francais", "französisch", "francês", "francese", "французски", "法文", "法語", "法语", "フランス語", "프랑스어"],
-    ),
-    ("de", &["german", "alemán", "aleman", "allemand", "deutsch", "alemão", "tedesco", "немецки", "德文", "德語", "德语", "ドイツ語", "독일어"]),
-    (
-        "pt",
-        &["portuguese", "portugués", "portugues", "portugais", "portugiesisch", "português", "portoghese", "葡萄牙文", "葡萄牙語", "葡萄牙语", "ポルトガル語", "포르투갈어"],
-    ),
-    ("it", &["italian", "italiano", "italien", "italienisch", "義大利文", "意大利文", "意大利语", "イタリア語", "이탈리아어"]),
-    ("th", &["thai", "tailandés", "thaï", "thailändisch", "ภาษาไทย", "泰文", "泰語", "泰语", "タイ語", "태국어"]),
-    ("vi", &["vietnamese", "vietnamita", "vietnamien", "vietnamesisch", "tiếng việt", "越南文", "越南語", "越南语", "ベトナム語", "베트남어"]),
-    ("ru", &["russian", "ruso", "russe", "russisch", "russo", "русски", "русский", "俄文", "俄語", "俄语", "ロシア語", "러시아어"]),
-    ("id", &["indonesian", "indonesio", "indonésien", "indonesisch", "bahasa indonesia", "印尼文", "印尼語", "印尼语", "インドネシア語", "인도네시아어"]),
-];
+use crate::core_pack::words::lang_lock::LANGUAGE_NAMES;
 
 /// Words that make a clause with a language's name in it a request: speak,
 /// talk, please, switch, understand…, in the core languages and a few others.
-const REQUEST_WORDS: &[&str] = &[
-    "speak", "speaks", "talk", "please", "switch", "understand", "habla", "hablar", "hable", "hablas", "hablamos", "hablo",
-    "falo", "parlo",
-    "favor", "entiende", "entiendes", "cambiar", "parle", "parler", "parlez", "parles", "parlons", "comprenez", "plaît",
-    "plait", "sprechen", "sprichst", "spreche", "sprich", "bitte", "verstehen", "verstehst", "wechseln", "falar", "fala",
-    "fale", "falas", "falamos", "entende", "mudar", "parla", "parlare", "parli", "говорите", "говорить", "говоришь",
-    "nói", "bisa", "berbicara",
-];
+use crate::core_pack::words::lang_lock::REQUEST_WORDS;
 
 /// The word before a language's name that asks for it: "in English", "en
 /// español", "auf Deutsch", "em português".
-const REQUEST_BEFORE: &[&str] = &["in", "en", "auf", "em", "по"];
+use crate::core_pack::words::lang_lock::REQUEST_BEFORE;
 
 /// A "not" before a name in Latin or Cyrillic letters: that name is not asked
 /// for ("I don't speak Chinese").
-const NEGATION_WORDS: &[&str] = &[
-    "not", "don't", "dont", "doesn't", "didn't", "can't", "cant", "cannot", "won't", "wouldn't", "shouldn't", "couldn't",
-    "never", "stop", "no", "ne", "pas", "nicht", "kein", "keine", "não", "nao", "nunca", "не",
-];
+use crate::core_pack::words::lang_lock::NEGATION_WORDS;
 /// "No" and "ne" also open a turn on their own ("No, can you speak English?"
 /// with the comma lost): they only count this close to the verb or the name.
-const NEGATION_NEAR_ONLY: &[&str] = &["no", "ne"];
+use crate::core_pack::words::lang_lock::NEGATION_NEAR_ONLY;
 const NEGATION_NEAR_WORDS: usize = 2;
 /// A "not" right before a name in Chinese letters (「我不會講英文」, 「我不要講英文」),
 /// or asking how to say something (「怎麼用英文說」): that name is not asked for.
-const NEGATION_BEFORE_NAME: &[&str] = &[
-    "不會", "不会", "不懂", "不能", "不行", "不要", "不想", "不講", "不讲", "不說", "不说", "不用", "不必", "不需要",
-    "不太", "沒辦法", "没办法", "別", "别", "怎麼", "怎么",
-];
+use crate::core_pack::words::lang_lock::NEGATION_BEFORE_NAME;
 /// Chinese "A or not A" questions (「你能不能講英文」「你講不講英文」): a request, not a "not".
-const A_NOT_A: &[&str] = &[
-    "能不能", "會不會", "会不会", "可不可以", "要不要", "行不行", "好不好", "可以不可以", "有沒有辦法", "有没有办法",
-    "講不講", "讲不讲", "說不說", "说不说", "用不用",
-];
+use crate::core_pack::words::lang_lock::A_NOT_A;
 /// The same right after a name: Japanese and Korean put their "not" there
 /// (「英語は話せません」, 「영어 못해요」, 「영어로 말하지 마세요」), and 「這個用英文怎麼說」.
-const NEGATION_AFTER_NAME: &[&str] = &[
-    "怎麼", "怎么", "什麼意思", "什么意思", "不太", "できない", "できません", "話せない", "話せません", "分からない",
-    "わからない", "分かりません", "わかりません", "どう言", "못", "모르", "몰라", "안 돼", "안돼", "뭐라고", "말아", "마세",
-    "마십", "말고",
-];
+use crate::core_pack::words::lang_lock::NEGATION_AFTER_NAME;
 /// Japanese 「〜ませんか」 after a name asks politely (「英語で話せませんか」), with
 /// one of these verbs of speaking or being able to.
-const JA_POLITE_ASK: &str = "ませんか";
-const JA_ASK_VERBS: &[&str] = &["話", "でき", "しゃべ"];
+use crate::core_pack::words::lang_lock::JA_POLITE_ASK;
+use crate::core_pack::words::lang_lock::JA_ASK_VERBS;
 
 /// Around a name in Chinese, Japanese, Korean or Thai letters, a request on
 /// its own: right before it (「請用中文」「พูดภาษาไทย」), right after it
 /// (「英語でお願い」「영어 할 줄 아세요」).
-const STRONG_BEFORE: &[&str] = &["請用", "请用", "改用", "改講", "改讲", "改說", "改说", "請講", "请讲", "請說", "请说", "พูด"];
-const STRONG_AFTER: &[&str] = &[
-    "で話", "でお願い", "できます", "できる", "話せ", "でしゃべ", "할 줄", " 할 줄", "가능", " 가능", "ได้",
-];
+use crate::core_pack::words::lang_lock::STRONG_BEFORE;
+use crate::core_pack::words::lang_lock::STRONG_AFTER;
 /// The same, only with a request or a question in the clause (「你會講中文嗎」,
 /// 「中文可以嗎」, 「영어로 말해 주세요」): 「他說英文名字叫 Tom」 asks nothing.
-const WEAK_BEFORE: &[&str] = &["講", "讲", "說", "说", "會", "会", "用"];
-const WEAK_AFTER: &[&str] = &[
-    "로", "으로", "可以", "好嗎", "好吗", "嗎", "吗", "行嗎", "行吗", "でいい", "で大丈夫", "돼", " 돼", "되", " 되",
-];
-const REQUEST_CUES: &[&str] = &[
-    "嗎", "吗", "可以", "能不能", "能否", "請", "请", "好不好", "拜託", "拜托", "吧", "か", "ください", "주세요", "주실",
-    "줄래", "해줘", "해 줘", "할 수", "돼", "되나", "되세요", "ไหม", "หน่อย",
-];
+use crate::core_pack::words::lang_lock::WEAK_BEFORE;
+use crate::core_pack::words::lang_lock::WEAK_AFTER;
+use crate::core_pack::words::lang_lock::REQUEST_CUES;
 
 /// The language a caller plainly asks the AI to speak ("Can you speak English?",
 /// "English, please", 「可以講中文嗎」, 「英語でお願いします」, 「영어로 해 주세요」,
@@ -619,7 +550,7 @@ fn asking_not(words: &[&str], i: usize) -> bool {
 
 /// Words after a name that make the clause a request though it has no
 /// question mark ("Can't you speak English please").
-const ASK_AFTER_WORDS: &[&str] = &["please", "favor", "bitte", "plaît", "plait"];
+use crate::core_pack::words::lang_lock::ASK_AFTER_WORDS;
 
 /// Where each language name in Chinese, Japanese, Korean or Thai letters
 /// stands in `clause` (byte ranges).
@@ -646,7 +577,7 @@ fn clause_asks(clause: &str, short_turn: bool) -> Option<&'static str> {
     let request_word = words.iter().any(|w| REQUEST_WORDS.contains(w));
     let cue = question || REQUEST_CUES.iter().any(|m| clause.contains(*m));
     let spans = cjk_name_spans(clause);
-    for (code, names) in LANGUAGE_NAMES {
+    for (code, names) in *LANGUAGE_NAMES {
         for &name in names.iter() {
             let asked = if is_latin_name_text(name) {
                 // Words of Latin or Cyrillic letters ("english", "tiếng việt").
@@ -690,9 +621,9 @@ fn clause_asks(clause: &str, short_turn: bool) -> Option<&'static str> {
                 };
                 let mut near_after: String = clause[end..next_start].chars().take(NEGATION_AFTER_CHARS).collect();
                 // 「〜ませんか」 asks politely; its 「ません」 is no "not".
-                let polite = near_after.contains(JA_POLITE_ASK);
+                let polite = near_after.contains(*JA_POLITE_ASK);
                 if polite {
-                    near_after = near_after.replace(JA_POLITE_ASK, "？");
+                    near_after = near_after.replace(*JA_POLITE_ASK, "？");
                 }
                 let polite_ask = polite && JA_ASK_VERBS.iter().any(|v| near_after.contains(v));
                 if NEGATION_BEFORE_NAME.iter().any(|m| near_before.contains(m))
@@ -723,19 +654,13 @@ fn is_cjk_or_thai(c: char) -> bool {
     matches!(script_of(c), Some(Script::Cjk)) || ('\u{0E00}'..='\u{0E7F}').contains(&c)
 }
 
+/// One-word greetings and "yes" that only one core language uses ("Sí", "Oi",
+/// "Ja", 「はい」, 「喂」).
+use crate::core_pack::words::lang_lock::WORDS;
+
 /// The core language of a one-word greeting or "yes" ("Sí", "Oi", "Ja", 「はい」,
 /// 「喂」), when it is one only that language uses.
 fn short_word_lang(said: &str) -> Option<Lang> {
-    const WORDS: &[(Lang, &[&str])] = &[
-        (Lang::En, &["yes", "yeah", "yep", "hi", "hello", "hey"]),
-        (Lang::Es, &["sí", "hola", "aló"]),
-        (Lang::Pt, &["sim", "oi", "olá", "alô"]),
-        (Lang::Fr, &["oui", "allô", "salut", "bonjour", "bonsoir"]),
-        (Lang::De, &["ja", "hallo", "nein", "genau"]),
-        (Lang::Ja, &["はい", "もしもし", "ええ", "うん"]),
-        (Lang::Ko, &["네", "예", "여보세요", "응"]),
-        (Lang::ZhTw, &["喂", "你好", "嗯", "是的", "對", "对", "好的"]),
-    ];
     let w: String = said
         .trim()
         .trim_matches(|c: char| !c.is_alphanumeric())
@@ -823,6 +748,188 @@ fn script_parts(said: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod kept {
+        use crate::locale::Lang;
+
+        pub(super) const CJK_GREETINGS: &[&str] = &[
+            "안녕하세요", "여보세요", "こんにちは", "こんばんは", "もしもし", "喂你好", "喂您好", "你好", "您好", "哈囉", "哈啰", "是的",
+            "好的", "はい", "ええ", "うん", "喂", "嗨", "嗯", "對", "对", "네", "예", "응",
+        ];
+        pub(super) const LATIN_GREETINGS: &[&str] = &[
+            "hello", "hi", "hey", "yes", "yeah", "yep", "ok", "okay", "hallo", "ja", "nein", "genau", "guten", "tag", "morgen",
+            "abend", "hola", "sí", "si", "aló", "alo", "diga", "dígame", "digame", "bueno", "buenas", "oi", "olá", "ola", "alô",
+            "sim", "oui", "allô", "allo", "salut", "bonjour", "bonsoir", "pronto", "ciao", "halo",
+        ];
+        pub(super) const LANGUAGE_NAMES: &[(&str, &[&str])] = &[
+            (
+                "en",
+                &["english", "inglés", "ingles", "anglais", "englisch", "inglês", "inglese", "английски", "英文", "英語", "英语", "영어"],
+            ),
+            (
+                "zh-TW",
+                &[
+                    "chinese", "mandarin", "chino", "chinois", "chinesisch", "chinês", "cinese", "китайски", "中文", "國語", "国语",
+                    "普通話", "普通话", "華語", "华语", "中国語", "중국어",
+                ],
+            ),
+            ("ja", &["japanese", "japonés", "japones", "japonais", "japanisch", "japonês", "giapponese", "японски", "日文", "日語", "日语", "日本語", "일본어"]),
+            ("ko", &["korean", "coreano", "coréen", "koreanisch", "корейски", "韓文", "韩文", "韓語", "韩语", "韓国語", "한국어"]),
+            (
+                "es",
+                &[
+                    "spanish", "español", "espanol", "castellano", "espagnol", "spanisch", "espanhol", "spagnolo", "испански", "西班牙文",
+                    "西班牙語", "西班牙语", "スペイン語", "스페인어",
+                ],
+            ),
+            (
+                "fr",
+                &["french", "francés", "frances", "français", "francais", "französisch", "francês", "francese", "французски", "法文", "法語", "法语", "フランス語", "프랑스어"],
+            ),
+            ("de", &["german", "alemán", "aleman", "allemand", "deutsch", "alemão", "tedesco", "немецки", "德文", "德語", "德语", "ドイツ語", "독일어"]),
+            (
+                "pt",
+                &["portuguese", "portugués", "portugues", "portugais", "portugiesisch", "português", "portoghese", "葡萄牙文", "葡萄牙語", "葡萄牙语", "ポルトガル語", "포르투갈어"],
+            ),
+            ("it", &["italian", "italiano", "italien", "italienisch", "義大利文", "意大利文", "意大利语", "イタリア語", "이탈리아어"]),
+            ("th", &["thai", "tailandés", "thaï", "thailändisch", "ภาษาไทย", "泰文", "泰語", "泰语", "タイ語", "태국어"]),
+            ("vi", &["vietnamese", "vietnamita", "vietnamien", "vietnamesisch", "tiếng việt", "越南文", "越南語", "越南语", "ベトナム語", "베트남어"]),
+            ("ru", &["russian", "ruso", "russe", "russisch", "russo", "русски", "русский", "俄文", "俄語", "俄语", "ロシア語", "러시아어"]),
+            ("id", &["indonesian", "indonesio", "indonésien", "indonesisch", "bahasa indonesia", "印尼文", "印尼語", "印尼语", "インドネシア語", "인도네시아어"]),
+        ];
+        pub(super) const REQUEST_WORDS: &[&str] = &[
+            "speak", "speaks", "talk", "please", "switch", "understand", "habla", "hablar", "hable", "hablas", "hablamos", "hablo",
+            "falo", "parlo",
+            "favor", "entiende", "entiendes", "cambiar", "parle", "parler", "parlez", "parles", "parlons", "comprenez", "plaît",
+            "plait", "sprechen", "sprichst", "spreche", "sprich", "bitte", "verstehen", "verstehst", "wechseln", "falar", "fala",
+            "fale", "falas", "falamos", "entende", "mudar", "parla", "parlare", "parli", "говорите", "говорить", "говоришь",
+            "nói", "bisa", "berbicara",
+        ];
+        pub(super) const REQUEST_BEFORE: &[&str] = &["in", "en", "auf", "em", "по"];
+        pub(super) const NEGATION_WORDS: &[&str] = &[
+            "not", "don't", "dont", "doesn't", "didn't", "can't", "cant", "cannot", "won't", "wouldn't", "shouldn't", "couldn't",
+            "never", "stop", "no", "ne", "pas", "nicht", "kein", "keine", "não", "nao", "nunca", "не",
+        ];
+        pub(super) const NEGATION_NEAR_ONLY: &[&str] = &["no", "ne"];
+        pub(super) const NEGATION_BEFORE_NAME: &[&str] = &[
+            "不會", "不会", "不懂", "不能", "不行", "不要", "不想", "不講", "不讲", "不說", "不说", "不用", "不必", "不需要",
+            "不太", "沒辦法", "没办法", "別", "别", "怎麼", "怎么",
+        ];
+        pub(super) const A_NOT_A: &[&str] = &[
+            "能不能", "會不會", "会不会", "可不可以", "要不要", "行不行", "好不好", "可以不可以", "有沒有辦法", "有没有办法",
+            "講不講", "讲不讲", "說不說", "说不说", "用不用",
+        ];
+        pub(super) const NEGATION_AFTER_NAME: &[&str] = &[
+            "怎麼", "怎么", "什麼意思", "什么意思", "不太", "できない", "できません", "話せない", "話せません", "分からない",
+            "わからない", "分かりません", "わかりません", "どう言", "못", "모르", "몰라", "안 돼", "안돼", "뭐라고", "말아", "마세",
+            "마십", "말고",
+        ];
+        pub(super) const JA_POLITE_ASK: &str = "ませんか";
+        pub(super) const JA_ASK_VERBS: &[&str] = &["話", "でき", "しゃべ"];
+        pub(super) const STRONG_BEFORE: &[&str] = &["請用", "请用", "改用", "改講", "改讲", "改說", "改说", "請講", "请讲", "請說", "请说", "พูด"];
+        pub(super) const STRONG_AFTER: &[&str] = &[
+            "で話", "でお願い", "できます", "できる", "話せ", "でしゃべ", "할 줄", " 할 줄", "가능", " 가능", "ได้",
+        ];
+        pub(super) const WEAK_BEFORE: &[&str] = &["講", "讲", "說", "说", "會", "会", "用"];
+        pub(super) const WEAK_AFTER: &[&str] = &[
+            "로", "으로", "可以", "好嗎", "好吗", "嗎", "吗", "行嗎", "行吗", "でいい", "で大丈夫", "돼", " 돼", "되", " 되",
+        ];
+        pub(super) const REQUEST_CUES: &[&str] = &[
+            "嗎", "吗", "可以", "能不能", "能否", "請", "请", "好不好", "拜託", "拜托", "吧", "か", "ください", "주세요", "주실",
+            "줄래", "해줘", "해 줘", "할 수", "돼", "되나", "되세요", "ไหม", "หน่อย",
+        ];
+        pub(super) const ASK_AFTER_WORDS: &[&str] = &["please", "favor", "bitte", "plaît", "plait"];
+        pub(super) const WORDS: &[(Lang, &[&str])] = &[
+            (Lang::En, &["yes", "yeah", "yep", "hi", "hello", "hey"]),
+            (Lang::Es, &["sí", "hola", "aló"]),
+            (Lang::Pt, &["sim", "oi", "olá", "alô"]),
+            (Lang::Fr, &["oui", "allô", "salut", "bonjour", "bonsoir"]),
+            (Lang::De, &["ja", "hallo", "nein", "genau"]),
+            (Lang::Ja, &["はい", "もしもし", "ええ", "うん"]),
+            (Lang::Ko, &["네", "예", "여보세요", "응"]),
+            (Lang::ZhTw, &["喂", "你好", "嗯", "是的", "對", "对", "好的"]),
+        ];
+    }
+
+    fn same_strs(got: &[&str], old: &[&str]) {
+        assert_eq!(got.len(), old.len());
+        for (n, o) in got.iter().zip(old) {
+            assert_eq!(n.as_bytes(), o.as_bytes());
+        }
+    }
+    fn same_str(got: &str, old: &str) {
+        assert_eq!(got.as_bytes(), old.as_bytes());
+    }
+    #[allow(clippy::type_complexity)]
+    fn same_pairs(got: &[(&str, &[&str])], old: &[(&str, &[&str])]) {
+        assert_eq!(got.len(), old.len());
+        for ((gn, gv), (on, ov)) in got.iter().zip(old) {
+            assert_eq!(gn.as_bytes(), on.as_bytes());
+            same_strs(gv, ov);
+        }
+    }
+    #[allow(clippy::type_complexity)]
+    fn same_lang_words(got: &[(Lang, &[&str])], old: &[(Lang, &[&str])]) {
+        assert_eq!(got.len(), old.len());
+        for ((gl, gw), (ol, ow)) in got.iter().zip(old) {
+            assert_eq!(gl, ol);
+            same_strs(gw, ow);
+        }
+    }
+    /// The pack reads the same bytes as the constants it replaced, kept here.
+    #[test]
+    fn the_pack_reads_the_old_word_lists() {
+        same_strs(*CJK_GREETINGS, kept::CJK_GREETINGS);
+        same_strs(*LATIN_GREETINGS, kept::LATIN_GREETINGS);
+        same_pairs(*LANGUAGE_NAMES, kept::LANGUAGE_NAMES);
+        same_strs(*REQUEST_WORDS, kept::REQUEST_WORDS);
+        same_strs(*REQUEST_BEFORE, kept::REQUEST_BEFORE);
+        same_strs(*NEGATION_WORDS, kept::NEGATION_WORDS);
+        same_strs(*NEGATION_NEAR_ONLY, kept::NEGATION_NEAR_ONLY);
+        same_strs(*NEGATION_BEFORE_NAME, kept::NEGATION_BEFORE_NAME);
+        same_strs(*A_NOT_A, kept::A_NOT_A);
+        same_strs(*NEGATION_AFTER_NAME, kept::NEGATION_AFTER_NAME);
+        same_str(*JA_POLITE_ASK, kept::JA_POLITE_ASK);
+        same_strs(*JA_ASK_VERBS, kept::JA_ASK_VERBS);
+        same_strs(*STRONG_BEFORE, kept::STRONG_BEFORE);
+        same_strs(*STRONG_AFTER, kept::STRONG_AFTER);
+        same_strs(*WEAK_BEFORE, kept::WEAK_BEFORE);
+        same_strs(*WEAK_AFTER, kept::WEAK_AFTER);
+        same_strs(*REQUEST_CUES, kept::REQUEST_CUES);
+        same_strs(*ASK_AFTER_WORDS, kept::ASK_AFTER_WORDS);
+        same_lang_words(*WORDS, kept::WORDS);
+        let bytes = std::fs::read(crate::core_pack::export::words_dir().join("lang_lock.json")).unwrap();
+        assert!(!bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "no byte-order mark");
+        assert!(!bytes.contains(&b'\r'), "lf line ends");
+        let file = String::from_utf8(bytes).unwrap();
+        assert!(file.ends_with('\n'));
+        let lists: std::collections::BTreeMap<String, serde_json::Value> =
+            serde_json::from_str(&file).unwrap();
+        let mut expect = std::collections::BTreeMap::new();
+        expect.insert("CJK_GREETINGS".to_string(), crate::core_pack::export::entry(&kept::CJK_GREETINGS));
+        expect.insert("LATIN_GREETINGS".to_string(), crate::core_pack::export::entry(&kept::LATIN_GREETINGS));
+        expect.insert("LANGUAGE_NAMES".to_string(), crate::core_pack::export::entry(&kept::LANGUAGE_NAMES));
+        expect.insert("REQUEST_WORDS".to_string(), crate::core_pack::export::entry(&kept::REQUEST_WORDS));
+        expect.insert("REQUEST_BEFORE".to_string(), crate::core_pack::export::entry(&kept::REQUEST_BEFORE));
+        expect.insert("NEGATION_WORDS".to_string(), crate::core_pack::export::entry(&kept::NEGATION_WORDS));
+        expect.insert("NEGATION_NEAR_ONLY".to_string(), crate::core_pack::export::entry(&kept::NEGATION_NEAR_ONLY));
+        expect.insert("NEGATION_BEFORE_NAME".to_string(), crate::core_pack::export::entry(&kept::NEGATION_BEFORE_NAME));
+        expect.insert("A_NOT_A".to_string(), crate::core_pack::export::entry(&kept::A_NOT_A));
+        expect.insert("NEGATION_AFTER_NAME".to_string(), crate::core_pack::export::entry(&kept::NEGATION_AFTER_NAME));
+        expect.insert("JA_POLITE_ASK".to_string(), crate::core_pack::export::entry(&kept::JA_POLITE_ASK));
+        expect.insert("JA_ASK_VERBS".to_string(), crate::core_pack::export::entry(&kept::JA_ASK_VERBS));
+        expect.insert("STRONG_BEFORE".to_string(), crate::core_pack::export::entry(&kept::STRONG_BEFORE));
+        expect.insert("STRONG_AFTER".to_string(), crate::core_pack::export::entry(&kept::STRONG_AFTER));
+        expect.insert("WEAK_BEFORE".to_string(), crate::core_pack::export::entry(&kept::WEAK_BEFORE));
+        expect.insert("WEAK_AFTER".to_string(), crate::core_pack::export::entry(&kept::WEAK_AFTER));
+        expect.insert("REQUEST_CUES".to_string(), crate::core_pack::export::entry(&kept::REQUEST_CUES));
+        expect.insert("ASK_AFTER_WORDS".to_string(), crate::core_pack::export::entry(&kept::ASK_AFTER_WORDS));
+        expect.insert("WORDS".to_string(), crate::core_pack::export::entry(&kept::WORDS));
+        assert_eq!(lists.len(), expect.len());
+        for (k, v) in &expect {
+            assert_eq!(&lists[k], v, "{k}");
+        }
+        assert_eq!(crate::core_pack::export::render(&expect), file);
+    }
     use crate::urgency::{caller_language, read_language};
 
     fn zh_call() -> CallLanguage {
