@@ -382,41 +382,16 @@ fn skip_spaces(t: &[char], mut i: usize) -> usize {
     i
 }
 
-const MONTHS: &[(&str, u32)] = &[
-    // en
-    ("january", 1), ("february", 2), ("march", 3), ("april", 4), ("may", 5), ("june", 6), ("july", 7), ("august", 8),
-    ("september", 9), ("october", 10), ("november", 11), ("december", 12), ("jan", 1), ("feb", 2), ("mar", 3), ("apr", 4),
-    ("jun", 6), ("jul", 7), ("aug", 8), ("sept", 9), ("sep", 9), ("oct", 10), ("nov", 11), ("dec", 12),
-    // es
-    ("enero", 1), ("febrero", 2), ("marzo", 3), ("abril", 4), ("mayo", 5), ("junio", 6), ("julio", 7), ("agosto", 8),
-    ("septiembre", 9), ("setiembre", 9), ("octubre", 10), ("noviembre", 11), ("diciembre", 12),
-    // fr
-    ("janvier", 1), ("février", 2), ("fevrier", 2), ("mars", 3), ("avril", 4), ("mai", 5), ("juin", 6), ("juillet", 7),
-    ("août", 8), ("aout", 8), ("septembre", 9), ("octobre", 10), ("novembre", 11), ("décembre", 12), ("decembre", 12),
-    ("janv", 1), ("févr", 2), ("déc", 12),
-    // de
-    ("januar", 1), ("jänner", 1), ("februar", 2), ("märz", 3), ("maerz", 3), ("juni", 6), ("juli", 7), ("oktober", 10),
-    ("dezember", 12),
-    // pt
-    ("janeiro", 1), ("fevereiro", 2), ("março", 3), ("marco", 3), ("maio", 5), ("junho", 6), ("julho", 7),
-    ("setembro", 9), ("outubro", 10), ("dezembro", 12), ("dez", 12),
-];
+use crate::core_pack::words::errand_plan::MONTHS;
 
-const IN_TWO_DAYS: &[&str] = &["後天", "后天", "明後日", "あさって", "모레", "pasado mañana", "après-demain", "apres-demain", "übermorgen", "depois de amanhã", "depois de amanha", "day after tomorrow"];
-const TOMORROW: &[&str] = &["明天", "明日", "あした", "내일", "tomorrow", "mañana", "demain", "morgen", "amanhã", "amanha"];
-const TODAY: &[&str] = &["今天", "今日", "오늘", "today", "hoy", "aujourd'hui", "heute", "hoje"];
-/// Words with "mañana" / "Morgen" in them that mean the morning, not tomorrow.
-const MORNING_NOT_TOMORROW: &[&str] = &["de la mañana", "por la mañana", "morgens", "am morgen"];
+use crate::core_pack::words::errand_plan::IN_TWO_DAYS;
+use crate::core_pack::words::errand_plan::TOMORROW;
+use crate::core_pack::words::errand_plan::TODAY;
+// Words with "mañana" / "Morgen" in them that mean the morning, not tomorrow.
+use crate::core_pack::words::errand_plan::MORNING_NOT_TOMORROW;
 
-const PM: &[&str] = &[
-    "下午", "晚上", "傍晚", "晚間", "晚间", "夜裡", "夜里", "中午", "午後", "夕方", "夜", "오후", "저녁", "밤", "de la tarde", "de la noche",
-    "por la tarde", "por la noche", "du soir", "de l'après-midi", "de l'apres-midi", "abends", "nachmittags", "am abend", "am nachmittag",
-    "da tarde", "da noite", "à tarde", "à noite", "in the evening", "in the afternoon", "tonight",
-];
-const AM: &[&str] = &[
-    "早上", "上午", "凌晨", "清晨", "早晨", "午前", "朝", "오전", "아침", "새벽", "de la mañana", "por la mañana", "du matin", "morgens",
-    "vormittags", "am morgen", "da manhã", "da manha", "in the morning",
-];
+use crate::core_pack::words::errand_plan::PM;
+use crate::core_pack::words::errand_plan::AM;
 
 /// A date found in a text: its year if written, month, day, and the
 /// character ranges it took.
@@ -501,25 +476,25 @@ fn find_date(t: &[char], nums: &[Num], day_first: bool) -> Option<DateHit> {
 }
 
 fn relative_day(t: &[char]) -> Option<i64> {
-    if has_word(t, IN_TWO_DAYS) {
+    if has_word(t, *IN_TWO_DAYS) {
         return Some(2);
     }
-    if has_word(t, MORNING_NOT_TOMORROW) {
+    if has_word(t, *MORNING_NOT_TOMORROW) {
         let without: String = {
             let mut s: String = t.iter().collect();
-            for w in MORNING_NOT_TOMORROW {
+            for w in *MORNING_NOT_TOMORROW {
                 s = s.replace(w, " ");
             }
             s
         };
         let w: Vec<char> = without.chars().collect();
-        if has_word(&w, TOMORROW) {
+        if has_word(&w, *TOMORROW) {
             return Some(1);
         }
-    } else if has_word(t, TOMORROW) {
+    } else if has_word(t, *TOMORROW) {
         return Some(1);
     }
-    has_word(t, TODAY).then_some(0)
+    has_word(t, *TODAY).then_some(0)
 }
 
 /// The hour and minute in `t`, not counting what the date took.
@@ -614,8 +589,8 @@ pub fn parse_when(text: &str, now: NaiveDateTime, day_first: bool) -> Option<Nai
     let date = find_date(&t, &nums, day_first);
     let taken = date.as_ref().map(|d| d.3.clone()).unwrap_or_default();
     let (mut h, m, meridiem) = find_time(&t, &nums, &taken)?;
-    let pm = meridiem.unwrap_or_else(|| has_word(&t, PM));
-    let am = meridiem.map_or_else(|| has_word(&t, AM), |p| !p);
+    let pm = meridiem.unwrap_or_else(|| has_word(&t, *PM));
+    let am = meridiem.map_or_else(|| has_word(&t, *AM), |p| !p);
     if pm && h < 12 {
         h += 12;
     } else if am && h == 12 {
@@ -638,11 +613,8 @@ pub fn parse_when(text: &str, now: NaiveDateTime, day_first: bool) -> Option<Nai
     Some(if today > now { today } else { today + chrono::Duration::days(1) })
 }
 
-/// Words that ask for the call: a time before them is when to call.
-const CALL_WORDS: &[&str] = &[
-    "打給", "打给", "打電話", "打电话", "撥給", "拨给", "撥打", "拨打", "致電", "致电", "打去", "電話して", "電話を", "電話", "전화", "call", "phone", "ring",
-    "llama", "llamar", "llámame", "appelle", "appeler", "téléphone", "telephone", "ruf", "rufe", "anrufen", "liga", "ligar", "ligue", "telefona",
-];
+// Words that ask for the call: a time before them is when to call.
+use crate::core_pack::words::errand_plan::CALL_WORDS;
 
 /// Whether 1/12 means the 1st of December in `text`: not in Chinese,
 /// Japanese, Korean or English; yes in Spanish, French, German, Portuguese;
@@ -661,17 +633,10 @@ fn day_first(text: &str, owner: Lang) -> bool {
     matches!(owner, Lang::Es | Lang::Fr | Lang::De | Lang::Pt)
 }
 
-/// Weekdays and "next …": a time named so is the chat model's to read, not ours.
-const WEEKDAY_WORDS: &[&str] = &[
-    "週一", "週二", "週三", "週四", "週五", "週六", "週日", "週天", "周一", "周二", "周三", "周四", "周五", "周六", "周日", "周天", "星期", "禮拜", "礼拜", "下週",
-    "下周", "曜日", "曜", "来週", "요일", "다음 주", "다음주", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mon", "tue",
-    "wed", "thu", "fri", "sat", "sun", "next", "lunes", "martes", "miércoles", "miercoles", "jueves", "viernes", "sábado", "sabado", "domingo",
-    "próximo", "proximo", "próxima", "proxima", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche", "prochain", "prochaine",
-    "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag", "nächste", "nächsten", "nächstes", "naechste", "segunda",
-    "terça", "terca", "quarta", "quinta", "sexta",
-];
-/// A booking named before the words asking for the call: its time is the booking's.
-const BOOKING_WORDS: &[&str] = &["訂", "订", "予約", "예약", "book", "reserv", "réserv", "agend", "marcar", "termin"];
+// Weekdays and "next …": a time named so is the chat model's to read, not ours.
+use crate::core_pack::words::errand_plan::WEEKDAY_WORDS;
+// A booking named before the words asking for the call: its time is the booking's.
+use crate::core_pack::words::errand_plan::BOOKING_WORDS;
 
 /// When the owner wants the call placed, read from their message only when
 /// that is plain: a full date and time ("12/1 8點", "Dec 1 at 8 am", "le
@@ -694,7 +659,7 @@ pub fn call_time_in(text: &str, now: NaiveDateTime, owner: Lang) -> Option<Naive
     let raw_cut = CALL_WORDS.iter().filter_map(|w| find_word(&raw, w)).min().unwrap_or(raw.len());
     let raw_head: String = raw[..raw_cut].iter().collect();
     let raw_head_chars: Vec<char> = raw_head.chars().collect();
-    if has_word(&raw_head_chars, WEEKDAY_WORDS) || BOOKING_WORDS.iter().any(|w| raw_head.contains(w)) {
+    if has_word(&raw_head_chars, *WEEKDAY_WORDS) || BOOKING_WORDS.iter().any(|w| raw_head.contains(w)) {
         return None;
     }
     let first = day_first(text, owner);
@@ -835,13 +800,9 @@ pub fn resolve_when(when: &str, now: NaiveDateTime, owner: Lang) -> Option<Naive
         .or_else(|| parse_when(w, now, day_first(w, owner)))
 }
 
-/// Zone names a time may be followed by ("08:00 UTC", "8 pm EST"). UTC and
-/// GMT in any case; the others only in capitals (French "est" is a word).
-const ZONE_NAMES: &[&str] = &[
-    "UTC", "GMT", "UT", "WET", "WEST", "CET", "CEST", "EET", "EEST", "BST", "IST", "MSK", "EST", "EDT", "CST", "CDT", "MST", "MDT", "PST", "PDT",
-    "AKST", "AKDT", "HST", "AST", "ADT", "NST", "NDT", "BRT", "ART", "JST", "KST", "HKT", "SGT", "PHT", "WIB", "ICT", "AEST", "AEDT", "ACST",
-    "ACDT", "AWST", "NZST", "NZDT",
-];
+// Zone names a time may be followed by ("08:00 UTC", "8 pm EST"). UTC and
+// GMT in any case; the others only in capitals (French "est" is a word).
+use crate::core_pack::words::errand_plan::ZONE_NAMES;
 
 /// `word` names a zone: one of [ZONE_NAMES], or one with an offset after it ("UTC+8").
 fn zone_word(word: &str) -> bool {
@@ -866,14 +827,11 @@ fn mentions_zone(text: &str) -> bool {
     })
 }
 
-/// The words that end a time as [find_time] reads it ("8 pm", "8點半",
-/// "8시 30분", "8 o'clock", "20 heures"), longest first.
-const TIME_ENDS: &[&str] = &[
-    "o'clock", "o\u{2019}clock", "oclock", "heures", "heure", "horas", "hora", "a.m.", "p.m.", "uhr", "am", "pm", "h", "點", "点", "時", "时", "시", "分鐘",
-    "分钟", "分", "半", "분", "반",
-];
-/// Words a bare hour follows ("at 8", "à 20", "a las 8", "às 8", "um 8", "alle 8").
-const TIME_BEFORE: &[&str] = &["at", "à", "às", "as", "las", "la", "um", "alle"];
+// The words that end a time as [find_time] reads it ("8 pm", "8點半",
+// "8시 30분", "8 o'clock", "20 heures"), longest first.
+use crate::core_pack::words::errand_plan::TIME_ENDS;
+// Words a bare hour follows ("at 8", "à 20", "a las 8", "às 8", "um 8", "alle 8").
+use crate::core_pack::words::errand_plan::TIME_BEFORE;
 
 /// The [TIME_ENDS] word at `i` in `t` (lower case), and its length; a Latin
 /// one only when no letter follows it.
@@ -972,7 +930,7 @@ pub fn when_label(lang: Lang, at: NaiveDateTime, now: NaiveDateTime) -> String {
     let wd = at.weekday().num_days_from_monday() as usize;
     let other_year = at.year() != now.year();
     let (y, mo, d, hm) = (at.year(), at.month(), at.day(), format!("{:02}:{:02}", at.hour(), at.minute()));
-    const EN_M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    use crate::core_pack::words::errand_plan::EN_M;
     match lang {
         Lang::ZhTw => {
             let w = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"][wd];
@@ -1073,6 +1031,69 @@ pub struct Words {
     pub restored: &'static str,
 }
 
+impl crate::core_pack::FromWord for Words {
+    fn from_word(v: cretula::frozen::pack::ValueRef<'static>, key: &str) -> Self {
+        use crate::core_pack::read;
+        Words {
+            scheduled: read::field(v, key, "scheduled"),
+            started: read::field(v, key, "started"),
+            when: read::field(v, key, "when"),
+            line: read::field(v, key, "line"),
+            line_auto: read::field(v, key, "line_auto"),
+            grab: read::field(v, key, "grab"),
+            once: read::field(v, key, "once"),
+            status: read::field(v, key, "status"),
+            missed: read::field(v, key, "missed"),
+            not_open: read::field(v, key, "not_open"),
+            queue_long: read::field(v, key, "queue_long"),
+            e_bad_time: read::field(v, key, "e_bad_time"),
+            e_past_time: read::field(v, key, "e_past_time"),
+            e_too_far: read::field(v, key, "e_too_far"),
+            e_need_line: read::field(v, key, "e_need_line"),
+            e_line_taken: read::field(v, key, "e_line_taken"),
+            e_line_reserved: read::field(v, key, "e_line_reserved"),
+            e_not_scheduled: read::field(v, key, "e_not_scheduled"),
+            e_number_taken: read::field(v, key, "e_number_taken"),
+            e_too_many_open: read::field(v, key, "e_too_many_open"),
+            e_time_skipped: read::field(v, key, "e_time_skipped"),
+            e_bad_grab_min: read::field(v, key, "e_bad_grab_min"),
+            e_grab_needs_time: read::field(v, key, "e_grab_needs_time"),
+            restored: read::field(v, key, "restored"),
+        }
+    }
+}
+
+#[cfg(test)]
+impl crate::core_pack::export::ToWord for Words {
+    fn to_word(&self) -> serde_json::Value {
+        serde_json::json!({
+            "scheduled": self.scheduled.to_word(),
+            "started": self.started.to_word(),
+            "when": self.when.to_word(),
+            "line": self.line.to_word(),
+            "line_auto": self.line_auto.to_word(),
+            "grab": self.grab.to_word(),
+            "once": self.once.to_word(),
+            "status": self.status.to_word(),
+            "missed": self.missed.to_word(),
+            "not_open": self.not_open.to_word(),
+            "queue_long": self.queue_long.to_word(),
+            "e_bad_time": self.e_bad_time.to_word(),
+            "e_past_time": self.e_past_time.to_word(),
+            "e_too_far": self.e_too_far.to_word(),
+            "e_need_line": self.e_need_line.to_word(),
+            "e_line_taken": self.e_line_taken.to_word(),
+            "e_line_reserved": self.e_line_reserved.to_word(),
+            "e_not_scheduled": self.e_not_scheduled.to_word(),
+            "e_number_taken": self.e_number_taken.to_word(),
+            "e_too_many_open": self.e_too_many_open.to_word(),
+            "e_time_skipped": self.e_time_skipped.to_word(),
+            "e_bad_grab_min": self.e_bad_grab_min.to_word(),
+            "e_grab_needs_time": self.e_grab_needs_time.to_word(),
+            "restored": self.restored.to_word(),
+        })
+    }
+}
 pub fn words(lang: Lang) -> &'static Words {
     match lang {
         Lang::ZhTw => &ZH_TW,
@@ -1102,248 +1123,23 @@ pub fn card_lines(lang: Lang, label: &str, line: &str, min: u32) -> String {
     format!("{}{sep}{label}\n{}{sep}{line}\n{}", w.when, w.line, fill_grab(w.grab, min))
 }
 
-const ZH_TW: Words = Words {
-    scheduled: "已排定，時間到會自動撥出",
-    started: "時間到了，開始撥打",
-    when: "撥打時間",
-    line: "用哪支門號",
-    line_auto: "{line}（自動挑那個時間空著的）",
-    grab: "沒打進去就 {gap} 秒後重撥，接通就停，最多 {min} 分鐘",
-    once: "只打一次",
-    status: "排定 {when}",
-    missed: "排定的時間 Bageo 沒在執行，這通沒有撥出",
-    not_open: "對方說還沒開放",
-    queue_long: "排隊等太久，沒等到人接",
-    e_bad_time: "看不懂這個時間，請寫日期和幾點，例如 12/1 08:00。",
-    e_past_time: "這個時間已經過了，請選之後的時間。",
-    e_too_far: "最多只能排 {days} 天內的時間。",
-    e_need_line: "排定時間的代打要選用哪支手機的哪張卡。",
-    e_line_taken: "這支手機那段時間已經被「{who}」（{when}）排走了，請換一支或換時間。",
-    e_line_reserved: "這支手機接下來要給排定的代打用（{who}，{when}），請換一支。",
-    e_not_scheduled: "這筆已經開始或結束，不能再改時間。",
-    e_number_taken: "這個號碼那段時間已經有「{who}」（{when}）在撥到通，請換個時間。",
-    e_too_many_open: "還沒結束的代打已經有 {max} 筆，請先取消或等幾筆結束。",
-    e_time_skipped: "這個時間在夏令時間調整中不存在，請換一個時間。",
-    e_bad_grab_min: "一直重撥的時間請設 {low} 到 {high} 分鐘的整數。",
-    e_grab_needs_time: "只有排定時間的代打會一直重撥，請一起給撥打時間。",
-    restored: "還原備份後，這個排程已取消",
-};
+use crate::core_pack::words::errand_plan::ZH_TW;
 
-const ZH_CN: Words = Words {
-    scheduled: "已安排，时间到会自动拨出",
-    started: "时间到了，开始拨打",
-    when: "拨打时间",
-    line: "用哪个号码",
-    line_auto: "{line}（自动挑那个时间空着的）",
-    grab: "没打进去就 {gap} 秒后重拨，接通就停，最多 {min} 分钟",
-    once: "只打一次",
-    status: "已安排 {when}",
-    missed: "安排的时间 Bageo 没在运行，这通没有拨出",
-    not_open: "对方说还没开放",
-    queue_long: "排队等太久，没等到人接",
-    e_bad_time: "看不懂这个时间，请写日期和几点，例如 12/1 08:00。",
-    e_past_time: "这个时间已经过了，请选之后的时间。",
-    e_too_far: "最多只能安排 {days} 天内的时间。",
-    e_need_line: "定时代打要选用哪部手机的哪张卡。",
-    e_line_taken: "这部手机那段时间已经被“{who}”（{when}）占用了，请换一部或换时间。",
-    e_line_reserved: "这部手机接下来要给定时代打用（{who}，{when}），请换一部。",
-    e_not_scheduled: "这条已经开始或结束，不能再改时间。",
-    e_number_taken: "这个号码那段时间已经有“{who}”（{when}）在拨到通，请换个时间。",
-    e_too_many_open: "还没结束的代打已经有 {max} 条，请先取消或等几条结束。",
-    e_time_skipped: "这个时间在夏令时调整中不存在，请换一个时间。",
-    e_bad_grab_min: "一直重拨的时间请设 {low} 到 {high} 分钟的整数。",
-    e_grab_needs_time: "只有定时代打会一直重拨，请同时给出拨打时间。",
-    restored: "恢复备份后，这个安排已取消",
-};
+use crate::core_pack::words::errand_plan::ZH_CN;
 
-const EN: Words = Words {
-    scheduled: "Scheduled: it dials by itself at that time",
-    started: "Time's up: dialing now",
-    when: "When",
-    line: "Calls from",
-    line_auto: "{line} (picked: free at that time)",
-    grab: "If it doesn't get through, it redials {gap} s later until someone answers, for up to {min} minutes",
-    once: "One call only",
-    status: "Scheduled for {when}",
-    missed: "Bageo wasn't running at the scheduled time, so this call was not made",
-    not_open: "They said bookings aren't open yet",
-    queue_long: "Waited in their queue too long; nobody came on",
-    e_bad_time: "That time isn't clear. Write the date and time, e.g. 12/1 08:00.",
-    e_past_time: "That time has passed. Pick a later one.",
-    e_too_far: "You can schedule up to {days} days ahead.",
-    e_need_line: "A scheduled call needs a phone and SIM to call from.",
-    e_line_taken: "That phone is already booked then by “{who}” ({when}). Pick another phone or time.",
-    e_line_reserved: "That phone is booked soon for a scheduled call ({who}, {when}). Pick another phone.",
-    e_not_scheduled: "This call has already started or ended, so its time can't change.",
-    e_number_taken: "“{who}” ({when}) is already redialing that number then. Pick another time.",
-    e_too_many_open: "{max} AI calls aren't over yet. Cancel some or wait for them to end.",
-    e_time_skipped: "That time doesn't exist: the clock skips it for summer time. Pick another time.",
-    e_bad_grab_min: "Set how long to keep redialing as a whole number from {low} to {high} minutes.",
-    e_grab_needs_time: "Only a scheduled call keeps redialing. Give the time to call too.",
-    restored: "Cancelled when a backup was restored",
-};
+use crate::core_pack::words::errand_plan::EN;
 
-const JA: Words = Words {
-    scheduled: "予約しました。時間になると自動で発信します",
-    started: "時間になりました。発信します",
-    when: "発信日時",
-    line: "発信する番号",
-    line_auto: "{line}（その時間に空いている番号を自動で選択）",
-    grab: "つながらなければ {gap} 秒後にかけ直し、相手が出たら止めます（最長 {min} 分）",
-    once: "1 回だけ",
-    status: "{when} に予約済み",
-    missed: "予約時刻に Bageo が動いていなかったため、発信していません",
-    not_open: "まだ受付開始前だと言われました",
-    queue_long: "順番待ちが長すぎて、担当者につながりませんでした",
-    e_bad_time: "日時がわかりません。12/1 08:00 のように日付と時刻を書いてください。",
-    e_past_time: "その時刻は過ぎています。これから先の時刻を選んでください。",
-    e_too_far: "予約できるのは {days} 日先までです。",
-    e_need_line: "予約発信には、発信するスマホと SIM を選んでください。",
-    e_line_taken: "そのスマホはその時間「{who}」（{when}）で予約済みです。別のスマホか時間を選んでください。",
-    e_line_reserved: "そのスマホはこのあと予約発信で使います（{who}、{when}）。別のスマホを選んでください。",
-    e_not_scheduled: "この発信はもう始まったか終わったため、時刻を変えられません。",
-    e_number_taken: "その番号にはその時間「{who}」（{when}）がかけ直し中です。別の時間を選んでください。",
-    e_too_many_open: "終わっていない代理電話が {max} 件あります。いくつか取り消すか、終わるまでお待ちください。",
-    e_time_skipped: "その時刻はサマータイムの切り替えで存在しません。別の時刻を選んでください。",
-    e_bad_grab_min: "かけ直し続ける時間は {low}〜{high} 分の整数で指定してください。",
-    e_grab_needs_time: "かけ直し続けるのは予約発信だけです。発信日時も指定してください。",
-    restored: "バックアップを復元したため、この予約は取り消されました",
-};
+use crate::core_pack::words::errand_plan::JA;
 
-const KO: Words = Words {
-    scheduled: "예약했어요. 그 시간에 자동으로 겁니다",
-    started: "시간이 됐어요. 지금 겁니다",
-    when: "걸 시간",
-    line: "걸 번호",
-    line_auto: "{line} (그 시간에 비어 있는 번호로 자동 선택)",
-    grab: "연결이 안 되면 {gap}초 뒤 다시 걸고, 받으면 멈춥니다 (최대 {min}분)",
-    once: "한 번만",
-    status: "{when} 예약됨",
-    missed: "예약 시간에 Bageo가 실행 중이 아니어서 걸지 못했습니다",
-    not_open: "아직 예약 접수 전이라고 했습니다",
-    queue_long: "대기 순서가 너무 길어 상담원과 연결되지 않았습니다",
-    e_bad_time: "시간을 알 수 없어요. 12/1 08:00처럼 날짜와 시간을 써 주세요.",
-    e_past_time: "이미 지난 시간이에요. 이후 시간을 골라 주세요.",
-    e_too_far: "{days}일 이내로만 예약할 수 있어요.",
-    e_need_line: "예약 전화는 걸 휴대폰과 SIM을 골라야 해요.",
-    e_line_taken: "그 휴대폰은 그 시간에 ‘{who}’({when}) 예약이 있어요. 다른 휴대폰이나 시간을 골라 주세요.",
-    e_line_reserved: "그 휴대폰은 곧 예약 전화에 쓰여요({who}, {when}). 다른 휴대폰을 골라 주세요.",
-    e_not_scheduled: "이미 시작했거나 끝난 전화라 시간을 바꿀 수 없어요.",
-    e_number_taken: "그 번호는 그 시간에 ‘{who}’({when})이(가) 다시 걸고 있어요. 다른 시간을 골라 주세요.",
-    e_too_many_open: "끝나지 않은 AI 대리 전화가 {max}건이에요. 몇 건을 취소하거나 끝날 때까지 기다려 주세요.",
-    e_time_skipped: "그 시간은 서머타임 조정으로 존재하지 않아요. 다른 시간을 골라 주세요.",
-    e_bad_grab_min: "다시 거는 시간은 {low}~{high}분 사이의 정수로 정해 주세요.",
-    e_grab_needs_time: "예약 전화만 계속 다시 겁니다. 걸 시간도 함께 알려 주세요.",
-    restored: "백업을 복원해서 이 예약은 취소됐어요",
-};
+use crate::core_pack::words::errand_plan::KO;
 
-const ES: Words = Words {
-    scheduled: "Programada: llamará sola a esa hora",
-    started: "Llegó la hora: llamando ahora",
-    when: "Cuándo",
-    line: "Llama desde",
-    line_auto: "{line} (elegida: libre a esa hora)",
-    grab: "Si no entra, vuelve a llamar a los {gap} s hasta que contesten, durante {min} minutos como máximo",
-    once: "Una sola llamada",
-    status: "Programada para el {when}",
-    missed: "Bageo no estaba en marcha a la hora programada y no se hizo la llamada",
-    not_open: "Dijeron que aún no abren las reservas",
-    queue_long: "La espera en cola fue demasiado larga y nadie atendió",
-    e_bad_time: "No se entiende la hora. Escribe la fecha y la hora, p. ej. 1/12 08:00.",
-    e_past_time: "Esa hora ya pasó. Elige una posterior.",
-    e_too_far: "Puedes programar hasta {days} días antes.",
-    e_need_line: "Una llamada programada necesita el teléfono y la SIM desde los que llamar.",
-    e_line_taken: "Ese teléfono ya está reservado a esa hora para «{who}» ({when}). Elige otro teléfono u otra hora.",
-    e_line_reserved: "Ese teléfono se usará pronto para una llamada programada ({who}, {when}). Elige otro.",
-    e_not_scheduled: "Esta llamada ya empezó o terminó; no se puede cambiar la hora.",
-    e_number_taken: "«{who}» ({when}) ya está llamando a ese número a esa hora. Elige otra hora.",
-    e_too_many_open: "Hay {max} llamadas de la IA sin terminar. Cancela alguna o espera a que terminen.",
-    e_time_skipped: "Esa hora no existe: el reloj se la salta por el horario de verano. Elige otra.",
-    e_bad_grab_min: "Indica cuánto tiempo seguir rellamando: un número entero de {low} a {high} minutos.",
-    e_grab_needs_time: "Solo una llamada programada sigue rellamando. Indica también la hora.",
-    restored: "Cancelada al restaurar una copia de seguridad",
-};
+use crate::core_pack::words::errand_plan::ES;
 
-const FR: Words = Words {
-    scheduled: "Programmé : l'appel partira tout seul à cette heure",
-    started: "C'est l'heure : appel en cours",
-    when: "Quand",
-    line: "Appelle depuis",
-    line_auto: "{line} (choisie : libre à cette heure)",
-    grab: "Si ça ne passe pas, rappel {gap} s plus tard jusqu'à ce qu'on décroche, pendant {min} minutes au plus",
-    once: "Un seul appel",
-    status: "Programmé le {when}",
-    missed: "Bageo ne tournait pas à l'heure prévue : cet appel n'a pas été passé",
-    not_open: "Ils ont dit que les réservations ne sont pas encore ouvertes",
-    queue_long: "Attente trop longue dans la file, personne n'a répondu",
-    e_bad_time: "L'heure n'est pas claire. Écrivez la date et l'heure, par ex. 1/12 08:00.",
-    e_past_time: "Cette heure est passée. Choisissez-en une plus tard.",
-    e_too_far: "Vous pouvez programmer jusqu'à {days} jours à l'avance.",
-    e_need_line: "Un appel programmé a besoin du téléphone et de la SIM d'où appeler.",
-    e_line_taken: "Ce téléphone est déjà pris à cette heure par « {who} » ({when}). Choisissez un autre téléphone ou une autre heure.",
-    e_line_reserved: "Ce téléphone sert bientôt à un appel programmé ({who}, {when}). Choisissez-en un autre.",
-    e_not_scheduled: "Cet appel a déjà commencé ou est fini : son heure ne peut plus changer.",
-    e_number_taken: "« {who} » ({when}) rappelle déjà ce numéro à cette heure. Choisissez une autre heure.",
-    e_too_many_open: "{max} appels de l'IA ne sont pas terminés. Annulez-en ou attendez qu'ils finissent.",
-    e_time_skipped: "Cette heure n'existe pas : l'horloge la saute au passage à l'heure d'été. Choisissez-en une autre.",
-    e_bad_grab_min: "Indiquez combien de temps rappeler : un nombre entier de {low} à {high} minutes.",
-    e_grab_needs_time: "Seul un appel programmé rappelle en boucle. Indiquez aussi l'heure.",
-    restored: "Annulé lors de la restauration d'une sauvegarde",
-};
+use crate::core_pack::words::errand_plan::FR;
 
-const DE: Words = Words {
-    scheduled: "Geplant: Der Anruf startet zu dieser Zeit von selbst",
-    started: "Es ist so weit: Anruf läuft",
-    when: "Wann",
-    line: "Ruft an von",
-    line_auto: "{line} (gewählt: zu der Zeit frei)",
-    grab: "Kommt der Anruf nicht durch, wählt es {gap} s später neu, bis jemand abnimmt, höchstens {min} Minuten",
-    once: "Nur ein Anruf",
-    status: "Geplant für {when}",
-    missed: "Bageo lief zur geplanten Zeit nicht, der Anruf ging nicht raus",
-    not_open: "Sie sagten, Reservierungen sind noch nicht offen",
-    queue_long: "Zu lange in der Warteschleife, niemand kam ran",
-    e_bad_time: "Die Zeit ist unklar. Schreib Datum und Uhrzeit, z. B. 1.12. 08:00.",
-    e_past_time: "Diese Zeit ist vorbei. Wähl eine spätere.",
-    e_too_far: "Du kannst bis zu {days} Tage im Voraus planen.",
-    e_need_line: "Ein geplanter Anruf braucht Telefon und SIM, von denen er anruft.",
-    e_line_taken: "Dieses Telefon ist zu der Zeit schon für „{who}“ ({when}) verplant. Wähl ein anderes Telefon oder eine andere Zeit.",
-    e_line_reserved: "Dieses Telefon ist gleich für einen geplanten Anruf verplant ({who}, {when}). Wähl ein anderes.",
-    e_not_scheduled: "Dieser Anruf hat schon begonnen oder ist vorbei, die Zeit lässt sich nicht mehr ändern.",
-    e_number_taken: "„{who}“ ({when}) ruft diese Nummer zu der Zeit schon wiederholt an. Wähl eine andere Zeit.",
-    e_too_many_open: "{max} KI-Anrufe sind noch nicht vorbei. Brich welche ab oder warte, bis sie fertig sind.",
-    e_time_skipped: "Diese Uhrzeit gibt es nicht: Die Uhr springt bei der Sommerzeit darüber. Wähl eine andere.",
-    e_bad_grab_min: "Gib an, wie lange neu gewählt wird: eine ganze Zahl von {low} bis {high} Minuten.",
-    e_grab_needs_time: "Nur ein geplanter Anruf wählt immer wieder neu. Gib auch die Uhrzeit an.",
-    restored: "Beim Wiederherstellen eines Backups abgebrochen",
-};
+use crate::core_pack::words::errand_plan::DE;
 
-const PT: Words = Words {
-    scheduled: "Agendada: a ligação sai sozinha nesse horário",
-    started: "Chegou a hora: ligando agora",
-    when: "Quando",
-    line: "Liga do",
-    line_auto: "{line} (escolhido: livre nesse horário)",
-    grab: "Se não completar, liga de novo {gap} s depois até atenderem, por até {min} minutos",
-    once: "Só uma ligação",
-    status: "Agendada para {when}",
-    missed: "O Bageo não estava rodando no horário marcado, então a ligação não foi feita",
-    not_open: "Disseram que as reservas ainda não abriram",
-    queue_long: "A espera na fila foi longa demais e ninguém atendeu",
-    e_bad_time: "Não deu para entender o horário. Escreva a data e a hora, ex.: 1/12 08:00.",
-    e_past_time: "Esse horário já passou. Escolha um mais tarde.",
-    e_too_far: "Dá para agendar até {days} dias antes.",
-    e_need_line: "Uma ligação agendada precisa do celular e do chip de onde ligar.",
-    e_line_taken: "Esse celular já está reservado nesse horário para “{who}” ({when}). Escolha outro celular ou horário.",
-    e_line_reserved: "Esse celular vai ser usado em breve numa ligação agendada ({who}, {when}). Escolha outro.",
-    e_not_scheduled: "Esta ligação já começou ou terminou; não dá para mudar o horário.",
-    e_number_taken: "“{who}” ({when}) já está ligando para esse número nesse horário. Escolha outro horário.",
-    e_too_many_open: "Há {max} ligações da IA sem terminar. Cancele algumas ou espere terminarem.",
-    e_time_skipped: "Esse horário não existe: o relógio pula ele no horário de verão. Escolha outro.",
-    e_bad_grab_min: "Diga por quanto tempo continuar ligando: um número inteiro de {low} a {high} minutos.",
-    e_grab_needs_time: "Só uma ligação agendada continua ligando. Informe também o horário.",
-    restored: "Cancelada ao restaurar um backup",
-};
+use crate::core_pack::words::errand_plan::PT;
 
 /// The owner's words for an error code of a scheduled errand (`{who}` and
 /// `{when}` left for the caller); None for other codes.
@@ -1412,14 +1208,9 @@ pub fn grab_minutes_in(text: &str) -> Option<u32> {
     // The Latin-script languages: "for 45 minutes" with a word asking for the call shortly before.
     let s: String = t.iter().collect();
     let words: Vec<&str> = s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    const UNITS: &[&str] = &["minute", "minutes", "min", "mins", "minuto", "minutos", "minuten"];
-    const BEFORE: &[&str] = &["for", "durante", "pendant", "por", "für"];
-    const CALLING: &[&str] = &[
-        "call", "calling", "redial", "redialing", "redialling", "dial", "dialing", "dialling", "ring", "ringing", "try", "trying", "llama", "llamando",
-        "llamar", "intenta", "intentando", "insiste", "insistiendo", "marca", "marcando", "appelle", "appeler", "rappelle", "rappeler", "essaie",
-        "essayer", "insistez", "ruf", "rufe", "anrufen", "wähl", "wähle", "wählen", "versuch", "versuche", "probier", "liga", "ligando",
-        "ligar", "tenta", "tentando", "disca", "discando",
-    ];
+    use crate::core_pack::words::errand_plan::UNITS;
+    use crate::core_pack::words::errand_plan::BEFORE;
+    use crate::core_pack::words::errand_plan::CALLING;
     for (i, w) in words.iter().enumerate() {
         if !w.chars().all(|c| c.is_ascii_digit()) || !words.get(i + 1).is_some_and(|u| UNITS.contains(u)) {
             continue;
@@ -1864,4 +1655,341 @@ mod tests {
             assert!(!offset_token(t), "{t}");
         }
     }
+}
+
+/// Word lists moved into the data pack (`data/words/errand_plan.json`): each constant
+/// is kept here as it was; the pack reads the same, and the file is what the
+/// exporter writes for them.
+#[cfg(test)]
+mod moved_words {
+    use std::collections::BTreeMap;
+
+    use crate::core_pack::{export, words};
+    use super::Words;
+
+    const MONTHS: &[(&str, u32)] = &[
+        // en
+        ("january", 1), ("february", 2), ("march", 3), ("april", 4), ("may", 5), ("june", 6), ("july", 7), ("august", 8),
+        ("september", 9), ("october", 10), ("november", 11), ("december", 12), ("jan", 1), ("feb", 2), ("mar", 3), ("apr", 4),
+        ("jun", 6), ("jul", 7), ("aug", 8), ("sept", 9), ("sep", 9), ("oct", 10), ("nov", 11), ("dec", 12),
+        // es
+        ("enero", 1), ("febrero", 2), ("marzo", 3), ("abril", 4), ("mayo", 5), ("junio", 6), ("julio", 7), ("agosto", 8),
+        ("septiembre", 9), ("setiembre", 9), ("octubre", 10), ("noviembre", 11), ("diciembre", 12),
+        // fr
+        ("janvier", 1), ("février", 2), ("fevrier", 2), ("mars", 3), ("avril", 4), ("mai", 5), ("juin", 6), ("juillet", 7),
+        ("août", 8), ("aout", 8), ("septembre", 9), ("octobre", 10), ("novembre", 11), ("décembre", 12), ("decembre", 12),
+        ("janv", 1), ("févr", 2), ("déc", 12),
+        // de
+        ("januar", 1), ("jänner", 1), ("februar", 2), ("märz", 3), ("maerz", 3), ("juni", 6), ("juli", 7), ("oktober", 10),
+        ("dezember", 12),
+        // pt
+        ("janeiro", 1), ("fevereiro", 2), ("março", 3), ("marco", 3), ("maio", 5), ("junho", 6), ("julho", 7),
+        ("setembro", 9), ("outubro", 10), ("dezembro", 12), ("dez", 12),
+    ];
+    const IN_TWO_DAYS: &[&str] = &["後天", "后天", "明後日", "あさって", "모레", "pasado mañana", "après-demain", "apres-demain", "übermorgen", "depois de amanhã", "depois de amanha", "day after tomorrow"];
+    const TOMORROW: &[&str] = &["明天", "明日", "あした", "내일", "tomorrow", "mañana", "demain", "morgen", "amanhã", "amanha"];
+    const TODAY: &[&str] = &["今天", "今日", "오늘", "today", "hoy", "aujourd'hui", "heute", "hoje"];
+    const MORNING_NOT_TOMORROW: &[&str] = &["de la mañana", "por la mañana", "morgens", "am morgen"];
+    const PM: &[&str] = &[
+        "下午", "晚上", "傍晚", "晚間", "晚间", "夜裡", "夜里", "中午", "午後", "夕方", "夜", "오후", "저녁", "밤", "de la tarde", "de la noche",
+        "por la tarde", "por la noche", "du soir", "de l'après-midi", "de l'apres-midi", "abends", "nachmittags", "am abend", "am nachmittag",
+        "da tarde", "da noite", "à tarde", "à noite", "in the evening", "in the afternoon", "tonight",
+    ];
+    const AM: &[&str] = &[
+        "早上", "上午", "凌晨", "清晨", "早晨", "午前", "朝", "오전", "아침", "새벽", "de la mañana", "por la mañana", "du matin", "morgens",
+        "vormittags", "am morgen", "da manhã", "da manha", "in the morning",
+    ];
+    const CALL_WORDS: &[&str] = &[
+        "打給", "打给", "打電話", "打电话", "撥給", "拨给", "撥打", "拨打", "致電", "致电", "打去", "電話して", "電話を", "電話", "전화", "call", "phone", "ring",
+        "llama", "llamar", "llámame", "appelle", "appeler", "téléphone", "telephone", "ruf", "rufe", "anrufen", "liga", "ligar", "ligue", "telefona",
+    ];
+    const WEEKDAY_WORDS: &[&str] = &[
+        "週一", "週二", "週三", "週四", "週五", "週六", "週日", "週天", "周一", "周二", "周三", "周四", "周五", "周六", "周日", "周天", "星期", "禮拜", "礼拜", "下週",
+        "下周", "曜日", "曜", "来週", "요일", "다음 주", "다음주", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mon", "tue",
+        "wed", "thu", "fri", "sat", "sun", "next", "lunes", "martes", "miércoles", "miercoles", "jueves", "viernes", "sábado", "sabado", "domingo",
+        "próximo", "proximo", "próxima", "proxima", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche", "prochain", "prochaine",
+        "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag", "nächste", "nächsten", "nächstes", "naechste", "segunda",
+        "terça", "terca", "quarta", "quinta", "sexta",
+    ];
+    const BOOKING_WORDS: &[&str] = &["訂", "订", "予約", "예약", "book", "reserv", "réserv", "agend", "marcar", "termin"];
+    const ZONE_NAMES: &[&str] = &[
+        "UTC", "GMT", "UT", "WET", "WEST", "CET", "CEST", "EET", "EEST", "BST", "IST", "MSK", "EST", "EDT", "CST", "CDT", "MST", "MDT", "PST", "PDT",
+        "AKST", "AKDT", "HST", "AST", "ADT", "NST", "NDT", "BRT", "ART", "JST", "KST", "HKT", "SGT", "PHT", "WIB", "ICT", "AEST", "AEDT", "ACST",
+        "ACDT", "AWST", "NZST", "NZDT",
+    ];
+    const TIME_ENDS: &[&str] = &[
+        "o'clock", "o\u{2019}clock", "oclock", "heures", "heure", "horas", "hora", "a.m.", "p.m.", "uhr", "am", "pm", "h", "點", "点", "時", "时", "시", "分鐘",
+        "分钟", "分", "半", "분", "반",
+    ];
+    const TIME_BEFORE: &[&str] = &["at", "à", "às", "as", "las", "la", "um", "alle"];
+        const EN_M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const ZH_TW: Words = Words {
+        scheduled: "已排定，時間到會自動撥出",
+        started: "時間到了，開始撥打",
+        when: "撥打時間",
+        line: "用哪支門號",
+        line_auto: "{line}（自動挑那個時間空著的）",
+        grab: "沒打進去就 {gap} 秒後重撥，接通就停，最多 {min} 分鐘",
+        once: "只打一次",
+        status: "排定 {when}",
+        missed: "排定的時間 Bageo 沒在執行，這通沒有撥出",
+        not_open: "對方說還沒開放",
+        queue_long: "排隊等太久，沒等到人接",
+        e_bad_time: "看不懂這個時間，請寫日期和幾點，例如 12/1 08:00。",
+        e_past_time: "這個時間已經過了，請選之後的時間。",
+        e_too_far: "最多只能排 {days} 天內的時間。",
+        e_need_line: "排定時間的代打要選用哪支手機的哪張卡。",
+        e_line_taken: "這支手機那段時間已經被「{who}」（{when}）排走了，請換一支或換時間。",
+        e_line_reserved: "這支手機接下來要給排定的代打用（{who}，{when}），請換一支。",
+        e_not_scheduled: "這筆已經開始或結束，不能再改時間。",
+        e_number_taken: "這個號碼那段時間已經有「{who}」（{when}）在撥到通，請換個時間。",
+        e_too_many_open: "還沒結束的代打已經有 {max} 筆，請先取消或等幾筆結束。",
+        e_time_skipped: "這個時間在夏令時間調整中不存在，請換一個時間。",
+        e_bad_grab_min: "一直重撥的時間請設 {low} 到 {high} 分鐘的整數。",
+        e_grab_needs_time: "只有排定時間的代打會一直重撥，請一起給撥打時間。",
+        restored: "還原備份後，這個排程已取消",
+    };
+    const ZH_CN: Words = Words {
+        scheduled: "已安排，时间到会自动拨出",
+        started: "时间到了，开始拨打",
+        when: "拨打时间",
+        line: "用哪个号码",
+        line_auto: "{line}（自动挑那个时间空着的）",
+        grab: "没打进去就 {gap} 秒后重拨，接通就停，最多 {min} 分钟",
+        once: "只打一次",
+        status: "已安排 {when}",
+        missed: "安排的时间 Bageo 没在运行，这通没有拨出",
+        not_open: "对方说还没开放",
+        queue_long: "排队等太久，没等到人接",
+        e_bad_time: "看不懂这个时间，请写日期和几点，例如 12/1 08:00。",
+        e_past_time: "这个时间已经过了，请选之后的时间。",
+        e_too_far: "最多只能安排 {days} 天内的时间。",
+        e_need_line: "定时代打要选用哪部手机的哪张卡。",
+        e_line_taken: "这部手机那段时间已经被“{who}”（{when}）占用了，请换一部或换时间。",
+        e_line_reserved: "这部手机接下来要给定时代打用（{who}，{when}），请换一部。",
+        e_not_scheduled: "这条已经开始或结束，不能再改时间。",
+        e_number_taken: "这个号码那段时间已经有“{who}”（{when}）在拨到通，请换个时间。",
+        e_too_many_open: "还没结束的代打已经有 {max} 条，请先取消或等几条结束。",
+        e_time_skipped: "这个时间在夏令时调整中不存在，请换一个时间。",
+        e_bad_grab_min: "一直重拨的时间请设 {low} 到 {high} 分钟的整数。",
+        e_grab_needs_time: "只有定时代打会一直重拨，请同时给出拨打时间。",
+        restored: "恢复备份后，这个安排已取消",
+    };
+    const EN: Words = Words {
+        scheduled: "Scheduled: it dials by itself at that time",
+        started: "Time's up: dialing now",
+        when: "When",
+        line: "Calls from",
+        line_auto: "{line} (picked: free at that time)",
+        grab: "If it doesn't get through, it redials {gap} s later until someone answers, for up to {min} minutes",
+        once: "One call only",
+        status: "Scheduled for {when}",
+        missed: "Bageo wasn't running at the scheduled time, so this call was not made",
+        not_open: "They said bookings aren't open yet",
+        queue_long: "Waited in their queue too long; nobody came on",
+        e_bad_time: "That time isn't clear. Write the date and time, e.g. 12/1 08:00.",
+        e_past_time: "That time has passed. Pick a later one.",
+        e_too_far: "You can schedule up to {days} days ahead.",
+        e_need_line: "A scheduled call needs a phone and SIM to call from.",
+        e_line_taken: "That phone is already booked then by “{who}” ({when}). Pick another phone or time.",
+        e_line_reserved: "That phone is booked soon for a scheduled call ({who}, {when}). Pick another phone.",
+        e_not_scheduled: "This call has already started or ended, so its time can't change.",
+        e_number_taken: "“{who}” ({when}) is already redialing that number then. Pick another time.",
+        e_too_many_open: "{max} AI calls aren't over yet. Cancel some or wait for them to end.",
+        e_time_skipped: "That time doesn't exist: the clock skips it for summer time. Pick another time.",
+        e_bad_grab_min: "Set how long to keep redialing as a whole number from {low} to {high} minutes.",
+        e_grab_needs_time: "Only a scheduled call keeps redialing. Give the time to call too.",
+        restored: "Cancelled when a backup was restored",
+    };
+    const JA: Words = Words {
+        scheduled: "予約しました。時間になると自動で発信します",
+        started: "時間になりました。発信します",
+        when: "発信日時",
+        line: "発信する番号",
+        line_auto: "{line}（その時間に空いている番号を自動で選択）",
+        grab: "つながらなければ {gap} 秒後にかけ直し、相手が出たら止めます（最長 {min} 分）",
+        once: "1 回だけ",
+        status: "{when} に予約済み",
+        missed: "予約時刻に Bageo が動いていなかったため、発信していません",
+        not_open: "まだ受付開始前だと言われました",
+        queue_long: "順番待ちが長すぎて、担当者につながりませんでした",
+        e_bad_time: "日時がわかりません。12/1 08:00 のように日付と時刻を書いてください。",
+        e_past_time: "その時刻は過ぎています。これから先の時刻を選んでください。",
+        e_too_far: "予約できるのは {days} 日先までです。",
+        e_need_line: "予約発信には、発信するスマホと SIM を選んでください。",
+        e_line_taken: "そのスマホはその時間「{who}」（{when}）で予約済みです。別のスマホか時間を選んでください。",
+        e_line_reserved: "そのスマホはこのあと予約発信で使います（{who}、{when}）。別のスマホを選んでください。",
+        e_not_scheduled: "この発信はもう始まったか終わったため、時刻を変えられません。",
+        e_number_taken: "その番号にはその時間「{who}」（{when}）がかけ直し中です。別の時間を選んでください。",
+        e_too_many_open: "終わっていない代理電話が {max} 件あります。いくつか取り消すか、終わるまでお待ちください。",
+        e_time_skipped: "その時刻はサマータイムの切り替えで存在しません。別の時刻を選んでください。",
+        e_bad_grab_min: "かけ直し続ける時間は {low}〜{high} 分の整数で指定してください。",
+        e_grab_needs_time: "かけ直し続けるのは予約発信だけです。発信日時も指定してください。",
+        restored: "バックアップを復元したため、この予約は取り消されました",
+    };
+    const KO: Words = Words {
+        scheduled: "예약했어요. 그 시간에 자동으로 겁니다",
+        started: "시간이 됐어요. 지금 겁니다",
+        when: "걸 시간",
+        line: "걸 번호",
+        line_auto: "{line} (그 시간에 비어 있는 번호로 자동 선택)",
+        grab: "연결이 안 되면 {gap}초 뒤 다시 걸고, 받으면 멈춥니다 (최대 {min}분)",
+        once: "한 번만",
+        status: "{when} 예약됨",
+        missed: "예약 시간에 Bageo가 실행 중이 아니어서 걸지 못했습니다",
+        not_open: "아직 예약 접수 전이라고 했습니다",
+        queue_long: "대기 순서가 너무 길어 상담원과 연결되지 않았습니다",
+        e_bad_time: "시간을 알 수 없어요. 12/1 08:00처럼 날짜와 시간을 써 주세요.",
+        e_past_time: "이미 지난 시간이에요. 이후 시간을 골라 주세요.",
+        e_too_far: "{days}일 이내로만 예약할 수 있어요.",
+        e_need_line: "예약 전화는 걸 휴대폰과 SIM을 골라야 해요.",
+        e_line_taken: "그 휴대폰은 그 시간에 ‘{who}’({when}) 예약이 있어요. 다른 휴대폰이나 시간을 골라 주세요.",
+        e_line_reserved: "그 휴대폰은 곧 예약 전화에 쓰여요({who}, {when}). 다른 휴대폰을 골라 주세요.",
+        e_not_scheduled: "이미 시작했거나 끝난 전화라 시간을 바꿀 수 없어요.",
+        e_number_taken: "그 번호는 그 시간에 ‘{who}’({when})이(가) 다시 걸고 있어요. 다른 시간을 골라 주세요.",
+        e_too_many_open: "끝나지 않은 AI 대리 전화가 {max}건이에요. 몇 건을 취소하거나 끝날 때까지 기다려 주세요.",
+        e_time_skipped: "그 시간은 서머타임 조정으로 존재하지 않아요. 다른 시간을 골라 주세요.",
+        e_bad_grab_min: "다시 거는 시간은 {low}~{high}분 사이의 정수로 정해 주세요.",
+        e_grab_needs_time: "예약 전화만 계속 다시 겁니다. 걸 시간도 함께 알려 주세요.",
+        restored: "백업을 복원해서 이 예약은 취소됐어요",
+    };
+    const ES: Words = Words {
+        scheduled: "Programada: llamará sola a esa hora",
+        started: "Llegó la hora: llamando ahora",
+        when: "Cuándo",
+        line: "Llama desde",
+        line_auto: "{line} (elegida: libre a esa hora)",
+        grab: "Si no entra, vuelve a llamar a los {gap} s hasta que contesten, durante {min} minutos como máximo",
+        once: "Una sola llamada",
+        status: "Programada para el {when}",
+        missed: "Bageo no estaba en marcha a la hora programada y no se hizo la llamada",
+        not_open: "Dijeron que aún no abren las reservas",
+        queue_long: "La espera en cola fue demasiado larga y nadie atendió",
+        e_bad_time: "No se entiende la hora. Escribe la fecha y la hora, p. ej. 1/12 08:00.",
+        e_past_time: "Esa hora ya pasó. Elige una posterior.",
+        e_too_far: "Puedes programar hasta {days} días antes.",
+        e_need_line: "Una llamada programada necesita el teléfono y la SIM desde los que llamar.",
+        e_line_taken: "Ese teléfono ya está reservado a esa hora para «{who}» ({when}). Elige otro teléfono u otra hora.",
+        e_line_reserved: "Ese teléfono se usará pronto para una llamada programada ({who}, {when}). Elige otro.",
+        e_not_scheduled: "Esta llamada ya empezó o terminó; no se puede cambiar la hora.",
+        e_number_taken: "«{who}» ({when}) ya está llamando a ese número a esa hora. Elige otra hora.",
+        e_too_many_open: "Hay {max} llamadas de la IA sin terminar. Cancela alguna o espera a que terminen.",
+        e_time_skipped: "Esa hora no existe: el reloj se la salta por el horario de verano. Elige otra.",
+        e_bad_grab_min: "Indica cuánto tiempo seguir rellamando: un número entero de {low} a {high} minutos.",
+        e_grab_needs_time: "Solo una llamada programada sigue rellamando. Indica también la hora.",
+        restored: "Cancelada al restaurar una copia de seguridad",
+    };
+    const FR: Words = Words {
+        scheduled: "Programmé : l'appel partira tout seul à cette heure",
+        started: "C'est l'heure : appel en cours",
+        when: "Quand",
+        line: "Appelle depuis",
+        line_auto: "{line} (choisie : libre à cette heure)",
+        grab: "Si ça ne passe pas, rappel {gap} s plus tard jusqu'à ce qu'on décroche, pendant {min} minutes au plus",
+        once: "Un seul appel",
+        status: "Programmé le {when}",
+        missed: "Bageo ne tournait pas à l'heure prévue : cet appel n'a pas été passé",
+        not_open: "Ils ont dit que les réservations ne sont pas encore ouvertes",
+        queue_long: "Attente trop longue dans la file, personne n'a répondu",
+        e_bad_time: "L'heure n'est pas claire. Écrivez la date et l'heure, par ex. 1/12 08:00.",
+        e_past_time: "Cette heure est passée. Choisissez-en une plus tard.",
+        e_too_far: "Vous pouvez programmer jusqu'à {days} jours à l'avance.",
+        e_need_line: "Un appel programmé a besoin du téléphone et de la SIM d'où appeler.",
+        e_line_taken: "Ce téléphone est déjà pris à cette heure par « {who} » ({when}). Choisissez un autre téléphone ou une autre heure.",
+        e_line_reserved: "Ce téléphone sert bientôt à un appel programmé ({who}, {when}). Choisissez-en un autre.",
+        e_not_scheduled: "Cet appel a déjà commencé ou est fini : son heure ne peut plus changer.",
+        e_number_taken: "« {who} » ({when}) rappelle déjà ce numéro à cette heure. Choisissez une autre heure.",
+        e_too_many_open: "{max} appels de l'IA ne sont pas terminés. Annulez-en ou attendez qu'ils finissent.",
+        e_time_skipped: "Cette heure n'existe pas : l'horloge la saute au passage à l'heure d'été. Choisissez-en une autre.",
+        e_bad_grab_min: "Indiquez combien de temps rappeler : un nombre entier de {low} à {high} minutes.",
+        e_grab_needs_time: "Seul un appel programmé rappelle en boucle. Indiquez aussi l'heure.",
+        restored: "Annulé lors de la restauration d'une sauvegarde",
+    };
+    const DE: Words = Words {
+        scheduled: "Geplant: Der Anruf startet zu dieser Zeit von selbst",
+        started: "Es ist so weit: Anruf läuft",
+        when: "Wann",
+        line: "Ruft an von",
+        line_auto: "{line} (gewählt: zu der Zeit frei)",
+        grab: "Kommt der Anruf nicht durch, wählt es {gap} s später neu, bis jemand abnimmt, höchstens {min} Minuten",
+        once: "Nur ein Anruf",
+        status: "Geplant für {when}",
+        missed: "Bageo lief zur geplanten Zeit nicht, der Anruf ging nicht raus",
+        not_open: "Sie sagten, Reservierungen sind noch nicht offen",
+        queue_long: "Zu lange in der Warteschleife, niemand kam ran",
+        e_bad_time: "Die Zeit ist unklar. Schreib Datum und Uhrzeit, z. B. 1.12. 08:00.",
+        e_past_time: "Diese Zeit ist vorbei. Wähl eine spätere.",
+        e_too_far: "Du kannst bis zu {days} Tage im Voraus planen.",
+        e_need_line: "Ein geplanter Anruf braucht Telefon und SIM, von denen er anruft.",
+        e_line_taken: "Dieses Telefon ist zu der Zeit schon für „{who}“ ({when}) verplant. Wähl ein anderes Telefon oder eine andere Zeit.",
+        e_line_reserved: "Dieses Telefon ist gleich für einen geplanten Anruf verplant ({who}, {when}). Wähl ein anderes.",
+        e_not_scheduled: "Dieser Anruf hat schon begonnen oder ist vorbei, die Zeit lässt sich nicht mehr ändern.",
+        e_number_taken: "„{who}“ ({when}) ruft diese Nummer zu der Zeit schon wiederholt an. Wähl eine andere Zeit.",
+        e_too_many_open: "{max} KI-Anrufe sind noch nicht vorbei. Brich welche ab oder warte, bis sie fertig sind.",
+        e_time_skipped: "Diese Uhrzeit gibt es nicht: Die Uhr springt bei der Sommerzeit darüber. Wähl eine andere.",
+        e_bad_grab_min: "Gib an, wie lange neu gewählt wird: eine ganze Zahl von {low} bis {high} Minuten.",
+        e_grab_needs_time: "Nur ein geplanter Anruf wählt immer wieder neu. Gib auch die Uhrzeit an.",
+        restored: "Beim Wiederherstellen eines Backups abgebrochen",
+    };
+    const PT: Words = Words {
+        scheduled: "Agendada: a ligação sai sozinha nesse horário",
+        started: "Chegou a hora: ligando agora",
+        when: "Quando",
+        line: "Liga do",
+        line_auto: "{line} (escolhido: livre nesse horário)",
+        grab: "Se não completar, liga de novo {gap} s depois até atenderem, por até {min} minutos",
+        once: "Só uma ligação",
+        status: "Agendada para {when}",
+        missed: "O Bageo não estava rodando no horário marcado, então a ligação não foi feita",
+        not_open: "Disseram que as reservas ainda não abriram",
+        queue_long: "A espera na fila foi longa demais e ninguém atendeu",
+        e_bad_time: "Não deu para entender o horário. Escreva a data e a hora, ex.: 1/12 08:00.",
+        e_past_time: "Esse horário já passou. Escolha um mais tarde.",
+        e_too_far: "Dá para agendar até {days} dias antes.",
+        e_need_line: "Uma ligação agendada precisa do celular e do chip de onde ligar.",
+        e_line_taken: "Esse celular já está reservado nesse horário para “{who}” ({when}). Escolha outro celular ou horário.",
+        e_line_reserved: "Esse celular vai ser usado em breve numa ligação agendada ({who}, {when}). Escolha outro.",
+        e_not_scheduled: "Esta ligação já começou ou terminou; não dá para mudar o horário.",
+        e_number_taken: "“{who}” ({when}) já está ligando para esse número nesse horário. Escolha outro horário.",
+        e_too_many_open: "Há {max} ligações da IA sem terminar. Cancele algumas ou espere terminarem.",
+        e_time_skipped: "Esse horário não existe: o relógio pula ele no horário de verão. Escolha outro.",
+        e_bad_grab_min: "Diga por quanto tempo continuar ligando: um número inteiro de {low} a {high} minutos.",
+        e_grab_needs_time: "Só uma ligação agendada continua ligando. Informe também o horário.",
+        restored: "Cancelada ao restaurar um backup",
+    };
+        const UNITS: &[&str] = &["minute", "minutes", "min", "mins", "minuto", "minutos", "minuten"];
+        const BEFORE: &[&str] = &["for", "durante", "pendant", "por", "für"];
+        const CALLING: &[&str] = &[
+            "call", "calling", "redial", "redialing", "redialling", "dial", "dialing", "dialling", "ring", "ringing", "try", "trying", "llama", "llamando",
+            "llamar", "intenta", "intentando", "insiste", "insistiendo", "marca", "marcando", "appelle", "appeler", "rappelle", "rappeler", "essaie",
+            "essayer", "insistez", "ruf", "rufe", "anrufen", "wähl", "wähle", "wählen", "versuch", "versuche", "probier", "liga", "ligando",
+            "ligar", "tenta", "tentando", "disca", "discando",
+        ];
+
+    macro_rules! same_as_the_pack {
+        ($($name:ident),+ $(,)?) => {
+            #[test]
+            fn the_pack_reads_the_same_as_the_old_constants() {
+                let file = std::fs::read_to_string(export::words_dir().join("errand_plan.json")).unwrap();
+                let lists: BTreeMap<String, serde_json::Value> = serde_json::from_str(&file).unwrap();
+                let mut alone = BTreeMap::new();
+                $(
+                    assert_eq!(export::entry(&*words::errand_plan::$name), export::entry(&$name), "{}", stringify!($name));
+                    assert_eq!(lists[stringify!($name)], export::entry(&$name), "{}", stringify!($name));
+                    alone.insert(stringify!($name).to_string(), export::entry(&$name));
+                )+
+                assert_eq!(lists.len(), alone.len());
+                assert_eq!(export::render(&alone), file, "the file is the exporter's output");
+            }
+
+            mod exporter {
+                #[test]
+                #[ignore = "writes data/words"]
+                fn export_words() {
+                    crate::core_pack::export_words!("errand_plan", $($name),+);
+                }
+            }
+        };
+    }
+    same_as_the_pack!(MONTHS, IN_TWO_DAYS, TOMORROW, TODAY, MORNING_NOT_TOMORROW, PM, AM, CALL_WORDS, WEEKDAY_WORDS, BOOKING_WORDS, ZONE_NAMES, TIME_ENDS, TIME_BEFORE, EN_M, ZH_TW, ZH_CN, EN, JA, KO, ES, FR, DE, PT, UNITS, BEFORE, CALLING);
 }
