@@ -2,14 +2,18 @@
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
 //! The local data a call's prompt reads: one bundle (bageo-pack.json) built by
-//! bageo-packs from the public region files. Bageo ships one
-//! (data/packs/bageo-pack.json); a newer one installed later is kept in
-//! {CALLS_DATA_DIR}/packs/ and used once it passes every check again.
+//! bageo-packs from the public region files. Bageo ships one: it is built
+//! into the program's data pack from data/packs/bageo-pack.json.gz
+//! ([crate::pack_docs]) and read back from there. A newer one installed
+//! later is kept in {CALLS_DATA_DIR}/packs/ and used once it passes every
+//! check again.
 //!
-//! A table in use is never freed (Box::leak): a call holds &'static references
-//! into it for its whole length, so an update never changes a call already
-//! going. Only the built-in table and each installed update are kept, and
-//! installs per run are capped ([MAX_INSTALLS]).
+//! The table in use is part of the call data snapshot ([crate::call_snap]):
+//! an install or a restore publishes a new one, a call keeps the one it
+//! started with. A table in use is never freed (Box::leak): a call holds
+//! &'static references into it for its whole length. Only the built-in table
+//! and each installed update are kept, and installs per run are capped
+//! ([MAX_INSTALLS]).
 //!
 //! A region whose language is not on this Bageo's list of Gemini Live
 //! languages is left out of a table on its own; the rest of the bundle is used.
@@ -18,16 +22,13 @@ use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{Mutex, OnceLock};
 
 use bageo_packs::data::is_official_lang;
 use bageo_packs::{check_bundle_at, rule, Bundle, Issue, MultilangEntry, RegionData, FORMAT, MAX_BUNDLE_BYTES};
 use flate2::read::GzDecoder;
 
 use crate::prompts::LocalHello;
-
-/// The bundle compiled into Bageo (`bageo-pack.json.gz`).
-const BUILTIN_GZ: &[u8] = include_bytes!("../data/packs/bageo-pack.json.gz");
 
 /// The installed bundle's file name, in {CALLS_DATA_DIR}/packs/.
 pub const FILE_NAME: &str = "bageo-pack.json";
@@ -207,11 +208,17 @@ pub fn parse(json: &str) -> Result<(Bundle, Vec<String>), Vec<Issue>> {
 
 /// Same, with the bundle's origin and today (days since 1970-01-01).
 fn parse_from(json: &str, origin: Origin, today: i64) -> Result<(Bundle, Vec<String>), Vec<Issue>> {
-    let today = if origin == Origin::Builtin { NO_DATE_LIMIT } else { today };
     if json.len() > MAX_BUNDLE_BYTES {
         return Err(issue(rule::LENGTH, format!("{} bytes, the limit is {MAX_BUNDLE_BYTES}", json.len())));
     }
     let value: serde_json::Value = serde_json::from_str(json).map_err(|e| issue(rule::FORMAT, e.to_string()))?;
+    parse_value(value, origin, today)
+}
+
+/// Same, of the bundle's JSON value (the built-in one is read from the data
+/// pack as one, [builtin_value]).
+fn parse_value(value: serde_json::Value, origin: Origin, today: i64) -> Result<(Bundle, Vec<String>), Vec<Issue>> {
+    let today = if origin == Origin::Builtin { NO_DATE_LIMIT } else { today };
     match value.get("format").and_then(|f| f.as_u64()) {
         Some(n) if n > u64::from(FORMAT) => {
             return Err(issue(rule::FORMAT, format!("format {n} is newer than this Bageo reads ({FORMAT}); update Bageo first")))
@@ -258,16 +265,16 @@ fn decode_bundle_bytes(bytes: &[u8]) -> Result<String, Vec<Issue>> {
     }
 }
 
-fn builtin_str() -> &'static str {
-    static S: OnceLock<String> = OnceLock::new();
-    S.get_or_init(|| decode_bundle_bytes(BUILTIN_GZ).expect("built-in bageo-pack.json.gz unpacks"))
+/// The built-in bundle's JSON value, read back from the program's data pack.
+fn builtin_value() -> Result<serde_json::Value, Vec<Issue>> {
+    crate::pack_docs::doc(crate::core_pack::builtin(), crate::pack_docs::REGION_PACK).map_err(|e| issue(rule::FORMAT, format!("built-in data pack: {e}")))
 }
 
 /// The built-in table. A built-in bundle that does not pass (a build mistake,
 /// caught by the tests) leaves an empty table: calls get no regional part.
 pub fn builtin() -> &'static Table {
     static T: OnceLock<&'static Table> = OnceLock::new();
-    T.get_or_init(|| match parse_from(builtin_str(), Origin::Builtin, 0) {
+    T.get_or_init(|| match builtin_value().and_then(|v| parse_value(v, Origin::Builtin, 0)) {
         Ok((b, skipped)) => Box::leak(Box::new(Table::new(b, skipped))),
         Err(issues) => {
             tracing::error!("built-in local data pack rejected: {}", issues.first().map(|i| i.to_string()).unwrap_or_default());
@@ -276,16 +283,8 @@ pub fn builtin() -> &'static Table {
     })
 }
 
-static CURRENT: RwLock<Option<&'static Table>> = RwLock::new(None);
 static INSTALLS: AtomicUsize = AtomicUsize::new(0);
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
-
-// A test's own table in use: a test that installs or restores never changes
-// what the other tests (running at the same time) read.
-#[cfg(test)]
-thread_local! {
-    static TEST_CURRENT: std::cell::Cell<Option<&'static Table>> = const { std::cell::Cell::new(None) };
-}
 
 /// Where Bageo keeps its data (CALLS_DATA_DIR, as the rest of the agent).
 #[cfg(not(test))]
@@ -340,37 +339,26 @@ pub(crate) fn builtin_in_use() -> bool {
     std::ptr::eq(current(), builtin())
 }
 
+/// Publishes `t` for the next call ([crate::call_snap::publish]).
 fn set_current(t: &'static Table) {
-    #[cfg(test)]
-    {
-        TEST_CURRENT.with(|c| c.set(Some(t)));
-    }
-    #[cfg(not(test))]
-    {
-        *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(t);
-    }
+    crate::call_snap::publish(|s| s.regions = t);
 }
 
-/// The table calls use now: an installed bundle that is newer than the built-in
-/// one and passes every check, else the built-in one. Unit tests always get the
-/// built-in one, unless the test itself installed or restored one.
+/// The table to read now: the call's own inside a call, else the one the
+/// next call takes ([crate::call_snap::current]).
 pub fn current() -> &'static Table {
-    #[cfg(test)]
-    {
-        if let Some(t) = TEST_CURRENT.with(|c| c.get()) {
-            return t;
-        }
+    crate::call_snap::current().regions
+}
+
+/// The table the program starts with: an installed bundle that is newer than
+/// the built-in one and passes every check, else the built-in one. Unit tests
+/// start with the built-in one.
+pub(crate) fn first_table() -> &'static Table {
+    if cfg!(test) {
+        builtin()
+    } else {
+        load_installed(&data_dir(), builtin().version).unwrap_or_else(builtin)
     }
-    if let Some(t) = *CURRENT.read().unwrap_or_else(|e| e.into_inner()) {
-        return t;
-    }
-    let mut slot = CURRENT.write().unwrap_or_else(|e| e.into_inner());
-    if let Some(t) = *slot {
-        return t;
-    }
-    let t = if cfg!(test) { builtin() } else { load_installed(&data_dir(), builtin().version).unwrap_or_else(builtin) };
-    *slot = Some(t);
-    t
 }
 
 /// The bundle installed in dir (CALLS_DATA_DIR) when it is newer than version
@@ -477,7 +465,16 @@ fn install_counted(count: &AtomicUsize, dir: &Path, json: &[u8], in_use: u64) ->
 /// The built-in bundle's text, for tests that make variants of it.
 #[cfg(test)]
 pub(crate) fn builtin_json() -> &'static str {
-    builtin_str()
+    static S: OnceLock<String> = OnceLock::new();
+    S.get_or_init(|| serde_json::to_string(&builtin_value().expect("the built-in bundle reads from the data pack")).unwrap())
+}
+
+/// A table of a bundle's text read as the built-in one is (tests: the same
+/// bundle read the way 2.4 read its compiled-in file).
+#[cfg(test)]
+pub(crate) fn table_of(json: &str) -> &'static Table {
+    let (b, skipped) = parse_from(json, Origin::Builtin, 0).unwrap_or_else(|i| panic!("{}", i[0]));
+    Box::leak(Box::new(Table::new(b, skipped)))
 }
 
 /// Goes back to the built-in bundle: the installed one is deleted. When it
@@ -628,6 +625,38 @@ mod tests {
         let e = parse(&future).unwrap_err();
         assert!(e.iter().any(|i| i.detail.contains("later than tomorrow")), "{}", e[0]);
         assert!(parse_from(&future, Origin::Builtin, 0).is_ok());
+    }
+
+    /// An installed update and a restore reach the next call; a call going
+    /// on keeps the regions it started with.
+    #[test]
+    fn an_update_or_a_restore_changes_the_next_call_only() {
+        let dir = tmp();
+        let count = AtomicUsize::new(0);
+        let v0 = builtin().version;
+        let call = crate::call_snap::for_this_call();
+        let newer = builtin_with(|v| v["version"] = (v0 + 1).into());
+        set_current(install_counted(&count, &dir, newer.as_bytes(), v0).unwrap());
+        crate::call_snap::sync_scope(call.clone(), || assert_eq!(current().version, v0, "the call keeps its regions"));
+        assert_eq!(current().version, v0 + 1);
+        let updated = crate::call_snap::for_this_call();
+        assert!(std::ptr::eq(updated.regions, current()) && updated.generation > call.generation);
+        restore_in(&dir).unwrap();
+        crate::call_snap::sync_scope(updated, || assert_eq!(current().version, v0 + 1, "the call keeps its regions"));
+        assert!(builtin_in_use());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The built-in bundle read back from the data pack is the shipped file.
+    #[test]
+    fn the_builtin_bundle_is_the_shipped_file() {
+        let gz = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("data/packs/bageo-pack.json.gz")).unwrap();
+        let file = decode_bundle_bytes(&gz).unwrap();
+        let (a, skipped_a) = parse_from(&file, Origin::Builtin, 0).unwrap();
+        let (b, skipped_b) = builtin_value().and_then(|v| parse_value(v, Origin::Builtin, 0)).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(skipped_a, skipped_b);
+        assert_eq!(builtin().version, a.version);
     }
 
     #[test]

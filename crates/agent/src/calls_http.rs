@@ -1522,7 +1522,9 @@ async fn packs_regions(State(state): State<CallsState>, headers: HeaderMap, Quer
     if !token_ok(&state.settings, &headers, &query) {
         return unauthorized();
     }
-    let pack = crate::packs_store::current();
+    // One snapshot for the whole answer: an update installed meanwhile shows
+    // in the next one.
+    let pack = crate::call_snap::for_this_call().regions;
     let regions: Vec<Value> = pack
         .regions
         .values()

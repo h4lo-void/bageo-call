@@ -9,7 +9,8 @@
 //!
 //! Also builds the frozen data pack the program reads its word lists and
 //! prompt texts from (`bageo-core.vpk`, gzip-compressed into `OUT_DIR`) out of
-//! `data/words/<module>.json` and `data/prompts/<language>.json`, and
+//! `data/words/<module>.json` and `data/prompts/<language>.json` (and the
+//! region data and call wording of `data/packs`, `bageo_packs::vpk::call_data`), and
 //! `OUT_DIR/words.rs`: one reader per list, named and typed like the constant
 //! it replaces (`src/core_pack.rs`).
 
@@ -82,7 +83,10 @@ fn core_pack(dir: &Path, out_dir: &Path) {
     let decls: Vec<WordDecl<'_>> = lists.iter().map(|w| WordDecl { module: &w.module, name: &w.name, ty: &w.ty, value: &w.value }).collect();
     let code = words_rs(&decls, BUILTIN_WORD).unwrap_or_else(|e| panic!("{WORDS_REL}: {e}"));
     let prompts = vpk::load_prompts(&dir.join(PROMPTS_REL)).unwrap_or_else(|e| panic!("{PROMPTS_REL}: {e}"));
-    let pack = vpk::build_core(&lists, &prompts).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
+    let mut input = vpk::core_input(&lists, &prompts).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
+    // The region data and the other languages' call wording (data/packs).
+    vpk::call_data::add_tables(&mut input, &dir.join("data")).unwrap_or_else(|e| panic!("data: {e}"));
+    let pack = vpk::build(&input).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
     write_if_changed(&out_dir.join(format!("{}.gz", vpk::CORE_FILE)), &vpk::gzip(&pack));
     write_if_changed(&out_dir.join("words.rs"), code.as_bytes());
 

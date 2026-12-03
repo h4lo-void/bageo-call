@@ -3,9 +3,12 @@
 
 //! Translations for the languages outside the nine core ones: one file
 //! (bageo-locales.json.gz) built by bageo-packs from the public language
-//! folders. Bageo ships one (data/packs/bageo-locales.json.gz); a newer one
-//! downloaded by "Check for updates" is kept next to the local data pack in
-//! {CALLS_DATA_DIR}/packs/ and used once it reads back.
+//! folders. Bageo ships one: it is built into the program's data pack from
+//! data/packs/bageo-locales.json.gz ([crate::pack_docs]) and read back from
+//! there. A newer one downloaded by "Check for updates" is kept next to the
+//! local data pack in {CALLS_DATA_DIR}/packs/ and used once it reads back.
+//! The downloaded language packs (extras/lang-<code>.json.gz) are laid over
+//! it when a table is made.
 //!
 //! The file is read leniently ([bageo_packs::locales::sanitize_locales]): a
 //! key that breaks a rule is dropped on its own (that line reads English), a
@@ -20,9 +23,12 @@
 //!   in it. A missing key reads English. Right-to-left languages stay at
 //!   Notify while [RTL_CONSOLE] is off.
 //!
-//! Like the local data pack, a table in use is never freed (Box::leak): a call
-//! keeps its &'static phrases and prompts for its whole length, the next call
-//! reads the new table. Languages, closing words and tables are kept by what
+//! The table in use is part of the call data snapshot ([crate::call_snap]):
+//! installing the file or a language pack, removing a language pack, a
+//! restore and the start-up all publish one, the next call reads it and a
+//! call going on keeps its own. Like the local data pack, a table in use is
+//! never freed (Box::leak): a call keeps its &'static phrases and prompts for
+//! its whole length. Languages, closing words and tables are kept by what
 //! they were built from ([Built]): a rebuild after an install or a removal
 //! reuses every one that did not change, so a run keeps one copy of each
 //! translation it saw. What a run adds is capped ([MAX_NEW_BYTES]).
@@ -30,12 +36,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use bageo_packs::extras::{lang_file_name, parse_lang_file, ExtraLang, MAX_EXTRA_LANG_BYTES};
 use bageo_packs::locales::{
-    lrule, parse_locales_at, sanitize_locales, Closing, EnSource, EnText, English, Kind, LocFile, LocaleLang, Locales, Meta, Names, Speech,
-    MAX_LOCALES_BYTES, READY_PERCENT,
+    lrule, parse_locales_at, parse_locales_json_at, sanitize_locales, Closing, EnSource, EnText, English, Kind, LocFile, LocaleLang, Locales,
+    Meta, Names, Speech, MAX_LOCALES_BYTES, READY_PERCENT,
 };
 use bageo_packs::Issue;
 use serde_json::{json, Value};
@@ -44,9 +50,6 @@ use sha2::{Digest, Sha256};
 use crate::closing::ExtraWords;
 use crate::locale::{Ext, Lang, Phrases, Words};
 use crate::prompts::Pack;
-
-/// The translations compiled into Bageo.
-const BUILTIN: &[u8] = include_bytes!("../data/packs/bageo-locales.json.gz");
 
 /// Bageo's English notification text and its build-time slimmed validation
 /// metadata (notes stripped in build.rs).
@@ -423,7 +426,23 @@ fn keep(t: LocaleTable, spent: &AtomicUsize) -> &'static LocaleTable {
 /// [parse_from], from the last files read when this one is among them.
 fn parse_cached(gz: &[u8], origin: Origin, today: i64) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
     let day = if origin == Origin::Builtin { NO_DATE_LIMIT } else { today };
-    let key = digest(gz);
+    cached(digest(gz), day, || parse_from(gz, origin, today))
+}
+
+/// The built-in file as read and checked ([parse_json] of [builtin_json]),
+/// from the last files read when it is among them.
+fn parse_builtin() -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
+    let json = builtin_json()?;
+    cached(digest(json), NO_DATE_LIMIT, || parse_json(json, Origin::Builtin, 0))
+}
+
+/// What `read` reads for the file of `key` read on `day`: the last result
+/// when the file is among the last read ([KEEP_PARSED]).
+fn cached(
+    key: Key,
+    day: i64,
+    read: impl FnOnce() -> Result<(Locales, Vec<Issue>), Vec<Issue>>,
+) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
     {
         let mut b = built();
         if let Some(i) = b.parsed.iter().position(|(k, d, _)| *k == key && *d == day) {
@@ -433,7 +452,7 @@ fn parse_cached(gz: &[u8], origin: Origin, today: i64) -> Result<(Locales, Vec<I
             return Ok(out);
         }
     }
-    let read = parse_from(gz, origin, today)?;
+    let read = read()?;
     let mut b = built();
     b.parsed.retain(|(k, d, _)| !(*k == key && *d == day));
     if b.parsed.len() >= KEEP_PARSED {
@@ -535,10 +554,32 @@ pub fn parse(gz: &[u8]) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
 /// Same, with the file's origin and today (days since 1970-01-01).
 fn parse_from(gz: &[u8], origin: Origin, today: i64) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
     let today = if origin == Origin::Builtin { NO_DATE_LIMIT } else { today };
-    let mut loc = parse_locales_at(gz, MAX_LOCALES_BYTES, today)?;
+    sanitized(parse_locales_at(gz, MAX_LOCALES_BYTES, today)?)
+}
+
+/// Same, of the file's JSON already unpacked (the built-in one, read back
+/// from the data pack): the same checks after unpacking.
+fn parse_json(json: &[u8], origin: Origin, today: i64) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
+    let today = if origin == Origin::Builtin { NO_DATE_LIMIT } else { today };
+    sanitized(parse_locales_json_at(json, MAX_LOCALES_BYTES, today)?)
+}
+
+/// Every language read leniently; what was dropped.
+fn sanitized(mut loc: Locales) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
     let judge = |code: &str, c: &Closing, said: &str| crate::closing::judge(code, c, said);
     let dropped = sanitize_locales(&mut loc, english(), Some(&judge));
     Ok((loc, dropped))
+}
+
+/// The built-in file's JSON, read back from the program's data pack once.
+fn builtin_json() -> Result<&'static [u8], Vec<Issue>> {
+    static J: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
+    J.get_or_init(|| {
+        crate::pack_docs::doc(crate::core_pack::builtin(), crate::pack_docs::LOCALES)
+            .and_then(|v| serde_json::to_vec(&v).map_err(|e| e.to_string()))
+    })
+    .as_deref()
+    .map_err(|e| issue(lrule::FORMAT, format!("built-in data pack: {e}")))
 }
 
 fn table(gz: &[u8]) -> Result<LocaleTable, Vec<Issue>> {
@@ -554,7 +595,7 @@ fn issue(rule: &'static str, detail: impl Into<String>) -> Vec<Issue> {
 /// tests) leaves an empty table: only the core languages are offered.
 pub fn builtin() -> &'static LocaleTable {
     static T: OnceLock<&'static LocaleTable> = OnceLock::new();
-    T.get_or_init(|| match parse_cached(BUILTIN, Origin::Builtin, 0) {
+    T.get_or_init(|| match parse_builtin() {
         Ok((loc, dropped)) => keep(LocaleTable::new(loc, &dropped), &AtomicUsize::new(0)),
         Err(issues) => {
             tracing::error!("built-in translations rejected: {}", issues.first().map(|i| i.to_string()).unwrap_or_default());
@@ -563,16 +604,9 @@ pub fn builtin() -> &'static LocaleTable {
     })
 }
 
-static CURRENT: RwLock<Option<&'static LocaleTable>> = RwLock::new(None);
 /// Bytes this run added to what it keeps ([MAX_NEW_BYTES]).
 static NEW_BYTES: AtomicUsize = AtomicUsize::new(0);
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
-
-// A test's own table: installing in one test never changes what the others read.
-#[cfg(test)]
-thread_local! {
-    static TEST_CURRENT: std::cell::Cell<Option<&'static LocaleTable>> = const { std::cell::Cell::new(None) };
-}
 
 /// The folder the installed file and its download are kept in (the local data
 /// pack's folder).
@@ -626,46 +660,28 @@ pub(crate) fn builtin_in_use() -> bool {
     std::ptr::eq(current(), builtin())
 }
 
+/// Publishes `t` for the next call ([crate::call_snap::publish]).
 fn set_current(t: &'static LocaleTable) {
-    #[cfg(test)]
-    {
-        TEST_CURRENT.with(|c| c.set(Some(t)));
-    }
-    #[cfg(not(test))]
-    {
-        *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(t);
-    }
+    crate::call_snap::publish(|s| s.locales = Arc::new(crate::call_snap::LocaleSet { table: t }));
 }
 
-/// The table calls use now: an installed file newer than the built-in one
-/// that reads back, else the built-in one. Unit tests get the built-in one
-/// unless the test itself installed, restored or chose one.
+/// The table to read now: the call's own inside a call, else the one the
+/// next call takes ([crate::call_snap::current]).
 pub fn current() -> &'static LocaleTable {
-    #[cfg(test)]
-    {
-        if let Some(t) = TEST_CURRENT.with(|c| c.get()) {
-            return t;
-        }
-    }
-    if let Some(t) = *CURRENT.read().unwrap_or_else(|e| e.into_inner()) {
-        return t;
-    }
-    let mut slot = CURRENT.write().unwrap_or_else(|e| e.into_inner());
-    if let Some(t) = *slot {
-        return t;
-    }
-    let t = first_table();
-    *slot = Some(t);
-    t
+    crate::call_snap::current().locales.table
 }
 
+/// The table the program starts with (the start-up's merge): an installed
+/// file newer than the built-in one that reads back, else the built-in one,
+/// with the language packs installed laid over it. Unit tests start with the
+/// built-in one.
 #[cfg(not(test))]
-fn first_table() -> &'static LocaleTable {
+pub(crate) fn first_table() -> &'static LocaleTable {
     load_installed(&installed_dir(), builtin().version).unwrap_or_else(builtin)
 }
 
 #[cfg(test)]
-fn first_table() -> &'static LocaleTable {
+pub(crate) fn first_table() -> &'static LocaleTable {
     builtin()
 }
 
@@ -797,7 +813,7 @@ fn load_installed_counted(packs: &Path, version: u64, spent: &AtomicUsize) -> Op
     }
     let (loc, dropped) = match base {
         Some(pair) => pair,
-        None => parse_cached(BUILTIN, Origin::Builtin, 0).ok()?,
+        None => parse_builtin().ok()?,
     };
     Some(keep(LocaleTable::from_base_and_extras(loc, &dropped, extras, spent), spent))
 }
@@ -1163,6 +1179,12 @@ pub(crate) mod testing {
         bageo_packs::locales::pack_locales(&loc).unwrap()
     }
 
+    /// The built-in translations, read back from the data pack and packed as
+    /// a download is.
+    pub(crate) fn builtin_gz() -> Vec<u8> {
+        pack(&serde_json::from_slice(builtin_json().unwrap()).unwrap())
+    }
+
     /// The test translations, packed, at version (edit changes them first).
     pub(crate) fn gz(version: u64, edit: impl FnOnce(&mut Value)) -> Vec<u8> {
         let mut v = value(version);
@@ -1246,7 +1268,7 @@ mod tests {
 
     #[test]
     fn the_shipped_translations_carry_seventy_call_only_languages() {
-        let (loc, dropped) = parse_from(BUILTIN, Origin::Builtin, 0).unwrap_or_else(|i| panic!("{}", i[0]));
+        let (loc, dropped) = parse_from(&testing::builtin_gz(), Origin::Builtin, 0).unwrap_or_else(|i| panic!("{}", i[0]));
         assert!(shipped_version_ok(loc.version), "{}", loc.version);
         assert_eq!(loc.version, builtin().version);
         // Built from the same bageo-packs release as the built-in data pack: not an older translations file left behind.
@@ -1307,10 +1329,12 @@ mod tests {
     #[test]
     fn a_clock_that_is_behind_keeps_the_builtin_translations_and_refuses_later_downloads() {
         // Today is 1970-01-01: the built-in file is still read...
-        assert!(parse_from(BUILTIN, Origin::Builtin, 0).is_ok());
+        let shipped = testing::builtin_gz();
+        assert!(parse_from(&shipped, Origin::Builtin, 0).is_ok());
+        assert!(parse_json(builtin_json().unwrap(), Origin::Builtin, 0).is_ok());
         assert_eq!(builtin().langs().count(), 70);
         // ...and the same bytes as a download are refused for their date.
-        let e = parse_from(BUILTIN, Origin::Downloaded, 0).unwrap_err();
+        let e = parse_from(&shipped, Origin::Downloaded, 0).unwrap_err();
         assert!(e.iter().any(|i| i.detail.contains("later than tomorrow")), "{}", e[0]);
         // With the real clock a download dated in the future is refused too.
         let future = gz(2999010101, |_| {});
@@ -1809,6 +1833,112 @@ mod tests {
                 assert!(slim_m.place.is_empty() && slim_m.who.is_empty(), "{label}: translator notes leaked for {k}");
             }
         }
+    }
+
+    /// A language pack (`lang-<code>.json.gz`) of `e` with made-up
+    /// notifications and console text in the language's own name.
+    fn pack_of_lang(e: Ext, names: &Names, status: &str, version: u64, with_console: bool) -> Vec<u8> {
+        use flate2::{write::GzEncoder, Compression};
+        use std::io::Write as _;
+        let word = names.native.as_str();
+        let mut obj = json!({
+            "format": bageo_packs::extras::EXTRAS_FORMAT, "code": e.code(), "version": version,
+            "built_at": "2026-12-03T08:00:00Z", "source_commit": "test",
+            "names": names, "status": status, "notify": testing::notify(word, &[]),
+        });
+        if with_console {
+            obj["console"] = testing::console(word);
+        }
+        let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+        enc.write_all(&serde_json::to_vec(&obj).unwrap()).unwrap();
+        enc.finish().unwrap()
+    }
+
+    /// What a language of a table comes to: its stage, review, the keys that
+    /// fell back to English, its call wording and its closing.
+    fn view(l: &ExtLocale) -> Value {
+        use crate::core_pack::export::ToWord as _;
+        json!({
+            "names": l.names, "status": l.status, "stage": l.stage.code(), "reviewed": l.reviewed(),
+            "dropped": l.dropped, "downloaded": l.downloaded, "extra_version": l.extra_version,
+            "zh": [l.zh_tw, l.zh_cn], "phrases": l.phrases.as_ref().map(|p| p.to_word()), "words": l.words.is_some(),
+            "console": l.console, "desktop": l.desktop, "art": l.art,
+            "ai_farewells": l.ai_farewells, "verified": l.verified,
+        })
+    }
+
+    /// The built-in translations read back from the data pack are the shipped
+    /// file read the way 2.4 read it, and merge with language packs into the
+    /// same 70 languages: stage, review, English fallbacks, call wording and
+    /// closing words, language by language.
+    #[test]
+    fn the_translations_of_the_data_pack_merge_with_language_packs_as_the_file_did() {
+        let file = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("data/packs").join(FILE_NAME)).unwrap();
+        let (old_loc, old_dropped) = parse_from(&file, Origin::Builtin, 0).unwrap_or_else(|i| panic!("{}", i[0]));
+        let (new_loc, new_dropped) = parse_builtin().unwrap_or_else(|i| panic!("{}", i[0]));
+        assert_eq!(old_loc, new_loc);
+        let shown = |d: &[Issue]| d.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+        assert_eq!(shown(&old_dropped), shown(&new_dropped));
+        // Half the languages get a language pack (a quarter of all of them
+        // reviewed by a native speaker); the rest stay call-only.
+        let dir = tmp();
+        let extras = extras_dir(&dir);
+        std::fs::create_dir_all(&extras).unwrap();
+        let mut packed = 0;
+        for (i, (e, l)) in builtin().langs().enumerate() {
+            if i % 2 == 0 {
+                let status = if i % 4 == 0 { REVIEWED } else { "ai_checked" };
+                std::fs::write(extras.join(lang_file_name(e.code())), pack_of_lang(e, &l.names, status, 2026120301, i % 8 == 0)).unwrap();
+                packed += 1;
+            }
+        }
+        let spent = AtomicUsize::new(0);
+        let read = load_extra_langs(&extras);
+        let old = LocaleTable::from_base_and_extras(old_loc, &old_dropped, read.clone(), &spent);
+        let new = LocaleTable::from_base_and_extras(new_loc, &new_dropped, read, &spent);
+        assert_eq!(new.langs().count(), 70);
+        assert_eq!(new.langs().filter(|(_, l)| l.downloaded).count(), packed);
+        assert!(new.langs().any(|(_, l)| l.stage == Stage::Console) && new.langs().any(|(_, l)| l.stage == Stage::Call));
+        assert!(new.langs().any(|(_, l)| l.reviewed()));
+        assert_eq!(old.langs().count(), new.langs().count());
+        for ((e, a), (f, b)) in old.langs().zip(new.langs()) {
+            assert_eq!(e, f);
+            assert_eq!(view(a), view(b), "{}", e.code());
+            assert_eq!(a.words.is_some(), b.words.is_some(), "{}", e.code());
+        }
+        assert_eq!(old.version, new.version);
+        assert_eq!(old.ai_farewells, new.ai_farewells);
+        assert!(std::ptr::eq(old.closing, new.closing), "the same closing words");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Installing, removing and restoring change what the next call reads; a
+    /// call going on keeps its own. A restore keeps the language packs.
+    #[test]
+    fn language_packs_change_the_next_call_only() {
+        let it = ext("it");
+        let extras = extras_root();
+        std::fs::create_dir_all(&extras).unwrap();
+        let names = builtin().get(it).unwrap().names.clone();
+        let call = crate::call_snap::for_this_call();
+        assert_eq!(call.locales.table.stage(it), Stage::Call);
+        let staged = extra_incoming_path(&extras);
+        std::fs::write(&staged, pack_of_lang(it, &names, "ai_checked", 2026120301, true)).unwrap();
+        assert_eq!(install_extra_lang(&staged, it, Some(2026120301)).unwrap(), 2026120301);
+        crate::call_snap::sync_scope(call.clone(), || assert_eq!(current().stage(it), Stage::Call, "the call keeps its wording"));
+        assert_eq!(current().stage(it), Stage::Console, "the next call has the language pack");
+        let installed = crate::call_snap::for_this_call();
+        assert!(installed.generation > call.generation);
+
+        restore_builtin().unwrap();
+        assert_eq!(current().stage(it), Stage::Console, "a restore keeps the language packs");
+        assert!(!builtin_in_use());
+
+        assert!(remove_extra_lang(it).unwrap());
+        crate::call_snap::sync_scope(installed, || assert_eq!(current().stage(it), Stage::Console, "the call keeps its wording"));
+        assert_eq!(current().stage(it), Stage::Call);
+        assert!(builtin_in_use());
+        let _ = std::fs::remove_dir_all(crate::packs_store::data_dir());
     }
 }
 

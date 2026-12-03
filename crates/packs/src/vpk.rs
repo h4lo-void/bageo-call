@@ -24,8 +24,15 @@
 //!   `crates/agent/data/prompts/<language>.json` ([load_prompts]), read by
 //!   [crate::prompts::parse_book_file].
 //!
-//! More tables (call_locale, regions, places, bubbles, scam_*, opencc) are
-//! added as [PackInput] tables by the steps that move them.
+//! - The region data and the call wording of the other languages
+//!   ([call_data]: `regions`, `places`, `bubbles`, `countries`, `call_locale`,
+//!   ... and their heads in `heads`), from the agent's `data/packs`.
+//!
+//! More tables (scam_*, opencc) are added as [PackInput] tables by the steps
+//! that move them: the built-in pack is [core_input] with each step's tables
+//! added, then [build].
+
+pub mod call_data;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -370,13 +377,21 @@ pub fn build_words(words: &[WordList]) -> Result<Vec<u8>, String> {
     build(&input)
 }
 
-/// The built-in pack (bageo-core.vpk): the `words` table of `words` and the
-/// `prompts` table of `prompts`.
+/// A pack of the `words` table of `words` and the `prompts` table of
+/// `prompts` only.
 pub fn build_core(words: &[WordList], prompts: &[PromptRow]) -> Result<Vec<u8>, String> {
+    build(&core_input(words, prompts)?)
+}
+
+/// What the built-in pack (bageo-core.vpk) starts from: the `words` table of
+/// `words` and the `prompts` table of `prompts`. The agent's build script
+/// and `packs build-vpk` add the other tables to it ([call_data::add_tables])
+/// and [build] it.
+pub fn core_input(words: &[WordList], prompts: &[PromptRow]) -> Result<PackInput, String> {
     let mut input = PackInput::new();
     input.add_table(WORDS_TABLE, words_rows(words))?;
     input.add_table(PROMPTS_TABLE, prompts_rows(prompts))?;
-    build(&input)
+    Ok(input)
 }
 
 /// `bytes` gzip-compressed, the same way every time (no file name or time in
