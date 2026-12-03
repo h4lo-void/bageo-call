@@ -4,8 +4,10 @@
 //! The data pack built into the program (`bageo-core.vpk`, cretula's frozen
 //! format): the call data the code reads instead of holding it as constants.
 //!
-//! - `build.rs` builds it from `data/words/<module>.json` with
-//!   `bageo_packs::vpk` and puts it gzip-compressed into the program. It is
+//! - `build.rs` builds it from `data/words/<module>.json` and
+//!   `data/prompts/<language>.json` (table `prompts`, read by
+//!   [crate::prompt_book]) with `bageo_packs::vpk` and puts it
+//!   gzip-compressed into the program. It is
 //!   unpacked and opened once, with every record checked ([BUILTIN]); a pack
 //!   that does not open stops the program at start-up (and the tests below
 //!   stop a build that would ship one).
@@ -51,6 +53,9 @@ const BUILTIN_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bageo-core.v
 const MAX_PACK_BYTES: u64 = 64 * 1024 * 1024;
 /// The table of word lists (`bageo_packs::vpk::WORDS_TABLE`).
 const WORDS_TABLE: &str = "words";
+/// The table of prompt texts (`bageo_packs::vpk::PROMPTS_TABLE`), read by
+/// [crate::prompt_book].
+pub(crate) const PROMPTS_TABLE: &str = "prompts";
 
 /// The built-in pack, opened on first use with every record checked.
 pub(crate) static BUILTIN: LazyLock<Frozen> =

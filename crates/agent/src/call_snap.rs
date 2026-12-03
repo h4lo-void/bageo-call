@@ -21,11 +21,21 @@
 //! built-in pack directly ([crate::core_pack]): they never change while the
 //! program runs.
 //!
+//! Code that has the call's snapshot in hand reads with it (`Text::in_`).
+//! Code that does not (most of the prompt building) reads [current]: the
+//! snapshot of the call it runs for, set around the call's work with [scope]
+//! (a task) or [sync_scope] (a stretch of plain code), else the one published
+//! last. A task a call's code starts is spawned with [spawn_in_scope] so it
+//! keeps the call's snapshot; one spawned with plain `tokio::spawn` reads the
+//! one published last.
+//!
 //! The readers move onto the snapshot step by step (prompts, scam data,
 //! regions and call wording); a function that reads data then takes a
 //! `&CallSnap`. Until a part has moved, its field here is empty and the
 //! modules still read their own tables.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, LazyLock, RwLock};
 
 use cretula::frozen::pack::Frozen;
@@ -39,6 +49,9 @@ pub(crate) struct CallSnap {
     /// The downloaded pack (bageo-update.vpk) when one is installed: its
     /// tables newer than the built-in ones are read instead.
     pub(crate) update: Option<Arc<Frozen>>,
+    /// The downloaded prompt texts laid over the built-in ones
+    /// ([crate::prompt_book]); empty when the built-in texts are in use.
+    pub(crate) prompts: Arc<crate::prompt_book::Overrides>,
     /// Scam types, keywords, country cards, number rules and the owner's own
     /// scam words.
     pub(crate) scams: Arc<ScamSet>,
@@ -64,6 +77,7 @@ impl CallSnap {
         Self {
             builtin: crate::core_pack::builtin(),
             update: None,
+            prompts: crate::prompt_book::first_overrides(),
             scams: Arc::default(),
             locales: Arc::default(),
             generation: 0,
@@ -73,22 +87,78 @@ impl CallSnap {
 
 static PUBLISHED: LazyLock<RwLock<Arc<CallSnap>>> = LazyLock::new(|| RwLock::new(Arc::new(CallSnap::first())));
 
+#[cfg(test)]
+thread_local! {
+    /// Tests publish for their own thread only, so tests running side by side
+    /// do not read each other's data.
+    static TEST_PUBLISHED: std::cell::RefCell<Option<Arc<CallSnap>>> = const { std::cell::RefCell::new(None) };
+}
+
+tokio::task_local! {
+    /// The snapshot of the call the code runs for ([scope], [sync_scope]).
+    static IN_CALL: Arc<CallSnap>;
+}
+
 /// The snapshot a call (or an operation) starting now uses to its end.
 pub(crate) fn for_this_call() -> Arc<CallSnap> {
+    #[cfg(test)]
+    {
+        if let Some(s) = TEST_PUBLISHED.with(|t| t.borrow().clone()) {
+            return s;
+        }
+    }
     PUBLISHED.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The snapshot to read now: the call's, inside [scope] or [sync_scope];
+/// else the one a call starting now would take.
+pub(crate) fn current() -> Arc<CallSnap> {
+    IN_CALL.try_with(Arc::clone).unwrap_or_else(|_| for_this_call())
+}
+
+/// `fut` reads `snap` ([current]) to its end, whatever is published meanwhile.
+/// It is boxed: a call's task is a large future, and the scope around it is
+/// compiled once per output type, not once per task.
+pub(crate) fn scope<'a, T: 'a>(snap: Arc<CallSnap>, fut: impl Future<Output = T> + Send + 'a) -> impl Future<Output = T> + Send + 'a {
+    let fut: Pin<Box<dyn Future<Output = T> + Send + 'a>> = Box::pin(fut);
+    IN_CALL.scope(snap, fut)
+}
+
+/// `tokio::spawn` for work of a call: the task reads the snapshot the code
+/// spawning it reads ([current]), so a task a call starts keeps the call's
+/// data. Outside a call it is the one published last, as with `tokio::spawn`.
+pub(crate) fn spawn_in_scope<T: Send + 'static>(fut: impl Future<Output = T> + Send + 'static) -> tokio::task::JoinHandle<T> {
+    tokio::spawn(scope(current(), fut))
+}
+
+/// `f` reads `snap` ([current]).
+pub(crate) fn sync_scope<R>(snap: Arc<CallSnap>, f: impl FnOnce() -> R) -> R {
+    IN_CALL.sync_scope(snap, f)
 }
 
 /// Publishes a new snapshot: the one in use with `change` applied. Calls
 /// already going on keep theirs; the next call takes this one.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn publish(change: impl FnOnce(&mut CallSnap)) -> Arc<CallSnap> {
-    let mut published = PUBLISHED.write().unwrap_or_else(|e| e.into_inner());
-    let mut next = CallSnap::clone(&published);
-    change(&mut next);
-    next.generation = published.generation + 1;
-    let next = Arc::new(next);
-    *published = next.clone();
-    next
+    #[cfg(test)]
+    {
+        let published = for_this_call();
+        let mut next = CallSnap::clone(&published);
+        change(&mut next);
+        next.generation = published.generation + 1;
+        let next = Arc::new(next);
+        TEST_PUBLISHED.with(|t| *t.borrow_mut() = Some(next.clone()));
+        next
+    }
+    #[cfg(not(test))]
+    {
+        let mut published = PUBLISHED.write().unwrap_or_else(|e| e.into_inner());
+        let mut next = CallSnap::clone(&published);
+        change(&mut next);
+        next.generation = published.generation + 1;
+        let next = Arc::new(next);
+        *published = next.clone();
+        next
+    }
 }
 
 #[cfg(test)]
@@ -106,5 +176,50 @@ mod tests {
         assert!(for_this_call().generation >= next.generation);
         // The call still reads what it started with.
         assert!(Arc::ptr_eq(&call.scams, &call.clone().scams));
+    }
+
+    #[test]
+    fn code_in_a_calls_scope_reads_that_calls_snapshot() {
+        let call = for_this_call();
+        let next = publish(|_| {});
+        assert!(Arc::ptr_eq(&current(), &next), "outside any call: the one published last");
+        let inner = sync_scope(call.clone(), || {
+            publish(|_| {});
+            current()
+        });
+        assert!(Arc::ptr_eq(&inner, &call));
+        assert!(current().generation > next.generation);
+    }
+
+    #[tokio::test]
+    async fn a_calls_task_reads_its_snapshot_across_awaits() {
+        let call = for_this_call();
+        let seen = scope(call.clone(), async {
+            let before = current();
+            tokio::task::yield_now().await;
+            publish(|_| {});
+            tokio::task::yield_now().await;
+            (before, current())
+        })
+        .await;
+        assert!(Arc::ptr_eq(&seen.0, &call) && Arc::ptr_eq(&seen.1, &call));
+        assert!(current().generation > call.generation);
+    }
+
+    #[tokio::test]
+    async fn a_task_a_call_spawns_keeps_the_calls_snapshot() {
+        let call = for_this_call();
+        let (kept, plain) = scope(call.clone(), async {
+            publish(|_| {});
+            let kept = spawn_in_scope(async { current() }).await.unwrap();
+            let plain = tokio::spawn(async { current() }).await.unwrap();
+            (kept, plain)
+        })
+        .await;
+        assert!(Arc::ptr_eq(&kept, &call));
+        assert!(plain.generation > call.generation, "plain tokio::spawn reads the one published last");
+        // Outside a call: the one published last, as tokio::spawn.
+        let outside = spawn_in_scope(async { current() }).await.unwrap();
+        assert!(Arc::ptr_eq(&outside, &for_this_call()));
     }
 }

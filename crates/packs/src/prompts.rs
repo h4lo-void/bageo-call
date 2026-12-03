@@ -5,8 +5,10 @@
 //! text must pass, and the download that carries changed texts
 //! (bageo-prompts.json.gz).
 //!
-//! - The built-in texts are the files in crates/agent/data/prompts, compiled
-//!   in here ([builtin_book]); Bageo reads them through this module only.
+//! - The built-in texts are the files in crates/agent/data/prompts. The agent
+//!   reads them from its data pack (built from these files with
+//!   [parse_book_file]); the tool has them compiled in here (`builtin_book`,
+//!   feature `builtin-prompts`, on by default, off in the agent).
 //!   A file is {"format": 1, "lang": "<language>", "locked": [<key>, ...],
 //!   "texts": {"<key>": <text>}}, a text being a string or a list of lines
 //!   (joined with a line break). "locked" may be left out.
@@ -18,14 +20,17 @@
 //!   ends, a bounded length, and no control, replacement or bidirectional
 //!   characters. Bageo uses the texts that pass and keeps its own for the rest.
 //! - In bageo-packs the changed texts are prompts/<language>.json, in the same
-//!   file format; [load_prompt_changes] checks them all, [build_prompts_at]
-//!   makes the download.
+//!   file format; `load_prompt_changes` checks them all, `build_prompts_at`
+//!   makes the download (feature `builtin-prompts`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+#[cfg(feature = "builtin-prompts")]
 use std::fs;
 use std::io::{Read, Write};
+#[cfg(feature = "builtin-prompts")]
 use std::path::Path;
+#[cfg(feature = "builtin-prompts")]
 use std::sync::OnceLock;
 
 use flate2::bufread::GzDecoder;
@@ -36,6 +41,7 @@ use serde_json::Value;
 
 use crate::check::{plain_file_name, push, valid_commit, valid_min_bageo};
 use crate::scams::valid_version;
+#[cfg(feature = "builtin-prompts")]
 use crate::source::sorted_paths;
 use crate::util::{is_sha256_hex, now_days, sha256_hex, valid_rfc3339_utc};
 use crate::{rule, Index, Issue, LocalesRef};
@@ -53,6 +59,7 @@ pub const BOOK_FORMAT: u64 = 1;
 const INDEX_FILE: &str = "bageo-pack-index.json";
 
 /// The built-in files, by the language their words are written in.
+#[cfg(feature = "builtin-prompts")]
 pub const BUILTIN_FILES: &[(&str, &str)] = &[
     ("de", include_str!("../../agent/data/prompts/de.json")),
     ("en", include_str!("../../agent/data/prompts/en.json")),
@@ -128,7 +135,7 @@ pub fn parse_book_file(lang: &str, json: &str) -> Result<BookFile, String> {
 
 /// The built-in texts, by language; a file that does not read is left out
 /// and named in errors (the tests keep that from shipping).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub struct BuiltinBook {
     pub langs: BTreeMap<String, BookFile>,
     pub errors: Vec<String>,
@@ -161,6 +168,7 @@ impl BuiltinBook {
 }
 
 /// The texts this build carries.
+#[cfg(feature = "builtin-prompts")]
 pub fn builtin_book() -> &'static BuiltinBook {
     static BOOK: OnceLock<BuiltinBook> = OnceLock::new();
     BOOK.get_or_init(|| {
@@ -420,6 +428,7 @@ pub type PromptChanges = BTreeMap<String, BTreeMap<String, String>>;
 /// the built-in one: a key Bageo does not have, a change to a locked text or
 /// a text that fails [check_text] is an issue. Texts equal to the built-in
 /// ones are left out. Ok(None): dir has no prompts folder.
+#[cfg(feature = "builtin-prompts")]
 pub fn load_prompt_changes(dir: &Path) -> Result<Option<PromptChanges>, Vec<Issue>> {
     let folder = dir.join("prompts");
     if !folder.is_dir() {
@@ -484,6 +493,7 @@ pub fn load_prompt_changes(dir: &Path) -> Result<Option<PromptChanges>, Vec<Issu
 }
 
 /// The download for dir's prompts folder (Ok(None): there is none).
+#[cfg(feature = "builtin-prompts")]
 pub fn build_prompts_at(dir: &Path, version: u64, commit: &str, built_at: &str) -> Result<Option<PromptsPack>, Vec<Issue>> {
     let mut issues = Vec::new();
     if !valid_version(version, now_days()) {

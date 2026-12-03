@@ -19,8 +19,14 @@ path = "src/lib.rs"
 [[bin]]
 name = "packs"
 path = "src/main.rs"
+required-features = ["builtin-prompts"]
 
 [features]
+default = ["builtin-prompts"]
+# The agent's prompt files compiled in (`prompts::builtin_book`), for the tool
+# that checks and builds the prompts download. The agent reads its prompts
+# from its data pack and leaves this off, so the program holds one copy.
+builtin-prompts = []
 # The frozen data pack builder (`vpk` module, `packs build-vpk`). Off by default:
 # the agent turns it on for its build script only, never for the program.
 vpk = ["dep:cretula"]

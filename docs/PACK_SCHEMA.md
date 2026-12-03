@@ -16,12 +16,13 @@ reads them.
 ## How it is built
 
 - One function builds both: `bageo_packs::vpk` (crate `bageo-packs`, feature `vpk`), called by the
-  agent's `build.rs` and by `packs build-vpk --words <folder> --out <file>`.
+  agent's `build.rs` and by `packs build-vpk --words <folder> --prompts <folder> --out <file>`.
 - cretula's plain build only: no proof section, nothing compressed, no cold blocks, no bundles,
   two-letter tables, digit tries, pools or groups. The same input always gives the same bytes (CI
   builds the pack twice in two clean folders and compares SHA-256).
-- Only `crates/agent/data/words/<module>.json` files are read (`<module>`: lower-case letters, digits
-  and `_`); nothing else in the repository or on the machine.
+- Only `crates/agent/data/words/<module>.json` files (`<module>`: lower-case letters, digits and `_`)
+  and `crates/agent/data/prompts/<language>.json` files (`<language>`: `en`, `zh-TW`, ...) are read;
+  nothing else in the repository or on the machine.
 - The program uses cretula with the `frozen` feature only; `build` is used by the build script.
 - At start-up the program unpacks the built-in pack once and opens it with the full check
   (`OpenCheck::Full`). A pack that does not open stops the start; the agent's tests open it and read
@@ -123,13 +124,36 @@ The worked example is `core_pack::tests::shapes` (`Cue`, `Side`) with the lists 
 P1 groups is done once (see the type table in the inventory); `locale::Lang`, used by lists of groups ③
 ④ ⑤, already has both (a language is its code, `zh-TW`, `it`).
 
+### `prompts`
+
+One row per prompt text: the words the models are told (`crates/agent/src/prompt_book.rs`).
+
+| Field | Type | Meaning |
+|---|---|---|
+| (row id) | text | `<language>/<key>`: the language the words are written in and the text's key, e.g. `zh-TW/kick_open_abroad` |
+| `text` | text | The text; a text written as a list of lines is its lines joined with a line break |
+| `locked` | true / false | A rule of the product: only a new Bageo changes it, never a download |
+
+- Source files `crates/agent/data/prompts/<language>.json`, the prompt book's own format
+  (`{"format": 1, "lang": ..., "locked": [...], "texts": {...}}`, read by
+  `bageo_packs::prompts::parse_book_file`). They stay the source; the pack is built from them.
+- The program reads a text by its id each time (no row number is kept): the download's text when one
+  is installed and may take its place (not locked, same `{placeholders}`, passes `check_text`), else
+  the built-in one. A download's texts are published as a new snapshot of the call data: the next
+  call reads them, a call going on keeps its own.
+- The download is still `bageo-prompts.json.gz` (unchanged); it moves into `bageo-update.vpk` later.
+- The digest the prompt book's version is checked against (`BUILTIN_DIGEST`) is computed from this
+  table read back from the built-in pack, with the same algorithm as before (language, key, locked
+  mark, text).
+- The program does not hold the source files themselves any more: `bageo-packs` compiles them in only
+  with its `builtin-prompts` feature (the `packs` tool's), which the agent leaves off.
+
 ### Planned tables
 
 Added by the steps that move the rest of the call data; the field names are fixed when each moves.
 
 | Table | Row id | Fields |
 |---|---|---|
-| `prompts` | `<language>/<key>` | `text`, `locked` |
 | `call_locale` | language | the call wording of one language (greetings, closings, status words, names) |
 | `regions`, `places`, `bubbles` | region / place / bubble code | the fields of the bageo-packs sources |
 | `scam_*` | per scam table | every field in use today, with `seq` (the original order) |

@@ -18,9 +18,14 @@
 //!   `value` (the list: the same structure, order, repeats and text as in the
 //!   code). The source is `crates/agent/data/words/<module>.json`
 //!   ([load_words]).
+//! - `prompts`: one row per prompt text, id `<language>/<key>`, fields `text`
+//!   (the text, its lines joined with a line break) and `locked` (only a new
+//!   Bageo changes it, never a download). The source is
+//!   `crates/agent/data/prompts/<language>.json` ([load_prompts]), read by
+//!   [crate::prompts::parse_book_file].
 //!
-//! More tables (prompts, call_locale, regions, places, bubbles, scam_*,
-//! opencc) are added as [PackInput] tables by the steps that move them.
+//! More tables (call_locale, regions, places, bubbles, scam_*, opencc) are
+//! added as [PackInput] tables by the steps that move them.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -37,6 +42,8 @@ use serde_json::Value as Json;
 
 /// The table of word lists.
 pub const WORDS_TABLE: &str = "words";
+/// The table of prompt texts.
+pub const PROMPTS_TABLE: &str = "prompts";
 /// The built-in pack's file name.
 pub const CORE_FILE: &str = "bageo-core.vpk";
 /// The one partition every row is in (there are no cold blocks).
@@ -194,6 +201,84 @@ pub fn words_rows(words: &[WordList]) -> Vec<Row> {
         .collect()
 }
 
+/// One prompt text of `data/prompts/<language>.json`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PromptRow {
+    pub lang: String,
+    pub key: String,
+    /// The text, its lines joined with a line break.
+    pub text: String,
+    pub locked: bool,
+}
+
+impl PromptRow {
+    /// Its row id in the `prompts` table.
+    pub fn id(&self) -> String {
+        format!("{}/{}", self.lang, self.key)
+    }
+}
+
+/// A prompt file's language: `en`, `zh-TW` (letters, digits and `-`, a
+/// lower-case letter first).
+fn is_lang_name(s: &str) -> bool {
+    s.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !s.ends_with('-')
+        && s.len() <= 16
+}
+
+/// The prompt files in `dir`: `<language>.json` directly in it, by name. Any
+/// other file or folder there is left alone (not read).
+pub fn prompt_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let rd = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut out = Vec::new();
+    for entry in rd {
+        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(lang) = name.strip_suffix(".json") else { continue };
+        if !is_lang_name(lang) {
+            continue;
+        }
+        let ft = entry.file_type().map_err(|e| format!("{name}: {e}"))?;
+        if ft.is_file() {
+            out.push(entry.path());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Every prompt text in `dir` ([prompt_files]), each file read by
+/// [crate::prompts::parse_book_file]: languages in file name order, keys in
+/// name order within a language.
+pub fn load_prompts(dir: &Path) -> Result<Vec<PromptRow>, String> {
+    let mut out = Vec::new();
+    for path in prompt_files(dir)? {
+        let shown = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        let len = fs::metadata(&path).map_err(|e| format!("{shown}: {e}"))?.len();
+        if len > MAX_WORDS_FILE_BYTES {
+            return Err(format!("{shown}: {len} bytes, more than {MAX_WORDS_FILE_BYTES}"));
+        }
+        let text = fs::read_to_string(&path).map_err(|e| format!("{shown}: {e}"))?;
+        let lang = shown.trim_end_matches(".json");
+        let file = crate::prompts::parse_book_file(lang, &text).map_err(|e| format!("{shown}: {e}"))?;
+        for (key, text) in file.texts {
+            let locked = file.locked.contains(&key);
+            out.push(PromptRow { lang: lang.to_string(), key, text, locked });
+        }
+    }
+    Ok(out)
+}
+
+/// The `prompts` table's rows for `prompts`.
+pub fn prompts_rows(prompts: &[PromptRow]) -> Vec<Row> {
+    prompts
+        .iter()
+        .map(|p| Row { id: p.id(), fields: vec![("text".to_string(), Json::String(p.text.clone())), ("locked".to_string(), Json::Bool(p.locked))] })
+        .collect()
+}
+
 /// The build settings: plain and reproducible (the same input always gives
 /// the same bytes).
 pub fn profile() -> FreezeProfile {
@@ -282,6 +367,15 @@ pub fn build(input: &PackInput) -> Result<Vec<u8>, String> {
 pub fn build_words(words: &[WordList]) -> Result<Vec<u8>, String> {
     let mut input = PackInput::new();
     input.add_table(WORDS_TABLE, words_rows(words))?;
+    build(&input)
+}
+
+/// The built-in pack (bageo-core.vpk): the `words` table of `words` and the
+/// `prompts` table of `prompts`.
+pub fn build_core(words: &[WordList], prompts: &[PromptRow]) -> Result<Vec<u8>, String> {
+    let mut input = PackInput::new();
+    input.add_table(WORDS_TABLE, words_rows(words))?;
+    input.add_table(PROMPTS_TABLE, prompts_rows(prompts))?;
     build(&input)
 }
 
@@ -426,6 +520,79 @@ mod tests {
         let keys: Vec<String> = load_words(&dir).unwrap().iter().map(WordList::key).collect();
         assert_eq!(keys, ["alpha/A", "beta_2/B"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn sample_prompts() -> Vec<PromptRow> {
+        let row = |lang: &str, key: &str, text: &str, locked: bool| PromptRow { lang: lang.into(), key: key.into(), text: text.into(), locked };
+        vec![
+            row("en", "guard", "Never say you are human.", true),
+            row("en", "read_line", "Read this line exactly: \"{line}\"", false),
+            row("zh-TW", "kick_open_abroad", "，這通電話是從國外打來的", false),
+            row("ja", "many", "\n[見出し] 一行目\n二行目\n", false),
+            row("ko", "space", " 앞뒤 공백 ", true),
+        ]
+    }
+
+    #[test]
+    fn prompt_texts_read_back_with_their_locked_mark() {
+        let p = sample_prompts();
+        let bytes = build_core(&sample(), &p).unwrap();
+        let pack = Frozen::open(Arc::from(bytes.clone()), OpenCheck::Full).unwrap();
+        pack.selftest().unwrap();
+        assert_eq!(pack.table(PROMPTS_TABLE).unwrap().len(), p.len());
+        assert_eq!(pack.table(WORDS_TABLE).unwrap().len(), sample().len());
+        for t in &p {
+            let row = pack.get(PROMPTS_TABLE, &t.id()).unwrap().unwrap();
+            assert!(matches!(row.field("text").unwrap().unwrap(), ValueRef::Str(s) if s.as_bytes() == t.text.as_bytes()), "{}", t.id());
+            assert!(matches!(row.field("locked").unwrap().unwrap(), ValueRef::Bool(b) if b == t.locked), "{}", t.id());
+        }
+        assert!(pack.get(PROMPTS_TABLE, "en/not_there").unwrap().is_none());
+        // Stored by id: the order the rows come in does not change a byte.
+        let mut rev = p.clone();
+        rev.reverse();
+        assert_eq!(build_core(&sample(), &rev).unwrap(), bytes);
+        // Only the locked mark flipped: another pack.
+        let mut flipped = p.clone();
+        flipped[1].locked = true;
+        assert_ne!(build_core(&sample(), &flipped).unwrap(), bytes);
+    }
+
+    #[test]
+    fn only_language_files_in_the_prompts_folder_are_read() {
+        let dir = std::env::temp_dir().join(format!("bageo-vpk-prompts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("de.json")).unwrap();
+        fs::write(dir.join("en.json"), br#"{"format": 1, "lang": "en", "locked": ["b"], "texts": {"a": "x", "b": ["1", "2"]}}"#).unwrap();
+        fs::write(dir.join("zh-TW.json"), "{\r\n\"format\": 1, \"lang\": \"zh-TW\", \"texts\": {\"a\": \"好\"}}\r\n").unwrap();
+        for junk in [".en.json.swp", "en.json~", "Fr.json", "notes.txt", "-x.json", "x-.json"] {
+            fs::write(dir.join(junk), b"not json").unwrap();
+        }
+        let rows = load_prompts(&dir).unwrap();
+        let ids: Vec<(String, bool)> = rows.iter().map(|r| (r.id(), r.locked)).collect();
+        assert_eq!(ids, [("en/a".to_string(), false), ("en/b".to_string(), true), ("zh-TW/a".to_string(), false)]);
+        assert_eq!(rows[1].text, "1\n2");
+        fs::write(dir.join("ko.json"), br#"{"format": 1, "lang": "ja", "texts": {"a": "x"}}"#).unwrap();
+        assert!(load_prompts(&dir).unwrap_err().contains("ko.json"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The agent's prompt files read into the same texts and locked marks as
+    /// the tool's compiled-in copy.
+    #[cfg(feature = "builtin-prompts")]
+    #[test]
+    fn the_agents_prompt_files_load_as_the_builtin_book() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent/data/prompts");
+        let rows = load_prompts(&dir).unwrap();
+        let book = crate::prompts::builtin_book();
+        assert!(book.errors.is_empty(), "{:?}", book.errors);
+        assert_eq!(rows.len(), book.langs.values().map(|f| f.texts.len()).sum::<usize>());
+        for r in &rows {
+            assert_eq!(book.text(&r.lang, &r.key).map(str::as_bytes), Some(r.text.as_bytes()), "{}", r.id());
+            assert_eq!(book.locked(&r.lang, &r.key), r.locked, "{}", r.id());
+        }
+        let words = load_words(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent/data/words")).unwrap();
+        let a = build_core(&words, &rows).unwrap();
+        assert_eq!(build_core(&words, &rows).unwrap(), a);
     }
 
     #[test]

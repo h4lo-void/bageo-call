@@ -14,7 +14,7 @@
 //!             [--built-at <time>]
 //! packs build-prompts <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-prompts.json.gz>
 //!             [--index <bageo-pack-index.json>] [--built-at <time>] [--min-bageo <x.y.z>]
-//! packs build-vpk --words <crates/agent/data/words> --out <bageo-core.vpk[.gz]>
+//! packs build-vpk --words <crates/agent/data/words> --prompts <crates/agent/data/prompts> --out <bageo-core.vpk[.gz]>
 //!             (needs the vpk feature: the same build as the agent's built-in pack)
 //! packs sync-source --bageo-call <checkout> --out <packs folder> [--commit <text>]
 //! packs export-app --packs <packs folder> --android <res folder> --desktop <i18n.ext.json> [--commit <text>] [--check]
@@ -51,7 +51,7 @@ const USAGE: &str = "usage:
   packs build-extras <source folder> --version <YYYYMMDDNN> --commit <text> --out <folder> [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>]
   packs build-art <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-art.json.gz> [--built-at <YYYY-MM-DDTHH:MM:SSZ>]
   packs build-prompts <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-prompts.json.gz> [--index <bageo-pack-index.json>] [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>]
-  packs build-vpk --words <crates/agent/data/words> --out <bageo-core.vpk[.gz]>   (built with --features vpk)
+  packs build-vpk --words <crates/agent/data/words> --prompts <crates/agent/data/prompts> --out <bageo-core.vpk[.gz]>   (built with --features vpk)
   packs sync-source --bageo-call <checkout> --out <packs folder> [--commit <text>]
   packs export-app --packs <packs folder> --android <res folder> --desktop <i18n.ext.json> [--commit <text>] [--check]
   packs new-signing-key --out <signing key file>
@@ -546,18 +546,25 @@ fn cmd_build_art(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// build-vpk: the frozen data pack of the word lists in a folder, the same
-/// bytes the agent's build script builds into the program.
+/// build-vpk: the frozen data pack of the word lists and the prompt texts in
+/// two folders, the same bytes the agent's build script builds into the
+/// program.
 #[cfg(feature = "vpk")]
 fn cmd_build_vpk(args: &[String]) -> ExitCode {
     use bageo_packs::vpk;
-    let Some(a) = parse_args(args, &["--words", "--out"], &[]) else { return usage() };
-    let ([], Some(words), Some(out)) = (a.pos.as_slice(), a.opts.get("--words"), a.opts.get("--out")) else { return usage() };
+    let Some(a) = parse_args(args, &["--words", "--prompts", "--out"], &[]) else { return usage() };
+    let ([], Some(words), Some(prompts), Some(out)) = (a.pos.as_slice(), a.opts.get("--words"), a.opts.get("--prompts"), a.opts.get("--out")) else {
+        return usage();
+    };
     let lists = match vpk::load_words(Path::new(words)) {
         Ok(l) => l,
         Err(e) => return fail(e),
     };
-    let pack = match vpk::build_words(&lists) {
+    let texts = match vpk::load_prompts(Path::new(prompts)) {
+        Ok(t) => t,
+        Err(e) => return fail(e),
+    };
+    let pack = match vpk::build_core(&lists, &texts) {
         Ok(p) => p,
         Err(e) => return fail(e),
     };
@@ -565,7 +572,15 @@ fn cmd_build_vpk(args: &[String]) -> ExitCode {
     if let Err(e) = fs::write(out, &bytes) {
         return fail(format!("cannot write {out}: {e}"));
     }
-    println!("wrote {out}: {} bytes, sha256 {}; pack {} bytes, sha256 {}, {} word list(s)", bytes.len(), sha256_hex(&bytes), pack.len(), sha256_hex(&pack), lists.len());
+    println!(
+        "wrote {out}: {} bytes, sha256 {}; pack {} bytes, sha256 {}, {} word list(s), {} prompt text(s)",
+        bytes.len(),
+        sha256_hex(&bytes),
+        pack.len(),
+        sha256_hex(&pack),
+        lists.len(),
+        texts.len()
+    );
     ExitCode::SUCCESS
 }
 

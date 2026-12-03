@@ -4726,7 +4726,7 @@ fn spawn_stall_review(
     let key = key.to_string();
     let hits: Vec<String> = hits.iter().map(|h| h.to_string()).collect();
     let tx = tx.clone();
-    tokio::spawn(async move {
+    crate::call_snap::spawn_in_scope(async move {
         let review = crate::stall_review::review_with_context(&key, &dialogue, &hits, &ctx, purpose).await;
         let _ = tx.send((score, review));
     });
@@ -9297,7 +9297,7 @@ pub async fn run_session(
                                             let tx = tool_tx.clone();
                                             let gen = live_gen;
                                             tool_tasks.retain(|h| !h.is_finished());
-                                            tool_tasks.push(tokio::spawn(async move {
+                                            tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
                                                 let response = e.ask(&call.args).await;
                                                 let _ = tx.send(ToolDone {
                                                     gen,
@@ -9358,7 +9358,7 @@ pub async fn run_session(
                                         let tx = tool_tx.clone();
                                         let gen = live_gen;
                                         tool_tasks.retain(|h| !h.is_finished());
-                                        tool_tasks.push(tokio::spawn(async move {
+                                        tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
                                             let response = a.run_tool(&call).await;
                                             let _ = tx.send(ToolDone {
                                                 gen,

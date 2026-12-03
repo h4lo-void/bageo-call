@@ -21,7 +21,9 @@
 //! on-demand downloads: one file per extra language, carrying the drawings
 //! of its regions, and the drawings built into Bageo.
 //! The [prompts] module holds the words Bageo tells the models and the
-//! download of changed ones, bageo-prompts.json.gz.
+//! download of changed ones, bageo-prompts.json.gz. The prompt files
+//! themselves are compiled in only with the `builtin-prompts` feature (on by
+//! default, for the tool); the agent reads them from its data pack.
 //! The [signing] module signs the release indexes and checks their signatures.
 //! With the `vpk` feature, the `vpk` module builds the frozen data pack
 //! (cretula `.vpk`) the agent reads its call data from.
@@ -61,10 +63,11 @@ pub use locales::{
 };
 pub use model::{Bundle, DeliveryKey, Entry, Hello, Index, LangInfo, Lexicon, LocalesRef, MultilangEntry, Name, PhraseSet, RegionData, TalkStyle, Text};
 pub use prompts::{
-    build_prompts_at, builtin_book, check_prompts_ref, check_text, load_prompt_changes, pack_prompts, parse_book_file, parse_prompts,
-    sound_prompts, BookFile, BuiltinBook, PromptText, PromptsPack, TextProblem, MAX_PROMPTS_BYTES, MAX_PROMPTS_PACKED, PROMPTS_FILE,
-    PROMPTS_FORMAT,
+    check_prompts_ref, check_text, pack_prompts, parse_book_file, parse_prompts, sound_prompts, BookFile, BuiltinBook, PromptText,
+    PromptsPack, TextProblem, MAX_PROMPTS_BYTES, MAX_PROMPTS_PACKED, PROMPTS_FILE, PROMPTS_FORMAT,
 };
+#[cfg(feature = "builtin-prompts")]
+pub use prompts::{build_prompts_at, builtin_book, load_prompt_changes};
 pub use scams::{
     build_scams_at, check_scams_ref, pack_scams, parse_scams, scam_counts, sound_scams, unpack_scams_bytes, ScamBundle, MAX_SCAMS_BYTES,
     SCAMS_FILE, SCAMS_FORMAT,
