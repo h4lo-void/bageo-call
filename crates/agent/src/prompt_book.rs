@@ -5,26 +5,30 @@
 //! in the code that uses them.
 //!
 //! - The words are in `data/prompts/<language>.json` (one file per language
-//!   the words are written in), compiled into the program and read through
-//!   [bageo_packs::prompts], which holds the file format and the rules.
-//!   A text is a string, or a list of lines for a text of several
-//!   paragraphs: one paragraph a line reads and diffs well.
+//!   the words are written in; the file format and the rules are in
+//!   [bageo_packs::prompts]). A text is a string, or a list of lines for a
+//!   text of several paragraphs: one paragraph a line reads and diffs well.
+//!   `build.rs` puts them into the program's data pack ([crate::core_pack]),
+//!   table `prompts`: one row per text, id `<language>/<key>`, with the text
+//!   and whether it is `locked`. The program reads them from there only.
 //! - The code holds a [Text] for each one it uses (see [prompt_texts], once a
-//!   module): a name, looked up the first time it is used and remembered as
-//!   its place in the book. Every use after that reads the book in use and
-//!   that place: two atomic loads, no lock, nothing allocated.
+//!   module): a name, looked up by that name each time it is read (no place
+//!   in the book is remembered), in the data the code runs on
+//!   ([crate::call_snap]): the call's own snapshot inside a call, else the
+//!   one published last.
 //! - Changing the words, or adding a language file, changes no code. A new
 //!   text is one entry in the file and one line where its handle is declared.
 //! - The checks below keep the two in step: every handle has its text, and
 //!   no text is left in a file without a handle.
 //! - "Check for updates" ([crate::pack_update]) may bring changed texts
-//!   (bageo-prompts.json.gz). The book in use is then the built-in one with
-//!   those laid over it, text by text: a key this Bageo does not have, a
-//!   locked text (a rule of the product) or a text that fails
-//!   [bageo_packs::check_text] keeps the built-in words. The next call reads
-//!   the new book; "Restore" goes back to the built-in one. Each book stays
-//!   in memory for the life of the program, so installs per run are capped
-//!   ([MAX_INSTALLS]).
+//!   (bageo-prompts.json.gz). They are laid over the built-in ones, text by
+//!   text ([Overrides], the `prompts` part of a snapshot): a key this Bageo
+//!   does not have, a locked text (a rule of the product) or a text that fails
+//!   [bageo_packs::check_text] keeps the built-in words. The new texts are
+//!   published as a new snapshot: the next call reads them, a call going on
+//!   keeps its own; "Restore" publishes the built-in ones again. The changed
+//!   texts stay in memory for the life of the program (a call may still read
+//!   them), so installs per run are capped ([MAX_INSTALLS]).
 //!
 //! How texts are put together into a prompt stays in the code that does it
 //! ([crate::prompts] and the modules of each kind of call): the book holds
@@ -35,12 +39,16 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use bageo_packs::prompts::{self as rules, PromptsPack};
 use bageo_packs::{rule, Issue};
+use cretula::frozen::pack::{Frozen, ValueRef};
 use tracing::{info, warn};
+
+use crate::call_snap::{self, CallSnap};
+use crate::core_pack::PROMPTS_TABLE;
 
 /// The format of the files this program reads.
 pub const FORMAT: u64 = rules::BOOK_FORMAT;
@@ -53,58 +61,54 @@ pub const BUILTIN_VERSION: u64 = 2026120203;
 /// The installed download, in the packs folder.
 pub const FILE_NAME: &str = rules::PROMPTS_FILE;
 
-/// Installs per run: every book stays in memory until Bageo restarts.
+/// Installs per run: the texts of every download installed stay in memory
+/// until Bageo restarts.
 pub const MAX_INSTALLS: usize = 8;
 
 const INCOMING_PREFIX: &str = ".incoming-prompts-";
 const INCOMING_SUFFIX: &str = ".json.gz";
 
-/// A handle not looked up yet.
-const UNSEEN: usize = usize::MAX;
-/// A handle whose name the book does not have.
-const MISSING: usize = usize::MAX - 1;
-
 /// One text of the book, by name (`<language>/<key>`). Reads as a `&str`
 /// ([Text::get]) and writes itself in `format!`.
 pub struct Text {
     name: &'static str,
-    /// Its place in every book, once looked up.
-    place: AtomicUsize,
+    /// A name the book does not have is logged once.
+    reported: AtomicBool,
 }
 
 impl Text {
     pub const fn new(name: &'static str) -> Self {
-        Self { name, place: AtomicUsize::new(UNSEEN) }
+        Self { name, reported: AtomicBool::new(false) }
     }
 
-    /// The text in the book in use. A name the book does not have reads as
-    /// nothing and is logged (the checks keep that from shipping).
+    /// The text in the data the code runs on ([call_snap::current]). A name
+    /// the book does not have reads as nothing and is logged (the checks keep
+    /// that from shipping). Not inlined: it is called from hundreds of places.
+    #[inline(never)]
     pub fn get(&self) -> &'static str {
-        let mut at = self.place.load(Ordering::Relaxed);
-        if at >= MISSING {
-            at = self.look_up();
-            if at == MISSING {
-                return "";
+        self.in_(&call_snap::current())
+    }
+
+    /// The text in `snap`: its downloaded text when it has one, else the
+    /// built-in one.
+    pub(crate) fn in_(&self, snap: &CallSnap) -> &'static str {
+        if let Some(t) = snap.prompts.text(self.name) {
+            return t;
+        }
+        match builtin_text(snap.builtin, self.name) {
+            Some(b) => b.text,
+            None => {
+                self.missing();
+                ""
             }
         }
-        current().texts.get(at).copied().unwrap_or("")
     }
 
     #[cold]
-    fn look_up(&self) -> usize {
-        let at = self.place.load(Ordering::Relaxed);
-        if at != UNSEEN {
-            return at;
+    fn missing(&self) {
+        if !self.reported.swap(true, Ordering::Relaxed) {
+            tracing::error!("prompt book: no text named {}", self.name);
         }
-        let at = match shelf().places.get(self.name) {
-            Some(&at) => at,
-            None => {
-                tracing::error!("prompt book: no text named {}", self.name);
-                MISSING
-            }
-        };
-        self.place.store(at, Ordering::Relaxed);
-        at
     }
 
     /// Its name in the book.
@@ -180,139 +184,95 @@ macro_rules! prompt_texts {
 }
 pub(crate) use prompt_texts;
 
-/// Every text, by place: the built-in book or one with downloaded texts
-/// laid over it. Kept for the life of the program once in use.
-pub(crate) struct Book {
-    version: u64,
-    texts: Box<[&'static str]>,
-    /// Texts that differ from the built-in ones.
-    changed: usize,
-}
-
-/// One place of the book.
-struct Entry {
-    lang: &'static str,
-    key: &'static str,
+/// A text of the built-in pack.
+#[derive(Debug, Clone, Copy)]
+struct Builtin {
+    text: &'static str,
+    /// Only a new Bageo changes it, never a download.
     locked: bool,
 }
 
-/// Where each text is, and the built-in book.
-struct Shelf {
-    places: HashMap<&'static str, usize>,
-    entries: Vec<Entry>,
-    builtin: &'static Book,
-}
-
-fn shelf() -> &'static Shelf {
-    static SHELF: OnceLock<Shelf> = OnceLock::new();
-    SHELF.get_or_init(|| {
-        let files = rules::builtin_book();
-        for e in &files.errors {
-            tracing::error!("prompt book: {e}");
+/// Text `name` (`<language>/<key>`) of the built-in pack, read by its name.
+/// A row that does not read is logged and counts as missing; one whose
+/// `locked` does not read counts as locked.
+fn builtin_text(pack: &'static Frozen, name: &str) -> Option<Builtin> {
+    let row = match pack.get(PROMPTS_TABLE, name) {
+        Ok(Some(row)) => row,
+        Ok(None) => return None,
+        Err(e) => {
+            tracing::error!("prompt book: {name}: {e}");
+            return None;
         }
-        let mut places = HashMap::new();
-        let mut entries = Vec::new();
-        let mut texts = Vec::new();
-        for (lang, file) in &files.langs {
-            for (key, text) in &file.texts {
-                // Kept for the life of the program: the files are part of it.
-                let name: &'static str = Box::leak(format!("{lang}/{key}").into_boxed_str());
-                places.insert(name, entries.len());
-                entries.push(Entry { lang: &name[..lang.len()], key: &name[lang.len() + 1..], locked: file.locked.contains(key) });
-                texts.push(text.as_str());
-            }
+    };
+    let text = match row.field("text") {
+        Ok(Some(ValueRef::Str(s))) => s,
+        _ => {
+            tracing::error!("prompt book: {name}: no text in the data pack");
+            return None;
         }
-        let builtin: &'static Book = Box::leak(Box::new(Book { version: BUILTIN_VERSION, texts: texts.into_boxed_slice(), changed: 0 }));
-        Shelf { places, entries, builtin }
-    })
+    };
+    let locked = match row.field("locked") {
+        Ok(Some(ValueRef::Bool(b))) => b,
+        _ => {
+            tracing::error!("prompt book: {name}: no locked mark in the data pack; taken as locked");
+            true
+        }
+    };
+    Some(Builtin { text, locked })
 }
 
-fn builtin() -> &'static Book {
-    shelf().builtin
+/// The downloaded texts laid over the built-in ones, by name: only the texts
+/// that differ from the built-in ones and may take their place. Kept in a
+/// call's snapshot ([CallSnap::prompts]).
+#[derive(Debug, Default)]
+pub(crate) struct Overrides {
+    /// The download's version; None while the built-in texts are in use.
+    version: Option<u64>,
+    texts: HashMap<Box<str>, &'static str>,
 }
 
-/// The book in use; null until the first text is read.
-static CURRENT: AtomicPtr<Book> = AtomicPtr::new(std::ptr::null_mut());
-/// Held to change the book in use or the installed file.
+impl Overrides {
+    fn text(&self, name: &str) -> Option<&'static str> {
+        self.texts.get(name).copied()
+    }
+}
+
+/// The texts the first snapshot starts with: an installed download that is
+/// newer than the built-in texts and reads, else none. Unit tests start from
+/// the built-in texts.
+pub(crate) fn first_overrides() -> Arc<Overrides> {
+    if cfg!(test) {
+        return Arc::default();
+    }
+    Arc::new(load_installed(&crate::packs_store::installed_dir(), BUILTIN_VERSION).unwrap_or_default())
+}
+
+/// Held to change the texts in use or the installed file.
 static LOCK: Mutex<()> = Mutex::new(());
 static INSTALLS: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(test)]
-thread_local! {
-    /// Tests change the book of their own thread only.
-    static TEST_CURRENT: std::cell::Cell<Option<&'static Book>> = const { std::cell::Cell::new(None) };
-}
 
 fn lock() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The book calls read now.
-fn current() -> &'static Book {
-    #[cfg(test)]
-    {
-        if let Some(b) = TEST_CURRENT.with(|c| c.get()) {
-            return b;
-        }
-    }
-    let p = CURRENT.load(Ordering::Acquire);
-    if p.is_null() {
-        return first_book();
-    }
-    // SAFETY: CURRENT only ever holds books leaked for the life of the program.
-    unsafe { &*p }
+/// The downloaded texts the next call starts with.
+fn published() -> Arc<Overrides> {
+    call_snap::for_this_call().prompts.clone()
 }
 
-#[cold]
-fn first_book() -> &'static Book {
-    let held = lock();
-    in_use(&held)
-}
-
-/// The book in use, with [LOCK] held: on the first read, an installed download
-/// that is newer than the built-in texts and reads, else the built-in book.
-/// Unit tests start from the built-in book.
-fn in_use(_held: &MutexGuard<'static, ()>) -> &'static Book {
-    #[cfg(test)]
-    {
-        if let Some(b) = TEST_CURRENT.with(|c| c.get()) {
-            return b;
-        }
-    }
-    let p = CURRENT.load(Ordering::Acquire);
-    if !p.is_null() {
-        // SAFETY: as in [current].
-        return unsafe { &*p };
-    }
-    let b = if cfg!(test) { builtin() } else { load_installed(&crate::packs_store::installed_dir(), BUILTIN_VERSION).unwrap_or_else(builtin) };
-    CURRENT.store(b as *const Book as *mut Book, Ordering::Release);
-    b
-}
-
-fn set_current(b: &'static Book) {
-    #[cfg(test)]
-    {
-        TEST_CURRENT.with(|c| c.set(Some(b)));
-    }
-    #[cfg(not(test))]
-    {
-        CURRENT.store(b as *const Book as *mut Book, Ordering::Release);
-    }
-}
-
-/// The version of the texts in use.
+/// The version of the texts the next call reads.
 pub fn current_version() -> u64 {
-    current().version
+    published().version.unwrap_or(BUILTIN_VERSION)
 }
 
-/// Calls use the built-in texts.
+/// The next call reads the built-in texts.
 pub(crate) fn builtin_in_use() -> bool {
-    std::ptr::eq(current(), builtin())
+    published().version.is_none()
 }
 
-/// Texts in use that differ from the built-in ones.
+/// Texts the next call reads that differ from the built-in ones.
 pub(crate) fn changed_texts() -> usize {
-    current().changed
+    published().texts.len()
 }
 
 /// Downloads that can still be installed before Bageo has to be restarted.
@@ -348,45 +308,45 @@ fn read_capped(path: &Path) -> Result<Vec<u8>, Vec<Issue>> {
     std::fs::read(path).map_err(|e| issue(rule::FORMAT, format!("cannot read: {e}")))
 }
 
-/// The built-in book with the texts of pack laid over it, text by text.
-fn overlay(pack: &PromptsPack) -> Book {
-    let sh = shelf();
-    let base = builtin();
-    let mut texts = base.texts.to_vec();
-    let (mut changed, mut skipped, mut unknown) = (0, 0, 0);
+/// The texts of pack that may take the place of the built-in ones, text by
+/// text.
+fn overlay(pack: &PromptsPack) -> Overrides {
+    let builtin = crate::core_pack::builtin();
+    let mut texts = HashMap::new();
+    let (mut skipped, mut unknown) = (0, 0);
     for (lang, keys) in &pack.langs {
         for (key, text) in keys {
+            let name = format!("{lang}/{key}");
             // A text this Bageo does not use: for a newer one.
-            let Some(&at) = sh.places.get(format!("{lang}/{key}").as_str()) else {
+            let Some(base) = builtin_text(builtin, &name) else {
                 unknown += 1;
                 continue;
             };
-            let e = &sh.entries[at];
-            if e.locked {
-                warn!("prompt texts {}: {}/{} is locked; the built-in text stays", pack.version, e.lang, e.key);
+            if base.locked {
+                warn!("prompt texts {}: {name} is locked; the built-in text stays", pack.version);
                 skipped += 1;
                 continue;
             }
             let new = text.joined();
-            if new == base.texts[at] {
+            if new == base.text {
                 continue;
             }
-            if let Err(why) = rules::check_text(base.texts[at], &new) {
-                warn!("prompt texts {}: {}/{} not used ({why}); the built-in text stays", pack.version, e.lang, e.key);
+            if let Err(why) = rules::check_text(base.text, &new) {
+                warn!("prompt texts {}: {name} not used ({why}); the built-in text stays", pack.version);
                 skipped += 1;
                 continue;
             }
-            texts[at] = Box::leak(new.into_boxed_str());
-            changed += 1;
+            // Kept for the life of the program: a call may read it to its end.
+            texts.insert(name.into_boxed_str(), &*Box::leak(new.into_boxed_str()));
         }
     }
-    info!("prompt texts {}: {changed} replaced, {skipped} skipped, {unknown} for a newer Bageo", pack.version);
-    Book { version: pack.version, texts: texts.into_boxed_slice(), changed }
+    info!("prompt texts {}: {} replaced, {skipped} skipped, {unknown} for a newer Bageo", pack.version, texts.len());
+    Overrides { version: Some(pack.version), texts }
 }
 
 /// The download installed in packs when it reads and is newer than version;
 /// unfinished downloads there are cleared.
-fn load_installed(packs: &Path, version: u64) -> Option<&'static Book> {
+fn load_installed(packs: &Path, version: u64) -> Option<Overrides> {
     if let Ok(entries) = std::fs::read_dir(packs) {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
@@ -410,18 +370,18 @@ fn load_installed(packs: &Path, version: u64) -> Option<&'static Book> {
         info!("installed prompt texts {} are not newer than the built-in {version}; using the built-in ones", pack.version);
         return None;
     }
-    Some(Box::leak(Box::new(overlay(&pack))))
+    Some(overlay(&pack))
 }
 
 /// Installs a checked download (staged in the packs folder) of version want:
 /// read in full again, newer than the texts in use, renamed into place in one
-/// step; the next call reads it. The staged file never stays behind.
+/// step, published for the next call. The staged file never stays behind.
 pub(crate) fn install_file(staged: &Path, want: u64) -> Result<u64, Vec<Issue>> {
     install_counted(&INSTALLS, &crate::packs_store::installed_dir(), staged, want)
 }
 
 pub(crate) fn install_counted(count: &AtomicUsize, packs: &Path, staged: &Path, want: u64) -> Result<u64, Vec<Issue>> {
-    let held = lock();
+    let _held = lock();
     let res = (|| {
         if count.load(Ordering::SeqCst) >= MAX_INSTALLS {
             return Err(issue(rule::STATUS, format!("{MAX_INSTALLS} updates installed since Bageo started; restart Bageo first")));
@@ -430,16 +390,15 @@ pub(crate) fn install_counted(count: &AtomicUsize, packs: &Path, staged: &Path, 
         if pack.version != want {
             return Err(issue(rule::STATUS, format!("version {} is not {want}", pack.version)));
         }
-        let in_use = in_use(&held).version;
+        let in_use = current_version();
         if pack.version <= in_use {
             return Err(issue(rule::STATUS, format!("version {} is not newer than {in_use}", pack.version)));
         }
-        let book = overlay(&pack);
+        let texts = Arc::new(overlay(&pack));
         std::fs::rename(staged, packs.join(FILE_NAME)).map_err(|e| issue(rule::FORMAT, format!("cannot install: {e}")))?;
         count.fetch_add(1, Ordering::SeqCst);
-        let book: &'static Book = Box::leak(Box::new(book));
-        set_current(book);
-        Ok(book.version)
+        call_snap::publish(|s| s.prompts = texts);
+        Ok(pack.version)
     })();
     if res.is_err() {
         let _ = std::fs::remove_file(staged);
@@ -447,8 +406,8 @@ pub(crate) fn install_counted(count: &AtomicUsize, packs: &Path, staged: &Path, 
     res
 }
 
-/// Deletes the installed download; calls go back to the built-in texts. When
-/// it cannot be deleted it stays in use.
+/// Deletes the installed download; the next call reads the built-in texts.
+/// When it cannot be deleted it stays in use.
 pub fn restore_builtin() -> std::io::Result<()> {
     restore_at(&crate::packs_store::installed_dir())
 }
@@ -459,7 +418,7 @@ fn restore_at(packs: &Path) -> std::io::Result<()> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    set_current(builtin());
+    call_snap::publish(|s| s.prompts = Arc::default());
     Ok(())
 }
 
@@ -498,6 +457,7 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::{gz, handle, pack};
     use super::*;
+    use crate::locale::Lang;
 
     /// The handles of every module that declares some ([prompt_texts]).
     fn modules() -> Vec<&'static [&'static Text]> {
@@ -528,9 +488,49 @@ mod tests {
         modules().into_iter().flat_map(|m| m.iter().copied()).collect()
     }
 
+    fn builtin() -> &'static Frozen {
+        crate::core_pack::builtin()
+    }
+
     /// The built-in text of a name.
     fn lookup(name: &str) -> Option<&'static str> {
-        shelf().places.get(name).map(|&at| builtin().texts[at])
+        builtin_text(builtin(), name).map(|b| b.text)
+    }
+
+    /// The prompt texts of the built-in pack, read back into the files' shape.
+    fn pack_book() -> rules::BuiltinBook {
+        let table = builtin().table(PROMPTS_TABLE).expect("the built-in pack has the prompts table");
+        let mut b = rules::BuiltinBook::default();
+        for i in 0..table.len() {
+            let id = table.id(i).unwrap();
+            let (lang, key) = id.split_once('/').unwrap_or_else(|| panic!("{id}: not <language>/<key>"));
+            let t = builtin_text(builtin(), id).unwrap_or_else(|| panic!("{id} does not read"));
+            let file = b.langs.entry(lang.to_string()).or_default();
+            file.texts.insert(key.to_string(), t.text.to_string());
+            if t.locked {
+                file.locked.insert(key.to_string());
+            }
+        }
+        b
+    }
+
+    /// A snapshot like the one published, with `texts` as its downloaded texts.
+    fn snap_with(texts: Overrides) -> CallSnap {
+        let mut s = CallSnap::clone(&call_snap::for_this_call());
+        s.prompts = Arc::new(texts);
+        s
+    }
+
+    /// The texts as the files say them, laid over the pack's (what the program
+    /// read before the data pack): every text of every file.
+    fn files_snap() -> CallSnap {
+        let mut texts = HashMap::new();
+        for (lang, file) in &rules::builtin_book().langs {
+            for (key, text) in &file.texts {
+                texts.insert(format!("{lang}/{key}").into_boxed_str(), &*Box::leak(text.clone().into_boxed_str()));
+            }
+        }
+        snap_with(Overrides { version: Some(BUILTIN_VERSION), texts })
     }
 
     fn parse_file(lang: &str, json: &str) -> Result<Vec<(String, String)>, String> {
@@ -587,6 +587,24 @@ mod tests {
         }
     }
 
+    /// The data pack holds every text of the files, byte for byte, with its
+    /// locked mark, and nothing else.
+    #[test]
+    fn the_pack_holds_the_files_texts_and_locked_marks() {
+        let files = rules::builtin_book();
+        let pack = pack_book();
+        assert_eq!(pack.langs.keys().collect::<Vec<_>>(), files.langs.keys().collect::<Vec<_>>());
+        for (lang, file) in &files.langs {
+            let got = &pack.langs[lang];
+            assert_eq!(got.locked, file.locked, "{lang}: locked marks");
+            assert_eq!(got.texts.len(), file.texts.len(), "{lang}");
+            for (key, text) in &file.texts {
+                assert_eq!(got.texts[key].as_bytes(), text.as_bytes(), "{lang}/{key}");
+            }
+        }
+        assert_eq!(&pack, files);
+    }
+
     /// Every handle the code declares has its text, under one name each, and
     /// no text sits in a file without a handle: a slip in a key shows here,
     /// not on a call.
@@ -605,6 +623,7 @@ mod tests {
                 assert!(seen.contains(name.as_str()), "{name} is in the book and no handle reads it");
             }
         }
+        assert_eq!(builtin().table(PROMPTS_TABLE).map(|t| t.len()), Some(seen.len()));
     }
 
     #[test]
@@ -614,6 +633,64 @@ mod tests {
         assert!(std::ptr::eq(first, t.get()));
         assert_eq!(t.to_string(), first);
         assert_eq!(format!("{t}"), first);
+    }
+
+    /// Values for every placeholder of `text`, in several scripts.
+    fn values_for(text: &str) -> Vec<(String, String)> {
+        const SAMPLES: [&str; 8] = ["王小明", "Zoë", "שלום עולם", "مرحبا", "👨\u{200d}👩\u{200d}👧", "ສະບາຍດີ", "{owner}", "3"];
+        rules::placeholders(text).into_iter().enumerate().map(|(i, p)| (p.to_string(), SAMPLES[i % SAMPLES.len()].to_string())).collect()
+    }
+
+    /// What each handle gives, from the data pack, is what it gave from the
+    /// files, byte for byte: read, written with `{}` and filled in, in every
+    /// language of the book.
+    #[test]
+    fn every_handle_renders_as_it_did_from_the_files() {
+        let files = files_snap();
+        let mut langs = std::collections::BTreeSet::new();
+        for h in handles() {
+            let old = h.in_(&files);
+            let (lang, key) = h.name().split_once('/').unwrap();
+            assert_eq!(rules::builtin_book().text(lang, key), Some(old), "{}", h.name());
+            assert_eq!(h.get().as_bytes(), old.as_bytes(), "{}", h.name());
+            assert_eq!(h.to_string().as_bytes(), old.as_bytes(), "{}", h.name());
+            let values = values_for(old);
+            let fill: Vec<Fill<'_>> = values.iter().map(|(k, v)| (k.as_str(), v as &dyn fmt::Display)).collect();
+            assert_eq!(h.fill(&fill).as_bytes(), fill_in(old, &fill).as_bytes(), "{}", h.name());
+            langs.insert(lang);
+        }
+        assert_eq!(langs.into_iter().collect::<Vec<_>>(), ["de", "en", "es", "fr", "ja", "ko", "pt", "zh-TW"]);
+    }
+
+    /// Prompts put together from many texts, in all nine languages (the
+    /// Simplified Chinese ones made from the Traditional texts), are the same
+    /// from the data pack as from the files.
+    #[test]
+    fn prompts_in_the_nine_languages_are_the_same_as_from_the_files() {
+        let files = Arc::new(files_snap());
+        let pack = Arc::new(snap_with(Overrides::default()));
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap().and_hms_opt(9, 30, 0).unwrap();
+        let aliases = vec!["Sam".to_string(), "小明".to_string()];
+        let render = |lang: Lang| {
+            [
+                crate::extract::intent_system_prompt(lang),
+                crate::summary::summary_system_prompt(lang, "Alex", &aliases),
+                crate::summary::summary_system_prompt(lang, "王小明", &[]),
+                crate::calendar::extraction_prompt(lang, "Alex", now),
+                crate::contacts::caller_block(lang, false, "Alex", "Mia", "a note"),
+                crate::contacts::caller_block(lang, true, "Alex", "Mia", ""),
+                crate::urgent_call::not_answered_turn(lang, false, "Alex"),
+                crate::urgent_call::not_answered_turn(lang, true, "Alex"),
+            ]
+        };
+        for lang in crate::locale::CORE {
+            let old = call_snap::sync_scope(files.clone(), || render(lang));
+            let new = call_snap::sync_scope(pack.clone(), || render(lang));
+            for (i, (o, n)) in old.iter().zip(&new).enumerate() {
+                assert!(!n.is_empty() || o.is_empty(), "{lang:?} #{i}");
+                assert_eq!(n.as_bytes(), o.as_bytes(), "{lang:?} #{i}");
+            }
+        }
     }
 
     #[test]
@@ -646,14 +723,31 @@ mod tests {
     const BUILTIN_DIGEST: &str = "b2dfbf4d906e1dc757f15027d97accbbf4aacf82eef0f7e75f43c45fdb68f39f";
 
     /// A download is used only when it is newer than the built-in texts, so a
-    /// change to them must come with a new version.
+    /// change to them must come with a new version. The digest is of the texts
+    /// the program reads: read back from its data pack.
     #[test]
     fn the_builtin_texts_match_their_version() {
-        let digest = rules::builtin_book().digest();
+        let digest = pack_book().digest();
         assert_eq!(
             digest, BUILTIN_DIGEST,
             "the built-in texts changed: set BUILTIN_VERSION to today (YYYYMMDD01) and BUILTIN_DIGEST to {digest}"
         );
+        assert_eq!(rules::builtin_book().digest(), digest, "the files say the same");
+    }
+
+    /// A locked mark lost or added on the way into the pack changes the digest.
+    #[test]
+    fn the_digest_counts_the_locked_marks() {
+        let mut b = pack_book();
+        let file = b.langs.get_mut("en").unwrap();
+        let key = file.locked.iter().next().unwrap().clone();
+        file.locked.remove(&key);
+        assert_ne!(b.digest(), BUILTIN_DIGEST, "en/{key} unlocked");
+        let mut b = pack_book();
+        let file = b.langs.get_mut("ja").unwrap();
+        let key = file.texts.keys().find(|k| !file.locked.contains(*k)).unwrap().clone();
+        file.locked.insert(key.clone());
+        assert_ne!(b.digest(), BUILTIN_DIGEST, "ja/{key} locked");
     }
 
     /// Whether the AI admits to being one (the assistant on a normal call) or
@@ -662,7 +756,7 @@ mod tests {
     /// download cannot change them.
     #[test]
     fn the_lines_on_being_an_ai_are_locked() {
-        let b = rules::builtin_book();
+        let b = pack_book();
         let mut tries = Vec::new();
         for lang in ["en", "zh-TW"] {
             for key in ["guard_assistant", "ai_identity_assistant", "ai_identity_stall"] {
@@ -686,8 +780,8 @@ mod tests {
             assert!(b.locked(lang, "short_text_not_human"), "{lang}");
             tries.push((lang, "short_text_not_human", " e"));
         }
-        let book = overlay(&pack(BUILTIN_VERSION + 1, &tries));
-        assert_eq!(book.changed, 0);
+        let over = overlay(&pack(BUILTIN_VERSION + 1, &tries));
+        assert!(over.texts.is_empty());
     }
 
     /// Texts in eight languages, each a little different from the built-in one.
@@ -736,6 +830,55 @@ mod tests {
         assert!(std::ptr::eq(other.get(), before));
     }
 
+    /// A download published while a call goes on: the call reads the texts it
+    /// started with to its end, the next call the new ones; the same handle
+    /// across three publishes.
+    #[test]
+    fn a_call_reads_the_texts_it_started_with() {
+        let d = tmp();
+        let count = AtomicUsize::new(0);
+        let h = handle("ja/short_text_language");
+        let builtin_ja = h.get();
+        let first = call_snap::for_this_call();
+        let v = BUILTIN_VERSION + 1;
+        assert_eq!(install_counted(&count, &d.0, &put(&d.0, v, &NEW), v), Ok(v));
+        let second = call_snap::for_this_call();
+        assert!(second.generation > first.generation);
+        assert_eq!(h.get(), NEW[0].2, "the next call reads the download");
+        assert!(std::ptr::eq(h.in_(&first), builtin_ja), "the call going on reads its own");
+        assert!(std::ptr::eq(call_snap::sync_scope(first.clone(), || h.get()), builtin_ja));
+        assert_eq!(call_snap::sync_scope(first.clone(), || h.fill(&[])), builtin_ja);
+        let again = [("ja", "short_text_language", "言葉は電話で話すときの日本語で。")];
+        assert_eq!(install_counted(&count, &d.0, &put(&d.0, v + 1, &again), v + 1), Ok(v + 1));
+        assert_eq!(h.get(), again[0].2);
+        assert_eq!(h.in_(&second), NEW[0].2);
+        assert!(std::ptr::eq(h.in_(&first), builtin_ja));
+        restore_at(&d.0).unwrap();
+        assert!(std::ptr::eq(h.get(), builtin_ja));
+        assert_eq!(h.in_(&second), NEW[0].2, "restore changes no call going on");
+    }
+
+    #[tokio::test]
+    async fn a_calls_task_keeps_its_texts_across_a_publish() {
+        let d = tmp();
+        let count = AtomicUsize::new(0);
+        let h = handle("de/short_text_language");
+        let call = call_snap::for_this_call();
+        let builtin_de = h.get();
+        let v = BUILTIN_VERSION + 1;
+        let (before, after) = call_snap::scope(call, async {
+            let before = h.get();
+            tokio::task::yield_now().await;
+            assert_eq!(install_counted(&count, &d.0, &put(&d.0, v, &NEW), v), Ok(v));
+            tokio::task::yield_now().await;
+            (before, h.get())
+        })
+        .await;
+        assert!(std::ptr::eq(before, builtin_de) && std::ptr::eq(after, builtin_de));
+        assert_eq!(h.get(), NEW[2].2, "outside the call: the new texts");
+        restore_at(&d.0).unwrap();
+    }
+
     #[test]
     fn texts_that_may_not_change_are_skipped_and_the_rest_used() {
         let ko = NEW[1];
@@ -758,16 +901,47 @@ mod tests {
                 ("es", "short_text_language", "Habla español \u{202E}coloquial."),
             ],
         );
-        let book = overlay(&p);
-        assert_eq!(book.changed, 1);
-        for (at, e) in shelf().entries.iter().enumerate() {
-            let name = format!("{}/{}", e.lang, e.key);
-            if name == "ko/short_text_language" {
-                assert_eq!(book.texts[at], ko.2);
+        let over = overlay(&p);
+        assert_eq!(over.texts.len(), 1);
+        let snap = snap_with(over);
+        for h in handles() {
+            if h.name() == "ko/short_text_language" {
+                assert_eq!(h.in_(&snap), ko.2);
             } else {
-                assert!(std::ptr::eq(book.texts[at], builtin().texts[at]), "{name} stays built-in");
+                assert!(std::ptr::eq(h.in_(&snap), lookup(h.name()).unwrap()), "{} stays built-in", h.name());
             }
         }
+    }
+
+    /// A download without most keys, or with keys this Bageo does not have,
+    /// and a handle whose text the pack does not have.
+    #[test]
+    fn keys_missing_on_either_side() {
+        static NOT_IN_THE_BOOK: Text = Text::new("en/not_in_the_book_yet");
+        assert_eq!(NOT_IN_THE_BOOK.get(), "");
+        assert_eq!(NOT_IN_THE_BOOK.to_string(), "");
+        assert_eq!(NOT_IN_THE_BOOK.fill(&[("x", &1)]), "");
+        let over = overlay(&pack(BUILTIN_VERSION + 1, &[NEW[6], ("en", "brand_new_text", "Only a newer Bageo reads {this}."), ("xx", "sys", "?")]));
+        assert_eq!(over.texts.keys().map(|k| &**k).collect::<Vec<_>>(), ["en/read_line"]);
+        let snap = snap_with(over);
+        assert_eq!(NOT_IN_THE_BOOK.in_(&snap), "");
+        for h in handles().into_iter().filter(|h| h.name() != "en/read_line") {
+            assert!(std::ptr::eq(h.in_(&snap), lookup(h.name()).unwrap()), "{}", h.name());
+        }
+        // The same download in another order is the same texts.
+        let mut texts = NEW.to_vec();
+        let a = overlay(&pack(BUILTIN_VERSION + 1, &texts));
+        texts.reverse();
+        let json = serde_json::to_string(&pack(BUILTIN_VERSION + 1, &texts)).unwrap();
+        let reordered: PromptsPack = serde_json::from_str(&json).unwrap();
+        let b = overlay(&reordered);
+        let sorted = |o: &Overrides| {
+            let mut v: Vec<(String, String)> = o.texts.iter().map(|(k, t)| (k.to_string(), t.to_string())).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(sorted(&a), sorted(&b));
+        assert_eq!(a.texts.len(), NEW.len());
     }
 
     #[test]
@@ -805,8 +979,8 @@ mod tests {
         let left = incoming_path(&d.0);
         std::fs::write(&left, b"half").unwrap();
         std::fs::write(d.0.join(FILE_NAME), gz(v, &NEW)).unwrap();
-        let book = load_installed(&d.0, BUILTIN_VERSION).expect("a newer download is used");
-        assert_eq!((book.version, book.changed), (v, NEW.len()));
+        let texts = load_installed(&d.0, BUILTIN_VERSION).expect("a newer download is used");
+        assert_eq!((texts.version, texts.texts.len()), (Some(v), NEW.len()));
         assert!(!left.exists(), "an unfinished download is cleared");
         let mut cut = gz(v, &NEW);
         cut.truncate(cut.len() / 2);

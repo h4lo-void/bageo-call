@@ -7,10 +7,11 @@
 //! (a Docker build, a source download) the `BAGEO_BUILD_ID` environment
 //! variable; else `unknown`.
 //!
-//! Also builds the frozen data pack the program reads its word lists from
-//! (`bageo-core.vpk`, gzip-compressed into `OUT_DIR`) out of
-//! `data/words/<module>.json`, and `OUT_DIR/words.rs`: one reader per list,
-//! named and typed like the constant it replaces (`src/core_pack.rs`).
+//! Also builds the frozen data pack the program reads its word lists and
+//! prompt texts from (`bageo-core.vpk`, gzip-compressed into `OUT_DIR`) out of
+//! `data/words/<module>.json` and `data/prompts/<language>.json`, and
+//! `OUT_DIR/words.rs`: one reader per list, named and typed like the constant
+//! it replaces (`src/core_pack.rs`).
 
 use std::path::Path;
 use std::process::Command;
@@ -22,8 +23,9 @@ const MAX_LEN: usize = 32;
 
 const CONSOLE_META_REL: &str = "static/i18n/_meta.json";
 const NOTIFY_META_REL: &str = "data/i18n/notify/_meta.json";
-/// The only folder the data pack is built from.
+/// The folders the data pack is built from (nothing else is read for it).
 const WORDS_REL: &str = "data/words";
+const PROMPTS_REL: &str = "data/prompts";
 
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
@@ -66,18 +68,21 @@ fn write_if_changed(dst: &Path, bytes: &[u8]) {
 }
 
 /// `bageo-core.vpk.gz` and `words.rs` from `data/words` (only `<module>.json`
-/// files directly in it are read), and the test pack `words_fixture.vpk.gz`
-/// with its readers `words_fixture.rs` from [FIXTURE] (and the fixture itself,
+/// files directly in it are read) and `data/prompts` (only `<language>.json`
+/// files directly in it), and the test pack `words_fixture.vpk.gz` with its
+/// readers `words_fixture.rs` from [FIXTURE] (and the fixture itself,
 /// `words_fixture.json`, for the exporter's test).
 #[cfg(not(test))]
 fn core_pack(dir: &Path, out_dir: &Path) {
     use bageo_packs::vpk;
     let words_dir = dir.join(WORDS_REL);
     println!("cargo:rerun-if-changed={WORDS_REL}");
+    println!("cargo:rerun-if-changed={PROMPTS_REL}");
     let lists = vpk::load_words(&words_dir).unwrap_or_else(|e| panic!("{WORDS_REL}: {e}"));
     let decls: Vec<WordDecl<'_>> = lists.iter().map(|w| WordDecl { module: &w.module, name: &w.name, ty: &w.ty, value: &w.value }).collect();
     let code = words_rs(&decls, BUILTIN_WORD).unwrap_or_else(|e| panic!("{WORDS_REL}: {e}"));
-    let pack = vpk::build_words(&lists).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
+    let prompts = vpk::load_prompts(&dir.join(PROMPTS_REL)).unwrap_or_else(|e| panic!("{PROMPTS_REL}: {e}"));
+    let pack = vpk::build_core(&lists, &prompts).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
     write_if_changed(&out_dir.join(format!("{}.gz", vpk::CORE_FILE)), &vpk::gzip(&pack));
     write_if_changed(&out_dir.join("words.rs"), code.as_bytes());
 
@@ -707,5 +712,21 @@ mod tests {
         assert!(!lists.is_empty());
         let code = words_rs(&decls(&lists), BUILTIN_WORD).unwrap();
         assert!(code.contains("crate::core_pack::read::word(K)"));
+    }
+
+    #[test]
+    fn every_prompt_file_of_the_agent_reads() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(PROMPTS_REL);
+        let mut langs = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let Some(lang) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else { continue };
+            let text = std::fs::read_to_string(&path).unwrap();
+            let file = bageo_packs::prompts::parse_book_file(lang, &text).unwrap_or_else(|e| panic!("{lang}: {e}"));
+            assert!(!file.texts.is_empty(), "{lang}");
+            langs.push(lang.to_string());
+        }
+        langs.sort();
+        assert_eq!(langs, ["de", "en", "es", "fr", "ja", "ko", "pt", "zh-TW"]);
     }
 }
