@@ -6213,6 +6213,7 @@ async fn record_whitelist_direct_transfer(
             summary,
             dialogue: String::new(),
             dialogue_translations: Vec::new(),
+            dialogue_unheard: Vec::new(),
             recording_text: String::new(),
             end_hint: end_hint.to_string(),
             source: "whitelist_transfer".to_string(),
@@ -6298,6 +6299,7 @@ fn save_reject_list_notes(state: &AppState, record: &CallRecord) {
         summary,
         dialogue: String::new(),
         dialogue_translations: Vec::new(),
+        dialogue_unheard: Vec::new(),
         recording_text: String::new(),
         end_hint: if declined {
             p.bl_declined_hint.clone()
@@ -10835,6 +10837,15 @@ fn spawn_ai_talk_tg_summary(
                     .trim(),
             ))
         };
+        // Where the AI's voice was cut off, the words it did not get to say: kept
+        // apart from `live` (all that reads it takes it as said) for the console
+        // only, which shows them greyed.
+        let unheard = if ai_silent {
+            Vec::new()
+        } else {
+            let noted = live_text::take_unheard(&serial, &live_transcript);
+            heard::unheard_for(&live, noted.iter().map(|u| locale::fix_names(&locale::for_owner(u))).collect())
+        };
         // Lines said in another language are translated only when the owner asks on
         // the call's page (POST /api/call/{id}/translate): no request is spent on
         // calls nobody wants translated.
@@ -11078,6 +11089,7 @@ fn spawn_ai_talk_tg_summary(
             dialogue: gemini_live::localize_dialogue(&live_full, locale::notify_lang()),
             // Added below when the translation arrives (the notes do not wait for it).
             dialogue_translations: Vec::new(),
+            dialogue_unheard: unheard,
             recording_text: remote_tx.clone(),
             end_hint: end_hint.clone(),
             source: note_source.to_string(),

@@ -293,7 +293,7 @@ audio{width:100%;height:42px;margin-top:10px;display:block}
 .msg.sys{align-self:center;max-width:100%;align-items:center}
 .msg.sys .bub{background:transparent;border:1px dashed var(--line-strong);color:var(--muted);font-size:.84rem;border-radius:9px}
 .msg .bub .tr{display:block;margin-top:4px;font-size:.85em;color:var(--muted)}
-.msg .bub .cut{margin-inline-start:4px;font-size:.85em;color:var(--muted)}
+.msg .bub .unheard{color:var(--muted)}
 .trsw{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;color:var(--muted);cursor:pointer}
 .trsw input{width:17px;height:17px;accent-color:var(--accent);margin:0}
 .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;font-size:.88rem;margin:8px 0 0}
@@ -3241,17 +3241,22 @@ const DIALOGUE_LABELS = {
   ai: ["接聽", "接听", "AI", "KI", "IA"],
 };
 // Where the AI's voice was cut off, its words end in "…" and an invisible
-// word joiner (U+2060): the bubble ends there and says it was cut off (`cut`).
+// word joiner (U+2060), and `unheard` (the record's dialogue_unheard) has the
+// words it did not get to say, one for each such line in order: the bubble
+// shows them greyed after the words heard (`rest`). Copied text leaves them out.
 const CUT_TAG = "\u2060";
-function dialogueTurns(text, trs) {
+function dialogueTurns(text, trs, unheard) {
   const out = [];
   let ended = true;
+  let k = 0;
   const lines = String(text || "").split("\n");
   for (let i = 0; i < lines.length; i++) {
+    const cut = lines[i].trim().endsWith(CUT_TAG);
+    const rest = cut && Array.isArray(unheard) && typeof unheard[k] === "string" ? unheard[k] : "";
+    if (cut) k++;
     const m = lines[i].trim().match(/^([^:：]{1,12}?)\s*[：:]\s*(.*)$/);
     if (!m || (!DIALOGUE_LABELS.caller.includes(m[1]) && !DIALOGUE_LABELS.ai.includes(m[1]))) continue;
     let body = m[2].replace(/<[^<>]*>/g, "").trim();
-    const cut = body.endsWith(CUT_TAG);
     body = body.split(CUT_TAG).join("").trim();
     if (!body) continue;
     let who = DIALOGUE_LABELS.caller.includes(m[1]) ? "caller" : "ai";
@@ -3262,17 +3267,22 @@ function dialogueTurns(text, trs) {
       const glue = CJK.test(last.text.slice(-1)) || CJK.test(body[0]) ? "" : " ";
       last.text += glue + body;
       if (tr) last.tr = last.tr ? last.tr + (CJK.test(last.tr.slice(-1)) || CJK.test(tr[0]) ? "" : " ") + tr : tr;
-      if (cut) last.cut = true;
-    } else out.push({ who, text: body, tr, cut });
+      if (rest) last.rest = rest;
+    } else out.push({ who, text: body, tr, rest });
     ended = cut || /[。？！?!…⋯.]$/.test(body);
   }
   return out;
+}
+// A bubble's words: those heard, then the ones not heard greyed (without the "…").
+function bubbleWords(turn) {
+  if (!turn.rest) return [turn.text, null];
+  return [turn.text.replace(/…$/, ""), h("span", { class: "unheard", text: turn.rest })];
 }
 function dialogueText(turns, withTr) {
   const wide = /^(zh|ja)/.test(lang);
   const sep = wide ? "：" : ": ";
   return turns.map((x) => {
-    const line = t("who_" + x.who) + sep + x.text + (x.cut ? (wide ? "" : " ") + t("d_cut_off") : "");
+    const line = t("who_" + x.who) + sep + x.text;
     return withTr && x.tr ? line + "\n" + (wide ? "（" + x.tr + "）" : "(" + x.tr + ")") : line;
   }).join("\n");
 }
@@ -3481,7 +3491,7 @@ function renderDialogue() {
   const live = !!c && isLive(c) && liveTx.id === c.id;
   const text = live ? liveTx.dialogue : n && n.dialogue;
   const trs = live ? String(text || "").split("\n").map((l) => liveTx.tr.get(lineBody(l)) || null) : n && n.dialogue_translations;
-  const turns = dialogueTurns(text, trs);
+  const turns = dialogueTurns(text, trs, live ? null : n && n.dialogue_unheard);
   $("dDlgSec").hidden = !turns.length && !live;
   $("dLivePulse").hidden = !live;
   $("dDlgTitle").textContent = t(live ? "d_live_dlg" : "d_dialogue");
@@ -3501,10 +3511,11 @@ function renderDialogue() {
   if (live && !turns.length) chat.append(h("p", { class: "muted small", text: t("d_live_wait") }));
   for (const turn of turns) {
     const cls = turn.who === "ai" ? " ai" : turn.who === "carrier" ? " sys" : "";
+    const [said, unsaid] = bubbleWords(turn);
     chat.append(h("div", { class: "msg" + cls },
       h("span", { class: "who2", text: t("who_" + turn.who) }),
-      h("div", { class: "bub", text: turn.text },
-        turn.cut ? h("span", { class: "cut", text: t("d_cut_off") }) : null,
+      h("div", { class: "bub", text: said },
+        unsaid,
         turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)));
   }
   if (atEnd && turns.length) window.scrollTo(0, document.documentElement.scrollHeight);
@@ -3629,7 +3640,7 @@ async function liveTranslate() {
 
 $("btnCopyDlg").addEventListener("click", () => {
   const n = detail.notes;
-  const turns = dialogueTurns(n && n.dialogue, n && n.dialogue_translations);
+  const turns = dialogueTurns(n && n.dialogue, n && n.dialogue_translations, n && n.dialogue_unheard);
   if (turns.length) copyWithToast(dialogueText(turns, showTr));
 });
 $("btnJson").addEventListener("click", async () => {

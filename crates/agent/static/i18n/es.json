@@ -200,7 +200,6 @@
     "end_spam": "Se consideró una llamada de ventas o una estafa, y la IA entretuvo a quien llamaba para hacerle perder tiempo.",
     "end_normal": "La IA contestó y conversó; la llamada terminó con normalidad.",
     "end_call_waiting": "Entró durante otra llamada y el teléfono la rechazó como ocupado (sin IA).",
-    "d_cut_off": "(cortado)",
     "d_end_by": "Quién colgó",
     "d_end_what": "Qué pasó",
     "end_by_remote": "La otra persona",

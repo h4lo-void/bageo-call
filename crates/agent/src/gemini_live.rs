@@ -11988,7 +11988,8 @@ fn note_reply_cut(
     turn.cut(play_head.handed_total(), left_bytes.max(play_head.queued()), phone_sr)
 }
 
-/// A reply that was cut off keeps only the words heard ([`crate::heard`]).
+/// A reply that was cut off keeps only the words heard ([`crate::heard`]); the
+/// rest is kept apart for the call's record (shown greyed in the console).
 fn settle_reply_cut(
     turn: &mut crate::heard::TurnHeard,
     transcript_out: &Option<Arc<std::sync::Mutex<String>>>,
@@ -11998,14 +11999,18 @@ fn settle_reply_cut(
     let Some((mark, share)) = turn.take() else {
         return;
     };
-    let Some(mut g) = transcript_out.as_ref().and_then(|b| b.lock().ok()) else {
+    let Some(buf) = transcript_out.as_ref() else {
         return;
     };
-    if let Some(dropped) = crate::heard::cut_ai_words(&mut g, mark, share) {
-        info!(
-            "Gemini Live AI words cut to what was heard serial={serial} heard_share={share:.2} dropped_chars={} at={when}",
-            dropped.chars().count()
-        );
+    let Some(cut) = buf.lock().ok().and_then(|mut g| crate::heard::cut_ai_words(&mut g, mark, share)) else {
+        return;
+    };
+    info!(
+        "Gemini Live AI words cut to what was heard serial={serial} heard_share={share:.2} dropped_chars={} at={when}",
+        cut.unheard.chars().count()
+    );
+    if cut.marked {
+        crate::live_text::note_unheard(serial, buf, cut.unheard);
     }
 }
 
@@ -15203,6 +15208,8 @@ mod tests {
         ];
         for (lang, caller, pieces, cut_in, next, gone) in cases {
             let t = Some(Arc::new(std::sync::Mutex::new(format!("對方：{caller}"))));
+            let serial = format!("heard-{lang}-{}", uuid::Uuid::new_v4().simple());
+            crate::live_text::started(&serial, t.as_ref().unwrap());
             let head = DownlinkPlayHead::new();
             let mut turn = TurnHeard::default();
             turn.begin(head.handed_total());
@@ -15221,7 +15228,7 @@ mod tests {
             assert!(note_reply_cut(&mut turn, &head, 16_000, false), "{lang}");
             append_transcriptions(&json!({"serverContent": {"inputTranscription": {"text": cut_in}}}), &t);
             // The AI's next reply begins: the one before keeps what was heard.
-            settle_reply_cut(&mut turn, &t, "test", "next_reply");
+            settle_reply_cut(&mut turn, &t, &serial, "next_reply");
             turn.begin(head.handed_total());
             append_transcriptions(&json!({"serverContent": {"outputTranscription": {"text": next}}}), &t);
             let merged = merge_dialogue_fragments(&t.as_ref().unwrap().lock().unwrap());
@@ -15232,6 +15239,13 @@ mod tests {
             assert!(lines[1].ends_with(CUT_MARK) && !lines[1].contains(gone), "{lang}: {merged:?}");
             assert_eq!(lines[2], format!("對方：{cut_in}"), "{lang}");
             assert_eq!(lines[3], format!("接聽：{next}"), "{lang}");
+            // The words not heard are kept apart, for this one cut line: with the
+            // words heard they make the whole reply.
+            let unheard = crate::heard::unheard_for(&merged, crate::live_text::take_unheard(&serial, t.as_ref().unwrap()));
+            assert_eq!(unheard.len(), 1, "{lang}");
+            assert!(unheard[0].contains(gone), "{lang}: {unheard:?}");
+            let heard = lines[1].trim_start_matches("接聽：").trim_end_matches(CUT_MARK);
+            assert_eq!(format!("{heard}{}", unheard[0]), pieces.concat().trim_end(), "{lang}");
         }
     }
 

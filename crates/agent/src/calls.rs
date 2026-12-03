@@ -157,6 +157,12 @@ pub struct CallNotes {
     /// before translations.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dialogue_translations: Vec<Option<String>>,
+    /// Where the AI's voice was cut off: the words it did not get to say, one for
+    /// each `dialogue` line ending in [`crate::heard::CUT_MARK`], in order. Only
+    /// the console shows them (greyed); nothing else reads them as said. Empty:
+    /// nothing cut off, or a record from before they were kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialogue_unheard: Vec<String>,
     /// Whisper of the caller track (backup; empty for sales / scam stalling calls).
     #[serde(default)]
     pub recording_text: String,
@@ -3271,8 +3277,10 @@ mod tests {
         )
         .unwrap();
         assert!(old.dialogue_translations.is_empty());
-        // Nothing translated: the field stays out of the file.
+        assert!(old.dialogue_unheard.is_empty());
+        // Nothing translated or cut off: the fields stay out of the file.
         assert!(!serde_json::to_string(&old).unwrap().contains("dialogue_translations"));
+        assert!(!serde_json::to_string(&old).unwrap().contains("dialogue_unheard"));
 
         let dir = std::env::temp_dir().join(format!("bageo-calls-tr-{}", Uuid::new_v4()));
         let store = CallStore::new(dir.clone(), true, false);
@@ -3280,13 +3288,19 @@ mod tests {
         let id = call.id.clone();
         store.finalize(call, "ended").await;
         let notes = CallNotes {
+            dialogue: format!("接聽：Hello, this is{}\n對方：Hello. Do you speak English?", crate::heard::CUT_MARK),
             dialogue_translations: vec![None, Some("你好，你會說英文嗎？".into())],
+            dialogue_unheard: vec![" the assistant.".into()],
             ..old
         };
         store.save_notes(&id, &notes).await.unwrap();
         let back = store.load_notes(&id).await.unwrap();
         assert_eq!(back.dialogue_translations, notes.dialogue_translations);
+        assert_eq!(back.dialogue_unheard, notes.dialogue_unheard);
         assert_eq!(back.dialogue, notes.dialogue);
+        // Adding translations later keeps the words not heard.
+        store.add_late_notes(&id, None, vec![None, Some("你好？".into())]).await.unwrap();
+        assert_eq!(store.load_notes(&id).await.unwrap().dialogue_unheard, notes.dialogue_unheard);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

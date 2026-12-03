@@ -1732,11 +1732,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "d_cut_off": {
-    "where": "Call record, conversation: small tag after the AI's words where its voice was cut off (the other side talked over it or hung up), so they did not hear the rest. English: (cut off)",
-    "who": "the owner",
-    "placeholders": []
-  },
   "d_del_call": {
     "where": "a label or sentence in the console. English: Delete",
     "who": "the owner",

@@ -14,9 +14,14 @@
 //! comma or a full stop). It is an estimate: a stretch said faster or slower
 //! than the rest moves the cut by a word or two, and words the speech-to-text
 //! never sent for the dropped audio make it fall a little early.
+//!
+//! The words that did not play are kept apart from the transcript, so nothing
+//! that reads it (the summary, the sales check, notifications) takes them as
+//! said; only the console shows them, greyed, after the words heard.
 
 /// Ends the AI's words where its voice was cut off: "…" for every reader, and
-/// an invisible word joiner so the console can say it was cut off.
+/// an invisible word joiner that marks the line the words not heard go with
+/// ([`unheard_for`]).
 pub const CUT_MARK: &str = "…\u{2060}";
 
 /// Less unheard audio than this: the reply counts as heard.
@@ -156,17 +161,29 @@ fn said_part(s: &str, budget: f64) -> &str {
     s
 }
 
+/// What [`cut_ai_words`] took out of the transcript.
+#[derive(Debug, PartialEq)]
+pub struct Cut {
+    /// The AI's words that did not play, from where the ones heard stop (the
+    /// spaces and marks between the two kept, the end trimmed).
+    pub unheard: String,
+    /// A line now ends in [`CUT_MARK`]; false: nothing of the reply was heard
+    /// and its lines went.
+    pub marked: bool,
+}
+
 /// Cut the AI's words written after `mark` in `text` (one `接聽：` line per
 /// fragment) to the `share` of them heard, ending them with [`CUT_MARK`]. The
 /// caller's lines stay where they are; AI lines after the cut go. Nothing
 /// heard: its lines go. Returns what was taken out, None when nothing was cut
 /// (all of it heard, no words, or `mark` not at a line's end).
-pub fn cut_ai_words(text: &mut String, mark: usize, share: f64) -> Option<String> {
+pub fn cut_ai_words(text: &mut String, mark: usize, share: f64) -> Option<Cut> {
     if mark >= text.len() || !text.is_char_boundary(mark) || (mark > 0 && !text[mark..].starts_with('\n')) {
         return None;
     }
     let tail = text[mark..].to_string();
     let lines: Vec<&str> = tail.split('\n').collect();
+    let all: String = lines.iter().filter_map(|l| l.strip_prefix(AI_LABEL)).collect();
     let total: f64 = lines.iter().filter_map(|l| l.strip_prefix(AI_LABEL)).map(say_time).sum();
     if total <= 0.0 {
         return None;
@@ -233,13 +250,27 @@ pub fn cut_ai_words(text: &mut String, mark: usize, share: f64) -> Option<String
     }
     text.truncate(mark);
     text.push_str(&out);
-    Some(dropped)
+    // The words kept are the start of all the reply's words; the rest was not heard.
+    let heard_len = kept.iter().flatten().map(String::len).sum::<usize>() - if marked { CUT_MARK.len() } else { 0 };
+    let unheard = all.get(heard_len..).unwrap_or_default().trim_end().to_string();
+    Some(Cut { unheard, marked })
 }
 
 /// The AI's words ended with [`CUT_MARK`]: a following AI fragment starts a
 /// new line.
 pub fn ends_cut(s: &str) -> bool {
     s.trim_end_matches(|c: char| c.is_whitespace()).ends_with(CUT_MARK)
+}
+
+/// The words the AI did not get to say, one for each line of `dialogue` that
+/// ends in [`CUT_MARK`], in order: `unheard` as noted during the call when
+/// there is one for each such line, else none (a line went since).
+pub fn unheard_for(dialogue: &str, unheard: Vec<String>) -> Vec<String> {
+    if dialogue.lines().filter(|l| ends_cut(l)).count() == unheard.len() {
+        unheard
+    } else {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]
@@ -281,12 +312,15 @@ mod tests {
         for (lang, lines, starts, gone) in cases {
             let (mut t, mark) = transcript("對方：Hello?", lines);
             let all = ai_words(&t, mark);
-            let dropped = cut_ai_words(&mut t, mark, 0.5).unwrap_or_else(|| panic!("{lang}: nothing cut"));
+            let cut = cut_ai_words(&mut t, mark, 0.5).unwrap_or_else(|| panic!("{lang}: nothing cut"));
             let kept = ai_words(&t, mark);
             assert!(kept.starts_with(starts), "{lang}: {kept:?}");
             assert!(kept.ends_with(CUT_MARK), "{lang}: {kept:?}");
             assert!(!kept.contains(gone), "{lang}: {kept:?}");
-            assert!(!dropped.is_empty(), "{lang}");
+            // What was not heard is the rest of the reply, word for word.
+            assert!(cut.marked, "{lang}");
+            assert!(cut.unheard.contains(gone), "{lang}: {:?}", cut.unheard);
+            assert_eq!(format!("{}{}", kept.trim_end_matches(CUT_MARK), cut.unheard), all.trim_end(), "{lang}");
             assert!(t.starts_with("對方：Hello?\n接聽："), "{lang}: {t:?}");
             // About half, by the time it takes to say.
             let share = say_time(kept.trim_end_matches(CUT_MARK)) / say_time(&all);
@@ -306,12 +340,16 @@ mod tests {
             "對方：¿Hola?",
             &["接聽：Buenas tardes, le llamo de la clínica ", "對方：Perdón, ¿quién?", "接聽：para confirmar su cita del martes."],
         );
-        cut_ai_words(&mut t, mark, 0.4).unwrap();
+        let cut = cut_ai_words(&mut t, mark, 0.4).unwrap();
         let lines: Vec<&str> = t.lines().collect();
         assert_eq!(lines[0], "對方：¿Hola?");
         assert!(lines[1].starts_with("接聽：Buenas tardes") && lines[1].ends_with(CUT_MARK), "{t:?}");
         assert_eq!(lines[2], "對方：Perdón, ¿quién?");
         assert_eq!(lines.len(), 3, "{t:?}");
+        // The AI's line after the caller's was not heard either.
+        let heard = lines[1].strip_prefix(AI_LABEL).unwrap().trim_end_matches(CUT_MARK);
+        assert!(cut.unheard.ends_with("para confirmar su cita del martes."), "{:?}", cut.unheard);
+        assert_eq!(format!("{heard}{}", cut.unheard), "Buenas tardes, le llamo de la clínica para confirmar su cita del martes.");
     }
 
     /// The cut at a fragment's end marks that fragment; one at a word's start
@@ -321,19 +359,24 @@ mod tests {
         let (mut t, mark) = transcript("", &["接聽：Hallo, ", "接聽：hier ist die Praxis Weber."]);
         let first = say_time("Hallo, ");
         let total = first + say_time("hier ist die Praxis Weber.");
-        cut_ai_words(&mut t, mark, first / total).unwrap();
+        let cut = cut_ai_words(&mut t, mark, first / total).unwrap();
         assert_eq!(t, format!("接聽：Hallo{CUT_MARK}"));
+        assert_eq!(cut.unheard, ", hier ist die Praxis Weber.");
         // A transcript that starts with the reply.
         let (mut t, mark) = transcript("", &["接聽：Merci beaucoup, au revoir."]);
-        cut_ai_words(&mut t, mark, 0.3).unwrap();
+        let cut = cut_ai_words(&mut t, mark, 0.3).unwrap();
         assert_eq!(t, format!("接聽：Merci{CUT_MARK}"));
+        assert_eq!(cut.unheard, " beaucoup, au revoir.");
     }
 
     /// Nothing of it heard: its words go; all of it heard: nothing changes.
     #[test]
     fn nothing_heard_or_all_heard() {
         let (mut t, mark) = transcript("對方：Oi?", &["接聽：Bom dia, aqui é da farmácia."]);
-        assert_eq!(cut_ai_words(&mut t, mark, 0.0).as_deref(), Some("Bom dia, aqui é da farmácia."));
+        assert_eq!(
+            cut_ai_words(&mut t, mark, 0.0),
+            Some(Cut { unheard: "Bom dia, aqui é da farmácia.".into(), marked: false })
+        );
         assert_eq!(t, "對方：Oi?");
         let (mut t, mark) = transcript("對方：もしもし", &["接聽：はい、山田です。"]);
         let before = t.clone();
@@ -387,6 +430,20 @@ mod tests {
         assert_eq!(b64_len("AAA="), 2);
         assert_eq!(b64_len("AA=="), 1);
         assert_eq!(b64_len(""), 0);
+    }
+
+    /// The words not heard go with the cut lines one for one; when the count is
+    /// off (a line went since), none is shown. Older records have neither.
+    #[test]
+    fn the_words_not_heard_go_with_the_cut_lines() {
+        let dialogue = format!(
+            "AI: Hi, this is the assistant{CUT_MARK}\nCaller: Sorry, who?\nAI: Le llamo de{CUT_MARK}\nCaller: ¿Qué?\nAI: 안녕하세요{CUT_MARK}"
+        );
+        let unheard = vec![", he is not available.".to_string(), " la clínica.".to_string(), ", 택배 관련해서".to_string()];
+        assert_eq!(unheard_for(&dialogue, unheard.clone()), unheard);
+        assert!(unheard_for(&dialogue, unheard[..2].to_vec()).is_empty());
+        assert!(unheard_for("AI: Bonjour…\nCaller: Allô ?", vec!["x".into()]).is_empty());
+        assert!(unheard_for("接聽：Guten Tag.\n對方：Hallo?", Vec::new()).is_empty());
     }
 
     #[test]

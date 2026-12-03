@@ -200,7 +200,6 @@
     "end_spam": "Als Werbe- oder Betrugsanruf eingestuft: Die KI hat den Anrufer hingehalten, um seine Zeit zu verschwenden.",
     "end_normal": "Die KI hat abgenommen und gesprochen; der Anruf endete normal.",
     "end_call_waiting": "Der Anruf kam während eines anderen Gesprächs; das Telefon hat ihn als besetzt abgewiesen (ohne KI).",
-    "d_cut_off": "(abgebrochen)",
     "d_end_by": "Aufgelegt von",
     "d_end_what": "Verlauf",
     "end_by_remote": "Die andere Seite",

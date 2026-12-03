@@ -200,7 +200,6 @@
     "end_spam": "判斷是推銷或詐騙電話，AI 故意陪對方聊、拖時間。",
     "end_normal": "AI 接聽並對話後，正常結束。",
     "end_call_waiting": "通話中插播，手機忙線拒接（沒有用 AI）。",
-    "d_cut_off": "（沒說完）",
     "d_end_by": "誰掛斷的",
     "d_end_what": "通話情況",
     "end_by_remote": "對方",

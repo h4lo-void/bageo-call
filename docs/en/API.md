@@ -200,8 +200,9 @@ Each call record (`call`, and every entry of `calls`) carries, among others:
 | Field | Meaning |
 |---|---|
 | `summary` | The summary in the notification language. |
-| `dialogue` | The transcript, one turn per line. Each line starts with a speaker label in Bageo's language, and stays in the language it was spoken in. Where the AI's voice was cut off (the other side talked over it or hung up), its line keeps only what played and ends in `…` and an invisible U+2060. |
+| `dialogue` | The transcript, one turn per line. Each line starts with a speaker label in Bageo's language, and stays in the language it was spoken in. Where the AI's voice was cut off (the other side talked over it or hung up), its line keeps only what played and ends in `…` and an invisible U+2060. The rest is in `dialogue_unheard`. |
 | `dialogue_translations` | Present only when something was translated: one entry per line of `dialogue` (same index). The entry is the translation into the notification language, or `null` for a line already in your language, too short, or not translated. The console shows it under the original line. |
+| `dialogue_unheard` | Present only when the AI's voice was cut off: the words it did not get to say, one entry per `dialogue` line ending in U+2060, in order. The console shows them greyed after the line. They were never heard, so the summary and notifications leave them out. |
 | `recording_text` | A speech-to-text pass over the caller's track, kept as a backup (empty for sales and scam calls the AI stalled). |
 | `end_hint`, `source`, `updated_at` | How the call ended, what wrote the notes, when. |
 | `calendar` | When the call fixed a date: `{title, start, end, all_day}` (local time, `YYYY-MM-DDTHH:MM`). |

@@ -200,7 +200,6 @@
     "end_spam": "判断为推销或诈骗电话，AI 故意陪对方聊、拖时间。",
     "end_normal": "AI 接听并对话后，正常结束。",
     "end_call_waiting": "通话中插播，手机占线拒接（没有用 AI）。",
-    "d_cut_off": "（没说完）",
     "d_end_by": "谁挂断的",
     "d_end_what": "通话情况",
     "end_by_remote": "对方",
