@@ -367,7 +367,7 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 /* A line said in another language: its translation under it, in the bubble */
 .msg .bub .tr{display:block;margin-top:4px;font-size:.85em;color:var(--muted)}
 .msg .bub .unheard{color:var(--muted)}
-.msg .bub,.msg .bub .tr{unicode-bidi:plaintext}
+.msg .bub,.msg .bub .tr,#view-sms .b .bub,#view-sms .th .name,#view-sms .th .prev span,#view-sms .convo-head .who,.call .who,.call .gist,.d-head h2,.ct-row .who,.ct-row .gist,.sum .plain,.er-sum,.er-task,.er-head .who{unicode-bidi:plaintext}
 .d-sec>h3.h3row{display:flex;align-items:center;gap:8px;justify-content:space-between}
 .h3row .btn{text-transform:none;letter-spacing:0;margin-block:-4px;margin-inline:auto 0}
 /* "Show translation" switch in the call's header */
@@ -3274,8 +3274,8 @@ function isCarrierPrompt(text) {
   if (has(KR_PROMPTS) && dropWords(s, KR_PROMPTS.concat(["여보세요"])) === "") return true;
   return len <= 160 && hanCount(s) <= 40 && has(NEW_SIM_MARKS) && restIsNoise(s, NEW_SIM_MARKS.concat(["喂", "hello"]), 2);
 }
-// Scripts written without spaces between words (Korean spaces its words).
-const CJK = /[\u2e80-\u9fff\uff00-\uffef]/;
+// Scripts written without spaces between words (Korean spaces its words): CJK, kana, Thai, Lao, Tibetan, Myanmar, Khmer.
+const CJK = /[\u0e00-\u0fff\u1000-\u109f\u1780-\u17ff\u19e0-\u19ff\u2e80-\u9fff\ua9e0-\ua9ff\uaa60-\uaa7f\uff00-\uffef]/;
 // Speaker labels of the saved dialogue, in every language the agent writes
 // it in (locale.rs d_caller / d_ai); older records use 對方／接聽.
 const DIALOGUE_LABELS = {

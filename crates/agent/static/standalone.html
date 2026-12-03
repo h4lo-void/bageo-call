@@ -294,7 +294,7 @@ audio{width:100%;height:42px;margin-top:10px;display:block}
 .msg.sys .bub{background:transparent;border:1px dashed var(--line-strong);color:var(--muted);font-size:.84rem;border-radius:9px}
 .msg .bub .tr{display:block;margin-top:4px;font-size:.85em;color:var(--muted)}
 .msg .bub .unheard{color:var(--muted)}
-.msg .bub,.msg .bub .tr{unicode-bidi:plaintext}
+.msg .bub,.msg .bub .tr,.call-who,.call-gist,.ct-row .who,.ct-row .gist,.sum .plain,.er-sum,.er-task,.er-head .who{unicode-bidi:plaintext}
 .trsw{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;color:var(--muted);cursor:pointer}
 .trsw input{width:17px;height:17px;accent-color:var(--accent);margin:0}
 .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;font-size:.88rem;margin:8px 0 0}
@@ -3236,7 +3236,7 @@ function isCarrierPrompt(text) {
   if (has(KR_PROMPTS) && dropWords(s, KR_PROMPTS.concat(["여보세요"])) === "") return true;
   return len <= 160 && hanCount(s) <= 40 && has(NEW_SIM_MARKS) && restIsNoise(s, NEW_SIM_MARKS.concat(["喂", "hello"]), 2);
 }
-const CJK = /[\u2e80-\u9fff\uff00-\uffef]/;
+const CJK = /[\u0e00-\u0fff\u1000-\u109f\u1780-\u17ff\u19e0-\u19ff\u2e80-\u9fff\ua9e0-\ua9ff\uaa60-\uaa7f\uff00-\uffef]/;
 const DIALOGUE_LABELS = {
   caller: ["對方", "对方", "Caller", "相手", "상대", "Llamante", "Appelant", "Anrufer", "Chamador"],
   ai: ["接聽", "接听", "AI", "KI", "IA"],
