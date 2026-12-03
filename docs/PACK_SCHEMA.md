@@ -16,14 +16,15 @@ reads them.
 ## How it is built
 
 - One function builds both: `bageo_packs::vpk` (crate `bageo-packs`, feature `vpk`), called by the
-  agent's `build.rs` and by `packs build-vpk --words <folder> --prompts <folder> --scams <file> --out <file>`.
+  agent's `build.rs` and by `packs build-vpk --words <folder> --prompts <folder> [--opencc <folder>] [--scams <file>] --out <file>`.
 - cretula's plain build only: no proof section, nothing compressed, no cold blocks, no bundles,
   two-letter tables, digit tries, pools or groups. The same input always gives the same bytes (CI
   builds the pack twice in two clean folders and compares SHA-256).
 - Only `crates/agent/data/words/<module>.json` files (`<module>`: lower-case letters, digits and `_`),
-  `crates/agent/data/prompts/<language>.json` files (`<language>`: `en`, `zh-TW`, ...) and the scam
-  database bundle `crates/agent/data/packs/bageo-scams.json.gz` are read; nothing else in the
-  repository or on the machine (not the owner's `scam_db.local.json`).
+  `crates/agent/data/prompts/<language>.json` files (`<language>`: `en`, `zh-TW`, ...), the seven
+  `crates/agent/data/opencc/*.txt` files (by name) and the scam database bundle
+  `crates/agent/data/packs/bageo-scams.json.gz` are read; nothing else in the repository or on the
+  machine (not the owner's `scam_db.local.json`).
 - The program uses cretula with the `frozen` feature only; `build` is used by the build script.
 - At start-up the program unpacks the built-in pack once and opens it with the full check
   (`OpenCheck::Full`). A pack that does not open stops the start; the agent's tests open it and read
@@ -149,6 +150,24 @@ One row per prompt text: the words the models are told (`crates/agent/src/prompt
 - The program does not hold the source files themselves any more: `bageo-packs` compiles them in only
   with its `builtin-prompts` feature (the `packs` tool's), which the agent leaves off.
 
+### `opencc`
+
+One row per OpenCC dictionary file `zh_convert` converts Chinese scripts with.
+
+| Field | Type | Meaning |
+|---|---|---|
+| (row id) | text | The file name: `STCharacters.txt`, `STPhrases.txt`, `TSCharacters.txt`, `TSPhrases.txt`, `TWVariants.txt`, `TWVariantsPhrases.txt`, `TWVariantsRevPhrases.txt` |
+| `body` | text | The file's text exactly as it is: comments, `# @reverse-prefer:` lines, line order |
+
+- Source files `crates/agent/data/opencc/*.txt` stay the source; the seven files are read by name
+  (`bageo_packs::vpk::load_opencc`), nothing else in the folder.
+- `zh_convert` parses the files at first use as before; the parsing and the stages are unchanged.
+- The script check of bageo-packs (rule R17) reads three of the files (`STCharacters`,
+  `TSCharacters`, `TWVariants`). The agent hands it the pack's copy (`bageo_packs::provide_opencc`);
+  the files are compiled into bageo-packs only with its `builtin-opencc` feature (the `packs` tool's),
+  which the agent leaves off, so the program holds the dictionaries once.
+- `packs build-vpk` takes `--opencc <folder>` to put the table in the file it builds.
+
 ### Scam tables (`scam_*`)
 
 The scam database (`crates/agent/src/scam_db.rs`): the bundle `bageo-scams.json.gz` as bageo-packs
@@ -186,7 +205,6 @@ Added by the steps that move the rest of the call data; the field names are fixe
 |---|---|---|
 | `call_locale` | language | the call wording of one language (greetings, closings, status words, names) |
 | `regions`, `places`, `bubbles` | region / place / bubble code | the fields of the bageo-packs sources |
-| `opencc` | file name | `body`: the file as it is |
 
 Every table that can be updated carries `version` (the data version it came from) and, where order
 matters, `seq` on each row; readers restore the order from `seq`.

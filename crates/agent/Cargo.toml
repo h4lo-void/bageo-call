@@ -22,7 +22,8 @@ name = "agent"
 path = "src/main.rs"
 
 [dependencies]
-# Without the prompt files compiled in: the program reads them from its data pack.
+# Without the prompt files and OpenCC dictionaries compiled in: the program
+# reads them from its data pack.
 bageo-packs = { path = "../packs", default-features = false }
 anyhow.workspace = true
 axum.workspace = true
