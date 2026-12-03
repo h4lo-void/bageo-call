@@ -49,12 +49,14 @@ pub mod embedded;
 mod summary;
 mod dtmf;
 mod end_call;
+mod ended_by;
 mod errand_plan;
 mod errands;
 mod extract;
 mod fulfill;
 mod gemini_live;
 mod gmail;
+mod heard;
 mod hold_music;
 mod lan;
 mod lang_lock;
@@ -4454,6 +4456,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                         }
                                     }
                                     maybe_notify_voicemail(&state, &call, &vm_notified);
+                                    call.note_ended(ended_by::LineEnd::PhoneSaid);
                                     let appointment_book = call.appointment_book();
                                     let record = state.calls.finalize(call, "ended").await;
                                     save_reject_list_notes(&state, &record);
@@ -5232,10 +5235,11 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
         let notify_state = state.clone();
         tokio::spawn(async move {
             tokio::time::sleep(CALL_REATTACH_WINDOW).await;
-            if let Some(call) = registry.take_parked_by_id(&call_id).await {
+            if let Some(mut call) = registry.take_parked_by_id(&call_id).await {
                 info!(
                     "call reattach window expired id={call_id} serial={ser} — finalize"
                 );
+                call.note_ended(ended_by::LineEnd::ConnectionLost);
                 let appointment_book = call.appointment_book();
                 let record = store.finalize(call, "ended").await;
                 save_reject_list_notes(&notify_state, &record);
@@ -5549,6 +5553,7 @@ fn on_call_waiting_rejected(state: &AppState, conn_serial: &str, parsed: &Value)
             .await
         {
             call.set_sim(sim_country.clone(), sim_sub);
+            call.note_turned_away();
             let record = state.calls.finalize(call, "ended").await;
             let notes = calls::CallNotes {
                 summary: call_waiting_summary(&caller, sim_country.as_deref()),
@@ -6024,6 +6029,7 @@ async fn record_declined_call(
     {
         call.push_event("reject_list_declined");
         call.set_sim(call_sim_country(serial), call_sim_sub_id(serial));
+        call.note_turned_away();
         let record = state.calls.finalize(call, "ended").await;
         save_reject_list_notes(state, &record);
         record_id = Some(record.id);
@@ -6207,6 +6213,7 @@ async fn record_whitelist_direct_transfer(
             summary,
             dialogue: String::new(),
             dialogue_translations: Vec::new(),
+            dialogue_unheard: Vec::new(),
             recording_text: String::new(),
             end_hint: end_hint.to_string(),
             source: "whitelist_transfer".to_string(),
@@ -6292,6 +6299,7 @@ fn save_reject_list_notes(state: &AppState, record: &CallRecord) {
         summary,
         dialogue: String::new(),
         dialogue_translations: Vec::new(),
+        dialogue_unheard: Vec::new(),
         recording_text: String::new(),
         end_hint: if declined {
             p.bl_declined_hint.clone()
@@ -9338,6 +9346,10 @@ async fn send_hangup_with_retries(
             info!("hangup retries stopped for stale media call serial={serial} reason={reason}");
             return;
         }
+        if i == 1 {
+            // Noted before it goes: the phone's call_end can come right after.
+            ended_by::note_hangup_sent(serial, reason);
+        }
         let payload = json!({
             "type": "hangup",
             "reason": reason,
@@ -9648,6 +9660,7 @@ fn start_ivr_stub_hangup(
         if !tts_pcm.is_empty() {
             let _ = send_tts_pcm(&sink, &state, &tts_pcm, &active_call, source, None).await;
         }
+        ended_by::note_hangup_sent(&serial, reason);
         let _ = send_json(
             &sink,
             json!({"type":"hangup","reason": reason, "serial": serial}),
@@ -10253,6 +10266,7 @@ fn start_vm_goodbye(
         } else {
             "vm_done"
         };
+        ended_by::note_hangup_sent(&serial, reason);
         let _ = send_json(
             &sink,
             json!({"type":"hangup","reason": reason, "serial": serial}),
@@ -10823,6 +10837,15 @@ fn spawn_ai_talk_tg_summary(
                     .trim(),
             ))
         };
+        // Where the AI's voice was cut off, the words it did not get to say: kept
+        // apart from `live` (all that reads it takes it as said) for the console
+        // only, which shows them greyed.
+        let unheard = if ai_silent {
+            Vec::new()
+        } else {
+            let noted = live_text::take_unheard(&serial, &live_transcript);
+            heard::unheard_for(&live, noted.iter().map(|u| locale::fix_names(&locale::for_owner(u))).collect())
+        };
         // Lines said in another language are translated only when the owner asks on
         // the call's page (POST /api/call/{id}/translate): no request is spent on
         // calls nobody wants translated.
@@ -11066,6 +11089,7 @@ fn spawn_ai_talk_tg_summary(
             dialogue: gemini_live::localize_dialogue(&live_full, locale::notify_lang()),
             // Added below when the translation arrives (the notes do not wait for it).
             dialogue_translations: Vec::new(),
+            dialogue_unheard: unheard,
             recording_text: remote_tx.clone(),
             end_hint: end_hint.clone(),
             source: note_source.to_string(),

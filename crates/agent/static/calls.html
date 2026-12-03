@@ -366,6 +366,8 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 .msg.sys .bub{background:transparent;border:1px dashed var(--line-strong);color:var(--muted);font-size:.86rem;border-radius:8px}
 /* A line said in another language: its translation under it, in the bubble */
 .msg .bub .tr{display:block;margin-top:4px;font-size:.85em;color:var(--muted)}
+.msg .bub .unheard{color:var(--muted)}
+.msg .bub,.msg .bub .tr,#view-sms .b .bub,#view-sms .th .name,#view-sms .th .prev span,#view-sms .convo-head .who,.call .who,.call .gist,.d-head h2,.ct-row .who,.ct-row .gist,.sum .plain,.er-sum,.er-task,.er-head .who{unicode-bidi:plaintext}
 .d-sec>h3.h3row{display:flex;align-items:center;gap:8px;justify-content:space-between}
 .h3row .btn{text-transform:none;letter-spacing:0;margin-block:-4px;margin-inline:auto 0}
 /* "Show translation" switch in the call's header */
@@ -1008,6 +1010,8 @@ html[data-embed="android"] .brand .word{display:none}
           </div>
           <div class="d-sec" id="dEndSec" hidden>
             <h3 data-i18n="d_ended"></h3>
+            <!-- Who hung up, then what happened on the call (records from before it was kept: the text only) -->
+            <dl class="kv" id="dEndKv" hidden></dl>
             <p id="dEnd"></p>
           </div>
           <div class="d-sec" id="dScamSec" hidden>
@@ -2899,6 +2903,15 @@ function endKey(c) {
   if (has("ai_segment_end") || has("gemini_unmute_after_greet")) return "end_normal";
   return "";
 }
+// Who hung up (the record's ended_by, and ended_why when Bageo did); "" for a
+// record from before it was kept.
+const END_WHY = ["wrap_up", "time_limit", "rejected", "cant_communicate", "recording", "ai_fail", "message_done"];
+function endByText(c) {
+  if (c.ended_by === "remote") return t("end_by_remote");
+  if (c.ended_by === "unknown") return t("end_by_unknown");
+  if (c.ended_by !== "bageo") return "";
+  return END_WHY.includes(c.ended_why) ? t("end_by_bageo_why", { why: t("end_why_" + c.ended_why) }) : t("end_by_bageo");
+}
 // Summary lines are "Label: text" in the agent's language at the time of the call.
 function summaryLines(s) {
   return String(s || "").split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
@@ -3261,8 +3274,8 @@ function isCarrierPrompt(text) {
   if (has(KR_PROMPTS) && dropWords(s, KR_PROMPTS.concat(["여보세요"])) === "") return true;
   return len <= 160 && hanCount(s) <= 40 && has(NEW_SIM_MARKS) && restIsNoise(s, NEW_SIM_MARKS.concat(["喂", "hello"]), 2);
 }
-// Scripts written without spaces between words (Korean spaces its words).
-const CJK = /[\u2e80-\u9fff\uff00-\uffef]/;
+// Scripts written without spaces between words (Korean spaces its words): CJK, kana, Thai, Lao, Tibetan, Myanmar, Khmer.
+const CJK = /[\u0e00-\u0fff\u1000-\u109f\u1780-\u17ff\u19e0-\u19ff\u2e80-\u9fff\ua9e0-\ua9ff\uaa60-\uaa7f\uff00-\uffef]/;
 // Speaker labels of the saved dialogue, in every language the agent writes
 // it in (locale.rs d_caller / d_ai); older records use 對方／接聽.
 const DIALOGUE_LABELS = {
@@ -3272,28 +3285,44 @@ const DIALOGUE_LABELS = {
 // `trs` (the record's dialogue_translations): the owner's-language
 // translation of each line of `text`, by line; a bubble made of several
 // lines carries their translations joined.
-function dialogueTurns(text, trs) {
+// Where the AI's voice was cut off, its words end in "…" and an invisible
+// word joiner (U+2060), and `unheard` (the record's dialogue_unheard) has the
+// words it did not get to say, one for each such line in order: the bubble
+// shows them greyed after the words heard (`rest`). Copied text leaves them out.
+const CUT_TAG = "\u2060";
+function dialogueTurns(text, trs, unheard) {
   const out = [];
   let ended = true;
+  let k = 0;
   const lines = String(text || "").split("\n");
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
+    const cut = raw.trim().endsWith(CUT_TAG);
+    const rest = cut && Array.isArray(unheard) && typeof unheard[k] === "string" ? unheard[k] : "";
+    if (cut) k++;
     const m = raw.trim().match(/^([^:：]{1,12}?)\s*[：:]\s*(.*)$/);
     if (!m || (!DIALOGUE_LABELS.caller.includes(m[1]) && !DIALOGUE_LABELS.ai.includes(m[1]))) continue;
-    const body = m[2].replace(/<[^<>]*>/g, "").trim(); // STT placeholders such as <noise>
+    let body = m[2].replace(/<[^<>]*>/g, "").trim(); // STT placeholders such as <noise>
+    body = body.split(CUT_TAG).join("").trim();
     if (!body) continue;
     let who = DIALOGUE_LABELS.caller.includes(m[1]) ? "caller" : "ai";
     if (who === "caller" && isCarrierPrompt(body)) who = "carrier";
-    const tr = Array.isArray(trs) && typeof trs[i] === "string" ? trs[i].trim() : "";
+    const tr = Array.isArray(trs) && typeof trs[i] === "string" ? trs[i].split(CUT_TAG).join("").trim() : "";
     const last = out[out.length - 1];
     if (last && last.who === who && (!ended || who === "carrier")) {
       const glue = CJK.test(last.text.slice(-1)) || CJK.test(body[0]) ? "" : " ";
       last.text += glue + body;
       if (tr) last.tr = last.tr ? last.tr + (CJK.test(last.tr.slice(-1)) || CJK.test(tr[0]) ? "" : " ") + tr : tr;
-    } else out.push({ who, text: body, tr });
-    ended = /[。？！?!…⋯.]$/.test(body);
+      if (rest) last.rest = rest;
+    } else out.push({ who, text: body, tr, rest });
+    ended = cut || /[。？！?!…⋯.]$/.test(body);
   }
   return out;
+}
+// A bubble's words: those heard, then the ones not heard greyed (without the "…").
+function bubbleWords(turn) {
+  if (!turn.rest) return [turn.text, null];
+  return [turn.text.replace(/…$/, ""), h("span", { class: "unheard", text: turn.rest })];
 }
 // The conversation as text: what was said, and (`withTr`) its translation
 // in brackets on the next line.
@@ -3378,23 +3407,35 @@ function renderDetail() {
   else $("dTrackHint").textContent = want ? t("tr_" + want + "_h") : "";
 
   // Conversation; a line said in another language has its translation under it.
-  const turns = dialogueTurns(n && n.dialogue, n && n.dialogue_translations);
+  const turns = dialogueTurns(n && n.dialogue, n && n.dialogue_translations, n && n.dialogue_unheard);
   $("dDlgSec").hidden = !turns.length;
   $("dTrSw").hidden = !turns.some((x) => x.tr);
   $("dTrToggle").checked = showTr;
   const chat = clear($("dDialogue"));
   for (const turn of turns) {
     const cls = turn.who === "ai" ? " ai" : turn.who === "carrier" ? " sys" : "";
+    const [said, unsaid] = bubbleWords(turn);
     chat.append(h("div", { class: "msg" + cls },
       h("span", { class: "who2", text: t("who_" + turn.who) }),
-      h("div", { class: "bub", text: turn.text }, turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)));
+      h("div", { class: "bub", text: said },
+        unsaid,
+        turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)));
   }
 
-  // How it ended
+  // How it ended: who hung up, then what happened on the call, labelled apart so
+  // the one is not read as the cause of the other. Older records: the text only.
   const ek = isLive(c) ? "" : endKey(c);
   const endText = ek ? t(ek) : (!isLive(c) && n && n.end_hint) || "";
-  $("dEndSec").hidden = !endText;
-  $("dEnd").textContent = endText;
+  const endBy = isLive(c) ? "" : endByText(c);
+  $("dEndSec").hidden = !endText && !endBy;
+  const endKv = clear($("dEndKv"));
+  endKv.hidden = !endBy;
+  if (endBy) {
+    endKv.append(h("dt", { text: t("d_end_by") }), h("dd", { text: endBy }));
+    if (endText) endKv.append(h("dt", { text: t("d_end_what") }), h("dd", { text: endText }));
+  }
+  $("dEnd").hidden = !!endBy;
+  $("dEnd").textContent = endBy ? "" : endText;
 
   // Sales / scam: what the call was judged (and the kind of call, when named)
   // and the owner's mark, which the number's next calls are judged with.
@@ -3448,7 +3489,7 @@ $("dTrToggle").addEventListener("change", (e) => {
 });
 $("btnCopyDlg").addEventListener("click", () => {
   const n = detail.notes;
-  const turns = dialogueTurns(n && n.dialogue, n && n.dialogue_translations);
+  const turns = dialogueTurns(n && n.dialogue, n && n.dialogue_translations, n && n.dialogue_unheard);
   if (turns.length) copyWithToast(dialogueText(turns, showTr));
 });
 $("btnCopyLink").addEventListener("click", () => {

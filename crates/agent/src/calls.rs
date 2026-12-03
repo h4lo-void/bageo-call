@@ -98,6 +98,13 @@ pub struct CallRecord {
     /// What the owner said about it on the console (`scam` / `sales` / `safe`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scam_feedback: Option<String>,
+    /// Who ended the call: `remote` (the other side), `bageo` or `unknown`
+    /// ([`crate::ended_by`]). None: a record from before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_by: Option<String>,
+    /// Why Bageo ended it, when it did and said ([`crate::ended_by::why`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_why: Option<String>,
 }
 
 /// How a call was judged as sales / scam during the call.
@@ -150,6 +157,12 @@ pub struct CallNotes {
     /// before translations.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dialogue_translations: Vec<Option<String>>,
+    /// Where the AI's voice was cut off: the words it did not get to say, one for
+    /// each `dialogue` line ending in [`crate::heard::CUT_MARK`], in order. Only
+    /// the console shows them (greyed); nothing else reads them as said. Empty:
+    /// nothing cut off, or a record from before they were kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialogue_unheard: Vec<String>,
     /// Whisper of the caller track (backup; empty for sales / scam stalling calls).
     #[serde(default)]
     pub recording_text: String,
@@ -307,11 +320,25 @@ pub struct ActiveCall {
     sim_sub_id: Option<i64>,
     /// How the call was judged as sales / scam (set while it goes on).
     scam: Option<ScamJudgement>,
+    /// Who ended it and why ([`crate::ended_by`]), set as it ends.
+    ended_by: Option<(&'static str, Option<&'static str>)>,
 }
 
 impl ActiveCall {
     pub fn push_event(&mut self, ev: &str) {
         self.events.push(ev.to_string());
+    }
+
+    /// Who ended the call: from how its end came (`how`) and the hangup Bageo
+    /// asked the phone for during it, if any.
+    pub fn note_ended(&mut self, how: crate::ended_by::LineEnd) {
+        let ours = crate::ended_by::take_hangup_sent(&self.serial, self.started_instant);
+        self.ended_by = Some(crate::ended_by::decide(how, ours.as_deref(), &self.events));
+    }
+
+    /// Bageo turned the call away while it rang.
+    pub fn note_turned_away(&mut self) {
+        self.ended_by = Some((crate::ended_by::BAGEO, Some("rejected")));
     }
 
     pub fn has_event(&self, ev: &str) -> bool {
@@ -1594,6 +1621,7 @@ impl CallStore {
             sim_country: None,
             sim_sub_id: None,
             scam: None,
+            ended_by: None,
         }
     }
 
@@ -1697,6 +1725,10 @@ impl CallStore {
                 }
                 if final_record.scam_feedback.is_none() {
                     final_record.scam_feedback = slot.scam_feedback.take();
+                }
+                if final_record.ended_by.is_none() {
+                    final_record.ended_by = slot.ended_by.take();
+                    final_record.ended_why = slot.ended_why.take();
                 }
                 *slot = final_record.clone();
             } else {
@@ -2228,6 +2260,8 @@ impl ActiveCall {
             sim_sub_id: self.sim_sub_id,
             scam: self.scam.clone(),
             scam_feedback: None,
+            ended_by: self.ended_by.map(|(by, _)| by.to_string()),
+            ended_why: self.ended_by.and_then(|(_, why)| why).map(str::to_string),
         }
     }
 }
@@ -2610,6 +2644,7 @@ mod tests {
             sim_country: None,
             sim_sub_id: None,
             scam: None,
+            ended_by: None,
         }
     }
 
@@ -3242,8 +3277,10 @@ mod tests {
         )
         .unwrap();
         assert!(old.dialogue_translations.is_empty());
-        // Nothing translated: the field stays out of the file.
+        assert!(old.dialogue_unheard.is_empty());
+        // Nothing translated or cut off: the fields stay out of the file.
         assert!(!serde_json::to_string(&old).unwrap().contains("dialogue_translations"));
+        assert!(!serde_json::to_string(&old).unwrap().contains("dialogue_unheard"));
 
         let dir = std::env::temp_dir().join(format!("bageo-calls-tr-{}", Uuid::new_v4()));
         let store = CallStore::new(dir.clone(), true, false);
@@ -3251,13 +3288,19 @@ mod tests {
         let id = call.id.clone();
         store.finalize(call, "ended").await;
         let notes = CallNotes {
+            dialogue: format!("接聽：Hello, this is{}\n對方：Hello. Do you speak English?", crate::heard::CUT_MARK),
             dialogue_translations: vec![None, Some("你好，你會說英文嗎？".into())],
+            dialogue_unheard: vec![" the assistant.".into()],
             ..old
         };
         store.save_notes(&id, &notes).await.unwrap();
         let back = store.load_notes(&id).await.unwrap();
         assert_eq!(back.dialogue_translations, notes.dialogue_translations);
+        assert_eq!(back.dialogue_unheard, notes.dialogue_unheard);
         assert_eq!(back.dialogue, notes.dialogue);
+        // Adding translations later keeps the words not heard.
+        store.add_late_notes(&id, None, vec![None, Some("你好？".into())]).await.unwrap();
+        assert_eq!(store.load_notes(&id).await.unwrap().dialogue_unheard, notes.dialogue_unheard);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3347,6 +3390,8 @@ mod tests {
             sim_sub_id: None,
             scam: None,
             scam_feedback: None,
+            ended_by: None,
+            ended_why: None,
         };
         let mut transcripts = std::collections::HashMap::new();
         transcripts.insert("abc".into(), "請回撥明天開會".into());

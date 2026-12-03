@@ -163,6 +163,8 @@ Each call record (`call`, and every entry of `calls`) carries, among others:
 | `events` | What happened, in order. The values are listed below the table. |
 | `scam` | Set when the call was judged sales or scam: `{kind, typology, confidence, source, released}`. The values are explained below the table. |
 | `scam_feedback` | Your mark from the call's page: `scam`, `sales` or `safe`. |
+| `ended_by` | Who hung up: `remote` (the other side), `bageo`, or `unknown` (the connection to the phone was lost, or you were on the call). Older records do not have it. |
+| `ended_why` | Why Bageo hung up, when it did: `wrap_up`, `time_limit`, `rejected`, `cant_communicate`, `recording`, `ai_fail` or `message_done`. |
 | `summary` | The summary text, once written. |
 | `appointment` | When the caller set a time with the AI: the appointment as the call left it (see [Appointments and tasks](#appointments-and-tasks)). Later changes (your decision, the text and call-back results) go to `notes.appointment`. |
 | `sim_country`, `sim_sub_id` | The SIM the call came in on, when the phone said. |
@@ -198,8 +200,9 @@ Each call record (`call`, and every entry of `calls`) carries, among others:
 | Field | Meaning |
 |---|---|
 | `summary` | The summary in the notification language. |
-| `dialogue` | The transcript, one turn per line. Each line starts with a speaker label in Bageo's language, and stays in the language it was spoken in. |
+| `dialogue` | The transcript, one turn per line. Each line starts with a speaker label in Bageo's language, and stays in the language it was spoken in. Where the AI's voice was cut off (the other side talked over it or hung up), its line keeps only what played and ends in `…` and an invisible U+2060. The rest is in `dialogue_unheard`. |
 | `dialogue_translations` | Present only when something was translated: one entry per line of `dialogue` (same index). The entry is the translation into the notification language, or `null` for a line already in your language, too short, or not translated. The console shows it under the original line. |
+| `dialogue_unheard` | Present only when the AI's voice was cut off: the words it did not get to say, one entry per `dialogue` line ending in U+2060, in order. The console shows them greyed after the line. They were never heard, so the summary and notifications leave them out. |
 | `recording_text` | A speech-to-text pass over the caller's track, kept as a backup (empty for sales and scam calls the AI stalled). |
 | `end_hint`, `source`, `updated_at` | How the call ended, what wrote the notes, when. |
 | `calendar` | When the call fixed a date: `{title, start, end, all_day}` (local time, `YYYY-MM-DDTHH:MM`). |

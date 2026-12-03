@@ -1762,6 +1762,16 @@
     "who": "the owner",
     "placeholders": []
   },
+  "d_end_by": {
+    "where": "Call record, \"How it ended\": label of the row that says who hung up. English: Hung up by",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "d_end_what": {
+    "where": "Call record, \"How it ended\": label of the row under \"Hung up by\" that says what happened on the call (not why it was hung up). English: What happened",
+    "who": "the owner",
+    "placeholders": []
+  },
   "d_ended": {
     "where": "a label or sentence in the console. English: How it ended",
     "who": "the owner",
@@ -1989,6 +1999,29 @@
     "who": "the owner",
     "placeholders": []
   },
+  "end_by_bageo": {
+    "where": "Call record, value of \"Hung up by\": Bageo ended the call. Keep the name Bageo. English: Bageo",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "end_by_bageo_why": {
+    "same_ok": true,
+    "where": "Call record, value of \"Hung up by\" when Bageo ended the call and why is known. {why} is one of the end_why_* texts. Keep the name Bageo. English: Bageo ({why})",
+    "who": "the owner",
+    "placeholders": [
+      "{why}"
+    ]
+  },
+  "end_by_remote": {
+    "where": "Call record, value of \"Hung up by\": the person on the other end of the call hung up. English: The other side",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "end_by_unknown": {
+    "where": "Call record, value of \"Hung up by\": Bageo cannot tell who hung up (the connection to the phone was lost, or the owner was on the call). English: Not sure, maybe the line dropped",
+    "who": "the owner",
+    "placeholders": []
+  },
   "end_call_waiting": {
     "where": "a label or sentence in the console. English: It came in during another call, and the phone turned it away as busy (no AI).",
     "who": "the owner",
@@ -2011,6 +2044,41 @@
   },
   "end_voicemail": {
     "where": "a label or sentence in the console. English: The AI failed and the call went to voicemail.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "end_why_ai_fail": {
+    "where": "Goes into {why} of end_by_bageo_why: the AI could not be used (for example the quota ran out). English: AI not available",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "end_why_cant_communicate": {
+    "where": "Goes into {why} of end_by_bageo_why: the AI could not hear the other side or could not talk with them. English: couldn't hear or talk with them",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "end_why_message_done": {
+    "where": "Goes into {why} of end_by_bageo_why: the caller's voicemail message was recorded. English: message recorded",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "end_why_recording": {
+    "where": "Goes into {why} of end_by_bageo_why: the other side was a recording or an automated phone menu. English: a recording or phone menu",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "end_why_rejected": {
+    "where": "Goes into {why} of end_by_bageo_why: Bageo turned the call away (Blacklist, hidden number, busy). English: call turned away",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "end_why_time_limit": {
+    "where": "Goes into {why} of end_by_bageo_why: the call reached its longest allowed length. English: time limit reached",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "end_why_wrap_up": {
+    "where": "Goes into {why} of end_by_bageo_why: the AI said goodbye and Bageo hung up. Lower case where the language allows. English: the AI said goodbye",
     "who": "the owner",
     "placeholders": []
   },
