@@ -55,7 +55,11 @@ Source file `crates/agent/data/words/<module>.json`, UTF-8 without a byte-order 
 ```
 
 - The value maps to JSON as the type does: `&str` and `char` to a string, a list (`&[T]`, `[T; N]`) or
-  a tuple to an array, integers and floats to numbers, `bool` to `true` / `false`.
+  a tuple to an array, integers and floats to numbers, `bool` to `true` / `false`, `None` to `null`, a
+  struct of the agent to an object of its fields, an enum of the agent to its name.
+- A struct or enum of the agent is written in `type` by its path, as `std::any::type_name` writes it:
+  `&[bageo_agent::closing::Cue]` (or `crate::closing::Cue`). For such a value the build only checks that it
+  is an object, a list or a name; the type's own reader checks the rest.
 - Text is kept byte for byte: spaces at the ends, no Unicode normalization, no direction marks added.
 - The files are written by the exporter (`export_words!` in `crates/agent/src/core_pack.rs`), not by
   hand. The build checks every value against its type.
@@ -65,6 +69,59 @@ Source file `crates/agent/data/words/<module>.json`, UTF-8 without a byte-order 
   not use that key.
 
 The lists still to move are in [PACK_INVENTORY.md](PACK_INVENTORY.md).
+
+#### Moving a word list
+
+Each step only touches the list's own module, its words file and its tests; `build.rs` and
+`core_pack.rs` stay as they are.
+
+1. In the module's test module, an ignored test writes the lists out:
+   `crate::core_pack::export_words!("closing", NAME_A, NAME_B);`, run with
+   `cargo test -p agent export_words -- --ignored`. Read the file it wrote.
+2. Write the test that the pack reads the same as the constant, with a copy of the old value kept in the
+   test: same items, order, repeats, bytes (`core_pack.rs`, `closing_id_see_you_reads_as_the_old_constant`).
+3. Delete the constant (and the ignored test) and `use crate::core_pack::words::<module>::<NAME>;`. Code
+   that calls `NAME.iter()` / `NAME.contains(..)` stays; where the constant itself was passed, write `*NAME`.
+4. Run `python3 tools/pack_inventory/inventory.py`; the list drops out of the inventory.
+
+#### Moving a list of the agent's own types
+
+A list whose type names a struct or enum of the agent (`&[Cue]`, `&[(Lang, &[&str])]`, `&Cues`): the
+type gets two impls in the module that defines it, then the list moves as above.
+
+1. Make the type `pub(crate)`: the generated reader names it by its path.
+2. Reading, `crate::core_pack::FromWord`:
+
+   ```rust
+   impl crate::core_pack::FromWord for Cue {
+       fn from_word(v: ValueRef<'static>, key: &str) -> Self {
+           use crate::core_pack::read;
+           Cue { word: read::field(v, key, "word"), weight: read::field(v, key, "weight") }
+       }
+   }
+   impl crate::core_pack::FromWord for Side {
+       fn from_word(v: ValueRef<'static>, key: &str) -> Self {
+           match crate::core_pack::read::text(v, key) {
+               "caller" => Side::Caller,
+               "ai" => Side::Ai,
+               other => crate::core_pack::read::broken(key, &format!("unknown side {other:?}")),
+           }
+       }
+   }
+   ```
+
+   `read::field` reads any type that has `FromWord` (text, numbers, lists, tuples, `Option`, the agent's
+   types), so nested types read themselves.
+3. Writing, for the exporter, `#[cfg(test)] impl crate::core_pack::export::ToWord`: a struct writes a JSON
+   object with the same field names (`json!({"word": self.word.to_word(), "weight": self.weight.to_word()})`),
+   an enum writes its name.
+4. A value that does not read panics with the list's name. `the_builtin_pack_opens_and_every_word_list_reads`
+   reads every list, so `cargo test -p agent` stops a wrong file before a release.
+
+The worked example is `core_pack::tests::shapes` (`Cue`, `Side`) with the lists `fixture/CUES`,
+`fixture/ONE_CUE`, `fixture/SIDES` and `fixture/MAYBE` of the test pack. A type used by lists of several
+P1 groups is done once (see the type table in the inventory); `locale::Lang`, used by lists of groups ③
+④ ⑤, already has both (a language is its code, `zh-TW`, `it`).
 
 ### Planned tables
 

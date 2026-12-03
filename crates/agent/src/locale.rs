@@ -160,6 +160,26 @@ pub const CORE: [Lang; 9] = [
 /// Same as [`CORE`]. Code that walks every language a user can pick today.
 pub const ALL: [Lang; 9] = CORE;
 
+/// A language in a word list of the data pack ([`crate::core_pack`]) is its
+/// code ([`Lang::code`]); anything else stops with the list's name. Several
+/// P1 groups' lists hold languages, so it is here once.
+impl crate::core_pack::FromWord for Lang {
+    fn from_word(v: cretula::frozen::pack::ValueRef<'static>, key: &str) -> Self {
+        let code = crate::core_pack::read::text(v, key);
+        CORE.into_iter()
+            .chain(Ext::all().map(Lang::Ext))
+            .find(|l| l.code() == code)
+            .unwrap_or_else(|| crate::core_pack::read::broken(key, &format!("unknown language code {code:?}")))
+    }
+}
+
+#[cfg(test)]
+impl crate::core_pack::export::ToWord for Lang {
+    fn to_word(&self) -> serde_json::Value {
+        serde_json::Value::String(self.code().to_string())
+    }
+}
+
 impl Lang {
     /// Settings / UI code (`en`, `zh-TW`, …). Unknown → English. Only ever
     /// returns one of the nine core languages.

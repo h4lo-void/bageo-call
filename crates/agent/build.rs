@@ -67,7 +67,8 @@ fn write_if_changed(dst: &Path, bytes: &[u8]) {
 
 /// `bageo-core.vpk.gz` and `words.rs` from `data/words` (only `<module>.json`
 /// files directly in it are read), and the test pack `words_fixture.vpk.gz`
-/// with its readers `words_fixture.rs` from [FIXTURE].
+/// with its readers `words_fixture.rs` from [FIXTURE] (and the fixture itself,
+/// `words_fixture.json`, for the exporter's test).
 #[cfg(not(test))]
 fn core_pack(dir: &Path, out_dir: &Path) {
     use bageo_packs::vpk;
@@ -86,6 +87,7 @@ fn core_pack(dir: &Path, out_dir: &Path) {
     let pack = vpk::build_words(&fixture).unwrap_or_else(|e| panic!("words fixture: {e}"));
     write_if_changed(&out_dir.join("words_fixture.vpk.gz"), &vpk::gzip(&pack));
     write_if_changed(&out_dir.join("words_fixture.rs"), code.as_bytes());
+    write_if_changed(&out_dir.join("words_fixture.json"), FIXTURE.as_bytes());
 }
 
 /// How a generated reader gets its list's value from the built-in pack.
@@ -103,7 +105,17 @@ const FIXTURE: &str = r#"{
   "PAIRS": {"type": "&[(&str, &[&str])]", "value": [["zh", ["掰掰", "拜拜"]], ["id", []]]},
   "TRIPLES": {"type": "&[(&str, &str, usize)]", "value": [["a", "b", 3]]},
   "TUPLE": {"type": "(&str, u16)", "value": ["one", 1]},
-  "WORDS": {"type": "&[&str]", "value": ["sampai jumpa", " x", "x ", "x"]}
+  "WORDS": {"type": "&[&str]", "value": ["sampai jumpa", " x", "x ", "x"]},
+  "CUES": {"type": "&[bageo_agent::core_pack::tests::shapes::Cue]", "value": [
+    {"langs": ["zh-TW", "zh-CN"], "note": null, "side": "caller", "weight": 3, "word": "掰掰"},
+    {"langs": [], "note": "only after thanks", "side": "ai", "weight": 0, "word": " bye "}
+  ]},
+  "ONE_CUE": {"type": "&bageo_agent::core_pack::tests::shapes::Cue", "value":
+    {"langs": ["he"], "note": null, "side": "caller", "weight": 1, "word": "להתראות"}
+  },
+  "SIDES": {"type": "&[(bageo_agent::core_pack::tests::shapes::Side, &str)]", "value": [["ai", "x"], ["caller", "y"]]},
+  "MAYBE": {"type": "&[core::option::Option<&str>]", "value": ["a", null]},
+  "LANGS": {"type": "&[(bageo_agent::locale::Lang, &[&str])]", "value": [["zh-TW", ["掰掰"]], ["it", ["ciao"]], ["fil", []]]}
 }
 "#;
 
@@ -116,7 +128,8 @@ struct WordDecl<'a> {
 }
 
 /// The Rust types a word list may have (what `std::any::type_name` writes
-/// for the constants: `&[&str]`, `&[(&str, &[&str])]`, `[&str; 4]`, ...).
+/// for the constants: `&[&str]`, `&[(&str, &[&str])]`, `[&str; 4]`,
+/// `&[bageo_agent::closing::Cue]`, ...).
 #[derive(Debug, Clone, PartialEq)]
 enum Ty {
     Str,
@@ -127,7 +140,16 @@ enum Ty {
     Slice(Box<Ty>),
     Array(Box<Ty>, usize),
     Tuple(Vec<Ty>),
+    Option(Box<Ty>),
+    /// `&'static T` of a type of the agent.
+    Ref(Box<Ty>),
+    /// A struct or enum of the agent, by path (`crate::closing::Cue`): its
+    /// module reads it (`impl crate::core_pack::FromWord`).
+    Custom(String),
 }
+
+/// The crate's own name as `type_name` writes it, and how the code names it.
+const CRATE_NAME: &str = "bageo_agent";
 
 const INTS: [&str; 12] = ["u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize"];
 
@@ -171,6 +193,17 @@ impl TyParser<'_> {
         w
     }
 
+    /// A path: `a::b::C`, or one word.
+    fn path(&mut self) -> String {
+        let mut p = self.word().to_string();
+        while !p.is_empty() && self.rest.starts_with("::") {
+            self.rest = &self.rest[2..];
+            p.push_str("::");
+            p.push_str(self.word());
+        }
+        p
+    }
+
     fn ty(&mut self) -> Result<Ty, String> {
         if self.eat("&") {
             self.eat("'static");
@@ -179,9 +212,13 @@ impl TyParser<'_> {
                 self.expect("]")?;
                 return Ok(Ty::Slice(Box::new(t)));
             }
-            return match self.word() {
-                "str" => Ok(Ty::Str),
-                w => Err(format!("unsupported type &{w}")),
+            let p = self.path();
+            if p == "str" {
+                return Ok(Ty::Str);
+            }
+            return match custom(&p) {
+                Ok(t) => Ok(Ty::Ref(Box::new(t))),
+                Err(e) => Err(format!("unsupported type &{p}: {e}")),
             };
         }
         if self.eat("[") {
@@ -205,19 +242,42 @@ impl TyParser<'_> {
             }
             return Ok(Ty::Tuple(items));
         }
-        let w = self.word();
+        let w = self.path();
         if let Some(i) = INTS.iter().find(|i| **i == w) {
             return Ok(Ty::Int(i));
         }
-        match w {
+        match w.as_str() {
             "char" => Ok(Ty::Char),
             "bool" => Ok(Ty::Bool),
             "f32" => Ok(Ty::Float("f32")),
             "f64" => Ok(Ty::Float("f64")),
             "" => Err(format!("expected a type at {:?}", self.rest.trim_start())),
-            w => Err(format!("unsupported type {w} (word lists of structs need a reader first)")),
+            "Option" | "core::option::Option" | "std::option::Option" => {
+                self.expect("<")?;
+                let t = self.ty()?;
+                self.expect(">")?;
+                Ok(Ty::Option(Box::new(t)))
+            }
+            p => custom(p),
         }
     }
+}
+
+/// A type of the agent by its path (`bageo_agent::m::T` as `type_name`
+/// writes it, or `crate::m::T`), as the generated code names it.
+fn custom(path: &str) -> Result<Ty, String> {
+    let rest = path
+        .strip_prefix(CRATE_NAME)
+        .or_else(|| path.strip_prefix("crate"))
+        .and_then(|r| r.strip_prefix("::"))
+        .ok_or_else(|| format!("unsupported type {path} (a type of the agent is written with its path: crate::<module>::<Type>)"))?;
+    let segs: Vec<&str> = rest.split("::").collect();
+    let ok = segs.iter().all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        && segs.last().is_some_and(|s| s.as_bytes()[0].is_ascii_uppercase());
+    if !ok {
+        return Err(format!("unsupported type {path}"));
+    }
+    Ok(Ty::Custom(format!("crate::{rest}")))
 }
 
 fn rust_ty(t: &Ty) -> String {
@@ -230,6 +290,9 @@ fn rust_ty(t: &Ty) -> String {
         Ty::Array(t, n) => format!("[{}; {n}]", rust_ty(t)),
         Ty::Tuple(ts) if ts.len() == 1 => format!("({},)", rust_ty(&ts[0])),
         Ty::Tuple(ts) => format!("({})", ts.iter().map(rust_ty).collect::<Vec<_>>().join(", ")),
+        Ty::Option(t) => format!("Option<{}>", rust_ty(t)),
+        Ty::Ref(t) => format!("&'static {}", rust_ty(t)),
+        Ty::Custom(p) => p.clone(),
     }
 }
 
@@ -279,29 +342,11 @@ fn check_value(v: &Value, t: &Ty, at: &str) -> Result<(), String> {
             Some(items) if items.len() == ts.len() => items.iter().zip(ts).enumerate().try_for_each(|(i, (x, t))| check_value(x, t, &format!("{at}.{i}"))),
             _ => bad(&format!("not a list of {}", ts.len())),
         },
-    }
-}
-
-/// Rust code turning the pack value `v` (a `ValueRef<'static>`) into `t`;
-/// the list's key is the constant `K` in scope.
-fn read_expr(t: &Ty, v: &str) -> String {
-    const R: &str = "crate::core_pack::read";
-    match t {
-        Ty::Str => format!("{R}::text({v}, K)"),
-        Ty::Char => format!("{R}::one_char({v}, K)"),
-        Ty::Bool => format!("{R}::flag({v}, K)"),
-        Ty::Int(n) => format!("{R}::int::<{n}>({v}, K)"),
-        Ty::Float("f64") => format!("{R}::float({v}, K)"),
-        Ty::Float(n) => format!("{R}::float({v}, K) as {n}"),
-        Ty::Slice(t) => format!("{R}::slice({v}, K, |x| {})", read_expr(t, "x")),
-        Ty::Array(t, n) => format!("{R}::array::<_, {n}>({v}, K, |x| {})", read_expr(t, "x")),
-        Ty::Tuple(ts) => {
-            let mut items: Vec<String> = ts.iter().enumerate().map(|(i, t)| read_expr(t, &format!("t[{i}]"))).collect();
-            if items.len() == 1 {
-                items[0].push(',');
-            }
-            format!("{{ let t = {R}::tuple({v}, K, {}); ({}) }}", ts.len(), items.join(", "))
-        }
+        Ty::Option(_) if v.is_null() => Ok(()),
+        Ty::Option(t) | Ty::Ref(t) => check_value(v, t, at),
+        // The type's own reader checks the rest when the tests read every list.
+        Ty::Custom(_) if v.is_object() || v.is_array() || v.is_string() => Ok(()),
+        Ty::Custom(p) => bad(&format!("not a {p} (an object, a list or a name)")),
     }
 }
 
@@ -342,7 +387,7 @@ fn words_rs(decls: &[WordDecl<'_>], word: &str) -> Result<String, String> {
         let _ = writeln!(out, "    #[allow(clippy::type_complexity)]");
         let _ = writeln!(out, "    pub(crate) static {}: ::std::sync::LazyLock<{}> = ::std::sync::LazyLock::new(|| {{", d.name, rust_ty(&t));
         let _ = writeln!(out, "        const K: &str = \"{key}\";");
-        let _ = writeln!(out, "        {}", read_expr(&t, word));
+        let _ = writeln!(out, "        <{} as crate::core_pack::FromWord>::from_word({word}, K)", rust_ty(&t));
         let _ = writeln!(out, "    }});");
         keys.push(key);
     }
@@ -583,6 +628,30 @@ mod tests {
     }
 
     #[test]
+    fn types_of_the_agent_are_read_by_their_path() {
+        use Ty::*;
+        let custom = |p: &str| Custom(p.to_string());
+        assert_eq!(parse_ty("&[bageo_agent::closing::Cue]").unwrap(), Slice(Box::new(custom("crate::closing::Cue"))));
+        assert_eq!(parse_ty("&[crate::closing::Cue]").unwrap(), Slice(Box::new(custom("crate::closing::Cue"))));
+        assert_eq!(parse_ty("&bageo_agent::urgency::Cues").unwrap(), Ref(Box::new(custom("crate::urgency::Cues"))));
+        assert_eq!(
+            parse_ty("&[(bageo_agent::locale::Lang, &[&str])]").unwrap(),
+            Slice(Box::new(Tuple(vec![custom("crate::locale::Lang"), Slice(Box::new(Str))])))
+        );
+        assert_eq!(parse_ty("&[core::option::Option<&str>]").unwrap(), Slice(Box::new(Option(Box::new(Str)))));
+        assert_eq!(rust_ty(&parse_ty("&[(bageo_agent::locale::Lang, Option<u8>)]").unwrap()), "&'static [(crate::locale::Lang, Option<u8>)]");
+        assert_eq!(rust_ty(&parse_ty("&bageo_agent::urgency::Cues").unwrap()), "&'static crate::urgency::Cues");
+        for bad in ["&[Cue]", "&[other::m::Cue]", "&[crate::m::cue]", "&[crate::]", "Option<&str", "&[crate::m::Cue<u8>]"] {
+            assert!(parse_ty(bad).is_err(), "{bad}");
+        }
+        let check = |ty: &str, v: Value| check_value(&v, &parse_ty(ty).unwrap(), "m/A");
+        assert!(check("&[crate::m::Cue]", serde_json::json!([{"word": "x"}, ["a", 1], "Caller"])).is_ok());
+        assert!(check("&[crate::m::Cue]", serde_json::json!([3])).unwrap_err().contains("m/A[0]"));
+        assert!(check("&[Option<u8>]", serde_json::json!([null, 3])).is_ok());
+        assert!(check("&[Option<u8>]", serde_json::json!(["x"])).is_err());
+    }
+
+    #[test]
     fn a_value_of_the_wrong_shape_stops_the_build() {
         let check = |ty: &str, v: Value| check_value(&v, &parse_ty(ty).unwrap(), "m/A");
         assert!(check("&[&str]", serde_json::json!(["a", "b"])).is_ok());
@@ -607,6 +676,9 @@ mod tests {
         assert!(code.contains("const K: &str = \"fixture/PAIRS\";"));
         assert!(code.contains("pub(crate) static ARRAY: ::std::sync::LazyLock<[&'static str; 3]>"));
         assert!(code.contains("::std::sync::LazyLock::force(&fixture::WORDS);"));
+        assert!(code.contains(
+            "<&'static [crate::core_pack::tests::shapes::Cue] as crate::core_pack::FromWord>::from_word(crate::core_pack::tests::fixture_word(K), K)"
+        ));
         // The same lists in another order make the same code.
         let mut rev = lists.clone();
         rev.reverse();

@@ -275,6 +275,17 @@ def text_types(files, alias):
         texty |= more
 
 
+def defined_in(files, root):
+    """Struct / enum name -> the files (under crates/agent/src) that define it."""
+    out = {}
+    for path in files:
+        m = mask(Path(path).read_text(encoding="utf-8"))
+        rel = Path(path).relative_to(root).as_posix()[len(SRC) + 1:]
+        for d in re.finditer(r"\b(?:struct|enum)\s+([A-Z][A-Za-z0-9_]*)", m):
+            out.setdefault(d.group(1), set()).add(rel)
+    return out
+
+
 def scan(path, name, texty, alias):
     src = Path(path).read_text(encoding="utf-8")
     m = mask(src)
@@ -322,8 +333,9 @@ def scan(path, name, texty, alias):
             "name": const,
             "fn": fn,
             "type": ty,
-            # Names a type of the agent (struct, enum): the readers need it first.
+            # Names types of the agent (struct, enum): each needs FromWord / ToWord first.
             "struct": bool(names),
+            "needs": sorted(names),
             "items": count_items(m, eq + 1, end[0]),
             "chars": chars,
             "test": any(s <= d.start() <= e for s, e in tests),
@@ -342,6 +354,10 @@ def main():
     rs_files = [root / f for f in files if f.endswith(".rs")]
     alias = aliases(rs_files)
     texty = text_types(rs_files, alias)
+    homes = defined_in(rs_files, root)
+    readers = set()
+    for p in rs_files:
+        readers |= set(re.findall(r"impl\s+(?:crate::core_pack::)?FromWord\s+for\s+([A-Z][A-Za-z0-9_]*)\b", p.read_text(encoding="utf-8")))
     rows = []
     for f in sorted(files):
         p = Path(f)
@@ -368,13 +384,14 @@ def main():
     w("of codes (ids the program or a tool reads, not words people say) can be listed here too: its P1 group")
     w("checks each list and leaves such a list in the code.")
     w("")
-    w("Columns: file, line, name (`fn::NAME` for one inside a function), type as written (`custom`: it names a")
-    w("type of the agent, a struct, enum or alias, that the readers need to know first), items (top-level")
-    w("elements; `N chars` for a string; `-` when not a literal list), inside `#[cfg(test)]`, P1 group.")
+    w("Columns: file, line, name (`fn::NAME` for one inside a function), type as written, items (top-level")
+    w("elements; `N chars` for a string; `-` when not a literal list), inside `#[cfg(test)]`, P1 group, struct")
+    w("type (yes: the type names structs or enums of the agent), and those types: each needs `FromWord` and")
+    w("`ToWord` before the list moves (`docs/PACK_SCHEMA.md`, \"Moving a list of the agent's own types\").")
     w("")
     w("## Summary")
     w("")
-    w("| Group | Modules | Lists | Items | Custom type |")
+    w("| Group | Modules | Lists | Items | Struct type |")
     w("|---|---|---:|---:|---:|")
     for g in range(1, 7):
         rs = [r for r in moving if r["group"] == g]
@@ -383,18 +400,35 @@ def main():
                                          sum(1 for r in rs if r["struct"])))
     w("| all | | %d | %d | %d |" % (len(moving), sum(r["items"] or 0 for r in moving), sum(1 for r in moving if r["struct"])))
     w("")
+    w("## Types the lists need read")
+    w("")
+    w("`FromWord` / `ToWord` of a type go in the module that defines it. A type used by lists of several groups")
+    w("is done once, by the group that owns its module (or the first group to need it, in a PR of its own), and the")
+    w("other groups build on that.")
+    w("")
+    w("| Type | Defined in | Lists | Used by groups | FromWord already |")
+    w("|---|---|---:|---|---|")
+    for t in sorted({n for r in moving for n in r["needs"]}):
+        rs = [r for r in moving if t in r["needs"]]
+        groups = "".join(GROUP_MARK[g] for g in sorted({r["group"] for r in rs}))
+        # Where a name is defined in several modules, the ones holding its lists.
+        home = homes.get(t, {"?"})
+        home = (home & {r["file"] for r in rs}) or home
+        w("| `%s` | %s | %d | %s | %s |" % (t, ", ".join(sorted(home)), len(rs), groups, "yes" if t in readers else "no"))
+    w("")
     w("## Lists that move")
     w("")
-    w("| File | Line | Name | Type | Items | cfg(test) | Group |")
-    w("|---|---:|---|---|---:|---|---|")
+    w("| File | Line | Name | Type | Items | cfg(test) | Group | Struct type | Types to read |")
+    w("|---|---:|---|---|---:|---|---|---|---|")
     for r in moving:
         name = ("%s::%s" % (r["fn"], r["name"])) if r["fn"] else r["name"]
         if r["chars"] is not None:
             items = "%d chars" % r["chars"]
         else:
             items = "-" if r["items"] is None else r["items"]
-        w("| %s | %d | `%s` | `%s`%s | %s | no | %s |" % (
-            r["file"], r["line"], name, esc(r["type"]), " custom" if r["struct"] else "", items, GROUP_MARK[r["group"]]))
+        w("| %s | %d | `%s` | `%s` | %s | no | %s | %s | %s |" % (
+            r["file"], r["line"], name, esc(r["type"]), items, GROUP_MARK[r["group"]], "yes" if r["struct"] else "no",
+            ", ".join("`%s`" % n for n in r["needs"])))
     w("")
     w("## Test data (stays in the code)")
     w("")
