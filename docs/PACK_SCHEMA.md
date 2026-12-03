@@ -148,6 +148,24 @@ One row per prompt text: the words the models are told (`crates/agent/src/prompt
 - The program does not hold the source files themselves any more: `bageo-packs` compiles them in only
   with its `builtin-prompts` feature (the `packs` tool's), which the agent leaves off.
 
+### `opencc`
+
+One row per OpenCC dictionary file `zh_convert` converts Chinese scripts with.
+
+| Field | Type | Meaning |
+|---|---|---|
+| (row id) | text | The file name: `STCharacters.txt`, `STPhrases.txt`, `TSCharacters.txt`, `TSPhrases.txt`, `TWVariants.txt`, `TWVariantsPhrases.txt`, `TWVariantsRevPhrases.txt` |
+| `body` | text | The file's text exactly as it is: comments, `# @reverse-prefer:` lines, line order |
+
+- Source files `crates/agent/data/opencc/*.txt` stay the source; the seven files are read by name
+  (`bageo_packs::vpk::load_opencc`), nothing else in the folder.
+- `zh_convert` parses the files at first use as before; the parsing and the stages are unchanged.
+- The script check of bageo-packs (rule R17) reads three of the files (`STCharacters`,
+  `TSCharacters`, `TWVariants`). The agent hands it the pack's copy (`bageo_packs::provide_opencc`);
+  the files are compiled into bageo-packs only with its `builtin-opencc` feature (the `packs` tool's),
+  which the agent leaves off, so the program holds the dictionaries once.
+- `packs build-vpk` takes `--opencc <folder>` to put the table in the file it builds.
+
 ### Planned tables
 
 Added by the steps that move the rest of the call data; the field names are fixed when each moves.
@@ -157,7 +175,6 @@ Added by the steps that move the rest of the call data; the field names are fixe
 | `call_locale` | language | the call wording of one language (greetings, closings, status words, names) |
 | `regions`, `places`, `bubbles` | region / place / bubble code | the fields of the bageo-packs sources |
 | `scam_*` | per scam table | every field in use today, with `seq` (the original order) |
-| `opencc` | file name | `body`: the file as it is |
 
 Every table that can be updated carries `version` (the data version it came from) and, where order
 matters, `seq` on each row; readers restore the order from `seq`.

@@ -24,7 +24,11 @@
 //!   `crates/agent/data/prompts/<language>.json` ([load_prompts]), read by
 //!   [crate::prompts::parse_book_file].
 //!
-//! More tables (call_locale, regions, places, bubbles, scam_*, opencc) are
+//! - `opencc`: one row per OpenCC dictionary file, id the file name, field
+//!   `body` (the file's text as it is). The source is
+//!   `crates/agent/data/opencc` ([load_opencc], the seven files by name).
+//!
+//! More tables (call_locale, regions, places, bubbles, scam_*) are
 //! added as [PackInput] tables by the steps that move them.
 
 use std::collections::BTreeMap;
@@ -39,6 +43,9 @@ use cretula::vtx::{Dump, Record};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use serde_json::Value as Json;
+
+mod opencc;
+pub use opencc::{load_opencc, opencc_rows, OpenCcFile, OPENCC_FILES, OPENCC_TABLE};
 
 /// The table of word lists.
 pub const WORDS_TABLE: &str = "words";
@@ -373,9 +380,17 @@ pub fn build_words(words: &[WordList]) -> Result<Vec<u8>, String> {
 /// The built-in pack (bageo-core.vpk): the `words` table of `words` and the
 /// `prompts` table of `prompts`.
 pub fn build_core(words: &[WordList], prompts: &[PromptRow]) -> Result<Vec<u8>, String> {
+    build_core_with(words, prompts, &[])
+}
+
+/// [build_core] with the `opencc` table of `opencc` (none when it is empty).
+pub fn build_core_with(words: &[WordList], prompts: &[PromptRow], opencc: &[OpenCcFile]) -> Result<Vec<u8>, String> {
     let mut input = PackInput::new();
     input.add_table(WORDS_TABLE, words_rows(words))?;
     input.add_table(PROMPTS_TABLE, prompts_rows(prompts))?;
+    if !opencc.is_empty() {
+        input.add_table(OPENCC_TABLE, opencc_rows(opencc))?;
+    }
     build(&input)
 }
 
