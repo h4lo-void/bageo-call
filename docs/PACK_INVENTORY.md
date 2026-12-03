@@ -24,13 +24,13 @@ type (yes: the type names structs or enums of the agent), and those types: each 
 
 | Group | Modules | Lists | Items | Struct type |
 |---|---|---:|---:|---:|
-| ① | closing | 43 | 1360 | 0 |
-| ② | appointments, errand_plan, errands, preflight | 127 | 3679 | 9 |
-| ③ | dialect, extract, lang_lock, locale, phone_region, zh_tw | 68 | 1421 | 14 |
-| ④ | gemini_live, scenario, stall_review, stall_script | 67 | 1656 | 1 |
-| ⑤ | end_call, place_habits, prompts, summary, urgency, urgent_call | 66 | 1690 | 26 |
-| ⑥ | scam_db | 5 | 120 | 0 |
-| all | | 376 | 9926 | 50 |
+| ① |  | 0 | 0 | 0 |
+| ② | appointments, errands, preflight | 6 | 61 | 0 |
+| ③ | locale, phone_region | 5 | 421 | 2 |
+| ④ | gemini_live | 4 | 10 | 0 |
+| ⑤ | urgency | 1 | 13 | 0 |
+| ⑥ |  | 0 | 0 | 0 |
+| all | | 16 | 505 | 2 |
 
 ## Types the lists need read
 
@@ -40,392 +40,28 @@ other groups build on that.
 
 | Type | Defined in | Lists | Used by groups | FromWord already |
 |---|---|---:|---|---|
-| `Cues` | urgency.rs | 25 | ⑤ | no |
-| `GreetingBye` | locale.rs | 2 | ③ | no |
-| `Lang` | locale.rs | 5 | ③④⑤ | yes |
-| `Phrases` | locale.rs | 9 | ③ | no |
-| `Words` | errand_plan.rs | 9 | ② | no |
+| `Lang` | locale.rs | 2 | ③ | yes |
 
 ## Lists that move
 
 | File | Line | Name | Type | Items | cfg(test) | Group | Struct type | Types to read |
 |---|---:|---|---|---:|---|---|---|---|
-| appointments.rs | 198 | `NO_CALLBACK_PREFIXES` | `&[(&str, &[&str])]` | 10 | no | ② | no |  |
-| appointments.rs | 1766 | `time_talk::RUNS` | `&[&str]` | 136 | no | ② | no |  |
-| appointments.rs | 1785 | `time_talk::WORDS` | `&[&str]` | 144 | no | ② | no |  |
-| appointments.rs | 1862 | `MOBILE_NUMBERS` | `&[(&str, &[&str], usize, usize)]` | 23 | no | ② | no |  |
-| appointments.rs | 1890 | `NANP_NO_TEXT` | `&[&str]` | 8 | no | ② | no |  |
-| appointments.rs | 2051 | `phone_sms_code::CODES` | `[&str; 7]` | 7 | no | ② | no |  |
-| closing.rs | 419 | `VI_QUESTION_WORDS` | `&[&str]` | 8 | no | ① | no |  |
-| closing.rs | 543 | `PRE_CLOSINGS` | `Lexicon` | 64 | no | ① | no |  |
-| closing.rs | 759 | `FAREWELLS` | `Lexicon` | 84 | no | ① | no |  |
-| closing.rs | 1049 | `GREETING_BYES` | `Lexicon` | 78 | no | ① | no |  |
-| closing.rs | 1198 | `OPENING_GREETINGS` | `&[&str]` | 73 | no | ① | no |  |
-| closing.rs | 1213 | `BACKCHANNELS` | `Lexicon` | 16 | no | ① | no |  |
-| closing.rs | 1247 | `EXTRA_THANKS` | `&[&str]` | 242 | no | ① | no |  |
-| closing.rs | 1297 | `THANKS_FOR` | `&[&str]` | 55 | no | ① | no |  |
-| closing.rs | 1334 | `ADDRESS_TITLES` | `&[&str]` | 18 | no | ① | no |  |
-| closing.rs | 1340 | `ZH_PARTICLES` | `&str` | 15 chars | no | ① | no |  |
-| closing.rs | 1342 | `TH_PARTICLES` | `&[&str]` | 10 | no | ① | no |  |
-| closing.rs | 1344 | `JA_PARTICLES` | `&[&str]` | 4 | no | ① | no |  |
-| closing.rs | 1347 | `TAIL_WORDS` | `&[&str]` | 46 | no | ① | no |  |
-| closing.rs | 1440 | `EXTRA_NEGATIONS` | `&[&str]` | 16 | no | ① | no |  |
-| closing.rs | 1448 | `UNSPACED_LEADS` | `&[&str]` | 11 | no | ① | no |  |
-| closing.rs | 1585 | `ZH_BYE_WORDS` | `&[&str]` | 3 | no | ① | no |  |
-| closing.rs | 1591 | `ZH_BYE_CUES` | `&[&str]` | 110 | no | ① | no |  |
-| closing.rs | 1611 | `ZH_YOU` | `&str` | 3 chars | no | ① | no |  |
-| closing.rs | 1612 | `ZH_NOT_BEFORE_YOU` | `&str` | 16 chars | no | ① | no |  |
-| closing.rs | 1715 | `FINAL_WRAPUPS` | `Lexicon` | 3 | no | ① | no |  |
-| closing.rs | 1756 | `CORE_NOT_ENDS` | `&[&str]` | 11 | no | ① | no |  |
-| closing.rs | 1922 | `ID_TIME_WORDS` | `&[&str]` | 25 | no | ① | no |  |
-| closing.rs | 1952 | `ja_opening_apology::OPENERS` | `&[&str]` | 17 | no | ① | no |  |
-| closing.rs | 1966 | `ja_parting::MOMENT` | `&[&str]` | 4 | no | ① | no |  |
-| closing.rs | 1977 | `ja_closing_request::ASK` | `&[&str]` | 3 | no | ① | no |  |
-| closing.rs | 1978 | `ja_closing_request::WRAP` | `&[&str]` | 4 | no | ① | no |  |
-| closing.rs | 1979 | `ja_closing_request::WAIT` | `&[&str]` | 2 | no | ① | no |  |
-| closing.rs | 2008 | `ja_asks::REQUESTS` | `&[&str]` | 5 | no | ① | no |  |
-| closing.rs | 2015 | `JA_UNDERSTOOD` | `&[&str]` | 8 | no | ① | no |  |
-| closing.rs | 2021 | `ends_with_ja_wrap_cue::UNCONDITIONAL` | `&[&str]` | 16 | no | ① | no |  |
-| closing.rs | 2075 | `TH_SEE_YOU` | `&[&str]` | 10 | no | ① | no |  |
-| closing.rs | 2078 | `TH_SEE_YOU_TIMES` | `&[&str]` | 18 | no | ① | no |  |
-| closing.rs | 2082 | `TH_QUESTION_WORDS` | `&[&str]` | 10 | no | ① | no |  |
-| closing.rs | 2126 | `CUE_SHORTLY_QUESTIONS` | `&[(&str, &[&str])]` | 3 | no | ① | no |  |
-| closing.rs | 2165 | `SETTLED` | `&[&str]` | 163 | no | ① | no |  |
-| closing.rs | 2188 | `SETTLED_ALONE` | `&[&str]` | 21 | no | ① | no |  |
-| closing.rs | 2197 | `ASKS_RUNS` | `&[&str]` | 34 | no | ① | no |  |
-| closing.rs | 2202 | `ASKS_WORDS` | `&[&str]` | 62 | no | ① | no |  |
-| closing.rs | 2234 | `has_matter::FILLER` | `&[&str]` | 13 | no | ① | no |  |
-| closing.rs | 2294 | `NORDIC_THANKS` | `&[&str]` | 18 | no | ① | no |  |
-| closing.rs | 2299 | `NORDIC_THANKS_FOR` | `&[&str]` | 6 | no | ① | no |  |
-| closing.rs | 2304 | `NORDIC_SETTLED` | `&[&str]` | 48 | no | ① | no |  |
-| closing.rs | 2313 | `NORDIC_FILLERS` | `&[&str]` | 18 | no | ① | no |  |
-| dialect.rs | 15 | `HOKKIEN` | `&[&str]` | 52 | no | ③ | no |  |
-| dialect.rs | 26 | `HAKKA` | `&[&str]` | 17 | no | ③ | no |  |
-| dialect.rs | 32 | `CANTONESE` | `&[&str]` | 11 | no | ③ | no |  |
-| dialect.rs | 38 | `LOANS` | `&[&str]` | 2 | no | ③ | no |  |
-| end_call.rs | 335 | `ASK_ANYWHERE` | `&[&str]` | 56 | no | ⑤ | no |  |
-| end_call.rs | 346 | `NOT_ASKING` | `&[&str]` | 10 | no | ⑤ | no |  |
-| end_call.rs | 351 | `ASK_ENDINGS` | `&[&str]` | 19 | no | ⑤ | no |  |
-| end_call.rs | 358 | `ASK_LAST_WORDS` | `&[&str]` | 3 | no | ⑤ | no |  |
-| end_call.rs | 361 | `ASK_OPENERS` | `&[&str]` | 116 | no | ⑤ | no |  |
-| end_call.rs | 389 | `ASK_WORDS_ANYWHERE` | `&[&str]` | 10 | no | ⑤ | no |  |
-| end_call.rs | 392 | `ASK_PARTICLES` | `&[&str]` | 8 | no | ⑤ | no |  |
-| end_call.rs | 395 | `ASK_ANYTHING_ELSE` | `&[&str]` | 9 | no | ⑤ | no |  |
-| end_call.rs | 401 | `NOT_ASKING_ELSE` | `&[&str]` | 9 | no | ⑤ | no |  |
-| end_call.rs | 404 | `LEAD_FILLERS` | `&[&str]` | 20 | no | ⑤ | no |  |
-| end_call.rs | 495 | `WAIT_WORDS` | `&[&str]` | 85 | no | ⑤ | no |  |
-| end_call.rs | 529 | `WAIT_ANYWHERE` | `&[&str]` | 18 | no | ⑤ | no |  |
-| errand_plan.rs | 385 | `MONTHS` | `&[(&str, u32)]` | 75 | no | ② | no |  |
-| errand_plan.rs | 405 | `IN_TWO_DAYS` | `&[&str]` | 12 | no | ② | no |  |
-| errand_plan.rs | 406 | `TOMORROW` | `&[&str]` | 10 | no | ② | no |  |
-| errand_plan.rs | 407 | `TODAY` | `&[&str]` | 8 | no | ② | no |  |
-| errand_plan.rs | 409 | `MORNING_NOT_TOMORROW` | `&[&str]` | 4 | no | ② | no |  |
-| errand_plan.rs | 411 | `PM` | `&[&str]` | 32 | no | ② | no |  |
-| errand_plan.rs | 416 | `AM` | `&[&str]` | 19 | no | ② | no |  |
-| errand_plan.rs | 642 | `CALL_WORDS` | `&[&str]` | 32 | no | ② | no |  |
-| errand_plan.rs | 665 | `WEEKDAY_WORDS` | `&[&str]` | 81 | no | ② | no |  |
-| errand_plan.rs | 674 | `BOOKING_WORDS` | `&[&str]` | 10 | no | ② | no |  |
-| errand_plan.rs | 840 | `ZONE_NAMES` | `&[&str]` | 43 | no | ② | no |  |
-| errand_plan.rs | 871 | `TIME_ENDS` | `&[&str]` | 24 | no | ② | no |  |
-| errand_plan.rs | 876 | `TIME_BEFORE` | `&[&str]` | 8 | no | ② | no |  |
-| errand_plan.rs | 975 | `when_label::EN_M` | `[&str; 12]` | 12 | no | ② | no |  |
-| errand_plan.rs | 1105 | `ZH_TW` | `Words` | - | no | ② | yes | `Words` |
-| errand_plan.rs | 1132 | `ZH_CN` | `Words` | - | no | ② | yes | `Words` |
-| errand_plan.rs | 1159 | `EN` | `Words` | - | no | ② | yes | `Words` |
-| errand_plan.rs | 1186 | `JA` | `Words` | - | no | ② | yes | `Words` |
-| errand_plan.rs | 1213 | `KO` | `Words` | - | no | ② | yes | `Words` |
-| errand_plan.rs | 1240 | `ES` | `Words` | - | no | ② | yes | `Words` |
-| errand_plan.rs | 1267 | `FR` | `Words` | - | no | ② | yes | `Words` |
-| errand_plan.rs | 1294 | `DE` | `Words` | - | no | ② | yes | `Words` |
-| errand_plan.rs | 1321 | `PT` | `Words` | - | no | ② | yes | `Words` |
-| errand_plan.rs | 1415 | `grab_minutes_in::UNITS` | `&[&str]` | 7 | no | ② | no |  |
-| errand_plan.rs | 1416 | `grab_minutes_in::BEFORE` | `&[&str]` | 5 | no | ② | no |  |
-| errand_plan.rs | 1417 | `grab_minutes_in::CALLING` | `&[&str]` | 44 | no | ② | no |  |
+| appointments.rs | 1968 | `phone_sms_code::CODES` | `[&str; 7]` | 7 | no | ② | no |  |
 | errands.rs | 164 | `OUTCOMES` | `[&str; 7]` | 7 | no | ② | no |  |
-| errands.rs | 211 | `PREMIUM` | `&[(&str, &[&str])]` | 9 | no | ② | no |  |
-| errands.rs | 224 | `NANP_PREMIUM` | `&[&str]` | 2 | no | ② | no |  |
-| errands.rs | 2702 | `VOICEMAIL` | `&[&str]` | 153 | no | ② | no |  |
-| errands.rs | 2762 | `carrier_message::CARRIER` | `&[&str]` | 121 | no | ② | no |  |
-| errands.rs | 2815 | `carrier_message::CARRIER_IF_NAMED` | `&[&str]` | 82 | no | ② | no |  |
-| errands.rs | 2851 | `carrier_message::NAMES_THE_LINE` | `&[&str]` | 94 | no | ② | no |  |
-| errands.rs | 2906 | `busy_message::BUSY` | `&[&str]` | 40 | no | ② | no |  |
-| errands.rs | 2928 | `busy_message::BUSY_IF_NAMED` | `&[&str]` | 25 | no | ② | no |  |
-| errands.rs | 2947 | `busy_message::THE_LINE` | `&[&str]` | 55 | no | ② | no |  |
-| errands.rs | 2987 | `queue_message::QUEUE` | `&[&str]` | 72 | no | ② | no |  |
-| errands.rs | 3019 | `queue_message::PLACE` | `&[&str]` | 3 | no | ② | no |  |
-| errands.rs | 3025 | `numbered_place::NUMERALS` | `&str` | 35 chars | no | ② | no |  |
-| errands.rs | 3036 | `not_open_yet::NOT_OPEN` | `&[&str]` | 43 | no | ② | no |  |
-| errands.rs | 3051 | `turns_to_yes::BUT` | `&[&str]` | 9 | no | ② | no |  |
-| errands.rs | 3052 | `turns_to_yes::BUT_WORDS` | `&[&str]` | 5 | no | ② | no |  |
-| errands.rs | 3053 | `turns_to_yes::YES` | `&[&str]` | 5 | no | ② | no |  |
-| errands.rs | 3054 | `turns_to_yes::YES_WORDS` | `&[&str]` | 9 | no | ② | no |  |
-| errands.rs | 3081 | `HOLD` | `&[&str]` | 47 | no | ② | no |  |
-| errands.rs | 3104 | `CALL_LATER` | `&[&str]` | 40 | no | ② | no |  |
-| errands.rs | 3131 | `carrier_worth_redialing::GONE` | `&[&str]` | 80 | no | ② | no |  |
-| extract.rs | 44 | `SPAM_KEYWORDS_ZH` | `&[&str]` | 18 | no | ③ | no |  |
-| extract.rs | 507 | `extract_datetime_hint_keywords::MARKERS` | `&[&str]` | 69 | no | ③ | no |  |
-| gemini_live.rs | 732 | `OWNER_STATUS_BEGIN` | `&str` | 12 chars | no | ④ | no |  |
-| gemini_live.rs | 733 | `OWNER_STATUS_CONTENT_PREFIX` | `&str` | 3 chars | no | ④ | no |  |
-| gemini_live.rs | 734 | `OWNER_STATUS_CONTENT_END` | `&str` | 17 chars | no | ④ | no |  |
-| gemini_live.rs | 952 | `PERSONA_LANGUAGE_LINE_CAF7BC4` | `&str` | 57 chars | no | ④ | no |  |
-| gemini_live.rs | 1022 | `TW_WORDS` | `&[&str]` | 20 | no | ④ | no |  |
-| gemini_live.rs | 1033 | `PROMPT_ABROAD` | `&[&str]` | 4 | no | ④ | no |  |
-| gemini_live.rs | 1037 | `PROMPT_BEWARE` | `&[&str]` | 3 | no | ④ | no |  |
-| gemini_live.rs | 1042 | `PROMPT_WORDS` | `&[&str]` | 36 | no | ④ | no |  |
-| gemini_live.rs | 1112 | `TW_HIDDEN_MARKS` | `&[&str]` | 4 | no | ④ | no |  |
-| gemini_live.rs | 1113 | `TW_HIDDEN_WORDS` | `&[&str]` | 8 | no | ④ | no |  |
-| gemini_live.rs | 1131 | `KR_PROMPTS` | `&[&str]` | 2 | no | ④ | no |  |
-| gemini_live.rs | 1148 | `HK_NEW_SIM_MARKS` | `&[&str]` | 4 | no | ④ | no |  |
-| gemini_live.rs | 1192 | `CALLER_OPENERS` | `&[&str]` | 37 | no | ④ | no |  |
-| gemini_live.rs | 2070 | `OTHER_LANG_STT` | `[&str; 7]` | 7 | no | ④ | no |  |
-| gemini_live.rs | 2188 | `CARRIER_INTL_PROMPT_SIMS` | `&[&str]` | 3 | no | ④ | no |  |
-| gemini_live.rs | 2283 | `NARRATION_MARKS` | `&[&str]` | 9 | no | ④ | no |  |
-| gemini_live.rs | 2292 | `NARRATION_OPENERS` | `&[&str]` | 5 | no | ④ | no |  |
-| gemini_live.rs | 2558 | `CALLBACK_NOT_SPEECH` | `&[&str]` | 15 | no | ④ | no |  |
-| gemini_live.rs | 2838 | `LATIN_LANG_WORDS` | `[(crate::locale::Lang, &[&str]); 5]` | 5 | no | ④ | yes | `Lang` |
-| gemini_live.rs | 3151 | `caller_wraps_up::PARTICLES` | `&str` | 12 chars | no | ④ | no |  |
-| gemini_live.rs | 5632 | `ACK_CHARS` | `&str` | 18 chars | no | ④ | no |  |
-| gemini_live.rs | 5634 | `ACK_WORDS` | `&[&str]` | 24 | no | ④ | no |  |
-| gemini_live.rs | 5785 | `looks_like_goodbye::MARKS` | `&[&str]` | 5 | no | ④ | no |  |
-| gemini_live.rs | 5798 | `looks_like_relay_verb::MARKS` | `&[&str]` | 41 | no | ④ | no |  |
-| gemini_live.rs | 5855 | `has_relay_matter::MARKS` | `&[&str]` | 25 | no | ④ | no |  |
-| gemini_live.rs | 5865 | `looks_like_opening_ask::MARKS` | `&[&str]` | 27 | no | ④ | no |  |
-| gemini_live.rs | 5981 | `looks_like_noted_ack::MARKS` | `&[&str]` | 8 | no | ④ | no |  |
-| gemini_live.rs | 6051 | `looks_like_backchannel::MARKS` | `&[&str]` | 15 | no | ④ | no |  |
-| lang_lock.rs | 378 | `CJK_GREETINGS` | `&[&str]` | 24 | no | ③ | no |  |
-| lang_lock.rs | 383 | `LATIN_GREETINGS` | `&[&str]` | 40 | no | ③ | no |  |
-| lang_lock.rs | 419 | `LANGUAGE_NAMES` | `&[(&str, &[&str])]` | 13 | no | ③ | no |  |
-| lang_lock.rs | 458 | `REQUEST_WORDS` | `&[&str]` | 50 | no | ③ | no |  |
-| lang_lock.rs | 469 | `REQUEST_BEFORE` | `&[&str]` | 5 | no | ③ | no |  |
-| lang_lock.rs | 473 | `NEGATION_WORDS` | `&[&str]` | 24 | no | ③ | no |  |
-| lang_lock.rs | 479 | `NEGATION_NEAR_ONLY` | `&[&str]` | 2 | no | ③ | no |  |
-| lang_lock.rs | 483 | `NEGATION_BEFORE_NAME` | `&[&str]` | 21 | no | ③ | no |  |
-| lang_lock.rs | 488 | `A_NOT_A` | `&[&str]` | 15 | no | ③ | no |  |
-| lang_lock.rs | 494 | `NEGATION_AFTER_NAME` | `&[&str]` | 24 | no | ③ | no |  |
-| lang_lock.rs | 501 | `JA_POLITE_ASK` | `&str` | 4 chars | no | ③ | no |  |
-| lang_lock.rs | 502 | `JA_ASK_VERBS` | `&[&str]` | 3 | no | ③ | no |  |
-| lang_lock.rs | 507 | `STRONG_BEFORE` | `&[&str]` | 12 | no | ③ | no |  |
-| lang_lock.rs | 508 | `STRONG_AFTER` | `&[&str]` | 11 | no | ③ | no |  |
-| lang_lock.rs | 513 | `WEAK_BEFORE` | `&[&str]` | 7 | no | ③ | no |  |
-| lang_lock.rs | 514 | `WEAK_AFTER` | `&[&str]` | 15 | no | ③ | no |  |
-| lang_lock.rs | 517 | `REQUEST_CUES` | `&[&str]` | 24 | no | ③ | no |  |
-| lang_lock.rs | 622 | `ASK_AFTER_WORDS` | `&[&str]` | 5 | no | ③ | no |  |
-| lang_lock.rs | 729 | `short_word_lang::WORDS` | `&[(Lang, &[&str])]` | 8 | no | ③ | yes | `Lang` |
+| gemini_live.rs | 739 | `OWNER_STATUS_BEGIN` | `&str` | 12 chars | no | ④ | no |  |
+| gemini_live.rs | 961 | `PERSONA_LANGUAGE_LINE_CAF7BC4` | `&str` | 57 chars | no | ④ | no |  |
+| gemini_live.rs | 2088 | `OTHER_LANG_STT` | `[&str; 7]` | 7 | no | ④ | no |  |
+| gemini_live.rs | 2206 | `CARRIER_INTL_PROMPT_SIMS` | `&[&str]` | 3 | no | ④ | no |  |
 | locale.rs | 512 | `CALLING_CODE_LANGS` | `&[(&str, Lang)]` | 26 | no | ③ | yes | `Lang` |
 | locale.rs | 572 | `COUNTRY_LANGS` | `&[(&str, Lang)]` | 79 | no | ③ | yes | `Lang` |
-| locale.rs | 759 | `ZH_TW` | `Phrases` | - | no | ③ | yes | `Phrases` |
-| locale.rs | 783 | `ZH_CN` | `Phrases` | - | no | ③ | yes | `Phrases` |
-| locale.rs | 807 | `EN` | `Phrases` | - | no | ③ | yes | `Phrases` |
-| locale.rs | 841 | `JA` | `Phrases` | - | no | ③ | yes | `Phrases` |
-| locale.rs | 877 | `KO` | `Phrases` | - | no | ③ | yes | `Phrases` |
-| locale.rs | 907 | `ES` | `Phrases` | - | no | ③ | yes | `Phrases` |
-| locale.rs | 941 | `FR` | `Phrases` | - | no | ③ | yes | `Phrases` |
-| locale.rs | 973 | `DE` | `Phrases` | - | no | ③ | yes | `Phrases` |
-| locale.rs | 1004 | `PT` | `Phrases` | - | no | ③ | yes | `Phrases` |
-| locale.rs | 1058 | `CLAUSE_MARKS` | `&str` | 14 chars | no | ③ | no |  |
-| locale.rs | 1124 | `NOTHING_MORE` | `&[&str]` | 9 | no | ③ | no |  |
-| locale.rs | 1131 | `NOTHING_MORE_AFTER_A_MARK` | `&[&str]` | 3 | no | ③ | no |  |
-| locale.rs | 1142 | `FR_LEFT_WITH` | `&[&str]` | 47 | no | ③ | no |  |
-| locale.rs | 1149 | `ES_LEFT_WITH` | `&[&str]` | 36 | no | ③ | no |  |
-| locale.rs | 1160 | `CANCELLED_BY` | `&[(&str, &[&str])]` | 15 | no | ③ | no |  |
-| locale.rs | 1211 | `CANCELLED_BY_START` | `&[(&str, &[&str])]` | 3 | no | ③ | no |  |
-| locale.rs | 1237 | `NEGATIONS` | `&[&str]` | 19 | no | ③ | no |  |
-| locale.rs | 1273 | `THANKS` | `&[&str]` | 77 | no | ③ | no |  |
-| locale.rs | 1339 | `HOLD_RUNS` | `&[&str]` | 9 | no | ③ | no |  |
-| locale.rs | 1344 | `HOLD_WORDS` | `&[&str]` | 23 | no | ③ | no |  |
-| locale.rs | 1367 | `ZH_HOLD_REQUESTS` | `&[&str]` | 16 | no | ③ | no |  |
-| locale.rs | 1397 | `EXTRA_WORD_FAREWELLS` | `&[&str]` | 148 | no | ③ | no |  |
-| locale.rs | 1463 | `HELLOS` | `&[&str]` | 9 | no | ③ | no |  |
-| locale.rs | 1465 | `GREETING_BYES` | `&[GreetingBye]` | 9 | no | ③ | yes | `GreetingBye` |
-| locale.rs | 1607 | `TH_FAREWELLS` | `&[&str]` | 17 | no | ③ | no |  |
-| locale.rs | 1619 | `TH_GREETING_BYES` | `&[&str]` | 4 | no | ③ | no |  |
-| locale.rs | 1620 | `TH_CUES` | `&[&str]` | 9 | no | ③ | no |  |
-| locale.rs | 1624 | `TH_HELLOS` | `&[&str]` | 6 | no | ③ | no |  |
-| locale.rs | 1626 | `TH_PARTICLES` | `&[&str]` | 8 | no | ③ | no |  |
-| locale.rs | 1630 | `TH_LEADS` | `&[&str]` | 11 | no | ③ | no |  |
-| locale.rs | 1631 | `TH_NEGATIONS` | `&[&str]` | 5 | no | ③ | no |  |
-| locale.rs | 1732 | `IT_LAST_FAREWELLS` | `&[&str]` | 2 | no | ③ | no |  |
-| locale.rs | 1737 | `IT_CUED_FAREWELLS` | `&[&str]` | 2 | no | ③ | no |  |
-| locale.rs | 1738 | `IT_FAREWELL_CUES` | `&[&str]` | 6 | no | ③ | no |  |
-| locale.rs | 1766 | `FALOU_CUES` | `&[&str]` | 35 | no | ③ | no |  |
-| locale.rs | 1824 | `VI_THANKS_CLOSING` | `GreetingBye` | - | no | ③ | yes | `GreetingBye` |
 | phone_region.rs | 29 | `COUNTRIES` | `&[(&str, &str)]` | 245 | no | ③ | no |  |
 | phone_region.rs | 77 | `NANP_AREAS` | `&[(&str, &[&str])]` | 24 | no | ③ | no |  |
 | phone_region.rs | 124 | `NO_TRUNK_CODES` | `&[(&str, usize)]` | 47 | no | ③ | no |  |
-| place_habits.rs | 283 | `OWNER_ID_WORDS` | `&[&str]` | 89 | no | ⑤ | no |  |
 | preflight.rs | 51 | `KEYS` | `[&str; 23]` | 23 | no | ② | no |  |
 | preflight.rs | 59 | `OPTIONAL_KEYS` | `[&str; 9]` | 9 | no | ② | no |  |
 | preflight.rs | 71 | `KINDS` | `[&str; 5]` | 5 | no | ② | no |  |
-| preflight.rs | 188 | `KID_WORDS` | `&[&str]` | 46 | no | ② | no |  |
-| preflight.rs | 291 | `marker_after::PM` | `&[&str]` | 29 | no | ② | no |  |
-| preflight.rs | 296 | `marker_after::MORNING` | `&[&str]` | 12 | no | ② | no |  |
-| preflight.rs | 326 | `AT_WORDS` | `[&str; 30]` | 30 | no | ② | no |  |
-| preflight.rs | 517 | `SEVEN_DIGIT_COUNTRIES` | `&[&str]` | 33 | no | ② | no |  |
-| preflight.rs | 528 | `PHONE_LEADS` | `&[&str]` | 37 | no | ② | no |  |
-| preflight.rs | 534 | `CODE_LEADS` | `&[&str]` | 31 | no | ② | no |  |
-| preflight.rs | 592 | `PARTY_UNITS` | `&[&str]` | 19 | no | ② | no |  |
-| preflight.rs | 598 | `NOT_PEOPLE_AFTER` | `&[char]` | 13 | no | ② | no |  |
-| preflight.rs | 600 | `PARTY_BEFORE` | `&[&str]` | 8 | no | ② | no |  |
-| preflight.rs | 602 | `PARTY_WORDS` | `&[&str]` | 91 | no | ② | no |  |
-| preflight.rs | 615 | `PARTY_LEADS` | `&[&[&str]]` | 34 | no | ② | no |  |
-| preflight.rs | 623 | `FOR_TWO_THINGS` | `&[&str]` | 28 | no | ② | no |  |
-| preflight.rs | 629 | `AFTER_LEAD` | `&[&str]` | 39 | no | ② | no |  |
-| preflight.rs | 636 | `NUMBER_WORDS` | `&[&str]` | 70 | no | ② | no |  |
-| preflight.rs | 645 | `PARTY_PHRASES` | `&[&str]` | 60 | no | ② | no |  |
-| preflight.rs | 653 | `ALONE_WORDS` | `&[&str]` | 13 | no | ② | no |  |
-| preflight.rs | 794 | `deal_count::NOT_A_DEAL_AFTER` | `&[&str]` | 22 | no | ② | no |  |
-| preflight.rs | 821 | `led_as_people::DAY_PARTS` | `&[&str]` | 11 | no | ② | no |  |
-| preflight.rs | 826 | `led_as_people::HOW_LONG` | `&[&str]` | 13 | no | ② | no |  |
-| preflight.rs | 836 | `GROUP_WORDS` | `&[&str]` | 10 | no | ② | no |  |
-| preflight.rs | 931 | `DAY_WORDS` | `&[&str]` | 165 | no | ② | no |  |
-| preflight.rs | 947 | `SHORT_MONTHS` | `&[&str]` | 27 | no | ② | no |  |
-| preflight.rs | 954 | `CLOCK_NUMBERS` | `&[&str]` | 112 | no | ② | no |  |
-| preflight.rs | 965 | `CLOCK_PARTS` | `&[&str]` | 23 | no | ② | no |  |
-| preflight.rs | 970 | `CLOCK_PARTS_BEFORE` | `&[&str]` | 5 | no | ② | no |  |
-| preflight.rs | 972 | `NOON_WORDS` | `&[&str]` | 15 | no | ② | no |  |
-| preflight.rs | 977 | `KO_HOURS` | `&[&str]` | 12 | no | ② | no |  |
-| preflight.rs | 1014 | `worded_clock::NOT_ALONE` | `[&str; 14]` | 14 | no | ② | no |  |
-| preflight.rs | 1088 | `NAME_TITLES` | `&[&str]` | 26 | no | ② | no |  |
-| preflight.rs | 1102 | `SURNAMES` | `&str` | 102 chars | no | ② | no |  |
-| preflight.rs | 1104 | `KO_SURNAMES` | `&str` | 13 chars | no | ② | no |  |
-| preflight.rs | 1106 | `NOT_NAMES_JA` | `&[&str]` | 18 | no | ② | no |  |
-| preflight.rs | 1109 | `NOT_NAMES` | `&[&str]` | 87 | no | ② | no |  |
-| preflight.rs | 1120 | `PLACE_LEADS` | `&[&str]` | 20 | no | ② | no |  |
-| preflight.rs | 1167 | `NAME_PARTICLES` | `&[&str]` | 11 | no | ② | no |  |
-| preflight.rs | 1196 | `has_qty::UNITS` | `[&str; 27]` | 27 | no | ② | no |  |
-| preflight.rs | 1220 | `has_qty::WORDS` | `[&str; 18]` | 18 | no | ② | no |  |
-| preflight.rs | 1224 | `has_qty::KO_UNITS` | `[&str; 10]` | 10 | no | ② | no |  |
-| preflight.rs | 1246 | `OTHER_LATIN_WORDS` | `&[&str]` | 47 | no | ② | no |  |
-| preflight.rs | 1254 | `CHANGE_WORDS` | `&[&str]` | 41 | no | ② | no |  |
-| preflight.rs | 1261 | `RESTAURANT_WORDS` | `&[&str]` | 19 | no | ② | no |  |
-| preflight.rs | 1266 | `EATING_WORDS` | `&[&str]` | 15 | no | ② | no |  |
-| preflight.rs | 1269 | `BOOK_WORDS` | `&[&str]` | 10 | no | ② | no |  |
-| preflight.rs | 1270 | `ORDER_WORDS` | `&[&str]` | 44 | no | ② | no |  |
-| preflight.rs | 1276 | `APPOINTMENT_WORDS` | `&[&str]` | 77 | no | ② | no |  |
-| preflight.rs | 1285 | `SERVICE_WORDS` | `&[&str]` | 68 | no | ② | no |  |
-| preflight.rs | 1291 | `NAME_WORDS` | `&[&str]` | 45 | no | ② | no |  |
-| preflight.rs | 1296 | `ASKS_TIME_WORDS` | `&[&str]` | 21 | no | ② | no |  |
-| preflight.rs | 1300 | `PICKUP_WORDS` | `&[&str]` | 18 | no | ② | no |  |
-| preflight.rs | 1304 | `SUBSTITUTE_WORDS` | `&[&str]` | 36 | no | ② | no |  |
-| preflight.rs | 1309 | `BACKUP_WORDS` | `&[&str]` | 40 | no | ② | no |  |
-| preflight.rs | 1351 | `PLACE_WORDS` | `[(&str, &[&str]); 9]` | 9 | no | ② | no |  |
-| preflight.rs | 1429 | `PET_WORDS` | `&[&str]` | 11 | no | ② | no |  |
-| preflight.rs | 1434 | `LOOK_LANGS` | `[&str; 10]` | 10 | no | ② | no |  |
-| preflight.rs | 1508 | `CLINIC_WORDS` | `&[&str]` | 33 | no | ② | no |  |
-| preflight.rs | 1512 | `BEAUTY_WORDS` | `&[&str]` | 35 | no | ② | no |  |
-| preflight.rs | 1517 | `REPAIR_WORDS` | `&[&str]` | 14 | no | ② | no |  |
-| preflight.rs | 1982 | `NOTE_HEAD` | `[&str; 9]` | 9 | no | ② | no |  |
-| preflight.rs | 1984 | `SELDOM_BY_PHONE` | `[&str; 9]` | 9 | no | ② | no |  |
-| preflight.rs | 1996 | `OWNER_ID` | `[&str; 9]` | 9 | no | ② | no |  |
-| preflight.rs | 2008 | `UNCHECKED` | `[&str; 9]` | 9 | no | ② | no |  |
-| preflight.rs | 2037 | `QUESTIONS` | `[(&str, [&str; 9]); 23]` | 23 | no | ② | no |  |
-| preflight.rs | 2064 | `OPTIONAL_QUESTIONS` | `[(&str, [&str; 9]); 9]` | 9 | no | ② | no |  |
-| preflight.rs | 2082 | `NAME_ANY` | `[&str; 9]` | 9 | no | ② | no |  |
-| preflight.rs | 2110 | `REF_ANY` | `[&str; 9]` | 9 | no | ② | no |  |
-| preflight.rs | 2123 | `PARTY_ANY` | `[&str; 9]` | 9 | no | ② | no |  |
-| preflight.rs | 2135 | `CARD_HEAD` | `[&str; 9]` | 9 | no | ② | no |  |
-| preflight.rs | 2146 | `CARD_TAIL` | `[&str; 9]` | 9 | no | ② | no |  |
-| preflight.rs | 2158 | `CARD_TAIL_SCHEDULED` | `[&str; 9]` | 9 | no | ② | no |  |
-| preflight.rs | 2233 | `DETAIL_LABELS` | `[(&str, &str); 33]` | 33 | no | ② | no |  |
-| prompts.rs | 351 | `ZH_CN_SWAPS` | `&[(&str, &str)]` | 8 | no | ⑤ | no |  |
-| scam_db.rs | 55 | `NAME_LANGS` | `[&str; 9]` | 9 | no | ⑥ | no |  |
-| scam_db.rs | 489 | `SHORT_WORD_ENDINGS` | `&[&str]` | 16 | no | ⑥ | no |  |
-| scam_db.rs | 903 | `ANTI_STALL_MARKERS` | `&[&str]` | 18 | no | ⑥ | no |  |
-| scam_db.rs | 1112 | `supplement_otp_demands::EXTRA_HARD` | `&[(&str, &str)]` | 13 | no | ⑥ | no |  |
-| scam_db.rs | 1600 | `WEAK_OWN_MATTER` | `&[&str]` | 64 | no | ⑥ | no |  |
-| scenario.rs | 258 | `DELIVERY_WORDS` | `&[&str]` | 79 | no | ④ | no |  |
-| scenario.rs | 271 | `CARD_WORDS` | `&[&str]` | 32 | no | ④ | no |  |
-| scenario.rs | 280 | `CHARGE_WORDS` | `&[&str]` | 70 | no | ④ | no |  |
-| scenario.rs | 291 | `OWNER_CHECK_WORDS` | `&[&str]` | 65 | no | ④ | no |  |
-| scenario.rs | 305 | `SCAM_ASK_WORDS` | `&[&str]` | 234 | no | ④ | no |  |
-| scenario.rs | 357 | `THREAT_WORDS` | `&[&str]` | 323 | no | ④ | no |  |
-| scenario.rs | 431 | `COD_WORDS` | `&[&str]` | 16 | no | ④ | no |  |
-| scenario.rs | 521 | `NOTICE_FROM_WORDS` | `&[&str]` | 63 | no | ④ | no |  |
-| scenario.rs | 531 | `NOTICE_WHAT_WORDS` | `&[&str]` | 65 | no | ④ | no |  |
-| scenario.rs | 568 | `BANK_WORDS` | `&[&str]` | 14 | no | ④ | no |  |
-| stall_review.rs | 474 | `CARD_NAMES` | `&[&str]` | 9 | no | ④ | no |  |
-| stall_review.rs | 828 | `HAN_NUMERALS` | `&str` | 11 chars | no | ④ | no |  |
-| stall_review.rs | 850 | `CLAUSE_SEPS` | `&str` | 15 chars | no | ④ | no |  |
-| stall_review.rs | 851 | `SENTENCE_ENDS` | `&str` | 8 chars | no | ④ | no |  |
-| stall_review.rs | 874 | `HAN_VERBS` | `&[&str]` | 6 | no | ④ | no |  |
-| stall_review.rs | 875 | `HAN_NAMED_KEYS` | `&[&str]` | 14 | no | ④ | no |  |
-| stall_review.rs | 879 | `HAN_KEY_SUFFIXES` | `&[&str]` | 9 | no | ④ | no |  |
-| stall_review.rs | 881 | `HAN_PURPOSES` | `&[&str]` | 53 | no | ④ | no |  |
-| stall_review.rs | 937 | `ja_presses::NAMED` | `&[&str]` | 3 | no | ④ | no |  |
-| stall_review.rs | 938 | `ja_presses::LEADS` | `&[&str]` | 4 | no | ④ | no |  |
-| stall_review.rs | 975 | `ko_presses::PRESS` | `&[&str]` | 4 | no | ④ | no |  |
-| stall_review.rs | 976 | `ko_presses::LEADS` | `&[&str]` | 3 | no | ④ | no |  |
-| stall_review.rs | 994 | `th_presses::NUMERALS` | `&[&str]` | 10 | no | ④ | no |  |
-| stall_review.rs | 996 | `th_presses::AFTER` | `&[&str]` | 9 | no | ④ | no |  |
-| stall_review.rs | 997 | `th_presses::LEADS` | `&[&str]` | 5 | no | ④ | no |  |
-| stall_review.rs | 1027 | `PRESS_VERBS` | `&[&[&str]]` | 19 | no | ④ | no |  |
-| stall_review.rs | 1050 | `KEY_ARTICLES` | `&[&str]` | 9 | no | ④ | no |  |
-| stall_review.rs | 1052 | `KEY_NOUNS` | `&[&str]` | 6 | no | ④ | no |  |
-| stall_review.rs | 1055 | `KEY_WORDS` | `&[&str]` | 68 | no | ④ | no |  |
-| stall_review.rs | 1066 | `PURPOSE_WORDS` | `&[&str]` | 17 | no | ④ | no |  |
-| stall_review.rs | 1072 | `FILLERS` | `&[&str]` | 21 | no | ④ | no |  |
-| stall_review.rs | 1173 | `TR_VERBS` | `&[&str]` | 6 | no | ④ | no |  |
-| stall_review.rs | 1175 | `TR_KEY_ENDINGS` | `&[&str]` | 8 | no | ④ | no |  |
-| stall_review.rs | 1177 | `TR_KEY_NOUNS` | `&[&str]` | 5 | no | ④ | no |  |
-| stall_review.rs | 1178 | `TR_KEY_WORDS` | `&[&str]` | 13 | no | ④ | no |  |
-| stall_review.rs | 1181 | `TR_PURPOSE` | `&[&str]` | 2 | no | ④ | no |  |
-| stall_script.rs | 629 | `AI_WORDS` | `&[&str]` | 7 | no | ④ | no |  |
-| stall_script.rs | 633 | `AI_ACRONYMS` | `&[&str]` | 7 | no | ④ | no |  |
-| stall_script.rs | 636 | `AI_PHRASES` | `&[&str]` | 71 | no | ④ | no |  |
-| summary.rs | 409 | `empty_transcript_summary::TW` | `&str` | 46 chars | no | ⑤ | no |  |
-| summary.rs | 571 | `NOT_A_PITCH` | `&[&str]` | 52 | no | ⑤ | no |  |
-| summary.rs | 695 | `MATTER_MARKS` | `&[&str]` | 23 | no | ⑤ | no |  |
-| summary.rs | 705 | `CALLER_LABELS` | `&[&str]` | 9 | no | ⑤ | no |  |
-| summary.rs | 709 | `AI_LABELS` | `&[&str]` | 4 | no | ⑤ | no |  |
-| urgency.rs | 43 | `ZH` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 80 | `JA` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 106 | `KO` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 132 | `EN` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 176 | `ES` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 211 | `FR` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 246 | `DE` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 280 | `PT` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 312 | `IT` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 339 | `RU` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 366 | `ID` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 392 | `TH` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 417 | `VI` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 443 | `HI` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 469 | `AR` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 496 | `NL` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 524 | `PL` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 550 | `RO` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 576 | `UK` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 602 | `BN` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 628 | `MR` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 654 | `TA` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 680 | `TE` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 706 | `TR` | `Cues` | - | no | ⑤ | yes | `Cues` |
-| urgency.rs | 740 | `ALL_CUES` | `[&Cues; 24]` | 24 | no | ⑤ | yes | `Cues` |
-| urgency.rs | 1112 | `OTHER_LATIN_CODES` | `[&str; OTHER_LATIN_COUNT]` | 13 | no | ⑤ | no |  |
-| urgency.rs | 1165 | `other_latin_stats::VI_WORDS` | `&[&str]` | 39 | no | ⑤ | no |  |
-| urgency.rs | 1170 | `other_latin_stats::IT_WORDS` | `&[&str]` | 121 | no | ⑤ | no |  |
-| urgency.rs | 1183 | `other_latin_stats::ID_WORDS` | `&[&str]` | 59 | no | ⑤ | no |  |
-| urgency.rs | 1191 | `other_latin_stats::TR_WORDS` | `&[&str]` | 53 | no | ⑤ | no |  |
-| urgency.rs | 1198 | `other_latin_stats::PL_WORDS` | `&[&str]` | 62 | no | ⑤ | no |  |
-| urgency.rs | 1206 | `other_latin_stats::NL_WORDS` | `&[&str]` | 82 | no | ⑤ | no |  |
-| urgency.rs | 1216 | `other_latin_stats::RO_WORDS` | `&[&str]` | 81 | no | ⑤ | no |  |
-| urgency.rs | 1226 | `other_latin_stats::SV_WORDS` | `&[&str]` | 31 | no | ⑤ | no |  |
-| urgency.rs | 1231 | `other_latin_stats::DA_WORDS` | `&[&str]` | 25 | no | ⑤ | no |  |
-| urgency.rs | 1236 | `other_latin_stats::FI_WORDS` | `&[&str]` | 39 | no | ⑤ | no |  |
-| urgency.rs | 1242 | `other_latin_stats::CS_WORDS` | `&[&str]` | 27 | no | ⑤ | no |  |
-| urgency.rs | 1247 | `other_latin_stats::HU_WORDS` | `&[&str]` | 26 | no | ⑤ | no |  |
-| urgency.rs | 1252 | `other_latin_stats::FIL_WORDS` | `&[&str]` | 36 | no | ⑤ | no |  |
-| urgency.rs | 1529 | `AR_WORDS` | `&[&str]` | 33 | no | ⑤ | no |  |
-| urgency.rs | 1536 | `FA_WORDS` | `&[&str]` | 29 | no | ⑤ | no |  |
-| urgency.rs | 1543 | `UR_WORDS` | `&[&str]` | 25 | no | ⑤ | no |  |
-| urgency.rs | 1549 | `RU_WORDS` | `&[&str]` | 38 | no | ⑤ | no |  |
-| urgency.rs | 1557 | `UK_WORDS` | `&[&str]` | 36 | no | ⑤ | no |  |
-| urgency.rs | 1646 | `latin_word_and_total_scores::WORDS` | `[(Lang, &[&str]); 5]` | 5 | no | ⑤ | yes | `Lang` |
-| urgent_call.rs | 351 | `hold_cues::STRONG` | `&[&str]` | 219 | no | ⑤ | no |  |
-| urgent_call.rs | 419 | `hold_cues::WEAK` | `&[&str]` | 39 | no | ⑤ | no |  |
-| zh_tw.rs | 62 | `JAPANESE_ONLY` | `&str` | 71 chars | no | ③ | no |  |
-| zh_tw.rs | 72 | `SHARED_WITH_JAPANESE` | `&str` | 56 chars | no | ③ | no |  |
+| preflight.rs | 1190 | `LOOK_LANGS` | `[&str; 10]` | 10 | no | ② | no |  |
+| urgency.rs | 455 | `OTHER_LATIN_CODES` | `[&str; OTHER_LATIN_COUNT]` | 13 | no | ⑤ | no |  |
 
 ## Test data (stays in the code)
 
@@ -433,13 +69,22 @@ Lists inside `#[cfg(test)]` in the same modules: test sentences and expected res
 
 | File | Lists | Items | cfg(test) |
 |---|---:|---:|---|
+| appointments.rs | 5 | 321 | yes |
 | closing.rs | 17 | 1656 | yes |
-| end_call.rs | 3 | 64 | yes |
-| errands.rs | 1 | 19 | yes |
-| gemini_live.rs | 8 | 308 | yes |
-| lang_lock.rs | 8 | 43 | yes |
-| preflight.rs | 1 | 0 | yes |
-| scam_db.rs | 17 | 345 | yes |
-| stall_script.rs | 2 | 35 | yes |
-| urgency.rs | 5 | 519 | yes |
-| urgent_call.rs | 5 | 48 | yes |
+| dialect.rs | 4 | 82 | yes |
+| end_call.rs | 15 | 427 | yes |
+| errand_plan.rs | 26 | 426 | yes |
+| errands.rs | 21 | 913 | yes |
+| extract.rs | 2 | 87 | yes |
+| gemini_live.rs | 32 | 605 | yes |
+| lang_lock.rs | 27 | 346 | yes |
+| locale.rs | 27 | 528 | yes |
+| preflight.rs | 71 | 1977 | yes |
+| scam_db.rs | 15 | 277 | yes |
+| scenario.rs | 10 | 961 | yes |
+| stall_review.rs | 26 | 303 | yes |
+| stall_script.rs | 5 | 120 | yes |
+| summary.rs | 5 | 88 | yes |
+| urgency.rs | 48 | 1366 | yes |
+| urgent_call.rs | 7 | 306 | yes |
+| zh_tw.rs | 2 | 0 | yes |
