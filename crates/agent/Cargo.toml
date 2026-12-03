@@ -59,6 +59,9 @@ socket2 = { version = "0.6", features = ["all"] }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc", "stream"] }
 getrandom = "0.2"
+# Where the AI's voice was cut off, its words are cut between letters as written
+# (Unicode grapheme clusters): never between a letter and its vowel signs or tone marks.
+unicode-segmentation = "1.12"
 
 [target.'cfg(unix)'.dependencies]
 # Free room on the disk before a backup's call records are restored (statvfs).
