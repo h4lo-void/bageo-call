@@ -25,6 +25,8 @@ pub(crate) const REGION_PACK: &str = "bageo-pack";
 /// The call wording of the languages beyond the nine core ones
 /// (`bageo_packs::vpk::call_data::LOCALES`).
 pub(crate) const LOCALES: &str = "bageo-locales";
+/// The most parts a document may have (the region data has seven).
+const MAX_SECTIONS: usize = 16;
 /// The key cretula gives a map inside a list; not part of the data.
 const ELEMENT_KEY: &str = "_k";
 
@@ -37,11 +39,21 @@ pub(crate) fn doc(pack: &Frozen, name: &str) -> Result<Value, String> {
     let Value::Array(sections) = field(&head, "sections").map_err(|e| format!("{name}: {e}"))? else {
         return Err(format!("{name}: no sections"));
     };
+    if sections.len() > MAX_SECTIONS {
+        return Err(format!("{name}: {} sections, at most {MAX_SECTIONS}", sections.len()));
+    }
+    let mut tables: Vec<&str> = Vec::with_capacity(sections.len());
     for s in &sections {
         let (Some(part), Some(table), Some(kind)) = (s.get(0).and_then(Value::as_str), s.get(1).and_then(Value::as_str), s.get(2).and_then(Value::as_str))
         else {
             return Err(format!("{name}: a section is not [field, table, kind]"));
         };
+        // Each table is read once: a pack naming one again (or the heads)
+        // would be put together far larger than it is.
+        if table == HEADS_TABLE || tables.contains(&table) {
+            return Err(format!("{name}: table {table} named twice"));
+        }
+        tables.push(table);
         let value = section(pack, table, kind).map_err(|e| format!("{name}.{part} ({table}): {e}"))?;
         if root.insert(part.to_string(), value).is_some() {
             return Err(format!("{name}: {part} twice"));
@@ -135,6 +147,44 @@ mod tests {
             assert_eq!(doc(pack, name).unwrap(), want, "{name}");
         }
         assert!(doc(pack, "no-such-document").unwrap_err().contains("no document"));
+    }
+
+    /// A head naming a table twice (or the heads themselves), or more parts
+    /// than a document has, is refused before anything is put together, in a
+    /// download too.
+    #[test]
+    fn a_head_naming_a_table_twice_or_too_many_parts_is_refused() {
+        use crate::update_pack::testing::{edited, Parts};
+        let parts = Parts::builtin_at(crate::update_pack::testing::next_versions());
+        let with_sections = |change: &dyn Fn(&mut Vec<Value>)| {
+            edited(&parts, |tables| {
+                for (n, rows) in tables.iter_mut() {
+                    if n != HEADS_TABLE {
+                        continue;
+                    }
+                    for r in rows.iter_mut().filter(|r| r.id == REGION_PACK) {
+                        for (k, v) in r.fields.iter_mut() {
+                            if let (true, Value::Array(s)) = (k.as_str() == "sections", v) {
+                                change(s);
+                            }
+                        }
+                    }
+                }
+            })
+        };
+        let cases: [(&str, Vec<u8>); 3] = [
+            ("a table twice", with_sections(&|s| s.push(serde_json::json!(["again", s[0][1].clone(), s[0][2].clone()])))),
+            ("the heads", with_sections(&|s| s.push(serde_json::json!(["heads", HEADS_TABLE, "map"])))),
+            ("too many parts", with_sections(&|s| s.extend((s.len()..=MAX_SECTIONS).map(|i| serde_json::json!([format!("p{i}"), format!("t{i}"), "map"]))))),
+        ];
+        for (what, body) in cases {
+            let pack = Frozen::open(std::sync::Arc::from(body.clone()), cretula::frozen::pack::OpenCheck::Full).unwrap();
+            let e = doc(&pack, REGION_PACK).unwrap_err();
+            assert!(e.contains("twice") || e.contains("at most"), "{what}: {e}");
+            assert!(crate::update_pack::read(body).is_err(), "{what}");
+        }
+        // Unchanged, the same download reads.
+        assert!(crate::update_pack::read(with_sections(&|_| {})).is_ok());
     }
 
     /// The core languages' call wording (`locale_phrases/<LANG>`) reads as

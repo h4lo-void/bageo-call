@@ -834,6 +834,12 @@ fn core_vpk_entry() -> serde_json::Value {
     })
 }
 
+/// The first version of the day after tomorrow.
+fn after_tomorrow() -> u64 {
+    let (y, m, d) = bageo_packs::util::civil_from_days(bageo_packs::util::now_days() + 2);
+    y as u64 * 1_000_000 + u64::from(m) * 10_000 + u64::from(d) * 100 + 1
+}
+
 /// The data pack download entry reads where it is sound; one that is not is
 /// left out alone (the files an older Bageo reads stay), and an index without
 /// one reads as before.
@@ -860,6 +866,12 @@ fn the_core_vpk_entry_is_read_or_left_out_alone() {
         ("min_bageo", serde_json::json!("2.5")),
         ("versions", serde_json::json!({"packs": 1, "locales": VERSION, "scams": VERSION, "prompts": VERSION})),
         ("versions", serde_json::json!({"packs": VERSION})),
+        // A version later than tomorrow, past any date, or not a date: one such
+        // installed would make every later release look older.
+        ("versions", serde_json::json!({"packs": VERSION, "locales": VERSION, "scams": VERSION, "prompts": after_tomorrow()})),
+        ("versions", serde_json::json!({"packs": VERSION, "locales": VERSION, "scams": 9_999_123_199u64, "prompts": VERSION})),
+        ("versions", serde_json::json!({"packs": i64::MAX, "locales": VERSION, "scams": VERSION, "prompts": VERSION})),
+        ("versions", serde_json::json!({"packs": VERSION, "locales": 2026023001u64, "scams": VERSION, "prompts": VERSION})),
     ] {
         let mut e = core_vpk_entry();
         e[field] = bad.clone();

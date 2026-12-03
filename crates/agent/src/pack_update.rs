@@ -1181,6 +1181,56 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(d.0.join("packs").join(VPK)).unwrap(), next_pack(), "the installed pack stays");
     }
 
+    /// The first version of the day `days` from today.
+    fn dated(days: i64) -> u64 {
+        let (y, m, d) = bageo_packs::util::civil_from_days(bageo_packs::util::now_days() + days);
+        y as u64 * 1_000_000 + u64::from(m) * 10_000 + u64::from(d) * 100 + 1
+    }
+
+    /// A version later than tomorrow, past any date or not a date at all is
+    /// refused in the index, in the pack and on disk at start-up: one taken
+    /// in would make every later release look older. A normal update still
+    /// installs afterwards.
+    #[tokio::test]
+    async fn versions_later_than_tomorrow_or_not_dates_are_refused() {
+        let d = tmp();
+        let packs = d.0.join("packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        for bad in [dated(2), 9_999_123_199, i64::MAX as u64, 2026023001] {
+            // Listed so in the index: the entry is left out, nothing is downloaded.
+            for (part, v) in [
+                ("packs", Versions { packs: bad, ..nv() }),
+                ("locales", Versions { locales: bad, ..nv() }),
+                ("scams", Versions { scams: bad, ..nv() }),
+                ("prompts", Versions { prompts: bad, ..nv() }),
+            ] {
+                let s = release_of(next_pack(), v);
+                assert_eq!(run(&s.source(), &d.0).await, Outcome::UpToDate, "{bad} {part}");
+                assert_eq!(s.asked(VPK), 0, "{bad} {part}");
+            }
+            // In the pack itself: every part, or only the prompt texts (whose
+            // version is read from table versions alone). Refused when
+            // installed and when read at start-up.
+            for v in [Versions { packs: bad, locales: bad, scams: bad, prompts: bad }, Versions { prompts: bad, ..nv() }] {
+                let body = update_pack::testing::Parts::builtin_at(v).build();
+                let staged = update_pack::incoming_path(&packs);
+                std::fs::write(&staged, &body).unwrap();
+                let sha = format!("{:x}", Sha256::digest(&body));
+                assert!(matches!(update_pack::install(&packs, &staged, v, &sha), Err(Refused::Bad(_))), "{bad} {v:?}");
+                assert!(!staged.exists() && !packs.join(VPK).exists(), "{bad} {v:?}");
+                std::fs::write(packs.join(VPK), &body).unwrap();
+                assert!(update_pack::load_from(&packs).is_none(), "{bad} {v:?}: not used at start-up");
+                std::fs::remove_file(packs.join(VPK)).unwrap();
+            }
+        }
+        assert_eq!(update_pack::versions_in_use(), v0());
+        // Tomorrow's version is fine, and a normal update installs.
+        let tomorrow = Versions { prompts: dated(1).max(nv().prompts), ..nv() };
+        let s = release_of(update_pack::testing::Parts::builtin_at(tomorrow).build(), tomorrow);
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(tomorrow.packs));
+        assert_eq!(update_pack::versions_in_use(), tomorrow);
+    }
+
     /// An index with no data pack entry, or a broken one, is up to date: the
     /// files it lists for Bageo 2.4 are not downloaded.
     #[tokio::test]

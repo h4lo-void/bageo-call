@@ -469,15 +469,8 @@ pub(crate) fn date_field(out: &mut Vec<Issue>, file: &str, field: &str, s: &str,
 }
 
 pub(crate) fn version_field(out: &mut Vec<Issue>, file: &str, field: &str, v: u64, now: i64) {
-    if !(1_000_000_000..10_000_000_000).contains(&v) {
-        push(out, file, field, rule::STATUS, format!("{v} is not YYYYMMDDNN"));
-        return;
-    }
-    let (y, m, d) = ((v / 1_000_000) as i64, (v / 10_000 % 100) as u32, (v / 100 % 100) as u32);
-    if !valid_date(y, m, d) {
-        push(out, file, field, rule::STATUS, format!("{v} does not start with a real date"));
-    } else if days_from_civil(y, m, d) > now + 1 {
-        push(out, file, field, rule::STATUS, format!("{v} is later than tomorrow"));
+    if let Err(e) = crate::util::data_version(v, now) {
+        push(out, file, field, rule::STATUS, e);
     }
 }
 
@@ -937,8 +930,8 @@ pub fn check_core_vpk_ref(r: &CoreVpkRef) -> Vec<Issue> {
         push(&mut out, f, "core_vpk.sha256", rule::RELEASE_INDEX, "must be 64 lower-case hex digits");
     }
     for (name, v) in r.versions.named() {
-        if !crate::scams::valid_version(v, now_days()) {
-            push(&mut out, f, &format!("core_vpk.versions.{name}"), rule::STATUS, format!("{v} is not YYYYMMDDNN"));
+        if let Err(e) = crate::util::data_version(v, now_days()) {
+            push(&mut out, f, &format!("core_vpk.versions.{name}"), rule::STATUS, e);
         }
     }
     if !valid_min_bageo(&r.min_bageo) {

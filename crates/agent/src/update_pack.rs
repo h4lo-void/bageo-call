@@ -156,14 +156,21 @@ fn required_keys(pack: &Frozen) -> Result<(), String> {
     Ok(())
 }
 
-/// The versions of table `versions`.
+/// The versions of table `versions`, each a data version no later than
+/// tomorrow ([bageo_packs::util::data_version]): one past that would make
+/// every later release look older.
 fn versions_in(pack: &Frozen) -> Result<Versions, String> {
-    Ok(Versions {
+    let v = Versions {
         packs: int(pack, VERSIONS_TABLE, "packs", "version")?,
         locales: int(pack, VERSIONS_TABLE, "locales", "version")?,
         scams: int(pack, VERSIONS_TABLE, "scams", "version")?,
         prompts: int(pack, VERSIONS_TABLE, "prompts", "version")?,
-    })
+    };
+    let now = bageo_packs::util::now_days();
+    for (name, n) in v.named() {
+        bageo_packs::util::data_version(n, now).map_err(|e| format!("{VERSIONS_TABLE}/{name}: {e}"))?;
+    }
+    Ok(v)
 }
 
 /// The `version` field of document `name`'s head.

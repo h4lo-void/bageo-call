@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use crate::check::{plain_file_name, push, valid_commit, valid_min_bageo};
 use crate::source::sorted_paths;
-use crate::util::{is_sha256_hex, now_days, valid_date, valid_rfc3339_utc};
+use crate::util::{is_sha256_hex, now_days, valid_rfc3339_utc};
 use crate::{rule, Index, Issue, LocalesRef};
 
 pub const SCAMS_FORMAT: u32 = 1;
@@ -62,16 +62,10 @@ struct SrcKeywords {
     own_matter: Vec<Value>,
 }
 
+/// A scam or prompts data version: from 2020 on, and a data version every
+/// download is held to ([crate::util::data_version]: no later than tomorrow).
 pub(crate) fn valid_version(v: u64, now_day: i64) -> bool {
-    if !(2_020_010_100..10_000_000_000).contains(&v) {
-        return false;
-    }
-    let (y, m, d) = ((v / 1_000_000) as i64, (v / 10_000 % 100) as u32, (v / 100 % 100) as u32);
-    if !valid_date(y, m, d) {
-        return false;
-    }
-    let _ = now_day;
-    true
+    v >= 2_020_010_100 && crate::util::data_version(v, now_day).is_ok()
 }
 
 pub fn build_scams_at(dir: &Path, version: u64, commit: &str, built_at: &str) -> Result<ScamBundle, Vec<Issue>> {
