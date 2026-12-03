@@ -274,6 +274,18 @@ the same bytes (CI builds it twice and compares SHA-256). With `--index` it writ
   are used. The JSON files 2.4.x downloaded are never read; "Restore" deletes them together with
   the download. The language packs in `extras/` stay.
 
+### Left in the code
+
+`docs/PACK_INVENTORY.md` still lists 16 constants. They stay in the code for now; none is a list of
+words people say on a call.
+
+| Kind | Constants | Why they stay |
+|---|---|---|
+| Ids the program or a tool reads | `appointments::phone_sms_code::CODES`, `errands::OUTCOMES`, `preflight::KEYS`, `preflight::OPTIONAL_KEYS`, `preflight::KINDS` | Names the code matches on (error codes, result names, field names). A pack edit could not add one without a code change. |
+| Language and SIM codes tied to code | `gemini_live::OTHER_LANG_STT`, `gemini_live::CARRIER_INTL_PROMPT_SIMS`, `preflight::LOOK_LANGS`, `urgency::OTHER_LATIN_CODES` | Each is matched to a branch or an array order in the code (`OTHER_LATIN_CODES` is the order of the scores). |
+| Saved text compared byte for byte | `gemini_live::OWNER_STATUS_BEGIN`, `gemini_live::PERSONA_LANGUAGE_LINE_CAF7BC4` | Old wording kept so that a saved copy is still recognised; changing one byte breaks that. |
+| Phone numbering tables | `locale::CALLING_CODE_LANGS`, `locale::COUNTRY_LANGS`, `phone_region::COUNTRIES`, `phone_region::NANP_AREAS`, `phone_region::NO_TRUNK_CODES` | Rules of the number plan, read by number parsing, not call wording. The only ones that could move later (region data); left for the owner to decide. |
+
 ### Planned tables
 
 None left: the call data of the plan is in the tables above.

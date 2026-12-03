@@ -145,7 +145,7 @@ Your own words and numbers go in `config/scam_db.local.json` in the data folder.
 }
 ```
 
-`weight` is 1 (counts only with other words) or 2 (clear on its own); `hard` counts only for a kind of call that is a scam whoever asks. `typology` must be one of the built-in kinds in `crates/agent/data/scam_db.json`; entries Bageo cannot place are skipped and named in its log.
+`weight` is 1 (counts only with other words) or 2 (clear on its own); `hard` counts only for a kind of call that is a scam whoever asks. `typology` must be one of the built-in kinds in the scam data (built from `crates/agent/data/packs/bageo-scams.json.gz`); entries Bageo cannot place are skipped and named in its log.
 
 ### About you
 
