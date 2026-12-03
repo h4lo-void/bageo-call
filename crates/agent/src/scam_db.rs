@@ -2,8 +2,10 @@
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
 //! The scam and sales database: what sales and scam calls sound like, in many
-//! languages, kept as data (`data/scam_db.json`, built into the agent)
-//! instead of word lists in the code.
+//! languages, kept as data (the built-in data pack's `scam_*` tables, built
+//! from `data/packs/bageo-scams.json.gz`) instead of word lists in the code.
+//! A call reads the scam data of its snapshot of the call data
+//! ([`crate::call_snap`], [`ScamSet`]).
 //!
 //! - **Typologies**: the kinds of call (a fake prosecutor wanting a "safe
 //!   account", a fake bank cancelling instalments at an ATM, insurance sales …),
@@ -19,7 +21,8 @@
 //!   look, never proof ([`number_rules`]).
 //!
 //! The owner adds keywords and number marks in
-//! `{CALLS_DATA_DIR}/config/scam_db.local.json` (read again when it changes; a missing
+//! `{CALLS_DATA_DIR}/config/scam_db.local.json` (read again when it changes, used
+//! from the next call on; a missing
 //! or broken file changes nothing). Marks given on the console and the calls
 //! judged during a call are kept per number in `config/scam_numbers.json`
 //! ([`NumberBook`]); every console mark also goes to `config/scam_feedback.jsonl`
@@ -28,7 +31,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -44,22 +47,28 @@ crate::prompt_book::prompt_texts! {
     EN_COUNTRY_BAIT_ADDON = "en/scam_db_country_bait_addon";
 }
 
-const BUILTIN_GZ: &[u8] = include_bytes!("../data/packs/bageo-scams.json.gz");
+// The word lists are in the data pack (data/words/scam_db.json):
+// - NAME_LANGS: every typology is named in these (the notification languages, [`crate::locale::ALL`]);
+// - SHORT_WORD_ENDINGS: endings a word may take after a short keyword ([`Keyword::found_in`]);
+// - ANTI_STALL_MARKERS: words a country's bait tactic may not hold ([`merge_countries`]);
+// - EXTRA_HARD, EXTRA_STRONG: verification-code demands always in the database ([`supplement_otp_demands`]);
+// - WEAK_OWN_MATTER: own-matter phrases that are no proof alone ([`own_matter`]).
+use crate::core_pack::words::scam_db::{ANTI_STALL_MARKERS, EXTRA_HARD, EXTRA_STRONG, NAME_LANGS, SHORT_WORD_ENDINGS, WEAK_OWN_MATTER};
 
+// The built-in database is read from the data pack's `scam_*` tables
+// (built from data/packs/bageo-scams.json.gz, [from_pack]). Downloads are
+// still bageo-scams.json.gz files.
 pub const SCAMS_FILE_NAME: &str = bageo_packs::SCAMS_FILE;
 pub const MAX_INSTALLS: usize = 8;
 const SCAMS_INCOMING_PREFIX: &str = ".incoming-scams-";
 const SCAMS_INCOMING_SUFFIX: &str = ".json.gz";
 
-/// Every typology is named in these (the notification languages, [`crate::locale::ALL`]).
-pub const NAME_LANGS: [&str; 9] = ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt"];
-
 /// Times a number must have been judged sales / scam during calls before it is
 /// looked at sooner: once may have been a mistake.
 pub const AUTO_FLAG_MIN: u32 = 2;
 
-/// The local file is looked at again at most this often (its keywords are read
-/// on every piece of the caller's speech).
+/// The local file is looked at again at most this often (when a call or an
+/// operation starts, [`refresh_local`]).
 const LOCAL_RECHECK: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -482,12 +491,6 @@ fn script_counts(text: &str) -> (usize, usize) {
     (own, han)
 }
 
-/// Endings an English, Spanish, French, Portuguese or Italian word may take
-/// after a short keyword ("loan" → loans, loaned, loaning; "conta" → contas).
-/// Anything longer is another word ("pix" is not "pixel", "demo" is not
-/// "demonstrate", "conta" is not "contacts").
-const SHORT_WORD_ENDINGS: &[&str] = &["", "s", "es", "e", "x", "d", "ed", "ing", "er", "ers", "'s", "ly", "n", "en", "i", "he"];
-
 /// Languages whose short keywords must end where the heard word ends. German
 /// (compounds), Turkish, Indonesian, Malay, Tagalog (affixes), Russian (cases)
 /// and Vietnamese keep matching word starts.
@@ -638,6 +641,10 @@ impl Keyword {
                 if !self.word_end {
                     return p.padded.contains(&self.needle);
                 }
+                // Endings an English, Spanish, French, Portuguese or Italian
+                // word may take after a short keyword ("loan" → loans, loaned,
+                // loaning; "conta" → contas). Anything longer is another word
+                // ("pix" is not "pixel", "demo" is not "demonstrate").
                 p.padded.match_indices(&self.needle).any(|(i, m)| {
                     let rest = &p.padded[i + m.len()..];
                     SHORT_WORD_ENDINGS.contains(&rest.split(' ').next().unwrap_or(""))
@@ -703,7 +710,7 @@ pub fn parse(json: &str) -> Result<ScamDb, String> {
             "sales" => Category::Sales,
             other => return Err(format!("typology {}: category {other:?} (scam or sales)", t.id)),
         };
-        for lang in NAME_LANGS {
+        for lang in *NAME_LANGS {
             if t.names.get(lang).map_or(true, |n| n.trim().is_empty()) {
                 return Err(format!("typology {} has no {lang} name", t.id));
             }
@@ -898,29 +905,6 @@ struct RawCountryScam {
     sources: Vec<String>,
 }
 
-/// Phrases that expose detection to a scammer ("I'll call 165/110", "hang up",
-/// "police never ask for transfers") — forbidden in `bait_tactics`.
-const ANTI_STALL_MARKERS: &[&str] = &[
-    "165",
-    "110",
-    "112",
-    "911",
-    "報警",
-    "报警",
-    "掛斷",
-    "挂断",
-    "警察不會",
-    "警察不会",
-    "警察は電話で",
-    "검찰은 전화로",
-    "hang up",
-    "auflegen",
-    "call the official",
-    "llamar al número oficial",
-    "appeler le numéro officiel",
-    "ligar para o número oficial",
-];
-
 fn normalize_country_iso(s: &str) -> String {
     match s.trim().to_ascii_lowercase().as_str() {
         "uk" => "gb".to_string(),
@@ -976,6 +960,8 @@ pub fn merge_countries(db: &mut ScamDb, json: &str) -> Result<(), String> {
             if s.bait_tactics.is_empty() {
                 return Err(format!("{}: at least one bait_tactic required", s.id));
             }
+            // No phrase that exposes detection to a scammer ("I'll call
+            // 165/110", "hang up", "police never ask for transfers").
             for tactic in &s.bait_tactics {
                 let low = tactic.to_lowercase();
                 if let Some(&bad) = ANTI_STALL_MARKERS.iter().find(|&&m| low.contains(m)) {
@@ -1086,7 +1072,12 @@ fn scam_issue(rule: &'static str, detail: impl Into<String>) -> Vec<bageo_packs:
 }
 
 fn parse_scam_bundle(gz: &[u8]) -> Result<InstalledScams, Vec<bageo_packs::Issue>> {
-    let sb = bageo_packs::parse_scams(gz)?;
+    installed_of(bageo_packs::parse_scams(gz)?)
+}
+
+/// The database of a scam database bundle: a download, or the bundle the
+/// built-in data pack holds ([builtin_bundle]).
+fn installed_of(sb: bageo_packs::ScamBundle) -> Result<InstalledScams, Vec<bageo_packs::Issue>> {
     let db_str = serde_json::to_string(&sb.db).map_err(|e| scam_issue(bageo_packs::rule::FORMAT, e.to_string()))?;
     let cc_str = serde_json::to_string(&sb.countries).map_err(|e| scam_issue(bageo_packs::rule::FORMAT, e.to_string()))?;
     let mut parsed = parse(&db_str).map_err(|e| scam_issue(bageo_packs::rule::FORMAT, e))?;
@@ -1109,22 +1100,7 @@ fn supplement_otp_demands(db: &mut ScamDb) {
     else {
         return;
     };
-    const EXTRA_HARD: &[(&str, &str)] = &[
-        ("vi", "đọc mã xác minh"),
-        ("vi", "gửi mã xác minh"),
-        ("vi", "cung cấp mã xác minh"),
-        ("vi", "nhập mã xác minh"),
-        ("vi", "cho xin mã xác minh"),
-        ("id", "sebutkan otp"),
-        ("id", "sebutkan kode otp"),
-        ("id", "sebutkan nomor otp"),
-        ("id", "kirimkan kode otp"),
-        ("id", "beritahu kode otp"),
-        ("id", "kasih kode otp"),
-        ("id", "minta kode otp"),
-        ("id", "berikan kode rahasia"),
-    ];
-    for &(lang, phrase) in EXTRA_HARD {
+    for &(lang, phrase) in *EXTRA_HARD {
         let kw = Keyword::new(phrase, 2, &typology, true, lang, Match::Word);
         if let Some(&idx) = db.by_text.get(&(kw.lang.clone(), kw.text.clone())) {
             db.keywords[idx].hard = true;
@@ -1135,7 +1111,7 @@ fn supplement_otp_demands(db: &mut ScamDb) {
             db.insert_keyword(kw);
         }
     }
-    for &(lang, phrase) in &[("vi", "mã xác minh"), ("id", "nomor otp"), ("id", "kode rahasia")] {
+    for &(lang, phrase) in *EXTRA_STRONG {
         let kw = Keyword::new(phrase, 2, &typology, false, lang, Match::Word);
         if !db.by_text.contains_key(&(kw.lang.clone(), kw.text.clone())) {
             db.insert_keyword(kw);
@@ -1143,9 +1119,10 @@ fn supplement_otp_demands(db: &mut ScamDb) {
     }
 }
 
+/// The built-in database: the data pack's `scam_*` tables ([from_pack]).
 pub fn builtin_scams() -> &'static InstalledScams {
     static B: OnceLock<&'static InstalledScams> = OnceLock::new();
-    B.get_or_init(|| match parse_scam_bundle(BUILTIN_GZ) {
+    B.get_or_init(|| match builtin_bundle().map_err(|e| scam_issue(bageo_packs::rule::FORMAT, e)).and_then(installed_of) {
         Ok(s) => Box::leak(Box::new(s)),
         Err(issues) => {
             warn!(
@@ -1157,24 +1134,138 @@ pub fn builtin_scams() -> &'static InstalledScams {
     })
 }
 
-static CURRENT_SCAMS: RwLock<Option<&'static InstalledScams>> = RwLock::new(None);
+/// The scam database bundle the built-in data pack holds.
+fn builtin_bundle() -> Result<bageo_packs::ScamBundle, String> {
+    from_pack::bundle(crate::core_pack::builtin())
+}
+
+/// The scam data of a snapshot of the call data
+/// ([`crate::call_snap::CallSnap::scams`]): the database in use (the built-in
+/// one or a newer download) and the owner's own file read against it. A call
+/// keeps the one it started with: a download installed or the owner's file
+/// changed during a call is used from the next call on.
+pub(crate) struct ScamSet {
+    official: &'static InstalledScams,
+    local: LocalDb,
+}
+
+impl Default for ScamSet {
+    /// The built-in database without the owner's file.
+    fn default() -> Self {
+        ScamSet { official: builtin_scams(), local: LocalDb::default() }
+    }
+}
+
+impl ScamSet {
+    /// `official` and the owner's file (`local`, its text; `None`: no file)
+    /// read against it. A broken file is ignored and logged.
+    fn new(official: &'static InstalledScams, local: Option<&str>, path: Option<&Path>) -> ScamSet {
+        let local = match local {
+            None => LocalDb::default(),
+            Some(text) => match parse_local_on(&official.db, text) {
+                Ok(local) => {
+                    info!(
+                        "scam database: {} own keyword(s), {} own number(s) from {} (left out: {:?})",
+                        local.keywords.len(),
+                        local.numbers.len(),
+                        path.map(|p| p.display().to_string()).unwrap_or_default(),
+                        local.skipped
+                    );
+                    local
+                }
+                Err(e) => {
+                    warn!("scam database: own file ignored: {e}");
+                    LocalDb::default()
+                }
+            },
+        };
+        ScamSet { official, local }
+    }
+}
+
+/// The scam data the first snapshot starts with: an installed download newer
+/// than the built-in database when it reads, else the built-in one (unit
+/// tests: the built-in one). The owner's file comes with [refresh_local].
+pub(crate) fn first_scams() -> Arc<ScamSet> {
+    let official = if cfg!(test) {
+        builtin_scams()
+    } else {
+        load_installed_scams(&crate::packs_store::data_dir(), builtin_scams().version).unwrap_or_else(builtin_scams)
+    };
+    Arc::new(ScamSet { official, local: LocalDb::default() })
+}
+
 static SCAM_INSTALLS: AtomicUsize = AtomicUsize::new(0);
 static SCAM_INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
-#[cfg(test)]
-thread_local! {
-    static TEST_CURRENT_SCAMS: std::cell::Cell<Option<&'static InstalledScams>> = const { std::cell::Cell::new(None) };
+/// The owner's file (`config/scam_db.local.json`) as last read.
+#[derive(Default)]
+struct LocalFile {
+    path: Option<PathBuf>,
+    checked: Option<Instant>,
+    stamp: Option<(SystemTime, u64)>,
+    /// Its text (`None`: no file).
+    text: Option<Arc<str>>,
 }
 
-fn set_current_scams(s: &'static InstalledScams) {
+#[cfg(not(test))]
+static LOCAL_FILE: Mutex<LocalFile> = Mutex::new(LocalFile { path: None, checked: None, stamp: None, text: None });
+
+#[cfg(test)]
+thread_local! {
+    /// Tests have an owner's file of their own: tests running side by side do
+    /// not read each other's.
+    static LOCAL_FILE: std::cell::RefCell<LocalFile> = std::cell::RefCell::new(LocalFile::default());
+}
+
+/// `f` with the owner's file state, held for `f`'s run. `f` may publish but
+/// not read the call data ([crate::call_snap::current] reads the file again).
+fn with_local_file<R>(f: impl FnOnce(&mut LocalFile) -> R) -> R {
     #[cfg(test)]
     {
-        TEST_CURRENT_SCAMS.with(|c| c.set(Some(s)));
+        LOCAL_FILE.with(|l| f(&mut l.borrow_mut()))
     }
     #[cfg(not(test))]
     {
-        *CURRENT_SCAMS.write().unwrap_or_else(|e| e.into_inner()) = Some(s);
+        f(&mut LOCAL_FILE.lock().unwrap_or_else(|e| e.into_inner()))
     }
+}
+
+/// Publishes the scam data for the next call: `official` (`None`: the one in
+/// use) with the owner's file as last read, read against it again.
+fn publish_scams(official: Option<&'static InstalledScams>, lf: &LocalFile) {
+    let (text, path) = (lf.text.clone(), lf.path.clone());
+    crate::call_snap::publish(|s| {
+        let official = official.unwrap_or(s.scams.official);
+        s.scams = Arc::new(ScamSet::new(official, text.as_deref(), path.as_deref()));
+    });
+}
+
+/// Puts `official` in use from the next call on.
+fn set_official(official: &'static InstalledScams) {
+    with_local_file(|lf| publish_scams(Some(official), lf));
+}
+
+/// Reads the owner's file again when it changed (looked at every
+/// [`LOCAL_RECHECK`] at most, when a call or an operation starts:
+/// [crate::call_snap::for_this_call]) and publishes it for the next call; a
+/// call going on keeps the owner's words it started with. A missing file is
+/// none; a broken one is ignored and logged.
+pub(crate) fn refresh_local() {
+    with_local_file(|lf| {
+        let Some(path) = lf.path.clone() else { return };
+        if lf.checked.is_some_and(|t| t.elapsed() < LOCAL_RECHECK) {
+            return;
+        }
+        lf.checked = Some(Instant::now());
+        let stamp = std::fs::metadata(&path).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
+        if stamp == lf.stamp {
+            return;
+        }
+        lf.stamp = stamp;
+        lf.text = stamp.and_then(|_| std::fs::read_to_string(&path).ok()).map(Arc::from);
+        publish_scams(None, lf);
+    });
 }
 
 fn load_installed_scams(dir: &Path, builtin_ver: u64) -> Option<&'static InstalledScams> {
@@ -1205,27 +1296,15 @@ fn load_installed_scams(dir: &Path, builtin_ver: u64) -> Option<&'static Install
     }
 }
 
+/// The scam data the code runs on: the call's ([crate::call_snap::current]).
+fn scams() -> Arc<ScamSet> {
+    crate::call_snap::current().scams.clone()
+}
+
+/// The database the code runs on (an installed download when newer, else the
+/// built-in one): the call's ([crate::call_snap::current]).
 pub fn current_scams() -> &'static InstalledScams {
-    #[cfg(test)]
-    {
-        if let Some(s) = TEST_CURRENT_SCAMS.with(|c| c.get()) {
-            return s;
-        }
-    }
-    if let Some(s) = *CURRENT_SCAMS.read().unwrap_or_else(|e| e.into_inner()) {
-        return s;
-    }
-    let mut slot = CURRENT_SCAMS.write().unwrap_or_else(|e| e.into_inner());
-    if let Some(s) = *slot {
-        return s;
-    }
-    let s = if cfg!(test) {
-        builtin_scams()
-    } else {
-        load_installed_scams(&crate::packs_store::data_dir(), builtin_scams().version).unwrap_or_else(builtin_scams)
-    };
-    *slot = Some(s);
-    s
+    scams().official
 }
 
 /// The active scam database (installed hot-update when newer, else built-in).
@@ -1253,6 +1332,9 @@ pub(crate) fn incoming_path(packs: &Path) -> PathBuf {
     ))
 }
 
+/// Installs a checked download (staged in the packs folder) of version
+/// `want`: read in full again, newer than the database in use, renamed into
+/// place, published for the next call. The staged file never stays behind.
 pub(crate) fn install_file(staged: &Path, want: u64) -> Result<u64, Vec<bageo_packs::Issue>> {
     let _guard = SCAM_INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let res = (|| {
@@ -1275,7 +1357,7 @@ pub(crate) fn install_file(staged: &Path, want: u64) -> Result<u64, Vec<bageo_pa
         std::fs::rename(staged, dest).map_err(|e| scam_issue(bageo_packs::rule::FORMAT, format!("cannot install scams pack: {e}")))?;
         SCAM_INSTALLS.fetch_add(1, Ordering::SeqCst);
         let leaked: &'static InstalledScams = Box::leak(Box::new(parsed));
-        set_current_scams(leaked);
+        set_official(leaked);
         Ok(leaked.version)
     })();
     if res.is_err() {
@@ -1288,12 +1370,13 @@ pub(crate) fn install_file(staged: &Path, want: u64) -> Result<u64, Vec<bageo_pa
 /// in use on this test's thread, as an installed update would be.
 #[cfg(test)]
 pub(crate) fn use_changed_builtin_for_test(version: u64, change: impl FnOnce(&mut ScamDb)) {
-    let mut s = parse_scam_bundle(BUILTIN_GZ).expect("built-in scams gz");
+    let mut s = installed_of(builtin_bundle().expect("built-in scam tables")).expect("built-in scam database");
     s.version = version;
     change(&mut s.db);
-    set_current_scams(Box::leak(Box::new(s)));
+    set_official(Box::leak(Box::new(s)));
 }
 
+/// Deletes the installed download; the next call reads the built-in database.
 pub fn restore_builtin() -> std::io::Result<()> {
     let _guard = SCAM_INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = crate::packs_store::installed_dir().join(SCAMS_FILE_NAME);
@@ -1301,26 +1384,20 @@ pub fn restore_builtin() -> std::io::Result<()> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    set_current_scams(builtin_scams());
+    set_official(builtin_scams());
     Ok(())
 }
 
 #[cfg(test)]
 fn builtin_db_json() -> &'static str {
     static S: OnceLock<String> = OnceLock::new();
-    S.get_or_init(|| {
-        let sb = bageo_packs::parse_scams(BUILTIN_GZ).expect("built-in scams gz");
-        serde_json::to_string(&sb.db).unwrap()
-    })
+    S.get_or_init(|| serde_json::to_string(&builtin_bundle().expect("built-in scam tables").db).unwrap())
 }
 
 #[cfg(test)]
 fn builtin_countries_json() -> &'static str {
     static S: OnceLock<String> = OnceLock::new();
-    S.get_or_init(|| {
-        let sb = bageo_packs::parse_scams(BUILTIN_GZ).expect("built-in scams gz");
-        serde_json::to_string(&sb.countries).unwrap()
-    })
+    S.get_or_init(|| serde_json::to_string(&builtin_bundle().expect("built-in scam tables").countries).unwrap())
 }
 
 pub fn typology(id: &str) -> Option<&'static Typology> {
@@ -1389,8 +1466,12 @@ fn intern(kw: Keyword) -> &'static Keyword {
 /// left out and named; an entry with the same `(lang, text)` but changed
 /// weight, typology, or hard flag overrides the prior definition.
 pub fn parse_local(json: &str) -> Result<LocalDb, String> {
+    parse_local_on(db(), json)
+}
+
+/// [parse_local] against `base`.
+pub fn parse_local_on(base: &ScamDb, json: &str) -> Result<LocalDb, String> {
     let raw: RawLocal = serde_json::from_str(json).map_err(|e| format!("scam_db.local.json: {e}"))?;
-    let base = db();
     let mut out = LocalDb::default();
     let mut seen: HashMap<(String, String), usize> = HashMap::new();
     for k in raw.keywords {
@@ -1440,59 +1521,10 @@ pub fn parse_local(json: &str) -> Result<LocalDb, String> {
     Ok(out)
 }
 
-struct LocalState {
-    path: Option<PathBuf>,
-    checked: Option<Instant>,
-    stamp: Option<(SystemTime, u64)>,
-    db: LocalDb,
-}
-
-fn local_state() -> &'static Mutex<LocalState> {
-    static LOCAL: OnceLock<Mutex<LocalState>> = OnceLock::new();
-    LOCAL.get_or_init(|| {
-        Mutex::new(LocalState {
-            path: None,
-            checked: None,
-            stamp: None,
-            db: LocalDb::default(),
-        })
-    })
-}
-
-/// The owner's additions, read again when the file changed (looked at every
-/// [`LOCAL_RECHECK`] at most). A missing file is none; a broken one is
-/// ignored and logged.
+/// The owner's additions the code runs on: those of the call's scam data
+/// ([ScamSet], read again by [refresh_local]).
 fn with_local<R>(f: impl FnOnce(&LocalDb) -> R) -> R {
-    let mut st = local_state().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(path) = st.path.clone() {
-        if st.checked.map_or(true, |t| t.elapsed() >= LOCAL_RECHECK) {
-            st.checked = Some(Instant::now());
-            let stamp = std::fs::metadata(&path).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
-            if stamp != st.stamp {
-                st.stamp = stamp;
-                st.db = match stamp.and_then(|_| std::fs::read_to_string(&path).ok()) {
-                    None => LocalDb::default(),
-                    Some(text) => match parse_local(&text) {
-                        Ok(local) => {
-                            info!(
-                                "scam database: {} own keyword(s), {} own number(s) from {} (left out: {:?})",
-                                local.keywords.len(),
-                                local.numbers.len(),
-                                path.display(),
-                                local.skipped
-                            );
-                            local
-                        }
-                        Err(e) => {
-                            warn!("scam database: own file ignored: {e}");
-                            LocalDb::default()
-                        }
-                    },
-                };
-            }
-        }
-    }
-    f(&st.db)
+    f(&scams().local)
 }
 
 // ---------------------------------------------------------------- keywords
@@ -1585,45 +1617,18 @@ pub fn typology_for_hits(hits: &[&str]) -> Option<&'static str> {
     sums.into_iter().find(|&(_, w)| w == best).map(|(t, _)| t)
 }
 
-/// Phrases that scam and sales openers use as well ("your claim", "votre
-/// dossier", 折り返し, 민원, "seu pedido"): one of them alone is no proof of a
-/// follow-up on the owner's own matter; two different ones, or any other
-/// own-matter phrase, are.
-///
-/// "About your request / application / inquiry / call" is how sales and scam
-/// calls open too ("по вашему запросу на кредит…", 「お申込みの件で、保証金を…」,
-/// "신청하신 건 대출 승인…"): weak. Only a phrase about a complaint or repair the
-/// owner reported being dealt with is strong on its own. The same goes for the
-/// generic "your request / inquiry / call", "following up on your…", "returning
-/// your call", 您申請的 and 調查結果 (fake prosecutors say it too) in the other
-/// languages. Each string must equal an own-matter phrase of the database.
-const WEAK_OWN_MATTER: &[&str] = &[
-    "折り返し", "민원", "votre dossier", "seu pedido", "your claim",
-    // en
-    "your request", "your inquiry", "your enquiry", "following up on your", "regarding your case", "you contacted us",
-    "returning your call",
-    // zh-TW
-    "您申請的", "你申請的", "調查結果", "調查的結果",
-    // es, fr, de, pt, it
-    "su consulta", "su solicitud", "devolver su llamada",
-    "votre demande", "suite à votre appel",
-    "ihre anfrage", "ihrer anfrage", "ihr anliegen", "ihrem anliegen", "ihres anliegens", "ihren rückruf", "ihrem rückruf",
-    "sua solicitação", "retornando sua ligação",
-    "la sua richiesta", "come da sua richiesta", "la sua pratica",
-    // id, ms, tl, tr, vi
-    "menindaklanjuti permintaan anda", "pertanyaan anda", "susulan permohonan anda", "tungkol sa request mo",
-    "talebiniz üzerine", "phản hồi yêu cầu của",
-    // ru
-    "по вашему запросу", "по вашей заявке", "по вашему заявлению", "вашего обращения", "ваше обращение рассмотрено",
-    // ja
-    "お申し込みの件", "お申込みの件", "ご申請の件", "ご相談の件", "お問合せの件", "ご依頼いただいた件", "お電話いただいた件",
-    // ko
-    "신청하신 건", "문의해 주신", "접수해 주신", "요청해 주신", "남겨 주신 문의",
-    // hi
-    "आपके आवेदन के बारे में", "आपके अनुरोध के बारे में", "आपकी पूछताछ", "आपकी समस्या के बारे में", "आपने संपर्क किया था",
-    // ar
-    "بخصوص طلبك", "بشأن طلبك", "استفسارك",
-];
+// WEAK_OWN_MATTER (data/words/scam_db.json): phrases that scam and sales openers use as well ("your claim", "votre
+// dossier", 折り返し, 민원, "seu pedido"): one of them alone is no proof of a
+// follow-up on the owner's own matter; two different ones, or any other
+// own-matter phrase, are.
+//
+// "About your request / application / inquiry / call" is how sales and scam
+// calls open too ("по вашему запросу на кредит…", 「お申込みの件で、保証金を…」,
+// "신청하신 건 대출 승인…"): weak. Only a phrase about a complaint or repair the
+// owner reported being dealt with is strong on its own. The same goes for the
+// generic "your request / inquiry / call", "following up on your…", "returning
+// your call", 您申請的 and 調查結果 (fake prosecutors say it too) in the other
+// languages. Each string must equal an own-matter phrase of the database.
 
 /// The caller follows up on something the owner raised (a complaint, a repair,
 /// an application): never a pitch, in any language of the database — unless the
@@ -1871,7 +1876,11 @@ pub fn numbers() -> &'static NumberBook {
 pub fn init(data_dir: &Path) {
     let config = data_dir.join("config");
     let _ = book_slot().set(NumberBook::open(Some(config.clone())));
-    local_state().lock().unwrap_or_else(|e| e.into_inner()).path = Some(config.join("scam_db.local.json"));
+    with_local_file(|lf| {
+        lf.path = Some(config.join("scam_db.local.json"));
+        lf.checked = None;
+    });
+    refresh_local();
     let base = db();
     info!(
         "scam database v{}: {} typologies, {} keywords in {} languages ({} country profiles), {} number rules; {} remembered number(s)",
@@ -2187,8 +2196,14 @@ pub fn country_bait_addon(
     })
 }
 
+mod from_pack;
+
 #[cfg(test)]
 mod automaton_tests;
+#[cfg(test)]
+mod old_words;
+#[cfg(test)]
+mod pack_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2215,7 +2230,7 @@ mod tests {
         assert!(db.version >= 1);
         assert!(db.typologies.len() >= 40, "{}", db.typologies.len());
         for t in &db.typologies {
-            for lang in NAME_LANGS {
+            for lang in *NAME_LANGS {
                 assert!(!t.names[lang].trim().is_empty(), "{} {lang}", t.id);
             }
             assert!(t.signals.len() <= 200 && t.legit.len() <= 200, "{}: keep the review prompt short", t.id);
@@ -3326,7 +3341,7 @@ mod tests {
 
     #[test]
     fn every_weak_own_matter_phrase_is_a_phrase_of_the_database() {
-        for w in WEAK_OWN_MATTER {
+        for w in WEAK_OWN_MATTER.iter() {
             assert!(
                 db().own_matter.iter().any(|(_, ps)| ps.iter().any(|p| p == w)),
                 "not in own_matter, so it would never match: {w}"

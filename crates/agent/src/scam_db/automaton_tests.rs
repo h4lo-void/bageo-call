@@ -192,7 +192,7 @@ fn texts(hits: &[Hit]) -> Vec<&'static str> {
 /// across a space, a Latin keyword in Thai's spaceless reading (one that a
 /// spaceless match finds overlapping), a German compound, a lone Devanagari
 /// letter, and emoji with and without a joiner sequence.
-const MADE_UP: &[(&str, &str)] = &[
+pub(super) const MADE_UP: &[(&str, &str)] = &[
     ("ko", "에이티"),
     ("th", "otp"),
     ("th", "aba"),
@@ -201,7 +201,7 @@ const MADE_UP: &[(&str, &str)] = &[
     ("ja", "👨‍👩‍👧"),
     ("ja", "👍"),
 ];
-const MADE_UP_TYPOLOGY: &str = "fake_shop_order_error";
+pub(super) const MADE_UP_TYPOLOGY: &str = "fake_shop_order_error";
 
 /// A keyword's text as the database keeps it (Chinese normalised, lowercase…).
 fn kw_text(lang: &str, raw: &str) -> String {
@@ -244,10 +244,10 @@ enum Kind {
     Variant,
 }
 
-struct Case {
-    lang: &'static str,
+pub(super) struct Case {
+    pub(super) lang: &'static str,
     kind: Kind,
-    text: &'static str,
+    pub(super) text: &'static str,
     must: &'static [&'static str],
     must_not: &'static [&'static str],
 }
@@ -259,7 +259,7 @@ const fn case(lang: &'static str, kind: Kind, text: &'static str, must: &'static
 use Kind::{Hit as H, Miss as M, Variant as V};
 
 /// Made-up sentences, most of them not Chinese.
-const CASES: &[Case] = &[
+pub(super) const CASES: &[Case] = &[
     case("zh-TW", H, "您好，這裡是銀行客服，請您到ATM轉帳解除分期", &["轉帳", "分期"], &[]),
     case("zh-TW", H, "請加 LINE 跟專員聊", &["line"], &[]),
     case("zh-TW", M, "我昨天轉告他了，streamline 的報告也寄了", &[], &["line", "轉帳"]),

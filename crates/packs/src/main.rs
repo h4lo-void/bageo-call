@@ -14,7 +14,8 @@
 //!             [--built-at <time>]
 //! packs build-prompts <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-prompts.json.gz>
 //!             [--index <bageo-pack-index.json>] [--built-at <time>] [--min-bageo <x.y.z>]
-//! packs build-vpk --words <crates/agent/data/words> --prompts <crates/agent/data/prompts> --out <bageo-core.vpk[.gz]>
+//! packs build-vpk --words <crates/agent/data/words> --prompts <crates/agent/data/prompts>
+//!             --scams <crates/agent/data/packs/bageo-scams.json.gz> --out <bageo-core.vpk[.gz]>
 //!             (needs the vpk feature: the same build as the agent's built-in pack)
 //! packs sync-source --bageo-call <checkout> --out <packs folder> [--commit <text>]
 //! packs export-app --packs <packs folder> --android <res folder> --desktop <i18n.ext.json> [--commit <text>] [--check]
@@ -51,7 +52,7 @@ const USAGE: &str = "usage:
   packs build-extras <source folder> --version <YYYYMMDDNN> --commit <text> --out <folder> [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>]
   packs build-art <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-art.json.gz> [--built-at <YYYY-MM-DDTHH:MM:SSZ>]
   packs build-prompts <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-prompts.json.gz> [--index <bageo-pack-index.json>] [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>]
-  packs build-vpk --words <crates/agent/data/words> --prompts <crates/agent/data/prompts> --out <bageo-core.vpk[.gz]>   (built with --features vpk)
+  packs build-vpk --words <crates/agent/data/words> --prompts <crates/agent/data/prompts> --scams <crates/agent/data/packs/bageo-scams.json.gz> --out <bageo-core.vpk[.gz]>   (built with --features vpk)
   packs sync-source --bageo-call <checkout> --out <packs folder> [--commit <text>]
   packs export-app --packs <packs folder> --android <res folder> --desktop <i18n.ext.json> [--commit <text>] [--check]
   packs new-signing-key --out <signing key file>
@@ -547,13 +548,15 @@ fn cmd_build_art(args: &[String]) -> ExitCode {
 }
 
 /// build-vpk: the frozen data pack of the word lists and the prompt texts in
-/// two folders, the same bytes the agent's build script builds into the
-/// program.
+/// two folders and the scam database bundle, the same bytes the agent's build
+/// script builds into the program.
 #[cfg(feature = "vpk")]
 fn cmd_build_vpk(args: &[String]) -> ExitCode {
     use bageo_packs::vpk;
-    let Some(a) = parse_args(args, &["--words", "--prompts", "--out"], &[]) else { return usage() };
-    let ([], Some(words), Some(prompts), Some(out)) = (a.pos.as_slice(), a.opts.get("--words"), a.opts.get("--prompts"), a.opts.get("--out")) else {
+    let Some(a) = parse_args(args, &["--words", "--prompts", "--scams", "--out"], &[]) else { return usage() };
+    let ([], Some(words), Some(prompts), Some(scams), Some(out)) =
+        (a.pos.as_slice(), a.opts.get("--words"), a.opts.get("--prompts"), a.opts.get("--scams"), a.opts.get("--out"))
+    else {
         return usage();
     };
     let lists = match vpk::load_words(Path::new(words)) {
@@ -564,7 +567,11 @@ fn cmd_build_vpk(args: &[String]) -> ExitCode {
         Ok(t) => t,
         Err(e) => return fail(e),
     };
-    let pack = match vpk::build_core(&lists, &texts) {
+    let pack = match vpk::scams::load(Path::new(scams)).and_then(|s| {
+        let mut input = vpk::core_input(&lists, &texts)?;
+        vpk::scams::add_tables(&mut input, &s)?;
+        vpk::build(&input)
+    }) {
         Ok(p) => p,
         Err(e) => return fail(e),
     };

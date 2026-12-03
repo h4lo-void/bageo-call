@@ -24,8 +24,13 @@
 //!   `crates/agent/data/prompts/<language>.json` ([load_prompts]), read by
 //!   [crate::prompts::parse_book_file].
 //!
-//! More tables (call_locale, regions, places, bubbles, scam_*, opencc) are
-//! added as [PackInput] tables by the steps that move them.
+//! - `scam_*`: the scam database bundle ([scams]), read from
+//!   `crates/agent/data/packs/bageo-scams.json.gz`.
+//!
+//! More tables (call_locale, regions, places, bubbles, opencc) are added as
+//! [PackInput] tables by the steps that move them.
+
+pub mod scams;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -373,10 +378,15 @@ pub fn build_words(words: &[WordList]) -> Result<Vec<u8>, String> {
 /// The built-in pack (bageo-core.vpk): the `words` table of `words` and the
 /// `prompts` table of `prompts`.
 pub fn build_core(words: &[WordList], prompts: &[PromptRow]) -> Result<Vec<u8>, String> {
+    build(&core_input(words, prompts)?)
+}
+
+/// The tables of [build_core], for adding more before [build].
+pub fn core_input(words: &[WordList], prompts: &[PromptRow]) -> Result<PackInput, String> {
     let mut input = PackInput::new();
     input.add_table(WORDS_TABLE, words_rows(words))?;
     input.add_table(PROMPTS_TABLE, prompts_rows(prompts))?;
-    build(&input)
+    Ok(input)
 }
 
 /// `bytes` gzip-compressed, the same way every time (no file name or time in

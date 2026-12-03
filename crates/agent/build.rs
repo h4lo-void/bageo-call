@@ -9,7 +9,8 @@
 //!
 //! Also builds the frozen data pack the program reads its word lists and
 //! prompt texts from (`bageo-core.vpk`, gzip-compressed into `OUT_DIR`) out of
-//! `data/words/<module>.json` and `data/prompts/<language>.json`, and
+//! `data/words/<module>.json`, `data/prompts/<language>.json` and the scam
+//! database `data/packs/bageo-scams.json.gz`, and
 //! `OUT_DIR/words.rs`: one reader per list, named and typed like the constant
 //! it replaces (`src/core_pack.rs`).
 
@@ -26,6 +27,9 @@ const NOTIFY_META_REL: &str = "data/i18n/notify/_meta.json";
 /// The folders the data pack is built from (nothing else is read for it).
 const WORDS_REL: &str = "data/words";
 const PROMPTS_REL: &str = "data/prompts";
+/// The scam database bundle (tables `scam_*`).
+#[cfg(not(test))]
+const SCAMS_REL: &str = "data/packs/bageo-scams.json.gz";
 
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
@@ -82,7 +86,11 @@ fn core_pack(dir: &Path, out_dir: &Path) {
     let decls: Vec<WordDecl<'_>> = lists.iter().map(|w| WordDecl { module: &w.module, name: &w.name, ty: &w.ty, value: &w.value }).collect();
     let code = words_rs(&decls, BUILTIN_WORD).unwrap_or_else(|e| panic!("{WORDS_REL}: {e}"));
     let prompts = vpk::load_prompts(&dir.join(PROMPTS_REL)).unwrap_or_else(|e| panic!("{PROMPTS_REL}: {e}"));
-    let pack = vpk::build_core(&lists, &prompts).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
+    let mut input = vpk::core_input(&lists, &prompts).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
+    println!("cargo:rerun-if-changed={SCAMS_REL}");
+    let scams = vpk::scams::load(&dir.join(SCAMS_REL)).unwrap_or_else(|e| panic!("{SCAMS_REL}: {e}"));
+    vpk::scams::add_tables(&mut input, &scams).unwrap_or_else(|e| panic!("{SCAMS_REL}: {e}"));
+    let pack = vpk::build(&input).unwrap_or_else(|e| panic!("{}: {e}", vpk::CORE_FILE));
     write_if_changed(&out_dir.join(format!("{}.gz", vpk::CORE_FILE)), &vpk::gzip(&pack));
     write_if_changed(&out_dir.join("words.rs"), code.as_bytes());
 

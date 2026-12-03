@@ -16,13 +16,14 @@ reads them.
 ## How it is built
 
 - One function builds both: `bageo_packs::vpk` (crate `bageo-packs`, feature `vpk`), called by the
-  agent's `build.rs` and by `packs build-vpk --words <folder> --prompts <folder> --out <file>`.
+  agent's `build.rs` and by `packs build-vpk --words <folder> --prompts <folder> --scams <file> --out <file>`.
 - cretula's plain build only: no proof section, nothing compressed, no cold blocks, no bundles,
   two-letter tables, digit tries, pools or groups. The same input always gives the same bytes (CI
   builds the pack twice in two clean folders and compares SHA-256).
-- Only `crates/agent/data/words/<module>.json` files (`<module>`: lower-case letters, digits and `_`)
-  and `crates/agent/data/prompts/<language>.json` files (`<language>`: `en`, `zh-TW`, ...) are read;
-  nothing else in the repository or on the machine.
+- Only `crates/agent/data/words/<module>.json` files (`<module>`: lower-case letters, digits and `_`),
+  `crates/agent/data/prompts/<language>.json` files (`<language>`: `en`, `zh-TW`, ...) and the scam
+  database bundle `crates/agent/data/packs/bageo-scams.json.gz` are read; nothing else in the
+  repository or on the machine (not the owner's `scam_db.local.json`).
 - The program uses cretula with the `frozen` feature only; `build` is used by the build script.
 - At start-up the program unpacks the built-in pack once and opens it with the full check
   (`OpenCheck::Full`). A pack that does not open stops the start; the agent's tests open it and read
@@ -148,6 +149,34 @@ One row per prompt text: the words the models are told (`crates/agent/src/prompt
 - The program does not hold the source files themselves any more: `bageo-packs` compiles them in only
   with its `builtin-prompts` feature (the `packs` tool's), which the agent leaves off.
 
+### Scam tables (`scam_*`)
+
+The scam database (`crates/agent/src/scam_db.rs`): the bundle `bageo-scams.json.gz` as bageo-packs
+builds it (`scams/base.json`, `scams/keywords.json`, `scams/countries/*.json`), every field kept.
+Built by `bageo_packs::vpk::scams` from `crates/agent/data/packs/bageo-scams.json.gz`.
+
+| Table | Row id | Fields |
+|---|---|---|
+| `scam_info` | `bundle` | `format`, `version` (the scam data version, `YYYYMMDDNN`, for every scam table), `built_at`, `source_commit` |
+| `scam_info` | `db` | the database's own fields besides its four lists: `version`, `name_languages`, `about` |
+| `scam_info` | `countries` | only when the countries file has fields besides `countries` |
+| `scam_typologies` | typology `id` | `seq` and the typology's fields: `id`, `category`, `hard`, `names`, `signals`, `legit` |
+| `scam_keywords` | language (`lang`) | `seq` and the group's fields: `lang`, `match`, `words` (`[text, weight, typology]` or `[text, weight, typology, "hard"]`, in order) |
+| `scam_own_matter` | language (`lang`) | `seq` and `lang`, `phrases` |
+| `scam_number_rules` | rule `id` | `seq` and `id`, `kind`, `sim_countries`, `raw_prefixes`, `e164_prefixes`, `note` |
+| `scam_countries` | country code (`TW`) | `seq` and the country's fields: `name`, `name_local`, `iso`, `calling_code`, `languages`, `prevalence_note`, `cross_border_note`, `scams` (with `context_keywords`, `red_flag_keywords`, `bait_tactics`, ... in order) |
+
+- `seq` is the item's place in its list in the bundle (from 0). The pack keeps rows by id; the program
+  reads every row and puts them back in `seq` order, then reads the database exactly as from the
+  bundle file. The order matters: keyword languages are matched in it, and when two typologies weigh
+  the same the first heard is named. A row may not have a field named `seq` of its own.
+- The program checks that the `seq`s of a table are 0, 1, 2, … once each.
+- Number rules and country lookups keep their own matching in `scam_db.rs` (several rules at once,
+  the SIM's country, `+` and international forms); no digit trie or two-letter table is used.
+- The owner's `scam_db.local.json` is not in the pack. It is read against the database in use into
+  each snapshot of the call data: a change to it, or a scam download, is used from the next call on.
+- Downloads are still `bageo-scams.json.gz`; they move into `bageo-update.vpk` later.
+
 ### Planned tables
 
 Added by the steps that move the rest of the call data; the field names are fixed when each moves.
@@ -156,7 +185,6 @@ Added by the steps that move the rest of the call data; the field names are fixe
 |---|---|---|
 | `call_locale` | language | the call wording of one language (greetings, closings, status words, names) |
 | `regions`, `places`, `bubbles` | region / place / bubble code | the fields of the bageo-packs sources |
-| `scam_*` | per scam table | every field in use today, with `seq` (the original order) |
 | `opencc` | file name | `body`: the file as it is |
 
 Every table that can be updated carries `version` (the data version it came from) and, where order
