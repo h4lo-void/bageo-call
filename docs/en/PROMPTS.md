@@ -450,7 +450,7 @@ or you) and these fixed rules:
   booking name back as a question as soon as it comes up ("today at 4:30 in the
   afternoon, right?"), and wait for a yes before any thanks or goodbye.
 - Leave a two-sentence message on voicemail.
-- Admit to being an AI when sincerely asked (when calling as your assistant).
+- Admit to being an AI whenever asked (when calling as your assistant).
 
 The AI speaks the task's language and switches if the other side answers in
 another.

@@ -2443,9 +2443,9 @@ mod tests {
     /// the pack fills it in, and the words that say it is an AI.
     fn owner_admits_line(lang: Lang) -> (String, String) {
         match lang {
-            Lang::ZhTw => (ZH_AI_IDENTITY_OWNER.get().to_string(), "就老實說你是幫Alex接電話的 AI".to_string()),
-            Lang::ZhCn => (to_cn(&ZH_AI_IDENTITY_OWNER.get()), to_cn("就老實說你是幫Alex接電話的 AI")),
-            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "say honestly you're an AI for Alex".to_string()),
+            Lang::ZhTw => (ZH_AI_IDENTITY_OWNER.get().to_string(), "就老實說你是代接這支電話的 AI".to_string()),
+            Lang::ZhCn => (to_cn(&ZH_AI_IDENTITY_OWNER.get()), to_cn("就老實說你是代接這支電話的 AI")),
+            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "admit you're an AI, then go on as before".to_string()),
         }
     }
 
@@ -2453,9 +2453,9 @@ mod tests {
     /// and the words that say it is an AI.
     fn owner_stall_admits_line(lang: Lang) -> (String, String) {
         match lang {
-            Lang::ZhTw => (ZH_AI_IDENTITY_STALL_OWNER.get().to_string(), "就老實說你是幫Alex接電話的 AI，說完照樣接著陪他聊".to_string()),
-            Lang::ZhCn => (to_cn(&ZH_AI_IDENTITY_STALL_OWNER.get()), to_cn("就老實說你是幫Alex接電話的 AI，說完照樣接著陪他聊")),
-            _ => (EN_AI_IDENTITY_STALL_OWNER.get().to_string(), "say honestly you're an AI for Alex, then keep them talking".to_string()),
+            Lang::ZhTw => (ZH_AI_IDENTITY_STALL_OWNER.get().to_string(), "就老實說你是代接這支電話的 AI，說完照樣接著陪他聊".to_string()),
+            Lang::ZhCn => (to_cn(&ZH_AI_IDENTITY_STALL_OWNER.get()), to_cn("就老實說你是代接這支電話的 AI，說完照樣接著陪他聊")),
+            _ => (EN_AI_IDENTITY_STALL_OWNER.get().to_string(), "admit you're an AI, then keep them talking".to_string()),
         }
     }
 
@@ -2526,7 +2526,7 @@ mod tests {
         // said so, the call goes on by the owner's usual rules (not switched to
         // the assistant's).
         let zh = ZH_AI_IDENTITY_OWNER.get();
-        for m in ["優先於前面「照平常回答」和上面所有要你當{owner}本人的說法", "認真問", "開玩笑或順口一句不算", "是不是 AI", "說完照原本的方式接著講"] {
+        for m in ["優先於前面「照平常回答」和上面所有要你當本人的說法", "認真問", "開玩笑或順口一句不算", "是不是 AI", "說完照原本的方式接著講"] {
             assert!(zh.contains(m), "{m}");
         }
         assert!(!zh.contains("AI 助理的方式"), "{zh}");
@@ -3239,34 +3239,45 @@ mod tests {
     /// Turning `persona_stay_owner` off adds at most [OWNER_ADMITS_GROWTH_MAX]
     /// characters to the owner's prompt, in every region, setting language
     /// (and other languages' English rules), talk-style level and stage, the
-    /// stalled one included: every size limit of the default holds with that
-    /// much more.
+    /// stalled one included, whatever the owner's name: the lines it adds name
+    /// nobody, so a 40-character name (in any script) adds nothing more. Every
+    /// size limit of the default holds with that much more.
     #[test]
     fn turning_the_setting_off_adds_at_most_its_allowance_everywhere() {
+        for line in [ZH_AI_IDENTITY_OWNER.get(), ZH_AI_IDENTITY_STALL_OWNER.get(), EN_AI_IDENTITY_OWNER.get(), EN_AI_IDENTITY_STALL_OWNER.get()] {
+            assert!(!line.contains("{owner}"), "{line}");
+        }
         let mut langs = locale::ALL.to_vec();
         langs.extend(["it", "bn", "th", "ar"].iter().map(|c| Lang::Ext(crate::locale::Ext::from_code(c).unwrap())));
+        // The longest names the setting keeps (40 characters): Latin, Han, Arabic, emoji; and a short one.
+        let names = ["W".repeat(40), "王".repeat(40), "محمد".repeat(10), "😀".repeat(40), "A".to_string()];
+        for name in &names {
+            assert_eq!(prompt_name(name).chars().count(), name.chars().count(), "kept whole: {name}");
+        }
         let mut most = (0usize, String::new());
         for lang in langs {
-            for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
-                let mut c = ctx(lang, false, stall);
-                c.auto_language = true;
-                c.carrier_note = true;
-                let stay = build(&c);
-                c.owner_admits_ai = true;
-                let admit = build(&c);
-                for region in crate::country_profile::all() {
-                    let levels: Vec<Option<u8>> = if stall == StallPrompt::Full { vec![None] } else { (1..=5).map(Some).collect() };
-                    for level in levels {
-                        let scope = Scope {
-                            region: Some(region),
-                            style: level.map(|level| StyleSel { level, assistant: false }),
-                            stall: stall == StallPrompt::Full,
-                            owner: "Alex",
-                            carrier_note: true,
-                        };
-                        let grew = scope_to_region(&admit, lang, scope).chars().count() - scope_to_region(&stay, lang, scope).chars().count();
-                        if grew > most.0 {
-                            most = (grew, format!("{lang:?} {} {stall:?} level={level:?}", region.code()));
+            for name in &names {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                    let mut c = Ctx { owner: name.as_str(), ..ctx(lang, false, stall) };
+                    c.auto_language = true;
+                    c.carrier_note = true;
+                    let stay = build(&c);
+                    c.owner_admits_ai = true;
+                    let admit = build(&c);
+                    for region in crate::country_profile::all() {
+                        let levels: Vec<Option<u8>> = if stall == StallPrompt::Full { vec![None] } else { (1..=5).map(Some).collect() };
+                        for level in levels {
+                            let scope = Scope {
+                                region: Some(region),
+                                style: level.map(|level| StyleSel { level, assistant: false }),
+                                stall: stall == StallPrompt::Full,
+                                owner: name,
+                                carrier_note: true,
+                            };
+                            let grew = scope_to_region(&admit, lang, scope).chars().count() - scope_to_region(&stay, lang, scope).chars().count();
+                            if grew > most.0 {
+                                most = (grew, format!("{lang:?} {} {stall:?} level={level:?} name of {} chars", region.code(), name.chars().count()));
+                            }
                         }
                     }
                 }

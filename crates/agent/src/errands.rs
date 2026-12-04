@@ -6526,6 +6526,10 @@ mod tests {
             assert_eq!(admit.replacen(&format!("\n- {}", EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &"Alex")])), "", 1), stay, "{lang:?}");
             assert!(!admit.contains("{owner}"), "{lang:?}: {admit}");
             assert_eq!(script("assistant", true), script("assistant", false), "{lang:?}");
+            // As the assistant, asked at all whether it is an AI or a real person.
+            let assistant = script("assistant", false);
+            assert!(assistant.contains("\n- If they ask whether you are an AI or a real person, say that you are an AI assistant calling for Alex."), "{lang:?}: {assistant}");
+            assert!(!assistant.contains("seriously"), "{lang:?}");
         }
     }
 

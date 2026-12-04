@@ -648,10 +648,13 @@ fn voicemail_callback_script(active: &locale::Active, lang: Option<Lang>, task: 
         "" => "(no summary)".to_string(),
         t => t.to_string(),
     };
+    // As the assistant, asked at all; as the owner with `persona_stay_owner` off, asked in earnest.
     let ai_disclosure = if active.assistant {
-        "\nIf they seriously ask whether they are talking to a real person, say that you are an AI assistant."
+        "\nIf they ask whether you are an AI or a real person, say that you are an AI assistant.".to_string()
+    } else if active.owner_admits_ai {
+        format!("\n{}", crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &owner)]))
     } else {
-        ""
+        String::new()
     };
     format!(
         "You are making a short phone call for {owner}. Earlier this person called {owner} and left a message; {owner} asked you to call them back. You are calling them: they did not call you, so never answer as if they had called.\n\
@@ -758,6 +761,28 @@ mod tests {
         assert!(owner_texts(&a).f_callback_waiting.contains("控制"));
         let b = locale::Active { lang: Lang::ZhTw, notify_lang: Lang::En, ..Default::default() };
         assert_eq!(owner_texts(&b).f_callback_waiting, locale::words(Lang::En).f_callback_waiting);
+    }
+
+    /// Calling back about a message: as the assistant, asked whether it is an
+    /// AI or a real person it says it is an AI assistant (asked at all); as the
+    /// owner, nothing on it by default, and with `persona_stay_owner` off it
+    /// says so when asked in earnest. Every language of the call.
+    #[test]
+    fn a_message_call_back_says_it_is_an_ai_by_the_identity() {
+        let task = phone_task("Asked about the parcel");
+        for lang in [Some(Lang::En), Some(Lang::ZhTw), Some(Lang::Ja), Some(Lang::De), None] {
+            let me = locale::Active { owner: "Alex".into(), ..Default::default() };
+            let assistant = voicemail_callback_script(&locale::Active { assistant: true, ..me.clone() }, lang, &task);
+            assert!(assistant.contains("If they ask whether you are an AI or a real person, say that you are an AI assistant."), "{lang:?}");
+            assert!(!assistant.contains("seriously"), "{lang:?}");
+            // The assistant never reads the setting.
+            assert_eq!(voicemail_callback_script(&locale::Active { assistant: true, owner_admits_ai: true, ..me.clone() }, lang, &task), assistant);
+            let stay = voicemail_callback_script(&me, lang, &task);
+            assert!(!stay.contains("an AI"), "{lang:?}: {stay}");
+            let admit = voicemail_callback_script(&locale::Active { owner_admits_ai: true, ..me.clone() }, lang, &task);
+            assert!(admit.contains("(not as a joke) whether you are Alex yourself, a real person or an AI"), "{lang:?}: {admit}");
+            assert_eq!(admit.replacen(&format!("\n{}", crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &"Alex")])), "", 1), stay);
+        }
     }
 
     /// A to-do's phone call-back is our call: its session is found by phone and

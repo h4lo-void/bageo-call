@@ -4945,8 +4945,10 @@ mod tests {
             // Only an earnest question, "are you an AI?" too; then the call goes on as before.
             assert!(admit.contains("(not as a joke) whether you are Alex yourself, a real person or an AI") && admit.contains("as before"), "{lang:?}: {admit}");
             assert_eq!(admit.replacen(&format!("\n{}", crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &"Alex")])), "", 1), stay);
-            // The assistant says it is an AI either way.
+            // The assistant says it is an AI either way, asked at all.
             let assistant = locale::Active { assistant: true, ..me.clone() };
+            let said = callback_prompt_in(&assistant, lang, &a, false);
+            assert!(said.contains("If they ask whether you are an AI or a real person, say that you are an AI assistant.") && !said.contains("seriously"), "{lang:?}: {said}");
             assert_eq!(
                 callback_prompt_in(&locale::Active { owner_admits_ai: true, ..assistant.clone() }, lang, &a, false),
                 callback_prompt_in(&assistant, lang, &a, false)

@@ -125,8 +125,9 @@ AI errands and AI call-backs are outgoing calls a machine makes in your name.
   assistant" when your name is filled in) or **You in person**. The errand
   list tags each call *As assistant* or *As you*.
 - With Your assistant, the AI opens with "Hello, I'm <your name>'s assistant"
-  and says it is an AI assistant when sincerely asked; with You in person, it
-  speaks as you without saying it is an AI. Where the law requires telling
+  and says it is an AI assistant whenever asked; with You in person, it
+  speaks as you and says it is an AI only when asked in earnest with *Say it's
+  you even when asked if it's AI* turned off. Where the law requires telling
   people at the start that a call is automated, check that your setup complies.
 - Either way the AI gives out no personal details beyond the errand and agrees
   to no payment, deposit or transfer.
