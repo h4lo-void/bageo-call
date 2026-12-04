@@ -216,8 +216,16 @@ pub async fn process_voicemail_file(
     Ok((transcript, intent))
 }
 
-/// Decode RIFF/WAVE PCM16 to s16le mono at `target_rate`.
+/// Decode RIFF/WAVE PCM16 or a call recording's FLAC to s16le mono at `target_rate`.
 fn decode_wav_pcm(bytes: &[u8], target_rate: u32) -> Result<(Vec<u8>, u32)> {
+    if crate::flac::is_flac(bytes) {
+        let (pcm, src_rate) = crate::flac::decode(bytes)?;
+        let pcm = resample_pcm16(&pcm, src_rate, target_rate, 1);
+        if pcm.is_empty() {
+            bail!("decoded empty PCM from FLAC");
+        }
+        return Ok((pcm, target_rate));
+    }
     if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
         let (pcm, src_rate, channels) = parse_wav_pcm16(bytes)?;
         let pcm = resample_pcm16(&pcm, src_rate, target_rate, channels);
@@ -1100,6 +1108,15 @@ mod tests {
             assert_eq!(&lists[k], v, "{k}");
         }
         assert_eq!(crate::core_pack::export::render(&expect), file);
+    }
+
+    #[test]
+    fn a_flac_call_track_decodes_for_whisper() {
+        let pcm: Vec<u8> = (0..16_000i32).flat_map(|i| (((i * 37) % 2000 - 1000) as i16).to_le_bytes()).collect();
+        let mut w = crate::flac::Writer::new(std::io::Cursor::new(Vec::new()), 16_000, 16_000).unwrap();
+        w.push_s16le(&pcm).unwrap();
+        let file = w.finish().unwrap().into_inner();
+        assert_eq!(decode_wav_pcm(&file, 16_000).unwrap(), (pcm, 16_000));
     }
 
     #[test]
