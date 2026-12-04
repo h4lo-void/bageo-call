@@ -28,7 +28,7 @@
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/stall.svg" width="56" height="56" alt=""><br>
       <strong>Fait traîner les arnaqueurs</strong><br>
-      Repère le démarchage et les arnaques, puis joue un client lent et curieux, jusqu’à 30 minutes.
+      Repère le démarchage et les arnaques, puis joue un client lent et curieux, jusqu’à 5 heures.
     </td>
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/errand.svg" width="56" height="56" alt=""><br>
@@ -110,7 +110,7 @@ Ouvrez un appel, puis avancez ligne par ligne. <sub>Exemples écrits d’avance,
 
 > <strong>Bageo</strong> : Comment calculez-vous les frais ? À combien s’élèvent les mensualités ?
 
-<strong>Ce que vous obtenez :</strong> Aucune information personnelle communiquée, et les questions s’enchaînent. Bageo peut occuper un appelant comme celui-ci jusqu’à 30 minutes.
+<strong>Ce que vous obtenez :</strong> Aucune information personnelle communiquée, et les questions s’enchaînent. Bageo peut occuper un appelant comme celui-ci jusqu’à 5 heures.
 
 </details>
 </details>
@@ -150,7 +150,7 @@ Ouvrez un appel, puis avancez ligne par ligne. <sub>Exemples écrits d’avance,
   <img src="docs/images/scene-stall.en.svg" width="760" alt="Un appel de démarchage pour un crédit. L’appelant dit que vous êtes préapprouvé pour un prêt à taux réduit ; l’IA demande si le taux est mensuel ou annuel. L’appelant réclame un numéro de pièce d’identité ; l’IA pose d’autres questions à la place. 27 minutes plus tard, l’appelant veut raccrocher et l’IA dit : attendez, j’ai encore une question. Résultat : 27 minutes d’appel prolongé, aucune information personnelle donnée, enregistrement et résumé conservés.">
 </p>
 
-Dès qu’un appel est clairement du démarchage ou une arnaque, l’IA devient un client intéressé, lent et facilement distrait. Elle s’informe sur chaque détail, comprend de travers les chiffres et n’en donne jamais un vrai, pendant 30 minutes au plus. Vous recevez l’enregistrement, la transcription et un court résumé. Les appels honnêtes sont laissés tranquilles : une banque qui vérifie un paiement par carte, une clinique, un livreur, la famille. L’option « Les faire parler » est activée par défaut et un seul interrupteur la désactive. [Comment fonctionne le tri des appels](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
+Dès qu’un appel est clairement du démarchage ou une arnaque, l’IA devient un client intéressé, lent et facilement distrait. Elle s’informe sur chaque détail, comprend de travers les chiffres et n’en donne jamais un vrai, jusqu’à 5 heures (30 minutes par défaut). Vous recevez l’enregistrement, la transcription et un court résumé. Les appels honnêtes sont laissés tranquilles : une banque qui vérifie un paiement par carte, une clinique, un livreur, la famille. L’option « Les faire parler » est activée par défaut et un seul interrupteur la désactive. [Comment fonctionne le tri des appels](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
 
 ## Pas envie d’appeler ? Écrivez une ligne.
 

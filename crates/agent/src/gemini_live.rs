@@ -3057,8 +3057,9 @@ fn persona_wrap_up_client_content() -> String {
 }
 
 /// Persona has no fixed clock (the model decides when the call is over),
-/// only a cap: the normal-call cap (setting `persona_normal_max_min`, default 5 min),
-/// or the stall cap (`persona_stall_max_min`) once the call is judged sales / scam (3–30 min each).
+/// only a cap: the normal-call cap (setting `persona_normal_max_min`, 3–30 min, default 5),
+/// or the stall cap (`persona_stall_max_min`, 3–300 min, default 30) once the call is
+/// judged sales / scam.
 /// The "I have to go" wrap-up nudge goes this long before the cap, at a pause…
 const WRAP_UP_LEAD_SECS: u64 = 25;
 /// …or regardless of pauses this long before it (wrap-up line + goodbye must fit).
@@ -3711,9 +3712,20 @@ const HANGUP_PLAYOUT_MAX: Duration = Duration::from_millis(1_500);
 const LIVE_ROTATE_AFTER_SECS: u64 = 480;
 /// …or regardless of pauses by this age (goAway / a dead socket rotate sooner).
 const LIVE_ROTATE_FORCE_SECS: u64 = 560;
-/// Successful rotations per call. A failed one (the old socket still up) does
-/// not count: it is tried again after [`rotate_retry_after`].
+/// Successful rotations a call may make beyond one per [`LIVE_ROTATE_AFTER_SECS`] of
+/// talk (see [`may_rotate`]). A failed one (the old socket still up) does not
+/// count: it is tried again after [`rotate_retry_after`].
 const LIVE_ROTATE_MAX: u32 = 6;
+
+/// One more fresh session is allowed: the scheduled ones (one per
+/// [`LIVE_ROTATE_AFTER_SECS`] of talk, so a stall call of up to five hours never runs
+/// out of them) plus [`LIVE_ROTATE_MAX`] early ones (the stall prompt, a caller's
+/// language, goAway, a dropped socket). A session that keeps failing still stops
+/// the call within a few rotations instead of reconnecting all call long.
+fn may_rotate(rotations: u32, talk: Duration) -> bool {
+    let scheduled = u32::try_from(talk.as_secs() / LIVE_ROTATE_AFTER_SECS).unwrap_or(u32::MAX);
+    rotations < scheduled.saturating_add(LIVE_ROTATE_MAX)
+}
 
 /// Wait before the next try after `fails` failed rotations in a row: 5, 10, 20,
 /// then 40 s.
@@ -8054,7 +8066,7 @@ pub async fn run_session(
         // Persona calls may outlive a Live WebSocket (~10 min): switch to a fresh
         // session carrying the transcript — at a pause (caller silent, model done
         // and drained), or forced near the cut / after goAway / when the socket died.
-        if persona && rotations < LIVE_ROTATE_MAX && (ws_dead || !goodbye_pending) {
+        if persona && may_rotate(rotations, session_start.elapsed()) && (ws_dead || !goodbye_pending) {
             let now = tokio::time::Instant::now();
             let age = conn_opened_at.elapsed();
             let test_due = test_rotate_after
@@ -9110,7 +9122,7 @@ pub async fn run_session(
                 match msg {
                     Some(Ok(msg)) => {
                         if matches!(msg, WsMessage::Close(_)) {
-                            if persona && !goodbye_pending && rotations < LIVE_ROTATE_MAX {
+                            if persona && !goodbye_pending && may_rotate(rotations, session_start.elapsed()) {
                                 info!(
                                     "Gemini Live ws closed serial={serial} talk_s={} — rotate to a fresh session",
                                     session_start.elapsed().as_secs()
@@ -9144,7 +9156,7 @@ pub async fn run_session(
                                     // opening still fails over to a fresh session in main.)
                                     if persona
                                         && !goodbye_pending
-                                        && rotations < LIVE_ROTATE_MAX
+                                        && may_rotate(rotations, session_start.elapsed())
                                         && delivered_bytes.load(Ordering::Relaxed) > 0
                                     {
                                         info!(
@@ -10336,7 +10348,9 @@ pub async fn run_session(
                                         // What their words say the call is about (a courier, a
                                         // card desk, a notice): its cue goes in the pause after
                                         // this reply, for every caller.
-                                        if !carrier_only && persona && errand.is_none() {
+                                        // Stalling sends no cue: the whole call is not read
+                                        // again at every turn of an hours-long stall.
+                                        if !carrier_only && persona && errand.is_none() && !stall_on {
                                             let guess = crate::scenario::local_guess(&caller_side(&transcript_out));
                                             let action = scenario_router.on_local(
                                                 guess,
@@ -11188,7 +11202,7 @@ pub async fn run_session(
                     }
                     Some(Err(e)) => {
                         warn!("Gemini Live ws error serial={serial} err={e}");
-                        if persona && !goodbye_pending && rotations < LIVE_ROTATE_MAX {
+                        if persona && !goodbye_pending && may_rotate(rotations, session_start.elapsed()) {
                             ws_dead = true;
                             continue;
                         }
@@ -11200,7 +11214,7 @@ pub async fn run_session(
                     }
                     None => {
                         info!("Gemini Live ws stream end serial={serial}");
-                        if persona && !goodbye_pending && rotations < LIVE_ROTATE_MAX {
+                        if persona && !goodbye_pending && may_rotate(rotations, session_start.elapsed()) {
                             ws_dead = true;
                             continue;
                         }
@@ -13087,6 +13101,30 @@ mod tests {
         let secs: Vec<u64> = (1..=6).map(|n| rotate_retry_after(n).as_secs()).collect();
         assert_eq!(secs, [5, 10, 20, 40, 40, 40]);
         assert_eq!(LIVE_ROTATE_MAX, 6);
+    }
+
+    #[test]
+    fn a_five_hour_stall_call_never_runs_out_of_fresh_sessions() {
+        let min = |m: u64| Duration::from_secs(m * 60);
+        // A short call: the early ones only, as before.
+        assert!(may_rotate(5, min(4)));
+        assert!(!may_rotate(6, min(4)));
+        // Every session is replaced by the age it must be, at the latest: a call of
+        // `talk` minutes needs at most one rotation per LIVE_ROTATE_AFTER_SECS so far.
+        for talk_min in [30u64, 60, 120, 299] {
+            let talk = min(talk_min);
+            let needed = (talk.as_secs() / LIVE_ROTATE_AFTER_SECS) as u32;
+            assert!(may_rotate(needed, talk), "{talk_min} min, {needed} rotations");
+            // With all the early ones used up too, the next is still allowed.
+            assert!(may_rotate(needed + LIVE_ROTATE_MAX - 1, talk));
+            assert!(!may_rotate(needed + LIVE_ROTATE_MAX, talk), "{talk_min} min");
+        }
+        // Five hours at the forced age (LIVE_ROTATE_FORCE_SECS): 32 rotations, well inside.
+        let five_h = min(300);
+        assert!(may_rotate((five_h.as_secs() / LIVE_ROTATE_FORCE_SECS) as u32, five_h));
+        // A socket that dies right after every switch stops after the early ones.
+        assert!(!may_rotate(LIVE_ROTATE_MAX, Duration::from_secs(LIVE_ROTATE_AFTER_SECS - 1)));
+        assert!(may_rotate(u32::MAX - 1, Duration::MAX));
     }
 
     #[test]

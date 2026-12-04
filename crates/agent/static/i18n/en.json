@@ -453,7 +453,7 @@
     "f_stall": "Keep them talking",
     "f_stall_h": "The AI acts interested and keeps asking for details to waste their time. It gives out nothing and agrees to nothing. Off: it declines and hangs up.",
     "f_stall_max": "Longest such call",
-    "f_stall_max_h": "3 to 30. Longer calls use more of your Gemini quota.",
+    "f_stall_max_h": "3 to 300 (5 hours). Longer calls use more of your Gemini quota, and only the first 30 minutes are recorded.",
     "f_stall_model": "Model for keeping them talking",
     "f_stall_model_h": "Empty = the same model as normal calls.",
     "g_prompt_d": "A few short answers help the AI sound like you. All optional.",

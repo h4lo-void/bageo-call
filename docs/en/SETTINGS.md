@@ -116,7 +116,7 @@ For example, a caller opens with a "pre-approved loan", or claims to be from you
 | Setting | Default | What it does |
 |---|---|---|
 | Keep them talking | on | The stalling described above. Off: the AI declines and ends the call. |
-| Longest such call | 30 min | 3 to 30 minutes. Longer calls use more of your Gemini quota. |
+| Longest such call | 30 min | 3 to 300 minutes (5 hours). Longer calls use more of your Gemini quota. The recording keeps the first 30 minutes; the transcript and summary cover the whole call. |
 | Check every call for sales and scams | on | On: a low-cost model reads what the caller has said, so new scripts, other languages and garbled words are caught too. Off: only calls that use known sales or scam words are checked. |
 
 **How a call is judged.**
