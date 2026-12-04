@@ -28,7 +28,7 @@
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/stall.svg" width="56" height="56" alt=""><br>
       <strong>Hält Betrüger hin</strong><br>
-      Erkennt Werbe- und Betrugsanrufe und spielt dann bis zu 30 Minuten lang einen langsamen, neugierigen Kunden.
+      Erkennt Werbe- und Betrugsanrufe und spielt dann bis zu 6 Stunden lang einen langsamen, neugierigen Kunden.
     </td>
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/errand.svg" width="56" height="56" alt=""><br>
@@ -110,7 +110,7 @@ Installiere nur eines der beiden. Wenn du eines installierst, wird das andere be
 
 > <strong>Bageo</strong>: Wie berechnen Sie die Gebühren? Wie hoch ist die monatliche Rate?
 
-<strong>Das bekommst du:</strong> Keine persönlichen Daten preisgegeben, und die Fragen hören nicht auf. Bageo kann einen solchen Anrufer bis zu 30 Minuten beschäftigen.
+<strong>Das bekommst du:</strong> Keine persönlichen Daten preisgegeben, und die Fragen hören nicht auf. Bageo kann einen solchen Anrufer bis zu 6 Stunden beschäftigen.
 
 </details>
 </details>
@@ -150,7 +150,7 @@ Installiere nur eines der beiden. Wenn du eines installierst, wird das andere be
   <img src="docs/images/scene-stall.en.svg" width="760" alt="Ein Verkaufsanruf für einen Kredit. Der Anrufer sagt, du seist für einen zinsgünstigen Kredit vorab genehmigt; die KI fragt, ob der Zins pro Monat oder pro Jahr gilt. Der Anrufer verlangt eine Ausweisnummer; die KI stellt stattdessen weitere Fragen. 27 Minuten später will der Anrufer auflegen, und die KI sagt: Moment, ich habe noch eine Frage. Ergebnis: 27 Minuten hingehalten, keine persönlichen Daten preisgegeben, Aufnahme und Zusammenfassung gespeichert.">
 </p>
 
-Sobald ein Anruf eindeutig Werbung oder Betrug ist, wird die KI zu einem interessierten, langsamen, leicht abgelenkten Kunden. Sie fragt nach jedem Detail, versteht Zahlen falsch und nennt nie eine echte. Das geht bis zu 30 Minuten, und du bekommst die Aufnahme, das Transkript und eine kurze Zusammenfassung. Ehrliche Anrufe lässt sie in Ruhe: eine Bank, die eine Kartenzahlung prüft, eine Praxis, ein Paketbote, die Familie. „Anrufer hinhalten“ ist standardmäßig eingeschaltet, und ein Schalter schaltet es aus. [So funktioniert die Erkennung](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
+Sobald ein Anruf eindeutig Werbung oder Betrug ist, wird die KI zu einem interessierten, langsamen, leicht abgelenkten Kunden. Sie fragt nach jedem Detail, versteht Zahlen falsch und nennt nie eine echte. Das geht bis zu 6 Stunden (standardmäßig 30 Minuten), und du bekommst die Aufnahme, das Transkript und eine kurze Zusammenfassung. Ehrliche Anrufe lässt sie in Ruhe: eine Bank, die eine Kartenzahlung prüft, eine Praxis, ein Paketbote, die Familie. „Anrufer hinhalten“ ist standardmäßig eingeschaltet, und ein Schalter schaltet es aus. [So funktioniert die Erkennung](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
 
 ## Keine Lust zu telefonieren? Schreib eine Zeile.
 

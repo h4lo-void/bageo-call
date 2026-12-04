@@ -176,8 +176,8 @@ pub struct RuntimeSettings {
     #[serde(default = "default_true")]
     pub scam_review_without_keywords: bool,
     /// Cap of a persona-mode call judged sales / scam (the stall cap), minutes
-    /// (clamped 3–30; recording caps at 30). Normal calls have their own cap,
-    /// `persona_normal_max_min`.
+    /// (clamped 3–360; the recording keeps the first 30). Normal calls have their
+    /// own cap, `persona_normal_max_min`.
     #[serde(default = "default_stall_max_min")]
     pub persona_stall_max_min: u32,
     /// Cap of a normal persona-mode call, minutes (clamped 3–30). Normal calls
@@ -501,8 +501,13 @@ pub struct RuntimeSettings {
 
 pub const STALL_MAX_MIN_DEFAULT: u32 = 30;
 pub const NORMAL_MAX_MIN_DEFAULT: u32 = 5;
-const STALL_MAX_MIN_FLOOR: u32 = 3;
-const STALL_MAX_MIN_CEIL: u32 = 30;
+/// Floor of both talk caps, minutes.
+const TALK_MAX_MIN_FLOOR: u32 = 3;
+/// Ceiling of the stall cap: six hours. Past [`crate::calls::RECORDING_MAX_SECS`]
+/// the call goes on but the recording does not (the transcript keeps the whole call).
+const STALL_MAX_MIN_CEIL: u32 = 360;
+/// Ceiling of the normal-call cap.
+const NORMAL_MAX_MIN_CEIL: u32 = 30;
 pub const RETENTION_DAYS_DEFAULT: u32 = 15;
 pub const RETENTION_DAYS_MIN: u32 = 1;
 pub const RETENTION_DAYS_MAX: u32 = 365;
@@ -517,6 +522,14 @@ fn default_true() -> bool {
 
 fn default_stall_max_min() -> u32 {
     STALL_MAX_MIN_DEFAULT
+}
+
+/// A talk cap from its environment variable (`raw`): whole minutes held to
+/// 3–`ceil`, else `default`.
+fn talk_cap_min(raw: Option<&str>, default: u32, ceil: u32) -> u32 {
+    raw.and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(default)
+        .clamp(TALK_MAX_MIN_FLOOR, ceil)
 }
 
 fn default_normal_max_min() -> u32 {
@@ -1475,8 +1488,16 @@ impl RuntimeSettings {
             reject_mode: sanitize_reject_mode(&env_or("REJECT_MODE", "decline")),
             persona_stall_spam: env_bool("PERSONA_STALL_SPAM", true),
             scam_review_without_keywords: env_bool("SCAM_REVIEW_WITHOUT_KEYWORDS", true),
-            persona_stall_max_min: env_parse("PERSONA_STALL_MAX_MIN", STALL_MAX_MIN_DEFAULT),
-            persona_normal_max_min: env_parse("PERSONA_NORMAL_MAX_MIN", NORMAL_MAX_MIN_DEFAULT),
+            persona_stall_max_min: talk_cap_min(
+                std::env::var("PERSONA_STALL_MAX_MIN").ok().as_deref(),
+                STALL_MAX_MIN_DEFAULT,
+                STALL_MAX_MIN_CEIL,
+            ),
+            persona_normal_max_min: talk_cap_min(
+                std::env::var("PERSONA_NORMAL_MAX_MIN").ok().as_deref(),
+                NORMAL_MAX_MIN_DEFAULT,
+                NORMAL_MAX_MIN_CEIL,
+            ),
             retention_days: base.calls_retention_days.clamp(RETENTION_DAYS_MIN, RETENTION_DAYS_MAX),
             gemini_stall_model: env_or("GEMINI_STALL_MODEL", STALL_MODEL_DEFAULT),
             gemini_server_vad: env_bool("GEMINI_SERVER_VAD", true),
@@ -1853,15 +1874,15 @@ impl RuntimeSettings {
     pub fn persona_max_secs(&self) -> u64 {
         u64::from(
             self.persona_normal_max_min
-                .clamp(STALL_MAX_MIN_FLOOR, STALL_MAX_MIN_CEIL),
+                .clamp(TALK_MAX_MIN_FLOOR, NORMAL_MAX_MIN_CEIL),
         ) * 60
     }
 
-    /// Cap in seconds once a call is judged sales / scam (3–30 minutes).
+    /// Cap in seconds once a call is judged sales / scam (3–360 minutes).
     pub fn persona_stall_max_secs(&self) -> u64 {
         u64::from(
             self.persona_stall_max_min
-                .clamp(STALL_MAX_MIN_FLOOR, STALL_MAX_MIN_CEIL),
+                .clamp(TALK_MAX_MIN_FLOOR, STALL_MAX_MIN_CEIL),
         ) * 60
     }
 
@@ -3465,11 +3486,11 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     }
     p_u32(patch, "persona_stall_max_min", &mut ov.persona_stall_max_min);
     if let Some(v) = ov.persona_stall_max_min {
-        ov.persona_stall_max_min = Some(v.clamp(STALL_MAX_MIN_FLOOR, STALL_MAX_MIN_CEIL));
+        ov.persona_stall_max_min = Some(v.clamp(TALK_MAX_MIN_FLOOR, STALL_MAX_MIN_CEIL));
     }
     p_u32(patch, "persona_normal_max_min", &mut ov.persona_normal_max_min);
     if let Some(v) = ov.persona_normal_max_min {
-        ov.persona_normal_max_min = Some(v.clamp(STALL_MAX_MIN_FLOOR, STALL_MAX_MIN_CEIL));
+        ov.persona_normal_max_min = Some(v.clamp(TALK_MAX_MIN_FLOOR, NORMAL_MAX_MIN_CEIL));
     }
     p_u32(patch, "retention_days", &mut ov.retention_days);
     if let Some(v) = ov.retention_days {
@@ -4344,7 +4365,20 @@ mod tests {
         let rt = store
             .apply_patch(&json!({ "persona_stall_max_min": 999 }))
             .unwrap();
-        assert_eq!(rt.persona_stall_max_min, 30);
+        assert_eq!(rt.persona_stall_max_min, 360);
+        assert_eq!(rt.persona_stall_max_secs(), 6 * 60 * 60);
+        let rt = store
+            .apply_patch(&json!({ "persona_stall_max_min": 361 }))
+            .unwrap();
+        assert_eq!(rt.persona_stall_max_min, 360, "past six hours: held to six hours");
+        let rt = store
+            .apply_patch(&json!({ "persona_stall_max_min": 360 }))
+            .unwrap();
+        assert_eq!(rt.persona_stall_max_secs(), 360 * 60, "six hours can be set");
+        let rt = store
+            .apply_patch(&json!({ "persona_stall_max_min": 45 }))
+            .unwrap();
+        assert_eq!(rt.persona_stall_max_secs(), 45 * 60, "past the old 30-minute ceiling");
         let rt = store
             .apply_patch(&json!({ "persona_stall_max_min": 1 }))
             .unwrap();
@@ -4354,6 +4388,7 @@ mod tests {
             .apply_patch(&json!({ "persona_normal_max_min": 99, "gemini_stall_model": " " }))
             .unwrap();
         assert_eq!(rt.persona_max_secs(), 30 * 60);
+        assert_eq!(rt.persona_normal_max_min, 30, "the normal cap keeps its 30-minute ceiling");
         assert_eq!(rt.gemini_stall_model, "", "empty = keep the call's model");
         let rt = store
             .apply_patch(&json!({ "persona_normal_max_min": 1 }))
@@ -4366,6 +4401,24 @@ mod tests {
         assert!(!p.contains("陪他繞") && !p.contains(&pk.sales_listen_line));
         assert!(p.contains(&pk.sales_reject_default));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn talk_caps_from_the_environment_are_held_to_their_ranges() {
+        let stall = |raw| talk_cap_min(raw, STALL_MAX_MIN_DEFAULT, STALL_MAX_MIN_CEIL);
+        assert_eq!(stall(None), 30);
+        assert_eq!(stall(Some("120")), 120);
+        assert_eq!(stall(Some(" 360 ")), 360);
+        assert_eq!(stall(Some("361")), 360);
+        assert_eq!(stall(Some("100000")), 360);
+        assert_eq!(stall(Some("1")), 3);
+        assert_eq!(stall(Some("0")), 3);
+        assert_eq!(stall(Some("six hours")), 30, "unreadable: the default");
+        assert_eq!(stall(Some("-5")), 30);
+        let normal = |raw| talk_cap_min(raw, NORMAL_MAX_MIN_DEFAULT, NORMAL_MAX_MIN_CEIL);
+        assert_eq!(normal(None), 5);
+        assert_eq!(normal(Some("360")), 30, "the normal cap is not raised with the stall cap");
+        assert_eq!(normal(Some("2")), 3);
     }
 
     #[test]

@@ -10939,9 +10939,10 @@ fn spawn_ai_talk_tg_summary(
             && appointments::callee_spoke(&gemini_live::merge_dialogue_fragments(
                 live_transcript.lock().map(|g| g.clone()).unwrap_or_default().trim(),
             ));
-        // A stalled sales / scam call — or any long call — may run up
-        // to 30 min: Whisper on that would pin the agent host's CPUs during other calls and
-        // time out, and Gemini's own dialogue is the primary record anyway.
+        // A stalled sales / scam call — or any long call — may run up to 6 hours
+        // (its recording keeps the first 30 min): Whisper on that would pin the agent
+        // host's CPUs during other calls and time out, and Gemini's own dialogue is the
+        // primary record anyway.
         let long_call = duration_ms > WHISPER_MAX_CALL_MS;
         let (whisper, remote_tx) = if stalled || long_call {
             info!(

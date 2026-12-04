@@ -28,7 +28,7 @@
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/stall.svg" width="56" height="56" alt=""><br>
       <strong>Entretiene a los estafadores</strong><br>
-      Detecta las llamadas de ventas y de estafa y hace de cliente lento y curioso durante hasta 30 minutos.
+      Detecta las llamadas de ventas y de estafa y hace de cliente lento y curioso durante hasta 6 horas.
     </td>
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/errand.svg" width="56" height="56" alt=""><br>
@@ -110,7 +110,7 @@ Abre una llamada y avanza línea por línea. <sub>Ejemplos escritos, no grabacio
 
 > <strong>Bageo</strong>: ¿Cómo se calculan las comisiones? ¿De cuánto es la cuota mensual?
 
-<strong>Lo que recibes:</strong> No se comparte ningún dato personal y las preguntas no paran. Bageo puede tener así entretenida a una persona como esta hasta 30 minutos.
+<strong>Lo que recibes:</strong> No se comparte ningún dato personal y las preguntas no paran. Bageo puede tener así entretenida a una persona como esta hasta 6 horas.
 
 </details>
 </details>
@@ -150,7 +150,7 @@ Abre una llamada y avanza línea por línea. <sub>Ejemplos escritos, no grabacio
   <img src="docs/images/scene-stall.en.svg" width="760" alt="Una llamada de venta de préstamos. Quien llama dice que tienes preaprobado un préstamo con interés bajo; la IA pregunta si el interés es mensual o anual. Quien llama pide un número de documento de identidad; la IA le hace más preguntas en su lugar. 27 minutos después quien llama quiere colgar y la IA dice: espera, tengo una pregunta más. Resultado: 27 minutos entretenidos, ningún dato personal entregado, grabación y resumen guardados.">
 </p>
 
-En cuanto una llamada es claramente de ventas o de estafa, la IA se convierte en un cliente interesado, lento y que se distrae con facilidad. Pregunta cada detalle, entiende mal los números y nunca da uno real, durante hasta 30 minutos, y tú recibes la grabación, la transcripción y un resumen corto. Las llamadas legítimas se dejan en paz: un banco que comprueba un cargo de tu tarjeta, una clínica, un mensajero, la familia. «Entretenerlos» viene activado de fábrica y un solo interruptor lo desactiva. [Cómo funciona el filtrado](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
+En cuanto una llamada es claramente de ventas o de estafa, la IA se convierte en un cliente interesado, lento y que se distrae con facilidad. Pregunta cada detalle, entiende mal los números y nunca da uno real, durante hasta 6 horas (30 minutos por defecto), y tú recibes la grabación, la transcripción y un resumen corto. Las llamadas legítimas se dejan en paz: un banco que comprueba un cargo de tu tarjeta, una clínica, un mensajero, la familia. «Entretenerlos» viene activado de fábrica y un solo interruptor lo desactiva. [Cómo funciona el filtrado](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
 
 ## ¿No te apetece llamar? Escribe una línea.
 
