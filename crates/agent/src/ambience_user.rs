@@ -1075,6 +1075,15 @@ mod tests {
             let f = [&MP3[..at], behind].concat();
             assert_eq!(make_bed(Bytes::from(f)), Err(Refused::TooShort));
         }
+        // 2 MB of bytes that each look like the start of a 44.1 kHz frame (whose
+        // next frame never lines up) after the sound: the reader would read a
+        // frame's worth at every one of them; they are cut off before it starts.
+        let junk: Vec<u8> = b"\xFF\xFB\x90\x44".repeat(512 * 1024);
+        let f = Bytes::from([MP3, &junk].concat());
+        let started = std::time::Instant::now();
+        let bed = make_bed(f).unwrap();
+        assert!((bed.len() as f64 / SR - 9.09).abs() < 0.05, "{}", bed.len());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
     /// The length of the MP3 frame at `at` (MPEG-2 Layer III, as the sample is).

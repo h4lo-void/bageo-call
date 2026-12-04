@@ -79,19 +79,18 @@ fn channels_ok(n: usize) -> bool {
 pub(crate) fn screen(file: Bytes) -> Result<(Bytes, Kind), Refused> {
     let file = strip_id3(file)?;
     let b = &file[..];
-    let kind = if b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WAVE" {
+    if b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WAVE" {
         riff(b)?;
-        Kind::Wav
+        Ok((file, Kind::Wav))
     } else if b.starts_with(b"fLaC") {
         flac(b)?;
-        Kind::Flac
+        Ok((file, Kind::Flac))
     } else if mp3_frame(b, 0).is_some() {
-        mp3(b)?;
-        Kind::Mp3
+        let end = mp3(b)?;
+        Ok((file.slice(..end), Kind::Mp3))
     } else {
-        return Err(Refused::Format);
-    };
-    Ok((file, kind))
+        Err(Refused::Format)
+    }
 }
 
 /// Cuts ID3v2 tags (and the zero bytes after them) off the front; each tag
@@ -133,6 +132,10 @@ fn mp3_frame(b: &[u8], at: usize) -> Option<(usize, u8)> {
     if version == 1 || layer != 1 || bitrate == 0 || bitrate == 15 || rate == 3 {
         return None;
     }
+    // Emphasis 2 is reserved.
+    if h[3] & 3 == 2 {
+        return None;
+    }
     let pad = u32::from((h[2] >> 1) & 1);
     let (kbps, hz, per) = match version {
         3 => (BITRATE_V1[bitrate], [44_100, 48_000, 32_000][rate], 144_000),
@@ -140,21 +143,30 @@ fn mp3_frame(b: &[u8], at: usize) -> Option<(usize, u8)> {
         _ => (BITRATE_V2[bitrate], [11_025, 12_000, 8_000][rate], 72_000),
     };
     let len = (per * kbps / hz + pad) as usize;
-    (len >= 4).then_some((len, (version << 2) | rate as u8))
+    let mono = u8::from(h[3] >> 6 == 3);
+    (len >= 4).then_some((len, (version << 3) | ((rate as u8) << 1) | mono))
 }
 
-/// Three frames in a row from the start, each where the one before ends.
-fn mp3(b: &[u8]) -> Result<(), Refused> {
+/// The frames that follow one another from the start, each where the one
+/// before ends with the same version, rate and mono or not: at least
+/// [`MP3_FRAMES`] of them. Returns where they end; what comes after (an ID3v1
+/// or APE tag, junk, another file) is left out, so the reader never searches
+/// through it for a frame (each wrong guess there costs it a frame's worth of reading).
+fn mp3(b: &[u8]) -> Result<usize, Refused> {
     let mut at = 0usize;
     let mut first = None;
-    for _ in 0..MP3_FRAMES {
-        let (len, key) = mp3_frame(b, at).ok_or(BAD)?;
-        if *first.get_or_insert(key) != key {
-            return Err(BAD);
+    let mut frames = 0usize;
+    while let Some((len, key)) = mp3_frame(b, at) {
+        if *first.get_or_insert(key) != key || at + len > b.len() {
+            break;
         }
         at += len;
+        frames += 1;
     }
-    Ok(())
+    if frames < MP3_FRAMES {
+        return Err(BAD);
+    }
+    Ok(at)
 }
 
 // ---------------------------------------------------------------- WAV
@@ -328,7 +340,9 @@ pub(crate) mod tests {
         f.extend(vec![0u8; 10_000]);
         f.extend_from_slice(MP3);
         let (rest, kind) = screen(Bytes::from(f)).unwrap();
-        assert_eq!((kind, &rest[..]), (Kind::Mp3, MP3));
+        let (alone, _) = screen(Bytes::from_static(MP3)).unwrap();
+        assert_eq!((kind, &rest[..]), (Kind::Mp3, &alone[..]));
+        assert!(MP3.starts_with(&rest) && rest.len() * 10 > MP3.len() * 9);
         // A tag longer than the file, or something else before the sound.
         let mut long = id3(64, 1);
         long[6..10].copy_from_slice(&[0x7F, 0x7F, 0x7F, 0x7F]);
@@ -357,6 +371,13 @@ pub(crate) mod tests {
         let mut f = MP3.to_vec();
         f[len + 2] ^= 0x04;
         assert_eq!(ok(&f), Err(BAD));
+        // Whatever follows the frames (a tag, junk, another file) is left out.
+        let (alone, _) = screen(Bytes::from_static(MP3)).unwrap();
+        for behind in [M4A, VORBIS, b"TAG".as_slice()] {
+            let f = [MP3, behind].concat();
+            let (rest, kind) = screen(Bytes::from(f)).unwrap();
+            assert_eq!((kind, rest.len()), (Kind::Mp3, alone.len()));
+        }
         // Layer I / II and free-format headers are not MP3 here.
         assert_eq!(mp3_frame(&[0xFF, 0xFD, 0x90, 0x00], 0), None);
         assert_eq!(mp3_frame(&[0xFF, 0xFB, 0x00, 0x00], 0), None);
