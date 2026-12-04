@@ -261,7 +261,9 @@ the same bytes (CI builds it twice and compares SHA-256). With `--index` it writ
 - `words` and `opencc` are never in it; a download that has either is refused.
 - Every version (the four in `versions`, the index entry's, each part's own) is a real date
   `YYYYMMDDNN` no later than tomorrow; a later one would make every later release look older.
-- A document's head names at most 16 parts, each table once (never `heads`).
+- A document's head names at most 16 parts, each table once (never `heads`). The JSON text a
+  document is put together from may not pass its file's limit (8 MiB for the region data, 48 MiB
+  for the call wording); it is counted row by row before it is read.
 - The signed index (`bageo-pack-index.json`) names it in an optional `core_vpk` entry: `file`
   (default `bageo-update.vpk`), `bytes` (at most 32 MiB), `sha256`, `versions` (the four above) and
   `min_bageo` (the oldest Bageo that can use it). An index without the entry, or with an entry

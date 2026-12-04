@@ -191,13 +191,13 @@ pub(crate) fn read(bytes: Vec<u8>) -> Result<Update, Vec<Issue>> {
     let versions = versions_in(&pack).map_err(bad)?;
     let builtin = builtin_versions();
 
-    let region_doc = crate::pack_docs::doc(&pack, crate::pack_docs::REGION_PACK).map_err(bad)?;
+    let region_doc = crate::pack_docs::doc(&pack, crate::pack_docs::REGION_PACK, bageo_packs::MAX_BUNDLE_BYTES).map_err(bad)?;
     if doc_version(&region_doc, "regions").map_err(bad)? != versions.packs {
         return Err(bad("the region data's version is not the one in table versions".into()));
     }
     let regions = packs_store::table_from_doc(region_doc)?;
 
-    let locales_doc = crate::pack_docs::doc(&pack, crate::pack_docs::LOCALES).map_err(bad)?;
+    let locales_doc = crate::pack_docs::doc(&pack, crate::pack_docs::LOCALES, bageo_packs::locales::MAX_LOCALES_BYTES).map_err(bad)?;
     if doc_version(&locales_doc, "call wording").map_err(bad)? != versions.locales {
         return Err(bad("the call wording's version is not the one in table versions".into()));
     }
@@ -476,9 +476,9 @@ pub(crate) mod testing {
         /// The built-in data, each part at `versions`.
         pub(crate) fn builtin_at(v: Versions) -> Self {
             let pack = crate::core_pack::builtin();
-            let mut regions = crate::pack_docs::doc(pack, crate::pack_docs::REGION_PACK).unwrap();
+            let mut regions = crate::pack_docs::doc(pack, crate::pack_docs::REGION_PACK, bageo_packs::MAX_BUNDLE_BYTES).unwrap();
             regions["version"] = v.packs.into();
-            let mut locales = crate::pack_docs::doc(pack, crate::pack_docs::LOCALES).unwrap();
+            let mut locales = crate::pack_docs::doc(pack, crate::pack_docs::LOCALES, bageo_packs::locales::MAX_LOCALES_BYTES).unwrap();
             locales["version"] = v.locales.into();
             let mut scams = crate::scam_db::builtin_bundle_for_test();
             scams.version = v.scams;

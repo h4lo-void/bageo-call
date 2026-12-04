@@ -426,7 +426,7 @@ fn sanitized(mut loc: Locales) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
 fn builtin_json() -> Result<&'static [u8], Vec<Issue>> {
     static J: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
     J.get_or_init(|| {
-        crate::pack_docs::doc(crate::core_pack::builtin(), crate::pack_docs::LOCALES)
+        crate::pack_docs::doc(crate::core_pack::builtin(), crate::pack_docs::LOCALES, MAX_LOCALES_BYTES)
             .and_then(|v| serde_json::to_vec(&v).map_err(|e| e.to_string()))
     })
     .as_deref()

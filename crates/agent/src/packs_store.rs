@@ -241,7 +241,7 @@ pub(crate) fn table_from_doc(value: serde_json::Value) -> Result<Table, Vec<Issu
 
 /// The built-in bundle's JSON value, read back from the program's data pack.
 fn builtin_value() -> Result<serde_json::Value, Vec<Issue>> {
-    crate::pack_docs::doc(crate::core_pack::builtin(), crate::pack_docs::REGION_PACK).map_err(|e| issue(rule::FORMAT, format!("built-in data pack: {e}")))
+    crate::pack_docs::doc(crate::core_pack::builtin(), crate::pack_docs::REGION_PACK, MAX_BUNDLE_BYTES).map_err(|e| issue(rule::FORMAT, format!("built-in data pack: {e}")))
 }
 
 /// The built-in table, kept for the life of the program.
