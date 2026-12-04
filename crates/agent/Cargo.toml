@@ -67,10 +67,10 @@ getrandom = "0.2"
 unicode-segmentation = "1.12"
 # Scam keywords: one Aho-Corasick automaton per way the caller's words are read.
 cretula.workspace = true
-# Background sounds the owner uploads, decoded in pure Rust: WAV, MP3, AAC / ALAC
-# (M4A), Ogg Vorbis and FLAC (symphonia, MPL-2.0), Ogg Opus (opus-decoder,
-# MIT OR Apache-2.0).
-symphonia = { version = "0.5.5", default-features = false, features = ["wav", "pcm", "adpcm", "mp3", "isomp4", "aac", "alac", "ogg", "vorbis", "flac"] }
+# Background sounds the owner uploads, decoded in pure Rust: WAV, MP3, AAC (M4A)
+# and FLAC (symphonia, MPL-2.0), Ogg Opus (opus-decoder, MIT OR Apache-2.0).
+# Each file is checked first (ambience_check.rs); no Vorbis or ALAC decoder.
+symphonia = { version = "0.5.5", default-features = false, features = ["wav", "pcm", "adpcm", "mp3", "isomp4", "aac", "ogg", "flac"] }
 opus-decoder = "0.1.1"
 
 [target.'cfg(unix)'.dependencies]

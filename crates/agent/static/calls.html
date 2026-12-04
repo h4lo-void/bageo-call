@@ -1466,7 +1466,7 @@ html[data-embed="android"] .brand .word{display:none}
               <input type="text" id="ambName" maxlength="120" dir="auto" autocomplete="off" data-i18n-ph="amb_up_name_ph" /></div>
             <div class="pv">
               <button type="button" class="btn sm" id="btnAmbUp" data-i18n="amb_up"></button>
-              <input type="file" id="ambFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac" hidden />
+              <input type="file" id="ambFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac" hidden />
               <span class="pv-status" id="ambUpStatus" aria-live="polite"></span>
             </div>
             <div class="help" data-i18n="amb_up_h"></div>
@@ -7307,12 +7307,11 @@ async function ambUpload(file) {
   if (!file || ambBusy) return;
   if (file.size > AMB_MAX_BYTES) { ambStatus(t("err_amb_too_big"), true); return; }
   const name = ambCut(($("ambName").value.trim() || String(file.name || "").replace(/\.[^.]*$/, "")).trim());
-  const ext = (String(file.name || "").match(/\.([A-Za-z0-9]{1,5})$/) || [])[1] || "";
   ambBusy = true;
   ambRender();
   ambStatus(t("amb_uploading"), false, true);
   try {
-    const d = await api(`/ambience/upload?${new URLSearchParams({ name, ext })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+    const d = await api(`/ambience/upload?${new URLSearchParams({ name })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
     ambTake(d);
     $("ambName").value = "";
     buildAmbMenu();

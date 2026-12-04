@@ -29,6 +29,7 @@
 mod android_jni;
 mod adpcm;
 mod ambience;
+mod ambience_check;
 mod ambience_user;
 mod appointments;
 mod audio_fit;

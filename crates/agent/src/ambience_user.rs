@@ -8,10 +8,13 @@
 //! The rules, each with its test below:
 //! - The body's size is checked before it is read in ([`MAX_UPLOAD_BYTES`]):
 //!   the declared length first, then every chunk as it arrives.
-//! - Decoded in pure Rust (symphonia: WAV, MP3, AAC / ALAC in M4A, Ogg Vorbis,
-//!   FLAC; opus-decoder: Ogg Opus), mixed down to mono and resampled to 16 kHz
-//!   while it decodes; decoding stops as soon as the file runs past
-//!   [`MAX_SECS`], so a small file that unpacks to hours never fills memory.
+//! - Looked at before it is decoded ([`crate::ambience_check`]): a known
+//!   signature, every length inside the file, 4–192 kHz, 1–8 channels.
+//! - Decoded in pure Rust (symphonia: WAV, MP3, AAC in M4A, FLAC; opus-decoder:
+//!   Ogg Opus), mixed down to mono and resampled to 16 kHz while it decodes;
+//!   decoding stops as soon as the file runs past [`MAX_SECS`], so a small file
+//!   that unpacks to hours never fills memory, and past [`DECODE_LIMIT`] or
+//!   [`MAX_PACKETS`] packets, so no file holds the upload for long.
 //! - Made like the built-in beds: 150 Hz–7 kHz, its end crossfaded into its
 //!   start (a loop without a seam), RMS at −30 dBFS, kept as IMA ADPCM WAV.
 //!   Shorter than [`MIN_SECS`], longer than [`MAX_SECS`], silent or unreadable
@@ -64,6 +67,11 @@ const LOOP_FADE_SECS: f64 = 2.0;
 const SILENT_DBFS: f64 = -70.0;
 /// Broken packets skipped before the file counts as unreadable.
 const BAD_PACKETS_MAX: usize = 32;
+/// Packets read in all (of every track, empty ones too): 10 minutes of Opus
+/// in its shortest frames (2.5 ms) is 240,000.
+const MAX_PACKETS: usize = 400_000;
+/// The longest one decode may take; a 10-minute file at 192 kHz takes a few seconds.
+const DECODE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Decoded beds kept in memory.
 const CACHED: usize = 2;
 const META_MAX_BYTES: u64 = 4096;
@@ -84,6 +92,7 @@ pub enum Refused {
     NameTaken,
     Busy,
     SaveFailed,
+    TooSlow,
 }
 
 impl Refused {
@@ -99,6 +108,7 @@ impl Refused {
             Self::NameTaken => "amb_name_taken",
             Self::Busy => "amb_busy",
             Self::SaveFailed => "amb_save_failed",
+            Self::TooSlow => "amb_too_slow",
         }
     }
 
@@ -123,6 +133,7 @@ impl Refused {
             Self::NameTaken => "a background sound has this name already",
             Self::Busy => "another upload or deletion is running",
             Self::SaveFailed => "the sound could not be saved",
+            Self::TooSlow => "the file takes too long to read",
         }
     }
 }
@@ -260,7 +271,8 @@ struct Sink {
 
 impl Sink {
     fn push(&mut self, interleaved: &[f32], channels: usize, rate: u32) -> Result<(), Refused> {
-        if channels == 0 || channels > 64 || !(4_000..=768_000).contains(&rate) {
+        use crate::ambience_check::{MAX_CHANNELS, MAX_RATE, MIN_RATE};
+        if !(1..=MAX_CHANNELS).contains(&channels) || !(MIN_RATE..=MAX_RATE).contains(&rate) {
             return Err(Refused::BadFile);
         }
         if self.rate == 0 {
@@ -287,28 +299,51 @@ impl Sink {
     }
 }
 
-/// The file as mono samples (−1…1) at [`RATE`]. `ext`: the file's own
-/// extension, a hint for formats without a clear signature.
-fn decode(file: Bytes, ext: Option<&str>) -> Result<Vec<f32>, Refused> {
+/// How much work one file may take: a time limit for the whole decode and a
+/// number of packets (those of other tracks and empty ones count too).
+#[derive(Clone, Copy)]
+struct Limits {
+    until: std::time::Instant,
+    packets: usize,
+}
+
+impl Limits {
+    fn upload() -> Self {
+        Self { until: std::time::Instant::now() + DECODE_LIMIT, packets: MAX_PACKETS }
+    }
+}
+
+/// The file as mono samples (−1…1) at [`RATE`]: checked first
+/// ([`crate::ambience_check`]), then decoded within `limits`.
+fn decode(file: Bytes, limits: Limits) -> Result<Vec<f32>, Refused> {
     use symphonia::core::audio::{SampleBuffer, SignalSpec};
     use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL, CODEC_TYPE_OPUS};
     use symphonia::core::errors::Error as SymError;
     use symphonia::core::formats::FormatOptions;
     use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
-    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::meta::{Limit, MetadataOptions};
     use symphonia::core::probe::Hint;
+    use crate::ambience_check::{MAX_CHANNELS, MAX_RATE, MIN_RATE};
 
+    let (file, kind) = crate::ambience_check::screen(file)?;
     let mut hint = Hint::new();
-    if let Some(e) = ext {
-        hint.with_extension(e);
-    }
+    hint.with_extension(kind.ext());
     let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(file)), MediaSourceStreamOptions::default());
+    let meta = MetadataOptions { limit_metadata_bytes: Limit::Maximum(1 << 20), limit_visual_bytes: Limit::Maximum(1 << 20) };
     let probed = symphonia::default::get_probe()
-        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .format(&hint, mss, &FormatOptions::default(), &meta)
         .map_err(|_| Refused::BadFile)?;
     let mut format = probed.format;
     let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or(Refused::BadFile)?;
     let (track_id, params) = (track.id, track.codec_params.clone());
+    // What the track says about itself, before a decoder sets anything aside for it.
+    let channels = params.channels.map(|c| c.count());
+    if params.sample_rate.is_some_and(|r| !(MIN_RATE..=MAX_RATE).contains(&r))
+        || channels.is_some_and(|c| !(1..=MAX_CHANNELS).contains(&c))
+        || params.max_frames_per_packet.is_some_and(|n| n > 1 << 20)
+    {
+        return Err(Refused::BadFile);
+    }
 
     enum Dec {
         Opus(Box<opus_decoder::OpusDecoder>, Vec<f32>),
@@ -323,7 +358,12 @@ fn decode(file: Bytes, ext: Option<&str>) -> Result<Vec<f32>, Refused> {
     };
     let mut sink = Sink::default();
     let mut bad = 0usize;
+    let mut packets = 0usize;
     loop {
+        packets += 1;
+        if packets > limits.packets || std::time::Instant::now() > limits.until {
+            return Err(Refused::TooSlow);
+        }
         let packet = match format.next_packet() {
             Ok(p) => p,
             Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
@@ -457,9 +497,14 @@ fn at_bed_level(x: &[f32]) -> Result<Vec<i16>, Refused> {
     Ok(x.iter().map(|v| (f64::from(*v) * gain).round().clamp(-32_768.0, 32_767.0) as i16).collect())
 }
 
-/// An uploaded file as a bed: 16 kHz mono samples, ready to loop.
-pub fn make_bed(file: Bytes, ext: Option<&str>) -> Result<Vec<i16>, Refused> {
-    let mono = decode(file, ext)?;
+/// An uploaded file as a bed: 16 kHz mono samples, ready to loop. What the
+/// file is comes from its own bytes; the name's extension is not needed.
+pub fn make_bed(file: Bytes) -> Result<Vec<i16>, Refused> {
+    bed_within(file, Limits::upload())
+}
+
+fn bed_within(file: Bytes, limits: Limits) -> Result<Vec<i16>, Refused> {
+    let mono = decode(file, limits)?;
     let secs = mono.len() as f64 / f64::from(RATE);
     if secs + SLACK_SECS < MIN_SECS {
         return Err(Refused::TooShort);
@@ -628,10 +673,10 @@ impl Shelf {
     }
 
     /// Makes `file` a bed named `name` and keeps it. Call holding [`Busy`].
-    pub fn add(&self, name: &str, file: Bytes, ext: Option<&str>) -> Result<UserBed, Refused> {
+    pub fn add(&self, name: &str, file: Bytes) -> Result<UserBed, Refused> {
         let name = clean_name(name)?;
         self.room_for(&name)?;
-        let bed = make_bed(file, ext)?;
+        let bed = make_bed(file)?;
         let secs = (bed.len() / RATE as usize) as u32;
         let pcm: Vec<u8> = bed.iter().flat_map(|s| s.to_le_bytes()).collect();
         drop(bed);
@@ -767,7 +812,7 @@ async fn read_capped(body: Body, max: usize) -> Result<Bytes, Option<Refused>> {
     let mut buf = bytes::BytesMut::new();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| None)?;
-        if buf.len() + chunk.len() > max {
+        if chunk.len() > max - buf.len() {
             return Err(Some(Refused::TooBig));
         }
         buf.extend_from_slice(&chunk);
@@ -775,16 +820,10 @@ async fn read_capped(body: Body, max: usize) -> Result<Bytes, Option<Refused>> {
     Ok(buf.freeze())
 }
 
-/// The file's extension as the browser named it (letters and digits only), a hint for the decoder.
-fn clean_ext(ext: Option<String>) -> Option<String> {
-    ext.map(|e| e.trim().to_ascii_lowercase()).filter(|e| (1..=5).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()))
-}
-
 #[derive(Deserialize)]
 struct UploadQuery {
     token: Option<String>,
     name: Option<String>,
-    ext: Option<String>,
 }
 
 /// GET /api/ambience: the uploaded beds.
@@ -795,7 +834,7 @@ async fn list(State(state): State<CallsState>, headers: HeaderMap, Query(q): Que
     answer(&state, json!({}))
 }
 
-/// POST /api/ambience/upload?name=…&ext=… (the sound file as the body).
+/// POST /api/ambience/upload?name=… (the sound file as the body).
 async fn upload(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<UploadQuery>, body: Body) -> Response {
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();
@@ -825,12 +864,11 @@ async fn upload(State(state): State<CallsState>, headers: HeaderMap, Query(q): Q
         Ok(Err(Some(r))) => return refused(r),
         Ok(Err(None)) | Err(_) => return api_error(StatusCode::BAD_REQUEST, "bad_request", "the upload broke off or took too long"),
     };
-    let ext = clean_ext(q.ext);
     let lib = state.ambience.clone();
     // A file that makes a decoder panic ends as unreadable, not as a dead request.
     let made = tokio::task::spawn_blocking(move || {
         let _busy = busy;
-        lib.user().map_or(Err(Refused::SaveFailed), |s| s.add(&name, file, ext.as_deref()))
+        lib.user().map_or(Err(Refused::SaveFailed), |s| s.add(&name, file))
     })
     .await
     .unwrap_or(Err(Refused::BadFile));
@@ -953,7 +991,7 @@ mod tests {
     #[test]
     fn a_wav_becomes_a_seamless_loop_at_the_built_in_level() {
         // 48 kHz stereo in, 16 kHz mono out, the first 2 s faded in under the end.
-        let bed = make_bed(wav(&room(15.0, 48_000, 2, 3), 48_000, 2), Some("wav")).unwrap();
+        let bed = make_bed(wav(&room(15.0, 48_000, 2, 3), 48_000, 2)).unwrap();
         let secs = bed.len() as f64 / SR;
         assert!((secs - 13.0).abs() < 0.05, "{secs} s");
         let level = rms16(&bed);
@@ -992,7 +1030,7 @@ mod tests {
                 (0.25 * (s(60.0) + s(1_000.0) + s(12_000.0)) * 32_767.0) as i16
             })
             .collect();
-        let bed = make_bed(wav(&x, rate, 1), None).unwrap();
+        let bed = make_bed(wav(&x, rate, 1)).unwrap();
         let keep = tone_level(&bed, 1_000.0);
         // 60 Hz hum under the 150 Hz edge; 12 kHz would fold to 4 kHz without the resampler's filter.
         assert!(tone_level(&bed, 60.0) < keep * 0.05, "hum {} vs {keep}", tone_level(&bed, 60.0));
@@ -1000,49 +1038,78 @@ mod tests {
     }
 
     #[test]
-    fn mp3_m4a_ogg_opus_and_flac_files_become_beds() {
+    fn mp3_m4a_opus_and_flac_files_become_beds_and_ogg_vorbis_is_refused() {
         // tests/data/ambience/make_samples.py: the FLAC one is tones at 330 and 990 Hz, the others 440 Hz over noise.
-        let files: [(&str, &[u8], f64); 5] = [
+        let files: [(&str, &[u8], f64); 4] = [
             ("mp3", include_bytes!("../tests/data/ambience/amb.mp3"), 440.0),
             ("m4a", include_bytes!("../tests/data/ambience/amb.m4a"), 440.0),
-            ("ogg", include_bytes!("../tests/data/ambience/amb.ogg"), 440.0),
             ("opus", include_bytes!("../tests/data/ambience/amb.opus"), 440.0),
             ("flac", include_bytes!("../tests/data/ambience/amb.flac"), 330.0),
         ];
         for (ext, file, tone) in files {
-            // With the extension the browser gave, and from the bytes alone.
-            for hint in [Some(ext), None] {
-                let bed = make_bed(Bytes::from_static(file), hint).unwrap_or_else(|e| panic!("{ext} hint {hint:?}: {e:?}"));
-                let secs = bed.len() as f64 / SR;
-                // 11 s with 2 s under the end; codecs add a little.
-                assert!((8.8..9.4).contains(&secs), "{ext}: {secs} s");
-                let level = rms16(&bed);
-                println!("{ext} (hint {hint:?}): {} bytes -> {secs:.2} s bed, RMS {level:.1}", file.len());
-                assert!((level - REF_RMS).abs() < 12.0, "{ext}: RMS {level}");
-                assert!(tone_level(&bed, tone) > 4.0 * tone_level(&bed, 3_000.0), "{ext}: the {tone} Hz tone is gone");
-            }
+            let bed = make_bed(Bytes::from_static(file)).unwrap_or_else(|e| panic!("{ext}: {e:?}"));
+            let secs = bed.len() as f64 / SR;
+            // 11 s with 2 s under the end; codecs add a little.
+            assert!((8.8..9.4).contains(&secs), "{ext}: {secs} s");
+            let level = rms16(&bed);
+            println!("{ext}: {} bytes -> {secs:.2} s bed, RMS {level:.1}", file.len());
+            assert!((level - REF_RMS).abs() < 12.0, "{ext}: RMS {level}");
+            assert!(tone_level(&bed, tone) > 4.0 * tone_level(&bed, 3_000.0), "{ext}: the {tone} Hz tone is gone");
         }
+        // Ogg Vorbis sizes the decoder's tables from the file: not taken.
+        assert_eq!(make_bed(Bytes::from_static(include_bytes!("../tests/data/ambience/amb.ogg"))), Err(Refused::BadFile));
+    }
+
+    /// The time limit and the packet count stop a file however it is made,
+    /// and the upload's one place is let go with the answer.
+    #[test]
+    fn decoding_stops_at_its_time_and_packet_limits() {
+        let file = wav(&room(12.0, 48_000, 2, 9), 48_000, 2);
+        let past = Limits { until: std::time::Instant::now(), packets: MAX_PACKETS };
+        assert_eq!(bed_within(file.clone(), past), Err(Refused::TooSlow));
+        let few = Limits { until: std::time::Instant::now() + DECODE_LIMIT, packets: 3 };
+        assert_eq!(bed_within(file.clone(), few), Err(Refused::TooSlow));
+        // Packets of the sound alone are counted the same way: an MP3 has hundreds.
+        let mp3 = Bytes::from_static(include_bytes!("../tests/data/ambience/amb.mp3"));
+        assert_eq!(bed_within(mp3.clone(), few), Err(Refused::TooSlow));
+        assert!(bed_within(mp3, Limits::upload()).is_ok());
+        // Rates beyond 192 kHz and more than 8 channels are refused before any work.
+        let (fast, wide) = (wav(&room(12.0, 384_000, 1, 1), 384_000, 1), wav(&vec![0i16; 16_000 * 12 * 12], 16_000, 12));
+        let started = std::time::Instant::now();
+        assert_eq!(make_bed(fast), Err(Refused::BadFile));
+        assert_eq!(make_bed(wide), Err(Refused::BadFile));
+        assert!(started.elapsed() < std::time::Duration::from_millis(500), "{:?}", started.elapsed());
+        // A refused upload lets go of the one place.
+        let dir = tmp("busy");
+        let lib = Arc::new(AmbienceLibrary::load(&dir, 16_000).with_user_dir(dir.clone()));
+        let busy = take_busy(&lib).unwrap();
+        assert!(take_busy(&lib).is_none());
+        let shelf = lib.user().unwrap();
+        assert_eq!(shelf.add("x", wav(&room(12.0, 384_000, 1, 1), 384_000, 1)), Err(Refused::BadFile));
+        drop(busy);
+        assert!(take_busy(&lib).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn short_long_silent_and_broken_files_are_refused() {
-        assert_eq!(make_bed(wav(&room(5.0, 16_000, 1, 1), 16_000, 1), None), Err(Refused::TooShort));
-        assert_eq!(make_bed(wav(&vec![0i16; 16_000 * 15], 16_000, 1), None), Err(Refused::Silent));
+        assert_eq!(make_bed(wav(&room(5.0, 16_000, 1, 1), 16_000, 1)), Err(Refused::TooShort));
+        assert_eq!(make_bed(wav(&vec![0i16; 16_000 * 15], 16_000, 1)), Err(Refused::Silent));
         // A 1 kHz buzz far under anything heard (about −84 dBFS) is silence too.
         let buzz: Vec<i16> = (0..16_000 * 15).map(|i| if (i / 8) % 2 == 0 { 2 } else { -2 }).collect();
-        assert_eq!(make_bed(wav(&buzz, 16_000, 1), None), Err(Refused::Silent));
-        assert_eq!(make_bed(Bytes::new(), None), Err(Refused::BadFile));
+        assert_eq!(make_bed(wav(&buzz, 16_000, 1)), Err(Refused::Silent));
+        assert_eq!(make_bed(Bytes::new()), Err(Refused::BadFile));
         let junk: Vec<u8> = (0..100_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
-        assert!(matches!(make_bed(Bytes::from(junk), Some("mp3")), Err(Refused::BadFile | Refused::TooShort)));
+        assert!(matches!(make_bed(Bytes::from(junk)), Err(Refused::BadFile | Refused::TooShort)));
         // The start of an MP3 only: too little sound, or not a file at all.
         let cut = Bytes::from_static(&include_bytes!("../tests/data/ambience/amb.mp3")[..400]);
-        assert!(matches!(make_bed(cut, Some("mp3")), Err(Refused::BadFile | Refused::TooShort)));
+        assert!(matches!(make_bed(cut), Err(Refused::BadFile | Refused::TooShort)));
         // A WAV that says it holds much more than it does: never read past its end.
         let mut lying = wav(&room(5.0, 16_000, 1, 2), 16_000, 1).to_vec();
         lying[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(matches!(make_bed(Bytes::from(lying), None), Err(Refused::BadFile | Refused::TooShort)));
+        assert!(matches!(make_bed(Bytes::from(lying)), Err(Refused::BadFile | Refused::TooShort)));
         // Exactly 10 s is taken.
-        assert!(make_bed(wav(&room(10.0, 8_000, 1, 4), 8_000, 1), None).is_ok());
+        assert!(make_bed(wav(&room(10.0, 8_000, 1, 4), 8_000, 1)).is_ok());
     }
 
     /// A file that unpacks to more than 10 minutes stops decoding at the limit
@@ -1050,13 +1117,13 @@ mod tests {
     #[test]
     fn decoding_stops_past_ten_minutes() {
         let long = room(MAX_SECS + 5.0, 8_000, 1, 5);
-        assert_eq!(make_bed(wav(&long, 8_000, 1), None), Err(Refused::TooLong));
+        assert_eq!(make_bed(wav(&long, 8_000, 1)), Err(Refused::TooLong));
         let pcm: Vec<u8> = long.iter().flat_map(|s| s.to_le_bytes()).collect();
         let packed = crate::adpcm::encode_wav(&pcm, 8_000);
         assert!(packed.len() * 3 < pcm.len());
-        assert_eq!(make_bed(Bytes::from(packed), Some("wav")), Err(Refused::TooLong));
+        assert_eq!(make_bed(Bytes::from(packed)), Err(Refused::TooLong));
         let ten_min = room(MAX_SECS, 8_000, 1, 6);
-        assert!(make_bed(wav(&ten_min, 8_000, 1), None).is_ok());
+        assert!(make_bed(wav(&ten_min, 8_000, 1)).is_ok());
     }
 
     #[test]
@@ -1101,7 +1168,7 @@ mod tests {
         let dir = tmp("shelf");
         let shelf = shelf_in(&dir);
         assert!(shelf.list().is_empty());
-        let bed = shelf.add(" Rain ../../x ", wav(&room(11.0, 8_000, 1, 7), 8_000, 1), None).unwrap();
+        let bed = shelf.add(" Rain ../../x ", wav(&room(11.0, 8_000, 1, 7), 8_000, 1)).unwrap();
         assert!(is_user_kind(&bed.id) && bed.name == "Rain ../../x" && bed.secs == 9, "{bed:?}");
         // Only files named by the id: the name is text inside them.
         let mut files: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
@@ -1123,7 +1190,7 @@ mod tests {
         assert_eq!(lib.get(&bed.id).map(|p| p.len()), Some(pcm.len()));
         assert!(crate::ambience::valid_kind(&bed.id) && crate::ambience::preview_start_s(&bed.id) == 0);
         // The same name again, in other letters' case: refused.
-        assert_eq!(shelf.add("RAIN ../../X", wav(&room(11.0, 8_000, 1, 8), 8_000, 1), None), Err(Refused::NameTaken));
+        assert_eq!(shelf.add("RAIN ../../X", wav(&room(11.0, 8_000, 1, 8), 8_000, 1)), Err(Refused::NameTaken));
         // Read again at the next start.
         assert_eq!(shelf_in(&dir).list(), shelf.list());
         // Leftovers of a crash go; a file that is only half there is left out.
@@ -1145,11 +1212,11 @@ mod tests {
         let dir = tmp("full");
         let shelf = shelf_in(&dir);
         for i in 0..MAX_BEDS {
-            shelf.add(&format!("Room {i}"), wav(&room(10.5, 8_000, 1, 20 + i as u32), 8_000, 1), None).unwrap();
+            shelf.add(&format!("Room {i}"), wav(&room(10.5, 8_000, 1, 20 + i as u32), 8_000, 1)).unwrap();
         }
         assert_eq!(shelf.list().len(), MAX_BEDS);
         assert_eq!(shelf.room_for("One more"), Err(Refused::Full));
-        assert_eq!(shelf.add("One more", wav(&room(10.5, 8_000, 1, 99), 8_000, 1), None), Err(Refused::Full));
+        assert_eq!(shelf.add("One more", wav(&room(10.5, 8_000, 1, 99), 8_000, 1)), Err(Refused::Full));
         let first = shelf.list()[0].clone();
         assert_eq!(first.name, "Room 0");
         shelf.remove(&first.id).unwrap();
