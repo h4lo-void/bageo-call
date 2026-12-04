@@ -1,3 +1,23 @@
+# Bageo v2.5.1
+
+- **Stall calls up to 6 hours, and the whole call is recorded.** The stalling time can be set up to 6 hours. Recording now writes to disk as the call goes and saves as lossless FLAC, so long calls are kept whole and files are about half the size or less (PRs #218, #222).
+- **陪聊時間可設到 6 小時，整通都錄下來。** 陪聊時間最長可設 6 小時。錄音改成邊錄邊寫進硬碟，存成無損壓縮的 FLAC，長通話不會漏錄，檔案約小一半以上（PR #218、#222）。
+- **陪聊时间可设到 6 小时，整通都录下来。** 陪聊时间最长可设 6 小时。录音改为边录边写入硬盘，保存为无损压缩的 FLAC，长通话不会漏录，文件约小一半以上（PR #218、#222）。
+- **Upload your own background sound.** Add MP3, WAV or FLAC files as background sound, play them to preview, and use them in calls (PR #219).
+- **可上傳自己的背景音。** 可加入 MP3、WAV、FLAC 當背景音，先試聽再用在通話裡（PR #219）。
+- **可上传自己的背景音。** 可加入 MP3、WAV、FLAC 作为背景音，先试听再用在通话里（PR #219）。
+- **Captions follow the recording.** When you play a recording, the lines follow along and click a line to jump to it (PR #220).
+- **聽錄音時字幕跟著跑。** 播放錄音時，逐句字幕會跟著走，點一句就跳到那裡開始聽（PR #220）。
+- **听录音时字幕跟着跑。** 播放录音时，逐句字幕会跟着走，点一句就跳到那里开始听（PR #220）。
+- **See how long a call has gone.** The call list and the call detail header show the time talked so far during a call (PR #221).
+- **通話中顯示已講多久。** 通話進行中，通話列表和通話詳情上方會顯示已經講了多久（PR #221）。
+- **通话中显示已讲多久。** 通话进行中，通话列表和通话详情上方会显示已经讲了多久（PR #221）。
+- **Choose whether "As me" admits being an AI.** In "As me" mode you can choose whether the assistant admits being an AI when asked; the default stays you. The AI assistant always admits it when asked, on every call (PR #225).
+- **本人模式可選被問是不是 AI 時要不要承認。** 「本人模式」可以選被問到是不是 AI 時是否承認，預設維持不承認；AI 助理則任何時候被問都會承認（PR #225）。
+- **本人模式可选被问是不是 AI 时要不要承认。** “本人模式”可以选被问到是不是 AI 时是否承认，默认保持不承认；AI 助理则任何时候被问都会承认（PR #225）。
+- **Stalling answers and summaries are more reliable.** The assistant no longer agrees to payment dates on its own, summaries keep the key turns, and Traditional Chinese wording is converted correctly (PRs #223, #224).
+- **陪聊與摘要更可靠。** 陪聊不再亂答應付款日期，摘要不漏重點，繁體用字轉換也修正了（PR #223、#224）。
+- **陪聊与摘要更可靠。** 陪聊不再乱答应付款日期，摘要不漏重点，繁体用字转换也修正了（PR #223、#224）。
 # Bageo v2.5.0
 
 - **The data a call needs is built in.** Word lists for every language, prompts, Traditional and Simplified Chinese conversion, regional and call wording, and scam data now ship inside Bageo as built-in data packs. Calls give the same results as 2.4.4 (PRs #203 to #213).

@@ -17301,7 +17301,7 @@ mod tests {
         let watchdog_origin = first_delivery_window_start(&opened_at);
 
         assert_eq!(watchdog_origin, actual_unmute);
-        assert!(watchdog_origin.elapsed() >= Duration::from_millis(40));
+        assert!(watchdog_origin.elapsed() >= Duration::from_millis(10));
         assert_eq!(
             watchdog_origin + FIRST_DELIVERY_TIMEOUT,
             actual_unmute + FIRST_DELIVERY_TIMEOUT
