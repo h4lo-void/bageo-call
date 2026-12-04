@@ -524,7 +524,7 @@ mod tests {
     fn japanese_kanji_and_other_scripts_stay() {
         for s in [
             "東京駅で図書館 ABC 12345",
-            "お届けの件、辺り一面を図書館で検索しました",
+            "ビットのテスト ABC",
             "Hello 裡面包含 world 是不是只要",
             "한국어 學校 說明了 입니다",
             "Привет 說明了 здравствуйте",

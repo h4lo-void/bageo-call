@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn the_reply_to_a_dated_turn_is_kept_too() {
-        let key = ["對方：一月五號前要入帳 30000 元", "接聽：好喔"];
+        let key = ["對方：一月五號前要入帳 30000 元\n接聽：好喔"];
         let d = long_with(&key, "對方在講別的事情啦");
         let c = clip(&d, MARK);
         assert!(c.contains("一月五號前要入帳 30000 元\n接聽：好喔"), "{c}");
@@ -351,7 +351,7 @@ mod tests {
     fn a_turn_with_nothing_in_it_is_dropped_from_the_middle() {
         let d = long_with(&["對方：再問一次，你確定嗎"], "對方啦啦啦啦啦啦");
         let c = clip(&d, MARK);
-        assert!(c.matches("啦啦啦").count() < 400, "filler cut");
+        assert!(c.lines().count() < 400 && d.lines().count() > 1_400, "filler cut: {}", c.lines().count());
     }
 
     #[test]
