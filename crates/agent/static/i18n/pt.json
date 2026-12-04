@@ -464,7 +464,7 @@
     "f_stall": "Manter a pessoa falando",
     "f_stall_h": "A IA finge interesse e pergunta todos os detalhes para fazer a pessoa perder tempo. Não passa nenhum dado nem concorda com nada. Desligado: ela recusa e desliga.",
     "f_stall_max": "Duração máxima dessas chamadas",
-    "f_stall_max_h": "De 3 a 30. Chamadas mais longas gastam mais da sua cota do Gemini.",
+    "f_stall_max_h": "De 3 a 360 (6 horas). Chamadas mais longas gastam mais da sua cota do Gemini, e só os primeiros 30 minutos são gravados.",
     "f_stall_model": "Modelo para manter a pessoa falando",
     "f_stall_model_h": "Em branco = o mesmo modelo das chamadas normais.",
     "g_prompt_d": "Algumas respostas curtas deixam a IA com o seu jeito. Tudo é opcional.",

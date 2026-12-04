@@ -28,7 +28,7 @@
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/stall.svg" width="56" height="56" alt=""><br>
       <strong>Stalls scammers</strong><br>
-      Spots sales and scam calls, then plays a slow, curious customer for up to 30 minutes.
+      Spots sales and scam calls, then plays a slow, curious customer for up to 6 hours.
     </td>
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/errand.svg" width="56" height="56" alt=""><br>
@@ -110,7 +110,7 @@ Open a call, then click through it line by line. <sub>Scripted examples, not rea
 
 > <strong>Bageo</strong>: How do you calculate the fees? How much is the monthly payment?
 
-<strong>What you get:</strong> No personal details shared, and the questions keep coming. Bageo can keep a caller like this busy for up to 30 minutes.
+<strong>What you get:</strong> No personal details shared, and the questions keep coming. Bageo can keep a caller like this busy for up to 6 hours.
 
 </details>
 </details>
@@ -150,7 +150,7 @@ Open a call, then click through it line by line. <sub>Scripted examples, not rea
   <img src="docs/images/scene-stall.en.svg" width="760" alt="A loan sales call. The caller says you are pre-approved for a low-interest loan; the AI asks whether the interest is by the month or by the year. The caller asks for an ID number; the AI asks more questions instead. 27 minutes later the caller wants to hang up and the AI says: wait, I have one more question. Result: 27 minutes stalled, no personal details given, recording and summary saved.">
 </p>
 
-Once a call is clearly sales or a scam, the AI turns into an interested, slow, easily distracted customer. It asks about every detail, mishears the numbers and never gives out a real one, for up to 30 minutes, and you get the recording, the transcript and a short summary. Honest calls are left alone: a bank checking a card charge, a clinic, a courier, family. Stall Mode is on by default and one switch turns it off. [How the screening works](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
+Once a call is clearly sales or a scam, the AI turns into an interested, slow, easily distracted customer. It asks about every detail, mishears the numbers and never gives out a real one, for up to 6 hours (30 minutes by default), and you get the recording, the transcript and a short summary. Honest calls are left alone: a bank checking a card charge, a clinic, a courier, family. Stall Mode is on by default and one switch turns it off. [How the screening works](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
 
 ## Don't feel like calling? Write one line.
 
@@ -346,6 +346,6 @@ voice stack is not part of the supported setup ([Roadmap](docs/en/ROADMAP.md)).
 - **Open-Source Community License:** [GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)](LICENSE), with the Section 7 additional terms in [LICENSING.md](LICENSING.md) — free for personal, academic, and open-source use. Modifying Bageo and letting others interact with it over a network or phone line requires releasing the complete corresponding source code under `AGPL-3.0-only`.
 - **Obtain a Commercial License:** Operators, enterprises, SaaS/call-center providers, or hardware vendors who wish to deploy, embed, or host Bageo without `AGPL-3.0-only` source-code disclosure can obtain a separate written proprietary license — see [**Commercial License Terms**](COMMERCIAL_LICENSE.md).
 
-**Disclaimer & local law:** Bageo is self-hosted software provided "AS IS" without warranty; the author operates no service and receives no user data. Whoever deploys it is responsible for complying with local laws on call recording, AI disclosure, and automated dialing, and for hardware rooting and carrier/API charges. Read [**LEGAL.md**](LEGAL.md), [Privacy, safety and the law](docs/en/PRIVACY_AND_LEGAL.md), and the [v1.0 AI-assisted internal review note](AUDIT_REPORT.md) (`gemini-4-carbon`, not a third-party audit) before use. Third-party notices (including OpenCC `Apache-2.0` dictionaries) are in [NOTICE.md](NOTICE.md). Not affiliated with Google LLC; Pixel, Android, and Gemini are trademarks of Google LLC.
+**Disclaimer & local law:** Bageo is self-hosted software provided "AS IS" without warranty; the author operates no service and receives no user data. Whoever deploys it is responsible for complying with local laws on call recording, AI disclosure, and automated dialing, and for hardware rooting and carrier/API charges. Read [**LEGAL.md**](LEGAL.md), [Privacy, safety and the law](docs/en/PRIVACY_AND_LEGAL.md), and the [v1.0 AI-assisted internal review note](AUDIT_REPORT.md) (`gemini-4-carbon`, not a third-party audit) before use. Third-party notices (including OpenCC `Apache-2.0` dictionaries) are in [NOTICE.md](NOTICE.md). Bageo reads its data packs with [cretula](https://github.com/cretula/cretula), another independent project by the same author with its own license; it is not part of Bageo. Not affiliated with Google LLC; Pixel, Android, and Gemini are trademarks of Google LLC.
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->

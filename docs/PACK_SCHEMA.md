@@ -1,6 +1,6 @@
 # Data pack schema
 
-Bageo reads the data a call needs from a frozen data pack in cretula's `.vpk` format, not from
+Bageo reads the data a call needs from a frozen data pack in the `.vpk` format of [cretula](https://github.com/cretula/cretula), another independent project by the same author, with its own license (not part of Bageo), not from
 constants in the code. This file lists the pack's tables and their fields.
 
 ## The packs

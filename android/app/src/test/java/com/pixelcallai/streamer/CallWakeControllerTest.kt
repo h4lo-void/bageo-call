@@ -82,6 +82,16 @@ class CallWakeControllerTest {
     }
 
     @Test
+    fun theLockOutlastsTheLongestCall() {
+        // A stall call may run 6 hours: the CPU lock must not time out during it.
+        assertTrue(CallWakeController.MAX_HOLD_MS > 6 * 60 * 60 * 1000L)
+        val locks = FakeLocks()
+        val ctrl = CallWakeController(locks, FakeScheduler(), log = {})
+        ctrl.onCallActive("offhook")
+        assertEquals(CallWakeController.MAX_HOLD_MS, locks.lastTimeout)
+    }
+
+    @Test
     fun newCallBeforeGraceEndsCancelsPendingRelease() {
         val locks = FakeLocks()
         val sched = FakeScheduler()

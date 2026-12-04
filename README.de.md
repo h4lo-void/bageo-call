@@ -28,7 +28,7 @@
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/stall.svg" width="56" height="56" alt=""><br>
       <strong>Hält Betrüger hin</strong><br>
-      Erkennt Werbe- und Betrugsanrufe und spielt dann bis zu 30 Minuten lang einen langsamen, neugierigen Kunden.
+      Erkennt Werbe- und Betrugsanrufe und spielt dann bis zu 6 Stunden lang einen langsamen, neugierigen Kunden.
     </td>
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/errand.svg" width="56" height="56" alt=""><br>
@@ -110,7 +110,7 @@ Installiere nur eines der beiden. Wenn du eines installierst, wird das andere be
 
 > <strong>Bageo</strong>: Wie berechnen Sie die Gebühren? Wie hoch ist die monatliche Rate?
 
-<strong>Das bekommst du:</strong> Keine persönlichen Daten preisgegeben, und die Fragen hören nicht auf. Bageo kann einen solchen Anrufer bis zu 30 Minuten beschäftigen.
+<strong>Das bekommst du:</strong> Keine persönlichen Daten preisgegeben, und die Fragen hören nicht auf. Bageo kann einen solchen Anrufer bis zu 6 Stunden beschäftigen.
 
 </details>
 </details>
@@ -150,7 +150,7 @@ Installiere nur eines der beiden. Wenn du eines installierst, wird das andere be
   <img src="docs/images/scene-stall.en.svg" width="760" alt="Ein Verkaufsanruf für einen Kredit. Der Anrufer sagt, du seist für einen zinsgünstigen Kredit vorab genehmigt; die KI fragt, ob der Zins pro Monat oder pro Jahr gilt. Der Anrufer verlangt eine Ausweisnummer; die KI stellt stattdessen weitere Fragen. 27 Minuten später will der Anrufer auflegen, und die KI sagt: Moment, ich habe noch eine Frage. Ergebnis: 27 Minuten hingehalten, keine persönlichen Daten preisgegeben, Aufnahme und Zusammenfassung gespeichert.">
 </p>
 
-Sobald ein Anruf eindeutig Werbung oder Betrug ist, wird die KI zu einem interessierten, langsamen, leicht abgelenkten Kunden. Sie fragt nach jedem Detail, versteht Zahlen falsch und nennt nie eine echte. Das geht bis zu 30 Minuten, und du bekommst die Aufnahme, das Transkript und eine kurze Zusammenfassung. Ehrliche Anrufe lässt sie in Ruhe: eine Bank, die eine Kartenzahlung prüft, eine Praxis, ein Paketbote, die Familie. „Anrufer hinhalten“ ist standardmäßig eingeschaltet, und ein Schalter schaltet es aus. [So funktioniert die Erkennung](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
+Sobald ein Anruf eindeutig Werbung oder Betrug ist, wird die KI zu einem interessierten, langsamen, leicht abgelenkten Kunden. Sie fragt nach jedem Detail, versteht Zahlen falsch und nennt nie eine echte. Das geht bis zu 6 Stunden (standardmäßig 30 Minuten), und du bekommst die Aufnahme, das Transkript und eine kurze Zusammenfassung. Ehrliche Anrufe lässt sie in Ruhe: eine Bank, die eine Kartenzahlung prüft, eine Praxis, ein Paketbote, die Familie. „Anrufer hinhalten“ ist standardmäßig eingeschaltet, und ein Schalter schaltet es aus. [So funktioniert die Erkennung](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
 
 ## Keine Lust zu telefonieren? Schreib eine Zeile.
 
@@ -356,6 +356,6 @@ vollständig lokaler Sprach-Stack gehört nicht zur unterstützten Einrichtung
 - **Lizenz für die Open-Source-Community:** [GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)](LICENSE), mit den zusätzlichen Bedingungen nach Abschnitt 7 in [LICENSING.md](LICENSING.md) – kostenlos für private, akademische und Open-Source-Nutzung. Wer Bageo verändert und anderen erlaubt, über ein Netzwerk oder eine Telefonleitung damit zu interagieren, muss den vollständigen zugehörigen Quellcode unter `AGPL-3.0-only` veröffentlichen.
 - **Kommerzielle Lizenz erwerben:** Betreiber, Unternehmen, SaaS- und Callcenter-Anbieter oder Hardwarehersteller, die Bageo ohne die Offenlegung des Quellcodes nach `AGPL-3.0-only` einsetzen, einbetten oder hosten wollen, können eine gesonderte schriftliche proprietäre Lizenz erhalten – siehe [**Bedingungen der kommerziellen Lizenz**](COMMERCIAL_LICENSE.md).
 
-**Haftungsausschluss und lokales Recht:** Bageo ist selbst gehostete Software, die „WIE BESEHEN“ („AS IS“) ohne Gewährleistung bereitgestellt wird; der Autor betreibt keinen Dienst und erhält keine Nutzerdaten. Wer die Software einsetzt, ist selbst dafür verantwortlich, die örtlichen Gesetze zu Gesprächsaufzeichnung, KI-Kennzeichnung und automatisiertem Wählen einzuhalten, und trägt die Verantwortung für das Rooten der Hardware sowie für Anbieter- und API-Gebühren. Lies vor der Nutzung [**LEGAL.md**](LEGAL.md), [Datenschutz, Sicherheit und Recht](docs/en/PRIVACY_AND_LEGAL.md) und den [KI-gestützten internen Prüfhinweis zu v1.0](AUDIT_REPORT.md) (`gemini-4-carbon`, keine Prüfung durch Dritte). Hinweise zu Drittsoftware (darunter OpenCC-Wörterbücher unter `Apache-2.0`) stehen in [NOTICE.md](NOTICE.md). Nicht mit Google LLC verbunden; Pixel, Android und Gemini sind Marken von Google LLC.
+**Haftungsausschluss und lokales Recht:** Bageo ist selbst gehostete Software, die „WIE BESEHEN“ („AS IS“) ohne Gewährleistung bereitgestellt wird; der Autor betreibt keinen Dienst und erhält keine Nutzerdaten. Wer die Software einsetzt, ist selbst dafür verantwortlich, die örtlichen Gesetze zu Gesprächsaufzeichnung, KI-Kennzeichnung und automatisiertem Wählen einzuhalten, und trägt die Verantwortung für das Rooten der Hardware sowie für Anbieter- und API-Gebühren. Lies vor der Nutzung [**LEGAL.md**](LEGAL.md), [Datenschutz, Sicherheit und Recht](docs/en/PRIVACY_AND_LEGAL.md) und den [KI-gestützten internen Prüfhinweis zu v1.0](AUDIT_REPORT.md) (`gemini-4-carbon`, keine Prüfung durch Dritte). Hinweise zu Drittsoftware (darunter OpenCC-Wörterbücher unter `Apache-2.0`) stehen in [NOTICE.md](NOTICE.md). Bageo liest seine Datenpakete mit [cretula](https://github.com/cretula/cretula), einem weiteren eigenständigen Projekt desselben Autors mit eigener Lizenz; es gehört nicht zu Bageo. Nicht mit Google LLC verbunden; Pixel, Android und Gemini sind Marken von Google LLC.
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->

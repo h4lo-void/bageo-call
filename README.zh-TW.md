@@ -28,7 +28,7 @@
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/stall.svg" width="56" height="56" alt=""><br>
       <strong>擋詐騙</strong><br>
-      認出推銷和詐騙電話，裝成問題超多的客人，最長纏住對方 30 分鐘。
+      認出推銷和詐騙電話，裝成問題超多的客人，最長纏住對方 6 小時。
     </td>
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/errand.svg" width="56" height="56" alt=""><br>
@@ -110,7 +110,7 @@
 
 > <strong>八哥</strong>：先說說手續費怎麼算？每個月要付多少？
 
-<strong>你收到的重點：</strong> 一項個資都沒給，問題倒是越問越多。這樣最長可以纏住對方 30 分鐘。
+<strong>你收到的重點：</strong> 一項個資都沒給，問題倒是越問越多。這樣最長可以纏住對方 6 小時。
 
 </details>
 </details>
@@ -150,7 +150,7 @@
   <img src="docs/images/scene-stall.zh-TW.svg" width="760" alt="一通信貸推銷電話。對方說你有一筆低利信貸額度核准了，AI 問利息是月息還是年息；對方要核對身分證字號，AI 繼續問問題。27 分鐘後對方想掛電話，AI 說：欸等一下，我還有一個問題。結果：拖延 27 分鐘，沒有給出任何個資，錄音與摘要已存檔。">
 </p>
 
-AI 一確定對方是推銷或詐騙，就變成一個有興趣、反應慢、愛問細節的客人：一直問、故意把數字聽錯，最長纏住對方 30 分鐘，一項真實資料都不給。你會收到錄音、逐字稿和一段摘要。正常電話不會被誤傷：銀行核對刷卡、診所、快遞、家人。拖延模式預設開啟，一個開關就能關掉。[三道防線怎麼判斷](docs/zh-TW/FEATURES.md#擋推銷與詐騙電話加上拖延模式)
+AI 一確定對方是推銷或詐騙，就變成一個有興趣、反應慢、愛問細節的客人：一直問、故意把數字聽錯，最長纏住對方 6 小時（預設 30 分鐘），一項真實資料都不給。你會收到錄音、逐字稿和一段摘要。正常電話不會被誤傷：銀行核對刷卡、診所、快遞、家人。拖延模式預設開啟，一個開關就能關掉。[三道防線怎麼判斷](docs/zh-TW/FEATURES.md#擋推銷與詐騙電話加上拖延模式)
 
 ## 懶得打電話？寫一句話就好
 
@@ -316,6 +316,6 @@ AI 一確定對方是推銷或詐騙，就變成一個有興趣、反應慢、�
 - **社群開源授權：** [GNU Affero 通用公共授權條款第 3.0 版（僅限 `AGPL-3.0-only`）](LICENSE) 及 [LICENSING.md](LICENSING.md) 所列第 7 條附加條款——個人與開源社群免費使用；任何修改版本只要供他人透過網路或電話線路互動，即須依第 13 條免費公開完整衍生原始碼。
 - **取得商業授權：** 若企業、電信／雲端總機營運商、客服中心或硬體廠商不願依 `AGPL-3.0-only` 開源，可向原作者洽購書面商業授權，詳見 [**雙重授權與商業授權條款（COMMERCIAL_LICENSE.md）**](COMMERCIAL_LICENSE.md)。
 
-**免責聲明與使用須知：** 本專案為自架軟體，按「現狀（AS IS）」提供且不附任何擔保；作者不維運任何服務，軟體也不會將資料傳回給作者。部署者須自行負責遵守當地通話錄音、AI 揭露與自動撥號相關法律，並自負手機 Root 與資費帳單風險。使用前請詳閱 [**法律免責聲明與使用須知（LEGAL.md）**](LEGAL.md)、[隱私、安全與法律](docs/zh-TW/PRIVACY_AND_LEGAL.md) 及 [v1.0 AI 輔助內部審查筆記](AUDIT_REPORT.md)（`gemini-4-carbon`，非第三方審計）。第三方授權聲明（含 OpenCC `Apache-2.0` 字典）見 [NOTICE.md](NOTICE.md)。本專案與 Google LLC 無關；Pixel、Android 與 Gemini 為 Google LLC 之商標。
+**免責聲明與使用須知：** 本專案為自架軟體，按「現狀（AS IS）」提供且不附任何擔保；作者不維運任何服務，軟體也不會將資料傳回給作者。部署者須自行負責遵守當地通話錄音、AI 揭露與自動撥號相關法律，並自負手機 Root 與資費帳單風險。使用前請詳閱 [**法律免責聲明與使用須知（LEGAL.md）**](LEGAL.md)、[隱私、安全與法律](docs/zh-TW/PRIVACY_AND_LEGAL.md) 及 [v1.0 AI 輔助內部審查筆記](AUDIT_REPORT.md)（`gemini-4-carbon`，非第三方審計）。第三方授權聲明（含 OpenCC `Apache-2.0` 字典）見 [NOTICE.md](NOTICE.md)。Bageo 讀取資料包用的 [cretula](https://github.com/cretula/cretula) 是同一作者另一個獨立專案，有自己的授權，不屬於 Bageo。本專案與 Google LLC 無關；Pixel、Android 與 Gemini 為 Google LLC 之商標。
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->

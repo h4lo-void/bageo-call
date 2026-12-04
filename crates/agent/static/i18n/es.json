@@ -464,7 +464,7 @@
     "f_stall": "Entretenerlos",
     "f_stall_h": "La IA finge interés y pregunta todos los detalles para hacerles perder el tiempo. No da ningún dato ni acepta nada. Desactivado: rechaza y cuelga.",
     "f_stall_max": "Duración máxima de estas llamadas",
-    "f_stall_max_h": "De 3 a 30. Las llamadas largas consumen más cuota de Gemini.",
+    "f_stall_max_h": "De 3 a 360 (6 horas). Las llamadas largas consumen más cuota de Gemini y solo se graban los primeros 30 minutos.",
     "f_stall_model": "Modelo para entretenerlos",
     "f_stall_model_h": "Vacío = el mismo modelo que en las llamadas normales.",
     "g_prompt_d": "Unas respuestas cortas ayudan a que la IA suene como tú. Todo es opcional.",

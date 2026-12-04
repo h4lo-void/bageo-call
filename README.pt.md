@@ -28,7 +28,7 @@
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/stall.svg" width="56" height="56" alt=""><br>
       <strong>Enrola os golpistas</strong><br>
-      Percebe ligações de vendas e de golpe e vira um cliente lento e curioso por até 30 minutos.
+      Percebe ligações de vendas e de golpe e vira um cliente lento e curioso por até 6 horas.
     </td>
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/errand.svg" width="56" height="56" alt=""><br>
@@ -110,7 +110,7 @@ Abra uma ligação e avance linha por linha. <sub>Exemplos de roteiro, não grav
 
 > <strong>Bageo</strong>: Como as taxas são calculadas? De quanto é a parcela mensal?
 
-<strong>O que você recebe:</strong> Nenhum dado pessoal é passado e as perguntas não param. O Bageo consegue manter alguém assim ocupado por até 30 minutos.
+<strong>O que você recebe:</strong> Nenhum dado pessoal é passado e as perguntas não param. O Bageo consegue manter alguém assim ocupado por até 6 horas.
 
 </details>
 </details>
@@ -150,7 +150,7 @@ Abra uma ligação e avance linha por linha. <sub>Exemplos de roteiro, não grav
   <img src="docs/images/scene-stall.en.svg" width="760" alt="Uma ligação de venda de empréstimo. Quem liga diz que você foi pré-aprovado para um empréstimo com juros baixos; a IA pergunta se os juros são ao mês ou ao ano. Quem liga pede um número de documento; a IA faz mais perguntas em vez de responder. 27 minutos depois, quem liga quer desligar e a IA diz: espere, tenho mais uma pergunta. Resultado: 27 minutos enrolando, nenhum dado pessoal entregue, gravação e resumo salvos.">
 </p>
 
-Quando uma ligação é claramente de vendas ou de golpe, a IA vira um cliente interessado, lento e fácil de distrair. Pergunta cada detalhe, entende os números errado e nunca passa um número verdadeiro, por até 30 minutos, e você recebe a gravação, a transcrição e um resumo curto. Ligações honestas ficam em paz: um banco conferindo uma compra no cartão, uma clínica, um entregador, a família. “Manter a pessoa falando” vem ligado por padrão e um único botão desliga. [Como funciona a triagem](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
+Quando uma ligação é claramente de vendas ou de golpe, a IA vira um cliente interessado, lento e fácil de distrair. Pergunta cada detalhe, entende os números errado e nunca passa um número verdadeiro, por até 6 horas (30 minutos por padrão), e você recebe a gravação, a transcrição e um resumo curto. Ligações honestas ficam em paz: um banco conferindo uma compra no cartão, uma clínica, um entregador, a família. “Manter a pessoa falando” vem ligado por padrão e um único botão desliga. [Como funciona a triagem](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
 
 ## Sem vontade de ligar? Escreva uma linha.
 
@@ -354,6 +354,6 @@ voz totalmente local não faz parte da configuração com suporte
 - **Licença da comunidade de código aberto:** [GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)](LICENSE), com os termos adicionais da Seção 7 em [LICENSING.md](LICENSING.md) — gratuita para uso pessoal, acadêmico e de código aberto. Quem modificar o Bageo e deixar outras pessoas interagirem com ele por uma rede ou por uma linha telefônica precisa publicar todo o código-fonte correspondente sob `AGPL-3.0-only`.
 - **Obter uma Licença Comercial:** operadores, empresas, provedores de SaaS ou de call center e fabricantes de hardware que queiram implantar, incorporar ou hospedar o Bageo sem a divulgação de código-fonte exigida pela `AGPL-3.0-only` podem obter uma licença proprietária separada, por escrito — veja os [**Termos da Licença Comercial**](COMMERCIAL_LICENSE.md).
 
-**Isenção de responsabilidade e leis locais:** o Bageo é um software hospedado por quem o usa, fornecido “NO ESTADO EM QUE SE ENCONTRA” (“AS IS”), sem garantia; o autor não opera nenhum serviço e não recebe dados de usuários. Quem o implanta é responsável por cumprir as leis locais sobre gravação de ligações, aviso de que se trata de uma IA e discagem automática, e também pelo root do aparelho e pelas cobranças da operadora e das APIs. Leia [**LEGAL.md**](LEGAL.md), [Privacidade, segurança e a lei](docs/en/PRIVACY_AND_LEGAL.md) e a [nota de revisão interna da v1.0 assistida por IA](AUDIT_REPORT.md) (`gemini-4-carbon`, não é uma auditoria de terceiros) antes de usar. Os avisos de terceiros (incluindo os dicionários `Apache-2.0` do OpenCC) estão em [NOTICE.md](NOTICE.md). Sem afiliação com a Google LLC; Pixel, Android e Gemini são marcas comerciais da Google LLC.
+**Isenção de responsabilidade e leis locais:** o Bageo é um software hospedado por quem o usa, fornecido “NO ESTADO EM QUE SE ENCONTRA” (“AS IS”), sem garantia; o autor não opera nenhum serviço e não recebe dados de usuários. Quem o implanta é responsável por cumprir as leis locais sobre gravação de ligações, aviso de que se trata de uma IA e discagem automática, e também pelo root do aparelho e pelas cobranças da operadora e das APIs. Leia [**LEGAL.md**](LEGAL.md), [Privacidade, segurança e a lei](docs/en/PRIVACY_AND_LEGAL.md) e a [nota de revisão interna da v1.0 assistida por IA](AUDIT_REPORT.md) (`gemini-4-carbon`, não é uma auditoria de terceiros) antes de usar. Os avisos de terceiros (incluindo os dicionários `Apache-2.0` do OpenCC) estão em [NOTICE.md](NOTICE.md). O Bageo lê seus pacotes de dados com o [cretula](https://github.com/cretula/cretula), outro projeto independente do mesmo autor, com licença própria; ele não faz parte do Bageo. Sem afiliação com a Google LLC; Pixel, Android e Gemini são marcas comerciais da Google LLC.
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->

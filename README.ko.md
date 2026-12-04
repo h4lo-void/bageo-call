@@ -28,7 +28,7 @@
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/stall.svg" width="56" height="56" alt=""><br>
       <strong>사기 전화 붙잡기</strong><br>
-      영업 전화와 사기 전화를 알아채고, 질문이 끝없는 느긋한 손님인 척하며 최대 30분까지 붙잡아 둡니다.
+      영업 전화와 사기 전화를 알아채고, 질문이 끝없는 느긋한 손님인 척하며 최대 6시간까지 붙잡아 둡니다.
     </td>
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/errand.svg" width="56" height="56" alt=""><br>
@@ -110,7 +110,7 @@
 
 > <strong>Bageo</strong>: 수수료는 어떻게 계산합니까? 매달 얼마씩 내야 합니까?
 
-<strong>내가 받는 내용:</strong> 개인 정보는 하나도 넘기지 않고, 질문은 계속 이어집니다. Bageo는 이런 상대를 최대 30분까지 붙잡아 둘 수 있습니다.
+<strong>내가 받는 내용:</strong> 개인 정보는 하나도 넘기지 않고, 질문은 계속 이어집니다. Bageo는 이런 상대를 최대 6시간까지 붙잡아 둘 수 있습니다.
 
 </details>
 </details>
@@ -150,7 +150,7 @@
   <img src="docs/images/scene-stall.en.svg" width="760" alt="대출 영업 전화. 상대가 저금리 대출 사전 승인을 받았다고 하자, AI는 이자가 월 단위인지 연 단위인지 묻습니다. 상대가 신분증 번호를 요구해도 AI는 대답하지 않고 질문을 더 합니다. 27분 뒤 상대가 끊으려 하자 AI가 말합니다. 잠깐만요, 하나만 더 여쭤볼게요. 결과: 27분 붙잡음, 개인 정보는 하나도 주지 않음, 녹음과 요약 저장.">
 </p>
 
-영업이나 사기 전화가 분명해지면, AI는 관심이 많고 느긋하며 쉽게 딴생각을 하는 손님으로 바뀝니다. 세세한 것까지 묻고, 숫자는 잘못 알아들은 척하며, 진짜 정보는 절대 주지 않은 채 최대 30분까지 붙잡아 둡니다. 녹음, 대화 기록, 짧은 요약은 나에게 도착합니다. 정상적인 전화는 건드리지 않습니다. 카드 결제를 확인하는 은행, 병원, 택배 기사, 가족이 그렇습니다. '통화 길게 끌기'는 기본으로 켜져 있고, 스위치 하나로 끌 수 있습니다. [선별 방식 자세히 보기](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
+영업이나 사기 전화가 분명해지면, AI는 관심이 많고 느긋하며 쉽게 딴생각을 하는 손님으로 바뀝니다. 세세한 것까지 묻고, 숫자는 잘못 알아들은 척하며, 진짜 정보는 절대 주지 않은 채 최대 6시간(기본 30분)까지 붙잡아 둡니다. 녹음, 대화 기록, 짧은 요약은 나에게 도착합니다. 정상적인 전화는 건드리지 않습니다. 카드 결제를 확인하는 은행, 병원, 택배 기사, 가족이 그렇습니다. '통화 길게 끌기'는 기본으로 켜져 있고, 스위치 하나로 끌 수 있습니다. [선별 방식 자세히 보기](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
 
 ## 전화하기 귀찮다면 한 줄만 적으세요.
 
@@ -352,6 +352,6 @@ Gemini 키가 필요합니다. 요약은 Ollama를 통한 로컬 모델로 돌�
 - **오픈소스 커뮤니티 라이선스:** [GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)](LICENSE)이며, [LICENSING.md](LICENSING.md)의 제7조 추가 조건이 붙습니다. 개인, 학술, 오픈소스 용도로는 무료입니다. Bageo를 수정하여 다른 사람이 네트워크나 전화 회선을 통해 이용하게 하려면, 그에 해당하는 전체 소스 코드를 `AGPL-3.0-only`로 공개해야 합니다.
 - **상용 라이선스 취득:** 사업자, 기업, SaaS·콜센터 사업자, 하드웨어 제조사가 `AGPL-3.0-only`에 따른 소스 코드 공개 없이 Bageo를 배포, 내장 또는 호스팅하려는 경우, 별도의 서면 독점(proprietary) 라이선스를 취득할 수 있습니다. [**상용 라이선스 약관**](COMMERCIAL_LICENSE.md)을 참조하시기 바랍니다.
 
-**면책 및 현지 법률:** Bageo는 직접 설치해서 쓰는 소프트웨어이며, 어떠한 보증도 없이 “있는 그대로(AS IS)” 제공됩니다. 작성자는 서비스를 운영하지 않으며 사용자 데이터를 받지 않습니다. 이를 설치해 운영하는 사람은 통화 녹음, AI 사실 고지, 자동 발신에 관한 현지 법률을 준수할 책임과, 기기 root 화 및 통신사·API 요금에 대한 책임을 집니다. 사용하기 전에 [**LEGAL.md**](LEGAL.md), [개인정보, 안전, 법률](docs/en/PRIVACY_AND_LEGAL.md), [v1.0 AI 지원 내부 검토 노트](AUDIT_REPORT.md)(`gemini-4-carbon`, 제3자 감사가 아님)를 읽어 보시기 바랍니다. 서드파티 고지(OpenCC `Apache-2.0` 사전 포함)는 [NOTICE.md](NOTICE.md)에 있습니다. Google LLC와는 제휴 관계가 없습니다. Pixel, Android, Gemini는 Google LLC의 상표입니다.
+**면책 및 현지 법률:** Bageo는 직접 설치해서 쓰는 소프트웨어이며, 어떠한 보증도 없이 “있는 그대로(AS IS)” 제공됩니다. 작성자는 서비스를 운영하지 않으며 사용자 데이터를 받지 않습니다. 이를 설치해 운영하는 사람은 통화 녹음, AI 사실 고지, 자동 발신에 관한 현지 법률을 준수할 책임과, 기기 root 화 및 통신사·API 요금에 대한 책임을 집니다. 사용하기 전에 [**LEGAL.md**](LEGAL.md), [개인정보, 안전, 법률](docs/en/PRIVACY_AND_LEGAL.md), [v1.0 AI 지원 내부 검토 노트](AUDIT_REPORT.md)(`gemini-4-carbon`, 제3자 감사가 아님)를 읽어 보시기 바랍니다. 서드파티 고지(OpenCC `Apache-2.0` 사전 포함)는 [NOTICE.md](NOTICE.md)에 있습니다. Bageo가 데이터 팩을 읽을 때 쓰는 [cretula](https://github.com/cretula/cretula)는 같은 작성자의 또 다른 독립 프로젝트이며, 자체 라이선스가 있고 Bageo에 포함되지 않습니다. Google LLC와는 제휴 관계가 없습니다. Pixel, Android, Gemini는 Google LLC의 상표입니다.
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
