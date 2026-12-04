@@ -1259,6 +1259,7 @@
     "ippair_docker": "Saisissez l’IP de la machine Docker",
     "ippair_need_password": "Pour obtenir un code d’association depuis un autre appareil, définissez d’abord un mot de passe pour la console, ou ouvrez la console sur l’ordinateur où tourne Bageo.",
     "err_phone_wifi_off": "Activez d’abord « Connecter aussi les téléphones en Wi-Fi ».",
+    "err_tls_unavailable": "L’association par code est indisponible : Bageo n’a pas pu préparer la connexion chiffrée pour les téléphones. Redémarrez Bageo et, si cela se reproduit, consultez son journal.",
     "f_home_country": "Région",
     "f_home_country_h": "L'IA suit la façon de parler et les habitudes de cette région. Automatique : d'après le numéro du téléphone.",
     "hc_auto": "D'après le numéro du téléphone",

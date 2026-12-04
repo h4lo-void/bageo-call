@@ -130,8 +130,9 @@ the phone's connection).
   open. The host port can be another number (for example `9000:8787`): then
   type the address with that port (`192.168.1.20:9000`). The phone and the
   Docker host must be on the same network. More in
-  [Phone setup → Wi-Fi](PHONE.md#wi-fi). Connecting to
-  `ws://<host>:8787/ws?token=<DEVICE_TOKEN>` by hand still works too.
+  [Phone setup → Wi-Fi](PHONE.md#wi-fi). Pairing with a code keeps the
+  connection encrypted; typing `ws://…?token=<DEVICE_TOKEN>` by hand is
+  refused (see `PHONE_WIFI_ALLOW_PLAIN` in [Settings](SETTINGS.md) and its risk).
 - Set `PUBLIC_URL` in `.env` (for example `http://192.168.1.20:8787`) so the
   links in notifications open. `bageo.local` does not work inside a container.
 - The comments in `docker-compose.yml` cover the time zone.

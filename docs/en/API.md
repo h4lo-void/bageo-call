@@ -840,7 +840,7 @@ Details:
 | `DELETE /calls/api/devices/{serial}` | Removes an offline phone from the phone list, saved device labels and recorded SIMs while keeping past call records: `{ok, serial}`. HTTP 409 `device_online` / `device_in_call` if the phone is connected or in a call. |
 | `PUT /calls/api/devices/{serial}/sim-number` | Body `{"sub_id": <int>, "number": "..."}`. Saves (or clears when empty) the phone number for a SIM on that phone so calls and AI errands show and pick by number: `{ok, serial, sims}`. |
 | `POST /calls/api/phone-pairing/renew` | Rotates the Wi-Fi pairing key (`phone-pairing.key`) and disconnects Wi-Fi-paired phones so each must plug in via USB once more to get the new key: `{ok: true}` (or HTTP 500 `save_failed`). The key is never returned. |
-| `POST /calls/api/phone-pairing/code` | Body `{}` (JSON). Makes a 6-digit pairing code, good for 10 minutes, so a phone can pair by IP address and code without USB; a new code replaces the one before: `{ok, code, expires_in, port, lan_ips, in_container}`. With no console password set, only the computer Bageo runs on may ask (HTTP 403 `need_password`); HTTP 409 `phone_wifi_off` when *Phones can also connect over Wi-Fi* is off. |
+| `POST /calls/api/phone-pairing/code` | Body `{}` (JSON). Makes a 6-digit pairing code, good for 10 minutes, so a phone can pair by IP address and code without USB; a new code replaces the one before: `{ok, code, expires_in, port, lan_ips, in_container}`. With no console password set, only the computer Bageo runs on may ask (HTTP 403 `need_password`); HTTP 409 `phone_wifi_off` when *Phones can also connect over Wi-Fi* is off; HTTP 503 `tls_unavailable` (no code is made) when Bageo could not make the certificate phones pair over. |
 | `POST /api/phone-pairing/claim` | Not under `/calls/api/` and without a password: the code is the proof. Over HTTPS only, body `{"cnonce": "...", "code_mac": "..."}` (JSON; the code bound to the certificate, see `wifi_tls.rs`). Answers once `{ok: true, token, path: "/ws", link_key, tls_pin, wss, proof}` (and `ws_port` on the Wi-Fi entry port): `token` is the pairing key the phone then opens `wss://…/ws?token=<key>&pin=<sha256>` with, `link_key` the key of the link check. The plain `{"code": "123456"}` of older apps, or a request without TLS, gets `old_app` (HTTP 410). Errors carry a `code`: `bad_request`, `tls_unavailable` (HTTP 503; Bageo could not make its certificate, see the log), `phone_wifi_off`, `no_code` (none in use, expired or already used), `wrong_code`, `too_many_tries` (HTTP 429; wrong codes are counted per source, so wait a minute; after many wrong codes only the sources that guessed wrong are held back, and the code is not voided). |
 | `GET /health` | A large flat JSON object for troubleshooting: version, language, what is configured, connected phones, calls in progress; no keys or tokens. The full JSON needs the console password; with none set, only the computer Bageo runs on gets it, and everyone else gets a short version (see the last point below the table). Details are below the table. |
 | `GET /calls/api/health` | The same full JSON as `/health`, for the console. Like the other `/calls/api/` routes: HTTP 401 without the password when one is set, open when none is set. |
@@ -890,8 +890,10 @@ frames in both directions (the phone sends 60 ms frames).
 A connection from the computer itself (the USB tunnel) is accepted without a
 token. Wireless connections use `PHONE_WIFI_PORT` (default `8788`, serving
 `/ws` only) with the `phone-pairing.key` pushed over USB or `DEVICE_TOKEN`, or
-the main port with `?token=<DEVICE_TOKEN>` when set. The pairing key is taken
-over TLS (`wss://`) only, unless `PHONE_WIFI_ALLOW_PLAIN=true`.
+the main port with `?token=<DEVICE_TOKEN>` when set, or the pairing key from a
+pairing code (`POST /api/phone-pairing/claim`, the way for Docker). The pairing
+key, and `DEVICE_TOKEN` from anywhere but the computer itself, are taken over
+TLS (`wss://`) only (HTTP 403 otherwise), unless `PHONE_WIFI_ALLOW_PLAIN=true`.
 
 **Link check.** Coming from the computer itself no longer makes a phone
 trusted. The app sends `x-bageo-link: 1` and `x-bageo-link-cnonce` (32 random

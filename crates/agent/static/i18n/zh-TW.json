@@ -1259,6 +1259,7 @@
     "ippair_docker": "輸入 Docker 主機的 IP",
     "ippair_need_password": "要從其他裝置產生配對碼，請先設定控制台密碼，或在執行 Bageo 的電腦上打開控制台。",
     "err_phone_wifi_off": "請先打開「手機也能用 Wi-Fi 連」。",
+    "err_tls_unavailable": "目前無法用配對碼配對：Bageo 建立不了手機用的加密連線。請重新啟動 Bageo，再發生的話請看它的記錄。",
     "f_home_country": "地區",
     "f_home_country_h": "AI 照當地的說話方式和生活習慣接電話。自動：依手機門號判斷。",
     "hc_auto": "依門號自動判斷",

@@ -1259,6 +1259,7 @@
     "ippair_docker": "Enter the IP of the Docker host",
     "ippair_need_password": "To get a pairing code from another device, set a console password first, or open the console on the computer that runs Bageo.",
     "err_phone_wifi_off": "Turn on \"Phones can also connect over Wi-Fi\" first.",
+    "err_tls_unavailable": "Pairing by code is unavailable: Bageo could not set up the encrypted connection for phones. Restart Bageo; if it happens again, check its log.",
     "f_home_country": "Region",
     "f_home_country_h": "The AI follows this region's way of speaking and everyday habits. Automatic: from the phone number.",
     "hc_auto": "Decide from the phone number",

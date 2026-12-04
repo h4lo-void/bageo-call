@@ -3383,13 +3383,17 @@ async fn phone_pairing_code(
 ) -> Response {
     let on = state.settings_store.snapshot().phone_wifi;
     let here = crate::lan::from_this_computer(&ext, &headers);
-    phone_pairing_code_with(&state.settings, &headers, &query, on, here, crate::phone_wifi::codes())
+    let tls_ready = crate::wifi_tls::current().is_some();
+    phone_pairing_code_with(&state.settings, &headers, &query, on, here, crate::phone_wifi::codes(), tls_ready)
 }
 
 /// `from_here`: the request comes from the computer Bageo runs on. Without a
 /// console password only that computer may get a code (a code is a way to the
 /// pairing key, so the open console of a container must not hand it to anyone
-/// on the network).
+/// on the network). `tls_ready`: Bageo has the certificate the phone pairs
+/// over; without it no code is made (it could not be used) and the console
+/// shows why (`tls_unavailable`).
+#[allow(clippy::too_many_arguments)]
 fn phone_pairing_code_with(
     settings: &Settings,
     headers: &HeaderMap,
@@ -3397,6 +3401,7 @@ fn phone_pairing_code_with(
     phone_wifi_on: bool,
     from_here: bool,
     codes: &crate::phone_wifi::PairCodes,
+    tls_ready: bool,
 ) -> Response {
     if !token_ok(settings, headers, query) {
         return unauthorized();
@@ -3414,6 +3419,13 @@ fn phone_pairing_code_with(
     }
     if !phone_wifi_on {
         return api_error(StatusCode::CONFLICT, "phone_wifi_off", "phones over Wi-Fi are turned off");
+    }
+    if !tls_ready {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "tls_unavailable",
+            "Bageo has no TLS certificate for phones; see its log",
+        );
     }
     let code = codes.issue(std::time::Instant::now());
     let in_container = crate::settings_store::in_container();
@@ -6870,26 +6882,32 @@ pub(crate) mod tests {
         let mut locked = state.settings.clone();
         locked.calls_ui_token = "pair-code-pw".into();
         let none = TokenQuery { token: None };
-        let res = phone_pairing_code_with(&locked, &json_headers, &none, true, false, &codes);
+        let res = phone_pairing_code_with(&locked, &json_headers, &none, true, false, &codes, true);
         assert_eq!(res.status().as_u16(), 401, "not signed in");
         let wrong = TokenQuery { token: Some("nope".into()) };
-        assert_eq!(phone_pairing_code_with(&locked, &json_headers, &wrong, true, false, &codes).status().as_u16(), 401);
+        assert_eq!(phone_pairing_code_with(&locked, &json_headers, &wrong, true, false, &codes, true).status().as_u16(), 401);
         let right = TokenQuery { token: Some("pair-code-pw".into()) };
-        assert_eq!(phone_pairing_code_with(&locked, &HeaderMap::new(), &right, true, false, &codes).status().as_u16(), 400, "no JSON header");
-        let off = phone_pairing_code_with(&locked, &json_headers, &right, false, false, &codes);
+        assert_eq!(phone_pairing_code_with(&locked, &HeaderMap::new(), &right, true, false, &codes, true).status().as_u16(), 400, "no JSON header");
+        let off = phone_pairing_code_with(&locked, &json_headers, &right, false, false, &codes, true);
         assert_eq!(off.status().as_u16(), 409, "phones over Wi-Fi turned off");
+        // No certificate for the encrypted phone connection: no code, and the console says why.
+        let no_tls = phone_pairing_code_with(&locked, &json_headers, &right, true, false, &codes, false);
+        assert_eq!(no_tls.status().as_u16(), 503);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(no_tls.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["code"], "tls_unavailable");
+        assert_eq!(codes.claim("000000", std::time::Instant::now()), Err(crate::phone_wifi::ClaimError::NoCode), "no code was made");
 
         // No console password: only the computer Bageo runs on gets a code.
         let mut open = state.settings.clone();
         open.calls_ui_token = String::new();
-        let other = phone_pairing_code_with(&open, &json_headers, &none, true, false, &codes);
+        let other = phone_pairing_code_with(&open, &json_headers, &none, true, false, &codes, true);
         assert_eq!(other.status().as_u16(), 403, "another device, no password");
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(other.into_body(), 4096).await.unwrap()).unwrap();
         assert_eq!(body["code"], "need_password");
-        assert_eq!(phone_pairing_code_with(&open, &json_headers, &none, true, true, &codes).status().as_u16(), 200, "this computer, no password");
+        assert_eq!(phone_pairing_code_with(&open, &json_headers, &none, true, true, &codes, true).status().as_u16(), 200, "this computer, no password");
 
         // With a password, another device that signed in gets one.
-        let res = phone_pairing_code_with(&locked, &json_headers, &right, true, false, &codes);
+        let res = phone_pairing_code_with(&locked, &json_headers, &right, true, false, &codes, true);
         assert_eq!(res.status().as_u16(), 200);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4096).await.unwrap()).unwrap();
         let code = body["code"].as_str().unwrap().to_string();

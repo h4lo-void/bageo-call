@@ -1259,6 +1259,7 @@
     "ippair_docker": "Digite o IP do host do Docker",
     "ippair_need_password": "Para gerar um código de pareamento em outro dispositivo, defina antes uma senha para o console ou abra o console no computador onde o Bageo está rodando.",
     "err_phone_wifi_off": "Primeiro ative “Conectar celulares também por Wi-Fi”.",
+    "err_tls_unavailable": "Não dá para parear por código agora: o Bageo não conseguiu preparar a conexão criptografada para celulares. Reinicie o Bageo e, se acontecer de novo, veja o registro dele.",
     "f_home_country": "Região",
     "f_home_country_h": "A IA segue o jeito de falar e os costumes dessa região. Automático: pelo número do telefone.",
     "hc_auto": "Pelo número do telefone",

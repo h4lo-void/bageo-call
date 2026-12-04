@@ -3251,6 +3251,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "err_tls_unavailable": {
+    "where": "an error the console shows when \"Get a pairing code\" is clicked but Bageo has no certificate for the encrypted phone connection. English: Pairing by code is unavailable: Bageo could not set up the encrypted connection for phones. Restart Bageo; if it happens again, check its log.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "err_preview_failed": {
     "where": "an error the console shows. English: The sample could not be made. Check the Gemini API key and try again.",
     "who": "the owner",

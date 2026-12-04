@@ -22,9 +22,11 @@ phone module together.
   devices until you set a console password (in the console or via
   `CALLS_UI_TOKEN`); phones paired once over USB connect over Wi-Fi on
   `PHONE_WIFI_PORT` (`8788`) using `wss://` with SHA-256 leaf-certificate
-  pinning and a pairing key (`PHONE_WIFI_TLS_ONLY=true` disables the legacy
-  `ws://` fallback), and IP pairing trades the 6-digit code over `https://`
-  using a channel-bound HMAC.
+  pinning and a pairing key, and IP pairing (the way for Docker) trades the
+  6-digit code over `https://` using a channel-bound HMAC. The pairing key and
+  `DEVICE_TOKEN` from other devices are refused over unencrypted `ws://`;
+  `PHONE_WIFI_ALLOW_PLAIN=true` allows it again, at the risk that anyone on the
+  network can read them.
 - Set `AGENT_HOST=127.0.0.1` to listen on this computer only. When you set
   `AGENT_HOST=0.0.0.0`, always set both `CALLS_UI_TOKEN` (web console and API)
   and `DEVICE_TOKEN` (phones over Wi-Fi).

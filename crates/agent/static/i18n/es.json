@@ -1259,6 +1259,7 @@
     "ippair_docker": "Introduce la IP del equipo con Docker",
     "ippair_need_password": "Para obtener un código de emparejamiento desde otro dispositivo, primero pon una contraseña a la consola o abre la consola en el ordenador donde funciona Bageo.",
     "err_phone_wifi_off": "Primero activa «Conectar teléfonos también por Wi-Fi».",
+    "err_tls_unavailable": "Ahora no se puede emparejar con código: Bageo no pudo preparar la conexión cifrada para teléfonos. Reinicia Bageo y, si vuelve a pasar, revisa su registro.",
     "f_home_country": "Región",
     "f_home_country_h": "La IA sigue la forma de hablar y las costumbres de esa región. Automático: según el número del teléfono.",
     "hc_auto": "Según el número del teléfono",

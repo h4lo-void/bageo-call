@@ -1259,6 +1259,7 @@
     "ippair_docker": "Gib die IP des Docker-Hosts ein",
     "ippair_need_password": "Um von einem anderen Gerät einen Kopplungscode zu holen, lege zuerst ein Passwort für die Konsole fest oder öffne die Konsole auf dem Computer, auf dem Bageo läuft.",
     "err_phone_wifi_off": "Schalte zuerst „Telefone auch per WLAN verbinden“ ein.",
+    "err_tls_unavailable": "Koppeln per Code geht gerade nicht: Bageo konnte die verschlüsselte Verbindung für Telefone nicht einrichten. Starte Bageo neu und sieh ins Protokoll, falls es wieder passiert.",
     "f_home_country": "Region",
     "f_home_country_h": "Die KI folgt der Sprechweise und den Gewohnheiten dieser Region. Automatisch: nach der Rufnummer.",
     "hc_auto": "Nach der Rufnummer",

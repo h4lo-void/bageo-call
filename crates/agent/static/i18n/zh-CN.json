@@ -1259,6 +1259,7 @@
     "ippair_docker": "输入 Docker 主机的 IP",
     "ippair_need_password": "要从其他设备生成配对码，请先设置控制台密码，或在运行 Bageo 的电脑上打开控制台。",
     "err_phone_wifi_off": "请先打开“手机也能用 Wi-Fi 连接”。",
+    "err_tls_unavailable": "目前无法用配对码配对：Bageo 建立不了手机用的加密连接。请重启 Bageo，再出现的话请查看它的日志。",
     "f_home_country": "地区",
     "f_home_country_h": "AI 按当地的说话方式和生活习惯接电话。自动：按手机号码判断。",
     "hc_auto": "按号码自动判断",
