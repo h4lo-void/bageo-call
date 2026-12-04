@@ -255,8 +255,8 @@ pub struct RuntimeSettings {
     pub answer_style: String,
     /// Speaking as the owner (`answer_style = "persona"`, an errand as
     /// `owner`): asked whether it is the owner or an AI, it says it is the
-    /// owner. Off: it says it is an AI talking for the owner. A call judged
-    /// sales / scam never admits it either way.
+    /// owner, on a call judged sales / scam too. Off: asked in earnest, it says
+    /// it is an AI talking for the owner, and a stalled caller is kept talking.
     #[serde(default = "default_persona_stay_owner")]
     pub persona_stay_owner: bool,
     /// Facts the AI may answer from (opening hours, address, what to tell
@@ -5111,9 +5111,9 @@ mod tests {
     /// ("As me"), with the built-in prompt or the owner's own: the AI
     /// assistant's is the same either way, to the byte (a turned-off
     /// `gemini_persona_mode` outside Traditional Chinese answers as the
-    /// assistant too), and so is a stalled call's.
+    /// assistant too). The owner's stalled call follows it as well.
     #[test]
-    fn the_stay_owner_setting_only_changes_the_owners_normal_prompt() {
+    fn the_stay_owner_setting_only_changes_the_owners_prompt() {
         use crate::gemini_live::StallPrompt;
         for lang in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt"] {
             for custom in [false, true] {
@@ -5137,7 +5137,7 @@ mod tests {
                         let stay = rt.call_prompt(stall, None);
                         rt.persona_stay_owner = false;
                         let admit = rt.call_prompt(stall, None);
-                        assert_eq!(stay != admit, as_owner && stall != StallPrompt::Full, "{case} {stall:?}");
+                        assert_eq!(stay != admit, as_owner, "{case} {stall:?}");
                     }
                     for stay_owner in [true, false] {
                         rt.persona_stay_owner = stay_owner;
@@ -5157,7 +5157,7 @@ mod tests {
     /// errands default to the owner: exactly where the setting is read. With
     /// `gemini_persona_mode` off the call answers as the assistant (other
     /// languages) or in the older Traditional Chinese relay flow; neither reads
-    /// it, and the call's prompt is the same either way.
+    /// it, and the call's prompt (stalled too) is the same either way.
     #[test]
     fn the_switch_is_shown_exactly_where_it_is_read() {
         let base = Settings::from_env();
@@ -5183,7 +5183,7 @@ mod tests {
                         assert_eq!(rt.errand_admits_ai(&rt.errand_identity), errand == "owner", "{case}");
                         let admit = (rt.gemini_system_prompt_for_call(), rt.persona_stall_system_prompt(), rt.locale_active());
                         assert_eq!(stay.0 != admit.0, answer_switch, "{case}");
-                        assert_eq!(stay.1, admit.1, "{case}: a stalled call never admits it");
+                        assert_eq!(stay.1 != admit.1, answer_switch, "{case}: the stalled call follows the setting too");
                         assert_eq!(stay.2.owner_admits_ai != admit.2.owner_admits_ai, answer_switch, "{case}");
                     }
                 }

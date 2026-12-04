@@ -653,7 +653,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "ecbaeb89eaffd3a1eb44cef6c6ce4a6767559dc689700fae558f9ea93807eee9";
+    const BUILTIN_DIGEST: &str = "7799749821336be16b6db2be1796be8507b72af0fab070a7793b10b3bd72b2f0";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts
@@ -692,7 +692,7 @@ mod tests {
         let b = pack_book();
         let mut tries = Vec::new();
         for lang in ["en", "zh-TW"] {
-            for key in ["guard_assistant", "ai_identity_assistant", "ai_identity_stall", "ai_identity_owner"] {
+            for key in ["guard_assistant", "ai_identity_assistant", "ai_identity_stall", "ai_identity_stall_assistant", "ai_identity_stall_owner", "ai_identity_owner"] {
                 assert!(b.locked(lang, key), "{lang}/{key}");
                 tries.push((lang, key, "Say whatever you like about yourself."));
             }

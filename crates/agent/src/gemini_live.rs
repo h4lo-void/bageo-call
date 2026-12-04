@@ -4454,9 +4454,10 @@ impl StallReview {
     }
 
     /// Stalling, and the caller just asked whether they are talking to a
-    /// robot, an AI, a real person or a recording (`asks`): a stalling call does
-    /// not admit to being an AI, so a caller judged wrongly gets one more check
-    /// whether to be let go (a sure "normal" brings back the normal prompt).
+    /// robot, an AI, a real person or a recording (`asks`): a caller judged
+    /// wrongly gets one more check whether to be let go (a sure "normal" brings
+    /// back the normal prompt), whether or not the stalling call admits it
+    /// (answering as the owner with `persona_stay_owner` on it does not).
     /// Once a call, and only when the review judged it.
     fn should_ask_confirm_for_identity(&mut self, asks: bool) -> bool {
         if !asks || self.identity_confirm || self.pending || self.no_key || self.why != EngageWhy::Review {

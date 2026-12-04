@@ -675,7 +675,8 @@ fn has_word(text: &str, word: &str) -> bool {
 /// The caller's turn asks (or says) something about talking to a robot, an AI,
 /// a real person or a recording, in any of the languages Bageo speaks. While
 /// stalling, that gets the call one more check whether it was judged wrongly
-/// (the stalling prompt does not admit to being an AI).
+/// (as the owner with `persona_stay_owner` on, the stalling prompt does not
+/// admit to being an AI).
 pub(crate) fn asks_if_ai(text: &str) -> bool {
     let t = text.to_lowercase();
     AI_ACRONYMS.iter().any(|w| has_word(text, w))
