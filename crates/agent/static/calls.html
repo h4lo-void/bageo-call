@@ -2834,6 +2834,15 @@ function tickLiveClock() {
   const c = live.calls[0];
   const started = c ? new Date(c.started_at).getTime() : NaN;
   $("liveClock").textContent = live.count === 1 && !isNaN(started) ? fmtElapsed(Date.now() - started) : "";
+  document.querySelectorAll(".live-dur").forEach((el) => { el.textContent = liveDurText(el.dataset.start); });
+}
+function liveDurText(iso) {
+  const s = new Date(iso).getTime();
+  return isNaN(s) ? "" : fmtDur(Math.floor(Math.max(0, Date.now() - s) / 1000) * 1000);
+}
+function liveDurEl(c) {
+  const txt = c.status === "active" ? liveDurText(c.started_at) : "";
+  return txt ? h("span", { class: "live-dur", dataset: { start: c.started_at }, text: txt }) : null;
 }
 $("liveBanner").addEventListener("click", () => { if (live.calls[0]) setHash("call=" + live.calls[0].id); });
 function renderStatsExtras() {
@@ -3086,7 +3095,7 @@ function callRow(c) {
       gist ? h("div", { class: "gist", text: gist }) : null),
     h("span", { class: "when" },
       h("span", { text: fmtWhen(c.started_at) }),
-      liveNow ? null : c.duration_ms ? h("span", { text: fmtDur(c.duration_ms) }) : null,
+      liveNow ? liveDurEl(c) : c.duration_ms ? h("span", { text: fmtDur(c.duration_ms) }) : null,
       acts.childElementCount ? acts : null));
 }
 function renderCalls() {
@@ -3360,6 +3369,7 @@ function renderDetail() {
   meta.append(h("span", { class: "tag " + k.tag, text: t(k.label) }));
   meta.append(h("span", { text: fmtFull(c.started_at) }));
   if (!isLive(c) && c.duration_ms) meta.append(h("span", {}, "· ", fmtDur(c.duration_ms)));
+  else if (liveDurEl(c)) meta.append(h("span", {}, "· ", liveDurEl(c)));
   const detailLine = phoneLineLabel(c.serial, c.sim_sub_id, c.sim_country);
   if (detailLine) meta.append(h("span", {}, "· ", detailLine));
 
