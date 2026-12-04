@@ -3785,7 +3785,7 @@ async fn stream_audio(store: &CallStore, rel: &str, headers: &HeaderMap, downloa
     let open_failed = || api_error(StatusCode::NOT_FOUND, "open_failed", "open failed");
     let flac = rel.ends_with(".flac");
     if flac && download {
-        return flac_as_wav(path).await.unwrap_or_else(open_failed);
+        return flac_as_wav(path, headers).await.unwrap_or_else(open_failed);
     }
     let Ok(meta) = tokio::fs::metadata(&path).await else {
         return open_failed();
@@ -3851,7 +3851,9 @@ fn file_pieces(
 }
 
 /// A FLAC recording as a WAV file, decoded a frame at a time on a blocking thread.
-async fn flac_as_wav(path: std::path::PathBuf) -> Option<Response> {
+/// A range request gets just that part: decoding starts at the seek point before
+/// it (10 s at most), so a download fetched a piece at a time stays quick.
+async fn flac_as_wav(path: std::path::PathBuf, headers: &HeaderMap) -> Option<Response> {
     let mut reader = tokio::task::spawn_blocking(move || {
         let f = std::fs::File::open(&path).ok()?;
         crate::flac::Reader::new(std::io::BufReader::with_capacity(AUDIO_CHUNK, f)).ok()
@@ -3860,37 +3862,72 @@ async fn flac_as_wav(path: std::path::PathBuf) -> Option<Response> {
     .ok()??;
     let info = reader.info();
     let data_len = info.samples.checked_mul(2).filter(|n| *n <= u64::from(u32::MAX) - 36)?;
+    let len = 44 + data_len;
+    let base = Response::builder()
+        .header(header::CONTENT_TYPE, "audio/wav")
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, "private, max-age=300");
+    let (status, s, e, base) = match parse_range(headers, len) {
+        Some((s, e)) => (
+            StatusCode::PARTIAL_CONTENT,
+            s,
+            e,
+            base.header(header::CONTENT_RANGE, format!("bytes {s}-{e}/{len}")),
+        ),
+        None if headers.contains_key(header::RANGE) => {
+            return base
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                .body(Body::empty())
+                .ok();
+        }
+        None => (StatusCode::OK, 0, len - 1, base),
+    };
     let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<bytes::Bytes>>(4);
     tokio::task::spawn_blocking(move || {
+        let send = |piece: Vec<u8>| tx.blocking_send(Ok(bytes::Bytes::from(piece))).is_ok();
+        let stop = e + 1;
         let mut out = Vec::with_capacity(AUDIO_CHUNK + 16 * 1024);
-        out.extend_from_slice(&crate::calls::wav_header(data_len as u32, info.sample_rate, 1));
-        let mut pcm = 0u64;
-        loop {
-            let before = out.len();
-            match reader.next_frame(&mut out) {
-                Ok(true) => pcm += (out.len() - before) as u64,
+        if s < 44 {
+            let header = crate::calls::wav_header(data_len as u32, info.sample_rate, 1);
+            out.extend_from_slice(&header[s as usize..stop.min(44) as usize]);
+        }
+        // `pos`: where the next decoded sample goes in the WAV file.
+        let mut pos = 44 + 2 * match reader.seek_to(s.saturating_sub(44) / 2) {
+            Ok(at) => at,
+            Err(err) => {
+                let _ = tx.blocking_send(Err(std::io::Error::other(err.to_string())));
+                return;
+            }
+        };
+        let mut frame = Vec::with_capacity(16 * 1024);
+        while pos < stop {
+            frame.clear();
+            match reader.next_frame(&mut frame) {
+                Ok(true) => {}
                 Ok(false) => break,
-                Err(e) => {
-                    let _ = tx.blocking_send(Err(std::io::Error::other(e.to_string())));
+                Err(err) => {
+                    let _ = tx.blocking_send(Err(std::io::Error::other(err.to_string())));
                     return;
                 }
             }
-            if out.len() >= AUDIO_CHUNK && tx.blocking_send(Ok(bytes::Bytes::from(std::mem::take(&mut out)))).is_err() {
+            let end = pos + frame.len() as u64;
+            let (a, b) = (pos.max(s), end.min(stop));
+            if a < b {
+                out.extend_from_slice(&frame[(a - pos) as usize..(b - pos) as usize]);
+            }
+            pos = end;
+            if out.len() >= AUDIO_CHUNK && !send(std::mem::take(&mut out)) {
                 return;
             }
         }
-        // As long as the header said, whatever the file held.
-        out.resize(out.len() + data_len.saturating_sub(pcm) as usize, 0);
-        let _ = tx.blocking_send(Ok(bytes::Bytes::from(out)));
+        // As long as promised, whatever the file held.
+        let sent_to = pos.max(s.max(44).min(stop)).min(stop);
+        out.resize(out.len() + (stop - sent_to) as usize, 0);
+        send(out);
     });
     let body = Body::from_stream(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|x| (x, rx)) }));
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "audio/wav")
-        .header(header::CONTENT_LENGTH, (44 + data_len).to_string())
-        .header(header::CACHE_CONTROL, "private, max-age=300")
-        .body(body)
-        .ok()
+    base.status(status).header(header::CONTENT_LENGTH, (e - s + 1).to_string()).body(body).ok()
 }
 
 /// Public auth status endpoint so the web console knows whether a password is

@@ -541,6 +541,10 @@ pub struct Reader<R: Read> {
     info: Info,
     frame: Vec<u8>,
     left: u64,
+    /// Where the first frame starts (from the start of the file), and the seek
+    /// table's points (first sample, offset from that first frame).
+    audio_at: u64,
+    points: Vec<(u64, u64)>,
 }
 
 impl<R: Read> Reader<R> {
@@ -549,12 +553,23 @@ impl<R: Read> Reader<R> {
         input.read_exact(&mut magic).context("FLAC header")?;
         ensure!(is_flac(&magic), "not a FLAC file");
         let mut info = None;
+        let mut audio_at = 4u64;
+        let mut points = Vec::new();
         loop {
             let mut h = [0u8; 4];
             input.read_exact(&mut h).context("FLAC metadata")?;
             let len = u32::from_be_bytes([0, h[1], h[2], h[3]]) as usize;
             let mut body = vec![0u8; len];
             input.read_exact(&mut body).context("FLAC metadata block")?;
+            audio_at += 4 + len as u64;
+            if h[0] & 0x7F == 3 {
+                for p in body.chunks_exact(SEEKPOINT_LEN) {
+                    let sample = u64::from_be_bytes(p[..8].try_into()?);
+                    if sample != u64::MAX {
+                        points.push((sample, u64::from_be_bytes(p[8..16].try_into()?)));
+                    }
+                }
+            }
             if h[0] & 0x7F == 0 {
                 ensure!(len >= STREAMINFO_LEN, "short STREAMINFO");
                 let packed = u64::from_be_bytes(body[10..18].try_into()?);
@@ -572,7 +587,8 @@ impl<R: Read> Reader<R> {
         let info = info.context("FLAC without STREAMINFO")?;
         ensure!(info.channels == 1 && info.bits == 16, "only 16-bit mono FLAC is read");
         ensure!(info.sample_rate > 0, "FLAC without a sample rate");
-        Ok(Self { input, info, frame: Vec::new(), left: info.samples })
+        points.sort_unstable();
+        Ok(Self { input, info, frame: Vec::new(), left: info.samples, audio_at, points })
     }
 
     pub fn info(&self) -> Info {
@@ -600,6 +616,17 @@ impl<R: Read> Reader<R> {
         }
         self.left -= n as u64;
         Ok(true)
+    }
+}
+
+impl<R: Read + Seek> Reader<R> {
+    /// Go to the last seek point at or before `sample` (the start without one):
+    /// the next frame read starts at the sample returned.
+    pub fn seek_to(&mut self, sample: u64) -> Result<u64> {
+        let (at, off) = self.points.iter().rev().find(|(s, _)| *s <= sample).copied().unwrap_or((0, 0));
+        self.input.seek(SeekFrom::Start(self.audio_at + off))?;
+        self.left = self.info.samples.saturating_sub(at);
+        Ok(at)
     }
 }
 
@@ -870,6 +897,23 @@ mod tests {
         let pcm = test_pcm(16_000 * 95 + 77, 9);
         std::fs::write(format!("{out}.flac"), encode(&pcm, 16_000, pcm.len() as u64 / 2)).unwrap();
         std::fs::write(format!("{out}.pcm"), &pcm).unwrap();
+    }
+
+    #[test]
+    fn seeking_reads_on_from_the_samples_there() {
+        let pcm = test_pcm(16_000 * 35 + 11, 5);
+        let file = encode(&pcm, 16_000, pcm.len() as u64 / 2);
+        let mut r = Reader::new(Cursor::new(&file)).unwrap();
+        for want in [0u64, 1, 159_744, 160_000, 300_123, 560_010] {
+            let at = r.seek_to(want).unwrap();
+            assert!(at <= want && want - at < 40 * BLOCK as u64, "{want}: {at}");
+            let mut out = Vec::new();
+            while out.len() < (want - at + 1) as usize * 2 {
+                assert!(r.next_frame(&mut out).unwrap(), "{want}");
+            }
+            let s = at as usize * 2;
+            assert_eq!(&out[..], &pcm[s..s + out.len()], "{want}");
+        }
     }
 
     #[test]
