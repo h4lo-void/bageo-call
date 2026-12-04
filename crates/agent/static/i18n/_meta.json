@@ -1088,6 +1088,20 @@
     "who": "the owner",
     "placeholders": []
   },
+  "bk_warn_new_blacklist": {
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked. English: Contacts this file adds to the Blacklist: {n}. Their calls won't reach you.",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bk_warn_new_whitelist": {
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked. English: Contacts this file adds to the Whitelist: {n}. Restore only if you know them.",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
   "bk_warn_newer_version": {
     "where": "a label or sentence in the console. English: This backup comes from a newer Bageo. Some settings may not work here.",
     "who": "the owner",
@@ -1100,6 +1114,11 @@
   },
   "bk_warn_plain_settings_file": {
     "where": "a label or sentence in the console. English: This is a plain settings file, so only settings are restored.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_warn_trust": {
+    "where": "a warning in the console's restore dialog, shown when the Settings item is ticked. English: Who can be put through to you, and which callers hear notes meant only for contacts, will change to what this file says.",
     "who": "the owner",
     "placeholders": []
   },

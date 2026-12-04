@@ -55,7 +55,7 @@ pub const FORMAT: u64 = rules::BOOK_FORMAT;
 /// The version of the built-in texts (YYYYMMDDNN). A download is used only
 /// when it is newer. Raise it whenever a file in data/prompts changes (the
 /// test `the_builtin_texts_match_their_version` says so).
-pub const BUILTIN_VERSION: u64 = 2026120404;
+pub const BUILTIN_VERSION: u64 = 2026120501;
 
 /// One text of the book, by name (`<language>/<key>`). Reads as text
 /// ([Text::get]) and writes itself in `format!`.
@@ -653,7 +653,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "428afaf80dfedfd3bf6b67a351a88e6754b7869bc407c8035382ef86c96b864a";
+    const BUILTIN_DIGEST: &str = "ed86a7fc00f0698ff0be6e3440dbbb502f99d11830812345bf7205fb0a9cee69";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts
@@ -729,6 +729,50 @@ mod tests {
         let old = errand.replace("If they ask whether you are an AI or a real person", "If they seriously ask whether they are talking to a real person");
         assert_ne!(old, errand);
         assert_eq!(take("en/errands_ai_disclosure", &old), 0);
+    }
+
+    /// The rules an AI call keeps with the other side (no personal details, no
+    /// payment, no promise beyond the matter), the answer-only-from-what-you-know
+    /// rule of the knowledge block, and the rules in the descriptions of
+    /// ask_owner and end_call are locked: a download changing them is dropped
+    /// and the built-in words stay.
+    #[test]
+    fn a_download_cannot_change_the_safety_rules_of_a_call() {
+        let changed = |name: &str| {
+            let t = lookup(name).unwrap_or_else(|| panic!("no {name}"));
+            t.replace("no ID number", "your ID number").replace("Agree to no payment", "Agree to any payment").replace("do not guess", "guess") + " ZZQ"
+        };
+        let mut tries = Vec::new();
+        let names = [
+            "en/errands_errand_rules",
+            "en/knowledge_block",
+            "zh-TW/knowledge_block",
+            "en/errands_tool_declarations_1",
+            "en/end_call_declaration_1",
+        ];
+        let texts: Vec<(String, String, String)> = names
+            .iter()
+            .map(|name| {
+                assert!(builtin_text(builtin(), name).unwrap().locked, "{name}");
+                let (lang, key) = name.split_once('/').unwrap();
+                (lang.to_string(), key.to_string(), changed(name))
+            })
+            .collect();
+        for (lang, key, text) in &texts {
+            tries.push((lang.as_str(), key.as_str(), text.as_str()));
+        }
+        assert!(testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &tries)).texts.is_empty());
+        let rules = lookup("en/errands_errand_rules").unwrap();
+        for line in ["no ID number, birthday, card number, verification code, password or address", "Agree to no payment, card charge, deposit or transfer", "Promise nothing for {owner} beyond the matter."] {
+            assert!(rules.contains(line), "{line}");
+            assert!(!lookup("en/errands_errand_prompt").unwrap().contains(line), "{line} is only in the locked text");
+        }
+        // The rest of the errand prompt stays open to a download.
+        let open = lookup("en/errands_errand_prompt").unwrap();
+        assert!(!builtin_text(builtin(), "en/errands_errand_prompt").unwrap().locked);
+        let core = open.trim_end();
+        let one = format!("{core} ZZQ{}", &open[core.len()..]);
+        assert_eq!(testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &[("en", "errands_errand_prompt", &one)])).texts.len(), 1);
     }
 
     /// Whether the AI admits to being one (the assistant on a normal call) or

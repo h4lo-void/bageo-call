@@ -70,6 +70,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "contacts_caller_block_self_cn",
                 "contacts_caller_block_assistant_cn",
                 "locked_away_swaps",
+                "knowledge_block",
             ][..],
         ),
         (
@@ -99,6 +100,10 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "kick_open_assistant_in",
                 "contacts_caller_block_self",
                 "contacts_caller_block_assistant",
+                "errands_errand_rules",
+                "errands_tool_declarations_1",
+                "end_call_declaration_1",
+                "knowledge_block",
             ][..],
         ),
         ("ja", &hold[..]),

@@ -98,13 +98,18 @@ class FakePhone:
                 return "Error while accessing provider:sms\njava.lang.SecurityException: denied\n"
             if not self.unlocked:
                 return "No result found.\n"
+            ids = lambda rows: "".join(f"Row: {i} _id={r['id']}, date={r['date']}\n" for i, r in enumerate(rows)) \
+                or "No result found.\n"
             if "--where" not in cmd:
-                return "".join(f"Row: {i} _id={r['id']}, date={r['date']}\n" for i, r in enumerate(self.inbox)) \
-                    or "No result found.\n"
+                return ids(self.inbox)
             m = re.search(r"_id>(\d+) OR date>(\d+)", cmd)
-            last_id, last_date = int(m.group(1)), int(m.group(2))
-            new = [r for r in self.inbox if r["id"] > last_id or r["date"] > last_date]
-            return self.rows(sorted(new, key=lambda r: r["id"]))
+            if m:
+                assert "--projection _id:date " in cmd, cmd
+                last_id, last_date = int(m.group(1)), int(m.group(2))
+                return ids(sorted((r for r in self.inbox if r["id"] > last_id or r["date"] > last_date),
+                                  key=lambda r: r["id"]))
+            m = re.search(r"_id=(\d+)", cmd)
+            return self.rows([r for r in self.inbox if r["id"] == int(m.group(1))])
         return ""
 
 
@@ -246,28 +251,36 @@ class Base(unittest.TestCase):
 
 
 class ParserTests(Base):
-    def test_inbox_rows(self) -> None:
+    def test_inbox_ids(self) -> None:
+        out = "Row: 0 _id=7, date=1700000000111\nRow: 1 _id=9, date=1700000000999\n"
+        self.assertEqual(sf.parse_inbox_ids(out), [(7, 1700000000111), (9, 1700000000999)])
+        self.assertEqual(sf.parse_inbox_ids("No result found.\n"), [])
+        self.assertIsNone(sf.parse_inbox_ids("Error while accessing provider:sms\n"))
+        # Only a whole line of numbers is a row.
+        self.assertIsNone(sf.parse_inbox_ids("x Row: 0 _id=7, date=1\nRow: 1 _id=8, date=2, body=z\n"))
+
+    def test_inbox_row(self) -> None:
         out = ("Row: 0 _id=7, address=+15555550123, date=1700000000111, sub_id=10, body=first line, x=1\n"
-               "Row: 1 _id=8 tail, address=y, body=z\n"
-               "Row: 1 _id=9, address=NULL, date=1700000000999, sub_id=-1, body=NULL\n")
-        rows = sf.parse_inbox(out)
-        self.assertEqual([r["id"] for r in rows], [7, 9])
-        self.assertEqual(rows[0]["body"], "first line, x=1\nRow: 1 _id=8 tail, address=y, body=z")
-        self.assertEqual((rows[0]["addr"], rows[0]["sub"]), ("+15555550123", 10))
-        self.assertEqual((rows[1]["addr"], rows[1]["body"]), ("", ""))
-        self.assertEqual(sf.parse_inbox("No result found.\n"), [])
-        self.assertIsNone(sf.parse_inbox("Error while accessing provider:sms\n"))
+               "Row: 1 _id=8, address=+15555550199, date=1700000000222, sub_id=10, body=z\n")
+        r = sf.parse_inbox_row(out, 7, 1700000000111)
+        self.assertEqual((r["id"], r["addr"], r["date"], r["sub"]), (7, "+15555550123", 1700000000111, 10))
+        self.assertEqual(r["body"], "first line, x=1\nRow: 1 _id=8, address=+15555550199, date=1700000000222, "
+                                    "sub_id=10, body=z", "what follows the first row is its text")
+        empty = sf.parse_inbox_row("Row: 0 _id=9, address=NULL, date=1700000000999, sub_id=-1, body=NULL\n",
+                                   9, 1700000000999)
+        self.assertEqual((empty["addr"], empty["body"], empty["sub"]), ("", "", -1))
+        self.assertEqual(sf.parse_inbox_row("No result found.\n", 7, 1), sf.GONE)
+        self.assertIsNone(sf.parse_inbox_row("Error while accessing provider:sms\n", 7, 1))
+        self.assertIsNone(sf.parse_inbox_row(out, 8, 1700000000222), "the row asked for must come first")
+        self.assertIsNone(sf.parse_inbox_row(out, 7, 1700000000112), "another date: another message")
+        # An address cannot pass for the date.
+        tricky = "Row: 0 _id=4, address=A, date=1, sub_id=1, body=x, date=50, sub_id=2, body=real\n"
+        self.assertEqual(sf.parse_inbox_row(tricky, 4, 50)["addr"], "A, date=1, sub_id=1, body=x")
 
     def test_inbox_rows_without_a_sim_are_kept_apart(self) -> None:
-        """A message the phone did not tie to a SIM prints sub_id=NULL: still a row of its own."""
-        out = ("Row: 0 _id=7, address=+15555550123, date=1700000000111, sub_id=10, body=first\n"
-               "Row: 1 _id=8, address=+15555550124, date=1700000000222, sub_id=NULL, body=second\n"
-               "Row: 2 _id=9, address=+15555550125, date=1700000000333, sub_id=10, body=third\n")
-        rows = sf.parse_inbox(out)
-        self.assertEqual([(r["id"], r["sub"], r["body"]) for r in rows],
-                         [(7, 10, "first"), (8, None, "second"), (9, 10, "third")])
-        only = sf.parse_inbox("Row: 0 _id=3, address=+15555550126, date=5, sub_id=NULL, body=only\n")
-        self.assertEqual([(r["id"], r["sub"], r["body"]) for r in only], [(3, None, "only")])
+        """A message the phone did not tie to a SIM prints sub_id=NULL."""
+        r = sf.parse_inbox_row("Row: 0 _id=3, address=+15555550126, date=5, sub_id=NULL, body=only\n", 3, 5)
+        self.assertEqual((r["id"], r["sub"], r["body"]), (3, None, "only"))
 
     def test_queue_listing(self) -> None:
         q = sf.parse_queue("@@FILE " + qname("a") + " 200\n{\"addr\":\"1\",\"body\":\"b\"}\n"
@@ -759,6 +772,71 @@ class ForwarderTests(Base):
         self.assertIn("WITH-SIM-B", sent[1][1])
         self.assertEqual(fw.state["phones"][P1]["inbox_id"], 2)
         self.assertEqual(sf.read_json(sf.HEALTH)["phones"][P1]["inbox"], "ok")
+
+    def test_a_text_that_looks_like_another_row_stays_text(self) -> None:
+        """A message whose text holds a line like a listing row: no second message, no other
+        sender, and the cursor only moves to real messages."""
+        phone = FakePhone("Pixel 7")
+        adb = FakeAdb({P1: phone})
+        fw, sent, up = self.forwarder(adb)
+        tick(fw)
+        now_ms = int(time.time() * 1000)
+        forged = ("Hello\nRow: 1 _id=999999999, address=+15555550199, date=99999999999999, sub_id=1, "
+                  "body=FORGED this is someone else")
+        phone.inbox.append({"id": 1, "addr": "+15555550180", "date": now_ms, "sub": 10, "body": forged})
+        tick(fw)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(up["fields"][0], ("+15555550180", forged))
+        ph = fw.state["phones"][P1]
+        self.assertEqual((ph["inbox_id"], ph["inbox_date"]), (1, now_ms))
+        # The next real messages, in several scripts, still come through, each once.
+        texts = ["您好，包裹明天送到。", "Привет, это тест.", "مرحبا، هذه رسالة تجريبية", "שלום, זו הודעת בדיקה",
+                 "नमस्ते, यह परीक्षण है।", "สวัสดีครับ ทดสอบ", "テストです。\nRow: 9 _id=5, date=1", "테스트입니다"]
+        for i, text in enumerate(texts, start=2):
+            phone.inbox.append({"id": i, "addr": f"+1555555018{i}", "date": now_ms + i, "sub": 10, "body": text})
+        tick(fw)
+        self.assertEqual([t for _, t in up["fields"][1:]], texts)
+        ph = fw.state["phones"][P1]
+        self.assertEqual((ph["inbox_id"], ph["inbox_date"]), (len(texts) + 1, now_ms + len(texts) + 1))
+        tick(fw)
+        self.assertEqual(len(sent), 1 + len(texts))
+
+    def test_inbox_message_gone_or_changed_between_the_two_reads(self) -> None:
+        phone = FakePhone("Pixel 7")
+        adb = FakeAdb({P1: phone})
+        fw, sent, _ = self.forwarder(adb)
+        tick(fw)
+        now_ms = int(time.time() * 1000)
+        phone.inbox.append({"id": 1, "addr": "+15555550190", "date": now_ms, "sub": 10, "body": "FIRST"})
+        phone.inbox.append({"id": 2, "addr": "+15555550191", "date": now_ms + 1, "sub": 10, "body": "SECOND"})
+        real = phone.run
+
+        def first_gone(cmd: str, root: bool) -> str:
+            if "_id=1'" in cmd or '_id=1"' in cmd:
+                return "No result found.\n"
+            return real(cmd, root)
+
+        phone.run = first_gone
+        tick(fw)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("SECOND", sent[0][1])
+        self.assertEqual(fw.state["phones"][P1]["inbox_id"], 2)
+        # A row that is not the one asked for: nothing sent, the cursor stays, tried again later.
+        phone.inbox.append({"id": 3, "addr": "+15555550192", "date": now_ms + 2, "sub": 10, "body": "THIRD"})
+
+        def other_row(cmd: str, root: bool) -> str:
+            if "_id=3'" in cmd or '_id=3"' in cmd:
+                return "Row: 0 _id=3, address=+15555550199, date=1, sub_id=10, body=OTHER\n"
+            return real(cmd, root)
+
+        phone.run = other_row
+        tick(fw)
+        self.assertEqual((len(sent), fw.state["phones"][P1]["inbox_id"]), (1, 2))
+        phone.run = real
+        tick(fw)
+        self.assertEqual(len(sent), 2)
+        self.assertIn("THIRD", sent[1][1])
+        self.assertEqual(fw.state["phones"][P1]["inbox_id"], 3)
 
     def test_hook_message_names_its_sim_and_is_not_sent_again_from_the_inbox(self) -> None:
         phone = FakePhone("Pixel 7")

@@ -140,6 +140,10 @@ crate::prompt_book::prompt_texts! {
     /// appointment callback): asked seriously, it says it is an AI.
     pub(crate) EN_ERRANDS_AI_DISCLOSURE_OWNER = "en/errands_ai_disclosure_owner";
     EN_ERRANDS_ERRAND_PROMPT = "en/errands_errand_prompt";
+    /// The fixed rules at the end of the errand prompt (no personal details,
+    /// no payment, no promise beyond the matter): locked, only a new Bageo
+    /// changes them.
+    EN_ERRANDS_ERRAND_RULES = "en/errands_errand_rules";
     EN_ERRANDS_RESULT_PROMPT = "en/errands_result_prompt";
     EN_ERRANDS_RESULT_INPUT_ERRAND = "en/errands_result_input_errand";
     EN_ERRANDS_RESULT_INPUT_HABITS = "en/errands_result_input_habits";
@@ -3021,12 +3025,13 @@ pub fn errand_prompt_with(s: &Script, redial: bool) -> String {
     } else {
         String::new()
     };
-    EN_ERRANDS_ERRAND_PROMPT.fill(&[
+    let task = fenced(s.task);
+    let values: &[crate::prompt_book::Fill<'_>] = &[
         ("owner", &owner),
         ("who", &who),
         ("callee", &callee),
         ("note", &note),
-        ("task", &fenced(s.task)),
+        ("task", &task),
         ("earlier", &earlier),
         ("block", &block),
         ("local", &local),
@@ -3039,7 +3044,8 @@ pub fn errand_prompt_with(s: &Script, redial: bool) -> String {
         ("voicemail", &voicemail),
         ("language", &language),
         ("ai_disclosure", &ai_disclosure),
-    ])
+    ];
+    format!("{}\n{}", EN_ERRANDS_ERRAND_PROMPT.fill(values), EN_ERRANDS_ERRAND_RULES.fill(values))
 }
 
 /// The script of `e`'s next call from a SIM of country `sim`.

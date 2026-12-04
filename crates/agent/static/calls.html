@@ -5880,10 +5880,16 @@ function bkAsk(p) {
       const keys = base.slice();
       if (p.changes_password && on.includes("keys")) keys.push("bk_warn_password");
       if (p.changes_connections && on.includes("keys")) keys.push("bk_warn_connections");
+      if (p.changes_trust && on.includes("settings")) keys.push("bk_warn_trust");
+      const ct = has.find((it) => it.id === "contacts");
+      if (ct && on.includes("contacts")) {
+        if (ct.new_whitelist > 0) keys.push(["bk_warn_new_whitelist", { n: ct.new_whitelist }]);
+        if (ct.new_blacklist > 0) keys.push(["bk_warn_new_blacklist", { n: ct.new_blacklist }]);
+      }
       if (!on.includes("keys")) keys.push("bk_warn_keys_kept");
       $("bkDlgWarns").replaceChildren(...keys.map((k) => {
         const e = document.createElement("p");
-        e.textContent = t(k);
+        e.textContent = Array.isArray(k) ? t(k[0], k[1]) : t(k);
         return e;
       }));
       $("bkDlgWarns").hidden = !keys.length;

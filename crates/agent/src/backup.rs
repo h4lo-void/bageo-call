@@ -845,7 +845,7 @@ impl ZipIn {
         if le32(&head, 0)? != 0x0403_4b50 {
             return Err(Bad::Damaged);
         }
-        let start = e.offset + 30 + le16(&head, 26)? + le16(&head, 28)?;
+        let start = e.offset.checked_add(30 + le16(&head, 26)? + le16(&head, 28)?).ok_or(Bad::Damaged)?;
         if start.checked_add(e.packed).is_none_or(|end| end > self.len) {
             return Err(Bad::Damaged);
         }
@@ -952,6 +952,8 @@ struct Inspected {
     /// What its settings.json holds, and the file itself.
     settings: Option<crate::settings_store::SettingsPeek>,
     settings_text: Option<String>,
+    /// Its Whitelist and Blacklist contacts ([`listed_of`]).
+    listed: Vec<(&'static str, Vec<String>)>,
     /// What the files it restores unpack to.
     total_size: u64,
 }
@@ -1002,6 +1004,7 @@ fn inspect_plain(mut f: File, len: u64) -> Result<Inspected, Bad> {
         counts,
         settings: Some(peek),
         settings_text: Some(text.to_string()),
+        listed: Vec::new(),
         total_size: bytes.len() as u64,
     })
 }
@@ -1069,6 +1072,7 @@ fn inspect_zip(f: File) -> Result<Inspected, Bad> {
     let mut files = Vec::new();
     let mut counts: BTreeMap<&'static str, Option<usize>> = BTreeMap::new();
     let (mut settings, mut settings_text) = (None, None);
+    let mut listed = Vec::new();
     let (mut tasks, mut total) = (0usize, 0u64);
     for (rel, item, f) in kept {
         if counted(&rel) {
@@ -1084,6 +1088,9 @@ fn inspect_zip(f: File) -> Result<Inspected, Bad> {
                 settings_text = Some(text);
             } else {
                 let v: Value = serde_json::from_slice(&buf).map_err(|_| Bad::Damaged)?;
+                if rel == "contacts.json" {
+                    listed = listed_of(&v);
+                }
                 let n = match rel.as_str() {
                     "contacts.json" => v.get("contacts").and_then(Value::as_array).map(Vec::len),
                     "config/scam_numbers.json" => v.get("numbers").and_then(Value::as_object).map(|m| m.len()),
@@ -1120,7 +1127,26 @@ fn inspect_zip(f: File) -> Result<Inspected, Bad> {
             counts.entry("keys").or_insert(None);
         }
     }
-    Ok(Inspected { plain: false, manifest: Some(manifest), files, counts, settings, settings_text, total_size: total })
+    Ok(Inspected { plain: false, manifest: Some(manifest), files, counts, settings, settings_text, listed, total_size: total })
+}
+
+/// The Whitelist and Blacklist contacts of a backup's contacts.json: each one's
+/// list and numbers.
+fn listed_of(v: &Value) -> Vec<(&'static str, Vec<String>)> {
+    let Some(all) = v.get("contacts").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    all.iter()
+        .filter_map(|c| {
+            let kind = match c.get("kind").and_then(Value::as_str).unwrap_or("") {
+                "whitelist" => "whitelist",
+                "blacklist" => "blacklist",
+                _ => return None,
+            };
+            let phones = c.get("phones").and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            Some((kind, phones))
+        })
+        .collect()
 }
 
 /// `a` is a later version than `than` (`1.4.10` > `1.4.9`).
@@ -1150,13 +1176,51 @@ fn preview_warnings(ins: &Inspected) -> Vec<&'static str> {
     w
 }
 
-fn preview_json(token: &str, source_name: &str, ins: &Inspected, change: crate::settings_store::KeysChange, warnings: &[&'static str]) -> Value {
+/// What restoring a backup would change here, beyond its items.
+#[derive(Debug, Clone, Copy, Default)]
+struct Changes {
+    keys: crate::settings_store::KeysChange,
+    /// Who may be put through to the owner or hears contacts-only notes
+    /// ([`crate::settings_store::TRUST_FIELDS`]).
+    trust: bool,
+    /// Its Whitelist and Blacklist contacts not on that list here.
+    new_whitelist: usize,
+    new_blacklist: usize,
+}
+
+/// How many of `listed` (a backup's Whitelist and Blacklist contacts) are not
+/// on the same list here: none of their numbers belongs to such a contact.
+fn new_on_lists(here: &crate::contacts::ContactStore, listed: &[(&'static str, Vec<String>)]) -> (usize, usize) {
+    let mut n = (0, 0);
+    for (kind, phones) in listed {
+        let known = phones.iter().any(|p| here.lookup(p, None).is_some_and(|c| c.kind == *kind));
+        if phones.is_empty() || known {
+            continue;
+        }
+        if *kind == "whitelist" {
+            n.0 += 1;
+        } else {
+            n.1 += 1;
+        }
+    }
+    n
+}
+
+fn preview_json(token: &str, source_name: &str, ins: &Inspected, change: Changes, warnings: &[&'static str]) -> Value {
     let items: Vec<Value> = ITEMS
         .iter()
         .filter_map(|id| {
-            ins.counts.get(id).map(|c| match c {
-                Some(n) => json!({"id": id, "count": n}),
-                None => json!({"id": id}),
+            ins.counts.get(id).map(|c| {
+                let mut it = match c {
+                    Some(n) => json!({"id": id, "count": n}),
+                    None => json!({"id": id}),
+                };
+                // The contacts that would join the Whitelist or the Blacklist.
+                if *id == "contacts" {
+                    it["new_whitelist"] = json!(change.new_whitelist);
+                    it["new_blacklist"] = json!(change.new_blacklist);
+                }
+                it
             })
         })
         .collect();
@@ -1173,9 +1237,11 @@ fn preview_json(token: &str, source_name: &str, ins: &Inspected, change: crate::
         "has_calls": CALL_ITEMS.iter().any(|i| ins.counts.contains_key(i)),
         "calls_count": ins.counts.get("calls").copied().flatten().unwrap_or(0),
         // Only restoring the keys changes the password (or clears it).
-        "changes_password": ins.counts.contains_key("keys") && change.password,
+        "changes_password": ins.counts.contains_key("keys") && change.keys.password,
         // Where notifications go, the forwarding number or who may give commands.
-        "changes_connections": ins.counts.contains_key("keys") && change.connections,
+        "changes_connections": ins.counts.contains_key("keys") && change.keys.connections,
+        // Only restoring the settings changes who may be put through to the owner.
+        "changes_trust": ins.counts.contains_key("settings") && change.trust,
         "total_size": ins.total_size,
         "warnings": warnings,
     })
@@ -1986,10 +2052,16 @@ fn preview_of(state: &CallsState, token: &str, p: &Pending) -> Value {
     let Some(ins) = &p.ins else {
         return json!({"ok": true, "token": token, "source_name": p.source_name, "encrypted": true, "needs_password": true});
     };
-    let change = match ins.settings_text.as_deref() {
+    let keys = match ins.settings_text.as_deref() {
         Some(t) if ins.counts.contains_key("keys") => state.settings_store.keys_change(t, whole_keys(p, ins)),
         _ => Default::default(),
     };
+    let trust = match ins.settings_text.as_deref() {
+        Some(t) if ins.counts.contains_key("settings") => state.settings_store.trust_change(t),
+        _ => false,
+    };
+    let (new_whitelist, new_blacklist) = new_on_lists(&state.contacts, &ins.listed);
+    let change = Changes { keys, trust, new_whitelist, new_blacklist };
     let mut v = preview_json(token, &p.source_name, ins, change, &p.warnings);
     v["encrypted"] = json!(p.encrypted);
     v["needs_password"] = json!(false);
@@ -3469,9 +3541,10 @@ mod tests {
         assert_eq!(preview["kind"], "export");
         assert_eq!(preview["has_calls"], false);
         assert_eq!(preview_items(&preview), ["settings", "keys", "contacts"]);
-        assert!(preview["items"].as_array().unwrap().contains(&json!({"id": "contacts", "count": 1})));
+        assert!(preview["items"].as_array().unwrap().contains(&json!({"id": "contacts", "count": 1, "new_whitelist": 0, "new_blacklist": 0})));
         assert!(preview["warnings"].as_array().unwrap().is_empty());
         assert_eq!(preview["changes_connections"], true, "the channel of the backup is new here");
+        assert_eq!(preview["changes_trust"], false, "who is put through stays the default");
         assert!(preview["total_size"].as_u64().unwrap() > 0);
 
         let token = preview["token"].as_str().unwrap().to_string();
@@ -3501,6 +3574,64 @@ mod tests {
         let (name, bytes) = export_bytes(&b, &["keys"]).await;
         let again = preview_upload(&b, &name, Bytes::from(bytes)).await.unwrap();
         assert_eq!(again["changes_connections"], false);
+        let _ = std::fs::remove_dir_all(&ra);
+        let _ = std::fs::remove_dir_all(&rb);
+    }
+
+    #[tokio::test]
+    async fn the_preview_tells_who_would_be_put_through_and_who_joins_the_lists() {
+        use crate::contacts::Draft;
+        let (ra, rb) = (temp_root("ta"), temp_root("tb"));
+        let a = keyed_state(&ra, "Sam Example").await;
+        a.settings_store.apply_patch(&json!({"whitelist_mode": "emergency", "transfer_others": true})).unwrap();
+        // Names and notes in several scripts: the count does not read them.
+        for (name, phone, kind) in [
+            ("Ana Ejemplo", "+1 555 555 0140", "whitelist"),
+            ("王小明", "+1 555 555 0141", "whitelist"),
+            ("Борис Пример", "+1 555 555 0142", "blacklist"),
+            ("سامي مثال", "+1 555 555 0143", "blacklist"),
+            ("สมชาย ตัวอย่าง", "+1 555 555 0144", "stall"),
+            ("राम उदाहरण", "+1 555 555 0145", ""),
+        ] {
+            a.contacts.add(&Draft { name: name.into(), phones: vec![phone.into()], kind: kind.into(), ..Default::default() }).await.unwrap();
+        }
+        let (name, bytes) = export_bytes(&a, &["settings", "contacts"]).await;
+        let b = state_at(&rb);
+        // Already on the same list here (written another way): not new.
+        b.contacts.add(&Draft { name: "王小明".into(), phones: vec!["+15555550141".into()], kind: "whitelist".into(), ..Default::default() }).await.unwrap();
+        // On the other list here: it moves, so it counts.
+        b.contacts.add(&Draft { name: "Борис Пример".into(), phones: vec!["+15555550142".into()], kind: "whitelist".into(), ..Default::default() }).await.unwrap();
+        let p = preview_upload(&b, &name, Bytes::from(bytes.clone())).await.unwrap();
+        assert_eq!(p["changes_trust"], true);
+        let contacts = |p: &Value| p["items"].as_array().unwrap().iter().find(|i| i["id"] == "contacts").cloned().unwrap();
+        let ct = contacts(&p);
+        assert_eq!((ct["count"].as_u64(), ct["new_whitelist"].as_u64(), ct["new_blacklist"].as_u64()), (Some(7), Some(1), Some(2)));
+        // The same settings here: nothing to tell.
+        b.settings_store.apply_patch(&json!({"whitelist_mode": "emergency", "transfer_others": true})).unwrap();
+        let p = preview_upload(&b, &name, Bytes::from(bytes)).await.unwrap();
+        assert_eq!(p["changes_trust"], false);
+        // Each of the fields counts on its own.
+        for (field, value) in [
+            ("whitelist_mode", json!("direct")),
+            ("standalone_whitelist_action", json!("ring_phone")),
+            ("transfer_whitelist", json!(false)),
+            ("transfer_contacts", json!(true)),
+            ("transfer_others", json!(false)),
+            ("knowledge_contacts_only", json!(true)),
+        ] {
+            assert!(crate::settings_store::TRUST_FIELDS.contains(&field));
+            a.settings_store.apply_patch(&json!({"whitelist_mode": "emergency", "transfer_others": true, "transfer_whitelist": true, "transfer_contacts": false, "knowledge_contacts_only": false, "standalone_whitelist_action": "urgent_prompt"})).unwrap();
+            let mut one = serde_json::Map::new();
+            one.insert(field.to_string(), value);
+            a.settings_store.apply_patch(&Value::Object(one)).unwrap();
+            let (name, bytes) = export_bytes(&a, &["settings"]).await;
+            let p = preview_upload(&b, &name, Bytes::from(bytes)).await.unwrap();
+            assert_eq!(p["changes_trust"], true, "{field}");
+        }
+        // A file without the settings never says so.
+        let (name, bytes) = export_bytes(&a, &["contacts", "keys"]).await;
+        let p = preview_upload(&b, &name, Bytes::from(bytes)).await.unwrap();
+        assert_eq!(p["changes_trust"], false);
         let _ = std::fs::remove_dir_all(&ra);
         let _ = std::fs::remove_dir_all(&rb);
     }

@@ -181,13 +181,19 @@ impl SmsBook {
     }
 
     /// Add messages from elsewhere (a backup): the same time, direction,
-    /// numbers and text (or the same ref) count as one already here. An id
-    /// taken here gets the next free one; one still "sending" has timed out.
-    /// How many were added.
-    pub fn merge(&mut self, incoming: Vec<SmsMessage>) -> usize {
+    /// numbers and text (or the same ref) count as one already here. Each is
+    /// cleaned up and cut like a pushed one; one with a direction or state
+    /// this agent does not know is left out. An id taken here (or one from
+    /// later than now) gets the next free one; one still "sending" has timed
+    /// out. How many were added.
+    pub fn merge(&mut self, now_ms: u64, incoming: Vec<SmsMessage>) -> usize {
         let mut ids: std::collections::HashSet<u64> = self.messages.iter().map(|m| m.id).collect();
+        let soon = now_ms.saturating_add(DAY_MS);
         let mut added = 0;
-        for mut m in incoming {
+        for m in incoming {
+            let Some(mut m) = cleaned(m, soon) else {
+                continue;
+            };
             let known = self.messages.iter().any(|x| {
                 (x.at_ms == m.at_ms && x.dir == m.dir && x.from == m.from && x.to == m.to && x.text == m.text)
                     || (!m.reference.is_empty() && x.reference == m.reference)
@@ -195,7 +201,7 @@ impl SmsBook {
             if known {
                 continue;
             }
-            if m.id == 0 || ids.contains(&m.id) {
+            if m.id == 0 || m.id > soon || ids.contains(&m.id) {
                 m.id = self.last_id.saturating_add(1);
             }
             if m.status == STATUS_SENDING {
@@ -427,23 +433,67 @@ fn fold(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
+/// At most `max` characters of `s`, never cut inside a grapheme (a letter and
+/// its vowel signs or marks stay together); true when something was cut off.
+fn cut_chars(s: &str, max: usize) -> (String, bool) {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut out = String::new();
+    let mut n = 0;
+    for g in s.graphemes(true) {
+        let len = g.chars().count();
+        if n + len > max {
+            return (out, true);
+        }
+        out.push_str(g);
+        n += len;
+    }
+    (out, false)
+}
+
 /// One line, at most [MAX_LABEL_CHARS] characters.
 fn clean_label(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_LABEL_CHARS).collect()
+    cut_chars(&s.split_whitespace().collect::<Vec<_>>().join(" "), MAX_LABEL_CHARS).0
 }
 
 /// The text with its line breaks (as \n), trimmed, cut to [MAX_TEXT_CHARS]
-/// characters (not bytes) with a trailing ellipsis.
+/// characters (not bytes, nor inside a grapheme) with a trailing ellipsis.
 fn clean_text(s: &str) -> String {
     let unified = s.replace("\r\n", "\n").replace('\r', "\n");
-    let text = unified.trim();
-    if text.chars().count() > MAX_TEXT_CHARS {
-        let mut cut: String = text.chars().take(MAX_TEXT_CHARS).collect();
-        cut.push('…');
-        cut
-    } else {
-        text.to_string()
+    let (mut text, cut) = cut_chars(unified.trim(), MAX_TEXT_CHARS);
+    if cut {
+        text.push('…');
     }
+    text
+}
+
+/// A message from elsewhere (a backup) cleaned up the way a pushed or sent one
+/// is; its time no later than `latest`. None: a direction, or a state for that
+/// direction, this agent does not know.
+fn cleaned(m: SmsMessage, latest: u64) -> Option<SmsMessage> {
+    let known = match m.dir.as_str() {
+        DIR_IN => m.status.is_empty(),
+        DIR_OUT => [STATUS_SENDING, STATUS_SENT, STATUS_FAILED, STATUS_TIMEOUT].contains(&m.status.as_str()),
+        _ => false,
+    };
+    if !known {
+        return None;
+    }
+    let unread = m.unread && m.dir == DIR_IN;
+    Some(SmsMessage {
+        id: m.id,
+        at_ms: m.at_ms.min(latest),
+        from: clean_label(&m.from),
+        to: clean_label(&m.to),
+        text: clean_text(&m.text),
+        serial: clean_label(&m.serial),
+        device: clean_label(&m.device),
+        reference: m.reference.trim().chars().take(MAX_REF_CHARS).collect(),
+        dir: m.dir,
+        sub_id: m.sub_id,
+        status: m.status,
+        error: clean_label(&m.error),
+        unread,
+    })
 }
 
 /// The clock in Unix milliseconds.
@@ -602,7 +652,7 @@ impl SmsStore {
             return 0;
         }
         let mut book = self.lock();
-        let added = book.merge(messages);
+        let added = book.merge(now_ms(), messages);
         if added > 0 {
             self.save(&book);
         }
@@ -1350,5 +1400,104 @@ mod tests {
         assert_eq!(store.list(NOW + 6, KEEP, "", None, PAGE_DEFAULT, &no_name).total, 0);
         assert_eq!(SmsStore::open(dir.clone(), NOW + 6, KEEP).list(NOW + 6, KEEP, "", None, PAGE_DEFAULT, &no_name).total, 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn backup_msg(id: u64, dir: &str, status: &str, text: &str) -> SmsMessage {
+        SmsMessage {
+            id,
+            at_ms: NOW - 1000 + id % 1000,
+            from: "+15555550123".into(),
+            to: "0912000111".into(),
+            text: text.into(),
+            serial: String::new(),
+            device: String::new(),
+            reference: String::new(),
+            dir: dir.into(),
+            sub_id: None,
+            status: status.into(),
+            error: String::new(),
+            unread: false,
+        }
+    }
+
+    #[test]
+    fn merged_backup_messages_are_cleaned_like_pushed_ones() {
+        let mut book = SmsBook::default();
+        let long = "字".repeat(MAX_TEXT_CHARS + 500);
+        let mut odd = backup_msg(1, DIR_IN, "", &format!("\r\n  {long}  "));
+        odd.from = format!("+1 555\n555 0123{}", "9".repeat(200));
+        odd.device = "Pixel\tTest\r\nTwo".into();
+        odd.reference = format!("  {}", "r".repeat(500));
+        odd.error = "e".repeat(300);
+        odd.at_ms = u64::MAX;
+        let mut huge_id = backup_msg(u64::MAX, DIR_IN, "", "id from the future");
+        huge_id.unread = true;
+        let mut out_unread = backup_msg(3, DIR_OUT, STATUS_SENT, "sent");
+        out_unread.unread = true;
+        let incoming = vec![
+            odd,
+            huge_id,
+            out_unread,
+            backup_msg(4, DIR_OUT, STATUS_SENDING, "was sending"),
+            backup_msg(5, "sideways", "", "unknown direction"),
+            backup_msg(6, DIR_IN, STATUS_SENT, "a received one with a send state"),
+            backup_msg(7, DIR_OUT, "delivered?", "unknown state"),
+            backup_msg(8, DIR_OUT, "", "sent one without a state"),
+        ];
+        assert_eq!(book.merge(NOW, incoming), 4);
+        let got = book.messages();
+        let first = got.iter().find(|m| m.id == 1).unwrap();
+        assert_eq!(first.text.chars().count(), MAX_TEXT_CHARS + 1);
+        assert!(first.text.starts_with('字') && first.text.ends_with('…'));
+        assert_eq!(first.from.chars().count(), MAX_LABEL_CHARS);
+        assert!(first.from.starts_with("+1 555 555 0123"));
+        assert_eq!(first.device, "Pixel Test Two");
+        assert_eq!(first.reference.chars().count(), MAX_REF_CHARS);
+        assert_eq!(first.error.chars().count(), MAX_LABEL_CHARS);
+        assert_eq!(first.at_ms, NOW + DAY_MS, "no later than a day from now");
+        assert!(got.iter().all(|m| m.id <= NOW + DAY_MS), "an id from the future is replaced");
+        assert!(got.iter().any(|m| m.text == "id from the future" && m.unread));
+        assert!(!got.iter().find(|m| m.text == "sent").unwrap().unread, "a sent one is never unread");
+        assert_eq!(got.iter().find(|m| m.text == "was sending").unwrap().status, STATUS_TIMEOUT);
+        assert!(got.iter().all(|m| !m.text.contains("unknown") && !m.text.contains("without") && !m.text.contains("send state")));
+        // The same backup again adds nothing: cleaned copies match what is here.
+        let again = vec![backup_msg(1, DIR_IN, "", &format!("\r\n  {long}  "))];
+        let mut same = again[0].clone();
+        same.from = format!("+1 555\n555 0123{}", "9".repeat(200));
+        same.at_ms = u64::MAX;
+        assert_eq!(book.merge(NOW, vec![same]), 0);
+    }
+
+    #[test]
+    fn merged_backup_messages_keep_every_script_whole() {
+        let texts = [
+            "您好，包裹明天送到。",
+            "荷物は明日届きます。",
+            "택배가 내일 도착합니다.",
+            "Your parcel arrives tomorrow.",
+            "Ваша посылка придёт завтра.",
+            "طردك يصل غدًا.",
+            "החבילה שלך תגיע מחר.",
+            "आपका पार्सल कल पहुँचेगा।",
+            "พัสดุของคุณจะมาถึงพรุ่งนี้",
+            "Το δέμα σας φτάνει αύριο. 📦",
+        ];
+        let mut book = SmsBook::default();
+        let incoming: Vec<SmsMessage> = texts.iter().enumerate().map(|(i, t)| backup_msg(i as u64 + 1, DIR_IN, "", &format!(" {t}\r\n"))).collect();
+        assert_eq!(book.merge(NOW, incoming), texts.len());
+        let got: Vec<&str> = book.messages().iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(got, texts);
+        // Cut to the limit, never inside a grapheme: a letter keeps its vowel signs and marks.
+        use unicode_segmentation::UnicodeSegmentation;
+        for word in ["नमस्ते ", "สวัสดี", "مَرْحَبًا ", "Привет ", "👨‍👩‍👧", "e\u{301}"] {
+            let source = word.repeat(MAX_TEXT_CHARS);
+            let mut b = SmsBook::default();
+            b.merge(NOW, vec![backup_msg(1, DIR_IN, "", &source)]);
+            let text = &b.messages()[0].text;
+            let kept = text.strip_suffix('…').expect("cut");
+            assert!(kept.chars().count() <= MAX_TEXT_CHARS && kept.chars().count() + 8 > MAX_TEXT_CHARS, "{word}");
+            let whole: String = source.graphemes(true).take(kept.graphemes(true).count()).collect();
+            assert_eq!(whole, kept, "{word}");
+        }
     }
 }

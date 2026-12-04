@@ -200,13 +200,16 @@ QUEUE_NAME = re.compile(r"[0-9a-f]{16,64}\.json")
 LIST_QUEUE = (f"[ -d {QUEUE_DIR} ] || {{ echo @@NODIR; exit 0; }}; cd {QUEUE_DIR}; "
               "for f in *.json; do [ -e $f ] || continue; echo @@FILE $f $(stat -c %Y $f); cat $f; echo; done; "
               "echo @@END")
-INBOX_QUERY = ("content query --uri content://sms/inbox --projection _id:address:date:sub_id:body "
-               "--where {where} --sort _id")
+# The inbox is read in two steps: which messages are new (numbers only, so the text of a
+# message can never pass for another row), then each of them on its own.
+INBOX_IDS_QUERY = "content query --uri content://sms/inbox --projection _id:date --where {where} --sort _id"
+INBOX_ONE_QUERY = "content query --uri content://sms/inbox --projection _id:address:date:sub_id:body --where {where}"
 INBOX_MAX_QUERY = "content query --uri content://sms/inbox --projection _id:date"
 SIM_QUERY = ("content query --uri content://telephony/siminfo "
              "--projection _id:sim_id:icc_id:number:carrier_name")
-# `sub_id` is NULL for a message the phone did not tie to a SIM.
-INBOX_ROW = re.compile(r"^Row: \d+ _id=(\d+), address=(.*?), date=(\d+), sub_id=(-?\d+|NULL), body=", re.M)
+INBOX_ID_ROW = re.compile(r"Row: \d+ _id=(\d+), date=(\d+)")
+# A message that was deleted between the two steps.
+GONE = "gone"
 SIM_ROW = re.compile(r"^Row: \d+ _id=(\d+), sim_id=(-?\d+), icc_id=(.*?), number=(.*?), carrier_name=(.*)$", re.M)
 
 # Labels of the forwarded message. The SMS text itself is never translated; its label says it is the sender's own words.
@@ -667,37 +670,62 @@ def queue_remove(adb, serial: str, names: list[str]) -> None:
         su(adb, serial, f"cd {QUEUE_DIR} && rm -f {' '.join(names[i:i + 40])}")
 
 
-def parse_inbox(out: str) -> list[dict] | None:
-    """Rows of INBOX_QUERY (body is the last column and may span lines); None on error."""
-    ms = list(INBOX_ROW.finditer(out))
-    if not ms:
-        return [] if "No result found" in out else None
+def parse_inbox_ids(out: str) -> list[tuple[int, int]] | None:
+    """[(_id, date)] of an `_id:date` listing, each from a whole line; None on error."""
     rows = []
-    for i, m in enumerate(ms):
-        end = ms[i + 1].start() if i + 1 < len(ms) else len(out)
-        body = out[m.end():end]
-        if body.endswith("\n"):
-            body = body[:-1]
-        addr = m.group(2)
-        rows.append({
-            "id": int(m.group(1)),
-            "addr": "" if addr == "NULL" else addr,
-            "date": int(m.group(3)),
-            "sub": None if m.group(4) == "NULL" else int(m.group(4)),
-            "body": "" if body == "NULL" else body,
-        })
-    return rows
+    for line in out.split("\n"):
+        m = INBOX_ID_ROW.fullmatch(line.strip())
+        if m:
+            rows.append((int(m.group(1)), int(m.group(2))))
+    if rows:
+        return rows
+    return [] if "No result found" in out else None
 
 
-def inbox_after(adb, serial: str, last_id: int, last_date: int) -> list[dict] | None:
-    """Inbox rows past the cursor. `date>` also catches a reused _id after a deletion."""
+def parse_inbox_row(out: str, want_id: int, want_date: int) -> dict | str | None:
+    """The one row of INBOX_ONE_QUERY for message `want_id` received at `want_date`: it must
+    start the output and say that _id and date (the body is the last column and keeps every
+    line that follows, whatever it looks like). GONE when there is no such message any more;
+    None on error or when the row is another one."""
+    head = re.compile(rf"Row: \d+ _id={int(want_id)}, address=(.*?), date={int(want_date)}, "
+                      r"sub_id=(-?\d+|NULL), body=")
+    m = head.match(out)
+    if not m:
+        return GONE if out.strip().startswith("No result found") else None
+    body = out[m.end():]
+    if body.endswith("\n"):
+        body = body[:-1]
+    addr = m.group(1)
+    return {
+        "id": int(want_id),
+        "addr": "" if addr == "NULL" else addr,
+        "date": int(want_date),
+        "sub": None if m.group(2) == "NULL" else int(m.group(2)),
+        "body": "" if body == "NULL" else body,
+    }
+
+
+def _inbox_query(adb, serial: str, query: str, cond: str, parse, timeout: float = 30):
+    """Run `query` with the condition `cond` through the shell, then through su when the
+    shell's answer does not read (parse gives None)."""
+    _, out, _ = adb(["-s", serial, "shell", query.format(where=f"'{cond}'")], timeout)
+    got = parse(out)
+    if got is None and USE_SU:
+        _, out, _ = su(adb, serial, query.format(where=f'"{cond}"'), timeout)
+        got = parse(out)
+    return got
+
+
+def inbox_ids_after(adb, serial: str, last_id: int, last_date: int) -> list[tuple[int, int]] | None:
+    """[(_id, date)] of the inbox past the cursor. `date>` also catches a reused _id after a deletion."""
     cond = f"_id>{int(last_id)} OR date>{int(last_date)}"
-    _, out, _ = adb(["-s", serial, "shell", INBOX_QUERY.format(where=f"'{cond}'")], 30)
-    rows = parse_inbox(out)
-    if rows is None and USE_SU:
-        _, out, _ = su(adb, serial, INBOX_QUERY.format(where=f'"{cond}"'), 30)
-        rows = parse_inbox(out)
-    return rows
+    return _inbox_query(adb, serial, INBOX_IDS_QUERY, cond, parse_inbox_ids)
+
+
+def inbox_row(adb, serial: str, msg_id: int, date: int) -> dict | str | None:
+    """Message `msg_id` of the inbox ([parse_inbox_row])."""
+    return _inbox_query(adb, serial, INBOX_ONE_QUERY, f"_id={int(msg_id)}",
+                        lambda out: parse_inbox_row(out, msg_id, date))
 
 
 def inbox_max(adb, serial: str) -> tuple[int, int] | None:
@@ -707,10 +735,10 @@ def inbox_max(adb, serial: str) -> tuple[int, int] | None:
         runners.append(lambda: su(adb, serial, INBOX_MAX_QUERY, 60))
     for runner in runners:
         _, out, _ = runner()
-        pairs = re.findall(r"^Row: \d+ _id=(\d+), date=(\d+)", out, re.M)
+        pairs = parse_inbox_ids(out)
         if pairs:
-            return max(int(a) for a, _ in pairs), max(int(b) for _, b in pairs)
-        if "No result found" in out:
+            return max(a for a, _ in pairs), max(b for _, b in pairs)
+        if pairs is not None:
             return 0, 0
     return None
 
@@ -1016,7 +1044,7 @@ class Forwarder:
                 st["inbox"] = "ok"
                 log(f"inbox cursor {serial} seeded _id={mx[0]} (no backlog)")
             return
-        rows = inbox_after(self.adb, serial, ph["inbox_id"], ph.get("inbox_date", 0))
+        rows = inbox_ids_after(self.adb, serial, ph["inbox_id"], ph.get("inbox_date", 0))
         if rows is None:
             st["inbox"] = "error"
             self.warn(f"{serial}:inbox", f"WARN inbox {serial} unreadable "
@@ -1030,17 +1058,22 @@ class Forwarder:
             log(f"WARN inbox {serial}: {len(rows)} rows past the cursor at once; skipped (no backlog)")
             if self.dry:
                 return
-            ph["inbox_id"] = max([ph["inbox_id"]] + [r["id"] for r in rows])
-            ph["inbox_date"] = max([ph.get("inbox_date", 0)] + [r["date"] for r in rows])
+            ph["inbox_id"] = max([ph["inbox_id"]] + [i for i, _ in rows])
+            ph["inbox_date"] = max([ph.get("inbox_date", 0)] + [d for _, d in rows])
             self.dirty = True
             ok, via = self.deliver(*format_flood(lang or "en", serial, ph.get("model", ""), len(rows)))
             self.note_delivery(ok, via, f"flood notice {serial}")
             return
-        for r in rows:
-            if not self.forward(serial, "inbox", str(r["id"]), r["addr"], r["body"], r["date"], r["sub"]):
+        for msg_id, date in rows:
+            r = inbox_row(self.adb, serial, msg_id, date)
+            if r is None:
+                st["inbox"] = "error"
+                self.warn(f"{serial}:inbox", f"WARN inbox {serial}: message {msg_id} unreadable; tried again later")
                 break
-            ph["inbox_id"] = max(ph["inbox_id"], r["id"])
-            ph["inbox_date"] = max(ph.get("inbox_date", 0), r["date"])
+            if r != GONE and not self.forward(serial, "inbox", str(msg_id), r["addr"], r["body"], date, r["sub"]):
+                break
+            ph["inbox_id"] = max(ph["inbox_id"], msg_id)
+            ph["inbox_date"] = max(ph.get("inbox_date", 0), date)
             self.dirty = True
 
     def tick(self) -> None:
