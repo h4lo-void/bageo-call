@@ -212,6 +212,31 @@ fn protected_phrases(conv: &dyn Fn(&str) -> String) -> Vec<(String, String)> {
         "見", "见", "可", "許", "许", "看", "聽", "听", "說", "说", "講", "讲", "能夠", "能够",
     ];
     let mut v: Vec<(String, String)> = Vec::new();
+    // Taiwan writes 台 (not 臺) in its place names and everyday words: 台灣 台北 台中 台幣 台積電
+    // …, whichever script the sentence is in (台湾 → 台灣, not 臺灣). Other 台 words (柜台 颱風
+    // …) keep their own phrases.
+    const AFTER_TAI: &[&str] = &[
+        "灣", "湾", "北", "中", "南", "東", "东", "積電", "积电", "幣", "币", "語", "语", "股", "鐵", "铁", "大", "視", "视", "塑", "電", "电", "商",
+        "資", "资", "胞", "客", "妹", "味", "式", "版", "劇", "剧", "菜", "派", "海", "生", "新", "啤", "人", "美", "日", "黑", "大哥",
+    ];
+    for s in AFTER_TAI {
+        v.push((format!("台{s}"), format!("台{}", conv(s))));
+    }
+    // 了解 is Taiwan's everyday word as it stands (the dictionary's 瞭解 is for
+    // writing that wants the old form).
+    for (k, val) in [("了解", "了解"), ("了解到", "了解到"), ("不了解", "不了解"), ("据了解", "據了解")] {
+        v.push((k.to_string(), val.to_string()));
+    }
+    // 余 as a family name stays 余 (not 餘): 姓余, 余先生, 余老師 … Its other uses
+    // (余下 多余 剩余 余额) still read 餘.
+    const AFTER_YU: &[&str] = &[
+        "先生", "小姐", "老師", "老师", "女士", "同學", "同学", "董", "總", "总", "經理", "经理", "醫師", "医师", "醫生", "医生",
+        "教授", "律師", "律师", "主任", "太太", "大哥", "大姐", "大姊", "大叔", "阿姨", "先生在", "光中",
+    ];
+    v.push(("姓余".to_string(), "姓余".to_string()));
+    for s in AFTER_YU {
+        v.push((format!("余{s}"), format!("余{}", conv(s))));
+    }
     for p in BEFORE_MING_LE {
         v.push((format!("{p}明了"), format!("{}明了", conv(p))));
     }
@@ -514,6 +539,47 @@ mod tests {
             ("挂账", "掛帳"),
             ("帳單", "帳單"),
             ("請核對賬目與帳面", "請核對帳目與帳面"),
+        ] {
+            assert_eq!(to_tw(input), want, "{input}");
+        }
+    }
+
+    /// Taiwan's everyday forms: 台 in place names and words (not 臺), 了解 as it
+    /// is, 余 as a family name; the Simplified spelling of the same words reads the
+    /// same way, other 台 / 余 words convert as before.
+    #[test]
+    fn taiwan_everyday_words_keep_their_form() {
+        for s in [
+            "我是台灣人，住在台北",
+            "他在台中工作，周末回台南",
+            "台東的風景很美",
+            "台積電的股價今天上漲",
+            "請用台幣付款",
+            "他說台語說得很好",
+            "台鐵晚了十分鐘",
+            "台大的同學也有來",
+            "我了解你的意思",
+            "我不了解狀況",
+            "據了解會延後",
+            "我想了解一下價錢",
+            "姓余的先生打來問帳單",
+            "余先生說他下週會再聯絡",
+            "余小姐已經確認了",
+        ] {
+            assert_eq!(to_tw(s), s, "{s}");
+        }
+        for (input, want) in [
+            ("台湾人住在台北", "台灣人住在台北"),
+            ("台湾", "台灣"),
+            ("台积电的股价", "台積電的股價"),
+            ("请用台币付款", "請用台幣付款"),
+            ("我不了解这个情况", "我不了解這個情況"),
+            ("据了解会延后", "據了解會延後"),
+            ("余先生说他姓余", "余先生說他姓余"),
+            ("余下的钱", "餘下的錢"),
+            ("多余的话", "多餘的話"),
+            ("台风来了", "颱風來了"),
+            ("一目了然", "一目瞭然"),
         ] {
             assert_eq!(to_tw(input), want, "{input}");
         }

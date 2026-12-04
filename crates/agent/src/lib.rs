@@ -13802,9 +13802,13 @@ mod summary_fallback_tests {
         let c = clip_dialogue_for_summary(&d);
         assert!(c.contains("中間省略") && c.chars().count() < 5_600);
         // a promise in the middle of a long call still reaches the summary model
-        let mut long = vec!["對方：嗯嗯好".to_string(); 700];
-        long.insert(350, "接聽：好，我會簽名，一月五日前匯款".to_string());
-        assert!(clip_dialogue_for_summary(&long.join("\n")).contains("我會簽名"));
+        let mut long = vec!["對方：嗯嗯好啦我聽到了".to_string(); 4_000];
+        long.insert(2_000, "接聽：好，我會簽名，一月五日前匯款".to_string());
+        let long = long.join("\n");
+        assert!(long.chars().count() > 30_000, "a call far over the limit");
+        let clipped = clip_dialogue_for_summary(&long);
+        assert!(clipped.contains("我會簽名") && clipped.contains("中間省略"), "{clipped}");
+        assert!(clipped.chars().count() <= 8_000, "{}", clipped.chars().count());
         assert_eq!(clip_dialogue_for_summary("接聽：喂？"), "接聽：喂？");
     }
 }

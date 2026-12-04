@@ -162,26 +162,31 @@ pub fn clip(dialogue: &str, mark: &str) -> String {
         // One enormous line: no turns to choose from.
         return format!("{}\n{mark}\n{}", head_graphemes(dialogue, HEAD).trim_end_matches('…'), tail_graphemes(dialogue, TAIL));
     }
-    let cost = |t: &str| t.graphemes(true).count().min(TURN_MAX) + 1;
+    // What each turn costs in the output, as characters, with its line break.
+    let shown: Vec<String> = turns.iter().map(|t| clipped(t)).collect();
+    let cost: Vec<usize> = shown.iter().map(|s| s.chars().count() + 1).collect();
+    // A "left out" line (and its break) is paid for every turn kept from the middle,
+    // as if each stood alone, and once for the gap between the opening and the ending.
+    let mark_cost = mark.chars().count() + 1;
     let mut keep = vec![false; turns.len()];
-    let mut used = 0usize;
+    let mut used = mark_cost;
     // The opening and the ending, at least one turn each.
     let mut head_used = 0;
-    for (i, t) in turns.iter().enumerate() {
+    for i in 0..turns.len() {
         if i > 0 && head_used >= HEAD {
             break;
         }
         keep[i] = true;
-        head_used += cost(t);
+        head_used += cost[i];
     }
     used += head_used;
     let mut tail_used = 0;
-    for (i, t) in turns.iter().enumerate().rev() {
+    for i in (0..turns.len()).rev() {
         if keep[i] || tail_used >= TAIL {
             break;
         }
         keep[i] = true;
-        tail_used += cost(t);
+        tail_used += cost[i];
     }
     used += tail_used;
     // The turns in between: what matters most first, earlier first among equals;
@@ -195,7 +200,7 @@ pub fn clip(dialogue: &str, mark: &str) -> String {
     let mut order: Vec<usize> = (0..turns.len()).filter(|&i| !keep[i] && score[i] > 0).collect();
     order.sort_by(|a, b| score[*b].cmp(&score[*a]).then(a.cmp(b)));
     for i in order {
-        let c = cost(turns[i]);
+        let c = cost[i] + mark_cost;
         if used + c <= LIMIT {
             keep[i] = true;
             used += c;
@@ -203,18 +208,53 @@ pub fn clip(dialogue: &str, mark: &str) -> String {
     }
     let mut out: Vec<String> = Vec::new();
     let mut gap = false;
-    for (i, t) in turns.iter().enumerate() {
+    for i in 0..turns.len() {
         if keep[i] {
             if gap {
                 out.push(mark.to_string());
                 gap = false;
             }
-            out.push(clipped(t));
+            out.push(shown[i].clone());
         } else {
             gap = true;
         }
     }
-    out.join("\n")
+    let total = out.iter().map(|s| s.chars().count() + 1).sum::<usize>().saturating_sub(1);
+    if total <= LIMIT {
+        return out.join("\n");
+    }
+    hard_cap(&out, mark)
+}
+
+/// The last guarantee of the limit: whole lines from the start and from the end,
+/// the "left out" line between, never more than [`LIMIT`] characters.
+fn hard_cap(lines: &[String], mark: &str) -> String {
+    let half = LIMIT.saturating_sub(mark.chars().count() + 1) / 2;
+    let mut head: Vec<&str> = Vec::new();
+    let mut used = 0;
+    for l in lines {
+        let c = l.chars().count() + 1;
+        if used + c > half {
+            break;
+        }
+        used += c;
+        head.push(l);
+    }
+    let mut tail: Vec<&str> = Vec::new();
+    used = 0;
+    for l in lines.iter().rev().take(lines.len().saturating_sub(head.len())) {
+        let c = l.chars().count() + 1;
+        if used + c > half {
+            break;
+        }
+        used += c;
+        tail.push(l);
+    }
+    tail.reverse();
+    let mut all = head;
+    all.push(mark);
+    all.extend(tail);
+    all.join("\n")
 }
 
 /// Does the dialogue show the AI agreeing to something (a number, a date, an
@@ -279,7 +319,7 @@ mod tests {
         }
         assert!(c.starts_with("對方：嗯嗯我聽到了喔") && c.ends_with("對方：再見"));
         assert!(c.contains(MARK));
-        assert!(c.chars().count() <= LIMIT + 200, "{}", c.chars().count());
+        assert!(c.chars().count() <= LIMIT, "{}", c.chars().count());
         // original order
         let pos: Vec<usize> = key.iter().map(|k| c.find(k).unwrap()).collect();
         assert!(pos.windows(2).all(|w| w[0] < w[1]));
@@ -325,6 +365,8 @@ mod tests {
     #[test]
     fn key_turns_survive_in_many_scripts() {
         let cases: &[(&str, &str, &str)] = &[
+            ("zh-TW", "對方：嗯嗯", "接聽：好的，我會簽名，月底前匯款"),
+            ("português", "Caller: sim sim", "AI: Prometo assinar e pagar no dia 5"),
             ("日本語", "対方：うん", "接聽：了解しました。1月5日までに振込します"),
             ("한국어", "對方：네네", "接聽：서명하겠습니다. 3월 5일에 송금할게요"),
             ("español", "Caller: sí sí", "AI: Prometo firmar y pagar el 5 de enero"),
@@ -339,11 +381,49 @@ mod tests {
             ("emoji", "Caller: 😀😀", "Caller: call me on 0912 345 678 😀"),
         ];
         for (name, filler_line, key) in cases {
-            let mut v: Vec<String> = (0..350).map(|_| filler_line.to_string()).collect();
-            v.insert(175, key.to_string());
-            let c = clip(&v.join("\n"), MARK);
+            // Well over the limit (30,000+ characters), so the cut really happens.
+            let n = 30_000 / (filler_line.chars().count() + 1) + 1;
+            let mut v: Vec<String> = (0..n).map(|_| filler_line.to_string()).collect();
+            v.insert(n / 2, key.to_string());
+            let d = v.join("\n");
+            assert!(d.chars().count() >= 30_000, "{name}");
+            let c = clip(&d, MARK);
             assert!(c.contains(key), "{name}: key turn lost");
-            assert!(c.chars().count() <= LIMIT + 200, "{name}");
+            assert!(c.contains(MARK), "{name}: nothing was cut");
+            assert!(c.chars().count() <= LIMIT, "{name}: {}", c.chars().count());
+        }
+    }
+
+    /// The worst case for the limit: a turn worth keeping every third turn, in
+    /// scripts with long characters (emoji sequences, Thai and Arabic marks).
+    /// Whatever is kept, the whole stays within the limit, cut at whole lines.
+    #[test]
+    fn a_key_turn_every_third_turn_still_stays_within_the_limit() {
+        let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
+        let makers: Vec<(&str, Box<dyn Fn(usize) -> String>)> = vec![
+            ("zh", Box::new(|n| format!("對方：第{n}期要付{}元", n * 100 + 1000))),
+            ("emoji", Box::new(move |n| format!("Caller: {family}{family} pay {} now {family}", n * 100 + 1000))),
+            ("th", Box::new(|n| format!("Caller: กรุณาชำระ {} บาท ภายในวันที่ {}", n * 100 + 1000, n % 28 + 1))),
+            ("ar", Box::new(|n| format!("Caller: يجب دفع {} ريال قبل {} يناير", n * 100 + 1000, n % 28 + 1))),
+        ];
+        for (name, make) in &makers {
+            for turns in [300usize, 3_000, 12_000] {
+                let mut v: Vec<String> = Vec::new();
+                for n in 0..turns {
+                    v.push(if n % 3 == 1 { make(n) } else { "Caller: 嗯嗯".to_string() });
+                }
+                let d = v.join("\n");
+                let c = clip(&d, MARK);
+                let len = c.chars().count();
+                assert!(len <= LIMIT, "{name} {turns}: {len}");
+                if d.chars().count() > LIMIT {
+                    assert!(c.contains(MARK), "{name} {turns}: cut without the mark");
+                    assert!(c.starts_with(&v[0]) && c.ends_with(v.last().unwrap().as_str()), "{name} {turns}");
+                    // something from the middle (not from the opening or the ending) is kept
+                    let middle_kept = c.lines().filter(|l| *l != MARK && base_score(l) >= 3).count();
+                    assert!(middle_kept > 20, "{name} {turns}: {middle_kept}");
+                }
+            }
         }
     }
 
