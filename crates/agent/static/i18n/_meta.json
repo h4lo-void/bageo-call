@@ -1833,7 +1833,12 @@
     "placeholders": []
   },
   "d_line_play": {
-    "where": "the tooltip of a line in the conversation of a call; clicking or tapping the line plays the recording from where it was said. English: Play from this line",
+    "where": "the spoken name and tooltip of the small play button next to a line in the conversation of a call; it plays the recording from where the line was said. English: Play from this line",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "d_line_seek": {
+    "where": "the tooltip of a line in the conversation of a call; clicking or tapping the line moves the recording player to where it was said, without starting it. English: Go to this line",
     "who": "the owner",
     "placeholders": []
   },

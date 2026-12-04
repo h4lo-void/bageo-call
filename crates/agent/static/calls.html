@@ -374,6 +374,9 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 .msg.seek:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:12px}
 .msg.now .bub{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent)}
 .msg .who2 .at{font-variant-numeric:tabular-nums}
+.msg .line-play{display:inline-grid;place-items:center;inline-size:26px;block-size:26px;margin-inline-start:6px;padding:0;border:1px solid var(--line-strong);border-radius:50%;background:var(--surface);color:var(--accent);font-size:.62rem;line-height:1;cursor:pointer;vertical-align:middle}
+.msg .line-play:hover{background:var(--accent-soft)}
+.msg .line-play:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .follow-now{position:absolute;inset-block-end:10px;inset-inline:0;margin-inline:auto;width:max-content;box-shadow:0 2px 8px rgba(24,25,28,.18)}
 .msg .bub,.msg .bub .tr,#view-sms .b .bub,#view-sms .th .name,#view-sms .th .prev span,#view-sms .convo-head .who,.call .who,.call .gist,.d-head h2,.ct-row .who,.ct-row .gist,.sum .plain,.er-sum,.er-task,.er-head .who{unicode-bidi:plaintext}
 .d-sec>h3.h3row{display:flex;align-items:center;gap:8px;justify-content:space-between}
@@ -3233,6 +3236,8 @@ function setTrack(id, autoplay) {
   const tr = tracksFor(c).find((x) => x.id === id);
   const audio = $("dAudio");
   detail.track = tr ? tr.id : "";
+  follow.armed = false;
+  follow.pending = null;
   document.querySelectorAll("#dTracks button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tr === detail.track)));
   $("dTrackHint").textContent = tr ? t("tr_" + tr.id + "_h") : "";
   detail.audioFor = c.id + "|" + detail.track;
@@ -3353,9 +3358,13 @@ function dialogueText(turns, withTr) {
 
 // Following the recording: while it plays, the bubble being said is marked and
 // kept in view, until the owner scrolls the conversation ("Back to current
-// line" brings it back); a click or Enter on a bubble plays from where it
-// starts. The whole call, the caller and the AI tracks share one timeline.
-const follow = { id: "", on: true, cur: -1, rows: [] };
+// line" brings it back). A click, tap or Enter on a bubble moves the player to
+// where it starts (playing on if it was playing, else waiting there); its ▶
+// button moves there and plays. The whole call, the caller and the AI tracks
+// share one timeline.
+// `armed`: the owner moved the player, so a line is marked at 0:00 too;
+// `pending`: where it goes once the recording has loaded.
+const follow = { id: "", on: true, cur: -1, rows: [], armed: false, pending: null };
 const FOLLOW_TRACKS = ["listen", "remote", "tts"];
 function clockAt(ms) {
   const s = Math.floor(ms / 1000);
@@ -3364,27 +3373,31 @@ function clockAt(ms) {
   const ss = String(s % 60).padStart(2, "0");
   return hh ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
 }
-// A bubble with a start: shows it after the speaker, plays from it.
+// A bubble with a start: shows it after the speaker with a ▶ button, and
+// moves the player there.
 function followRow(el, turn) {
   if (turn.at == null) return el;
   el.classList.add("seek");
   el.tabIndex = 0;
-  el.setAttribute("role", "button");
-  el.title = t("d_line_play");
+  el.title = t("d_line_seek");
   el.dataset.at = String(turn.at);
-  el.querySelector(".who2").append(" · ", h("bdi", { class: "at", dir: "ltr", text: clockAt(turn.at) }));
+  const label = t("d_line_play");
+  el.querySelector(".who2").append(
+    " · ",
+    h("bdi", { class: "at", dir: "ltr", text: clockAt(turn.at) }),
+    h("button", { type: "button", class: "line-play", title: label, attr: { "aria-label": label } }, h("span", { "aria-hidden": "true", text: "\u25b6\ufe0e" })));
   follow.rows.push({ el, at: turn.at });
   return el;
 }
 // Mark the bubble being said (the last to start by now; none before the
-// player started or on the voicemail track) and, when it changed and the
-// conversation follows, scroll it into view.
+// player was started or moved, or on the voicemail track) and, when it
+// changed and the conversation follows, scroll it into view.
 function followTick(scroll) {
   const audio = $("dAudio");
   const rows = follow.rows;
   let cur = -1;
-  if (rows.length && FOLLOW_TRACKS.includes(detail.track) && (audio.currentTime > 0 || !audio.paused)) {
-    const ms = audio.currentTime * 1000;
+  if (rows.length && FOLLOW_TRACKS.includes(detail.track) && (follow.armed || audio.currentTime > 0 || !audio.paused)) {
+    const ms = follow.pending != null ? follow.pending : audio.currentTime * 1000;
     for (let i = 0; i < rows.length; i++) if (rows[i].at <= ms && (cur < 0 || rows[i].at >= rows[cur].at)) cur = i;
   }
   rows.forEach((r, i) => {
@@ -3412,14 +3425,26 @@ function followStop() {
   follow.on = false;
   followTick(false);
 }
-function followPlay(at) {
+// Move the player to `at` (ms); `play`: and play from there.
+function followSeek(at, play) {
   const audio = $("dAudio");
   if (!FOLLOW_TRACKS.includes(detail.track)) setTrack("listen", false);
   follow.on = true;
+  follow.armed = true;
   const sec = Math.max(0, at / 1000);
-  if (audio.readyState >= 1) audio.currentTime = sec;
-  else audio.addEventListener("loadedmetadata", () => { audio.currentTime = sec; }, { once: true });
-  audio.play().catch(() => {});
+  if (audio.readyState >= 1) {
+    follow.pending = null;
+    audio.currentTime = sec;
+  } else {
+    // Not loaded yet (the player loads nothing until asked): load, then go there.
+    follow.pending = at;
+    audio.addEventListener("loadedmetadata", () => { audio.currentTime = sec; follow.pending = null; }, { once: true });
+    if (!play) {
+      audio.preload = "metadata";
+      audio.load();
+    }
+  }
+  if (play) audio.play().catch(() => {});
   followTick(true);
 }
 $("dAudio").addEventListener("timeupdate", () => followTick(true));
@@ -3428,16 +3453,20 @@ for (const ev of ["wheel", "touchmove"]) $("dDialogue").addEventListener(ev, fol
 // Its scroll bar.
 $("dDialogue").addEventListener("pointerdown", (e) => { if (e.target === e.currentTarget) followStop(); });
 $("dDialogue").addEventListener("keydown", (e) => {
+  // The ▶ button answers Enter and Space itself (a click).
+  if (e.target.closest(".line-play")) return;
   const row = e.target.closest(".msg.seek");
   if (row && (e.key === "Enter" || e.key === " ")) {
     e.preventDefault();
-    followPlay(Number(row.dataset.at));
+    followSeek(Number(row.dataset.at), false);
   } else if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) followStop();
 });
 $("dDialogue").addEventListener("click", (e) => {
   const row = e.target.closest(".msg.seek");
-  // Selecting words to copy plays nothing.
-  if (row && !String(getSelection() || "")) followPlay(Number(row.dataset.at));
+  if (!row) return;
+  if (e.target.closest(".line-play")) followSeek(Number(row.dataset.at), true);
+  // Selecting words to copy moves nothing.
+  else if (!String(getSelection() || "")) followSeek(Number(row.dataset.at), false);
 });
 $("btnFollowNow").addEventListener("click", () => {
   follow.on = true;
@@ -3523,7 +3552,7 @@ function renderDetail() {
   $("dTrSw").hidden = !turns.some((x) => x.tr);
   $("dTrToggle").checked = showTr;
   const sameCall = follow.id === c.id;
-  if (!sameCall) Object.assign(follow, { id: c.id, on: true, cur: -1 });
+  if (!sameCall) Object.assign(follow, { id: c.id, on: true, cur: -1, armed: false, pending: null });
   follow.rows = [];
   const kept = sameCall ? $("dDialogue").scrollTop : 0;
   const chat = clear($("dDialogue"));
