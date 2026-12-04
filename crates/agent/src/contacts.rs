@@ -4843,6 +4843,21 @@ mod tests {
         Draft { kind: "blacklist".into(), ..draft(name, phones, "") }
     }
 
+    /// A number the owner adds during a call (here to the Stall list) is found
+    /// by the lookup the end of the call reads; a number never added is not.
+    #[tokio::test]
+    async fn a_number_added_during_a_call_is_found_when_the_call_ends() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = ContactStore::open_with(dir.join("contacts.json"), Box::new(|| Some("tw".to_string())));
+        assert!(s.lookup("0911000222", Some("tw")).is_none(), "not yet");
+        for (kind, phone) in [("stall", "0911000222"), ("blacklist", "0911000333"), ("whitelist", "0911000444"), ("contact", "0911000555")] {
+            s.add(&Draft { kind: kind.into(), ..draft("測試", &[phone], "") }).await.unwrap();
+            assert!(s.lookup(phone, Some("tw")).is_some(), "{kind}");
+        }
+        assert!(s.lookup("0911000666", Some("tw")).is_none(), "a number never added");
+    }
+
     #[tokio::test]
     async fn older_blocked_numbers_move_to_the_blacklist_once() {
         let dir = temp_dir();
