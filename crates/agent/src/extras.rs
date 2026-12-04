@@ -97,6 +97,8 @@ pub(crate) enum Outcome {
     Offline,
     BadPack,
     UpdateBageo,
+    /// The extras index is past its expiry.
+    Stale,
     Io,
     Busy,
 }
@@ -112,6 +114,7 @@ impl Outcome {
             Outcome::Offline => "offline",
             Outcome::BadPack => "bad_pack",
             Outcome::UpdateBageo => "update_bageo",
+            Outcome::Stale => "stale",
             Outcome::Io => "io",
             Outcome::Busy => "busy",
         }
@@ -136,6 +139,7 @@ fn outcome_of(r: &Result<u64, Stop>) -> Outcome {
         Err(Stop::Fail(Fail::UpToDate)) => Outcome::UpToDate,
         Err(Stop::Fail(Fail::Offline(_))) => Outcome::Offline,
         Err(Stop::Fail(Fail::UpdateBageo(_))) => Outcome::UpdateBageo,
+        Err(Stop::Fail(Fail::Stale(_))) => Outcome::Stale,
         Err(Stop::Fail(Fail::Io(_))) => Outcome::Io,
         Err(Stop::Fail(Fail::Bad(_))) => Outcome::BadPack,
     }
@@ -892,7 +896,7 @@ mod tests {
     async fn an_extras_index_without_its_own_good_signature_is_refused() {
         let th_gz = sample_lang_gz("th", 2026112101, true, true);
         let index = index_for(2026112101, &[("th", 2026112101, &th_gz, "console")]).into_bytes();
-        let sig_path = format!("{TAGGED}{INDEX_NAME}.sig");
+        let sig_path = format!("{TAGGED}{INDEX_NAME}.sig2");
         let cases: [(&str, Option<Vec<u8>>); 5] = [
             ("no signature", None),
             ("too large", Some(vec![b'0'; 4096])),
@@ -927,6 +931,29 @@ mod tests {
             assert_eq!(locales_store::single_extra_version(&root, Ext::from_code("th").unwrap()), 0, "{what}");
             assert!(std::fs::read_dir(&root).map(|d| d.count() == 0).unwrap_or(true), "{what}: nothing left behind");
         }
+        // Signed right but expired: stale, nothing downloaded.
+        let d = tmp();
+        let now = bageo_packs::util::now_secs();
+        let expired = bageo_packs::signing::Stamp { seq: bageo_packs::util::today_version(), issued: now - 91 * 86_400, expires: now - 86_400 };
+        let sig = test_key().sign_stamped(INDEX_NAME, &index, &expired);
+        let (ix, gz, sp) = (index.clone(), th_gz.clone(), sig_path.clone());
+        let srv = Server::start_raw(move |path| {
+            if path == LATEST {
+                Reply::Redirect(format!("{TAGGED}{INDEX_NAME}"))
+            } else if path == format!("{TAGGED}{INDEX_NAME}") {
+                Reply::Body(ix.clone())
+            } else if path == sp {
+                Reply::Body(sig.clone())
+            } else if path == format!("{TAGGED}{}", lang_file_name("th")) {
+                Reply::Body(gz.clone())
+            } else {
+                Reply::NotFound
+            }
+        });
+        let (out, table) = get_lang(&srv, &d.0.join("packs"), &Arc::new(AtomicUsize::new(0)), "th").await;
+        assert_eq!((out, out.code()), (Outcome::Stale, "stale"));
+        assert!(table.is_none());
+        assert_eq!(srv.asked(&lang_file_name("th")), 0);
         // Signed right, the same release installs.
         let d = tmp();
         let srv = release(String::from_utf8(index).unwrap(), vec![(lang_file_name("th"), th_gz)]);
@@ -1049,6 +1076,7 @@ mod tests {
         fn outcome_for_test(&self) -> Outcome {
             match self {
                 Fail::UpdateBageo(_) => Outcome::UpdateBageo,
+                Fail::Stale(_) => Outcome::Stale,
                 Fail::UpToDate => Outcome::UpToDate,
                 Fail::Offline(_) => Outcome::Offline,
                 Fail::Io(_) => Outcome::Io,

@@ -26,7 +26,8 @@
 //! default, for the tool); the agent reads them from its data pack. The same
 //! goes for the three OpenCC files the script check reads (`builtin-opencc`;
 //! the agent hands its copy over with [provide_opencc]).
-//! The [signing] module signs the release indexes and checks their signatures.
+//! The [signing] module signs the release indexes and checks their signatures,
+//! their release numbers and expiry, and the key list signed with a backup key.
 //! With the `vpk` feature, the `vpk` module builds the frozen data pack
 //! (cretula `.vpk`) the agent reads its call data from.
 
@@ -136,6 +137,8 @@ pub mod rule {
     pub const DUPLICATE: &str = "R16-duplicate";
     /// Wrong Chinese script, a Cantonese / Min / Hakka word, or a Chinese phrase with no Chinese in it.
     pub const SCRIPT: &str = "R17-script";
+    /// The key list in keys/ (bageo-keys.json and its signature).
+    pub const KEYS: &str = "R18-keys";
 }
 
 /// One thing a check did not accept.

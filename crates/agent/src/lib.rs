@@ -105,6 +105,7 @@ mod trtc_bridge;
 mod urgent_call;
 mod urgency;
 mod update_pack;
+mod update_trust;
 mod uplink_health;
 mod usb_bridge;
 mod used_links;

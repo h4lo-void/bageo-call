@@ -6205,6 +6205,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "pk_r_stale": {
+    "where": "a label or sentence in the console, after Check for updates when the update list on GitHub is past its expiry. English: The update list has expired, so it wasn't used. Try again later or update Bageo.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "pk_r_up_to_date": {
     "where": "a label or sentence in the console. English: Already up to date",
     "who": "the owner",
@@ -7579,6 +7584,11 @@
   },
   "vp_r_removed": {
     "where": "the voice downloads section. English: Deleted.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vp_r_stale": {
+    "where": "the voice downloads section and the extra language downloads, when the download list on GitHub is past its expiry. English: The download list has expired, so nothing was downloaded. Try again later or update Bageo.",
     "who": "the owner",
     "placeholders": []
   },

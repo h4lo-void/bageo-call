@@ -588,6 +588,8 @@ pub(crate) enum Outcome {
     Offline,
     BadPack,
     UpdateBageo,
+    /// The voice index is past its expiry.
+    Stale,
     Io,
     Busy,
 }
@@ -601,6 +603,7 @@ impl Outcome {
             Outcome::Offline => "offline",
             Outcome::BadPack => "bad_pack",
             Outcome::UpdateBageo => "update_bageo",
+            Outcome::Stale => "stale",
             Outcome::Io => "io",
             Outcome::Busy => "busy",
         }
@@ -624,6 +627,7 @@ fn outcome_of(r: &Result<u64, Stop>) -> Outcome {
         Err(Stop::NotListed) => Outcome::NotListed,
         Err(Stop::Fail(Fail::Offline(_))) => Outcome::Offline,
         Err(Stop::Fail(Fail::UpdateBageo(_))) => Outcome::UpdateBageo,
+        Err(Stop::Fail(Fail::Stale(_))) => Outcome::Stale,
         Err(Stop::Fail(Fail::Io(_))) => Outcome::Io,
         Err(Stop::Fail(Fail::Bad(_) | Fail::UpToDate)) => Outcome::BadPack,
     }
@@ -1272,7 +1276,7 @@ mod tests {
         let zip = zip_of(&files_for(&TWO));
         let e = entry("ja", None, &TWO, &zip);
         let index = index_text(std::slice::from_ref(&e)).into_bytes();
-        let sig_path = format!("{TAGGED}{INDEX_NAME}.sig");
+        let sig_path = format!("{TAGGED}{INDEX_NAME}.sig2");
         let trusted = vec![test_key().public];
         let cases = [
             ("no signature", None, trusted.clone()),
@@ -1302,6 +1306,29 @@ mod tests {
             assert_eq!(s.asked(&e.file), 0, "{what}: the pack was never asked");
             assert!(!d.0.join("ja").exists() && leftovers(&d.0).is_empty() && !kept_index(&d.0), "{what}");
         }
+        // Signed right but expired: stale, nothing downloaded.
+        let d = tmp();
+        let now = bageo_packs::util::now_secs();
+        let expired = bageo_packs::signing::Stamp { seq: bageo_packs::util::today_version(), issued: now - 91 * 86_400, expires: now - 86_400 };
+        let sig = test_key().sign_stamped(INDEX_NAME, &index, &expired);
+        let (ix, zp, sp, file) = (index.clone(), zip.clone(), sig_path.clone(), e.file.clone());
+        let s = Server::start_raw(move |path| {
+            if path == LATEST {
+                Reply::Redirect(format!("{TAGGED}{INDEX_NAME}"))
+            } else if path == format!("{TAGGED}{INDEX_NAME}") {
+                Reply::Body(ix.clone())
+            } else if path == sp {
+                Reply::Body(sig.clone())
+            } else if path == format!("{TAGGED}{file}") {
+                Reply::Body(zp.clone())
+            } else {
+                Reply::NotFound
+            }
+        });
+        let out = run(&s.source(), &d.0, "ja").await;
+        assert_eq!((out, out.code()), (Outcome::Stale, "stale"));
+        assert_eq!(s.asked(&e.file), 0);
+        assert!(!d.0.join("ja").exists() && !kept_index(&d.0));
         // Signed right, the same release installs.
         let d = tmp();
         let s = release(String::from_utf8(index).unwrap(), vec![(e.file.clone(), zip)]);
