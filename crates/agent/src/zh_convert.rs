@@ -181,59 +181,15 @@ fn reverse_dict(raw: &'static str) -> Vec<(String, String)> {
 /// and the old form, 帳 is Taiwan's (帳號, 帳單, 對帳, 結帳, 帳戶).
 const TAIWAN_FORMS: &[(&str, &str)] = &[("賬", "帳")];
 
-/// What may follow 台 in a place name or an everyday word Taiwan writes with 台
-/// (not 臺): 台灣 台北 台中 台幣 台積電 … (both scripts).
-const AFTER_TAI: &[&str] = &[
-    "灣", "湾", "北", "中", "南", "東", "东", "積電", "积电", "幣", "币", "語", "语", "股", "鐵", "铁", "大", "視", "视", "塑", "電", "电", "商", "資", "资", "胞",
-    "客", "妹", "味", "式", "版", "劇", "剧", "菜", "派", "海", "生", "新", "啤", "人", "美", "日", "黑",
-];
-
-/// Stand-ins (private-use characters) for a 台 / 余 the conversion must hand back
-/// as it was written; they never occur in real text (a text holding one is
-/// converted without them).
-const TAI_MARK: char = '\u{e000}';
-const YU_MARK: char = '\u{e001}';
-
-/// Simplified words that hold 余 meaning 餘 (left over, more than); any other 余
-/// (a family name: 余秀華 余小明 老余 余偉, a lone 余) stays 余.
-const YU_WORDS: &[&str] = &[
-    "余下", "多余", "剩余", "其余", "业余", "余额", "余数", "余地", "余生", "余热", "余波", "余震", "残余", "盈余", "富余", "课余", "节余", "结余",
-    "有余", "余粮", "余味", "余兴", "余暇", "余存", "十余", "百余", "千余", "万余", "余人", "余个", "余年", "余次", "余天", "余种", "余家",
-];
-
-/// `text` with the 台 that Taiwan keeps (台灣 台北 台中 台幣 …, before one of
-/// [AFTER_TAI]) and every 余 outside [YU_WORDS] replaced by their stand-ins, so the
-/// dictionary leaves them alone (it would write 臺 and 餘); [restore_marks]
-/// puts them back after the conversion. A 臺 or 餘 the text already holds is not touched.
-fn mark_kept_forms(text: &str) -> Option<String> {
-    if text.contains(TAI_MARK) || text.contains(YU_MARK) || !(text.contains('台') || text.contains('余')) {
-        return None;
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let starts = |at: usize, w: &str| w.chars().enumerate().all(|(k, c)| chars.get(at + k) == Some(&c));
-    let mut out = String::with_capacity(text.len());
-    for (i, &c) in chars.iter().enumerate() {
-        if c == '台' && AFTER_TAI.iter().any(|a| starts(i + 1, a)) {
-            out.push(TAI_MARK);
-        } else if c == '余' {
-            // a word of YU_WORDS holding this 余 (at either of its places)
-            let in_word = YU_WORDS.iter().any(|w| {
-                let at = w.chars().position(|x| x == '余').unwrap_or(0);
-                i >= at && starts(i - at, w)
-            });
-            out.push(if in_word { c } else { YU_MARK });
-        } else {
-            out.push(c);
-        }
-    }
-    Some(out)
-}
-
-fn restore_marks(s: String) -> String {
-    if s.contains(TAI_MARK) || s.contains(YU_MARK) {
-        s.replace(TAI_MARK, "台").replace(YU_MARK, "余")
+/// What the dictionary writes for a 台 of the source: Taiwan keeps 台 (台灣 台北 台中
+/// 舞台 平台 後台 電視台 …), so a 臺 that comes from a 台 is written 台 again. What the
+/// dictionary turns into another character stays (台風 → 颱風, 台燈 → 檯燈, 櫃台 →
+/// 櫃檯), and a 臺 the source itself has is never touched (its key has no 台).
+fn keep_tai(key: &str, val: String) -> String {
+    if key.contains('台') && !key.contains('臺') {
+        val.replace('臺', "台")
     } else {
-        s
+        val
     }
 }
 
@@ -268,6 +224,16 @@ fn protected_phrases(conv: &dyn Fn(&str) -> String) -> Vec<(String, String)> {
         "見", "见", "可", "許", "许", "看", "聽", "听", "說", "说", "講", "讲", "能夠", "能够",
     ];
     let mut v: Vec<(String, String)> = Vec::new();
+    // 余 as a family name stays 余 (not 餘): 姓余, 余先生, 余老師 … Every other 余 is
+    // the dictionary's (余下 多余 不遺餘力 → 餘).
+    const AFTER_YU: &[&str] = &[
+        "先生", "小姐", "老師", "老师", "女士", "同學", "同学", "董", "總", "总", "經理", "经理", "醫師", "医师", "醫生", "医生", "教授", "律師",
+        "律师", "主任", "太太", "大哥", "大姐", "大姊", "大叔", "阿姨",
+    ];
+    v.push(("姓余".to_string(), "姓余".to_string()));
+    for s in AFTER_YU {
+        v.push((format!("余{s}"), format!("余{}", conv(s))));
+    }
     // 了解 is Taiwan's everyday word as it stands (the dictionary's 瞭解 is for
     // writing that wants the old form).
     for (k, val) in [("了解", "了解"), ("了解到", "了解到"), ("不了解", "不了解"), ("据了解", "據了解")] {
@@ -310,8 +276,14 @@ impl Tables {
         let s2t_stage = Stage::from_pairs(
             protected_phrases(&conv)
                 .into_iter()
-                .chain(parse_dict(file("STPhrases.txt")))
-                .chain(parse_dict(file("STCharacters.txt"))),
+                .chain(parse_dict(file("STPhrases.txt")).map(|(k, v)| {
+                    let v = keep_tai(&k, v);
+                    (k, v)
+                }))
+                .chain(parse_dict(file("STCharacters.txt")).map(|(k, v)| {
+                    let v = keep_tai(&k, v);
+                    (k, v)
+                })),
         );
         let tw_stage = Stage::from_pairs(
             parse_dict(file("TWVariantsPhrases.txt"))
@@ -330,10 +302,7 @@ impl Tables {
     }
 
     fn to_tw(&self, text: &str) -> String {
-        match mark_kept_forms(text) {
-            Some(marked) => restore_marks(self.tw_stage.apply(&self.s2t_stage.apply(&marked))),
-            None => self.tw_stage.apply(&self.s2t_stage.apply(text)),
-        }
+        self.tw_stage.apply(&self.s2t_stage.apply(text))
     }
 
     fn to_cn(&self, text: &str) -> String {
@@ -624,8 +593,9 @@ mod tests {
         }
     }
 
-    /// 臺 the text already has stays (only a 台 the dictionary would turn into 臺 is
-    /// kept); 余 becomes 餘 only inside the words that mean "left over".
+    /// 臺 the text already has stays; a 台 of the source is written 台 (the dictionary's
+    /// 臺), except where it turns it into 颱 or 檯; 余 is the dictionary's 餘 apart from a
+    /// family name (姓余, 余先生).
     #[test]
     fn the_source_spelling_decides_taiwan_and_yu() {
         for s in [
@@ -645,12 +615,9 @@ mod tests {
             ("台北市长在台北开会", "台北市長在台北開會"),
             ("中华台北队", "中華台北隊"),
             ("在台湾工作", "在台灣工作"),
-            ("余秀华的诗", "余秀華的詩"),
-            ("余小明说话了", "余小明說話了"),
-            ("老余来了", "老余來了"),
-            ("余伟在这里", "余偉在這裡"),
-            ("余", "余"),
             ("余先生", "余先生"),
+            ("姓余的人", "姓余的人"),
+            ("不遗余力", "不遺餘力"),
             ("余下", "餘下"),
             ("多余", "多餘"),
             ("剩余", "剩餘"),
@@ -662,10 +629,17 @@ mod tests {
             ("盈余很多", "盈餘很多"),
             ("课余时间", "課餘時間"),
             ("三十余人", "三十餘人"),
+            ("舞台上的人", "舞台上的人"),
+            ("平台和后台", "平台和後台"),
+            ("电视台新闻", "電視台新聞"),
+            ("台风来了", "颱風來了"),
+            ("台灯亮了", "橯燈亮了"),
+            ("柜台在那里", "櫃橯在那裡"),
         ] {
             assert_eq!(to_tw(input), want, "{input}");
         }
     }
+
     /// Japanese kanji, kana and other scripts next to Chinese stay as they are.
     #[test]
     fn japanese_kanji_and_other_scripts_stay() {
