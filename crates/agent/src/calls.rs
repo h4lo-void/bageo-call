@@ -1381,7 +1381,7 @@ pub struct CallStore {
 const LISTEN_CACHE_MAX: usize = 6;
 
 /// A call's recording keeps its first 30 minutes; a longer call (a stall call may
-/// run five hours) goes on without it, and its transcript keeps the whole call.
+/// run six hours) goes on without it, and its transcript keeps the whole call.
 /// Every track is held in memory until the call ends (16 kHz: ~58 MB a track, three
 /// of them, more while they are sealed) and the console rebuilds and caches whole
 /// recordings ([`LISTEN_CACHE_MAX`]): hours of them would not fit a small host.
@@ -2931,9 +2931,9 @@ mod tests {
         let per_s = 16_000 * 2;
         let second = tone_s16le(8000, 16_000);
         let mut r = RecentOut::default();
-        // Five hours of a talking AI, a second at a time.
+        // Six hours of a talking AI, a second at a time.
         let mut now = 0;
-        for _ in 0..(5 * 60 * 60) {
+        for _ in 0..(6 * 60 * 60) {
             now += per_s;
             r.place(&second, now, 16_000);
         }

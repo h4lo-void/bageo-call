@@ -105,8 +105,8 @@ class CallWakeController internal constructor(
     companion object {
         private const val TAG = "CallWakeController"
         const val IDLE_RELEASE_DELAY_MS = 45_000L
-        /** Safety timeout of the CPU lock: longer than the longest call (a stall call may run 5 hours). */
-        const val MAX_HOLD_MS = 6 * 60 * 60 * 1000L
+        /** Safety timeout of the CPU lock: longer than the longest call (a stall call may run 6 hours). */
+        const val MAX_HOLD_MS = 7 * 60 * 60 * 1000L
 
         fun create(context: Context): CallWakeController {
             val app = context.applicationContext

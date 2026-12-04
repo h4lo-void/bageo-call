@@ -21,7 +21,7 @@ default).
 
 The AI keeps asking, mishears the numbers, wanders off topic and never gives
 out a single detail, until the caller gives up or the time you set runs out
-(30 minutes by default, up to 5 hours). You get the recording, the transcript
+(30 minutes by default, up to 6 hours). You get the recording, the transcript
 and a short summary.
 
 **An AI errand.** On the *Errands* page you write: "Book a table for four
@@ -171,7 +171,7 @@ the summary tells you to call the number on the back of your card.
 
 A confirmed sales or scam call meets **Stall Mode**: an interested, slow,
 easily distracted customer who asks about every detail and keeps running into
-problems, for 30 minutes by default (up to 5 hours), without giving out a
+problems, for 30 minutes by default (up to 6 hours), without giving out a
 single real detail or agreeing to pay anything.
 
 Stall Mode follows the kind of call. Investment, insurance, loan, fake official, bank or store, debt collection and harassment calls each have their own script: the AI sounds keen first, then runs into one problem after another, and when the caller wants to hang up it says "wait, one more question". A debt collector never gets an admission of debt. The scam word list also covers Taiwan "cancel the installment" ATM calls, Japan ATM tax refunds, Korean prosecutor "safe account" calls, US IRS and Medicare gift-card calls, and European customs fee links and TAN codes.

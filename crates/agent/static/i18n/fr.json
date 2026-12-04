@@ -453,7 +453,7 @@
     "f_stall": "Les faire parler",
     "f_stall_h": "L'IA fait semblant d'être intéressée et demande tous les détails pour leur faire perdre du temps. Elle ne donne aucune information et n'accepte rien. Désactivé : elle refuse et raccroche.",
     "f_stall_max": "Durée maximale de ces appels",
-    "f_stall_max_h": "De 3 à 300 (5 heures). Plus l'appel est long, plus il consomme de quota Gemini, et seules les 30 premières minutes sont enregistrées.",
+    "f_stall_max_h": "De 3 à 360 (6 heures). Plus l'appel est long, plus il consomme de quota Gemini, et seules les 30 premières minutes sont enregistrées.",
     "f_stall_model": "Modèle pour les faire parler",
     "f_stall_model_h": "Vide = le même modèle que pour les appels normaux.",
     "g_prompt_d": "Quelques réponses courtes aident l'IA à parler comme vous. Tout est facultatif.",

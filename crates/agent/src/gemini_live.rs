@@ -3058,7 +3058,7 @@ fn persona_wrap_up_client_content() -> String {
 
 /// Persona has no fixed clock (the model decides when the call is over),
 /// only a cap: the normal-call cap (setting `persona_normal_max_min`, 3–30 min, default 5),
-/// or the stall cap (`persona_stall_max_min`, 3–300 min, default 30) once the call is
+/// or the stall cap (`persona_stall_max_min`, 3–360 min, default 30) once the call is
 /// judged sales / scam.
 /// The "I have to go" wrap-up nudge goes this long before the cap, at a pause…
 const WRAP_UP_LEAD_SECS: u64 = 25;
@@ -3718,7 +3718,7 @@ const LIVE_ROTATE_FORCE_SECS: u64 = 560;
 const LIVE_ROTATE_MAX: u32 = 6;
 
 /// One more fresh session is allowed: the scheduled ones (one per
-/// [`LIVE_ROTATE_AFTER_SECS`] of talk, so a stall call of up to five hours never runs
+/// [`LIVE_ROTATE_AFTER_SECS`] of talk, so a stall call of up to six hours never runs
 /// out of them) plus [`LIVE_ROTATE_MAX`] early ones (the stall prompt, a caller's
 /// language, goAway, a dropped socket). A session that keeps failing still stops
 /// the call within a few rotations instead of reconnecting all call long.
@@ -13104,14 +13104,14 @@ mod tests {
     }
 
     #[test]
-    fn a_five_hour_stall_call_never_runs_out_of_fresh_sessions() {
+    fn a_six_hour_stall_call_never_runs_out_of_fresh_sessions() {
         let min = |m: u64| Duration::from_secs(m * 60);
         // A short call: the early ones only, as before.
         assert!(may_rotate(5, min(4)));
         assert!(!may_rotate(6, min(4)));
         // Every session is replaced by the age it must be, at the latest: a call of
         // `talk` minutes needs at most one rotation per LIVE_ROTATE_AFTER_SECS so far.
-        for talk_min in [30u64, 60, 120, 299] {
+        for talk_min in [30u64, 60, 120, 299, 359] {
             let talk = min(talk_min);
             let needed = (talk.as_secs() / LIVE_ROTATE_AFTER_SECS) as u32;
             assert!(may_rotate(needed, talk), "{talk_min} min, {needed} rotations");
@@ -13119,9 +13119,9 @@ mod tests {
             assert!(may_rotate(needed + LIVE_ROTATE_MAX - 1, talk));
             assert!(!may_rotate(needed + LIVE_ROTATE_MAX, talk), "{talk_min} min");
         }
-        // Five hours at the forced age (LIVE_ROTATE_FORCE_SECS): 32 rotations, well inside.
-        let five_h = min(300);
-        assert!(may_rotate((five_h.as_secs() / LIVE_ROTATE_FORCE_SECS) as u32, five_h));
+        // Six hours at the forced age (LIVE_ROTATE_FORCE_SECS): 38 rotations, well inside.
+        let six_h = min(360);
+        assert!(may_rotate((six_h.as_secs() / LIVE_ROTATE_FORCE_SECS) as u32, six_h));
         // A socket that dies right after every switch stops after the early ones.
         assert!(!may_rotate(LIVE_ROTATE_MAX, Duration::from_secs(LIVE_ROTATE_AFTER_SECS - 1)));
         assert!(may_rotate(u32::MAX - 1, Duration::MAX));

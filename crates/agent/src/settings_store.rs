@@ -176,7 +176,7 @@ pub struct RuntimeSettings {
     #[serde(default = "default_true")]
     pub scam_review_without_keywords: bool,
     /// Cap of a persona-mode call judged sales / scam (the stall cap), minutes
-    /// (clamped 3–300; the recording keeps the first 30). Normal calls have their
+    /// (clamped 3–360; the recording keeps the first 30). Normal calls have their
     /// own cap, `persona_normal_max_min`.
     #[serde(default = "default_stall_max_min")]
     pub persona_stall_max_min: u32,
@@ -503,9 +503,9 @@ pub const STALL_MAX_MIN_DEFAULT: u32 = 30;
 pub const NORMAL_MAX_MIN_DEFAULT: u32 = 5;
 /// Floor of both talk caps, minutes.
 const TALK_MAX_MIN_FLOOR: u32 = 3;
-/// Ceiling of the stall cap: five hours. Past [`crate::calls::RECORDING_MAX_SECS`]
+/// Ceiling of the stall cap: six hours. Past [`crate::calls::RECORDING_MAX_SECS`]
 /// the call goes on but the recording does not (the transcript keeps the whole call).
-const STALL_MAX_MIN_CEIL: u32 = 300;
+const STALL_MAX_MIN_CEIL: u32 = 360;
 /// Ceiling of the normal-call cap.
 const NORMAL_MAX_MIN_CEIL: u32 = 30;
 pub const RETENTION_DAYS_DEFAULT: u32 = 15;
@@ -1878,7 +1878,7 @@ impl RuntimeSettings {
         ) * 60
     }
 
-    /// Cap in seconds once a call is judged sales / scam (3–300 minutes).
+    /// Cap in seconds once a call is judged sales / scam (3–360 minutes).
     pub fn persona_stall_max_secs(&self) -> u64 {
         u64::from(
             self.persona_stall_max_min
@@ -4365,12 +4365,16 @@ mod tests {
         let rt = store
             .apply_patch(&json!({ "persona_stall_max_min": 999 }))
             .unwrap();
-        assert_eq!(rt.persona_stall_max_min, 300);
-        assert_eq!(rt.persona_stall_max_secs(), 5 * 60 * 60);
+        assert_eq!(rt.persona_stall_max_min, 360);
+        assert_eq!(rt.persona_stall_max_secs(), 6 * 60 * 60);
         let rt = store
-            .apply_patch(&json!({ "persona_stall_max_min": 300 }))
+            .apply_patch(&json!({ "persona_stall_max_min": 361 }))
             .unwrap();
-        assert_eq!(rt.persona_stall_max_secs(), 300 * 60, "five hours can be set");
+        assert_eq!(rt.persona_stall_max_min, 360, "past six hours: held to six hours");
+        let rt = store
+            .apply_patch(&json!({ "persona_stall_max_min": 360 }))
+            .unwrap();
+        assert_eq!(rt.persona_stall_max_secs(), 360 * 60, "six hours can be set");
         let rt = store
             .apply_patch(&json!({ "persona_stall_max_min": 45 }))
             .unwrap();
@@ -4404,16 +4408,16 @@ mod tests {
         let stall = |raw| talk_cap_min(raw, STALL_MAX_MIN_DEFAULT, STALL_MAX_MIN_CEIL);
         assert_eq!(stall(None), 30);
         assert_eq!(stall(Some("120")), 120);
-        assert_eq!(stall(Some(" 300 ")), 300);
-        assert_eq!(stall(Some("301")), 300);
-        assert_eq!(stall(Some("100000")), 300);
+        assert_eq!(stall(Some(" 360 ")), 360);
+        assert_eq!(stall(Some("361")), 360);
+        assert_eq!(stall(Some("100000")), 360);
         assert_eq!(stall(Some("1")), 3);
         assert_eq!(stall(Some("0")), 3);
-        assert_eq!(stall(Some("five hours")), 30, "unreadable: the default");
+        assert_eq!(stall(Some("six hours")), 30, "unreadable: the default");
         assert_eq!(stall(Some("-5")), 30);
         let normal = |raw| talk_cap_min(raw, NORMAL_MAX_MIN_DEFAULT, NORMAL_MAX_MIN_CEIL);
         assert_eq!(normal(None), 5);
-        assert_eq!(normal(Some("300")), 30, "the normal cap is not raised with the stall cap");
+        assert_eq!(normal(Some("360")), 30, "the normal cap is not raised with the stall cap");
         assert_eq!(normal(Some("2")), 3);
     }
 

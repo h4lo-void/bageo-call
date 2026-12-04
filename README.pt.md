@@ -28,7 +28,7 @@
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/stall.svg" width="56" height="56" alt=""><br>
       <strong>Enrola os golpistas</strong><br>
-      Percebe ligações de vendas e de golpe e vira um cliente lento e curioso por até 5 horas.
+      Percebe ligações de vendas e de golpe e vira um cliente lento e curioso por até 6 horas.
     </td>
     <td width="25%" align="center" valign="top">
       <img src="docs/images/icons/errand.svg" width="56" height="56" alt=""><br>
@@ -110,7 +110,7 @@ Abra uma ligação e avance linha por linha. <sub>Exemplos de roteiro, não grav
 
 > <strong>Bageo</strong>: Como as taxas são calculadas? De quanto é a parcela mensal?
 
-<strong>O que você recebe:</strong> Nenhum dado pessoal é passado e as perguntas não param. O Bageo consegue manter alguém assim ocupado por até 5 horas.
+<strong>O que você recebe:</strong> Nenhum dado pessoal é passado e as perguntas não param. O Bageo consegue manter alguém assim ocupado por até 6 horas.
 
 </details>
 </details>
@@ -150,7 +150,7 @@ Abra uma ligação e avance linha por linha. <sub>Exemplos de roteiro, não grav
   <img src="docs/images/scene-stall.en.svg" width="760" alt="Uma ligação de venda de empréstimo. Quem liga diz que você foi pré-aprovado para um empréstimo com juros baixos; a IA pergunta se os juros são ao mês ou ao ano. Quem liga pede um número de documento; a IA faz mais perguntas em vez de responder. 27 minutos depois, quem liga quer desligar e a IA diz: espere, tenho mais uma pergunta. Resultado: 27 minutos enrolando, nenhum dado pessoal entregue, gravação e resumo salvos.">
 </p>
 
-Quando uma ligação é claramente de vendas ou de golpe, a IA vira um cliente interessado, lento e fácil de distrair. Pergunta cada detalhe, entende os números errado e nunca passa um número verdadeiro, por até 5 horas (30 minutos por padrão), e você recebe a gravação, a transcrição e um resumo curto. Ligações honestas ficam em paz: um banco conferindo uma compra no cartão, uma clínica, um entregador, a família. “Manter a pessoa falando” vem ligado por padrão e um único botão desliga. [Como funciona a triagem](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
+Quando uma ligação é claramente de vendas ou de golpe, a IA vira um cliente interessado, lento e fácil de distrair. Pergunta cada detalhe, entende os números errado e nunca passa um número verdadeiro, por até 6 horas (30 minutos por padrão), e você recebe a gravação, a transcrição e um resumo curto. Ligações honestas ficam em paz: um banco conferindo uma compra no cartão, uma clínica, um entregador, a família. “Manter a pessoa falando” vem ligado por padrão e um único botão desliga. [Como funciona a triagem](docs/en/FEATURES.md#spam-and-scam-call-blocker-with-stall-mode)
 
 ## Sem vontade de ligar? Escreva uma linha.
 
