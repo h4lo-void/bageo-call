@@ -383,6 +383,7 @@ Every download must be signed by the official bageo-packs release. If the signat
 |---|---|---|
 | Days to keep records | 15 | Calls and their recordings, text messages, AI errands and *To do* items older than this are deleted automatically (1 to 365). A change takes effect at once. Saved as `retention_days`; `CALLS_RETENTION_DAYS` only sets the default. |
 | Receive texts from the phone | On | Off: texts the phone gets are not saved or notified, and the *SMS* tab is hidden. Texts already saved stay, and texts Bageo sends for you (such as booking replies) still go out. Saved as `sms_receive`. |
+| Say it's you even when asked if it's AI | On | Shown when the AI answers or calls as you. On: asked if it's you or an AI, it says it's you. Off: it says it's an AI on the phone for you, takes a message and agrees to nothing. A sales or scam call being kept busy is never told. Saved as `persona_stay_owner`. |
 | Thinking level | Low | For Live models with "thinking" in their name only: Low, Medium or High. Low answers fastest. Saved as `gemini_thinking_level`. |
 | Model for keeping them talking | `gemini-3.8-live` | The model a call switches to once it is judged sales or scam. Empty = keep the call's own model. |
 | Console password | empty | Once set, the console and the API ask for the password (the browser remembers it). Needed to open the console on your phone or another computer. A new password needs at least 8 characters; after 10 wrong ones in a row, another device waits a minute. Saved as `ui_password`. |
@@ -538,6 +539,7 @@ To pre-fill a fresh install from `.env` or Docker, these set the starting value 
 | `OWNER_NAME` | Your name | *(empty)* |
 | `OWNER_ALIASES` | Other names callers use for you | *(empty; comma separated)* |
 | `ANSWER_STYLE` | Answer style | `assistant` (or `persona` = As me) |
+| `PERSONA_STAY_OWNER` | Say it's you even when asked if it's AI | `true` (`false` = says it's an AI) |
 
 Everything else is changed in the console; the first-run default of every setting is in [`settings_store.rs`](../../crates/agent/src/settings_store.rs).
 

@@ -253,6 +253,12 @@ pub struct RuntimeSettings {
     /// message; `persona` = it answers as the owner.
     #[serde(default = "default_answer_style")]
     pub answer_style: String,
+    /// Speaking as the owner (`answer_style = "persona"`, an errand as
+    /// `owner`): asked whether it is the owner or an AI, it says it is the
+    /// owner. Off: it says it is an AI talking for the owner. A call judged
+    /// sales / scam never admits it either way.
+    #[serde(default = "default_persona_stay_owner")]
+    pub persona_stay_owner: bool,
     /// Facts the AI may answer from (opening hours, address, what to tell
     /// couriers…). Anything not written here it must not make up. Sections
     /// after a `[Contacts only]` / `【僅限聯絡人】` heading are withheld from
@@ -566,6 +572,12 @@ fn default_language() -> String {
 
 fn default_answer_style() -> String {
     "assistant".to_string()
+}
+
+/// Speaking as the owner, the AI says it is the owner: what it did before
+/// the setting existed.
+fn default_persona_stay_owner() -> bool {
+    true
 }
 
 fn default_country_code() -> String {
@@ -1514,6 +1526,7 @@ impl RuntimeSettings {
             owner_name: env_or("OWNER_NAME", ""),
             owner_aliases: clean_owner_aliases(&split_list(&env_or("OWNER_ALIASES", "")), &env_or("OWNER_NAME", "")),
             answer_style: sanitize_answer_style(&env_or("ANSWER_STYLE", "assistant")),
+            persona_stay_owner: env_bool("PERSONA_STAY_OWNER", default_persona_stay_owner()),
             knowledge_notes: env_or("KNOWLEDGE_NOTES", ""),
             contact_knowledge_notes: env_or("CONTACT_KNOWLEDGE_NOTES", ""),
             knowledge_contacts_only: env_bool("KNOWLEDGE_CONTACTS_ONLY", false),
@@ -1718,6 +1731,7 @@ impl RuntimeSettings {
             lang: self.lang(),
             notify_lang: self.notify_lang(),
             assistant: self.is_assistant_style(),
+            owner_admits_ai: !self.persona_stay_owner,
             owner: self.owner_name.trim().to_string(),
             owner_aliases: self.owner_aliases.clone(),
             country_code: self.effective_country_code(),
@@ -1766,6 +1780,7 @@ impl RuntimeSettings {
         crate::prompts::build(&crate::prompts::Ctx {
             lang,
             assistant: self.is_assistant_style(),
+            owner_admits_ai: !self.persona_stay_owner,
             owner: &self.owner_name,
             aliases: &self.owner_aliases,
             custom: self.active_custom_prompt(),
@@ -2065,6 +2080,7 @@ impl RuntimeSettings {
             gemini_ring_prewarm,
             ambience_level,
             reply_in_caller_language,
+            persona_stay_owner,
             knowledge_contacts_only,
             calendar_suggest,
             appointment_sms,
@@ -2527,6 +2543,8 @@ struct Overrides {
     owner_aliases: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     answer_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    persona_stay_owner: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     knowledge_notes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3520,6 +3538,7 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     if let Some(v) = ov.answer_style.take() {
         ov.answer_style = Some(sanitize_answer_style(&v));
     }
+    p_bool(patch, "persona_stay_owner", &mut ov.persona_stay_owner);
     if ov.gemini_assistant_prompt.is_none()
         && (patch.get("answer_style").is_some()
             || patch.get("gemini_persona_prompt").is_some()
@@ -5024,6 +5043,74 @@ mod tests {
         rt.reply_in_caller_language = false;
         assert!(!rt.gemini_system_prompt_for_call().contains("【對方講別的語言】"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Speaking as the owner, the AI says it is the owner unless the owner
+    /// turned `persona_stay_owner` off: on for a new setup and for a settings
+    /// file saved before the setting existed. `PERSONA_STAY_OWNER` sets the
+    /// first default (run with it set to check that path).
+    #[test]
+    fn speaking_as_the_owner_stays_the_owner_unless_turned_off() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-stay-owner-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        match std::env::var("PERSONA_STAY_OWNER") {
+            Err(_) => {
+                assert!(RuntimeSettings::from_base(&base).persona_stay_owner);
+                assert!(SettingsStore::load(base.clone()).snapshot().persona_stay_owner);
+                assert_eq!(SettingsStore::load(base.clone()).masked_json()["persona_stay_owner"], json!(true));
+                // Saved before the setting existed, as the owner: unchanged.
+                std::fs::write(
+                    dir.join("config").join("settings.json"),
+                    r#"{"language":"ja","answer_style":"persona","errand_identity":"owner"}"#,
+                )
+                .unwrap();
+                let old = SettingsStore::load(base.clone()).snapshot();
+                assert!(old.persona_stay_owner && !old.locale_active().owner_admits_ai);
+                assert!(!String::from_utf8(SettingsStore::load(base.clone()).overrides_json()).unwrap().contains("persona_stay_owner"));
+            }
+            Ok(v) => {
+                let on = matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
+                assert_eq!(RuntimeSettings::from_base(&base).persona_stay_owner, on, "PERSONA_STAY_OWNER={v}");
+                assert_eq!(SettingsStore::load(base.clone()).snapshot().persona_stay_owner, on);
+            }
+        }
+        // Turned off and saved: stays off, also after a restart; on again when turned on.
+        let store = SettingsStore::load(base.clone());
+        let off = store.apply_patch(&json!({ "persona_stay_owner": false })).unwrap();
+        assert!(!off.persona_stay_owner && off.locale_active().owner_admits_ai);
+        assert!(!SettingsStore::load(base.clone()).snapshot().persona_stay_owner);
+        assert!(!store.apply_patch(&json!({ "calendar_suggest": true })).unwrap().persona_stay_owner);
+        assert!(!store.apply_patch(&json!({ "persona_stay_owner": "no" })).unwrap().persona_stay_owner, "not a boolean: unchanged");
+        assert!(store.apply_patch(&json!({ "persona_stay_owner": true })).unwrap().persona_stay_owner);
+        assert!(SettingsStore::load(base).snapshot().persona_stay_owner);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The call's prompt follows the setting only when answering as the owner:
+    /// the assistant's is the same either way, and so is a stalled call's.
+    #[test]
+    fn the_stay_owner_setting_only_changes_the_owners_normal_prompt() {
+        use crate::gemini_live::StallPrompt;
+        for lang in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt"] {
+            let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+            rt.gemini_persona_mode = true;
+            rt.language = lang.into();
+            rt.owner_name = "Alex".into();
+            for style in ["persona", "assistant"] {
+                rt.answer_style = style.into();
+                let prompt = |rt: &RuntimeSettings, stall| rt.call_prompt(stall, None);
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                    rt.persona_stay_owner = true;
+                    let stay = prompt(&rt, stall);
+                    rt.persona_stay_owner = false;
+                    let admit = prompt(&rt, stall);
+                    let changes = style == "persona" && stall != StallPrompt::Full;
+                    assert_eq!(stay != admit, changes, "{lang} {style} {stall:?}");
+                }
+            }
+        }
     }
 
     #[test]

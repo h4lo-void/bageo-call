@@ -981,6 +981,8 @@
     "f_er_identity_h": "AI 幫你打電話時預設用什麼身分；每次交辦還可以另外選。",
     "er_id_opt_assistant": "助理",
     "er_id_opt_owner": "本人",
+    "f_stay_owner": "被問是不是 AI 時，堅持說是本人",
+    "f_stay_owner_h": "只在選「本人」時有效。關：被問是不是你本人或 AI，會老實說是替你講電話的 AI。",
     "more_opts": "更多選項",
     "g_region_d": "大部分的人用不到這裡的設定。",
     "nf_discord_token": "Bot 權杖",

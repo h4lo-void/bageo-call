@@ -3579,6 +3579,8 @@ pub fn callback_prompt_in(active: &locale::Active, lang: Option<Lang>, appt: &Ap
     };
     let ai_disclosure = if active.assistant {
         EN_APPOINTMENTS_CALLBACK_PROMPT_IN.get()
+    } else if active.owner_admits_ai {
+        std::borrow::Cow::Owned(format!("\n{}", crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &owner)])))
     } else {
         std::borrow::Cow::Borrowed("")
     };
@@ -4911,6 +4913,30 @@ mod tests {
         assert!(no.contains("王先生's assistant") && no.contains("AI assistant") && no.contains("speak English the whole call"), "{no}");
         // The AI waits for the callee: the ringing is no one to talk to.
         assert!(yes.contains("say nothing until you are told they have picked up and spoken"), "{yes}");
+    }
+
+    /// Calling back as the owner with `persona_stay_owner` off: asked
+    /// seriously, it says it is an AI calling for the owner, whatever the
+    /// language of the call. On, the script is the one it was.
+    #[test]
+    fn the_call_back_as_the_owner_admits_being_an_ai_only_when_turned_on() {
+        let a = appt("2026-11-14T15:00", "2026-11-14T16:00", "看房");
+        let admits = "say honestly that you are an AI calling for Alex";
+        for lang in [Some(Lang::ZhTw), Some(Lang::En), Some(Lang::Ja), Some(Lang::Es), Some(Lang::De), None] {
+            let me = locale::Active { owner: "Alex".into(), ..Default::default() };
+            let stay = callback_prompt_in(&me, lang, &a, true);
+            let admit = callback_prompt_in(&locale::Active { owner_admits_ai: true, ..me.clone() }, lang, &a, true);
+            assert!(!stay.contains(admits) && !stay.contains("AI assistant"), "{lang:?}: {stay}");
+            assert_eq!(admit.matches(admits).count(), 1, "{lang:?}: {admit}");
+            assert!(admit.contains("you speak as Alex yourself") && !admit.contains("{owner}"), "{lang:?}: {admit}");
+            assert_eq!(admit.replacen(&format!("\n{}", crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &"Alex")])), "", 1), stay);
+            // The assistant says it is an AI either way.
+            let assistant = locale::Active { assistant: true, ..me.clone() };
+            assert_eq!(
+                callback_prompt_in(&locale::Active { owner_admits_ai: true, ..assistant.clone() }, lang, &a, false),
+                callback_prompt_in(&assistant, lang, &a, false)
+            );
+        }
     }
 
     #[test]

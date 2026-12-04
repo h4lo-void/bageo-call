@@ -930,6 +930,7 @@ mod tests {
         crate::prompts::Ctx {
             lang: Lang::En,
             assistant: false,
+            owner_admits_ai: false,
             owner: "Sam",
             aliases: &[],
             custom: "",

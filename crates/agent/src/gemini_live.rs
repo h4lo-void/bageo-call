@@ -985,6 +985,7 @@ pub fn persona_system_prompt(
     crate::prompts::build(&crate::prompts::Ctx {
         lang: active.lang,
         assistant: active.assistant,
+        owner_admits_ai: active.owner_admits_ai,
         owner: &active.owner,
         aliases: &active.owner_aliases,
         custom,
@@ -17430,6 +17431,7 @@ mod tests {
                     let built = crate::prompts::build(&crate::prompts::Ctx {
                         lang,
                         assistant,
+                        owner_admits_ai: false,
                         owner: "Alex",
                         aliases: &[],
                         custom: "",

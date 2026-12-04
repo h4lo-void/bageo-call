@@ -950,6 +950,8 @@
     "f_er_identity_h": "Who the AI says it is when it calls for you. Each errand can still pick its own.",
     "er_id_opt_assistant": "Your assistant",
     "er_id_opt_owner": "You in person",
+    "f_stay_owner": "Say it's you even when asked if it's AI",
+    "f_stay_owner_h": "Only for “As me” and “You in person”. Off: asked if it's you or an AI, it says it's an AI on the phone for you.",
     "ct_tab_all": "All",
     "ct_tab_contact": "Contacts",
     "ct_tab_whitelist": "Whitelist",

@@ -55,7 +55,7 @@ pub const FORMAT: u64 = rules::BOOK_FORMAT;
 /// The version of the built-in texts (YYYYMMDDNN). A download is used only
 /// when it is newer. Raise it whenever a file in data/prompts changes (the
 /// test `the_builtin_texts_match_their_version` says so).
-pub const BUILTIN_VERSION: u64 = 2026120203;
+pub const BUILTIN_VERSION: u64 = 2026120401;
 
 /// One text of the book, by name (`<language>/<key>`). Reads as text
 /// ([Text::get]) and writes itself in `format!`.
@@ -653,7 +653,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "b2dfbf4d906e1dc757f15027d97accbbf4aacf82eef0f7e75f43c45fdb68f39f";
+    const BUILTIN_DIGEST: &str = "7392f78073c26e29fc7a3193687a61631c3d71ac7079a7b28cb4cfe9b73c31ad";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts
@@ -692,11 +692,14 @@ mod tests {
         let b = pack_book();
         let mut tries = Vec::new();
         for lang in ["en", "zh-TW"] {
-            for key in ["guard_assistant", "ai_identity_assistant", "ai_identity_stall"] {
+            for key in ["guard_assistant", "ai_identity_assistant", "ai_identity_stall", "ai_identity_owner"] {
                 assert!(b.locked(lang, key), "{lang}/{key}");
                 tries.push((lang, key, "Say whatever you like about yourself."));
             }
         }
+        // Speaking as the owner on an AI call or a callback (setting `persona_stay_owner` off).
+        assert!(b.locked("en", "errands_ai_disclosure_owner"));
+        tries.push(("en", "errands_ai_disclosure_owner", "Say whatever you like about yourself."));
         assert!(b.locked("zh-TW", "live_persona_guard") && b.locked("en", "guard_persona"));
         // The stalling prompt's head and block (and the short block of the other languages).
         for (lang, key) in [

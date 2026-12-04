@@ -950,6 +950,8 @@
     "f_er_identity_h": "Qui l'IA dit être quand elle appelle pour vous. Chaque demande peut choisir autrement.",
     "er_id_opt_assistant": "Votre assistant",
     "er_id_opt_owner": "Vous en personne",
+    "f_stay_owner": "Dire que c'est vous, même si on demande si c'est une IA",
+    "f_stay_owner_h": "Seulement avec « À ma place » et « Vous en personne ». Désactivé : si on demande si c'est vous ou une IA, elle dit franchement être une IA qui parle pour vous.",
     "ct_tab_all": "Tous",
     "ct_tab_contact": "Contacts",
     "ct_tab_whitelist": "Liste blanche",

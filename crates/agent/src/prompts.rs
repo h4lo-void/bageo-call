@@ -72,6 +72,10 @@ pub struct Pack {
     pub guard_assistant: String,
     pub guard_persona_stall: String,
     pub guard_assistant_stall: String,
+    /// The persona's normal guard when the owner turned `persona_stay_owner`
+    /// off: asked whether it is the owner or an AI, it says it is an AI
+    /// answering for them. A stalled call keeps [Pack::guard_persona_stall].
+    pub guard_persona_admits: String,
     /// The words of the built-in AI-assistant prompt that say it does not
     /// pretend to be a person; the stalling prompt drops them.
     pub assistant_not_human: String,
@@ -152,6 +156,17 @@ impl Pack {
             (false, true) => &self.guard_persona_stall,
         }
     }
+
+    /// [Pack::guard]; `owner_admits_ai` (answering as the owner, setting
+    /// `persona_stay_owner` off) takes [Pack::guard_persona_admits] on a call
+    /// not judged sales / scam.
+    pub fn guard_with(&self, assistant: bool, owner_admits_ai: bool, stall: StallPrompt) -> &str {
+        if !assistant && owner_admits_ai && stall != StallPrompt::Full {
+            &self.guard_persona_admits
+        } else {
+            self.guard(assistant, stall)
+        }
+    }
 }
 
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
@@ -194,6 +209,9 @@ crate::prompt_book::prompt_texts! {
     /// (it speaks as the owner), and a sales / scam call being stalled does not.
     ZH_AI_IDENTITY_ASSISTANT = "zh-TW/ai_identity_assistant";
     ZH_AI_IDENTITY_STALL = "zh-TW/ai_identity_stall";
+    /// `{ai_identity}` of the persona's normal guard with `persona_stay_owner`
+    /// off: asked whether it is the owner or an AI, it says it is an AI.
+    ZH_AI_IDENTITY_OWNER = "zh-TW/ai_identity_owner";
     ZH_ASSISTANT_NOT_HUMAN = "zh-TW/assistant_not_human";
     ZH_ALIASES_PERSONA = "zh-TW/aliases_persona";
     ZH_ALIASES_ASSISTANT = "zh-TW/aliases_assistant";
@@ -221,6 +239,7 @@ crate::prompt_book::prompt_texts! {
     EN_GUARD_ASSISTANT = "en/guard_assistant";
     EN_AI_IDENTITY_ASSISTANT = "en/ai_identity_assistant";
     EN_AI_IDENTITY_STALL = "en/ai_identity_stall";
+    EN_AI_IDENTITY_OWNER = "en/ai_identity_owner";
     EN_ALIASES_PERSONA = "en/aliases_persona";
     EN_ALIASES_ASSISTANT = "en/aliases_assistant";
     EN_INJECTION_GUARD = "en/injection_guard";
@@ -396,6 +415,7 @@ fn zh_tw_pack() -> Pack {
         guard_assistant: ZH_GUARD_ASSISTANT.fill(&[("ai_identity", &ZH_AI_IDENTITY_ASSISTANT)]),
         guard_persona_stall: gl::PERSONA_GUARD.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL)]),
         guard_assistant_stall: ZH_GUARD_ASSISTANT.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL)]),
+        guard_persona_admits: gl::PERSONA_GUARD.fill(&[("ai_identity", &ZH_AI_IDENTITY_OWNER)]),
         assistant_not_human: ZH_ASSISTANT_NOT_HUMAN.get().to_string(),
         aliases_persona: ZH_ALIASES_PERSONA.get().to_string(),
         aliases_assistant: ZH_ALIASES_ASSISTANT.get().to_string(),
@@ -461,6 +481,7 @@ fn zh_cn_pack() -> Pack {
         guard_assistant: to_cn(&p.guard_assistant),
         guard_persona_stall: to_cn(&p.guard_persona_stall),
         guard_assistant_stall: to_cn(&p.guard_assistant_stall),
+        guard_persona_admits: to_cn(&p.guard_persona_admits),
         assistant_not_human: to_cn(&p.assistant_not_human),
         aliases_persona: to_cn(&p.aliases_persona),
         aliases_assistant: to_cn(&p.aliases_assistant),
@@ -675,6 +696,7 @@ fn generic_pack(lang: Lang) -> Pack {
         guard_assistant: fill(&EN_GUARD_ASSISTANT.fill(&[("ai_identity", &EN_AI_IDENTITY_ASSISTANT)])),
         guard_persona_stall: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_STALL} "))])),
         guard_assistant_stall: fill(&EN_GUARD_ASSISTANT.fill(&[("ai_identity", &EN_AI_IDENTITY_STALL)])),
+        guard_persona_admits: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_OWNER} "))])),
         assistant_not_human: st.not_human.to_string(),
         aliases_persona: fill(&EN_ALIASES_PERSONA.get()),
         aliases_assistant: fill(&EN_ALIASES_ASSISTANT.get()),
@@ -1034,6 +1056,10 @@ pub struct Ctx<'a> {
     pub lang: Lang,
     /// Answer as the owner's AI assistant (else as the owner).
     pub assistant: bool,
+    /// Answering as the owner, say it is an AI answering for them when asked
+    /// whether it is the owner or an AI (setting `persona_stay_owner` off).
+    /// Never on a call judged sales / scam.
+    pub owner_admits_ai: bool,
     pub owner: &'a str,
     /// Other names callers use for the owner (setting `owner_aliases`).
     pub aliases: &'a [String],
@@ -1650,7 +1676,7 @@ pub fn build_parts(ctx: &Ctx) -> (String, String) {
     let readback = if ctx.stall == StallPrompt::Full { "" } else { p.readback_note.as_str() };
     let auto_language = if ctx.auto_language { p.auto_language_note.as_str() } else { "" };
     let carrier = if ctx.carrier_note { p.carrier_note.as_str() } else { "" };
-    let guard = p.guard(ctx.assistant, ctx.stall);
+    let guard = p.guard_with(ctx.assistant, ctx.owner_admits_ai, ctx.stall);
     let aliases = alias_list(ctx.lang, ctx.owner, ctx.aliases);
     let alias_block = match (aliases.is_empty(), ctx.assistant) {
         (true, _) => String::new(),
@@ -1878,10 +1904,11 @@ mod tests {
         for (lang, region) in [(Lang::En, r("us")), (Lang::Ja, r("jp")), (Lang::De, r("de"))] {
             let me = crate::locale::Active { owner: "Wang".into(), lang, ..Default::default() };
             let stub = crate::appointments::prompt_stub(crate::appointments::Reply::Sms, &me);
-            for stall in [StallPrompt::Off, StallPrompt::ListenFirst] {
+            for (stall, owner_admits_ai) in [StallPrompt::Off, StallPrompt::ListenFirst].into_iter().flat_map(|s| [(s, false), (s, true)]) {
                 let c = Ctx {
                     lang,
                     assistant: false,
+                    owner_admits_ai,
                     owner: "Wang",
                     aliases: &aliases,
                     custom: "",
@@ -1894,7 +1921,7 @@ mod tests {
                 };
                 let scoped = scope_to_region(&build(&c), lang, Scope { region: Some(region), carrier_note: false, ..Default::default() });
                 let rest = format!("{scoped}{stub}").chars().count() - persona_chars(lang, false, "Wang", "");
-                assert!(rest <= CALL_PROMPT_BUDGET, "{lang:?} {stall:?}: {rest} characters besides the persona");
+                assert!(rest <= CALL_PROMPT_BUDGET, "{lang:?} {stall:?} owner_admits_ai={owner_admits_ai}: {rest} characters besides the persona");
             }
         }
     }
@@ -1913,11 +1940,12 @@ mod tests {
         assert_eq!(persona_chars(Lang::ZhTw, false, "王先生", &custom), 1760);
         for own in [custom.as_str(), ""] {
             let user = persona_chars(Lang::ZhTw, false, "王先生", own);
-            for stall in [StallPrompt::Off, StallPrompt::ListenFirst] {
+            for (stall, owner_admits_ai) in [StallPrompt::Off, StallPrompt::ListenFirst].into_iter().flat_map(|s| [(s, false), (s, true)]) {
                 for carrier in [false, true] {
                     let c = Ctx {
                         lang: Lang::ZhTw,
                         assistant: false,
+                        owner_admits_ai,
                         owner: "王先生",
                         aliases: &aliases,
                         custom: own,
@@ -1933,7 +1961,7 @@ mod tests {
                     let rest = format!("{scoped}{stub}").chars().count() - user;
                     assert!(
                         rest <= CALL_PROMPT_BUDGET,
-                        "own={} {stall:?} carrier={carrier}: {rest} characters besides the persona",
+                        "own={} {stall:?} carrier={carrier} owner_admits_ai={owner_admits_ai}: {rest} characters besides the persona",
                         !own.is_empty()
                     );
                 }
@@ -2004,6 +2032,7 @@ mod tests {
         Ctx {
             lang,
             assistant,
+            owner_admits_ai: false,
             owner: "Alex",
             aliases: &[],
             custom: "",
@@ -2320,6 +2349,74 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The line of the owner's normal guard with `persona_stay_owner` off, as
+    /// the pack fills it in, and the words that say it is an AI.
+    fn owner_admits_line(lang: Lang) -> (String, String) {
+        match lang {
+            Lang::ZhTw => (ZH_AI_IDENTITY_OWNER.get().to_string(), "就老實說你是幫Alex接電話的 AI".to_string()),
+            Lang::ZhCn => (to_cn(&ZH_AI_IDENTITY_OWNER.get()), to_cn("就老實說你是幫Alex接電話的 AI")),
+            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "say calmly and honestly that you are an AI answering for Alex".to_string()),
+        }
+    }
+
+    /// Answering as the owner with `persona_stay_owner` off: asked whether it
+    /// is the owner or an AI, it says it is an AI answering for them, in every
+    /// language, with the owner's own prompt too. Only the guard's line on it
+    /// changes; the assistant's prompt and a stalled call's stay as they were
+    /// (a stalled call never admits it).
+    #[test]
+    fn turned_off_the_owner_says_it_is_an_ai_when_asked() {
+        let own: &'static str = "You are me. Keep it short.";
+        let mut non_chinese = 0;
+        for lang in locale::ALL {
+            if !lang.is_zh() {
+                non_chinese += 1;
+            }
+            let p = pack(lang);
+            let (line, admits) = owner_admits_line(lang);
+            let (_, stall_denies) = ai_identity_marks(lang);
+            // The owner's normal guard with only the line put in, every other hard line kept.
+            let sep = if lang.is_zh() { "" } else { " " };
+            assert_eq!(p.guard_persona_admits.matches(line.as_str()).count(), 1, "{lang:?}");
+            assert_eq!(p.guard_persona_admits.replacen(&format!("{line}{sep}"), "", 1), p.guard_persona, "{lang:?}");
+            assert!(!p.guard_persona.contains(admits.as_str()) && !p.guard_persona_stall.contains(admits.as_str()), "{lang:?}");
+            for custom in ["", own] {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                    let case = format!("{lang:?} {stall:?} custom={custom:?}");
+                    let mut c = ctx(lang, false, stall);
+                    c.custom = custom;
+                    let stay = build(&c);
+                    c.owner_admits_ai = true;
+                    let admit = build(&c);
+                    assert!(!stay.contains(admits.as_str()), "{case}: {stay}");
+                    if stall == StallPrompt::Full {
+                        assert_eq!(admit, stay, "{case}");
+                        assert_eq!(admit.matches(stall_denies).count(), 1, "{case}");
+                        continue;
+                    }
+                    assert_eq!(admit.matches(admits.as_str()).count(), 1, "{case}: {admit}");
+                    assert!(!admit.contains(stall_denies), "{case}");
+                    let guard = p.guard_persona_admits.replace("{owner}", "Alex");
+                    assert!(admit.ends_with(&guard), "{case}");
+                    assert_eq!(admit.replacen(&guard, &p.guard_persona.replace("{owner}", "Alex"), 1), stay, "{case}");
+                    assert!(!admit.contains('{') && !admit.contains('}'), "{case}: {admit}");
+                }
+            }
+            // The assistant says it is an AI either way.
+            for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                let mut c = ctx(lang, true, stall);
+                let before = build(&c);
+                c.owner_admits_ai = true;
+                assert_eq!(build(&c), before, "{lang:?} {stall:?}");
+            }
+        }
+        assert!(non_chinese >= 4, "{non_chinese}");
+        // Said in words, not left to the model: the Chinese line names the
+        // owner-is-asked case it overrides, the English one the "say yes".
+        assert!(ZH_AI_IDENTITY_OWNER.get().contains("優先於前面「照平常回答」") && ZH_AI_IDENTITY_OWNER.get().contains("不替{owner}答應任何事"));
+        assert!(EN_AI_IDENTITY_OWNER.get().contains("This overrides \"say yes\"") && EN_AI_IDENTITY_OWNER.get().contains("promise nothing"));
     }
 
     /// The stalling prompt says how to treat the caller in its own block; it
