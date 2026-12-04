@@ -181,6 +181,27 @@ fn reverse_dict(raw: &'static str) -> Vec<(String, String)> {
 /// and the old form, 帳 is Taiwan's (帳號, 帳單, 對帳, 結帳, 帳戶).
 const TAIWAN_FORMS: &[(&str, &str)] = &[("賬", "帳")];
 
+/// What may follow 台 in a place name or an everyday word Taiwan writes with 台
+/// (not 臺): 台灣 台北 台中 台幣 台積電 … (both scripts).
+const AFTER_TAI: &[&str] = &[
+    "灣", "湾", "北", "中", "南", "東", "东", "積電", "积电", "幣", "币", "語", "语", "股", "鐵", "铁", "大", "視", "视", "塑", "電", "电", "商", "資", "资", "胞",
+    "客", "妹", "味", "式", "版", "劇", "剧", "菜", "派", "海", "生", "新", "啤", "人", "美", "日", "黑",
+];
+
+/// A dictionary phrase holding 台 + one of [AFTER_TAI] (台北市 → 臺北市, 中华台北 →
+/// 中輯臺北): its value keeps 台, as Taiwan writes it.
+fn keep_tai(key: &str, val: String) -> String {
+    let hit = key.match_indices('台').any(|(i, _)| {
+        let rest = &key[i + '台'.len_utf8()..];
+        AFTER_TAI.iter().any(|s| rest.starts_with(s))
+    });
+    if hit {
+        val.replace('臺', "台")
+    } else {
+        val
+    }
+}
+
 /// Phrases OpenCC's `STPhrases` cuts wrongly out of text that is already
 /// Traditional (or written the way both scripts do): the phrase is made for a
 /// Simplified sentence, but its characters are all ordinary Traditional ones, so
@@ -215,10 +236,6 @@ fn protected_phrases(conv: &dyn Fn(&str) -> String) -> Vec<(String, String)> {
     // Taiwan writes 台 (not 臺) in its place names and everyday words: 台灣 台北 台中 台幣 台積電
     // …, whichever script the sentence is in (台湾 → 台灣, not 臺灣). Other 台 words (柜台 颱風
     // …) keep their own phrases.
-    const AFTER_TAI: &[&str] = &[
-        "灣", "湾", "北", "中", "南", "東", "东", "積電", "积电", "幣", "币", "語", "语", "股", "鐵", "铁", "大", "視", "视", "塑", "電", "电", "商",
-        "資", "资", "胞", "客", "妹", "味", "式", "版", "劇", "剧", "菜", "派", "海", "生", "新", "啤", "人", "美", "日", "黑", "大哥",
-    ];
     for s in AFTER_TAI {
         v.push((format!("台{s}"), format!("台{}", conv(s))));
     }
@@ -274,7 +291,10 @@ impl Tables {
         let s2t_stage = Stage::from_pairs(
             protected_phrases(&conv)
                 .into_iter()
-                .chain(parse_dict(file("STPhrases.txt")))
+                .chain(parse_dict(file("STPhrases.txt")).map(|(k, v)| {
+                    let v = keep_tai(&k, v);
+                    (k, v)
+                }))
                 .chain(parse_dict(file("STCharacters.txt"))),
         );
         let tw_stage = Stage::from_pairs(
