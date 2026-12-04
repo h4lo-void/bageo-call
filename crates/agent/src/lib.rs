@@ -1839,15 +1839,18 @@ enum PhoneGate {
     Open,
     /// No pairing key, no `DEVICE_TOKEN`, and not this computer.
     NoToken,
-    /// The pairing key over a connection without TLS (`PHONE_WIFI_ALLOW_PLAIN` off).
+    /// The pairing key, or `DEVICE_TOKEN` from another computer, over a
+    /// connection without TLS (`PHONE_WIFI_ALLOW_PLAIN` off).
     PlainPairing,
     /// A phone on this computer that skipped the link check with `PHONE_LINK_AUTH=required`.
     NoLinkCheck,
 }
 
-/// [`PhoneGate`] for one request. `plain_ok`: the pairing key may come without
-/// TLS ([`wifi_tls::plain_ok`]); `checks_link`: it asked for the link check
-/// (or the standalone bridge already insists on it).
+/// [`PhoneGate`] for one request. `plain_ok`: the pairing key or `DEVICE_TOKEN`
+/// may come without TLS ([`wifi_tls::plain_ok`]); the USB tunnel (loopback, no
+/// proxy) never crosses the network, so `DEVICE_TOKEN` is taken there as before.
+/// `checks_link`: it asked for the link check (or the standalone bridge already
+/// insists on it).
 #[allow(clippy::too_many_arguments)]
 fn phone_gate(
     peer: &SocketAddr,
@@ -1861,13 +1864,14 @@ fn phone_gate(
     checks_link: bool,
     mode: phone_link::Mode,
 ) -> PhoneGate {
-    if paired && !via_tls && !plain_ok {
+    let device_ok = device_token_ok(token, device_token);
+    let usb = peer.ip().to_canonical().is_loopback() && !proxied;
+    if (paired || (device_ok && !usb)) && !via_tls && !plain_ok {
         return PhoneGate::PlainPairing;
     }
     if !paired && !phone_allowed(peer, proxied, from_page, token, device_token) {
         return PhoneGate::NoToken;
     }
-    let device_ok = device_token_ok(token, device_token);
     if !paired && !device_ok && !checks_link && mode == phone_link::Mode::Required {
         return PhoneGate::NoLinkCheck;
     }
@@ -1929,7 +1933,7 @@ fn phone_ws(
             return (StatusCode::UNAUTHORIZED, "device token required").into_response();
         }
         PhoneGate::PlainPairing => {
-            warn!("phone websocket refused from {peer}: the pairing key came without encryption (PHONE_WIFI_ALLOW_PLAIN is off)");
+            warn!("phone websocket refused from {peer}: the pairing key or DEVICE_TOKEN came without encryption (PHONE_WIFI_ALLOW_PLAIN is off)");
             return (StatusCode::FORBIDDEN, "encrypted connection required").into_response();
         }
         PhoneGate::NoLinkCheck => {
@@ -2212,9 +2216,10 @@ async fn phone_pairing_claim(
 /// [`phone_pairing_claim`]'s answer. Only the channel-bound form is taken
 /// (`cnonce` and `code_mac` over TLS, [`wifi_tls::claim_request_mac`]); the
 /// code itself in the request is refused. Errors carry a `code`: `bad_request`
-/// (no JSON, or nothing to check), `old_app` (the plain code of an older app,
-/// or a request without TLS), `phone_wifi_off`, `no_code` (none in use:
-/// expired, used or voided), `wrong_code`, `too_many_tries`.
+/// (no JSON, or nothing to check), `tls_unavailable` (no certificate could be
+/// made), `old_app` (the plain code of an older app, or a request without
+/// TLS), `phone_wifi_off`, `no_code` (none in use:
+/// expired or used), `wrong_code`, `too_many_tries`.
 #[allow(clippy::too_many_arguments)]
 fn claim_answer_with_tls(
     phone_wifi_on: bool,
@@ -2251,6 +2256,14 @@ fn claim_answer_with_tls(
     };
     if code.is_none() && cnonce.is_none() && code_mac.is_none() {
         return calls_http::api_error(StatusCode::BAD_REQUEST, "bad_request", "send JSON with cnonce and code_mac");
+    }
+    // No certificate: nothing to bind the code to, and no plain way instead.
+    if tls_pin.is_none() {
+        return calls_http::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "tls_unavailable",
+            "Bageo has no TLS certificate for phones; see its log",
+        );
     }
     // The code itself (older apps), or a request without TLS: the key would
     // travel where others could read it.
@@ -2332,8 +2345,12 @@ fn spawn_phone_wifi(state: AppState, main_addr: SocketAddr) {
                         .merge(Router::new().route(PAIRING_CLAIM_PATH, post(phone_pairing_claim)).with_state(state.clone()));
                         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
                         let tls = wifi_tls::current();
-                        // Without a certificate there is nothing but plain ws:// to offer.
-                        let require_tls = tls.is_some() && wifi_tls::tls_only();
+                        // Without a certificate plain ws:// is not offered instead:
+                        // the entry then lets nobody in (unless PHONE_WIFI_ALLOW_PLAIN).
+                        let require_tls = wifi_tls::tls_only();
+                        if tls.is_none() && require_tls {
+                            error!("phone Wi-Fi: no TLS certificate, so phones cannot connect over Wi-Fi (see the TLS error above)");
+                        }
                         let task = tokio::spawn(async move {
                             let served = wifi_tls::serve_dual(listener, app, tls, require_tls, async {
                                 let _ = stopped.await;
@@ -14613,12 +14630,17 @@ mod access_and_whitelist_tests {
             (status, body["code"].as_str().unwrap_or("").to_string(), body.get("token").is_some() || body.get("link_key").is_some())
         };
         let plain = format!(r#"{{"code":"{code}"}}"#);
-        for (pin, via_tls) in [(Some(pin.as_str()), true), (Some(pin.as_str()), false), (None, false)] {
+        for (pin, via_tls) in [(Some(pin.as_str()), true), (Some(pin.as_str()), false)] {
             let r = claim_answer_with_tls(true, &json_headers, plain.as_bytes(), from, &codes, &pairing, None, pin, via_tls, &link);
             assert_eq!(status_code(r).await, (410, "old_app".to_string(), false));
         }
         let cnonce = "ab".repeat(16);
         let mac = json!({"cnonce": cnonce, "code_mac": wifi_tls::claim_request_mac(&code, &cnonce, &pin)}).to_string();
+        // No certificate: refused as an error, never answered without TLS.
+        for (body, via_tls) in [(plain.as_bytes(), false), (mac.as_bytes(), false), (mac.as_bytes(), true)] {
+            let r = claim_answer_with_tls(true, &json_headers, body, from, &codes, &pairing, None, None, via_tls, &link);
+            assert_eq!(status_code(r).await, (503, "tls_unavailable".to_string(), false));
+        }
         let r = claim_answer_with_tls(true, &json_headers, mac.as_bytes(), from, &codes, &pairing, None, Some(&pin), false, &link);
         assert_eq!(status_code(r).await, (410, "old_app".to_string(), false), "no TLS");
         let r = claim_answer_with_tls(true, &json_headers, mac.as_bytes(), from, &codes, &pairing, None, Some(&pin), true, &link);
@@ -14683,10 +14705,23 @@ mod access_and_whitelist_tests {
         assert_eq!(gate(&lo, None, false, false, false, true, Required), PhoneGate::Open, "it asked for the check");
         assert_eq!(gate(&lo, Some("dev-test"), false, false, false, false, Required), PhoneGate::Open, "DEVICE_TOKEN");
         assert_eq!(gate(&lan, None, false, false, false, true, Compat), PhoneGate::NoToken, "the check is no token");
-        // The pairing key only over TLS, unless plain is allowed (or there is no certificate).
+        // The pairing key only over TLS, unless plain is allowed.
         assert_eq!(gate(&lan, None, true, false, false, false, Compat), PhoneGate::PlainPairing);
         assert_eq!(gate(&lan, None, true, true, false, false, Required), PhoneGate::Open);
         assert_eq!(gate(&lan, None, true, false, true, false, Compat), PhoneGate::Open);
+        // DEVICE_TOKEN from another computer: only over TLS too, unless plain is allowed.
+        assert_eq!(gate(&lan, Some("dev-test"), false, false, false, false, Compat), PhoneGate::PlainPairing);
+        assert_eq!(gate(&lan, Some("dev-test"), false, true, false, false, Required), PhoneGate::Open);
+        assert_eq!(gate(&lan, Some("dev-test"), false, false, true, false, Compat), PhoneGate::Open, "PHONE_WIFI_ALLOW_PLAIN");
+        assert_eq!(gate(&lan, Some("wrong"), false, false, false, false, Compat), PhoneGate::NoToken);
+        // The USB tunnel (adb reverse ends on loopback) is not affected.
+        assert_eq!(gate(&lo, Some("dev-test"), false, false, false, false, Compat), PhoneGate::Open, "USB with DEVICE_TOKEN");
+        let v6_lo: SocketAddr = "[::1]:50000".parse().unwrap();
+        assert_eq!(gate(&v6_lo, Some("dev-test"), false, false, false, false, Compat), PhoneGate::Open);
+        // A reverse proxy on this computer: plain unless it says the phone used TLS.
+        let proxied = |via_tls| phone_gate(&lo, true, false, Some("dev-test"), "dev-test", false, via_tls, false, false, Compat);
+        assert_eq!(proxied(false), PhoneGate::PlainPairing);
+        assert_eq!(proxied(true), PhoneGate::Open);
     }
 
     #[test]
@@ -14706,6 +14741,17 @@ mod access_and_whitelist_tests {
         );
         assert_eq!(urls.len(), 2);
         assert!(urls.iter().all(|u| u.starts_with("wss://") && u.contains("&pin=")), "{urls:?}");
+        // No certificate: no addresses at all, rather than plain ws:// ones.
+        assert_eq!(wifi_tls::plain_ok(), wifi_tls::allow_plain(), "a missing certificate does not allow plain");
+        let none = agent_info_wifi_urls_pinned(
+            Some(("127.0.0.1".parse().unwrap(), 8788)),
+            |_| Some(std::net::Ipv4Addr::new(192, 168, 1, 20)),
+            "bageo",
+            || "k3y".to_string(),
+            None,
+            true,
+        );
+        assert!(none.is_empty(), "{none:?}");
     }
 
     #[test]

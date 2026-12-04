@@ -22,10 +22,13 @@
 //!   subsequent `wss://` control and PCM audio connections to `<cert_sha256>`.
 //! - **Plain connections**: [`serve_dual`] peeks at the first byte of each
 //!   accepted TCP stream (`0x16` = TLS handshake record), so the main port
-//!   serves browsers over `http://` and phones over `wss://` on one port. With
-//!   a certificate, phones over Wi-Fi get `wss://` addresses only and the Wi-Fi
-//!   entry refuses plain connections, unless `PHONE_WIFI_ALLOW_PLAIN=true`
-//!   ([`allow_plain`]); a pairing key on a plain connection is refused too.
+//!   serves browsers over `http://` and phones over `wss://` on one port.
+//!   Phones over Wi-Fi get `wss://` addresses only and the Wi-Fi entry refuses
+//!   plain connections, unless `PHONE_WIFI_ALLOW_PLAIN=true` ([`allow_plain`]);
+//!   the pairing key, or `DEVICE_TOKEN` from another computer, on a plain
+//!   connection is refused too. When no certificate can be made, phones over
+//!   Wi-Fi and pairing by code are refused (logged as an error): plain is
+//!   never the fallback.
 
 use std::future::Future;
 use std::io::Write as _;
@@ -47,7 +50,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 const CERT_FILE: &str = "phone-wifi-tls.der";
 const KEY_FILE: &str = "phone-wifi-tls.key";
@@ -137,7 +140,9 @@ pub fn init(data_dir: &Path) -> Option<Arc<WifiTls>> {
                 Some(Arc::new(tls))
             }
             Err(e) => {
-                warn!("phone Wi-Fi TLS unavailable ({e:#}); falling back to plain ws://");
+                error!(
+                    "phone Wi-Fi TLS unavailable ({e:#}); phones over Wi-Fi and pairing by code are refused until Bageo restarts with a working certificate"
+                );
                 None
             }
         })
@@ -159,23 +164,25 @@ fn env_on(name: &str) -> bool {
 }
 
 /// `PHONE_WIFI_ALLOW_PLAIN` (`phone_wifi_allow_plain`) on: phones over Wi-Fi
-/// may also use plain `ws://` with the pairing key (apps that cannot do TLS).
-/// Off by default; `PHONE_WIFI_TLS_ONLY` on still wins.
+/// may also use plain `ws://` with the pairing key or `DEVICE_TOKEN` (apps
+/// that cannot do TLS). Anyone on the same network can then read that key and
+/// connect as the phone. Off by default; `PHONE_WIFI_TLS_ONLY` on still wins.
 pub fn allow_plain() -> bool {
     env_on("PHONE_WIFI_ALLOW_PLAIN") && !env_on("PHONE_WIFI_TLS_ONLY")
 }
 
 /// Phones over Wi-Fi only with TLS (the default): the Wi-Fi entry refuses
 /// non-TLS connections and only `wss://` addresses are given out. Without a
-/// certificate there is only plain `ws://` ([`plain_ok`]).
+/// certificate nothing is given out and the Wi-Fi entry lets nobody in.
 pub fn tls_only() -> bool {
     !allow_plain()
 }
 
-/// The pairing key may come over a connection without TLS: allowed, or this
-/// agent has no certificate at all.
+/// The pairing key, or `DEVICE_TOKEN` from another computer, may come over a
+/// connection without TLS: only with [`allow_plain`]. A missing certificate
+/// does not make plain acceptable.
 pub fn plain_ok() -> bool {
-    allow_plain() || current().is_none()
+    allow_plain()
 }
 
 /// Request extension: whether the connection the request came on is TLS.
@@ -642,5 +649,30 @@ mod tests {
         let _ = stop_tx.send(());
         let _ = srv.await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn without_a_certificate_tls_only_lets_nobody_in() {
+        assert_eq!(plain_ok(), allow_plain(), "a missing certificate does not allow plain");
+        let app = Router::new().route("/ping", get(|| async { "pong" }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let srv = tokio::spawn(async move {
+            serve_dual(listener, app, None, true, async {
+                let _ = stop_rx.await;
+            })
+            .await
+        });
+        let mut plain = TcpStream::connect(addr).await.unwrap();
+        plain
+            .write_all(b"GET /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut resp = String::new();
+        let _ = plain.read_to_string(&mut resp).await;
+        assert!(resp.is_empty(), "plain connection must be refused: {resp}");
+        let _ = stop_tx.send(());
+        let _ = srv.await;
     }
 }

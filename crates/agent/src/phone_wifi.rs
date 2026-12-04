@@ -260,7 +260,8 @@ pub fn wifi_urls(lan_ip: Option<Ipv4Addr>, port: u16, mdns_host: &str, key: &str
 }
 
 /// [`wifi_urls`] with optional SHA-256 leaf-certificate pinning (`wss://…&pin=<sha256>`
-/// tried first, followed by `ws://` fallback unless `tls_only` is true). Kept within
+/// tried first, followed by `ws://` unless `tls_only` is true). With `tls_only` and
+/// no pin there is nothing to give: plain `ws://` is never the fallback. Kept within
 /// the phone's 4-URL candidate limit (`ConnectionPlan.MAX_WIFI_URLS`).
 pub fn wifi_urls_pinned(
     lan_ip: Option<Ipv4Addr>,
@@ -284,7 +285,7 @@ pub fn wifi_urls_pinned(
             urls.push(format!("wss://{mdns_host}.local:{port}/ws?token={key}&pin={p}"));
         }
     }
-    if !tls_only || pin.is_none() {
+    if !tls_only {
         urls.push(format!("ws://{ip}:{port}/ws?token={key}"));
         if !mdns_host.is_empty() {
             urls.push(format!("ws://{mdns_host}.local:{port}/ws?token={key}"));
@@ -298,13 +299,15 @@ pub const CODE_TTL: Duration = Duration::from_secs(10 * 60);
 /// Wrong tries on the code in use from one source, after which that source
 /// is refused until a new code is made. The code keeps working for the others.
 pub const CODE_MAX_WRONG: u32 = 5;
-/// Wrong tries on the code in use from all sources together that void it.
+/// Wrong tries on the code in use from all sources together, after which only
+/// a source that has not guessed wrong may still try, once ([`PairCodes`]).
+/// The code is not voided: other sources cannot take it from the phone being paired.
 pub const CODE_MAX_WRONG_ALL: u32 = 20;
 /// Wrong tries per minute from one source, after which its tries are refused
 /// until its minute is over.
 pub const CLAIM_WRONG_PER_MINUTE_EACH: u32 = 10;
-/// Wrong tries per minute from all sources together, after which every try
-/// is refused until the minute is over: the last line when many sources guess.
+/// Wrong tries per minute from all sources together, after which, for the
+/// rest of the minute, only a source that has not guessed wrong may try, once.
 pub const CLAIM_WRONG_PER_MINUTE: u32 = 40;
 /// Sources whose wrong tries are kept at most (older, finished ones are
 /// dropped first); past that, a new source counts in the totals only.
@@ -316,7 +319,7 @@ pub const CODE_DIGITS: usize = 6;
 /// Why a pairing code was not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClaimError {
-    /// No code in use: none was made, it expired, it was used, or it was voided.
+    /// No code in use: none was made, it expired, or it was used.
     NoCode,
     /// Not the code in use.
     Wrong,
@@ -361,8 +364,11 @@ struct CodesInner {
 /// once. Wrong tries are counted per source ([`source_key`]) and in total: a
 /// source is held back after [`CODE_MAX_WRONG`] on the code or
 /// [`CLAIM_WRONG_PER_MINUTE_EACH`] in a minute, so one source cannot use up
-/// the tries of the phone being paired; [`CODE_MAX_WRONG_ALL`] void the code
-/// and [`CLAIM_WRONG_PER_MINUTE`] stop every try for the minute. Never logged.
+/// the tries of the phone being paired. Past [`CODE_MAX_WRONG_ALL`] on the
+/// code or [`CLAIM_WRONG_PER_MINUTE`] in a minute, every source that guessed
+/// wrong is held back and any other gets a single try: guessing from many
+/// sources stays bounded, and no source can void the code or hold back the
+/// phone being paired. Only a new code, its expiry or its use ends it. Never logged.
 #[derive(Default)]
 pub struct PairCodes {
     inner: Mutex<CodesInner>,
@@ -443,15 +449,19 @@ impl PairCodes {
             inner.window_start = Some(now);
             inner.window_wrong = 0;
         }
-        if inner.window_wrong >= CLAIM_WRONG_PER_MINUTE {
-            return Err(ClaimError::TooMany);
-        }
         let source = inner.source(from, now);
         if source.is_some_and(|s| s.window_wrong >= CLAIM_WRONG_PER_MINUTE_EACH) {
             return Err(ClaimError::TooMany);
         }
         if inner.pending.as_ref().is_some_and(|p| now.saturating_duration_since(p.made) >= CODE_TTL) {
             inner.pending = None;
+        }
+        // Many wrong tries: only a source that has not guessed wrong (nor is
+        // left uncounted) may try, and its one wrong try holds it back too.
+        let crowded = inner.window_wrong >= CLAIM_WRONG_PER_MINUTE
+            || inner.pending.as_ref().is_some_and(|p| p.wrong >= CODE_MAX_WRONG_ALL);
+        if crowded && !source.is_some_and(|s| s.window_wrong == 0 && s.code_wrong == 0) {
+            return Err(ClaimError::TooMany);
         }
         if inner.pending.is_none() {
             inner.count_wrong(from, false);
@@ -476,10 +486,7 @@ impl PairCodes {
             inner.pending = None;
             return Ok(taken);
         }
-        pending.wrong += 1;
-        if pending.wrong >= CODE_MAX_WRONG_ALL {
-            inner.pending = None;
-        }
+        pending.wrong = pending.wrong.saturating_add(1);
         inner.count_wrong(from, true);
         Err(ClaimError::Wrong)
     }
@@ -627,6 +634,10 @@ mod tests {
                 format!("wss://bageo.local:8788/ws?token=k3y&pin={pin}"),
             ]
         );
+        assert!(
+            wifi_urls_pinned(ip, 8788, "bageo", "k3y", None, true).is_empty(),
+            "no certificate: no plain ws:// in its place"
+        );
     }
 
     #[test]
@@ -702,17 +713,27 @@ mod tests {
     }
 
     #[test]
-    fn many_sources_together_still_void_the_code() {
+    fn many_sources_together_cannot_void_the_code() {
         let codes = PairCodes::new();
         let t0 = Instant::now();
         let code = codes.issue(t0);
         let wrong = if code == "000000" { "000001" } else { "000000" };
         for n in 0..CODE_MAX_WRONG_ALL {
-            let ip: IpAddr = format!("198.51.100.{}", n / CODE_MAX_WRONG + 1).parse().unwrap();
+            let ip: IpAddr = format!("198.51.100.{}", n / 2 + 1).parse().unwrap();
             assert_eq!(codes.claim_from(wrong, ip, t0), Err(ClaimError::Wrong), "try {n}");
         }
+        let guesser: IpAddr = "198.51.100.1".parse().unwrap();
+        assert_eq!(codes.claim_from(&code, guesser, t0), Err(ClaimError::TooMany), "a source that guessed wrong waits");
+        let fresh: IpAddr = "198.51.100.200".parse().unwrap();
+        assert_eq!(codes.claim_from(wrong, fresh, t0), Err(ClaimError::Wrong), "a new source gets one try");
+        assert_eq!(codes.claim_from(&code, fresh, t0), Err(ClaimError::TooMany), "and no more");
+        for n in 0..50u32 {
+            let ip: IpAddr = format!("203.0.113.{}", n + 1).parse().unwrap();
+            assert_eq!(codes.claim_from(wrong, ip, t0 + Duration::from_secs(u64::from(n))), Err(ClaimError::Wrong));
+            assert_eq!(codes.claim_from(wrong, ip, t0 + Duration::from_secs(u64::from(n))), Err(ClaimError::TooMany));
+        }
         let phone: IpAddr = "192.168.1.30".parse().unwrap();
-        assert_eq!(codes.claim_from(&code, phone, t0), Err(ClaimError::NoCode), "voided for everyone");
+        assert_eq!(codes.claim_from(&code, phone, t0 + Duration::from_secs(60)), Ok(()), "the phone being paired still pairs");
     }
 
     #[test]
@@ -729,16 +750,32 @@ mod tests {
     }
 
     #[test]
-    fn too_many_wrong_tries_a_minute_stop_every_try() {
+    fn a_busy_minute_holds_back_only_the_sources_that_guessed_wrong() {
         let codes = PairCodes::new();
         let t0 = Instant::now();
         for n in 0..CLAIM_WRONG_PER_MINUTE {
-            let ip: IpAddr = format!("198.51.100.{}", n / CLAIM_WRONG_PER_MINUTE_EACH + 1).parse().unwrap();
+            let ip: IpAddr = format!("198.51.100.{}", n / CODE_MAX_WRONG + 1).parse().unwrap();
             assert_eq!(codes.claim_from("123456", ip, t0), Err(ClaimError::NoCode));
         }
         let code = codes.issue(t0);
+        let guesser: IpAddr = "198.51.100.1".parse().unwrap();
+        assert_eq!(codes.claim_from(&code, guesser, t0), Err(ClaimError::TooMany), "held for the rest of the minute");
         let phone: IpAddr = "192.168.1.30".parse().unwrap();
-        assert_eq!(codes.claim_from(&code, phone, t0), Err(ClaimError::TooMany), "held for the rest of the minute");
-        assert_eq!(codes.claim_from(&code, phone, t0 + Duration::from_secs(60)), Ok(()), "the next minute it works");
+        assert_eq!(codes.claim_from(&code, phone, t0), Ok(()), "the phone being paired is not held back");
+        let code = codes.issue(t0);
+        assert_eq!(codes.claim_from(&code, guesser, t0 + Duration::from_secs(60)), Ok(()), "the next minute it works");
+    }
+
+    #[test]
+    fn guessing_with_no_code_in_use_cannot_block_the_next_one() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        for n in 0..200u32 {
+            let ip: IpAddr = format!("198.51.100.{}", n + 1).parse().unwrap();
+            let _ = codes.claim_from("123456", ip, t0);
+        }
+        let code = codes.issue(t0 + Duration::from_secs(1));
+        let phone: IpAddr = "2001:db8:5::30".parse().unwrap();
+        assert_eq!(codes.claim_from(&code, phone, t0 + Duration::from_secs(2)), Ok(()));
     }
 }
