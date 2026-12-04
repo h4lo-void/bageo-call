@@ -86,6 +86,7 @@ mod prompt_book;
 mod prompts;
 mod recent_notices;
 mod reply_latency;
+mod said_at;
 mod services;
 mod settings_store;
 mod sms_store;
@@ -6229,6 +6230,7 @@ async fn record_whitelist_direct_transfer(
             dialogue: String::new(),
             dialogue_translations: Vec::new(),
             dialogue_unheard: Vec::new(),
+            dialogue_starts_ms: Vec::new(),
             recording_text: String::new(),
             end_hint: end_hint.to_string(),
             source: "whitelist_transfer".to_string(),
@@ -6315,6 +6317,7 @@ fn save_reject_list_notes(state: &AppState, record: &CallRecord) {
         dialogue: String::new(),
         dialogue_translations: Vec::new(),
         dialogue_unheard: Vec::new(),
+        dialogue_starts_ms: Vec::new(),
         recording_text: String::new(),
         end_hint: if declined {
             p.bl_declined_hint.clone()
@@ -10857,6 +10860,8 @@ fn spawn_ai_talk_tg_summary(
         && !record.events.iter().any(|e| e == "persona_stall_released");
     let sim = record.sim_country.clone().or_else(|| phone_region::last_sim(&canonical_device_serial(&serial)));
     let transcript_at_end = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
+    // Where each line starts in the recording, noted while the call went on.
+    let said = said_at::take(&live_transcript);
     let ScamAtEnd { trusted, owner_flagged, scam, end_hint, remembers, in_contacts, number_key } =
         scam_at_end(&snap, &caller, sim.as_deref(), &record.events, record.scam.as_ref(), &transcript_at_end);
     let judged = scam.is_some();
@@ -10925,20 +10930,17 @@ fn spawn_ai_talk_tg_summary(
         let backend = notify_primary_backend(&eff).unwrap_or("none");
 
         // Caller-side Whisper first (Live STT can be empty / assistant-only, and the summary then misses the matter).
+        let raw = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
         let live = if ai_silent {
             String::new()
         } else {
             // One line per speaker run, STT placeholders (<no speech detected>) dropped.
             // Names the transcription keeps getting wrong are put right once
             // the fragments are joined (a name can span two fragments).
-            locale::fix_names(&gemini_live::merge_dialogue_fragments(
-                live_transcript
-                    .lock()
-                    .map(|g| g.clone())
-                    .unwrap_or_default()
-                    .trim(),
-            ))
+            locale::fix_names(&gemini_live::merge_dialogue_fragments(raw.trim()))
         };
+        // Where each of those lines starts in the recording (the console follows it).
+        let starts = if live.is_empty() { Vec::new() } else { said.line_starts(raw.trim(), live.lines().count()) };
         // Where the AI's voice was cut off, the words it did not get to say: kept
         // apart from `live` (all that reads it takes it as said) for the console
         // only, which shows them greyed.
@@ -11194,6 +11196,7 @@ fn spawn_ai_talk_tg_summary(
             // Added below when the translation arrives (the notes do not wait for it).
             dialogue_translations: Vec::new(),
             dialogue_unheard: unheard,
+            dialogue_starts_ms: starts,
             recording_text: remote_tx.clone(),
             end_hint: end_hint.clone(),
             source: note_source.to_string(),
@@ -11953,6 +11956,20 @@ async fn deliver_gemini_media_bed(
     Ok(())
 }
 
+/// The AI replies whose first audio is in what was just put on the call's AI
+/// track (`replies`: id and how far into it), for where its lines start
+/// ([`said_at`]).
+async fn note_reply_starts(active_call: &ActiveCallSlot, replies: Vec<(u64, u64)>) {
+    if replies.is_empty() {
+        return;
+    }
+    if let Some(call) = active_call.lock().await.as_ref() {
+        for (id, offset) in replies {
+            call.ai_reply_started(id, offset);
+        }
+    }
+}
+
 /// The phone dropped its queue: unplayed audio leaves the call's recording.
 async fn drop_unplayed_recording(
     active_call: &ActiveCallSlot,
@@ -12240,6 +12257,7 @@ async fn stream_gemini_downlink_pcm(
             if let Some(a) = amb.as_mut() {
                 a.mix_under(&mut chunk, amb_continuous);
             }
+            let replies = play_head.replies_starting(frame as u64);
             if let Err(e) =
                 deliver_gemini_media_binary(sink, active_call, chunk, "binary", media_call_guard)
                     .await
@@ -12247,6 +12265,7 @@ async fn stream_gemini_downlink_pcm(
                 cancel.store(true, Ordering::Relaxed);
                 return Err(e);
             }
+            note_reply_starts(active_call, replies).await;
             phone_tail = phone_tail.max(tokio::time::Instant::now()) + frame_dur;
             speech_tail = phone_tail;
             play_head.set_speech_tail(speech_tail);
@@ -12318,6 +12337,7 @@ async fn stream_gemini_downlink_pcm(
                                     if let Some(a) = amb.as_mut() {
                                         a.mix_under(&mut chunk, amb_continuous);
                                     }
+                                    let replies = play_head.replies_starting(frame as u64);
                                     if let Err(e) = deliver_gemini_media_binary(
                                         sink,
                                         active_call,
@@ -12330,6 +12350,7 @@ async fn stream_gemini_downlink_pcm(
                                         cancel.store(true, Ordering::Relaxed);
                                         return Err(e);
                                     }
+                                    note_reply_starts(active_call, replies).await;
                                     play_head.dequeue(frame as u64);
                                     total_played += frame as u64;
                                     delivered_frames += 1;

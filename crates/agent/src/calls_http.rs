@@ -6295,6 +6295,43 @@ pub(crate) mod tests {
         assert!(!again["lines"].as_array().unwrap().iter().any(|l| l["i"] == 1), "{again}");
     }
 
+    /// The call's page gets where each line starts in the recording (a line
+    /// with no known start is null); a record from before has none, and
+    /// translating it later keeps them.
+    #[tokio::test]
+    async fn the_call_page_gets_where_each_line_starts() {
+        let root = std::env::temp_dir().join(format!("bageo-cstart-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let mut c = state.store.start("pixel-test-st", "0900000333", 16000, "active").await.unwrap();
+        c.write_uplink(&vec![42u8; 3200]);
+        let r = state.store.finalize(c, "ended").await;
+        let notes = crate::calls::CallNotes {
+            summary: "s".into(),
+            dialogue: "對方：مرحباً، من المتصل؟\n接聽：Hello, this is the assistant.\n對方：สวัสดีครับ".into(),
+            dialogue_starts_ms: vec![Some(1_200), Some(2_450), None],
+            ..Default::default()
+        };
+        state.store.save_notes(&r.id, &notes).await.unwrap();
+        let got: Value = client.get(format!("{base}/api/call/{}", r.id)).send().await.unwrap().json().await.unwrap();
+        assert_eq!(got["notes"]["dialogue_starts_ms"], json!([1200, 2450, null]), "{got}");
+        state.store.add_late_notes(&r.id, None, vec![Some("你好，請問是誰？".into()), None, None]).await.unwrap();
+        assert_eq!(state.store.load_notes(&r.id).await.unwrap().dialogue_starts_ms, notes.dialogue_starts_ms);
+
+        // A record from before: no field on the page, nothing breaks.
+        let mut c = state.store.start("pixel-test-st", "0900000334", 16000, "active").await.unwrap();
+        c.write_uplink(&vec![42u8; 3200]);
+        let old = state.store.finalize(c, "ended").await;
+        let old_notes: crate::calls::CallNotes = serde_json::from_str(r#"{"summary":"s","dialogue":"對方：Hi\n接聽：Hello?"}"#).unwrap();
+        state.store.save_notes(&old.id, &old_notes).await.unwrap();
+        let got: Value = client.get(format!("{base}/api/call/{}", old.id)).send().await.unwrap().json().await.unwrap();
+        assert!(got["notes"].get("dialogue_starts_ms").is_none(), "{got}");
+        assert_eq!(got["notes"]["dialogue"], json!("對方：Hi\n接聽：Hello?"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 
     #[tokio::test]
     async fn delete_single_call_and_clear_finished_calls_preserve_live_and_clean_files() {

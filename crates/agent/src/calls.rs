@@ -163,6 +163,12 @@ pub struct CallNotes {
     /// nothing cut off, or a record from before they were kept.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dialogue_unheard: Vec<String>,
+    /// Where each `dialogue` line starts in the recording (ms from its start;
+    /// the whole call, the caller and the AI tracks share that timeline), same
+    /// index as the line; `None`: not known for that line ([`crate::said_at`]).
+    /// Empty: no line's start is known, or a record from before they were kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialogue_starts_ms: Vec<Option<u64>>,
     /// Whisper of the caller track (backup; empty for sales / scam stalling calls).
     #[serde(default)]
     pub recording_text: String,
@@ -299,6 +305,13 @@ pub struct ActiveCall {
     remote_write: usize,
     /// Next write offset into `tts_mix`.
     tts_write: usize,
+    /// Where the last [`Self::write_tts`] put its audio in `tts_mix`.
+    last_tts_at: usize,
+    /// How much of the caller track is written, for where the caller's lines
+    /// start ([`crate::said_at`]); shared with the phone's AI session once
+    /// the caller's audio comes.
+    said_clock: Arc<crate::said_at::Clock>,
+    said_clock_shared: bool,
     /// The last seconds of what `tts_mix` gets, never capped: the live echo gate's
     /// and the sidetone check's reference, also past the recording's cap.
     recent_out: RecentOut,
@@ -689,6 +702,11 @@ impl ActiveCall {
             cap,
             &mut self.remote_write,
         );
+        self.said_clock.caller_to(self.remote_write);
+        if !self.said_clock_shared {
+            self.said_clock_shared = true;
+            crate::said_at::phone_clock(&self.serial, &self.said_clock);
+        }
         // Press-1 AI segment: plain concat of caller frames (for Whisper → summary only).
         if self.ai_segment_active {
             let room = (self.mix_bytes_cap as usize).saturating_sub(self.ai_remote_pcm.len());
@@ -724,6 +742,7 @@ impl ActiveCall {
             cap,
             &mut self.tts_write,
         );
+        self.last_tts_at = self.tts_write.saturating_sub(pcm.len() & !1);
         self.recent_out.place(pcm, now, self.sample_rate);
         self.tts_bytes = self.tts_bytes.saturating_add(pcm.len() as u64);
         // Rolling tail for sidetone correlation (~200 ms @ sample_rate).
@@ -733,6 +752,13 @@ impl ActiveCall {
             let drop = self.last_tts_tail.len() - max_tail;
             self.last_tts_tail.drain(..drop);
         }
+    }
+
+    /// The AI reply `id`'s first audio is `offset` bytes into what [`Self::write_tts`]
+    /// put last: where the reply's lines start on the recording ([`crate::said_at`]).
+    pub fn ai_reply_started(&self, id: u64, offset: u64) {
+        let at = (self.last_tts_at as u64).saturating_add(offset);
+        crate::said_at::ai_started(id, crate::said_at::ms_at(self.sample_rate, at));
     }
 
     /// Background sound frame sent on its own (an AI pause on an echo-free phone): recorded
@@ -1704,6 +1730,9 @@ impl CallStore {
             barge_in_allowed: false,
             remote_write: 0,
             tts_write: 0,
+            last_tts_at: 0,
+            said_clock: crate::said_at::Clock::new(sample_rate),
+            said_clock_shared: false,
             recent_out: RecentOut::default(),
             bed_mix: Vec::new(),
             bed_write: 0,
@@ -2729,6 +2758,9 @@ mod tests {
             barge_in_allowed: true,
             remote_write: 0,
             tts_write: 0,
+            last_tts_at: 0,
+            said_clock: crate::said_at::Clock::new(16000),
+            said_clock_shared: false,
             recent_out: RecentOut::default(),
             bed_mix: Vec::new(),
             bed_write: 0,
@@ -2746,6 +2778,34 @@ mod tests {
             ended_by: None,
             snap: crate::call_snap::for_this_call(),
         }
+    }
+
+    /// A line's start is read off the audio written into the recording: the
+    /// caller's from how much of the caller track is written when their voice
+    /// started, the AI's from where its reply's first audio went on the AI
+    /// track (a burst written ahead of the wall clock included).
+    #[test]
+    fn line_starts_come_from_the_audio_written_into_the_recording() {
+        let mut call = test_call();
+        call.serial = format!("calls-said-{}", Uuid::new_v4().simple());
+        let words = Some(Arc::new(std::sync::Mutex::new(String::new())));
+        let buf = words.as_ref().unwrap();
+        // 1 s of the caller; their voice started 400 ms before its end.
+        call.write_uplink(&tone_s16le(16_000, 16_000));
+        crate::said_at::caller_voice(&call.serial, &words, 400);
+        crate::said_at::piece(buf, true, "Bonjour ?", true);
+        // The AI's reply: 1 s of it goes out at once, then its next 40 ms
+        // (ahead of the wall clock); the reply starts 10 ms into those.
+        call.write_tts(&tone_s16le(16_000, 16_000));
+        let id = crate::said_at::ai_reply(&call.serial, &words);
+        crate::said_at::piece(buf, false, "Bonjour, je vous écoute.", false);
+        call.write_tts(&tone_s16le(8_000, 640));
+        assert!(call.last_tts_at >= 32_000, "placed after the first second: {}", call.last_tts_at);
+        call.ai_reply_started(id, 320);
+        let raw = "對方：Bonjour ?\n接聽：Bonjour, je vous écoute.";
+        let caller_ms = crate::said_at::ms_at(16_000, call.remote_write as u64).saturating_sub(400);
+        let ai_ms = crate::said_at::ms_at(16_000, call.last_tts_at as u64 + 320);
+        assert_eq!(crate::said_at::take(buf).line_starts(raw, 2), vec![Some(caller_ms), Some(ai_ms)]);
     }
 
     #[test]
@@ -3449,6 +3509,8 @@ mod tests {
         // Nothing translated or cut off: the fields stay out of the file.
         assert!(!serde_json::to_string(&old).unwrap().contains("dialogue_translations"));
         assert!(!serde_json::to_string(&old).unwrap().contains("dialogue_unheard"));
+        assert!(old.dialogue_starts_ms.is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("dialogue_starts_ms"));
 
         let dir = std::env::temp_dir().join(format!("bageo-calls-tr-{}", Uuid::new_v4()));
         let store = CallStore::new(dir.clone(), true, false);
