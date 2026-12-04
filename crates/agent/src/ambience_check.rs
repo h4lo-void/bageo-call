@@ -15,8 +15,11 @@
 //!   chunks, FLAC metadata blocks and the comments and pictures in them;
 //! - its sample rate (4–192 kHz) and channels (1–8) are within reach.
 //!
-//! The file then goes straight to the reader of that format: nothing searches
-//! it for another format further on.
+//! What the reader then gets is made from what was checked: a WAV anew (a
+//! standard `fmt ` chunk written here and the sound, nothing else), a FLAC as
+//! `fLaC`, STREAMINFO and the frames, an MP3 cut where its frames end. It goes
+//! straight to the reader of that format: nothing searches it for another
+//! format further on.
 
 use axum::body::Bytes;
 
@@ -80,8 +83,10 @@ pub(crate) fn screen(file: Bytes) -> Result<(Bytes, Kind), Refused> {
     let file = strip_id3(file)?;
     let b = &file[..];
     if b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WAVE" {
-        riff(b)?;
-        Ok((file, Kind::Wav))
+        // A new file from what was checked: a standard fmt chunk made here and
+        // the sound; every other chunk (LIST, JUNK, fact …) is left out.
+        let (fmt, data) = riff(b)?;
+        Ok((Bytes::from(fmt.rebuild(&b[data])), Kind::Wav))
     } else if b.starts_with(b"fLaC") {
         // Only STREAMINFO (marked last) and the frames go on: tags, pictures, seek
         // tables and the rest are checked here and never read by the reader.
@@ -179,49 +184,62 @@ fn mp3(b: &[u8]) -> Result<usize, Refused> {
 
 // ---------------------------------------------------------------- WAV
 
-fn riff(b: &[u8]) -> Result<(), Refused> {
+/// The checked `fmt ` chunk and where the sound lies (as much of the `data`
+/// chunk as the file holds, in whole blocks). Chunks before `data` other than
+/// `fmt ` only have to fit; nothing of them is kept.
+fn riff(b: &[u8]) -> Result<(WavFmt, std::ops::Range<usize>), Refused> {
     let mut at = 12usize;
-    let mut fmt = false;
+    let mut fmt = None;
     for _ in 0..RIFF_MAX_CHUNKS {
         let id = b.get(at..at + 4).ok_or(BAD)?;
         let size = u64::from(le32(b, at + 4)?);
         let body = at + 8;
         if id == b"data" {
-            // The sound runs to its end (or the file's): it is read a piece at a time.
-            return if fmt { Ok(()) } else { Err(BAD) };
+            let fmt: WavFmt = fmt.ok_or(BAD)?;
+            // As much as is there (the size may say more), in whole blocks.
+            let len = size.min((b.len() - body) as u64) as usize;
+            let len = len - len % fmt.align;
+            if len == 0 {
+                return Err(BAD);
+            }
+            return Ok((fmt, body..body + len));
         }
         let end = take(b, body, size)?;
-        match id {
-            b"fmt " => {
-                wav_fmt(&b[body..end])?;
-                fmt = true;
+        if id == b"fmt " {
+            if fmt.is_some() {
+                return Err(BAD);
             }
-            b"LIST" => {
-                let list = &b[body..end];
-                let mut p = 4usize.min(list.len());
-                while p + 8 <= list.len() {
-                    let n = u64::from(le32(list, p + 4)?);
-                    let e = take(list, p + 8, n)?;
-                    p = e + (e & 1);
-                }
-            }
-            _ => {}
+            fmt = Some(wav_fmt(&b[body..end])?);
         }
         at = end + (end & 1);
     }
     Err(BAD)
 }
 
+const PCM: u16 = 0x0001;
+const MS_ADPCM: u16 = 0x0002;
+const FLOAT: u16 = 0x0003;
+const ALAW: u16 = 0x0006;
+const MULAW: u16 = 0x0007;
+const IMA_ADPCM: u16 = 0x0011;
+const EXTENSIBLE: u16 = 0xFFFE;
+/// The coefficient pairs every MS ADPCM file uses (and the only ones taken).
+const MS_COEFS: [(i16, i16); 7] = [(256, 0), (512, -256), (0, 0), (192, 64), (240, 0), (460, -208), (392, -232)];
+
+/// What a `fmt ` chunk says, checked; `code` is the real format (an
+/// extensible chunk's sub-format).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WavFmt {
+    code: u16,
+    channels: usize,
+    rate: u32,
+    align: usize,
+    bits: usize,
+}
+
 /// The `fmt ` chunk: the reader sizes its packets from the block size, so it
 /// must be what the format and channels make it.
-fn wav_fmt(f: &[u8]) -> Result<(), Refused> {
-    const PCM: u16 = 0x0001;
-    const MS_ADPCM: u16 = 0x0002;
-    const FLOAT: u16 = 0x0003;
-    const ALAW: u16 = 0x0006;
-    const MULAW: u16 = 0x0007;
-    const IMA_ADPCM: u16 = 0x0011;
-    const EXTENSIBLE: u16 = 0xFFFE;
+fn wav_fmt(f: &[u8]) -> Result<WavFmt, Refused> {
     if f.len() < 16 {
         return Err(BAD);
     }
@@ -243,10 +261,19 @@ fn wav_fmt(f: &[u8]) -> Result<(), Refused> {
     let ok = match code {
         PCM => matches!(bits, 8 | 16 | 24 | 32) && align == channels * bits / 8,
         FLOAT => matches!(bits, 32 | 64) && align == channels * bits / 8,
-        ALAW | MULAW => bits == 8 && align == channels,
+        ALAW | MULAW => channels <= 2 && bits == 8 && align == channels,
         // The decoder takes mono and stereo only; each block holds its headers
         // (7 bytes a channel for MS, 4 for IMA) and at least one sample more.
-        MS_ADPCM => channels <= 2 && bits == 4 && (7 * channels + 1..=8192).contains(&align),
+        // MS ADPCM must use the usual coefficients: the new chunk carries those.
+        MS_ADPCM => {
+            channels <= 2
+                && bits == 4
+                && (7 * channels + 1..=8192).contains(&align)
+                && le16(f, 20) == Ok(MS_COEFS.len() as u16)
+                && MS_COEFS.iter().enumerate().all(|(i, (a, c))| {
+                    le16(f, 22 + 4 * i) == Ok(*a as u16) && le16(f, 24 + 4 * i) == Ok(*c as u16)
+                })
+        }
         // IMA stereo comes in 8-byte groups after the headers.
         IMA_ADPCM => {
             channels <= 2 && bits == 4 && (4 * channels + 1..=8192).contains(&align) && (channels == 1 || (align - 8) % 8 == 0)
@@ -256,7 +283,83 @@ fn wav_fmt(f: &[u8]) -> Result<(), Refused> {
     if !ok {
         return Err(BAD);
     }
-    Ok(())
+    Ok(WavFmt { code, channels, rate, align, bits })
+}
+
+impl WavFmt {
+    /// Samples a block holds, for the ADPCM formats.
+    fn samples_per_block(&self) -> usize {
+        match self.code {
+            MS_ADPCM => (self.align - 7 * self.channels) * 2 / self.channels + 2,
+            IMA_ADPCM => (self.align - 4 * self.channels) * 2 / self.channels + 1,
+            _ => 1,
+        }
+    }
+
+    /// The standard `fmt ` chunk of this format, at the length the reader reads:
+    /// PCM 16 bytes; float, a-law and mu-law 18 (no extra bytes); more than two
+    /// channels of PCM or float 40 (WAVE_FORMAT_EXTENSIBLE with the usual
+    /// speaker layout); IMA ADPCM 20; MS ADPCM 50 with its coefficients.
+    fn chunk(&self) -> Vec<u8> {
+        let wide = self.channels > 2 && matches!(self.code, PCM | FLOAT);
+        let tag = if wide { EXTENSIBLE } else { self.code };
+        let spb = self.samples_per_block() as u64;
+        let byte_rate = (u64::from(self.rate) * self.align as u64 / spb) as u32;
+        let mut f = Vec::with_capacity(50);
+        f.extend_from_slice(&tag.to_le_bytes());
+        f.extend_from_slice(&(self.channels as u16).to_le_bytes());
+        f.extend_from_slice(&self.rate.to_le_bytes());
+        f.extend_from_slice(&byte_rate.to_le_bytes());
+        f.extend_from_slice(&(self.align as u16).to_le_bytes());
+        f.extend_from_slice(&(self.bits as u16).to_le_bytes());
+        match (wide, self.code) {
+            (true, _) => {
+                // Front left, right, centre, LFE, back left, right, side left, right.
+                const MASKS: [u32; 9] = [0, 0x4, 0x3, 0x7, 0x33, 0x37, 0x3F, 0x13F, 0x63F];
+                f.extend_from_slice(&22u16.to_le_bytes());
+                f.extend_from_slice(&(self.bits as u16).to_le_bytes());
+                f.extend_from_slice(&MASKS[self.channels].to_le_bytes());
+                f.extend_from_slice(&self.code.to_le_bytes());
+                f.extend_from_slice(&[0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71]);
+            }
+            (false, PCM) => {}
+            (false, IMA_ADPCM) => {
+                f.extend_from_slice(&2u16.to_le_bytes());
+                f.extend_from_slice(&(spb as u16).to_le_bytes());
+            }
+            (false, MS_ADPCM) => {
+                f.extend_from_slice(&32u16.to_le_bytes());
+                f.extend_from_slice(&(spb as u16).to_le_bytes());
+                f.extend_from_slice(&(MS_COEFS.len() as u16).to_le_bytes());
+                for (a, c) in MS_COEFS {
+                    f.extend_from_slice(&a.to_le_bytes());
+                    f.extend_from_slice(&c.to_le_bytes());
+                }
+            }
+            _ => f.extend_from_slice(&0u16.to_le_bytes()),
+        }
+        f
+    }
+
+    /// A whole new WAV: RIFF, this format's standard `fmt ` chunk, the sound.
+    fn rebuild(&self, sound: &[u8]) -> Vec<u8> {
+        let fmt = self.chunk();
+        let pad = sound.len() & 1;
+        let riff_len = 4 + 8 + fmt.len() + 8 + sound.len() + pad;
+        let mut w = Vec::with_capacity(8 + riff_len);
+        w.extend_from_slice(b"RIFF");
+        w.extend_from_slice(&(riff_len as u32).to_le_bytes());
+        w.extend_from_slice(b"WAVEfmt ");
+        w.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+        w.extend_from_slice(&fmt);
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&(sound.len() as u32).to_le_bytes());
+        w.extend_from_slice(sound);
+        if pad == 1 {
+            w.push(0);
+        }
+        w
+    }
 }
 
 // ---------------------------------------------------------------- FLAC
@@ -445,9 +548,11 @@ pub(crate) mod tests {
             fmt.extend_from_slice(&[0; 4]);
             fmt.extend_from_slice(&sub.to_le_bytes());
             fmt.extend_from_slice(&[0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71]);
-        } else if code == 0x0002 || code == 0x0011 {
+        } else if code == 0x0011 {
             fmt.extend_from_slice(&2u16.to_le_bytes());
             fmt.extend_from_slice(&505u16.to_le_bytes());
+        } else if code == 0x0002 {
+            fmt.extend_from_slice(&ms_extra(500));
         }
         let mut f = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
         f.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
@@ -490,6 +595,184 @@ pub(crate) mod tests {
             // Refused before the decoder could get to it: no panic, no overflow.
             assert_eq!(crate::ambience_user::make_bed(Bytes::from(f)), Err(BAD));
         }
+    }
+
+    /// MS ADPCM's extra fmt bytes: their size, samples a block, the usual coefficients.
+    fn ms_extra(spb: u16) -> Vec<u8> {
+        let mut e = 32u16.to_le_bytes().to_vec();
+        e.extend_from_slice(&spb.to_le_bytes());
+        e.extend_from_slice(&7u16.to_le_bytes());
+        for (a, c) in MS_COEFS {
+            e.extend_from_slice(&a.to_le_bytes());
+            e.extend_from_slice(&c.to_le_bytes());
+        }
+        e
+    }
+
+    /// The first 16 bytes of a fmt chunk.
+    fn fmt16(code: u16, channels: u16, rate: u32, align: u16, bits: u16) -> Vec<u8> {
+        let mut f = code.to_le_bytes().to_vec();
+        f.extend_from_slice(&channels.to_le_bytes());
+        f.extend_from_slice(&rate.to_le_bytes());
+        f.extend_from_slice(&(rate * u32::from(align)).to_le_bytes());
+        f.extend_from_slice(&align.to_le_bytes());
+        f.extend_from_slice(&bits.to_le_bytes());
+        f
+    }
+
+    /// RIFF with `fmt` as its fmt chunk, `between` (whole chunks) after it, then the sound.
+    fn riff_of(fmt: &[u8], between: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut w = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        w.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+        w.extend_from_slice(fmt);
+        w.extend_from_slice(between);
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        w.extend_from_slice(data);
+        let len = (w.len() - 8) as u32;
+        w[4..8].copy_from_slice(&len.to_le_bytes());
+        w
+    }
+
+    fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut c = id.to_vec();
+        c.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        c.extend_from_slice(body);
+        if body.len() % 2 == 1 {
+            c.push(0);
+        }
+        c
+    }
+
+    /// 12 s of room-like 16-bit samples, `channels` interleaved.
+    fn noise16(channels: usize) -> Vec<i16> {
+        let n = 16_000 * 12;
+        let (mut s, mut lp) = (99u32, 0f64);
+        let mut out = Vec::with_capacity(n * channels);
+        for i in 0..n {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            lp += 0.3 * (f64::from((s >> 16) as i16) - lp);
+            let v = lp * 0.4 + 3000.0 * (i as f64 * 0.17).sin();
+            for c in 0..channels {
+                out.push((v * (1.0 - 0.1 * c as f64)) as i16);
+            }
+        }
+        out
+    }
+
+    /// MS ADPCM blocks of `align` bytes for mono samples (predictor 0 throughout).
+    fn ms_adpcm_mono(x: &[i16], align: usize) -> Vec<u8> {
+        const ADAPT: [i32; 16] = [230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230];
+        let spb = (align - 7) * 2 + 2;
+        let mut out = Vec::new();
+        for block in x.chunks_exact(spb) {
+            let mut delta = 16i32;
+            let (s2, mut s1) = (i32::from(block[0]), i32::from(block[1]));
+            out.push(0);
+            out.extend_from_slice(&(delta as i16).to_le_bytes());
+            out.extend_from_slice(&(s1 as i16).to_le_bytes());
+            out.extend_from_slice(&(s2 as i16).to_le_bytes());
+            let mut nibbles = Vec::with_capacity(spb - 2);
+            for &v in &block[2..] {
+                let pred = s1;
+                let nib = ((i32::from(v) - pred) as f64 / f64::from(delta)).round().clamp(-8.0, 7.0) as i32;
+                let new = (pred + nib * delta).clamp(-32_768, 32_767);
+                s1 = new;
+                delta = (delta * ADAPT[(nib & 0xF) as usize] / 256).max(16);
+                nibbles.push((nib & 0xF) as u8);
+            }
+            for pair in nibbles.chunks(2) {
+                out.push((pair[0] << 4) | pair.get(1).copied().unwrap_or(0));
+            }
+        }
+        out
+    }
+
+    /// The new file is the format's standard fmt chunk and the sound, nothing else.
+    fn standard(kept: &[u8], fmt_len: u32) {
+        assert_eq!(&kept[12..16], b"fmt ");
+        assert_eq!(le32(kept, 16), Ok(fmt_len));
+        let data = 20 + fmt_len as usize;
+        assert_eq!(&kept[data..data + 4], b"data");
+        for hidden in [b"LIST".as_slice(), b"JUNK", b"INFO"] {
+            assert!(!kept[..data + 8].windows(4).any(|w| w == hidden), "{hidden:?} kept");
+        }
+    }
+
+    /// fmt chunks longer than the reader reads them, with a fmt or LIST hidden
+    /// where it would then look (in the chunk's tail and in a JUNK chunk): the
+    /// reader gets a new file with a standard fmt chunk, never the rest.
+    #[test]
+    fn wav_fmt_chunks_of_another_length_are_made_anew() {
+        let pcm: Vec<u8> = noise16(2).iter().flat_map(|s| s.to_le_bytes()).collect();
+        let mono: Vec<i16> = noise16(1);
+        let hidden_fmt = chunk(b"fmt ", &[fmt16(0x0011, 3, 16_000, 1024, 4), vec![2, 0, 0xF9, 0x07]].concat());
+        let hidden_list = [b"LIST".as_slice(), &u32::MAX.to_le_bytes(), b"INFO"].concat();
+        let junk = chunk(b"JUNK", &[hidden_fmt.clone(), hidden_list.clone()].concat());
+        let tail = [hidden_list.clone(), vec![0; 4]].concat();
+        // WAVE_FORMAT_EXTENSIBLE in 48 bytes (stereo PCM: a plain 16-byte chunk now).
+        let mut ext = fmt16(0xFFFE, 2, 16_000, 4, 16);
+        ext.extend_from_slice(&22u16.to_le_bytes());
+        ext.extend_from_slice(&16u16.to_le_bytes());
+        ext.extend_from_slice(&3u32.to_le_bytes());
+        ext.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71]);
+        ext.extend_from_slice(&tail[..8]);
+        // IMA ADPCM in 28 bytes.
+        let ima_file = crate::adpcm::encode_wav(&mono.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>(), 16_000);
+        let ima_data = &ima_file[ima_file.windows(4).position(|w| w == b"data").unwrap() + 8..];
+        let ima = [fmt16(0x0011, 1, 16_000, 512, 4), vec![2, 0, 0xF9, 0x03], tail[..8].to_vec()].concat();
+        // A-law with 8 extra bytes.
+        let alaw_data: Vec<u8> = (0..16_000u32 * 12 * 2).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8 ^ 0x55).collect();
+        let alaw = [fmt16(0x0006, 2, 16_000, 2, 8), 8u16.to_le_bytes().to_vec(), tail[..8].to_vec()].concat();
+        // MS ADPCM with 40 extra bytes.
+        let ms_data = ms_adpcm_mono(&mono, 256);
+        let mut ms_extra40 = ms_extra(500);
+        ms_extra40[..2].copy_from_slice(&40u16.to_le_bytes());
+        let ms = [fmt16(0x0002, 1, 16_000, 256, 4), ms_extra40, tail[..8].to_vec()].concat();
+        for (name, fmt, data, std_len) in [
+            ("extensible 48", ext, pcm.clone(), 16u32),
+            ("IMA 28", ima, ima_data.to_vec(), 20),
+            ("a-law cbSize 8", alaw, alaw_data, 18),
+            ("MS ADPCM cbSize 40", ms, ms_data, 50),
+        ] {
+            let f = riff_of(&fmt, &junk, &data);
+            let (kept, kind) = screen(Bytes::from(f.clone())).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert_eq!(kind, Kind::Wav);
+            standard(&kept, std_len);
+            let bed = crate::ambience_user::make_bed(Bytes::from(f)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert!(bed.len() > 16_000 * 9, "{name}: {}", bed.len());
+        }
+    }
+
+    /// Everyday WAVs still become beds, among them six channels with a speaker
+    /// mask of bit 31 alone (made anew with the usual layout) and float.
+    #[test]
+    fn everyday_wavs_still_pass() {
+        let six = noise16(6);
+        let pcm24: Vec<u8> = six.iter().flat_map(|s| { let v = i32::from(*s) << 8; [v as u8, (v >> 8) as u8, (v >> 16) as u8] }).collect();
+        let mut wavex = fmt16(0xFFFE, 6, 16_000, 18, 24);
+        wavex.extend_from_slice(&22u16.to_le_bytes());
+        wavex.extend_from_slice(&24u16.to_le_bytes());
+        wavex.extend_from_slice(&0x8000_0000u32.to_le_bytes());
+        wavex.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71]);
+        let f = riff_of(&wavex, &chunk(b"LIST", b"INFOISFT\x04\0\0\0test"), &pcm24);
+        let (kept, _) = screen(Bytes::from(f.clone())).unwrap();
+        standard(&kept, 40);
+        assert_eq!(le32(&kept, 20 + 20), Ok(0x3F), "the usual 5.1 layout");
+        assert!(crate::ambience_user::make_bed(Bytes::from(f)).is_ok());
+        let float: Vec<u8> = noise16(1).iter().flat_map(|s| (f32::from(*s) / 32_768.0).to_le_bytes()).collect();
+        let f = riff_of(&[fmt16(0x0003, 1, 16_000, 4, 32), vec![0, 0]].concat(), &[], &float);
+        assert!(crate::ambience_user::make_bed(Bytes::from(f)).is_ok());
+        let mono: Vec<u8> = noise16(1).iter().flat_map(|s| s.to_le_bytes()).collect();
+        let ima = crate::adpcm::encode_wav(&mono, 16_000);
+        assert!(crate::ambience_user::make_bed(Bytes::from(ima)).is_ok());
+        let ms = riff_of(&[fmt16(0x0002, 1, 16_000, 256, 4), ms_extra(500)].concat(), &[], &ms_adpcm_mono(&noise16(1), 256));
+        assert!(crate::ambience_user::make_bed(Bytes::from(ms)).is_ok());
+        // MS ADPCM with coefficients of its own: refused (the new chunk carries the usual ones).
+        let mut own = ms_extra(500);
+        own[6..8].copy_from_slice(&300i16.to_le_bytes());
+        let f = riff_of(&[fmt16(0x0002, 1, 16_000, 256, 4), own].concat(), &[], &ms_adpcm_mono(&noise16(1), 256));
+        assert_eq!(ok(&f), Err(BAD));
     }
 
     /// A seek table sorted from the last point to the first makes the reader
