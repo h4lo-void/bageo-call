@@ -225,8 +225,8 @@ fn mark_family_yu(text: &str) -> Option<String> {
     let starts = |at: usize, w: &str| w.chars().enumerate().all(|(k, c)| chars.get(at + k) == Some(&c));
     let mut keep = vec![false; chars.len()];
     let mut names: Vec<String> = Vec::new();
-    for i in 0..chars.len() {
-        if chars[i] != '余' {
+    for (i, &c) in chars.iter().enumerate() {
+        if c != '余' {
             continue;
         }
         let prev = i.checked_sub(1).map(|p| chars[p]);
@@ -255,9 +255,9 @@ fn mark_family_yu(text: &str) -> Option<String> {
         }
     }
     for name in &names {
-        for j in 0..chars.len() {
+        for (j, k) in keep.iter_mut().enumerate() {
             if starts(j, name) {
-                keep[j] = true;
+                *k = true;
             }
         }
     }
