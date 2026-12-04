@@ -176,6 +176,83 @@ fn reverse_dict(raw: &'static str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Forms Taiwan writes another way than the OpenCC `s2tw` tables leave them
+/// (applied after `TWVariants`, which keeps its own entries): 賬 is Hong Kong's
+/// and the old form, 帳 is Taiwan's (帳號, 帳單, 對帳, 結帳, 帳戶).
+const TAIWAN_FORMS: &[(&str, &str)] = &[("賬", "帳")];
+
+/// What the dictionary writes for a 台 of the source: Taiwan keeps 台 (台灣 台北 台中
+/// 舞台 平台 後台 電視台 …), so a 臺 that comes from a 台 is written 台 again. What the
+/// dictionary turns into another character stays (台風 → 颱風, 台燈 → 檯燈, 櫃台 →
+/// 櫃檯), and a 臺 the source itself has is never touched (its key has no 台).
+fn keep_tai(key: &str, val: String) -> String {
+    if key.contains('台') && !key.contains('臺') {
+        val.replace('臺', "台")
+    } else {
+        val
+    }
+}
+
+/// Phrases OpenCC's `STPhrases` cuts wrongly out of text that is already
+/// Traditional (or written the way both scripts do): the phrase is made for a
+/// Simplified sentence, but its characters are all ordinary Traditional ones, so
+/// a Traditional sentence holding the same characters was changed:
+/// 說明了 → 說明瞭 (from 明了), 裡面包含 → 裡麵包含 (from 面包), 是不是只要 →
+/// 是不是隻要 (from 是只). Each entry keeps the characters in front of (or
+/// behind) the risky ones, so the longer match wins from the position where
+/// the word begins, and a Simplified character next to it still converts
+/// (`这个说明了` → `這個說明了`). `conv` is the one-character Simplified →
+/// Traditional table. Returns `(key, value)` pairs for the first stage.
+fn protected_phrases(conv: &dyn Fn(&str) -> String) -> Vec<(String, String)> {
+    // A verb or noun that takes 明了 as "made clear": 說明了 表明了 證明了 …
+    // (the adjective 明瞭, as in 簡單明瞭, keeps its own phrase).
+    const BEFORE_MING_LE: &[&str] = &[
+        "说", "說", "证", "證", "表", "声", "聲", "注", "标", "標", "阐", "闡", "查", "点", "點", "指", "挑", "讲", "講", "问", "問", "写",
+        "寫", "言", "申", "弄", "搞", "看", "听", "聽", "想", "认", "認", "辨", "宣", "揭",
+    ];
+    // What may stand in front of 面 so that the 面 closes a noun (裡面 外面
+    // 表面 方面 後面 畫面 …) and 包 starts the next word (包含 包括 包裝 包圍):
+    // not 麵包 (bread).
+    const BEFORE_MIAN_BAO: &[&str] = &[
+        "里", "裡", "裏", "外", "上", "下", "前", "後", "后", "表", "正", "反", "方", "場", "场", "局", "層", "层", "平", "界", "地", "畫", "画",
+        "頁", "页", "當", "当", "見", "见", "全", "片", "側", "侧", "字", "封", "背", "內", "内", "旁", "左", "右", "兩", "两", "整", "半",
+    ];
+    // 是只 / 有只 is 隻 (a measure word) only before a noun; before these it is
+    // 只 (only): 是不是只要, 有只要, 是只能, 是只好 …
+    const AFTER_SHI_ZHI: &[&str] = &[
+        "要", "有", "能", "是", "好", "想", "會", "会", "需", "怕", "剩", "管", "因", "為", "为", "不", "得", "在", "用", "對", "对", "知",
+        "見", "见", "可", "許", "许", "看", "聽", "听", "說", "说", "講", "讲", "能夠", "能够",
+    ];
+    let mut v: Vec<(String, String)> = Vec::new();
+    // 余 as a family name stays 余 (not 餘): 姓余, 余先生, 余老師 … Every other 余 is
+    // the dictionary's (余下 多余 不遺餘力 → 餘).
+    const AFTER_YU: &[&str] = &[
+        "先生", "小姐", "老師", "老师", "女士", "同學", "同学", "董", "總", "总", "經理", "经理", "醫師", "医师", "醫生", "医生", "教授", "律師",
+        "律师", "主任", "太太", "大哥", "大姐", "大姊", "大叔", "阿姨",
+    ];
+    v.push(("姓余".to_string(), "姓余".to_string()));
+    for s in AFTER_YU {
+        v.push((format!("余{s}"), format!("余{}", conv(s))));
+    }
+    // 了解 is Taiwan's everyday word as it stands (the dictionary's 瞭解 is for
+    // writing that wants the old form).
+    for (k, val) in [("了解", "了解"), ("了解到", "了解到"), ("不了解", "不了解"), ("据了解", "據了解")] {
+        v.push((k.to_string(), val.to_string()));
+    }
+    for p in BEFORE_MING_LE {
+        v.push((format!("{p}明了"), format!("{}明了", conv(p))));
+    }
+    for p in BEFORE_MIAN_BAO {
+        v.push((format!("{p}面包"), format!("{}面包", conv(p))));
+    }
+    for p in ["是", "有"] {
+        for s in AFTER_SHI_ZHI {
+            v.push((format!("{p}只{s}"), format!("{p}只{}", conv(s))));
+        }
+    }
+    v
+}
+
 struct Tables {
     s2t_stage: Stage,
     tw_stage: Stage,
@@ -186,8 +263,33 @@ struct Tables {
 impl Tables {
     /// The four stages from the dictionary files, each read by `file(name)`.
     fn from_files(file: impl Fn(&str) -> &'static str) -> Self {
-        let s2t_stage = Stage::from_pairs(parse_dict(file("STPhrases.txt")).chain(parse_dict(file("STCharacters.txt"))));
-        let tw_stage = Stage::from_pairs(parse_dict(file("TWVariantsPhrases.txt")).chain(parse_dict(file("TWVariants.txt"))));
+        // The one-character table, for the values of the protected phrases below.
+        let one: HashMap<char, String> = parse_dict(file("STCharacters.txt"))
+            .filter_map(|(k, v)| {
+                let mut c = k.chars();
+                let first = c.next()?;
+                c.next().is_none().then_some((first, v))
+            })
+            .collect();
+        let conv = |s: &str| -> String { s.chars().map(|c| one.get(&c).cloned().unwrap_or_else(|| c.to_string())).collect() };
+        // The protected phrases come first: a key given twice keeps its first value.
+        let s2t_stage = Stage::from_pairs(
+            protected_phrases(&conv)
+                .into_iter()
+                .chain(parse_dict(file("STPhrases.txt")).map(|(k, v)| {
+                    let v = keep_tai(&k, v);
+                    (k, v)
+                }))
+                .chain(parse_dict(file("STCharacters.txt")).map(|(k, v)| {
+                    let v = keep_tai(&k, v);
+                    (k, v)
+                })),
+        );
+        let tw_stage = Stage::from_pairs(
+            parse_dict(file("TWVariantsPhrases.txt"))
+                .chain(parse_dict(file("TWVariants.txt")))
+                .chain(TAIWAN_FORMS.iter().map(|(k, v)| (k.to_string(), v.to_string()))),
+        );
         let tw_rev_stage = Stage::from_pairs(parse_dict(file("TWVariantsRevPhrases.txt")).chain(reverse_dict(file("TWVariants.txt"))));
         let t2s_stage = Stage::from_pairs(parse_dict(file("TSPhrases.txt")).chain(parse_dict(file("TSCharacters.txt"))));
 
@@ -362,5 +464,208 @@ mod tests {
         assert_eq!(to_tw("张栋梁"), "張棟樑");
         // Reverse preference keeps 么 → 幺 for single character while phrases map 什麼 → 什么.
         assert_eq!(to_cn("什麼"), "什么");
+    }
+
+    /// Sentences already in Traditional Chinese come out as they are (the call
+    /// of 2026-12: 說明了 became 說明瞭, 裡面包含 became 裡麵包含, 是不是只要 became
+    /// 是不是隻要).
+    #[test]
+    fn traditional_sentences_are_left_alone() {
+        for s in [
+            "我已經說明了原因",
+            "老師說明了作業的做法",
+            "他表明了立場，也證明了身分",
+            "對方聲明了不會再打來",
+            "我們查明了問題出在哪裡",
+            "信上寫明了日期和金額",
+            "裡面包含三個檔案",
+            "外面包圍著一圈人",
+            "表面包覆一層薄膜",
+            "方面包括價格與時間",
+            "後面包著一張紙",
+            "畫面包含兩個人",
+            "是不是只要按一下就好",
+            "有只要三分鐘的方法嗎",
+            "是只有他知道這件事",
+            "我想確認是不是只能這樣",
+            "他是只想問一下價錢",
+            "你是不是只會說好",
+            "請問這樣是只看日期嗎",
+            "不是只要一個人去就行",
+        ] {
+            assert_eq!(to_tw(s), s, "{s}");
+        }
+    }
+
+    /// The same words in a sentence that also holds Simplified characters still
+    /// come out right.
+    #[test]
+    fn mixed_script_sentences_still_convert() {
+        for (input, want) in [
+            ("这个说明了原因，裡面包含三個檔案", "這個說明了原因，裡面包含三個檔案"),
+            ("里面包含说明了的内容", "裡面包含說明了的內容"),
+            ("外面包围着很多人", "外面包圍著很多人"),
+            ("是不是只要点一下就可以", "是不是只要點一下就可以"),
+            ("他说明了，裡面包含账單", "他說明了，裡面包含帳單"),
+            ("有只要两分钟的办法", "有只要兩分鐘的辦法"),
+            ("你是不是只能这样", "你是不是只能這樣"),
+            ("我证明了这件事", "我證明了這件事"),
+        ] {
+            assert_eq!(to_tw(input), want, "{input}");
+        }
+    }
+
+    /// What the protection must not take away: a Simplified sentence with the
+    /// same words as a noun or an adjective converts as before.
+    #[test]
+    fn simplified_phrases_keep_their_conversion() {
+        for (input, want) in [
+            ("简单明了", "簡單明瞭"),
+            ("我买了面包", "我買了麵包"),
+            ("早餐吃面包和牛奶", "早餐吃麵包和牛奶"),
+            ("他有只猫", "他有隻貓"),
+            ("那是只狗", "那是隻狗"),
+            ("一目了然", "一目瞭然"),
+            ("要联系", "要聯繫"),
+            ("里面着重说明为什么", "裡面著重說明為什麼"),
+            ("回复消息", "回覆消息"),
+        ] {
+            assert_eq!(to_tw(input), want, "{input}");
+        }
+    }
+
+    /// 賬 is Hong Kong's form, 帳 Taiwan's.
+    #[test]
+    fn taiwan_forms_are_used() {
+        for (input, want) in [
+            ("賬號", "帳號"),
+            ("賬戶", "帳戶"),
+            ("账户", "帳戶"),
+            ("这笔账", "這筆帳"),
+            ("对账单请看账户", "對帳單請看帳戶"),
+            ("結賬", "結帳"),
+            ("挂账", "掛帳"),
+            ("帳單", "帳單"),
+            ("請核對賬目與帳面", "請核對帳目與帳面"),
+        ] {
+            assert_eq!(to_tw(input), want, "{input}");
+        }
+    }
+
+    /// Taiwan's everyday forms: 台 in place names and words (not 臺), 了解 as it
+    /// is, 余 as a family name; the Simplified spelling of the same words reads the
+    /// same way, other 台 / 余 words convert as before.
+    #[test]
+    fn taiwan_everyday_words_keep_their_form() {
+        for s in [
+            "我是台灣人，住在台北",
+            "他在台中工作，週末回台南",
+            "台東的風景很美",
+            "台積電的股價今天上漲",
+            "請用台幣付款",
+            "他說台語說得很好",
+            "台鐵晚了十分鐘",
+            "台大的同學也有來",
+            "我了解你的意思",
+            "我不了解狀況",
+            "據了解會延後",
+            "我想了解一下價錢",
+            "姓余的先生打來問帳單",
+            "余先生說他下週會再聯絡",
+            "余小姐已經確認了",
+        ] {
+            assert_eq!(to_tw(s), s, "{s}");
+        }
+        for (input, want) in [
+            ("台湾人住在台北", "台灣人住在台北"),
+            ("台湾", "台灣"),
+            ("台积电的股价", "台積電的股價"),
+            ("请用台币付款", "請用台幣付款"),
+            ("我不了解这个情况", "我不了解這個情況"),
+            ("据了解会延后", "據了解會延後"),
+            ("余先生说他姓余", "余先生說他姓余"),
+            ("余下的钱", "餘下的錢"),
+            ("多余的话", "多餘的話"),
+            ("台风来了", "颱風來了"),
+            ("阳台上晒衣服", "陽台上曬衣服"),
+            ("台阶太高", "台階太高"),
+            ("台词要背熟", "台詞要背熟"),
+            ("月台上等车", "月台上等車"),
+            ("一目了然", "一目瞭然"),
+        ] {
+            assert_eq!(to_tw(input), want, "{input}");
+        }
+    }
+
+    /// 臺 the text already has stays; a 台 of the source is written 台 (the dictionary's
+    /// 臺), except where it turns it into 颱 or 檯; 余 is the dictionary's 餘 apart from a
+    /// family name (姓余, 余先生).
+    #[test]
+    fn the_source_spelling_decides_taiwan_and_yu() {
+        for s in [
+            "國立臺灣大學",
+            "臺灣銀行今天公告",
+            "臺北市政府發言人",
+            "我在臺灣生活了十年",
+            "臺中市和臺南市",
+            "舞臺上的人",
+            "台灣大學的學生",
+            "台北市政府在台北",
+        ] {
+            assert_eq!(to_tw(s), s, "{s}");
+        }
+        for (input, want) in [
+            ("台湾大学的学生", "台灣大學的學生"),
+            ("台北市长在台北开会", "台北市長在台北開會"),
+            ("中华台北队", "中華台北隊"),
+            ("在台湾工作", "在台灣工作"),
+            ("余先生", "余先生"),
+            ("姓余的人", "姓余的人"),
+            ("不遗余力", "不遺餘力"),
+            ("余下", "餘下"),
+            ("多余", "多餘"),
+            ("剩余", "剩餘"),
+            ("其余的人", "其餘的人"),
+            ("业余爱好", "業餘愛好"),
+            ("余额不足", "餘額不足"),
+            ("除法的余数", "除法的餘數"),
+            ("残余物", "殘餘物"),
+            ("盈余很多", "盈餘很多"),
+            ("课余时间", "課餘時間"),
+            ("三十余人", "三十餘人"),
+            ("舞台上的人", "舞台上的人"),
+            ("平台和后台", "平台和後台"),
+            ("电视台新闻", "電視台新聞"),
+            ("台风来了", "颱風來了"),
+            ("阳台上晒衣服", "陽台上曬衣服"),
+            ("台阶太高", "台階太高"),
+            ("台词要背熟", "台詞要背熟"),
+            ("月台上等车", "月台上等車"),
+            ("台灯亮了", "檯燈亮了"),
+            ("柜台在那里", "櫃檯在那裡"),
+        ] {
+            assert_eq!(to_tw(input), want, "{input}");
+        }
+    }
+
+    /// Japanese kanji, kana and other scripts next to Chinese stay as they are.
+    #[test]
+    fn japanese_kanji_and_other_scripts_stay() {
+        for s in [
+            "東京駅で図書館 ABC 12345",
+            "ビットのテスト ABC",
+            "Hello 裡面包含 world 是不是只要",
+            "한국어 學校 說明了 입니다",
+            "Привет 說明了 здравствуйте",
+        ] {
+            assert_eq!(to_tw(s), s, "{s}");
+        }
+    }
+
+    #[test]
+    fn to_simplified_is_unchanged_for_the_same_words() {
+        assert_eq!(to_cn("裡面包含三個檔案"), "里面包含三个档案");
+        assert_eq!(to_cn("是不是只要按一下"), "是不是只要按一下");
+        assert_eq!(to_cn("帳戶與帳單"), "帐户与帐单");
     }
 }
