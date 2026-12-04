@@ -312,9 +312,12 @@ pub struct ActiveCall {
     /// the caller's audio comes.
     said_clock: Arc<crate::said_at::Clock>,
     said_clock_shared: bool,
+    /// The last seconds of what `tts_mix` gets, never capped: the live echo gate's
+    /// and the sidetone check's reference, also past the recording's cap.
+    recent_out: RecentOut,
     /// Background sound (ambience) sent on its own in the AI's pauses (echo-free
     /// phones), wall-clock.
-    /// Kept apart from `tts_mix` (the live echo gate's reference) and added to
+    /// Kept apart from `tts_mix` and `recent_out` (the echo references) and added to
     /// the AI track at seal.
     bed_mix: Vec<u8>,
     bed_write: usize,
@@ -486,13 +489,7 @@ impl ActiveCall {
 
     /// Wall-clock bytes of s16le mono that should exist since call start.
     fn elapsed_bytes(&self) -> usize {
-        let ms = self.started_instant.elapsed().as_millis() as u64;
-        let b = ms
-            .saturating_mul(u64::from(self.sample_rate))
-            .saturating_mul(2)
-            / 1000;
-        // Keep even (complete samples).
-        (b & !1u64) as usize
+        stream_now(self.sample_rate, self.started_instant)
     }
 
     fn ensure_len(buf: &mut Vec<u8>, len: usize, cap: usize) {
@@ -502,15 +499,13 @@ impl ActiveCall {
         }
     }
 
-    /// Place one capture stream at wall-clock without saturating-add.
-    ///
-    /// Continuous frames append; a real gap jumps to now (silence in between);
-    /// a burst that would overlap **appends** so samples are not doubled/clipped.
+    /// Place one capture stream at wall-clock without saturating-add ([`stream_start`]),
+    /// up to `cap` bytes.
     fn place_stream(
         buf: &mut Vec<u8>,
         pcm: &[u8],
         sample_rate: u32,
-        started: Instant,
+        now: usize,
         cap: usize,
         cursor: &mut usize,
     ) {
@@ -521,22 +516,7 @@ impl ActiveCall {
         if n == 0 {
             return;
         }
-        let ms = started.elapsed().as_millis() as u64;
-        let wall_end =
-            ((ms.saturating_mul(u64::from(sample_rate)).saturating_mul(2) / 1000) & !1) as usize;
-        let wall_start = wall_end.saturating_sub(n);
-        // 40 ms: jitter, not a dropped-packet gap.
-        let jitter = ((sample_rate as usize / 25) * 2).max(4);
-        let start = if *cursor == 0 {
-            wall_start
-        } else if wall_start + jitter < *cursor {
-            *cursor
-        } else if wall_start > *cursor + jitter {
-            wall_start
-        } else {
-            *cursor
-        };
-        let start = start.min(cap);
+        let start = stream_start(n, now, sample_rate, *cursor).min(cap);
         let end = start.saturating_add(n).min(cap);
         if start >= cap || start >= end {
             return;
@@ -578,23 +558,13 @@ impl ActiveCall {
             }
         }
         // Wall-clock slice of the TTS-only track at "now".
-        let ms = self.started_instant.elapsed().as_millis() as u64;
-        let end = ((ms
-            .saturating_mul(u64::from(self.sample_rate))
-            .saturating_mul(2)
-            / 1000)
-            & !1) as usize;
+        let end = self.elapsed_bytes();
         let start = end.saturating_sub(n);
-        if start < self.tts_mix.len() {
-            let t_end = end.min(self.tts_mix.len());
-            if t_end > start {
-                let tts = &self.tts_mix[start..t_end];
-                if pcm_rms_s16le(tts) >= 160.0 {
-                    let corr = pcm_norm_corr_abs(&uplink[..tts.len().min(n)], tts);
-                    if corr >= 0.30 {
-                        return true;
-                    }
-                }
+        let tts = self.recent_out.slice(start, end);
+        if !tts.is_empty() && pcm_rms_s16le(tts) >= 160.0 {
+            let corr = pcm_norm_corr_abs(&uplink[..tts.len().min(n)], tts);
+            if corr >= 0.30 {
+                return true;
             }
         }
         false
@@ -615,17 +585,15 @@ impl ActiveCall {
     /// `eou=0` on every call).
     pub fn uplink_is_echo(&mut self, uplink: &[u8]) -> bool {
         let sr = self.sample_rate.max(8000) as usize;
-        let (start, end) = echo_ref_window(self.elapsed_bytes(), self.tts_mix.len(), sr);
+        let (start, end) = echo_ref_window(self.elapsed_bytes(), self.recent_out.end(), sr);
         if end <= start + 4 {
             return false;
         }
         let f = (sr / 100) * 2;
         let mut ref_e = 0f32;
-        let mut i = start;
-        while i + f <= end {
-            let r = pcm_rms_s16le(&self.tts_mix[i..i + f]);
+        for frame in self.recent_out.slice(start, end).chunks_exact(f) {
+            let r = pcm_rms_s16le(frame);
             ref_e = ref_e.max(r * r);
-            i += f;
         }
         if ref_e < 300.0 * 300.0 {
             return false;
@@ -723,13 +691,14 @@ impl ActiveCall {
         }
         self.uplink_bytes = self.uplink_bytes.saturating_add(pcm.len() as u64);
         let cap = self.mix_bytes_cap as usize;
+        let now = self.elapsed_bytes();
         // Unity-gain archive. Per-frame AGC used to pump the cellular noise
         // floor into `_remote.wav` (live inject does not use this path).
         Self::place_stream(
             &mut self.remote_mix,
             pcm,
             self.sample_rate,
-            self.started_instant,
+            now,
             cap,
             &mut self.remote_write,
         );
@@ -753,8 +722,10 @@ impl ActiveCall {
     }
 
     /// Place system outbound PCM on the system-only track (`_tts.wav` when `record_tts`).
-    /// The track is also the live echo gate's reference and the barge-in check's, so it is
-    /// kept in memory with `record_tts` off too; only the file and the listen mix leave it out.
+    /// The track is also the reference the recording's echo removal uses, so it is kept in
+    /// memory with `record_tts` off too; only the file and the listen mix leave it out. The
+    /// live echo gate and the barge-in check read its last seconds (`recent_out`), which go
+    /// on past the recording's cap.
     /// Local Piper/menu/hold and TRTC downlink→phone playout (`spawn_trtc_downlink_pull_loop`)
     /// share this lane — caller uplink must never call this.
     pub fn write_tts(&mut self, pcm: &[u8]) {
@@ -762,15 +733,17 @@ impl ActiveCall {
             return;
         }
         let cap = self.mix_bytes_cap as usize;
+        let now = self.elapsed_bytes();
         Self::place_stream(
             &mut self.tts_mix,
             pcm,
             self.sample_rate,
-            self.started_instant,
+            now,
             cap,
             &mut self.tts_write,
         );
         self.last_tts_at = self.tts_write.saturating_sub(pcm.len() & !1);
+        self.recent_out.place(pcm, now, self.sample_rate);
         self.tts_bytes = self.tts_bytes.saturating_add(pcm.len() as u64);
         // Rolling tail for sidetone correlation (~200 ms @ sample_rate).
         self.last_tts_tail.extend_from_slice(pcm);
@@ -795,11 +768,12 @@ impl ActiveCall {
             return;
         }
         let cap = self.mix_bytes_cap as usize;
+        let now = self.elapsed_bytes();
         Self::place_stream(
             &mut self.bed_mix,
             pcm,
             self.sample_rate,
-            self.started_instant,
+            now,
             cap,
             &mut self.bed_write,
         );
@@ -815,6 +789,7 @@ impl ActiveCall {
         let pos = ((ms * u64::from(self.sample_rate) * 2 / 1000) & !1) as usize;
         if ai {
             truncate_stream(&mut self.tts_mix, &mut self.tts_write, pos);
+            self.recent_out.truncate(pos);
         }
         truncate_stream(&mut self.bed_mix, &mut self.bed_write, pos);
     }
@@ -885,6 +860,107 @@ fn echo_free_verdict(max_ratio: f32) -> bool {
 /// How far back the live echo gate looks for our own audio (echo returns
 /// 175–245 ms later ±40 ms, plus decay).
 const ECHO_REF_WINDOW_MS: usize = 600;
+
+/// Where a frame of `n` bytes lands on a wall-clock track whose next write is at
+/// `cursor`: continuous frames append; a real gap jumps to now (silence in
+/// between); a burst that would overlap appends so samples are not doubled.
+fn stream_start(n: usize, now: usize, sample_rate: u32, cursor: usize) -> usize {
+    let wall_start = now.saturating_sub(n);
+    // 40 ms: jitter, not a dropped-packet gap.
+    let jitter = ((sample_rate as usize / 25) * 2).max(4);
+    if cursor == 0 {
+        wall_start
+    } else if wall_start + jitter < cursor {
+        cursor
+    } else if wall_start > cursor + jitter {
+        wall_start
+    } else {
+        cursor
+    }
+}
+
+/// How much of [`RecentOut`] behind now is kept (the echo gate looks back
+/// [`ECHO_REF_WINDOW_MS`])…
+const RECENT_OUT_KEEP_MS: usize = 2_000;
+/// …and how much older audio may pile up before it is dropped.
+const RECENT_OUT_TRIM_MS: usize = 4_000;
+
+/// Our outbound audio of the last few seconds, placed at wall clock like
+/// `tts_mix` (same offsets) but never capped: the recording stops at
+/// [`RECORDING_MAX_SECS`], a stall call may go on for hours, and the live echo
+/// gate must keep its reference all along.
+#[derive(Debug, Default)]
+struct RecentOut {
+    /// Wall-clock byte offset of `buf[0]`.
+    base: usize,
+    buf: Vec<u8>,
+    /// Next write offset (wall clock).
+    write: usize,
+}
+
+impl RecentOut {
+    /// Place `pcm` written at `now` (wall-clock bytes).
+    fn place(&mut self, pcm: &[u8], now: usize, sample_rate: u32) {
+        let n = pcm.len() & !1;
+        if n == 0 {
+            return;
+        }
+        let per_ms = sample_rate as usize * 2 / 1000;
+        let floor = now.saturating_sub(per_ms * RECENT_OUT_KEEP_MS) & !1;
+        if floor >= self.base + per_ms * RECENT_OUT_TRIM_MS {
+            let drop = (floor - self.base).min(self.buf.len());
+            self.buf.drain(..drop);
+            self.base = floor;
+        }
+        let start = stream_start(n, now, sample_rate, self.write);
+        let end = start + n;
+        if end <= self.base {
+            return;
+        }
+        let skip = self.base.saturating_sub(start);
+        let (s, e) = (start + skip - self.base, end - self.base);
+        if self.buf.len() < e {
+            self.buf.resize(e, 0);
+        }
+        self.buf[s..e].copy_from_slice(&pcm[skip..n]);
+        self.write = end;
+    }
+
+    /// What was written past `pos` was never played: silenced, and the next write lands there.
+    fn truncate(&mut self, pos: usize) {
+        if self.write <= pos {
+            return;
+        }
+        let from = pos.saturating_sub(self.base).min(self.buf.len());
+        let to = self.write.saturating_sub(self.base).min(self.buf.len());
+        if from < to {
+            self.buf[from..to].fill(0);
+        }
+        self.write = pos;
+    }
+
+    /// Wall-clock offset just past the last byte held.
+    fn end(&self) -> usize {
+        self.base + self.buf.len()
+    }
+
+    /// Bytes `[start, end)` of wall clock, as far as they are held.
+    fn slice(&self, start: usize, end: usize) -> &[u8] {
+        let s = start.max(self.base) - self.base;
+        let e = end.saturating_sub(self.base).min(self.buf.len());
+        if s < e {
+            &self.buf[s..e]
+        } else {
+            &[]
+        }
+    }
+}
+
+/// Wall-clock bytes of s16le mono since `started` (even).
+fn stream_now(sample_rate: u32, started: Instant) -> usize {
+    let ms = started.elapsed().as_millis() as u64;
+    ((ms.saturating_mul(u64::from(sample_rate)).saturating_mul(2) / 1000) & !1) as usize
+}
 
 /// Byte range `[start, end)` of `tts_mix` the live echo gate compares against:
 /// the last [`ECHO_REF_WINDOW_MS`] of wall clock, clipped to what was written.
@@ -1330,6 +1406,13 @@ pub struct CallStore {
 
 const LISTEN_CACHE_MAX: usize = 6;
 
+/// A call's recording keeps its first 30 minutes; a longer call (a stall call may
+/// run six hours) goes on without it, and its transcript keeps the whole call.
+/// Every track is held in memory until the call ends (16 kHz: ~58 MB a track, three
+/// of them, more while they are sealed) and the console rebuilds and caches whole
+/// recordings ([`LISTEN_CACHE_MAX`]): hours of them would not fit a small host.
+pub const RECORDING_MAX_SECS: u64 = 30 * 60;
+
 impl CallStore {
     pub fn new(
         root: PathBuf,
@@ -1615,8 +1698,7 @@ impl CallStore {
         let dir = self.root.join(&date_dir);
         let pcm_path = dir.join(format!("{id}.pcm"));
         let tts_pcm_path = dir.join(format!("{id}_tts.pcm"));
-        // ~30 minutes of 16-bit mono — covers long hold + IVR without unbounded growth.
-        let mix_bytes_cap = u64::from(sample_rate) * 2 * 60 * 30;
+        let mix_bytes_cap = u64::from(sample_rate) * 2 * RECORDING_MAX_SECS;
         ActiveCall {
             id: id.to_string(),
             started_at: started_at.to_string(),
@@ -1651,6 +1733,7 @@ impl CallStore {
             last_tts_at: 0,
             said_clock: crate::said_at::Clock::new(sample_rate),
             said_clock_shared: false,
+            recent_out: RecentOut::default(),
             bed_mix: Vec::new(),
             bed_write: 0,
             pcm_path,
@@ -2678,6 +2761,7 @@ mod tests {
             last_tts_at: 0,
             said_clock: crate::said_at::Clock::new(16000),
             said_clock_shared: false,
+            recent_out: RecentOut::default(),
             bed_mix: Vec::new(),
             bed_write: 0,
             pcm_path: PathBuf::from("/tmp/x.pcm"),
@@ -2872,7 +2956,75 @@ mod tests {
         let e = (b * sr as f32) as usize * 2;
         call.tts_mix = vec![0u8; s];
         call.tts_mix.extend_from_slice(&tone_s16le(amp, (e - s) / 2));
+        call.recent_out = RecentOut { base: 0, buf: call.tts_mix.clone(), write: call.tts_mix.len() };
         call
+    }
+
+    #[test]
+    fn the_echo_gate_keeps_working_past_the_recording_cap() {
+        // The recording holds 2 s here; the call is 5 s in and the AI is speaking
+        // (its second second is sent ahead of the clock, like a Gemini burst).
+        let mut call = test_call();
+        call.mix_bytes_cap = 16_000 * 2 * 2;
+        call.started_instant = Instant::now()
+            .checked_sub(Duration::from_secs(5))
+            .expect("monotonic clock older than test offset");
+        call.write_tts(&tone_s16le(8000, 16_000));
+        call.write_tts(&tone_s16le(8000, 16_000));
+        assert!(call.tts_mix.is_empty(), "nothing past the recording cap is recorded");
+        // Our own voice coming back is still held back from Gemini…
+        assert!(call.uplink_is_echo(&tone_s16le(8000, 960)), "echo past the recording cap");
+        // …and the caller, clearly louder, still passes.
+        assert!(!call.uplink_is_echo(&tone_s16le(30000, 960)));
+        // The sidetone check reads it too.
+        call.set_tts_outbound_active(true);
+        call.last_tts_tail.clear();
+        assert!(call.uplink_is_sidetone(&tone_s16le(8000, 320)));
+        // A cut reply is gone from it as from the recording.
+        call.drop_unplayed(Duration::ZERO, true);
+        let after = call.elapsed_bytes() + 64;
+        assert!(call.recent_out.slice(after, after + 3200).iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn the_echo_reference_stays_a_few_seconds_over_hours() {
+        let per_s = 16_000 * 2;
+        let second = tone_s16le(8000, 16_000);
+        let mut r = RecentOut::default();
+        // Six hours of a talking AI, a second at a time.
+        let mut now = 0;
+        for _ in 0..(6 * 60 * 60) {
+            now += per_s;
+            r.place(&second, now, 16_000);
+        }
+        assert!(r.buf.len() <= per_s * (RECENT_OUT_KEEP_MS + RECENT_OUT_TRIM_MS) / 1000 + 2 * per_s, "{} bytes", r.buf.len());
+        assert_eq!(r.write, now);
+        // The last 600 ms are there, whole.
+        let window = r.slice(now - per_s * 6 / 10, now);
+        assert_eq!(window.len(), per_s * 6 / 10);
+        assert!(pcm_rms_s16le(window) > 7000.0);
+        // A gap (the AI quiet for a minute) jumps ahead; older audio is let go.
+        now += 60 * per_s;
+        r.place(&second, now, 16_000);
+        assert!(r.slice(now - per_s, now).len() == per_s && r.base > now - 3 * per_s);
+        // Audio from before what is held lands only in part, never out of bounds.
+        let mut early = RecentOut { base: 10 * per_s, buf: vec![0; per_s], write: 0 };
+        early.place(&tone_s16le(8000, 8 * 16_000), 10 * per_s + per_s / 2, 16_000);
+        assert_eq!(early.end(), 10 * per_s + per_s);
+        assert!(pcm_rms_s16le(early.slice(10 * per_s, 10 * per_s + per_s / 2)) > 7000.0);
+    }
+
+    #[test]
+    fn recent_out_places_like_the_recording_until_the_cap() {
+        let mut call = test_call();
+        call.started_instant = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .expect("monotonic clock older than test offset");
+        call.write_tts(&tone_s16le(8000, 4_000));
+        call.write_tts(&tone_s16le(6000, 4_000));
+        let (b, e) = (call.recent_out.base, call.recent_out.end());
+        assert_eq!(call.recent_out.slice(b, e), &call.tts_mix[b..e]);
+        assert_eq!(call.recent_out.write, call.tts_write);
     }
 
     /// `len_s` of silence with a tone at [`a`, `b`) s (16 kHz).
