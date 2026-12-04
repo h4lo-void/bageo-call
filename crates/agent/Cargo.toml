@@ -67,6 +67,9 @@ getrandom = "0.2"
 unicode-segmentation = "1.12"
 # Scam keywords: one Aho-Corasick automaton per way the caller's words are read.
 cretula.workspace = true
+# Background sounds the owner uploads: MP3, WAV and FLAC only, decoded in pure
+# Rust (symphonia, MPL-2.0) after each file is checked (ambience_check.rs).
+symphonia = { version = "0.5.5", default-features = false, features = ["wav", "pcm", "adpcm", "mp3", "flac"] }
 
 [target.'cfg(unix)'.dependencies]
 # Free room on the disk before a backup's call records are restored (statvfs).
