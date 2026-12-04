@@ -212,7 +212,8 @@ pub struct RuntimeSettings {
     #[serde(default = "default_true")]
     pub gemini_ring_prewarm: bool,
     /// Background sound (ambience) under the AI's voice: `off` or one of
-    /// [`crate::ambience::KINDS`] (`office` / `home` / `street` / `hospital` / …).
+    /// [`crate::ambience::KINDS`] (`office` / `home` / `street` / `hospital` / …),
+    /// or a bed the owner uploaded (`user-<id>`, [`crate::ambience_user`]).
     #[serde(default = "default_ambience_kind")]
     pub ambience_kind: String,
     /// Background sound level 1 low / 2 medium / 3 high.
@@ -2685,6 +2686,8 @@ pub struct SettingsStore {
     base: Settings,
     path: PathBuf,
     state: RwLock<StoreState>,
+    /// The background sounds, for the uploaded ones in [`Self::masked_json`].
+    ambience: std::sync::OnceLock<Arc<crate::ambience::AmbienceLibrary>>,
 }
 
 impl SettingsStore {
@@ -2724,7 +2727,13 @@ impl SettingsStore {
                 overrides,
                 current: Arc::new(rt),
             }),
+            ambience: std::sync::OnceLock::new(),
         })
+    }
+
+    /// The background sounds whose uploaded ones the settings answer lists.
+    pub fn attach_ambience(&self, lib: Arc<crate::ambience::AmbienceLibrary>) {
+        let _ = self.ambience.set(lib);
     }
 
     /// A settings file as read (`overrides`) after the changes settings of
@@ -2985,7 +2994,9 @@ impl SettingsStore {
     /// GET representation: secrets masked + `*_set` flags; rest verbatim.
     /// Also includes `gmail_configured` (fulfill gate; no secrets).
     pub fn masked_json(&self) -> Value {
-        masked(&self.snapshot())
+        let mut v = masked(&self.snapshot());
+        crate::ambience_user::describe(self.ambience.get().map(|l| &**l), &mut v);
+        v
     }
 
     /// Append a caller number to `spam_blocklist` if not already present; persist + hot-swap.

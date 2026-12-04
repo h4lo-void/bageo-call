@@ -23,6 +23,11 @@ crates/agent/data/words/*.json text eol=lf
 
 # Binary
 *.wav binary
+*.mp3 binary
+*.m4a binary
+*.ogg binary
+*.opus binary
+*.flac binary
 *.jar binary
 *.apk binary
 *.png binary

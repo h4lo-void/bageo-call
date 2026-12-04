@@ -11,7 +11,7 @@
 //! keep it running through the pauses.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -34,7 +34,7 @@ pub const KINDS: [&str; 12] = [
     "firecrackers",
     "car",
 ];
-const BED_REF_DBFS: f32 = -30.0;
+pub(crate) const BED_REF_DBFS: f32 = -30.0;
 /// A pause in the AI's voice for the voice-following bed (≈ −47 dBFS).
 const GATE_RMS: f32 = 150.0;
 /// Voice-following bed falls over this after the voice stops.
@@ -42,18 +42,24 @@ const GATE_RELEASE_MS: f32 = 250.0;
 /// The always-on bed fades in over this when it starts.
 const FADE_IN_MS: f32 = 400.0;
 
+/// A bed the owner uploaded ([`crate::ambience_user`]): `user-` and 16 hex digits.
+pub fn is_user_kind(kind: &str) -> bool {
+    kind.len() == 21 && kind.starts_with("user-") && kind[5..].bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub fn valid_kind(kind: &str) -> bool {
-    KINDS.contains(&kind)
+    KINDS.contains(&kind) || is_user_kind(kind)
 }
 
 /// Where the settings page's preview starts in a bed: just before its signature
-/// sound (the loop drops the first 2 s).
+/// sound (the loop drops the first 2 s). An uploaded bed from its start.
 pub fn preview_start_s(kind: &str) -> usize {
     match kind {
         "hospital" => 46,     // "ding-dong" chime at ~50 s
         "ambulance" => 14,    // the close pass peaks at ~22 s
         "firecrackers" => 59, // a string goes off at ~62 s
         "car" => 14,          // indicator from ~16 s
+        k if is_user_kind(k) => 0,
         _ => 20,
     }
 }
@@ -71,13 +77,26 @@ pub fn level_gain(level: u32) -> f32 {
     10f32.powf((level_dbfs(level) - BED_REF_DBFS) / 20.0)
 }
 
-/// Beds decoded once at start-up (16 kHz mono samples).
+/// Beds decoded once at start-up (16 kHz mono samples), and the owner's
+/// uploaded ones, read when they are used.
 #[derive(Default)]
 pub struct AmbienceLibrary {
     beds: HashMap<&'static str, Arc<Vec<i16>>>,
+    sample_rate: u32,
+    user: Option<crate::ambience_user::Shelf>,
 }
 
 impl AmbienceLibrary {
+    /// With the beds the owner uploads, kept in `dir`.
+    pub fn with_user_dir(mut self, dir: PathBuf) -> Self {
+        self.user = Some(crate::ambience_user::Shelf::open(dir, self.sample_rate));
+        self
+    }
+
+    pub fn user(&self) -> Option<&crate::ambience_user::Shelf> {
+        self.user.as_ref()
+    }
+
     pub fn load(dir: &Path, sample_rate: u32) -> Self {
         let mut beds = HashMap::new();
         for kind in KINDS {
@@ -101,10 +120,13 @@ impl AmbienceLibrary {
                 Err(e) => warn!("ambience bed unavailable kind={kind}: {e:#}"),
             }
         }
-        Self { beds }
+        Self { beds, sample_rate, user: None }
     }
 
     pub fn get(&self, kind: &str) -> Option<Arc<Vec<i16>>> {
+        if is_user_kind(kind) {
+            return self.user.as_ref()?.pcm(kind);
+        }
         self.beds.get(kind).cloned()
     }
 
@@ -119,7 +141,7 @@ impl AmbienceLibrary {
 
 /// One bed file as s16le mono at `sample_rate`. Beds ship as IMA ADPCM WAV;
 /// plain 16-bit PCM WAV still works. Anything else goes to the generic decoder.
-fn read_bed(path: &Path, sample_rate: u32) -> Result<Vec<u8>> {
+pub(crate) fn read_bed(path: &Path, sample_rate: u32) -> Result<Vec<u8>> {
     if let Ok((rate, pcm)) = std::fs::read(path)
         .map_err(anyhow::Error::from)
         .and_then(|file| crate::adpcm::decode_wav(&file))
