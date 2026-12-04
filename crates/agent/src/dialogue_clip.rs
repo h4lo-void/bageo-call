@@ -26,6 +26,8 @@ const HEAD: usize = 1_500;
 const TAIL: usize = 1_500;
 /// One turn longer than this is cut (on a grapheme boundary).
 const TURN_MAX: usize = 600;
+/// …and at most this many characters (a grapheme can be many).
+const TURN_CHARS: usize = 900;
 
 const CALLER_PREFIXES: &[&str] = &["對方：", "对方：", "Caller:", "Caller："];
 const AI_PREFIXES: &[&str] = &["接聽：", "接听：", "AI:", "AI：", "Answer:"];
@@ -129,24 +131,54 @@ fn base_score(turn: &str) -> u32 {
     s
 }
 
-/// The first `n` graphemes of `s` (and `…` when more followed): a letter with
-/// its marks, an emoji sequence or a Hangul syllable is never cut in two.
+/// The first graphemes of `s`, at most `n` characters (and `…` when more followed): a
+/// letter with its marks, an emoji sequence or a Hangul syllable is never cut in two.
 fn head_graphemes(s: &str, n: usize) -> String {
-    let mut out: String = s.graphemes(true).take(n).collect();
-    if out.len() < s.len() {
-        out.push('…');
+    let mut out = String::new();
+    let mut chars = 0;
+    for g in s.graphemes(true) {
+        let c = g.chars().count();
+        if chars + c > n {
+            out.push('…');
+            break;
+        }
+        out.push_str(g);
+        chars += c;
     }
     out
 }
 
-/// The last `n` graphemes of `s`.
+/// The last graphemes of `s`, at most `n` characters.
 fn tail_graphemes(s: &str, n: usize) -> String {
-    let all: Vec<&str> = s.graphemes(true).collect();
-    all[all.len().saturating_sub(n)..].concat()
+    let mut kept: Vec<&str> = Vec::new();
+    let mut chars = 0;
+    for g in s.graphemes(true).rev() {
+        let c = g.chars().count();
+        if chars + c > n {
+            break;
+        }
+        kept.push(g);
+        chars += c;
+    }
+    kept.reverse();
+    kept.concat()
 }
 
 fn clipped(turn: &str) -> String {
-    head_graphemes(turn, TURN_MAX)
+    // At most TURN_MAX graphemes and TURN_CHARS characters (a grapheme can be
+    // many characters: an emoji sequence), cut between graphemes.
+    let mut out = String::new();
+    let mut chars = 0;
+    for (n, g) in turn.graphemes(true).enumerate() {
+        let c = g.chars().count();
+        if n >= TURN_MAX || chars + c > TURN_CHARS {
+            out.push('…');
+            return out;
+        }
+        out.push_str(g);
+        chars += c;
+    }
+    out
 }
 
 /// `dialogue` for the summary model: whole when short, else the opening, the
@@ -154,13 +186,19 @@ fn clipped(turn: &str) -> String {
 /// requests, promises and personal data (with the reply that follows each),
 /// in order. `mark` is the "middle left out" line.
 pub fn clip(dialogue: &str, mark: &str) -> String {
+    clip_inner(dialogue, mark).0
+}
+
+/// [`clip`], and whether the last guarantee ([`hard_cap`]) had to cut: the
+/// budget itself should make it unnecessary, so the tests look at it.
+fn clip_inner(dialogue: &str, mark: &str) -> (String, bool) {
     if dialogue.chars().count() <= LIMIT {
-        return dialogue.to_string();
+        return (dialogue.to_string(), false);
     }
     let turns: Vec<&str> = dialogue.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     if turns.len() < 3 {
         // One enormous line: no turns to choose from.
-        return format!("{}\n{mark}\n{}", head_graphemes(dialogue, HEAD).trim_end_matches('…'), tail_graphemes(dialogue, TAIL));
+        return (format!("{}\n{mark}\n{}", head_graphemes(dialogue, HEAD).trim_end_matches('…'), tail_graphemes(dialogue, TAIL)), false);
     }
     // What each turn costs in the output, as characters, with its line break.
     let shown: Vec<String> = turns.iter().map(|t| clipped(t)).collect();
@@ -172,21 +210,21 @@ pub fn clip(dialogue: &str, mark: &str) -> String {
     let mut used = mark_cost;
     // The opening and the ending, at least one turn each.
     let mut head_used = 0;
-    for i in 0..turns.len() {
+    for (i, c) in cost.iter().enumerate() {
         if i > 0 && head_used >= HEAD {
             break;
         }
         keep[i] = true;
-        head_used += cost[i];
+        head_used += c;
     }
     used += head_used;
     let mut tail_used = 0;
-    for i in (0..turns.len()).rev() {
+    for (i, c) in cost.iter().enumerate().rev() {
         if keep[i] || tail_used >= TAIL {
             break;
         }
         keep[i] = true;
-        tail_used += cost[i];
+        tail_used += c;
     }
     used += tail_used;
     // The turns in between: what matters most first, earlier first among equals;
@@ -208,51 +246,78 @@ pub fn clip(dialogue: &str, mark: &str) -> String {
     }
     let mut out: Vec<String> = Vec::new();
     let mut gap = false;
-    for i in 0..turns.len() {
+    for (i, s) in shown.iter().enumerate() {
         if keep[i] {
             if gap {
                 out.push(mark.to_string());
                 gap = false;
             }
-            out.push(shown[i].clone());
+            out.push(s.clone());
         } else {
             gap = true;
         }
     }
     let total = out.iter().map(|s| s.chars().count() + 1).sum::<usize>().saturating_sub(1);
     if total <= LIMIT {
-        return out.join("\n");
+        return (out.join("\n"), false);
     }
-    hard_cap(&out, mark)
+    (hard_cap(&out, mark), true)
 }
 
-/// The last guarantee of the limit: whole lines from the start and from the end,
-/// the "left out" line between, never more than [`LIMIT`] characters.
+/// `line` cut to at most `max` characters between graphemes, with a `…` when cut.
+fn shorten(line: &str, max: usize) -> String {
+    if line.chars().count() <= max {
+        return line.to_string();
+    }
+    let mut out = String::new();
+    let mut chars = 0;
+    for g in line.graphemes(true) {
+        let c = g.chars().count();
+        if chars + c + 1 > max {
+            break;
+        }
+        out.push_str(g);
+        chars += c;
+    }
+    out.push('…');
+    out
+}
+
+/// The last guarantee of the limit: lines from the start and from the end (a line
+/// that does not fit is cut short between graphemes, never dropped), the "left
+/// out" line between, never more than [`LIMIT`] characters.
 fn hard_cap(lines: &[String], mark: &str) -> String {
     let half = LIMIT.saturating_sub(mark.chars().count() + 1) / 2;
-    let mut head: Vec<&str> = Vec::new();
+    let mut head: Vec<String> = Vec::new();
     let mut used = 0;
     for l in lines {
         let c = l.chars().count() + 1;
         if used + c > half {
+            // what room is left, when there is some, holds the start of this line
+            if half.saturating_sub(used) > 2 {
+                head.push(shorten(l, half - used - 1));
+            }
             break;
         }
         used += c;
-        head.push(l);
+        head.push(l.clone());
     }
-    let mut tail: Vec<&str> = Vec::new();
+    let mut tail: Vec<String> = Vec::new();
     used = 0;
     for l in lines.iter().rev().take(lines.len().saturating_sub(head.len())) {
         let c = l.chars().count() + 1;
         if used + c > half {
+            if half.saturating_sub(used) > 2 {
+                tail.push(shorten(l, half - used - 1));
+            }
             break;
         }
         used += c;
-        tail.push(l);
+        tail.push(l.clone());
     }
     tail.reverse();
     let mut all = head;
-    all.push(mark);
+    all.push(mark.to_string());
     all.extend(tail);
     all.join("\n")
 }
@@ -433,6 +498,68 @@ mod tests {
         let d = long_with(&["對方：再問一次，你確定嗎"], "對方啦啦啦啦啦啦");
         let c = clip(&d, MARK);
         assert!(c.lines().count() < 400 && d.lines().count() > 1_400, "filler cut: {}", c.lines().count());
+    }
+
+    /// The budget alone keeps the output within the limit (the mark and the line
+    /// breaks are paid for): the last guarantee never has to cut, and the output
+    /// uses the room (90% and more of it). A budget that forgot the "left out"
+    /// lines would overflow and be caught here.
+    #[test]
+    fn the_budget_keeps_within_the_limit_without_the_last_guarantee() {
+        let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
+        type Maker = Box<dyn Fn(usize) -> String>;
+        let makers: Vec<Maker> = vec![
+            Box::new(|n| format!("對方：第{n}期要付{}元", n * 100 + 1000)),
+            Box::new(move |n| format!("Caller: {family} pay {} now {family}", n * 100 + 1000)),
+            Box::new(|n| format!("Caller: กรุณาชำระ {} บาท", n * 100 + 1000)),
+            Box::new(|n| format!("Caller: يجب دفع {} ريال", n * 100 + 1000)),
+        ];
+        for make in &makers {
+            for turns in [3_000usize, 12_000] {
+                let v: Vec<String> = (0..turns).map(|n| if n % 3 == 1 { make(n) } else { "Caller: 嗯嗯".to_string() }).collect();
+                let (c, capped) = clip_inner(&v.join("\n"), MARK);
+                let len = c.chars().count();
+                assert!(!capped, "{turns}: the budget let the last guarantee cut");
+                assert!(len <= LIMIT && len * 10 >= LIMIT * 9, "{turns}: {len} of {LIMIT}");
+            }
+        }
+    }
+
+    /// Very long turns (emoji sequences, many characters per grapheme): the
+    /// opening, the ending and some of the middle's key turns stay; the output stays
+    /// within the limit without the last guarantee.
+    #[test]
+    fn very_long_turns_keep_the_opening_the_ending_and_part_of_the_middle() {
+        let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
+        let v: Vec<String> = (0..12).map(|n| format!("Caller: 5000 #{n} {}", family.repeat(2_000))).collect();
+        let (c, capped) = clip_inner(&v.join("\n"), MARK);
+        assert!(!capped);
+        assert!(c.chars().count() <= LIMIT, "{}", c.chars().count());
+        assert!(c.starts_with("Caller: 5000 #0 ") && c.lines().last().unwrap().starts_with("Caller: 5000 #11 "), "{}", c.chars().count());
+        assert!(c.contains("#2 ") && c.contains("#3 "), "part of the middle is kept");
+        assert!(c.contains(MARK));
+        // every line is whole graphemes of the family, or its beginning label
+        for l in c.lines().filter(|l| *l != MARK) {
+            let rest = l.split_once(" ").map(|(_, r)| r).unwrap_or("");
+            let body = rest.trim_start_matches(|ch: char| ch.is_ascii_digit() || ch == '#' || ch == ' ');
+            assert!(body.trim_end_matches('…').graphemes(true).all(|g| g == family), "cut inside a grapheme");
+        }
+    }
+
+    /// The last guarantee itself: a line that does not fit is cut short between
+    /// graphemes (not dropped), so the opening and the ending stay.
+    #[test]
+    fn the_last_guarantee_cuts_a_long_line_short_instead_of_dropping_it() {
+        let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
+        let lines: Vec<String> = (0..12).map(|n| format!("Caller: #{n} {}", family.repeat(600))).collect();
+        let c = hard_cap(&lines, MARK);
+        assert!(c.chars().count() <= LIMIT, "{}", c.chars().count());
+        assert!(c.starts_with("Caller: #0 ") && c.contains(MARK));
+        assert!(c.lines().last().unwrap().chars().count() > 100, "the ending is kept, cut short");
+        for l in c.lines().filter(|l| *l != MARK) {
+            let body = l.trim_end_matches('…').trim_start_matches(|ch: char| ch.is_ascii_alphabetic() || ch.is_ascii_digit() || ":# ".contains(ch));
+            assert!(body.graphemes(true).all(|g| g == family), "cut inside a grapheme");
+        }
     }
 
     #[test]
