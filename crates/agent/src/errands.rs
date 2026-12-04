@@ -188,6 +188,8 @@ const LIVE_LINES_MAX: usize = 400;
 const WATCH_WINDOW: Duration = Duration::from_secs(6);
 /// How long the AI waits for the owner's answer while they watch.
 pub const ASK_WAIT: Duration = Duration::from_secs(40);
+/// Most questions the AI asks the owner on one errand call; more: `unavailable`.
+pub const ASKS_PER_CALL_MAX: u32 = 5;
 /// Waiting for a phone longer than this: failed (`phone_busy`).
 pub const QUEUE_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// How long an errand waits behind an earlier call to the same number (that
@@ -2302,7 +2304,12 @@ impl ErrandStore {
             self.update(id, |e| e.record_id = record_id.to_string());
             self.persist_later();
         }
-        Arc::new(CallHooks { store: self.clone(), errand_id: id.to_string(), says: Mutex::new(Some(rx)) })
+        Arc::new(CallHooks {
+            store: self.clone(),
+            errand_id: id.to_string(),
+            says: Mutex::new(Some(rx)),
+            asked: std::sync::atomic::AtomicU32::new(0),
+        })
     }
 
     /// The call is over: captions closed, nothing more to say or answer.
@@ -2363,6 +2370,8 @@ pub struct CallHooks {
     store: Arc<ErrandStore>,
     pub errand_id: String,
     says: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
+    /// Questions asked on this call ([`ASKS_PER_CALL_MAX`]).
+    asked: std::sync::atomic::AtomicU32,
 }
 
 impl CallHooks {
@@ -2495,6 +2504,9 @@ impl CallHooks {
         let question = one_line(args.get("question").and_then(Value::as_str).unwrap_or(""), QUESTION_MAX_CHARS);
         if question.is_empty() {
             return json!({"error": EN_ERRANDS_ASK_WITHIN.get()});
+        }
+        if self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= ASKS_PER_CALL_MAX {
+            return json!({"error": "unavailable"});
         }
         let options: Vec<String> = args
             .get("options")
@@ -6235,6 +6247,38 @@ mod tests {
         assert_eq!((e.questions[1].id.as_str(), e.questions[1].answered_by.as_deref()), ("q2", Some("timeout")));
         assert_eq!(say(&rig.store, "e-ask-2", "不用", Some("q2")), Err("question_closed"));
         assert!(hooks.ask_within(&json!({"question": " "}), Duration::from_millis(10)).await["error"].is_string());
+    }
+
+    /// One call asks the owner at most [`ASKS_PER_CALL_MAX`] times, whatever
+    /// language the questions are in; the next call may ask again.
+    #[tokio::test]
+    async fn one_call_asks_the_owner_a_few_times_at_most() {
+        let rig = Rig::new();
+        let hooks = rig.on_call("e-ask-max");
+        let questions = [
+            "可以改 8 點嗎？",
+            "8時に変更できますか？",
+            "8시로 바꿀 수 있나요?",
+            "Can we move it to 8?",
+            "Можно перенести на 8?",
+            "هل يمكن التغيير إلى الثامنة؟",
+            "क्या 8 बजे हो सकता है?",
+            "เปลี่ยนเป็นสองทุ่มได้ไหม",
+        ];
+        for (i, q) in questions.iter().enumerate() {
+            let got = hooks.ask_within(&json!({"question": q}), Duration::from_millis(10)).await;
+            if i < ASKS_PER_CALL_MAX as usize {
+                assert_eq!(got["owner_available"].as_bool(), Some(false), "{q}: {got}");
+            } else {
+                assert_eq!(got["error"].as_str(), Some("unavailable"), "{q}: {got}");
+            }
+        }
+        assert_eq!(rig.store.get("e-ask-max").unwrap().questions.len(), ASKS_PER_CALL_MAX as usize);
+        // A blank question is no question: it does not use one up on a new call.
+        let next = rig.store.attach_call("e-ask-max", "rec-2");
+        assert!(next.ask_within(&json!({"question": " "}), Duration::from_millis(10)).await["error"].is_string());
+        let again = next.ask_within(&json!({"question": "שמונה בערב אפשר?"}), Duration::from_millis(10)).await;
+        assert_eq!(again["owner_available"].as_bool(), Some(false), "{again}");
     }
 
     #[tokio::test]

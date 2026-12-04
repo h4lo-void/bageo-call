@@ -2250,8 +2250,10 @@ class CallAudioService : Service() {
             return
         }
         val subId = SimSubscriptions.fromCommand(obj)
-        // Never emergency, short, premium-rate or abroad-by-prefix numbers, whoever asks.
-        DialRules.check(number, simCountryFor(subId))?.let { why ->
+        // Never emergency, short, premium-rate or abroad-by-prefix numbers, whoever asks; a
+        // number of another country than the SIM's only when Bageo says it may call abroad
+        // (an errand's confirmed call abroad, a call-back number listed with its country code).
+        DialRules.checkDial(number, simCountryFor(subId), obj.optBoolean("abroad_ok", false))?.let { why ->
             fail(why)
             return
         }

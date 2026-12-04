@@ -105,7 +105,8 @@ pub fn transfer_target(rt: &RuntimeSettings, caller: &str, sim: Option<&str>) ->
     if !matches!(rt.whitelist_mode.as_str(), "direct" | "emergency") {
         return None;
     }
-    let contact = crate::contacts::is_whitelist(caller, sim).or_else(|| crate::contacts::lookup(caller, sim));
+    // Forwarding and the call to the owner go by the contact's very number only.
+    let contact = crate::contacts::is_whitelist(caller, sim).or_else(|| crate::contacts::lookup_exact(caller, sim));
     let blocked = crate::settings_store::reject_number_hit_on(rt.pending_rejects(), caller, sim);
     let who = transfer_who(rt, contact.as_ref().map(|c| c.kind.as_str()), blocked)?;
     Some(Transfer {

@@ -5,8 +5,9 @@
 //!
 //! Phone idle control client (`AgentControlClient`) sends hello with `mode=CONTROL_IDLE`.
 //! Fulfillment (`ReplyMethod::Phone`) pushes `callback_requested`, then dispatches
-//! `place_call` only when: user confirmed + number on `callback_whitelist` + idle
-//! control client connected (never auto-dials; empty whitelist = fail-closed).
+//! `place_call` only when: user confirmed + number on `callback_whitelist` and
+//! callable from the SIM's country ([`callback_check`]) + idle control client
+//! connected (never auto-dials; empty whitelist = fail-closed).
 //!
 //! The same connection carries text messages to callers (appointments):
 //! `send_sms` out, `send_sms_result` and `send_sms_delivered` back, only to
@@ -660,6 +661,40 @@ impl ControlRegistry {
             .then_some(*sub)
     }
 
+    /// The country (ISO 3166 alpha-2, lowercase) a call-back for `task_id`
+    /// calls in ([`callback_check`]): the SIM its call came in on, else the
+    /// SIM phone `serial` reported last, else that phone's only SIM country,
+    /// else the owner's country. A number without a country code reads as
+    /// dialled there.
+    pub async fn callback_region(&self, task_id: &str, serial: &str) -> Option<String> {
+        let known = |c: &str| {
+            let c = c.trim().to_ascii_lowercase();
+            crate::phone_region::calling_code(&c).is_some().then_some(c)
+        };
+        let task_sim = self.task_sims.lock().await.get(task_id).cloned();
+        if let Some((phone, sub)) = task_sim {
+            let book = self.sim_book.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let country = book.and_then(|b| {
+                b.of(&crate::canonical_device_serial(&phone))
+                    .into_iter()
+                    .find(|(s, _)| *s == sub)
+                    .and_then(|(_, c)| known(&c))
+            });
+            if country.is_some() {
+                return country;
+            }
+        }
+        if let Some(last) = crate::phone_region::last_sim(&crate::canonical_device_serial(serial)).and_then(|c| known(&c)) {
+            return Some(last);
+        }
+        if let [only] = self.sim_countries_for(serial).await.as_slice() {
+            if let Some(c) = known(only) {
+                return Some(c);
+            }
+        }
+        crate::phone_region::country_of_code(&crate::locale::country_code()).map(str::to_string)
+    }
+
     /// Idle phones the owner actually has (work-profile twin copies excluded), sorted.
     pub async fn connected_serials(&self) -> Vec<String> {
         let mut v: Vec<String> = self
@@ -754,8 +789,12 @@ impl ControlRegistry {
     ///
     /// Gates (fail-closed):
     /// - `number` non-empty
-    /// - `callback_whitelist_allows(number, whitelist)` — empty list denies
-    /// - at least one `CONTROL_IDLE` client (`Ok(false)` when none)
+    /// - [`callback_check`] in [`Self::callback_region`]: on `whitelist`
+    ///   (empty list denies), no emergency, short, premium-rate or
+    ///   abroad-by-prefix number, and a number of that country unless the
+    ///   whitelist has it in full with its country code
+    /// - at least one `CONTROL_IDLE` client (`Ok(false)` when none), with a SIM
+    ///   of the number's country when its SIMs are known
     ///
     /// Prefers `prefer_serial` when that phone is connected; otherwise first available.
     pub async fn try_dispatch_phone_callback(
@@ -769,9 +808,12 @@ impl ControlRegistry {
         if number.is_empty() {
             anyhow::bail!("callback number empty");
         }
-        if !callback_whitelist_allows(number, whitelist) {
-            anyhow::bail!("callback number not on whitelist");
-        }
+        let region = self.callback_region(task_id, prefer_serial).await;
+        let allowed = match callback_check(number, whitelist, region.as_deref()) {
+            Ok(a) => a,
+            Err(CallbackRefusal::NotListed) => anyhow::bail!("callback number not on whitelist"),
+            Err(CallbackRefusal::NotAllowed) => anyhow::bail!("callback number not allowed"),
+        };
 
         let serials: Vec<String> = {
             let clients = self.clients.lock().await;
@@ -784,8 +826,7 @@ impl ControlRegistry {
         for s in &serials {
             sim_map.insert(s.clone(), self.sim_countries_for(s).await);
         }
-        let home = crate::phone_region::country_of_code(&crate::locale::country_code());
-        let target_country = crate::phone_region::normalize(number, home).map(|n| n.country.to_string());
+        let target_country = allowed.country.as_str();
         let normal = self.normal_mode.lock().await.clone();
         let clients = self.clients.lock().await;
         if clients.is_empty() {
@@ -795,7 +836,7 @@ impl ControlRegistry {
             clients.keys(),
             prefer_serial,
             &normal,
-            target_country.as_deref(),
+            Some(target_country),
             |serial, target| {
                 sim_map
                     .get(serial)
@@ -808,12 +849,22 @@ impl ControlRegistry {
             return Ok(false);
         };
         drop(clients);
+        // A call-back calls the country of the phone's SIM only (unless the
+        // whitelist has the number in full with its country code).
+        let sims = sim_map.get(&serial).map(Vec::as_slice).unwrap_or(&[]);
+        if !allowed.abroad_ok && !sims.is_empty() && !sims.iter().any(|c| c.eq_ignore_ascii_case(target_country)) {
+            info!(task_id, serial, "callback: no connected phone has a SIM of the number's country");
+            return Ok(false);
+        }
 
         let mut session = CallbackSession::new(task_id, number);
         session.serial = serial.clone();
         session.sub_id = self.task_sim_on(task_id, &serial).await;
         let sub_id = session.sub_id;
-        let payload = start_callback_request(&mut session, None);
+        let mut payload = start_callback_request(&mut session, None);
+        if allowed.abroad_ok {
+            payload["abroad_ok"] = json!(true);
+        }
 
         send_ws_json(&sink, payload)
             .await
@@ -858,7 +909,11 @@ impl ControlRegistry {
         let mut session = CallbackSession::new(task_id, number);
         session.serial = serial.to_string();
         session.sub_id = sub_id;
-        let payload = start_callback_request(&mut session, None);
+        let mut payload = start_callback_request(&mut session, None);
+        // The errand's number and SIM were checked when they were picked, and a
+        // call to another country than the SIM's confirmed by the owner: the
+        // phone may dial it.
+        payload["abroad_ok"] = json!(true);
         send_ws_json(&sink, payload)
             .await
             .with_context(|| format!("send place_call serial={serial} task_id={task_id}"))?;
@@ -1157,78 +1212,144 @@ pub fn callback_number(reply_contact: Option<&str>, caller_id: &str) -> String {
         .to_string()
 }
 
-/// Digits-only normalize for whitelist compare.
-pub fn normalize_callback_digits(s: &str) -> String {
-    s.chars().filter(|c| c.is_ascii_digit()).collect()
+/// A call-back number the whitelist and the number rules allow
+/// ([`callback_check`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallbackOk {
+    /// International form (`+886912345678`).
+    pub e164: String,
+    /// Its country (ISO 3166 alpha-2, lowercase).
+    pub country: String,
+    /// The whitelist has this very number in full with its country code: it
+    /// may be called from a SIM of another country.
+    pub abroad_ok: bool,
 }
 
-fn strip_tw_mobile_core(digits: &str) -> String {
-    let d = digits.trim_start_matches('0');
-    if let Some(rest) = d.strip_prefix("886") {
-        rest.trim_start_matches('0').to_string()
+/// Why [`callback_check`] refuses a number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallbackRefusal {
+    /// Not on the whitelist (an empty whitelist has nothing on it), or no
+    /// phone number.
+    NotListed,
+    /// On it, but an emergency, short, premium-rate or abroad-by-prefix
+    /// number, or one of another country than the SIM's.
+    NotAllowed,
+}
+
+/// A whitelist entry as compared: one number in international form, or for
+/// a prefix (`…*`) the international form the numbers start with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WhitelistEntry {
+    /// `intl`: written with its own country code (`+…` or `00…`).
+    Number { e164: String, intl: bool },
+    Prefix(String),
+}
+
+/// `digits` written at home in `iso` (calling code `code`) without the trunk
+/// prefix: `0` in most countries, `8` in Russia, Kazakhstan and Belarus, `06`
+/// in Hungary, the `1` before a +1 area code; Italy keeps its `0`.
+fn without_trunk<'a>(iso: &str, code: &str, digits: &'a str) -> &'a str {
+    let trunk = match iso {
+        "it" | "sm" | "va" => "",
+        "ru" | "kz" | "by" => "8",
+        "hu" => "06",
+        _ if code == "1" => "1",
+        _ => "0",
+    };
+    if trunk.is_empty() {
+        digits
     } else {
-        d.to_string()
+        digits.strip_prefix(trunk).unwrap_or(digits)
     }
 }
 
-/// Minimum normalized digit length required for a suffix match between two
-/// numbers so short codes like `"123"` cannot collide with full numbers.
-const MIN_EQUIV_SUFFIX_DIGITS: usize = 7;
-
-fn numbers_equivalent(a: &str, b: &str) -> bool {
-    if a.is_empty() || b.is_empty() {
-        return false;
+/// A whitelist entry read on a SIM of `region`. None when it is no number:
+/// empty, too short, of an unknown country code, without a country code and
+/// no `region` to read it in, or a prefix with nothing after its country code
+/// (`+886*`, `0*`: every number of a country).
+fn whitelist_entry(entry: &str, region: Option<&str>) -> Option<WhitelistEntry> {
+    let e = entry.trim();
+    let prefix = e.ends_with('*');
+    let raw = e.trim_end_matches('*').trim();
+    if raw.is_empty() || raw.contains('*') {
+        return None;
     }
-    if a == b {
-        return true;
+    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
+    let plus = raw.chars().find(|c| c.is_ascii_digit() || *c == '+') == Some('+');
+    let intl = if plus { Some(digits.as_str()) } else { digits.strip_prefix("00") };
+    if !prefix {
+        let e164 = crate::phone_region::canonical_e164(raw, region)?;
+        return Some(WhitelistEntry::Number { e164, intl: intl.is_some() });
     }
-    let ca = strip_tw_mobile_core(a);
-    let cb = strip_tw_mobile_core(b);
-    !ca.is_empty()
-        && !cb.is_empty()
-        && (ca == cb
-            || (ca.len().min(cb.len()) >= MIN_EQUIV_SUFFIX_DIGITS
-                && (ca.ends_with(&cb) || cb.ends_with(&ca))))
+    if raw.chars().any(char::is_alphabetic) {
+        return None;
+    }
+    let (code, national) = match intl {
+        Some(d) => {
+            let code = (1..=3)
+                .filter(|&n| d.len() >= n)
+                .map(|n| &d[..n])
+                .find(|c| crate::phone_region::country_of_code(c).is_some())?;
+            (code, &d[code.len()..])
+        }
+        None => {
+            let iso = region?;
+            let code = crate::phone_region::calling_code(iso)?;
+            (code, without_trunk(iso, code, &digits))
+        }
+    };
+    let national = if code == "39" { national } else { national.trim_start_matches('0') };
+    (!national.is_empty()).then(|| WhitelistEntry::Prefix(format!("+{code}{national}")))
 }
 
-/// Outbound dial allow-list. **Fail-closed:** empty `whitelist` denies every number.
+/// Whether a call-back may dial `number` from a SIM of country `region` (ISO
+/// 3166 alpha-2; a number without a country code reads as dialled there).
+/// **Fail-closed:** an empty `whitelist` denies every number, and so does an
+/// unknown `region` for a number without a country code.
 ///
-/// Entries ending in `*` are digit-prefix matches (after normalize). Other entries
-/// use digit-exact / TW-mobile-equivalent match (`09…` ↔ `8869…`).
-pub fn callback_whitelist_allows(number: &str, whitelist: &[String]) -> bool {
-    if whitelist.is_empty() {
-        return false;
-    }
-    let num = normalize_callback_digits(number);
-    if num.is_empty() {
-        return false;
-    }
-    for entry in whitelist {
-        let e = entry.trim();
-        if e.is_empty() {
-            continue;
-        }
-        let prefix = e.ends_with('*');
-        let pat_raw = if prefix {
-            e.trim_end_matches('*').trim()
-        } else {
-            e
-        };
-        let pat = normalize_callback_digits(pat_raw);
-        if pat.is_empty() {
-            continue;
-        }
-        if prefix {
-            if num.starts_with(&pat)
-                || strip_tw_mobile_core(&num).starts_with(&strip_tw_mobile_core(&pat))
-            {
-                return true;
+/// Numbers are compared in international form: an entry is one number
+/// (`+886 912 345 678`, `0912 345 678`), equal only to that very number, or a
+/// prefix ending in `*` (`+8869*`, `09*`) with at least one digit after the
+/// country code. A listed number then follows the rules of every number the
+/// agent dials ([`crate::errands::check_number`]: no emergency, short,
+/// premium-rate or abroad-by-prefix number), and is one of the SIM's country;
+/// another country's only when an entry has that very number in full with its
+/// country code (`+…`).
+pub fn callback_check(number: &str, whitelist: &[String], region: Option<&str>) -> Result<CallbackOk, CallbackRefusal> {
+    let region = region
+        .map(|r| r.trim().to_ascii_lowercase())
+        .filter(|r| crate::phone_region::calling_code(r).is_some());
+    let region = region.as_deref();
+    let e164 = crate::phone_region::canonical_e164(number, region).ok_or(CallbackRefusal::NotListed)?;
+    let country = crate::phone_region::normalize(number, region)
+        .map(|n| n.country)
+        .ok_or(CallbackRefusal::NotListed)?;
+    let mut listed = false;
+    let mut abroad_ok = false;
+    for entry in whitelist.iter().filter_map(|e| whitelist_entry(e, region)) {
+        match entry {
+            WhitelistEntry::Number { e164: ref n, intl } if *n == e164 => {
+                listed = true;
+                abroad_ok |= intl;
             }
-        } else if numbers_equivalent(&num, &pat) {
-            return true;
+            WhitelistEntry::Prefix(ref p) if e164.starts_with(p.as_str()) => listed = true,
+            _ => {}
         }
     }
-    false
+    if !listed {
+        return Err(CallbackRefusal::NotListed);
+    }
+    let home = region == Some(country);
+    if !home && !abroad_ok {
+        return Err(CallbackRefusal::NotAllowed);
+    }
+    crate::errands::check_number(number, country).map_err(|_| CallbackRefusal::NotAllowed)?;
+    Ok(CallbackOk { e164, country: country.to_string(), abroad_ok })
+}
+
+/// [`callback_check`] passes.
+pub fn callback_whitelist_allows(number: &str, whitelist: &[String], region: Option<&str>) -> bool {
+    callback_check(number, whitelist, region).is_ok()
 }
 
 #[cfg(test)]
@@ -1320,19 +1441,84 @@ mod tests {
         assert_eq!(msg1["sub_id"], 7);
     }
 
+    fn wl(entries: &[&str]) -> Vec<String> {
+        entries.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
-    fn numbers_equivalent_requires_min_suffix_len() {
-        assert!(!numbers_equivalent("0912345123", "123"));
-        assert!(!numbers_equivalent("123", "0912345123"));
-        assert!(!numbers_equivalent("+886912345911", "911"));
-        assert!(!numbers_equivalent("0912123456", "123456"));
-        assert!(!callback_whitelist_allows("0912345123", &["123".to_string()]));
-        // Exact short code still matches itself.
-        assert!(numbers_equivalent("123", "123"));
-        // Full numbers with >=7 core digits match across formats.
-        assert!(numbers_equivalent("0912345678", "886912345678"));
-        assert!(numbers_equivalent("2025550143", "12025550143"));
-        assert!(numbers_equivalent("0312345678", "81312345678"));
+    fn whitelist_numbers_match_only_the_same_full_number() {
+        // Short entries and endings are no match.
+        assert!(!callback_whitelist_allows("0912345123", &wl(&["123"]), Some("tw")));
+        assert!(!callback_whitelist_allows("+886912345911", &wl(&["911"]), Some("tw")));
+        assert!(!callback_whitelist_allows("0912123456", &wl(&["123456"]), Some("tw")));
+        // The same number however written, read in the SIM's country.
+        assert!(callback_whitelist_allows("0912345678", &wl(&["886912345678"]), Some("tw")));
+        assert!(callback_whitelist_allows("+886 912 345 678", &wl(&["0912-345-678"]), Some("tw")));
+        assert!(callback_whitelist_allows("2025550143", &wl(&["+1 202 555 0143"]), Some("us")));
+        assert!(callback_whitelist_allows("03-1234-5678", &wl(&["+81 3 1234 5678"]), Some("jp")));
+        assert!(callback_whitelist_allows("010-1234-5678", &wl(&["+82 10 1234 5678"]), Some("kr")));
+        assert!(callback_whitelist_allows("8 912 345-67-89", &wl(&["+7 912 345 6789"]), Some("ru")));
+        // A number ending like a listed one is another number.
+        let tw = wl(&["+886 900 000 000"]);
+        assert_eq!(callback_check("+882 16 900 000 000", &tw, Some("tw")), Err(CallbackRefusal::NotListed));
+        assert_eq!(callback_check("+1 886900000000", &tw, Some("tw")), Err(CallbackRefusal::NotListed));
+        // A local number is that country's: on a Japanese SIM it is no Taiwanese one.
+        assert_eq!(callback_check("0912345678", &wl(&["+886912345678"]), Some("jp")), Err(CallbackRefusal::NotListed));
+        // Without the SIM's country a local number reads as nothing.
+        assert_eq!(callback_check("0912345678", &wl(&["0912345678"]), None), Err(CallbackRefusal::NotListed));
+    }
+
+    #[test]
+    fn whitelist_prefixes_compare_in_full_and_need_a_digit_after_the_country_code() {
+        let list = wl(&["+8869*"]);
+        assert!(callback_whitelist_allows("0911222333", &list, Some("tw")));
+        assert!(callback_whitelist_allows("+886 911 222 333", &list, Some("tw")));
+        assert!(!callback_whitelist_allows("0212345678", &list, Some("tw")));
+        // Numbers of other countries are not under a Taiwanese prefix.
+        for foreign in ["+9600000000", "+9671234567", "+98 912 345 6789", "+91 98765 43210"] {
+            assert!(!callback_whitelist_allows(foreign, &list, Some("tw")), "{foreign}");
+        }
+        // A prefix written as dialled at home is read in the SIM's country.
+        assert!(callback_whitelist_allows("+886911222333", &wl(&["09*"]), Some("tw")));
+        assert!(callback_whitelist_allows("090-1234-5678", &wl(&["+8190*"]), Some("jp")));
+        assert!(callback_whitelist_allows("(212) 555-0143", &wl(&["1212*"]), Some("us")));
+        assert!(callback_whitelist_allows("06 1234 5678", &wl(&["+3906*"]), Some("it")));
+        // Nothing after the country code: every number of the country, refused.
+        for broad in ["+886*", "0*", "00886*", "+*", "*", "+999*"] {
+            assert!(!callback_whitelist_allows("0911222333", &wl(&[broad]), Some("tw")), "{broad}");
+            assert!(!callback_whitelist_allows("+9600000000", &wl(&[broad]), Some("tw")), "{broad}");
+        }
+        // A prefix gives the SIM's country only.
+        assert_eq!(callback_check("+12025550143", &wl(&["+1202*"]), Some("tw")), Err(CallbackRefusal::NotAllowed));
+    }
+
+    #[test]
+    fn a_call_back_calls_the_sims_country_or_a_number_listed_in_full() {
+        // Another country: only a number the whitelist has in full with its country code.
+        let ok = callback_check("+81 3 1234 5678", &wl(&["+81312345678"]), Some("tw")).unwrap();
+        assert_eq!((ok.e164.as_str(), ok.country.as_str(), ok.abroad_ok), ("+81312345678", "jp", true));
+        let ok = callback_check("0912345678", &wl(&["0912345678"]), Some("tw")).unwrap();
+        assert_eq!((ok.e164.as_str(), ok.country.as_str(), ok.abroad_ok), ("+886912345678", "tw", false));
+        // An entry written with 00 has its country code too.
+        assert_eq!(callback_check("+81312345678", &wl(&["0081312345678"]), Some("tw")).map(|o| o.abroad_ok), Ok(true));
+        // Listed, but not for a call: emergency, short, premium-rate, abroad by prefix.
+        for (n, sim) in [
+            ("0204123456", "tw"),
+            ("+886 204 123 456", "tw"),
+            ("+1 900 555 0143", "us"),
+            ("0990-123-456", "jp"),
+            ("+44 909 876 5432", "gb"),
+            ("019 813 1234", "tw"),
+            ("00 81 3 1234 5678", "tw"),
+        ] {
+            assert_eq!(callback_check(n, &wl(&[n]), Some(sim)), Err(CallbackRefusal::NotAllowed), "{n} on {sim}");
+        }
+        for short in ["110", "119", "911", "112", "1999"] {
+            assert!(callback_check(short, &wl(&[short]), Some("tw")).is_err(), "{short}");
+        }
+        // Another country listed only by a prefix, or written without its own code: refused.
+        assert_eq!(callback_check("+66 81 234 5678", &wl(&["+6681*"]), Some("tw")), Err(CallbackRefusal::NotAllowed));
+        assert_eq!(callback_check("4165550143", &wl(&["4165550143"]), Some("us")), Err(CallbackRefusal::NotAllowed));
     }
 
     #[test]
@@ -1376,23 +1562,55 @@ mod tests {
 
     #[test]
     fn whitelist_fail_closed_empty() {
-        assert!(!callback_whitelist_allows("+886911222333", &[]));
-        assert!(!callback_whitelist_allows("0911222333", &[String::new()]));
+        assert!(!callback_whitelist_allows("+886911222333", &[], Some("tw")));
+        assert!(!callback_whitelist_allows("0911222333", &[String::new()], Some("tw")));
     }
 
     #[test]
     fn whitelist_exact_and_tw_equiv() {
         let list = vec!["+886 911-222-333".to_string()];
-        assert!(callback_whitelist_allows("0911222333", &list));
-        assert!(callback_whitelist_allows("+886911222333", &list));
-        assert!(!callback_whitelist_allows("0911222334", &list));
+        assert!(callback_whitelist_allows("0911222333", &list, Some("tw")));
+        assert!(callback_whitelist_allows("+886911222333", &list, Some("tw")));
+        assert!(!callback_whitelist_allows("0911222334", &list, Some("tw")));
     }
 
-    #[test]
-    fn whitelist_prefix_star() {
-        let list = vec!["+8869*".to_string()];
-        assert!(callback_whitelist_allows("0911222333", &list));
-        assert!(!callback_whitelist_allows("0212345678", &list));
+    /// A call-back calls the country of the SIM its call came in on: a phone
+    /// whose SIMs are of another country does not dial it, unless the
+    /// whitelist has that very number in full with its country code (then the
+    /// phone is told it may call abroad).
+    #[tokio::test]
+    async fn a_call_back_goes_out_only_on_a_sim_of_its_country() {
+        let reg = ControlRegistry::default();
+        let (sink, mut phone) = test_socket::phone_socket().await;
+        reg.register_client("pixel-cb-jp".into(), sink).await;
+        reg.set_phone_sim_countries("pixel-cb-jp", vec!["jp".into()]).await;
+        crate::phone_region::note_sim("pixel-cb-took-tw", "tw");
+        assert_eq!(reg.callback_region("task-cb-1", "pixel-cb-took-tw").await.as_deref(), Some("tw"));
+        // Taiwanese numbers by prefix: no connected phone has a Taiwanese SIM.
+        assert!(!reg
+            .try_dispatch_phone_callback("task-cb-1", "0912345678", "pixel-cb-took-tw", &wl(&["+8869*"]))
+            .await
+            .unwrap());
+        assert!(test_socket::next_json(&mut phone, Duration::from_millis(80)).await.is_none());
+        // Another country's number: refused.
+        assert!(reg
+            .try_dispatch_phone_callback("task-cb-2", "+9600000000", "pixel-cb-took-tw", &wl(&["+8869*"]))
+            .await
+            .is_err());
+        // Listed in full with its country code: it goes, and the phone may call it abroad.
+        assert!(reg
+            .try_dispatch_phone_callback("task-cb-3", "+81 3 1234 5678", "pixel-cb-took-tw", &wl(&["+81312345678"]))
+            .await
+            .unwrap());
+        let msg = test_socket::next_json(&mut phone, Duration::from_secs(2)).await.expect("place_call");
+        assert_eq!((msg["number"].as_str(), msg["abroad_ok"].as_bool()), (Some("+81 3 1234 5678"), Some(true)));
+        // The SIM's own country: no word about abroad.
+        assert!(reg
+            .try_dispatch_phone_callback("task-cb-4", "03-1234-5678", "pixel-cb-jp", &wl(&["+8131*"]))
+            .await
+            .unwrap());
+        let msg = test_socket::next_json(&mut phone, Duration::from_secs(2)).await.expect("place_call");
+        assert!(msg.get("abroad_ok").is_none(), "{msg}");
     }
 
     #[test]

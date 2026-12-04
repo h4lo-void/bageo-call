@@ -77,7 +77,7 @@
     "tc_confirm_failed": "Confirmation impossible",
     "tc_ignore_failed": "Impossible d'ignorer",
     "f_callback_waiting": "Le rappel est programmé, mais la liaison de contrôle du téléphone est hors ligne. Vérifiez que le téléphone est connecté à l'agent, puis confirmez à nouveau.",
-    "f_callback_whitelist": "Le numéro à rappeler n'est pas dans la liste autorisée. Ajoutez-le (ou un préfixe terminé par *) dans les réglages, puis confirmez à nouveau.",
+    "f_callback_whitelist": "Ce numéro ne peut pas être rappelé : il n'est pas dans la liste autorisée, ou c'est un numéro étranger, d'urgence, court ou surtaxé. Ajoutez-le dans les réglages (un numéro étranger en entier avec + et l'indicatif du pays), puis confirmez à nouveau.",
     "f_callback_no_number": "Aucun numéro à rappeler : la tâche n'a pas de contact et le numéro de l'appelant est vide.",
     "f_callback_send_failed": "Impossible d'envoyer le rappel",
     "f_email_no_address": "Cette tâche envoie un e-mail mais n'a pas d'adresse de réponse. Ajoutez le contact à partir de la transcription, ou ignorez la tâche.",
