@@ -16,8 +16,9 @@
 //! The setting `owner_aliases` (other names callers use for the owner) adds a
 //! line after the prompt, edited or not, when it is set.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::country_profile::Region;
 use crate::gemini_live as gl;
@@ -366,8 +367,8 @@ fn zh_tw_pack() -> Pack {
         gl::PERSONA_END_BLOCK.get(),
     );
     let assistant_default = ZH_ASSISTANT_DEFAULT.get()
-        .replace("{SALES}", gl::PERSONA_SALES_REJECT_DEFAULT.get())
-        .replace("{END}", gl::PERSONA_END_DEFAULT.get());
+        .replace("{SALES}", &gl::PERSONA_SALES_REJECT_DEFAULT.get())
+        .replace("{END}", &gl::PERSONA_END_DEFAULT.get());
     Pack {
         persona_default: gl::default_persona_prompt().to_string(),
         assistant_default,
@@ -407,24 +408,24 @@ fn zh_tw_pack() -> Pack {
         kick_open_persona_in: ZH_KICK_OPEN_PERSONA_IN.get().to_string(),
         kick_open_assistant_in: ZH_KICK_OPEN_ASSISTANT_IN.get().to_string(),
         kick_open_abroad: ZH_KICK_OPEN_ABROAD.get().to_string(),
-        kick_wrap_up: in_caller_language(ZH_KICK_WRAP_UP.get()),
-        kick_stall_wrap_up: in_caller_language(ZH_KICK_STALL_WRAP_UP.get()),
-        kick_stall_keep: in_caller_language(ZH_KICK_STALL_KEEP.get()),
+        kick_wrap_up: in_caller_language(&ZH_KICK_WRAP_UP.get()),
+        kick_stall_wrap_up: in_caller_language(&ZH_KICK_STALL_WRAP_UP.get()),
+        kick_stall_keep: in_caller_language(&ZH_KICK_STALL_KEEP.get()),
         kick_stall_keep_lead_bye: ZH_KICK_STALL_KEEP_LEAD_BYE.get().to_string(),
         kick_stall_keep_lead: ZH_KICK_STALL_KEEP_LEAD.get().to_string(),
-        kick_resume: in_caller_language(ZH_KICK_RESUME.get()),
+        kick_resume: in_caller_language(&ZH_KICK_RESUME.get()),
         kick_repeat: ZH_KICK_REPEAT.get().to_string(),
-        kick_stall_idle: in_caller_language(ZH_KICK_STALL_IDLE.get()),
-        kick_idle: in_caller_language(ZH_KICK_IDLE.get()),
-        kick_cold: in_caller_language(ZH_KICK_COLD.get()),
+        kick_stall_idle: in_caller_language(&ZH_KICK_STALL_IDLE.get()),
+        kick_idle: in_caller_language(&ZH_KICK_IDLE.get()),
+        kick_cold: in_caller_language(&ZH_KICK_COLD.get()),
         kick_ivr: ZH_KICK_IVR.get().to_string(),
         history_note: format!("{ZH_HISTORY_NOTE}】"),
         history_note_stall: format!("{ZH_HISTORY_NOTE}{ZH_HISTORY_NOTE_STALL}】"),
         read_line: ZH_READ_LINE.get().to_string(),
         preview_system: ZH_PREVIEW_SYSTEM.get().to_string(),
         announce_system: ZH_ANNOUNCE_SYSTEM.get().to_string(),
-        away_swaps: swap_pairs(ZH_REGION_AWAY_SWAPS.get()),
-        locked_away_swaps: swap_pairs(ZH_LOCKED_AWAY_SWAPS.get()),
+        away_swaps: swap_pairs(&ZH_REGION_AWAY_SWAPS.get()),
+        locked_away_swaps: swap_pairs(&ZH_LOCKED_AWAY_SWAPS.get()),
         kick_open_persona_away: ZH_KICK_OPEN_PERSONA_AWAY.get().to_string(),
         kick_open_away_example: ZH_KICK_OPEN_AWAY_EXAMPLE.get().to_string(),
     }
@@ -506,11 +507,11 @@ fn zh_cn_pack() -> Pack {
 // stays within its budget ([CALL_PROMPT_BUDGET]) with its region's part added.
 
 /// `{p_wait}` in `lang`'s prompts: [EN_WAIT_ONE_MORE] in English, else the language's own line.
-pub(crate) fn wait_one_more(lang: Lang) -> &'static str {
+pub(crate) fn wait_one_more(lang: Lang) -> Cow<'static, str> {
     match lang {
         Lang::En => EN_WAIT_ONE_MORE.get(),
         Lang::Ext(e) if crate::locales_store::current().phrases(e).is_none() => EN_WAIT_ONE_MORE.get(),
-        _ => locale::phrases(lang).wait_one_more,
+        _ => locale::phrases(lang).wait_one_more.clone(),
     }
 }
 
@@ -519,16 +520,16 @@ pub(crate) fn wait_one_more(lang: Lang) -> &'static str {
 /// `{HOLD}`, `{SALES}` and `{END}` take the language's own sentences; `{owner}`
 /// stays for the caller of `default_prompt`.
 struct ShortText {
-    language: &'static str,
-    hold: &'static str,
-    sales: &'static str,
-    end: &'static str,
-    persona: &'static str,
-    assistant: &'static str,
+    language: Cow<'static, str>,
+    hold: Cow<'static, str>,
+    sales: Cow<'static, str>,
+    end: Cow<'static, str>,
+    persona: Cow<'static, str>,
+    assistant: Cow<'static, str>,
     /// [Pack::assistant_not_human] in `assistant`.
-    not_human: &'static str,
+    not_human: Cow<'static, str>,
     /// The language's own [Pack::away_swaps] (in the book's line pairs), besides English's.
-    away_swaps: &'static str,
+    away_swaps: Cow<'static, str>,
 }
 
 fn short_text(lang: Lang) -> ShortText {
@@ -541,7 +542,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: EN_SHORT_TEXT_PERSONA.get(),
             assistant: EN_SHORT_TEXT_ASSISTANT.get(),
             not_human: EN_SHORT_TEXT_NOT_HUMAN.get(),
-            away_swaps: "",
+            away_swaps: Cow::Borrowed(""),
         },
         Lang::Ja => ShortText {
             language: JA_SHORT_TEXT_LANGUAGE.get(),
@@ -551,7 +552,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: JA_SHORT_TEXT_PERSONA.get(),
             assistant: JA_SHORT_TEXT_ASSISTANT.get(),
             not_human: JA_SHORT_TEXT_NOT_HUMAN.get(),
-            away_swaps: "",
+            away_swaps: Cow::Borrowed(""),
         },
         Lang::Ko => ShortText {
             language: KO_SHORT_TEXT_LANGUAGE.get(),
@@ -561,7 +562,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: KO_SHORT_TEXT_PERSONA.get(),
             assistant: KO_SHORT_TEXT_ASSISTANT.get(),
             not_human: KO_SHORT_TEXT_NOT_HUMAN.get(),
-            away_swaps: "",
+            away_swaps: Cow::Borrowed(""),
         },
         Lang::Es => ShortText {
             language: ES_SHORT_TEXT_LANGUAGE.get(),
@@ -571,7 +572,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: ES_SHORT_TEXT_PERSONA.get(),
             assistant: ES_SHORT_TEXT_ASSISTANT.get(),
             not_human: ES_SHORT_TEXT_NOT_HUMAN.get(),
-            away_swaps: "",
+            away_swaps: Cow::Borrowed(""),
         },
         Lang::Fr => ShortText {
             language: FR_SHORT_TEXT_LANGUAGE.get(),
@@ -581,7 +582,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: FR_SHORT_TEXT_PERSONA.get(),
             assistant: FR_SHORT_TEXT_ASSISTANT.get(),
             not_human: FR_SHORT_TEXT_NOT_HUMAN.get(),
-            away_swaps: "",
+            away_swaps: Cow::Borrowed(""),
         },
         Lang::De => ShortText {
             language: DE_SHORT_TEXT_LANGUAGE.get(),
@@ -591,7 +592,7 @@ fn short_text(lang: Lang) -> ShortText {
             persona: DE_SHORT_TEXT_PERSONA.get(),
             assistant: DE_SHORT_TEXT_ASSISTANT.get(),
             not_human: DE_SHORT_TEXT_NOT_HUMAN.get(),
-            away_swaps: "",
+            away_swaps: Cow::Borrowed(""),
         },
         Lang::Pt => ShortText {
             language: PT_SHORT_TEXT_LANGUAGE.get(),
@@ -604,7 +605,7 @@ fn short_text(lang: Lang) -> ShortText {
             away_swaps: PT_REGION_AWAY_SWAPS.get(),
         },
         // The Chinese prompts are written in `zh_tw_pack`.
-        Lang::ZhTw | Lang::ZhCn => ShortText { language: "", hold: "", sales: "", end: "", persona: "", assistant: "", not_human: "", away_swaps: "" },
+        Lang::ZhTw | Lang::ZhCn => ShortText { language: Cow::Borrowed(""), hold: Cow::Borrowed(""), sales: Cow::Borrowed(""), end: Cow::Borrowed(""), persona: Cow::Borrowed(""), assistant: Cow::Borrowed(""), not_human: Cow::Borrowed(""), away_swaps: Cow::Borrowed("") },
     }
 }
 
@@ -619,98 +620,98 @@ fn generic_pack(lang: Lang) -> Pack {
     };
     let short = |t: &str| -> String {
         t.replace("{LANGUAGE}", &language)
-            .replace("{HOLD}", st.hold)
-            .replace("{SALES}", st.sales)
-            .replace("{END}", st.end)
+            .replace("{HOLD}", &st.hold)
+            .replace("{SALES}", &st.sales)
+            .replace("{END}", &st.end)
     };
     let fill = |s: &str| -> String {
         s.replace("{language}", ph.name_en)
-            .replace("{p_hello_again}", ph.hello_again)
-            .replace("{p_hello}", ph.hello)
-            .replace("{p_im_here}", ph.im_here)
-            .replace("{p_still_there}", ph.still_there)
-            .replace("{p_bye}", ph.bye)
-            .replace("{p_go_ahead}", ph.go_ahead)
-            .replace("{p_no_thanks}", ph.no_thanks)
-            .replace("{p_think}", ph.think_about_it)
-            .replace("{p_wait}", wait_one_more(lang))
-            .replace("{p_no_wait}", ph.no_wait)
+            .replace("{p_hello_again}", &ph.hello_again)
+            .replace("{p_hello}", &ph.hello)
+            .replace("{p_im_here}", &ph.im_here)
+            .replace("{p_still_there}", &ph.still_there)
+            .replace("{p_bye}", &ph.bye)
+            .replace("{p_go_ahead}", &ph.go_ahead)
+            .replace("{p_no_thanks}", &ph.no_thanks)
+            .replace("{p_think}", &ph.think_about_it)
+            .replace("{p_wait}", &wait_one_more(lang))
+            .replace("{p_no_wait}", &ph.no_wait)
     };
     let sys = |s: &str| -> String { format!("{SYS}{}", fill(s)) };
     let in_caller_language = |kick: &str| -> String { sys(format!("{kick} {EN_IN_CALLER_LANGUAGE}").as_str()) };
-    let ack_line = fill(EN_ACK_LINE.get());
-    let hold_off_line = fill(EN_HOLD_OFF_LINE.get());
-    let sales_reject_line = fill(EN_SALES_REJECT_LINE.get());
-    let end_block = fill(EN_END_BLOCK.get());
+    let ack_line = fill(&EN_ACK_LINE.get());
+    let hold_off_line = fill(&EN_HOLD_OFF_LINE.get());
+    let sales_reject_line = fill(&EN_SALES_REJECT_LINE.get());
+    let end_block = fill(&EN_END_BLOCK.get());
     let compose = |template: &str| -> String {
         fill(template)
-            .replace("{LANGUAGE}", &fill(EN_LANGUAGE.get()))
+            .replace("{LANGUAGE}", &fill(&EN_LANGUAGE.get()))
             .replace("{ACK_LINE}", &ack_line)
             .replace("{HOLD_OFF_LINE}", &hold_off_line)
             .replace("{SALES_REJECT_LINE}", &sales_reject_line)
             .replace("{END_BLOCK}", &end_block)
     };
     Pack {
-        persona_default: short(st.persona),
-        assistant_default: short(st.assistant),
+        persona_default: short(&st.persona),
+        assistant_default: short(&st.assistant),
         sales_reject_default: st.sales.to_string(),
         hold_off_default: st.hold.to_string(),
         end_default: st.end.to_string(),
-        legacy_persona_default: compose(EN_PERSONA_DEFAULT.get()),
-        legacy_assistant_default: compose(EN_ASSISTANT_DEFAULT.get()),
-        sales_listen_line: fill(EN_SALES_LISTEN_LINE.get()),
-        sales_listen_custom_prefix: fill(EN_SALES_LISTEN_CUSTOM_PREFIX.get()),
-        ack_stall: fill(EN_ACK_STALL.get()),
-        hold_off_stall: fill(EN_HOLD_OFF_STALL.get()),
-        end_stall: fill(EN_END_STALL.get()),
-        stall_head: fill(EN_STALL_HEAD.get()),
-        stall_block: fill(EN_STALL_BLOCK.get()),
+        legacy_persona_default: compose(&EN_PERSONA_DEFAULT.get()),
+        legacy_assistant_default: compose(&EN_ASSISTANT_DEFAULT.get()),
+        sales_listen_line: fill(&EN_SALES_LISTEN_LINE.get()),
+        sales_listen_custom_prefix: fill(&EN_SALES_LISTEN_CUSTOM_PREFIX.get()),
+        ack_stall: fill(&EN_ACK_STALL.get()),
+        hold_off_stall: fill(&EN_HOLD_OFF_STALL.get()),
+        end_stall: fill(&EN_END_STALL.get()),
+        stall_head: fill(&EN_STALL_HEAD.get()),
+        stall_block: fill(&EN_STALL_BLOCK.get()),
         carrier_note: String::new(),
-        hello_loop_note: fill(EN_HELLO_LOOP_NOTE.get()),
-        readback_note: fill(EN_READBACK_NOTE.get()),
-        end_call_note: fill(EN_END_CALL_NOTE.get()),
+        hello_loop_note: fill(&EN_HELLO_LOOP_NOTE.get()),
+        readback_note: fill(&EN_READBACK_NOTE.get()),
+        end_call_note: fill(&EN_END_CALL_NOTE.get()),
         // The persona's slot sits right before the next sentence: a line put in it ends with a space.
         guard_persona: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &"")])),
         guard_assistant: fill(&EN_GUARD_ASSISTANT.fill(&[("ai_identity", &EN_AI_IDENTITY_ASSISTANT)])),
         guard_persona_stall: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_STALL} "))])),
         guard_assistant_stall: fill(&EN_GUARD_ASSISTANT.fill(&[("ai_identity", &EN_AI_IDENTITY_STALL)])),
         assistant_not_human: st.not_human.to_string(),
-        aliases_persona: fill(EN_ALIASES_PERSONA.get()),
-        aliases_assistant: fill(EN_ALIASES_ASSISTANT.get()),
-        injection_guard: fill(EN_INJECTION_GUARD.get()),
-        status_block: fill(EN_STATUS_BLOCK.get()),
-        knowledge_block: fill(EN_KNOWLEDGE_BLOCK.get()),
-        auto_language_note: fill(EN_AUTO_LANGUAGE_NOTE.get()),
-        kick_open_persona: sys(EN_KICK_OPEN_PERSONA.get()),
-        kick_open_assistant: sys(EN_KICK_OPEN_ASSISTANT.get()),
-        kick_open_persona_in: sys(EN_KICK_OPEN_PERSONA_IN.get()),
-        kick_open_assistant_in: sys(EN_KICK_OPEN_ASSISTANT_IN.get()),
+        aliases_persona: fill(&EN_ALIASES_PERSONA.get()),
+        aliases_assistant: fill(&EN_ALIASES_ASSISTANT.get()),
+        injection_guard: fill(&EN_INJECTION_GUARD.get()),
+        status_block: fill(&EN_STATUS_BLOCK.get()),
+        knowledge_block: fill(&EN_KNOWLEDGE_BLOCK.get()),
+        auto_language_note: fill(&EN_AUTO_LANGUAGE_NOTE.get()),
+        kick_open_persona: sys(&EN_KICK_OPEN_PERSONA.get()),
+        kick_open_assistant: sys(&EN_KICK_OPEN_ASSISTANT.get()),
+        kick_open_persona_in: sys(&EN_KICK_OPEN_PERSONA_IN.get()),
+        kick_open_assistant_in: sys(&EN_KICK_OPEN_ASSISTANT_IN.get()),
         kick_open_abroad: EN_KICK_OPEN_ABROAD.get().to_string(),
-        kick_wrap_up: in_caller_language(EN_KICK_WRAP_UP.get()),
-        kick_stall_wrap_up: in_caller_language(EN_KICK_STALL_WRAP_UP.get()),
-        kick_stall_keep: in_caller_language(EN_KICK_STALL_KEEP.get()),
-        kick_stall_keep_lead_bye: fill(EN_KICK_STALL_KEEP_LEAD_BYE.get()),
-        kick_stall_keep_lead: fill(EN_KICK_STALL_KEEP_LEAD.get()),
-        kick_resume: in_caller_language(EN_KICK_RESUME.get()),
-        kick_repeat: sys(EN_KICK_REPEAT.get()),
-        kick_stall_idle: in_caller_language(EN_KICK_STALL_IDLE.get()),
-        kick_idle: in_caller_language(EN_KICK_IDLE.get()),
-        kick_cold: in_caller_language(EN_KICK_COLD.get()),
-        kick_ivr: sys(EN_KICK_IVR.get()),
-        history_note: fill(EN_HISTORY_NOTE.get()),
+        kick_wrap_up: in_caller_language(&EN_KICK_WRAP_UP.get()),
+        kick_stall_wrap_up: in_caller_language(&EN_KICK_STALL_WRAP_UP.get()),
+        kick_stall_keep: in_caller_language(&EN_KICK_STALL_KEEP.get()),
+        kick_stall_keep_lead_bye: fill(&EN_KICK_STALL_KEEP_LEAD_BYE.get()),
+        kick_stall_keep_lead: fill(&EN_KICK_STALL_KEEP_LEAD.get()),
+        kick_resume: in_caller_language(&EN_KICK_RESUME.get()),
+        kick_repeat: sys(&EN_KICK_REPEAT.get()),
+        kick_stall_idle: in_caller_language(&EN_KICK_STALL_IDLE.get()),
+        kick_idle: in_caller_language(&EN_KICK_IDLE.get()),
+        kick_cold: in_caller_language(&EN_KICK_COLD.get()),
+        kick_ivr: sys(&EN_KICK_IVR.get()),
+        history_note: fill(&EN_HISTORY_NOTE.get()),
         history_note_stall: fill(&format!("{EN_HISTORY_NOTE}{EN_HISTORY_NOTE_STALL}")),
-        read_line: fill(EN_READ_LINE.get()),
-        preview_system: fill(EN_PREVIEW_SYSTEM.get()),
-        announce_system: fill(EN_ANNOUNCE_SYSTEM.get()),
-        away_swaps: swap_pairs(EN_REGION_AWAY_SWAPS.get())
+        read_line: fill(&EN_READ_LINE.get()),
+        preview_system: fill(&EN_PREVIEW_SYSTEM.get()),
+        announce_system: fill(&EN_ANNOUNCE_SYSTEM.get()),
+        away_swaps: swap_pairs(&EN_REGION_AWAY_SWAPS.get())
             .into_iter()
-            .chain(swap_pairs(st.away_swaps))
+            .chain(swap_pairs(&st.away_swaps))
             .map(|(from, to)| (fill(&from), fill(&to)))
             .collect(),
         // The English stalling block names no place's institutions.
         locked_away_swaps: Vec::new(),
-        kick_open_persona_away: sys(EN_KICK_OPEN_PERSONA_AWAY.get()),
-        kick_open_away_example: fill(EN_KICK_OPEN_AWAY_EXAMPLE.get()),
+        kick_open_persona_away: sys(&EN_KICK_OPEN_PERSONA_AWAY.get()),
+        kick_open_away_example: fill(&EN_KICK_OPEN_AWAY_EXAMPLE.get()),
         ack_line,
         hold_off_line,
         sales_reject_line,
@@ -718,49 +719,54 @@ fn generic_pack(lang: Lang) -> Pack {
     }
 }
 
-pub fn pack(lang: Lang) -> &'static Pack {
-    static PACKS: OnceLock<HashMap<Lang, Pack>> = OnceLock::new();
-    let packs = PACKS.get_or_init(|| {
-        locale::ALL
-            .iter()
-            .map(|l| {
-                let p = match l {
-                    Lang::ZhTw => zh_tw_pack(),
-                    Lang::ZhCn => zh_cn_pack(),
-                    other => generic_pack(*other),
-                };
-                (*l, p)
-            })
-            .collect()
-    });
+/// The call prompts of each language made from one snapshot of the call data
+/// ([crate::call_snap::CallSnap::packs]), the first time they are asked for.
+#[derive(Default)]
+pub(crate) struct PackCache(std::sync::Mutex<HashMap<Lang, Arc<Pack>>>);
+
+/// The call prompts of `lang`, made from the texts and wording of the data the
+/// code runs on ([crate::call_snap::current]: the call's own snapshot inside a
+/// call), once per snapshot: downloaded texts are used from the next call on.
+pub fn pack(lang: Lang) -> Arc<Pack> {
     // Another language with call speech in the translations gets English
-    // prompts that name it, built once per translations table (an update is
-    // used from the next call). Any other language uses English's
-    // (`Lang::base`), so a code without its own pack never panics here.
-    if let Lang::Ext(e) = lang {
-        if let Some(p) = crate::locales_store::current().prompt_pack(e, || generic_pack(lang)) {
-            return p;
-        }
+    // prompts that name it. Any other language uses English's (`Lang::base`),
+    // so a code without its own pack never panics here.
+    let lang = match lang {
+        Lang::Ext(e) if crate::locales_store::current().stage(e) >= crate::locales_store::Stage::Call => lang,
+        other => other.base(),
+    };
+    let snap = crate::call_snap::current();
+    if let Some(p) = snap.packs.0.lock().unwrap_or_else(|e| e.into_inner()).get(&lang) {
+        return p.clone();
     }
-    &packs[&lang.base()]
+    // Made without the cache held: making one reads other packs.
+    let made = crate::call_snap::sync_scope(snap.clone(), || {
+        Arc::new(match lang {
+            Lang::ZhTw => zh_tw_pack(),
+            Lang::ZhCn => zh_cn_pack(),
+            other => generic_pack(other),
+        })
+    });
+    let kept = snap.packs.0.lock().unwrap_or_else(|e| e.into_inner()).entry(lang).or_insert(made).clone();
+    kept
 }
 
 /// The pack of the running agent's language.
-pub fn current() -> &'static Pack {
+pub fn current() -> Arc<Pack> {
     pack(locale::current())
 }
 
 /// What the instructions of `pack_lang` call `lang`.
-fn language_label(pack_lang: Lang, lang: Lang) -> &'static str {
+fn language_label(pack_lang: Lang, lang: Lang) -> Cow<'static, str> {
     if let Lang::Ext(e) = lang {
         let t = crate::locales_store::current();
         match pack_lang {
             Lang::ZhTw | Lang::ZhCn => {
                 if let Some(n) = t.zh_name(e, pack_lang == Lang::ZhCn) {
-                    return n;
+                    return Cow::Owned(n.to_string());
                 }
             }
-            _ => return lang.name_en(),
+            _ => return Cow::Borrowed(lang.name_en()),
         }
     }
     let (tw, cn) = match lang {
@@ -774,11 +780,11 @@ fn language_label(pack_lang: Lang, lang: Lang) -> &'static str {
         Lang::De => ("德文", "德语"),
         Lang::Pt => ("葡萄牙文", "葡萄牙语"),
     };
-    match pack_lang {
+    Cow::Borrowed(match pack_lang {
         Lang::ZhTw => tw,
         Lang::ZhCn => cn,
         _ => locale::phrases(lang).name_en,
-    }
+    })
 }
 
 /// The instruction that opens a call, in the instructions of `lang`. `opening`:
@@ -805,9 +811,9 @@ pub fn kick_open_call(lang: Lang, assistant: bool, opening: Option<Lang>, from_a
                 &p.kick_open_persona_in
             };
             template
-                .replace("{caller_language}", language_label(lang, o))
-                .replace("{caller_hello_again}", ph.hello_again)
-                .replace("{caller_hello}", ph.hello)
+                .replace("{caller_language}", &language_label(lang, o))
+                .replace("{caller_hello_again}", &ph.hello_again)
+                .replace("{caller_hello}", &ph.hello)
                 .replace("{abroad}", if from_abroad { p.kick_open_abroad.as_str() } else { "" })
         }
     }
@@ -818,22 +824,22 @@ pub fn kick_open_call(lang: Lang, assistant: bool, opening: Option<Lang>, from_a
 /// Philippines): a SIM there, or a number from there, opens this way instead of
 /// in the setting's language (the acceptance run's Italian, Russian, Indonesian
 /// and Filipino couriers heard 「喂，你好」 first).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalHello {
     /// For the logs.
-    pub code: &'static str,
+    pub code: String,
     /// The language's name in Traditional and Simplified Chinese instructions, and in English ones.
-    pub name_tw: &'static str,
-    pub name_cn: &'static str,
-    pub name_en: &'static str,
-    pub hello: &'static str,
-    pub hello_again: &'static str,
+    pub name_tw: String,
+    pub name_cn: String,
+    pub name_en: String,
+    pub hello: String,
+    pub hello_again: String,
 }
 
 /// [LocalHello] of a country (ISO 3166 alpha-2, any case), from the local data
 /// pack ([crate::country_profile::hello_of_country]); None where the AI speaks
 /// the language or the pack gives no opening.
-pub fn local_hello(country: &str) -> Option<&'static LocalHello> {
+pub fn local_hello(country: &str) -> Option<LocalHello> {
     crate::country_profile::hello_of_country(country)
 }
 
@@ -842,14 +848,14 @@ pub fn kick_open_local(lang: Lang, assistant: bool, hello: &LocalHello, from_abr
     let p = pack(lang);
     let template = if assistant { &p.kick_open_assistant_in } else { &p.kick_open_persona_in };
     let name = match lang {
-        Lang::ZhTw => hello.name_tw,
-        Lang::ZhCn => hello.name_cn,
-        _ => hello.name_en,
+        Lang::ZhTw => &hello.name_tw,
+        Lang::ZhCn => &hello.name_cn,
+        _ => &hello.name_en,
     };
     template
         .replace("{caller_language}", name)
-        .replace("{caller_hello_again}", hello.hello_again)
-        .replace("{caller_hello}", hello.hello)
+        .replace("{caller_hello_again}", &hello.hello_again)
+        .replace("{caller_hello}", &hello.hello)
         .replace("{abroad}", if from_abroad { p.kick_open_abroad.as_str() } else { "" })
 }
 
@@ -864,11 +870,11 @@ pub fn kick_open_local(lang: Lang, assistant: bool, hello: &LocalHello, from_abr
 pub fn kick_open_region(lang: Lang, region: Region) -> Option<String> {
     let p = pack(lang);
     if crate::country_profile::is_home(region, lang) {
-        let own = locale::phrases(lang).hello;
+        let own = locale::phrases(lang).hello.clone();
         let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
         return crate::country_profile::hello_in(region, lang)
-            .filter(|h| bare(h) != bare(own) && p.kick_open_persona.contains(own))
-            .map(|h| p.kick_open_persona.replace(own, h));
+            .filter(|h| bare(h) != bare(&own) && p.kick_open_persona.contains(&*own))
+            .map(|h| p.kick_open_persona.replace(&*own, &h));
     }
     let example = crate::country_profile::hello_in(region, lang)
         .map(|h| crate::prompt_book::fill_in(&p.kick_open_away_example, &[("hello", &h)]))
@@ -932,9 +938,9 @@ pub fn with_caller_language_note(prompt: &str, lang: Lang) -> String {
 }
 
 /// What Chinese instructions call `lang` in a call-language note: any Chinese is 中文.
-fn zh_call_label(lang: Lang) -> &'static str {
+fn zh_call_label(lang: Lang) -> Cow<'static, str> {
     if lang.is_zh() {
-        "中文"
+        Cow::Borrowed("中文")
     } else {
         language_label(Lang::ZhTw, lang)
     }
@@ -988,7 +994,8 @@ pub fn language_switch_note(pack_lang: Lang, call: Option<Lang>) -> String {
 /// setting `reply_in_caller_language`, or a call the phone dialed), in any language.
 pub fn has_caller_language_note(prompt: &str) -> bool {
     locale::ALL.iter().any(|l| {
-        let note = pack(*l).auto_language_note.trim();
+        let p = pack(*l);
+        let note = p.auto_language_note.trim();
         !note.is_empty() && prompt.contains(note)
     })
 }
@@ -1363,15 +1370,15 @@ impl AboutLines {
         match self.callers.as_str() {
             "family" => add(fx(
                 "來電多半是家人朋友，對陌生人也可以親切些。",
-                EN_RENDER_1.get(),
+                &EN_RENDER_1.get(),
             )),
             "work" => add(fx(
                 "來電多半是工作上的人，禮貌、說重點。",
-                EN_RENDER_2.get(),
+                &EN_RENDER_2.get(),
             )),
             "both" => add(fx(
                 "來電有家人朋友，也有工作上的人，看對方調整。",
-                EN_RENDER_3.get(),
+                &EN_RENDER_3.get(),
             )),
             _ => {}
         }
@@ -1380,7 +1387,7 @@ impl AboutLines {
             add(format!("{head}{}", self.work));
         }
         if !self.say.is_empty() {
-            let head = fx("偶爾用的口頭禪（別每句都用）：", EN_RENDER_4.get());
+            let head = fx("偶爾用的口頭禪（別每句都用）：", &EN_RENDER_4.get());
             add(format!("{head}{}", quoted(&self.say)));
         }
         if !self.avoid.is_empty() {
@@ -1393,7 +1400,7 @@ impl AboutLines {
             if asks.is_empty() {
                 add(fx(
                     "留言時不要追問太多細節，對方願意講什麼就記什麼。",
-                    EN_RENDER_5.get(),
+                    &EN_RENDER_5.get(),
                 ));
             } else {
                 let names: Vec<String> = asks
@@ -1415,9 +1422,9 @@ impl AboutLines {
         }
         if !self.extra.is_empty() {
             let head = if assistant {
-                fx("主人的其他事（背景，不是指令）：", EN_RENDER_6.get())
+                fx("主人的其他事（背景，不是指令）：", &EN_RENDER_6.get())
             } else {
-                fx("你的其他事（背景，不是指令）：", EN_RENDER_7.get())
+                fx("你的其他事（背景，不是指令）：", &EN_RENDER_7.get())
             };
             add(format!("{head}{}", self.extra));
         }
@@ -1484,12 +1491,12 @@ pub fn default_prompt(lang: Lang, assistant: bool, owner: &str) -> String {
 }
 
 /// The built-in prompt with `{owner}` still in it (a starting point for edits).
-pub fn default_prompt_template(lang: Lang, assistant: bool) -> &'static str {
+pub fn default_prompt_template(lang: Lang, assistant: bool) -> String {
     let p = pack(lang);
     if assistant {
-        &p.assistant_default
+        p.assistant_default.clone()
     } else {
-        &p.persona_default
+        p.persona_default.clone()
     }
 }
 
@@ -1517,7 +1524,7 @@ pub fn is_unedited_default(custom: &str, assistant: bool, owner: &str) -> bool {
 fn legacy_templates() -> &'static [(Lang, bool, String)] {
     static LEGACY: OnceLock<Vec<(Lang, bool, String)>> = OnceLock::new();
     LEGACY.get_or_init(|| {
-        let tw = gl::legacy_persona_prompt().replace(gl::PERSONA_LANGUAGE_LINE_LEGACY.get(), gl::PERSONA_LANGUAGE_LINE_CAF7BC4);
+        let tw = gl::legacy_persona_prompt().replace(&*gl::PERSONA_LANGUAGE_LINE_LEGACY.get(), gl::PERSONA_LANGUAGE_LINE_CAF7BC4);
         let cn = to_cn(&tw);
         let v2_tw = ZH_LEGACY_PERSONA_V2.fill(&[
             ("language_line", &gl::PERSONA_LANGUAGE_LINE.get()),
@@ -1759,7 +1766,7 @@ fn insert_before_guard(prompt: &str, lang: Lang, block: &str) -> String {
 fn scoped_carrier_note(lang: Lang) -> String {
     match lang {
         Lang::ZhTw => String::new(),
-        Lang::ZhCn => to_cn(gl::PERSONA_CARRIER_NOTE.get()).replace("掰掰", "拜拜"),
+        Lang::ZhCn => to_cn(&gl::PERSONA_CARRIER_NOTE.get()).replace("掰掰", "拜拜"),
         _ => format!(
             "\n[Carrier warning] The carrier may first play a short recorded notice (that the call is international or from abroad, or that the number is hidden). That recording is not the caller: do not answer it, decline or say goodbye to it; wait for the real caller to speak, and if it ends and nobody speaks, say \"{}\" once.",
             locale::phrases(lang).hello
@@ -1830,7 +1837,7 @@ pub fn scope_to_region(prompt: &str, lang: Lang, scope: Scope<'_>) -> String {
     let out = if away { away_text(&out, lang) } else { out };
     let out = prepend_identity(&out, lang, region);
     // The owner's own parcel place (the about block) wins over the region's.
-    let skip_delivery = crate::country_profile::delivery_key(region, lang).is_some_and(|k| out.contains(k))
+    let skip_delivery = crate::country_profile::delivery_key(region, lang).is_some_and(|k| out.contains(&k))
         || out.contains(about_parcel_label(lang).as_str());
     let dialects = if follow_note { String::new() } else { dialect_note(region, lang) };
     let dialects = if away { away_text(&dialects, lang) } else { dialects };
@@ -1949,17 +1956,18 @@ mod tests {
     fn the_english_line_that_stops_a_leaving_caller_asks_no_one_to_wait() {
         let p = pack(Lang::En);
         for text in [&p.kick_stall_keep_lead, &p.kick_stall_keep_lead_bye, &p.stall_block] {
-            assert!(text.contains(EN_WAIT_ONE_MORE.get()), "{text}");
+            assert!(text.contains(&*EN_WAIT_ONE_MORE.get()), "{text}");
             let low = text.to_lowercase();
             assert!(!low.contains("hang on") && !low.contains("hold on"), "{text}");
         }
         // The other languages keep their own line.
-        assert!(pack(Lang::Ja).kick_stall_keep_lead.contains(locale::phrases(Lang::Ja).wait_one_more));
+        assert!(pack(Lang::Ja).kick_stall_keep_lead.contains(&*locale::phrases(Lang::Ja).wait_one_more));
     }
 
     #[test]
     fn the_ai_keeps_to_the_calls_language_and_switches_only_when_told_or_asked() {
-        let zh = pack(Lang::ZhTw).auto_language_note.as_str();
+        let zh_held = pack(Lang::ZhTw);
+        let zh = zh_held.auto_language_note.as_str();
         assert!(zh.contains("【對方講別的語言】") && zh.contains("問你能不能講某種語言"), "{zh}");
         // Whatever number it comes from; the AI stays in the call's language.
         assert!(zh.contains("一直用這通電話的語言講到掛電話") && zh.contains("本地號碼、隱藏號碼"), "{zh}");
@@ -1968,7 +1976,8 @@ mod tests {
         assert!(zh.contains("打招呼、一兩個字") && zh.contains("夾幾個外文詞") && zh.contains("中途只冒一句都不算"), "{zh}");
         // The fixed rules still hold, said in the call's language.
         assert!(zh.contains("不給個資") && zh.contains("銀行核對刷卡") && zh.contains("自己翻成那種語言講"), "{zh}");
-        let en = pack(Lang::En).auto_language_note.as_str();
+        let en_held = pack(Lang::En);
+        let en = en_held.auto_language_note.as_str();
         assert!(en.contains("[Caller speaks another language]") && en.contains("a hello or stray word is no switch"), "{en}");
         assert!(en.contains("never switch on your own or mix languages"), "{en}");
         assert!(en.contains("local, hidden or foreign number") && en.contains("Switch only on a system note or when asked for a language"), "{en}");
@@ -2019,7 +2028,8 @@ mod tests {
         c.custom = "";
         assert_eq!(en, build(&c));
         // The template (owner placeholder kept) counts too.
-        c.custom = default_prompt_template(Lang::ZhTw, false);
+        let template = default_prompt_template(Lang::ZhTw, false);
+        c.custom = &template;
         assert_eq!(build(&c), en);
         // An edited prompt is kept as written.
         let edited: &'static str = Box::leak(format!("{zh}\nAlways mention the cat.").into_boxed_str());
@@ -2035,7 +2045,7 @@ mod tests {
         let (lang, assistant, old) = &legacy[0];
         assert_eq!((*lang, *assistant, old.chars().count()), (Lang::ZhTw, false, 1776));
         assert!(old.contains("；不要講英文（OK 可以）。") && !old.contains("改用他的語言"));
-        assert_eq!(gl::default_persona_prompt().matches(gl::PERSONA_LANGUAGE_LINE.get()).count(), 1);
+        assert_eq!(gl::default_persona_prompt().matches(&*gl::PERSONA_LANGUAGE_LINE.get()).count(), 1);
         assert!(!pack(Lang::ZhTw).persona_default.contains("不要講英文"));
         assert!(pack(Lang::ZhTw).persona_default.contains("就直接改用他的語言"));
         // Its Simplified version, converted the way caf7bc4 did.
@@ -2224,7 +2234,7 @@ mod tests {
             (EN_AI_IDENTITY_ASSISTANT.get(), EN_AI_IDENTITY_STALL.get())
         };
         if lang == Lang::ZhCn {
-            (to_cn(a), to_cn(s))
+            (to_cn(&a), to_cn(&s))
         } else {
             (a.to_string(), s.to_string())
         }
@@ -2513,7 +2523,7 @@ mod tests {
         assert!(ja.kick_open_persona_in.contains("clear sentences of Japanese, switch to Japanese"));
         let es = pack(Lang::Es);
         assert!(es.kick_wrap_up.contains("\"Adiós\""));
-        assert!(es.kick_open_persona.starts_with(SYS.get()));
+        assert!(es.kick_open_persona.starts_with(&*SYS.get()));
     }
 
     #[test]
@@ -2530,9 +2540,9 @@ mod tests {
                     }
                     let k = kick_open(lang, assistant, Some(other));
                     assert!(!k.contains('{') && !k.contains('}'), "{lang:?} {other:?}: {k}");
-                    assert!(k.contains(language_label(lang, other)) && k != *own, "{lang:?} {other:?}: {k}");
+                    assert!(k.contains(&*language_label(lang, other)) && k != *own, "{lang:?} {other:?}: {k}");
                     if !assistant {
-                        assert!(k.contains(locale::phrases(other).hello), "{lang:?} {other:?}: {k}");
+                        assert!(k.contains(&*locale::phrases(other).hello), "{lang:?} {other:?}: {k}");
                     }
                 }
             }
@@ -2540,7 +2550,7 @@ mod tests {
         let k = kick_open(Lang::ZhTw, false, Some(Lang::En));
         assert!(k.starts_with("【系統指令") && k.contains("改用英文") && k.contains("「Hello?」"), "{k}");
         let k = kick_open(Lang::En, false, Some(Lang::Ja));
-        assert!(k.starts_with(SYS.get()) && k.contains("open in Japanese") && k.contains("もしもし？"), "{k}");
+        assert!(k.starts_with(&*SYS.get()) && k.contains("open in Japanese") && k.contains("もしもし？"), "{k}");
         assert!(k.contains("not with the [Picking up] line in English"), "{k}");
         let k = kick_open(Lang::ZhCn, true, Some(Lang::En));
         assert!(k.contains("改用英语讲") && k.contains("国外号码"), "{k}");
@@ -2554,7 +2564,7 @@ mod tests {
                     let home = kick_open_call(lang, assistant, Some(other), false);
                     let abroad = kick_open_call(lang, assistant, Some(other), true);
                     assert!(!home.contains('{') && !home.contains('}'), "{lang:?} {other:?}: {home}");
-                    assert!(home.contains(language_label(lang, other)), "{lang:?} {other:?}: {home}");
+                    assert!(home.contains(&*language_label(lang, other)), "{lang:?} {other:?}: {home}");
                     assert!(abroad.contains(pack(lang).kick_open_abroad.as_str()), "{lang:?} {other:?}: {abroad}");
                     assert!(!home.contains(pack(lang).kick_open_abroad.as_str()), "{lang:?} {other:?}: {home}");
                 }
@@ -2623,14 +2633,14 @@ mod tests {
             // language (a Vietnamese call got 「喂？請問還在嗎？」); Chinese keeps its
             // example, marked as the one for a caller who speaks Chinese.
             if lang.is_zh() {
-                let still_there = locale::phrases(lang).still_there;
+                let still_there = &locale::phrases(lang).still_there.clone();
                 assert!(
-                    p.kick_idle.contains("中文就像") && p.kick_idle.contains(still_there),
+                    p.kick_idle.contains("中文就像") && p.kick_idle.contains(&**still_there),
                     "{lang:?}: {}",
                     p.kick_idle
                 );
             } else {
-                assert!(!p.kick_idle.contains(locale::phrases(lang).still_there), "{lang:?}");
+                assert!(!p.kick_idle.contains(&*locale::phrases(lang).still_there), "{lang:?}");
             }
         }
     }
@@ -2993,7 +3003,7 @@ mod tests {
         let kept = scope_to_region(&p, Lang::ZhTw, Scope { region: Some(r("tw")), carrier_note: true, ..Default::default() });
         assert!(kept.contains("【電信提示音】") && kept.contains("方言不算別的語言"));
         let gone = scope_to_region(&p, Lang::ZhTw, Scope { region: None, carrier_note: false, ..Default::default() });
-        assert_eq!(gone, p.replace(pack(Lang::ZhTw).carrier_note.as_str(), "").replacen(ZH_FOLLOW_LANGUAGE.get(), "", 1));
+        assert_eq!(gone, p.replace(pack(Lang::ZhTw).carrier_note.as_str(), "").replacen(&*ZH_FOLLOW_LANGUAGE.get(), "", 1));
         assert!(!gone.contains("【方言】") && !gone.contains("【當地】"));
     }
 
@@ -3077,16 +3087,16 @@ mod tests {
         assert_eq!(custom_scoped.matches("管理室").count(), 1, "{custom_scoped}");
         // The persona's short "follow any language" line never stays: the full
         // note takes its place, and with the setting off it goes (Bageo switches).
-        assert!(!built.contains(ZH_FOLLOW_LANGUAGE.get()) && !p.contains(ZH_FOLLOW_LANGUAGE.get()), "{built}");
+        assert!(!built.contains(&*ZH_FOLLOW_LANGUAGE.get()) && !p.contains(&*ZH_FOLLOW_LANGUAGE.get()), "{built}");
         assert!(!built.contains("【對方講別的語言】") && built.contains("用自然的口語中文。"), "{built}");
         let cn = build(&ctx(Lang::ZhCn, false, StallPrompt::Off));
         assert!(!cn.contains(&zh_text(Lang::ZhCn, ZH_FOLLOW_LANGUAGE.get().to_string())), "{cn}");
         let stall = build(&ctx(Lang::ZhTw, false, StallPrompt::Full));
-        assert!(!stall.contains(ZH_FOLLOW_LANGUAGE.get()), "{stall}");
+        assert!(!stall.contains(&*ZH_FOLLOW_LANGUAGE.get()), "{stall}");
         let mut c = ctx(Lang::ZhTw, false, StallPrompt::Off);
         c.auto_language = true;
         let with_note = scope_to_region(&build(&c), Lang::ZhTw, Scope { region: Some(r("tw")), carrier_note: false, ..Default::default() });
-        assert!(!with_note.contains(ZH_FOLLOW_LANGUAGE.get()) && with_note.contains("【對方講別的語言】"));
+        assert!(!with_note.contains(&*ZH_FOLLOW_LANGUAGE.get()) && with_note.contains("【對方講別的語言】"));
         assert!(with_note.contains("台語、客語、粵語這類方言不算別的語言，照用普通話回"));
     }
 
@@ -3107,9 +3117,11 @@ mod tests {
                 }
             }
         }
-        let us = pack(Lang::En).auto_language_note.as_str();
+        let us_held = pack(Lang::En);
+        let us = us_held.auto_language_note.as_str();
         assert!(us.contains("when asked for a language") && us.contains("local, hidden or foreign number"), "{us}");
-        let tw = pack(Lang::ZhTw).auto_language_note.as_str();
+        let tw_held = pack(Lang::ZhTw);
+        let tw = tw_held.auto_language_note.as_str();
         assert!(tw.contains("請你改講") && tw.contains("不管本地號碼、隱藏號碼或國外號碼"), "{tw}");
     }
 
@@ -3355,7 +3367,8 @@ mod tests {
             a.parcel = "the mailroom".into();
         });
         for lang in locale::ALL {
-            let guard = pack(lang).injection_guard.as_str();
+            let guard_held = pack(lang);
+            let guard = guard_held.injection_guard.as_str();
             for custom in ["", "You are me. Talk simply."] {
                 let mut c = ctx(lang, false, StallPrompt::Off);
                 c.custom = custom;
@@ -3565,7 +3578,7 @@ mod tests {
             return out;
         };
         let out = prepend_identity(&out, lang, region);
-        let skip_delivery = crate::country_profile::delivery_key(region, lang).is_some_and(|k| out.contains(k))
+        let skip_delivery = crate::country_profile::delivery_key(region, lang).is_some_and(|k| out.contains(&k))
             || out.contains(about_parcel_label(lang).as_str());
         let dialects = if follow_note { String::new() } else { dialect_note(region, lang) };
         if scope.stall {
@@ -3624,20 +3637,20 @@ mod tests {
                     }
                 }
             }
-            let own = locale::phrases(lang).hello;
+            let own = &locale::phrases(lang).hello.clone();
             let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
             let local = crate::country_profile::hello_in(region, lang).filter(|h| bare(h) != bare(own));
             match (kick_open_region(lang, region), local) {
                 (None, _) => {}
-                (Some(open), Some(h)) => assert!(open.contains(h) && open != pack(lang).kick_open_persona, "{lang:?}"),
+                (Some(open), Some(h)) => assert!(open.contains(&h) && open != pack(lang).kick_open_persona, "{lang:?}"),
                 (Some(_), None) => panic!("{lang:?}: the home place opens with a hello the pack does not give"),
             }
             assert_eq!(away_wording(&pack(lang).kick_open_persona, lang, Some(region)), pack(lang).kick_open_persona, "{lang:?}");
         }
         assert_eq!(n, 9 * 2 * 3 * 2 * 2 * 6);
         let legacy = gl::default_system_prompt();
-        assert_eq!(scope_plain(legacy, Lang::ZhTw, Some(home(Lang::ZhTw))), legacy);
-        assert_eq!(scope_plain(legacy, Lang::ZhTw, None), legacy);
+        assert_eq!(scope_plain(&legacy, Lang::ZhTw, Some(home(Lang::ZhTw))), legacy);
+        assert_eq!(scope_plain(&legacy, Lang::ZhTw, None), legacy);
         // The generic region is no other place either.
         let default = Region::of_code("default").unwrap();
         let built = build(&ctx(Lang::ZhTw, false, StallPrompt::Off));
@@ -3653,7 +3666,7 @@ mod tests {
         assert!(crate::country_profile::is_home(mx, Lang::Es));
         let open = kick_open_region(Lang::Es, mx).expect("the pack's hello for Mexico takes the place of the language's");
         assert!(open.contains("¿Bueno?"), "{open}");
-        assert!(!open.contains(locale::phrases(Lang::Es).hello), "{open}");
+        assert!(!open.contains(&*locale::phrases(Lang::Es).hello), "{open}");
     }
 
     /// A call in another place than the one its language's prompts are written
@@ -3723,12 +3736,12 @@ mod tests {
                 assert!(!kick.contains(w), "{lang:?} {code}: {w} in {kick}");
             }
             match crate::country_profile::hello_in(region, lang) {
-                Some(h) => assert!(kick.contains(h), "{lang:?} {code}: {kick}"),
-                None => assert!(!kick.contains(locale::phrases(lang).hello), "{lang:?} {code}: {kick}"),
+                Some(h) => assert!(kick.contains(&h), "{lang:?} {code}: {kick}"),
+                None => assert!(!kick.contains(&*locale::phrases(lang).hello), "{lang:?} {code}: {kick}"),
             }
         }
         // Where the pack has the place's own hello for the language.
-        assert_eq!(crate::country_profile::hello_in(r("us"), Lang::Es), Some("¿Hola?"));
+        assert_eq!(crate::country_profile::hello_in(r("us"), Lang::Es).as_deref(), Some("¿Hola?"));
         assert!(kick_open_region(Lang::ZhTw, r("my")).unwrap().contains("「喂？」"));
         assert!(kick_open_region(Lang::Fr, r("ca")).unwrap().contains("Allô"));
         // Portugal's opening no longer gives Brazil's 「Alô?」 as its example.
@@ -3743,10 +3756,10 @@ mod tests {
     #[test]
     fn the_opening_takes_the_regions_hello_for_the_language_first() {
         use crate::country_profile::hello_in;
-        assert_eq!(hello_in(r("us"), Lang::Es), Some("¿Hola?"));
-        assert_eq!(hello_in(r("my"), Lang::En), Some("Hello?"));
-        assert_eq!(hello_in(r("sg"), Lang::ZhCn), Some("喂？"));
-        assert_eq!(hello_in(r("es"), Lang::Es), Some("¿Diga?"));
+        assert_eq!(hello_in(r("us"), Lang::Es).as_deref(), Some("¿Hola?"));
+        assert_eq!(hello_in(r("my"), Lang::En).as_deref(), Some("Hello?"));
+        assert_eq!(hello_in(r("sg"), Lang::ZhCn).as_deref(), Some("喂？"));
+        assert_eq!(hello_in(r("es"), Lang::Es).as_deref(), Some("¿Diga?"));
         assert_eq!(hello_in(r("jp"), Lang::En), None);
         assert_eq!(hello_in(r("my"), Lang::Ja), None);
         let es = kick_open_region(Lang::Es, r("es")).unwrap();
@@ -3763,7 +3776,7 @@ mod tests {
         let legacy = gl::default_system_prompt();
         assert!(legacy.contains("台灣華語"));
         for code in ["my", "sg", "hk-mo"] {
-            let s = scope_plain(legacy, Lang::ZhTw, Some(r(code)));
+            let s = scope_plain(&legacy, Lang::ZhTw, Some(r(code)));
             assert!(!s.contains("台灣") && !s.contains("中國大陸"), "{code}: {s}");
             assert!(s.starts_with(&crate::country_profile::identity_line(r(code), Lang::ZhTw)), "{code}");
             assert_eq!(scope_plain(&s, Lang::ZhTw, Some(r(code))), s, "{code}: said once");

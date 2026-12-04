@@ -1118,7 +1118,8 @@ pub fn fill_grab(template: &str, min: u32) -> String {
 /// that it redials for `min` minutes.
 pub fn card_lines(lang: Lang, label: &str, line: &str, min: u32) -> String {
     let w = words(lang);
-    let sep = crate::locale::words(lang).sep.as_str();
+    let sep_held = crate::locale::words(lang);
+    let sep = sep_held.sep.as_str();
     let line = w.line_auto.replace("{line}", line);
     format!("{}{sep}{label}\n{}{sep}{line}\n{}", w.when, w.line, fill_grab(w.grab, min))
 }

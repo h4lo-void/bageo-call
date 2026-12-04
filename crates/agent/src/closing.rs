@@ -689,9 +689,10 @@ fn ends_with_any<'a>(t: &'a str, lex: Lexicon) -> Option<(&'static str, &'a str)
 /// [ends_with_extra] for the translations' words: a whole word (in scripts
 /// without spaces: at the start of a run or after one of [UNSPACED_LEADS]),
 /// not right after a negation.
-fn ends_with_extra_word<'a>(t: &'a str, lex: &[(&'static str, &'static [&'static str])]) -> Option<(&'static str, &'a str)> {
+fn ends_with_extra_word<'a>(t: &'a str, lex: &[(&'static str, Vec<String>)]) -> Option<(&'static str, &'a str)> {
     let last = t.chars().next_back()?;
-    for &(lang, list) in lex {
+    for (lang, list) in lex {
+        let lang: &'static str = lang;
         for p in list {
             if p.chars().next_back() != Some(last) {
                 continue;
@@ -944,23 +945,18 @@ fn classify(text: &str) -> Option<Hit> {
 /// right and that leave every core sentence of [CORE_NOT_ENDS] alone.
 #[derive(Default)]
 pub(crate) struct ExtraWords {
-    farewells: Vec<(&'static str, &'static [&'static str])>,
-    wrapups: Vec<(&'static str, &'static [&'static str])>,
+    farewells: Vec<(&'static str, Vec<String>)>,
+    wrapups: Vec<(&'static str, Vec<String>)>,
 }
 
-fn leak_words(words: &[String]) -> &'static [&'static str] {
-    let v: Vec<&'static str> = words
-        .iter()
-        .map(|w| norm(w))
-        .filter(|w| !w.is_empty())
-        .map(|w| &*Box::leak(w.into_boxed_str()))
-        .collect();
-    Box::leak(v.into_boxed_slice())
+/// The words normalized, empty ones left out.
+fn normed_words(words: &[String]) -> Vec<String> {
+    words.iter().map(|w| norm(w)).filter(|w| !w.is_empty()).collect()
 }
 
 impl ExtraWords {
     fn of(code: &'static str, c: &bageo_packs::locales::Closing) -> Self {
-        ExtraWords { farewells: vec![(code, leak_words(&c.farewells))], wrapups: vec![(code, leak_words(&c.wrapups))] }
+        ExtraWords { farewells: vec![(code, normed_words(&c.farewells))], wrapups: vec![(code, normed_words(&c.wrapups))] }
     }
 
     /// The closing's examples come out right with its words, and no core line
@@ -992,9 +988,9 @@ impl ExtraWords {
     /// The farewells of a translation's closing (verified or not) for telling
     /// the AI's own goodbye ([ai_says_translated_farewell]), normalized; None
     /// when its examples or a core line come out wrong with them.
-    pub(crate) fn ai_farewells(code: &'static str, c: &bageo_packs::locales::Closing) -> Option<&'static [&'static str]> {
+    pub(crate) fn ai_farewells(code: &'static str, c: &bageo_packs::locales::Closing) -> Option<Vec<String>> {
         let one = ExtraWords::of(code, c);
-        let words = one.farewells.first().map(|(_, w)| *w).filter(|w| !w.is_empty())?;
+        let words = one.farewells.first().map(|(_, w)| w.clone()).filter(|w| !w.is_empty())?;
         if one.passes(c) {
             Some(words)
         } else {
@@ -1014,7 +1010,9 @@ fn ends_judged(said: &str, w: &ExtraWords) -> bool {
 /// Runs a closing example with the closing words under test (the translations'
 /// check, [bageo_packs::locales::ClosingJudge]): true when it ends the call.
 pub(crate) fn judge(code: &str, c: &bageo_packs::locales::Closing, said: &str) -> bool {
-    let code: &'static str = Box::leak(code.to_string().into_boxed_str());
+    // The code only tells the language apart (Hebrew's 「להתראות」 is read
+    // with care); one that is no language of the translations is none.
+    let code = crate::locale::Ext::from_code(code).map_or("", crate::locale::Ext::code);
     ends_judged(said, &ExtraWords::of(code, c))
 }
 
@@ -1023,7 +1021,8 @@ pub(crate) fn judge(code: &str, c: &bageo_packs::locales::Closing, said: &str) -
 /// thanks and short words after it allowed, not a question, not negated
 /// ("อย่าเพิ่งลาก่อนนะ", don't say goodbye yet).
 pub(crate) fn ai_says_translated_farewell(text: &str) -> bool {
-    let lex = crate::locales_store::current().ai_farewells();
+    let table = crate::locales_store::current();
+    let lex = table.ai_farewells();
     if lex.is_empty() || ends_as_question(text) {
         return false;
     }

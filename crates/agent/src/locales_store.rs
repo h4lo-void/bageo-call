@@ -5,10 +5,10 @@
 //! (bageo-locales.json.gz) built by bageo-packs from the public language
 //! folders. Bageo ships one: it is built into the program's data pack from
 //! data/packs/bageo-locales.json.gz ([crate::pack_docs]) and read back from
-//! there. A newer one downloaded by "Check for updates" is kept next to the
-//! local data pack in {CALLS_DATA_DIR}/packs/ and used once it reads back.
-//! The downloaded language packs (extras/lang-<code>.json.gz) are laid over
-//! it when a table is made.
+//! there. A newer one comes with the data pack download
+//! ([crate::update_pack], table `call_locale`) and is used once it reads
+//! back. The downloaded language packs (extras/lang-<code>.json.gz) are laid
+//! over it when a table is made.
 //!
 //! The file is read leniently ([bageo_packs::locales::sanitize_locales]): a
 //! key that breaks a rule is dropped on its own (that line reads English), a
@@ -24,32 +24,24 @@
 //!   Notify while [RTL_CONSOLE] is off.
 //!
 //! The table in use is part of the call data snapshot ([crate::call_snap]):
-//! installing the file or a language pack, removing a language pack, a
-//! restore and the start-up all publish one, the next call reads it and a
-//! call going on keeps its own. Like the local data pack, a table in use is
-//! never freed (Box::leak): a call keeps its &'static phrases and prompts for
-//! its whole length. Languages, closing words and tables are kept by what
-//! they were built from ([Built]): a rebuild after an install or a removal
-//! reuses every one that did not change, so a run keeps one copy of each
-//! translation it saw. What a run adds is capped ([MAX_NEW_BYTES]).
+//! a download, installing or removing a language pack, a restore and the
+//! start-up all publish one, the next call reads it and a call going on keeps
+//! its own. A table no snapshot holds any more is freed with its languages.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use bageo_packs::extras::{lang_file_name, parse_lang_file, ExtraLang, MAX_EXTRA_LANG_BYTES};
 use bageo_packs::locales::{
-    lrule, parse_locales_at, parse_locales_json_at, sanitize_locales, Closing, EnSource, EnText, English, Kind, LocFile, LocaleLang, Locales,
-    Meta, Names, Speech, MAX_LOCALES_BYTES, READY_PERCENT,
+    lrule, parse_locales_json_at, sanitize_locales, Closing, EnSource, EnText, English, Kind, LocFile, LocaleLang, Locales, Meta, Names,
+    Speech, MAX_LOCALES_BYTES, READY_PERCENT,
 };
 use bageo_packs::Issue;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::closing::ExtraWords;
 use crate::locale::{Ext, Lang, Phrases, Words};
-use crate::prompts::Pack;
 
 /// Bageo's English notification text and its build-time slimmed validation
 /// metadata (notes stripped in build.rs).
@@ -83,24 +75,12 @@ pub(crate) fn help_url(code: &str) -> String {
     format!("https://github.com/h4lo-void/bageo-packs/tree/main/languages/{code}")
 }
 
-/// The installed file's name, in {CALLS_DATA_DIR}/packs/.
+/// The file Bageo 2.4 downloaded the translations into, in
+/// {CALLS_DATA_DIR}/packs/ (never read; "Restore" deletes it,
+/// [crate::update_pack::LEGACY_FILES]); the name of the built-in copy.
 pub const FILE_NAME: &str = "bageo-locales.json.gz";
 
-/// Most translation text (bytes of what the languages and tables were built
-/// from) a run may add to what it keeps; after that Bageo has to be
-/// restarted. A language or table already kept is reused and adds nothing,
-/// so installing and removing the same packs again costs nothing. 64 MiB
-/// holds all 70 languages at the 600 KiB file limit (42 MiB) with room for
-/// updates of the translations file; a usual language pack is 100-250 KB.
-/// Counted apart from the local data pack's.
-pub const MAX_NEW_BYTES: usize = 64 * 1024 * 1024;
-
-/// The error once [MAX_NEW_BYTES] is reached.
-const RESTART: &str = "too many translation updates installed since Bageo started; restart Bageo first";
-
 const ISSUE_FILE: &str = "bageo-locales.json.gz";
-const INCOMING_PREFIX: &str = ".incoming-locales-";
-const INCOMING_SUFFIX: &str = ".json.gz";
 const EXTRAS_SUBDIR: &str = "extras";
 const EXTRA_INCOMING_PREFIX: &str = ".incoming-extra-lang-";
 const EXTRA_INCOMING_SUFFIX: &str = ".json.gz";
@@ -143,10 +123,10 @@ pub struct ExtLocale {
     pub downloaded: bool,
     /// Version of the installed `lang-<code>.json.gz` file, or 0 if not downloaded.
     pub extra_version: u64,
-    zh_tw: &'static str,
-    zh_cn: &'static str,
-    phrases: Option<Phrases>,
-    words: Option<Words>,
+    zh_tw: String,
+    zh_cn: String,
+    phrases: Option<Arc<Phrases>>,
+    words: Option<Arc<Words>>,
     /// Console texts that passed. Missing keys read English on the page.
     console: Option<BTreeMap<String, String>>,
     /// Desktop widget texts that passed. Missing keys read English.
@@ -154,11 +134,8 @@ pub struct ExtLocale {
     /// The region drawings its downloaded pack carries that passed, as JSON
     /// text by region (served at /calls/extras/art/).
     art: BTreeMap<String, String>,
-    /// The call prompts, built for the first call in this language and kept
-    /// with this translation: a changed translation builds its own.
-    prompt: OnceLock<Pack>,
     /// The farewells of its closing that passed, for the AI's own goodbye.
-    ai_farewells: Option<&'static [&'static str]>,
+    ai_farewells: Option<Vec<String>>,
     /// Its closing, when a native speaker checked it and it is verified.
     verified: Option<Closing>,
 }
@@ -170,16 +147,16 @@ impl ExtLocale {
     }
 }
 
-/// A translations file in use.
+/// A translations file in use, with the language packs installed laid over it.
 pub struct LocaleTable {
     /// YYYYMMDDNN; 0 for the empty table used when the built-in one is broken.
     pub version: u64,
-    langs: BTreeMap<Ext, &'static ExtLocale>,
+    langs: BTreeMap<Ext, Arc<ExtLocale>>,
     /// Closing words that passed every check, for [crate::closing].
-    closing: &'static ExtraWords,
+    closing: ExtraWords,
     /// Each language's farewells that passed their examples, for telling the
     /// AI's own goodbye ([crate::closing::ai_says_translated_farewell]).
-    ai_farewells: Vec<(&'static str, &'static [&'static str])>,
+    ai_farewells: Vec<(&'static str, Vec<String>)>,
 }
 
 impl LocaleTable {
@@ -188,124 +165,82 @@ impl LocaleTable {
     }
 
     pub fn get(&self, e: Ext) -> Option<&ExtLocale> {
-        self.lang(e)
-    }
-
-    fn lang(&self, e: Ext) -> Option<&'static ExtLocale> {
-        self.langs.get(&e).copied()
+        self.langs.get(&e).map(|l| &**l)
     }
 
     pub fn langs(&self) -> impl Iterator<Item = (Ext, &ExtLocale)> {
-        self.langs.iter().map(|(e, l)| (*e, *l))
+        self.langs.iter().map(|(e, l)| (*e, &**l))
     }
 
     /// The call phrases of a language at Call or further.
-    pub fn phrases(&'static self, e: Ext) -> Option<&'static Phrases> {
-        self.lang(e)?.phrases.as_ref()
+    pub fn phrases(&self, e: Ext) -> Option<Arc<Phrases>> {
+        self.get(e)?.phrases.clone()
     }
 
     /// The words the owner reads, for a language at Notify.
-    pub fn words(&'static self, e: Ext) -> Option<&'static Words> {
-        self.lang(e)?.words.as_ref()
+    pub fn words(&self, e: Ext) -> Option<Arc<Words>> {
+        self.get(e)?.words.clone()
     }
 
     /// The language's name in Chinese instructions.
-    pub fn zh_name(&'static self, e: Ext, simplified: bool) -> Option<&'static str> {
-        let l = self.lang(e)?;
-        Some(if simplified { l.zh_cn } else { l.zh_tw })
+    pub fn zh_name(&self, e: Ext, simplified: bool) -> Option<&str> {
+        let l = self.get(e)?;
+        Some(if simplified { &l.zh_cn } else { &l.zh_tw })
     }
 
-    /// The call prompts of a language at Call or further, built once per translation.
-    pub(crate) fn prompt_pack(&'static self, e: Ext, build: impl FnOnce() -> Pack) -> Option<&'static Pack> {
-        let l = self.lang(e).filter(|l| l.stage >= Stage::Call)?;
-        Some(l.prompt.get_or_init(build))
+    pub(crate) fn closing_words(&self) -> &ExtraWords {
+        &self.closing
     }
 
-    pub(crate) fn closing_words(&'static self) -> &'static ExtraWords {
-        self.closing
-    }
-
-    pub(crate) fn ai_farewells(&'static self) -> &'static [(&'static str, &'static [&'static str])] {
+    pub(crate) fn ai_farewells(&self) -> &[(&'static str, Vec<String>)] {
         &self.ai_farewells
     }
 
-    fn new(loc: Locales, issues: &[Issue]) -> Self {
-        Self::from_base_and_extras(loc, issues, BTreeMap::new(), &AtomicUsize::new(0))
-    }
-
-    /// What languages and closing words it builds anew is added to spent.
-    fn from_base_and_extras(loc: Locales, issues: &[Issue], mut extras: BTreeMap<Ext, (ExtraLang, usize)>, spent: &AtomicUsize) -> Self {
+    /// The table of a translations file read and checked, with language packs laid over it.
+    fn of(base: &LocaleBase, mut extras: BTreeMap<Ext, (ExtraLang, usize)>) -> Self {
         let mut langs = BTreeMap::new();
         let mut verified = Vec::new();
         let mut ai_farewells = Vec::new();
-        for (code, lang) in loc.langs {
-            let Some(e) = Ext::from_code(&code) else { continue };
+        for (code, lang) in &base.loc.langs {
+            let Some(e) = Ext::from_code(code) else { continue };
             let at = format!("langs.{code}");
             // One per field, however many rules it broke.
-            let dropped = issues
+            let dropped = base
+                .issues
                 .iter()
                 .filter(|i| i.field == at || i.field.starts_with(&format!("{at}.")))
                 .map(|i| i.field.as_str())
-                .collect::<std::collections::BTreeSet<_>>()
+                .collect::<BTreeSet<_>>()
                 .len();
-            let l = ext_locale(e, lang, extras.remove(&e), dropped, spent);
-            if let Some(words) = l.ai_farewells {
-                ai_farewells.push((e.code(), words));
+            let l = ext_locale(e, lang.clone(), extras.remove(&e), dropped);
+            if let Some(words) = &l.ai_farewells {
+                ai_farewells.push((e.code(), words.clone()));
             }
             if let Some(c) = &l.verified {
                 verified.push((e.code(), c.clone()));
             }
-            langs.insert(e, l);
+            langs.insert(e, Arc::new(l));
         }
-        let closing = closing_words_of(&verified, spent);
-        LocaleTable { version: loc.version, langs, closing, ai_farewells }
+        LocaleTable { version: base.version, langs, closing: ExtraWords::from_verified(&verified), ai_farewells }
     }
 
     fn empty() -> Self {
-        LocaleTable { version: 0, langs: BTreeMap::new(), closing: closing_words_of(&[], &AtomicUsize::new(0)), ai_farewells: Vec::new() }
+        LocaleTable { version: 0, langs: BTreeMap::new(), closing: ExtraWords::default(), ai_farewells: Vec::new() }
     }
 }
 
-fn leak(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
+/// A translations file read and checked: the built-in one, or a download's
+/// ([crate::update_pack]). Tables are made of it with the language packs
+/// installed at the time ([table_for]).
+pub(crate) struct LocaleBase {
+    pub(crate) version: u64,
+    loc: Locales,
+    /// What the checks dropped.
+    issues: Vec<Issue>,
 }
 
-/// Hash of what something was built from.
-type Key = [u8; 32];
-
-fn digest(bytes: &[u8]) -> Key {
-    let mut k = [0u8; 32];
-    k.copy_from_slice(&Sha256::digest(bytes));
-    k
-}
-
-/// What this run built and keeps (never freed), by what it was built from: a
-/// rebuild after an install, a removal or a restore reuses each language,
-/// closing words and table that did not change instead of leaking them again.
-struct Built {
-    langs: BTreeMap<Key, &'static ExtLocale>,
-    closings: BTreeMap<Key, &'static ExtraWords>,
-    /// By version and the languages' addresses (each kept language is unique).
-    tables: BTreeMap<(u64, Vec<usize>), &'static LocaleTable>,
-    /// The last files read and checked ([KEEP_PARSED]): checking a file again
-    /// would keep its closing words again ([crate::closing::judge]).
-    parsed: Vec<(Key, i64, (Locales, Vec<Issue>))>,
-}
-
-static BUILT: Mutex<Built> = Mutex::new(Built { langs: BTreeMap::new(), closings: BTreeMap::new(), tables: BTreeMap::new(), parsed: Vec::new() });
-
-/// The built-in file and the installed one.
-const KEEP_PARSED: usize = 2;
-
-/// Held only to look up or add: building never runs under it.
-fn built() -> MutexGuard<'static, Built> {
-    BUILT.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// One language of a table (its file entry, its downloaded pack if any): the
-/// one built before from the same text, else built now and kept, its size
-/// added to spent.
-fn ext_locale(e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropped: usize, spent: &AtomicUsize) -> &'static ExtLocale {
+/// One language of a table (its file entry, its downloaded pack if any).
+fn ext_locale(e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropped: usize) -> ExtLocale {
     let LocaleLang { mut names, mut status, speech, mut notify, mut console, .. } = lang;
     let mut dropped = dropped;
     let mut downloaded = false;
@@ -323,13 +258,6 @@ fn ext_locale(e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropp
         downloaded = true;
         extra_version = ex.version;
     }
-    let input =
-        serde_json::to_vec(&(e.code(), &names, &status, &speech, &notify, &console, &desktop_file, &art, dropped, downloaded, extra_version))
-            .ok();
-    let key = input.as_deref().map(digest);
-    if let Some(l) = key.and_then(|k| built().langs.get(&k).copied()) {
-        return l;
-    }
     let extract_strings = |opt: Option<&LocFile>| -> Option<BTreeMap<String, String>> {
         opt.and_then(|f| {
             let m: BTreeMap<String, String> =
@@ -338,10 +266,10 @@ fn ext_locale(e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropp
         })
     };
     let en_keys = english().files.get(&Kind::Notify).map_or(0, |s| s.text.keys().count());
-    let mut phrases = speech.as_ref().and_then(|s| call_phrases(e, s));
+    let phrases = speech.as_ref().and_then(|s| call_phrases(e, s));
     let words = match notify.as_ref() {
         Some(f) if phrases.is_some() && en_keys > 0 && f.keys().count() * 100 >= en_keys * READY_PERCENT => {
-            Some(crate::locale::words_over_english(&serde_json::to_string(f).unwrap_or_default()))
+            Some(Arc::new(crate::locale::words_over_english(&serde_json::to_string(f).unwrap_or_default())))
         }
         _ => None,
     };
@@ -356,17 +284,14 @@ fn ext_locale(e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropp
         stage = Stage::Console;
     }
     let closing = speech.as_ref().and_then(|s| s.closing.as_ref());
-    let mut ai_farewells = None;
-    if let (Some(p), Some(c)) = (phrases.as_mut(), closing) {
-        if let Some(words) = ExtraWords::ai_farewells(e.code(), c) {
-            p.farewells = words;
-            ai_farewells = Some(words);
-        }
-    }
+    let ai_farewells = match (&phrases, closing) {
+        (Some(_), Some(c)) => ExtraWords::ai_farewells(e.code(), c),
+        _ => None,
+    };
     let verified = if stage >= Stage::Call && status == REVIEWED { closing.filter(|c| c.verified).cloned() } else { None };
-    let zh_tw = leak(names.zh.clone());
-    let zh_cn = leak(crate::zh_convert::to_cn(&names.zh));
-    let l: &'static ExtLocale = Box::leak(Box::new(ExtLocale {
+    let zh_tw = names.zh.clone();
+    let zh_cn = crate::zh_convert::to_cn(&names.zh);
+    ExtLocale {
         names,
         status,
         stage,
@@ -375,95 +300,21 @@ fn ext_locale(e: Ext, lang: LocaleLang, extra: Option<(ExtraLang, usize)>, dropp
         extra_version,
         zh_tw,
         zh_cn,
-        phrases,
+        phrases: phrases.map(Arc::new),
         words,
         console: console_text,
         desktop: desktop_text,
         art,
-        prompt: OnceLock::new(),
         ai_farewells,
         verified,
-    }));
-    spent.fetch_add(input.as_ref().map_or(0, Vec::len) + std::mem::size_of::<ExtLocale>(), Ordering::SeqCst);
-    match key {
-        Some(k) => *built().langs.entry(k).or_insert(l),
-        None => l,
     }
-}
-
-/// A table's closing words: the ones built before from the same verified
-/// closings, else built now and kept, their size added to spent.
-fn closing_words_of(verified: &[(&'static str, Closing)], spent: &AtomicUsize) -> &'static ExtraWords {
-    let input = serde_json::to_vec(verified).ok();
-    let key = input.as_deref().map(digest);
-    if let Some(w) = key.and_then(|k| built().closings.get(&k).copied()) {
-        return w;
-    }
-    let w: &'static ExtraWords = Box::leak(Box::new(ExtraWords::from_verified(verified)));
-    spent.fetch_add(input.as_ref().map_or(0, Vec::len), Ordering::SeqCst);
-    match key {
-        Some(k) => *built().closings.entry(k).or_insert(w),
-        None => w,
-    }
-}
-
-/// The table built before from the same languages, else this one, kept for
-/// the rest of the run; its size (about: the index, not the languages) is
-/// added to spent.
-fn keep(t: LocaleTable, spent: &AtomicUsize) -> &'static LocaleTable {
-    let key = (t.version, t.langs.values().map(|l| *l as *const ExtLocale as usize).collect::<Vec<_>>());
-    if let Some(found) = built().tables.get(&key).copied() {
-        return found;
-    }
-    let size = std::mem::size_of::<LocaleTable>()
-        + t.langs.len() * (2 * std::mem::size_of::<(Ext, &ExtLocale)>() + std::mem::size_of::<usize>())
-        + t.ai_farewells.len() * std::mem::size_of::<(&str, &[&str])>();
-    let t: &'static LocaleTable = Box::leak(Box::new(t));
-    spent.fetch_add(size, Ordering::SeqCst);
-    *built().tables.entry(key).or_insert(t)
-}
-
-/// [parse_from], from the last files read when this one is among them.
-fn parse_cached(gz: &[u8], origin: Origin, today: i64) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
-    let day = if origin == Origin::Builtin { NO_DATE_LIMIT } else { today };
-    cached(digest(gz), day, || parse_from(gz, origin, today))
-}
-
-/// The built-in file as read and checked ([parse_json] of [builtin_json]),
-/// from the last files read when it is among them.
-fn parse_builtin() -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
-    let json = builtin_json()?;
-    cached(digest(json), NO_DATE_LIMIT, || parse_json(json, Origin::Builtin, 0))
-}
-
-/// What `read` reads for the file of `key` read on `day`: the last result
-/// when the file is among the last read ([KEEP_PARSED]).
-fn cached(
-    key: Key,
-    day: i64,
-    read: impl FnOnce() -> Result<(Locales, Vec<Issue>), Vec<Issue>>,
-) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
-    {
-        let mut b = built();
-        if let Some(i) = b.parsed.iter().position(|(k, d, _)| *k == key && *d == day) {
-            let hit = b.parsed.remove(i);
-            let out = hit.2.clone();
-            b.parsed.push(hit);
-            return Ok(out);
-        }
-    }
-    let read = read()?;
-    let mut b = built();
-    b.parsed.retain(|(k, d, _)| !(*k == key && *d == day));
-    if b.parsed.len() >= KEEP_PARSED {
-        b.parsed.remove(0);
-    }
-    b.parsed.push((key, day, read.clone()));
-    Ok(read)
 }
 
 /// The call phrases of a language whose speech passed: its hello is required
-/// (the opening line), its other lines fill the places English's do.
+/// (the opening line), its other lines fill the places English's do. Its
+/// closing words are the translations' ([LocaleTable::ai_farewells],
+/// [crate::closing]): the farewells and wrap-ups here are only the core
+/// languages'.
 fn call_phrases(e: Ext, s: &Speech) -> Option<Phrases> {
     let hello = s.hello.as_deref().map(str::trim).filter(|h| !h.is_empty())?;
     if s.preview.len() != 3 {
@@ -471,24 +322,23 @@ fn call_phrases(e: Ext, s: &Speech) -> Option<Phrases> {
     }
     let en = crate::locale::phrases(Lang::En);
     let again = s.hello_again.as_deref().map(str::trim).filter(|h| !h.is_empty()).unwrap_or(hello);
+    let own = |s: &str| std::borrow::Cow::Owned(s.to_string());
     Some(Phrases {
         name_en: Lang::Ext(e).name_en(),
         stt: e.official(),
-        hello: leak(hello.to_string()),
-        hello_again: leak(again.to_string()),
-        im_here: leak(s.im_here.clone()),
-        still_there: leak(s.still_there.clone()),
-        bye: leak(s.bye.clone()),
-        go_ahead: leak(s.go_ahead.clone()),
-        no_thanks: leak(s.no_thanks.clone()),
-        think_about_it: leak(s.think_about_it.clone()),
-        wait_one_more: leak(s.wait_one_more.clone()),
-        no_wait: leak(s.no_wait.clone()),
-        owner_fallback: en.owner_fallback,
-        unavailable: leak(s.unavailable.clone()),
-        preview: [leak(s.preview[0].clone()), leak(s.preview[1].clone()), leak(s.preview[2].clone())],
-        // Set from the closing once its examples pass (LocaleTable::new); the
-        // caller's side never reads these (unchecked words end no call).
+        hello: own(hello),
+        hello_again: own(again),
+        im_here: own(&s.im_here),
+        still_there: own(&s.still_there),
+        bye: own(&s.bye),
+        go_ahead: own(&s.go_ahead),
+        no_thanks: own(&s.no_thanks),
+        think_about_it: own(&s.think_about_it),
+        wait_one_more: own(&s.wait_one_more),
+        no_wait: own(&s.no_wait),
+        owner_fallback: en.owner_fallback.clone(),
+        unavailable: own(&s.unavailable),
+        preview: [own(&s.preview[0]), own(&s.preview[1]), own(&s.preview[2])],
         farewells: &[],
         wrapups: &[],
     })
@@ -544,21 +394,22 @@ enum Origin {
 /// "Today" for a file with no upper limit on its date.
 const NO_DATE_LIMIT: i64 = i64::MAX / 2;
 
-/// Reads a downloaded or installed translations file the way Bageo uses it:
-/// size while unpacking, format number and header, then every language
-/// leniently. Returns the translations and what was dropped.
+/// Reads a packed translations file the way 2.4 read a download (tests).
+#[cfg(test)]
 pub fn parse(gz: &[u8]) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
     parse_from(gz, Origin::Downloaded, bageo_packs::util::now_days())
 }
 
 /// Same, with the file's origin and today (days since 1970-01-01).
+#[cfg(test)]
 fn parse_from(gz: &[u8], origin: Origin, today: i64) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
     let today = if origin == Origin::Builtin { NO_DATE_LIMIT } else { today };
-    sanitized(parse_locales_at(gz, MAX_LOCALES_BYTES, today)?)
+    sanitized(bageo_packs::locales::parse_locales_at(gz, MAX_LOCALES_BYTES, today)?)
 }
 
-/// Same, of the file's JSON already unpacked (the built-in one, read back
-/// from the data pack): the same checks after unpacking.
+/// Reads a translations file's JSON already unpacked (as a data pack holds
+/// it): size, format number and header, then every language leniently.
+/// Returns the translations and what was dropped.
 fn parse_json(json: &[u8], origin: Origin, today: i64) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
     let today = if origin == Origin::Builtin { NO_DATE_LIMIT } else { today };
     sanitized(parse_locales_json_at(json, MAX_LOCALES_BYTES, today)?)
@@ -575,41 +426,68 @@ fn sanitized(mut loc: Locales) -> Result<(Locales, Vec<Issue>), Vec<Issue>> {
 fn builtin_json() -> Result<&'static [u8], Vec<Issue>> {
     static J: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
     J.get_or_init(|| {
-        crate::pack_docs::doc(crate::core_pack::builtin(), crate::pack_docs::LOCALES)
+        crate::pack_docs::doc(crate::core_pack::builtin(), crate::pack_docs::LOCALES, MAX_LOCALES_BYTES)
             .and_then(|v| serde_json::to_vec(&v).map_err(|e| e.to_string()))
     })
     .as_deref()
     .map_err(|e| issue(lrule::FORMAT, format!("built-in data pack: {e}")))
 }
 
-fn table(gz: &[u8]) -> Result<LocaleTable, Vec<Issue>> {
-    let (loc, dropped) = parse(gz)?;
-    Ok(LocaleTable::new(loc, &dropped))
-}
-
 fn issue(rule: &'static str, detail: impl Into<String>) -> Vec<Issue> {
     vec![Issue::new(ISSUE_FILE, "", rule, detail)]
 }
 
-/// The built-in table. One that does not read (a build mistake, caught by the
-/// tests) leaves an empty table: only the core languages are offered.
-pub fn builtin() -> &'static LocaleTable {
-    static T: OnceLock<&'static LocaleTable> = OnceLock::new();
-    T.get_or_init(|| match parse_builtin() {
-        Ok((loc, dropped)) => keep(LocaleTable::new(loc, &dropped), &AtomicUsize::new(0)),
-        Err(issues) => {
-            tracing::error!("built-in translations rejected: {}", issues.first().map(|i| i.to_string()).unwrap_or_default());
-            Box::leak(Box::new(LocaleTable::empty()))
-        }
-    })
+/// The built-in translations read and checked, for the life of the program;
+/// None when they do not read (a build mistake, caught by the tests).
+static BUILTIN_BASE: LazyLock<Option<LocaleBase>> = LazyLock::new(|| match builtin_json().and_then(|j| parse_json(j, Origin::Builtin, 0)) {
+    Ok((loc, issues)) => Some(LocaleBase { version: loc.version, loc, issues }),
+    Err(issues) => {
+        tracing::error!("built-in translations rejected: {}", issues.first().map(|i| i.to_string()).unwrap_or_default());
+        None
+    }
+});
+
+/// The built-in translations ([BUILTIN_BASE]).
+pub(crate) fn builtin_base() -> Option<&'static LocaleBase> {
+    BUILTIN_BASE.as_ref()
 }
 
-/// Bytes this run added to what it keeps ([MAX_NEW_BYTES]).
-static NEW_BYTES: AtomicUsize = AtomicUsize::new(0);
-static INSTALL_LOCK: Mutex<()> = Mutex::new(());
+/// The version of the built-in translations (0 when they do not read).
+pub(crate) fn builtin_version() -> u64 {
+    builtin_base().map_or(0, |b| b.version)
+}
 
-/// The folder the installed file and its download are kept in (the local data
-/// pack's folder).
+/// The translations of a download ([crate::update_pack]): the document read
+/// back from its tables, checked as a download is.
+pub(crate) fn base_from_doc(doc: &Value) -> Result<LocaleBase, Vec<Issue>> {
+    let json = serde_json::to_vec(doc).map_err(|e| issue(lrule::FORMAT, e.to_string()))?;
+    let (loc, issues) = parse_json(&json, Origin::Downloaded, bageo_packs::util::now_days())?;
+    Ok(LocaleBase { version: loc.version, loc, issues })
+}
+
+/// The built-in table, without language packs. One that does not read leaves
+/// an empty table: only the core languages are offered.
+static BUILTIN: LazyLock<Arc<LocaleTable>> =
+    LazyLock::new(|| Arc::new(builtin_base().map_or_else(LocaleTable::empty, |b| LocaleTable::of(b, BTreeMap::new()))));
+
+pub fn builtin() -> Arc<LocaleTable> {
+    BUILTIN.clone()
+}
+
+/// The table of `base` (None: the built-in translations) with the language
+/// packs installed laid over it; the built-in table itself when that is
+/// all there is.
+pub(crate) fn table_for(base: Option<&LocaleBase>) -> Arc<LocaleTable> {
+    table_in(&installed_dir(), base)
+}
+
+/// The translations the next call's table is made of: a download's, or None
+/// for the built-in ones.
+fn published_base() -> Option<Arc<LocaleBase>> {
+    crate::call_snap::for_this_call().update.as_ref().and_then(|u| u.locales.clone())
+}
+
+/// The folder the language packs are kept in (the local data pack's folder).
 pub(crate) fn installed_dir() -> PathBuf {
     crate::packs_store::installed_dir()
 }
@@ -625,64 +503,29 @@ pub(crate) fn extras_root() -> PathBuf {
     extras_dir(&installed_dir())
 }
 
-/// A new name for a download in the packs folder (.incoming-locales-<pid>-<random>.json.gz;
-/// start-up clears the ones Bageo did not finish).
-pub(crate) fn incoming_path(packs: &Path) -> PathBuf {
-    packs.join(format!("{INCOMING_PREFIX}{}-{}{INCOMING_SUFFIX}", std::process::id(), uuid::Uuid::new_v4().simple()))
-}
-
 /// A new staged path inside `extras` for an incoming `lang-<code>.json.gz`.
 pub(crate) fn extra_incoming_path(extras: &Path) -> PathBuf {
     extras.join(format!("{EXTRA_INCOMING_PREFIX}{}-{}{EXTRA_INCOMING_SUFFIX}", std::process::id(), uuid::Uuid::new_v4().simple()))
-}
-
-fn is_incoming(name: &str) -> bool {
-    name.starts_with(INCOMING_PREFIX) && name.ends_with(INCOMING_SUFFIX)
 }
 
 pub(crate) fn is_extra_incoming(name: &str) -> bool {
     name.starts_with(EXTRA_INCOMING_PREFIX) && name.ends_with(EXTRA_INCOMING_SUFFIX)
 }
 
-/// A download is still in the packs folder (tests).
-#[cfg(test)]
-pub(crate) fn has_incoming(packs: &Path) -> bool {
-    std::fs::read_dir(packs).is_ok_and(|d| d.flatten().any(|e| is_incoming(&e.file_name().to_string_lossy())))
-}
-
-/// Updates can still be installed before Bageo has to be restarted.
-pub(crate) fn can_install() -> bool {
-    NEW_BYTES.load(Ordering::SeqCst) < MAX_NEW_BYTES
-}
-
-/// Calls use the built-in translations.
+/// Calls use the built-in translations: no download's, no language pack.
 pub(crate) fn builtin_in_use() -> bool {
-    std::ptr::eq(current(), builtin())
+    Arc::ptr_eq(&current(), &BUILTIN)
 }
 
 /// Publishes `t` for the next call ([crate::call_snap::publish]).
-fn set_current(t: &'static LocaleTable) {
-    crate::call_snap::publish(|s| s.locales = Arc::new(crate::call_snap::LocaleSet { table: t }));
+fn set_current(t: Arc<LocaleTable>) {
+    crate::call_snap::publish(|s| s.locales = t);
 }
 
 /// The table to read now: the call's own inside a call, else the one the
 /// next call takes ([crate::call_snap::current]).
-pub fn current() -> &'static LocaleTable {
-    crate::call_snap::current().locales.table
-}
-
-/// The table the program starts with (the start-up's merge): an installed
-/// file newer than the built-in one that reads back, else the built-in one,
-/// with the language packs installed laid over it. Unit tests start with the
-/// built-in one.
-#[cfg(not(test))]
-pub(crate) fn first_table() -> &'static LocaleTable {
-    load_installed(&installed_dir(), builtin().version).unwrap_or_else(builtin)
-}
-
-#[cfg(test)]
-pub(crate) fn first_table() -> &'static LocaleTable {
-    builtin()
+pub fn current() -> Arc<LocaleTable> {
+    crate::call_snap::current().locales.clone()
 }
 
 /// How far a language goes now; the core languages go all the way.
@@ -762,129 +605,34 @@ pub(crate) fn single_extra_version(extras: &Path, e: Ext) -> u64 {
     parse_lang_file(&gz, e.code(), english()).map_or(0, |(l, _)| l.version)
 }
 
-fn base_source_for(packs: &Path, builtin_ver: u64) -> Option<(Locales, Vec<Issue>)> {
-    if let Ok(entries) = std::fs::read_dir(packs) {
-        for e in entries.flatten() {
-            if is_incoming(&e.file_name().to_string_lossy()) {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
-    let path = packs.join(FILE_NAME);
-    let meta = std::fs::metadata(&path).ok()?;
-    if meta.len() > MAX_LOCALES_BYTES as u64 {
-        tracing::warn!("installed translations too large ({} bytes); using the built-in ones", meta.len());
-        return None;
-    }
-    let gz = std::fs::read(&path).ok()?;
-    match parse_cached(&gz, Origin::Downloaded, bageo_packs::util::now_days()) {
-        Ok((loc, dropped)) if loc.version > builtin_ver => {
-            tracing::info!("translations {} in use ({} languages)", loc.version, loc.langs.len());
-            Some((loc, dropped))
-        }
-        Ok((loc, _)) => {
-            tracing::info!("installed translations {} are not newer than the built-in {builtin_ver}; using the built-in ones", loc.version);
-            None
-        }
-        Err(issues) => {
-            tracing::warn!(
-                "installed translations rejected ({} issue(s), first: {}); using the built-in ones",
-                issues.len(),
-                issues.first().map(|i| i.to_string()).unwrap_or_default()
-            );
-            None
-        }
-    }
-}
-
-/// The installed table (installed base + downloaded extras) when newer or
-/// carrying extras, else None (use `builtin()`). What a run starts with is
-/// not counted toward [MAX_NEW_BYTES].
-fn load_installed(packs: &Path, version: u64) -> Option<&'static LocaleTable> {
-    load_installed_counted(packs, version, &AtomicUsize::new(0))
-}
-
-/// Same, adding what it builds anew to spent.
-fn load_installed_counted(packs: &Path, version: u64, spent: &AtomicUsize) -> Option<&'static LocaleTable> {
-    let base = base_source_for(packs, version);
+/// The table of `base` (None: the built-in translations) with the language
+/// packs in `packs`'s extras folder laid over it.
+fn table_in(packs: &Path, base: Option<&LocaleBase>) -> Arc<LocaleTable> {
     let extras = load_extra_langs(&extras_dir(packs));
-    if base.is_none() && extras.is_empty() {
-        return None;
+    match base {
+        None if extras.is_empty() => builtin(),
+        None => Arc::new(builtin_base().map_or_else(LocaleTable::empty, |b| LocaleTable::of(b, extras))),
+        Some(b) => Arc::new(LocaleTable::of(b, extras)),
     }
-    let (loc, dropped) = match base {
-        Some(pair) => pair,
-        None => parse_builtin().ok()?,
-    };
-    Some(keep(LocaleTable::from_base_and_extras(loc, &dropped, extras, spent), spent))
 }
 
-/// Checks and installs a downloaded file, already written to staged in the
-/// packs folder ([incoming_path]): it must read back, be the version the
-/// release index named (want) and be newer than the table in use. It is then
-/// renamed over the installed one in one step; the next call uses it. The
-/// staged file never stays behind. Refused once the run reached [MAX_NEW_BYTES].
-pub(crate) fn install_file(staged: &Path, want: u64) -> Result<u64, Vec<Issue>> {
-    let _guard = INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let t = install_file_counted(&NEW_BYTES, &installed_dir(), staged, current().version, Some(want))?;
-    set_current(t);
-    Ok(t.version)
-}
-
-pub(crate) fn install_file_counted(count: &AtomicUsize, packs: &Path, staged: &Path, in_use: u64, want: Option<u64>) -> Result<&'static LocaleTable, Vec<Issue>> {
-    let result = check_staged(count, packs, staged, in_use, want).and_then(|t| {
-        std::fs::rename(staged, packs.join(FILE_NAME)).map_err(|e| issue(lrule::FORMAT, format!("cannot install the translations: {e}")))?;
-        Ok(t)
-    });
-    if result.is_err() {
-        let _ = std::fs::remove_file(staged);
-    }
-    result
-}
-
-fn check_staged(count: &AtomicUsize, packs: &Path, staged: &Path, in_use: u64, want: Option<u64>) -> Result<&'static LocaleTable, Vec<Issue>> {
-    if count.load(Ordering::SeqCst) >= MAX_NEW_BYTES {
-        return Err(issue(lrule::FORMAT, RESTART));
-    }
-    let io = |e: std::io::Error| issue(lrule::FORMAT, format!("cannot read the translations: {e}"));
-    let len = std::fs::metadata(staged).map_err(io)?.len();
-    if len > MAX_LOCALES_BYTES as u64 {
-        return Err(issue(lrule::SIZE, format!("{len} bytes, the limit is {MAX_LOCALES_BYTES}")));
-    }
-    let gz = std::fs::read(staged).map_err(io)?;
-    let (loc, dropped) = parse_cached(&gz, Origin::Downloaded, bageo_packs::util::now_days())?;
-    if want.is_some_and(|w| w != loc.version) {
-        return Err(issue(lrule::FORMAT, format!("version {} is not the one the index names", loc.version)));
-    }
-    if loc.version <= in_use {
-        return Err(issue(lrule::FORMAT, format!("version {} is not newer than the one in use ({in_use})", loc.version)));
-    }
-    let extras = load_extra_langs(&extras_dir(packs));
-    Ok(keep(LocaleTable::from_base_and_extras(loc, &dropped, extras, count), count))
-}
-
-/// Checks and installs one downloaded extra language pack (`lang-<code>.json.gz`),
-/// updating the active table atomically under the install lock.
+/// Checks and installs one downloaded extra language pack (`lang-<code>.json.gz`)
+/// and publishes the table with it for the next call.
 pub(crate) fn install_extra_lang(staged: &Path, e: Ext, want: Option<u64>) -> Result<u64, Vec<Issue>> {
-    let _guard = INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let packs = installed_dir();
-    let t = install_extra_lang_counted(&NEW_BYTES, &packs, staged, e, want)?;
+    let _held = crate::call_snap::data_lock();
+    let base = published_base();
+    let t = install_extra_lang_in(&installed_dir(), staged, e, want, base.as_deref())?;
     let ver = t.get(e).map_or(0, |l| l.extra_version);
     set_current(t);
     Ok(ver)
 }
 
-pub(crate) fn install_extra_lang_counted(
-    count: &AtomicUsize,
-    packs: &Path,
-    staged: &Path,
-    e: Ext,
-    want: Option<u64>,
-) -> Result<&'static LocaleTable, Vec<Issue>> {
+/// Checks a language pack staged in `packs`'s extras folder and renames it
+/// into place; returns the table of `base` with it. The staged file never
+/// stays behind.
+pub(crate) fn install_extra_lang_in(packs: &Path, staged: &Path, e: Ext, want: Option<u64>, base: Option<&LocaleBase>) -> Result<Arc<LocaleTable>, Vec<Issue>> {
     let extras = extras_dir(packs);
-    let res = (|| -> Result<&'static LocaleTable, Vec<Issue>> {
-        if count.load(Ordering::SeqCst) >= MAX_NEW_BYTES {
-            return Err(issue(lrule::FORMAT, RESTART));
-        }
+    let res = (|| -> Result<Arc<LocaleTable>, Vec<Issue>> {
         let io = |err: std::io::Error| issue(lrule::FORMAT, format!("cannot read the language pack: {err}"));
         let len = std::fs::metadata(staged).map_err(io)?.len();
         if len > MAX_EXTRA_LANG_BYTES as u64 {
@@ -902,8 +650,7 @@ pub(crate) fn install_extra_lang_counted(
         std::fs::create_dir_all(&extras).map_err(|err| issue(lrule::FORMAT, format!("cannot create extras folder: {err}")))?;
         let target = extras.join(lang_file_name(e.code()));
         std::fs::rename(staged, &target).map_err(|err| issue(lrule::FORMAT, format!("cannot install the language pack: {err}")))?;
-        let tbl = load_installed_counted(packs, builtin().version, count).unwrap_or_else(builtin);
-        Ok(tbl)
+        Ok(table_in(packs, base))
     })();
     if res.is_err() {
         let _ = std::fs::remove_file(staged);
@@ -911,57 +658,29 @@ pub(crate) fn install_extra_lang_counted(
     res
 }
 
-/// Removes an installed `lang-<code>.json.gz` pack and updates the active table.
+/// Removes an installed `lang-<code>.json.gz` pack and publishes the table
+/// without it for the next call.
 pub(crate) fn remove_extra_lang(e: Ext) -> Result<bool, std::io::Error> {
-    let _guard = INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let packs = installed_dir();
-    let (tbl, removed) = remove_extra_lang_counted(&NEW_BYTES, &packs, e)?;
+    let _held = crate::call_snap::data_lock();
+    let base = published_base();
+    let (tbl, removed) = remove_extra_lang_in(&installed_dir(), e, base.as_deref())?;
     if removed {
         set_current(tbl);
     }
     Ok(removed)
 }
 
-pub(crate) fn remove_extra_lang_counted(
-    count: &AtomicUsize,
-    packs: &Path,
-    e: Ext,
-) -> Result<(&'static LocaleTable, bool), std::io::Error> {
+/// Deletes the language pack of `e` in `packs`'s extras folder; returns the
+/// table of `base` without it and whether there was one.
+pub(crate) fn remove_extra_lang_in(packs: &Path, e: Ext, base: Option<&LocaleBase>) -> Result<(Arc<LocaleTable>, bool), std::io::Error> {
     let target = extras_dir(packs).join(lang_file_name(e.code()));
     if !target.exists() {
         return Ok((current(), false));
     }
-    if count.load(Ordering::SeqCst) >= MAX_NEW_BYTES {
-        return Err(std::io::Error::other(RESTART));
-    }
     match std::fs::remove_file(&target) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok((current(), false)),
         Err(err) => Err(err),
-        Ok(()) => {
-            let tbl = load_installed_counted(packs, builtin().version, count).unwrap_or_else(builtin);
-            Ok((tbl, true))
-        }
-    }
-}
-
-/// Goes back to the built-in translations: the installed file is deleted
-/// (downloaded per-language extras stay untouched). When it cannot be deleted
-/// nothing changes and the error is returned. Never refused for
-/// [MAX_NEW_BYTES]; a table it builds counts toward it, and restoring again
-/// reuses that table.
-pub fn restore_builtin() -> std::io::Result<()> {
-    let _guard = INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    restore_in(&NEW_BYTES, &installed_dir())
-}
-
-fn restore_in(spent: &AtomicUsize, packs: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(packs.join(FILE_NAME)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => {
-            let tbl = load_installed_counted(packs, builtin().version, spent).unwrap_or_else(builtin);
-            set_current(tbl);
-            Ok(())
-        }
+        Ok(()) => Ok((table_in(packs, base), true)),
     }
 }
 
@@ -1024,7 +743,8 @@ pub fn menu_for(used: &[&str]) -> Vec<Value> {
 /// offered in the console (right to left, while RTL_CONSOLE is off).
 pub fn console_file(code: &str) -> Option<String> {
     let e = Ext::from_code(code)?;
-    let l = current().get(e)?;
+    let t = current();
+    let l = t.get(e)?;
     if l.stage < Stage::Console {
         return None;
     }
@@ -1039,7 +759,8 @@ pub fn console_file(code: &str) -> Option<String> {
 /// back per missing key to English. None when not installed or empty.
 pub fn desktop_file(code: &str) -> Option<String> {
     let e = Ext::from_code(code)?;
-    let l = current().get(e)?;
+    let t = current();
+    let l = t.get(e)?;
     let tr = l.desktop.as_ref()?;
     if tr.is_empty() {
         return None;
@@ -1185,6 +906,13 @@ pub(crate) mod testing {
         pack(&serde_json::from_slice(builtin_json().unwrap()).unwrap())
     }
 
+    /// The same at another version.
+    pub(crate) fn builtin_gz_at(version: u64) -> Vec<u8> {
+        let mut v: Value = serde_json::from_slice(builtin_json().unwrap()).unwrap();
+        v["version"] = version.into();
+        pack(&v)
+    }
+
     /// The test translations, packed, at version (edit changes them first).
     pub(crate) fn gz(version: u64, edit: impl FnOnce(&mut Value)) -> Vec<u8> {
         let mut v = value(version);
@@ -1192,15 +920,26 @@ pub(crate) mod testing {
         pack(&v)
     }
 
+    /// A packed file read as a download, without language packs.
+    pub(crate) fn base(gz: &[u8]) -> LocaleBase {
+        let (loc, issues) = parse(gz).unwrap();
+        LocaleBase { version: loc.version, loc, issues }
+    }
+
+    /// The table of a packed file, without language packs.
+    pub(crate) fn table(gz: &[u8]) -> Arc<LocaleTable> {
+        Arc::new(LocaleTable::of(&base(gz), BTreeMap::new()))
+    }
+
     /// Makes the test translations the table this test's calls read.
-    pub(crate) fn use_table() -> &'static LocaleTable {
+    pub(crate) fn use_table() -> Arc<LocaleTable> {
         use_gz(&gz(builtin().version + 1, |_| {}))
     }
 
     /// Makes a given packed file the table in use (no install).
-    pub(crate) fn use_gz(gz: &[u8]) -> &'static LocaleTable {
-        let t: &'static LocaleTable = Box::leak(Box::new(table(gz).unwrap()));
-        set_current(t);
+    pub(crate) fn use_gz(gz: &[u8]) -> Arc<LocaleTable> {
+        let t = table(gz);
+        set_current(t.clone());
         t
     }
 
@@ -1212,9 +951,9 @@ pub(crate) mod testing {
     /// A table without languages, at the built-in version: what tests read
     /// unless they choose another (the core languages only, as before any
     /// translation).
-    pub(crate) fn empty() -> &'static LocaleTable {
-        static T: OnceLock<&'static LocaleTable> = OnceLock::new();
-        T.get_or_init(|| Box::leak(Box::new(LocaleTable { version: builtin().version, ..LocaleTable::empty() })))
+    pub(crate) fn empty() -> Arc<LocaleTable> {
+        static T: LazyLock<Arc<LocaleTable>> = LazyLock::new(|| Arc::new(LocaleTable { version: builtin().version, ..LocaleTable::empty() }));
+        T.clone()
     }
 
     /// Makes the table without languages the one in use.
@@ -1236,12 +975,6 @@ mod tests {
         let d = std::env::temp_dir().join(format!("bageo-locales-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
         d
-    }
-
-    fn install(count: &AtomicUsize, packs: &Path, gz: &[u8], in_use: u64) -> Result<&'static LocaleTable, Vec<Issue>> {
-        let staged = incoming_path(packs);
-        std::fs::write(&staged, gz).unwrap();
-        install_file_counted(count, packs, &staged, in_use, None)
     }
 
     /// The shipped file's version: a release of bageo-packs (YYYYMMDDNN), no
@@ -1287,7 +1020,7 @@ mod tests {
             assert!(!p.hello.is_empty() && p.stt == e.official(), "{e:?}");
         }
         // Every shipped language's farewells pass their closing examples.
-        let left_out: Vec<&str> = t.langs().filter(|(e, _)| t.phrases(*e).is_some_and(|p| p.farewells.is_empty())).map(|(e, _)| e.code()).collect();
+        let left_out: Vec<&str> = t.langs().filter(|(_, l)| l.ai_farewells.is_none()).map(|(e, _)| e.code()).collect();
         assert!(left_out.is_empty(), "{left_out:?}");
         assert_eq!(t.ai_farewells().len(), t.langs().count());
         testing::use_builtin();
@@ -1341,11 +1074,13 @@ mod tests {
         let e = parse(&future).unwrap_err();
         assert!(e.iter().any(|i| i.detail.contains("later than tomorrow")), "{}", e[0]);
         assert!(parse_from(&future, Origin::Builtin, 0).is_ok());
-        // An installed file is a download: one dated in the future is not used.
-        let dir = tmp();
-        std::fs::write(dir.join(FILE_NAME), &future).unwrap();
-        assert!(load_installed(&dir, builtin().version).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
+        // A data pack download's translations dated in the future are refused too.
+        let mut doc: Value = serde_json::from_slice(builtin_json().unwrap()).unwrap();
+        doc["version"] = 2999010101u64.into();
+        let e = base_from_doc(&doc).err().unwrap();
+        assert!(e.iter().any(|i| i.detail.contains("later than tomorrow")), "{}", e[0]);
+        doc["version"] = (builtin().version + 1).into();
+        assert_eq!(base_from_doc(&doc).unwrap().version, builtin().version + 1);
     }
 
     #[test]
@@ -1401,7 +1136,7 @@ mod tests {
     }
 
     #[test]
-    fn extra_lang_files_install_remove_enforce_600k_version_and_cap() {
+    fn extra_lang_files_install_remove_enforce_600k_and_version() {
         use flate2::{write::GzEncoder, Compression};
         use std::io::Write as _;
 
@@ -1438,14 +1173,12 @@ mod tests {
         let dir = tmp();
         let extras = extras_dir(&dir);
         std::fs::create_dir_all(&extras).unwrap();
-        let count = AtomicUsize::new(0);
 
         // Install v2 for Italian: overlays notify, console & desktop onto call-only builtin.
         let staged = extra_incoming_path(&extras);
         std::fs::write(&staged, pack_extra(2026112102, true)).unwrap();
-        let t = install_extra_lang_counted(&count, &dir, &staged, ext("it"), Some(2026112102)).unwrap();
-        set_current(t);
-        assert!(count.load(Ordering::SeqCst) > 0, "what it keeps counts toward the cap");
+        let t = install_extra_lang_in(&dir, &staged, ext("it"), Some(2026112102), None).unwrap();
+        set_current(t.clone());
         let it_loc = t.get(ext("it")).unwrap();
         assert_eq!(it_loc.stage, Stage::Console);
         assert!(it_loc.downloaded && it_loc.extra_version == 2026112102);
@@ -1462,7 +1195,7 @@ mod tests {
         // Downgrade or same version is refused.
         let staged_old = extra_incoming_path(&extras);
         std::fs::write(&staged_old, pack_extra(2026112101, true)).unwrap();
-        assert!(install_extra_lang_counted(&count, &dir, &staged_old, ext("it"), Some(2026112101)).is_err());
+        assert!(install_extra_lang_in(&dir, &staged_old, ext("it"), Some(2026112101), None).is_err());
         assert!(!staged_old.exists());
 
         // Zip bomb (> 600 KiB unpacked) is refused.
@@ -1473,25 +1206,17 @@ mod tests {
         let bomb_gz = enc.finish().unwrap();
         let staged_bomb = extra_incoming_path(&extras);
         std::fs::write(&staged_bomb, bomb_gz).unwrap();
-        assert!(install_extra_lang_counted(&count, &dir, &staged_bomb, ext("it"), None).is_err());
+        assert!(install_extra_lang_in(&dir, &staged_bomb, ext("it"), None, None).is_err());
 
-        // Removing the only pack goes back to the built-in table (nothing new
-        // kept) and drops Italian back to Stage::Call.
-        let before = count.load(Ordering::SeqCst);
-        let (t2, removed) = remove_extra_lang_counted(&count, &dir, ext("it")).unwrap();
+        // Removing the only pack goes back to the built-in table and drops
+        // Italian back to Stage::Call.
+        let (t2, removed) = remove_extra_lang_in(&dir, ext("it"), None).unwrap();
         assert!(removed);
-        assert_eq!(count.load(Ordering::SeqCst), before);
-        assert!(std::ptr::eq(t2, builtin()));
-        set_current(t2);
+        assert!(Arc::ptr_eq(&t2, &builtin()));
+        set_current(t2.clone());
         assert_eq!(t2.stage(ext("it")), Stage::Call);
         assert!(!t2.get(ext("it")).unwrap().downloaded);
         assert!(desktop_file("it").is_none());
-
-        // Cap enforcement on both install and remove.
-        let full = AtomicUsize::new(MAX_NEW_BYTES);
-        let staged_cap = extra_incoming_path(&extras);
-        std::fs::write(&staged_cap, pack_extra(2026112103, true)).unwrap();
-        assert!(install_extra_lang_counted(&full, &dir, &staged_cap, ext("it"), None).is_err());
 
         testing::use_builtin();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1519,8 +1244,8 @@ mod tests {
         let it = crate::locale::words(Lang::Ext(ext("it")));
         assert_eq!(it.n_incoming, "Avviso");
         assert_eq!(it.n_repeat_body, "Avviso {number} {count}");
-        let all_en = serde_json::to_value(en).unwrap();
-        let all_it = serde_json::to_value(it).unwrap();
+        let all_en = serde_json::to_value(&*en).unwrap();
+        let all_it = serde_json::to_value(&*it).unwrap();
         for k in IT_MISSING {
             assert_eq!(all_it[k], all_en[k], "{k} reads English");
         }
@@ -1529,8 +1254,8 @@ mod tests {
         assert_eq!(ar.n_summary, "إشعار");
         assert_eq!(crate::locale::fill_in(Lang::Ext(ext("ar")), &ar.n_repeat_body, &[("number", "0912"), ("count", "3")]), "إشعار 0912 3");
         // A language at Call only reads English, as before.
-        assert!(std::ptr::eq(crate::locale::words(Lang::Ext(ext("th"))), en));
-        assert!(std::ptr::eq(crate::locale::words(Lang::Ext(ext("fa"))), en));
+        assert!(std::ptr::eq(&*crate::locale::words(Lang::Ext(ext("th"))), &*en));
+        assert!(std::ptr::eq(&*crate::locale::words(Lang::Ext(ext("fa"))), &*en));
     }
 
     #[test]
@@ -1563,22 +1288,22 @@ mod tests {
         for (code, name, hello) in [("it", "Italian", "Pronto?"), ("th", "Thai", "ฮัลโหล"), ("ar", "Arabic", "ألو؟"), ("fa", "Persian", "الو؟")] {
             let l = Lang::Ext(ext(code));
             let p = crate::locale::phrases(l);
-            assert_eq!((p.name_en, p.hello), (name, hello), "{code}");
+            assert_eq!((p.name_en, &*p.hello), (name, hello), "{code}");
             assert_eq!(p.stt, ext(code).official(), "{code}");
             let pack = crate::prompts::pack(l);
             assert!(pack.persona_default.contains(&format!("Speak {name}")), "{code}: {}", pack.persona_default);
             assert!(!pack.persona_default.contains("Speak English"), "{code}");
             assert!(pack.kick_open_persona.contains(hello), "{code}: {}", pack.kick_open_persona);
-            assert!(pack.hello_loop_note.contains(p.im_here), "{code}: {}", pack.hello_loop_note);
+            assert!(pack.hello_loop_note.contains(&*p.im_here), "{code}: {}", pack.hello_loop_note);
             assert!(!pack.hello_loop_note.contains("I'm here, I can hear you"), "{code}");
-            assert!(pack.legacy_persona_default.contains(p.no_wait), "{code}");
+            assert!(pack.legacy_persona_default.contains(&*p.no_wait), "{code}");
             assert!(!pack.legacy_persona_default.contains("台灣"), "{code}");
-            assert!(std::ptr::eq(pack, crate::prompts::pack(l)), "built once per table");
+            assert!(Arc::ptr_eq(&pack, &crate::prompts::pack(l)), "built once per snapshot");
         }
         // A language at no stage, or one not in the file: English, no panic.
         for code in ["ru", "tr", "sw"] {
             let l = Lang::Ext(ext(code));
-            assert!(std::ptr::eq(crate::prompts::pack(l), crate::prompts::pack(Lang::En)), "{code}");
+            assert!(Arc::ptr_eq(&crate::prompts::pack(l), &crate::prompts::pack(Lang::En)), "{code}");
             assert_eq!(crate::locale::phrases(l).hello, "Hello?");
         }
     }
@@ -1588,66 +1313,15 @@ mod tests {
         let v0 = builtin().version;
         use_table();
         let it = Lang::Ext(ext("it"));
+        let call = crate::call_snap::for_this_call();
         let before = crate::prompts::pack(it);
         assert!(before.kick_open_persona.contains("Pronto?"));
-        let dir = tmp();
-        let count = AtomicUsize::new(0);
-        let newer = gz(v0 + 2, |v| v["langs"]["it"]["speech"]["hello"] = "Pronto, chi parla?".into());
-        set_current(install(&count, &dir, &newer, current().version).unwrap());
+        use_gz(&gz(v0 + 2, |v| v["langs"]["it"]["speech"]["hello"] = "Pronto, chi parla?".into()));
         let after = crate::prompts::pack(it);
         assert!(after.kick_open_persona.contains("Pronto, chi parla?"), "{}", after.kick_open_persona);
         assert!(!before.kick_open_persona.contains("chi parla"), "a call going keeps its prompts");
+        crate::call_snap::sync_scope(call, || assert!(Arc::ptr_eq(&crate::prompts::pack(it), &before), "the call's own prompts"));
         assert_eq!(crate::locale::phrases(it).hello, "Pronto, chi parla?");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn install_checks_counts_and_reads_back_at_start() {
-        let v0 = builtin().version;
-        let dir = tmp();
-        let count = AtomicUsize::new(0);
-        let t = install(&count, &dir, &gz(v0 + 1, |_| {}), v0).unwrap();
-        assert_eq!(t.version, v0 + 1);
-        assert!(dir.join(FILE_NAME).is_file());
-        // Not newer: refused, nothing left behind.
-        assert!(install(&count, &dir, &gz(v0 + 1, |_| {}), t.version).is_err());
-        assert!(!has_incoming(&dir));
-        // Read back at start-up; an unfinished download is cleared; the local
-        // data pack's own downloads are left to it.
-        let stray = dir.join(".incoming-locales-1-2.json.gz");
-        let other = dir.join(".incoming-1-2.json");
-        std::fs::write(&stray, b"x").unwrap();
-        std::fs::write(&other, b"x").unwrap();
-        assert_eq!(load_installed(&dir, v0).map(|t| t.version), Some(v0 + 1));
-        assert!(!stray.exists() && other.exists());
-        assert!(load_installed(&dir, v0 + 1).is_none(), "not newer than the built-in");
-        // Broken on disk: not used.
-        std::fs::write(dir.join(FILE_NAME), b"not gzip").unwrap();
-        assert!(load_installed(&dir, v0).is_none());
-        // The cap.
-        let full = AtomicUsize::new(MAX_NEW_BYTES);
-        let Err(e) = install(&full, &dir, &gz(v0 + 3, |_| {}), v0) else { panic!("installed past the cap") };
-        assert!(e[0].detail.contains("restart Bageo"), "{}", e[0]);
-        assert!(!has_incoming(&dir));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn restore_goes_back_and_a_file_that_cannot_be_deleted_fails() {
-        let v0 = builtin().version;
-        let dir = tmp();
-        let count = AtomicUsize::new(0);
-        set_current(install(&count, &dir, &gz(v0 + 1, |_| {}), v0).unwrap());
-        let file = dir.join(FILE_NAME);
-        std::fs::remove_file(&file).unwrap();
-        std::fs::create_dir(&file).unwrap();
-        assert!(restore_in(&count, &dir).is_err());
-        assert_eq!(current().version, v0 + 1, "still the installed one");
-        std::fs::remove_dir(&file).unwrap();
-        restore_in(&count, &dir).unwrap();
-        assert!(builtin_in_use());
-        restore_in(&count, &dir).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A language pack (lang-<code>.json.gz) at version: every notification
@@ -1674,10 +1348,10 @@ mod tests {
     }
 
     /// More packs than the old cap of 8 per run install and remove one after
-    /// another; each step keeps about one language at most, and doing it all
-    /// again keeps nothing new.
+    /// another, twice, with no restart; each table replaced is freed once
+    /// nothing holds it, so nothing piles up.
     #[test]
-    fn a_dozen_language_packs_install_and_remove_in_one_run_and_again_keep_nothing_new() {
+    fn a_dozen_language_packs_install_and_remove_in_one_run_and_old_tables_are_freed() {
         const LANGS: [(&str, &str); 12] = [
             ("it", "Tutto bene"),
             ("th", "เรียบร้อยดี"),
@@ -1695,20 +1369,19 @@ mod tests {
         let dir = tmp();
         let extras = extras_dir(&dir);
         std::fs::create_dir_all(&extras).unwrap();
-        let run = |count: &AtomicUsize| -> Vec<usize> {
-            let mut steps = Vec::new();
+        let mut replaced: Vec<std::sync::Weak<LocaleTable>> = Vec::new();
+        let mut run = || {
             for (i, (code, word)) in LANGS.iter().enumerate() {
                 let e = ext(code);
                 let staged = extra_incoming_path(&extras);
                 std::fs::write(&staged, lang_pack(code, 2026112201, word)).unwrap();
-                let before = count.load(Ordering::SeqCst);
-                let t = install_extra_lang_counted(count, &dir, &staged, e, Some(2026112201)).unwrap();
-                steps.push(count.load(Ordering::SeqCst) - before);
-                set_current(t);
+                replaced.push(Arc::downgrade(&current()));
+                let t = install_extra_lang_in(&dir, &staged, e, Some(2026112201), None).unwrap();
+                set_current(t.clone());
                 let l = t.get(e).unwrap();
                 assert!(l.downloaded && l.extra_version == 2026112201, "{code}");
                 assert!(t.stage(e) >= Stage::Notify, "{code}: {:?}", t.stage(e));
-                assert_eq!(t.phrases(e).map(|p| p.hello), builtin().phrases(e).map(|p| p.hello), "{code}: built-in call speech stays");
+                assert_eq!(t.phrases(e).map(|p| p.hello.clone()), builtin().phrases(e).map(|p| p.hello.clone()), "{code}: built-in call speech stays");
                 let df: Value = serde_json::from_str(&desktop_file(code).unwrap()).unwrap();
                 assert_eq!(df["strings"]["h_ok"], *word);
                 assert_eq!(df["strings"]["quit"], "Quit", "{code}: missing keys read English");
@@ -1716,69 +1389,55 @@ mod tests {
             }
             for (code, _) in LANGS {
                 let e = ext(code);
-                let before = count.load(Ordering::SeqCst);
-                let (t, removed) = remove_extra_lang_counted(count, &dir, e).unwrap();
+                replaced.push(Arc::downgrade(&current()));
+                let (t, removed) = remove_extra_lang_in(&dir, e, None).unwrap();
                 assert!(removed, "{code}");
-                steps.push(count.load(Ordering::SeqCst) - before);
-                set_current(t);
+                set_current(t.clone());
                 assert!(!t.get(e).unwrap().downloaded, "{code}");
                 assert_eq!(t.stage(e), builtin().stage(e), "{code}");
                 assert!(t.words(e).is_none(), "{code}: notifications read English again");
                 assert!(desktop_file(code).is_none(), "{code}");
             }
             assert!(builtin_in_use(), "all removed: the built-in table itself");
-            steps
         };
-        let first = AtomicUsize::new(0);
-        let steps = run(&first);
-        let (installs, removals) = steps.split_at(LANGS.len());
-        let least = *installs.iter().min().unwrap();
-        let most = *installs.iter().max().unwrap();
-        // One language each, not every language installed so far again.
-        assert!(least > 0 && most < least * 4, "{installs:?}");
-        assert!(removals.iter().all(|s| *s < least), "a removal keeps an index only: {removals:?}");
-        let again = AtomicUsize::new(0);
-        run(&again);
-        assert_eq!(again.load(Ordering::SeqCst), 0, "the same packs again reuse what was kept");
+        run();
+        run();
+        assert_eq!(replaced.len(), 4 * LANGS.len());
+        let alive: Vec<usize> = replaced.iter().enumerate().filter(|(_, w)| w.upgrade().is_some_and(|t| !Arc::ptr_eq(&t, &builtin()))).map(|(i, _)| i).collect();
+        assert!(alive.is_empty(), "replaced tables still held: {alive:?}");
         testing::use_builtin();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The language packs are laid over a download's translations and stay
+    /// when it goes; the built-in translations come back with them.
     #[test]
-    fn restoring_again_and_again_reuses_the_table_it_built() {
+    fn language_packs_stay_over_a_download_and_after_it() {
         let v0 = builtin().version;
         let dir = tmp();
         let extras = extras_dir(&dir);
         std::fs::create_dir_all(&extras).unwrap();
-        let count = AtomicUsize::new(0);
-        set_current(install(&count, &dir, &gz(v0 + 1, |_| {}), v0).unwrap());
+        let download = testing::base(&testing::builtin_gz_at(v0 + 1));
         for (code, word) in [("it", "Va bene così"), ("th", "ตกลงครับ"), ("ar", "حسناً")] {
             let staged = extra_incoming_path(&extras);
             std::fs::write(&staged, lang_pack(code, 2026112202, word)).unwrap();
-            set_current(install_extra_lang_counted(&count, &dir, &staged, ext(code), None).unwrap());
+            set_current(install_extra_lang_in(&dir, &staged, ext(code), None, Some(&download)).unwrap());
         }
         assert_eq!(current().version, v0 + 1);
-        let spent = AtomicUsize::new(0);
-        restore_in(&spent, &dir).unwrap();
+        // The download goes: the built-in translations with the packs.
+        set_current(table_in(&dir, None));
         let back = current();
         assert_eq!(back.version, v0);
         for (code, word) in [("it", "Va bene così"), ("th", "ตกลงครับ"), ("ar", "حسناً")] {
             let e = ext(code);
             assert!(back.get(e).unwrap().downloaded, "{code}: the pack stays");
-            assert_eq!(back.phrases(e).map(|p| p.hello), builtin().phrases(e).map(|p| p.hello), "{code}: built-in call speech");
+            assert_eq!(back.phrases(e).map(|p| p.hello.clone()), builtin().phrases(e).map(|p| p.hello.clone()), "{code}: built-in call speech");
             let df: Value = serde_json::from_str(&desktop_file(code).unwrap()).unwrap();
             assert_eq!(df["strings"]["h_ok"], word);
         }
-        let kept = spent.load(Ordering::SeqCst);
-        for _ in 0..5 {
-            restore_in(&spent, &dir).unwrap();
-            assert!(std::ptr::eq(current(), back), "the same table again");
-        }
-        assert_eq!(spent.load(Ordering::SeqCst), kept, "restoring again keeps nothing new");
         for code in ["it", "th", "ar"] {
-            set_current(remove_extra_lang_counted(&spent, &dir, ext(code)).unwrap().0);
+            set_current(remove_extra_lang_in(&dir, ext(code), None).unwrap().0);
         }
-        restore_in(&spent, &dir).unwrap();
         assert!(builtin_in_use());
         testing::use_builtin();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1875,10 +1534,11 @@ mod tests {
     fn the_translations_of_the_data_pack_merge_with_language_packs_as_the_file_did() {
         let file = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("data/packs").join(FILE_NAME)).unwrap();
         let (old_loc, old_dropped) = parse_from(&file, Origin::Builtin, 0).unwrap_or_else(|i| panic!("{}", i[0]));
-        let (new_loc, new_dropped) = parse_builtin().unwrap_or_else(|i| panic!("{}", i[0]));
-        assert_eq!(old_loc, new_loc);
+        let new_base = builtin_base().expect("the built-in translations read");
+        assert_eq!(old_loc, new_base.loc);
         let shown = |d: &[Issue]| d.iter().map(|i| i.to_string()).collect::<Vec<_>>();
-        assert_eq!(shown(&old_dropped), shown(&new_dropped));
+        assert_eq!(shown(&old_dropped), shown(&new_base.issues));
+        let old_base = LocaleBase { version: old_loc.version, loc: old_loc, issues: old_dropped };
         // Half the languages get a language pack (a quarter of all of them
         // reviewed by a native speaker); the rest stay call-only.
         let dir = tmp();
@@ -1892,10 +1552,9 @@ mod tests {
                 packed += 1;
             }
         }
-        let spent = AtomicUsize::new(0);
         let read = load_extra_langs(&extras);
-        let old = LocaleTable::from_base_and_extras(old_loc, &old_dropped, read.clone(), &spent);
-        let new = LocaleTable::from_base_and_extras(new_loc, &new_dropped, read, &spent);
+        let old = LocaleTable::of(&old_base, read.clone());
+        let new = LocaleTable::of(new_base, read);
         assert_eq!(new.langs().count(), 70);
         assert_eq!(new.langs().filter(|(_, l)| l.downloaded).count(), packed);
         assert!(new.langs().any(|(_, l)| l.stage == Stage::Console) && new.langs().any(|(_, l)| l.stage == Stage::Call));
@@ -1908,7 +1567,6 @@ mod tests {
         }
         assert_eq!(old.version, new.version);
         assert_eq!(old.ai_farewells, new.ai_farewells);
-        assert!(std::ptr::eq(old.closing, new.closing), "the same closing words");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1921,7 +1579,7 @@ mod tests {
         std::fs::create_dir_all(&extras).unwrap();
         let names = builtin().get(it).unwrap().names.clone();
         let call = crate::call_snap::for_this_call();
-        assert_eq!(call.locales.table.stage(it), Stage::Call);
+        assert_eq!(call.locales.stage(it), Stage::Call);
         let staged = extra_incoming_path(&extras);
         std::fs::write(&staged, pack_of_lang(it, &names, "ai_checked", 2026120301, true)).unwrap();
         assert_eq!(install_extra_lang(&staged, it, Some(2026120301)).unwrap(), 2026120301);
@@ -1930,7 +1588,7 @@ mod tests {
         let installed = crate::call_snap::for_this_call();
         assert!(installed.generation > call.generation);
 
-        restore_builtin().unwrap();
+        crate::update_pack::restore(&installed_dir()).unwrap();
         assert_eq!(current().stage(it), Stage::Console, "a restore keeps the language packs");
         assert!(!builtin_in_use());
 

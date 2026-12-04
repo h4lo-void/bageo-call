@@ -419,17 +419,17 @@ async fn tls_upgrade(stream: TcpStream, host: &str) -> Result<tokio_rustls::clie
 /// Gmail address or app password not set, in the language the owner reads
 /// (`notify_language`; also what a task follow-up shows). Never include
 /// credential values in an error.
-pub fn gmail_missing_cred_msg() -> &'static str {
-    &texts().f_gmail_missing
+pub fn gmail_missing_cred_msg() -> String {
+    texts().f_gmail_missing.clone()
 }
 
-fn texts() -> &'static locale::Words {
+fn texts() -> locale::Held<locale::Words> {
     owner_texts(&locale::active())
 }
 
 /// What the owner reads: the language of `notify_language`, which is the AI's
 /// own unless set apart.
-fn owner_texts(active: &locale::Active) -> &'static locale::Words {
+fn owner_texts(active: &locale::Active) -> crate::locale::Held<crate::locale::Words> {
     locale::words(active.notify_lang)
 }
 

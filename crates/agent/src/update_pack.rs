@@ -1,0 +1,545 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
+// SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
+
+//! The data pack download (bageo-update.vpk, cretula's frozen format): full
+//! copies of the tables Bageo takes without a new program — the region data,
+//! the call wording of the other languages, the scam database and the
+//! changed prompt texts — built by bageo-packs with the same builder as the
+//! built-in pack (`packs build-update-vpk`). Word lists and OpenCC tables are
+//! never in it.
+//!
+//! - [read] checks a download in this order: [Frozen::open] with every record
+//!   checked, [Frozen::selftest], the tables and rows it must have (and none
+//!   of the built-in pack's own: `words`, `opencc`), the data versions of its
+//!   table `versions` and the same versions inside its parts, then every part
+//!   read the way Bageo uses it (the region and translation checks, the scam
+//!   database's own reading, each prompt text against the built-in one). A
+//!   part whose version is not newer than the built-in one is checked but not
+//!   kept: the built-in data stays in use for it.
+//! - [install] (after "Check for updates" downloaded and hashed it, see
+//!   [crate::pack_update]) refuses a download that would take any part back
+//!   to an older version than the one in use, and one with nothing newer;
+//!   then renames it into the packs folder, reads the file back and compares
+//!   its SHA-256 with the index's, and only then publishes it
+//!   ([crate::call_snap::publish]): the next call reads it, a call going on
+//!   keeps its own. Any failure leaves the file and the data in use as they
+//!   were.
+//! - At start-up ([load_at_start]) the installed file is read and checked
+//!   once more; its parts newer than the built-in data are used.
+//! - The files 2.4 downloaded ([LEGACY_FILES]) are never read; "Restore"
+//!   ([restore]) deletes them with the download. The language packs
+//!   (extras/) stay.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use bageo_packs::{rule, Issue};
+use cretula::frozen::pack::{Frozen, OpenCheck, ValueRef};
+use sha2::{Digest, Sha256};
+
+use crate::call_snap::{self, CallSnap};
+use crate::locales_store::LocaleBase;
+use crate::packs_store::{self, Table};
+use crate::prompt_book::Overrides;
+use crate::scam_db::InstalledScams;
+
+/// The data versions of the four kinds of data.
+pub(crate) use bageo_packs::VpkVersions as Versions;
+
+/// The installed download's file name, in {CALLS_DATA_DIR}/packs/.
+pub(crate) const FILE_NAME: &str = bageo_packs::UPDATE_VPK_FILE;
+/// The files Bageo 2.4 downloaded into the packs folder. Never read; deleted
+/// by "Restore".
+pub(crate) const LEGACY_FILES: [&str; 4] = ["bageo-pack.json", "bageo-locales.json.gz", "bageo-scams.json.gz", "bageo-prompts.json.gz"];
+/// A download may not be larger than this.
+pub(crate) const MAX_BYTES: u64 = bageo_packs::MAX_UPDATE_VPK_BYTES;
+
+/// Unfinished downloads (this one's, and 2.4's: `.incoming-…`), cleared at start-up.
+const INCOMING_PREFIX: &str = ".incoming-";
+const VPK_INCOMING_PREFIX: &str = ".incoming-vpk-";
+const VPK_INCOMING_SUFFIX: &str = ".vpk";
+/// The installed file while a new one is put in its place.
+const PREVIOUS_PREFIX: &str = ".previous-";
+
+// The tables `bageo_packs::vpk::update` writes (the program does not compile it).
+const VERSIONS_TABLE: &str = "versions";
+const HEADS_TABLE: &str = "heads";
+const PROMPTS_TABLE: &str = "prompts";
+const SCAM_INFO_TABLE: &str = "scam_info";
+/// Tables a download must have, with the rows each must have.
+const REQUIRED: [(&str, &[&str]); 7] = [
+    (VERSIONS_TABLE, &["packs", "locales", "scams", "prompts"]),
+    (HEADS_TABLE, &[crate::pack_docs::REGION_PACK, crate::pack_docs::LOCALES]),
+    ("regions", &[]),
+    ("call_locale", &[]),
+    (SCAM_INFO_TABLE, &["bundle", "db"]),
+    ("scam_typologies", &[]),
+    ("scam_keywords", &[]),
+];
+/// Tables of the built-in pack only: they change with the code that reads them.
+const BUILTIN_ONLY: [&str; 2] = ["words", "opencc"];
+
+const ISSUE_FILE: &str = FILE_NAME;
+
+fn issue(rule: &'static str, detail: impl Into<String>) -> Vec<Issue> {
+    vec![Issue::new(ISSUE_FILE, "", rule, detail)]
+}
+
+/// A download read and checked: its versions, and each part newer than the
+/// built-in data (None: the built-in part stays in use).
+pub(crate) struct Update {
+    pub(crate) versions: Versions,
+    pub(crate) sha256: String,
+    pub(crate) regions: Option<Arc<Table>>,
+    pub(crate) locales: Option<Arc<LocaleBase>>,
+    pub(crate) scams: Option<Arc<InstalledScams>>,
+    pub(crate) prompts: Option<Arc<Overrides>>,
+}
+
+/// The versions of the data built into the program.
+pub(crate) fn builtin_versions() -> Versions {
+    Versions {
+        packs: packs_store::builtin().version,
+        locales: crate::locales_store::builtin_version(),
+        scams: crate::scam_db::builtin_scams().version,
+        prompts: crate::prompt_book::BUILTIN_VERSION,
+    }
+}
+
+/// The versions of the data `snap` reads.
+pub(crate) fn versions_of(snap: &CallSnap) -> Versions {
+    let b = builtin_versions();
+    let u = snap.update.as_deref();
+    Versions {
+        packs: snap.regions.version,
+        locales: u.and_then(|u| u.locales.as_ref()).map_or(b.locales, |l| l.version),
+        scams: snap.scams.version(),
+        prompts: snap.prompts.version().unwrap_or(b.prompts),
+    }
+}
+
+/// The versions of the data the next call reads.
+pub(crate) fn versions_in_use() -> Versions {
+    versions_of(&call_snap::for_this_call())
+}
+
+/// An integer field of a row.
+fn int(pack: &Frozen, table: &str, id: &str, field: &str) -> Result<u64, String> {
+    match pack.get(table, id) {
+        Ok(Some(row)) => match row.field(field) {
+            Ok(Some(ValueRef::Int(i))) if i > 0 => Ok(i as u64),
+            _ => Err(format!("{table}/{id}: no {field}")),
+        },
+        Ok(None) => Err(format!("{table}: no row {id}")),
+        Err(e) => Err(format!("{table}/{id}: {e}")),
+    }
+}
+
+/// The tables and rows a download must have, and none of the built-in pack's own.
+fn required_keys(pack: &Frozen) -> Result<(), String> {
+    for t in BUILTIN_ONLY {
+        if pack.table(t).is_some() {
+            return Err(format!("table {t} is only in the built-in pack"));
+        }
+    }
+    for (table, rows) in REQUIRED {
+        let t = pack.table(table).ok_or_else(|| format!("no table {table}"))?;
+        if t.is_empty() {
+            return Err(format!("table {table} is empty"));
+        }
+        for id in rows {
+            if !matches!(pack.get(table, id), Ok(Some(_))) {
+                return Err(format!("table {table}: no row {id}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The versions of table `versions`, each a data version no later than
+/// tomorrow ([bageo_packs::util::data_version]): one past that would make
+/// every later release look older.
+fn versions_in(pack: &Frozen) -> Result<Versions, String> {
+    let v = Versions {
+        packs: int(pack, VERSIONS_TABLE, "packs", "version")?,
+        locales: int(pack, VERSIONS_TABLE, "locales", "version")?,
+        scams: int(pack, VERSIONS_TABLE, "scams", "version")?,
+        prompts: int(pack, VERSIONS_TABLE, "prompts", "version")?,
+    };
+    let now = bageo_packs::util::now_days();
+    for (name, n) in v.named() {
+        bageo_packs::util::data_version(n, now).map_err(|e| format!("{VERSIONS_TABLE}/{name}: {e}"))?;
+    }
+    Ok(v)
+}
+
+/// The `version` field of document `name`'s head.
+fn doc_version(doc: &serde_json::Value, name: &str) -> Result<u64, String> {
+    doc.get("version").and_then(serde_json::Value::as_u64).ok_or_else(|| format!("{name}: no version"))
+}
+
+/// Reads and checks a download ([module docs](self)).
+pub(crate) fn read(bytes: Vec<u8>) -> Result<Update, Vec<Issue>> {
+    let bad = |e: String| issue(rule::FORMAT, e);
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(issue(rule::LENGTH, format!("{} bytes, the limit is {MAX_BYTES}", bytes.len())));
+    }
+    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let pack = Frozen::open(Arc::from(bytes), OpenCheck::Full).map_err(|e| bad(format!("does not open: {e}")))?;
+    pack.selftest().map_err(|e| bad(format!("self-test: {e}")))?;
+    required_keys(&pack).map_err(bad)?;
+    let versions = versions_in(&pack).map_err(bad)?;
+    let builtin = builtin_versions();
+
+    let region_doc = crate::pack_docs::doc(&pack, crate::pack_docs::REGION_PACK, bageo_packs::MAX_BUNDLE_BYTES).map_err(bad)?;
+    if doc_version(&region_doc, "regions").map_err(bad)? != versions.packs {
+        return Err(bad("the region data's version is not the one in table versions".into()));
+    }
+    let regions = packs_store::table_from_doc(region_doc)?;
+
+    let locales_doc = crate::pack_docs::doc(&pack, crate::pack_docs::LOCALES, bageo_packs::locales::MAX_LOCALES_BYTES).map_err(bad)?;
+    if doc_version(&locales_doc, "call wording").map_err(bad)? != versions.locales {
+        return Err(bad("the call wording's version is not the one in table versions".into()));
+    }
+    let locales = crate::locales_store::base_from_doc(&locales_doc)?;
+
+    let scams = crate::scam_db::scams_from_pack(&pack)?;
+    if scams.version != versions.scams {
+        return Err(bad("the scam database's version is not the one in table versions".into()));
+    }
+
+    let prompts = crate::prompt_book::overrides_from_pack(&pack, PROMPTS_TABLE, versions.prompts)?;
+
+    Ok(Update {
+        versions,
+        sha256,
+        regions: (versions.packs > builtin.packs).then(|| Arc::new(regions)),
+        locales: (versions.locales > builtin.locales).then(|| Arc::new(locales)),
+        scams: (versions.scams > builtin.scams).then(|| Arc::new(scams)),
+        prompts: (versions.prompts > builtin.prompts).then(|| Arc::new(prompts)),
+    })
+}
+
+/// The packs folder ({CALLS_DATA_DIR}/packs).
+pub(crate) fn packs_dir() -> PathBuf {
+    packs_store::installed_dir()
+}
+
+/// A new name for a download in the packs folder; start-up clears the ones
+/// Bageo did not finish.
+pub(crate) fn incoming_path(packs: &Path) -> PathBuf {
+    packs.join(format!("{VPK_INCOMING_PREFIX}{}-{}{VPK_INCOMING_SUFFIX}", std::process::id(), uuid::Uuid::new_v4().simple()))
+}
+
+/// A download is still in the packs folder (tests).
+#[cfg(test)]
+pub(crate) fn has_incoming(packs: &Path) -> bool {
+    std::fs::read_dir(packs).is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with(INCOMING_PREFIX)))
+}
+
+/// The parts of a snapshot for a download (None: the built-in data), made
+/// before they are published.
+pub(crate) struct Parts {
+    update: Option<Arc<Update>>,
+    regions: Arc<Table>,
+    locales: Arc<crate::locales_store::LocaleTable>,
+    scams: Arc<InstalledScams>,
+    prompts: Arc<Overrides>,
+}
+
+impl Parts {
+    /// Each part from the download when it has a newer one, else the
+    /// built-in one; the translations with the language packs installed laid
+    /// over them.
+    pub(crate) fn of(update: Option<Arc<Update>>) -> Self {
+        let u = update.as_deref();
+        Parts {
+            regions: u.and_then(|u| u.regions.clone()).unwrap_or_else(packs_store::builtin),
+            locales: crate::locales_store::table_for(u.and_then(|u| u.locales.as_deref())),
+            scams: u.and_then(|u| u.scams.clone()).unwrap_or_else(crate::scam_db::builtin_scams),
+            prompts: u.and_then(|u| u.prompts.clone()).unwrap_or_default(),
+            update,
+        }
+    }
+
+    /// Into `s`; the scam database with the owner's words of `s` read against it.
+    pub(crate) fn put(self, s: &mut CallSnap) {
+        s.update = self.update;
+        s.regions = self.regions;
+        s.locales = self.locales;
+        s.scams = Arc::new(s.scams.with_official(self.scams));
+        s.prompts = self.prompts;
+    }
+}
+
+/// Puts `update` into `s` ([Parts::of]).
+pub(crate) fn put(s: &mut CallSnap, update: Option<Arc<Update>>) {
+    Parts::of(update).put(s);
+}
+
+/// Clears unfinished downloads and puts back an installed file a crash left
+/// set aside.
+fn tidy(packs: &Path) {
+    let Ok(entries) = std::fs::read_dir(packs) else { return };
+    let mut previous = Vec::new();
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with(INCOMING_PREFIX) {
+            let _ = std::fs::remove_file(e.path());
+        } else if name.starts_with(PREVIOUS_PREFIX) {
+            previous.push(e.path());
+        }
+    }
+    let file = packs.join(FILE_NAME);
+    for p in previous {
+        if !file.exists() {
+            let _ = std::fs::rename(&p, &file);
+        } else {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
+/// The installed download in `packs` when it reads and checks out, else None
+/// (the built-in data). Unfinished downloads are cleared first.
+pub(crate) fn load_from(packs: &Path) -> Option<Arc<Update>> {
+    tidy(packs);
+    let path = packs.join(FILE_NAME);
+    let meta = std::fs::metadata(&path).ok()?;
+    if meta.len() > MAX_BYTES {
+        tracing::warn!("installed data pack too large ({} bytes); using the built-in data", meta.len());
+        return None;
+    }
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::warn!("installed data pack unreadable ({e}); using the built-in data");
+            return None;
+        }
+    };
+    match read(bytes) {
+        Ok(u) => {
+            let v = u.versions;
+            tracing::info!(
+                "data pack download in use: regions {} locales {} scams {} prompts {} (newer than built-in: {} {} {} {})",
+                v.packs,
+                v.locales,
+                v.scams,
+                v.prompts,
+                u.regions.is_some(),
+                u.locales.is_some(),
+                u.scams.is_some(),
+                u.prompts.is_some()
+            );
+            Some(Arc::new(u))
+        }
+        Err(issues) => {
+            tracing::warn!("installed data pack rejected ({}); using the built-in data", issues.first().map(|i| i.to_string()).unwrap_or_default());
+            None
+        }
+    }
+}
+
+/// The download the program starts with ([load_from] of the packs folder).
+/// Unit tests start with the built-in data.
+pub(crate) fn load_at_start() -> Option<Arc<Update>> {
+    if cfg!(test) {
+        return None;
+    }
+    load_from(&packs_dir())
+}
+
+/// Why an install did not happen.
+#[derive(Debug)]
+pub(crate) enum Refused {
+    /// Nothing in it is newer than the data in use.
+    NotNewer,
+    /// It does not read, does not check out, or would take a part back.
+    Bad(String),
+    /// It could not be put on this computer's disk.
+    Io(String),
+}
+
+/// What `want` (the index's entry) says, against the versions in use: a part
+/// older than the one in use is refused, nothing newer is up to date.
+pub(crate) fn compare(new: Versions, in_use: Versions) -> Result<(), Refused> {
+    for ((name, n), (_, u)) in new.named().into_iter().zip(in_use.named()) {
+        if n < u {
+            return Err(Refused::Bad(format!("{name} {n} is older than the one in use ({u})")));
+        }
+    }
+    if new.named().into_iter().zip(in_use.named()).all(|((_, n), (_, u))| n == u) {
+        return Err(Refused::NotNewer);
+    }
+    Ok(())
+}
+
+/// Installs a download already written to `staged` in `packs` ([incoming_path]),
+/// as the index named it (`versions`, `sha256`): checked in full, renamed into
+/// place, read back, published ([module docs](self)). The staged file never
+/// stays behind; on any failure the installed file and the data in use stay.
+pub(crate) fn install(packs: &Path, staged: &Path, versions: Versions, sha256: &str) -> Result<Versions, Refused> {
+    let _held = call_snap::data_lock();
+    let res = install_held(packs, staged, versions, sha256);
+    let _ = std::fs::remove_file(staged);
+    res
+}
+
+fn install_held(packs: &Path, staged: &Path, versions: Versions, sha256: &str) -> Result<Versions, Refused> {
+    let first = |i: Vec<Issue>| Refused::Bad(i.first().map(|i| i.to_string()).unwrap_or_default());
+    let bytes = std::fs::read(staged).map_err(|e| Refused::Io(format!("cannot read the download: {e}")))?;
+    if format!("{:x}", Sha256::digest(&bytes)) != sha256 {
+        return Err(Refused::Bad("the checksum is not the one in the index".into()));
+    }
+    let update = read(bytes).map_err(first)?;
+    if update.versions != versions {
+        return Err(Refused::Bad("its versions are not the ones in the index".into()));
+    }
+    compare(update.versions, versions_in_use())?;
+    let parts = Parts::of(Some(Arc::new(update)));
+    put_on_disk(packs, staged, sha256)?;
+    call_snap::publish(|s| parts.put(s));
+    Ok(versions)
+}
+
+/// Renames `staged` over the installed file, reads it back and checks its
+/// SHA-256; on any failure the file installed before is put back.
+fn put_on_disk(packs: &Path, staged: &Path, sha256: &str) -> Result<(), Refused> {
+    let file = packs.join(FILE_NAME);
+    let previous = packs.join(format!("{PREVIOUS_PREFIX}{}-{}.vpk", std::process::id(), uuid::Uuid::new_v4().simple()));
+    let had = match std::fs::rename(&file, &previous) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(Refused::Io(format!("cannot set the installed pack aside: {e}"))),
+    };
+    let put_back = |why: String| {
+        let _ = std::fs::remove_file(&file);
+        if had {
+            let _ = std::fs::rename(&previous, &file);
+        }
+        Refused::Io(why)
+    };
+    if let Err(e) = std::fs::rename(staged, &file) {
+        return Err(put_back(format!("cannot install the pack: {e}")));
+    }
+    match std::fs::read(&file) {
+        Ok(b) if format!("{:x}", Sha256::digest(&b)) == sha256 => {}
+        Ok(_) => return Err(put_back("the pack read back from the disk is not the one downloaded".into())),
+        Err(e) => return Err(put_back(format!("cannot read the pack back: {e}"))),
+    }
+    if had {
+        let _ = std::fs::remove_file(&previous);
+    }
+    Ok(())
+}
+
+/// Goes back to the built-in data: the download and the files 2.4 downloaded
+/// are deleted, the language packs stay. When the download cannot be deleted
+/// nothing changes; the error is returned (also when only a 2.4 file could
+/// not be deleted: the built-in data is in use then all the same).
+pub(crate) fn restore(packs: &Path) -> std::io::Result<()> {
+    let _held = call_snap::data_lock();
+    let gone = |r: std::io::Result<()>| match r {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    gone(std::fs::remove_file(packs.join(FILE_NAME)))?;
+    let mut legacy = Ok(());
+    for f in LEGACY_FILES {
+        if let Err(e) = gone(std::fs::remove_file(packs.join(f))) {
+            legacy = Err(e);
+        }
+    }
+    let parts = Parts::of(None);
+    call_snap::publish(|s| parts.put(s));
+    legacy
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    //! Downloads for the tests, built by bageo-packs' builder from the
+    //! built-in data with changes.
+    use super::*;
+    use bageo_packs::prompts::{PromptText, PromptsPack};
+    use bageo_packs::vpk;
+    use serde_json::Value;
+
+    /// What a test download is made of: the built-in data's files as JSON.
+    pub(crate) struct Parts {
+        pub(crate) regions: Value,
+        pub(crate) locales: Value,
+        pub(crate) scams: bageo_packs::ScamBundle,
+        pub(crate) prompts: PromptsPack,
+    }
+
+    impl Parts {
+        /// The built-in data, each part at `versions`.
+        pub(crate) fn builtin_at(v: Versions) -> Self {
+            let pack = crate::core_pack::builtin();
+            let mut regions = crate::pack_docs::doc(pack, crate::pack_docs::REGION_PACK, bageo_packs::MAX_BUNDLE_BYTES).unwrap();
+            regions["version"] = v.packs.into();
+            let mut locales = crate::pack_docs::doc(pack, crate::pack_docs::LOCALES, bageo_packs::locales::MAX_LOCALES_BYTES).unwrap();
+            locales["version"] = v.locales.into();
+            let mut scams = crate::scam_db::builtin_bundle_for_test();
+            scams.version = v.scams;
+            scams.db["version"] = v.scams.into();
+            let prompts = PromptsPack {
+                format: bageo_packs::PROMPTS_FORMAT,
+                version: v.prompts,
+                built_at: "2026-12-04T00:00:00Z".into(),
+                source_commit: "0123456789abcdef0123456789abcdef01234567".into(),
+                langs: Default::default(),
+            };
+            Parts { regions, locales, scams, prompts }
+        }
+
+        /// A changed prompt text.
+        pub(crate) fn text(mut self, lang: &str, key: &str, text: &str) -> Self {
+            self.prompts.langs.entry(lang.to_string()).or_default().insert(key.to_string(), PromptText::One(text.to_string()));
+            self
+        }
+
+        /// The pack's bytes, built as `packs build-update-vpk` builds them.
+        pub(crate) fn build(&self) -> Vec<u8> {
+            let dir = std::env::temp_dir().join(format!("bageo-update-parts-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(dir.join("packs")).unwrap();
+            for (file, v) in [("bageo-pack.json.gz", &self.regions), ("bageo-locales.json.gz", &self.locales)] {
+                std::fs::write(dir.join("packs").join(file), vpk::gzip(&serde_json::to_vec(v).unwrap())).unwrap();
+            }
+            let book = crate::core_pack::builtin();
+            let locked = |lang: &str, key: &str| crate::prompt_book::locked_for_test(book, &format!("{lang}/{key}"));
+            let (input, _) = vpk::update::update_input(&dir, &self.scams, &self.prompts, &locked).unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            vpk::build(&input).unwrap()
+        }
+    }
+
+    /// Versions one newer than the built-in data in every part.
+    pub(crate) fn next_versions() -> Versions {
+        let b = builtin_versions();
+        Versions { packs: b.packs + 1, locales: b.locales + 1, scams: b.scams + 1, prompts: b.prompts + 1 }
+    }
+
+    /// A pack with every part one newer than the built-in data.
+    pub(crate) fn next() -> Vec<u8> {
+        Parts::builtin_at(next_versions()).build()
+    }
+
+    /// A pack's input with `edit` applied to its tables before it is built.
+    pub(crate) fn edited(parts: &Parts, edit: impl FnOnce(&mut Vec<(String, Vec<vpk::Row>)>)) -> Vec<u8> {
+        let dir = std::env::temp_dir().join(format!("bageo-update-parts-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("packs")).unwrap();
+        for (file, v) in [("bageo-pack.json.gz", &parts.regions), ("bageo-locales.json.gz", &parts.locales)] {
+            std::fs::write(dir.join("packs").join(file), vpk::gzip(&serde_json::to_vec(v).unwrap())).unwrap();
+        }
+        let (input, _) = vpk::update::update_input(&dir, &parts.scams, &parts.prompts, &|_: &str, _: &str| false).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut tables: Vec<(String, Vec<vpk::Row>)> = input.tables().map(|(n, r)| (n.to_string(), r.to_vec())).collect();
+        edit(&mut tables);
+        let mut out = vpk::PackInput::new();
+        for (n, r) in tables {
+            out.add_table(&n, r).unwrap();
+        }
+        vpk::build(&out).unwrap()
+    }
+}

@@ -1686,7 +1686,8 @@ pub fn with_caller_block(prompt: &str, lang: Lang, block: &str) -> String {
     if block.trim().is_empty() || prompt.contains(block.trim()) {
         return prompt.to_string();
     }
-    let guard = crate::prompts::pack(lang).injection_guard.as_str();
+    let guard_held = crate::prompts::pack(lang);
+    let guard = guard_held.injection_guard.as_str();
     match prompt.rfind(guard) {
         Some(i) if !guard.is_empty() => format!("{}{block}{}", &prompt[..i], &prompt[i..]),
         _ => format!("{prompt}{block}"),
@@ -4341,7 +4342,8 @@ mod tests {
         });
         let block = caller_block(Lang::ZhTw, false, "林先生", "王小明", "我姊");
         let with = with_caller_block(&prompt, Lang::ZhTw, &block);
-        let guard = crate::prompts::pack(Lang::ZhTw).injection_guard.as_str();
+        let guard_held = crate::prompts::pack(Lang::ZhTw);
+        let guard = guard_held.injection_guard.as_str();
         assert!(with.find("【誰打來的】").unwrap() < with.rfind(guard).unwrap());
         assert_eq!(with.len(), prompt.len() + block.len());
         assert_eq!(with_caller_block(&with, Lang::ZhTw, &block), with);
@@ -4386,7 +4388,8 @@ mod tests {
         let en = with_contact(&prompt, &rt, Some(&amy), Lang::En, urgent);
         assert!(en.contains("[Who is calling]") && en.contains("\"Amy\""), "{en}");
         assert!(!en.contains("【誰打來的】") && !en.contains("【對方有急事】") && en.contains("[Something urgent]"), "{en}");
-        let guard = crate::prompts::pack(Lang::En).injection_guard.as_str();
+        let guard_held = crate::prompts::pack(Lang::En);
+        let guard = guard_held.injection_guard.as_str();
         assert!(en.find("[Who is calling]").unwrap() < en.rfind(guard).unwrap());
         // The setting's language when the call is in it (Taiwan as before).
         let tw = with_contact(&prompt, &rt, Some(&amy), Lang::ZhTw, urgent);
@@ -4437,7 +4440,8 @@ mod tests {
                     assert!(with.contains(head) && with.contains(stranger), "{lang:?} {assistant} {will_call}: {with}");
                     // No contact: no "who is calling" part, and the urgent part goes before the closing guard.
                     assert!(!with.contains("[Who is calling]") && !with.contains("【誰打來的】"), "{lang:?}");
-                    let guard = crate::prompts::pack(lang).injection_guard.as_str();
+                    let guard_held = crate::prompts::pack(lang);
+                    let guard = guard_held.injection_guard.as_str();
                     assert!(with.find(head).unwrap() < with.rfind(guard).unwrap(), "{lang:?}");
                     let hold = part.contains("不要掛") || part.contains("不要挂") || part.contains("don't hang up");
                     assert_eq!(hold, will_call, "{lang:?} {assistant} {will_call}");

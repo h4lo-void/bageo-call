@@ -34,10 +34,12 @@
 //!   `crates/agent/data/packs/bageo-scams.json.gz`.
 //!
 //! The built-in pack is [core_input] with each step's tables added, then
-//! [build].
+//! [build]. The data pack download (bageo-update.vpk, `packs
+//! build-update-vpk`) is [update::update_input], built the same way.
 
 pub mod call_data;
 pub mod scams;
+pub mod update;
 
 use std::collections::BTreeMap;
 use std::fs;

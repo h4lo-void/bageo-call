@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! "Check for updates" of the local data pack: the console's button downloads
-//! a newer bundle from the public bageo-packs releases on GitHub, checks it and
-//! installs it for the next call ([packs_store]). Bageo never checks on its
-//! own; nothing is sent but the two downloads.
+//! "Check for updates" of the call data: the console's button downloads a
+//! newer data pack (bageo-update.vpk, [crate::update_pack]) from the public
+//! bageo-packs releases on GitHub, checks it and installs it for the next
+//! call. Bageo never checks on its own; nothing is sent but the downloads.
 //!
 //! The rules, each with its test below:
 //! - Only the release's own files: the index at [RELEASES]/latest/download/
-//!   and the bundle it names (a plain file name) in the same release. The
-//!   address is fixed in the program; nothing in the settings or environment
-//!   changes it.
+//!   and the pack its `core_vpk` entry names (a plain file name) in the same
+//!   release. The address is fixed in the program; nothing in the settings or
+//!   environment changes it.
 //! - Every index is signed: right after it comes in, before it is read, its
 //!   `<index>.sig` from the same release (at most [MAX_SIG_BYTES], same hosts
 //!   and redirects) must be an Ed25519 signature of that index under its own
@@ -23,29 +23,24 @@
 //! - Redirects are followed by hand, at most [MAX_HOPS]: every address must be
 //!   https on the default port, without a user name, on one of [HOSTS]; on
 //!   github.com only under this repository's releases ([hop_allowed]).
-//! - The index may be [MAX_INDEX_BYTES], the bundle what the index says and at
-//!   most [MAX_PACK_BYTES], counted as it comes in; 10 s to connect, 60 s for
-//!   the whole check. The bundle's size and SHA-256 must match the index.
+//! - The index may be [MAX_INDEX_BYTES], the pack what the index says and at
+//!   most [crate::update_pack::MAX_BYTES], counted as it comes in; 10 s to
+//!   connect, 60 s for the whole check. The pack's size and SHA-256 must
+//!   match the index.
+//! - An index without a `core_vpk` entry (or with a broken one) has nothing
+//!   for this Bageo: up to date. The files it lists for Bageo 2.4 are not
+//!   downloaded.
 //! - A format newer than this Bageo reads, or a newer min_bageo: "update Bageo
-//!   first". A version not newer than the one in use: nothing is downloaded.
-//! - The bundle is written to the packs folder's temporary file, checked again
-//!   in full ([packs_store::install_file]) and renamed into place in one step.
-//!   A failure, a cut connection or a stop leaves no file behind; start-up
-//!   clears one left by a crash.
-//! - One check at a time, in a task of its own; a call already going keeps its
-//!   table, the next call uses the new one.
-//! - The same check fetches the translations (bageo-locales.json.gz) the
-//!   index's locales entry names, by the same rules: same release, same
-//!   hosts and redirects, its own size (at most 48 MiB, and unpacked while
-//!   counted, [locales_store]), SHA-256, format, version and min_bageo, the
-//!   same temporary file, check and rename. A version not newer than the one
-//!   in use is not downloaded. Either file failing costs only that file.
-//! - "Restore the built-in version" puts both back; it fails when either
-//!   installed file cannot be deleted.
-//! - The same check fetches the changed prompt texts (bageo-prompts.json.gz)
-//!   the index's prompts entry names, by the same rules (at most 512 KiB,
-//!   [crate::prompt_book]); each text in it is checked on its own and a
-//!   locked one is never replaced. "Restore" puts the built-in texts back.
+//!   first". Versions no newer than the ones in use: nothing is downloaded;
+//!   any part older than the one in use: refused.
+//! - The pack is written to the packs folder's temporary file, checked in full
+//!   ([crate::update_pack::install]), renamed into place, read back and only
+//!   then used. A failure, a cut connection or a stop leaves no file behind
+//!   and the data in use as it was; start-up clears one left by a crash.
+//! - One check at a time, in a task of its own; a call already going keeps
+//!   its data, the next call uses the new one.
+//! - "Restore the built-in version" deletes the download (and the files Bageo
+//!   2.4 downloaded); it fails when the download cannot be deleted.
 //!
 //! The voice packs ([crate::voice_packs]) come from the same releases through
 //! the same pieces: [Source], [open], [fetch_index], [download_checked] and
@@ -62,14 +57,14 @@ use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use bageo_packs::locales::{check_locales_ref, LOCALES_FORMAT};
 use bageo_packs::signing::{self, PublicKey, MAX_SIG_BYTES, SIG_SUFFIX};
-use bageo_packs::{check_prompts_ref, check_scams_ref, parse_index, Issue, LocalesRef, FORMAT, MAX_BUNDLE_BYTES, PROMPTS_FORMAT, SCAMS_FORMAT};
+use bageo_packs::{parse_index, Issue, FORMAT};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use url::{Host, Url};
 
 use crate::calls_http::{api_error, token_ok_parts, unauthorized, CallsState, TokenQuery};
+use crate::update_pack::{self, Refused, Versions};
 use crate::{locales_store, packs_store};
 
 /// The public data repository on github.com.
@@ -88,7 +83,6 @@ const HOSTS: [&str; 3] = ["github.com", "objects.githubusercontent.com", "releas
 /// Redirects followed for one file.
 const MAX_HOPS: usize = 5;
 const MAX_INDEX_BYTES: u64 = 16 * 1024;
-const MAX_PACK_BYTES: u64 = MAX_BUNDLE_BYTES as u64;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
 const BAGEO_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -97,7 +91,7 @@ const BAGEO_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {
     UpToDate,
-    /// Installed; the next call uses it.
+    /// Installed; the next call uses it. The region data's version.
     Updated(u64),
     /// No connection, a time-out, or GitHub did not answer: try again later.
     Offline,
@@ -105,8 +99,6 @@ pub(crate) enum Outcome {
     BadPack,
     /// The pack needs a newer Bageo.
     UpdateBageo,
-    /// Updates installed in this run reached [packs_store::MAX_INSTALLS].
-    Restart,
     /// The pack could not be saved on this computer.
     Io,
     /// Another check or a restore is running.
@@ -121,7 +113,6 @@ impl Outcome {
             Outcome::Offline => "offline",
             Outcome::BadPack => "bad_pack",
             Outcome::UpdateBageo => "update_bageo",
-            Outcome::Restart => "restart",
             Outcome::Io => "io",
             Outcome::Busy => "busy",
         }
@@ -135,8 +126,6 @@ pub(crate) enum Fail {
     Bad(String),
     UpdateBageo(String),
     Io(String),
-    /// Installs of this file reached their cap in this run.
-    Restart,
 }
 
 impl Fail {
@@ -147,14 +136,12 @@ impl Fail {
             Fail::Bad(_) => Outcome::BadPack,
             Fail::UpdateBageo(_) => Outcome::UpdateBageo,
             Fail::Io(_) => Outcome::Io,
-            Fail::Restart => Outcome::Restart,
         }
     }
 
     pub(crate) fn detail(&self) -> &str {
         match self {
             Fail::UpToDate => "up to date",
-            Fail::Restart => "restart Bageo first",
             Fail::Offline(s) | Fail::Bad(s) | Fail::UpdateBageo(s) | Fail::Io(s) => s,
         }
     }
@@ -171,6 +158,7 @@ pub(crate) fn offline(e: reqwest::Error) -> Fail {
 fn first_issue(issues: &[Issue]) -> String {
     issues.first().map(|i| i.to_string()).unwrap_or_default()
 }
+
 
 /// An address a download may go to: https on the default port, no user name,
 /// a host of [HOSTS] exactly as written (the parser has already lower-cased
@@ -252,12 +240,6 @@ impl Source {
             }
         }
         hop_allowed(u)
-    }
-
-    /// The bundle's address: in the release the index came from (the tag the
-    /// latest/ link led to), else the latest one.
-    fn pack_url(&self, hops: &[Url], file: &str) -> Option<Url> {
-        self.release_file_url(hops, INDEX_NAME, file)
     }
 
     /// The address of `file` in the release the index `index_name` came from
@@ -474,76 +456,29 @@ impl Drop for Staged {
     }
 }
 
-/// One check: the index, then (when it is newer) the bundle into packs, then
-/// apply (checks it in full and installs it; returns its version).
-async fn check_with<F>(client: &reqwest::Client, src: &Source, packs: &Path, in_use: u64, apply: F) -> Outcome
-where
-    F: FnOnce(&Path, u64) -> Result<u64, Vec<Issue>>,
-{
-    let result = match tokio::time::timeout(TOTAL_TIMEOUT, attempt(client, src, packs, in_use, apply)).await {
-        Ok(r) => r,
-        Err(_) => Err(Fail::Offline(format!("no answer within {} s", TOTAL_TIMEOUT.as_secs()))),
-    };
-    report("local data pack", in_use, result)
-}
-
-/// Logs how one file's check ended.
-fn report(what: &str, in_use: u64, result: Result<u64, Fail>) -> Outcome {
+/// Logs how a check ended.
+fn report(in_use: Versions, result: Result<Versions, Fail>) -> Outcome {
     match result {
         Ok(v) => {
-            tracing::info!("{what} updated to {v}; calls from now on use it");
-            Outcome::Updated(v)
+            tracing::info!(
+                "data pack updated: regions {} locales {} scams {} prompts {}; calls from now on use it",
+                v.packs,
+                v.locales,
+                v.scams,
+                v.prompts
+            );
+            Outcome::Updated(v.packs)
         }
         Err(f) => {
             let outcome = f.outcome();
             if outcome == Outcome::UpToDate {
-                tracing::info!("{what} {in_use} is the latest");
+                tracing::info!("data pack: regions {} locales {} scams {} prompts {} are the latest", in_use.packs, in_use.locales, in_use.scams, in_use.prompts);
             } else {
-                tracing::warn!("{what} update: {} ({})", outcome.code(), f.detail());
+                tracing::warn!("data pack update: {} ({})", outcome.code(), f.detail());
             }
             outcome
         }
     }
-}
-
-/// Installs a checked download (staged file, the version the index names).
-type Apply<'a> = &'a (dyn Fn(&Path, u64) -> Result<u64, Vec<Issue>> + Sync);
-
-/// One check of both files: the index, then the local data pack and the
-/// translations, each on its own (None: its installs reached the cap). A
-/// failing index fails both; a failing file only itself.
-async fn check_both(client: &reqwest::Client, src: &Source, packs: &Path, in_use: u64, apply: Option<Apply<'_>>, loc_in_use: u64, loc_apply: Option<Apply<'_>>) -> (Outcome, Outcome) {
-    let work = async {
-        let f = match fetch_pack_index(client, src).await {
-            Ok(f) => f,
-            Err(e) => return (Err(e.clone()), Err(e)),
-        };
-        let region = match apply {
-            Some(a) => region_step(client, src, &f, packs, in_use, |p, v| a(p, v)).await,
-            None => Err(Fail::Restart),
-        };
-        let loc = match loc_apply {
-            Some(a) => locales_step(client, src, &f, packs, loc_in_use, |p, v| a(p, v)).await,
-            None => Err(Fail::Restart),
-        };
-        (region, loc)
-    };
-    let (region, loc) = match tokio::time::timeout(TOTAL_TIMEOUT, work).await {
-        Ok(r) => r,
-        Err(_) => {
-            let f = Fail::Offline(format!("no answer within {} s", TOTAL_TIMEOUT.as_secs()));
-            (Err(f.clone()), Err(f))
-        }
-    };
-    (report("local data pack", in_use, region), report("translations", loc_in_use, loc))
-}
-
-async fn attempt<F>(client: &reqwest::Client, src: &Source, packs: &Path, in_use: u64, apply: F) -> Result<u64, Fail>
-where
-    F: FnOnce(&Path, u64) -> Result<u64, Vec<Issue>>,
-{
-    let f = fetch_pack_index(client, src).await?;
-    region_step(client, src, &f, packs, in_use, apply).await
 }
 
 /// The release index as it came: its text, its JSON and the addresses asked.
@@ -559,113 +494,45 @@ async fn fetch_pack_index(client: &reqwest::Client, src: &Source) -> Result<Fetc
     Ok(Fetched { text, value, hops })
 }
 
-/// The local data pack the index names, when it is newer than in_use.
-async fn region_step<F>(client: &reqwest::Client, src: &Source, f: &Fetched, packs: &Path, in_use: u64, apply: F) -> Result<u64, Fail>
-where
-    F: FnOnce(&Path, u64) -> Result<u64, Vec<Issue>>,
-{
+/// One check: the index, then (when it names a newer data pack) the pack into
+/// `packs`, checked and installed ([update_pack::install]); its versions.
+async fn check_once(client: &reqwest::Client, src: &Source, packs: &Path, in_use: Versions) -> Result<Versions, Fail> {
+    let work = async {
+        let f = fetch_pack_index(client, src).await?;
+        vpk_step(client, src, &f, packs, in_use).await
+    };
+    match tokio::time::timeout(TOTAL_TIMEOUT, work).await {
+        Ok(r) => r,
+        Err(_) => Err(Fail::Offline(format!("no answer within {} s", TOTAL_TIMEOUT.as_secs()))),
+    }
+}
+
+/// The data pack the index's core_vpk entry names, when it is newer than the
+/// data in use. No entry (or a broken one): nothing to do.
+async fn vpk_step(client: &reqwest::Client, src: &Source, f: &Fetched, packs: &Path, in_use: Versions) -> Result<Versions, Fail> {
     if let Some(n) = f.value.get("format").and_then(Value::as_u64) {
         if n > u64::from(FORMAT) {
             return Err(Fail::UpdateBageo(format!("format {n} is newer than this Bageo reads ({FORMAT})")));
         }
     }
     let ix = parse_index(&f.text).map_err(|i| bad(first_issue(&i)))?;
-    if ix.version <= in_use {
-        return Err(Fail::UpToDate);
-    }
-    if !bageo_at_least(&ix.min_bageo) {
-        return Err(Fail::UpdateBageo(format!("needs Bageo {} or newer", ix.min_bageo)));
-    }
-    if ix.bytes > MAX_PACK_BYTES {
-        return Err(bad(format!("{} bytes, the limit is {MAX_PACK_BYTES}", ix.bytes)));
-    }
-    let url = src.pack_url(&f.hops, &ix.file).ok_or_else(|| bad("the index names a path, not a file"))?;
-    let staged = download(client, src, url, ix.bytes, &ix.sha256, packs, packs_store::incoming_path(packs)).await?;
-    apply(&staged.path, ix.version).map_err(|i| bad(first_issue(&i)))
-}
-
-/// The translations the index's locales entry names, when they are newer
-/// than in_use. No entry: nothing to do.
-async fn locales_step<F>(client: &reqwest::Client, src: &Source, f: &Fetched, packs: &Path, in_use: u64, apply: F) -> Result<u64, Fail>
-where
-    F: FnOnce(&Path, u64) -> Result<u64, Vec<Issue>>,
-{
-    let Some(entry) = f.value.get("locales").filter(|v| !v.is_null()) else { return Err(Fail::UpToDate) };
-    if let Some(n) = entry.get("format").and_then(Value::as_u64) {
-        if n > u64::from(LOCALES_FORMAT) {
-            return Err(Fail::UpdateBageo(format!("translations format {n} is newer than this Bageo reads ({LOCALES_FORMAT})")));
-        }
-    }
-    let r: LocalesRef = serde_json::from_value(entry.clone()).map_err(|e| bad(format!("the translations entry: {e}")))?;
-    if r.version <= in_use {
-        return Err(Fail::UpToDate);
+    let Some(r) = ix.core_vpk else { return Err(Fail::UpToDate) };
+    match update_pack::compare(r.versions, in_use) {
+        Ok(()) => {}
+        Err(Refused::NotNewer) => return Err(Fail::UpToDate),
+        Err(Refused::Bad(s)) => return Err(bad(s)),
+        Err(Refused::Io(s)) => return Err(Fail::Io(s)),
     }
     if !bageo_at_least(&r.min_bageo) {
-        return Err(Fail::UpdateBageo(format!("the translations need Bageo {} or newer", r.min_bageo)));
+        return Err(Fail::UpdateBageo(format!("needs Bageo {} or newer", r.min_bageo)));
     }
-    let issues = check_locales_ref(&r);
-    if !issues.is_empty() {
-        return Err(bad(first_issue(&issues)));
-    }
-    let url = src.pack_url(&f.hops, &r.file).ok_or_else(|| bad("the index names a path, not a file"))?;
-    let staged = download(client, src, url, r.bytes, &r.sha256, packs, locales_store::incoming_path(packs)).await?;
-    apply(&staged.path, r.version).map_err(|i| bad(first_issue(&i)))
-}
-
-/// The scam database the index's scams entry names, when it is newer than
-/// in_use. No entry: nothing to do.
-async fn scams_step<F>(client: &reqwest::Client, src: &Source, f: &Fetched, packs: &Path, in_use: u64, apply: F) -> Result<u64, Fail>
-where
-    F: FnOnce(&Path, u64) -> Result<u64, Vec<Issue>>,
-{
-    let Some(entry) = f.value.get("scams").filter(|v| !v.is_null()) else { return Err(Fail::UpToDate) };
-    if let Some(n) = entry.get("format").and_then(Value::as_u64) {
-        if n > u64::from(SCAMS_FORMAT) {
-            return Err(Fail::UpdateBageo(format!("scams format {n} is newer than this Bageo reads ({SCAMS_FORMAT})")));
-        }
-    }
-    let r: LocalesRef = serde_json::from_value(entry.clone()).map_err(|e| bad(format!("the scams entry: {e}")))?;
-    if r.version <= in_use {
-        return Err(Fail::UpToDate);
-    }
-    if !bageo_at_least(&r.min_bageo) {
-        return Err(Fail::UpdateBageo(format!("the scam database needs Bageo {} or newer", r.min_bageo)));
-    }
-    let issues = check_scams_ref(&r);
-    if !issues.is_empty() {
-        return Err(bad(first_issue(&issues)));
-    }
-    let url = src.pack_url(&f.hops, &r.file).ok_or_else(|| bad("the index names a path, not a file"))?;
-    let staged = download(client, src, url, r.bytes, &r.sha256, packs, crate::scam_db::incoming_path(packs)).await?;
-    apply(&staged.path, r.version).map_err(|i| bad(first_issue(&i)))
-}
-
-/// The prompt texts the index's prompts entry names, when they are newer
-/// than in_use. No entry: nothing to do.
-async fn prompts_step<F>(client: &reqwest::Client, src: &Source, f: &Fetched, packs: &Path, in_use: u64, apply: F) -> Result<u64, Fail>
-where
-    F: FnOnce(&Path, u64) -> Result<u64, Vec<Issue>>,
-{
-    let Some(entry) = f.value.get("prompts").filter(|v| !v.is_null()) else { return Err(Fail::UpToDate) };
-    if let Some(n) = entry.get("format").and_then(Value::as_u64) {
-        if n > u64::from(PROMPTS_FORMAT) {
-            return Err(Fail::UpdateBageo(format!("prompts format {n} is newer than this Bageo reads ({PROMPTS_FORMAT})")));
-        }
-    }
-    let r: LocalesRef = serde_json::from_value(entry.clone()).map_err(|e| bad(format!("the prompts entry: {e}")))?;
-    if r.version <= in_use {
-        return Err(Fail::UpToDate);
-    }
-    if !bageo_at_least(&r.min_bageo) {
-        return Err(Fail::UpdateBageo(format!("the prompt texts need Bageo {} or newer", r.min_bageo)));
-    }
-    let issues = check_prompts_ref(&r);
-    if !issues.is_empty() {
-        return Err(bad(first_issue(&issues)));
-    }
-    let url = src.pack_url(&f.hops, &r.file).ok_or_else(|| bad("the index names a path, not a file"))?;
-    let staged = download(client, src, url, r.bytes, &r.sha256, packs, crate::prompt_book::incoming_path(packs)).await?;
-    apply(&staged.path, r.version).map_err(|i| bad(first_issue(&i)))
+    let url = src.release_file_url(&f.hops, INDEX_NAME, &r.file).ok_or_else(|| bad("the index names a path, not a file"))?;
+    let staged = download(client, src, url, r.bytes, &r.sha256, packs, update_pack::incoming_path(packs)).await?;
+    update_pack::install(packs, staged.path(), r.versions, &r.sha256).map_err(|e| match e {
+        Refused::NotNewer => Fail::UpToDate,
+        Refused::Bad(s) => bad(s),
+        Refused::Io(s) => Fail::Io(s),
+    })
 }
 
 /// Downloads url into a new temporary file: exactly bytes long with this
@@ -677,8 +544,28 @@ async fn download(client: &reqwest::Client, src: &Source, url: Url, bytes: u64, 
     Ok(staged)
 }
 
+#[cfg(not(test))]
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static LAST: Mutex<Option<Value>> = Mutex::new(None);
+
+#[cfg(test)]
+thread_local! {
+    /// Tests have the one place of their own thread: tests running side by
+    /// side do not take each other's.
+    static RUNNING: AtomicBool = const { AtomicBool::new(false) };
+}
+
+/// `f` of the flag that holds the one place.
+fn running<R>(f: impl FnOnce(&AtomicBool) -> R) -> R {
+    #[cfg(test)]
+    {
+        RUNNING.with(f)
+    }
+    #[cfg(not(test))]
+    {
+        f(&RUNNING)
+    }
+}
 
 /// Holds the one place for a check or a restore.
 struct Running;
@@ -686,126 +573,75 @@ struct Running;
 impl Running {
     fn take() -> Option<Self> {
         // Built only when the place was free: dropping one frees it.
-        (!RUNNING.swap(true, Ordering::SeqCst)).then(|| Running)
+        (!running(|r| r.swap(true, Ordering::SeqCst))).then(|| Running)
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        RUNNING.store(false, Ordering::SeqCst);
+        running(|r| r.store(false, Ordering::SeqCst));
     }
 }
 
-/// What the console shows for a check of both files: updated when either
-/// was; otherwise the local data pack's result, or the translations' when the
-/// pack was up to date.
-fn combine(region: Outcome, loc: Outcome) -> Outcome {
-    match (region, loc) {
-        (Outcome::Updated(v), _) => Outcome::Updated(v),
-        (_, Outcome::Updated(_)) => Outcome::Updated(packs_store::current().version),
-        (Outcome::UpToDate, other) => other,
-        (r, _) => r,
+/// One kind of data's result of a check: updated when its version went up,
+/// up to date when the pack was installed without it changing, else the
+/// check's own result.
+fn part_code(outcome: Outcome, before: u64, after: u64) -> &'static str {
+    match outcome {
+        Outcome::Updated(_) if after > before => "updated",
+        Outcome::Updated(_) => Outcome::UpToDate.code(),
+        other => other.code(),
     }
 }
 
-/// Checks for a newer pack and newer translations now and installs them. Runs
-/// in a task of its own, so it finishes even when the console stops waiting.
+/// Checks for a newer data pack now and installs it. Runs in a task of its
+/// own, so it finishes even when the console stops waiting.
 pub(crate) async fn check_now() -> Outcome {
+    check_now_from(Source::official(), update_pack::packs_dir()).await
+}
+
+async fn check_now_from(src: Source, packs: PathBuf) -> Outcome {
     let Some(running) = Running::take() else { return Outcome::Busy };
     let task = tokio::spawn(async move {
         let _running = running;
-        let (region, loc, scams, prompts) = check_official().await;
-        let version = match region {
-            Outcome::Updated(v) => v,
-            _ => packs_store::current().version,
+        let before = update_pack::versions_in_use();
+        let result = match client() {
+            Ok(c) => check_once(&c, &src, &packs, before).await,
+            Err(e) => Err(Fail::Offline(format!("no HTTP client ({e})"))),
         };
-        let outcome = combine(combine(combine(region, loc), scams), prompts);
+        let outcome = report(before, result);
+        let after = update_pack::versions_in_use();
         *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({
             "at": chrono::Utc::now().to_rfc3339(),
             "result": outcome.code(),
-            "version": version,
-            "pack_result": region.code(),
-            "locales_result": loc.code(),
-            "locales_version": locales_store::current().version,
-            "scams_result": scams.code(),
-            "scams_version": crate::scam_db::current_version(),
-            "prompts_result": prompts.code(),
-            "prompts_version": crate::prompt_book::current_version(),
+            "version": after.packs,
+            "pack_result": part_code(outcome, before.packs, after.packs),
+            "locales_result": part_code(outcome, before.locales, after.locales),
+            "locales_version": after.locales,
+            "scams_result": part_code(outcome, before.scams, after.scams),
+            "scams_version": after.scams,
+            "prompts_result": part_code(outcome, before.prompts, after.prompts),
+            "prompts_version": after.prompts,
         }));
         outcome
     });
     task.await.unwrap_or(Outcome::Offline)
 }
 
-async fn check_official() -> (Outcome, Outcome, Outcome, Outcome) {
-    let client = match client() {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!("local data pack update: no HTTP client ({e})");
-            return (Outcome::Offline, Outcome::Offline, Outcome::Offline, Outcome::Offline);
-        }
-    };
-    let apply: Option<Apply> = (packs_store::installs_left() > 0).then_some(&packs_store::install_file as Apply);
-    let loc_apply: Option<Apply> = locales_store::can_install().then_some(&locales_store::install_file as Apply);
-    let scam_apply: Option<Apply> = (crate::scam_db::installs_left() > 0).then_some(&crate::scam_db::install_file as Apply);
-    let prompts_apply: Option<Apply> = (crate::prompt_book::installs_left() > 0).then_some(&crate::prompt_book::install_file as Apply);
-    let packs = packs_store::installed_dir();
-    let in_use = packs_store::current().version;
-    let loc_in_use = locales_store::current().version;
-    let scam_in_use = crate::scam_db::current_version();
-    let prompts_in_use = crate::prompt_book::current_version();
-    let src = Source::official();
-    let work = async {
-        let f = match fetch_pack_index(&client, &src).await {
-            Ok(f) => f,
-            Err(e) => return (Err(e.clone()), Err(e.clone()), Err(e.clone()), Err(e)),
-        };
-        let region = match apply {
-            Some(a) => region_step(&client, &src, &f, &packs, in_use, |p, v| a(p, v)).await,
-            None => Err(Fail::Restart),
-        };
-        let loc = match loc_apply {
-            Some(a) => locales_step(&client, &src, &f, &packs, loc_in_use, |p, v| a(p, v)).await,
-            None => Err(Fail::Restart),
-        };
-        let sc = match scam_apply {
-            Some(a) => scams_step(&client, &src, &f, &packs, scam_in_use, |p, v| a(p, v)).await,
-            None => Err(Fail::Restart),
-        };
-        let pr = match prompts_apply {
-            Some(a) => prompts_step(&client, &src, &f, &packs, prompts_in_use, |p, v| a(p, v)).await,
-            None => Err(Fail::Restart),
-        };
-        (region, loc, sc, pr)
-    };
-    let (region, loc, sc, pr) = match tokio::time::timeout(TOTAL_TIMEOUT, work).await {
-        Ok(r) => r,
-        Err(_) => {
-            let f = Fail::Offline(format!("no answer within {} s", TOTAL_TIMEOUT.as_secs()));
-            (Err(f.clone()), Err(f.clone()), Err(f.clone()), Err(f))
-        }
-    };
-    (
-        report("local data pack", in_use, region),
-        report("translations", loc_in_use, loc),
-        report("scam database", scam_in_use, sc),
-        report("prompt texts", prompts_in_use, pr),
-    )
-}
-
-/// Goes back to the built-in pack, translations and voice list: "restored",
-/// "busy" while a check runs, or "io" when an installed file cannot be deleted
-/// (that one stays in use).
+/// Goes back to the built-in data and voice list: "restored", "busy" while a
+/// check runs, or "io" when a downloaded file cannot be deleted (that one
+/// stays in use).
 pub(crate) fn restore() -> &'static str {
     let Some(_running) = Running::take() else { return Outcome::Busy.code() };
-    restore_all(&crate::voice_packs::voices_root())
+    restore_all(&update_pack::packs_dir(), &crate::voice_packs::voices_root())
 }
 
-/// The built-in pack and translations, and the voice list Bageo came with
-/// (kept in voices).
-pub(crate) fn restore_all(voices: &Path) -> &'static str {
-    if let Err(e) = restore_both() {
-        tracing::warn!("local data pack or translations: cannot delete the installed file ({e}); still in use");
+/// The built-in data (the data pack download and the files Bageo 2.4
+/// downloaded deleted, the language packs kept), and the voice list and
+/// extras list Bageo came with.
+pub(crate) fn restore_all(packs: &Path, voices: &Path) -> &'static str {
+    if let Err(e) = update_pack::restore(packs) {
+        tracing::warn!("data pack: cannot delete a downloaded file ({e})");
         return Outcome::Io.code();
     }
     if let Err(e) = crate::voice_packs::restore_builtin_index(voices) {
@@ -816,17 +652,8 @@ pub(crate) fn restore_all(voices: &Path) -> &'static str {
         tracing::warn!("extras list: cannot delete the downloaded one ({e}); still in use");
         return Outcome::Io.code();
     }
-    tracing::info!("local data pack, translations, scam database, prompt texts, voice list and extras list: back to the built-in ones");
+    tracing::info!("data pack, voice list and extras list: back to the built-in ones");
     "restored"
-}
-
-/// Restores pack, translations, scam database and prompt texts; all are tried.
-fn restore_both() -> std::io::Result<()> {
-    let pack = packs_store::restore_builtin();
-    let loc = locales_store::restore_builtin();
-    let sc = crate::scam_db::restore_builtin();
-    let pr = crate::prompt_book::restore_builtin();
-    pack.and(loc).and(sc).and(pr)
 }
 
 /// YYYYMMDDNN as YYYY-MM-DD ("" for the empty table).
@@ -839,40 +666,42 @@ fn version_date(v: u64) -> String {
 }
 
 fn status_json() -> Value {
-    let t = packs_store::current();
-    let l = locales_store::current();
+    let snap = crate::call_snap::for_this_call();
+    let v = update_pack::versions_of(&snap);
+    let (regions, locales) = (&snap.regions, &snap.locales);
     json!({
         "ok": true,
         "bageo_version": BAGEO_VERSION,
-        "version": t.version,
-        "date": version_date(t.version),
+        "version": v.packs,
+        "date": version_date(v.packs),
         "builtin": packs_store::builtin_in_use(),
-        "regions": t.regions.len(),
+        "regions": regions.regions.len(),
         "locales": {
-            "version": l.version,
-            "date": version_date(l.version),
+            "version": v.locales,
+            "date": version_date(v.locales),
             "builtin": locales_store::builtin_in_use(),
-            "languages": l.langs().filter(|(_, x)| x.stage >= locales_store::Stage::Call).count(),
+            "languages": locales.langs().filter(|(_, x)| x.stage >= locales_store::Stage::Call).count(),
         },
         "scams": {
-            "version": crate::scam_db::current_version(),
-            "date": version_date(crate::scam_db::current_version()),
+            "version": v.scams,
+            "date": version_date(v.scams),
             "builtin": crate::scam_db::builtin_in_use(),
             "countries": crate::scam_db::db().countries.len(),
         },
         "prompts": {
-            "version": crate::prompt_book::current_version(),
-            "date": version_date(crate::prompt_book::current_version()),
+            "version": v.prompts,
+            "date": version_date(v.prompts),
             "builtin": crate::prompt_book::builtin_in_use(),
             "texts": crate::prompt_book::changed_texts(),
         },
         // A downloaded voice list is kept: "Restore" puts the built-in one back too.
         "voice_list_kept": crate::voice_packs::kept_index(&crate::voice_packs::voices_root()),
         "extras_index_kept": crate::extras::kept_index(&crate::extras::extras_root()),
-        "running": RUNNING.load(Ordering::SeqCst),
+        "running": running(|r| r.load(Ordering::SeqCst)),
         "last_check": LAST.lock().unwrap_or_else(|e| e.into_inner()).clone(),
     })
 }
+
 
 /// Changes take JSON only (a form or a no-cors fetch from another page cannot send it).
 pub(crate) fn json_request(headers: &HeaderMap) -> bool {
@@ -994,14 +823,9 @@ pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::net::{Shutdown, TcpListener, TcpStream};
-    use std::sync::atomic::AtomicUsize;
     use std::sync::{Arc, OnceLock};
 
     use bageo_packs::signing::{new_seed, public_key_of, sign_index, Seed};
-
-    const LATEST: &str = "/h4lo-void/bageo-packs/releases/latest/download/bageo-pack-index.json";
-    const TAGGED: &str = "/h4lo-void/bageo-packs/releases/download/v9/";
-    const PACK: &str = "bageo-pack.json";
 
     /// A signing key the tests make for themselves.
     pub(crate) struct TestKey {
@@ -1130,19 +954,40 @@ pub(crate) mod tests {
         Dir(d)
     }
 
-    fn v0() -> u64 {
-        packs_store::builtin().version
+    const LATEST: &str = "/h4lo-void/bageo-packs/releases/latest/download/bageo-pack-index.json";
+    const TAGGED: &str = "/h4lo-void/bageo-packs/releases/download/v9/";
+    const VPK: &str = "bageo-update.vpk";
+
+    /// Versions one newer than the built-in data in every part.
+    fn nv() -> Versions {
+        update_pack::testing::next_versions()
     }
 
-    fn pack(version: u64, edit: impl FnOnce(&mut Value)) -> Vec<u8> {
-        let mut v: Value = serde_json::from_str(packs_store::builtin_json()).unwrap();
-        v["version"] = version.into();
-        edit(&mut v);
-        serde_json::to_vec(&v).unwrap()
+    fn v0() -> Versions {
+        update_pack::builtin_versions()
     }
 
-    fn index_for(body: &[u8], version: u64) -> Value {
-        json!({"format": FORMAT, "version": version, "file": PACK, "bytes": body.len(), "sha256": format!("{:x}", Sha256::digest(body)), "min_bageo": "1.0.0"})
+    /// The pack of [nv], built once.
+    fn next_pack() -> Vec<u8> {
+        static P: OnceLock<Vec<u8>> = OnceLock::new();
+        P.get_or_init(update_pack::testing::next).clone()
+    }
+
+    fn entry(body: &[u8], v: Versions) -> Value {
+        json!({"file": VPK, "bytes": body.len(), "sha256": format!("{:x}", Sha256::digest(body)), "versions": v, "min_bageo": "1.0.0"})
+    }
+
+    /// An index as a release has it: the files for Bageo 2.4, and the data
+    /// pack's entry when there is one.
+    fn index_with(core_vpk: Option<Value>) -> Value {
+        let mut ix = json!({
+            "format": FORMAT, "version": v0().packs, "file": "bageo-pack.json", "bytes": 10,
+            "sha256": format!("{:x}", Sha256::digest(b"2.4")), "min_bageo": "1.0.0",
+        });
+        if let Some(e) = core_vpk {
+            ix["core_vpk"] = e;
+        }
+        ix
     }
 
     /// A release: the latest index leads to the tagged one, which names the pack.
@@ -1153,7 +998,7 @@ pub(crate) mod tests {
                 Reply::Redirect(format!("{TAGGED}{INDEX_NAME}"))
             } else if path == format!("{TAGGED}{INDEX_NAME}") {
                 Reply::Body(index.clone())
-            } else if path == format!("{TAGGED}{PACK}") {
+            } else if path == format!("{TAGGED}{VPK}") {
                 Reply::Body(pack.clone())
             } else {
                 Reply::NotFound
@@ -1161,14 +1006,16 @@ pub(crate) mod tests {
         })
     }
 
-    /// One check into a folder of its own, with its own install count.
-    async fn run(src: &Source, data: &Path, in_use: u64) -> Outcome {
-        let count = AtomicUsize::new(0);
-        let dir = data.to_path_buf();
-        check_with(&client().unwrap(), src, &data.join("packs"), in_use, |staged, want| {
-            packs_store::install_file_counted(&count, &dir, staged, in_use, Some(want)).map(|t| t.version)
-        })
-        .await
+    /// A release of `body` listed as `versions`.
+    fn release_of(body: Vec<u8>, versions: Versions) -> Server {
+        release(index_with(Some(entry(&body, versions))), body)
+    }
+
+    /// One check into a folder of its own (this test's snapshot is the one
+    /// that changes).
+    async fn run(src: &Source, data: &Path) -> Outcome {
+        let in_use = update_pack::versions_in_use();
+        report(in_use, check_once(&client().unwrap(), src, &data.join("packs"), in_use).await)
     }
 
     /// The packs folder holds nothing (no install, no download left).
@@ -1176,240 +1023,253 @@ pub(crate) mod tests {
         std::fs::read_dir(data.join("packs")).map(|d| d.count() == 0).unwrap_or(true)
     }
 
-    /// One check the way the console's button runs it (this test's own data folder).
-    async fn run_real(src: &Source) -> Outcome {
-        check_with(&client().unwrap(), src, &packs_store::installed_dir(), packs_store::current().version, packs_store::install_file).await
-    }
-
     /// The index straight from latest/, and for the pack whatever `pack` answers.
     fn pack_step(index: Value, pack: impl Fn() -> Reply + Send + 'static) -> Server {
         let index = serde_json::to_vec(&index).unwrap();
-        Server::start(move |path| if path == LATEST { Reply::Body(index.clone()) } else if path.ends_with(&format!("/{PACK}")) { pack() } else { Reply::NotFound })
+        Server::start(move |path| if path == LATEST { Reply::Body(index.clone()) } else if path.ends_with(&format!("/{VPK}")) { pack() } else { Reply::NotFound })
     }
 
     #[tokio::test]
     async fn an_update_is_installed_and_the_next_call_uses_it() {
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
-        let s = release(index_for(&body, v), body.clone());
-        assert!(packs_store::builtin_in_use());
-        let out = check_with(&client().unwrap(), &s.source(), &packs_store::installed_dir(), packs_store::current().version, packs_store::install_file).await;
-        assert_eq!(out, Outcome::Updated(v));
-        assert_eq!(packs_store::current().version, v, "the next call reads the new pack");
-        assert!(!packs_store::builtin_in_use());
+        let d = tmp();
+        let body = next_pack();
+        let s = release_of(body.clone(), nv());
+        assert!(packs_store::builtin_in_use() && locales_store::builtin_in_use());
+        let call = crate::call_snap::for_this_call();
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs));
+        assert_eq!(update_pack::versions_in_use(), nv(), "the next call reads the new pack");
+        assert_eq!(update_pack::versions_of(&call), v0(), "the call going on keeps its data");
+        assert!(!packs_store::builtin_in_use() && !locales_store::builtin_in_use());
+        assert!(!crate::scam_db::builtin_in_use() && !crate::prompt_book::builtin_in_use());
         let st = status_json();
-        assert_eq!((st["version"].as_u64(), st["builtin"].as_bool()), (Some(v), Some(false)));
+        assert_eq!((st["version"].as_u64(), st["builtin"].as_bool()), (Some(nv().packs), Some(false)));
         assert_eq!(st["regions"].as_u64(), Some(packs_store::builtin().regions.len() as u64));
-        assert_eq!(s.asked(&format!("{TAGGED}{PACK}")), 1, "the pack comes from the index's release");
-        let packs = packs_store::installed_dir();
-        assert_eq!(std::fs::read(packs.join(packs_store::FILE_NAME)).unwrap(), body);
-        assert!(!packs_store::has_incoming(&packs));
-
-        // Back to the built-in pack.
-        packs_store::restore_builtin().unwrap();
-        assert_eq!(packs_store::current().version, v0());
-        assert!(packs_store::builtin_in_use());
-        assert!(!packs.join(packs_store::FILE_NAME).exists());
-        let _ = std::fs::remove_dir_all(packs.parent().unwrap());
+        assert_eq!(st["locales"]["version"].as_u64(), Some(nv().locales));
+        assert_eq!(st["scams"]["version"].as_u64(), Some(nv().scams));
+        assert_eq!(st["prompts"]["version"].as_u64(), Some(nv().prompts));
+        assert_eq!(st["locales"]["languages"].as_u64(), Some(70));
+        assert_eq!(s.asked(&format!("{TAGGED}{VPK}")), 1, "the pack comes from the index's release");
+        let packs = d.0.join("packs");
+        assert_eq!(std::fs::read(packs.join(VPK)).unwrap(), body);
+        assert!(!update_pack::has_incoming(&packs));
+        // The same release again: nothing to download.
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::UpToDate);
+        assert_eq!(s.asked(&format!("{TAGGED}{VPK}")), 1);
+        // Back to the built-in data.
+        assert_eq!(restore_all(&packs, &d.0.join("voices")), "restored");
+        assert_eq!(update_pack::versions_in_use(), v0());
+        assert!(packs_store::builtin_in_use() && locales_store::builtin_in_use() && crate::scam_db::builtin_in_use());
+        assert!(!packs.join(VPK).exists());
     }
 
     #[tokio::test]
-    async fn one_changed_byte_is_refused() {
-        let d = tmp();
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
-        let ix = index_for(&body, v);
-        let mut changed = body;
+    async fn a_changed_byte_or_a_size_unlike_the_index_is_refused() {
+        let body = next_pack();
+        let mut changed = body.clone();
         let mid = changed.len() / 2;
         changed[mid] ^= 0x01;
-        let s = release(ix, changed);
-        assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack);
+        let d = tmp();
+        let s = release(index_with(Some(entry(&body, nv()))), changed);
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
         assert!(empty(&d.0));
-    }
-
-    #[tokio::test]
-    async fn a_size_unlike_the_index_is_refused() {
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
         for delta in [-1i64, 1] {
             let d = tmp();
-            let mut ix = index_for(&body, v);
-            ix["bytes"] = json!(body.len() as i64 + delta);
-            let s = release(ix, body.clone());
-            assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack, "{delta}");
+            let mut e = entry(&body, nv());
+            e["bytes"] = json!(body.len() as i64 + delta);
+            let s = release(index_with(Some(e)), body.clone());
+            assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack, "{delta}");
             assert!(empty(&d.0));
         }
+        assert_eq!(update_pack::versions_in_use(), v0());
     }
 
-    fn redirecting(to: String) -> Server {
-        Server::start(move |path| if path == LATEST { Reply::Redirect(to.clone()) } else { Reply::NotFound })
-    }
-
+    /// Bytes that are no pack, a pack cut short, each listed with its own
+    /// size and checksum: downloaded, refused, nothing left.
     #[tokio::test]
-    async fn a_redirect_to_another_site_is_refused() {
-        for to in [
-            "https://evil.example/bageo-pack-index.json",
-            "https://github.com.attacker.example/h4lo-void/bageo-packs/releases/download/v9/bageo-pack-index.json",
-            "https://raw.githubusercontent.com/h4lo-void/bageo-packs/main/bageo-pack-index.json",
-            "https://github.com/someone/else/releases/download/v9/bageo-pack-index.json",
-        ] {
+    async fn a_broken_or_cut_pack_is_refused() {
+        let body = next_pack();
+        for (what, bad) in [("not a pack", b"bageo".repeat(1000)), ("cut short", body[..body.len() / 2].to_vec()), ("one bit", {
+            let mut b = body.clone();
+            let at = b.len() / 3;
+            b[at] ^= 0x10;
+            b
+        })] {
             let d = tmp();
-            let s = redirecting(to.to_string());
-            assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack, "{to}");
-            assert_eq!(s.hits.lock().unwrap().len(), 1, "{to}");
-        }
-        // Another name for the same test server is another site too.
-        let d = tmp();
-        let s = Server::start(|path| if path == LATEST { Reply::Redirect("http://localhost:1/x".into()) } else { Reply::NotFound });
-        assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack);
-    }
-
-    #[tokio::test]
-    async fn a_redirect_of_the_pack_to_another_site_is_refused() {
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
-        for to in [
-            "https://evil.example/bageo-pack.json",
-            "https://objects.githubusercontent.com.attacker.example/bageo-pack.json",
-            "https://raw.githubusercontent.com/h4lo-void/bageo-packs/main/bageo-pack.json",
-        ] {
-            let d = tmp();
-            let s = pack_step(index_for(&body, v), move || Reply::Redirect(to.to_string()));
-            assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack, "{to}");
-            assert_eq!(s.asked(PACK), 1, "{to}");
-            assert!(empty(&d.0), "{to}");
+            let s = release_of(bad, nv());
+            assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack, "{what}");
+            assert_eq!(s.asked(VPK), 1, "{what}: downloaded, then refused");
+            assert!(empty(&d.0), "{what}");
+            assert_eq!(update_pack::versions_in_use(), v0(), "{what}");
         }
     }
 
+    /// A pack without a table it must have, with one of the built-in pack's
+    /// own, or whose versions are not the ones inside it.
     #[tokio::test]
-    async fn a_redirect_of_the_pack_to_plain_http_is_refused() {
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
-        for to in ["http://objects.githubusercontent.com/bageo-pack.json", "http://github.com/h4lo-void/bageo-packs/releases/download/v9/bageo-pack.json"] {
-            let d = tmp();
-            let s = pack_step(index_for(&body, v), move || Reply::Redirect(to.to_string()));
-            assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack, "{to}");
-            assert_eq!(s.asked(PACK), 1, "{to}");
-            assert!(empty(&d.0), "{to}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_redirect_to_plain_http_is_refused() {
-        let d = tmp();
-        let s = redirecting("http://github.com/h4lo-void/bageo-packs/releases/download/v9/bageo-pack-index.json".into());
-        assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack);
-        let s = redirecting("http://objects.githubusercontent.com/x".into());
-        assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack);
-        assert!(empty(&d.0));
-    }
-
-    /// The index after this many redirects.
-    fn hops(redirects: usize, index: Value, body: Vec<u8>) -> Server {
-        let index = serde_json::to_vec(&index).unwrap();
-        let hop = |i: usize, n: usize| if i < n { format!("/h4lo-void/bageo-packs/releases/hop/{i}") } else { format!("{TAGGED}{INDEX_NAME}") };
-        Server::start(move |path| {
-            if path == LATEST {
-                Reply::Redirect(hop(1, redirects))
-            } else if let Some(i) = path.strip_prefix("/h4lo-void/bageo-packs/releases/hop/").and_then(|i| i.parse::<usize>().ok()) {
-                Reply::Redirect(hop(i + 1, redirects))
-            } else if path == format!("{TAGGED}{INDEX_NAME}") {
-                Reply::Body(index.clone())
-            } else if path == format!("{TAGGED}{PACK}") {
-                Reply::Body(body.clone())
-            } else {
-                Reply::NotFound
+    async fn a_pack_missing_a_table_or_with_built_in_tables_is_refused() {
+        use bageo_packs::vpk::Row;
+        let parts = update_pack::testing::Parts::builtin_at(nv());
+        let no_locale = update_pack::testing::edited(&parts, |t| t.retain(|(n, _)| n != "call_locale"));
+        let no_bundle = update_pack::testing::edited(&parts, |t| {
+            for (n, rows) in t.iter_mut() {
+                if n == "scam_info" {
+                    rows.retain(|r| r.id != "bundle");
+                }
             }
-        })
-    }
-
-    #[tokio::test]
-    async fn more_than_five_redirects_are_refused() {
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
-        let d = tmp();
-        let s = hops(5, index_for(&body, v), body.clone());
-        assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::Updated(v), "five are fine");
-        let d = tmp();
-        let s = hops(6, index_for(&body, v), body.clone());
-        assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack);
-        assert_eq!(s.asked(INDEX_NAME), 1, "only the latest/ link: the index itself was never asked");
-        assert!(empty(&d.0));
-    }
-
-    #[tokio::test]
-    async fn an_index_or_pack_over_its_limit_is_refused() {
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
-        // An index over 16 KiB, with or without a length.
-        let mut big = serde_json::to_vec(&index_for(&body, v)).unwrap();
-        big.extend(vec![b' '; 17 * 1024]);
-        for reply in [0, 1] {
+        });
+        let with_words = update_pack::testing::edited(&parts, |t| {
+            t.push(("words".into(), vec![Row { id: "closing/X".into(), fields: vec![("type".into(), json!("&[&str]")), ("value".into(), json!([]))] }]))
+        });
+        let wrong_version = update_pack::testing::edited(&parts, |t| {
+            for (n, rows) in t.iter_mut() {
+                if n == "versions" {
+                    for r in rows.iter_mut().filter(|r| r.id == "scams") {
+                        r.fields = vec![("version".into(), json!(nv().scams + 1))];
+                    }
+                }
+            }
+        });
+        for (what, body, listed) in [
+            ("no call_locale", no_locale, nv()),
+            ("no scam_info/bundle", no_bundle, nv()),
+            ("words", with_words, nv()),
+            ("versions table unlike the scam data", wrong_version, Versions { scams: nv().scams + 1, ..nv() }),
+        ] {
             let d = tmp();
-            let big = big.clone();
-            let s = Server::start(move |path| match (path == LATEST, reply) {
-                (true, 0) => Reply::Body(big.clone()),
-                (true, _) => Reply::Endless,
-                _ => Reply::NotFound,
-            });
-            assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack);
-            assert!(empty(&d.0));
+            let s = release_of(body, listed);
+            assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack, "{what}");
+            assert!(empty(&d.0), "{what}");
         }
-        // An index naming a pack over 4 MiB: not downloaded.
+        // A pack listed with versions it does not have.
         let d = tmp();
-        let mut ix = index_for(&body, v);
-        ix["bytes"] = json!(MAX_PACK_BYTES + 1);
-        let s = release(ix, body.clone());
-        assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack);
-        assert_eq!(s.asked(PACK), 0);
-        // A pack that keeps coming past its size: cut off.
-        let d = tmp();
-        let index = serde_json::to_vec(&index_for(&body, v)).unwrap();
-        let s = Server::start(move |path| if path == LATEST { Reply::Body(index.clone()) } else { Reply::Endless });
-        assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack);
+        let s = release_of(next_pack(), Versions { prompts: nv().prompts + 1, ..nv() });
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
         assert!(empty(&d.0));
+        assert_eq!(update_pack::versions_in_use(), v0());
     }
 
+    /// No part may go back: a release with any part older than the one in
+    /// use is refused before it is downloaded, and the same versions are up
+    /// to date.
     #[tokio::test]
-    async fn an_index_naming_a_path_or_address_is_refused() {
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
-        for file in ["../bageo-pack.json", "sub/bageo-pack.json", "https://evil.example/bageo-pack.json", "..", ".incoming-1.json", "a%2fb.json", "a\\b.json", "//evil.example/x"] {
+    async fn a_pack_that_would_take_a_part_back_is_refused() {
+        let d = tmp();
+        let s = release_of(next_pack(), nv());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs));
+        for (what, back) in [
+            ("packs", Versions { packs: v0().packs, ..nv() }),
+            ("locales", Versions { locales: v0().locales, ..nv() }),
+            ("scams", Versions { scams: v0().scams, packs: nv().packs + 1, ..nv() }),
+            ("prompts", Versions { prompts: v0().prompts, ..nv() }),
+        ] {
+            let s = release_of(next_pack(), back);
+            assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack, "{what}");
+            assert_eq!(s.asked(VPK), 0, "{what}: not downloaded");
+        }
+        assert_eq!(update_pack::versions_in_use(), nv());
+        // The same pack again.
+        let s = release_of(next_pack(), nv());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::UpToDate);
+        assert_eq!(s.asked(VPK), 0);
+        // The install itself refuses one going back even when the index does not say so.
+        let staged = update_pack::incoming_path(&d.0.join("packs"));
+        let old = update_pack::testing::Parts::builtin_at(Versions { scams: v0().scams, ..nv() }).build();
+        std::fs::write(&staged, &old).unwrap();
+        let sha = format!("{:x}", Sha256::digest(&old));
+        assert!(matches!(update_pack::install(&d.0.join("packs"), &staged, Versions { scams: v0().scams, ..nv() }, &sha), Err(Refused::Bad(_))));
+        assert!(!staged.exists());
+        assert_eq!(std::fs::read(d.0.join("packs").join(VPK)).unwrap(), next_pack(), "the installed pack stays");
+    }
+
+    /// The first version of the day `days` from today.
+    fn dated(days: i64) -> u64 {
+        let (y, m, d) = bageo_packs::util::civil_from_days(bageo_packs::util::now_days() + days);
+        y as u64 * 1_000_000 + u64::from(m) * 10_000 + u64::from(d) * 100 + 1
+    }
+
+    /// A version later than tomorrow, past any date or not a date at all is
+    /// refused in the index, in the pack and on disk at start-up: one taken
+    /// in would make every later release look older. A normal update still
+    /// installs afterwards.
+    #[tokio::test]
+    async fn versions_later_than_tomorrow_or_not_dates_are_refused() {
+        let d = tmp();
+        let packs = d.0.join("packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        for bad in [dated(2), 9_999_123_199, i64::MAX as u64, 2026023001] {
+            // Listed so in the index: the entry is left out, nothing is downloaded.
+            for (part, v) in [
+                ("packs", Versions { packs: bad, ..nv() }),
+                ("locales", Versions { locales: bad, ..nv() }),
+                ("scams", Versions { scams: bad, ..nv() }),
+                ("prompts", Versions { prompts: bad, ..nv() }),
+            ] {
+                let s = release_of(next_pack(), v);
+                assert_eq!(run(&s.source(), &d.0).await, Outcome::UpToDate, "{bad} {part}");
+                assert_eq!(s.asked(VPK), 0, "{bad} {part}");
+            }
+            // In the pack itself: every part, or only the prompt texts (whose
+            // version is read from table versions alone). Refused when
+            // installed and when read at start-up.
+            for v in [Versions { packs: bad, locales: bad, scams: bad, prompts: bad }, Versions { prompts: bad, ..nv() }] {
+                let body = update_pack::testing::Parts::builtin_at(v).build();
+                let staged = update_pack::incoming_path(&packs);
+                std::fs::write(&staged, &body).unwrap();
+                let sha = format!("{:x}", Sha256::digest(&body));
+                assert!(matches!(update_pack::install(&packs, &staged, v, &sha), Err(Refused::Bad(_))), "{bad} {v:?}");
+                assert!(!staged.exists() && !packs.join(VPK).exists(), "{bad} {v:?}");
+                std::fs::write(packs.join(VPK), &body).unwrap();
+                assert!(update_pack::load_from(&packs).is_none(), "{bad} {v:?}: not used at start-up");
+                std::fs::remove_file(packs.join(VPK)).unwrap();
+            }
+        }
+        assert_eq!(update_pack::versions_in_use(), v0());
+        // Tomorrow's version is fine, and a normal update installs.
+        let tomorrow = Versions { prompts: dated(1).max(nv().prompts), ..nv() };
+        let s = release_of(update_pack::testing::Parts::builtin_at(tomorrow).build(), tomorrow);
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(tomorrow.packs));
+        assert_eq!(update_pack::versions_in_use(), tomorrow);
+    }
+
+    /// An index with no data pack entry, or a broken one, is up to date: the
+    /// files it lists for Bageo 2.4 are not downloaded.
+    #[tokio::test]
+    async fn an_index_without_a_sound_entry_is_up_to_date() {
+        let body = next_pack();
+        let mut cases = vec![("no entry", index_with(None))];
+        for (field, bad) in [
+            ("file", json!("../bageo-update.vpk")),
+            ("file", json!("https://evil.example/bageo-update.vpk")),
+            ("file", json!("bageo-pack.json")),
+            ("bytes", json!(update_pack::MAX_BYTES + 1)),
+            ("sha256", json!("ABC")),
+            ("versions", json!({"packs": nv().packs})),
+        ] {
+            let mut e = entry(&body, nv());
+            e[field] = bad;
+            cases.push((field, index_with(Some(e))));
+        }
+        for (what, ix) in cases {
             let d = tmp();
-            let mut ix = index_for(&body, v);
-            ix["file"] = json!(file);
             let s = release(ix, body.clone());
-            assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::BadPack, "{file}");
-            assert_eq!(s.hits.lock().unwrap().len(), 3, "{file}: only the index and its signature");
-            assert!(empty(&d.0));
-        }
-    }
-
-    #[tokio::test]
-    async fn the_same_or_an_older_version_is_not_applied() {
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
-        for (ix_version, in_use) in [(v, v), (v0(), v)] {
-            let d = tmp();
-            let s = release(index_for(&body, ix_version), body.clone());
-            assert_eq!(run(&s.source(), &d.0, in_use).await, Outcome::UpToDate);
-            assert_eq!(s.asked(PACK), 0);
-            assert!(empty(&d.0));
+            assert_eq!(run(&s.source(), &d.0).await, Outcome::UpToDate, "{what}");
+            assert_eq!(s.hits.lock().unwrap().len(), 3, "{what}: only the index and its signature");
+            assert!(empty(&d.0), "{what}");
         }
     }
 
     #[tokio::test]
     async fn a_newer_format_or_bageo_asks_to_update_bageo() {
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
-        for (field, value) in [("format", json!(FORMAT + 1)), ("min_bageo", json!("99.0.0"))] {
-            let d = tmp();
-            let mut ix = index_for(&body, v);
-            ix[field] = value;
-            let s = release(ix, body.clone());
-            assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::UpdateBageo, "{field}");
-            assert_eq!(s.asked(PACK), 0);
-        }
+        let body = next_pack();
+        let mut ix = index_with(Some(entry(&body, nv())));
+        ix["format"] = json!(FORMAT + 1);
+        let s = release(ix, body.clone());
+        assert_eq!(run(&s.source(), &tmp().0).await, Outcome::UpdateBageo);
+        let mut e = entry(&body, nv());
+        e["min_bageo"] = json!("99.0.0");
+        let s = release(index_with(Some(e)), body);
+        assert_eq!(run(&s.source(), &tmp().0).await, Outcome::UpdateBageo);
+        assert_eq!(s.asked(VPK), 0);
         assert!(bageo_at_least(BAGEO_VERSION) && bageo_at_least("1.0.0") && !bageo_at_least("1.6") && !bageo_at_least("x"));
     }
 
@@ -1423,45 +1283,41 @@ pub(crate) mod tests {
         assert!(version_parts("-1.2.3").is_none() && version_parts("1.2").is_none() && version_parts("1.2.3.4").is_none());
     }
 
+    /// Right size and checksum, but data the checks refuse: a phone number
+    /// and a handle in a region's habits.
     #[tokio::test]
-    async fn a_pack_that_fails_the_checks_is_refused_and_nothing_changes() {
-        let v = v0() + 1;
-        let good = pack(v, |_| {});
-        let s = release(index_for(&good, v), good.clone());
-        assert_eq!(run_real(&s.source()).await, Outcome::Updated(v));
-        let packs = packs_store::installed_dir();
-        let installed = packs.join(packs_store::FILE_NAME);
-        let in_use = packs_store::current();
-        // Right checksum, but text the checks refuse (a phone number and a handle).
-        let banned = pack(v + 1, |p| p["regions"]["us"]["habits"]["en"] = "Call me at 0912345678 or @someone".into());
-        let s = release(index_for(&banned, v + 1), banned);
-        assert_eq!(run_real(&s.source()).await, Outcome::BadPack);
-        assert_eq!(s.asked(PACK), 1, "it was downloaded, then refused");
-        assert!(std::ptr::eq(packs_store::current(), in_use) && packs_store::current().version == v, "calls keep the pack in use");
-        assert_eq!(std::fs::read(&installed).unwrap(), good, "the installed pack stays");
-        // A pack whose version is not the index's.
-        let other = pack(v + 2, |_| {});
-        let s = release(index_for(&other, v + 1), other);
-        assert_eq!(run_real(&s.source()).await, Outcome::BadPack);
-        assert!(std::ptr::eq(packs_store::current(), in_use), "calls keep the pack in use");
-        assert_eq!(std::fs::read(&installed).unwrap(), good, "the installed pack stays");
-        assert_eq!(status_json()["version"].as_u64(), Some(v));
-        assert!(!packs_store::has_incoming(&packs));
-        let _ = std::fs::remove_dir_all(packs.parent().unwrap());
+    async fn a_pack_whose_data_fails_the_checks_is_refused_and_nothing_changes() {
+        let d = tmp();
+        let s = release_of(next_pack(), nv());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs));
+        let installed = std::fs::read(d.0.join("packs").join(VPK)).unwrap();
+        let in_use = crate::call_snap::for_this_call();
+        let later = Versions { packs: nv().packs + 1, ..nv() };
+        let mut parts = update_pack::testing::Parts::builtin_at(later);
+        parts.regions["regions"]["us"]["habits"]["en"] = "Call me at 0912345678 or @someone".into();
+        let s = release_of(parts.build(), later);
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
+        assert_eq!(s.asked(VPK), 1, "it was downloaded, then refused");
+        assert!(std::sync::Arc::ptr_eq(&crate::call_snap::for_this_call().regions, &in_use.regions), "calls keep the data in use");
+        assert_eq!(std::fs::read(d.0.join("packs").join(VPK)).unwrap(), installed, "the installed pack stays");
+        assert!(!update_pack::has_incoming(&d.0.join("packs")));
     }
 
     #[tokio::test]
     async fn a_download_cut_halfway_leaves_nothing() {
         let d = tmp();
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
-        let index = serde_json::to_vec(&index_for(&body, v)).unwrap();
+        let body = next_pack();
         let half = body[..body.len() / 2].to_vec();
         let len = body.len();
-        let s = Server::start(move |path| if path == LATEST { Reply::Body(index.clone()) } else { Reply::Cut(len, half.clone()) });
-        let out = run(&s.source(), &d.0, v0()).await;
+        let s = pack_step(index_with(Some(entry(&body, nv()))), move || Reply::Cut(len, half.clone()));
+        let out = run(&s.source(), &d.0).await;
         assert!(matches!(out, Outcome::Offline | Outcome::BadPack), "{out:?}");
-        assert_eq!(s.asked(PACK), 1);
+        assert_eq!(s.asked(VPK), 1);
+        assert!(empty(&d.0));
+        // A pack that keeps coming past its size: cut off.
+        let d = tmp();
+        let s = pack_step(index_with(Some(entry(&body, nv()))), || Reply::Endless);
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
         assert!(empty(&d.0));
     }
 
@@ -1472,13 +1328,13 @@ pub(crate) mod tests {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             l.local_addr().unwrap().port()
         };
-        assert_eq!(run(&Source::local(port), &d.0, v0()).await, Outcome::Offline);
+        assert_eq!(run(&Source::local(port), &d.0).await, Outcome::Offline);
         assert!(empty(&d.0));
         // Calls still get their regional part.
         assert!(packs_store::current().region("tw").is_some());
         // GitHub answering with an error is a retry too.
         let s = Server::start(|_| Reply::NotFound);
-        assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::Offline);
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Offline);
     }
 
     #[tokio::test]
@@ -1488,6 +1344,242 @@ pub(crate) mod tests {
         assert_eq!(restore(), "busy", "no restore during a check");
         drop(held);
         assert!(Running::take().is_some());
+    }
+
+    /// Two checks started together: one runs, the other is told so; the pack
+    /// is installed once.
+    #[tokio::test]
+    async fn two_checks_at_once_install_once() {
+        let d = tmp();
+        let body = next_pack();
+        let index = serde_json::to_vec(&index_with(Some(entry(&body, nv())))).unwrap();
+        let s = Server::start(move |path| {
+            if path == LATEST {
+                std::thread::sleep(Duration::from_millis(300));
+                Reply::Body(index.clone())
+            } else if path.ends_with(&format!("/{VPK}")) {
+                Reply::Body(body.clone())
+            } else {
+                Reply::NotFound
+            }
+        });
+        let packs = d.0.join("packs");
+        let (a, b) = tokio::join!(check_now_from(s.source(), packs.clone()), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            check_now_from(s.source(), packs.clone()).await
+        });
+        let mut got = [a, b];
+        got.sort_by_key(|o| o.code());
+        assert_eq!(got, [Outcome::Busy, Outcome::Updated(nv().packs)]);
+        assert_eq!(s.asked(VPK), 1);
+        assert_eq!(update_pack::versions_in_use(), nv());
+        // The same pack installed again by hand: nothing newer.
+        let staged = update_pack::incoming_path(&packs);
+        std::fs::write(&staged, next_pack()).unwrap();
+        let sha = format!("{:x}", Sha256::digest(next_pack()));
+        assert!(matches!(update_pack::install(&packs, &staged, nv(), &sha), Err(Refused::NotNewer)));
+        assert!(!staged.exists());
+        let last = LAST.lock().unwrap().clone().unwrap();
+        assert_eq!((last["pack_result"].as_str(), last["scams_result"].as_str()), (Some("updated"), Some("updated")));
+    }
+
+    /// A pack installed while a call goes on: the call reads what it started
+    /// with to its end (regions, call wording, scam data, prompt texts and its
+    /// prompts), the next call reads the pack.
+    #[tokio::test]
+    async fn an_update_during_a_call_changes_the_next_call_only() {
+        use crate::locale::{Ext, Lang};
+        let d = tmp();
+        let it = Ext::from_code("it").unwrap();
+        let parts = update_pack::testing::Parts::builtin_at(nv()).text("ja", "short_text_language", "言葉はふだんの話し言葉の日本語で。");
+        let mut parts = parts;
+        parts.locales["langs"]["it"]["speech"]["hello"] = "Pronto, chi parla?".into();
+        let s = release_of(parts.build(), nv());
+        let call = crate::call_snap::for_this_call();
+        let ja = crate::prompt_book::testing::handle("ja/short_text_language");
+        let (before, during) = crate::call_snap::scope(call.clone(), async {
+            let before = (crate::locale::phrases(Lang::Ext(it)).hello.to_string(), ja.get().to_string(), crate::prompts::pack(Lang::Ext(it)));
+            assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs));
+            let during = (crate::locale::phrases(Lang::Ext(it)).hello.to_string(), ja.get().to_string(), crate::prompts::pack(Lang::Ext(it)));
+            (before, during)
+        })
+        .await;
+        assert_eq!((&before.0, &before.1), (&during.0, &during.1), "the call keeps its wording and texts");
+        assert!(std::sync::Arc::ptr_eq(&before.2, &during.2), "and its prompts");
+        assert_eq!(crate::locale::phrases(Lang::Ext(it)).hello, "Pronto, chi parla?", "the next call");
+        assert_eq!(ja.get(), "言葉はふだんの話し言葉の日本語で。");
+        assert!(crate::prompts::pack(Lang::Ext(it)).kick_open_persona.contains("Pronto, chi parla?"));
+        assert!(!before.2.kick_open_persona.contains("chi parla"));
+        assert_eq!(update_pack::versions_of(&call), v0());
+    }
+
+    /// After a restart the pack on disk is read again and used; one that no
+    /// longer checks out is not.
+    #[tokio::test]
+    async fn after_a_restart_the_downloaded_pack_is_used() {
+        let d = tmp();
+        let s = release_of(next_pack(), nv());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs));
+        let packs = d.0.join("packs");
+        // What a crash left: an unfinished download and the old pack set aside.
+        std::fs::write(packs.join(".incoming-vpk-1-2.vpk"), b"half").unwrap();
+        let u = update_pack::load_from(&packs).expect("the pack is read again");
+        assert_eq!(u.versions, nv());
+        assert!(u.regions.is_some() && u.locales.is_some() && u.scams.is_some() && u.prompts.is_some(), "every part is newer than built-in");
+        assert!(!update_pack::has_incoming(&packs));
+        let mut snap = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+        update_pack::put(&mut snap, Some(u));
+        assert_eq!(update_pack::versions_of(&snap), nv());
+        // Broken on disk: the built-in data.
+        let mut b = std::fs::read(packs.join(VPK)).unwrap();
+        b.truncate(b.len() - 10);
+        std::fs::write(packs.join(VPK), b).unwrap();
+        assert!(update_pack::load_from(&packs).is_none());
+    }
+
+    /// "Restore" deletes the pack and the files 2.4 downloaded; the language
+    /// packs stay. A pack that cannot be deleted keeps everything as it is.
+    #[tokio::test]
+    async fn a_restore_deletes_the_downloads_and_keeps_the_language_packs() {
+        let d = tmp();
+        let packs = d.0.join("packs");
+        let s = release_of(next_pack(), nv());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs));
+        for f in update_pack::LEGACY_FILES {
+            std::fs::write(packs.join(f), b"2.4").unwrap();
+        }
+        let extras = locales_store::extras_dir(&packs);
+        std::fs::create_dir_all(&extras).unwrap();
+        std::fs::write(extras.join("lang-it.json.gz"), b"kept").unwrap();
+        // The pack cannot be deleted (a folder is in its place).
+        std::fs::remove_file(packs.join(VPK)).unwrap();
+        std::fs::create_dir(packs.join(VPK)).unwrap();
+        assert_eq!(restore_all(&packs, &d.0.join("voices")), "io");
+        assert_eq!(update_pack::versions_in_use(), nv(), "still the pack");
+        std::fs::remove_dir(packs.join(VPK)).unwrap();
+        assert_eq!(restore_all(&packs, &d.0.join("voices")), "restored");
+        assert_eq!(update_pack::versions_in_use(), v0());
+        let left: Vec<String> = std::fs::read_dir(&packs).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(left, ["extras"], "only the language packs stay");
+        assert!(extras.join("lang-it.json.gz").exists());
+        assert_eq!(restore_all(&packs, &d.0.join("voices")), "restored", "nothing to delete is fine");
+    }
+
+    /// An upgrade from 2.4 with its downloads on disk (newer than this
+    /// Bageo's built-in data): never read; the built-in data until a pack is
+    /// downloaded, which works as on a new install.
+    #[tokio::test]
+    async fn an_upgrade_from_2_4_does_not_read_its_downloads() {
+        let d = tmp();
+        let packs = d.0.join("packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        let mut bundle: Value = serde_json::from_str(packs_store::builtin_json()).unwrap();
+        bundle["version"] = (v0().packs + 5).into();
+        std::fs::write(packs.join("bageo-pack.json"), serde_json::to_vec(&bundle).unwrap()).unwrap();
+        std::fs::write(packs.join("bageo-locales.json.gz"), locales_store::testing::builtin_gz_at(v0().locales + 5)).unwrap();
+        std::fs::write(packs.join("bageo-scams.json.gz"), bageo_packs::pack_scams(&crate::scam_db::builtin_bundle_for_test()).unwrap()).unwrap();
+        std::fs::write(packs.join("bageo-prompts.json.gz"), b"2.4 prompts").unwrap();
+        std::fs::write(packs.join(".incoming-locales-1-2.json.gz"), b"half").unwrap();
+        assert!(update_pack::load_from(&packs).is_none(), "nothing of 2.4's is read");
+        assert!(!packs.join(".incoming-locales-1-2.json.gz").exists(), "2.4's unfinished downloads are cleared");
+        assert_eq!(update_pack::versions_in_use(), v0());
+        let s = release_of(next_pack(), nv());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs));
+        assert_eq!(update_pack::load_from(&packs).map(|u| u.versions), Some(nv()));
+        assert_eq!(restore_all(&packs, &d.0.join("voices")), "restored");
+        assert!(update_pack::LEGACY_FILES.iter().all(|f| !packs.join(f).exists()));
+    }
+
+    /// What a download carries reaches the next call in many languages, most
+    /// of them not Chinese: the call wording of nine other languages, a
+    /// region's habits in English and Chinese, prompt texts in six languages.
+    #[tokio::test]
+    async fn a_downloads_data_reads_back_in_many_languages() {
+        use crate::locale::{Ext, Lang};
+        let d = tmp();
+        let hellos = [
+            ("it", "Pronto, chi parla?"),
+            ("ru", "Алло, слушаю вас."),
+            ("el", "Εμπρός, ποιος είναι;"),
+            ("id", "Halo, dengan siapa?"),
+            ("vi", "A lô, ai đấy ạ?"),
+            ("hi", "हैलो, कौन बोल रहे हैं?"),
+            ("ar", "ألو، من المتكلم؟"),
+            ("he", "הלו, מי מדבר?"),
+            ("th", "ฮัลโหล ใครพูดครับ"),
+        ];
+        let texts = [
+            ("ja", "short_text_language", "言葉はふだんの話し言葉の日本語で。"),
+            ("ko", "short_text_language", "말은 평소에 쓰는 구어체 한국어로 합니다."),
+            ("de", "short_text_language", "Sprich ganz normales, gesprochenes Deutsch wie am Telefon."),
+            ("fr", "short_text_language", "Parle un français de tous les jours, celui du téléphone."),
+            ("en", "read_line", "Read this line exactly, word for word: \"{line}\""),
+            ("zh-TW", "kick_open_abroad", "，這通電話是從國外打來的"),
+        ];
+        let mut parts = update_pack::testing::Parts::builtin_at(nv());
+        for (lang, key, text) in texts {
+            parts = parts.text(lang, key, text);
+        }
+        for (code, hello) in hellos {
+            parts.locales["langs"][code]["speech"]["hello"] = hello.into();
+        }
+        parts.regions["regions"]["jp"]["habits"]["en"] = "Say the year first, then month and day.".into();
+        parts.regions["regions"]["tw"]["habits"]["zh"] = "日期照年月日的順序說。".into();
+        let s = release_of(parts.build(), nv());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs));
+        let mut read = Vec::new();
+        for (code, hello) in hellos {
+            let got = crate::locale::phrases(Lang::Ext(Ext::from_code(code).unwrap())).hello.to_string();
+            assert_eq!(got, hello, "{code}");
+            read.push(code);
+        }
+        for (lang, key, text) in texts {
+            assert_eq!(crate::prompt_book::testing::handle(&format!("{lang}/{key}")).get(), text, "{lang}/{key}");
+            read.push(lang);
+        }
+        let t = packs_store::current();
+        assert_eq!(t.region("jp").unwrap().habits.en, "Say the year first, then month and day.");
+        assert_eq!(t.region("tw").unwrap().habits.zh, "日期照年月日的順序說。");
+        read.extend(["en", "zh-TW"]);
+        assert!(read.iter().filter(|l| !l.starts_with("zh")).count() * 2 > read.len(), "{read:?}");
+    }
+
+    /// More downloads than the 8 a run once allowed, with no restart: each
+    /// replaced pack is freed once no call holds it; one a call holds stays
+    /// until the call ends.
+    #[tokio::test]
+    async fn packs_replaced_again_and_again_are_freed() {
+        let d = tmp();
+        let packs = d.0.join("packs");
+        std::fs::create_dir_all(&packs).unwrap();
+        let mut old = Vec::new();
+        let mut held_by_a_call = None;
+        for i in 1..=10u64 {
+            let b = v0();
+            let v = Versions { packs: b.packs + i, locales: b.locales + i, scams: b.scams + i, prompts: b.prompts + i };
+            let body = update_pack::testing::Parts::builtin_at(v).text("ja", "short_text_language", &format!("言葉はふだんの日本語で{i}。")).build();
+            let staged = update_pack::incoming_path(&packs);
+            std::fs::write(&staged, &body).unwrap();
+            assert_eq!(update_pack::install(&packs, &staged, v, &format!("{:x}", Sha256::digest(&body))).unwrap(), v);
+            let snap = crate::call_snap::for_this_call();
+            let u = snap.update.clone().unwrap();
+            old.push((
+                std::sync::Arc::downgrade(&u),
+                std::sync::Arc::downgrade(&snap.regions),
+                std::sync::Arc::downgrade(&snap.locales),
+                std::sync::Arc::downgrade(&snap.prompts),
+            ));
+            if i == 3 {
+                held_by_a_call = Some(snap);
+            }
+        }
+        let alive = |w: &(std::sync::Weak<update_pack::Update>, std::sync::Weak<packs_store::Table>, std::sync::Weak<locales_store::LocaleTable>, std::sync::Weak<crate::prompt_book::Overrides>)| {
+            w.0.upgrade().is_some() || w.1.upgrade().is_some() || w.2.upgrade().is_some() || w.3.upgrade().is_some()
+        };
+        let still: Vec<usize> = old.iter().enumerate().filter(|(_, w)| alive(w)).map(|(i, _)| i + 1).collect();
+        assert_eq!(still, [3, 10], "only the pack a call holds and the one in use");
+        drop(held_by_a_call);
+        assert!(!alive(&old[2]), "freed when the call ends");
     }
 
     #[test]
@@ -1538,11 +1630,113 @@ pub(crate) mod tests {
         let src = Source::official();
         let tagged = Url::parse(&format!("{RELEASES}/download/v2026112101/{INDEX_NAME}")).unwrap();
         let latest = Url::parse(&src.index_url()).unwrap();
-        assert_eq!(src.pack_url(&[latest.clone(), tagged], PACK).unwrap().as_str(), format!("{RELEASES}/download/v2026112101/{PACK}"));
-        assert_eq!(src.pack_url(&[latest.clone()], PACK).unwrap().as_str(), format!("{RELEASES}/latest/download/{PACK}"));
-        assert!(src.pack_url(&[latest], "../x.json").is_none());
+        assert_eq!(src.release_file_url(&[latest.clone(), tagged], INDEX_NAME, VPK).unwrap().as_str(), format!("{RELEASES}/download/v2026112101/{VPK}"));
+        assert_eq!(src.release_file_url(&[latest.clone()], INDEX_NAME, VPK).unwrap().as_str(), format!("{RELEASES}/latest/download/{VPK}"));
+        assert!(src.release_file_url(&[latest], INDEX_NAME, "../x.vpk").is_none());
         assert_eq!(version_date(2026112001), "2026-11-20");
         assert_eq!(version_date(0), "");
+    }
+
+    fn redirecting(to: String) -> Server {
+        Server::start(move |path| if path == LATEST { Reply::Redirect(to.clone()) } else { Reply::NotFound })
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_another_site_is_refused() {
+        for to in [
+            "https://evil.example/bageo-pack-index.json",
+            "https://github.com.attacker.example/h4lo-void/bageo-packs/releases/download/v9/bageo-pack-index.json",
+            "https://raw.githubusercontent.com/h4lo-void/bageo-packs/main/bageo-pack-index.json",
+            "https://github.com/someone/else/releases/download/v9/bageo-pack-index.json",
+        ] {
+            let d = tmp();
+            let s = redirecting(to.to_string());
+            assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack, "{to}");
+            assert_eq!(s.hits.lock().unwrap().len(), 1, "{to}");
+        }
+        // Another name for the same test server is another site too.
+        let d = tmp();
+        let s = Server::start(|path| if path == LATEST { Reply::Redirect("http://localhost:1/x".into()) } else { Reply::NotFound });
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
+    }
+
+    #[tokio::test]
+    async fn a_redirect_of_the_pack_to_another_site_or_plain_http_is_refused() {
+        let body = next_pack();
+        for to in [
+            "https://evil.example/bageo-update.vpk",
+            "https://objects.githubusercontent.com.attacker.example/bageo-update.vpk",
+            "https://raw.githubusercontent.com/h4lo-void/bageo-packs/main/bageo-update.vpk",
+            "http://objects.githubusercontent.com/bageo-update.vpk",
+            "http://github.com/h4lo-void/bageo-packs/releases/download/v9/bageo-update.vpk",
+        ] {
+            let d = tmp();
+            let s = pack_step(index_with(Some(entry(&body, nv()))), move || Reply::Redirect(to.to_string()));
+            assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack, "{to}");
+            assert_eq!(s.asked(VPK), 1, "{to}");
+            assert!(empty(&d.0), "{to}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_plain_http_is_refused() {
+        let d = tmp();
+        let s = redirecting("http://github.com/h4lo-void/bageo-packs/releases/download/v9/bageo-pack-index.json".into());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
+        let s = redirecting("http://objects.githubusercontent.com/x".into());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
+        assert!(empty(&d.0));
+    }
+
+    /// The index after this many redirects.
+    fn hops(redirects: usize, index: Value, body: Vec<u8>) -> Server {
+        let index = serde_json::to_vec(&index).unwrap();
+        let hop = |i: usize, n: usize| if i < n { format!("/h4lo-void/bageo-packs/releases/hop/{i}") } else { format!("{TAGGED}{INDEX_NAME}") };
+        Server::start(move |path| {
+            if path == LATEST {
+                Reply::Redirect(hop(1, redirects))
+            } else if let Some(i) = path.strip_prefix("/h4lo-void/bageo-packs/releases/hop/").and_then(|i| i.parse::<usize>().ok()) {
+                Reply::Redirect(hop(i + 1, redirects))
+            } else if path == format!("{TAGGED}{INDEX_NAME}") {
+                Reply::Body(index.clone())
+            } else if path == format!("{TAGGED}{VPK}") {
+                Reply::Body(body.clone())
+            } else {
+                Reply::NotFound
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn more_than_five_redirects_are_refused() {
+        let body = next_pack();
+        let d = tmp();
+        let s = hops(5, index_with(Some(entry(&body, nv()))), body.clone());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs), "five are fine");
+        let d = tmp();
+        let s = hops(6, index_with(Some(entry(&body, nv()))), body.clone());
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
+        assert_eq!(s.asked(INDEX_NAME), 1, "only the latest/ link: the index itself was never asked");
+        assert!(empty(&d.0));
+    }
+
+    #[tokio::test]
+    async fn an_index_over_its_limit_is_refused() {
+        let body = next_pack();
+        // An index over 16 KiB, with or without a length.
+        let mut big = serde_json::to_vec(&index_with(Some(entry(&body, nv())))).unwrap();
+        big.extend(vec![b' '; 17 * 1024]);
+        for reply in [0, 1] {
+            let d = tmp();
+            let big = big.clone();
+            let s = Server::start(move |path| match (path == LATEST, reply) {
+                (true, 0) => Reply::Body(big.clone()),
+                (true, _) => Reply::Endless,
+                _ => Reply::NotFound,
+            });
+            assert_eq!(run(&s.source(), &d.0).await, Outcome::BadPack);
+            assert!(empty(&d.0));
+        }
     }
 
     // ---- the index's signature ----
@@ -1559,7 +1753,7 @@ pub(crate) mod tests {
                 Reply::Body(served.clone())
             } else if path == format!("{TAGGED}{SIG}") {
                 sig()
-            } else if path == format!("{TAGGED}{PACK}") {
+            } else if path == format!("{TAGGED}{VPK}") {
                 Reply::Body(pack.clone())
             } else {
                 Reply::NotFound
@@ -1568,35 +1762,34 @@ pub(crate) mod tests {
     }
 
     /// An update whose index is fine but for its signature.
-    fn good_update() -> (u64, Vec<u8>, Vec<u8>) {
-        let v = v0() + 1;
-        let body = pack(v, |_| {});
-        let index = serde_json::to_vec(&index_for(&body, v)).unwrap();
-        (v, index, body)
+    fn good_update() -> (Vec<u8>, Vec<u8>) {
+        let body = next_pack();
+        let index = serde_json::to_vec(&index_with(Some(entry(&body, nv())))).unwrap();
+        (index, body)
     }
 
     /// Refused as a bad file: nothing past the signature asked, nothing left.
     async fn refused(src: &Source, s: &Server, what: &str) {
         let d = tmp();
-        assert_eq!(run(src, &d.0, v0()).await, Outcome::BadPack, "{what}");
-        assert_eq!(s.asked(PACK), 0, "{what}: the pack was never asked");
+        assert_eq!(run(src, &d.0).await, Outcome::BadPack, "{what}");
+        assert_eq!(s.asked(VPK), 0, "{what}: the pack was never asked");
         assert!(empty(&d.0), "{what}: nothing left behind");
     }
 
     #[tokio::test]
     async fn a_signed_index_is_used_and_its_signature_comes_from_its_release() {
-        let (v, index, body) = good_update();
+        let (index, body) = good_update();
         let sig = test_key().sign(INDEX_NAME, &index);
         let s = release_with_sig(index, body, move || Reply::Body(sig.clone()));
         let d = tmp();
-        assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::Updated(v));
+        assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs));
         assert_eq!(s.asked(&format!("{TAGGED}{SIG}")), 1, "the signature of the index's own release");
-        assert_eq!(s.asked(&format!("{TAGGED}{PACK}")), 1);
+        assert_eq!(s.asked(&format!("{TAGGED}{VPK}")), 1);
     }
 
     #[tokio::test]
     async fn an_index_without_a_signature_is_refused() {
-        let (_, index, body) = good_update();
+        let (index, body) = good_update();
         let s = release_with_sig(index.clone(), body.clone(), || Reply::NotFound);
         refused(&s.source(), &s, "no signature").await;
         assert_eq!(s.asked(SIG), 1);
@@ -1609,7 +1802,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn an_empty_oversized_or_garbled_signature_is_refused() {
-        let (_, index, body) = good_update();
+        let (index, body) = good_update();
         let good = test_key().sign(INDEX_NAME, &index);
         let mut padded = good.clone();
         padded.resize(MAX_SIG_BYTES as usize + 1, b'\n');
@@ -1628,17 +1821,17 @@ pub(crate) mod tests {
         for (what, sig) in cases {
             let s = release_with_sig(index.clone(), body.clone(), sig);
             let d = tmp();
-            let out = run(&s.source(), &d.0, v0()).await;
+            let out = run(&s.source(), &d.0).await;
             let want = if what == "cut short" { matches!(out, Outcome::BadPack | Outcome::Offline) } else { out == Outcome::BadPack };
             assert!(want, "{what}: {out:?}");
-            assert_eq!(s.asked(PACK), 0, "{what}");
+            assert_eq!(s.asked(VPK), 0, "{what}");
             assert!(empty(&d.0), "{what}");
         }
     }
 
     #[tokio::test]
     async fn an_index_signed_with_another_key_is_refused() {
-        let (_, index, body) = good_update();
+        let (index, body) = good_update();
         let sig = TestKey::fresh().sign(INDEX_NAME, &index);
         let s = release_with_sig(index, body, move || Reply::Body(sig.clone()));
         refused(&s.source(), &s, "another key").await;
@@ -1646,21 +1839,8 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn an_index_changed_after_signing_is_refused() {
-        let (v, index, body) = good_update();
+        let (index, body) = good_update();
         let sig = test_key().sign(INDEX_NAME, &index);
-        // One byte: the minimum version, still an index this Bageo would take.
-        let at = index.windows(5).position(|w| w == b"1.0.0").unwrap() + 4;
-        let mut changed = index.clone();
-        changed[at] = b'1';
-        let fine = test_key().sign(INDEX_NAME, &changed);
-        let s = release_with_sig(changed.clone(), body.clone(), move || Reply::Body(fine.clone()));
-        let d = tmp();
-        assert_eq!(run(&s.source(), &d.0, v0()).await, Outcome::Updated(v), "signed as it is, the changed index is fine");
-        let s = release_with_sig(changed, body.clone(), {
-            let sig = sig.clone();
-            move || Reply::Body(sig.clone())
-        });
-        refused(&s.source(), &s, "one byte").await;
         // One bit anywhere.
         for at in [0, index.len() / 2, index.len() - 1] {
             let mut flipped = index.clone();
@@ -1669,37 +1849,36 @@ pub(crate) mod tests {
             let s = release_with_sig(flipped, body.clone(), move || Reply::Body(sig.clone()));
             refused(&s.source(), &s, &format!("bit at {at}")).await;
         }
+        // The data pack's entry pointing elsewhere, signed for the old index.
+        let mut v: Value = serde_json::from_slice(&index).unwrap();
+        v["core_vpk"]["sha256"] = json!(format!("{:x}", Sha256::digest(b"other")));
+        let changed = serde_json::to_vec(&v).unwrap();
+        let s = release_with_sig(changed.clone(), body.clone(), {
+            let sig = sig.clone();
+            move || Reply::Body(sig.clone())
+        });
+        refused(&s.source(), &s, "changed entry").await;
     }
 
     #[tokio::test]
     async fn the_signature_of_another_index_is_refused() {
-        let (_, index, body) = good_update();
+        let (index, body) = good_update();
         // The same bytes signed as the voice or the extras index.
         for other in [crate::voice_packs::INDEX_NAME, crate::extras::INDEX_NAME] {
             let sig = test_key().sign(other, &index);
             let s = release_with_sig(index.clone(), body.clone(), move || Reply::Body(sig.clone()));
             refused(&s.source(), &s, other).await;
         }
-        // The signature of another release's index.
-        let other = pack(v0() + 2, |_| {});
-        let sig = test_key().sign(INDEX_NAME, &serde_json::to_vec(&index_for(&other, v0() + 2)).unwrap());
-        let s = release_with_sig(index, body, move || Reply::Body(sig.clone()));
-        refused(&s.source(), &s, "another release").await;
     }
 
     #[tokio::test]
     async fn no_key_in_the_program_refuses_every_update() {
-        let (_, index, body) = good_update();
+        let (index, body) = good_update();
         let sig = test_key().sign(INDEX_NAME, &index);
         let s = release_with_sig(index, body, move || Reply::Body(sig.clone()));
         refused(&s.source().with_keys(Vec::new()), &s, "no key").await;
         assert!(s.hits.lock().unwrap().is_empty(), "nothing is even asked");
-        // The data pack, translations, scams and prompts all stay as they are.
-        let (pv, lv) = (packs_store::current().version, locales_store::current().version);
-        let d = tmp();
-        let both = run_both(&s.source().with_keys(Vec::new()), &d.0, pv, lv).await;
-        assert_eq!(both, (Outcome::BadPack, Outcome::BadPack));
-        assert_eq!((packs_store::current().version, locales_store::current().version), (pv, lv));
+        assert_eq!(update_pack::versions_in_use(), v0());
         assert!(Source::official().keys().len() <= 2);
     }
 
@@ -1708,326 +1887,22 @@ pub(crate) mod tests {
         let (old, new) = (TestKey::fresh(), TestKey::fresh());
         let trusted = vec![old.public, new.public];
         for (which, signer) in [("old", &old), ("new", &new)] {
-            let (v, index, body) = good_update();
+            let (index, body) = good_update();
             let sig = signer.sign(INDEX_NAME, &index);
             let s = release_with_sig(index, body, move || Reply::Body(sig.clone()));
             let other = if which == "old" { new.public } else { old.public };
             refused(&s.source().with_keys(vec![other]), &s, &format!("{which} key not trusted")).await;
             let d = tmp();
-            assert_eq!(run(&s.source().with_keys(trusted.clone()), &d.0, v0()).await, Outcome::Updated(v), "{which}");
+            crate::call_snap::publish(|s| update_pack::put(s, None));
+            assert_eq!(run(&s.source().with_keys(trusted.clone()), &d.0).await, Outcome::Updated(nv().packs), "{which}");
         }
     }
 
-    // ---- the translations, downloaded with the pack ----
-
-    const LOC: &str = "bageo-locales.json.gz";
-
-    fn lv0() -> u64 {
-        locales_store::builtin().version
-    }
-
-    fn loc_entry(body: &[u8], version: u64) -> Value {
-        json!({"file": LOC, "bytes": body.len(), "sha256": format!("{:x}", Sha256::digest(body)), "format": 1, "version": version, "min_bageo": "1.0.0"})
-    }
-
-    /// A release with both files: the latest index leads to the tagged one.
-    fn release2(index: Value, pack: Vec<u8>, loc: Vec<u8>) -> Server {
-        let index = serde_json::to_vec(&index).unwrap();
-        Server::start(move |path| {
-            if path == LATEST {
-                Reply::Redirect(format!("{TAGGED}{INDEX_NAME}"))
-            } else if path == format!("{TAGGED}{INDEX_NAME}") {
-                Reply::Body(index.clone())
-            } else if path == format!("{TAGGED}{PACK}") {
-                Reply::Body(pack.clone())
-            } else if path == format!("{TAGGED}{LOC}") {
-                Reply::Body(loc.clone())
-            } else {
-                Reply::NotFound
-            }
-        })
-    }
-
-    /// Both files into a folder of their own, each with its own install count.
-    async fn run_both(src: &Source, data: &Path, in_use: u64, loc_in_use: u64) -> (Outcome, Outcome) {
-        let (c1, c2) = (AtomicUsize::new(0), AtomicUsize::new(0));
-        let packs = data.join("packs");
-        let dir = data.to_path_buf();
-        let apply = |staged: &Path, want: u64| packs_store::install_file_counted(&c1, &dir, staged, in_use, Some(want)).map(|t| t.version);
-        let loc_apply = |staged: &Path, want: u64| locales_store::install_file_counted(&c2, &packs, staged, loc_in_use, Some(want)).map(|t| t.version);
-        check_both(&client().unwrap(), src, &data.join("packs"), in_use, Some(&apply), loc_in_use, Some(&loc_apply)).await
-    }
-
-    fn has_file(data: &Path, name: &str) -> bool {
-        data.join("packs").join(name).is_file()
-    }
-
-    #[tokio::test]
-    async fn translations_come_with_the_pack_and_the_next_call_uses_them() {
-        let (v, lv) = (v0() + 1, lv0() + 1);
-        let body = pack(v, |_| {});
-        // A hello the shipped file does not have, to tell which file a call reads.
-        let loc = locales_store::testing::gz(lv, |v| v["langs"]["it"]["speech"]["hello"] = "Pronto, chi parla?".into());
-        let mut ix = index_for(&body, v);
-        ix["locales"] = loc_entry(&loc, lv);
-        let s = release2(ix, body, loc.clone());
-        let apply: Apply = &packs_store::install_file;
-        let loc_apply: Apply = &locales_store::install_file;
-        let (region, l) = check_both(
-            &client().unwrap(),
-            &s.source(),
-            &packs_store::installed_dir(),
-            packs_store::current().version,
-            Some(apply),
-            locales_store::current().version,
-            Some(loc_apply),
-        )
-        .await;
-        assert_eq!((region, l), (Outcome::Updated(v), Outcome::Updated(lv)));
-        assert_eq!(s.asked(&format!("{TAGGED}{LOC}")), 1, "from the index's release");
-        let it = crate::locale::Lang::Ext(crate::locale::Ext::from_code("it").unwrap());
-        let it_ext = crate::locale::Ext::from_code("it").unwrap();
-        assert_ne!(locales_store::builtin().phrases(it_ext).map(|p| p.hello), Some("Pronto, chi parla?"));
-        assert_eq!(locales_store::stage(it), locales_store::Stage::Notify);
-        assert!(crate::prompts::pack(it).kick_open_persona.contains("Pronto, chi parla?"), "the next call reads the download");
-        assert_eq!(status_json()["locales"]["version"].as_u64(), Some(lv));
-        let packs = packs_store::installed_dir();
-        assert_eq!(std::fs::read(packs.join(locales_store::FILE_NAME)).unwrap(), loc);
-        assert!(!locales_store::has_incoming(&packs) && !packs_store::has_incoming(&packs));
-        // Both back to the built-in files.
-        restore_both().unwrap();
-        assert!(packs_store::builtin_in_use() && locales_store::builtin_in_use());
-        assert_eq!(locales_store::stage(it), locales_store::builtin().stage(it_ext));
-        assert!(!crate::prompts::pack(it).kick_open_persona.contains("chi parla"), "the next call reads the shipped file again");
-        let _ = std::fs::remove_dir_all(packs.parent().unwrap());
-    }
-
-    #[tokio::test]
-    async fn a_broken_translations_file_costs_only_itself() {
-        let (v, lv) = (v0() + 1, lv0() + 1);
-        let body = pack(v, |_| {});
-        let loc = locales_store::testing::gz(lv, |_| {});
-        // One changed byte.
-        let d = tmp();
-        let mut ix = index_for(&body, v);
-        ix["locales"] = loc_entry(&loc, lv);
-        let mut changed = loc.clone();
-        let mid = changed.len() / 2;
-        changed[mid] ^= 0x01;
-        let s = release2(ix.clone(), body.clone(), changed);
-        assert_eq!(run_both(&s.source(), &d.0, v0(), lv0()).await, (Outcome::Updated(v), Outcome::BadPack));
-        assert!(has_file(&d.0, packs_store::FILE_NAME) && !has_file(&d.0, locales_store::FILE_NAME));
-        assert!(!locales_store::has_incoming(&d.0.join("packs")));
-        // Data after the gzip member, listed with its own size and checksum.
-        let d = tmp();
-        let mut tail = loc.clone();
-        tail.extend_from_slice(b"\0more");
-        let mut ix = index_for(&body, v);
-        ix["locales"] = loc_entry(&tail, lv);
-        let s = release2(ix, body.clone(), tail);
-        assert_eq!(run_both(&s.source(), &d.0, v, lv0()).await, (Outcome::UpToDate, Outcome::BadPack));
-        assert!(!has_file(&d.0, locales_store::FILE_NAME) && !locales_store::has_incoming(&d.0.join("packs")));
-        // A pack that fails leaves the translations alone.
-        let d = tmp();
-        let mut ix = index_for(&body, v);
-        ix["locales"] = loc_entry(&loc, lv);
-        let mut bad_pack = body.clone();
-        bad_pack[mid.min(body.len() - 1)] ^= 0x01;
-        let s = release2(ix, bad_pack, loc.clone());
-        assert_eq!(run_both(&s.source(), &d.0, v0(), lv0()).await, (Outcome::BadPack, Outcome::Updated(lv)));
-        assert!(has_file(&d.0, locales_store::FILE_NAME) && !has_file(&d.0, packs_store::FILE_NAME));
-    }
-
-    #[tokio::test]
-    async fn translations_over_their_limit_older_or_newer_in_format_are_not_downloaded() {
-        let (v, lv) = (v0() + 1, lv0() + 1);
-        let body = pack(v, |_| {});
-        let loc = locales_store::testing::gz(lv, |_| {});
-        let cases: [(&str, Value, u64, Outcome); 5] = [
-            ("bytes", json!(bageo_packs::locales::MAX_LOCALES_BYTES + 1), lv0(), Outcome::BadPack),
-            ("version", json!(lv0()), lv0(), Outcome::UpToDate),
-            ("version", json!(lv), lv, Outcome::UpToDate),
-            ("format", json!(2), lv0(), Outcome::UpdateBageo),
-            ("min_bageo", json!("99.0.0"), lv0(), Outcome::UpdateBageo),
-        ];
-        for (field, value, loc_in_use, want) in cases {
-            let d = tmp();
-            let mut ix = index_for(&body, v);
-            ix["locales"] = loc_entry(&loc, lv);
-            ix["locales"][field] = value.clone();
-            let s = release2(ix, body.clone(), loc.clone());
-            assert_eq!(run_both(&s.source(), &d.0, v0(), loc_in_use).await, (Outcome::Updated(v), want), "{field} {value}");
-            assert_eq!(s.asked(LOC), 0, "{field}: not downloaded");
-        }
-        // A file that keeps coming past its listed size: cut off.
-        let d = tmp();
-        let mut ix = index_for(&body, v);
-        ix["locales"] = loc_entry(&loc, lv);
-        let index = serde_json::to_vec(&ix).unwrap();
-        let pk = body.clone();
-        let s = Server::start(move |path| {
-            if path == LATEST {
-                Reply::Body(index.clone())
-            } else if path.ends_with(&format!("/{PACK}")) {
-                Reply::Body(pk.clone())
-            } else {
-                Reply::Endless
-            }
-        });
-        assert_eq!(run_both(&s.source(), &d.0, v0(), lv0()).await, (Outcome::Updated(v), Outcome::BadPack));
-        assert!(!locales_store::has_incoming(&d.0.join("packs")));
-        // No entry at all: up to date, as an older release.
-        let d = tmp();
-        let s = release2(index_for(&body, v), body.clone(), loc);
-        assert_eq!(run_both(&s.source(), &d.0, v0(), lv0()).await, (Outcome::Updated(v), Outcome::UpToDate));
-        assert_eq!(combine(Outcome::UpToDate, Outcome::Updated(lv)), Outcome::Updated(packs_store::current().version));
-        assert_eq!(combine(Outcome::UpToDate, Outcome::BadPack), Outcome::BadPack);
-        assert_eq!(combine(Outcome::Offline, Outcome::UpToDate), Outcome::Offline);
-    }
-
-    #[tokio::test]
-    async fn a_restore_fails_when_either_file_cannot_be_deleted() {
-        let (v, lv) = (v0() + 1, lv0() + 1);
-        let body = pack(v, |_| {});
-        let loc = locales_store::testing::gz(lv, |_| {});
-        let mut ix = index_for(&body, v);
-        ix["locales"] = loc_entry(&loc, lv);
-        let s = release2(ix, body, loc);
-        let apply: Apply = &packs_store::install_file;
-        let loc_apply: Apply = &locales_store::install_file;
-        let packs = packs_store::installed_dir();
-        let out = check_both(&client().unwrap(), &s.source(), &packs, packs_store::current().version, Some(apply), locales_store::current().version, Some(loc_apply)).await;
-        assert_eq!(out, (Outcome::Updated(v), Outcome::Updated(lv)));
-        // The translations file cannot be deleted (a folder is in its place).
-        let file = packs.join(locales_store::FILE_NAME);
-        std::fs::remove_file(&file).unwrap();
-        std::fs::create_dir(&file).unwrap();
-        assert!(restore_both().is_err(), "one file left: the restore failed");
-        assert!(packs_store::builtin_in_use(), "the pack that could be deleted is back");
-        assert!(!locales_store::builtin_in_use(), "the translations still in use");
-        std::fs::remove_dir(&file).unwrap();
-        restore_both().unwrap();
-        assert!(packs_store::builtin_in_use() && locales_store::builtin_in_use());
-        let _ = std::fs::remove_dir_all(packs.parent().unwrap());
-    }
-
-    // ---- the prompt texts, downloaded with the pack ----
-
-    const PROMPTS: &str = "bageo-prompts.json.gz";
-
-    fn pv0() -> u64 {
-        crate::prompt_book::BUILTIN_VERSION
-    }
-
-    /// Changed texts in several languages.
-    const CHANGED: [(&str, &str, &str); 3] = [
-        ("ja", "short_text_language", "言葉はふだんの話し言葉の日本語で。"),
-        ("de", "short_text_language", "Sprich ganz normales, gesprochenes Deutsch wie am Telefon."),
-        ("en", "read_line", "Read this line exactly: \"{line}\""),
-    ];
-
-    fn prompts_entry(body: &[u8], version: u64) -> Value {
-        json!({"file": PROMPTS, "bytes": body.len(), "sha256": format!("{:x}", Sha256::digest(body)), "format": 1, "version": version, "min_bageo": "1.0.0"})
-    }
-
-    /// A release whose index names the prompt texts (and a pack not needed here).
-    fn prompts_release(entry: Option<Value>, prompts: Vec<u8>) -> Server {
-        let body = pack(v0(), |_| {});
-        let mut ix = index_for(&body, v0());
-        if let Some(e) = entry {
-            ix["prompts"] = e;
-        }
-        let index = serde_json::to_vec(&ix).unwrap();
-        Server::start(move |path| {
-            if path == LATEST {
-                Reply::Redirect(format!("{TAGGED}{INDEX_NAME}"))
-            } else if path == format!("{TAGGED}{INDEX_NAME}") {
-                Reply::Body(index.clone())
-            } else if path == format!("{TAGGED}{PROMPTS}") {
-                Reply::Body(prompts.clone())
-            } else {
-                Reply::NotFound
-            }
-        })
-    }
-
-    /// The prompts step the way the console's button runs it (this test's own data folder).
-    async fn run_prompts(src: &Source) -> Outcome {
-        let client = client().unwrap();
-        let in_use = crate::prompt_book::current_version();
-        let res = match fetch_pack_index(&client, src).await {
-            Ok(f) => prompts_step(&client, src, &f, &packs_store::installed_dir(), in_use, crate::prompt_book::install_file).await,
-            Err(e) => Err(e),
-        };
-        report("prompt texts", in_use, res)
-    }
-
-    #[tokio::test]
-    async fn prompt_texts_come_with_the_index_and_the_next_call_uses_them() {
-        let v = pv0() + 1;
-        let gz = crate::prompt_book::testing::gz(v, &CHANGED);
-        let s = prompts_release(Some(prompts_entry(&gz, v)), gz.clone());
-        assert!(crate::prompt_book::builtin_in_use());
-        assert_eq!(run_prompts(&s.source()).await, Outcome::Updated(v));
-        assert_eq!(s.asked(&format!("{TAGGED}{PROMPTS}")), 1, "from the index's release");
-        for (lang, key, text) in CHANGED {
-            assert_eq!(crate::prompt_book::testing::handle(&format!("{lang}/{key}")).get(), text, "the next call reads {lang}/{key}");
-        }
-        let st = status_json();
-        assert_eq!(st["prompts"]["version"].as_u64(), Some(v));
-        assert_eq!(st["prompts"]["builtin"].as_bool(), Some(false));
-        assert_eq!(st["prompts"]["texts"].as_u64(), Some(CHANGED.len() as u64));
-        let packs = packs_store::installed_dir();
-        assert_eq!(std::fs::read(packs.join(crate::prompt_book::FILE_NAME)).unwrap(), gz);
-        // The same release again: nothing to download.
-        assert_eq!(run_prompts(&s.source()).await, Outcome::UpToDate);
-        assert_eq!(s.asked(&format!("{TAGGED}{PROMPTS}")), 1);
-        // Back to the built-in texts.
-        restore_both().unwrap();
-        assert!(crate::prompt_book::builtin_in_use());
-        assert_eq!(status_json()["prompts"]["texts"].as_u64(), Some(0));
-        for (lang, key, text) in CHANGED {
-            assert_ne!(crate::prompt_book::testing::handle(&format!("{lang}/{key}")).get(), text);
-        }
-        assert!(!packs.join(crate::prompt_book::FILE_NAME).exists());
-        let _ = std::fs::remove_dir_all(packs.parent().unwrap());
-    }
-
-    #[tokio::test]
-    async fn prompt_texts_that_are_missing_broken_or_too_new_change_nothing() {
-        let v = pv0() + 1;
-        let gz = crate::prompt_book::testing::gz(v, &CHANGED);
-        // No entry: up to date, as an older release.
-        let s = prompts_release(None, gz.clone());
-        assert_eq!(run_prompts(&s.source()).await, Outcome::UpToDate);
-        assert_eq!(s.asked(PROMPTS), 0);
-        // One changed byte: refused, the texts in use stay.
-        let mut changed = gz.clone();
-        let mid = changed.len() / 2;
-        changed[mid] ^= 0x01;
-        let s = prompts_release(Some(prompts_entry(&gz, v)), changed);
-        assert_eq!(run_prompts(&s.source()).await, Outcome::BadPack);
-        assert!(crate::prompt_book::builtin_in_use());
-        let packs = packs_store::installed_dir();
-        assert!(!packs.join(crate::prompt_book::FILE_NAME).exists());
-        assert!(std::fs::read_dir(&packs).map(|d| d.count() == 0).unwrap_or(true), "no download left behind");
-        // A newer format or Bageo: update Bageo first, nothing downloaded.
-        for (field, value) in [("format", json!(2)), ("min_bageo", json!("99.0.0"))] {
-            let mut e = prompts_entry(&gz, v);
-            e[field] = value;
-            let s = prompts_release(Some(e), gz.clone());
-            assert_eq!(run_prompts(&s.source()).await, Outcome::UpdateBageo, "{field}");
-            assert_eq!(s.asked(PROMPTS), 0, "{field}");
-        }
-        // Over its limit, or not newer: not downloaded.
-        let mut e = prompts_entry(&gz, v);
-        e["bytes"] = json!(bageo_packs::MAX_PROMPTS_PACKED + 1);
-        let s = prompts_release(Some(e), gz.clone());
-        assert_eq!(run_prompts(&s.source()).await, Outcome::BadPack);
-        let s = prompts_release(Some(prompts_entry(&gz, pv0())), gz.clone());
-        assert_eq!(run_prompts(&s.source()).await, Outcome::UpToDate);
-        assert_eq!(s.asked(PROMPTS), 0);
-        assert!(crate::prompt_book::builtin_in_use());
-        let _ = std::fs::remove_dir_all(packs.parent().unwrap());
+    #[test]
+    fn each_kind_of_data_reports_its_own_result() {
+        assert_eq!(part_code(Outcome::Updated(1), 1, 2), "updated");
+        assert_eq!(part_code(Outcome::Updated(1), 2, 2), "up_to_date");
+        assert_eq!(part_code(Outcome::BadPack, 2, 2), "bad_pack");
+        assert_eq!(part_code(Outcome::UpToDate, 2, 2), "up_to_date");
     }
 }

@@ -73,8 +73,9 @@ cretula.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
-# The tests compare the data pack's prompt texts with the files as the tool reads them.
-bageo-packs = { path = "../packs", features = ["builtin-prompts"] }
+# The tests compare the data pack's prompt texts with the files as the tool
+# reads them, and build data pack downloads with the tool's builder.
+bageo-packs = { path = "../packs", features = ["builtin-prompts", "vpk"] }
 
 [build-dependencies]
 serde_json.workspace = true

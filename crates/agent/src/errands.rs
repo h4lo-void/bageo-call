@@ -2647,7 +2647,7 @@ pub fn ask_response(id: &str, response: Value, blocking: bool) -> Value {
 /// The other side picked up and spoke, and the AI has not started.
 pub fn kick_client_content() -> String {
     crate::prompts::client_turn(
-        EN_ERRANDS_KICK_CLIENT_CONTENT.get(),
+        &EN_ERRANDS_KICK_CLIENT_CONTENT.get(),
     )
 }
 
@@ -2666,7 +2666,7 @@ pub fn late_answer_client_content(response: &Value) -> String {
         Some(a) => EN_ERRANDS_LATE_ANSWER.fill(&[("answer", &one_line(a, SAY_MAX_CHARS).replace(['«', '»'], "\"")), ("instruction", &instruction)]),
         None => instruction.to_string(),
     };
-    let text = if text.contains(CALL_LANGUAGE.get()) { text } else { format!("{text} {CALL_LANGUAGE}") };
+    let text = if text.contains(&*CALL_LANGUAGE.get()) { text } else { format!("{text} {CALL_LANGUAGE}") };
     crate::prompts::client_turn(&EN_ERRANDS_LATE_ANSWER_NOTE.fill(&[("text", &text.trim())]))
 }
 
@@ -2933,8 +2933,7 @@ pub fn errand_prompt_with(s: &Script, redial: bool) -> String {
     // A read-back is a question with the time said in full: a real call took
     // a fast 「四點半可以」 (transcribed 「字點看可以」) for four o'clock and
     // closed with 「好的，四點可以過去拿，謝謝您！」 — no question, no check.
-    let readback_ext;
-    let readback: &str = match s.lang {
+    let readback: std::borrow::Cow<'static, str> = match s.lang {
         Lang::ZhTw => ZH_ERRANDS_READBACK.get(),
         Lang::ZhCn => ZH_ERRANDS_READBACK_CN.get(),
         Lang::Ja => JA_ERRANDS_READBACK.get(),
@@ -2944,12 +2943,9 @@ pub fn errand_prompt_with(s: &Script, redial: bool) -> String {
         Lang::De => DE_ERRANDS_ERRAND_PROMPT_WITH_2.get(),
         Lang::Pt => PT_ERRANDS_READBACK.get(),
         Lang::En => EN_ERRANDS_ERRAND_PROMPT_WITH_4.get(),
-        Lang::Ext(_) => {
-            readback_ext = format!(
-                "Before wrapping up a booking or appointment, repeat the full day, time, and count back in natural {language} as a yes/no question (never in English) and wait for confirmation."
-            );
-            &readback_ext
-        }
+        Lang::Ext(_) => std::borrow::Cow::Owned(format!(
+            "Before wrapping up a booking or appointment, repeat the full day, time, and count back in natural {language} as a yes/no question (never in English) and wait for confirmation."
+        )),
     };
     // How the AI says who calls: always the owner, never a name from the matter.
     let intro = match (s.lang, assistant) {
@@ -3082,7 +3078,7 @@ fn local_ways(e: &Errand, home: &str) -> String {
         return String::new();
     };
     let kind = if e.place_type.is_empty() { crate::preflight::place_type_of(&e.task).to_string() } else { e.place_type.clone() };
-    crate::place_habits::call_block(region, &kind)
+    crate::place_habits::call_block(&region, &kind)
 }
 
 async fn earlier_of(calls: &CallStore, prev: &Errand) -> Earlier {
@@ -3116,13 +3112,13 @@ fn result_input(e: &Errand, dialogue: &str, home: &str) -> String {
     ]);
     if let Some(region) = crate::place_habits::for_number(&e.number, home) {
         let kind = if e.place_type.is_empty() { crate::preflight::place_type_of(&e.task).to_string() } else { e.place_type.clone() };
-        let habits = crate::place_habits::confirm_habits(region);
+        let habits = crate::place_habits::confirm_habits(&region);
         if kind != "contact" && !habits.is_empty() {
             s.push_str(&EN_ERRANDS_RESULT_INPUT_HABITS.fill(&[("habits", &habits)]));
         }
     }
     if !e.questions.is_empty() {
-        s.push_str(EN_ERRANDS_RESULT_INPUT_1.get());
+        s.push_str(&EN_ERRANDS_RESULT_INPUT_1.get());
         for q in &e.questions {
             let a = match &q.answer {
                 Some(a) if q.answered_by.as_deref() == Some("owner") => a.clone(),
@@ -3133,7 +3129,7 @@ fn result_input(e: &Errand, dialogue: &str, home: &str) -> String {
     }
     if !unanswered(e).is_empty() {
         s.push_str(
-            EN_ERRANDS_RESULT_INPUT_2.get(),
+            &EN_ERRANDS_RESULT_INPUT_2.get(),
         );
     }
     let lines: Vec<String> = dialogue
@@ -3611,7 +3607,8 @@ fn errands_url(settings: &Settings) -> String {
 /// The notification about an errand's end, in `lang`.
 fn notice_body(lang: Lang, e: &Errand, settings: &Settings) -> String {
     let w = words(lang);
-    let sep = locale::words(lang).sep.as_str();
+    let sep_held = locale::words(lang);
+    let sep = sep_held.sep.as_str();
     let r = e.result.clone().unwrap_or_default();
     let label = outcome_label(&w, &r.outcome);
     let mut lines: Vec<String> = Vec::new();
@@ -3677,7 +3674,8 @@ fn notify_in_background(env: &Env<'_>, e: &Errand) {
 /// came and it dials now): when, from which line, grab mode or one call.
 fn plan_notice_body(lang: Lang, e: &Errand, line: &str, settings: &Settings, started: bool) -> String {
     let w = plan::words(lang);
-    let sep = locale::words(lang).sep.as_str();
+    let sep_held = locale::words(lang);
+    let sep = sep_held.sep.as_str();
     let mut lines = vec![
         (if started { w.started } else { w.scheduled }).to_string(),
         format!("{}{sep}{}", w.when, plan::stamp_label(lang, &e.scheduled_at)),
@@ -4856,7 +4854,7 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
     let v = crate::preflight::check(&state.http, crate::preflight::GEMINI_BASE, rt.gemini_api_key.trim(), &task, &known, lang, crate::preflight::MODEL_TIMEOUT).await;
     let missing: Vec<Value> = v.missing.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
     let optional: Vec<Value> = v.optional.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
-    let region = known.region.map(|r| r.region.as_str()).unwrap_or("");
+    let region = known.region.as_deref().map(|r| r.region.as_str()).unwrap_or("");
     Json(json!({
         "ok": true, "kind": v.kind.as_str(), "type": v.place, "missing": missing, "note": v.note, "remind": v.remind, "optional": optional,
         "region": region, "ladder": v.ladder, "source": v.source, "ms": v.ms, "unverified": v.unverified,
@@ -6219,7 +6217,7 @@ mod tests {
         assert!(away["instruction"].as_str().unwrap().contains("which options would work"), "{away}");
         assert!(away["instruction"].as_str().unwrap().contains("Do not accept, book or choose anything about «可以改 8 點嗎？»"), "{away}");
         // In the call's language, whatever language the answer is written in.
-        assert!(away["instruction"].as_str().unwrap().ends_with(CALL_LANGUAGE.get()), "{away}");
+        assert!(away["instruction"].as_str().unwrap().ends_with(&*CALL_LANGUAGE.get()), "{away}");
         assert_eq!(rig.store.get("e-ask-2").unwrap().questions[0].answered_by.as_deref(), Some("absent"));
         rig.store.live_view("e-ask-2", 0).unwrap();
         let late = hooks.ask_within(&json!({"question": "要包廂嗎？"}), Duration::from_millis(80)).await;
@@ -6606,9 +6604,9 @@ mod tests {
         assert_eq!(r.outcome, "not_done");
         // The model dropped its call: told it still waits, then the answer as a note.
         assert!(still_asking_client_content().contains("Do not agree to, decide or confirm"));
-        assert!(still_asking_client_content().contains(CALL_LANGUAGE.get()) && wrap_up_client_content().contains(CALL_LANGUAGE.get()));
+        assert!(still_asking_client_content().contains(&*CALL_LANGUAGE.get()) && wrap_up_client_content().contains(&*CALL_LANGUAGE.get()));
         let note = late_answer_client_content(&json!({"answer": "7點半可以", "instruction": "Pass it on."}));
-        assert!(note.contains("clientContent") && note.contains("«7點半可以»") && note.contains("Pass it on.") && note.contains(CALL_LANGUAGE.get()), "{note}");
+        assert!(note.contains("clientContent") && note.contains("«7點半可以»") && note.contains("Pass it on.") && note.contains(&*CALL_LANGUAGE.get()), "{note}");
     }
 
     /// The phone's next call after one hung up at its start (wrong SIM, or
@@ -7269,8 +7267,8 @@ mod tests {
                 });
                 assert!(p.contains(lang_name) && p.contains("(never in English)"), "{code} {identity}: {p}");
                 assert!(!p.contains(&en_intro_asst) && !p.contains(&en_intro_owner), "{code} {identity} leaked English intro");
-                assert!(!p.contains(&en_check_asst) && !p.contains(en_check_owner), "{code} {identity} leaked English check");
-                assert!(!p.contains(en_readback), "{code} {identity} leaked English readback");
+                assert!(!p.contains(&en_check_asst) && !p.contains(&*en_check_owner), "{code} {identity} leaked English check");
+                assert!(!p.contains(&*en_readback), "{code} {identity} leaked English readback");
                 for bad in SCRIPTED {
                     assert!(!p.to_lowercase().contains(bad), "{code} {identity} scripted word {bad}");
                 }

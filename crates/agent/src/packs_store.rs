@@ -4,37 +4,30 @@
 //! The local data a call's prompt reads: one bundle (bageo-pack.json) built by
 //! bageo-packs from the public region files. Bageo ships one: it is built
 //! into the program's data pack from data/packs/bageo-pack.json.gz
-//! ([crate::pack_docs]) and read back from there. A newer one installed
-//! later is kept in {CALLS_DATA_DIR}/packs/ and used once it passes every
+//! ([crate::pack_docs]) and read back from there. A newer one comes with the
+//! data pack download ([crate::update_pack]) and is used once it passes every
 //! check again.
 //!
-//! The table in use is part of the call data snapshot ([crate::call_snap]):
-//! an install or a restore publishes a new one, a call keeps the one it
-//! started with. A table in use is never freed (Box::leak): a call holds
-//! &'static references into it for its whole length. Only the built-in table
-//! and each installed update are kept, and installs per run are capped
-//! ([MAX_INSTALLS]).
+//! The table in use is part of the call data snapshot ([crate::call_snap]): a
+//! download or a restore publishes a new one, a call keeps the one it started
+//! with, and a table no snapshot holds any more is freed.
 //!
 //! A region whose language is not on this Bageo's list of Gemini Live
 //! languages is left out of a table on its own; the rest of the bundle is used.
 
 use std::collections::BTreeMap;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use bageo_packs::data::is_official_lang;
 use bageo_packs::{check_bundle_at, rule, Bundle, Issue, MultilangEntry, RegionData, FORMAT, MAX_BUNDLE_BYTES};
-use flate2::read::GzDecoder;
 
 use crate::prompts::LocalHello;
 
-/// The installed bundle's file name, in {CALLS_DATA_DIR}/packs/.
+/// The file Bageo 2.4 downloaded the bundle into, in {CALLS_DATA_DIR}/packs/
+/// (never read; "Restore" deletes it, [crate::update_pack::LEGACY_FILES]).
+#[cfg(test)]
 pub const FILE_NAME: &str = "bageo-pack.json";
-
-/// Most updates installed in one run; after that Bageo has to be restarted.
-pub const MAX_INSTALLS: usize = 8;
 
 const ISSUE_FILE: &str = "bageo-pack.json";
 
@@ -54,7 +47,7 @@ pub struct Table {
     /// Talk-style bubble sample lines per region code.
     pub bubbles: BTreeMap<String, serde_json::Value>,
     /// Business place habits for AI errands.
-    pub place_habits: Vec<crate::place_habits::Region>,
+    pub place_habits: Vec<Arc<crate::place_habits::Region>>,
     /// Raw JSON objects for `place_habits::tests`.
     pub place_habits_raw: Vec<serde_json::Value>,
 }
@@ -94,12 +87,12 @@ impl Table {
             hellos.insert(
                 code.clone(),
                 LocalHello {
-                    code: leak(primary.to_string()),
-                    name_tw: leak(info.name.zh.clone()),
-                    name_cn: leak(crate::zh_convert::to_cn(&info.name.zh)),
-                    name_en: leak(info.name.en.clone()),
-                    hello: leak(hello),
-                    hello_again: leak(again),
+                    code: primary.to_string(),
+                    name_tw: info.name.zh.clone(),
+                    name_cn: crate::zh_convert::to_cn(&info.name.zh),
+                    name_en: info.name.en.clone(),
+                    hello,
+                    hello_again: again,
                 },
             );
         }
@@ -112,6 +105,7 @@ impl Table {
         let place_habits = place_habits_raw
             .iter()
             .filter_map(|v| serde_json::from_value::<crate::place_habits::Region>(v.clone()).ok())
+            .map(Arc::new)
             .collect();
         Table {
             version: bundle.version,
@@ -139,10 +133,6 @@ impl Table {
             place_habits_raw: Vec::new(),
         }
     }
-}
-
-fn leak(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
 }
 
 /// The settings language of a language code's primary part; None for Chinese
@@ -198,15 +188,17 @@ enum Origin {
 /// "Today" for a bundle with no upper limit on its dates.
 const NO_DATE_LIMIT: i64 = i64::MAX / 2;
 
-/// Reads a downloaded or installed bundle the way Bageo uses it: size, format
-/// number and shape (fields this version does not know are ignored), the
-/// regions it cannot use left out, then every check. Returns the bundle and
-/// the codes left out.
+/// Reads a downloaded bundle the way Bageo uses it: size, format number and
+/// shape (fields this version does not know are ignored), the regions it
+/// cannot use left out, then every check. Returns the bundle and the codes
+/// left out.
+#[cfg(test)]
 pub fn parse(json: &str) -> Result<(Bundle, Vec<String>), Vec<Issue>> {
     parse_from(json, Origin::Downloaded, bageo_packs::util::now_days())
 }
 
 /// Same, with the bundle's origin and today (days since 1970-01-01).
+#[cfg(test)]
 fn parse_from(json: &str, origin: Origin, today: i64) -> Result<(Bundle, Vec<String>), Vec<Issue>> {
     if json.len() > MAX_BUNDLE_BYTES {
         return Err(issue(rule::LENGTH, format!("{} bytes, the limit is {MAX_BUNDLE_BYTES}", json.len())));
@@ -215,8 +207,8 @@ fn parse_from(json: &str, origin: Origin, today: i64) -> Result<(Bundle, Vec<Str
     parse_value(value, origin, today)
 }
 
-/// Same, of the bundle's JSON value (the built-in one is read from the data
-/// pack as one, [builtin_value]).
+/// Same, of the bundle's JSON value (as a data pack holds it,
+/// [crate::pack_docs::doc]).
 fn parse_value(value: serde_json::Value, origin: Origin, today: i64) -> Result<(Bundle, Vec<String>), Vec<Issue>> {
     let today = if origin == Origin::Builtin { NO_DATE_LIMIT } else { today };
     match value.get("format").and_then(|f| f.as_u64()) {
@@ -225,6 +217,10 @@ fn parse_value(value: serde_json::Value, origin: Origin, today: i64) -> Result<(
         }
         Some(_) => {}
         None => return Err(issue(rule::FORMAT, "format is missing")),
+    }
+    let len = serde_json::to_vec(&value).map_or(usize::MAX, |b| b.len());
+    if len > MAX_BUNDLE_BYTES {
+        return Err(issue(rule::LENGTH, format!("{len} bytes, the limit is {MAX_BUNDLE_BYTES}")));
     }
     let mut bundle: Bundle = serde_json::from_value(value).map_err(|e| issue(rule::FORMAT, e.to_string()))?;
     let skipped = prune(&mut bundle);
@@ -237,55 +233,33 @@ fn parse_value(value: serde_json::Value, origin: Origin, today: i64) -> Result<(
     }
 }
 
-/// Unpacks a gzipped bundle (`[0x1f, 0x8b]`) or decodes UTF-8 JSON, capped at `MAX_BUNDLE_BYTES`.
-fn decode_bundle_bytes(bytes: &[u8]) -> Result<String, Vec<Issue>> {
-    if bytes.len() > MAX_BUNDLE_BYTES {
-        return Err(issue(rule::LENGTH, format!("{} bytes, the limit is {MAX_BUNDLE_BYTES}", bytes.len())));
-    }
-    if bytes.starts_with(&[0x1f, 0x8b]) {
-        let mut dec = GzDecoder::new(bytes);
-        let mut out = Vec::new();
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            let n = dec.read(&mut buf).map_err(|e| issue(rule::FORMAT, format!("cannot unpack: {e}")))?;
-            if n == 0 {
-                break;
-            }
-            if out.len() + n > MAX_BUNDLE_BYTES {
-                return Err(issue(rule::LENGTH, format!("more than {MAX_BUNDLE_BYTES} bytes unpacked; stopped reading")));
-            }
-            out.extend_from_slice(&buf[..n]);
-        }
-        let rest = dec.into_inner();
-        if !rest.is_empty() {
-            return Err(issue(rule::FORMAT, format!("{} bytes after the packed data", rest.len())));
-        }
-        String::from_utf8(out).map_err(|_| issue(rule::FORMAT, "not UTF-8 text"))
-    } else {
-        std::str::from_utf8(bytes).map(str::to_string).map_err(|_| issue(rule::FORMAT, "not UTF-8 text"))
-    }
+/// The table of a downloaded bundle ([crate::update_pack]), every check passed.
+pub(crate) fn table_from_doc(value: serde_json::Value) -> Result<Table, Vec<Issue>> {
+    let (b, skipped) = parse_value(value, Origin::Downloaded, bageo_packs::util::now_days())?;
+    Ok(Table::new(b, skipped))
 }
 
 /// The built-in bundle's JSON value, read back from the program's data pack.
 fn builtin_value() -> Result<serde_json::Value, Vec<Issue>> {
-    crate::pack_docs::doc(crate::core_pack::builtin(), crate::pack_docs::REGION_PACK).map_err(|e| issue(rule::FORMAT, format!("built-in data pack: {e}")))
+    crate::pack_docs::doc(crate::core_pack::builtin(), crate::pack_docs::REGION_PACK, MAX_BUNDLE_BYTES).map_err(|e| issue(rule::FORMAT, format!("built-in data pack: {e}")))
 }
+
+/// The built-in table, kept for the life of the program.
+static BUILTIN: LazyLock<Arc<Table>> = LazyLock::new(|| {
+    Arc::new(match builtin_value().and_then(|v| parse_value(v, Origin::Builtin, 0)) {
+        Ok((b, skipped)) => Table::new(b, skipped),
+        Err(issues) => {
+            tracing::error!("built-in local data pack rejected: {}", issues.first().map(|i| i.to_string()).unwrap_or_default());
+            Table::empty()
+        }
+    })
+});
 
 /// The built-in table. A built-in bundle that does not pass (a build mistake,
 /// caught by the tests) leaves an empty table: calls get no regional part.
-pub fn builtin() -> &'static Table {
-    static T: OnceLock<&'static Table> = OnceLock::new();
-    T.get_or_init(|| match builtin_value().and_then(|v| parse_value(v, Origin::Builtin, 0)) {
-        Ok((b, skipped)) => Box::leak(Box::new(Table::new(b, skipped))),
-        Err(issues) => {
-            tracing::error!("built-in local data pack rejected: {}", issues.first().map(|i| i.to_string()).unwrap_or_default());
-            Box::leak(Box::new(Table::empty()))
-        }
-    })
+pub fn builtin() -> Arc<Table> {
+    BUILTIN.clone()
 }
-
-static INSTALLS: AtomicUsize = AtomicUsize::new(0);
-static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
 /// Where Bageo keeps its data (CALLS_DATA_DIR, as the rest of the agent).
 #[cfg(not(test))]
@@ -306,209 +280,40 @@ fn packs_dir(dir: &Path) -> PathBuf {
     dir.join("packs")
 }
 
-/// The folder an installed bundle and its download are kept in.
+/// The folder the data pack download and the language packs are kept in.
 pub(crate) fn installed_dir() -> PathBuf {
     packs_dir(&data_dir())
 }
 
-/// A new name for a download in the packs folder (.incoming-<pid>-<random>.json;
-/// start-up clears the ones Bageo did not finish).
-pub(crate) fn incoming_path(packs: &Path) -> PathBuf {
-    packs.join(format!("{INCOMING_PREFIX}{}-{}{INCOMING_SUFFIX}", std::process::id(), uuid::Uuid::new_v4().simple()))
-}
-
-const INCOMING_PREFIX: &str = ".incoming-";
-const INCOMING_SUFFIX: &str = ".json";
-
-fn is_incoming(name: &str) -> bool {
-    name.starts_with(INCOMING_PREFIX) && name.ends_with(INCOMING_SUFFIX)
-}
-
-/// A download is still in the packs folder (tests).
-#[cfg(test)]
-pub(crate) fn has_incoming(packs: &Path) -> bool {
-    std::fs::read_dir(packs).is_ok_and(|d| d.flatten().any(|e| is_incoming(&e.file_name().to_string_lossy())))
-}
-
-/// Updates that can still be installed before Bageo has to be restarted.
-pub(crate) fn installs_left() -> usize {
-    MAX_INSTALLS.saturating_sub(INSTALLS.load(Ordering::SeqCst))
-}
-
-/// Calls use the built-in bundle (nothing newer installed, or it was restored).
+/// Calls use the built-in bundle (nothing newer downloaded, or it was restored).
 pub(crate) fn builtin_in_use() -> bool {
-    std::ptr::eq(current(), builtin())
-}
-
-/// Publishes `t` for the next call ([crate::call_snap::publish]).
-fn set_current(t: &'static Table) {
-    crate::call_snap::publish(|s| s.regions = t);
+    Arc::ptr_eq(&current(), &BUILTIN)
 }
 
 /// The table to read now: the call's own inside a call, else the one the
 /// next call takes ([crate::call_snap::current]).
-pub fn current() -> &'static Table {
-    crate::call_snap::current().regions
-}
-
-/// The table the program starts with: an installed bundle that is newer than
-/// the built-in one and passes every check, else the built-in one. Unit tests
-/// start with the built-in one.
-pub(crate) fn first_table() -> &'static Table {
-    if cfg!(test) {
-        builtin()
-    } else {
-        load_installed(&data_dir(), builtin().version).unwrap_or_else(builtin)
-    }
-}
-
-/// The bundle installed in dir (CALLS_DATA_DIR) when it is newer than version
-/// and passes every check. Unfinished downloads (.incoming-*.json) are cleared.
-fn load_installed(dir: &Path, version: u64) -> Option<&'static Table> {
-    let packs = packs_dir(dir);
-    if let Ok(entries) = std::fs::read_dir(&packs) {
-        for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if is_incoming(&name) {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
-    let path = packs.join(FILE_NAME);
-    let meta = std::fs::metadata(&path).ok()?;
-    if meta.len() > MAX_BUNDLE_BYTES as u64 {
-        tracing::warn!("installed local data pack too large ({} bytes); using the built-in one", meta.len());
-        return None;
-    }
-    let raw = std::fs::read(&path).ok()?;
-    let json = decode_bundle_bytes(&raw).ok()?;
-    match parse(&json) {
-        Ok((b, skipped)) if b.version > version => {
-            tracing::info!(
-                "local data pack {} in use ({} regions, {} left out for their language)",
-                b.version,
-                b.regions.len(),
-                skipped.len()
-            );
-            Some(Box::leak(Box::new(Table::new(b, skipped))))
-        }
-        Ok((b, _)) => {
-            tracing::info!("installed local data pack {} is not newer than the built-in {version}; using the built-in one", b.version);
-            None
-        }
-        Err(issues) => {
-            tracing::warn!(
-                "installed local data pack rejected ({} issue(s), first: {}); using the built-in one",
-                issues.len(),
-                issues.first().map(|i| i.to_string()).unwrap_or_default()
-            );
-            None
-        }
-    }
-}
-
-/// Checks and installs a downloaded bundle, already written to `staged` in the
-/// packs folder ([incoming_path]): it must pass every check, be the version
-/// the release index named (`want`) and be newer than the table in use. It is
-/// then renamed over the installed one in one step; calls after this use it.
-/// The staged file never stays behind. Returns the version. At most
-/// [MAX_INSTALLS] per run.
-pub(crate) fn install_file(staged: &Path, want: u64) -> Result<u64, Vec<Issue>> {
-    let _guard = INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let t = install_file_counted(&INSTALLS, &data_dir(), staged, current().version, Some(want))?;
-    set_current(t);
-    Ok(t.version)
-}
-
-pub(crate) fn install_file_counted(count: &AtomicUsize, dir: &Path, staged: &Path, in_use: u64, want: Option<u64>) -> Result<&'static Table, Vec<Issue>> {
-    let result = check_staged(count, staged, in_use, want).and_then(|t| {
-        std::fs::rename(staged, packs_dir(dir).join(FILE_NAME)).map_err(|e| issue(rule::FORMAT, format!("cannot install the pack: {e}")))?;
-        count.fetch_add(1, Ordering::SeqCst);
-        Ok(t)
-    });
-    if result.is_err() {
-        let _ = std::fs::remove_file(staged);
-    }
-    result
-}
-
-fn check_staged(count: &AtomicUsize, staged: &Path, in_use: u64, want: Option<u64>) -> Result<&'static Table, Vec<Issue>> {
-    if count.load(Ordering::SeqCst) >= MAX_INSTALLS {
-        return Err(issue(rule::STATUS, format!("{MAX_INSTALLS} updates installed since Bageo started; restart Bageo first")));
-    }
-    let io = |e: std::io::Error| issue(rule::FORMAT, format!("cannot read the pack: {e}"));
-    let len = std::fs::metadata(staged).map_err(io)?.len();
-    if len > MAX_BUNDLE_BYTES as u64 {
-        return Err(issue(rule::LENGTH, format!("{len} bytes, the limit is {MAX_BUNDLE_BYTES}")));
-    }
-    let raw = std::fs::read(staged).map_err(io)?;
-    let text = decode_bundle_bytes(&raw)?;
-    let (bundle, skipped) = parse(&text)?;
-    if want.is_some_and(|w| w != bundle.version) {
-        return Err(issue(rule::STATUS, format!("version {} is not the one the index names", bundle.version)));
-    }
-    if bundle.version <= in_use {
-        return Err(issue(rule::STATUS, format!("version {} is not newer than the one in use ({in_use})", bundle.version)));
-    }
-    Ok(Box::leak(Box::new(Table::new(bundle, skipped))))
-}
-
-/// Writes a bundle to the packs folder and installs it (tests).
-#[cfg(test)]
-fn install_counted(count: &AtomicUsize, dir: &Path, json: &[u8], in_use: u64) -> Result<&'static Table, Vec<Issue>> {
-    let packs = packs_dir(dir);
-    std::fs::create_dir_all(&packs).unwrap();
-    let staged = incoming_path(&packs);
-    std::fs::write(&staged, json).unwrap();
-    install_file_counted(count, dir, &staged, in_use, None)
+pub fn current() -> Arc<Table> {
+    crate::call_snap::current().regions.clone()
 }
 
 /// The built-in bundle's text, for tests that make variants of it.
 #[cfg(test)]
 pub(crate) fn builtin_json() -> &'static str {
-    static S: OnceLock<String> = OnceLock::new();
+    static S: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     S.get_or_init(|| serde_json::to_string(&builtin_value().expect("the built-in bundle reads from the data pack")).unwrap())
 }
 
 /// A table of a bundle's text read as the built-in one is (tests: the same
 /// bundle read the way 2.4 read its compiled-in file).
 #[cfg(test)]
-pub(crate) fn table_of(json: &str) -> &'static Table {
+pub(crate) fn table_of(json: &str) -> Arc<Table> {
     let (b, skipped) = parse_from(json, Origin::Builtin, 0).unwrap_or_else(|i| panic!("{}", i[0]));
-    Box::leak(Box::new(Table::new(b, skipped)))
-}
-
-/// Goes back to the built-in bundle: the installed one is deleted. When it
-/// cannot be deleted nothing changes (it would be loaded again at the next
-/// start), and the error is returned.
-pub fn restore_builtin() -> std::io::Result<()> {
-    let _guard = INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    restore_in(&data_dir())
-}
-
-fn restore_in(dir: &Path) -> std::io::Result<()> {
-    remove_installed(dir)?;
-    set_current(builtin());
-    Ok(())
-}
-
-/// Deletes the installed bundle; none there is fine.
-fn remove_installed(dir: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(packs_dir(dir).join(FILE_NAME)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
+    Arc::new(Table::new(b, skipped))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn tmp() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("bageo-packs-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
 
     fn builtin_with(edit: impl FnOnce(&mut serde_json::Value)) -> String {
         let mut v: serde_json::Value = serde_json::from_str(builtin_json()).unwrap();
@@ -545,72 +350,11 @@ mod tests {
         let e = parse(&newer).unwrap_err();
         assert!(e[0].detail.contains("update Bageo"), "{}", e[0]);
         assert!(parse("{").is_err());
-    }
-
-    #[test]
-    fn install_checks_writes_and_restores() {
-        let dir = tmp();
-        let count = AtomicUsize::new(0);
+        // The same through the download's reader.
+        assert!(table_from_doc(serde_json::from_str(&bad).unwrap()).is_err());
         let v0 = builtin().version;
-        let newer = builtin_with(|v| v["version"] = (v0 + 1).into());
-        let t = install_counted(&count, &dir, newer.as_bytes(), v0).unwrap();
-        assert_eq!(t.version, v0 + 1);
-        assert!(packs_dir(&dir).join(FILE_NAME).is_file());
-        // Not newer than what is in use: refused.
-        assert!(install_counted(&count, &dir, newer.as_bytes(), t.version).is_err());
-        // Read back at start-up, and an unfinished download cleared.
-        let stray = packs_dir(&dir).join(".incoming-1.json");
-        std::fs::write(&stray, "{").unwrap();
-        assert_eq!(load_installed(&dir, v0).map(|t| t.version), Some(v0 + 1));
-        assert!(!stray.exists());
-        assert!(load_installed(&dir, v0 + 1).is_none(), "not newer than the built-in");
-        // A file broken on disk is not used.
-        std::fs::write(packs_dir(&dir).join(FILE_NAME), builtin_with(|v| {
-            v["version"] = (v0 + 1).into();
-            v["regions"]["tw"]["fraud"]["zh"] = "沒有標記".into();
-        }))
-        .unwrap();
-        assert!(load_installed(&dir, v0).is_none());
-        remove_installed(&dir).unwrap();
-        assert!(load_installed(&dir, v0).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn installs_per_run_are_capped() {
-        let dir = tmp();
-        let count = AtomicUsize::new(MAX_INSTALLS);
-        let v0 = builtin().version;
-        let newer = builtin_with(|v| v["version"] = (v0 + 1).into());
-        let Err(e) = install_counted(&count, &dir, newer.as_bytes(), v0) else { panic!("installed past the cap") };
-        assert!(e[0].detail.contains("restart Bageo"), "{}", e[0]);
-        assert!(!packs_dir(&dir).join(FILE_NAME).exists());
-        assert!(!has_incoming(&packs_dir(&dir)));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_restore_that_cannot_delete_the_file_fails_and_changes_nothing() {
-        let dir = tmp();
-        let count = AtomicUsize::new(0);
-        let v0 = builtin().version;
-        let newer = builtin_with(|v| v["version"] = (v0 + 1).into());
-        set_current(install_counted(&count, &dir, newer.as_bytes(), v0).unwrap());
-        // The installed file cannot be deleted (here: a folder is in its place).
-        let file = packs_dir(&dir).join(FILE_NAME);
-        std::fs::remove_file(&file).unwrap();
-        std::fs::create_dir(&file).unwrap();
-        assert!(restore_in(&dir).is_err());
-        assert_eq!(current().version, v0 + 1, "still the installed one");
-        assert!(!builtin_in_use());
-        // Once it can be deleted the restore works; with no file it still does.
-        std::fs::remove_dir(&file).unwrap();
-        std::fs::write(&file, &newer).unwrap();
-        restore_in(&dir).unwrap();
-        assert!(builtin_in_use() && !file.exists());
-        restore_in(&dir).unwrap();
-        assert!(builtin_in_use());
-        let _ = std::fs::remove_dir_all(&dir);
+        let ok = builtin_with(|v| v["version"] = (v0 + 1).into());
+        assert_eq!(table_from_doc(serde_json::from_str(&ok).unwrap()).unwrap().version, v0 + 1);
     }
 
     #[test]
@@ -628,52 +372,34 @@ mod tests {
         assert!(parse_from(&future, Origin::Builtin, 0).is_ok());
     }
 
-    /// An installed update and a restore reach the next call; a call going
-    /// on keeps the regions it started with.
+    /// A new table and a restore reach the next call; a call going on keeps
+    /// the regions it started with.
     #[test]
     fn an_update_or_a_restore_changes_the_next_call_only() {
-        let dir = tmp();
-        let count = AtomicUsize::new(0);
         let v0 = builtin().version;
         let call = crate::call_snap::for_this_call();
-        let newer = builtin_with(|v| v["version"] = (v0 + 1).into());
-        set_current(install_counted(&count, &dir, newer.as_bytes(), v0).unwrap());
+        let newer = Arc::new(table_from_doc(serde_json::from_str(&builtin_with(|v| v["version"] = (v0 + 1).into())).unwrap()).unwrap());
+        crate::call_snap::publish(|s| s.regions = newer.clone());
         crate::call_snap::sync_scope(call.clone(), || assert_eq!(current().version, v0, "the call keeps its regions"));
         assert_eq!(current().version, v0 + 1);
         let updated = crate::call_snap::for_this_call();
-        assert!(std::ptr::eq(updated.regions, current()) && updated.generation > call.generation);
-        restore_in(&dir).unwrap();
+        assert!(Arc::ptr_eq(&updated.regions, &current()) && updated.generation > call.generation);
+        crate::call_snap::publish(|s| s.regions = builtin());
         crate::call_snap::sync_scope(updated, || assert_eq!(current().version, v0 + 1, "the call keeps its regions"));
         assert!(builtin_in_use());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The built-in bundle read back from the data pack is the shipped file.
     #[test]
     fn the_builtin_bundle_is_the_shipped_file() {
+        use std::io::Read as _;
         let gz = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("data/packs/bageo-pack.json.gz")).unwrap();
-        let file = decode_bundle_bytes(&gz).unwrap();
+        let mut file = String::new();
+        flate2::read::GzDecoder::new(gz.as_slice()).read_to_string(&mut file).unwrap();
         let (a, skipped_a) = parse_from(&file, Origin::Builtin, 0).unwrap();
         let (b, skipped_b) = builtin_value().and_then(|v| parse_value(v, Origin::Builtin, 0)).unwrap();
         assert_eq!(a, b);
         assert_eq!(skipped_a, skipped_b);
         assert_eq!(builtin().version, a.version);
-    }
-
-    #[test]
-    fn startup_clears_unfinished_downloads() {
-        let dir = tmp();
-        let packs = packs_dir(&dir);
-        std::fs::create_dir_all(&packs).unwrap();
-        let stray = [packs.join(".incoming-1.json"), packs.join(".incoming-1-2.json"), incoming_path(&packs)];
-        for s in &stray {
-            std::fs::write(s, "{\"format\": 1").unwrap();
-        }
-        let keep = packs.join("notes.txt");
-        std::fs::write(&keep, "x").unwrap();
-        assert!(load_installed(&dir, builtin().version).is_none(), "nothing installed");
-        assert!(stray.iter().all(|s| !s.exists()), "unfinished downloads cleared");
-        assert!(keep.exists(), "other files left alone");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

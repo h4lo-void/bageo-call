@@ -33,7 +33,7 @@ use crate::data::{is_country, official_ext_index, OfficialLang, Script, OFFICIAL
 use crate::guard::{foreign_letter, has_web_address, hidden_char_with_breaks, hidden_reason, mixed_word, rule_change, Writing};
 use crate::model::LocalesRef;
 use crate::source::{sorted_paths, SourceFile, SrcHello, SrcLayer};
-use crate::util::{days_from_civil, fold, is_sha256_hex, now_days, parse_date, sha256_hex, valid_date, valid_rfc3339_utc};
+use crate::util::{days_from_civil, fold, is_sha256_hex, now_days, parse_date, sha256_hex, valid_rfc3339_utc};
 use crate::{checker_id, Issue};
 
 /// Rule codes carried by [Issue::rule] for translations.
@@ -1407,17 +1407,7 @@ pub fn check_locales(ls: &LocaleSources, judge: Option<ClosingJudge>) -> Vec<Iss
 }
 
 pub(crate) fn version_ok(v: u64, now: i64) -> Result<(), String> {
-    if !(1_000_000_000..10_000_000_000).contains(&v) {
-        return Err(format!("{v} is not YYYYMMDDNN"));
-    }
-    let (y, m, d) = ((v / 1_000_000) as i64, (v / 10_000 % 100) as u32, (v / 100 % 100) as u32);
-    if !valid_date(y, m, d) {
-        return Err(format!("{v} does not start with a real date"));
-    }
-    if days_from_civil(y, m, d) > now + 1 {
-        return Err(format!("{v} is later than tomorrow"));
-    }
-    Ok(())
+    crate::util::data_version(v, now)
 }
 
 fn check_header(out: &mut Vec<Issue>, l: &Locales, now: i64) {

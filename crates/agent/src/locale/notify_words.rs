@@ -294,18 +294,18 @@ pub(crate) fn words_over_english(text: &str) -> Words {
 /// The words of a language, read from its file the first time they are
 /// needed. Languages beyond the nine core ones read their translation when it
 /// reaches the notify stage ([crate::locales_store]), else English.
-pub fn words(lang: Lang) -> &'static Words {
+pub fn words(lang: Lang) -> super::Held<Words> {
     if let Lang::Ext(e) = lang {
         if let Some(w) = crate::locales_store::current().words(e) {
-            return w;
+            return super::Held::Snap(w);
         }
     }
     let i = FILES.iter().position(|(l, _)| *l == lang).unwrap_or(0);
-    CACHE[i].get_or_init(|| load(FILES[i].1))
+    super::Held::Builtin(CACHE[i].get_or_init(|| load(FILES[i].1)))
 }
 
 /// The words of what the owner reads ([`super::notify_lang`]).
-pub fn notify_words() -> &'static Words {
+pub fn notify_words() -> super::Held<Words> {
     words(super::notify_lang())
 }
 
@@ -392,7 +392,7 @@ mod tests {
     }
 
     fn word(l: Lang, key: &str) -> String {
-        let w = serde_json::to_value(words(l)).expect("serialize");
+        let w = serde_json::to_value(&*words(l)).expect("serialize");
         w[key].as_str().unwrap_or_else(|| panic!("{key} is no text")).to_string()
     }
 
@@ -461,10 +461,10 @@ mod tests {
 
     #[test]
     fn every_value_is_filled_and_has_the_slots_of_english() {
-        let en = serde_json::to_value(words(Lang::En)).expect("serialize");
+        let en = serde_json::to_value(&*words(Lang::En)).expect("serialize");
         let en = en.as_object().expect("object");
         for l in CORE {
-            let w = serde_json::to_value(words(l)).expect("serialize");
+            let w = serde_json::to_value(&*words(l)).expect("serialize");
             let w = w.as_object().expect("object");
             assert_eq!(w.len(), en.len(), "{l:?}");
             for (k, v) in w {
@@ -537,7 +537,7 @@ mod tests {
         assert_eq!(w.n_summary, en.n_summary);
         assert_eq!(load("not JSON").n_summary, en.n_summary);
         for e in Ext::all() {
-            assert!(std::ptr::eq(words(Lang::Ext(e)), en), "{e:?}");
+            assert!(std::ptr::eq(&*words(Lang::Ext(e)), &*en), "{e:?}");
         }
     }
 
