@@ -1474,6 +1474,16 @@ html[data-embed="android"] .brand .word{display:none}
               <span class="pv-status" id="pvAmbStatus" aria-live="polite"></span>
             </div>
             <audio id="pvAmbAudio" controls preload="none" hidden></audio>
+            <div class="lbl" style="margin-top:12px" data-i18n="amb_mine"></div>
+            <div id="ambRows"></div>
+            <div class="field"><label for="ambName" data-i18n="amb_up_name"></label>
+              <input type="text" id="ambName" maxlength="120" dir="auto" autocomplete="off" data-i18n-ph="amb_up_name_ph" /></div>
+            <div class="pv">
+              <button type="button" class="btn sm" id="btnAmbUp" data-i18n="amb_up"></button>
+              <input type="file" id="ambFile" accept=".mp3,.wav,.flac,audio/mpeg,audio/wav,audio/x-wav,audio/flac,audio/x-flac" hidden />
+              <span class="pv-status" id="ambUpStatus" aria-live="polite"></span>
+            </div>
+            <div class="help" data-i18n="amb_up_h"></div>
           </div>
 
           <div class="subbox" style="padding-top:14px">
@@ -4781,14 +4791,23 @@ function buildMenus() {
     const cur = String(S.reject_voice_name || "");
     if (cur && !voices.some((v) => v.name === cur)) sel.append(h("option", { value: cur, text: `${cur} (${t("v_custom")})` }));
   });
-  fillSelect($("f-ambience_kind"), (sel) => {
-    sel.append(h("option", { value: "off", text: t("off") }));
-    for (const kind of S.ambience_kinds || []) sel.append(h("option", { value: kind, text: tCode("amb_", kind) }));
-  });
+  buildAmbMenu();
   fillSelect($("chanKind"), (sel) => {
     sel.append(h("option", { value: "", text: t("n_pick") }));
     for (const k of S.notify_kinds || []) sel.append(h("option", { value: k.kind, text: kindLabel(k.kind) }));
   });
+}
+// Background sounds: the built-in ones, then the owner's uploaded ones under their own names.
+function buildAmbMenu() {
+  const sel = $("f-ambience_kind");
+  fillSelect(sel, (s) => {
+    s.append(h("option", { value: "off", text: t("off") }));
+    for (const kind of S.ambience_kinds || []) s.append(h("option", { value: kind, text: tCode("amb_", kind) }));
+    const mine = ambUser();
+    if (mine.length) s.append(h("optgroup", { label: t("amb_mine") }, mine.map((b) => h("option", { value: b.id, text: b.name, attr: { dir: "auto" } }))));
+  });
+  if (sel.selectedIndex < 0) sel.value = "off";
+  ambRender();
 }
 
 // ----- main language of each SIM: rows of {country, lang}, saved as {country: lang}
@@ -7401,6 +7420,103 @@ function ambPreview(bedOnly) {
 }
 $("btnPvBoth").addEventListener("click", () => ambPreview(false));
 $("btnPvBed").addEventListener("click", () => ambPreview(true));
+
+// ----- the owner's own background sounds: upload a sound file, delete one
+const AMB_MAX_BYTES = 20 * 1024 * 1024;
+let ambBusy = false;
+function ambUser() { return S && Array.isArray(S.ambience_user) ? S.ambience_user : []; }
+// A name inside a sentence keeps its own direction (Arabic or Hebrew in an English line, and back).
+const ambIso = (s) => "\u2068" + s + "\u2069";
+function ambTime(secs) {
+  const s = Math.max(0, Math.round(Number(secs) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+// At most 40 letters as written (a letter and its marks stay together).
+function ambCut(s) {
+  const parts = typeof Intl === "object" && Intl.Segmenter ? Array.from(new Intl.Segmenter().segment(s), (x) => x.segment) : Array.from(s);
+  return parts.slice(0, 40).join("");
+}
+// What the agent said about uploaded sounds (a later answer's settings may lag the form).
+function ambTake(d) {
+  const s = d && d.settings;
+  if (!s || !S) return;
+  for (const k of ["ambience_user", "ambience_user_max", "ambience_kind"]) if (k in s) S[k] = s[k];
+}
+function ambStatus(msg, isErr, spin) {
+  const el = $("ambUpStatus");
+  el.className = "pv-status" + (isErr ? " err" : "");
+  clear(el);
+  if (spin) el.append(h("span", { class: "spin", style: "vertical-align:-3px;margin-inline-end:8px" }));
+  el.append(msg || "");
+}
+function ambRender() {
+  const rows = clear($("ambRows"));
+  for (const b of ambUser()) {
+    const del = h("button", { type: "button", class: "btn sm ghost", text: t("amb_del"), disabled: ambBusy, onclick: () => ambDelete(b, del) });
+    rows.append(h("div", { class: "pv" }, h("span", { class: "pv-status" }, h("bdi", { text: b.name }), ` · ${ambTime(b.secs)}`), del));
+  }
+  const full = ambUser().length >= Number((S && S.ambience_user_max) || 10);
+  $("btnAmbUp").disabled = ambBusy || full;
+  $("ambName").disabled = ambBusy || full;
+  if (full && !ambBusy && !$("ambUpStatus").textContent) ambStatus(t("err_amb_full"), false);
+}
+async function ambUpload(file) {
+  if (!file || ambBusy) return;
+  if (file.size > AMB_MAX_BYTES) { ambStatus(t("err_amb_too_big"), true); return; }
+  const name = ambCut(($("ambName").value.trim() || String(file.name || "").replace(/\.[^.]*$/, "")).trim());
+  ambBusy = true;
+  ambRender();
+  ambStatus(t("amb_uploading"), false, true);
+  try {
+    const d = await api(`/ambience/upload?${new URLSearchParams({ name })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+    ambTake(d);
+    $("ambName").value = "";
+    buildAmbMenu();
+    // Picked in the menu at once, so the two buttons above play it; "Save" keeps it.
+    $("f-ambience_kind").value = d.id;
+    updateDirty();
+    ambStatus(t("amb_up_done", { name: ambIso(d.name || name) }), false);
+  } catch (e) {
+    if (e.status !== 401) ambStatus(failText("err_try_again", e), true);
+    else ambStatus("", false);
+  } finally {
+    ambBusy = false;
+    ambRender();
+  }
+}
+async function ambDelete(b, btn) {
+  if (ambBusy) return;
+  if (!(await ask({ title: t("amb_del_t", { name: ambIso(b.name) }), body: t("amb_del_b"), ok: t("amb_del"), danger: true }))) return;
+  ambBusy = true;
+  ambRender();
+  try {
+    const d = await api("/ambience/delete", jsonBody("POST", { id: b.id }));
+    const sel = $("f-ambience_kind");
+    const was = sel.value;
+    ambTake(d);
+    buildAmbMenu();
+    if (was === b.id) sel.value = "off";
+    updateDirty();
+    ambStatus("", false);
+    toast(t("amb_deleted"));
+  } catch (e) {
+    if (e.status !== 401) toast(failText("err_try_again", e), true);
+  } finally {
+    ambBusy = false;
+    ambRender();
+    if (btn && btn.isConnected) btn.focus();
+  }
+}
+$("btnAmbUp").addEventListener("click", () => $("ambFile").click());
+$("ambFile").addEventListener("change", () => {
+  const file = $("ambFile").files[0];
+  $("ambFile").value = "";
+  ambUpload(file);
+});
+// Enter in the name picks the file instead of saving the whole form.
+$("ambName").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("btnAmbUp").click(); }
+});
 $("btnPvReject").addEventListener("click", () => {
   const voice = $("f-reject_voice_name").value || $("f-gemini_voice_name").value;
   playPreview({ clip: "reject", voice, lang: pvLang() }, $("pvRejectStatus"), $("pvRejectAudio"), voice, [$("btnPvReject")]);

@@ -29,6 +29,8 @@
 mod android_jni;
 mod adpcm;
 mod ambience;
+mod ambience_check;
+mod ambience_user;
 mod appointments;
 mod audio_fit;
 mod backup;
@@ -1400,10 +1402,13 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                 .map(PathBuf::from)
                 .unwrap_or_else(config::assets_dir),
             settings.sample_rate,
-        )),
+        )
+        .with_user_dir(ambience_user::user_dir())),
         errands: errand_store.clone(),
         sms: sms_store.clone(),
     };
+    settings_store.attach_ambience(state.ambience.clone());
+    ambience_user::settle_setting(&settings_store, &state.ambience);
     // Blocked numbers: have the announcement in the chosen voice ready before the first
     // such call (made once, then cached on disk). The network can be down for a
     // moment right after a restart, so wait and retry.
