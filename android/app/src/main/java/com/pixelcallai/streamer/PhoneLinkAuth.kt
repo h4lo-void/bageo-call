@@ -105,6 +105,13 @@ object PhoneLinkAuth {
     fun commandsAllowed(verified: Boolean, url: String): Boolean =
         verified || !isLoopbackUrl(url)
 
+    /** Messages on the in-call connection that make the phone dial. */
+    private val MEDIA_COMMANDS = setOf("place_call", "add_call")
+
+    /** May the in-call connection to [url] pass a message of [type] on? Dialing only where [commandsAllowed]. */
+    fun mediaMessageAllowed(type: String, verified: Boolean, url: String): Boolean =
+        type !in MEDIA_COMMANDS || commandsAllowed(verified, url)
+
     /**
      * `ws(s)://` to this phone itself (127.0.0.0/8, `0.0.0.0`, `::1`, `::`, `localhost`,
      * also written as an IPv4-mapped IPv6 address); an address that cannot be read counts too.

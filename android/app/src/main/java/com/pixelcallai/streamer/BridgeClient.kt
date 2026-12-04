@@ -35,6 +35,8 @@ class BridgeClient(
 ) {
     private var client: WebSocketClient? = null
     private val open = AtomicBoolean(false)
+    /** Bageo proved itself on the open connection ([PhoneLinkAuth.verified]). */
+    @Volatile private var verified = false
     /** [close] was called: the close that follows is ours, not a lost connection. */
     private val closedLocally = AtomicBoolean(false)
     /** Call audio frames dropped while the connection was not open (logged once). */
@@ -92,6 +94,7 @@ class BridgeClient(
                     }
                     return
                 }
+                verified = PhoneLinkAuth.verified(session != null, url)
                 open.set(true)
                 droppedPcm.set(0)
                 if (probeOnly) {
@@ -134,6 +137,11 @@ class BridgeClient(
                             Log.i(TAG, "agent ready type=$t serial=$debugSerial probe=$probeOnly")
                             onAgentReady?.invoke()
                         }
+                    }
+                    if (!PhoneLinkAuth.mediaMessageAllowed(t, verified, url)) {
+                        // Not proven to be Bageo, on the phone's own address: no dialing from it.
+                        Log.w(TAG, "bridge $t on an unchecked local connection: ignored")
+                        return
                     }
                 } catch (_: Exception) {
                 }

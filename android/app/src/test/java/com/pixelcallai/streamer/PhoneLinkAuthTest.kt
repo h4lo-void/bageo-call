@@ -163,4 +163,18 @@ class PhoneLinkAuthTest {
             assertTrue(lan, PhoneLinkAuth.commandsAllowed(false, lan))
         }
     }
+
+    @Test
+    fun unchecked_local_call_connection_does_not_dial() {
+        val usb = "ws://127.0.0.1:8765"
+        for (type in listOf("place_call", "add_call")) {
+            assertFalse(type, PhoneLinkAuth.mediaMessageAllowed(type, false, usb))
+            assertTrue(type, PhoneLinkAuth.mediaMessageAllowed(type, true, usb))
+            assertTrue(type, PhoneLinkAuth.mediaMessageAllowed(type, false, "ws://192.168.1.20:8787/ws?token=k"))
+        }
+        // The call itself (audio, hang-up, menu) still runs over it.
+        for (type in listOf("tts_start", "tts_end", "hangup", "dtmf", "add_call_abort", "ready", "")) {
+            assertTrue(type, PhoneLinkAuth.mediaMessageAllowed(type, false, usb))
+        }
+    }
 }

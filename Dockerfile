@@ -14,7 +14,7 @@
 # port you map to it), so no other port is needed. Running the agent directly
 # on the computer the phones are plugged into also works.
 # Base images are pinned by digest (multi-platform index); update tag and digest together.
-FROM rust:1.97.0-bookworm@sha256:8fa55b2f3ddf97471ab6a767bfa3f37e6bad0986ba823e75fea57e2a2a5c3073 AS builder
+FROM rust:1.100.1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86 AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
