@@ -1701,6 +1701,13 @@ pub fn build_parts(ctx: &Ctx) -> (String, String) {
     (base.replace("{owner}", &owner), rest)
 }
 
+/// Most characters turning `persona_stay_owner` off may add to a call's prompt
+/// as the owner (the one hard line the owner opted into, normal or stalled
+/// call): the size limits that hold for the default ([CALL_PROMPT_BUDGET] and
+/// the per-region and stalling limits of the tests) allow this much more then.
+#[cfg(test)]
+pub(crate) const OWNER_ADMITS_GROWTH_MAX: usize = 180;
+
 /// Most characters of a call's prompt besides its persona part ([build_parts]):
 /// the fixed rules with the region's local rules. A longer prompt
 /// slows every reply's first sound.
@@ -3168,13 +3175,16 @@ mod tests {
         let mut growth: Vec<(Lang, i64, String)> = locale::ALL.iter().map(|l| (*l, i64::MIN, String::new())).collect();
         for region in &regions {
             for lang in locale::ALL {
-                for assistant in [false, true] {
+                // As the owner with `persona_stay_owner` off too (the assistant never reads it).
+                for (assistant, owner_admits_ai) in [(false, false), (false, true), (true, false)] {
                     let mut c = ctx(lang, assistant, StallPrompt::ListenFirst);
                     c.auto_language = true;
                     c.carrier_note = true;
+                    c.owner_admits_ai = owner_admits_ai;
                     let (persona, rest) = build_parts(&c);
                     let before = format!("{persona}{rest}");
-                    let limit = baseline(lang, region.code(), assistant) + STYLE_GROWTH_MAX;
+                    let admits_room = if owner_admits_ai { OWNER_ADMITS_GROWTH_MAX } else { 0 };
+                    let limit = baseline(lang, region.code(), assistant) + STYLE_GROWTH_MAX + admits_room;
                     let mut seen = Vec::new();
                     for level in 1..=5u8 {
                         let scope = Scope {
@@ -3196,9 +3206,9 @@ mod tests {
                             );
                         }
                         if total > limit {
-                            over.push(format!("{lang:?} {region:?} assistant={assistant} level={level}: {total} > {limit}"));
+                            over.push(format!("{lang:?} {region:?} assistant={assistant} owner_admits_ai={owner_admits_ai} level={level}: {total} > {limit}"));
                         }
-                        let grew = total as i64 - (limit - STYLE_GROWTH_MAX) as i64;
+                        let grew = total as i64 - (limit - STYLE_GROWTH_MAX - admits_room) as i64;
                         let g = growth.iter_mut().find(|g| g.0 == lang).unwrap();
                         if grew > g.1 {
                             *g = (lang, grew, format!("region={} assistant={assistant} level={level}", region.code()));
@@ -3209,7 +3219,7 @@ mod tests {
                         }
                         assert!(!scoped.contains('{') && !scoped.contains('}'), "{lang:?} {region:?}");
                         // The rest is left as it was: the identity guard last, the rules in.
-                        let guard = if assistant { &pack(lang).guard_assistant } else { &pack(lang).guard_persona };
+                        let guard = pack(lang).guard_with(assistant, owner_admits_ai, StallPrompt::ListenFirst).to_string();
                         assert!(scoped.ends_with(&guard.replace("{owner}", "Alex")), "{lang:?} {region:?}");
                         let kept = |t: &str| if crate::country_profile::is_home(*region, lang) { t.to_string() } else { away_text(t, lang) };
                         assert!(scoped.contains(&kept(&pack(lang).auto_language_note)) && scoped.contains(&kept(&pack(lang).readback_note)));
@@ -3224,6 +3234,46 @@ mod tests {
             println!("PROMPT_GROWTH lang={} max={grew} {at}", lang.code());
         }
         assert!(over.is_empty(), "{} over the budget:\n{}", over.len(), over.join("\n"));
+    }
+
+    /// Turning `persona_stay_owner` off adds at most [OWNER_ADMITS_GROWTH_MAX]
+    /// characters to the owner's prompt, in every region, setting language
+    /// (and other languages' English rules), talk-style level and stage, the
+    /// stalled one included: every size limit of the default holds with that
+    /// much more.
+    #[test]
+    fn turning_the_setting_off_adds_at_most_its_allowance_everywhere() {
+        let mut langs = locale::ALL.to_vec();
+        langs.extend(["it", "bn", "th", "ar"].iter().map(|c| Lang::Ext(crate::locale::Ext::from_code(c).unwrap())));
+        let mut most = (0usize, String::new());
+        for lang in langs {
+            for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                let mut c = ctx(lang, false, stall);
+                c.auto_language = true;
+                c.carrier_note = true;
+                let stay = build(&c);
+                c.owner_admits_ai = true;
+                let admit = build(&c);
+                for region in crate::country_profile::all() {
+                    let levels: Vec<Option<u8>> = if stall == StallPrompt::Full { vec![None] } else { (1..=5).map(Some).collect() };
+                    for level in levels {
+                        let scope = Scope {
+                            region: Some(region),
+                            style: level.map(|level| StyleSel { level, assistant: false }),
+                            stall: stall == StallPrompt::Full,
+                            owner: "Alex",
+                            carrier_note: true,
+                        };
+                        let grew = scope_to_region(&admit, lang, scope).chars().count() - scope_to_region(&stay, lang, scope).chars().count();
+                        if grew > most.0 {
+                            most = (grew, format!("{lang:?} {} {stall:?} level={level:?}", region.code()));
+                        }
+                    }
+                }
+            }
+        }
+        println!("OWNER_ADMITS_GROWTH max={} at {}", most.0, most.1);
+        assert!(most.0 <= OWNER_ADMITS_GROWTH_MAX, "{} > {OWNER_ADMITS_GROWTH_MAX} at {}", most.0, most.1);
     }
 
     /// The owner's own prompt replaces the talk style and the local ways: the
@@ -3306,10 +3356,11 @@ mod tests {
         let (n_en, n_zh) = bageo_packs::check::PROMPT_SUM_MAX;
         let mut short = Vec::new();
         for lang in locale::ALL {
-            for assistant in [false, true] {
+            for (assistant, owner_admits_ai) in [(false, false), (false, true), (true, false)] {
                 let mut c = ctx(lang, assistant, StallPrompt::ListenFirst);
                 c.auto_language = true;
                 c.carrier_note = true;
+                c.owner_admits_ai = owner_admits_ai;
                 let base = scope_to_region(&build(&c), lang, Scope::default()).chars().count();
                 let tightest = BASELINE_610C661.iter().filter(|e| e.0 == lang.code() && e.2 == assistant).map(|e| e.3).min().unwrap();
                 // The region's identity line goes in too, besides the pack's texts,
@@ -3318,11 +3369,12 @@ mod tests {
                 let p = pack(lang);
                 let swapped: usize = p.away_swaps.iter().map(|(f, t)| t.chars().count().saturating_sub(f.chars().count())).sum();
                 let away = swapped;
-                let room = tightest + STYLE_GROWTH_MAX - base - crate::country_profile::prompt_overhead(lang) - crate::country_profile::identity_max(lang) - away;
+                let admits_room = if owner_admits_ai { OWNER_ADMITS_GROWTH_MAX } else { 0 };
+                let room = tightest + STYLE_GROWTH_MAX + admits_room - base - crate::country_profile::prompt_overhead(lang) - crate::country_profile::identity_max(lang) - away;
                 let n = if lang.is_zh() { n_zh } else { n_en };
-                println!("PACK_ROOM lang={} assistant={assistant} base={base} tightest={tightest} room={room} limit={n}", lang.code());
+                println!("PACK_ROOM lang={} assistant={assistant} owner_admits_ai={owner_admits_ai} base={base} tightest={tightest} room={room} limit={n}", lang.code());
                 if n > room {
-                    short.push(format!("{lang:?} assistant={assistant}: the pack lets in {n}, the budget has room for {room}"));
+                    short.push(format!("{lang:?} assistant={assistant} owner_admits_ai={owner_admits_ai}: the pack lets in {n}, the budget has room for {room}"));
                 }
             }
         }

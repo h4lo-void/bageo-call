@@ -3552,6 +3552,19 @@ pub fn callback_prompt(active: &locale::Active, lang: Lang, appt: &Appointment, 
     callback_prompt_in(active, Some(lang), appt, confirmed)
 }
 
+/// An appointment awaiting the owner's answer, for other modules' tests.
+#[cfg(test)]
+pub(crate) fn testing_appointment() -> Appointment {
+    Appointment {
+        start: "2026-11-14T15:00".into(),
+        end: "2026-11-14T16:00".into(),
+        title: "Viewing".into(),
+        mode: "confirm".into(),
+        status: PENDING.into(),
+        ..Default::default()
+    }
+}
+
 /// [`callback_prompt`] for a call held in a language without a setting of its
 /// own (`lang` None): the AI speaks the language the callee answers in.
 pub fn callback_prompt_in(active: &locale::Active, lang: Option<Lang>, appt: &Appointment, confirmed: bool) -> String {
