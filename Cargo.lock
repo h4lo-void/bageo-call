@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "agent"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "bageo-packs"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "chrono",
  "cretula",
