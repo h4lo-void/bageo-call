@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
+// SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
+
+//! A long call dialogue cut down for the summary model.
+//!
+//! The old cut kept only the first 4,000 and the last 1,500 characters, so a
+//! date, an amount or a promise made in the middle of a 30-minute call never
+//! reached the summary. [`clip`] keeps the opening and the ending and, from
+//! everything between, the *turns* that carry something the owner may have to
+//! act on: dates, amounts, numbers, e-mail addresses, what the caller asked for,
+//! what the AI agreed to, and the reply that follows such a turn. Turns are
+//! kept whole (cut only past [`TURN_MAX`], and then on a grapheme boundary), in
+//! their original order, with the "middle left out" mark where turns were dropped.
+//!
+//! Nothing here is tied to one language: digits of any script, `@` and
+//! currency signs count by themselves; the word lists are only a help for the
+//! languages the app writes its own prompts in plus a few more. A language
+//! with no entry still keeps whatever has a number in it.
+
+use unicode_segmentation::UnicodeSegmentation;
+
+/// A dialogue up to this many characters goes to the summary model whole.
+const LIMIT: usize = 8_000;
+/// The opening and the ending always kept, in characters.
+const HEAD: usize = 1_500;
+const TAIL: usize = 1_500;
+/// One turn longer than this is cut (on a grapheme boundary).
+const TURN_MAX: usize = 600;
+
+const CALLER_PREFIXES: &[&str] = &["對方：", "对方：", "Caller:", "Caller："];
+const AI_PREFIXES: &[&str] = &["接聽：", "接听：", "AI:", "AI：", "Answer:"];
+
+/// Words of agreeing / promising / paying / confirming, lower-case.
+const PROMISE_WORDS: &[&str] = &[
+    // zh (both scripts)
+    "答應", "答应", "同意", "簽", "签", "匯", "汇", "轉帳", "转账", "繳", "缴", "付款", "還款", "还款", "保證", "保证", "承諾", "承诺",
+    "沒問題", "没问题", "我會", "我会", "確認", "确认", "處理", "处理", "麻煩", "麻烦",
+    // ja
+    "約束", "承知", "署名", "サイン", "振込", "支払", "返済", "お願い", "確認", "了解",
+    // ko
+    "약속", "동의", "서명", "송금", "입금", "결제", "상환", "확인", "부탁",
+    // en
+    "promise", "agree", "sign", "transfer", "payment", "pay ", "owe", "refund", "deposit", "deadline", "confirm", "i will", "i'll",
+    "appointment",
+    // es
+    "prometo", "acepto", "firmo", "firmar", "transferencia", "pagar", "pago", "deuda", "confirm", "voy a", "lo haré",
+    // fr
+    "promets", "accepte", "signe", "signer", "virement", "paiement", "payer", "dette", "je vais",
+    // de
+    "verspreche", "einverstanden", "unterschreib", "überweis", "zahlung", "bezahlen", "schulden", "bestätig", "ich werde",
+    // pt
+    "prometo", "concordo", "assino", "assinar", "pagamento", "dívida", "vou ",
+    // ru
+    "обещаю", "согласен", "согласна", "подпиш", "перевед", "оплат", "подтверд",
+    // ar
+    "أعدك", "موافق", "أوقع", "تحويل", "دفع", "أؤكد",
+    // th
+    "สัญญา", "ตกลง", "เซ็น", "โอน", "ชำระ", "ยืนยัน",
+    // hi
+    "वादा", "सहमत", "हस्ताक्षर", "भुगतान", "पुष्टि",
+];
+
+/// Words naming a piece of somebody's personal data, lower-case.
+const PERSONAL_WORDS: &[&str] = &[
+    "地址", "信箱", "身分證", "身份证", "帳號", "帳戶", "账号", "账户", "帳務", "账务", "卡號", "卡号", "驗證碼", "验证码", "密碼", "密码",
+    "住所", "メール", "口座", "暗証",
+    "주소", "이메일", "계좌", "비밀번호",
+    "address", "e-mail", "email", "account", "password", "card number", "billing",
+    "dirección", "correo", "cuenta", "contraseña",
+    "adresse", "courriel", "compte", "mot de passe",
+    "konto", "passwort",
+    "endereço", "senha",
+    "адрес", "почт", "счёт", "счет", "пароль",
+    "عنوان", "بريد", "حساب", "كلمة المرور",
+    "ที่อยู่", "อีเมล", "บัญชี", "รหัส",
+    "पता", "ईमेल", "खाता", "पासवर्ड",
+];
+
+const CURRENCY: &[char] = &['$', '€', '£', '¥', '￥', '₩', '₹', '₽', '฿', '₺', '₫', '₱'];
+const CJK_NUMERALS: &[char] = &['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '兩', '两', '〇', '零', '百', '千'];
+const CJK_UNITS: &[char] = &['月', '日', '號', '号', '點', '点', '元', '塊', '块', '萬', '万', '円', '원', '週', '周', '年'];
+
+/// The words a turn is made of, without its speaker label.
+fn body(turn: &str) -> (Option<bool>, &str) {
+    for p in CALLER_PREFIXES {
+        if let Some(r) = turn.strip_prefix(p) {
+            return (Some(true), r.trim_start());
+        }
+    }
+    for p in AI_PREFIXES {
+        if let Some(r) = turn.strip_prefix(p) {
+            return (Some(false), r.trim_start());
+        }
+    }
+    (None, turn)
+}
+
+fn has_amount_or_date(text: &str) -> bool {
+    let digits = text.chars().filter(|c| c.is_numeric() && !CJK_NUMERALS.contains(c)).count();
+    digits >= 2
+        || text.contains(['@', '＠'])
+        || text.contains(CURRENCY)
+        || (text.contains(CJK_NUMERALS) && text.contains(CJK_UNITS))
+}
+
+fn has_any(lower: &str, words: &[&str]) -> bool {
+    words.iter().any(|w| lower.contains(w))
+}
+
+/// How much a turn matters for the summary (0 = filler), from its own words.
+fn base_score(turn: &str) -> u32 {
+    let (_, text) = body(turn);
+    let lower = text.to_lowercase();
+    let mut s = 0;
+    if has_amount_or_date(text) {
+        s += 3;
+    } else if text.chars().any(char::is_numeric) {
+        s += 1;
+    }
+    if has_any(&lower, PROMISE_WORDS) {
+        s += 2;
+    }
+    if has_any(&lower, PERSONAL_WORDS) {
+        s += 2;
+    }
+    if text.chars().count() >= 60 {
+        s += 1;
+    }
+    s
+}
+
+/// The first `n` graphemes of `s` (and `…` when more followed): a letter with
+/// its marks, an emoji sequence or a Hangul syllable is never cut in two.
+fn head_graphemes(s: &str, n: usize) -> String {
+    let mut out: String = s.graphemes(true).take(n).collect();
+    if out.len() < s.len() {
+        out.push('…');
+    }
+    out
+}
+
+/// The last `n` graphemes of `s`.
+fn tail_graphemes(s: &str, n: usize) -> String {
+    let all: Vec<&str> = s.graphemes(true).collect();
+    all[all.len().saturating_sub(n)..].concat()
+}
+
+fn clipped(turn: &str) -> String {
+    head_graphemes(turn, TURN_MAX)
+}
+
+/// `dialogue` for the summary model: whole when short, else the opening, the
+/// ending and the turns in between that carry dates, amounts, numbers,
+/// requests, promises and personal data (with the reply that follows each),
+/// in order. `mark` is the "middle left out" line.
+pub fn clip(dialogue: &str, mark: &str) -> String {
+    if dialogue.chars().count() <= LIMIT {
+        return dialogue.to_string();
+    }
+    let turns: Vec<&str> = dialogue.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if turns.len() < 3 {
+        // One enormous line: no turns to choose from.
+        return format!("{}\n{mark}\n{}", head_graphemes(dialogue, HEAD).trim_end_matches('…'), tail_graphemes(dialogue, TAIL));
+    }
+    let cost = |t: &str| t.graphemes(true).count().min(TURN_MAX) + 1;
+    let mut keep = vec![false; turns.len()];
+    let mut used = 0usize;
+    // The opening and the ending, at least one turn each.
+    let mut head_used = 0;
+    for (i, t) in turns.iter().enumerate() {
+        if i > 0 && head_used >= HEAD {
+            break;
+        }
+        keep[i] = true;
+        head_used += cost(t);
+    }
+    used += head_used;
+    let mut tail_used = 0;
+    for (i, t) in turns.iter().enumerate().rev() {
+        if keep[i] || (tail_used > 0 && tail_used >= TAIL) {
+            break;
+        }
+        keep[i] = true;
+        tail_used += cost(t);
+    }
+    used += tail_used;
+    // The turns in between: what matters most first, earlier first among equals;
+    // the reply to a turn that matters is worth keeping with it.
+    let mut score: Vec<u32> = turns.iter().map(|t| base_score(t)).collect();
+    for i in 0..turns.len().saturating_sub(1) {
+        if base_score(turns[i]) >= 3 {
+            score[i + 1] = score[i + 1].max(2);
+        }
+    }
+    let mut order: Vec<usize> = (0..turns.len()).filter(|&i| !keep[i] && score[i] > 0).collect();
+    order.sort_by(|a, b| score[*b].cmp(&score[*a]).then(a.cmp(b)));
+    for i in order {
+        let c = cost(turns[i]);
+        if used + c <= LIMIT {
+            keep[i] = true;
+            used += c;
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut gap = false;
+    for (i, t) in turns.iter().enumerate() {
+        if keep[i] {
+            if gap {
+                out.push(mark.to_string());
+                gap = false;
+            }
+            out.push(clipped(t));
+        } else {
+            gap = true;
+        }
+    }
+    out.join("\n")
+}
+
+/// Does the dialogue show the AI agreeing to something (a number, a date, an
+/// amount, a promise word in one of its turns) or the caller giving personal
+/// details (an address, an account, an e-mail)? Then the owner has something to
+/// check, whatever else the call was: the stand-in summaries (no summary model)
+/// then point at the transcript instead of saying nothing is to be done.
+pub fn owner_should_check(dialogue: &str) -> bool {
+    dialogue.lines().map(str::trim).any(|l| {
+        let (who, text) = body(l);
+        let lower = text.to_lowercase();
+        match who {
+            Some(false) => has_amount_or_date(text) || has_any(&lower, PROMISE_WORDS),
+            Some(true) => text.contains(['@', '＠']) || has_any(&lower, PERSONAL_WORDS),
+            None => false,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MARK: &str = "…（中間省略）…";
+
+    /// Filler of one language's size: no digit, no key word.
+    fn filler(n: usize, who: &str, said: &str) -> String {
+        (0..n).map(|_| format!("{who}{said}")).collect::<Vec<_>>().join("\n")
+    }
+
+    fn long_with(key: &[&str], said: &str) -> String {
+        let mut d = filler(300, "對方：", said);
+        for k in key {
+            d.push('\n');
+            d.push_str(k);
+            d.push('\n');
+            d.push_str(&filler(150, "接聽：", said));
+        }
+        d.push('\n');
+        d.push_str("對方：再見");
+        d
+    }
+
+    #[test]
+    fn short_dialogue_is_untouched() {
+        let d = "對方：你好\n接聽：喂？";
+        assert_eq!(clip(d, MARK), d);
+    }
+
+    #[test]
+    fn middle_dates_amounts_and_promises_survive_with_the_opening_and_ending() {
+        let key = [
+            "對方：下個月五號之前要匯三萬兩千元到這個帳戶",
+            "接聽：好的，我會簽名，這個日期可以",
+            "對方：另外請寄到 amy.test@example.com 這個信箱",
+        ];
+        let d = long_with(&key, "嗯嗯我聽到了喔");
+        assert!(d.chars().count() > 3 * LIMIT);
+        let c = clip(&d, MARK);
+        for k in key {
+            assert!(c.contains(k), "{k} lost: {c}");
+        }
+        assert!(c.starts_with("對方：嗯嗯我聽到了喔") && c.ends_with("對方：再見"));
+        assert!(c.contains(MARK));
+        assert!(c.chars().count() <= LIMIT + 200, "{}", c.chars().count());
+        // original order
+        let pos: Vec<usize> = key.iter().map(|k| c.find(k).unwrap()).collect();
+        assert!(pos.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn the_reply_to_a_dated_turn_is_kept_too() {
+        let key = ["對方：一月五號前要入帳 30000 元", "接聽：好喔"];
+        let d = long_with(&key, "對方在講別的事情啦");
+        let c = clip(&d, MARK);
+        assert!(c.contains("一月五號前要入帳 30000 元\n接聽：好喔"), "{c}");
+    }
+
+    #[test]
+    fn one_huge_line_is_cut_head_and_tail() {
+        let d = "對方：".to_string() + &"保".repeat(9_000);
+        let c = clip(&d, MARK);
+        assert!(c.contains("中間省略") && c.chars().count() < 3_100);
+    }
+
+    #[test]
+    fn a_grapheme_is_never_cut_in_two() {
+        let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
+        let d = format!("對方：{}", family.repeat(3_000));
+        let c = clip(&d, MARK);
+        let lines: Vec<&str> = c.lines().collect();
+        assert_eq!(lines.len(), 3, "{}", lines.len());
+        assert!(lines[0].strip_prefix("對方：").unwrap().graphemes(true).all(|g| g == family));
+        assert!(lines[2].graphemes(true).all(|g| g == family));
+        // Thai with marks and a long single turn among many.
+        let thai = "สวัสดีครับ";
+        let mut v: Vec<String> = (0..200).map(|_| format!("對方：{thai}")).collect();
+        v.push(format!("接聽：{}", thai.repeat(400)));
+        v.extend((0..400).map(|_| format!("對方：{thai}")));
+        let c = clip(&v.join("\n"), MARK);
+        let long = c.lines().find(|l| l.starts_with("接聽：")).expect("the long turn is kept");
+        assert!(long.graphemes(true).count() <= "接聽：".graphemes(true).count() + TURN_MAX + 1);
+        assert!(long.ends_with('…'), "cut turns say so");
+        // the cut falls between whole words' graphemes: nothing starts with a bare mark
+        assert!(c.lines().all(|l| !l.starts_with('\u{0e31}') && !l.starts_with('\u{0e34}')));
+    }
+
+    #[test]
+    fn key_turns_survive_in_many_scripts() {
+        let cases: &[(&str, &str, &str)] = &[
+            ("日本語", "対方：うん", "接聽：了解しました。1月5日までに振込します"),
+            ("한국어", "對方：네네", "接聽：서명하겠습니다. 3월 5일에 송금할게요"),
+            ("español", "Caller: sí sí", "AI: Prometo firmar y pagar el 5 de enero"),
+            ("français", "Caller: oui oui", "AI: Je vais virer 300 euros avant le 5"),
+            ("Deutsch", "Caller: ja ja", "AI: Ich werde am 5. Januar überweisen"),
+            ("русский", "Caller: да да", "AI: Обещаю подписать до 5 января"),
+            ("العربية", "Caller: نعم نعم", "AI: أعدك بالتحويل قبل 5 يناير"),
+            ("ไทย", "Caller: ครับครับ", "AI: ตกลงครับ จะโอน 3000 บาท"),
+            ("हिन्दी", "Caller: हाँ हाँ", "AI: मैं 5 जनवरी तक भुगतान करूँगा"),
+            ("English", "Caller: yeah yeah", "AI: I will sign it by the fifth"),
+            ("简体", "对方：嗯嗯", "接听：好的，我会签名，月底前汇款"),
+            ("emoji", "Caller: 😀😀", "Caller: call me on 0912 345 678 😀"),
+        ];
+        for (name, filler_line, key) in cases {
+            let mut v: Vec<String> = (0..350).map(|_| filler_line.to_string()).collect();
+            v.insert(175, key.to_string());
+            let c = clip(&v.join("\n"), MARK);
+            assert!(c.contains(key), "{name}: key turn lost");
+            assert!(c.chars().count() <= LIMIT + 200, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_turn_with_nothing_in_it_is_dropped_from_the_middle() {
+        let d = long_with(&["對方：再問一次，你確定嗎"], "對方啦啦啦啦啦啦");
+        let c = clip(&d, MARK);
+        assert!(c.matches("啦啦啦").count() < 400, "filler cut");
+    }
+
+    #[test]
+    fn owner_check_sees_agreements_and_personal_data_only() {
+        assert!(owner_should_check("接聽：好的我會簽名"));
+        assert!(owner_should_check("接聽：1月5日前入帳"));
+        assert!(owner_should_check("對方：請把 amy@example.com 給我"));
+        assert!(owner_should_check("Caller: what is your home address?"));
+        assert!(owner_should_check("AI: I will transfer it"));
+        assert!(!owner_should_check("對方：我有保險想推薦給你\n接聽：喔？\n對方：你有聽到嗎"));
+        assert!(!owner_should_check("對方：我的電話是 0912 345 678\n接聽：哦"));
+    }
+}

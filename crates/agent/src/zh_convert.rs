@@ -176,6 +176,56 @@ fn reverse_dict(raw: &'static str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Forms Taiwan writes another way than the OpenCC `s2tw` tables leave them
+/// (applied after `TWVariants`, which keeps its own entries): 賬 is Hong Kong's
+/// and the old form, 帳 is Taiwan's (帳號, 帳單, 對帳, 結帳, 帳戶).
+const TAIWAN_FORMS: &[(&str, &str)] = &[("賬", "帳")];
+
+/// Phrases OpenCC's `STPhrases` cuts wrongly out of text that is already
+/// Traditional (or written the way both scripts do): the phrase is made for a
+/// Simplified sentence, but its characters are all ordinary Traditional ones, so
+/// a Traditional sentence holding the same characters was changed:
+/// 說明了 → 說明瞭 (from 明了), 裡面包含 → 裡麵包含 (from 面包), 是不是只要 →
+/// 是不是隻要 (from 是只). Each entry keeps the characters in front of (or
+/// behind) the risky ones, so the longer match wins from the position where
+/// the word begins, and a Simplified character next to it still converts
+/// (`这个说明了` → `這個說明了`). `conv` is the one-character Simplified →
+/// Traditional table. Returns `(key, value)` pairs for the first stage.
+fn protected_phrases(conv: &dyn Fn(&str) -> String) -> Vec<(String, String)> {
+    // A verb or noun that takes 明了 as "made clear": 說明了 表明了 證明了 …
+    // (the adjective 明瞭, as in 簡單明瞭, keeps its own phrase).
+    const BEFORE_MING_LE: &[&str] = &[
+        "说", "說", "证", "證", "表", "声", "聲", "注", "标", "標", "阐", "闡", "查", "点", "點", "指", "挑", "讲", "講", "问", "問", "写",
+        "寫", "言", "申", "弄", "搞", "看", "听", "聽", "想", "认", "認", "辨", "宣", "揭",
+    ];
+    // What may stand in front of 面 so that the 面 closes a noun (裡面 外面
+    // 表面 方面 後面 畫面 …) and 包 starts the next word (包含 包括 包裝 包圍):
+    // not 麵包 (bread).
+    const BEFORE_MIAN_BAO: &[&str] = &[
+        "里", "裡", "裏", "外", "上", "下", "前", "後", "后", "表", "正", "反", "方", "場", "场", "局", "層", "层", "平", "界", "地", "畫", "画",
+        "頁", "页", "當", "当", "見", "见", "全", "片", "側", "侧", "字", "封", "背", "內", "内", "旁", "左", "右", "兩", "两", "整", "半",
+    ];
+    // 是只 / 有只 is 隻 (a measure word) only before a noun; before these it is
+    // 只 (only): 是不是只要, 有只要, 是只能, 是只好 …
+    const AFTER_SHI_ZHI: &[&str] = &[
+        "要", "有", "能", "是", "好", "想", "會", "会", "需", "怕", "剩", "管", "因", "為", "为", "不", "得", "在", "用", "對", "对", "知",
+        "見", "见", "可", "許", "许", "看", "聽", "听", "說", "说", "講", "讲", "能夠", "能够",
+    ];
+    let mut v: Vec<(String, String)> = Vec::new();
+    for p in BEFORE_MING_LE {
+        v.push((format!("{p}明了"), format!("{}明了", conv(p))));
+    }
+    for p in BEFORE_MIAN_BAO {
+        v.push((format!("{p}面包"), format!("{}面包", conv(p))));
+    }
+    for p in ["是", "有"] {
+        for s in AFTER_SHI_ZHI {
+            v.push((format!("{p}只{s}"), format!("{p}只{}", conv(s))));
+        }
+    }
+    v
+}
+
 struct Tables {
     s2t_stage: Stage,
     tw_stage: Stage,
@@ -186,8 +236,27 @@ struct Tables {
 impl Tables {
     /// The four stages from the dictionary files, each read by `file(name)`.
     fn from_files(file: impl Fn(&str) -> &'static str) -> Self {
-        let s2t_stage = Stage::from_pairs(parse_dict(file("STPhrases.txt")).chain(parse_dict(file("STCharacters.txt"))));
-        let tw_stage = Stage::from_pairs(parse_dict(file("TWVariantsPhrases.txt")).chain(parse_dict(file("TWVariants.txt"))));
+        // The one-character table, for the values of the protected phrases below.
+        let one: HashMap<char, String> = parse_dict(file("STCharacters.txt"))
+            .filter_map(|(k, v)| {
+                let mut c = k.chars();
+                let first = c.next()?;
+                c.next().is_none().then_some((first, v))
+            })
+            .collect();
+        let conv = |s: &str| -> String { s.chars().map(|c| one.get(&c).cloned().unwrap_or_else(|| c.to_string())).collect() };
+        // The protected phrases come first: a key given twice keeps its first value.
+        let s2t_stage = Stage::from_pairs(
+            protected_phrases(&conv)
+                .into_iter()
+                .chain(parse_dict(file("STPhrases.txt")))
+                .chain(parse_dict(file("STCharacters.txt"))),
+        );
+        let tw_stage = Stage::from_pairs(
+            parse_dict(file("TWVariantsPhrases.txt"))
+                .chain(parse_dict(file("TWVariants.txt")))
+                .chain(TAIWAN_FORMS.iter().map(|(k, v)| (k.to_string(), v.to_string()))),
+        );
         let tw_rev_stage = Stage::from_pairs(parse_dict(file("TWVariantsRevPhrases.txt")).chain(reverse_dict(file("TWVariants.txt"))));
         let t2s_stage = Stage::from_pairs(parse_dict(file("TSPhrases.txt")).chain(parse_dict(file("TSCharacters.txt"))));
 
@@ -362,5 +431,112 @@ mod tests {
         assert_eq!(to_tw("张栋梁"), "張棟樑");
         // Reverse preference keeps 么 → 幺 for single character while phrases map 什麼 → 什么.
         assert_eq!(to_cn("什麼"), "什么");
+    }
+
+    /// Sentences already in Traditional Chinese come out as they are (the call
+    /// of 2026-12: 說明了 became 說明瞭, 裡面包含 became 裡麵包含, 是不是只要 became
+    /// 是不是隻要).
+    #[test]
+    fn traditional_sentences_are_left_alone() {
+        for s in [
+            "我已經說明了原因",
+            "老師說明了作業的做法",
+            "他表明了立場，也證明了身分",
+            "對方聲明了不會再打來",
+            "我們查明了問題出在哪裡",
+            "信上寫明了日期和金額",
+            "裡面包含三個檔案",
+            "外面包圍著一圈人",
+            "表面包覆一層薄膜",
+            "方面包括價格與時間",
+            "後面包著一張紙",
+            "畫面包含兩個人",
+            "是不是只要按一下就好",
+            "有只要三分鐘的方法嗎",
+            "是只有他知道這件事",
+            "我想確認是不是只能這樣",
+            "他是只想問一下價錢",
+            "你是不是只會說好",
+            "請問這樣是只看日期嗎",
+            "不是只要一個人去就行",
+        ] {
+            assert_eq!(to_tw(s), s, "{s}");
+        }
+    }
+
+    /// The same words in a sentence that also holds Simplified characters still
+    /// come out right.
+    #[test]
+    fn mixed_script_sentences_still_convert() {
+        for (input, want) in [
+            ("这个说明了原因，裡面包含三個檔案", "這個說明了原因，裡面包含三個檔案"),
+            ("里面包含说明了的内容", "裡面包含說明了的內容"),
+            ("外面包围着很多人", "外面包圍著很多人"),
+            ("是不是只要点一下就可以", "是不是只要點一下就可以"),
+            ("他说明了，裡面包含账單", "他說明了，裡面包含帳單"),
+            ("有只要两分钟的办法", "有只要兩分鐘的辦法"),
+            ("你是不是只能这样", "你是不是只能這樣"),
+            ("我证明了这件事", "我證明了這件事"),
+        ] {
+            assert_eq!(to_tw(input), want, "{input}");
+        }
+    }
+
+    /// What the protection must not take away: a Simplified sentence with the
+    /// same words as a noun or an adjective converts as before.
+    #[test]
+    fn simplified_phrases_keep_their_conversion() {
+        for (input, want) in [
+            ("简单明了", "簡單明瞭"),
+            ("我买了面包", "我買了麵包"),
+            ("早餐吃面包和牛奶", "早餐吃麵包和牛奶"),
+            ("他有只猫", "他有隻貓"),
+            ("那是只狗", "那是隻狗"),
+            ("一目了然", "一目瞭然"),
+            ("要联系", "要聯繫"),
+            ("里面着重说明为什么", "裡面著重說明為什麼"),
+            ("回复消息", "回覆消息"),
+        ] {
+            assert_eq!(to_tw(input), want, "{input}");
+        }
+    }
+
+    /// 賬 is Hong Kong's form, 帳 Taiwan's.
+    #[test]
+    fn taiwan_forms_are_used() {
+        for (input, want) in [
+            ("賬號", "帳號"),
+            ("賬戶", "帳戶"),
+            ("账户", "帳戶"),
+            ("这笔账", "這筆帳"),
+            ("对账单请看账户", "對帳單請看帳戶"),
+            ("結賬", "結帳"),
+            ("挂账", "掛帳"),
+            ("帳單", "帳單"),
+            ("請核對賬目與帳面", "請核對帳目與帳面"),
+        ] {
+            assert_eq!(to_tw(input), want, "{input}");
+        }
+    }
+
+    /// Japanese kanji, kana and other scripts next to Chinese stay as they are.
+    #[test]
+    fn japanese_kanji_and_other_scripts_stay() {
+        for s in [
+            "東京駅で説明了 ABC 12345",
+            "お届けの件、辺り一面を図書館で検索しました",
+            "Hello 裡面包含 world 是不是只要",
+            "한국어 學校 說明了 입니다",
+            "Привет 說明了 здравствуйте",
+        ] {
+            assert_eq!(to_tw(s), s, "{s}");
+        }
+    }
+
+    #[test]
+    fn to_simplified_is_unchanged_for_the_same_words() {
+        assert_eq!(to_cn("裡面包含三個檔案"), "里面包含三个档案");
+        assert_eq!(to_cn("是不是只要按一下"), "是不是只要按一下");
+        assert_eq!(to_cn("帳戶與帳單"), "账户与账单");
     }
 }

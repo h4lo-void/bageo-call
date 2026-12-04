@@ -27,6 +27,7 @@
 #![allow(dead_code)]
 
 mod android_jni;
+mod dialogue_clip;
 mod adpcm;
 mod ambience;
 mod appointments;
@@ -10729,6 +10730,15 @@ fn remembers_scam_number(j: &calls::ScamJudgement, transcript: &str) -> bool {
     j.source != "review" || gemini_live::caller_words_back_a_scam(transcript)
 }
 
+/// [`remembers_scam_number`], and the number is not in the owner's contacts at
+/// the end of the call: one the owner put there during the call (a saved
+/// contact, the Stall list, the Blacklist or the Whitelist) is theirs to keep, so
+/// it never goes to `scam_numbers.json`. `in_contacts` is read when the call ends,
+/// not when it began.
+fn remembers_scam_number_at_end(j: &calls::ScamJudgement, transcript: &str, in_contacts: bool) -> bool {
+    !in_contacts && remembers_scam_number(j, transcript)
+}
+
 /// Whether the number's calls are never judged sales / scam: a saved contact,
 /// a whitelisted number or one the owner marked safe, unless it is on the
 /// Stall list ([`stall_review::CallerContext::trusted`]).
@@ -10777,6 +10787,9 @@ struct ScamAtEnd {
     end_hint: String,
     /// The judgement is to be remembered for the number ([`remembers_scam_number`]).
     remembers: bool,
+    /// The number is in the owner's contacts when the call ends (any kind, even
+    /// one added during the call): then it is not remembered as scam.
+    in_contacts: bool,
     /// The key the number is remembered under (`None`: hidden), when it is.
     number_key: Option<String>,
 }
@@ -10795,11 +10808,13 @@ fn scam_at_end(
     call_snap::sync_scope(snap.clone(), || {
         let trusted = caller_is_trusted(caller, sim);
         let owner_flagged = scam_db::caller_facts(caller, sim).owner_flagged;
+        // The contacts as they are now: the owner may have added the number during the call.
+        let in_contacts = contacts::lookup(caller, sim).is_some();
         let scam = standing_scam(judged, trusted);
         let end_hint = trusted_end_hint(events, scam.as_ref(), trusted);
-        let remembers = scam.as_ref().is_some_and(|j| remembers_scam_number(j, transcript));
+        let remembers = scam.as_ref().is_some_and(|j| remembers_scam_number_at_end(j, transcript, in_contacts));
         let number_key = if remembers { scam_db::number_key(caller, sim) } else { None };
-        ScamAtEnd { trusted, owner_flagged, scam, end_hint, remembers, number_key }
+        ScamAtEnd { trusted, owner_flagged, scam, end_hint, remembers, in_contacts, number_key }
     })
 }
 
@@ -10842,7 +10857,7 @@ fn spawn_ai_talk_tg_summary(
         && !record.events.iter().any(|e| e == "persona_stall_released");
     let sim = record.sim_country.clone().or_else(|| phone_region::last_sim(&canonical_device_serial(&serial)));
     let transcript_at_end = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
-    let ScamAtEnd { trusted, owner_flagged, scam, end_hint, remembers, number_key } =
+    let ScamAtEnd { trusted, owner_flagged, scam, end_hint, remembers, in_contacts, number_key } =
         scam_at_end(&snap, &caller, sim.as_deref(), &record.events, record.scam.as_ref(), &transcript_at_end);
     let judged = scam.is_some();
     // Remembered for the number's next calls (hidden numbers are not): the owner's
@@ -10855,6 +10870,9 @@ fn spawn_ai_talk_tg_summary(
                     None => info!("scam number already marked by the owner call_id={call_id}"),
                 }
             }
+        }
+        Some(_) if in_contacts => {
+            info!("scam number not remembered call_id={call_id} — the number is in the owner's contacts");
         }
         Some(_) => {
             info!("scam number not remembered call_id={call_id} — only the look said so, no keywords crossed the line and no scam-only words");
@@ -11535,21 +11553,16 @@ fn stall_fallback_summary(dialogue: &str, secs: f64, scam: Option<&calls::ScamJu
         p.s_reply,
         locale::fill(&p.s_stall_reply, &locale::duration(lang, secs)),
         p.s_todo,
-        p.s_nothing
+        // Nothing to do — unless the AI agreed to something or the caller gave
+        // personal details: then the owner is pointed at the transcript.
+        if dialogue_clip::owner_should_check(dialogue) { &p.s_see_transcript } else { &p.s_nothing }
     )
 }
 
-/// Long stall dialogues: keep the opening pitch and the ending for the summary model.
+/// Long dialogues: the opening, the ending and, from the whole call, the turns
+/// with dates, amounts, numbers, requests and promises ([`dialogue_clip`]).
 fn clip_dialogue_for_summary(dialogue: &str) -> String {
-    const HEAD: usize = 4_000;
-    const TAIL: usize = 1_500;
-    let n = dialogue.chars().count();
-    if n <= HEAD + TAIL {
-        return dialogue.to_string();
-    }
-    let head: String = dialogue.chars().take(HEAD).collect();
-    let tail: String = dialogue.chars().skip(n - TAIL).collect();
-    format!("{head}\n{}\n{tail}", locale::notify_words().h_clip_mark)
+    dialogue_clip::clip(dialogue, &locale::notify_words().h_clip_mark)
 }
 
 /// The kind of call a sales / scam judgement names, in the notification
@@ -13567,6 +13580,9 @@ mod summary_fallback_tests {
         assert!(s.starts_with("事情：推銷／詐騙電話（提到：保險、推薦）"), "{s}");
         assert!(s.contains("約 72 秒") && s.ends_with("要處理：不用"), "{s}");
         assert!(stall_fallback_summary("對方：你好", 600.0, None).contains("約 10 分鐘"));
+        // the AI agreed to something: not "nothing to do"
+        let promised = stall_fallback_summary("對方：你要不要處理這筆款項\n接聽：好，我會簽名，月底前匯款", 600.0, None);
+        assert!(!promised.ends_with("要處理：不用") && promised.contains("要處理："), "{promised}");
     }
 
     /// The kind of call the call was judged names the matter (2026-11: a fake
@@ -13640,6 +13656,25 @@ mod summary_fallback_tests {
         // Only the AI saying such words does not count.
         let ai_only = "接聽：I can't give you a verification code.\n對方：Okay, never mind, see you.";
         assert!(!remembers_scam_number(&by_look, ai_only));
+    }
+
+    /// A number the owner put into the contacts during the call (the Stall list
+    /// "stall", the Blacklist, a saved contact, the Whitelist) is not written to
+    /// the scam number file when the call ends, whatever else says it is a scam.
+    #[test]
+    fn a_number_in_the_contacts_at_the_end_is_not_remembered_as_scam() {
+        let said = "接聽：喂？\n對方：請把驗證碼唸給我，這邊是銀行風險管控中心。\n接聽：好。";
+        for source in ["review", "hard_words", "keywords", "stall_list"] {
+            let j = calls::ScamJudgement {
+                kind: "scam".into(),
+                typology: "tax_refund_scam".into(),
+                confidence: "high".into(),
+                source: source.into(),
+                released: false,
+            };
+            assert!(remembers_scam_number_at_end(&j, said, false), "{source}: not in contacts: remembered as before");
+            assert!(!remembers_scam_number_at_end(&j, said, true), "{source}: in the contacts: not remembered");
+        }
     }
 
     /// The summary's "how it ended" line never says stalled / scam for a trusted caller.
@@ -13745,6 +13780,10 @@ mod summary_fallback_tests {
         let d = "對方：".to_string() + &"保".repeat(9_000);
         let c = clip_dialogue_for_summary(&d);
         assert!(c.contains("中間省略") && c.chars().count() < 5_600);
+        // a promise in the middle of a long call still reaches the summary model
+        let mut long = vec!["對方：嗯嗯好".to_string(); 700];
+        long.insert(350, "接聽：好，我會簽名，一月五日前匯款".to_string());
+        assert!(clip_dialogue_for_summary(&long.join("\n")).contains("我會簽名"));
         assert_eq!(clip_dialogue_for_summary("接聽：喂？"), "接聽：喂？");
     }
 }
