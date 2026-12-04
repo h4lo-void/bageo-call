@@ -294,6 +294,14 @@ audio{width:100%;height:42px;margin-top:10px;display:block}
 .msg.sys .bub{background:transparent;border:1px dashed var(--line-strong);color:var(--muted);font-size:.84rem;border-radius:9px}
 .msg .bub .tr{display:block;margin-top:4px;font-size:.85em;color:var(--muted)}
 .msg .bub .unheard{color:var(--muted)}
+/* Following the recording: the conversation scrolls by itself, the line being said is marked, a line plays from where it starts */
+.chat-wrap{position:relative}
+.chat.timed{max-height:58vh;overflow-y:auto;overscroll-behavior:contain;padding:2px 2px 14px}
+.msg.seek .bub{cursor:pointer}
+.msg.seek:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:14px}
+.msg.now .bub{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent)}
+.msg .who2 .at{font-variant-numeric:tabular-nums}
+.follow-now{position:absolute;inset-block-end:10px;inset-inline:0;margin-inline:auto;width:max-content;box-shadow:0 2px 8px rgba(24,25,28,.18)}
 .msg .bub,.msg .bub .tr,.call-who,.call-gist,.ct-row .who,.ct-row .gist,.sum .plain,.er-sum,.er-task,.er-head .who{unicode-bidi:plaintext}
 .trsw{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;color:var(--muted);cursor:pointer}
 .trsw input{width:17px;height:17px;accent-color:var(--accent);margin:0}
@@ -913,7 +921,10 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
           <span class="grow" id="dTrPackT"></span>
           <span class="banner-acts"><button type="button" class="btn sm primary" id="dTrPackGo" data-i18n="d_tr_get"></button></span>
         </div>
-        <div class="chat" id="dDialogue"></div>
+        <div class="chat-wrap">
+          <div class="chat" id="dDialogue"></div>
+          <button type="button" class="btn sm follow-now" id="btnFollowNow" data-i18n="d_follow_now" hidden></button>
+        </div>
       </div>
 
       <div class="card d-sec" id="dEndSec" hidden>
@@ -3167,6 +3178,7 @@ function closeDetail() {
   detail.notes = undefined;
   detail.audioFor = "";
   detail.track = "";
+  follow.id = "";
   $("detailView").hidden = true;
   $("callsHome").hidden = false;
   renderHeader();
@@ -3245,13 +3257,16 @@ const DIALOGUE_LABELS = {
 // word joiner (U+2060), and `unheard` (the record's dialogue_unheard) has the
 // words it did not get to say, one for each such line in order: the bubble
 // shows them greyed after the words heard (`rest`). Copied text leaves them out.
+// `starts` (the record's dialogue_starts_ms): where each line starts in the
+// recording; a bubble starts at its earliest line's (`at`, null when none).
 const CUT_TAG = "\u2060";
-function dialogueTurns(text, trs, unheard) {
+function dialogueTurns(text, trs, unheard, starts) {
   const out = [];
   let ended = true;
   let k = 0;
   const lines = String(text || "").split("\n");
   for (let i = 0; i < lines.length; i++) {
+    const at = Array.isArray(starts) && Number.isFinite(starts[i]) ? starts[i] : null;
     const cut = lines[i].trim().endsWith(CUT_TAG);
     const rest = cut && Array.isArray(unheard) && typeof unheard[k] === "string" ? unheard[k] : "";
     if (cut) k++;
@@ -3269,7 +3284,8 @@ function dialogueTurns(text, trs, unheard) {
       last.text += glue + body;
       if (tr) last.tr = last.tr ? last.tr + (CJK.test(last.tr.slice(-1)) || CJK.test(tr[0]) ? "" : " ") + tr : tr;
       if (rest) last.rest = rest;
-    } else out.push({ who, text: body, tr, rest });
+      if (at != null && (last.at == null || at < last.at)) last.at = at;
+    } else out.push({ who, text: body, tr, rest, at });
     ended = cut || /[。？！?!…⋯.]$/.test(body);
   }
   return out;
@@ -3287,6 +3303,101 @@ function dialogueText(turns, withTr) {
     return withTr && x.tr ? line + "\n" + (wide ? "（" + x.tr + "）" : "(" + x.tr + ")") : line;
   }).join("\n");
 }
+
+// Following the recording: while it plays, the bubble being said is marked and
+// kept in view, until the owner scrolls the conversation ("Back to current
+// line" brings it back); a tap or Enter on a bubble plays from where it
+// starts. The whole call, the caller and the AI tracks share one timeline.
+const follow = { id: "", on: true, cur: -1, rows: [] };
+const FOLLOW_TRACKS = ["listen", "remote", "tts"];
+function clockAt(ms) {
+  const s = Math.floor(ms / 1000);
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return hh ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+}
+// A bubble with a start: shows it after the speaker, plays from it.
+function followRow(el, turn) {
+  if (turn.at == null) return el;
+  el.classList.add("seek");
+  el.tabIndex = 0;
+  el.setAttribute("role", "button");
+  el.title = t("d_line_play");
+  el.dataset.at = String(turn.at);
+  el.querySelector(".who2").append(" · ", h("bdi", { class: "at", dir: "ltr", text: clockAt(turn.at) }));
+  follow.rows.push({ el, at: turn.at });
+  return el;
+}
+// Mark the bubble being said (the last to start by now; none before the
+// player started or on the voicemail track) and, when it changed and the
+// conversation follows, scroll it into view.
+function followTick(scroll) {
+  const audio = $("dAudio");
+  const rows = follow.rows;
+  let cur = -1;
+  if (rows.length && FOLLOW_TRACKS.includes(detail.track) && (audio.currentTime > 0 || !audio.paused)) {
+    const ms = audio.currentTime * 1000;
+    for (let i = 0; i < rows.length; i++) if (rows[i].at <= ms && (cur < 0 || rows[i].at >= rows[cur].at)) cur = i;
+  }
+  rows.forEach((r, i) => {
+    r.el.classList.toggle("now", i === cur);
+    if (i === cur) r.el.setAttribute("aria-current", "true");
+    else r.el.removeAttribute("aria-current");
+  });
+  const moved = cur !== follow.cur;
+  follow.cur = cur;
+  if (scroll && moved && cur >= 0 && follow.on) followScroll(rows[cur].el);
+  $("btnFollowNow").hidden = follow.on || cur < 0;
+}
+// Scroll the conversation (not the page) so `el` sits a third of the way down.
+function followScroll(el) {
+  const box = $("dDialogue");
+  if (box.scrollHeight <= box.clientHeight) return;
+  const b = box.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  const top = box.scrollTop + r.top - b.top - Math.max(0, (b.height - r.height) / 3);
+  box.scrollTo({ top: Math.max(0, top), behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+}
+function followStop() {
+  const box = $("dDialogue");
+  if (!follow.rows.length || !follow.on || box.scrollHeight <= box.clientHeight) return;
+  follow.on = false;
+  followTick(false);
+}
+function followPlay(at) {
+  const audio = $("dAudio");
+  if (!FOLLOW_TRACKS.includes(detail.track)) setTrack("listen", false);
+  follow.on = true;
+  const sec = Math.max(0, at / 1000);
+  if (audio.readyState >= 1) audio.currentTime = sec;
+  else audio.addEventListener("loadedmetadata", () => { audio.currentTime = sec; }, { once: true });
+  audio.play().catch(() => {});
+  followTick(true);
+}
+$("dAudio").addEventListener("timeupdate", () => followTick(true));
+$("dAudio").addEventListener("seeked", () => followTick(true));
+for (const ev of ["wheel", "touchmove"]) $("dDialogue").addEventListener(ev, followStop, { passive: true });
+// Its scroll bar.
+$("dDialogue").addEventListener("pointerdown", (e) => { if (e.target === e.currentTarget) followStop(); });
+$("dDialogue").addEventListener("keydown", (e) => {
+  const row = e.target.closest(".msg.seek");
+  if (row && (e.key === "Enter" || e.key === " ")) {
+    e.preventDefault();
+    followPlay(Number(row.dataset.at));
+  } else if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) followStop();
+});
+$("dDialogue").addEventListener("click", (e) => {
+  const row = e.target.closest(".msg.seek");
+  // Selecting words to copy plays nothing.
+  if (row && !String(getSelection() || "")) followPlay(Number(row.dataset.at));
+});
+$("btnFollowNow").addEventListener("click", () => {
+  follow.on = true;
+  $("btnFollowNow").hidden = true;
+  const r = follow.rows[follow.cur];
+  if (r) followScroll(r.el);
+});
 
 function renderDetail() {
   const c = detail.call;
@@ -3492,7 +3603,7 @@ function renderDialogue() {
   const live = !!c && isLive(c) && liveTx.id === c.id;
   const text = live ? liveTx.dialogue : n && n.dialogue;
   const trs = live ? String(text || "").split("\n").map((l) => liveTx.tr.get(lineBody(l)) || null) : n && n.dialogue_translations;
-  const turns = dialogueTurns(text, trs, live ? null : n && n.dialogue_unheard);
+  const turns = dialogueTurns(text, trs, live ? null : n && n.dialogue_unheard, live ? null : n && n.dialogue_starts_ms);
   $("dDlgSec").hidden = !turns.length && !live;
   $("dLivePulse").hidden = !live;
   $("dDlgTitle").textContent = t(live ? "d_live_dlg" : "d_dialogue");
@@ -3508,17 +3619,24 @@ function renderDialogue() {
   renderTrPack(showTr ? (live ? liveTx.need || [] : detail.trNeed || []) : []);
   $("btnCopyDlg").hidden = live;
   const atEnd = live && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
+  const sameCall = !!c && follow.id === c.id;
+  if (!sameCall) Object.assign(follow, { id: c ? c.id : "", on: true, cur: -1 });
+  follow.rows = [];
+  const kept = sameCall ? $("dDialogue").scrollTop : 0;
   const chat = clear($("dDialogue"));
   if (live && !turns.length) chat.append(h("p", { class: "muted small", text: t("d_live_wait") }));
   for (const turn of turns) {
     const cls = turn.who === "ai" ? " ai" : turn.who === "carrier" ? " sys" : "";
     const [said, unsaid] = bubbleWords(turn);
-    chat.append(h("div", { class: "msg" + cls },
+    chat.append(followRow(h("div", { class: "msg" + cls },
       h("span", { class: "who2", text: t("who_" + turn.who) }),
       h("div", { class: "bub", text: said },
         unsaid,
-        turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)));
+        turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)), turn));
   }
+  chat.classList.toggle("timed", follow.rows.length > 0);
+  chat.scrollTop = kept;
+  followTick(false);
   if (atEnd && turns.length) window.scrollTo(0, document.documentElement.scrollHeight);
   if (live && showTr) liveTranslate();
   if (!live && c && n && n.dialogue && !(ask && ask.id === c.id)) askTranslate(c.id);

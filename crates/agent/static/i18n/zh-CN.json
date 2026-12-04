@@ -189,6 +189,8 @@
     "d_tr_busy": "翻译中…",
     "d_tr_fail": "翻译不了：手机没有这组语言的离线翻译，摘要服务也没回应。",
     "d_copy_dlg": "复制对话记录",
+    "d_follow_now": "回到当前这句",
+    "d_line_play": "从这句开始播放",
     "who_caller": "对方",
     "who_ai": "AI",
     "who_carrier": "运营商提示音",

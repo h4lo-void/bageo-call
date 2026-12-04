@@ -1812,6 +1812,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "d_follow_now": {
+    "where": "a small button over the conversation of a call, shown when the owner scrolled away while the recording plays; it scrolls back to the line being said. English: Back to current line",
+    "who": "the owner",
+    "placeholders": []
+  },
   "d_id": {
     "where": "a label or sentence in the console. English: Call ID",
     "who": "the owner",
@@ -1824,6 +1829,11 @@
   },
   "d_label": {
     "where": "a label or sentence in the console. English: Call details",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "d_line_play": {
+    "where": "the tooltip of a line in the conversation of a call; clicking or tapping the line plays the recording from where it was said. English: Play from this line",
     "who": "the owner",
     "placeholders": []
   },

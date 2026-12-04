@@ -189,6 +189,8 @@
     "d_tr_busy": "Traduction…",
     "d_tr_fail": "Traduction impossible : le téléphone n'a pas de traduction hors ligne pour cette langue et le service de résumé n'a pas répondu.",
     "d_copy_dlg": "Copier la conversation",
+    "d_follow_now": "Revenir à la phrase en cours",
+    "d_line_play": "Écouter à partir de cette phrase",
     "who_caller": "Correspondant",
     "who_ai": "IA",
     "who_carrier": "Annonce de l'opérateur",

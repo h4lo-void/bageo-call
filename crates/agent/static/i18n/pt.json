@@ -189,6 +189,8 @@
     "d_tr_busy": "Traduzindo…",
     "d_tr_fail": "Não deu para traduzir: o celular não tem tradução offline para este idioma e o serviço de resumo não respondeu.",
     "d_copy_dlg": "Copiar conversa",
+    "d_follow_now": "Voltar à frase atual",
+    "d_line_play": "Ouvir a partir desta frase",
     "who_caller": "Quem ligou",
     "who_ai": "IA",
     "who_carrier": "Aviso da operadora",
