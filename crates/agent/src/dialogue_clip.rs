@@ -177,7 +177,7 @@ pub fn clip(dialogue: &str, mark: &str) -> String {
     used += head_used;
     let mut tail_used = 0;
     for (i, t) in turns.iter().enumerate().rev() {
-        if keep[i] || (tail_used > 0 && tail_used >= TAIL) {
+        if keep[i] || tail_used >= TAIL {
             break;
         }
         keep[i] = true;
