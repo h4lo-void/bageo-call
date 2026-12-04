@@ -138,4 +138,29 @@ class PhoneLinkAuthTest {
         assertFalse(PhoneLinkAuth.verified(false, "ws://127.0.0.1:8765"))
         assertTrue(PhoneLinkAuth.verified(false, "wss://192.168.1.20:8788/ws?token=k&pin=$pin"))
     }
+
+    @Test
+    fun unchecked_local_connection_takes_no_commands() {
+        val usb = "ws://127.0.0.1:8765"
+        // No link key yet: the USB default is only a hello, whoever listens there.
+        assertTrue(PhoneLinkAuth.plan(false, null, null) === PhoneLinkAuth.Plan.Legacy)
+        assertFalse(PhoneLinkAuth.commandsAllowed(false, usb))
+        assertTrue(PhoneLinkAuth.commandsAllowed(true, usb))
+        for (local in listOf(
+            "ws://localhost:8765",
+            "ws://127.1.2.3:8765/ws",
+            "ws://0.0.0.0:8765",
+            "ws://[::1]:8765",
+            "ws://[::ffff:127.0.0.1]:8765",
+            "not a url",
+        )) {
+            assertTrue(local, PhoneLinkAuth.isLoopbackUrl(local))
+            assertFalse(local, PhoneLinkAuth.commandsAllowed(false, local))
+        }
+        // A hand-typed network address works as before.
+        for (lan in listOf("ws://192.168.1.20:8787/ws?token=k", "ws://[fd00::20]:8787/ws?token=k", "ws://bageo.local:8787/ws")) {
+            assertFalse(lan, PhoneLinkAuth.isLoopbackUrl(lan))
+            assertTrue(lan, PhoneLinkAuth.commandsAllowed(false, lan))
+        }
+    }
 }

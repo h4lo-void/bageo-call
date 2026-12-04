@@ -67,7 +67,7 @@ object PhoneLinkAuth {
         /** Do not connect at all (standalone without its key yet). */
         object Refuse : Plan()
 
-        /** No key known: connect as before, unverified. */
+        /** No key known: connect unverified; commands only where [commandsAllowed] lets them. */
         object Legacy : Plan()
 
         /** Run the check; Bageo must prove itself. */
@@ -94,6 +94,34 @@ object PhoneLinkAuth {
      */
     fun verified(checkedOk: Boolean, url: String): Boolean =
         checkedOk || TlsPinning.extractPin(url) != null
+
+    /**
+     * May a connection to [url] make the phone act (call, text, switch mode, answer or
+     * block calls)? Always when Bageo proved itself ([verified]). An unchecked one to this
+     * phone's own address (the USB default before Bageo handed over the link key) only
+     * says hello: any app on the phone can listen there. A hand-typed network address
+     * works as before.
+     */
+    fun commandsAllowed(verified: Boolean, url: String): Boolean =
+        verified || !isLoopbackUrl(url)
+
+    /**
+     * `ws(s)://` to this phone itself (127.0.0.0/8, `0.0.0.0`, `::1`, `::`, `localhost`,
+     * also written as an IPv4-mapped IPv6 address); an address that cannot be read counts too.
+     */
+    fun isLoopbackUrl(url: String): Boolean {
+        val host = try {
+            URI(url.trim()).host
+        } catch (_: Exception) {
+            return true
+        } ?: return true
+        val h = host.lowercase().removePrefix("[").removeSuffix("]").trimEnd('.')
+        if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost")) return true
+        if (h == "::1" || h == "::" || h == "0:0:0:0:0:0:0:1" || h == "0:0:0:0:0:0:0:0") return true
+        val v4 = h.removePrefix("::ffff:").split('.')
+        if (v4.size != 4 || !v4.all { p -> p.isNotEmpty() && p.length <= 3 && p.all { it in '0'..'9' } }) return false
+        return v4[0].toInt() == 127 || v4.all { it.toInt() == 0 }
+    }
 
     /**
      * A host on the local network: a private or link-local IP address written out, or a

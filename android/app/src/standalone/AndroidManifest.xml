@@ -76,9 +76,10 @@
             </intent-filter>
         </service>
 
+        <!-- Only Android sends these (from its own process), so other apps cannot reach it. -->
         <receiver
             android:name=".DndStatusReceiver"
-            android:exported="true"
+            android:exported="false"
             android:directBootAware="true">
             <intent-filter>
                 <action android:name="android.app.action.INTERRUPTION_FILTER_CHANGED" />

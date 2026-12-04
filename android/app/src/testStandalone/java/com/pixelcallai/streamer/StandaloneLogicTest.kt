@@ -127,6 +127,15 @@ class StandaloneLogicTest {
     }
 
     @Test
+    fun ruleStatusCountsOnlyForBageosOwnMode() {
+        assertTrue(DedicatedDndManager.isOwnRule("rule-a", "rule-a"))
+        assertFalse(DedicatedDndManager.isOwnRule("", "rule-a"))
+        assertFalse(DedicatedDndManager.isOwnRule("rule-b", "rule-a"))
+        assertFalse(DedicatedDndManager.isOwnRule("rule-a", ""))
+        assertFalse(DedicatedDndManager.isOwnRule("", ""))
+    }
+
+    @Test
     fun nodndRequestIdFormatting() {
         val noDnd = formatModeRequestId(noDnd = true, suffix = "abc")
         assertEquals("app-nodnd-abc", noDnd)

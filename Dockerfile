@@ -13,7 +13,8 @@
 # host's IP and the code. Phones use the console's port (8787, or the host
 # port you map to it), so no other port is needed. Running the agent directly
 # on the computer the phones are plugged into also works.
-FROM rust:1.97.0-bookworm AS builder
+# Base images are pinned by digest (multi-platform index); update tag and digest together.
+FROM rust:1.97.0-bookworm@sha256:8fa55b2f3ddf97471ab6a767bfa3f37e6bad0986ba823e75fea57e2a2a5c3073 AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
@@ -36,18 +37,26 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # Only English (US) voices go in the image; the other voices are downloaded
 # when they are needed. scripts/bundle-assets.sh holds that rule for every package.
-FROM debian:bookworm-slim AS assets
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS assets
 COPY scripts/bundle-assets.sh /tmp/bundle-assets.sh
 COPY assets /tmp/assets
 RUN sh /tmp/bundle-assets.sh copy /tmp/assets /out/assets
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl tzdata \
     && rm -rf /var/lib/apt/lists/*
+# The agent runs as this user (scripts/docker-entrypoint.sh); a new data volume
+# starts out owned by it.
+RUN groupadd --system --gid 10001 bageo \
+    && useradd --system --uid 10001 --gid bageo --home-dir /data/calls --no-create-home \
+        --shell /usr/sbin/nologin bageo \
+    && mkdir -p /data/calls \
+    && chown bageo:bageo /data/calls
 WORKDIR /app
 COPY --from=builder /usr/local/bin/agent /usr/local/bin/agent
 COPY --from=assets /out/assets /app/assets
+COPY --chmod=0755 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 ENV AGENT_HOST=0.0.0.0 \
     AGENT_PORT=8787 \
@@ -60,4 +69,5 @@ EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -fsS -o /dev/null http://127.0.0.1:8787/health || exit 1
 
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["agent"]

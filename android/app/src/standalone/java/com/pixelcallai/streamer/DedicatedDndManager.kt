@@ -221,23 +221,25 @@ object DedicatedDndManager {
      * Android told Bageo its mode changed ([status] is NotificationManager's
      * AUTOMATIC_RULE_STATUS_*). Turned on or off by the owner (status bar, Settings): switch
      * Bageo to match. Deleted: remember it, so it is made again only from the console.
+     * Only a report that names Bageo's own mode counts.
      */
     fun onRuleStatusChanged(ctx: Context, ruleId: String, status: Int) {
-        val ours = Prefs.standaloneDndRuleId(ctx)
-        if (ruleId.isNotBlank() && ours.isNotBlank() && ruleId != ours) return
+        if (!isOwnRule(ruleId, Prefs.standaloneDndRuleId(ctx))) return
         when (status) {
             STATUS_ACTIVATED, STATUS_DEACTIVATED -> {
                 if (mirrorsMode(ctx)) onManualToggle(ctx, status == STATUS_ACTIVATED) else evaluateAndApply(ctx)
             }
             STATUS_REMOVED -> {
-                if (ruleId.isNotBlank() && ruleId == ours) {
-                    Prefs.setStandaloneDndRuleDismissed(ctx, true)
-                    Log.i(TAG, "Bageo mode deleted in Settings")
-                }
+                Prefs.setStandaloneDndRuleDismissed(ctx, true)
+                Log.i(TAG, "Bageo mode deleted in Settings")
             }
             else -> evaluateAndApply(ctx)
         }
     }
+
+    /** [ruleId] from Android's report is the mode Bageo saved ([ours]); a missing id never matches. */
+    internal fun isOwnRule(ruleId: String, ours: String): Boolean =
+        ruleId.isNotBlank() && ours.isNotBlank() && ruleId == ours
 
     private fun onManualToggle(ctx: Context, on: Boolean) {
         val target = if (on) Prefs.PHONE_MODE_AI else Prefs.PHONE_MODE_NORMAL

@@ -22,6 +22,8 @@ permissions:
 jobs:
   remove:
     runs-on: ubuntu-latest
+    # The Docker Hub login lives in the "release" environment (tags and main only).
+    environment: release
     steps:
       - name: Remove the tag
         shell: bash

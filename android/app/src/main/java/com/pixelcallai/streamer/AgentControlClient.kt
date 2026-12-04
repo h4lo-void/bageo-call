@@ -49,6 +49,8 @@ import java.util.concurrent.atomic.AtomicLong
  * is only taken from a connection Bageo proved itself on ([isVerified]); on others its
  * addresses are dropped. Without a link key but with a pinned network pairing, an
  * unchecked address (USB) is closed before the hello too ([PhoneLinkAuth.uncheckedAllowed]).
+ * An unchecked connection to the phone's own address says hello (so Bageo hands the key
+ * over USB again) but its commands are ignored ([PhoneLinkAuth.commandsAllowed]).
  */
 class AgentControlClient(
     private val candidates: () -> List<String>,
@@ -190,7 +192,14 @@ class AgentControlClient(
                                 }
                                 onCommand(obj)
                             }
-                            "place_call", "blocklist_sync", "answer_plan", "set_mode", "send_sms", "local_notice", "uplink_fit" -> onCommand(obj)
+                            "place_call", "blocklist_sync", "answer_plan", "set_mode", "send_sms", "local_notice", "uplink_fit" -> {
+                                if (PhoneLinkAuth.commandsAllowed(verified, url)) {
+                                    onCommand(obj)
+                                } else {
+                                    // Not proven to be Bageo, on the phone's own address: hello only.
+                                    Log.w(TAG, "control ${obj.optString("type")} on an unchecked local connection: ignored")
+                                }
+                            }
                             else -> Log.i(TAG, "control TEXT type=${obj.optString("type")} len=${message.length}")
                         }
                     } catch (e: Exception) {
