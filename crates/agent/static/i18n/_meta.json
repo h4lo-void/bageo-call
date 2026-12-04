@@ -4159,7 +4159,7 @@
     "placeholders": []
   },
   "f_ui_pw_h": {
-    "where": "a label or sentence in the console. English: Once set, the console asks for it when opened (once per browser). Needed to open the co...",
+    "where": "a label or sentence in the console. English: Once set, the console asks for it when opened, then not again for 30 days. Needed to op...",
     "who": "the owner",
     "placeholders": []
   },
@@ -7785,6 +7785,31 @@
   },
   "er_pre_dial": {
     "where": "a label or sentence in the console. English: Call anyway",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "signout_btn": {
+    "where": "a button under the console password in the console's settings: ends the sign-in of this browser. English: Log out on this device",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "signout_all_btn": {
+    "where": "a button under the console password in the console's settings, also the confirm button of its dialog: ends the sign-in of every browser. English: Log out everywhere",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "signout_h": {
+    "where": "a sentence under the two log-out buttons in the console's settings. English: You stay logged in for 30 days. A new password logs out every device.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "signout_all_t": {
+    "where": "the title of the dialog that asks before logging out everywhere. English: Log out everywhere?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "signout_all_b": {
+    "where": "the sentence of the dialog that asks before logging out everywhere. English: Every phone and computer, this one too, will need the password again.",
     "who": "the owner",
     "placeholders": []
   }

@@ -119,9 +119,31 @@ pub fn peer_is_this_computer(ext: &Extensions) -> bool {
     addrs(ext).is_some_and(|(peer, local)| same_computer(peer.ip(), local.map(|l| l.ip())))
 }
 
-/// The request comes from this computer itself, not through a reverse proxy on it.
-pub fn from_this_computer(ext: &Extensions, headers: &HeaderMap) -> bool {
+/// The request's peer is this computer and it carries no forwarding header.
+fn peer_here_unproxied(ext: &Extensions, headers: &HeaderMap) -> bool {
     peer_is_this_computer(ext) && !crate::calls_http::came_through_proxy(headers)
+}
+
+/// The request comes from this computer itself, not through a reverse proxy on it.
+/// Over loopback it must also name this computer by a loopback name
+/// (`localhost`, `127.0.0.1`, `[::1]`): a proxy on this computer that adds no
+/// forwarding header still passes on the name its visitors used.
+pub fn from_this_computer(ext: &Extensions, headers: &HeaderMap) -> bool {
+    if !peer_here_unproxied(ext, headers) {
+        return false;
+    }
+    let over_loopback = addrs(ext).is_some_and(|(peer, _)| peer.ip().to_canonical().is_loopback());
+    !over_loopback || loopback_name(request_host(headers).as_deref())
+}
+
+/// A `Host` (as [`request_host`] gives it) that names this computer the way only
+/// this computer would: `localhost` or a loopback address. A request without
+/// one (an HTTP/1.0 tool) counts too: a browser and a proxy always send one.
+pub fn loopback_name(host: Option<&str>) -> bool {
+    match host {
+        None => true,
+        Some(h) => h == "localhost" || h.parse::<IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback()),
+    }
 }
 
 /// Gives the handlers that read `ConnectInfo<SocketAddr>` the peer of a
@@ -241,20 +263,31 @@ fn query_param(query: Option<&str>, name: &str) -> Option<String> {
 /// that would pass without a password.
 pub fn guard(router: Router, settings: Settings, store: Arc<SettingsStore>, auto: bool) -> Router {
     let settings = Arc::new(settings);
-    router.layer(axum::middleware::from_fn(move |req: Request, next: Next| {
+    router.layer(axum::middleware::from_fn(move |mut req: Request, next: Next| {
         let settings = settings.clone();
         let store = store.clone();
         async move {
             let rt = store.snapshot();
+            let public_url = if rt.public_url.trim().is_empty() { settings.public_url.clone() } else { rt.public_url.clone() };
+            // A request that changes something may use the sign-in cookie only
+            // when it comes from the console itself (another site's page cannot).
+            if crate::console_session::key_of(req.headers()).is_some()
+                && !crate::console_session::cookie_allowed(req.method(), req.headers(), &public_url)
+            {
+                warn!("{} {}: the sign-in cookie was not used (not sent by the console)", req.method(), req.uri().path());
+                crate::console_session::strip(req.headers_mut());
+            }
             let this_computer = from_this_computer(req.extensions(), req.headers());
             let password_set = !crate::settings_store::active_ui_token(&settings.calls_ui_token).trim().is_empty();
             let host = request_host(req.headers());
-            let check_host = auto || (this_computer && !password_set);
+            // The address check stands for every request from this computer
+            // without a password, also one that names it by another name.
+            let check_host = auto || (peer_here_unproxied(req.extensions(), req.headers()) && !password_set);
             if check_host && !host_allowed(host.as_deref(), &HostRules {
                 local: addrs(req.extensions()).and_then(|(_, local)| local).map(|l| l.ip()),
                 lan: crate::mdns::lan_ipv4(),
                 mdns: crate::mdns::parse_name_setting(&rt.mdns_name),
-                public: public_host(if rt.public_url.trim().is_empty() { &settings.public_url } else { &rt.public_url }),
+                public: public_host(&public_url),
             }) {
                 let path = req.uri().path();
                 warn!("refused a request for {path:?} naming {host:?}: not an address of this computer (see Address in notifications)");
@@ -732,8 +765,9 @@ pub fn throttle(router: Router, settings: Settings) -> Router {
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
             let password_set = !crate::settings_store::active_ui_token(&settings.calls_ui_token).trim().is_empty();
+            // The password itself: a sign-in cookie sent along does not make a wrong one right.
             let right = (password_set && !own_token_route(req.uri().path(), websocket)).then(|| {
-                crate::calls_http::token_ok_parts(&settings, req.headers(), query_param(req.uri().query(), "token").as_deref())
+                crate::calls_http::password_ok_parts(&settings, req.headers(), query_param(req.uri().query(), "token").as_deref())
             });
             // Counted before the request is handled, in one step with the lock check:
             // many requests sent at once are each counted before any is answered.
@@ -908,6 +942,37 @@ mod tests {
         e.insert(ConnectInfo::<SocketAddr>("192.168.1.20:5000".parse().unwrap()));
         assert!(!from_this_computer(&e, &plain));
         assert!(!from_this_computer(&Extensions::new(), &plain));
+    }
+
+    /// Over loopback, only a request that names this computer by a loopback
+    /// name is its own: a proxy on it passes on the name its visitors used.
+    #[test]
+    fn over_loopback_only_a_loopback_name_is_this_computer() {
+        let conn = |peer: &str, local: &str| {
+            let mut e = Extensions::new();
+            e.insert(ConnectInfo(ConnAddrs { peer: peer.parse().unwrap(), local: Some(local.parse().unwrap()) }));
+            e
+        };
+        let named = |host: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, HeaderValue::from_str(host).unwrap());
+            h
+        };
+        let lo = conn("127.0.0.1:5000", "127.0.0.1:8787");
+        let lo6 = conn("[::1]:5000", "[::1]:8787");
+        for host in ["localhost", "localhost:8787", "LOCALHOST:8787", "127.0.0.1:8787", "127.0.0.2", "[::1]:8787", "[::ffff:127.0.0.1]:80"] {
+            assert!(from_this_computer(&lo, &named(host)), "{host}");
+            assert!(from_this_computer(&lo6, &named(host)), "{host}");
+        }
+        for host in ["bageo.local", "calls.example.org", "192.168.1.20:8787", "evil.localhost", "xn--fiq228c.example", "0.0.0.0", ""] {
+            assert!(!from_this_computer(&lo, &named(host)), "{host:?}");
+        }
+        // This computer's own LAN address, opened on it: its own name stays fine.
+        let lan = conn("192.168.1.20:5000", "192.168.1.20:80");
+        assert!(from_this_computer(&lan, &named("bageo.local")));
+        assert!(from_this_computer(&lan, &named("192.168.1.20")));
+        assert!(loopback_name(None));
+        assert!(!loopback_name(Some("")));
     }
 
     #[test]

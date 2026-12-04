@@ -28,6 +28,13 @@ const UI_URL_QUICK_TRIES: u32 = 5;
 /// Failed rounds before automatic discovery starts over.
 const REDISCOVER_AFTER: u32 = 3;
 const TOKEN_HEADER: &str = "x-calls-token";
+/// The header Bageo's console sends; Bageo signs in only requests that carry it.
+const CONSOLE_HEADER: &str = "x-bageo-console";
+/// The cookie of a console sign-in.
+const SESSION_COOKIE: &str = "bageo_session";
+/// After Bageo turned the saved password down, rounds before it is tried again
+/// (about five minutes), so a wrong password is not guessed over and over.
+const RETRY_REFUSED_AFTER: u64 = 60;
 
 /// Whether a redirect from `from` to `to` stays with the same Bageo: same host and port, and
 /// the same scheme or http to https (on the default ports that counts as the same place).
@@ -61,10 +68,22 @@ fn http_client() -> Option<Client> {
     Client::builder().no_proxy().timeout(TIMEOUT).redirect(same_bageo).build().ok()
 }
 
-async fn get(client: &Client, url: &str, token: Option<&str>) -> Option<(u16, Option<Value>)> {
+/// What a request carries to Bageo.
+#[derive(Clone, Copy)]
+enum Cred<'a> {
+    Nothing,
+    /// The sign-in cookie (`name=value`).
+    Cookie(&'a str),
+    /// The password itself: only for a Bageo from before sign-ins.
+    Password(&'a str),
+}
+
+async fn get(client: &Client, url: &str, cred: Cred<'_>) -> Option<(u16, Option<Value>)> {
     let mut req = client.get(url);
-    if let Some(t) = token {
-        req = req.header(TOKEN_HEADER, t);
+    match cred {
+        Cred::Nothing => {}
+        Cred::Cookie(c) => req = req.header(reqwest::header::COOKIE, c),
+        Cred::Password(p) => req = req.header(TOKEN_HEADER, p),
     }
     let resp = req.send().await.ok()?;
     let code = resp.status().as_u16();
@@ -72,17 +91,21 @@ async fn get(client: &Client, url: &str, token: Option<&str>) -> Option<(u16, Op
     Some((code, body))
 }
 
-/// GET {base}health; Some only for HTTP 200 with `"ok": true`.
-async fn health(client: &Client, base: &str, token: Option<&str>) -> Option<Value> {
-    let (code, body) = get(client, &format!("{base}health"), token).await?;
-    if code != 200 {
-        return None;
+/// An answer of /health: Some only for HTTP 200 with `"ok": true`.
+fn health_of(got: Option<(u16, Option<Value>)>) -> Option<Value> {
+    match got {
+        Some((200, body)) => body.filter(|b| b.get("ok").and_then(Value::as_bool) == Some(true)),
+        _ => None,
     }
-    body.filter(|b| b.get("ok").and_then(Value::as_bool) == Some(true))
 }
 
-async fn devices(client: &Client, base: &str, token: Option<&str>) -> DevicesResult {
-    match get(client, &format!("{base}calls/api/devices"), token).await {
+/// GET {base}health with nothing: whether Bageo is there, and its version.
+async fn health(client: &Client, base: &str) -> Option<Value> {
+    health_of(get(client, &format!("{base}health"), Cred::Nothing).await)
+}
+
+fn devices_of(got: Option<(u16, Option<Value>)>) -> DevicesResult {
+    match got {
         Some((200, Some(body))) => DevicesResult::Detail(body),
         Some((401, _)) => DevicesResult::Locked,
         _ => DevicesResult::Unavailable,
@@ -91,11 +114,58 @@ async fn devices(client: &Client, base: &str, token: Option<&str>) -> DevicesRes
 
 async fn discover(client: &Client, candidates: &[String]) -> Option<(String, Value)> {
     for base in candidates {
-        if let Some(h) = health(client, base, None).await {
+        if let Some(h) = health(client, base).await {
             return Some((base.clone(), h));
         }
     }
     None
+}
+
+/// How this program gets in at one Bageo.
+#[derive(Clone, Debug, PartialEq)]
+enum Access {
+    /// Signed in: the cookie (`name=value`) goes with every request, the password does not.
+    Cookie(String),
+    /// Bageo has no password.
+    Open,
+    /// A Bageo from before sign-ins: the password goes with every request, as it did.
+    Password,
+    /// Bageo turned the password down (or asked to wait) in this round: tried
+    /// again after [`RETRY_REFUSED_AFTER`] rounds or when the settings change.
+    Refused(u64),
+}
+
+/// The sign-in cookie a `Set-Cookie` answer sets (`name=value`).
+fn session_cookie(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    headers
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|v| v.split(';').next())
+        .map(str::trim)
+        .find(|p| p.split_once('=').is_some_and(|(k, v)| k.trim() == SESSION_COOKIE && !v.trim().is_empty()))
+        .map(str::to_string)
+}
+
+/// Trades the password for a sign-in at `base` (only ever called for a trusted
+/// address). None when Bageo could not be asked (try again next time).
+async fn sign_in(client: &Client, base: &str, password: &str, round: u64) -> Option<Access> {
+    let resp = client
+        .post(format!("{base}calls/api/login"))
+        .header(TOKEN_HEADER, password)
+        .header(CONSOLE_HEADER, "1")
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body("{}")
+        .send()
+        .await
+        .ok()?;
+    match resp.status().as_u16() {
+        200 => Some(session_cookie(resp.headers()).map(Access::Cookie).unwrap_or(Access::Open)),
+        401 | 429 => Some(Access::Refused(round)),
+        // No such route: a Bageo from before sign-ins.
+        404 | 405 => Some(Access::Password),
+        _ => None,
+    }
 }
 
 struct Poller {
@@ -122,6 +192,8 @@ struct Poller {
     summary_on: bool,
     /// The Bageo base address the watchers last looked at.
     watched_base: Option<String>,
+    /// How this program gets in at the Bageo it talks to (its base address).
+    access: Option<(String, Access)>,
 }
 
 impl Poller {
@@ -147,7 +219,48 @@ impl Poller {
             sms_on: false,
             summary_on: false,
             watched_base: None,
+            access: None,
         })
+    }
+
+    /// The credential for a request now (the password only to a Bageo from before sign-ins).
+    fn cred<'a>(&'a self, password: &'a str) -> Cred<'a> {
+        match self.access.as_ref().map(|(_, a)| a) {
+            Some(Access::Cookie(c)) => Cred::Cookie(c),
+            Some(Access::Password) => Cred::Password(password),
+            _ => Cred::Nothing,
+        }
+    }
+
+    /// GET `url` of `base` the way this program gets in there. With a saved
+    /// password it signs in once and then sends only the sign-in cookie; it
+    /// signs in again when the sign-in ended (30 days, signed out everywhere,
+    /// a new password). Only called for a trusted address.
+    async fn get_in(&mut self, base: &str, url: &str, password: Option<&str>) -> Option<(u16, Option<Value>)> {
+        let Some(pw) = password else {
+            return get(&self.client, url, Cred::Nothing).await;
+        };
+        if self.access.as_ref().is_some_and(|(b, _)| b != base) {
+            self.access = None;
+        }
+        let round = self.round;
+        let due = match self.access.as_ref().map(|(_, a)| a) {
+            None => true,
+            Some(Access::Refused(at)) => round.saturating_sub(*at) >= RETRY_REFUSED_AFTER,
+            Some(_) => false,
+        };
+        if due {
+            self.access = sign_in(&self.client, base, pw, round).await.map(|a| (base.to_string(), a));
+        }
+        let got = get(&self.client, url, self.cred(pw)).await;
+        let ended = matches!(got, Some((401, _)))
+            && !due
+            && matches!(self.access.as_ref().map(|(_, a)| a), Some(Access::Cookie(_)) | Some(Access::Open));
+        if !ended {
+            return got;
+        }
+        self.access = sign_in(&self.client, base, pw, round).await.map(|a| (base.to_string(), a));
+        get(&self.client, url, self.cred(pw)).await
     }
 
     fn forget(&mut self) {
@@ -162,6 +275,8 @@ impl Poller {
         self.sms.reset();
         self.summary.reset();
         self.watched_base = None;
+        // New settings (address, password): sign in afresh.
+        self.access = None;
     }
 
     fn address(&self, base: Option<&str>) -> String {
@@ -176,7 +291,7 @@ impl Poller {
         &mut self,
         cfg: &config::Config,
         base: &str,
-        token: Option<&str>,
+        password: Option<&str>,
         health_json: &Value,
         snap: &mut Snapshot,
     ) -> Vec<Notice> {
@@ -193,7 +308,7 @@ impl Poller {
                 self.calls.reset();
                 self.calls_on = true;
             }
-            match get(&self.client, &format!("{base}calls/api/live"), token).await {
+            match self.get_in(base, &format!("{base}calls/api/live"), password).await {
                 Some((200, Some(body))) => notices.extend(self.calls.on_live(&body, &snap.phones, &snap.address)),
                 Some((401, _)) => {
                     let active = status::count(health_json.get("active_call_count"));
@@ -215,7 +330,7 @@ impl Poller {
                     Some(id) => format!("{base}calls/api/notify/recent?after={id}"),
                     None => format!("{base}calls/api/notify/recent"),
                 };
-                match get(&self.client, &url, token).await {
+                match self.get_in(base, &url, password).await {
                     Some((200, Some(body))) => notices.extend(self.sms.on_response(&body, &snap.address)),
                     Some((404, _)) => self.sms.on_not_found(),
                     _ => self.sms.on_error(),
@@ -234,7 +349,7 @@ impl Poller {
             }
             // Quiet on any failure (an older Bageo, a missing password): calls and texts go on.
             if self.summary.due() {
-                if let Some((200, Some(body))) = get(&self.client, &format!("{base}calls/api/list?limit=10"), token).await {
+                if let Some((200, Some(body))) = self.get_in(base, &format!("{base}calls/api/list?limit=10"), password).await {
                     notices.extend(self.summary.on_list(&body, &snap.address, &snap.lang));
                 }
             }
@@ -265,8 +380,8 @@ impl Poller {
 
         // Step 1: is Bageo there?
         let found: Option<(String, Value)> = match (&configured, &self.found) {
-            (Some(base), _) => health(&self.client, base, None).await.map(|h| (base.clone(), h)),
-            (None, Some(base)) => health(&self.client, base, None).await.map(|h| (base.clone(), h)),
+            (Some(base), _) => health(&self.client, base).await.map(|h| (base.clone(), h)),
+            (None, Some(base)) => health(&self.client, base).await.map(|h| (base.clone(), h)),
             (None, None) => discover(&self.client, &local::discovery_candidates(local_base, managed)).await,
         };
 
@@ -304,14 +419,20 @@ impl Poller {
             return Snapshot::found(&self.lang, has_password, &base);
         }
 
+        // Anyone gets only Bageo's version from /health; calls, phones and setup
+        // come with the sign-in (or from this computer while Bageo has no password).
+        let full_health = health_of(self.get_in(&base, &format!("{base}health"), password.as_deref()).await)
+            .filter(status::is_full_health);
+        let health_json = full_health.clone().unwrap_or(health_json);
+
         // Step 3 (before building the snapshot so the address is current).
         if self.refresh_ui_url || round % UI_URL_EVERY == 0 {
-            if let Some(h) = health(&self.client, &base, password.as_deref()).await {
+            if let Some(h) = full_health {
                 // Shown only once it opens on this computer (a name this computer
                 // cannot look up, a port that is closed): else the polling address.
                 let reported = status::reported_console_url(&h);
                 let opens = match status::normalize_address(&reported) {
-                    Some(url) => health(&self.client, &url, None).await.is_some(),
+                    Some(url) => health(&self.client, &url).await.is_some(),
                     None => false,
                 };
                 let (shown, misses) = status::next_ui_url(&self.ui_url, self.ui_url_misses, &reported, opens);
@@ -345,7 +466,7 @@ impl Poller {
         if let Some(wanted) = wanted_ext {
             if !crate::i18n::has_extra(&wanted) {
                 let url = format!("{base}calls/i18n/desktop/{wanted}.json");
-                if let Some((200, Some(body))) = get(&self.client, &url, None).await {
+                if let Some((200, Some(body))) = get(&self.client, &url, Cred::Nothing).await {
                     let strings = crate::i18n::parse_desktop_payload(&body);
                     if !strings.is_empty() {
                         crate::i18n::set_extra(&wanted, strings.clone());
@@ -356,7 +477,7 @@ impl Poller {
         }
 
         // Step 2: phone details.
-        let detail = devices(&self.client, &base, password.as_deref()).await;
+        let detail = devices_of(self.get_in(&base, &format!("{base}calls/api/devices"), password.as_deref()).await);
         let address = self.address(Some(&base));
         let mut snap = status::build_snapshot(&health_json, &detail, has_password, &address, &self.system_locale);
         self.lang = snap.lang.clone();
@@ -488,7 +609,7 @@ mod tests {
         let (other, other_seen) = serve(|_| OK.to_string());
         let (saved, saved_seen) = serve(move |_| moved(&format!("http://127.0.0.1:{other}/health")));
         let client = http_client().unwrap();
-        let got = tauri::async_runtime::block_on(get(&client, &format!("http://127.0.0.1:{saved}/health"), Some("pw-123")));
+        let got = tauri::async_runtime::block_on(get(&client, &format!("http://127.0.0.1:{saved}/health"), Cred::Password("pw-123")));
         assert_eq!(got.map(|(code, body)| (code, body.is_some())), Some((302, false)));
         assert!(carried_password(&saved_seen.lock().unwrap()));
         assert!(other_seen.lock().unwrap().is_empty(), "the other host got a request");
@@ -498,11 +619,182 @@ mod tests {
     fn redirect_within_the_same_bageo_is_still_followed() {
         let (port, seen) = serve(|path| if path == "/health" { moved("/calls/health") } else { OK.to_string() });
         let client = http_client().unwrap();
-        let got = tauri::async_runtime::block_on(get(&client, &format!("http://127.0.0.1:{port}/health"), Some("pw-123")));
+        let got = tauri::async_runtime::block_on(get(&client, &format!("http://127.0.0.1:{port}/health"), Cred::Password("pw-123")));
         assert_eq!(got.map(|(code, body)| (code, body.is_some())), Some((200, true)));
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
         assert!(seen.iter().all(|h| h.contains("x-calls-token: pw-123")));
+    }
+
+    fn json_reply(status: &str, extra: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    /// A Bageo with sign-ins: `/calls/api/login` takes `pw-123` for the cookie `key`
+    /// (`ended`: the first cookie stops working after one use, like after "Log out everywhere").
+    fn bageo_with_sign_in(keys: &'static [&'static str]) -> (u16, Arc<Mutex<Vec<String>>>) {
+        let issued = Arc::new(Mutex::new(0usize));
+        let used = Arc::new(Mutex::new(Vec::<String>::new()));
+        serve_heads(move |head: &str| {
+            let path = head.split_whitespace().nth(1).unwrap_or("");
+            if path == "/calls/api/login" {
+                if !head.contains("x-calls-token: pw-123") || !head.contains("x-bageo-console: 1") {
+                    return json_reply("401 Unauthorized", "", "{}");
+                }
+                let mut n = issued.lock().unwrap();
+                let key = keys[(*n).min(keys.len() - 1)];
+                *n += 1;
+                return json_reply("200 OK", &format!("Set-Cookie: bageo_session={key}; Path=/; HttpOnly; SameSite=Strict\r\n"), "{\"ok\":true}");
+            }
+            let cookie = keys.iter().find(|k| head.contains(&format!("cookie: bageo_session={k}")));
+            match cookie {
+                // With a second key, the first one works once only.
+                Some(k) if *k == keys[0] && keys.len() > 1 && used.lock().unwrap().contains(&k.to_string()) => {
+                    json_reply("401 Unauthorized", "", "{}")
+                }
+                Some(k) => {
+                    used.lock().unwrap().push(k.to_string());
+                    json_reply("200 OK", "", "{\"ok\":true,\"phones\":[]}")
+                }
+                None => json_reply("401 Unauthorized", "", "{}"),
+            }
+        })
+    }
+
+    /// [`serve`], handing `reply` the whole lower-cased head of the request.
+    fn serve_heads(reply: impl Fn(&str) -> String + Send + 'static) -> (u16, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { continue };
+                let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_lowercase();
+                log.lock().unwrap().push(head.clone());
+                let _ = s.write_all(reply(&head).as_bytes());
+            }
+        });
+        (port, seen)
+    }
+
+    /// The saved password goes to Bageo once, for a sign-in; every request
+    /// after that carries only the sign-in cookie.
+    #[test]
+    fn the_password_is_traded_once_for_a_sign_in() {
+        let (port, seen) = bageo_with_sign_in(&["k1"]);
+        let base = format!("http://127.0.0.1:{port}/");
+        let mut p = Poller::new("en".into()).unwrap();
+        for _ in 0..3 {
+            let got = tauri::async_runtime::block_on(p.get_in(&base, &format!("{base}calls/api/devices"), Some("pw-123")));
+            assert_eq!(got.map(|(c, _)| c), Some(200));
+        }
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 4, "{seen:#?}");
+        assert!(seen[0].starts_with("post /calls/api/login") && carried_password(&seen[..1]));
+        assert!(!carried_password(&seen[1..]), "only the sign-in carries the password");
+        assert!(seen[1..].iter().all(|h| h.contains("cookie: bageo_session=k1")));
+    }
+
+    /// A sign-in that ended (30 days, "Log out everywhere") is made again once.
+    #[test]
+    fn an_ended_sign_in_is_made_again() {
+        let (port, seen) = bageo_with_sign_in(&["k1", "k2"]);
+        let base = format!("http://127.0.0.1:{port}/");
+        let mut p = Poller::new("en".into()).unwrap();
+        let url = format!("{base}calls/api/devices");
+        assert_eq!(tauri::async_runtime::block_on(p.get_in(&base, &url, Some("pw-123"))).map(|g| g.0), Some(200));
+        assert_eq!(tauri::async_runtime::block_on(p.get_in(&base, &url, Some("pw-123"))).map(|g| g.0), Some(200));
+        let seen = seen.lock().unwrap();
+        let logins = seen.iter().filter(|h| h.starts_with("post /calls/api/login")).count();
+        assert_eq!(logins, 2, "{seen:#?}");
+        assert!(seen.last().unwrap().contains("cookie: bageo_session=k2"));
+    }
+
+    /// A wrong saved password is not tried again on every round.
+    #[test]
+    fn a_refused_password_waits_before_it_is_tried_again() {
+        let (port, seen) = serve_heads(|_| json_reply("401 Unauthorized", "", "{}"));
+        let base = format!("http://127.0.0.1:{port}/");
+        let mut p = Poller::new("en".into()).unwrap();
+        let url = format!("{base}calls/api/devices");
+        for _ in 0..5 {
+            assert_eq!(tauri::async_runtime::block_on(p.get_in(&base, &url, Some("pw-123"))).map(|g| g.0), Some(401));
+        }
+        let logins = seen.lock().unwrap().iter().filter(|h| h.starts_with("post /calls/api/login")).count();
+        assert_eq!(logins, 1);
+        p.round += RETRY_REFUSED_AFTER;
+        let _ = tauri::async_runtime::block_on(p.get_in(&base, &url, Some("pw-123")));
+        let logins = seen.lock().unwrap().iter().filter(|h| h.starts_with("post /calls/api/login")).count();
+        assert_eq!(logins, 2);
+    }
+
+    /// An older Bageo without sign-ins still gets the password with each request;
+    /// a Bageo without a password gets nothing.
+    #[test]
+    fn older_and_open_bageo_still_work() {
+        let (port, seen) = serve_heads(|head| {
+            if head.starts_with("post /calls/api/login") {
+                json_reply("404 Not Found", "", "{}")
+            } else if head.contains("x-calls-token: pw-123") {
+                json_reply("200 OK", "", "{\"ok\":true}")
+            } else {
+                json_reply("401 Unauthorized", "", "{}")
+            }
+        });
+        let base = format!("http://127.0.0.1:{port}/");
+        let mut p = Poller::new("en".into()).unwrap();
+        let url = format!("{base}calls/api/devices");
+        for _ in 0..2 {
+            assert_eq!(tauri::async_runtime::block_on(p.get_in(&base, &url, Some("pw-123"))).map(|g| g.0), Some(200));
+        }
+        assert_eq!(seen.lock().unwrap().iter().filter(|h| h.starts_with("post /calls/api/login")).count(), 1);
+
+        let (port, seen) = serve_heads(|head| {
+            if head.starts_with("post /calls/api/login") {
+                json_reply("200 OK", "", "{\"ok\":true,\"password_set\":false}")
+            } else {
+                json_reply("200 OK", "", "{\"ok\":true}")
+            }
+        });
+        let base = format!("http://127.0.0.1:{port}/");
+        let mut p = Poller::new("en".into()).unwrap();
+        let url = format!("{base}calls/api/devices");
+        for _ in 0..2 {
+            assert_eq!(tauri::async_runtime::block_on(p.get_in(&base, &url, Some("pw-123"))).map(|g| g.0), Some(200));
+        }
+        assert_eq!(seen.lock().unwrap().iter().filter(|h| h.starts_with("post /calls/api/login")).count(), 1);
+        assert!(!carried_password(&seen.lock().unwrap()[1..]));
+        // Without a saved password nothing is traded at all.
+        let mut p = Poller::new("en".into()).unwrap();
+        let before = seen.lock().unwrap().len();
+        let _ = tauri::async_runtime::block_on(p.get_in(&base, &url, None));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), before + 1);
+        assert!(!seen[before].starts_with("post ") && !carried_password(&seen[before..]));
+    }
+
+    #[test]
+    fn the_sign_in_cookie_is_read_from_its_answer() {
+        let mut h = reqwest::header::HeaderMap::new();
+        h.append(reqwest::header::SET_COOKIE, "pca_lang=ja; Path=/".parse().unwrap());
+        h.append(reqwest::header::SET_COOKIE, "bageo_session=abc123; Path=/; HttpOnly; SameSite=Strict".parse().unwrap());
+        assert_eq!(session_cookie(&h).as_deref(), Some("bageo_session=abc123"));
+        let mut h = reqwest::header::HeaderMap::new();
+        h.append(reqwest::header::SET_COOKIE, "bageo_session=; Max-Age=0".parse().unwrap());
+        assert_eq!(session_cookie(&h), None);
     }
 
     #[test]

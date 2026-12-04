@@ -41,6 +41,9 @@ pub enum Reason {
     Setup,
     /// Bageo answered at an address nobody saved: waiting for the user to connect.
     Found,
+    /// Bageo wants the password (none saved, or the saved one is wrong): nothing
+    /// is known about calls and phones until it is given.
+    Locked,
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -321,6 +324,12 @@ fn text(v: Option<&Value>) -> &str {
     v.and_then(Value::as_str).map(str::trim).unwrap_or("")
 }
 
+/// A /health answer with calls and phones in it: the full one, or the short one
+/// of an older Bageo. Newer ones tell others only their version.
+pub fn is_full_health(health: &Value) -> bool {
+    health.get("control_idle_clients").is_some()
+}
+
 /// Builds the Snapshot from a successful /health answer and the devices answer.
 pub fn build_snapshot(
     health: &Value,
@@ -341,6 +350,11 @@ pub fn build_snapshot(
 
     match devices {
         DevicesResult::Detail(d) => apply_detail(&mut snap, d),
+        // Locked, and Bageo says nothing more without the password.
+        DevicesResult::Locked if !is_full_health(health) => {
+            snap.level = Level::Warn;
+            snap.reason = Reason::Locked;
+        }
         _ => {
             snap.ready = count(health.get("control_idle_clients"));
             snap.calls = count(health.get("active_call_count"));
@@ -702,6 +716,25 @@ mod tests {
         assert_eq!((s.level, s.reason, s.calls), (Level::Ok, Reason::Busy, 1));
 
         let s = build_snapshot(&health(), &DevicesResult::Locked, false, "", "en");
+        assert_eq!((s.level, s.reason), (Level::Bad, Reason::NoPhone));
+    }
+
+    /// A newer Bageo tells others only its version: locked, nothing is known
+    /// about phones, so it says to enter the password instead of "no phone".
+    #[test]
+    fn locked_with_only_the_version_asks_for_the_password() {
+        let short = json!({"ok": true, "version": "9.9.9", "build": "a1b2c3d"});
+        assert!(!is_full_health(&short) && is_full_health(&health()));
+        for has_password in [false, true] {
+            let s = build_snapshot(&short, &DevicesResult::Locked, has_password, "", "en");
+            assert!(s.locked);
+            assert_eq!((s.level, s.reason), (Level::Warn, Reason::Locked));
+            assert_eq!(s.version, "9.9.9");
+            let text = crate::i18n::reason_text(&s);
+            assert_eq!(text, crate::i18n::t("en", if has_password { "pw_wrong" } else { "locked" }));
+        }
+        // Not locked (no password asked): the short answer changes nothing else.
+        let s = build_snapshot(&short, &DevicesResult::Unavailable, false, "", "en");
         assert_eq!((s.level, s.reason), (Level::Bad, Reason::NoPhone));
     }
 

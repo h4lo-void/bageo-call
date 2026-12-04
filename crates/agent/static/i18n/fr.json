@@ -998,7 +998,7 @@
     "f_wl_num_ph": "ex. +33612345678",
     "f_wl_num_h": "Le numéro que le téléphone appelle en cas d'urgence.",
     "f_ui_pw": "Mot de passe de la console",
-    "f_ui_pw_h": "Une fois défini, la console le demande à l'ouverture (une fois par navigateur). Nécessaire pour ouvrir la console sur votre téléphone ou un autre ordinateur.",
+    "f_ui_pw_h": "Une fois défini, la console le demande à l'ouverture, puis plus pendant 30 jours. Nécessaire pour ouvrir la console sur votre téléphone ou un autre ordinateur.",
     "pw_setup_title": "Définir un mot de passe de la console (facultatif)",
     "pw_setup_body": "Si vous comptez ouvrir cette console depuis l'extérieur, définissez un mot de passe. Vous pourrez le modifier plus tard dans Réglages.",
     "pw_setup_ph": "Au moins 8 caractères",
@@ -1497,6 +1497,11 @@
     "bk_auto_title": "Que voulez-vous mettre dans la sauvegarde automatique ?",
     "bk_auto_ok": "Enregistrer",
     "bk_run_title": "Que voulez-vous sauvegarder cette fois ?",
-    "bk_run_ok": "Sauvegarder"
+    "bk_run_ok": "Sauvegarder",
+    "signout_btn": "Se déconnecter sur cet appareil",
+    "signout_all_btn": "Se déconnecter partout",
+    "signout_h": "La connexion est gardée 30 jours. Un nouveau mot de passe déconnecte tous les appareils.",
+    "signout_all_t": "Se déconnecter partout ?",
+    "signout_all_b": "Chaque téléphone et ordinateur, celui-ci compris, devra saisir à nouveau le mot de passe."
   }
 }

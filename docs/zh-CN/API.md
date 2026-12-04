@@ -36,11 +36,11 @@ curl -s http://127.0.0.1:8787/calls/api/stats
 | 用你自己的按钮同意预约 | `POST /calls/api/tasks/{id}/confirm` |
 | 在家时让手机照常响、自己接 | `POST /calls/api/devices/{serial}/mode`，请求体 `{"mode": "normal"}` |
 | 把任何消息转到你的通知渠道 | `POST /calls/api/notify/send` |
-| 监控 Bageo | `GET /health`（简版状态不带密码也能读） |
+| 监控 Bageo | `GET /health`（不带密码只知道 Bageo 在运行和它的版本） |
 
 ## 访问
 
-默认（未设置 `AGENT_HOST`）会对局域网监听：本机在还没设置密码前就能调用，其他设备连进来时则必须带控制台密码（`CALLS_UI_TOKEN` 或设置中保存的密码），并且会检查 `Host` 请求头与限制密码错误次数。设置密码后，每个请求都要用下面其中一种方式带上密码：
+默认（未设置 `AGENT_HOST`）会对局域网监听：本机在还没设置密码前就能调用，其他设备连进来时则必须带控制台密码（`CALLS_UI_TOKEN` 或设置中保存的密码），并且会检查 `Host` 请求头与限制密码错误次数。经由 loopback 连进来的请求，要用 `localhost`、`127.0.0.1` 或 `[::1]` 称呼这台电脑才算本机：同一台电脑上的反向代理会把访客用的名称原样传过来。设置密码后，每个请求都要用下面其中一种方式带上密码：
 
 ```text
 GET /calls/api/list?token=<token>
@@ -48,7 +48,9 @@ Authorization: Bearer <token>
 X-Calls-Token: <token>
 ```
 
-密码错误或缺失会得到 HTTP 401，内容是 `{"error": "unauthorized", "code": "unauthorized", "hint": …}`。`/health` 不带密码也会响应，但只返回监控用的几个字段（见[手机与健康状态](#手机与健康状态)）。完整的 `/health` 数据也要带密码（没设密码时，只有 Bageo 那台电脑拿得到）；控制台用 `GET /calls/api/health` 读取。
+密码错误或缺失会得到 HTTP 401，内容是 `{"error": "unauthorized", "code": "unauthorized", "hint": …}`。`/health` 不带密码也会响应，但只返回 `ok`、`version`、`build`（见[手机与健康状态](#手机与健康状态)）。完整的 `/health` 数据也要带密码（没设密码时，只有 Bageo 那台电脑拿得到）；控制台用 `GET /calls/api/health` 读取。
+
+控制台不保存密码，只登录一次：`POST /calls/api/login`，把密码放在 `X-Calls-Token`（或 `Authorization: Bearer`），内容是 JSON `{}`，会返回一个登录 cookie（`HttpOnly`、`SameSite=Strict`、30 天），能打开的东西跟密码一样。用这个 cookie 改东西的请求还要带 `X-Bageo-Console: 1`（控制台会发送）。`POST /calls/api/logout` 退出这个浏览器的登录，`POST /calls/api/logout-all` 全部退出；改密码也会全部退出。脚本照上面的方式带密码即可。
 
 ```bash
 curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
@@ -809,14 +811,14 @@ Content-Type: application/json
 - `local_time` 是 Bageo 按 `TZ` 的时钟。
 - `summary_ready`（`summary_api_key_set` 是同一个值）表示有没有设置摘要服务。
 - `setup_missing` 列出控制台“都准备好了吗？”还没完成的项目：`ai_off`、`gemini_key`、`owner_name`、`notify`、`summary`（只有名称，没有设置值）；全部设置好是空数组。
-- `GET /health` 只有带了控制台密码的请求才拿到完整内容。没设密码时，只有这台电脑自己发的请求拿得到（经过反向代理的不算；用 Docker 默认网络时，从宿主机发的请求也算别的电脑）。其他来源只返回 `ok`、`version`、`build`、`local_time`、`language`、`notify_language`、`active_call_count`、`control_idle_clients` 和 `setup_missing`，监控用已经足够。
+- `GET /health` 只有带了控制台密码或控制台登录的请求才拿到完整内容。没设密码时，只有这台电脑自己发的请求拿得到（经过反向代理的不算；用 Docker 默认网络时，从宿主机发的请求也算别的电脑）。其他来源只返回 `ok`、`version` 和 `build`，够看出 Bageo 在运行、运行的是哪个构建。
 
 切换模式后，`mode` 是手机现在的模式（不知道时为 `null`）；成功时 `error_code` 为 `null`，否则是下面其中之一：
 
 | `error_code` | 含义 |
 |---|---|
 | `offline` | 手机没连上。 |
-| `unsupported` | App 比模式切换功能旧。 |
+| `unsupported` | App 比模式切换功能旧，或这条连接没做连接验证（旧版应用）。 |
 | `in_call` | 有电话在响或通话中；结束后再试。 |
 | `busy` | 上一次切换还在进行。 |
 | `no_root` | Bageo 模块的 root 小助手没有接手：模块没有在运行。 |
@@ -838,7 +840,7 @@ curl -s -X POST "http://127.0.0.1:8787/calls/api/devices/pixel-12345/mode" \
 - 每部手机保持一条长期的 *control* 连接，每通电话另开一条 *media* 连接。
 - 两种连接都双向传送 JSON 文本帧和原始的 16 kHz 单声道 16 位小端序 PCM 二进制帧（手机每 60 ms 发一帧）。
 - 来自这台电脑本身的连接（USB 通道）不需 Token 一律接受；Wi-Fi 连接可连 `PHONE_WIFI_PORT`（默认 `8788`，仅提供 `/ws`）并带上 USB 配对时发放的 `phone-pairing.key` 或 `DEVICE_TOKEN`，或连到主端口并在设置了 `DEVICE_TOKEN` 时带上 `?token=<DEVICE_TOKEN>`。配对密钥只接受走 TLS（`wss://`）的连接，除非设置了 `PHONE_WIFI_ALLOW_PLAIN=true`。
-- **连接验证：** 来自这台电脑本身的连接不再自动算可信。应用发送 `x-bageo-link: 1` 和 `x-bageo-link-cnonce`（32 字节随机值，hex）；101 响应带 `x-bageo-link-snonce` 与 `x-bageo-link-proof`（用连接密钥 `phone-link.key` 算的 HMAC-SHA256，Bageo 通过 USB 启动应用服务时交给应用）；应用的 `hello` 带 `link_proof`。不符就断开。`PHONE_LINK_AUTH=compat`（默认）时没做验证的旧应用仍可连接，但拿不到 Wi-Fi 地址；`required` 一律拒绝。
+- **连接验证：** 来自这台电脑本身的连接不再自动算可信。应用发送 `x-bageo-link: 1` 和 `x-bageo-link-cnonce`（32 字节随机值，hex）；101 响应带 `x-bageo-link-snonce` 与 `x-bageo-link-proof`（用连接密钥 `phone-link.key` 算的 HMAC-SHA256，Bageo 通过 USB 启动应用服务时交给应用）；应用的 `hello` 带 `link_proof`。不符就断开。`PHONE_LINK_AUTH=compat`（默认）时没做验证的旧应用仍可连接，但拿不到 Wi-Fi 地址，也不会被要求拨号、发短信或切换模式；`required` 一律拒绝。
 
 逐字段的完整消息列表在 [`android/README.md`](../../android/README.md#websocket-protocol)（英文）。任何会说这套协议的程序都能代替手机，所以要加上 SIP 或软电话前端，完全不用改动通话逻辑。双方都会忽略不认识的内容，所以旧 App、旧版 Bageo照样能用。
 

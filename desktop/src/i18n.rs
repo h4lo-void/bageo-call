@@ -120,6 +120,7 @@ pub fn reason_text(s: &Snapshot) -> String {
         Reason::NeedAdb => t(lang, "r_need_adb"),
         Reason::Setup => t(lang, "r_setup").replace("{n}", &s.setup_todo.to_string()),
         Reason::Found => t(lang, "r_found").replace("{address}", &crate::status::short_address(&s.candidate)),
+        Reason::Locked => t(lang, if s.has_password { "pw_wrong" } else { "locked" }),
     }
 }
 

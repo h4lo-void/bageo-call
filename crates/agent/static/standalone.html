@@ -2257,19 +2257,26 @@ function openDialog(o) {
 }
 
 // ---------------------------------------------------------------- API & Auth
-let token = qs.get("token") || store.get("pca.token") || "";
+// The page keeps no password. Inside the Bageo app none is needed (the app's
+// requests go to Bageo with it); in a browser, the password is traded once for
+// a sign-in Bageo keeps in a cookie this page cannot read (30 days). A password
+// from an older version of this page, or from a ?token= link, is traded the
+// same way and forgotten.
+const legacyToken = qs.get("token") || store.get("pca.token") || "";
+store.set("pca.token", null);
 if (qs.get("token")) {
-  store.set("pca.token", token);
   try {
     qs.delete("token");
     const rest = qs.toString();
     history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
   } catch (_) {}
 }
-const withTok = (url) => (token ? url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : url);
+// Every request says it comes from this page (Bageo takes changes made with the
+// sign-in only from here); the cookie goes along by itself.
+const CONSOLE_HEADERS = { "X-Bageo-Console": "1" };
 const authInit = (opts) => {
-  const init = { cache: "no-store", ...(opts || {}) };
-  if (token) init.headers = { ...(init.headers || {}), "x-calls-token": token };
+  const init = { cache: "no-store", credentials: "same-origin", ...(opts || {}) };
+  init.headers = { ...(init.headers || {}), ...CONSOLE_HEADERS };
   return init;
 };
 function saveBlobViaAndroid(blob, name) {
@@ -2320,18 +2327,30 @@ function apiErrorText(data, status) {
   if (!ERR_WITH_DETAIL.has(code) || !raw) return text;
   return /^(zh|ja)/.test(lang) ? `${text}（${raw}）` : `${text} (${raw})`;
 }
-let tokenAsk = null, tokenDeclined = false;
-function askToken(wrong) {
+let tokenAsk = null, tokenDeclined = false, signInError = "";
+// Sign in with `pw`: the HTTP status (200 when Bageo took it or has no
+// password, 401 for a wrong one, 0 when Bageo cannot be reached).
+async function signIn(pw) {
+  try {
+    const res = await rawFetch(apiBase + "/login", {
+      method: "POST", cache: "no-store", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "x-calls-token": pw, ...CONSOLE_HEADERS }, body: "{}",
+    }, REQ_TIMEOUT_MS);
+    return res.status;
+  } catch (_) { return 0; }
+}
+function askToken() {
   if (tokenDeclined) return Promise.resolve(false);
   if (!tokenAsk) {
-    tokenAsk = ask({ title: t("token_title"), body: t("token_body"), label: t("token_label"), ok: t("token_submit"), password: true, error: wrong ? t("token_wrong") : "" })
-      .then((v) => {
-        tokenAsk = null;
+    tokenAsk = (async () => {
+      for (;;) {
+        const v = await ask({ title: t("token_title"), body: t("token_body"), label: t("token_label"), ok: t("token_submit"), password: true, error: signInError });
         if (v == null || !String(v).trim()) { tokenDeclined = true; showNet(t("token_title")); return false; }
-        token = String(v).trim();
-        store.set("pca.token", token);
-        return true;
-      });
+        const status = await signIn(String(v).trim());
+        if (status >= 200 && status < 300) { signInError = ""; return true; }
+        signInError = t(status === 401 ? "token_wrong" : status === 0 ? "err_network" : "err_try_again");
+      }
+    })().finally(() => { tokenAsk = null; });
   }
   return tokenAsk;
 }
@@ -2401,11 +2420,14 @@ async function rawFetch(url, init, ms) {
   try { return await fetch(url, ctl ? { ...opts, signal: ctl.signal } : opts); }
   finally { clearTimeout(timer); }
 }
+// Inside the app nothing is traded: its requests already carry the password.
+let signInFirst = legacyToken && !NATIVE_HTTP ? signIn(legacyToken) : null;
 let netDown = false;
 async function request(url, opts) {
   const o = { ...(opts || {}) };
   const ms = o.timeoutMs != null ? o.timeoutMs : (isLongRequest(url) ? 0 : REQ_TIMEOUT_MS);
   delete o.timeoutMs;
+  if (signInFirst) { await signInFirst; signInFirst = null; }
   for (;;) {
     let res;
     try { res = await rawFetch(url, authInit(o), ms); }
@@ -2419,7 +2441,7 @@ async function request(url, opts) {
       if (!tokenDeclined) $("netBanner").hidden = true;
     }
     if (res.status !== 401) return res;
-    if (!(await askToken(!!token))) throw new ApiError(t("token_title"), 401);
+    if (!(await askToken())) throw new ApiError(t("token_title"), 401);
   }
 }
 async function api(path, opts) {
@@ -3233,7 +3255,7 @@ function setTrack(id, autoplay) {
   $("dTrackHint").textContent = tr ? t("tr_" + tr.id + "_h") : "";
   detail.audioFor = c.id + "|" + detail.track;
   if (!tr) { audio.removeAttribute("src"); audio.load(); return; }
-  audio.src = withTok(`${apiBase}/audio/${encodeURIComponent(c.id)}${tr.path}`);
+  audio.src = `${apiBase}/audio/${encodeURIComponent(c.id)}${tr.path}`;
   if (autoplay) audio.play().catch(() => {});
 }
 $("dTracks").addEventListener("click", (e) => {
@@ -6878,7 +6900,7 @@ window.__bageoBackupPicked = function (r) {
 function bkPickNative() {
   return new Promise((resolve) => {
     bkPickDone = resolve;
-    try { window.BageoAndroid.importBackupFile(JSON.stringify(token ? { "x-calls-token": token } : {})); }
+    try { window.BageoAndroid.importBackupFile(JSON.stringify(CONSOLE_HEADERS)); }
     catch (_) { bkPickDone = null; resolve({ error: "read_failed" }); }
   });
 }
@@ -6889,7 +6911,7 @@ async function bkImportNative() {
   if (r.error) throw new ApiError(t(BK_PICK_ERR[r.error] || "err_try_again"), 400, String(r.error));
   let data = {};
   try { data = JSON.parse(r.body || "{}") || {}; } catch (_) {}
-  if (r.status === 401) { await askToken(!!token); return; }
+  if (r.status === 401) { await askToken(); return; }
   const status = Number(r.status) || 500;
   if (status < 200 || status > 299) throw new ApiError(apiErrorText(data, status), status, data.error || data.detail || "", data);
   await bkFinish(data);

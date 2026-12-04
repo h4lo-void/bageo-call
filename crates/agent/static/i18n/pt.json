@@ -998,7 +998,7 @@
     "f_wl_num_ph": "ex.: 11987654321",
     "f_wl_num_h": "O número para o qual o celular liga quando for urgente.",
     "f_ui_pw": "Senha do console",
-    "f_ui_pw_h": "Depois de definida, o console pede a senha ao abrir (uma vez por navegador). Necessária para abrir o console no celular ou em outro computador.",
+    "f_ui_pw_h": "Depois de definida, o console pede a senha ao abrir e não pede de novo por 30 dias. Necessária para abrir o console no celular ou em outro computador.",
     "pw_setup_title": "Definir uma senha do console (opcional)",
     "pw_setup_body": "Se você vai abrir este console de fora de casa, defina uma senha. Dá para mudar depois em Configurações.",
     "pw_setup_ph": "Pelo menos 8 caracteres",
@@ -1497,6 +1497,11 @@
     "bk_auto_title": "O que o backup automático deve salvar?",
     "bk_auto_ok": "Salvar",
     "bk_run_title": "O que você quer salvar desta vez?",
-    "bk_run_ok": "Fazer backup"
+    "bk_run_ok": "Fazer backup",
+    "signout_btn": "Sair neste aparelho",
+    "signout_all_btn": "Sair em todos",
+    "signout_h": "O login dura 30 dias. Uma senha nova desconecta todos os aparelhos.",
+    "signout_all_t": "Sair em todos os aparelhos?",
+    "signout_all_b": "Todos os celulares e computadores, inclusive este, vão precisar da senha de novo."
   }
 }

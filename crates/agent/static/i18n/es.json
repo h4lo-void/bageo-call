@@ -998,7 +998,7 @@
     "f_wl_num_ph": "p. ej. +34600123456",
     "f_wl_num_h": "El número al que te llama el teléfono cuando es urgente.",
     "f_ui_pw": "Contraseña de la consola",
-    "f_ui_pw_h": "Si la pones, la consola la pedirá al abrirla (una vez por navegador). Hace falta para abrir la consola en el teléfono u otro equipo.",
+    "f_ui_pw_h": "Si la pones, la consola la pedirá al abrirla y no volverá a pedirla en 30 días. Hace falta para abrir la consola en el teléfono u otro equipo.",
     "pw_setup_title": "Configurar una contraseña de la consola (opcional)",
     "pw_setup_body": "Si vas a abrir esta consola desde fuera de casa, conviene poner una contraseña. Puedes cambiarla después en Ajustes.",
     "pw_setup_ph": "Mínimo 8 caracteres",
@@ -1497,6 +1497,11 @@
     "bk_auto_title": "¿Qué quieres guardar en la copia automática?",
     "bk_auto_ok": "Guardar",
     "bk_run_title": "¿Qué quieres incluir en la copia esta vez?",
-    "bk_run_ok": "Hacer copia"
+    "bk_run_ok": "Hacer copia",
+    "signout_btn": "Cerrar sesión en este dispositivo",
+    "signout_all_btn": "Cerrar sesión en todos",
+    "signout_h": "La sesión dura 30 días. Si cambias la contraseña, se cierra en todos los dispositivos.",
+    "signout_all_t": "¿Cerrar sesión en todos los dispositivos?",
+    "signout_all_b": "Todos los teléfonos y equipos, también este, tendrán que escribir la contraseña de nuevo."
   }
 }

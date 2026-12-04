@@ -44,6 +44,7 @@ mod calls_http;
 mod closing;
 mod config;
 mod console_i18n;
+mod console_session;
 mod contacts;
 mod control;
 mod core_pack;
@@ -2415,13 +2416,14 @@ mod build_id_rules;
 
 /// Who gets the full `/health` JSON (phone serials, caller numbers of calls in
 /// progress, folder paths, prompts): with a console password set, a request that
-/// carries it; with none set, only a request from this machine itself, which
-/// did not come through a reverse proxy. Everyone else gets the short version.
-fn health_full_allowed(password_set: bool, token_ok: bool, peer_loopback: bool, proxied: bool) -> bool {
+/// carries it or a console sign-in; with none set, only a request from this
+/// machine itself ([`lan::from_this_computer`]: not through a reverse proxy).
+/// Everyone else gets only that the agent is up and which build runs.
+fn health_full_allowed(password_set: bool, token_ok: bool, this_computer: bool) -> bool {
     if password_set {
         token_ok
     } else {
-        peer_loopback && !proxied
+        this_computer
     }
 }
 
@@ -2431,30 +2433,19 @@ async fn health(
     headers: axum::http::HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> Json<Value> {
-    // Anyone else only learns that the agent is up (enough for monitors and the
-    // SMS forwarder), and which build runs: the version and the build id are the
-    // same kind of fact (the public source's release and commit), and a monitor
-    // needs them to tell builds apart. The web console reads the full answer
-    // from `GET /calls/api/health`, which has the console's own password check.
+    // Anyone else only learns that the agent is up (enough for monitors), and
+    // which build runs: the version and the build id are the same kind of fact
+    // (the public source's release and commit), and a monitor needs them to
+    // tell builds apart. Whether a call is going on, how many phones are
+    // connected and the rest need the password. The web console reads the full
+    // answer from `GET /calls/api/health`, which has the console's own check.
     let password_set = !settings_store::active_ui_token(&state.settings.calls_ui_token).is_empty();
     let token_ok = calls_http::token_ok_parts(&state.settings, &headers, q.get("token").map(String::as_str));
-    // Loopback, or this computer's own LAN address (`http://bageo.local/health` here).
-    let peer_loopback = lan::peer_is_this_computer(&ext);
-    let proxied = calls_http::came_through_proxy(&headers);
-    if !health_full_allowed(password_set, token_ok, peer_loopback, proxied) {
-        let rt = state.settings_store.snapshot();
+    if !health_full_allowed(password_set, token_ok, lan::from_this_computer(&ext, &headers)) {
         return Json(json!({
             "ok": true,
             "version": env!("CARGO_PKG_VERSION"),
             "build": BUILD_ID,
-            "local_time": chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
-            "language": rt.language,
-            // What the owner reads (the SMS forwarder labels its messages with it).
-            "notify_language": rt.notify_lang().code(),
-            "active_call_count": state.calls.live_calls().await.len(),
-            "control_idle_clients": state.control.connected_serials().await.len(),
-            // Names only (no values), so Bageo Status can tell setup is not finished.
-            "setup_missing": setup_missing(&rt, &rt.effective(&state.settings)),
         }));
     }
     Json(health_full(&state).await)
@@ -3627,16 +3618,19 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     let _held = link
                                         .verified
                                         .then(|| phone_link::holders().hold(&canonical_device_serial(&serial)));
+                                    // One that never proved itself (an app without the link
+                                    // check) stays connected but is told nothing to dial, text
+                                    // or switch.
                                     state
                                         .control
-                                        .register_client(serial.clone(), sink.clone())
+                                        .register_phone(serial.clone(), sink.clone(), link.trusted)
                                         .await;
                                     // The hello's in_call, when the app sends it, replaces a
                                     // mark that a dropped connection never cleared.
                                     if appointments::note_control_hello(&serial, &parsed) {
                                         appointment_retry_held(&state).await;
                                     }
-                                    let fit_notice = state.phones.connected(&serial, sink.clone(), &parsed);
+                                    let fit_notice = state.phones.connected_as(&serial, sink.clone(), &parsed, link.trusted);
                                     tell_owner_about_call_audio(&state, &serial, fit_notice);
                                     state.phones.set_wifi(&serial, link.wifi);
                                     // A phone on this computer without the link check: the console asks for an app update.
@@ -14439,6 +14433,57 @@ mod phone_link_ws_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A phone connection without the link check (an older app, or anything
+    /// else that reaches the port on this computer) is listed, but told nothing
+    /// to dial, text or switch; a checked phone is, as before.
+    #[tokio::test]
+    async fn link_unchecked_phone_is_sent_no_call_text_or_switch() {
+        if phone_link::mode() != phone_link::Mode::Compat {
+            return;
+        }
+        let (addr, root, state) = serve_with_state().await;
+        let idle_hello = |serial: &str, proof: Option<&str>| {
+            let mut msg = json!({
+                "type": "hello", "serial": serial, "mode": "CONTROL_IDLE", "app_version": "test",
+                "phone_mode": "ai", "supports_sms": true,
+            });
+            if let Some(p) = proof {
+                msg["link_proof"] = json!(p);
+            }
+            WsMessage::Text(msg.to_string().into())
+        };
+        let plain_serial = format!("link-plain-{}", uuid::Uuid::new_v4().simple());
+        let (mut plain, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
+        plain.send(idle_hello(&plain_serial, None)).await.unwrap();
+        assert!(acked(&mut plain).await, "it stays connected");
+        assert!(state.control.connected_serials().await.contains(&plain_serial));
+        assert!(!state.control.try_dispatch_on("task-plain", "+886912345678", &plain_serial, None).await.unwrap());
+        assert!(!state.control.can_send_sms(&plain_serial).await);
+        let r = state.phones.set_mode(&plain_serial, calls_http::PhoneMode::Normal, false).await;
+        assert!(!r.ok && r.error == "unsupported", "{:?}", r.error);
+
+        let key = phone_link::link().key();
+        let checked_serial = format!("link-checked-{}", uuid::Uuid::new_v4().simple());
+        let cnonce = phone_link::fresh_key();
+        let (mut real, snonce, _) = connect_checked(addr, "/ws", &cnonce).await;
+        let (_, proof) = phone_link::proofs(&key, &cnonce, &snonce.unwrap()).unwrap();
+        real.send(idle_hello(&checked_serial, Some(&proof))).await.unwrap();
+        assert!(acked(&mut real).await);
+        assert!(state.control.can_send_sms(&checked_serial).await);
+        assert!(state.control.try_dispatch_on("task-checked", "+886912345678", &checked_serial, None).await.unwrap());
+        let mut placed = false;
+        while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(3), real.next()).await {
+            if let WsMessage::Text(t) = m {
+                if t.as_str().contains("\"place_call\"") {
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        assert!(placed, "the checked phone gets place_call");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn link_unchecked_hello_cannot_replace_a_checked_phone() {
         let (addr, root) = serve().await;
@@ -15487,11 +15532,12 @@ pub(crate) mod health_access_tests {
     const FULL_ONLY: [&str; 4] = ["active_calls", "device_labels", "calls_data_dir", "control_idle_serials"];
 
     fn assert_brief(body: &Value) {
-        for key in ["ok", "version", "build", "language", "notify_language", "local_time", "active_call_count", "control_idle_clients", "setup_missing"] {
+        for key in ["ok", "version", "build"] {
             assert!(body.get(key).is_some(), "short health lacks {key}");
         }
         assert_eq!(body["build"], json!(BUILD_ID));
-        assert_eq!(body.as_object().unwrap().len(), 9, "short health has other keys: {body}");
+        // Whether a call is going on or how many phones are connected is for the owner only.
+        assert_eq!(body.as_object().unwrap().len(), 3, "short health has other keys: {body}");
         for key in FULL_ONLY {
             assert!(body.get(key).is_none(), "short health leaks {key}");
         }
@@ -15514,24 +15560,21 @@ pub(crate) mod health_access_tests {
     fn health_full_allowed_covers_every_combination() {
         for password_set in [false, true] {
             for token_ok in [false, true] {
-                for peer_loopback in [false, true] {
-                    for proxied in [false, true] {
-                        let want = if password_set { token_ok } else { peer_loopback && !proxied };
-                        assert_eq!(
-                            health_full_allowed(password_set, token_ok, peer_loopback, proxied),
-                            want,
-                            "password_set={password_set} token_ok={token_ok} loopback={peer_loopback} proxied={proxied}"
-                        );
-                    }
+                for here in [false, true] {
+                    let want = if password_set { token_ok } else { here };
+                    assert_eq!(
+                        health_full_allowed(password_set, token_ok, here),
+                        want,
+                        "password_set={password_set} token_ok={token_ok} this_computer={here}"
+                    );
                 }
             }
         }
         // The cases that matter, spelled out.
-        assert!(!health_full_allowed(false, true, false, false), "no password, another computer");
-        assert!(health_full_allowed(false, true, true, false), "no password, this computer");
-        assert!(!health_full_allowed(false, true, true, true), "no password, through a proxy");
-        assert!(health_full_allowed(true, true, false, true), "right password from anywhere");
-        assert!(!health_full_allowed(true, false, true, false), "password set, none sent, this computer");
+        assert!(!health_full_allowed(false, true, false), "no password, another computer (or through a proxy)");
+        assert!(health_full_allowed(false, true, true), "no password, this computer");
+        assert!(health_full_allowed(true, true, false), "right password from anywhere");
+        assert!(!health_full_allowed(true, false, true), "password set, none sent, this computer");
     }
 
     #[tokio::test]
@@ -15789,6 +15832,104 @@ pub(crate) mod health_access_tests {
             assert_eq!(reqwest::get(format!("{base}/calls/")).await.unwrap().status().as_u16(), 200);
             let _ = std::fs::remove_dir_all(&root);
         }
+    }
+
+    /// POST `{}` to `path` with `headers`: the status and the cookie it sets (`name=value`).
+    async fn post_for_cookie(base: &str, path: &str, headers: &[(&str, &str)]) -> (u16, Option<String>, String) {
+        let mut req = reqwest::Client::new().post(format!("{base}{path}")).json(&json!({}));
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let res = req.send().await.unwrap();
+        let status = res.status().as_u16();
+        let set = res.headers().get("set-cookie").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let pair = set.split(';').next().map(str::trim).filter(|p| !p.is_empty()).map(str::to_string);
+        (status, pair, set)
+    }
+
+    /// The console trades its password once for a sign-in cookie: the cookie
+    /// opens what the password opens, a change needs the console's own header,
+    /// and signing out (here or everywhere) ends it. Scripts keep using the
+    /// password header as before.
+    #[tokio::test]
+    async fn the_console_signs_in_with_a_cookie_and_signs_out() {
+        let (base, root) = serve("cookie-test-pw", "203.0.113.9:5000").await;
+        let ours = (console_session::CONSOLE_HEADER, "1");
+        // A wrong password gets no cookie; neither does a request that is not JSON.
+        let (status, pair, _) = post_for_cookie(&base, "/calls/api/login", &[("x-calls-token", "wrong-pw"), ours]).await;
+        assert_eq!((status, pair), (401, None));
+        let res = reqwest::Client::new()
+            .post(format!("{base}/calls/api/login"))
+            .header("x-calls-token", "cookie-test-pw")
+            .header("content-type", "text/plain")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 400);
+        assert!(res.headers().get("set-cookie").is_none());
+
+        let (status, pair, set) = post_for_cookie(&base, "/calls/api/login", &[("x-calls-token", "cookie-test-pw"), ours]).await;
+        assert_eq!(status, 200);
+        let cookie = pair.expect("a sign-in cookie");
+        assert!(cookie.starts_with("bageo_session=") && cookie.len() == "bageo_session=".len() + 64, "{cookie}");
+        for part in ["HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=2592000"] {
+            assert!(set.contains(part), "{set}");
+        }
+        assert!(!set.contains("cookie-test-pw"), "the password is not in the cookie");
+        let (_, second, _) = post_for_cookie(&base, "/calls/api/login", &[("authorization", "Bearer cookie-test-pw"), ours]).await;
+        let second = second.expect("a second browser");
+        assert_ne!(cookie, second);
+
+        // Reading: the cookie opens the console and the full /health.
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &cookie)]).await.0, 200);
+        assert_full(&get_json(&base, "/health", &[("cookie", &cookie)]).await.1);
+        assert_brief(&get_json(&base, "/health", &[("cookie", "bageo_session=0123")]).await.1);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &format!("{cookie}0"))]).await.0, 401);
+        // The password header still works for scripts, the phone app and Bageo Status.
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("x-calls-token", "cookie-test-pw")]).await.0, 200);
+
+        // A change sent without the console's header, or from another page, cannot use it.
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &cookie)]).await;
+        assert_eq!(status, 401);
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &cookie), ours, ("origin", "http://evil.example")]).await;
+        assert_eq!(status, 401);
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout", &[("cookie", &cookie), ("origin", "http://evil.example")]).await;
+        assert_eq!(status, 200);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &cookie)]).await.0, 200, "not signed out by another page");
+
+        // Signing out here ends this browser's sign-in only.
+        let (status, pair, set) = post_for_cookie(&base, "/calls/api/logout", &[("cookie", &cookie), ours]).await;
+        assert_eq!(status, 200);
+        assert_eq!(pair.as_deref(), Some("bageo_session="));
+        assert!(set.contains("Max-Age=0"), "{set}");
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &cookie)]).await.0, 401);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &second)]).await.0, 200);
+
+        // Everywhere: the other browser too.
+        let origin = base.clone();
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &second), ours, ("origin", &origin)]).await;
+        assert_eq!(status, 200);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &second)]).await.0, 401);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// With no password set, a request over loopback that names this computer
+    /// by any other name (a proxy on it passing on its visitors' name) is
+    /// another device: it is asked to set a password first.
+    #[tokio::test]
+    async fn over_loopback_another_name_needs_a_password_first() {
+        let (base, root) = serve_auto("", "127.0.0.1:5000", "127.0.0.1:8787").await;
+        for host in ["127.0.0.1:8787", "localhost:8787", "[::1]:8787"] {
+            assert_eq!(get_json(&base, "/calls/api/settings", &[("host", host)]).await.0, 200, "{host}");
+            assert_full(&get_json(&base, "/health", &[("host", host)]).await.1);
+        }
+        for host in ["bageo.local", "bageo.local:8787"] {
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("need_password")), "{host}");
+            assert_brief(&get_json(&base, "/health", &[("host", host)]).await.1);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// GET `path` with `Accept-Language`: the status and the text.

@@ -998,7 +998,7 @@
     "f_wl_num_ph": "e.g. 0912345678",
     "f_wl_num_h": "The number the phone calls when something is urgent.",
     "f_ui_pw": "Console password",
-    "f_ui_pw_h": "Once set, the console asks for it when opened (once per browser). Needed to open the console on your phone or another computer.",
+    "f_ui_pw_h": "Once set, the console asks for it when opened, then not again for 30 days. Needed to open the console on your phone or another computer.",
     "pw_setup_title": "Set a console password (optional)",
     "pw_setup_body": "Set a password if you will open this console from outside your home network. You can change it later in Settings.",
     "pw_setup_ph": "At least 8 characters",
@@ -1497,6 +1497,11 @@
     "bk_auto_title": "What should automatic backups save?",
     "bk_auto_ok": "Save",
     "bk_run_title": "What do you want to back up this time?",
-    "bk_run_ok": "Back up"
+    "bk_run_ok": "Back up",
+    "signout_btn": "Log out on this device",
+    "signout_all_btn": "Log out everywhere",
+    "signout_h": "You stay logged in for 30 days. A new password logs out every device.",
+    "signout_all_t": "Log out everywhere?",
+    "signout_all_b": "Every phone and computer, this one too, will need the password again."
   }
 }

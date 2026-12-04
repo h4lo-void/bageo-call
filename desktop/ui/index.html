@@ -222,6 +222,7 @@
       case "need_adb": return t("r_need_adb");
       case "setup": return t("r_setup", { n: s.setup_todo });
       case "found": return t("r_found", { address: shortAddr(s.candidate) });
+      case "locked": return t(s.has_password ? "pw_wrong" : "locked");
       default: return t("r_starting");
     }
   }
@@ -274,17 +275,20 @@
     let note = "";
     // Android tools, only when this program runs Bageo on this computer.
     const adb = ["missing", "downloading", "failed"].includes(s.adb) ? s.adb : "";
-    if (reached && s.locked) note = t(s.has_password ? "pw_wrong" : "locked");
+    const locked = reached && s.locked;
+    // The line above already says it when nothing else is known; the button stays.
+    if (locked) note = s.reason === "locked" ? "" : t(s.has_password ? "pw_wrong" : "locked");
     else if (reached && adb) note = t(adb === "failed" ? "adb_failed" : "adb_need");
     else if (reached && !phones.length && !s.ready && !s.calls) note = t("no_phone_hint");
     $("noteText").textContent = note;
-    $("note").hidden = !note;
-    $("btnPw").hidden = !(reached && s.locked);
+    $("noteText").hidden = !note;
+    $("note").hidden = !note && !locked;
+    $("btnPw").hidden = !locked;
     $("btnAdb").hidden = !(reached && adb && !s.locked);
     $("btnAdb").textContent = t(adb === "downloading" ? "adb_getting" : "adb_get");
     $("btnAdb").disabled = adb === "downloading";
     list.hidden = !phones.length;
-    $("secPhones").hidden = !reached || (!phones.length && !note);
+    $("secPhones").hidden = !reached || (!phones.length && !note && !locked);
 
     $("ver").textContent = s.version ? "Bageo " + s.version + (s.build ? " (" + s.build + ")" : "") : "Bageo";
     // Quitting also stops Bageo when this program started it.

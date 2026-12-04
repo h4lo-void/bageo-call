@@ -42,14 +42,17 @@ A few things people build on top:
 | Accept an appointment from your own button | `POST /calls/api/tasks/{id}/confirm` |
 | Let a phone ring normally while you are home | `POST /calls/api/devices/{serial}/mode` with `{"mode": "normal"}` |
 | Forward any message to your channels | `POST /calls/api/notify/send` |
-| Monitor Bageo | `GET /health` (the short status works without the password) |
+| Monitor Bageo | `GET /health` (without the password it says only that Bageo is up, and its version) |
 
 ## Access
 
 By default (`AGENT_HOST` unset), Bageo listens on your local network: calls
 from this computer work even before a password is set, while calls from other
 devices require a console password (`CALLS_UI_TOKEN` or a saved password),
-enforce a `Host` header check, and rate-limit failed attempts.
+enforce a `Host` header check, and rate-limit failed attempts. A call that
+reaches Bageo over loopback counts as this computer's only when it names it
+`localhost`, `127.0.0.1` or `[::1]`: a reverse proxy on the same computer passes
+on the name its visitors used.
 
 With a password set, every request must carry it in one of these ways:
 
@@ -61,9 +64,18 @@ X-Calls-Token: <token>
 
 A wrong or missing password gets HTTP 401 with
 `{"error": "unauthorized", "code": "unauthorized", "hint": …}`. `/health` still
-answers without it, with a short subset for monitoring (see
+answers without it, with only `ok`, `version` and `build` (see
 [Phones and health](#phones-and-health)). The full `/health` data needs the
 password too (with none set, only the computer Bageo runs on gets it); the console reads it from `GET /calls/api/health`.
+
+The web console keeps no password: it signs in once. `POST /calls/api/login`
+with the password in `X-Calls-Token` (or `Authorization: Bearer`) and the JSON
+body `{}` answers with a sign-in cookie (`HttpOnly`, `SameSite=Strict`, 30
+days) that opens what the password opens. A request that changes something
+with that cookie must also carry `X-Bageo-Console: 1`, which the console sends.
+`POST /calls/api/logout` ends this browser's sign-in, `POST /calls/api/logout-all`
+every one; a new password ends them all too. Scripts keep sending the password
+as above.
 
 ```bash
 curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
@@ -855,7 +867,7 @@ Details for these routes:
 - `GET /health`: `control_idle_clients` / `control_idle_serials` count every connected phone; `normal_mode_serials` lists those switched to a normal phone; `local_time` is Bageo's clock in its `TZ`; `summary_ready` (and `summary_api_key_set`, the same value) says whether a summary service is set.
 - `GET /health`: `build` is the short git commit this Bageo was built from (with `-dirty` when it had uncommitted changes), else the build id given when it was built, else `unknown`; `version` alone stays the same between releases. The short version has it too.
 - `GET /health`: `setup_missing` lists what the console's "Ready?" list still needs: `ai_off`, `gemini_key`, `owner_name`, `notify`, `summary` (names only, never values). It is empty when everything is set.
-- `GET /health` returns the full JSON only to a request that carries the console password. With no password set, only a request from this computer itself gets it (not one through a reverse proxy; in Docker's default network, a request from the host counts as another computer). Everyone else gets only `ok`, `version`, `build`, `local_time`, `language`, `notify_language`, `active_call_count`, `control_idle_clients` and `setup_missing`, enough for monitoring.
+- `GET /health` returns the full JSON only to a request that carries the console password or a console sign-in. With no password set, only a request from this computer itself gets it (not one through a reverse proxy; in Docker's default network, a request from the host counts as another computer). Everyone else gets only `ok`, `version` and `build`, enough to see that Bageo is up and which build runs.
 
 After a mode switch, `mode` is the phone's mode (`null` when unknown) and
 `error_code` is `null` on success, otherwise one of:
@@ -863,7 +875,7 @@ After a mode switch, `mode` is the phone's mode (`null` when unknown) and
 | `error_code` | Meaning |
 |---|---|
 | `offline` | The phone is not connected. |
-| `unsupported` | Its app is older than the mode switch. |
+| `unsupported` | Its app is older than the mode switch, or its connection skipped the link check (an older app). |
 | `in_call` | A call rings or is up; try after it. |
 | `busy` | A switch is already running. |
 | `no_root` | The Bageo module's root helper did not take the request: the module is not running. |
@@ -900,7 +912,8 @@ bytes, hex); the 101 answer carries `x-bageo-link-snonce` and
 handed to the app when Bageo starts its service over USB); the app's `hello`
 carries `link_proof`. A wrong proof closes the connection. With
 `PHONE_LINK_AUTH=compat` (default) an app without the check still connects but
-gets no Wi-Fi addresses; `required` refuses it.
+gets no Wi-Fi addresses, and is never asked to place a call, send a text or
+switch modes; `required` refuses it.
 
 The complete message list, field by field, is in
 [`android/README.md`](../../android/README.md#websocket-protocol).

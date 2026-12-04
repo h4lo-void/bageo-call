@@ -305,6 +305,9 @@ pub struct ControlRegistry {
     session_order: Arc<Mutex<VecDeque<String>>>,
     /// Phones switched to "normal phone" (their owner answers): call-backs skip them.
     normal_mode: Arc<Mutex<HashSet<String>>>,
+    /// Phones whose connection never proved itself (an app without the link
+    /// check, `crate::phone_link`): they are told nothing to dial or text.
+    untrusted: Arc<Mutex<HashSet<String>>>,
     /// Phones whose app sends text messages (`supports_sms` in the control hello).
     sms_capable: Arc<Mutex<HashSet<String>>>,
     /// Phones whose app can refuse a ringing call (`supports_reject` in the
@@ -394,7 +397,22 @@ impl ControlRegistry {
     }
 
     pub async fn register_client(&self, serial: String, sink: WsSink) {
+        self.register_phone(serial, sink, true).await;
+    }
+
+    /// [`Self::register_client`]; `trusted`: the connection proved itself
+    /// (the link check, the pairing key or `DEVICE_TOKEN`). One that did not
+    /// stays connected but is never sent `place_call` or `send_sms`.
+    pub async fn register_phone(&self, serial: String, sink: WsSink, trusted: bool) {
         let mut clients = self.clients.lock().await;
+        {
+            let mut untrusted = self.untrusted.lock().await;
+            if trusted {
+                untrusted.remove(&serial);
+            } else {
+                untrusted.insert(serial.clone());
+            }
+        }
         if let Some(prev) = clients.insert(serial.clone(), sink) {
             // Drop stale sink for same serial (reconnect).
             let _ = prev;
@@ -454,7 +472,11 @@ impl ControlRegistry {
     pub async fn can_send_sms(&self, serial: &str) -> bool {
         let picked = {
             let clients = self.clients.lock().await;
-            control_serials(serial).into_iter().find(|s| clients.contains_key(s))
+            let untrusted = self.untrusted.lock().await;
+            control_serials(serial)
+                .into_iter()
+                .find(|s| clients.contains_key(s))
+                .filter(|s| !untrusted.contains(s))
         };
         match picked {
             Some(s) => self.sms_capable.lock().await.contains(&s),
@@ -482,6 +504,7 @@ impl ControlRegistry {
     /// answer end as [`SmsOutcome::Offline`]) and its abilities are forgotten
     /// until its next hello.
     async fn forget_phone(&self, serial: &str) {
+        self.untrusted.lock().await.remove(serial);
         self.sms_capable.lock().await.remove(serial);
         self.reject_capable.lock().await.remove(serial);
         // Dropping the senders wakes the waiters.
@@ -515,14 +538,19 @@ impl ControlRegistry {
         }
         let picked = {
             let clients = self.clients.lock().await;
+            let untrusted = self.untrusted.lock().await;
             control_serials(serial)
                 .into_iter()
-                .find_map(|s| clients.get(&s).map(|sink| (s, sink.clone())))
+                .find_map(|s| clients.get(&s).map(|sink| (untrusted.contains(&s), s, sink.clone())))
         };
-        let Some((serial, sink)) = picked else {
+        let Some((untrusted, serial, sink)) = picked else {
             info!(serial, "send_sms: phone not connected");
             return SmsOutcome::Offline;
         };
+        if untrusted {
+            warn!(serial, "send_sms: not sent, the phone's connection skipped the link check");
+            return SmsOutcome::Unsupported;
+        }
         if !self.sms_capable.lock().await.contains(&serial) {
             info!(serial, "send_sms: the phone's app does not send texts");
             return SmsOutcome::Unsupported;
@@ -791,10 +819,13 @@ impl ControlRegistry {
         if clients.is_empty() {
             return Ok(false);
         }
+        // Normal phones, and connections that never proved themselves, are skipped alike.
+        let mut skipped = normal;
+        skipped.extend(self.untrusted.lock().await.iter().cloned());
         let picked = pick_callback_phone(
             clients.keys(),
             prefer_serial,
-            &normal,
+            &skipped,
             target_country.as_deref(),
             |serial, target| {
                 sim_map
@@ -845,6 +876,10 @@ impl ControlRegistry {
             let clients = self.clients.lock().await;
             if self.normal_mode.lock().await.contains(serial) {
                 info!(task_id, serial, "place_call: the phone is a normal phone");
+                return Ok(false);
+            }
+            if self.untrusted.lock().await.contains(serial) {
+                warn!(task_id, serial, "place_call: not sent, the phone's connection skipped the link check");
                 return Ok(false);
             }
             match clients.get(serial) {
@@ -1282,6 +1317,37 @@ mod tests {
             pick_callback_phone(phones.iter(), "pixel-4", &normal, Some("de"), has_sim).as_deref(),
             Some("pixel-1")
         );
+    }
+
+    /// A phone connection that never proved itself stays connected but is told
+    /// nothing to dial or text; once its app proves itself, it is.
+    #[tokio::test]
+    async fn an_unchecked_connection_is_sent_no_call_and_no_text() {
+        let reg = ControlRegistry::default();
+        let (sink, mut phone) = test_socket::phone_socket().await;
+        reg.register_phone("pixel-unchecked".into(), sink.clone(), false).await;
+        reg.set_supports_sms("pixel-unchecked", true).await;
+        assert_eq!(reg.connected_serials().await, vec!["pixel-unchecked".to_string()]);
+        let wl = vec!["+886912345678".to_string()];
+        assert!(!reg.try_dispatch_phone_callback("task-u1", "+886912345678", "pixel-unchecked", &wl).await.unwrap());
+        assert!(!reg.try_dispatch_on("task-u2", "+886912345678", "pixel-unchecked", None).await.unwrap());
+        assert!(!reg.can_send_sms("pixel-unchecked").await);
+        for text in ["你好，我晚點回電", "こんにちは", "Привет", "مرحبا", "नमस्ते", "สวัสดีครับ"] {
+            let out = reg.send_sms("pixel-unchecked", "sms-u", "+886912345678", text, Duration::from_millis(50)).await;
+            assert!(matches!(out, SmsOutcome::Unsupported), "{text}: {out:?}");
+        }
+        assert!(test_socket::next_json(&mut phone, Duration::from_millis(80)).await.is_none(), "nothing reached it");
+        // A checked phone among them is still the one that dials.
+        let (good, mut good_phone) = test_socket::phone_socket().await;
+        reg.register_phone("pixel-checked".into(), good, true).await;
+        assert!(reg.try_dispatch_phone_callback("task-u3", "+886912345678", "pixel-unchecked", &wl).await.unwrap());
+        let msg = test_socket::next_json(&mut good_phone, Duration::from_secs(2)).await.expect("place_call");
+        assert_eq!(msg["type"], "place_call");
+        assert!(test_socket::next_json(&mut phone, Duration::from_millis(80)).await.is_none());
+        // The same phone back with the link check: trusted again.
+        reg.register_phone("pixel-unchecked".into(), sink, true).await;
+        assert!(reg.try_dispatch_on("task-u4", "+886912345678", "pixel-unchecked", None).await.unwrap());
+        assert!(reg.can_send_sms("pixel-unchecked").await);
     }
 
     #[tokio::test]

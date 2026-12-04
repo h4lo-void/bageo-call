@@ -222,9 +222,19 @@ fn token_ok(settings: &Settings, headers: &HeaderMap, query: &TokenQuery) -> boo
     token_ok_parts(settings, headers, query.token.as_deref())
 }
 
-/// The request carries the console token (query, bearer or `x-calls-token`),
-/// or none is set.
+/// The request carries the console token (query, bearer or `x-calls-token`)
+/// or a console sign-in ([`crate::console_session`]), or none is set.
 pub fn token_ok_parts(settings: &Settings, headers: &HeaderMap, query_token: Option<&str>) -> bool {
+    if password_ok_parts(settings, headers, query_token) {
+        return true;
+    }
+    let active = crate::settings_store::active_ui_token(&settings.calls_ui_token);
+    crate::console_session::signed_in(headers, active.trim())
+}
+
+/// The request carries the console password itself (query, bearer or
+/// `x-calls-token`), or none is set. A sign-in cookie does not count.
+pub fn password_ok_parts(settings: &Settings, headers: &HeaderMap, query_token: Option<&str>) -> bool {
     let active = crate::settings_store::active_ui_token(&settings.calls_ui_token);
     let expected = active.trim();
     if expected.is_empty() {
@@ -358,6 +368,60 @@ async fn i18n_file(Path(file): Path<String>, headers: HeaderMap) -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
+/// The `sha256-…` source of every script in `page` that runs (a block of
+/// `type="application/json"` data does not), in order.
+fn script_hashes(page: &str) -> Vec<String> {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let mut out = Vec::new();
+    let mut rest = page;
+    while let Some(at) = rest.find("<script") {
+        let after = &rest[at + "<script".len()..];
+        let Some(open_end) = after.find('>') else { break };
+        let attrs = &after[..open_end];
+        let body_start = &after[open_end + 1..];
+        let Some(close) = body_start.find("</script>") else { break };
+        let body = &body_start[..close];
+        if !attrs.to_ascii_lowercase().contains("application/json") {
+            // The browser hashes the text after reading the page, where every
+            // CR LF and lone CR is a LF (a checkout with CR LF line ends).
+            let text = body.replace("\r\n", "\n").replace('\r', "\n");
+            let digest = sha2::Sha256::digest(text.as_bytes());
+            out.push(format!("'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(digest)));
+        }
+        rest = &body_start[close + "</script>".len()..];
+    }
+    out
+}
+
+/// The console page's content security policy: only its own scripts run
+/// (each by its hash, nothing else inline, nothing from elsewhere), it talks
+/// only to this agent, and no other site may frame it. Styles may be inline
+/// (the page sets them on its elements).
+pub(crate) fn console_csp(page: &str) -> String {
+    format!(
+        "default-src 'self'; script-src {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+         media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
+         form-action 'self'; frame-ancestors 'none'",
+        script_hashes(page).join(" ")
+    )
+}
+
+/// [`console_csp`] of a page that is the same every time (one per language page).
+fn console_csp_cached(asset: &crate::console_i18n::Asset) -> String {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::OnceLock::new();
+    let mut m = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    m.entry(asset.etag.clone()).or_insert_with(|| console_csp(&asset.body)).clone()
+}
+
+/// `res` with the console's content security policy in place of the frame-only one.
+fn with_csp(mut res: Response, csp: &str) -> Response {
+    if let Ok(v) = axum::http::HeaderValue::from_str(csp) {
+        res.headers_mut().insert("content-security-policy", v);
+    }
+    res
+}
+
 async fn ui(headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
     // The page itself holds nothing private and is served to anyone: it asks
     // for the console token when the API answers 401 (a link from a
@@ -371,12 +435,17 @@ async fn ui(headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
     if let Ok(path) = std::env::var("CALLS_UI_FILE") {
         if !path.trim().is_empty() {
             return match tokio::fs::read(path.trim()).await {
-                Ok(bytes) => no_framing(Response::builder())
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                    .header(header::CACHE_CONTROL, "no-store")
-                    .body(Body::from(crate::console_i18n::render(&String::from_utf8_lossy(&bytes), code)))
-                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+                Ok(bytes) => {
+                    let page = crate::console_i18n::render(&String::from_utf8_lossy(&bytes), code);
+                    let csp = console_csp(&page);
+                    let res = no_framing(Response::builder())
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+                        .header(header::CACHE_CONTROL, "no-store")
+                        .body(Body::from(page))
+                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                    with_csp(res, &csp)
+                }
                 Err(e) => (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     format!("CALLS_UI_FILE {}: {e}", path.trim()),
@@ -387,7 +456,8 @@ async fn ui(headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
     }
     let asset = crate::console_i18n::page(code);
     // The language comes from the address, the cookie and the browser: all three vary the answer.
-    asset_response(&headers, &asset, "text/html; charset=utf-8", "Cookie, Accept-Language, Accept-Encoding")
+    let res = asset_response(&headers, &asset, "text/html; charset=utf-8", "Cookie, Accept-Language, Accept-Encoding");
+    with_csp(res, &console_csp_cached(&asset))
 }
 
 async fn mobile_ui(headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
@@ -2813,6 +2883,9 @@ struct PhoneEntry {
     last_seen_ms: u64,
     /// Connected over the network (Wi-Fi) rather than the USB tunnel.
     wifi: bool,
+    /// The connection proved itself (the link check, the pairing key or
+    /// `DEVICE_TOKEN`): only then is it asked to switch modes.
+    trusted: bool,
 }
 
 fn phone_json(serial: &str, p: &PhoneEntry, agent_call: bool) -> Value {
@@ -2876,6 +2949,13 @@ impl PhoneDevices {
     /// A phone said hello on its control connection. Returns the message about its call
     /// audio the owner should get now, if any.
     pub fn connected(&self, serial: &str, sink: WsSink, hello: &Value) -> Option<crate::audio_fit::Notice> {
+        self.connected_as(serial, sink, hello, true)
+    }
+
+    /// [`PhoneDevices::connected`]; `trusted`: the connection proved itself
+    /// (the link check, the pairing key or `DEVICE_TOKEN`). One that did not is
+    /// listed but never asked to switch modes.
+    pub fn connected_as(&self, serial: &str, sink: WsSink, hello: &Value, trusted: bool) -> Option<crate::audio_fit::Notice> {
         let info = parse_phone_hello(hello);
         let fit = info.audio_fit;
         info!(
@@ -2892,6 +2972,7 @@ impl PhoneDevices {
                 hello: info,
                 last_seen_ms: now_ms(),
                 wifi: false,
+                trusted,
             },
         );
         self.fit_notice(serial, fit, None)
@@ -3183,6 +3264,12 @@ impl PhoneDevices {
                 p.hello.in_call || agent_call,
             ) {
                 return ModeReply::failed(current, code);
+            }
+            // A connection that never proved itself (an app without the link
+            // check) is not told to switch: that is for the owner's phone only.
+            if !p.trusted {
+                tracing::warn!("set_mode not sent to {serial}: its connection skipped the link check");
+                return ModeReply::failed(current, "unsupported");
             }
             match p.sink.clone() {
                 Some(sink) => (sink, current),
@@ -4004,6 +4091,69 @@ async fn initial_password(
     }
 }
 
+/// The page came over TLS: here, or ended by a reverse proxy that says so.
+fn over_tls(headers: &HeaderMap, ext: &Extensions) -> bool {
+    ext.get::<crate::wifi_tls::ViaTls>().is_some_and(|v| v.0)
+        || headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.split(',').next().unwrap_or("").trim().eq_ignore_ascii_case("https"))
+}
+
+/// An answer that ends with `cookie` set and is never cached.
+fn with_cookie(body: Value, cookie: axum::http::HeaderValue) -> Response {
+    let mut res = Json(body).into_response();
+    res.headers_mut().append(header::SET_COOKIE, cookie);
+    res.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    res
+}
+
+/// `POST /calls/api/login`: the console password, in `X-Calls-Token` or as a
+/// bearer token, for a sign-in cookie ([`crate::console_session`]), so the
+/// browser keeps no password. Wrong passwords count like on every route
+/// (`crate::lan::throttle`). With no password set there is nothing to sign in to.
+async fn login(State(state): State<CallsState>, headers: HeaderMap, ext: Extensions) -> Response {
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    let password = crate::settings_store::active_ui_token(&state.settings.calls_ui_token);
+    if password.trim().is_empty() {
+        return Json(json!({"ok": true, "password_set": false})).into_response();
+    }
+    if !password_ok_parts(&state.settings, &headers, None) {
+        return unauthorized();
+    }
+    let key = crate::console_session::issue(&password);
+    with_cookie(
+        json!({"ok": true, "password_set": true, "days": crate::console_session::TTL_SECS / 86_400}),
+        crate::console_session::set_cookie(&key, over_tls(&headers, &ext)),
+    )
+}
+
+/// `POST /calls/api/logout`: ends this browser's sign-in.
+async fn logout(headers: HeaderMap, ext: Extensions) -> Response {
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    if let Some(key) = crate::console_session::key_of(&headers) {
+        crate::console_session::end(&key);
+    }
+    with_cookie(json!({"ok": true}), crate::console_session::clear_cookie(over_tls(&headers, &ext)))
+}
+
+/// `POST /calls/api/logout-all`: ends every sign-in, on every device.
+async fn logout_all(State(state): State<CallsState>, headers: HeaderMap, Query(query): Query<TokenQuery>, ext: Extensions) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    crate::console_session::end_all();
+    info!("console: every sign-in was ended");
+    with_cookie(json!({"ok": true}), crate::console_session::clear_cookie(over_tls(&headers, &ext)))
+}
+
 /// 400 `password_too_short`: a new console password needs
 /// [`crate::settings_store::MIN_UI_PASSWORD_CHARS`] characters.
 fn password_too_short() -> Response {
@@ -4404,7 +4554,8 @@ pub(crate) mod tests {
         ] {
             assert_eq!(res.status(), StatusCode::OK);
             assert_eq!(res.headers().get("x-frame-options").unwrap(), "DENY");
-            assert_eq!(res.headers().get("content-security-policy").unwrap(), "frame-ancestors 'none'");
+            let csp = res.headers().get("content-security-policy").unwrap().to_str().unwrap();
+            assert!(csp == "frame-ancestors 'none'" || csp.ends_with("; frame-ancestors 'none'"), "{csp}");
         }
         let asset = crate::console_i18n::page("en");
         let json = asset_response(&HeaderMap::new(), &asset, "application/json; charset=utf-8", "Accept-Encoding");
@@ -4414,6 +4565,41 @@ pub(crate) mod tests {
         let res = asset_response(&h, &asset, "text/html; charset=utf-8", "Cookie");
         assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(res.headers().get("x-frame-options").unwrap(), "DENY");
+    }
+
+    /// The console runs only its own two scripts: each is named by its hash,
+    /// the language data block is not a script, and nothing else may run.
+    #[tokio::test]
+    async fn the_console_runs_only_its_own_scripts() {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+        for code in crate::console_i18n::codes() {
+            let mut h = HeaderMap::new();
+            h.insert(header::ACCEPT_LANGUAGE, code.parse().unwrap());
+            let res = ui(h, RawQuery(None)).await;
+            let csp = res.headers().get("content-security-policy").unwrap().to_str().unwrap().to_string();
+            let page = crate::console_i18n::page(code);
+            let hashes = script_hashes(&page.body);
+            assert_eq!(hashes.len(), 2, "{code}: the theme script and the page script");
+            let script_src = csp.split(';').map(str::trim).find(|d| d.starts_with("script-src ")).unwrap();
+            assert_eq!(script_src, format!("script-src {}", hashes.join(" ")), "{code}");
+            assert!(!script_src.contains("unsafe") && !script_src.contains("'self'") && !script_src.contains('*'), "{code}");
+            for part in ["default-src 'self'", "object-src 'none'", "base-uri 'none'", "connect-src 'self'", "frame-ancestors 'none'"] {
+                assert!(csp.contains(part), "{code}: {part}");
+            }
+            // The same hash the browser computes over the script's text.
+            let start = page.body.find("<script>").expect("theme script") + "<script>".len();
+            let end = start + page.body[start..].find("</script>").unwrap();
+            let want = format!("'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(page.body[start..end].as_bytes())));
+            assert_eq!(hashes[0], want, "{code}");
+        }
+        // A page checked out with CR LF line ends hashes like the browser reads it.
+        let lf = "<p><script>a();\nb();</script><script id=\"i18n-boot\" type=\"application/json\">{}</script>";
+        let crlf = lf.replace('\n', "\r\n");
+        assert_eq!(script_hashes(lf), script_hashes(&crlf));
+        assert_eq!(script_hashes(lf).len(), 1, "the JSON block is data");
+        assert_eq!(script_hashes("<script src=x></script>").len(), 1);
+        assert!(script_hashes("<p>no scripts</p><script>unclosed").is_empty());
     }
 
     /// A mark reads the scam data of the request's own snapshot from start to
@@ -6069,7 +6255,7 @@ pub(crate) mod tests {
     #[test]
     fn disconnected_phone_is_never_in_call() {
         let hello = parse_phone_hello(&json!({"phone_mode": "normal", "in_call": true}));
-        let p = PhoneEntry { sink: None, hello, last_seen_ms: 5, wifi: false };
+        let p = PhoneEntry { sink: None, hello, last_seen_ms: 5, wifi: false, trusted: true };
         let v = phone_json("pixel-1", &p, true);
         assert_eq!((v["connected"].clone(), v["in_call"].clone()), (json!(false), json!(false)));
         assert_eq!(v["mode"], json!("normal"));
@@ -6079,8 +6265,8 @@ pub(crate) mod tests {
     fn the_phone_list_says_usb_or_wifi() {
         let devices = PhoneDevices::new();
         let hello = |model: &str| parse_phone_hello(&json!({"model": model, "phone_mode": "ai"}));
-        devices.phones().insert("pixel-usb".into(), PhoneEntry { sink: None, hello: hello("Pixel A"), last_seen_ms: 1, wifi: false });
-        devices.phones().insert("pixel-air".into(), PhoneEntry { sink: None, hello: hello("Pixel B"), last_seen_ms: 1, wifi: false });
+        devices.phones().insert("pixel-usb".into(), PhoneEntry { sink: None, hello: hello("Pixel A"), last_seen_ms: 1, wifi: false, trusted: true });
+        devices.phones().insert("pixel-air".into(), PhoneEntry { sink: None, hello: hello("Pixel B"), last_seen_ms: 1, wifi: false, trusted: true });
         devices.set_wifi("pixel-air", true);
         devices.set_wifi("pixel-none", true);
         let list = devices.list_json(&[]);
@@ -6098,8 +6284,8 @@ pub(crate) mod tests {
         let new = parse_phone_hello(&json!({"model": "New", "phone_mode": "ai", "audio_fit": "untested"}));
         assert_eq!(old.audio_fit, None);
         assert_eq!(new.audio_fit, Some(crate::uplink_health::AudioFit::Untested));
-        devices.phones().insert("pixel-old".into(), PhoneEntry { sink: None, hello: old, last_seen_ms: 1, wifi: false });
-        devices.phones().insert("pixel-new".into(), PhoneEntry { sink: None, hello: new, last_seen_ms: 1, wifi: false });
+        devices.phones().insert("pixel-old".into(), PhoneEntry { sink: None, hello: old, last_seen_ms: 1, wifi: false, trusted: true });
+        devices.phones().insert("pixel-new".into(), PhoneEntry { sink: None, hello: new, last_seen_ms: 1, wifi: false, trusted: true });
         let fit = |devices: &PhoneDevices, serial: &str| {
             devices.list_json(&[]).into_iter().find(|p| p["serial"] == serial).map(|p| p.get("audio_fit").cloned())
         };
@@ -6131,6 +6317,7 @@ pub(crate) mod tests {
                 hello: parse_phone_hello(&json!({"phone_mode": "ai", "audio_fit": "ok"})),
                 last_seen_ms: 1,
                 wifi: false,
+                trusted: true,
             },
         );
         assert_eq!(state.phones.mark_audio_problem("pixel-away").await, Err("offline"));
@@ -6189,7 +6376,7 @@ pub(crate) mod tests {
 
     fn quiet_phone(devices: &PhoneDevices, serial: &str, fit: &str) {
         let hello = parse_phone_hello(&json!({"phone_mode": "ai", "audio_fit": fit}));
-        devices.phones().insert(serial.into(), PhoneEntry { sink: None, hello, last_seen_ms: 1, wifi: false });
+        devices.phones().insert(serial.into(), PhoneEntry { sink: None, hello, last_seen_ms: 1, wifi: false, trusted: true });
     }
 
     fn live_call() -> crate::audio_fit::Call {
@@ -6702,6 +6889,7 @@ pub(crate) mod tests {
                 hello: parse_phone_hello(&json!({"model": "Pixel Old", "phone_mode": "ai"})),
                 last_seen_ms: 12345,
                 wifi: false,
+                trusted: true,
             },
         );
         crate::notify::remember_device(serial, "Pixel Old");
@@ -6933,6 +7121,9 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/list", get(list))
         .route("/api/auth-status", get(auth_status))
         .route("/api/initial-password", post(initial_password))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/logout-all", post(logout_all))
         .route("/api/quick-action", get(quick_action).post(quick_action))
         .route("/api/stats", get(stats))
         .route("/api/live", get(live))

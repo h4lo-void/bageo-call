@@ -998,7 +998,7 @@
     "f_wl_num_ph": "z. B. +491701234567",
     "f_wl_num_h": "Die Nummer, die das Telefon bei Dringendem anruft.",
     "f_ui_pw": "Konsolenpasswort",
-    "f_ui_pw_h": "Ist es gesetzt, fragt die Konsole beim Öffnen danach (einmal pro Browser). Nötig, um die Konsole auf dem Handy oder einem anderen Computer zu öffnen.",
+    "f_ui_pw_h": "Ist es gesetzt, fragt die Konsole beim Öffnen danach und dann 30 Tage lang nicht mehr. Nötig, um die Konsole auf dem Handy oder einem anderen Computer zu öffnen.",
     "pw_setup_title": "Konsolenpasswort festlegen (optional)",
     "pw_setup_body": "Wenn du diese Konsole von unterwegs öffnen willst, setz ein Passwort. Du kannst es später in den Einstellungen ändern.",
     "pw_setup_ph": "Mindestens 8 Zeichen",
@@ -1497,6 +1497,11 @@
     "bk_auto_title": "Was soll die automatische Sicherung enthalten?",
     "bk_auto_ok": "Speichern",
     "bk_run_title": "Was möchtest du diesmal sichern?",
-    "bk_run_ok": "Sichern"
+    "bk_run_ok": "Sichern",
+    "signout_btn": "Auf diesem Gerät abmelden",
+    "signout_all_btn": "Überall abmelden",
+    "signout_h": "Die Anmeldung bleibt 30 Tage bestehen. Ein neues Passwort meldet alle Geräte ab.",
+    "signout_all_t": "Überall abmelden?",
+    "signout_all_b": "Jedes Handy und jeder Computer, auch dieser, braucht dann wieder das Passwort."
   }
 }
