@@ -50,7 +50,7 @@ under Google's own terms and is not part of this repository.
 
 Background sounds the owner uploads are decoded with **Symphonia**
 (<https://github.com/pdeljanov/Symphonia>, `MPL-2.0`, used unmodified; its source
-is at that address and on crates.io) and **opus-decoder** (`MIT OR Apache-2.0`).
+is at that address and on crates.io).
 
 The way the Android app adapts to each phone's call audio device (chip-family
 settings with a generic fallback, checking what the telephony output lists,

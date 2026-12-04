@@ -275,7 +275,7 @@
     ]
   },
   "amb_up_h": {
-    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: MP3, WAV, M4A, FLAC or Opus, 10 seconds to 10 minutes, up to 20 MB. Not included in backups.",
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: MP3, WAV or FLAC, 10 seconds to 10 minutes, up to 20 MB. Not included in backups.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2982,6 +2982,11 @@
   },
   "err_amb_busy": {
     "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: Still working on the last one. Try again in a moment.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_amb_format": {
+    "where": "an error the console shows when the owner uploads a background sound file of their own in another format. English: Only MP3, WAV and FLAC files work. Save it as MP3 and upload it again.",
     "who": "the owner",
     "placeholders": []
   },

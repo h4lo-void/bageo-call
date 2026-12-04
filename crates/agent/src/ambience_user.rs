@@ -8,10 +8,12 @@
 //! The rules, each with its test below:
 //! - The body's size is checked before it is read in ([`MAX_UPLOAD_BYTES`]):
 //!   the declared length first, then every chunk as it arrives.
-//! - Looked at before it is decoded ([`crate::ambience_check`]): a known
-//!   signature, every length inside the file, 4–192 kHz, 1–8 channels.
-//! - Decoded in pure Rust (symphonia: WAV, MP3, AAC in M4A, FLAC; opus-decoder:
-//!   Ogg Opus), mixed down to mono and resampled to 16 kHz while it decodes;
+//! - Only MP3, WAV and FLAC, looked at before they are decoded
+//!   ([`crate::ambience_check`]): the format's signature, every length inside
+//!   the file, 4–192 kHz, 1–8 channels; anything else is refused as another
+//!   format.
+//! - Decoded in pure Rust by the reader of that format alone (symphonia, no
+//!   probing), mixed down to mono and resampled to 16 kHz while it decodes;
 //!   decoding stops as soon as the file runs past [`MAX_SECS`], so a small file
 //!   that unpacks to hours never fills memory, and past [`DECODE_LIMIT`] or
 //!   [`MAX_PACKETS`] packets, so no file holds the upload for long.
@@ -67,8 +69,8 @@ const LOOP_FADE_SECS: f64 = 2.0;
 const SILENT_DBFS: f64 = -70.0;
 /// Broken packets skipped before the file counts as unreadable.
 const BAD_PACKETS_MAX: usize = 32;
-/// Packets read in all (of every track, empty ones too): 10 minutes of Opus
-/// in its shortest frames (2.5 ms) is 240,000.
+/// Packets read in all (of every track, empty ones too): 10 minutes of MP3
+/// at 8 kHz (frames of 72 ms) is about 8,300; FLAC and WAV take fewer.
 const MAX_PACKETS: usize = 400_000;
 /// The longest one decode may take; a 10-minute file at 192 kHz takes a few seconds.
 const DECODE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -93,6 +95,7 @@ pub enum Refused {
     Busy,
     SaveFailed,
     TooSlow,
+    Format,
 }
 
 impl Refused {
@@ -109,6 +112,7 @@ impl Refused {
             Self::Busy => "amb_busy",
             Self::SaveFailed => "amb_save_failed",
             Self::TooSlow => "amb_too_slow",
+            Self::Format => "amb_format",
         }
     }
 
@@ -134,6 +138,7 @@ impl Refused {
             Self::Busy => "another upload or deletion is running",
             Self::SaveFailed => "the sound could not be saved",
             Self::TooSlow => "the file takes too long to read",
+            Self::Format => "only MP3, WAV and FLAC files are taken",
         }
     }
 }
@@ -314,26 +319,25 @@ impl Limits {
 }
 
 /// The file as mono samples (−1…1) at [`RATE`]: checked first
-/// ([`crate::ambience_check`]), then decoded within `limits`.
+/// ([`crate::ambience_check`]), then read by the reader of its format alone
+/// (no probing, so nothing in it is taken for another format) within `limits`.
 fn decode(file: Bytes, limits: Limits) -> Result<Vec<f32>, Refused> {
+    use crate::ambience_check::{Kind, MAX_CHANNELS, MAX_RATE, MIN_RATE};
     use symphonia::core::audio::{SampleBuffer, SignalSpec};
-    use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL, CODEC_TYPE_OPUS};
+    use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
     use symphonia::core::errors::Error as SymError;
-    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::formats::{FormatOptions, FormatReader};
     use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
-    use symphonia::core::meta::{Limit, MetadataOptions};
-    use symphonia::core::probe::Hint;
-    use crate::ambience_check::{MAX_CHANNELS, MAX_RATE, MIN_RATE};
+    use symphonia::default::formats::{FlacReader, MpaReader, WavReader};
 
     let (file, kind) = crate::ambience_check::screen(file)?;
-    let mut hint = Hint::new();
-    hint.with_extension(kind.ext());
     let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(file)), MediaSourceStreamOptions::default());
-    let meta = MetadataOptions { limit_metadata_bytes: Limit::Maximum(1 << 20), limit_visual_bytes: Limit::Maximum(1 << 20) };
-    let probed = symphonia::default::get_probe()
-        .format(&hint, mss, &FormatOptions::default(), &meta)
-        .map_err(|_| Refused::BadFile)?;
-    let mut format = probed.format;
+    let opts = FormatOptions::default();
+    let mut format: Box<dyn FormatReader> = match kind {
+        Kind::Mp3 => Box::new(MpaReader::try_new(mss, &opts).map_err(|_| Refused::BadFile)?),
+        Kind::Wav => Box::new(WavReader::try_new(mss, &opts).map_err(|_| Refused::BadFile)?),
+        Kind::Flac => Box::new(FlacReader::try_new(mss, &opts).map_err(|_| Refused::BadFile)?),
+    };
     let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or(Refused::BadFile)?;
     let (track_id, params) = (track.id, track.codec_params.clone());
     // What the track says about itself, before a decoder sets anything aside for it.
@@ -344,18 +348,8 @@ fn decode(file: Bytes, limits: Limits) -> Result<Vec<f32>, Refused> {
     {
         return Err(Refused::BadFile);
     }
-
-    enum Dec {
-        Opus(Box<opus_decoder::OpusDecoder>, Vec<f32>),
-        Other(Box<dyn symphonia::core::codecs::Decoder>, Option<(SignalSpec, usize, SampleBuffer<f32>)>),
-    }
-    let mut dec = if params.codec == CODEC_TYPE_OPUS {
-        let d = opus_decoder::OpusDecoder::new(48_000, 1).map_err(|_| Refused::BadFile)?;
-        Dec::Opus(Box::new(d), vec![0.0; opus_decoder::OpusDecoder::MAX_FRAME_SIZE_48K])
-    } else {
-        let d = symphonia::default::get_codecs().make(&params, &DecoderOptions::default()).map_err(|_| Refused::BadFile)?;
-        Dec::Other(d, None)
-    };
+    let mut dec = symphonia::default::get_codecs().make(&params, &DecoderOptions::default()).map_err(|_| Refused::BadFile)?;
+    let mut buf: Option<(SignalSpec, usize, SampleBuffer<f32>)> = None;
     let mut sink = Sink::default();
     let mut bad = 0usize;
     let mut packets = 0usize;
@@ -379,30 +373,24 @@ fn decode(file: Bytes, limits: Limits) -> Result<Vec<f32>, Refused> {
         if packet.track_id() != track_id {
             continue;
         }
-        let decoded = match &mut dec {
-            Dec::Opus(d, pcm) => match d.decode_float(packet.buf(), pcm, false) {
-                Ok(n) => sink.push(&pcm[..n.min(pcm.len())], 1, 48_000).map(|_| true),
-                Err(_) => Ok(false),
-            },
-            Dec::Other(d, buf) => match d.decode(&packet) {
-                Ok(audio) => {
-                    let spec = *audio.spec();
-                    let cap = audio.capacity();
-                    if !buf.as_ref().is_some_and(|(s, c, _)| *s == spec && *c >= cap) {
-                        *buf = Some((spec, cap, SampleBuffer::<f32>::new(cap as u64, spec)));
-                    }
-                    match buf.as_mut() {
-                        Some((_, _, b)) => {
-                            b.copy_interleaved_ref(audio);
-                            sink.push(b.samples(), spec.channels.count(), spec.rate).map(|_| true)
-                        }
-                        None => Ok(false),
-                    }
+        let decoded = match dec.decode(&packet) {
+            Ok(audio) => {
+                let spec = *audio.spec();
+                let cap = audio.capacity();
+                if !buf.as_ref().is_some_and(|(s, c, _)| *s == spec && *c >= cap) {
+                    buf = Some((spec, cap, SampleBuffer::<f32>::new(cap as u64, spec)));
                 }
-                Err(SymError::DecodeError(_)) => Ok(false),
-                Err(SymError::ResetRequired) => break,
-                Err(_) => return Err(Refused::BadFile),
-            },
+                match buf.as_mut() {
+                    Some((_, _, b)) => {
+                        b.copy_interleaved_ref(audio);
+                        sink.push(b.samples(), spec.channels.count(), spec.rate).map(|_| true)
+                    }
+                    None => Ok(false),
+                }
+            }
+            Err(SymError::DecodeError(_)) => Ok(false),
+            Err(SymError::ResetRequired) => break,
+            Err(_) => return Err(Refused::BadFile),
         };
         if !decoded? {
             bad += 1;
@@ -1038,16 +1026,29 @@ mod tests {
     }
 
     #[test]
-    fn mp3_m4a_opus_and_flac_files_become_beds_and_ogg_vorbis_is_refused() {
-        // tests/data/ambience/make_samples.py: the FLAC one is tones at 330 and 990 Hz, the others 440 Hz over noise.
-        let files: [(&str, &[u8], f64); 4] = [
-            ("mp3", include_bytes!("../tests/data/ambience/amb.mp3"), 440.0),
-            ("m4a", include_bytes!("../tests/data/ambience/amb.m4a"), 440.0),
-            ("opus", include_bytes!("../tests/data/ambience/amb.opus"), 440.0),
-            ("flac", include_bytes!("../tests/data/ambience/amb.flac"), 330.0),
+    fn mp3_and_flac_files_become_beds_and_other_formats_are_refused() {
+        use crate::ambience_check::tests::{comment, flac_with, id3, picture};
+        const MP3: &[u8] = include_bytes!("../tests/data/ambience/amb.mp3");
+        // An MP3 with a cover picture in its ID3 tag and zero padding after it.
+        let mut covered = id3(70_000, 69_000);
+        covered.extend(vec![0u8; 6_000]);
+        covered.extend_from_slice(MP3);
+        // A FLAC with a cover picture block, and one with a comment.
+        let flac_cover = flac_with(6, &picture(9));
+        let flac_tags = flac_with(4, &comment(&[b"TITLE=rain"], None));
+        // tests/data/ambience/make_samples.py: the FLAC one is tones at 330 and 990 Hz,
+        // the MP3 one (VBR, with a Xing header) 440 Hz over noise.
+        let files: [(&str, Vec<u8>, f64); 5] = [
+            ("mp3 (VBR)", MP3.to_vec(), 440.0),
+            ("mp3 with cover", covered, 440.0),
+            ("flac", include_bytes!("../tests/data/ambience/amb.flac").to_vec(), 330.0),
+            ("flac with cover", flac_cover, 330.0),
+            ("flac with comment", flac_tags, 330.0),
         ];
+        assert!(MP3[..512].windows(4).any(|w| w == b"Xing"), "the sample MP3 is VBR");
         for (ext, file, tone) in files {
-            let bed = make_bed(Bytes::from_static(file)).unwrap_or_else(|e| panic!("{ext}: {e:?}"));
+            let file = Bytes::from(file);
+            let bed = make_bed(file.clone()).unwrap_or_else(|e| panic!("{ext}: {e:?}"));
             let secs = bed.len() as f64 / SR;
             // 11 s with 2 s under the end; codecs add a little.
             assert!((8.8..9.4).contains(&secs), "{ext}: {secs} s");
@@ -1056,8 +1057,38 @@ mod tests {
             assert!((level - REF_RMS).abs() < 12.0, "{ext}: RMS {level}");
             assert!(tone_level(&bed, tone) > 4.0 * tone_level(&bed, 3_000.0), "{ext}: the {tone} Hz tone is gone");
         }
-        // Ogg Vorbis sizes the decoder's tables from the file: not taken.
-        assert_eq!(make_bed(Bytes::from_static(include_bytes!("../tests/data/ambience/amb.ogg"))), Err(Refused::BadFile));
+        // M4A (AAC), Ogg Vorbis and Ogg Opus: another format, never decoded.
+        let m4a: &[u8] = include_bytes!("../tests/data/ambience/amb.m4a");
+        let ogg: &[u8] = include_bytes!("../tests/data/ambience/amb.ogg");
+        let opus: &[u8] = include_bytes!("../tests/data/ambience/amb.opus");
+        for other in [m4a, ogg, opus] {
+            assert_eq!(make_bed(Bytes::from_static(other)), Err(Refused::Format));
+        }
+        // Three MP3 frames with another format behind them: only the frames are
+        // read (too short), the rest is never searched for an M4A or Ogg file.
+        let mut at = 0;
+        for _ in 0..3 {
+            let len = mp3_frame_len(MP3, at);
+            at += len;
+        }
+        for behind in [m4a, ogg, opus] {
+            let f = [&MP3[..at], behind].concat();
+            assert_eq!(make_bed(Bytes::from(f)), Err(Refused::TooShort));
+        }
+    }
+
+    /// The length of the MP3 frame at `at` (MPEG-2 Layer III, as the sample is).
+    fn mp3_frame_len(b: &[u8], at: usize) -> usize {
+        let h = &b[at..at + 4];
+        assert_eq!((h[0], h[1] & 0xE6), (0xFF, 0xE2), "MPEG Layer III at {at}");
+        let v1 = (h[1] >> 3) & 3 == 3;
+        let kbps = if v1 { [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320] } else { [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160] }[usize::from(h[2] >> 4)];
+        let hz = match (h[1] >> 3) & 3 {
+            3 => [44_100, 48_000, 32_000],
+            2 => [22_050, 24_000, 16_000],
+            _ => [11_025, 12_000, 8_000],
+        }[usize::from((h[2] >> 2) & 3)];
+        ((if v1 { 144_000 } else { 72_000 }) * kbps / hz + u32::from((h[2] >> 1) & 1)) as usize
     }
 
     /// The time limit and the packet count stop a file however it is made,
@@ -1098,9 +1129,9 @@ mod tests {
         // A 1 kHz buzz far under anything heard (about −84 dBFS) is silence too.
         let buzz: Vec<i16> = (0..16_000 * 15).map(|i| if (i / 8) % 2 == 0 { 2 } else { -2 }).collect();
         assert_eq!(make_bed(wav(&buzz, 16_000, 1)), Err(Refused::Silent));
-        assert_eq!(make_bed(Bytes::new()), Err(Refused::BadFile));
+        assert_eq!(make_bed(Bytes::new()), Err(Refused::Format));
         let junk: Vec<u8> = (0..100_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
-        assert!(matches!(make_bed(Bytes::from(junk)), Err(Refused::BadFile | Refused::TooShort)));
+        assert_eq!(make_bed(Bytes::from(junk)), Err(Refused::Format));
         // The start of an MP3 only: too little sound, or not a file at all.
         let cut = Bytes::from_static(&include_bytes!("../tests/data/ambience/amb.mp3")[..400]);
         assert!(matches!(make_bed(cut), Err(Refused::BadFile | Refused::TooShort)));
@@ -1284,7 +1315,7 @@ mod tests {
         drop(busy);
         // Not audio.
         let (s, v, _) = c.send(true, "POST", up, "application/octet-stream", b"hello, not a sound".to_vec()).await;
-        assert_eq!((s, v["code"].as_str()), (400, Some("amb_bad_file")));
+        assert_eq!((s, v["code"].as_str()), (400, Some("amb_format")));
 
         // Taken: listed by its name in the menu data, ready to try.
         let (s, v, _) = c.send(true, "POST", up, "audio/wav", file.clone()).await;
