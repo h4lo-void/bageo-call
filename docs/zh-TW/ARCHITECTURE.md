@@ -226,8 +226,9 @@ AI 代打和預約回電共用 `appointments.rs` 裡同一條撥出路線：
 data/calls/
   config/settings.json              網頁控制台存的設定（金鑰為明文）
   index.json                        通話清單
-  2026-11-14/<通話 id>*.wav         錄音：整通、只有對方、只有 AI
+  2026-11-14/<通話 id>*.flac        錄音：整通、只有對方、只有 AI（舊通話是 .wav）
   2026-11-14/<通話 id>_notes.json   摘要、逐字稿、翻譯、行事曆建議
+  .recording/                       錄音中的通話（當機留下的，啟動時刪掉）
   contacts.json                     你的聯絡人
   tasks/index.json、tasks/<id>.json 待處理事項（行程預約）
   errands.json                      AI 代打，保留最新 500 筆
@@ -238,7 +239,9 @@ data/calls/
   voice_preview/                    快取的聲音範例與語音
 ```
 
-都是一般的 JSON 和 WAV 檔，沒有資料庫。每次寫入都先寫暫存檔，再改名蓋過舊檔。讀不懂的 `errands.json` 或 `phone_sims.json` 會被移到旁邊，不會被覆蓋。
+都是一般的 JSON 和音檔（FLAC，無損；舊通話和語音留言是 WAV），沒有資料庫。每次寫入都先寫暫存檔，再改名蓋過舊檔。讀不懂的 `errands.json` 或 `phone_sims.json` 會被移到旁邊，不會被覆蓋。
+
+通話再長都整通錄：通話中每一軌（對方、AI、背景音）每幾秒寫進 `.recording/` 底下自己的檔，記憶體只留最後幾秒。掛斷後一段一段讀回來，去掉對方那軌裡 AI 的回音、把對方音量調到聽得清楚、做成混音、峰值壓在 −1 dBFS 以下，寫成 FLAC，再刪掉 `.recording/<通話>`。硬碟剩餘空間少於「512 MiB 加上這通已寫的量」或錄滿 12 小時就停錄（通話照常）。
 
 **試試看：** 可直接用控制台的「**設定 → 備份與還原**」（支援密碼加密），或複製 `data/calls` 資料夾。任何備份都要自己收好：`settings.json` 裡的 API 金鑰是明文。
 

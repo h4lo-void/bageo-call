@@ -3918,7 +3918,7 @@
     "placeholders": []
   },
   "f_stall_max_h": {
-    "where": "a label or sentence in the console. English: 3 to 360 (6 hours). Longer calls use more of your Gemini quota, and only the first 30 minutes are recorded.",
+    "where": "a label or sentence in the console. English: 3 to 360 (6 hours). Longer calls use more of your Gemini quota.",
     "who": "the owner",
     "placeholders": []
   },

@@ -98,11 +98,11 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 |---|---|
 | `GET /calls/api/list` | 通话记录，最新的在前。查询参数和响应格式见下方。 |
 | `GET /calls/api/call/{id}` | 单条通话：`{ok, call, notes, contact, calendar_link, calendar_links, scam_names}`。字段说明见下方。 |
-| `DELETE /calls/api/call/{id}` | 删除一条已结束的通话记录、录音 WAV、`_notes.json` 和相关待处理事项：`{ok, id, tasks_deleted}`。仍在响铃或通话中返回 HTTP 409 `call_in_progress`。 |
-| `POST /calls/api/calls/clear` | 删除所有已结束的通话记录、录音 WAV、`_notes.json` 和相关待处理事项（进行中的通话会保留）：`{ok, deleted, tasks_deleted}`。 |
+| `DELETE /calls/api/call/{id}` | 删除一条已结束的通话记录、录音、`_notes.json` 和相关待处理事项：`{ok, id, tasks_deleted}`。仍在响铃或通话中返回 HTTP 409 `call_in_progress`。 |
+| `POST /calls/api/calls/clear` | 删除所有已结束的通话记录、录音、`_notes.json` 和相关待处理事项（进行中的通话会保留）：`{ok, deleted, tasks_deleted}`。 |
 | `POST /calls/api/call/{id}/scam-feedback` | 你对这通的标记：JSON `{"verdict": "scam" \| "sales" \| "safe"}`，可另带内置的 `typology`。记在记录上（`scam_feedback`），号码没隐藏的话也记在这个号码上，它之后打来会参考。返回 `{ok, call, number}`；HTTP 400 `invalid_verdict`／`invalid_typology`。 |
 | `GET /calls/api/call/{id}/event.ics` | 日历建议的 iCalendar 文件；这通电话没有建议时返回 HTTP 404 `no_calendar`。用控制台密码打开，或用 `?k=<密钥>`：通知链接里带的是只能打开这一个文件的 HMAC 密钥。 |
-| `GET /calls/api/audio/{id}/listen` | 你当时会听到的整通电话（对方和 AI 混在一起），WAV，支持 range 请求，可以拖动播放位置（加 `?download=1` 会附上 `Content-Disposition: attachment`）。 |
+| `GET /calls/api/audio/{id}/listen` | 你当时会听到的整通电话（对方和 AI 混在一起），支持 range 请求，可以拖动播放位置。改为边录边写之后的通话是 FLAC（`audio/flac`，无损），之前的是 WAV。加 `?download=1` 一律给 WAV 文件，并附上 `Content-Disposition: attachment`；`/remote`、`/tts` 和记录本身的文件（`/calls/api/audio/{id}`）也一样。 |
 | `GET /calls/api/audio/{id}/remote` · `/tts` · `/vm` · `/audio/{id}` | 只有对方 · 只有 AI · 旧版菜单模式的语音留言 · 原始混音录音。文件不存在时返回 HTTP 404 `no_audio`。 |
 | `GET /calls/api/live` | 进行中的通话和已连接的手机：`{ok, count, calls, control_idle_clients, control_idle_serials, normal_mode_serials}`。 |
 | `GET /calls/api/stats` | `{ok, stats: {total, today, voicemails, blocked}}`。 |

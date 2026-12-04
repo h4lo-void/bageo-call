@@ -519,9 +519,9 @@ impl<W: Write + Seek> ZipOut<W> {
     pub(crate) fn add(&mut self, name: &str, src: &mut dyn Read, size_hint: u64) -> io::Result<(u64, String)> {
         let offset = self.out.stream_position()?;
         let zip64 = size_hint >= BIG_FILE;
-        // Recordings are kept as they are: they hardly pack, and a file of
-        // silence would look like a zip bomb.
-        let method: u16 = if name.ends_with(".wav") || name.ends_with(".pcm") { 0 } else { 8 };
+        // Recordings are kept as they are: they hardly pack (FLAC is packed
+        // already), and a file of silence would look like a zip bomb.
+        let method: u16 = if name.ends_with(".wav") || name.ends_with(".pcm") || name.ends_with(".flac") { 0 } else { 8 };
         let name_b = name.as_bytes();
         let mut h = Vec::with_capacity(50 + name_b.len());
         h.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
@@ -2695,7 +2695,7 @@ fn err_kind(e: &anyhow::Error) -> String {
 #[cfg(unix)]
 // The statvfs fields are u32 on some systems and u64 on others.
 #[allow(clippy::useless_conversion)]
-fn free_space(dir: &Path) -> Option<u64> {
+pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt as _;
     let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
     // SAFETY: an all-zero statvfs is a valid value to be filled in.
@@ -2708,7 +2708,7 @@ fn free_space(dir: &Path) -> Option<u64> {
 }
 
 #[cfg(windows)]
-fn free_space(dir: &Path) -> Option<u64> {
+pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt as _;
     #[link(name = "kernel32")]
     extern "system" {
@@ -2722,7 +2722,7 @@ fn free_space(dir: &Path) -> Option<u64> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn free_space(_dir: &Path) -> Option<u64> {
+pub(crate) fn free_space(_dir: &Path) -> Option<u64> {
     None
 }
 

@@ -16,11 +16,18 @@
 //!   not a separate file. Gated by `CALLS_RECORD_TTS`.
 //! - **`_vm.wav`**: DTMF-2 message slice only.
 //!
+//! Calls recorded since streamed recording are FLAC (`<id>.flac`, `_tts.flac`,
+//! `_remote.flac`, `_ai.flac`, the same tracks, lossless); older records keep
+//! their WAV files. While a call goes on its tracks are spooled to a folder of
+//! their own under `.recording/` in the calls folder ([`Track`]), and the seal
+//! at the end reads them back a piece at a time ([`ActiveCall::seal_stream`]):
+//! memory does not grow with the length of the call.
+//!
 //! Live telephony inject is a different path (`write_tts` PCM → phone). Do not
 //! put recording AGC / WebAudio makeup gain on that lane.
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -258,23 +265,25 @@ pub struct ActiveCall {
     status: String,
     sample_rate: u32,
     date_dir: String,
-    /// Continuous mixed PCM (remote + TTS), wall-clock aligned.
-    mix: Vec<u8>,
-    /// System-only track (wall-clock) when `record_tts` — TTS/hold/TRTC playout.
-    tts_mix: Vec<u8>,
+    /// System-only track (wall-clock): TTS/hold/TRTC playout. Kept with `record_tts`
+    /// off too, as the echo reference; only then it is not saved.
+    tts_mix: Track,
     /// Remote/caller uplink only (wall-clock), always written for the whole call.
-    remote_mix: Vec<u8>,
-    /// Caller uplink only while press-1 AI is active (no menu / hold) — for Whisper → summary.
-    ai_remote_pcm: Vec<u8>,
-    /// When true, `write_uplink` also appends into `ai_remote_pcm`.
+    remote_mix: Track,
+    /// Caller bytes received while press-1 AI was active (only whether any came is used).
+    ai_seg_bytes: u64,
+    /// The press-1 AI segment is on.
     ai_segment_active: bool,
-    /// AI segment byte span in `remote_mix` (wall-clock), for the cleaned `_ai.wav`.
+    /// AI segment byte span in `remote_mix` (wall-clock), for the cleaned `_ai` track.
     ai_seg_start: Option<usize>,
     ai_seg_end: Option<usize>,
     uplink_bytes: u64,
     tts_bytes: u64,
-    /// Cap mixed capture (bytes) so a stuck session cannot fill the disk.
+    /// Recording stops here (bytes of wall clock): [`RECORDING_MAX_SECS`] so a stuck
+    /// session cannot fill the disk, or where a full disk or a failed write stopped it.
     mix_bytes_cap: u64,
+    /// The call's spool folder; None keeps the tracks in memory.
+    spool: Option<Spool>,
     events: Vec<String>,
     record_tts: bool,
     /// True while agent streams system audio (TTS/hold/TRTC) into the phone.
@@ -306,7 +315,7 @@ pub struct ActiveCall {
     /// phones), wall-clock.
     /// Kept apart from `tts_mix` and `recent_out` (the echo references) and added to
     /// the AI track at seal.
-    bed_mix: Vec<u8>,
+    bed_mix: Track,
     bed_write: usize,
     /// Legacy raw paths unused; kept for finalize cleanup compatibility.
     pcm_path: PathBuf,
@@ -452,10 +461,10 @@ impl ActiveCall {
     pub fn set_ai_segment_active(&mut self, on: bool) {
         if on {
             // Fresh segment: only speech after wait prompt.
-            self.ai_remote_pcm.clear();
+            self.ai_seg_bytes = 0;
             self.ai_segment_active = true;
-            // Wall-clock span in `remote_mix`; at seal `_ai.wav` is cut from the
-            // echo-cleaned caller track instead of the raw frame concat.
+            // Wall-clock span in `remote_mix`; at seal the `_ai` track is cut from
+            // the echo-cleaned caller track.
             self.ai_seg_start = Some(self.elapsed_bytes());
             self.ai_seg_end = None;
             self.push_event("ai_segment_start");
@@ -464,7 +473,7 @@ impl ActiveCall {
             if self.ai_seg_start.is_some() && self.ai_seg_end.is_none() {
                 self.ai_seg_end = Some(self.elapsed_bytes());
             }
-            if !self.ai_remote_pcm.is_empty() {
+            if self.ai_seg_bytes > 0 {
                 self.push_event("ai_segment_end");
             }
         }
@@ -479,38 +488,110 @@ impl ActiveCall {
         stream_now(self.sample_rate, self.started_instant)
     }
 
-    fn ensure_len(buf: &mut Vec<u8>, len: usize, cap: usize) {
-        let target = len.min(cap);
-        if buf.len() < target {
-            buf.resize(target, 0);
-        }
-    }
-
     /// Place one capture stream at wall-clock without saturating-add ([`stream_start`]),
-    /// up to `cap` bytes.
+    /// up to `cap` bytes. A long gap before it (a track quiet for minutes) goes to the
+    /// spool as silence instead of memory.
     fn place_stream(
-        buf: &mut Vec<u8>,
+        track: &mut Track,
         pcm: &[u8],
         sample_rate: u32,
         now: usize,
         cap: usize,
         cursor: &mut usize,
-    ) {
+    ) -> io::Result<()> {
         if pcm.is_empty() {
-            return;
+            return Ok(());
         }
         let n = pcm.len() & !1;
         if n == 0 {
-            return;
+            return Ok(());
         }
         let start = stream_start(n, now, sample_rate, *cursor).min(cap);
         let end = start.saturating_add(n).min(cap);
         if start >= cap || start >= end {
+            return Ok(());
+        }
+        // Nothing before `start` changes any more: audio is never placed before the
+        // cursor, and a cut never reaches before now.
+        if start > track.len() + spool_step(sample_rate) {
+            track.spool_to(start)?;
+        }
+        track.write_at(start, &pcm[..end - start]);
+        *cursor = end;
+        Ok(())
+    }
+
+    /// Spool what can no longer change on each track: before both its write cursor
+    /// and the clock (`now`). Checks the disk now and then; a full disk or a failed
+    /// write stops the recording there (the call goes on).
+    fn spool(&mut self, now: usize) {
+        let Some(spool) = self.spool.as_mut() else {
+            return;
+        };
+        if spool.off {
             return;
         }
-        Self::ensure_len(buf, end, cap);
-        buf[start..end].copy_from_slice(&pcm[..end - start]);
-        *cursor = end;
+        let cap = self.mix_bytes_cap as usize;
+        let step = spool_step(self.sample_rate);
+        let mut failed = None;
+        for (track, cursor) in [
+            (&mut self.remote_mix, self.remote_write),
+            (&mut self.tts_mix, self.tts_write),
+            (&mut self.bed_mix, self.bed_write),
+        ] {
+            let done = cursor.min(now).min(cap) & !1;
+            if done >= track.flushed + step {
+                match track.spool_to(done) {
+                    Ok(n) => spool.bytes += n as u64,
+                    Err(e) => {
+                        failed = Some((track.flushed, e));
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some((at, e)) = failed {
+            self.stop_recording(at, &format!("spool write failed: {e}"));
+            return;
+        }
+        if spool.checked.is_some_and(|t| t.elapsed() < DISK_CHECK_EVERY) {
+            return;
+        }
+        spool.checked = Some(Instant::now());
+        let need = RECORDING_MIN_FREE.saturating_add(spool.bytes);
+        if let Some(free) = crate::backup::free_space(&spool.root) {
+            if free < need {
+                self.stop_recording(now, &format!("disk low free={free} need={need}"));
+            }
+        }
+    }
+
+    /// Stop recording at `at` (bytes of wall clock): the call goes on, its record
+    /// keeps what came before.
+    fn stop_recording(&mut self, at: usize, why: &str) {
+        let at = at & !1;
+        if let Some(s) = self.spool.as_mut() {
+            s.off = true;
+        }
+        for t in [&mut self.remote_mix, &mut self.tts_mix, &mut self.bed_mix] {
+            t.buf.truncate(at.saturating_sub(t.flushed));
+        }
+        if (at as u64) < self.mix_bytes_cap {
+            self.mix_bytes_cap = at as u64;
+        }
+        warn!(
+            "call recording stopped id={} at_s={:.1} ({why}); the call goes on",
+            self.id,
+            at as f64 / 2.0 / f64::from(self.sample_rate.max(1))
+        );
+    }
+
+    /// Spool failures stop the recording where the track's file still holds it whole.
+    fn placed(&mut self, r: io::Result<()>, which: fn(&Self) -> &Track) {
+        if let Err(e) = r {
+            let at = which(self).flushed;
+            self.stop_recording(at, &format!("spool write failed: {e}"));
+        }
     }
 
     /// Mark agent→phone system audio (TTS/hold/TRTC) so sidetone can be filtered.
@@ -673,15 +754,19 @@ impl ActiveCall {
     }
 
     pub fn write_uplink(&mut self, pcm: &[u8]) {
+        let now = self.elapsed_bytes();
+        self.write_uplink_at(pcm, now);
+    }
+
+    fn write_uplink_at(&mut self, pcm: &[u8], now: usize) {
         if pcm.is_empty() {
             return;
         }
         self.uplink_bytes = self.uplink_bytes.saturating_add(pcm.len() as u64);
         let cap = self.mix_bytes_cap as usize;
-        let now = self.elapsed_bytes();
         // Unity-gain archive. Per-frame AGC used to pump the cellular noise
-        // floor into `_remote.wav` (live inject does not use this path).
-        Self::place_stream(
+        // floor into `_remote` (live inject does not use this path).
+        let r = Self::place_stream(
             &mut self.remote_mix,
             pcm,
             self.sample_rate,
@@ -689,18 +774,13 @@ impl ActiveCall {
             cap,
             &mut self.remote_write,
         );
-        // Press-1 AI segment: plain concat of caller frames (for Whisper → summary only).
-        if self.ai_segment_active {
-            let room = (self.mix_bytes_cap as usize).saturating_sub(self.ai_remote_pcm.len());
-            if room > 0 {
-                let take = room.min(pcm.len()) & !1;
-                if take > 0 {
-                    self.ai_remote_pcm.extend_from_slice(&pcm[..take]);
-                }
-            }
+        self.placed(r, |c| &c.remote_mix);
+        if self.ai_segment_active && pcm.len() >= 2 {
+            self.ai_seg_bytes = self.ai_seg_bytes.saturating_add(pcm.len() as u64 & !1);
         }
-        // Full listen mix is rebuilt at seal (TTS + ducked remote). Live mix-add
+        // Full listen mix is built at seal (TTS + ducked remote). Live mix-add
         // of inject echo + clean TTS is what made `/calls/` harsh.
+        self.spool(now);
     }
 
     /// Place system outbound PCM on the system-only track (`_tts.wav` when `record_tts`).
@@ -711,12 +791,16 @@ impl ActiveCall {
     /// Local Piper/menu/hold and TRTC downlink→phone playout (`spawn_trtc_downlink_pull_loop`)
     /// share this lane — caller uplink must never call this.
     pub fn write_tts(&mut self, pcm: &[u8]) {
+        let now = self.elapsed_bytes();
+        self.write_tts_at(pcm, now);
+    }
+
+    fn write_tts_at(&mut self, pcm: &[u8], now: usize) {
         if pcm.is_empty() {
             return;
         }
         let cap = self.mix_bytes_cap as usize;
-        let now = self.elapsed_bytes();
-        Self::place_stream(
+        let r = Self::place_stream(
             &mut self.tts_mix,
             pcm,
             self.sample_rate,
@@ -724,6 +808,8 @@ impl ActiveCall {
             cap,
             &mut self.tts_write,
         );
+        self.placed(r, |c| &c.tts_mix);
+        self.spool(now);
         self.recent_out.place(pcm, now, self.sample_rate);
         self.tts_bytes = self.tts_bytes.saturating_add(pcm.len() as u64);
         // Rolling tail for sidetone correlation (~200 ms @ sample_rate).
@@ -738,12 +824,16 @@ impl ActiveCall {
     /// Background sound frame sent on its own (an AI pause on an echo-free phone): recorded
     /// apart from the AI's voice so the live echo gate never treats it as ours.
     pub fn write_bed(&mut self, pcm: &[u8]) {
+        let now = self.elapsed_bytes();
+        self.write_bed_at(pcm, now);
+    }
+
+    fn write_bed_at(&mut self, pcm: &[u8], now: usize) {
         if !self.record_tts || pcm.is_empty() {
             return;
         }
         let cap = self.mix_bytes_cap as usize;
-        let now = self.elapsed_bytes();
-        Self::place_stream(
+        let r = Self::place_stream(
             &mut self.bed_mix,
             pcm,
             self.sample_rate,
@@ -751,6 +841,8 @@ impl ActiveCall {
             cap,
             &mut self.bed_write,
         );
+        self.placed(r, |c| &c.bed_mix);
+        self.spool(now);
     }
 
     /// The phone dropped its queue (the caller cut in, or room noise made way for
@@ -761,6 +853,10 @@ impl ActiveCall {
     pub fn drop_unplayed(&mut self, ahead: std::time::Duration, ai: bool) {
         let ms = (self.started_instant.elapsed() + ahead).as_millis() as u64;
         let pos = ((ms * u64::from(self.sample_rate) * 2 / 1000) & !1) as usize;
+        self.drop_unplayed_from(pos, ai);
+    }
+
+    fn drop_unplayed_from(&mut self, pos: usize, ai: bool) {
         if ai {
             truncate_stream(&mut self.tts_mix, &mut self.tts_write, pos);
             self.recent_out.truncate(pos);
@@ -768,50 +864,754 @@ impl ActiveCall {
         truncate_stream(&mut self.bed_mix, &mut self.bed_write, pos);
     }
 
-    /// Pad tracks to wall-clock and rebuild the listen mix (TTS + ducked remote).
-    fn seal_timeline(&mut self) {
+    /// The tracks' sizes when the call ended at `end` (bytes of wall clock), and
+    /// which files the record gets. The caller track (and the AI track when it is
+    /// recorded) is padded with silence to the end.
+    fn seal_plan(&self, end: usize) -> SealPlan {
         let cap = self.mix_bytes_cap as usize;
-        let end = self.elapsed_bytes().min(cap);
-        Self::ensure_len(&mut self.remote_mix, end, cap);
-        if self.record_tts {
-            Self::ensure_len(&mut self.tts_mix, end, cap);
-        }
-        // Strip the inject echo before anything else uses the caller track
-        // (listen mix, `_remote.wav`, `_ai.wav` → Whisper → summary). An
-        // echo-free phone has none, and stripping muted whatever the caller said
-        // over the AI (their interruptions vanished from the recording).
+        let end = end.min(cap) & !1;
+        let clip = |t: &Track| t.len().min(cap) & !1;
+        let remote = clip(&self.remote_mix).max(end);
+        let tts = if self.record_tts { clip(&self.tts_mix).max(end) } else { clip(&self.tts_mix) };
+        // Room noise played in the AI's pauses joins the AI track: `_tts` and the
+        // listen mix hold everything the caller heard from us.
+        let bed = if self.record_tts { clip(&self.bed_mix) } else { 0 };
+        let tts_out = if bed > 0 { tts.max(bed) } else { tts };
+        // With `record_tts` off the system voice was only kept as the echo reference:
+        // it stays out of the saved mix.
+        let mix_tts = if self.record_tts { tts_out } else { 0 };
+        let mix = remote.max(mix_tts) & !1;
+        let ai = self.ai_seg_start.and_then(|s| {
+            let e = self.ai_seg_end.unwrap_or(remote).min(remote);
+            (s < e).then_some((s & !1, e & !1))
+        });
         let echo_free = self.echo_free == Some(true);
-        if !self.tts_mix.is_empty() && !echo_free {
-            self.remote_mix = suppress_echo_s16le(&self.remote_mix, &self.tts_mix, self.sample_rate);
+        SealPlan {
+            sample_rate: self.sample_rate.max(1),
+            remote,
+            tts,
+            bed,
+            tts_out,
+            mix_tts,
+            mix: if mix < 2 { 0 } else { mix },
+            ai: ai.filter(|(s, e)| e - s >= self.sample_rate as usize),
+            // Strip the inject echo before anything else uses the caller track
+            // (listen mix, `_remote`, `_ai` → Whisper → summary). An echo-free
+            // phone has none, and stripping muted whatever the caller said over
+            // the AI (their interruptions vanished from the recording).
+            echo: tts > 0 && !echo_free,
+            duck: !echo_free,
+            save_tts: self.record_tts && tts_out > 0,
         }
-        self.remote_mix = normalize_caller_s16le(&self.remote_mix, self.sample_rate);
-        if let Some(start) = self.ai_seg_start {
-            let end = self.ai_seg_end.unwrap_or(self.remote_mix.len()).min(self.remote_mix.len());
-            if start < end {
-                self.ai_remote_pcm = self.remote_mix[start & !1..end & !1].to_vec();
+    }
+
+    /// Seal the recording ([`SealPlan`]): remove the AI's echo from the caller
+    /// track, bring the caller to a comfortable level, add the room noise to the
+    /// AI track, mix the two for listening and keep every track's peaks under
+    /// −1 dBFS — what the whole-track version did, sample for sample, reading the
+    /// tracks a piece at a time. Steps that need the whole track (the echo delay
+    /// and level, the caller's speech level, the peaks) get it from a reading pass
+    /// first; every step after them works sample by sample.
+    fn seal_stream(&self, plan: &SealPlan, sinks: &mut SealSinks<'_>) -> io::Result<()> {
+        let sr = plan.sample_rate;
+        let f = (sr as usize / 100).max(1);
+        let fb = f * 2;
+        let nb = (sr as usize / 50).max(1) * 2;
+        let chunk = {
+            let unit = lcm(fb, nb);
+            unit * (SEAL_CHUNK / unit).max(1)
+        };
+        let mut lanes = Lanes::new(self, plan)?;
+
+        // 1) Echo: every 10 ms frame's energy on both tracks; the peaks of the AI
+        //    track with its room noise.
+        let echo_frames = if plan.echo { (plan.remote / 2).min(plan.tts / 2) / f } else { 0 };
+        let mut er = Vec::with_capacity(echo_frames);
+        let mut et = Vec::with_capacity(echo_frames);
+        let mut ai_range = Range16::default();
+        let mut x = Vec::with_capacity(f);
+        let pass1 = (echo_frames * fb).max(if plan.save_tts { plan.tts_out } else { 0 });
+        let mut at = 0;
+        while at < pass1 {
+            lanes.read(chunk)?;
+            for i in at / fb..((at + chunk).min(echo_frames * fb)) / fb {
+                let o = i * fb - at;
+                frame_f32(&lanes.r[o..o + fb], &mut x);
+                er.push(frame_energy(&x));
+                frame_f32(&lanes.t[o..o + fb], &mut x);
+                et.push(frame_energy(&x));
+            }
+            if plan.save_tts {
+                lanes.ai_track(at, chunk, plan);
+                ai_range.add(&lanes.ai);
+            }
+            at += chunk;
+        }
+        let echo = EchoPlan::new(&er, &et);
+        drop((er, et));
+        if let Some(p) = &echo {
+            tracing::debug!(
+                "echo suppress delay_ms={} path_gain={:.2} env_corr={:.2}",
+                p.delay * 10,
+                p.path_gain,
+                p.corr
+            );
+        }
+
+        // 2) The caller track without the echo: its speech level and peaks.
+        let mut speech = Vec::new();
+        let mut s_range = Range16::default();
+        lanes.rewind(self, plan)?;
+        let mut sup = Suppressor::new(echo.as_ref(), f);
+        let mut at = 0;
+        while at < plan.remote {
+            lanes.read(chunk)?;
+            sup.run(at, &lanes.r, &mut lanes.s, &mut x);
+            for c in lanes.s.chunks(nb).filter(|c| c.len() == nb) {
+                let r = pcm_rms_s16le(c);
+                if r >= 40.0 {
+                    speech.push(r);
+                }
+            }
+            s_range.add(&lanes.s);
+            at += chunk;
+        }
+        let level = CallerLevel::new(caller_gain(speech), s_range);
+        let remote_limit = PeakLimit::of(level.range(s_range), plan.remote);
+        let ai_limit = PeakLimit::of(ai_range, plan.tts_out);
+
+        // 3) The listen mix's peaks.
+        let mut mix_range = Range16::default();
+        if plan.mix > 0 {
+            lanes.rewind(self, plan)?;
+            let mut sup = Suppressor::new(echo.as_ref(), f);
+            let mut at = 0;
+            while at < plan.mix {
+                lanes.read(chunk)?;
+                lanes.caller(&mut sup, at, &level, &mut x);
+                lanes.ai_track(at, chunk, plan);
+                lanes.listen_mix(at, chunk, plan, nb);
+                mix_range.add(&lanes.m);
+                at += chunk;
             }
         }
-        // Room noise played in the AI's pauses joins the AI track: `_tts.wav` and
-        // the listen mix hold everything the caller heard from us.
-        if self.record_tts && !self.bed_mix.is_empty() {
-            let n = self.bed_mix.len().min(cap) & !1;
-            Self::ensure_len(&mut self.tts_mix, n, cap);
-            let n = n.min(self.tts_mix.len());
-            mix_s16le_add(&mut self.tts_mix[..n], &self.bed_mix[..n]);
+        let mix_limit = PeakLimit::of(mix_range, plan.mix);
+        let mix_limit2 = PeakLimit::of(mix_limit.range(mix_range), plan.mix);
+
+        // 4) Write.
+        lanes.rewind(self, plan)?;
+        let mut sup = Suppressor::new(echo.as_ref(), f);
+        let end = plan.mix.max(plan.remote).max(if plan.save_tts { plan.tts_out } else { 0 });
+        let mut out = Vec::with_capacity(chunk);
+        let mut at = 0;
+        while at < end {
+            lanes.read(chunk)?;
+            lanes.caller(&mut sup, at, &level, &mut x);
+            if let Some(sink) = sinks.ai.as_deref_mut() {
+                if let Some((a, b)) = plan.ai {
+                    let (s, e) = (a.max(at), b.min(at + lanes.c.len()));
+                    if s < e {
+                        sink.put(&lanes.c[s - at..e - at]);
+                    }
+                }
+            }
+            if let Some(sink) = sinks.remote.as_deref_mut() {
+                remote_limit.apply_to(&lanes.c, &mut out);
+                sink.put(&out);
+            }
+            lanes.ai_track(at, chunk, plan);
+            if plan.save_tts {
+                if let Some(sink) = sinks.tts.as_deref_mut() {
+                    ai_limit.apply_to(&lanes.ai, &mut out);
+                    sink.put(&out);
+                }
+            }
+            if plan.mix > 0 {
+                lanes.listen_mix(at, chunk, plan, nb);
+                if let Some(sink) = sinks.mix.as_deref_mut() {
+                    mix_limit.apply_to(&lanes.m, &mut out);
+                    let once = std::mem::take(&mut out);
+                    mix_limit2.apply_to(&once, &mut out);
+                    sink.put(&out);
+                }
+            }
+            at += chunk;
         }
-        self.bed_mix = Vec::new();
-        // With `record_tts` off the system voice was only kept as the echo reference: it stays
-        // out of the saved mix.
-        let mix_tts: &[u8] = if self.record_tts { &self.tts_mix } else { &[] };
-        self.mix = build_listen_mix_opts(&self.remote_mix, mix_tts, self.sample_rate, !echo_free);
-        if self.mix.len() > cap {
-            self.mix.truncate(cap & !1);
+        Ok(())
+    }
+
+    /// Seal the recording into its FLAC files under `root` (`YYYY-MM-DD/<id>…`):
+    /// each is written to a temporary file and moved into place when whole. The
+    /// kinds written (`mix`, `tts`, `remote`, `ai`) and their paths.
+    fn seal_files(&self, root: &Path, plan: &SealPlan) -> Vec<(&'static str, String)> {
+        let ai_len = plan.ai.map_or(0, |(a, b)| b - a);
+        let wanted = [
+            ("mix", "", plan.mix),
+            ("tts", "_tts", if plan.save_tts { plan.tts_out } else { 0 }),
+            ("remote", "_remote", plan.remote),
+            ("ai", "_ai", ai_len),
+        ];
+        let mut outs: Vec<FlacOut> = Vec::new();
+        for (kind, suffix, bytes) in wanted {
+            if bytes == 0 {
+                continue;
+            }
+            let rel = format!("{}/{}{suffix}.flac", self.date_dir, self.id);
+            let tmp = match &self.spool {
+                Some(s) => s.dir.join(format!("{kind}.flac.tmp")),
+                None => root.join(format!("{rel}.tmp")),
+            };
+            let writer = crate::private_file::create_file(&tmp)
+                .and_then(|f| crate::flac::Writer::new(BufWriter::with_capacity(256 * 1024, f), plan.sample_rate, bytes as u64 / 2));
+            match writer {
+                Ok(w) => outs.push(FlacOut { kind, rel, tmp, writer: Some(w), error: None }),
+                Err(e) => warn!("{kind} recording file failed id={}: {e}", self.id),
+            }
         }
-        peak_limit_down_s16le(&mut self.remote_mix, 0.89);
-        peak_limit_down_s16le(&mut self.tts_mix, 0.89);
-        peak_limit_down_s16le(&mut self.mix, 0.89);
-        if !self.record_tts {
-            self.tts_mix = Vec::new();
+        let mut sinks = SealSinks::default();
+        for o in outs.iter_mut() {
+            let slot = match o.kind {
+                "mix" => &mut sinks.mix,
+                "tts" => &mut sinks.tts,
+                "remote" => &mut sinks.remote,
+                _ => &mut sinks.ai,
+            };
+            *slot = Some(o as &mut dyn PcmSink);
+        }
+        let sealed = self.seal_stream(plan, &mut sinks);
+        let mut ok = Vec::with_capacity(outs.len());
+        for o in outs {
+            let FlacOut { kind, rel, tmp, writer, error } = o;
+            let done = match (&sealed, error, writer) {
+                (Err(e), _, _) => Err(io::Error::new(e.kind(), e.to_string())),
+                (_, Some(e), _) => Err(e),
+                (_, None, Some(w)) => w
+                    .finish()
+                    .and_then(|b| b.into_inner().map_err(|e| e.into_error()))
+                    .and_then(|f| f.sync_all())
+                    .and_then(|()| fs::rename(&tmp, root.join(&rel))),
+                (_, None, None) => Err(io::Error::other("no writer")),
+            };
+            match done {
+                Ok(()) => ok.push((kind, rel)),
+                Err(e) => {
+                    warn!("{kind} recording write failed id={}: {e}", self.id);
+                    let _ = fs::remove_file(&tmp);
+                }
+            }
+        }
+        ok
+    }
+
+    /// Close the spool files and remove the call's spool folder.
+    fn remove_spool(&mut self) {
+        for t in [&mut self.remote_mix, &mut self.tts_mix, &mut self.bed_mix] {
+            t.file = None;
+        }
+        if let Some(s) = self.spool.take() {
+            if let Err(e) = fs::remove_dir_all(&s.dir) {
+                if e.kind() != io::ErrorKind::NotFound {
+                    warn!("call spool remove failed id={}: {e}", self.id);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for ActiveCall {
+    /// A call dropped without its record being finalized leaves no spool behind.
+    fn drop(&mut self) {
+        self.remove_spool();
+    }
+}
+
+/// What a crash or power loss left of the recordings of calls in progress
+/// (their records stay as they were, without audio).
+fn remove_unfinished_recordings(root: &Path) {
+    let dir = root.join(SPOOL_DIR);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    let left = entries.count();
+    match fs::remove_dir_all(&dir) {
+        Ok(()) if left > 0 => warn!("removed {left} unfinished call recording(s) left by a crash or power loss"),
+        Ok(()) => {}
+        Err(e) => warn!("unfinished call recordings remove failed path={}: {e}", dir.display()),
+    }
+}
+
+/// A call's spool folder.
+#[derive(Debug)]
+struct Spool {
+    dir: PathBuf,
+    /// The calls folder (whose disk is checked).
+    root: PathBuf,
+    /// Bytes spooled so far.
+    bytes: u64,
+    checked: Option<Instant>,
+    /// Recording stopped (a full disk, a failed write): nothing more is spooled.
+    off: bool,
+}
+
+/// One wall-clock track of a call being recorded. What can no longer change
+/// goes to the track's spool file a few seconds at a time ([`ActiveCall::spool`]),
+/// so a call of hours holds only its last seconds in memory.
+#[derive(Debug, Default)]
+struct Track {
+    /// Bytes `[0, flushed)` are in the spool file.
+    flushed: usize,
+    /// Bytes `[flushed, flushed + buf.len())`.
+    buf: Vec<u8>,
+    /// Spool file; None keeps the whole track in memory.
+    path: Option<PathBuf>,
+    file: Option<File>,
+}
+
+impl Track {
+    fn spooled(path: PathBuf) -> Self {
+        Self { path: Some(path), ..Self::default() }
+    }
+
+    fn len(&self) -> usize {
+        self.flushed + self.buf.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// `data` at `start` (silence before it if the track was shorter); a part before
+    /// what is spooled is dropped.
+    fn write_at(&mut self, start: usize, data: &[u8]) {
+        let skip = self.flushed.saturating_sub(start).min(data.len());
+        let (start, data) = (start + skip, &data[skip..]);
+        let end = start + data.len();
+        if self.len() < end {
+            self.buf.resize(end - self.flushed, 0);
+        }
+        self.buf[start - self.flushed..end - self.flushed].copy_from_slice(data);
+    }
+
+    /// Silence `[from, to)` as far as it is still held.
+    fn silence(&mut self, from: usize, to: usize) {
+        let (from, to) = (from.max(self.flushed), to.min(self.len()));
+        if from < to {
+            self.buf[from - self.flushed..to - self.flushed].fill(0);
+        }
+    }
+
+    /// Spool `[flushed, upto)` (silence past what is held). Bytes written; 0 for a
+    /// memory track.
+    fn spool_to(&mut self, upto: usize) -> io::Result<usize> {
+        let Some(path) = &self.path else {
+            return Ok(0);
+        };
+        if upto <= self.flushed {
+            return Ok(0);
+        }
+        if self.file.is_none() {
+            self.file = Some(crate::private_file::create_file(path)?);
+        }
+        let held = upto.min(self.len()) - self.flushed;
+        let Some(f) = self.file.as_mut() else {
+            return Ok(0);
+        };
+        f.write_all(&self.buf[..held])?;
+        let mut gap = upto - self.flushed - held;
+        let zeros = [0u8; 16 * 1024];
+        while gap > 0 {
+            let n = gap.min(zeros.len());
+            f.write_all(&zeros[..n])?;
+            gap -= n;
+        }
+        self.buf.drain(..held);
+        let n = upto - self.flushed;
+        self.flushed = upto;
+        Ok(n)
+    }
+
+    /// Reads `[0, len)` from the start: the spool file, then memory, then silence.
+    fn reader(&self, len: usize) -> io::Result<TrackReader<'_>> {
+        let file = match &self.path {
+            Some(p) if self.flushed > 0 && len > 0 => Some(BufReader::with_capacity(64 * 1024, File::open(p)?)),
+            _ => None,
+        };
+        Ok(TrackReader { file, flushed: self.flushed, buf: &self.buf, pos: 0, len })
+    }
+}
+
+#[cfg(test)]
+impl Track {
+    fn from_vec(buf: Vec<u8>) -> Self {
+        Self { buf, ..Self::default() }
+    }
+
+    /// `pcm` with its first `split` bytes already in the spool file `path`.
+    fn spooled_from(pcm: &[u8], path: PathBuf, split: usize) -> Self {
+        let mut t = Self::spooled(path);
+        t.buf = pcm.to_vec();
+        t.spool_to(split.min(pcm.len()) & !1).unwrap();
+        t
+    }
+
+    /// The whole track as written so far.
+    fn to_vec(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.reader(self.len()).unwrap().read(self.len(), &mut out).unwrap();
+        out
+    }
+}
+
+struct TrackReader<'a> {
+    file: Option<BufReader<File>>,
+    flushed: usize,
+    buf: &'a [u8],
+    pos: usize,
+    len: usize,
+}
+
+impl TrackReader<'_> {
+    /// The next `n` bytes, fewer at the end of the track, into `out` (cleared).
+    fn read(&mut self, n: usize, out: &mut Vec<u8>) -> io::Result<()> {
+        out.clear();
+        let stop = self.pos + n.min(self.len - self.pos);
+        if self.pos < self.flushed.min(stop) {
+            let k = self.flushed.min(stop) - self.pos;
+            out.resize(k, 0);
+            match self.file.as_mut() {
+                Some(f) => f.read_exact(&mut out[..k])?,
+                None => return Err(io::Error::new(io::ErrorKind::NotFound, "spool file missing")),
+            }
+            self.pos += k;
+        }
+        let held = self.flushed + self.buf.len();
+        if self.pos < stop.min(held) {
+            let k = stop.min(held) - self.pos;
+            let s = self.pos - self.flushed;
+            out.extend_from_slice(&self.buf[s..s + k]);
+            self.pos += k;
+        }
+        if self.pos < stop {
+            out.resize(out.len() + stop - self.pos, 0);
+            self.pos = stop;
+        }
+        Ok(())
+    }
+}
+
+/// Bytes a seal reads at a time (rounded to whole frames).
+const SEAL_CHUNK: usize = 256 * 1024;
+
+fn lcm(a: usize, b: usize) -> usize {
+    let (mut x, mut y) = (a.max(1), b.max(1));
+    while y != 0 {
+        (x, y) = (y, x % y);
+    }
+    a.max(1) / x * b.max(1)
+}
+
+/// How much a track gathers before it is spooled (5 s).
+fn spool_step(sample_rate: u32) -> usize {
+    sample_rate as usize * 2 * SPOOL_STEP_MS / 1000
+}
+
+/// Sizes of a sealed recording, in bytes ([`ActiveCall::seal_plan`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SealPlan {
+    sample_rate: u32,
+    /// Caller track.
+    remote: usize,
+    /// AI track as sent (the echo reference) …
+    tts: usize,
+    /// … the room noise played in its pauses …
+    bed: usize,
+    /// … and the two together, as saved.
+    tts_out: usize,
+    /// What of the AI track goes into the listen mix (0: none).
+    mix_tts: usize,
+    /// Listen mix (0: none).
+    mix: usize,
+    /// The press-1 AI part of the caller track, when long enough to keep.
+    ai: Option<(usize, usize)>,
+    echo: bool,
+    duck: bool,
+    save_tts: bool,
+}
+
+/// Where a seal's tracks go.
+#[derive(Default)]
+struct SealSinks<'a> {
+    mix: Option<&'a mut dyn PcmSink>,
+    remote: Option<&'a mut dyn PcmSink>,
+    tts: Option<&'a mut dyn PcmSink>,
+    ai: Option<&'a mut dyn PcmSink>,
+}
+
+trait PcmSink {
+    fn put(&mut self, pcm: &[u8]);
+}
+
+impl PcmSink for Vec<u8> {
+    fn put(&mut self, pcm: &[u8]) {
+        self.extend_from_slice(pcm);
+    }
+}
+
+/// One FLAC file being written by a seal; the first error is kept and ends it.
+struct FlacOut {
+    kind: &'static str,
+    rel: String,
+    tmp: PathBuf,
+    writer: Option<crate::flac::Writer<BufWriter<File>>>,
+    error: Option<io::Error>,
+}
+
+impl PcmSink for FlacOut {
+    fn put(&mut self, pcm: &[u8]) {
+        if let Some(w) = self.writer.as_mut() {
+            if let Err(e) = w.push_s16le(pcm) {
+                self.error = Some(e);
+                self.writer = None;
+            }
+        }
+    }
+}
+
+/// The three tracks read side by side, a chunk at a time, and what a seal makes of them.
+struct Lanes<'a> {
+    remote: TrackReader<'a>,
+    tts: TrackReader<'a>,
+    bed: TrackReader<'a>,
+    /// Raw chunks.
+    r: Vec<u8>,
+    t: Vec<u8>,
+    b: Vec<u8>,
+    /// Caller without the echo; at its level ([`CallerLevel`]); AI track with its
+    /// room noise; listen mix (before its peak limits).
+    s: Vec<u8>,
+    c: Vec<u8>,
+    ai: Vec<u8>,
+    m: Vec<u8>,
+}
+
+impl<'a> Lanes<'a> {
+    fn new(call: &'a ActiveCall, plan: &SealPlan) -> io::Result<Self> {
+        Ok(Self {
+            remote: call.remote_mix.reader(plan.remote)?,
+            tts: call.tts_mix.reader(plan.tts)?,
+            bed: call.bed_mix.reader(plan.bed)?,
+            r: Vec::new(),
+            t: Vec::new(),
+            b: Vec::new(),
+            s: Vec::new(),
+            c: Vec::new(),
+            ai: Vec::new(),
+            m: Vec::new(),
+        })
+    }
+
+    fn rewind(&mut self, call: &'a ActiveCall, plan: &SealPlan) -> io::Result<()> {
+        *self = Self::new(call, plan)?;
+        Ok(())
+    }
+
+    fn read(&mut self, n: usize) -> io::Result<()> {
+        self.remote.read(n, &mut self.r)?;
+        self.tts.read(n, &mut self.t)?;
+        self.bed.read(n, &mut self.b)
+    }
+
+    /// The caller track at its level, for the chunk at `at`.
+    fn caller(&mut self, sup: &mut Suppressor<'_>, at: usize, level: &CallerLevel, x: &mut Vec<f32>) {
+        sup.run(at, &self.r, &mut self.s, x);
+        self.c.clear();
+        for p in self.s.chunks_exact(2) {
+            let v = level.apply(i16::from_le_bytes([p[0], p[1]]));
+            self.c.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+
+    /// The AI track with its room noise (saturating add, as [`mix_s16le_add`]) for
+    /// the chunk `[at, at + chunk)`, as far as the saved track goes.
+    fn ai_track(&mut self, at: usize, chunk: usize, plan: &SealPlan) {
+        self.ai.clear();
+        let n = chunk.min(plan.tts_out.saturating_sub(at));
+        for i in (0..n).step_by(2) {
+            let v = (i32::from(sample_at(&self.t, i)) + i32::from(sample_at(&self.b, i)))
+                .clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            self.ai.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+
+    /// The listen mix before its peak limits for the chunk `[at, at + chunk)`:
+    /// [`build_listen_mix_opts`] window by window (`c` and `ai` already made).
+    fn listen_mix(&mut self, at: usize, chunk: usize, plan: &SealPlan, win: usize) {
+        self.m.clear();
+        let end = plan.mix.min(at + chunk);
+        let mut i = at;
+        while i < end {
+            let e = (i + win).min(plan.mix);
+            let t: &[u8] = if i < plan.mix_tts { &self.ai[i - at..e.min(plan.mix_tts) - at] } else { &[] };
+            let r: &[u8] = if i < plan.remote { &self.c[i - at..e.min(plan.remote) - at] } else { &[] };
+            let o = self.m.len();
+            self.m.resize(o + (e - i), 0);
+            mix_window(r, t, plan.duck, &mut self.m[o..]);
+            i = e;
+        }
+    }
+}
+
+fn sample_at(pcm: &[u8], i: usize) -> i16 {
+    match pcm.get(i..i + 2) {
+        Some(p) => i16::from_le_bytes([p[0], p[1]]),
+        None => 0,
+    }
+}
+
+/// Smallest and largest sample seen.
+#[derive(Debug, Clone, Copy, Default)]
+struct Range16 {
+    lo: i16,
+    hi: i16,
+    any: bool,
+}
+
+impl Range16 {
+    fn add(&mut self, pcm: &[u8]) {
+        for p in pcm.chunks_exact(2) {
+            let v = i16::from_le_bytes([p[0], p[1]]);
+            if !self.any {
+                (self.lo, self.hi, self.any) = (v, v, true);
+            } else {
+                self.lo = self.lo.min(v);
+                self.hi = self.hi.max(v);
+            }
+        }
+    }
+
+    /// Its largest absolute value (as [`peak_limit_down_s16le`] measures it).
+    fn peak(self) -> i32 {
+        if self.any {
+            i32::from(self.lo).abs().max(i32::from(self.hi).abs())
+        } else {
+            0
+        }
+    }
+
+    /// The range after a sample-by-sample step that never reverses order.
+    fn map(self, f: impl Fn(i16) -> i16) -> Range16 {
+        Range16 { lo: f(self.lo), hi: f(self.hi), any: self.any }
+    }
+}
+
+/// [`peak_limit_down_s16le`] to 0.89 of full scale, once the track's peak is known.
+#[derive(Debug, Clone, Copy)]
+struct PeakLimit(Option<f32>);
+
+impl PeakLimit {
+    /// For a track of `len` bytes whose samples span `range`.
+    fn of(range: Range16, len: usize) -> Self {
+        if len < 2 {
+            return Self(None);
+        }
+        let peak = range.peak();
+        if peak < 64 {
+            return Self(None);
+        }
+        let target = 0.89f32.clamp(0.05, 0.99) * i16::MAX as f32;
+        if peak as f32 <= target {
+            return Self(None);
+        }
+        Self(Some(target / peak as f32))
+    }
+
+    fn apply(self, s: i16) -> i16 {
+        match self.0 {
+            Some(g) => (s as f32 * g).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16,
+            None => s,
+        }
+    }
+
+    fn range(self, r: Range16) -> Range16 {
+        r.map(|s| self.apply(s))
+    }
+
+    fn apply_to(self, pcm: &[u8], out: &mut Vec<u8>) {
+        out.clear();
+        for p in pcm.chunks_exact(2) {
+            out.extend_from_slice(&self.apply(i16::from_le_bytes([p[0], p[1]])).to_le_bytes());
+        }
+    }
+}
+
+/// [`normalize_caller_s16le`] once the caller's speech level and peaks are known.
+#[derive(Debug, Clone, Copy)]
+struct CallerLevel {
+    gain: Option<f32>,
+    limit: PeakLimit,
+}
+
+impl CallerLevel {
+    /// `range`: the caller track's samples before it.
+    fn new(gain: Option<f32>, range: Range16) -> Self {
+        let mut level = Self { gain, limit: PeakLimit(None) };
+        if gain.is_some() {
+            // Its own limit (inside normalize) sees the boosted track.
+            let boosted = range.map(|s| level.boost(s));
+            level.limit = PeakLimit::of(boosted, 2);
+        }
+        level
+    }
+
+    fn boost(&self, s: i16) -> i16 {
+        match self.gain {
+            Some(g) => (s as f32 * g).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16,
+            None => s,
+        }
+    }
+
+    fn apply(&self, s: i16) -> i16 {
+        self.limit.apply(self.boost(s))
+    }
+
+    fn range(&self, r: Range16) -> Range16 {
+        r.map(|s| self.apply(s))
+    }
+}
+
+/// Removes the AI's echo from the caller track a chunk at a time ([`EchoPlan`]).
+struct Suppressor<'p> {
+    plan: Option<&'p EchoPlan>,
+    gain: EchoGain,
+    f: usize,
+}
+
+impl<'p> Suppressor<'p> {
+    fn new(plan: Option<&'p EchoPlan>, f: usize) -> Self {
+        Self { plan, gain: EchoGain::default(), f }
+    }
+
+    /// `raw` is the caller track from byte `at` (a whole number of frames, or its end).
+    fn run(&mut self, at: usize, raw: &[u8], out: &mut Vec<u8>, x: &mut Vec<f32>) {
+        out.clear();
+        let fb = self.f * 2;
+        let Some(plan) = self.plan else {
+            out.extend_from_slice(raw);
+            return;
+        };
+        let n = plan.target.len();
+        let mut o = 0;
+        while o < raw.len() {
+            let i = (at + o) / fb;
+            if i < n && o + fb <= raw.len() {
+                frame_f32(&raw[o..o + fb], x);
+                self.gain.frame(plan.target[i], x, out);
+                o += fb;
+            } else {
+                // Past the frames the echo was measured over: unchanged.
+                out.extend_from_slice(&raw[o..]);
+                break;
+            }
         }
     }
 }
@@ -970,100 +1770,156 @@ pub fn suppress_echo_s16le(remote: &[u8], tts: &[u8], sample_rate: u32) -> Vec<u
         .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32)
         .collect();
     let n = rs.len().min(ts.len()) / f;
-    if n < 20 {
+    let er: Vec<f32> = (0..n).map(|i| frame_energy(&rs[i * f..(i + 1) * f])).collect();
+    let et: Vec<f32> = (0..n).map(|i| frame_energy(&ts[i * f..(i + 1) * f])).collect();
+    let Some(plan) = EchoPlan::new(&er, &et) else {
         return remote.to_vec();
-    }
-    let energy = |x: &[f32], i: usize| -> f32 {
-        let s = &x[i * f..(i + 1) * f];
-        s.iter().map(|v| v * v).sum::<f32>() / f as f32
     };
-    let er: Vec<f32> = (0..n).map(|i| energy(&rs, i)).collect();
-    let et: Vec<f32> = (0..n).map(|i| energy(&ts, i)).collect();
-    if et.iter().all(|e| *e < 300.0 * 300.0) {
-        return remote.to_vec(); // no system audio played → nothing to remove
-    }
-
-    // 1) delay (frames) by envelope correlation.
-    let lr: Vec<f32> = er.iter().map(|e| (e + 1e3).ln()).collect();
-    let lt: Vec<f32> = et.iter().map(|e| (e + 1e3).ln()).collect();
-    let corr = |a: &[f32], b: &[f32]| -> f32 {
-        let m = a.len() as f32;
-        let (ma, mb) = (a.iter().sum::<f32>() / m, b.iter().sum::<f32>() / m);
-        let (mut num, mut va, mut vb) = (0f32, 0f32, 0f32);
-        for (x, y) in a.iter().zip(b) {
-            num += (x - ma) * (y - mb);
-            va += (x - ma) * (x - ma);
-            vb += (y - mb) * (y - mb);
-        }
-        if va <= 1e-9 || vb <= 1e-9 {
-            -2.0
-        } else {
-            num / (va.sqrt() * vb.sqrt())
-        }
-    };
-    let mut delay = 20usize;
-    let mut best = -2f32;
-    for k in 0..=40usize.min(n - 1) {
-        let c = corr(&lt[..n - k], &lr[k..]);
-        if c > best {
-            best = c;
-            delay = k;
-        }
-    }
-
-    // 2) echo path gain (median ratio over frames where the delayed reference is loud).
-    let mut ratios: Vec<f32> = (delay..n)
-        .filter(|&i| et[i - delay] > 300.0 * 300.0)
-        .map(|i| er[i] / et[i - delay].max(1.0))
-        .collect();
-    let path_gain = if ratios.len() > 20 {
-        ratios.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        ratios[ratios.len() / 2].clamp(0.05, 4.0)
-    } else {
-        1.0
-    };
-
-    // 3) per-frame gain from expected echo (delayed reference smeared −2..+6 frames).
-    let mut target = vec![1f32; n];
-    for (i, t) in target.iter_mut().enumerate() {
-        let mut ref_e = 0f32;
-        // Delay wanders ±40 ms around the estimate within one call; codec smear
-        // and decay add ~80 ms of tail.
-        for k in -6i64..=10 {
-            let j = i as i64 - delay as i64 - k;
-            if j >= 0 && (j as usize) < n {
-                ref_e = ref_e.max(et[j as usize]);
-            }
-        }
-        let expected = ref_e * path_gain;
-        if expected > 120.0 * 120.0 {
-            let ratio = er[i] / expected.max(1.0);
-            // Real callers are ~15× quieter than the echo, so only treat a frame
-            // as double-talk when it is far above the expected echo.
-            let open = ((ratio - 4.0) / 8.0).clamp(0.0, 1.0);
-            *t = ECHO_FLOOR_GAIN + (1.0 - ECHO_FLOOR_GAIN) * open;
-        }
-    }
     let mut out = Vec::with_capacity(remote.len());
-    let mut cur = 1f32;
-    let mut prev = 1f32;
-    for i in 0..n {
-        cur = if target[i] < cur {
-            target[i]
-        } else {
-            cur + (target[i] - cur) * 0.25
-        };
-        for s in 0..f {
-            let g = prev + (cur - prev) * (s as f32 / f as f32);
-            let v = (rs[i * f + s] * g).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        prev = cur;
+    let mut gain = EchoGain::default();
+    for (i, &t) in plan.target.iter().enumerate() {
+        gain.frame(t, &rs[i * f..(i + 1) * f], &mut out);
     }
     // Tail beyond the reference: unchanged.
     out.extend_from_slice(&remote[(n * f * 2).min(remote.len())..]);
-    tracing::debug!("echo suppress delay_ms={} path_gain={path_gain:.2} env_corr={best:.2}", delay * 10);
+    tracing::debug!(
+        "echo suppress delay_ms={} path_gain={:.2} env_corr={:.2}",
+        plan.delay * 10,
+        plan.path_gain,
+        plan.corr
+    );
     out
+}
+
+/// Mean energy of a 10 ms frame.
+fn frame_energy(s: &[f32]) -> f32 {
+    s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32
+}
+
+/// A frame of s16le as f32 samples (into `x`).
+fn frame_f32(pcm: &[u8], x: &mut Vec<f32>) {
+    x.clear();
+    x.extend(pcm.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32));
+}
+
+/// What [`suppress_echo_s16le`] does to each 10 ms frame of the caller track, from
+/// both tracks' frame energies over the whole call.
+struct EchoPlan {
+    /// Gain each frame is taken to.
+    target: Vec<f32>,
+    delay: usize,
+    path_gain: f32,
+    corr: f32,
+}
+
+impl EchoPlan {
+    /// None: too short, or no system audio played (nothing to remove).
+    fn new(er: &[f32], et: &[f32]) -> Option<Self> {
+        let n = er.len().min(et.len());
+        if n < 20 {
+            return None;
+        }
+        let (er, et) = (&er[..n], &et[..n]);
+        if et.iter().all(|e| *e < 300.0 * 300.0) {
+            return None;
+        }
+
+        // 1) delay (frames) by envelope correlation.
+        let lr: Vec<f32> = er.iter().map(|e| (e + 1e3).ln()).collect();
+        let lt: Vec<f32> = et.iter().map(|e| (e + 1e3).ln()).collect();
+        let corr = |a: &[f32], b: &[f32]| -> f32 {
+            let m = a.len() as f32;
+            let (ma, mb) = (a.iter().sum::<f32>() / m, b.iter().sum::<f32>() / m);
+            let (mut num, mut va, mut vb) = (0f32, 0f32, 0f32);
+            for (x, y) in a.iter().zip(b) {
+                num += (x - ma) * (y - mb);
+                va += (x - ma) * (x - ma);
+                vb += (y - mb) * (y - mb);
+            }
+            if va <= 1e-9 || vb <= 1e-9 {
+                -2.0
+            } else {
+                num / (va.sqrt() * vb.sqrt())
+            }
+        };
+        let mut delay = 20usize;
+        let mut best = -2f32;
+        for k in 0..=40usize.min(n - 1) {
+            let c = corr(&lt[..n - k], &lr[k..]);
+            if c > best {
+                best = c;
+                delay = k;
+            }
+        }
+        drop((lr, lt));
+
+        // 2) echo path gain (median ratio over frames where the delayed reference is loud).
+        let mut ratios: Vec<f32> = (delay..n)
+            .filter(|&i| et[i - delay] > 300.0 * 300.0)
+            .map(|i| er[i] / et[i - delay].max(1.0))
+            .collect();
+        let path_gain = if ratios.len() > 20 {
+            ratios.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            ratios[ratios.len() / 2].clamp(0.05, 4.0)
+        } else {
+            1.0
+        };
+        drop(ratios);
+
+        // 3) per-frame gain from expected echo (delayed reference smeared −2..+6 frames).
+        let mut target = vec![1f32; n];
+        for (i, t) in target.iter_mut().enumerate() {
+            let mut ref_e = 0f32;
+            // Delay wanders ±40 ms around the estimate within one call; codec smear
+            // and decay add ~80 ms of tail.
+            for k in -6i64..=10 {
+                let j = i as i64 - delay as i64 - k;
+                if j >= 0 && (j as usize) < n {
+                    ref_e = ref_e.max(et[j as usize]);
+                }
+            }
+            let expected = ref_e * path_gain;
+            if expected > 120.0 * 120.0 {
+                let ratio = er[i] / expected.max(1.0);
+                // Real callers are ~15× quieter than the echo, so only treat a frame
+                // as double-talk when it is far above the expected echo.
+                let open = ((ratio - 4.0) / 8.0).clamp(0.0, 1.0);
+                *t = ECHO_FLOOR_GAIN + (1.0 - ECHO_FLOOR_GAIN) * open;
+            }
+        }
+        Some(Self { target, delay, path_gain, corr: best })
+    }
+}
+
+/// The echo suppressor's gain from frame to frame: drops at once, recovers over ~40 ms.
+#[derive(Debug, Clone, Copy)]
+struct EchoGain {
+    cur: f32,
+    prev: f32,
+}
+
+impl Default for EchoGain {
+    fn default() -> Self {
+        Self { cur: 1.0, prev: 1.0 }
+    }
+}
+
+impl EchoGain {
+    /// One frame `x` taken toward `target`, appended to `out` as s16le.
+    fn frame(&mut self, target: f32, x: &[f32], out: &mut Vec<u8>) {
+        self.cur = if target < self.cur {
+            target
+        } else {
+            self.cur + (target - self.cur) * 0.25
+        };
+        let f = x.len();
+        for (s, v) in x.iter().enumerate() {
+            let g = self.prev + (self.cur - self.prev) * (s as f32 / f as f32);
+            let v = (v * g).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        self.prev = self.cur;
+    }
 }
 
 /// Echo-only frames are muted outright: the capture floor is digital silence
@@ -1077,21 +1933,15 @@ const ECHO_FLOOR_GAIN: f32 = 0.0;
 /// Gain = target / 80th-percentile speech-frame RMS, clamped to 1–16×.
 pub fn normalize_caller_s16le(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
     let f = ((sample_rate as usize / 50).max(1)) * 2; // 20 ms frames (bytes)
-    let mut speech: Vec<f32> = pcm
+    let speech: Vec<f32> = pcm
         .chunks(f)
         .filter(|c| c.len() == f)
         .map(pcm_rms_s16le)
         .filter(|r| *r >= 40.0)
         .collect();
-    if speech.len() < 10 {
+    let Some(gain) = caller_gain(speech) else {
         return pcm.to_vec();
-    }
-    speech.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let p80 = speech[speech.len() * 8 / 10].max(1.0);
-    let gain = (3200.0 / p80).clamp(1.0, 16.0);
-    if gain < 1.2 {
-        return pcm.to_vec();
-    }
+    };
     let mut out = Vec::with_capacity(pcm.len());
     for c in pcm.chunks_exact(2) {
         let v = (i16::from_le_bytes([c[0], c[1]]) as f32 * gain)
@@ -1101,6 +1951,18 @@ pub fn normalize_caller_s16le(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
     }
     peak_limit_down_s16le(&mut out, 0.89);
     out
+}
+
+/// [`normalize_caller_s16le`]'s gain from the RMS of the caller's 20 ms frames with
+/// speech in them; None leaves the track as it is.
+fn caller_gain(mut speech: Vec<f32>) -> Option<f32> {
+    if speech.len() < 10 {
+        return None;
+    }
+    speech.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let p80 = speech[speech.len() * 8 / 10].max(1.0);
+    let gain = (3200.0 / p80).clamp(1.0, 16.0);
+    (gain >= 1.2).then_some(gain)
 }
 
 /// Saturating add of two s16le streams (in-place into `dst`).
@@ -1286,14 +2148,11 @@ fn pcm_norm_corr_abs(a: &[u8], b: &[u8]) -> f32 {
 
 /// Cut a wall-clock stream back to `pos`: written audio past it is silenced and
 /// the next write lands there.
-fn truncate_stream(buf: &mut [u8], cursor: &mut usize, pos: usize) {
+fn truncate_stream(track: &mut Track, cursor: &mut usize, pos: usize) {
     if *cursor <= pos {
         return;
     }
-    let end = (*cursor).min(buf.len());
-    if pos < end {
-        buf[pos..end].fill(0);
-    }
+    track.silence(pos, *cursor);
     *cursor = pos;
 }
 
@@ -1328,36 +2187,36 @@ pub fn build_listen_mix_opts(remote: &[u8], tts: &[u8], sample_rate: u32, duck: 
         } else {
             &[]
         };
-        let t_rms = if t_slice.len() >= 4 {
-            pcm_rms_s16le(t_slice)
-        } else {
-            0.0
-        };
-        let duck = if duck && t_rms >= 400.0 { 0.12 } else { 1.0 };
-        let span = e - i;
-        let mut off = 0usize;
-        while off + 1 < span {
-            let t = if off + 1 < t_slice.len() {
-                i16::from_le_bytes([t_slice[off], t_slice[off + 1]]) as i32
-            } else {
-                0
-            };
-            let r = if off + 1 < r_slice.len() {
-                i16::from_le_bytes([r_slice[off], r_slice[off + 1]]) as i32
-            } else {
-                0
-            };
-            let mixed = t + ((r as f32) * duck).round() as i32;
-            let v = mixed.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
-            let b = v.to_le_bytes();
-            out[i + off] = b[0];
-            out[i + off + 1] = b[1];
-            off += 2;
-        }
+        mix_window(r_slice, t_slice, duck, &mut out[i..e]);
         i = e;
     }
     peak_limit_down_s16le(&mut out, 0.89);
     out
+}
+
+/// One 20 ms window of the listen mix into `out`: the AI (`tts`) plus the caller,
+/// the caller ducked while the AI is loud (when `duck`).
+fn mix_window(remote: &[u8], tts: &[u8], duck: bool, out: &mut [u8]) {
+    let t_rms = if tts.len() >= 4 { pcm_rms_s16le(tts) } else { 0.0 };
+    let duck = if duck && t_rms >= 400.0 { 0.12 } else { 1.0 };
+    let span = out.len();
+    let mut off = 0usize;
+    while off + 1 < span {
+        let t = if off + 1 < tts.len() {
+            i16::from_le_bytes([tts[off], tts[off + 1]]) as i32
+        } else {
+            0
+        };
+        let r = if off + 1 < remote.len() {
+            i16::from_le_bytes([remote[off], remote[off + 1]]) as i32
+        } else {
+            0
+        };
+        let mixed = t + ((r as f32) * duck).round() as i32;
+        let v = mixed.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        out[off..off + 2].copy_from_slice(&v.to_le_bytes());
+        off += 2;
+    }
 }
 
 pub struct CallStore {
@@ -1380,12 +2239,28 @@ pub struct CallStore {
 
 const LISTEN_CACHE_MAX: usize = 6;
 
-/// A call's recording keeps its first 30 minutes; a longer call (a stall call may
-/// run six hours) goes on without it, and its transcript keeps the whole call.
-/// Every track is held in memory until the call ends (16 kHz: ~58 MB a track, three
-/// of them, more while they are sealed) and the console rebuilds and caches whole
-/// recordings ([`LISTEN_CACHE_MAX`]): hours of them would not fit a small host.
-pub const RECORDING_MAX_SECS: u64 = 30 * 60;
+/// A call is recorded whole: its tracks are spooled to disk as it goes and sealed
+/// a piece at a time, so memory does not grow with its length. This limit only
+/// guards against a session that never ends: twice the longest stall call.
+pub const RECORDING_MAX_SECS: u64 = 12 * 60 * 60;
+/// When the call's spool folder cannot be made, its tracks stay in memory and
+/// only the first 30 minutes are recorded (as before recordings were spooled).
+const RECORDING_MEMORY_MAX_SECS: u64 = 30 * 60;
+/// Recording stops (the call goes on) when the disk holding the calls folder has
+/// less room than this plus what the call has spooled (the seal writes about that
+/// much again before the spool is removed).
+const RECORDING_MIN_FREE: u64 = 512 * 1024 * 1024;
+/// How often a call being recorded checks the disk.
+const DISK_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+/// A track gathers this much that can no longer change before it is spooled.
+const SPOOL_STEP_MS: usize = 5_000;
+/// The `_ai` track (the caller while the AI answered) is only read by the
+/// post-call Whisper pass, which longer calls skip: they are saved without it
+/// (it would repeat most of `_remote`).
+pub const AI_TRACK_MAX_MS: u64 = 5 * 60 * 1000;
+/// Calls folder subfolder for the recordings of calls in progress, one folder a
+/// call. Whatever is in it at start was left by a crash or power loss: removed.
+const SPOOL_DIR: &str = ".recording";
 
 impl CallStore {
     pub fn new(
@@ -1398,6 +2273,7 @@ impl CallStore {
                 warn!("calls dir create {}: {e}", root.display());
             }
         }
+        remove_unfinished_recordings(&root);
         let mut index = load_index(&root).unwrap_or_default();
         // Drop rows created by a work-profile twin of the phone app (empty CID copies of
         // real calls); its audio files age out with retention.
@@ -1672,7 +2548,25 @@ impl CallStore {
         let dir = self.root.join(&date_dir);
         let pcm_path = dir.join(format!("{id}.pcm"));
         let tts_pcm_path = dir.join(format!("{id}_tts.pcm"));
-        let mix_bytes_cap = u64::from(sample_rate) * 2 * RECORDING_MAX_SECS;
+        // Its own folder: a call resumed under the same id never meets the old one's files.
+        let spool_dir = self
+            .root
+            .join(SPOOL_DIR)
+            .join(format!("{id}-{}", &Uuid::new_v4().simple().to_string()[..8]));
+        let spool = match crate::private_file::create_dir_private(&spool_dir) {
+            Ok(()) => Some(Spool { dir: spool_dir, root: self.root.clone(), bytes: 0, checked: None, off: false }),
+            Err(e) => {
+                warn!("call spool folder {}: {e}; recording the first 30 minutes in memory", spool_dir.display());
+                None
+            }
+        };
+        let track = |name: &str| match &spool {
+            Some(s) => Track::spooled(s.dir.join(name)),
+            None => Track::default(),
+        };
+        let (remote_mix, tts_mix, bed_mix) = (track("remote.pcm"), track("tts.pcm"), track("bed.pcm"));
+        let max_secs = if spool.is_some() { RECORDING_MAX_SECS } else { RECORDING_MEMORY_MAX_SECS };
+        let mix_bytes_cap = u64::from(sample_rate) * 2 * max_secs;
         ActiveCall {
             id: id.to_string(),
             started_at: started_at.to_string(),
@@ -1682,16 +2576,16 @@ impl CallStore {
             status: status.to_string(),
             sample_rate,
             date_dir,
-            mix: Vec::new(),
-            tts_mix: Vec::new(),
-            remote_mix: Vec::with_capacity(sample_rate as usize * 2 * 60),
-            ai_remote_pcm: Vec::new(),
+            tts_mix,
+            remote_mix,
+            ai_seg_bytes: 0,
             ai_segment_active: false,
             ai_seg_start: None,
             ai_seg_end: None,
             uplink_bytes: 0,
             tts_bytes: 0,
             mix_bytes_cap,
+            spool,
             events,
             record_tts: self.record_tts,
             tts_outbound_active: false,
@@ -1705,7 +2599,7 @@ impl CallStore {
             remote_write: 0,
             tts_write: 0,
             recent_out: RecentOut::default(),
-            bed_mix: Vec::new(),
+            bed_mix,
             bed_write: 0,
             pcm_path,
             tts_pcm_path,
@@ -1746,55 +2640,28 @@ impl CallStore {
         let fallback_record = call.to_record(Some(ended_at.clone()), None, duration_ms);
 
         // Seal the timeline (echo suppression, normalization, mix, peak limiting)
-        // and write every WAV inside one blocking task so the device WS loop
-        // never stalls on CPU work or tens of MB of disk IO.
+        // and write every track inside one blocking task so the device WS loop
+        // never stalls on CPU work or disk IO.
         let (mut final_record, raw_mix_secs) = match tokio::task::spawn_blocking(move || {
-            call.seal_timeline();
-            let raw_mix_secs = (call.mix.len() as f64 / 2.0) / f64::from(sr.max(1));
-            let mut jobs: Vec<(&'static str, String, Vec<u8>)> = Vec::with_capacity(4);
-            if !call.mix.is_empty() {
-                jobs.push((
-                    "mix",
-                    format!("{}/{}.wav", call.date_dir, call.id),
-                    std::mem::take(&mut call.mix),
-                ));
+            let started = Instant::now();
+            let mut plan = call.seal_plan(call.elapsed_bytes());
+            if duration_ms > AI_TRACK_MAX_MS {
+                plan.ai = None;
             }
-            if call.record_tts && !call.tts_mix.is_empty() {
-                jobs.push((
-                    "tts",
-                    format!("{}/{}_tts.wav", call.date_dir, call.id),
-                    std::mem::take(&mut call.tts_mix),
-                ));
-            }
-            if !call.remote_mix.is_empty() {
-                jobs.push((
-                    "remote",
-                    format!("{}/{}_remote.wav", call.date_dir, call.id),
-                    std::mem::take(&mut call.remote_mix),
-                ));
-            }
-            if call.ai_remote_pcm.len() >= sr as usize {
-                // ≥0.5s of audio at 16k mono
-                jobs.push((
-                    "ai",
-                    format!("{}/{}_ai.wav", call.date_dir, call.id),
-                    std::mem::take(&mut call.ai_remote_pcm),
-                ));
-            }
-            let legacy = [call.pcm_path.clone(), call.tts_pcm_path.clone()];
-            let mut ok = Vec::with_capacity(jobs.len());
-            for (kind, rel, pcm) in jobs {
-                match write_wav(&root.join(&rel), &pcm, sr, 1) {
-                    Ok(()) => {
-                        if kind == "ai" {
-                            info!("ai segment wav id={call_id} bytes={} path={rel}", pcm.len());
-                        }
-                        ok.push((kind, rel));
-                    }
-                    Err(e) => warn!("{kind} wav write failed id={call_id}: {e:#}"),
+            let raw_mix_secs = (plan.mix as f64 / 2.0) / f64::from(sr.max(1));
+            let ok = call.seal_files(&root, &plan);
+            if let Some((a, b)) = plan.ai {
+                if ok.iter().any(|(k, _)| *k == "ai") {
+                    info!("ai segment flac id={call_id} bytes={}", b - a);
                 }
             }
-            for p in legacy {
+            info!(
+                "call recording sealed id={call_id} secs={raw_mix_secs:.1} files={} took_ms={}",
+                ok.len(),
+                started.elapsed().as_millis()
+            );
+            call.remove_spool();
+            for p in [call.pcm_path.clone(), call.tts_pcm_path.clone()] {
                 let _ = fs::remove_file(p);
             }
             let pick = |k: &str| ok.iter().find(|(kind, _)| *kind == k).map(|(_, r)| r.clone());
@@ -2600,12 +3467,19 @@ fn write_index_bytes(root: &Path, data: &[u8]) -> Result<()> {
 }
 
 pub fn wav_from_pcm(pcm: &[u8], sample_rate: u32, channels: u16) -> Vec<u8> {
+    let mut out = Vec::with_capacity(44 + pcm.len());
+    out.extend_from_slice(&wav_header(pcm.len() as u32, sample_rate, channels));
+    out.extend_from_slice(pcm);
+    out
+}
+
+/// The 44-byte header of a 16-bit PCM WAV holding `data_len` bytes.
+pub fn wav_header(data_len: u32, sample_rate: u32, channels: u16) -> [u8; 44] {
     let bits_per_sample: u16 = 16;
     let byte_rate = sample_rate * u32::from(channels) * u32::from(bits_per_sample) / 8;
     let block_align = channels * bits_per_sample / 8;
-    let data_len = pcm.len() as u32;
-    let riff_chunk_size = 36 + data_len;
-    let mut out = Vec::with_capacity(44 + pcm.len());
+    let riff_chunk_size = 36u32.saturating_add(data_len);
+    let mut out = Vec::with_capacity(44);
     out.extend_from_slice(b"RIFF");
     out.extend_from_slice(&riff_chunk_size.to_le_bytes());
     out.extend_from_slice(b"WAVE");
@@ -2619,8 +3493,9 @@ pub fn wav_from_pcm(pcm: &[u8], sample_rate: u32, channels: u16) -> Vec<u8> {
     out.extend_from_slice(&bits_per_sample.to_le_bytes());
     out.extend_from_slice(b"data");
     out.extend_from_slice(&data_len.to_le_bytes());
-    out.extend_from_slice(pcm);
-    out
+    let mut header = [0u8; 44];
+    header.copy_from_slice(&out);
+    header
 }
 
 pub fn parse_wav_pcm(bytes: &[u8]) -> Option<(Vec<u8>, u32, u16)> {
@@ -2665,6 +3540,9 @@ fn write_wav(path: &Path, pcm: &[u8], sample_rate: u32, channels: u16) -> Result
 }
 
 #[cfg(test)]
+mod recording_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
@@ -2697,7 +3575,7 @@ mod tests {
         let _ = fs::remove_dir_all(&top);
     }
 
-    fn test_call() -> ActiveCall {
+    pub(super) fn test_call() -> ActiveCall {
         ActiveCall {
             id: "t".into(),
             started_at: "x".into(),
@@ -2707,16 +3585,16 @@ mod tests {
             status: "active".into(),
             sample_rate: 16000,
             date_dir: "d".into(),
-            mix: Vec::new(),
-            tts_mix: Vec::new(),
-            remote_mix: Vec::new(),
-            ai_remote_pcm: Vec::new(),
+            tts_mix: Track::default(),
+            remote_mix: Track::default(),
+            ai_seg_bytes: 0,
             ai_segment_active: false,
             ai_seg_start: None,
             ai_seg_end: None,
             uplink_bytes: 0,
             tts_bytes: 0,
             mix_bytes_cap: 16000 * 2 * 60,
+            spool: None,
             events: vec![],
             record_tts: true,
             tts_outbound_active: false,
@@ -2730,7 +3608,7 @@ mod tests {
             remote_write: 0,
             tts_write: 0,
             recent_out: RecentOut::default(),
-            bed_mix: Vec::new(),
+            bed_mix: Track::default(),
             bed_write: 0,
             pcm_path: PathBuf::from("/tmp/x.pcm"),
             tts_pcm_path: PathBuf::from("/tmp/x_tts.pcm"),
@@ -2748,6 +3626,36 @@ mod tests {
         }
     }
 
+    /// A sealed recording's tracks (empty: not written).
+    #[derive(Debug, Default, PartialEq)]
+    pub(super) struct Sealed {
+        pub(super) mix: Vec<u8>,
+        pub(super) remote: Vec<u8>,
+        pub(super) tts: Vec<u8>,
+        pub(super) ai: Vec<u8>,
+    }
+
+    /// Seal `call` ending at `end` (bytes of wall clock) into memory.
+    pub(super) fn seal_at(call: &ActiveCall, end: usize) -> Sealed {
+        let plan = call.seal_plan(end);
+        let mut s = Sealed::default();
+        let mut sinks = SealSinks {
+            mix: (plan.mix > 0).then_some(&mut s.mix as &mut dyn PcmSink),
+            remote: (plan.remote > 0).then_some(&mut s.remote as &mut dyn PcmSink),
+            tts: plan.save_tts.then_some(&mut s.tts as &mut dyn PcmSink),
+            ai: plan.ai.is_some().then_some(&mut s.ai as &mut dyn PcmSink),
+        };
+        call.seal_stream(&plan, &mut sinks).unwrap();
+        assert_eq!(s.mix.len(), plan.mix);
+        assert_eq!(s.remote.len(), plan.remote);
+        assert_eq!(s.tts.len(), if plan.save_tts { plan.tts_out } else { 0 });
+        s
+    }
+
+    fn seal_mem(call: &ActiveCall) -> Sealed {
+        seal_at(call, call.elapsed_bytes())
+    }
+
     #[test]
     fn mix_pads_silence_to_wall_clock() {
         let mut call = test_call();
@@ -2755,18 +3663,18 @@ mod tests {
         // One short remote burst near "now".
         let tone = vec![100u8, 0u8, 100u8, 0u8]; // 2 samples
         call.write_uplink(&tone);
-        call.seal_timeline();
+        let s = seal_mem(&call);
         // ~50ms => ~1600 bytes at 16 kHz s16le; allow slack.
         assert!(
-            call.mix.len() >= 1200,
+            s.mix.len() >= 1200,
             "expected silence pad, got {} bytes",
-            call.mix.len()
+            s.mix.len()
         );
-        assert!(call.mix.len() % 2 == 0);
+        assert!(s.mix.len() % 2 == 0);
         assert!(
-            call.remote_mix.len() >= 1200,
+            s.remote.len() >= 1200,
             "remote track must pad too, got {}",
-            call.remote_mix.len()
+            s.remote.len()
         );
     }
 
@@ -2781,18 +3689,18 @@ mod tests {
             tone.extend_from_slice(&s.to_le_bytes());
         }
         call.write_tts(&tone);
-        call.seal_timeline();
+        let s = seal_mem(&call);
         assert_eq!(call.tts_bytes, tone.len() as u64);
         assert!(
-            call.tts_mix.iter().any(|&b| b != 0),
+            s.tts.iter().any(|&b| b != 0),
             "system lane (_tts) must receive write_tts PCM"
         );
         assert!(
-            call.remote_mix.iter().all(|&b| b == 0),
+            s.remote.iter().all(|&b| b == 0),
             "caller remote lane must stay empty for write_tts (僅系統／TRTC)"
         );
         assert!(
-            call.mix.iter().any(|&b| b != 0),
+            s.mix.iter().any(|&b| b != 0),
             "full mix must also include system outbound"
         );
     }
@@ -2807,7 +3715,7 @@ mod tests {
         let tone = tone_s16le(8000, 4000);
         call.write_tts(&tone);
         assert_eq!(call.tts_bytes, tone.len() as u64);
-        assert!(call.tts_mix.iter().any(|&b| b != 0), "the echo reference must be kept");
+        assert!(call.tts_mix.to_vec().iter().any(|&b| b != 0), "the echo reference must be kept");
         assert!(!call.last_tts_tail.is_empty(), "the sidetone tail must be kept");
         assert!(call.uplink_is_echo(&tone_s16le(8000, 960)), "the live echo gate still blocks echo");
         for _ in 1..ECHO_FREE_MIN_FRAMES {
@@ -2824,9 +3732,9 @@ mod tests {
         }
         assert_eq!(free.echo_free, Some(true));
         assert!(free.barge_in_on(), "echo-free barge-in still opens");
-        call.seal_timeline();
-        assert!(call.mix.iter().all(|&b| b == 0), "the saved mix must not hold the system voice");
-        assert!(call.tts_mix.is_empty(), "nothing of the system track is kept after the seal");
+        let s = seal_mem(&call);
+        assert!(s.mix.iter().all(|&b| b == 0), "the saved mix must not hold the system voice");
+        assert!(s.tts.is_empty(), "nothing of the system track is kept after the seal");
     }
 
     #[test]
@@ -2846,23 +3754,23 @@ mod tests {
         // ducks remote while TTS energy is high so the two are not saturating-added.
         call.write_uplink(&loud);
         assert_eq!(call.uplink_bytes, loud.len() as u64);
-        call.seal_timeline();
+        let s = seal_mem(&call);
         assert!(
-            call.remote_mix.iter().any(|&b| b != 0),
+            s.remote.iter().any(|&b| b != 0),
             "remote track must always capture uplink during TTS/hold"
         );
-        let tts_peak = peak_abs_s16le(&call.tts_mix);
-        let mix_peak = peak_abs_s16le(&call.mix);
+        let tts_peak = peak_abs_s16le(&s.tts);
+        let mix_peak = peak_abs_s16le(&s.mix);
         assert!(
             mix_peak <= tts_peak.saturating_add(tts_peak / 5).max(1000),
             "listen mix must not double TTS+echo (mix_peak={mix_peak} tts_peak={tts_peak})"
         );
         call.set_tts_outbound_active(false);
         std::thread::sleep(Duration::from_millis(30));
-        let remote_before = call.remote_mix.clone();
+        let remote_before = call.remote_mix.to_vec();
         call.write_uplink(&loud);
         assert_ne!(
-            call.remote_mix, remote_before,
+            call.remote_mix.to_vec(), remote_before,
             "uplink must still land on remote after TTS ends"
         );
     }
@@ -2875,7 +3783,7 @@ mod tests {
     }
 
     /// Square-ish wave with RMS == `amp`.
-    fn tone_s16le(amp: i16, samples: usize) -> Vec<u8> {
+    pub(super) fn tone_s16le(amp: i16, samples: usize) -> Vec<u8> {
         let mut v = Vec::with_capacity(samples * 2);
         for i in 0..samples {
             let s = if i % 2 == 0 { amp } else { -amp };
@@ -2894,9 +3802,10 @@ mod tests {
         let sr = call.sample_rate as usize;
         let s = (a * sr as f32) as usize * 2;
         let e = (b * sr as f32) as usize * 2;
-        call.tts_mix = vec![0u8; s];
-        call.tts_mix.extend_from_slice(&tone_s16le(amp, (e - s) / 2));
-        call.recent_out = RecentOut { base: 0, buf: call.tts_mix.clone(), write: call.tts_mix.len() };
+        let mut tts = vec![0u8; s];
+        tts.extend_from_slice(&tone_s16le(amp, (e - s) / 2));
+        call.recent_out = RecentOut { base: 0, buf: tts.clone(), write: tts.len() };
+        call.tts_mix = Track::from_vec(tts);
         call
     }
 
@@ -2963,7 +3872,7 @@ mod tests {
         call.write_tts(&tone_s16le(8000, 4_000));
         call.write_tts(&tone_s16le(6000, 4_000));
         let (b, e) = (call.recent_out.base, call.recent_out.end());
-        assert_eq!(call.recent_out.slice(b, e), &call.tts_mix[b..e]);
+        assert_eq!(call.recent_out.slice(b, e), &call.tts_mix.to_vec()[b..e]);
         assert_eq!(call.recent_out.write, call.tts_write);
     }
 
@@ -2989,21 +3898,21 @@ mod tests {
                 .checked_sub(Duration::from_secs(3))
                 .expect("monotonic clock older than test offset");
             call.echo_free = Some(echo_free);
-            call.tts_mix = tone_at(3.0, 1.0, 2.0, 8000); // AI 1.0–2.0 s
-            call.remote_mix = tone_at(3.0, 1.5, 2.5, 300); // caller cuts in at 1.5 s
-            call.bed_mix = tone_at(3.0, 2.0, 3.0, 200); // room noise in the pause
-            call.seal_timeline();
-            call
+            call.tts_mix = Track::from_vec(tone_at(3.0, 1.0, 2.0, 8000)); // AI 1.0–2.0 s
+            call.remote_mix = Track::from_vec(tone_at(3.0, 1.5, 2.5, 300)); // caller cuts in at 1.5 s
+            call.bed_mix = Track::from_vec(tone_at(3.0, 2.0, 3.0, 200)); // room noise in the pause
+            let s = seal_mem(&call);
+            (call, s)
         };
-        let free = build(true);
-        assert!(rms_at(&free.remote_mix, 1.6, 1.9) > 1000.0);
-        assert!(rms_at(&free.tts_mix, 2.6, 2.9) > 150.0);
+        let (free_call, free) = build(true);
+        assert!(rms_at(&free.remote, 1.6, 1.9) > 1000.0);
+        assert!(rms_at(&free.tts, 2.6, 2.9) > 150.0);
         // Not ducked: both voices at once are louder than the AI alone.
-        assert!(rms_at(&free.mix, 1.6, 1.9) > rms_at(&free.tts_mix, 1.6, 1.9) * 1.2);
-        assert_eq!(free.to_record(None, None, 0).echo_free, Some(true));
+        assert!(rms_at(&free.mix, 1.6, 1.9) > rms_at(&free.tts, 1.6, 1.9) * 1.2);
+        assert_eq!(free_call.to_record(None, None, 0).echo_free, Some(true));
         // A phone that returns our audio still gets its echo removed.
-        let echo = build(false);
-        assert!(rms_at(&echo.remote_mix, 1.6, 1.9) < 50.0);
+        let (_, echo) = build(false);
+        assert!(rms_at(&echo.remote, 1.6, 1.9) < 50.0);
     }
 
     #[test]
@@ -3019,9 +3928,9 @@ mod tests {
         call.write_bed(&tone_s16le(200, 16_000));
         // Caller cut in: the phone plays ~200 ms more, the rest never reached them.
         call.drop_unplayed(Duration::from_millis(200), true);
-        assert!(rms_at(&call.tts_mix, 0.5, 1.15) > 7000.0);
-        assert_eq!(rms_at(&call.tts_mix, 1.4, 1.95), 0.0);
-        assert_eq!(rms_at(&call.bed_mix, 1.4, 1.95), 0.0);
+        assert!(rms_at(&call.tts_mix.to_vec(), 0.5, 1.15) > 7000.0);
+        assert_eq!(rms_at(&call.tts_mix.to_vec(), 1.4, 1.95), 0.0);
+        assert_eq!(rms_at(&call.bed_mix.to_vec(), 1.4, 1.95), 0.0);
         // The next audio is placed where the phone left off.
         let at = call.tts_write as f32 / 32_000.0;
         assert!((1.15..1.35).contains(&at), "{at}");
@@ -3029,7 +3938,7 @@ mod tests {
         call.write_bed(&tone_s16le(200, 16_000));
         call.drop_unplayed(Duration::ZERO, false);
         assert!(call.bed_write <= call.tts_write);
-        assert!(rms_at(&call.tts_mix, 0.5, 1.15) > 7000.0);
+        assert!(rms_at(&call.tts_mix.to_vec(), 0.5, 1.15) > 7000.0);
     }
 
     #[test]
@@ -3126,14 +4035,14 @@ mod tests {
         }
         call.write_uplink(&tone);
         call.write_uplink(&tone);
-        call.seal_timeline();
-        let peak = peak_abs_s16le(&call.remote_mix);
+        let s = seal_mem(&call);
+        let peak = peak_abs_s16le(&s.remote);
         assert!(
             peak <= 9000,
             "burst frames must not saturating-add (peak={peak})"
         );
-        let nonzero = call
-            .remote_mix
+        let nonzero = s
+            .remote
             .chunks_exact(2)
             .filter(|c| i16::from_le_bytes([c[0], c[1]]) != 0)
             .count();
@@ -3152,7 +4061,7 @@ mod tests {
             quiet.extend_from_slice(&200i16.to_le_bytes());
         }
         call.write_uplink(&quiet);
-        let peak = peak_abs_s16le(&call.remote_mix);
+        let peak = peak_abs_s16le(&call.remote_mix.to_vec());
         assert!(
             (180..=220).contains(&peak),
             "quiet uplink must stay unity-gain, peak={peak}"

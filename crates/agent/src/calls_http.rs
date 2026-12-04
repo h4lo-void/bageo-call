@@ -455,7 +455,7 @@ async fn list(
     let contacts_by_number = crate::contacts::names_for(&state.contacts, &page.calls);
     Json(json!({
         "ok": true,
-        "note": "Default page player is /listen (system audio + caller, ducked). _remote.wav = caller whole call; _tts.wav = system only; _vm.wav = voicemail slice.",
+        "note": "Default page player is /listen (system audio + caller, ducked). _remote = caller whole call; _tts = system only; _vm.wav = voicemail slice. Newer records are FLAC (.flac), older WAV; ?download=1 always gives WAV.",
         "sort": "started_at_desc",
         "calls": page.calls,
         "total": page.total,
@@ -1231,11 +1231,13 @@ async fn audio(
     let Some(rel) = rec.audio_path.as_deref() else {
         return api_error(StatusCode::NOT_FOUND, "no_audio", "no audio");
     };
-    let resp = stream_wav(&state.store, rel, &headers).await;
+    let resp = stream_audio(&state.store, rel, &headers, query.wants_download()).await;
     attach_download(resp, query.wants_download(), &format!("call-{id}.wav"))
 }
 
-/// Page-listen WAV: ducked mix rebuilt from remote+tts (works for old additive files).
+/// Page-listen audio. A FLAC record's listen mix was made when the call ended, from
+/// the same tracks: served as it is. An older WAV record's is rebuilt from its
+/// caller and AI tracks (works for old additive files).
 async fn audio_listen(
     State(state): State<CallsState>,
     headers: HeaderMap,
@@ -1251,6 +1253,13 @@ async fn audio_listen(
     let Some(rec) = state.store.get(&id).await else {
         return api_error(StatusCode::NOT_FOUND, "not_found", "not found");
     };
+    if is_flac_record(&rec) {
+        let Some(rel) = rec.audio_path.as_deref().or(rec.remote_audio_path.as_deref()).or(rec.tts_audio_path.as_deref()) else {
+            return api_error(StatusCode::NOT_FOUND, "no_audio", "no listen audio");
+        };
+        let resp = stream_audio(&state.store, rel, &headers, query.wants_download()).await;
+        return attach_download(resp, query.wants_download(), &format!("call-{id}.wav"));
+    }
     let store = state.store.clone();
     let built = tokio::task::spawn_blocking(move || store.listen_wav_cached(&rec))
         .await
@@ -1330,7 +1339,7 @@ async fn audio_tts(
     let Some(rel) = rec.tts_audio_path.as_deref() else {
         return api_error(StatusCode::NOT_FOUND, "no_audio", "no tts audio");
     };
-    let resp = stream_wav(&state.store, rel, &headers).await;
+    let resp = stream_audio(&state.store, rel, &headers, query.wants_download()).await;
     attach_download(resp, query.wants_download(), &format!("call-{id}-ai.wav"))
 }
 
@@ -1353,7 +1362,7 @@ async fn audio_vm(
     let Some(rel) = rec.voicemail_path.as_deref() else {
         return api_error(StatusCode::NOT_FOUND, "no_audio", "no voicemail");
     };
-    let resp = stream_wav(&state.store, rel, &headers).await;
+    let resp = stream_audio(&state.store, rel, &headers, query.wants_download()).await;
     attach_download(resp, query.wants_download(), &format!("call-{id}-voicemail.wav"))
 }
 
@@ -1373,8 +1382,13 @@ async fn audio_remote(
     let Some(rec) = state.store.get(&id).await else {
         return api_error(StatusCode::NOT_FOUND, "not_found", "not found");
     };
-    if rec.remote_audio_path.is_none() {
+    let Some(rel) = rec.remote_audio_path.clone() else {
         return api_error(StatusCode::NOT_FOUND, "no_audio", "no remote audio");
+    };
+    // A FLAC record's caller track was cleaned when the call ended.
+    if is_flac_record(&rec) {
+        let resp = stream_audio(&state.store, &rel, &headers, query.wants_download()).await;
+        return attach_download(resp, query.wants_download(), &format!("call-{id}-caller.wav"));
     }
     // Echo-cleaned (old recordings still hold raw inject echo on disk).
     let store = state.store.clone();
@@ -3747,41 +3761,136 @@ async fn appointment_decision(
     )
 }
 
-async fn stream_wav(store: &CallStore, rel: &str, headers: &HeaderMap) -> Response {
-    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+/// A record made since streamed recording: its tracks are FLAC, each sealed when
+/// the call ended (nothing to rebuild or clean again).
+fn is_flac_record(rec: &crate::calls::CallRecord) -> bool {
+    [rec.audio_path.as_deref(), rec.remote_audio_path.as_deref(), rec.tts_audio_path.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|p| p.ends_with(".flac"))
+}
+
+/// Bytes a recording is sent in.
+const AUDIO_CHUNK: usize = 64 * 1024;
+
+/// A recording file streamed from disk, with `Accept-Ranges` / 206 support so
+/// browsers can seek (Safari/iOS require it); memory holds one piece at a time,
+/// however long the call. A FLAC recording asked for as a download is sent as
+/// WAV (the console saves downloads as `.wav`), decoded as it goes.
+async fn stream_audio(store: &CallStore, rel: &str, headers: &HeaderMap, download: bool) -> Response {
+    use tokio::io::AsyncSeekExt;
     let Some(path) = store.audio_abs(rel) else {
         return api_error(StatusCode::NOT_FOUND, "no_audio", "file missing");
     };
     let open_failed = || api_error(StatusCode::NOT_FOUND, "open_failed", "open failed");
+    let flac = rel.ends_with(".flac");
+    if flac && download {
+        return flac_as_wav(path).await.unwrap_or_else(open_failed);
+    }
     let Ok(meta) = tokio::fs::metadata(&path).await else {
         return open_failed();
     };
     let len = meta.len();
-    // Range request: read only the requested slice (seeking a 50 MB call no
-    // longer downloads the whole file again).
-    if let Some((s, e)) = parse_range(headers, len) {
-        let Ok(mut f) = tokio::fs::File::open(&path).await else {
-            return open_failed();
-        };
-        let mut buf = vec![0u8; (e - s + 1) as usize];
-        if f.seek(std::io::SeekFrom::Start(s)).await.is_err() || f.read_exact(&mut buf).await.is_err()
-        {
-            return open_failed();
+    let base = Response::builder()
+        .header(header::CONTENT_TYPE, if flac { "audio/flac" } else { "audio/wav" })
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, "private, max-age=300");
+    // Range request: send only the requested slice (seeking a long call does not
+    // download the whole file again).
+    let (status, start, count, base) = match parse_range(headers, len) {
+        Some((s, e)) => (
+            StatusCode::PARTIAL_CONTENT,
+            s,
+            e - s + 1,
+            base.header(header::CONTENT_RANGE, format!("bytes {s}-{e}/{len}")),
+        ),
+        None if headers.contains_key(header::RANGE) && len > 0 => {
+            return base
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                .body(Body::empty())
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
-        return Response::builder()
-            .status(StatusCode::PARTIAL_CONTENT)
-            .header(header::CONTENT_TYPE, "audio/wav")
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CACHE_CONTROL, "private, max-age=300")
-            .header(header::CONTENT_RANGE, format!("bytes {s}-{e}/{len}"))
-            .header(header::CONTENT_LENGTH, buf.len().to_string())
-            .body(Body::from(buf))
-            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        None => (StatusCode::OK, 0, len, base),
+    };
+    let Ok(mut f) = tokio::fs::File::open(&path).await else {
+        return open_failed();
+    };
+    if start > 0 && f.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        return open_failed();
     }
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => ranged_response(headers, bytes::Bytes::from(bytes)),
-        Err(_) => open_failed(),
-    }
+    base.status(status)
+        .header(header::CONTENT_LENGTH, count.to_string())
+        .body(Body::from_stream(file_pieces(f, count)))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// `count` bytes of `f` from where it stands, a piece at a time.
+fn file_pieces(
+    f: tokio::fs::File,
+    count: u64,
+) -> impl futures_util::Stream<Item = std::io::Result<bytes::Bytes>> + Send + 'static {
+    use tokio::io::AsyncReadExt;
+    futures_util::stream::unfold((f, count), |(mut f, left)| async move {
+        if left == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; (left as usize).min(AUDIO_CHUNK)];
+        match f.read(&mut buf).await {
+            Ok(0) => Some((
+                Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "recording shorter than it was")),
+                (f, 0),
+            )),
+            Ok(n) => {
+                buf.truncate(n);
+                Some((Ok(bytes::Bytes::from(buf)), (f, left - n as u64)))
+            }
+            Err(e) => Some((Err(e), (f, 0))),
+        }
+    })
+}
+
+/// A FLAC recording as a WAV file, decoded a frame at a time on a blocking thread.
+async fn flac_as_wav(path: std::path::PathBuf) -> Option<Response> {
+    let mut reader = tokio::task::spawn_blocking(move || {
+        let f = std::fs::File::open(&path).ok()?;
+        crate::flac::Reader::new(std::io::BufReader::with_capacity(AUDIO_CHUNK, f)).ok()
+    })
+    .await
+    .ok()??;
+    let info = reader.info();
+    let data_len = info.samples.checked_mul(2).filter(|n| *n <= u64::from(u32::MAX) - 36)?;
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<bytes::Bytes>>(4);
+    tokio::task::spawn_blocking(move || {
+        let mut out = Vec::with_capacity(AUDIO_CHUNK + 16 * 1024);
+        out.extend_from_slice(&crate::calls::wav_header(data_len as u32, info.sample_rate, 1));
+        let mut pcm = 0u64;
+        loop {
+            let before = out.len();
+            match reader.next_frame(&mut out) {
+                Ok(true) => pcm += (out.len() - before) as u64,
+                Ok(false) => break,
+                Err(e) => {
+                    let _ = tx.blocking_send(Err(std::io::Error::other(e.to_string())));
+                    return;
+                }
+            }
+            if out.len() >= AUDIO_CHUNK && tx.blocking_send(Ok(bytes::Bytes::from(std::mem::take(&mut out)))).is_err() {
+                return;
+            }
+        }
+        // As long as the header said, whatever the file held.
+        out.resize(out.len() + data_len.saturating_sub(pcm) as usize, 0);
+        let _ = tx.blocking_send(Ok(bytes::Bytes::from(out)));
+    });
+    let body = Body::from_stream(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|x| (x, rx)) }));
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "audio/wav")
+        .header(header::CONTENT_LENGTH, (44 + data_len).to_string())
+        .header(header::CACHE_CONTROL, "private, max-age=300")
+        .body(body)
+        .ok()
 }
 
 /// Public auth status endpoint so the web console knows whether a password is
@@ -6295,6 +6404,94 @@ pub(crate) mod tests {
         assert!(!again["lines"].as_array().unwrap().iter().any(|l| l["i"] == 1), "{again}");
     }
 
+
+    #[tokio::test]
+    async fn flac_recordings_seek_by_range_and_download_as_wav() {
+        let root = std::env::temp_dir().join(format!("bageo-flac-http-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let mut c = state.store.start("pixel-test-1", "0900000111", 16000, "active").await.unwrap();
+        let tone: Vec<u8> = (0..48_000i32).flat_map(|i| (((i * 91) % 4000 - 2000) as i16).to_le_bytes()).collect();
+        c.write_uplink(&tone);
+        let r = state.store.finalize(c, "ended").await;
+        let rel = r.audio_path.clone().unwrap();
+        assert!(rel.ends_with(".flac"), "{rel}");
+        let file = std::fs::read(state.store.audio_abs(&rel).unwrap()).unwrap();
+        let len = file.len();
+        let get = |path: &str, range: Option<&str>| {
+            let mut req = client.get(format!("{base}/api/audio/{}{path}", r.id));
+            if let Some(v) = range {
+                req = req.header(header::RANGE, v);
+            }
+            req.send()
+        };
+        let head = |resp: &reqwest::Response, h: header::HeaderName| {
+            resp.headers().get(h).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string()
+        };
+        for path in ["", "/listen", "/remote"] {
+            let resp = get(path, None).await.unwrap();
+            assert_eq!(resp.status().as_u16(), 200, "{path}");
+            assert_eq!(head(&resp, header::CONTENT_TYPE), "audio/flac", "{path}");
+            assert_eq!(head(&resp, header::ACCEPT_RANGES), "bytes", "{path}");
+            assert!(crate::flac::is_flac(&resp.bytes().await.unwrap()), "{path}");
+        }
+        // Safari's first probe, a seek, the last bytes, past the end.
+        let resp = get("/listen", Some("bytes=0-1")).await.unwrap();
+        assert_eq!(resp.status().as_u16(), 206);
+        assert_eq!(head(&resp, header::CONTENT_RANGE), format!("bytes 0-1/{len}"));
+        assert_eq!(&resp.bytes().await.unwrap()[..], b"fL");
+        let (s, e) = (len / 3, len / 2);
+        let resp = get("/listen", Some(&format!("bytes={s}-{e}"))).await.unwrap();
+        assert_eq!(resp.status().as_u16(), 206);
+        assert_eq!(head(&resp, header::CONTENT_LENGTH), (e - s + 1).to_string());
+        assert_eq!(&resp.bytes().await.unwrap()[..], &file[s..=e]);
+        let resp = get("/listen", Some("bytes=-10")).await.unwrap();
+        assert_eq!(&resp.bytes().await.unwrap()[..], &file[len - 10..]);
+        let resp = get("/listen", Some(&format!("bytes={len}-"))).await.unwrap();
+        assert_eq!(resp.status().as_u16(), 416);
+        // A download is a WAV file with the same samples.
+        let resp = get("/listen?download=1", None).await.unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(head(&resp, header::CONTENT_TYPE), "audio/wav");
+        assert_eq!(head(&resp, header::CONTENT_DISPOSITION), format!("attachment; filename=\"call-{}.wav\"", r.id));
+        let wav = resp.bytes().await.unwrap();
+        let (pcm, sr, ch) = crate::calls::parse_wav_pcm(&wav).unwrap();
+        assert_eq!((sr, ch), (16000, 1));
+        assert_eq!(pcm, crate::flac::decode(&file).unwrap().0);
+
+        // An older WAV record plays and downloads as before.
+        let day = "2026-01-02";
+        let dir = state.store.root().join(day);
+        std::fs::create_dir_all(&dir).unwrap();
+        let caller: Vec<u8> = (0..16_000i32).flat_map(|i| (((i * 13) % 600 - 300) as i16).to_le_bytes()).collect();
+        let ai: Vec<u8> = (0..16_000i32).flat_map(|i| (((i * 7) % 9000 - 4500) as i16).to_le_bytes()).collect();
+        let old_mix = crate::calls::wav_from_pcm(&caller, 16000, 1);
+        std::fs::write(dir.join("old-1.wav"), &old_mix).unwrap();
+        std::fs::write(dir.join("old-1_remote.wav"), crate::calls::wav_from_pcm(&caller, 16000, 1)).unwrap();
+        std::fs::write(dir.join("old-1_tts.wav"), crate::calls::wav_from_pcm(&ai, 16000, 1)).unwrap();
+        let old: crate::calls::CallRecord = serde_json::from_value(json!({
+            "id": "old-1", "started_at": "2026-01-02T03:04:05Z", "ended_at": "2026-01-02T03:04:06Z",
+            "serial": "pixel-test-1", "caller_id": "0900000999", "duration_ms": 1000, "status": "ended",
+            "audio_path": format!("{day}/old-1.wav"), "tts_audio_path": format!("{day}/old-1_tts.wav"),
+            "remote_audio_path": format!("{day}/old-1_remote.wav"),
+            "uplink_bytes": 32000, "tts_bytes": 32000, "sample_rate": 16000, "events": []
+        }))
+        .unwrap();
+        assert_eq!(state.store.merge_records(vec![old.clone()]).await, 1);
+        let old_get = |path: &str| client.get(format!("{base}/api/audio/old-1{path}")).send();
+        let resp = old_get("/listen").await.unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(head(&resp, header::CONTENT_TYPE), "audio/wav");
+        assert_eq!(resp.bytes().await.unwrap().to_vec(), state.store.listen_wav(&old).unwrap());
+        let resp = client.get(format!("{base}/api/audio/old-1")).header(header::RANGE, "bytes=44-47").send().await.unwrap();
+        assert_eq!(resp.status().as_u16(), 206);
+        assert_eq!(&resp.bytes().await.unwrap()[..], &old_mix[44..48]);
+        let resp = old_get("?download=1").await.unwrap();
+        assert_eq!(resp.bytes().await.unwrap().to_vec(), old_mix, "an old WAV downloads as it is");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[tokio::test]
     async fn delete_single_call_and_clear_finished_calls_preserve_live_and_clean_files() {

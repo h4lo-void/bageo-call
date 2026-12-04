@@ -321,8 +321,9 @@ its entry in the web console's dictionary.
 data/calls/
   config/settings.json              what the web console saved (keys in plain text)
   index.json                        the call list
-  2026-11-14/<call id>*.wav         recordings: mixed, caller only, AI only
+  2026-11-14/<call id>*.flac        recordings: mixed, caller only, AI only (older calls: .wav)
   2026-11-14/<call id>_notes.json   summary, transcript, translations, calendar suggestion
+  .recording/                       calls being recorded (removed at start if left by a crash)
   contacts.json                     your contacts
   tasks/index.json, tasks/<id>.json the to-do items (appointments)
   errands.json                      AI errands, the newest 500
@@ -333,9 +334,19 @@ data/calls/
   voice_preview/                    cached voice samples and announcements
 ```
 
-Plain JSON and WAV files, no database. Every write goes to a temporary file
-first and is then renamed over the old one. An unreadable `errands.json` or
+Plain JSON and audio files (FLAC, lossless; WAV for older calls and
+voicemail), no database. Every write goes to a temporary file first and is
+then renamed over the old one. An unreadable `errands.json` or
 `phone_sims.json` is moved aside rather than overwritten.
+
+A call is recorded whole, however long: while it goes on, each track (caller,
+AI, room noise) is written to its own file under `.recording/` a few seconds
+at a time and memory holds only its last seconds. When the call ends the
+tracks are read back a piece at a time — the AI's echo removed from the caller
+track, the caller brought to a comfortable level, the listen mix made, peaks
+kept under −1 dBFS — and written as FLAC; then `.recording/<call>` is removed.
+Recording stops (the call goes on) when the disk has less than 512 MiB free
+beyond what the call has spooled, or after 12 hours.
 
 **Try it:** use **Settings → Backup & restore** in the console (with optional
 password encryption), or copy the `data/calls` folder. Keep any copy private:
