@@ -571,7 +571,7 @@ mod tests {
     fn taiwan_everyday_words_keep_their_form() {
         for s in [
             "我是台灣人，住在台北",
-            "他在台中工作，周末回台南",
+            "他在台中工作，週末回台南",
             "台東的風景很美",
             "台積電的股價今天上漲",
             "請用台幣付款",
