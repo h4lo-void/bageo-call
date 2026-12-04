@@ -77,7 +77,7 @@
     "tc_confirm_failed": "No se pudo confirmar",
     "tc_ignore_failed": "No se pudo ignorar",
     "f_callback_waiting": "La devolución de llamada está programada, pero la conexión de control del teléfono está desconectada. Comprueba que el teléfono esté conectado al agente y vuelve a confirmar.",
-    "f_callback_whitelist": "No se puede devolver la llamada a ese número: no está en la lista permitida, o es del extranjero, de emergencia, corto o de tarificación especial. Añádelo en Ajustes (uno del extranjero, completo con + y el prefijo del país) y vuelve a confirmar.",
+    "f_callback_whitelist": "Ese número no está en la lista permitida o no se puede marcar: añádelo en Ajustes (con + y el prefijo del país si es del extranjero) y vuelve a confirmar.",
     "f_callback_no_number": "No hay número para devolver la llamada: la tarea no tiene contacto y el número de quien llamó está vacío.",
     "f_callback_send_failed": "No se pudo enviar la devolución de llamada",
     "f_email_no_address": "Esta tarea envía un correo, pero no tiene dirección de respuesta. Añade el contacto a partir de la transcripción o ignora la tarea.",

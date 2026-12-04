@@ -1154,41 +1154,35 @@ impl ContactStore {
     }
 
     /// Whether `number` belongs to a contact the owner trusts: not on the Stall
-    /// list or the Blacklist, and some entry for it on another list (an
-    /// ordinary contact or the Whitelist), whether or not its name can be shown
-    /// ([`review_label`] is None for a name of only brackets or quotes).
+    /// list or the Blacklist, and the very number held by an entry on another
+    /// list (an ordinary contact or the Whitelist, [`Book::find_exact_all`]),
+    /// whether or not its name can be shown ([`review_label`] is None for a
+    /// name of only brackets or quotes). A number only like it is not.
     pub fn is_trusted_contact(&self, number: &str, region: Option<&str>) -> bool {
-        if is_prefix(number) || self.is_force_stall(number, region).is_some() || self.blacklisted(number, region).is_some() {
-            return false;
-        }
-        let call_region = region
-            .map(str::trim)
-            .filter(|r| !r.is_empty())
-            .map(|r| r.to_ascii_lowercase());
-        let effective_region = call_region.clone().or_else(|| (self.region)());
-        let Some(key) = num_key(number, effective_region.as_deref()) else {
-            return false;
-        };
-        self.with_book(|b| {
-            b.find_all_matches(&key, call_region.as_deref())
-                .into_iter()
-                .any(|i| !matches!(b.contacts[i].kind.as_str(), "blacklist" | "stall"))
-        })
+        self.trusted_entry(number, region).is_some()
     }
 
     /// [`review_label`] for this store: the label of the saved contact (or
-    /// Whitelist entry) the number belongs to; None when it is unknown, on the
-    /// Blacklist or the Stall list (any entry for the number on the Stall list
-    /// is enough).
+    /// Whitelist entry) that has this very number; None when it is unknown,
+    /// only like a saved one, on the Blacklist or the Stall list (any entry for
+    /// the number on the Stall list is enough).
     pub fn review_label(&self, number: &str, region: Option<&str>) -> Option<String> {
-        if self.is_force_stall(number, region).is_some() || self.blacklisted(number, region).is_some() {
-            return None;
-        }
-        let c = self.lookup(number, region)?;
-        if c.kind == "blacklist" || c.kind == "stall" {
-            return None;
-        }
+        let c = self.trusted_entry(number, region)?;
         review_text(&c.name, &c.note)
+    }
+
+    /// The contact or Whitelist entry with this very number, when it is on
+    /// neither the Stall list nor the Blacklist (both still read loosely).
+    fn trusted_entry(&self, number: &str, region: Option<&str>) -> Option<Contact> {
+        if is_prefix(number) || self.is_force_stall(number, region).is_some() || self.blacklisted(number, region).is_some() {
+            return None;
+        }
+        self.exact_matches(number, region, |b, found| {
+            found
+                .into_iter()
+                .find(|&i| !matches!(b.contacts[i].kind.as_str(), "blacklist" | "stall"))
+                .map(|i| b.contacts[i].clone())
+        })
     }
 
     /// How many contacts are on the Blacklist.
@@ -3967,6 +3961,56 @@ mod tests {
         assert!(s.lookup_exact("+12025550143", TW).is_none());
         assert_eq!(s.lookup_exact("+12025550143", Some("us")).map(|c| c.id), Some(amy.id.clone()));
         assert_eq!(s.lookup_exact("(202) 555-0143", Some("us")).map(|c| c.id), Some(amy.id));
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    /// Being let off the sales / scam review goes to a contact's very number
+    /// only: a caller ID only like a saved one (the same last ten digits, the
+    /// same digits after a leading 0) is reviewed like a stranger.
+    #[tokio::test]
+    async fn only_the_very_number_is_let_off_the_review() {
+        let s = temp_store();
+        s.add(&draft("Amy", &["202-555-0143"], "")).await.unwrap();
+        s.add(&draft("María", &["0912-000-000"], "")).await.unwrap();
+        let mut w = draft("山田", &["+81 3 1234 5678"], "");
+        w.kind = "whitelist".into();
+        s.add(&w).await.unwrap();
+        s.add(&draft("Мария", &["+7 912 345 6789"], "")).await.unwrap();
+        s.add(&draft("أحمد", &["+971 50 123 4567"], "")).await.unwrap();
+        s.add(&draft("สมชาย", &["+66 81 234 5678"], "")).await.unwrap();
+        let us = Some("us");
+        for (caller, region, name) in [
+            ("+12025550143", us, "Amy"),
+            ("(202) 555-0143", us, "Amy"),
+            ("0912000000", TW, "María"),
+            ("+886 912 000 000", TW, "María"),
+            ("886912000000", TW, "María"),
+            ("０９１２－０００－０００", TW, "María"),
+            ("＋８８６ ９１２ ０００ ０００", TW, "María"),
+            ("+886 0912 000 000", TW, "María"),
+            ("+81312345678", TW, "山田"),
+            ("0081 3 1234 5678", TW, "山田"),
+            ("+7 912 345-67-89", TW, "Мария"),
+            ("+971501234567", TW, "أحمد"),
+            ("+66812345678", TW, "สมชาย"),
+        ] {
+            assert!(s.is_trusted_contact(caller, region), "{caller}");
+            assert_eq!(s.review_label(caller, region).as_deref(), Some(name), "{caller}");
+        }
+        // Only like a saved number: still named by `lookup`, but reviewed.
+        for (caller, region) in [
+            ("+44 20 2555 0143", TW),
+            ("+12025550143", TW),
+            ("00 91 2000000", TW),
+            ("1912000000", us),
+            ("+86912000000", TW),
+            ("+82 3 1234 5678", TW),
+            ("+380 912 345 6789", TW),
+        ] {
+            assert!(!s.is_trusted_contact(caller, region), "{caller}");
+            assert!(s.review_label(caller, region).is_none(), "{caller}");
+        }
+        assert!(s.lookup("+44 20 2555 0143", TW).is_some(), "the near match still names the caller");
         let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
     }
 

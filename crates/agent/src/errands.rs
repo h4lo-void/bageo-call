@@ -3879,7 +3879,7 @@ async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, boo
         return (env.store.get(id), false);
     }
     // The checked E.164 number: what the owner wrote may not dial as it is.
-    let code = appointments::place_errand_call(env.control, id, &pick.e164, &pick.serial, pick.sub_id, script).await;
+    let code = appointments::place_errand_call(env.control, id, &pick.e164, &pick.serial, pick.sub_id, placed.abroad_ok, script).await;
     info!(errand = id, serial = pick.serial.as_str(), sub_id = ?pick.sub_id, code = code.as_str(), "errand dial");
     let sent = code == "dialing";
     let wanted = env.store.call_allowed(id);
@@ -5343,7 +5343,7 @@ mod tests {
         assert_eq!(gone.result.unwrap().outcome, "failed");
         // Behind an earlier call to the same number: up to 25 minutes, not 10.
         let free = vec![phone("pixel-errand-3", &[(1, "tw")])];
-        let ahead = appointments::place_errand_call(&rig.control, "e-ahead-3", "+886223456723", "pixel-errand-3", Some(1), "S".into()).await;
+        let ahead = appointments::place_errand_call(&rig.control, "e-ahead-3", "+886223456723", "pixel-errand-3", Some(1), false, "S".into()).await;
         assert_eq!(ahead, "dialing");
         assert!(next_json(&mut ph, Duration::from_secs(2)).await.is_some());
         let behind = create(&rig.env(free.clone()), &json!({"number": "02-2345-6723", "task": "改時間"})).await.unwrap();
@@ -6015,7 +6015,7 @@ mod tests {
         sweep(&env).await;
         // Even a second dial of it (an errand seen waiting again, a racing
         // sweep): no second place_call while its call is out.
-        assert_eq!(appointments::place_errand_call(&rig.control, &e.id, "+886223456708", "pixel-errand-8", Some(1), "S".into()).await, "dialing");
+        assert_eq!(appointments::place_errand_call(&rig.control, &e.id, "+886223456708", "pixel-errand-8", Some(1), false, "S".into()).await, "dialing");
         rig.store.update(&e.id, |e| e.status = QUEUED.into());
         dial(&env, &e.id, &pick_phone(&phones, "0223456708", "", "tw").unwrap()).await;
         sweep(&env).await;

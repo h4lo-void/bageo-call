@@ -171,15 +171,20 @@ async fn fulfill_builtin(
         let mut waiting_for_control = control.is_none();
         if let Some(ctrl) = control {
             let number = callback_number(task.reply_contact.as_deref(), &task.caller_id);
+            let checked = if number.is_empty() {
+                None
+            } else {
+                Some(callback_check(
+                    &number,
+                    &rt.callback_whitelist,
+                    ctrl.callback_region(task_id, &task.serial).await.as_deref(),
+                ))
+            };
             if number.is_empty() {
                 warn!(task_id, "fulfill: callback number missing");
                 errors.push(texts().f_callback_no_number.to_string());
                 phone_callback_pending = false;
-            } else if let Err(why) = callback_check(
-                &number,
-                &rt.callback_whitelist,
-                ctrl.callback_region(task_id, &task.serial).await.as_deref(),
-            ) {
+            } else if let Some(Err(why)) = &checked {
                 warn!(
                     task_id,
                     whitelist_len = rt.callback_whitelist.len(),
@@ -189,6 +194,8 @@ async fn fulfill_builtin(
                 errors.push(texts().f_callback_whitelist.to_string());
                 phone_callback_pending = false;
             } else {
+                // Dialled again after an incoming call holds it: abroad only as now.
+                let abroad_ok = matches!(checked, Some(Ok(ref ok)) if ok.abroad_ok);
                 match ctrl
                     .try_dispatch_phone_callback(
                         task_id,
@@ -217,6 +224,7 @@ async fn fulfill_builtin(
                                 script,
                                 spoken,
                                 &s.call_id,
+                                abroad_ok,
                             );
                         }
                         // Clear prior waiting hint once dial command is on the wire.

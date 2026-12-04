@@ -324,15 +324,15 @@ mod tests {
     /// `n_fit_` texts about a phone's call audio; change a value on purpose
     /// and update the line here in the same commit.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "947619075060f1af8c8a8495b680c5f019f4d9ba34708772fbbed26bf8291edf", 161),
-        ("zh-TW", "2bccc8e5d0c9f8593468dc647dc8dbaba84c1ce619f77c1c99a986ffa39413c4", 161),
-        ("zh-CN", "0a7dd36c2d845b4fd0c01c4a24c22f7a3c06e3a3a28679e59c48ec963f8c9406", 161),
-        ("ja", "4b7c13015bdaafd3d902982efacae3dc3227c4b7c5f2b686d95f2db46856ba8d", 161),
-        ("ko", "0845d3f8871abf4595dad3f7ea6db3fba7c1fe6e7039e355919d9a6df74bc20b", 161),
-        ("es", "fffc283ca85eba1358ade7dd51cf80a58c637bb67e68a1e661746d4ced55b187", 161),
-        ("fr", "a2de8ad3677a6e1dbd6c468b3a9541c492c4066c75953ce8317b4591965fd4be", 161),
-        ("de", "302b3dd88a7e4b047a1fcc7a615f03e3dbd9286e0c1a750f3ff1de11a7b0df65", 161),
-        ("pt", "b0288c4349a6b38a76a15fa0909856092bc91ac11dbe1f17db7ec1b7a897ebf8", 161),
+        ("en", "6ee3f13336bd4a0d3dd32f78109eadf82d7b45f8859e24e7858da540e8cb5c75", 161),
+        ("zh-TW", "1113d3d37b005f7fad0551a57dbd8bc750e902389cbe399e4f57fb0cb5b0b2e2", 161),
+        ("zh-CN", "2794bc93da587e73af13051d603ff41d4bf1989cdbf8a10ec5851d91b9b40936", 161),
+        ("ja", "39badfe43c76d347dae92552d8125095d339a1200e89d8fa50ae56f66583c304", 161),
+        ("ko", "149c87f12c1bcf3a18a89832b19b9b112fb4e4d5385ea73f4fc9e1a6b385b36a", 161),
+        ("es", "07fe6d264c35824bc303448c784c077a87f3556c0ba3f56ff06f3f7ca42350ef", 161),
+        ("fr", "82717d3e7f7687b6c06daab66547324dd87e94c3832cb59bba406b0e5d364828", 161),
+        ("de", "d7617d94907410b53a62f93e7c965302168b10322033ca797cfaf9e830d80e63", 161),
+        ("pt", "7fd3b223a7398b3b716a686f0acaa9054a24e51df7131cb98222a6c4a21623c8", 161),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

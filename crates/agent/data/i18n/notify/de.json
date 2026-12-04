@@ -77,7 +77,7 @@
     "tc_confirm_failed": "Bestätigen fehlgeschlagen",
     "tc_ignore_failed": "Ignorieren fehlgeschlagen",
     "f_callback_waiting": "Der Rückruf ist geplant, aber die Steuerverbindung des Telefons ist offline. Prüfe, ob das Telefon mit dem Agenten verbunden ist, und bestätige dann erneut.",
-    "f_callback_whitelist": "Diese Nummer kann nicht zurückgerufen werden: Sie steht nicht auf der erlaubten Liste oder ist eine Auslands-, Notruf-, Kurz- oder Mehrwertnummer. Füge sie in den Einstellungen hinzu (Auslandsnummern vollständig mit + und Ländervorwahl) und bestätige dann erneut.",
+    "f_callback_whitelist": "Diese Nummer steht nicht auf der erlaubten Liste oder kann nicht gewählt werden: Füge sie in den Einstellungen hinzu (Auslandsnummern mit + und Ländervorwahl) und bestätige dann erneut.",
     "f_callback_no_number": "Keine Rückrufnummer: Die Aufgabe hat keinen Kontakt und die Nummer des Anrufers ist leer.",
     "f_callback_send_failed": "Rückruf konnte nicht gesendet werden",
     "f_email_no_address": "Diese Aufgabe sendet eine E-Mail, hat aber keine Antwortadresse. Ergänze den Kontakt aus dem Transkript oder ignoriere die Aufgabe.",

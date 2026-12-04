@@ -77,7 +77,7 @@
     "tc_confirm_failed": "Could not confirm",
     "tc_ignore_failed": "Could not ignore",
     "f_callback_waiting": "The call back is scheduled, but the phone's control link is offline. Make sure the phone is connected to the agent, then confirm again.",
-    "f_callback_whitelist": "This number can't be called back: it isn't on the allowed list, or it's abroad, an emergency, short or premium-rate number. Add it in Settings (a number abroad in full with + and its country code), then confirm again.",
+    "f_callback_whitelist": "This number isn't on the allowed list or can't be dialed: add it in Settings (with + and the country code if it's abroad), then confirm again.",
     "f_callback_no_number": "No number to call back: the task has no contact and the caller's number is empty.",
     "f_callback_send_failed": "Could not send the call back",
     "f_email_no_address": "This task sends an email but has no reply address. Add the contact from the transcript, or ignore the task.",
