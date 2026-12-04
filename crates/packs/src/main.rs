@@ -18,6 +18,9 @@
 //!             --data <crates/agent/data> [--scams <crates/agent/data/packs/bageo-scams.json.gz>] --out <bageo-core.vpk[.gz]>
 //!             (needs the vpk feature: the same build as the agent's built-in pack; of --data only
 //!             packs/bageo-pack.json.gz and packs/bageo-locales.json.gz are read)
+//! packs build-update-vpk --data <folder> --scams <bageo-scams.json.gz> --prompts <bageo-prompts.json.gz>
+//!             --out <bageo-update.vpk> [--index <bageo-pack-index.json>] [--min-bageo <x.y.z>]
+//!             (needs the vpk feature: the data pack download, same build; no word lists or OpenCC)
 //! packs sync-source --bageo-call <checkout> --out <packs folder> [--commit <text>]
 //! packs export-app --packs <packs folder> --android <res folder> --desktop <i18n.ext.json> [--commit <text>] [--check]
 //! packs new-signing-key --out <signing key file>
@@ -41,7 +44,7 @@ use bageo_packs::{
     check_index, check_locales, check_locales_ref, check_prompts_ref, check_scams_ref, check_sources, load_art, load_locales,
     load_prompt_changes, load_region_langs, load_sources,
     pack_bundle, pack_locales, pack_prompts, pack_scams, parse_bundle_bytes, parse_index, parse_locales, parse_prompts, parse_scams,
-    sanitize_locales, scam_counts, sha256_hex, sound_locales, sound_prompts, sound_scams, unpack_locales, Index, Issue, LocalesRef,
+    sanitize_locales, scam_counts, sha256_hex, sound_core_vpk, sound_locales, sound_prompts, sound_scams, unpack_locales, Index, Issue, LocalesRef,
     FORMAT, LOCALES_FORMAT, MAX_LOCALES_BYTES, PROMPTS_FORMAT, SCAMS_FORMAT,
 };
 
@@ -54,6 +57,7 @@ const USAGE: &str = "usage:
   packs build-art <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-art.json.gz> [--built-at <YYYY-MM-DDTHH:MM:SSZ>]
   packs build-prompts <source folder> --version <YYYYMMDDNN> --commit <text> --out <bageo-prompts.json.gz> [--index <bageo-pack-index.json>] [--built-at <YYYY-MM-DDTHH:MM:SSZ>] [--min-bageo <x.y.z>]
   packs build-vpk --words <crates/agent/data/words> --prompts <crates/agent/data/prompts> [--opencc <crates/agent/data/opencc>] --data <crates/agent/data> [--scams <crates/agent/data/packs/bageo-scams.json.gz>] --out <bageo-core.vpk[.gz]>   (built with --features vpk)
+  packs build-update-vpk --data <folder with packs/bageo-pack.json.gz, packs/bageo-locales.json.gz> --scams <bageo-scams.json.gz> --prompts <bageo-prompts.json.gz> --out <bageo-update.vpk> [--index <bageo-pack-index.json>] [--min-bageo <x.y.z>]   (built with --features vpk)
   packs sync-source --bageo-call <checkout> --out <packs folder> [--commit <text>]
   packs export-app --packs <packs folder> --android <res folder> --desktop <i18n.ext.json> [--commit <text>] [--check]
   packs new-signing-key --out <signing key file>
@@ -92,6 +96,7 @@ fn main() -> ExitCode {
         Some("build-art") => cmd_build_art(&args[1..]),
         Some("build-prompts") => cmd_build_prompts(&args[1..]),
         Some("build-vpk") => cmd_build_vpk(&args[1..]),
+        Some("build-update-vpk") => cmd_build_update_vpk(&args[1..]),
         Some("sync-source") => cmd_sync_source(&args[1..]),
         Some("export-app") => cmd_export_app(&args[1..]),
         Some("new-signing-key") => cmd_new_signing_key(&args[1..]),
@@ -313,7 +318,14 @@ fn cmd_build(args: &[String]) -> ExitCode {
             }
             kept
         });
-        let ix = Index { format: FORMAT, version, file, bytes: out_bytes.len() as u64, sha256, min_bageo, locales, scams, prompts };
+        let core_vpk = prev.as_ref().and_then(|ix| {
+            let (kept, note) = sound_core_vpk(ix);
+            if let Some(n) = note {
+                println!("note: {n}");
+            }
+            kept
+        });
+        let ix = Index { format: FORMAT, version, file, bytes: out_bytes.len() as u64, sha256, min_bageo, locales, scams, prompts, core_vpk };
         let issues = check_index(&ix);
         if !issues.is_empty() {
             report(&issues);
@@ -607,6 +619,93 @@ fn cmd_build_vpk(args: &[String]) -> ExitCode {
 #[cfg(not(feature = "vpk"))]
 fn cmd_build_vpk(_args: &[String]) -> ExitCode {
     fail("this packs was built without the vpk feature: cargo build -p bageo-packs --features vpk".to_string())
+}
+
+/// build-update-vpk: the data pack download (bageo-update.vpk) of a release:
+/// the region data and call wording of a data folder, the scam database
+/// bundle and the prompts download (texts the built-in book locks left out),
+/// built like the built-in pack. With --index, the index gets its core_vpk
+/// entry (the rest of it kept).
+#[cfg(feature = "vpk")]
+fn cmd_build_update_vpk(args: &[String]) -> ExitCode {
+    use bageo_packs::vpk;
+    let Some(a) = parse_args(args, &["--data", "--scams", "--prompts", "--out", "--index", "--min-bageo"], &[]) else { return usage() };
+    let ([], Some(data), Some(scams), Some(prompts), Some(out)) =
+        (a.pos.as_slice(), a.opts.get("--data"), a.opts.get("--scams"), a.opts.get("--prompts"), a.opts.get("--out"))
+    else {
+        return usage();
+    };
+    let min_bageo = a.opts.get("--min-bageo").cloned().unwrap_or_else(default_min_bageo);
+    let scams = match vpk::scams::load(Path::new(scams)) {
+        Ok(s) => s,
+        Err(e) => return fail(e),
+    };
+    let prompts = match fs::read(prompts).map_err(|e| vec![Issue::new(prompts, "", bageo_packs::rule::FORMAT, e.to_string())]).and_then(|gz| parse_prompts(&gz)) {
+        Ok(p) => p,
+        Err(issues) => {
+            report(&issues);
+            return ExitCode::from(1);
+        }
+    };
+    let book = bageo_packs::builtin_book();
+    let locked = |lang: &str, key: &str| book.locked(lang, key);
+    let (pack, versions) = match vpk::update::update_input(Path::new(data), &scams, &prompts, &locked).and_then(|(input, v)| Ok((vpk::build(&input)?, v))) {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    if pack.len() as u64 > bageo_packs::MAX_UPDATE_VPK_BYTES {
+        return fail(format!("{} bytes, the limit is {}", pack.len(), bageo_packs::MAX_UPDATE_VPK_BYTES));
+    }
+    if let Err(e) = fs::write(out, &pack) {
+        return fail(format!("cannot write {out}: {e}"));
+    }
+    let sha256 = sha256_hex(&pack);
+    println!(
+        "wrote {out}: {} bytes, sha256 {sha256}; versions packs {} locales {} scams {} prompts {}",
+        pack.len(),
+        versions.packs,
+        versions.locales,
+        versions.scams,
+        versions.prompts
+    );
+    if let Some(path) = a.opts.get("--index") {
+        let file = Path::new(out).file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let r = bageo_packs::CoreVpkRef { file, bytes: pack.len() as u64, sha256, versions, min_bageo };
+        let issues = bageo_packs::check_core_vpk_ref(&r);
+        if !issues.is_empty() {
+            report(&issues);
+            return ExitCode::from(1);
+        }
+        let body = match core_vpk_index_body(path, &r) {
+            Ok(b) => b,
+            Err(e) => return fail(e),
+        };
+        if let Err(e) = fs::write(path, body.as_bytes()) {
+            return fail(format!("cannot write {path}: {e}"));
+        }
+        println!("wrote {path}: core_vpk entry");
+    }
+    ExitCode::SUCCESS
+}
+
+#[cfg(not(feature = "vpk"))]
+fn cmd_build_update_vpk(_args: &[String]) -> ExitCode {
+    fail("this packs was built without the vpk feature: cargo build -p bageo-packs --features vpk".to_string())
+}
+
+/// An existing index with its core_vpk entry added or replaced, the rest kept.
+#[cfg(feature = "vpk")]
+fn core_vpk_index_body(path: &str, r: &bageo_packs::CoreVpkRef) -> Result<String, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let mut v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+    let obj = v.as_object_mut().ok_or_else(|| format!("{path}: not a JSON object"))?;
+    obj.insert("core_vpk".to_string(), serde_json::to_value(r).map_err(|e| e.to_string())?);
+    let body = serde_json::to_string(&v).map_err(|e| e.to_string())?;
+    match parse_index(&body) {
+        Ok(ix) if ix.core_vpk.as_ref() == Some(r) => Ok(body),
+        Ok(_) => Err(format!("{path}: the core_vpk entry does not read back")),
+        Err(issues) => Err(issues.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("\n")),
+    }
 }
 
 /// An existing index with its locales entry added or replaced, the rest kept.

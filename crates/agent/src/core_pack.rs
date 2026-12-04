@@ -98,6 +98,14 @@ impl FromWord for &'static str {
     }
 }
 
+/// Text of the pack itself (never copied), where a type also holds text of
+/// its own ([crate::locale::Said]).
+impl FromWord for std::borrow::Cow<'static, str> {
+    fn from_word(v: ValueRef<'static>, key: &str) -> Self {
+        std::borrow::Cow::Borrowed(read::text(v, key))
+    }
+}
+
 impl FromWord for char {
     fn from_word(v: ValueRef<'static>, key: &str) -> Self {
         read::one_char(v, key)
@@ -315,6 +323,12 @@ pub(crate) mod export {
     }
 
     impl ToWord for char {
+        fn to_word(&self) -> Value {
+            Value::String(self.to_string())
+        }
+    }
+
+    impl ToWord for std::borrow::Cow<'_, str> {
         fn to_word(&self) -> Value {
             Value::String(self.to_string())
         }

@@ -17,48 +17,51 @@
 //! others (as every other part of those prompts, [crate::prompts]); local words
 //! stay in the local script.
 
-use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
-
 use bageo_packs::{Hello, MultilangEntry, RegionData, Text};
 
 use crate::locale::Lang;
 use crate::packs_store;
 use crate::prompts::LocalHello;
 
-/// One region of the local data pack. Two regions are the same when their codes are.
-#[derive(Clone, Copy)]
-pub struct Region(&'static RegionData);
+/// The longest region code of a pack (`bageo_packs::check::MAX_CODE`).
+const MAX_CODE: usize = 24;
 
-impl PartialEq for Region {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.code == other.0.code
-    }
-}
-
-impl Eq for Region {}
-
-impl Hash for Region {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.code.hash(state);
-    }
+/// One region of the local data pack, by its code: its data is read from the
+/// region table the code runs on ([packs_store::current]: the call's own
+/// inside a call), so a region kept by a call reads the table the call
+/// started with. Two regions are the same when their codes are.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Region {
+    code: [u8; MAX_CODE],
+    len: u8,
 }
 
 impl std::fmt::Debug for Region {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0.code)
+        f.write_str(self.code())
     }
 }
 
 impl Region {
+    fn new(code: &str) -> Option<Region> {
+        let b = code.as_bytes();
+        if b.is_empty() || b.len() > MAX_CODE {
+            return None;
+        }
+        let mut c = [0u8; MAX_CODE];
+        c[..b.len()].copy_from_slice(b);
+        Some(Region { code: c, len: b.len() as u8 })
+    }
+
     /// The region's code in the pack (tw, hk-mo, latam…).
-    pub fn code(self) -> &'static str {
-        &self.0.code
+    pub fn code(&self) -> &str {
+        std::str::from_utf8(&self.code[..usize::from(self.len)]).unwrap_or_default()
     }
 
     /// The region with this code in the pack in use.
     pub fn of_code(code: &str) -> Option<Region> {
-        packs_store::current().region(code.trim().to_ascii_lowercase().as_str()).map(Region)
+        let code = code.trim().to_ascii_lowercase();
+        packs_store::current().region(&code).and_then(|r| Region::new(&r.code))
     }
 
     /// The region of a country (ISO 3166 alpha-2, any case); a country the pack
@@ -70,13 +73,22 @@ impl Region {
             return None;
         }
         let t = packs_store::current();
-        t.region_of_country(&iso).or_else(|| t.region("default")).map(Region)
+        t.region_of_country(&iso).or_else(|| t.region("default")).and_then(|r| Region::new(&r.code))
+    }
+
+    /// `f` of the region's data in the table in use; `none` when that table
+    /// has no such region (one published since the region was looked up).
+    fn with<T>(self, none: T, f: impl FnOnce(&RegionData) -> T) -> T {
+        match packs_store::current().region(self.code()) {
+            Some(d) => f(d),
+            None => none,
+        }
     }
 }
 
 /// Every region of the pack in use.
 pub fn all() -> Vec<Region> {
-    packs_store::current().regions.values().map(Region).collect()
+    packs_store::current().regions.values().filter_map(|r| Region::new(&r.code)).collect()
 }
 
 /// The country a language setting stands for when nothing else says where the call is.
@@ -107,12 +119,17 @@ pub fn is_home(region: Region, lang: Lang) -> bool {
 /// How people in `region` answer the phone in `lang`, when the pack says so:
 /// the region's entry for that language, else the region's own opening when
 /// its language is `lang`.
-pub fn hello_in(region: Region, lang: Lang) -> Option<&'static str> {
+pub fn hello_in(region: Region, lang: Lang) -> Option<String> {
     let key = bageo_packs::check::lang_key;
     lang_hello(region, lang)
-        .or_else(|| region.0.hello.as_ref().filter(|_| key(&region.0.lang) == key(lang.code())))
-        .map(|h| h.hello.trim())
+        .or_else(|| region.with(None, |d| d.hello.clone().filter(|_| key(&d.lang) == key(lang.code()))))
+        .map(|h| h.hello.trim().to_string())
         .filter(|h| !h.is_empty())
+}
+
+/// The region's main language code.
+fn main_lang(region: Region) -> String {
+    region.with(String::new(), |d| d.lang.clone())
 }
 
 /// Whether people in `region` speak `lang` as one of its languages the pack
@@ -120,7 +137,12 @@ pub fn hello_in(region: Region, lang: Lang) -> Option<&'static str> {
 /// generic region.
 pub fn speaks(region: Region, lang: Lang) -> bool {
     let key = bageo_packs::check::lang_key;
-    region.code() != "default" && (has_lang_override(region, lang) || key(&region.0.lang) == key(lang.code()))
+    region.code() != "default" && (has_lang_override(region, lang) || key(&main_lang(region)) == key(lang.code()))
+}
+
+/// A code of Gemini Live's list, as the list holds it.
+fn official(code: &str) -> Option<&'static str> {
+    bageo_packs::data::OFFICIAL_LANGS.iter().copied().find(|c| *c == code)
 }
 
 /// The speech-to-text code for `lang` in `region`: the region's own code for
@@ -135,8 +157,8 @@ pub fn stt_in(region: Option<Region>, lang: Lang) -> &'static str {
     let key = bageo_packs::check::lang_key;
     region
         .filter(|r| r.code() != "default")
-        .map(|r| r.0.lang.as_str())
-        .filter(|code| bageo_packs::data::is_official_lang(code) && key(code) == key(lang.code()))
+        .and_then(|r| official(&main_lang(r)))
+        .filter(|code| key(code) == key(lang.code()))
         .unwrap_or(own)
 }
 
@@ -160,7 +182,7 @@ pub fn resolve_with(sim: Option<&str>, home: Option<&str>, lang: Lang) -> Option
 /// speak (Taiwanese / Hokkien, Hakka, Cantonese): the AI answers them in
 /// Mandarin ([crate::prompts::scope_to_region]).
 pub fn chinese_dialects_heard(region: Region) -> bool {
-    region.0.chinese_dialects
+    region.with(false, |d| d.chinese_dialects)
 }
 
 /// The kinds of local rule a region has.
@@ -236,13 +258,14 @@ pub fn stall_overhead(lang: Lang) -> usize {
 /// never as an order or a line) in the instruction language of lang's prompts,
 /// without the paragraph's heading — e.g. the delivery line a scenario hint uses.
 pub fn line(region: Region, kind: Kind, lang: Lang) -> Option<String> {
-    let d = region.0;
-    let t = match kind {
-        Kind::Delivery => Some(&d.delivery),
-        Kind::Readback => d.readback.as_ref(),
-        Kind::Fraud => Some(&d.fraud),
-    }?;
-    Some(pick(t, lang)).filter(|s| !s.trim().is_empty())
+    region.with(None, |d| {
+        let t = match kind {
+            Kind::Delivery => Some(&d.delivery),
+            Kind::Readback => d.readback.as_ref(),
+            Kind::Fraud => Some(&d.fraud),
+        }?;
+        Some(pick(t, lang)).filter(|s| !s.trim().is_empty())
+    })
 }
 
 /// The region's paragraph for a prompt in lang ("【當地】…" / "[Local] …"), led
@@ -266,9 +289,11 @@ pub fn block(region: Region, lang: Lang, skip_delivery: bool) -> String {
 /// A word of the region's delivery rule, in the instruction language of lang:
 /// a prompt that has it says where parcels go already (the Taiwan prompt's
 /// 「管理室」).
-pub fn delivery_key(region: Region, lang: Lang) -> Option<&'static str> {
-    let k = region.0.delivery_key.as_ref()?;
-    if lang.is_zh() { k.zh.as_deref() } else { k.en.as_deref() }.filter(|s| !s.is_empty())
+pub fn delivery_key(region: Region, lang: Lang) -> Option<String> {
+    region.with(None, |d| {
+        let k = d.delivery_key.as_ref()?;
+        if lang.is_zh() { k.zh.as_deref() } else { k.en.as_deref() }.filter(|s| !s.is_empty()).map(str::to_string)
+    })
 }
 
 /// The regional identity and speaking-style sentence placed right at the front
@@ -279,24 +304,19 @@ pub fn delivery_key(region: Region, lang: Lang) -> Option<&'static str> {
 /// sentence says in the same breath that the speaking is Mandarin: the local
 /// accent is wanted, the dialect is not, and the two must not pull apart.
 pub fn identity_line(region: Region, lang: Lang) -> String {
-    if region.0.code == "default" {
+    if region.code() == "default" {
         return String::new();
     }
+    let Some(name) = region.with(None, |d| Some(d.name.clone())) else { return String::new() };
     if lang.is_zh() {
-        let place = region
-            .0
-            .name
-            .zh
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&region.0.name.en);
+        let place = name.zh.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(&name.en);
         let multi = place.contains('、')
             || place.contains('與')
             || place.ends_with('區')
             || place.ends_with('家');
         identity_text(place, multi, chinese_dialects_heard(region), !is_home(region, lang), lang)
     } else {
-        let place = region.0.name.en.trim();
+        let place = name.en.trim();
         if place.is_empty() {
             String::new()
         } else {
@@ -342,36 +362,45 @@ pub fn identity_max(lang: Lang) -> usize {
         .unwrap_or(0)
 }
 
-fn multilang_styles() -> &'static BTreeMap<(String, String), MultilangEntry> {
+/// The `(region, lang)` speech/style overrides in use: the table's, else the
+/// built-in table's.
+fn multilang_styles() -> std::sync::Arc<packs_store::Table> {
     let cur = packs_store::current();
     if !cur.multilang.is_empty() {
-        &cur.multilang
+        cur
     } else {
-        &packs_store::builtin().multilang
+        packs_store::builtin()
     }
 }
 
-fn lang_override(region: Region, lang: Lang) -> Option<&'static MultilangEntry> {
-    multilang_styles().get(&(region.code().to_string(), lang.code().to_string()))
+/// `f` of the region's data and its `(region, lang)` override, if any;
+/// `none` when the table in use has no such region.
+fn with_override<T>(region: Region, lang: Lang, none: T, f: impl FnOnce(&RegionData, Option<&MultilangEntry>) -> T) -> T {
+    let styles = multilang_styles();
+    let ml = styles.multilang.get(&(region.code().to_string(), lang.code().to_string()));
+    region.with(none, |d| f(d, ml))
+}
+
+fn lang_override(region: Region, lang: Lang) -> Option<MultilangEntry> {
+    multilang_styles().multilang.get(&(region.code().to_string(), lang.code().to_string())).cloned()
 }
 
 /// Whether `bageo-pack` defines a language-specific speech/style
 /// override for `(region, lang)`.
 pub fn has_lang_override(region: Region, lang: Lang) -> bool {
-    lang_override(region, lang).is_some()
+    multilang_styles().multilang.contains_key(&(region.code().to_string(), lang.code().to_string()))
 }
 
 /// Region+language local phone greeting override from `bageo-pack`,
 /// when `(region, lang)` has one.
-pub fn lang_hello(region: Region, lang: Lang) -> Option<&'static Hello> {
-    lang_override(region, lang).map(|m| &m.hello)
+pub fn lang_hello(region: Region, lang: Lang) -> Option<Hello> {
+    lang_override(region, lang).map(|m| m.hello)
 }
 
 /// The region's local ways of talking (words to use and avoid, date order…),
 /// led by a line break; empty when it has none. Only with the built-in prompt.
 pub fn habits_block(region: Region, lang: Lang) -> String {
-    let text = lang_override(region, lang).map(|m| &m.habits).unwrap_or(&region.0.habits);
-    let t = pick(text, lang);
+    let t = with_override(region, lang, String::new(), |d, ml| pick(ml.map(|m| &m.habits).unwrap_or(&d.habits), lang));
     if t.trim().is_empty() {
         return String::new();
     }
@@ -384,13 +413,13 @@ pub fn habits_block(region: Region, lang: Lang) -> String {
 /// It goes after the local rules and ways and before the owner's notes and the
 /// hard lines ([crate::prompts::scope_to_region]), which come last and win.
 pub fn style_line(region: Region, lang: Lang, assistant: bool, level: u8, owner: &str) -> String {
-    style_text(region.0, lang_override(region, lang), lang, assistant, level, owner)
+    with_override(region, lang, String::new(), |d, ml| style_text(d, ml, lang, assistant, level, owner))
 }
 
 /// The fillers [style_line] adds for this level, when it adds any.
 #[cfg(test)]
 pub fn fillers(region: Region, lang: Lang, assistant: bool, level: u8) -> Option<Vec<String>> {
-    fillers_of(region.0, lang_override(region, lang), lang, assistant, level)
+    with_override(region, lang, None, |d, ml| fillers_of(d, ml, lang, assistant, level))
 }
 
 /// [style_line] on given data: the region and its (region, lang) override, if any.
@@ -446,8 +475,7 @@ fn fillers_of(region: &RegionData, ml: Option<&MultilangEntry>, lang: Lang, assi
 /// The region's own snags for keeping a sales / scam caller talking (the local
 /// bank app, the local payment tool…), led by a line break; empty when it has none.
 pub fn stall_line(region: Region, lang: Lang) -> String {
-    let Some(t) = region.0.stall_local.as_ref() else { return String::new() };
-    let t = pick(t, lang);
+    let Some(t) = region.with(None, |d| d.stall_local.as_ref().map(|t| pick(t, lang))) else { return String::new() };
     if t.trim().is_empty() {
         return String::new();
     }
@@ -467,7 +495,7 @@ pub fn stall_block(region: Region, lang: Lang) -> String {
 /// case); None where the region gives none or the pack does not list the country.
 pub fn stt_of_country(iso: &str) -> Option<&'static str> {
     let iso = iso.trim().to_ascii_lowercase();
-    packs_store::current().region_of_country(&iso)?.stt.as_deref()
+    packs_store::current().region_of_country(&iso)?.stt.as_deref().and_then(official)
 }
 
 /// How a country whose language the AI has no setting for answers the phone
@@ -475,7 +503,7 @@ pub fn stt_of_country(iso: &str) -> Option<&'static str> {
 /// one of the nine settings languages ([crate::locale::country_lang]): those
 /// keep the setting's opening; and where Chinese callers are expected
 /// (chinese_dialects: Malaysia), which keeps the setting's opening as before.
-pub fn hello_of_country(iso: &str) -> Option<&'static LocalHello> {
+pub fn hello_of_country(iso: &str) -> Option<LocalHello> {
     let iso = iso.trim().to_ascii_lowercase();
     if crate::locale::country_lang(&iso).is_some() {
         return None;
@@ -485,7 +513,7 @@ pub fn hello_of_country(iso: &str) -> Option<&'static LocalHello> {
     if t.region(code).is_some_and(|r| r.chinese_dialects) {
         return None;
     }
-    t.hello(code)
+    t.hello(code).cloned()
 }
 
 #[cfg(test)]
@@ -494,6 +522,11 @@ mod tests {
 
     fn r(code: &str) -> Region {
         Region::of_code(code).unwrap_or_else(|| panic!("no region {code}"))
+    }
+
+    /// The region's data in the table in use.
+    fn data(r: Region) -> RegionData {
+        r.with(None, |d| Some(d.clone())).expect("the region is in the table")
     }
 
     /// The 25 regions the code had before the pack (old name, its countries,
@@ -538,7 +571,8 @@ mod tests {
     fn every_country_of_the_old_regions_still_has_one() {
         for (old, countries, now) in LEGACY {
             for c in countries {
-                let got = packs_store::current().countries.get(*c).map(String::as_str);
+                let t = packs_store::current();
+                let got = t.countries.get(*c).map(String::as_str);
                 assert!(got.is_some_and(|g| now.contains(&g)), "{old}: {c} -> {got:?}, want one of {now:?}");
                 assert!(Region::of_country(c).is_some_and(|r| now.contains(&r.code())), "{old}: {c}");
             }
@@ -638,7 +672,7 @@ mod tests {
         // The prompt already says where parcels go: only the rest.
         let b = block(r("tw"), Lang::ZhTw, true);
         assert!(!b.contains("管理室") && b.contains("詐騙"), "{b}");
-        assert_eq!(delivery_key(r("tw"), Lang::ZhTw), Some("管理室"));
+        assert_eq!(delivery_key(r("tw"), Lang::ZhTw).as_deref(), Some("管理室"));
         assert_eq!(delivery_key(r("us"), Lang::En), None);
     }
 
@@ -678,7 +712,7 @@ mod tests {
         // Kept as before: English in India and the Philippines, Hindi heard in India.
         for c in ["in", "ph"] {
             let h = hello_of_country(c).unwrap();
-            assert_eq!((h.code, h.name_en), ("en", "English"), "{c}");
+            assert_eq!((h.code.as_str(), h.name_en.as_str()), ("en", "English"), "{c}");
         }
         assert_eq!(stt_of_country("IN"), Some("hi-IN"));
         assert_eq!(stt_of_country("us"), None);
@@ -709,8 +743,8 @@ mod tests {
         // The built-in pack keeps exactly the pairs bageo-packs picks for it (`packs build --builtin`).
         let mut builtin: Vec<(String, String)> = bageo_packs::check::BUILTIN_PAIRS.iter().map(|(r, l)| (r.to_string(), l.to_string())).collect();
         builtin.sort();
-        assert_eq!(map.keys().cloned().collect::<Vec<_>>(), builtin);
-        for ((code, lang_code), style) in map {
+        assert_eq!(map.multilang.keys().cloned().collect::<Vec<_>>(), builtin);
+        for ((code, lang_code), style) in &map.multilang {
             let reg = r(code);
             let lang = Lang::parse_any(lang_code).unwrap_or_else(|| panic!("invalid lang {lang_code}"));
             assert!(has_lang_override(reg, lang), "{code}/{lang_code}");
@@ -730,12 +764,13 @@ mod tests {
                 }
             }
 
-            let base_en = reg.0.delivery.en.chars().count()
-                + reg.0.readback.as_ref().map_or(0, |t| t.en.chars().count())
-                + reg.0.fraud.en.chars().count();
-            let base_zh = reg.0.delivery.zh.chars().count()
-                + reg.0.readback.as_ref().map_or(0, |t| t.zh.chars().count())
-                + reg.0.fraud.zh.chars().count();
+            let d = data(reg);
+            let base_en = d.delivery.en.chars().count()
+                + d.readback.as_ref().map_or(0, |t| t.en.chars().count())
+                + d.fraud.en.chars().count();
+            let base_zh = d.delivery.zh.chars().count()
+                + d.readback.as_ref().map_or(0, |t| t.zh.chars().count())
+                + d.fraud.zh.chars().count();
             // A level's cell and the fillers that go in with it (the packs' own count).
             let zh_fillers = bageo_packs::check::lang_key(lang_code) == "zh";
             let (mut max_cell_en, mut max_cell_zh) = (0, 0);
@@ -768,12 +803,12 @@ mod tests {
     }
 
     fn any_ml() -> MultilangEntry {
-        multilang_styles().values().next().unwrap().clone()
+        multilang_styles().multilang.values().next().unwrap().clone()
     }
 
     /// The region with its main language and fillers set, as a pack would carry them.
     fn with(code: &str, lang: &str, levels: [&[&str]; 5]) -> RegionData {
-        let mut d = r(code).0.clone();
+        let mut d = data(r(code));
         d.lang = lang.into();
         d.phrases = Some(pset(levels));
         d
@@ -890,12 +925,12 @@ mod tests {
         let mut checked = 0;
         for region in all() {
             for lang in crate::locale::ALL.into_iter().chain(Lang::parse_any("ms")) {
-                let ml = lang_override(region, lang).cloned().map(|mut m| {
+                let ml = lang_override(region, lang).map(|mut m| {
                     m.phrases = None;
                     m.lexicon = None;
                     m
                 });
-                let mut data = region.0.clone();
+                let mut data = data(region);
                 data.phrases = None;
                 data.lexicon = None;
                 for assistant in [false, true] {

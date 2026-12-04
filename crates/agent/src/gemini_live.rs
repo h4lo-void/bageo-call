@@ -900,7 +900,7 @@ fn greets_kick_client_content_for(owner_status: &str, region: Option<crate::coun
     .to_string()
 }
 
-pub fn default_system_prompt() -> &'static str {
+pub fn default_system_prompt() -> std::borrow::Cow<'static, str> {
     // Keep short: Live model follows system text tightly.
     // Product: one topic-recap relay sentence before the goodbye (not a forced yes/no check).
     // Taiwan Mandarin / Traditional Chinese: accent via system/kick language (no speech-config field).
@@ -932,7 +932,7 @@ pub fn default_system_prompt() -> &'static str {
 /// - The prompt describes the situation and the few hard lines, and leaves the
 ///   rest to the model: own reactions, mood and opinions, length by situation,
 ///   small talk answered like a person (only things that matter stay unsaid).
-pub(crate) fn legacy_persona_prompt() -> &'static str {
+pub(crate) fn legacy_persona_prompt() -> std::borrow::Cow<'static, str> {
     ZH_LIVE_LEGACY_PERSONA_PROMPT.get()
 }
 
@@ -1866,7 +1866,7 @@ pub struct CallLangPlan {
     /// No opening language, but a country that answers the phone its own way
     /// ([`crate::prompts::local_hello`]: a SIM of Italy, a number from Thailand):
     /// persona mode opens that way instead of in the setting's language.
-    pub local_hello: Option<&'static crate::prompts::LocalHello>,
+    pub local_hello: Option<crate::prompts::LocalHello>,
 }
 
 /// Two plans set a session up the same way (a ring prewarm serves the call it
@@ -2477,7 +2477,7 @@ fn opening_from_abroad(
 /// spoken ([`CallbackFloor::pickup`]), and again if the model stays quiet.
 fn callback_kick_client_content() -> String {
     crate::prompts::client_turn(
-        EN_LIVE_CALLBACK_KICK_CLIENT_CONTENT.get(),
+        &EN_LIVE_CALLBACK_KICK_CLIENT_CONTENT.get(),
     )
 }
 
@@ -3589,8 +3589,9 @@ fn call_language_for(
     use crate::locale::Lang;
     let local = plan
         .local_hello
+        .as_ref()
         .filter(|_| persona && opening.is_none())
-        .and_then(|h| Lang::parse_any(h.code));
+        .and_then(|h| Lang::parse_any(&h.code));
     // A language without a setting that the translations do not carry to calls
     // is read as one without a setting.
     let local_lang = local.filter(|l| {
@@ -3724,7 +3725,7 @@ const LIVE_HISTORY_MAX_CHARS: usize = 2_500;
 
 /// Distinct sales/scam keywords in a caller text, strongest first (post-call
 /// summary when the summary model is unavailable).
-pub(crate) fn stall_keyword_hits(caller_text: &str) -> Vec<&'static str> {
+pub(crate) fn stall_keyword_hits(caller_text: &str) -> Vec<String> {
     let mut hits = Vec::new();
     stall_score_add(caller_text, &mut hits);
     hits.sort_by_key(|h| std::cmp::Reverse(stall_keyword_weight(h)));
@@ -3736,21 +3737,21 @@ pub(crate) fn stall_keyword_hits(caller_text: &str) -> Vec<&'static str> {
 /// returns the score they add. `hits` accumulates across the whole call. A word
 /// inside a longer one that also hit counts once, as the longer one: 免費 and
 /// 試用 in 免費試用, "insurance" in "life insurance", 無料 in 無料体験.
-fn stall_score_add(caller_text: &str, hits: &mut Vec<&'static str>) -> u32 {
-    let found: Vec<(&'static str, u32)> = crate::scam_db::keyword_hits(caller_text)
+fn stall_score_add(caller_text: &str, hits: &mut Vec<String>) -> u32 {
+    let found: Vec<(String, u32)> = crate::scam_db::keyword_hits(caller_text)
         .into_iter()
         .map(|h| (h.text, h.weight))
         .collect();
     let longer = |kw: &str, k: &str| k.len() > kw.len() && k.contains(kw);
     let mut add = 0;
-    for &(kw, w) in &found {
-        if hits.contains(&kw)
-            || found.iter().any(|&(k, _)| longer(kw, k))
-            || hits.iter().any(|&h| longer(kw, h))
+    for (kw, w) in &found {
+        if hits.contains(kw)
+            || found.iter().any(|(k, _)| longer(kw, k))
+            || hits.iter().any(|h| longer(kw, h))
         {
             continue;
         }
-        hits.push(kw);
+        hits.push(kw.clone());
         add += w;
     }
     add
@@ -3771,7 +3772,7 @@ fn stall_keyword_weight(kw: &str) -> u32 {
 /// Enough distinct keywords (at least one a clear sales/scam word), or any
 /// scam-only demand (`hard: true`: OTP, ATM steps, safe account, screen sharing,
 /// marketplace escrow verification).
-fn stall_engages(score: u32, hits: &[&'static str]) -> bool {
+fn stall_engages(score: u32, hits: &[String]) -> bool {
     hits.iter().any(|h| crate::scam_db::is_hard(h))
         || (score >= STALL_SCORE_THRESHOLD
             && hits.iter().any(|h| stall_keyword_weight(h) >= STALL_STRONG_WEIGHT))
@@ -3827,9 +3828,9 @@ pub(crate) fn dialogue_is_sales_for(dialogue: &str, owner_flagged: bool) -> bool
 }
 
 /// The keywords heard point to a sales pitch ([`crate::scam_db::typology_for_hits`]).
-fn hits_point_to_sales(hits: &[&str]) -> bool {
+fn hits_point_to_sales(hits: &[String]) -> bool {
     crate::scam_db::typology_for_hits(hits)
-        .and_then(crate::scam_db::typology)
+        .and_then(|t| crate::scam_db::typology(&t))
         .is_some_and(|t| t.category == crate::scam_db::Category::Sales)
 }
 
@@ -3839,7 +3840,7 @@ fn hits_point_to_sales(hits: &[&str]) -> bool {
 fn everyday_for_keywords(
     known: Option<crate::scenario::Scenario>,
     caller: &str,
-    hits: &[&str],
+    hits: &[String],
     hard_hit: bool,
     owner_flagged: bool,
 ) -> Option<crate::scenario::Scenario> {
@@ -3873,7 +3874,7 @@ pub(crate) fn caller_words_back_a_scam(transcript: &str) -> bool {
 
 /// Words only scammers say were heard in this call: among the keyword hits, as
 /// they came in (`heard_hard`), or anywhere in the caller's side of `transcript`.
-fn hard_words_said(hits: &[&'static str], heard_hard: bool, transcript: &Option<Arc<std::sync::Mutex<String>>>) -> bool {
+fn hard_words_said(hits: &[String], heard_hard: bool, transcript: &Option<Arc<std::sync::Mutex<String>>>) -> bool {
     hits.iter().any(|h| crate::scam_db::is_hard(h))
         || heard_hard
         || transcript
@@ -4159,6 +4160,7 @@ impl StallFacts {
     fn for_answer(self, review: &crate::stall_review::Review) -> StallFacts {
         let sales = review
             .typology
+            .as_deref()
             .and_then(crate::scam_db::typology)
             .is_some_and(|t| t.category == crate::scam_db::Category::Sales);
         if sales && self.flagged && self.ordinary != Some(crate::scenario::Scenario::BankVerify) {
@@ -4686,9 +4688,9 @@ fn caller_content(dialogue: &str) -> (u32, usize) {
 /// What the call is recorded as once judged: the kind of call the look named,
 /// or the one the keywords point to; a scam when only scammers' words were
 /// heard, otherwise sales, when neither names one.
-fn judgement_of(review: &crate::stall_review::Review, hits: &[&'static str], why: EngageWhy) -> crate::calls::ScamJudgement {
-    let typology = review.typology.or_else(|| crate::scam_db::typology_for_hits(hits));
-    let kind = match typology.and_then(crate::scam_db::typology) {
+fn judgement_of(review: &crate::stall_review::Review, hits: &[String], why: EngageWhy) -> crate::calls::ScamJudgement {
+    let typology = review.typology.clone().or_else(|| crate::scam_db::typology_for_hits(hits));
+    let kind = match typology.as_deref().and_then(crate::scam_db::typology) {
         Some(t) => t.category.as_str(),
         None if hits.iter().any(|h| crate::scam_db::is_hard(h)) => "scam",
         None => "sales",
@@ -4714,7 +4716,7 @@ fn spawn_stall_review(
     tx: &mpsc::UnboundedSender<(u32, crate::stall_review::Review)>,
     key: &str,
     transcript: &Option<Arc<std::sync::Mutex<String>>>,
-    hits: &[&'static str],
+    hits: &[String],
     ctx: crate::stall_review::CallerContext,
     score: u32,
     purpose: crate::stall_review::Purpose,
@@ -4724,7 +4726,7 @@ fn spawn_stall_review(
         .and_then(|b| b.lock().ok().map(|g| merge_dialogue_fragments(&g)))
         .unwrap_or_default();
     let key = key.to_string();
-    let hits: Vec<String> = hits.iter().map(|h| h.to_string()).collect();
+    let hits: Vec<String> = hits.to_vec();
     let tx = tx.clone();
     crate::call_snap::spawn_in_scope(async move {
         let review = crate::stall_review::review_with_context(&key, &dialogue, &hits, &ctx, purpose).await;
@@ -6806,7 +6808,7 @@ pub async fn run_session(
     let closing_lang_opened = lang_plan
         .opening
         .map(|l| l.code())
-        .or(lang_plan.local_hello.filter(|_| persona).map(|h| h.code))
+        .or(lang_plan.local_hello.as_ref().filter(|_| persona).and_then(|h| crate::locale::Lang::parse_any(&h.code)).map(|l| l.code()))
         .unwrap_or(call_lang);
     // AI errands keep the old timer (the regional one is for answered calls).
     let mut hangup_timer = (persona && errand.is_none()).then(|| {
@@ -7029,7 +7031,7 @@ pub async fn run_session(
         // call. SIM unknown: when the carrier's international-call warning is due
         // (expects_carrier_intl_prompt).
         let from_abroad = opening_from_abroad(opening_lang, lang_plan.sim_local, || intl_caller());
-        let local = lang_plan.local_hello.filter(|_| opening_lang.is_none());
+        let local = lang_plan.local_hello.as_ref().filter(|_| opening_lang.is_none());
         let from_abroad = from_abroad || (local.is_some() && lang_plan.sim_local == Some(false));
         persona_kick_with_local(opening_lang, local, from_abroad, scope_region, prompt_lang)
     } else {
@@ -7040,7 +7042,7 @@ pub async fn run_session(
         owner_status.chars().count(),
         opening_lang
             .map(|l| l.code())
-            .or(lang_plan.local_hello.filter(|_| persona).map(|h| h.code))
+            .or(lang_plan.local_hello.as_ref().filter(|_| persona).map(|h| h.code.as_str()))
             .unwrap_or("-")
     );
     // Max ~12s of 16 kHz mono s16le held until UnmuteAfterGreet (never inject mid-IVR).
@@ -7394,7 +7396,7 @@ pub async fn run_session(
     let mut await_bye_logged = false;
     let mut await_exchange_bye_logged = false;
     // Stalling: caller keyword hits so far; once engaged the stall prompt loads.
-    let mut stall_hits: Vec<&'static str> = Vec::new();
+    let mut stall_hits: Vec<String> = Vec::new();
     // Words only scammers say were heard at some point (keywords are no longer
     // scored once stalling started): letting a stalled caller go checks this.
     let mut caller_hard_heard = false;
@@ -13589,7 +13591,7 @@ mod tests {
         for (id, cat) in [("insurance_sales", Category::Sales), ("course_trial_sales", Category::Sales), ("bank_card_sales", Category::Sales), ("fake_health_insurance", Category::Scam)] {
             assert_eq!(crate::scam_db::typology(id).map(|t| t.category), Some(cat), "{id}");
         }
-        let answer = |id: &'static str| crate::stall_review::Review { typology: Some(id), ..review_of(ScamOrSales, High) };
+        let answer = |id: &'static str| crate::stall_review::Review { typology: Some(id.to_string()), ..review_of(ScamOrSales, High) };
         // Insurance pitched on a clinic's notice, in many languages.
         for line in [
             "병원입니다. 검진 일정 변경 안내드리고, 보험 상품도 소개해 드릴게요.",
@@ -14063,7 +14065,7 @@ mod tests {
         let now = asked_at + stall_score_add("您的帳戶被誤設成分期付款，要請您現在去ATM解除分期。", &mut hits);
         assert_eq!(now, 8, "{hits:?}");
         for kw in ["分期", "atm", "帳戶"] {
-            assert!(hits.contains(&kw), "{hits:?}");
+            assert!(hits.iter().any(|h| h == kw), "{hits:?}");
         }
         assert!(!r.should_ask(true, now), "one look at a time");
         // …the turn ends and the AI answers…
@@ -14208,8 +14210,8 @@ mod tests {
         assert_eq!(session_prompt(&s, Outbound::CallBack), s, "once");
         let base = default_persona_prompt();
         assert!(!base.contains("不要講英文") && base.contains("就直接改用他的語言"));
-        assert!(base.contains(PERSONA_LANGUAGE_LINE.get()));
-        assert!(legacy_persona_prompt().contains(PERSONA_LANGUAGE_LINE_LEGACY.get()));
+        assert!(base.contains(&*PERSONA_LANGUAGE_LINE.get()));
+        assert!(legacy_persona_prompt().contains(&*PERSONA_LANGUAGE_LINE_LEGACY.get()));
         // A custom prompt keeps its words; the note goes before the fixed guard.
         let c = session_prompt(&persona_system_prompt("你是我，只講中文。", false, "", StallPrompt::Off), Outbound::Errand);
         assert!(c.starts_with("你是我，只講中文。") && c.contains("【對方講別的語言】"));
@@ -14499,18 +14501,18 @@ mod tests {
 
     #[test]
     fn stall_prompt_replaces_sales_reject_line() {
-        assert!(default_persona_prompt().contains(PERSONA_SALES_REJECT_DEFAULT.get()));
-        assert!(legacy_persona_prompt().contains(PERSONA_SALES_REJECT_LINE.get()));
+        assert!(default_persona_prompt().contains(&*PERSONA_SALES_REJECT_DEFAULT.get()));
+        assert!(legacy_persona_prompt().contains(&*PERSONA_SALES_REJECT_LINE.get()));
         let off = persona_system_prompt("", false, "", StallPrompt::Off);
-        assert!(off.contains(PERSONA_SALES_REJECT_DEFAULT.get()));
+        assert!(off.contains(&*PERSONA_SALES_REJECT_DEFAULT.get()));
         assert!(!off.contains("陪他繞"));
         // Every call starts with the short line, not the ~900-char block.
         let first = persona_system_prompt("", false, "", StallPrompt::ListenFirst);
-        assert!(!first.contains(PERSONA_SALES_REJECT_DEFAULT.get()) && first.contains(PERSONA_SALES_LISTEN_LINE.get()));
+        assert!(!first.contains(&*PERSONA_SALES_REJECT_DEFAULT.get()) && first.contains(&*PERSONA_SALES_LISTEN_LINE.get()));
         assert!(!first.contains("陪他繞"));
         assert!(first.chars().count() < off.chars().count() + 200);
         let on = persona_system_prompt("", false, "", StallPrompt::Full);
-        assert!(!on.contains(PERSONA_SALES_REJECT_DEFAULT.get()) && !on.contains(PERSONA_SALES_LISTEN_LINE.get()));
+        assert!(!on.contains(&*PERSONA_SALES_REJECT_DEFAULT.get()) && !on.contains(&*PERSONA_SALES_LISTEN_LINE.get()));
         assert!(on.contains("陪他繞") && on.contains("理賠") && on.contains("不能給"));
         // The fixed guard still comes last: the stalling one once the call is judged.
         assert!(on.ends_with(&persona_guard(StallPrompt::Full)) && first.ends_with(&persona_guard(StallPrompt::ListenFirst)));
@@ -14520,9 +14522,9 @@ mod tests {
         assert_eq!(persona_guard(StallPrompt::ListenFirst), PERSONA_GUARD.fill(&[("ai_identity", &"")]).replace("{owner}", "機主"));
         // A custom prompt without the reject line still gets the block / line.
         let c = persona_system_prompt("你是我。", false, "", StallPrompt::Full);
-        assert!(c.starts_with(PERSONA_STALL_HEAD.get()) && c.contains("你是我。") && c.contains("陪他繞"));
+        assert!(c.starts_with(&*PERSONA_STALL_HEAD.get()) && c.contains("你是我。") && c.contains("陪他繞"));
         let c = persona_system_prompt("你是我。", false, "", StallPrompt::ListenFirst);
-        assert!(c.contains(PERSONA_SALES_LISTEN_LINE.get()));
+        assert!(c.contains(&*PERSONA_SALES_LISTEN_LINE.get()));
         // The rotated session swaps only the system instruction.
         let setup = json!({"setup": {"model": "m", "systemInstruction": {"parts": [{"text": "a"}]}}});
         let s2 = setup_with_system_prompt(&setup, "b");
@@ -14564,30 +14566,30 @@ mod tests {
         // Each normal-call line the stall prompt swaps out is in the default prompt…
         let base = default_persona_prompt();
         for line in [PERSONA_HOLD_OFF_DEFAULT.get(), PERSONA_END_DEFAULT.get(), PERSONA_SALES_REJECT_DEFAULT.get()] {
-            assert!(base.contains(line), "{line}");
+            assert!(base.contains(&*line), "{line}");
         }
         let legacy = legacy_persona_prompt();
         for line in [PERSONA_ACK_LINE.get(), PERSONA_HOLD_OFF_LINE.get(), PERSONA_END_BLOCK.get(), PERSONA_SALES_REJECT_LINE.get()] {
-            assert!(legacy.contains(line), "{line}");
+            assert!(legacy.contains(&*line), "{line}");
         }
         // …and gone once the call is judged: no 「我再想一下／晚點再確認／好，我知道了」
         // brush-offs, no 掰掰 when they wrap up; the stall block leads and ends it.
         let on = persona_system_prompt("", false, "", StallPrompt::Full);
         for line in [PERSONA_HOLD_OFF_DEFAULT.get(), PERSONA_END_DEFAULT.get(), PERSONA_SALES_REJECT_DEFAULT.get()] {
-            assert!(!on.contains(line), "{line}");
+            assert!(!on.contains(&*line), "{line}");
         }
-        assert!(on.starts_with(PERSONA_STALL_HEAD.get()));
+        assert!(on.starts_with(&*PERSONA_STALL_HEAD.get()));
         for line in [PERSONA_HOLD_OFF_STALL.get(), PERSONA_END_STALL.get()] {
-            assert!(on.contains(line), "{line}");
+            assert!(on.contains(&*line), "{line}");
         }
         // An edited copy starting from the legacy long prompt still gets all four swaps.
         let edited_legacy = format!("{legacy}\n備註：有養狗。");
         let on_legacy = persona_system_prompt(&edited_legacy, false, "", StallPrompt::Full);
         for line in [PERSONA_ACK_LINE.get(), PERSONA_HOLD_OFF_LINE.get(), PERSONA_END_BLOCK.get(), PERSONA_SALES_REJECT_LINE.get()] {
-            assert!(!on_legacy.contains(line), "{line}");
+            assert!(!on_legacy.contains(&*line), "{line}");
         }
         for line in [PERSONA_ACK_STALL.get(), PERSONA_HOLD_OFF_STALL.get(), PERSONA_END_STALL.get()] {
-            assert!(on_legacy.contains(line), "{line}");
+            assert!(on_legacy.contains(&*line), "{line}");
         }
         assert!(on.contains("把話丟回給他") && on.contains("催繳"));
         // No checking the caller
@@ -14609,7 +14611,7 @@ mod tests {
         assert!(PERSONA_STALL_IDLE_NUDGE_SECS < PERSONA_IDLE_NUDGE_SECS);
         // Normal calls keep them.
         let first = persona_system_prompt("", false, "", StallPrompt::ListenFirst);
-        assert!(first.contains(PERSONA_END_DEFAULT.get()) && !first.contains(PERSONA_STALL_HEAD.get()));
+        assert!(first.contains(&*PERSONA_END_DEFAULT.get()) && !first.contains(&*PERSONA_STALL_HEAD.get()));
         // The rotated stall session's history says so too.
         let tx = "接聽：喂？\n對方：我安信託，分期通知你還沒處理\n接聽：我再想一下，晚點再確認";
         assert!(history_turns_with_note(tx, 2_500, true, None)[0].1.contains("陪他繞"));
@@ -14734,7 +14736,7 @@ mod tests {
         assert!(!stall_engages(s, &hits), "{s} {hits:?}");
         s += stall_score_add("繳款有中斷一段時間欸。沒有,我是想說你安信的賬戶有在。流動齁。", &mut hits);
         assert!(stall_engages(s, &hits), "{s} {hits:?}");
-        assert!(hits.contains(&"帳戶") && hits.contains(&"繳款"));
+        assert!(hits.contains(&"帳戶".to_string()) && hits.contains(&"繳款".to_string()));
     }
 
     /// A Japanese investment pitch scored only ご案内 and 口座 (投資 is in the
@@ -14744,7 +14746,7 @@ mod tests {
     fn a_japanese_investment_pitch_is_stalled() {
         let mut hits = Vec::new();
         let s = stall_score_add("投資コンサルのものですが、王さんはいらっしゃいますでしょうか", &mut hits);
-        assert!(hits.contains(&"投資コンサル"), "{hits:?}");
+        assert!(hits.contains(&"投資コンサル".to_string()), "{hits:?}");
         let s = s + stall_score_add("実は毎月8%の利益を保証する投資グループのご案内なんです", &mut hits);
         assert!(stall_engages(s, &hits), "{s} {hits:?}");
         assert!(hits.iter().any(|h| crate::scam_db::is_hard(h)), "{hits:?}");
@@ -14762,8 +14764,8 @@ mod tests {
         let mut hits = Vec::new();
         let s = stall_score_add("Vaya al cajero automático para cancelar las cuotas.", &mut hits);
         assert!(s >= STALL_SCORE_THRESHOLD && stall_engages(s, &hits), "{s} {hits:?}");
-        assert!(hits.contains(&"cajero automático") && hits.contains(&"cuotas"), "{hits:?}");
-        assert!(!hits.contains(&"cajero"), "the longer phrase counts once: {hits:?}");
+        assert!(hits.contains(&"cajero automático".to_string()) && hits.contains(&"cuotas".to_string()), "{hits:?}");
+        assert!(!hits.contains(&"cajero".to_string()), "the longer phrase counts once: {hits:?}");
         // The same as speech-to-text writes it without accents, and a frozen account.
         for t in [
             "le llamamos del banco, tiene un cargo recurrente, vaya al cajero automatico",
@@ -15004,10 +15006,10 @@ mod tests {
     fn latin_keywords_count_only_as_whole_words() {
         let mut hits = Vec::new();
         stall_score_add("we help teams streamline things online before the deadline", &mut hits);
-        assert!(!hits.contains(&"line"), "{hits:?}");
+        assert!(!hits.contains(&"line".to_string()), "{hits:?}");
         let mut hits = Vec::new();
         stall_score_add("你加我的LINE，我拉你進群組", &mut hits);
-        assert!(hits.contains(&"line"), "{hits:?}");
+        assert!(hits.contains(&"line".to_string()), "{hits:?}");
         assert!(has_keyword("add my line id", "line"));
         assert!(!has_keyword("lines", "line"));
     }
@@ -15017,7 +15019,7 @@ mod tests {
         // 免費 1 + 試用 1 + 免費試用 2 made 「免費試用」 alone a sales call.
         let mut hits = Vec::new();
         let s = stall_score_add("我們現在有免費試用喔", &mut hits);
-        assert_eq!((s, hits.clone()), (2, vec!["免費試用"]));
+        assert_eq!((s, hits.clone()), (2, vec!["免費試用".to_string()]));
         assert!(!stall_engages(s, &hits));
         // Later, the short word alone adds nothing either.
         assert_eq!(stall_score_add("真的免費嗎", &mut hits), 0);
@@ -15490,7 +15492,7 @@ mod tests {
         // keep hitting snags, give nothing real.
         let on = persona_system_prompt("", false, "", StallPrompt::Full);
         assert!(on.contains("嘴上配合") && on.contains("真的錢一毛都不會動"));
-        assert!(!on.contains(PERSONA_HOLD_OFF_DEFAULT.get()));
+        assert!(!on.contains(&*PERSONA_HOLD_OFF_DEFAULT.get()));
     }
 
     #[test]
@@ -16610,7 +16612,7 @@ mod tests {
         for style in GREET_KICK_STYLES {
             let style = style.get();
             assert!(
-                !looks_like_complete_relay_ack(style),
+                !looks_like_complete_relay_ack(&style),
                 "greeting style must not be a recap: {style}"
             );
             assert!(
@@ -16810,7 +16812,7 @@ mod tests {
             assert!(t.contains("禁止固定唸「我是AI助手／有什麼要轉達」"));
             assert!(t.contains("絕對不要說再見"));
             assert!(t.contains("不要自稱主人助理"));
-            assert!(t.contains(GREET_KICK_STYLES[i].get()));
+            assert!(t.contains(&*GREET_KICK_STYLES[i].get()));
         }
         let live = greets_kick_client_content();
         assert!(live.contains("clientContent"));
@@ -17497,7 +17499,7 @@ mod local_hello_opening {
     use crate::locale::Lang;
     use std::collections::BTreeMap;
 
-    fn hello_of(caller: &str, sim: &str, langs: &BTreeMap<String, String>) -> Option<&'static str> {
+    fn hello_of(caller: &str, sim: &str, langs: &BTreeMap<String, String>) -> Option<String> {
         let p = call_lang_plan(caller, Some(sim), Lang::ZhTw, "886", langs);
         p.local_hello.map(|h| h.hello)
     }
@@ -17505,17 +17507,17 @@ mod local_hello_opening {
     #[test]
     fn a_country_without_a_language_setting_answers_its_own_way() {
         let none = BTreeMap::new();
-        assert_eq!(hello_of("+390612345678", "it", &none), Some("Pronto?"));
-        assert_eq!(hello_of("+74951234567", "ru", &none), Some("Алло?"));
-        assert_eq!(hello_of("+62812345678", "id", &none), Some("Halo?"));
-        assert_eq!(hello_of("+66812345678", "th", &none), Some("ฮัลโหล"));
-        assert_eq!(hello_of("+84912345678", "vn", &none), Some("A lô?"));
-        assert_eq!(hello_of("+639171234567", "ph", &none), Some("Hello?"));
-        assert_eq!(hello_of("+919812345678", "in", &none), Some("Hello?"));
+        assert_eq!(hello_of("+390612345678", "it", &none).as_deref(), Some("Pronto?"));
+        assert_eq!(hello_of("+74951234567", "ru", &none).as_deref(), Some("Алло?"));
+        assert_eq!(hello_of("+62812345678", "id", &none).as_deref(), Some("Halo?"));
+        assert_eq!(hello_of("+66812345678", "th", &none).as_deref(), Some("ฮัลโหล"));
+        assert_eq!(hello_of("+84912345678", "vn", &none).as_deref(), Some("A lô?"));
+        assert_eq!(hello_of("+639171234567", "ph", &none).as_deref(), Some("Hello?"));
+        assert_eq!(hello_of("+919812345678", "in", &none).as_deref(), Some("Hello?"));
         // A hidden number on that SIM too.
-        assert_eq!(hello_of("", "it", &none), Some("Pronto?"));
+        assert_eq!(hello_of("", "it", &none).as_deref(), Some("Pronto?"));
         // A Thai number on a Taiwan SIM, as a Japanese one opens in Japanese.
-        assert_eq!(hello_of("+66812345678", "tw", &none), Some("ฮัลโหล"));
+        assert_eq!(hello_of("+66812345678", "tw", &none).as_deref(), Some("ฮัลโหล"));
         // A Taiwanese number on the Italian SIM keeps Chinese.
         assert_eq!(hello_of("+886912345678", "it", &none), None);
         // The owner set a language for that SIM: theirs.
@@ -17533,14 +17535,14 @@ mod local_hello_opening {
     #[test]
     fn the_opening_instruction_names_the_local_way() {
         let it = crate::prompts::local_hello("it").unwrap();
-        let zh = crate::prompts::kick_open_local(Lang::ZhTw, false, it, false);
+        let zh = crate::prompts::kick_open_local(Lang::ZhTw, false, &it, false);
         assert!(zh.contains("義大利文") && zh.contains("Pronto?") && zh.contains("Pronto, mi sente?"), "{zh}");
         assert!(!zh.contains('{'), "{zh}");
-        let en = crate::prompts::kick_open_local(Lang::En, false, it, true);
+        let en = crate::prompts::kick_open_local(Lang::En, false, &it, true);
         assert!(en.contains("Italian") && en.contains("Pronto?") && !en.contains('{'), "{en}");
-        let cn = crate::prompts::kick_open_local(Lang::ZhCn, true, it, false);
+        let cn = crate::prompts::kick_open_local(Lang::ZhCn, true, &it, false);
         // The pack names languages in Traditional Chinese; Simplified is converted.
-        assert!(cn.contains(&crate::zh_convert::to_cn(it.name_tw)) && !cn.contains("義") && !cn.contains('{'), "{cn}");
+        assert!(cn.contains(&crate::zh_convert::to_cn(&it.name_tw)) && !cn.contains("義") && !cn.contains('{'), "{cn}");
     }
 }
 
@@ -17627,13 +17629,13 @@ mod opening_language_by_country {
 
     /// The language a persona call opens in: its opening language, else the local
     /// way of answering, else the setting's.
-    fn opening(caller: &str, sim: &str, lang: Lang) -> &'static str {
+    fn opening(caller: &str, sim: &str, lang: Lang) -> String {
         let home = if lang == Lang::En { "1" } else { "886" };
         let p = call_lang_plan(caller, Some(sim), lang, home, &BTreeMap::new());
         match (p.opening, p.local_hello) {
-            (Some(l), _) => primary(l.code()),
-            (None, Some(h)) => primary(h.code),
-            (None, None) => primary(lang.code()),
+            (Some(l), _) => primary(l.code()).to_string(),
+            (None, Some(h)) => primary(h.code.as_str()).to_string(),
+            (None, None) => primary(lang.code()).to_string(),
         }
     }
 
@@ -17660,8 +17662,8 @@ mod opening_language_by_country {
                     let got = opening(caller, sim, lang);
                     let theirs = crate::phone_region::normalize(caller, Some(sim))
                         .and_then(|n| spoken(n.country))
-                        .is_some_and(|l| l.contains(&got));
-                    if !(own.contains(&got) || theirs || got == primary(lang.code())) || !supported(got) {
+                        .is_some_and(|l| l.contains(&got.as_str()));
+                    if !(own.contains(&got.as_str()) || theirs || got == primary(lang.code())) || !supported(&got) {
                         bad.push(format!("sim={sim} caller={caller:?} language={} opens in {got}", lang.code()));
                     }
                 }
@@ -17704,7 +17706,7 @@ mod opening_language_by_country {
         }
         // The local way is said to be from abroad only for a number of another country.
         let p = call_lang_plan("+84912345678", Some("fr"), Lang::ZhTw, "886", &BTreeMap::new());
-        assert_eq!((p.opening, p.local_hello.map(|h| h.hello), p.sim_local), (None, Some("A lô?"), Some(false)));
+        assert_eq!((p.opening, p.local_hello.as_ref().map(|h| h.hello.as_str()), p.sim_local), (None, Some("A lô?"), Some(false)));
     }
 }
 
@@ -17755,11 +17757,7 @@ mod translated_ai_goodbyes {
     #[test]
     fn the_ais_goodbye_in_each_translated_language_is_heard_and_other_lines_are_not() {
         crate::locales_store::testing::use_builtin();
-        let checked = |code: &str| {
-            crate::locales_store::builtin()
-                .phrases(crate::locale::Ext::from_code(code).unwrap())
-                .is_some_and(|p| !p.farewells.is_empty())
-        };
+        let checked = |code: &str| crate::locales_store::builtin().ai_farewells().iter().any(|(c, w)| *c == code && !w.is_empty());
         assert!(SAID.iter().all(|(c, _, _)| checked(c)));
         for (code, yes, no) in SAID {
             assert_eq!(ai_says_translated_farewell(yes), checked(code), "{code}: {yes}");

@@ -1687,16 +1687,22 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bageo-dials-{}", uuid::Uuid::new_v4().simple()));
         let limits = DialLimit::persisted(&dir);
         let t0 = Instant::now();
-        for i in 0..STRANGER_DIAL_MAX {
-            assert!(limits.take(&format!("+1555555020{i}"), t0));
+        let mut numbers: Vec<String> = (0..STRANGER_DIAL_MAX).map(|i| format!("+1555555020{i}")).collect();
+        for n in &numbers {
+            assert!(limits.take(n, t0));
         }
         let restarted = DialLimit::persisted(&dir);
         let now = Instant::now();
         assert!(!restarted.free("+15555550299", now));
         assert!(!restarted.take("+15555550299", now));
+        numbers.push("+15555550299".to_string());
         let file = dir.join(STRANGER_DIALS_FILE);
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(!text.contains("555"), "times only, no numbers: {text}");
+        // The times may hold any digits (a 555 too): look for the numbers themselves.
+        assert!(!text.contains('+'), "times only, no numbers: {text}");
+        for n in &numbers {
+            assert!(!text.contains(&n[1..]), "times only, no {n}: {text}");
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

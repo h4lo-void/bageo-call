@@ -139,7 +139,7 @@ impl Refusal {
     }
 
     /// What the model is told to do instead (it reads the answer, the caller does not).
-    fn next(self) -> &'static str {
+    fn next(self) -> std::borrow::Cow<'static, str> {
         match self {
             Refusal::Stalling => EN_END_CALL_NEXT_1.get(),
             Refusal::TooEarly => EN_END_CALL_NEXT_2.get(),

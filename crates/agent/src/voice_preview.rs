@@ -65,8 +65,8 @@ pub fn valid_voice(voice: &str) -> bool {
 
 /// What the AI says in the sample, in `lang`; the gaps between lines are the
 /// caller talking.
-pub fn sample_lines(lang: Lang) -> [&'static str; 3] {
-    crate::locale::phrases(lang).preview
+pub fn sample_lines(lang: Lang) -> [crate::locale::Said; 3] {
+    crate::locale::phrases(lang).preview.clone()
 }
 /// Lines in a sample.
 pub const LINES: usize = 3;
@@ -166,7 +166,7 @@ impl VoicePreviews {
     /// one recorded at `sample_rate`: from the pack of the language's region
     /// ([crate::voice_packs::region_for]), the language's pack or the bundled ones.
     fn bundled_clip(&self, lang: Lang, voice: &str, part: &str, sample_rate: u32) -> Option<Vec<u8>> {
-        self.clip_in(lang, crate::voice_packs::region_for(lang), voice, part, sample_rate)
+        self.clip_in(lang, crate::voice_packs::region_for(lang).as_deref(), voice, part, sample_rate)
     }
 
     /// [Self::bundled_clip] for `region`: the region's pack, then the language's
@@ -225,8 +225,9 @@ impl VoicePreviews {
         let t0 = std::time::Instant::now();
         // A session per line, all at once: ~3 s instead of ~10 s one after another.
         let sample = sample_lines(lang);
-        let per_line = futures_util::future::try_join_all(sample.iter().map(|line| {
-            crate::gemini_live::speak_lines(lang, api_key, model, thinking_level, voice, std::slice::from_ref(line), sample_rate)
+        let texts: Vec<[&str; 1]> = sample.iter().map(|line| [&**line]).collect();
+        let per_line = futures_util::future::try_join_all(texts.iter().map(|line| {
+            crate::gemini_live::speak_lines(lang, api_key, model, thinking_level, voice, line, sample_rate)
         }))
         .await?;
         let lines: Vec<Vec<u8>> = per_line.into_iter().flatten().collect();
@@ -325,7 +326,7 @@ impl VoicePreviews {
             model,
             thinking_level,
             file_voice(voice),
-            &[words],
+            &[&words],
             sample_rate,
         )
         .await?
@@ -348,12 +349,12 @@ impl VoicePreviews {
 
 /// Blocked numbers: what the caller hears before the line drops, in the
 /// agent's language.
-pub fn reject_announce_text() -> &'static str {
+pub fn reject_announce_text() -> String {
     reject_announce_text_in(crate::locale::current())
 }
 
-pub fn reject_announce_text_in(lang: Lang) -> &'static str {
-    crate::locale::phrases(lang).unavailable
+pub fn reject_announce_text_in(lang: Lang) -> String {
+    crate::locale::phrases(lang).unavailable.to_string()
 }
 
 /// Voice of the blocked-number announcement: its own setting, else the AI's voice.

@@ -126,6 +126,23 @@ pub fn now_rfc3339() -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", t / 3600, t % 3600 / 60, t % 60)
 }
 
+/// A data version (YYYYMMDDNN) every download is held to: ten digits, a real
+/// date, no later than tomorrow on `now` (days since 1970-01-01). A version
+/// past that would make every later release look older and be refused.
+pub fn data_version(v: u64, now: i64) -> Result<(), String> {
+    if !(1_000_000_000..10_000_000_000).contains(&v) {
+        return Err(format!("{v} is not YYYYMMDDNN"));
+    }
+    let (y, m, d) = ((v / 1_000_000) as i64, (v / 10_000 % 100) as u32, (v / 100 % 100) as u32);
+    if !valid_date(y, m, d) {
+        return Err(format!("{v} does not start with a real date"));
+    }
+    if days_from_civil(y, m, d) > now + 1 {
+        return Err(format!("{v} is later than tomorrow"));
+    }
+    Ok(())
+}
+
 /// Today's first version number, YYYYMMDD01.
 pub fn today_version() -> u64 {
     let (y, m, d) = civil_from_days(now_days());
@@ -168,5 +185,18 @@ mod tests {
         let v = today_version();
         assert!((2_000_010_100..3_000_000_000).contains(&v), "{v}");
         assert!(valid_rfc3339_utc(&now_rfc3339()));
+    }
+
+    #[test]
+    fn a_data_version_is_a_real_date_no_later_than_tomorrow() {
+        let now = days_from_civil(2026, 12, 4);
+        for ok in [2026120401, 2026120599, 2026010101, 2024022901] {
+            assert!(data_version(ok, now).is_ok(), "{ok}");
+        }
+        for bad in [2026120601, 9_999_123_199, i64::MAX as u64, u64::MAX, 2026023001, 2025022901, 2026130101, 999_999_999, 0] {
+            assert!(data_version(bad, now).is_err(), "{bad}");
+        }
+        // The scam and prompt texts' versions are held to it too.
+        assert!(!crate::scams::valid_version(2026120601, now) && crate::scams::valid_version(2026120501, now));
     }
 }

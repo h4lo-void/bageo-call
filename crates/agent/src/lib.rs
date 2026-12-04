@@ -99,6 +99,7 @@ mod trtc_api;
 mod trtc_bridge;
 mod urgent_call;
 mod urgency;
+mod update_pack;
 mod uplink_health;
 mod usb_bridge;
 mod used_links;
@@ -1311,7 +1312,7 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
     contacts::absorb_reject_numbers(&settings_store, &contacts).await;
     // The scam database's owner file and number book live next to the settings.
     scam_db::init(&PathBuf::from(&settings.calls_data_dir));
-    // The local data pack: an installed update is checked and loaded now, and
+    // The data pack download: an installed one is checked and loaded now, and
     // a download a crash left unfinished is cleared.
     let _ = packs_store::current();
     // The data pack built into the program: unpacked and checked now, so one
@@ -6213,7 +6214,7 @@ async fn record_whitelist_direct_transfer(
         let summary = format!(
             "{}: {}\n{}: {}\n{}: {} {}\n{}: {}",
             p.s_caller,
-            contacts::named_number(display_caller_id(caller), Some(contact_name)),
+            contacts::named_number(&display_caller_id(caller), Some(contact_name)),
             p.s_matter,
             about_lbl,
             p.s_reply,
@@ -6305,7 +6306,7 @@ fn save_reject_list_notes(state: &AppState, record: &CallRecord) {
             p.s_matter,
             p.n_blocked,
             p.s_reply,
-            p.n_blocked_done.replace("{}", announce)
+            p.n_blocked_done.replace("{}", &announce)
         )
     };
     let notes = calls::CallNotes {
@@ -7824,7 +7825,7 @@ fn start_gemini_session_core(
             lang_plan
                 .opening
                 .map(|l| l.code())
-                .or(lang_plan.local_hello.map(|h| h.code))
+                .or(lang_plan.local_hello.as_ref().map(|h| h.code.as_str()))
                 .filter(|_| persona)
                 .unwrap_or("-"),
             lang_plan
@@ -7981,7 +7982,7 @@ async fn send_urgent_call_alert(state: &AppState, serial: &str, caller_num: &str
     let settings = rt.effective(&state.settings);
     let sim = call_sim_country(serial);
     let ct_name = contacts::lookup(caller_num, sim.as_deref()).map(|c| c.name);
-    let caller_disp = contacts::named_number(display_caller_id(caller_num), ct_name.as_deref());
+    let caller_disp = contacts::named_number(&display_caller_id(caller_num), ct_name.as_deref());
     let lang = locale::notify_lang();
     let p = locale::words(lang);
     let title = urgent_call::alert_title(lang);
@@ -11079,7 +11080,8 @@ fn spawn_ai_talk_tg_summary(
                 body = stall_fallback_summary(&live_full, secs, scam.as_ref());
             }
         }
-        let ai_failed_line = locale::notify_words().s_ai_failed.as_str();
+        let ai_failed_line_held = locale::notify_words();
+        let ai_failed_line = ai_failed_line_held.s_ai_failed.as_str();
         if ai_failed && !body.contains("AI 沒接上") && !body.contains(&ai_failed_line) {
             // The summary model usually writes it (prompt rule); make sure the owner sees it.
             body.insert_str(0, &format!("{}\n", locale::notify_words().s_ai_fail_prefix));
@@ -11194,7 +11196,7 @@ fn spawn_ai_talk_tg_summary(
                 .clone()
                 .or_else(|| phone_region::last_sim(&canonical_device_serial(&serial)));
             let ct_name = contacts::lookup(&caller, sim.as_deref()).map(|c| c.name);
-            let caller_disp = contacts::named_number(display_caller_id(&caller), ct_name.as_deref());
+            let caller_disp = contacts::named_number(&display_caller_id(&caller), ct_name.as_deref());
             let title = if ai_callback {
                 appointments::callback_headline(locale::notify_lang(), &caller_disp)
             } else {
@@ -11473,11 +11475,11 @@ fn caller_side_text(dialogue: &str, caller_track: &str) -> String {
 
 /// Why the AI failed and what to do about it, in `lang`: only when the error said
 /// a limit was reached or the key does not work.
-fn ai_fail_why_fix(lang: locale::Lang, kind: Option<voice_preview::AiFailKind>) -> Option<(&'static str, &'static str)> {
+fn ai_fail_why_fix(lang: locale::Lang, kind: Option<voice_preview::AiFailKind>) -> Option<(String, String)> {
     let p = locale::words(lang);
     match kind? {
-        voice_preview::AiFailKind::Quota => Some((p.s_ai_fail_why_quota.as_str(), p.s_ai_fail_todo_quota.as_str())),
-        voice_preview::AiFailKind::Key => Some((p.s_ai_fail_why_key.as_str(), p.s_ai_fail_todo_key.as_str())),
+        voice_preview::AiFailKind::Quota => Some((p.s_ai_fail_why_quota.clone(), p.s_ai_fail_todo_quota.clone())),
+        voice_preview::AiFailKind::Key => Some((p.s_ai_fail_why_key.clone(), p.s_ai_fail_todo_key.clone())),
         voice_preview::AiFailKind::Other => None,
     }
 }
@@ -11494,7 +11496,7 @@ fn ai_fail_summary_body(lang: locale::Lang, secs: f64, played: bool, kind: Optio
         format!("{}{sep}{}", p.s_caller, p.s_unclear),
         format!("{}{sep}{}", p.s_matter, locale::fill(matter, &locale::duration(lang, secs))),
     ];
-    if let Some((why, _)) = why_fix {
+    if let Some((why, _)) = &why_fix {
         lines.push(format!("{}{sep}{why}", p.n_reason));
     }
     lines.push(format!("{}{sep}{}", p.s_reply, p.s_ai_failed));
@@ -11518,7 +11520,7 @@ fn stall_fallback_summary(dialogue: &str, secs: f64, scam: Option<&calls::ScamJu
     let lang = locale::notify_lang();
     let p = locale::words(lang);
     let sep = p.sep.as_str();
-    let named: String = hits.iter().take(4).copied().collect::<Vec<_>>().join(&p.list_sep);
+    let named: String = hits.iter().take(4).cloned().collect::<Vec<_>>().join(&p.list_sep);
     let topic = if let Some(t) = scam.and_then(scam_topic) {
         t
     } else if named.is_empty() {
@@ -11623,12 +11625,12 @@ fn map_extracted_reply_method(raw: Option<&str>) -> Option<ReplyMethod> {
     }
 }
 
-fn display_caller_id(caller_id: &str) -> &str {
+fn display_caller_id(caller_id: &str) -> std::borrow::Cow<'_, str> {
     let t = caller_id.trim();
     if t.is_empty() {
-        &locale::notify_words().n_hidden
+        std::borrow::Cow::Owned(locale::notify_words().n_hidden.clone())
     } else {
-        t
+        std::borrow::Cow::Borrowed(t)
     }
 }
 
@@ -14109,7 +14111,7 @@ mod ai_fail_announce_tests {
             assert!(body.contains("The AI") && !body.contains('{'), "{body}");
         }
         let w = locale::words(vi);
-        assert!(std::ptr::eq(w, locale::words(Lang::En)));
+        assert!(std::ptr::eq(&*w, &*locale::words(Lang::En)));
         assert!(!w.h_ai_fail_announced.is_empty());
     }
 

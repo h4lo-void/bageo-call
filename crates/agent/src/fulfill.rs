@@ -24,17 +24,17 @@ use crate::tasks::{ReplyMethod, TaskPatch, TaskRecord, TaskStatus, TaskStore};
 
 /// What the owner reads (task errors, the follow-up message): the
 /// notification language (setting `notify_language`).
-fn texts() -> &'static Words {
+fn texts() -> locale::Held<Words> {
     owner_texts(&locale::active())
 }
 
-fn owner_texts(active: &locale::Active) -> &'static Words {
+fn owner_texts(active: &locale::Active) -> crate::locale::Held<crate::locale::Words> {
     locale::words(active.notify_lang)
 }
 
 /// What the caller reads (the e-mail reply): the language the AI speaks with
 /// callers.
-fn caller_texts() -> &'static Words {
+fn caller_texts() -> crate::locale::Held<crate::locale::Words> {
     locale::words(locale::current())
 }
 

@@ -29,40 +29,45 @@
 //! keeps the call's snapshot; one spawned with plain `tokio::spawn` reads the
 //! one published last.
 //!
-//! The readers move onto the snapshot step by step (prompts, scam data,
-//! regions and call wording); a function that reads data then takes a
-//! `&CallSnap`. Until a part has moved, its field here is empty and the
-//! modules still read their own tables. The region data and the call wording
-//! have moved: `packs_store::current()` and `locales_store::current()` read
-//! this snapshot ([current]), and their installs, removals and restores
-//! publish.
+//! Every part of a snapshot is owned by the snapshots that hold it (`Arc`):
+//! data a download or a language pack replaced is freed once the last call
+//! that started with it has ended. The data of the built-in pack is kept for
+//! the life of the program.
+//!
+//! A task of a call's code is spawned with [spawn_in_scope]; a plain
+//! `tokio::spawn` in `gemini_live.rs` is refused by CI.
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, RwLock};
 
 use cretula::frozen::pack::Frozen;
 
 /// The data a call reads, as it was published when the call started.
 #[derive(Clone)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct CallSnap {
     /// The pack built into the program.
     pub(crate) builtin: &'static Frozen,
-    /// The downloaded pack (bageo-update.vpk) when one is installed: its
-    /// tables newer than the built-in ones are read instead.
-    pub(crate) update: Option<Arc<Frozen>>,
+    /// The data pack download in use (bageo-update.vpk,
+    /// [crate::update_pack]); None while only the built-in data is.
+    pub(crate) update: Option<Arc<crate::update_pack::Update>>,
     /// The downloaded prompt texts laid over the built-in ones
     /// ([crate::prompt_book]); empty when the built-in texts are in use.
     pub(crate) prompts: Arc<crate::prompt_book::Overrides>,
     /// Scam types, keywords, country cards, number rules and the owner's own
     /// scam words.
     pub(crate) scams: Arc<ScamSet>,
-    /// Call wording of the core languages and of the extra languages installed.
-    pub(crate) locales: Arc<LocaleSet>,
+    /// The call wording of the other languages ([crate::locales_store]): the
+    /// built-in or downloaded translations with the language packs installed
+    /// laid over them. The core languages' own wording is a word list of the
+    /// built-in pack (`locale_phrases`).
+    pub(crate) locales: Arc<crate::locales_store::LocaleTable>,
     /// The region data in use ([crate::packs_store]): the built-in one or a
-    /// newer one installed.
-    pub(crate) regions: &'static crate::packs_store::Table,
+    /// newer one downloaded.
+    pub(crate) regions: Arc<crate::packs_store::Table>,
+    /// The call prompts of each language, made from this snapshot's texts
+    /// and wording the first time a call asks ([crate::prompts::pack]).
+    pub(crate) packs: Arc<crate::prompts::PackCache>,
     /// Which publish this is: 0 for the first one, one more for each after.
     pub(crate) generation: u64,
 }
@@ -71,30 +76,34 @@ pub(crate) struct CallSnap {
 /// owner's scam words file.
 pub(crate) use crate::scam_db::ScamSet;
 
-/// The call wording of a snapshot ([crate::locales_store]): the other
-/// languages' wording of the packs merged with the language packs installed
-/// (installing, removing or restoring one publishes a new one). The core
-/// languages' own wording is a word list of the built-in pack
-/// (`locale_phrases`).
-pub(crate) struct LocaleSet {
-    pub(crate) table: &'static crate::locales_store::LocaleTable,
-}
-
 impl CallSnap {
     fn first() -> Self {
-        Self {
+        let mut s = Self {
             builtin: crate::core_pack::builtin(),
             update: None,
-            prompts: crate::prompt_book::first_overrides(),
-            scams: crate::scam_db::first_scams(),
-            locales: Arc::new(LocaleSet { table: crate::locales_store::first_table() }),
-            regions: crate::packs_store::first_table(),
+            prompts: Arc::default(),
+            scams: Arc::default(),
+            locales: crate::locales_store::builtin(),
+            regions: crate::packs_store::builtin(),
+            packs: Arc::default(),
             generation: 0,
+        };
+        if !cfg!(test) {
+            crate::update_pack::put(&mut s, crate::update_pack::load_at_start());
         }
+        s
     }
 }
 
 static PUBLISHED: LazyLock<RwLock<Arc<CallSnap>>> = LazyLock::new(|| RwLock::new(Arc::new(CallSnap::first())));
+
+/// Held while the data on disk changes together with what is published: a
+/// download installed or restored, a language pack installed or removed.
+static DATA_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn data_lock() -> MutexGuard<'static, ()> {
+    DATA_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 #[cfg(test)]
 thread_local! {
@@ -152,26 +161,30 @@ pub(crate) fn sync_scope<R>(snap: Arc<CallSnap>, f: impl FnOnce() -> R) -> R {
     IN_CALL.sync_scope(snap, f)
 }
 
+/// The snapshot after `published`: `change` applied, the call prompts made
+/// anew from it.
+fn next_of(published: &CallSnap, change: impl FnOnce(&mut CallSnap)) -> Arc<CallSnap> {
+    let mut next = CallSnap::clone(published);
+    change(&mut next);
+    next.packs = Arc::default();
+    next.generation = published.generation + 1;
+    Arc::new(next)
+}
+
 /// Publishes a new snapshot: the one in use with `change` applied. Calls
-/// already going on keep theirs; the next call takes this one.
+/// already going on keep theirs; the next call takes this one. What no
+/// snapshot holds any more is freed.
 pub(crate) fn publish(change: impl FnOnce(&mut CallSnap)) -> Arc<CallSnap> {
     #[cfg(test)]
     {
-        let published = latest();
-        let mut next = CallSnap::clone(&published);
-        change(&mut next);
-        next.generation = published.generation + 1;
-        let next = Arc::new(next);
+        let next = next_of(&latest(), change);
         TEST_PUBLISHED.with(|t| *t.borrow_mut() = Some(next.clone()));
         next
     }
     #[cfg(not(test))]
     {
         let mut published = PUBLISHED.write().unwrap_or_else(|e| e.into_inner());
-        let mut next = CallSnap::clone(&published);
-        change(&mut next);
-        next.generation = published.generation + 1;
-        let next = Arc::new(next);
+        let next = next_of(&published, change);
         *published = next.clone();
         next
     }

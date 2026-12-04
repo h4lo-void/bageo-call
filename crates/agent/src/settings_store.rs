@@ -1448,7 +1448,7 @@ impl RuntimeSettings {
             gemini_live_model: env_or("GEMINI_LIVE_MODEL", crate::gemini_live::default_model()),
             gemini_system_prompt: env_or(
                 "GEMINI_SYSTEM_PROMPT",
-                crate::gemini_live::default_system_prompt(),
+                &crate::gemini_live::default_system_prompt(),
             ),
             gemini_voice_name: env_or(
                 "GEMINI_VOICE_NAME",
@@ -5003,7 +5003,7 @@ mod tests {
                 assert!(!off.persona_flow_active() && !off.legacy_flow_replaced(), "{lang:?}");
                 assert!(!off.is_assistant_style() && !off.locale_active().assistant, "{lang:?}");
                 let legacy = crate::gemini_live::with_owner_status(
-                    crate::gemini_live::default_system_prompt(),
+                    &crate::gemini_live::default_system_prompt(),
                     off.owner_status_enabled,
                     &off.owner_status_text,
                 );
@@ -5573,7 +5573,7 @@ mod review_t4_tests {
             fresh.answer_style = "persona".into();
             let prompt = rt.persona_stall_system_prompt();
             assert_eq!(prompt, fresh.persona_stall_system_prompt(), "{old}");
-            assert!(prompt.contains(crate::gemini_live::PERSONA_CARRIER_NOTE.get()), "{old}");
+            assert!(prompt.contains(&*crate::gemini_live::PERSONA_CARRIER_NOTE.get()), "{old}");
             assert!(!store.masked_json().to_string().contains("intl_carrier_prompt"));
             store.apply_patch(&json!({ "owner_name": "Alex" })).unwrap();
             let text = std::fs::read_to_string(&path).unwrap();

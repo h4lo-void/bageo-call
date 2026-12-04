@@ -25,24 +25,57 @@ pub(crate) const REGION_PACK: &str = "bageo-pack";
 /// The call wording of the languages beyond the nine core ones
 /// (`bageo_packs::vpk::call_data::LOCALES`).
 pub(crate) const LOCALES: &str = "bageo-locales";
+/// The most parts a document may have (the region data has seven).
+const MAX_SECTIONS: usize = 16;
 /// The key cretula gives a map inside a list; not part of the data.
 const ELEMENT_KEY: &str = "_k";
 
-/// Document `name` of `pack`, as the file it was built from reads.
-pub(crate) fn doc(pack: &Frozen, name: &str) -> Result<Value, String> {
+/// The bytes of JSON a document may still be put together from. Rows of a
+/// pack may share one string, so the text is counted before it is read.
+struct Budget {
+    left: usize,
+    max: usize,
+}
+
+impl Budget {
+    fn take(&mut self, n: usize) -> Result<(), String> {
+        self.left = self.left.checked_sub(n).ok_or_else(|| format!("more than {} bytes of JSON", self.max))?;
+        Ok(())
+    }
+}
+
+/// Document `name` of `pack`, as the file it was built from reads. At most
+/// `max_json_bytes` of JSON text are read (the limit of the file it stands
+/// for): past that it fails at once, before the rest is put together.
+pub(crate) fn doc(pack: &Frozen, name: &str, max_json_bytes: usize) -> Result<Value, String> {
+    let mut budget = Budget { left: max_json_bytes, max: max_json_bytes };
     let head = pack.get(HEADS_TABLE, name).map_err(|e| format!("{name}: {e}"))?.ok_or_else(|| format!("no document {name} in the data pack"))?;
-    let Value::Object(mut root) = field(&head, "value").map_err(|e| format!("{name}: {e}"))? else {
+    let Value::Object(mut root) = field_within(&head, "value", &mut budget).map_err(|e| format!("{name}: {e}"))? else {
         return Err(format!("{name}: the head is not an object"));
     };
-    let Value::Array(sections) = field(&head, "sections").map_err(|e| format!("{name}: {e}"))? else {
+    match head.field("sections") {
+        Ok(Some(ValueRef::List(l))) if l.len() as usize > MAX_SECTIONS => {
+            return Err(format!("{name}: {} sections, at most {MAX_SECTIONS}", l.len()));
+        }
+        Ok(Some(ValueRef::List(_))) => {}
+        _ => return Err(format!("{name}: no sections")),
+    }
+    let Value::Array(sections) = field_within(&head, "sections", &mut budget).map_err(|e| format!("{name}: {e}"))? else {
         return Err(format!("{name}: no sections"));
     };
+    let mut tables: Vec<&str> = Vec::with_capacity(sections.len());
     for s in &sections {
         let (Some(part), Some(table), Some(kind)) = (s.get(0).and_then(Value::as_str), s.get(1).and_then(Value::as_str), s.get(2).and_then(Value::as_str))
         else {
             return Err(format!("{name}: a section is not [field, table, kind]"));
         };
-        let value = section(pack, table, kind).map_err(|e| format!("{name}.{part} ({table}): {e}"))?;
+        // Each table is read once: a pack naming one again (or the heads)
+        // would be put together far larger than it is.
+        if table == HEADS_TABLE || tables.contains(&table) {
+            return Err(format!("{name}: table {table} named twice"));
+        }
+        tables.push(table);
+        let value = section(pack, table, kind, &mut budget).map_err(|e| format!("{name}.{part} ({table}): {e}"))?;
         if root.insert(part.to_string(), value).is_some() {
             return Err(format!("{name}: {part} twice"));
         }
@@ -51,8 +84,8 @@ pub(crate) fn doc(pack: &Frozen, name: &str) -> Result<Value, String> {
 }
 
 /// The rows of `table` in their order in the file, as a map by row id or a
-/// list.
-fn section(pack: &Frozen, table: &str, kind: &str) -> Result<Value, String> {
+/// list; each row's JSON text is taken from `budget` before it is read.
+fn section(pack: &Frozen, table: &str, kind: &str, budget: &mut Budget) -> Result<Value, String> {
     let t = pack.table(table).ok_or("no such table")?;
     let mut rows: Vec<Option<(String, Value)>> = vec![None; t.len()];
     for i in 0..t.len() {
@@ -64,6 +97,7 @@ fn section(pack: &Frozen, table: &str, kind: &str) -> Result<Value, String> {
             return Err(format!("{id}: seq {seq} twice"));
         }
         let Ok(Some(ValueRef::Str(text))) = row.field("json") else { return Err(format!("{id}: no json text")) };
+        budget.take(id.len() + text.len())?;
         *slot = Some((id.to_string(), serde_json::from_str(text).map_err(|e| format!("{id}: {e}"))?));
     }
     let rows = rows.into_iter().flatten();
@@ -75,28 +109,43 @@ fn section(pack: &Frozen, table: &str, kind: &str) -> Result<Value, String> {
 }
 
 fn field(row: &RecordRef<'_>, name: &str) -> Result<Value, String> {
+    field_within(row, name, &mut Budget { left: usize::MAX, max: usize::MAX })
+}
+
+/// [field], its text taken from `budget` as it is read.
+fn field_within(row: &RecordRef<'_>, name: &str, budget: &mut Budget) -> Result<Value, String> {
     match row.field(name) {
-        Ok(Some(v)) => json(v),
+        Ok(Some(v)) => json_within(v, budget),
         Ok(None) => Err(format!("no field {name:?}")),
         Err(e) => Err(e.to_string()),
     }
 }
 
-/// A value of the pack as JSON (a map inside a list loses cretula's own key).
-pub(crate) fn json(v: ValueRef<'_>) -> Result<Value, String> {
+/// A value of the pack as JSON (a map inside a list loses cretula's own key);
+/// each value and its text (strings, numbers, keys) taken from `budget`
+/// before it is copied.
+fn json_within(v: ValueRef<'_>, budget: &mut Budget) -> Result<Value, String> {
+    budget.take(1)?;
     Ok(match v {
         ValueRef::Null => Value::Null,
         ValueRef::Bool(b) => Value::Bool(b),
         ValueRef::Int(i) => Value::from(i),
-        ValueRef::Num(s) => Value::Number(s.parse::<Number>().map_err(|e| format!("number {s:?}: {e}"))?),
-        ValueRef::Str(s) => Value::String(s.to_string()),
-        ValueRef::List(l) => Value::Array(l.iter().map(|x| x.map_err(|e| e.to_string()).and_then(json)).collect::<Result<_, _>>()?),
+        ValueRef::Num(s) => {
+            budget.take(s.len())?;
+            Value::Number(s.parse::<Number>().map_err(|e| format!("number {s:?}: {e}"))?)
+        }
+        ValueRef::Str(s) => {
+            budget.take(s.len())?;
+            Value::String(s.to_string())
+        }
+        ValueRef::List(l) => Value::Array(l.iter().map(|x| x.map_err(|e| e.to_string()).and_then(|x| json_within(x, budget))).collect::<Result<_, _>>()?),
         ValueRef::Map(m) => {
             let mut out = Map::new();
             for kv in m.iter() {
                 let (k, v) = kv.map_err(|e| e.to_string())?;
                 if k != ELEMENT_KEY {
-                    out.insert(k.to_string(), json(v)?);
+                    budget.take(k.len())?;
+                    out.insert(k.to_string(), json_within(v, budget)?);
                 }
             }
             Value::Object(out)
@@ -127,14 +176,87 @@ mod tests {
         out
     }
 
+    /// The JSON limit of the file a document stands for.
+    fn limit(name: &str) -> usize {
+        if name == LOCALES {
+            bageo_packs::MAX_LOCALES_BYTES
+        } else {
+            bageo_packs::MAX_BUNDLE_BYTES
+        }
+    }
+
     #[test]
     fn both_documents_read_back_as_their_files() {
         let pack = crate::core_pack::builtin();
         for (name, file) in [(REGION_PACK, "bageo-pack.json.gz"), (LOCALES, "bageo-locales.json.gz")] {
             let want: Value = serde_json::from_slice(&shipped(file)).unwrap();
-            assert_eq!(doc(pack, name).unwrap(), want, "{name}");
+            assert_eq!(doc(pack, name, limit(name)).unwrap(), want, "{name}");
         }
-        assert!(doc(pack, "no-such-document").unwrap_err().contains("no document"));
+        assert!(doc(pack, "no-such-document", usize::MAX).unwrap_err().contains("no document"));
+    }
+
+    /// A head naming a table twice (or the heads themselves), or more parts
+    /// than a document has, is refused before anything is put together, in a
+    /// download too.
+    #[test]
+    fn a_head_naming_a_table_twice_or_too_many_parts_is_refused() {
+        use crate::update_pack::testing::{edited, Parts};
+        let parts = Parts::builtin_at(crate::update_pack::testing::next_versions());
+        let with_sections = |change: &dyn Fn(&mut Vec<Value>)| {
+            edited(&parts, |tables| {
+                for (n, rows) in tables.iter_mut() {
+                    if n != HEADS_TABLE {
+                        continue;
+                    }
+                    for r in rows.iter_mut().filter(|r| r.id == REGION_PACK) {
+                        for (k, v) in r.fields.iter_mut() {
+                            if let (true, Value::Array(s)) = (k.as_str() == "sections", v) {
+                                change(s);
+                            }
+                        }
+                    }
+                }
+            })
+        };
+        let cases: [(&str, Vec<u8>); 3] = [
+            ("a table twice", with_sections(&|s| s.push(serde_json::json!(["again", s[0][1].clone(), s[0][2].clone()])))),
+            ("the heads", with_sections(&|s| s.push(serde_json::json!(["heads", HEADS_TABLE, "map"])))),
+            ("too many parts", with_sections(&|s| s.extend((s.len()..=MAX_SECTIONS).map(|i| serde_json::json!([format!("p{i}"), format!("t{i}"), "map"]))))),
+        ];
+        for (what, body) in cases {
+            let pack = Frozen::open(std::sync::Arc::from(body.clone()), cretula::frozen::pack::OpenCheck::Full).unwrap();
+            let e = doc(&pack, REGION_PACK, limit(REGION_PACK)).unwrap_err();
+            assert!(e.contains("twice") || e.contains("at most"), "{what}: {e}");
+            assert!(crate::update_pack::read(body).is_err(), "{what}");
+        }
+        // Unchanged, the same download reads.
+        assert!(crate::update_pack::read(with_sections(&|_| {})).is_ok());
+    }
+
+    /// Rows that all carry one long text (a pack may store it once) add up
+    /// past the file's limit: refused as soon as the sum goes past it, before
+    /// the rest is read, in a download too. The same pack without them reads.
+    #[test]
+    fn rows_sharing_a_long_text_past_the_limit_are_refused_before_they_are_read() {
+        use crate::update_pack::testing::{edited, Parts};
+        let parts = Parts::builtin_at(crate::update_pack::testing::next_versions());
+        let big = format!("\"{}\"", "x".repeat(2 * 1024 * 1024));
+        let body = edited(&parts, |tables| {
+            let (_, rows) = tables.iter_mut().find(|(n, _)| n == "regions").expect("regions table");
+            let n = rows.len();
+            for i in 0..5 {
+                rows.push(bageo_packs::vpk::Row {
+                    id: format!("zz-{i}"),
+                    fields: vec![("seq".into(), Value::from(n + i)), ("json".into(), Value::String(big.clone()))],
+                });
+            }
+        });
+        let pack = Frozen::open(std::sync::Arc::from(body.clone()), cretula::frozen::pack::OpenCheck::Full).unwrap();
+        let e = doc(&pack, REGION_PACK, limit(REGION_PACK)).unwrap_err();
+        assert!(e.contains(&format!("more than {} bytes of JSON", bageo_packs::MAX_BUNDLE_BYTES)), "{e}");
+        let e = crate::update_pack::read(body).err().expect("refused");
+        assert!(e[0].to_string().contains("bytes of JSON"), "{}", e[0]);
+        assert!(doc(crate::core_pack::builtin(), REGION_PACK, limit(REGION_PACK)).is_ok());
     }
 
     /// The core languages' call wording (`locale_phrases/<LANG>`) reads as
@@ -152,13 +274,13 @@ mod tests {
         assert_eq!((format!("{:x}", Sha256::digest(text.as_bytes())), text.len()), (OLD_SHA256.to_string(), OLD_LEN));
         let langs = [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt];
         for (lang, p) in langs.into_iter().zip(all) {
-            assert!(std::ptr::eq(crate::locale::phrases(lang), p), "{lang:?}");
+            assert!(std::ptr::eq(&*crate::locale::phrases(lang), p), "{lang:?}");
         }
         assert_eq!(langs.len(), CORE.len());
         // An extra language without call wording reads English.
         let none = Ext::all().find(|e| crate::locales_store::current().phrases(*e).is_none());
         if let Some(e) = none {
-            assert!(std::ptr::eq(crate::locale::phrases(Lang::Ext(e)), &*w::EN));
+            assert!(std::ptr::eq(&*crate::locale::phrases(Lang::Ext(e)), &*w::EN));
         }
     }
 
@@ -191,9 +313,9 @@ mod tests {
 
     /// What every region, language and country makes with region table `t`
     /// published: (what, SHA-256 of the text).
-    fn renders(t: &'static Table) -> Vec<(String, String)> {
-        crate::call_snap::publish(|s| s.regions = t);
-        assert!(std::ptr::eq(crate::packs_store::current(), t));
+    fn renders(t: &std::sync::Arc<Table>) -> Vec<(String, String)> {
+        crate::call_snap::publish(|s| s.regions = t.clone());
+        assert!(std::sync::Arc::ptr_eq(&crate::packs_store::current(), t));
         let mut out = Vec::new();
         let mut put = |what: String, text: &str| out.push((what, format!("{:x}", Sha256::digest(text.as_bytes()))));
         let langs = langs();
@@ -237,9 +359,9 @@ mod tests {
                 put(format!("resolve {iso} {}", lang.code()), &format!("{:?}", cp::resolve_with(Some(iso), None, *lang)));
             }
             let Some(place) = crate::place_habits::for_country(iso) else { continue };
-            put(format!("place {iso}"), &format!("{}\n{}", crate::place_habits::confirm_habits(place), crate::place_habits::model_brief(Some(place))));
+            put(format!("place {iso}"), &format!("{}\n{}", crate::place_habits::confirm_habits(&place), crate::place_habits::model_brief(Some(&place))));
             for kind in crate::place_habits::TYPES {
-                let block = crate::place_habits::call_block(place, kind);
+                let block = crate::place_habits::call_block(&place, kind);
                 put(format!("place {iso} {kind}"), &block);
                 if kind != "restaurant" {
                     continue;
@@ -274,10 +396,10 @@ mod tests {
     fn every_region_language_and_country_renders_as_from_the_file() {
         let old = crate::packs_store::table_of(std::str::from_utf8(&shipped("bageo-pack.json.gz")).unwrap());
         let new = crate::packs_store::builtin();
-        assert!(!std::ptr::eq(old, new));
+        assert!(!std::sync::Arc::ptr_eq(&old, &new));
         assert_eq!((old.version, old.regions.len(), old.countries.len()), (new.version, new.regions.len(), new.countries.len()));
-        let a = renders(old);
-        let b = renders(new);
+        let a = renders(&old);
+        let b = renders(&new);
         assert!(a.len() > 20_000, "{}", a.len());
         assert_eq!(a.len(), b.len());
         for (x, y) in a.iter().zip(&b) {
