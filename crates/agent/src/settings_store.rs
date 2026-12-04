@@ -1659,6 +1659,20 @@ impl RuntimeSettings {
         self.answer_style_is_assistant() || self.legacy_flow_replaced()
     }
 
+    /// Answering as the owner with `persona_stay_owner` off. The AI assistant
+    /// (including a turned-off `gemini_persona_mode` outside Traditional
+    /// Chinese) never reads the setting.
+    pub fn owner_admits_ai(&self) -> bool {
+        !self.is_assistant_style() && !self.persona_stay_owner
+    }
+
+    /// An AI errand as `identity` (sanitized: `owner`, else the assistant)
+    /// says it is an AI when asked: only as the owner with
+    /// `persona_stay_owner` off.
+    pub fn errand_admits_ai(&self, identity: &str) -> bool {
+        identity == "owner" && !self.persona_stay_owner
+    }
+
     /// The saved `answer_style` is "AI assistant" (what the console shows).
     pub fn answer_style_is_assistant(&self) -> bool {
         self.answer_style != "persona"
@@ -1731,7 +1745,7 @@ impl RuntimeSettings {
             lang: self.lang(),
             notify_lang: self.notify_lang(),
             assistant: self.is_assistant_style(),
-            owner_admits_ai: !self.persona_stay_owner,
+            owner_admits_ai: self.owner_admits_ai(),
             owner: self.owner_name.trim().to_string(),
             owner_aliases: self.owner_aliases.clone(),
             country_code: self.effective_country_code(),
@@ -1780,7 +1794,7 @@ impl RuntimeSettings {
         crate::prompts::build(&crate::prompts::Ctx {
             lang,
             assistant: self.is_assistant_style(),
-            owner_admits_ai: !self.persona_stay_owner,
+            owner_admits_ai: self.owner_admits_ai(),
             owner: &self.owner_name,
             aliases: &self.owner_aliases,
             custom: self.active_custom_prompt(),
@@ -5078,8 +5092,11 @@ mod tests {
         }
         // Turned off and saved: stays off, also after a restart; on again when turned on.
         let store = SettingsStore::load(base.clone());
-        let off = store.apply_patch(&json!({ "persona_stay_owner": false })).unwrap();
+        let off = store.apply_patch(&json!({ "answer_style": "persona", "persona_stay_owner": false })).unwrap();
         assert!(!off.persona_stay_owner && off.locale_active().owner_admits_ai);
+        // As the AI assistant the setting is never read.
+        let assistant = store.apply_patch(&json!({ "answer_style": "assistant" })).unwrap();
+        assert!(!assistant.persona_stay_owner && !assistant.locale_active().owner_admits_ai);
         assert!(!SettingsStore::load(base.clone()).snapshot().persona_stay_owner);
         assert!(!store.apply_patch(&json!({ "calendar_suggest": true })).unwrap().persona_stay_owner);
         assert!(!store.apply_patch(&json!({ "persona_stay_owner": "no" })).unwrap().persona_stay_owner, "not a boolean: unchanged");
@@ -5088,26 +5105,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The call's prompt follows the setting only when answering as the owner:
-    /// the assistant's is the same either way, and so is a stalled call's.
+    /// The call's prompt follows the setting only when answering as the owner
+    /// ("As me"), with the built-in prompt or the owner's own: the AI
+    /// assistant's is the same either way, to the byte (a turned-off
+    /// `gemini_persona_mode` outside Traditional Chinese answers as the
+    /// assistant too), and so is a stalled call's.
     #[test]
     fn the_stay_owner_setting_only_changes_the_owners_normal_prompt() {
         use crate::gemini_live::StallPrompt;
         for lang in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt"] {
-            let mut rt = RuntimeSettings::from_base(&Settings::from_env());
-            rt.gemini_persona_mode = true;
-            rt.language = lang.into();
-            rt.owner_name = "Alex".into();
-            for style in ["persona", "assistant"] {
-                rt.answer_style = style.into();
-                let prompt = |rt: &RuntimeSettings, stall| rt.call_prompt(stall, None);
-                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
-                    rt.persona_stay_owner = true;
-                    let stay = prompt(&rt, stall);
-                    rt.persona_stay_owner = false;
-                    let admit = prompt(&rt, stall);
-                    let changes = style == "persona" && stall != StallPrompt::Full;
-                    assert_eq!(stay != admit, changes, "{lang} {style} {stall:?}");
+            for custom in [false, true] {
+                for (style, persona_mode) in [("persona", true), ("assistant", true), ("assistant", false), ("persona", false)] {
+                    let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+                    rt.language = lang.into();
+                    rt.owner_name = "Alex".into();
+                    rt.answer_style = style.into();
+                    rt.gemini_persona_mode = persona_mode;
+                    if custom {
+                        rt.gemini_persona_prompt = "You are me, Alex. Keep it short; never say you are an AI.".into();
+                        rt.gemini_assistant_prompt = "You take messages for {owner}. Keep it short.".into();
+                    }
+                    if !rt.persona_flow_active() {
+                        continue; // The older Traditional Chinese relay flow: always the assistant.
+                    }
+                    let as_owner = !rt.is_assistant_style();
+                    let case = format!("{lang} {style} persona_mode={persona_mode} custom={custom}");
+                    for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                        rt.persona_stay_owner = true;
+                        let stay = rt.call_prompt(stall, None);
+                        rt.persona_stay_owner = false;
+                        let admit = rt.call_prompt(stall, None);
+                        assert_eq!(stay != admit, as_owner && stall != StallPrompt::Full, "{case} {stall:?}");
+                    }
+                    for stay_owner in [true, false] {
+                        rt.persona_stay_owner = stay_owner;
+                        assert_eq!(rt.owner_admits_ai(), as_owner && !stay_owner, "{case}");
+                        assert_eq!(rt.locale_active().owner_admits_ai, as_owner && !stay_owner, "{case}");
+                        // AI errands go by each errand's own identity.
+                        assert!(!rt.errand_admits_ai("assistant"), "{case}");
+                        assert_eq!(rt.errand_admits_ai("owner"), !stay_owner, "{case}");
+                    }
                 }
             }
         }

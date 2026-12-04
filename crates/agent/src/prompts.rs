@@ -2357,7 +2357,7 @@ mod tests {
         match lang {
             Lang::ZhTw => (ZH_AI_IDENTITY_OWNER.get().to_string(), "就老實說你是幫Alex接電話的 AI".to_string()),
             Lang::ZhCn => (to_cn(&ZH_AI_IDENTITY_OWNER.get()), to_cn("就老實說你是幫Alex接電話的 AI")),
-            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "say calmly and honestly that you are an AI answering for Alex".to_string()),
+            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "honestly say you are an AI answering for Alex".to_string()),
         }
     }
 
@@ -2413,10 +2413,28 @@ mod tests {
             }
         }
         assert!(non_chinese >= 4, "{non_chinese}");
-        // Said in words, not left to the model: the Chinese line names the
-        // owner-is-asked case it overrides, the English one the "say yes".
-        assert!(ZH_AI_IDENTITY_OWNER.get().contains("優先於前面「照平常回答」") && ZH_AI_IDENTITY_OWNER.get().contains("不替{owner}答應任何事"));
-        assert!(EN_AI_IDENTITY_OWNER.get().contains("This overrides \"say yes\"") && EN_AI_IDENTITY_OWNER.get().contains("promise nothing"));
+        // Said in words, not left to the model: the line outranks the guard's
+        // "say yes" and the persona's own "you are the owner, never say you
+        // answer for someone" (built-in, in every language, or the owner's own).
+        assert!(ZH_AI_IDENTITY_OWNER.get().contains("優先於前面「照平常回答」和上面所有要你當{owner}本人的說法") && ZH_AI_IDENTITY_OWNER.get().contains("不替{owner}答應任何事"));
+        assert!(EN_AI_IDENTITY_OWNER.get().contains("This overrides \"say yes\" and all above on who you are") && EN_AI_IDENTITY_OWNER.get().contains("promise nothing"));
+    }
+
+    /// Wherever the call is, the region's part goes before the guard and
+    /// changes nothing of the line ([scope_to_region], [away_text]).
+    #[test]
+    fn the_owners_line_on_being_an_ai_holds_in_every_region() {
+        for lang in locale::ALL {
+            let (_, admits) = owner_admits_line(lang);
+            let admit = build(&Ctx { owner_admits_ai: true, ..ctx(lang, false, StallPrompt::ListenFirst) });
+            let stay = build(&ctx(lang, false, StallPrompt::ListenFirst));
+            for region in crate::country_profile::all() {
+                let scope = Scope { region: Some(region), style: Some(StyleSel { level: 3, assistant: false }), owner: "Alex", carrier_note: true, ..Default::default() };
+                let scoped = scope_to_region(&admit, lang, scope);
+                assert_eq!(scoped.matches(admits.as_str()).count(), 1, "{lang:?} {}", region.code());
+                assert!(!scope_to_region(&stay, lang, scope).contains(admits.as_str()), "{lang:?} {}", region.code());
+            }
+        }
     }
 
     /// The stalling prompt says how to treat the caller in its own block; it

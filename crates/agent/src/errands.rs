@@ -3066,7 +3066,7 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
         lang,
         owner_lang: locale::notify_lang(),
         identity: &e.identity,
-        owner_admits_ai: !env.rt.persona_stay_owner,
+        owner_admits_ai: env.rt.errand_admits_ai(&e.identity),
         name: &e.name,
         number: &e.number,
         task: &e.task,
