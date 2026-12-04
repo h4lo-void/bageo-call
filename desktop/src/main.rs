@@ -142,11 +142,13 @@ fn confirm_address(app: AppHandle, state: State<'_, Shared>, address: String) ->
 
 /// Opens the console in the default browser, then hides the window. Does nothing without an address.
 pub fn launch_console(app: &AppHandle) {
-    let address = lock(&app.state::<Shared>().snapshot).address.clone();
-    if address.is_empty() {
+    let shared = app.state::<Shared>();
+    let snap = lock(&shared.snapshot).clone();
+    if snap.address.is_empty() {
         return;
     }
-    let _ = app.opener().open_url(address, None::<&str>);
+    // While Bageo has no console password yet, with the setup code filled in.
+    let _ = app.opener().open_url(poll::console_url(&shared, &snap), None::<&str>);
     window::hide(app);
 }
 

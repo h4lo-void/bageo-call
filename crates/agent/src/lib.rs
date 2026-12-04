@@ -1124,10 +1124,23 @@ pub async fn cli_main() -> Result<()> {
             }
         });
     }
-    if !addr.ip().is_loopback() {
-        if settings_store::active_ui_token(&settings.calls_ui_token).is_empty() {
-            warn!("listening on {addr} without a console password: other devices see \"set a password first\" until CALLS_UI_TOKEN or the console's password is set");
+    // No console password yet: nobody uses the console until one is set. The
+    // first one is set from this computer with the setup code, which only this
+    // computer can read (a reverse proxy here can look like this computer).
+    let setup_file = config::data_dir().join(console_session::SETUP_FILE);
+    if settings_store::active_ui_token(&settings.calls_ui_token).is_empty() {
+        let code = console_session::start_setup(Some(setup_file.clone()));
+        if settings_store::in_container() {
+            warn!("no console password yet: set CALLS_UI_TOKEN in .env (in a container the browser of the host counts as another device)");
+        } else {
+            warn!(
+                "no console password yet: open http://localhost:{}/calls/#setup={code} on this computer to set one (the setup code {code} is also in {})",
+                addr.port(),
+                setup_file.display()
+            );
         }
+    } else {
+        console_session::end_setup(Some(&setup_file));
     }
     // Links to an `.ics` that leave the console (notifications, Telegram) carry
     // a key made from the console token, never the token itself.
@@ -2416,14 +2429,14 @@ mod build_id_rules;
 
 /// Who gets the full `/health` JSON (phone serials, caller numbers of calls in
 /// progress, folder paths, prompts): with a console password set, a request that
-/// carries it or a console sign-in; with none set, only a request from this
-/// machine itself ([`lan::from_this_computer`]: not through a reverse proxy).
-/// Everyone else gets only that the agent is up and which build runs.
-fn health_full_allowed(password_set: bool, token_ok: bool, this_computer: bool) -> bool {
+/// carries it or a console sign-in; with none set, nobody but the phone app's
+/// own console ([`lan::InApp`]). Everyone else gets only that the agent is up
+/// and which build runs.
+fn health_full_allowed(password_set: bool, token_ok: bool, in_app: bool) -> bool {
     if password_set {
         token_ok
     } else {
-        this_computer
+        in_app
     }
 }
 
@@ -2441,7 +2454,7 @@ async fn health(
     // answer from `GET /calls/api/health`, which has the console's own check.
     let password_set = !settings_store::active_ui_token(&state.settings.calls_ui_token).is_empty();
     let token_ok = calls_http::token_ok_parts(&state.settings, &headers, q.get("token").map(String::as_str));
-    if !health_full_allowed(password_set, token_ok, lan::from_this_computer(&ext, &headers)) {
+    if !health_full_allowed(password_set, token_ok, lan::in_app(&ext)) {
         return Json(json!({
             "ok": true,
             "version": env!("CARGO_PKG_VERSION"),
@@ -15560,21 +15573,21 @@ pub(crate) mod health_access_tests {
     fn health_full_allowed_covers_every_combination() {
         for password_set in [false, true] {
             for token_ok in [false, true] {
-                for here in [false, true] {
-                    let want = if password_set { token_ok } else { here };
+                for in_app in [false, true] {
+                    let want = if password_set { token_ok } else { in_app };
                     assert_eq!(
-                        health_full_allowed(password_set, token_ok, here),
+                        health_full_allowed(password_set, token_ok, in_app),
                         want,
-                        "password_set={password_set} token_ok={token_ok} this_computer={here}"
+                        "password_set={password_set} token_ok={token_ok} in_app={in_app}"
                     );
                 }
             }
         }
         // The cases that matter, spelled out.
-        assert!(!health_full_allowed(false, true, false), "no password, another computer (or through a proxy)");
-        assert!(health_full_allowed(false, true, true), "no password, this computer");
+        assert!(!health_full_allowed(false, true, false), "no password: nobody, this computer neither");
+        assert!(health_full_allowed(false, true, true), "no password, the phone app's own console");
         assert!(health_full_allowed(true, true, false), "right password from anywhere");
-        assert!(!health_full_allowed(true, false, true), "password set, none sent, this computer");
+        assert!(!health_full_allowed(true, false, false), "password set, none sent");
     }
 
     #[tokio::test]
@@ -15598,27 +15611,70 @@ pub(crate) mod health_access_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// No password yet: this computer, too, gets nothing but the page that sets
+    /// the first one (the API says `set_password`); through a proxy it is
+    /// another device (`need_password`).
     #[tokio::test]
-    async fn no_password_this_computer_gets_full_health_unless_proxied() {
+    async fn no_password_this_computer_is_asked_to_set_one_first() {
         for peer in ["127.0.0.1:5000", "[::ffff:127.0.0.1]:5000", "[::1]:5000"] {
             let (base, root) = serve("", peer).await;
             let (status, body) = get_json(&base, "/health", &[]).await;
             assert_eq!(status, 200, "{peer}");
-            assert_full(&body);
+            assert_brief(&body);
             for header in ["x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip"] {
                 let (status, body) = get_json(&base, "/health", &[(header, "198.51.100.7")]).await;
                 assert_eq!(status, 200, "{peer} {header}");
                 assert_brief(&body);
             }
-            // Through a proxy it is another device: without a password, nothing.
             let (status, body) = get_json(&base, "/calls/api/health", &[("x-forwarded-for", "198.51.100.7")]).await;
             assert_eq!((status, body["code"].clone()), (403, json!("need_password")), "{peer}");
-            // Without the proxy it is this computer: the console opens.
-            let (status, body) = get_json(&base, "/calls/api/health", &[]).await;
-            assert_eq!(status, 200, "{peer}");
-            assert_full(&body);
+            for path in ["/calls/api/health", "/calls/api/settings", "/calls/api/list", "/calls/api/devices", "/v1/transfer"] {
+                let (status, body) = get_json(&base, path, &[]).await;
+                assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{peer} {path}");
+            }
+            // The page and the first-password check stay open to this computer.
+            assert_eq!(reqwest::get(format!("{base}/calls/")).await.unwrap().status().as_u16(), 200);
+            let (status, body) = get_json(&base, "/calls/api/auth-status", &[]).await;
+            assert_eq!(status, 200);
+            assert_eq!((body["password_set"].clone(), body["authenticated"].clone(), body["prompt_initial"].clone()), (json!(false), json!(false), json!(true)));
             let _ = std::fs::remove_dir_all(&root);
         }
+    }
+
+    /// The first password needs the setup code (a reverse proxy on this computer
+    /// looks like this computer; only this computer can read the code), and
+    /// cannot be skipped. Nothing is saved here: a saved password is one for the
+    /// whole test program.
+    #[tokio::test]
+    async fn the_first_password_needs_the_setup_code_and_cannot_be_skipped() {
+        let _turn = console_session::setup_test_turn().lock().await;
+        let code = console_session::start_setup(None);
+        let (base, root) = serve("", "127.0.0.1:5000").await;
+        let first = |body: Value| post_json(&base, reqwest::Method::POST, "/calls/api/initial-password", body, &[]);
+        let (status, body) = first(json!({"skip": true})).await;
+        assert_eq!((status, body["code"].clone()), (400, json!("password_required")));
+        // A password that is too short is told before the code is counted.
+        let (status, body) = first(json!({"password": "short", "setup_code": "WRONG"})).await;
+        assert_eq!((status, body["code"].clone()), (400, json!("password_too_short")));
+        for typed in [Value::Null, json!(""), json!("AAAA-AAAA-AAAA"), json!("設定碼"), json!("ＡＡＡＡ－ＢＢＢＢ")] {
+            let mut b = json!({"password": "a-long-first-password"});
+            if !typed.is_null() {
+                b["setup_code"] = typed.clone();
+            }
+            let (status, body) = first(b).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("wrong_setup_code")), "{typed}");
+        }
+        // The fifth wrong one made a new code: the old one no longer works.
+        assert_ne!(console_session::setup_code().as_deref(), Some(code.as_str()));
+        let (status, body) = first(json!({"password": "a-long-first-password", "setup_code": code})).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("wrong_setup_code")));
+        // Another device never reaches it.
+        let (other, other_root) = serve("", "192.168.1.40:5000").await;
+        let (status, body) = post_json(&other, reqwest::Method::POST, "/calls/api/initial-password", json!({"password": "a-long-first-password", "setup_code": console_session::setup_code().unwrap()}), &[]).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("need_password")));
+        console_session::end_setup(None);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other_root);
     }
 
     /// POST `body` as JSON to `path`, with optional extra headers: the status and the JSON body.
@@ -15667,15 +15723,15 @@ pub(crate) mod health_access_tests {
         }
     }
 
-    /// A set `AGENT_HOST`: this computer still uses the console without a
-    /// password and reaches the first-password route; other devices with the
-    /// right password get in (Docker with both passwords set).
+    /// A set `AGENT_HOST`: without a password this computer reaches only the
+    /// first-password route; other devices with the right password get in
+    /// (Docker with both passwords set).
     #[tokio::test]
     async fn set_address_this_computer_and_the_right_password_still_work() {
         for peer in ["127.0.0.1:5000", "[::1]:5000"] {
             let (base, root) = serve("", peer).await;
-            assert_eq!(get_json(&base, "/calls/api/settings", &[]).await.0, 200, "{peer}");
-            assert_eq!(get_json(&base, "/calls/api/list", &[]).await.0, 200, "{peer}");
+            assert_eq!(get_json(&base, "/calls/api/settings", &[]).await.1["code"], json!("set_password"), "{peer}");
+            assert_eq!(get_json(&base, "/calls/api/list", &[]).await.1["code"], json!("set_password"), "{peer}");
             // Its own check answers (a password is not saved here: it is one for the whole program).
             let (status, body) = post_json(&base, reqwest::Method::POST, "/calls/api/initial-password", json!({"password": "short"}), &[]).await;
             assert_eq!((status, body["code"].clone()), (400, json!("password_too_short")), "{peer}");
@@ -15700,7 +15756,8 @@ pub(crate) mod health_access_tests {
         let (status, body) = get_json(&base, "/calls/api/settings", &[("host", "evil.example:8787")]).await;
         assert_eq!((status, body["code"].clone()), (403, json!("bad_host")));
         for host in ["localhost:8787", "127.0.0.1:8787", "[::1]:8787"] {
-            assert_eq!(get_json(&base, "/calls/api/settings", &[("host", host)]).await.0, 200, "{host}");
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{host}");
         }
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -15920,9 +15977,11 @@ pub(crate) mod health_access_tests {
     #[tokio::test]
     async fn over_loopback_another_name_needs_a_password_first() {
         let (base, root) = serve_auto("", "127.0.0.1:5000", "127.0.0.1:8787").await;
+        // This computer by a loopback name may set the first password; by any other name it is another device.
         for host in ["127.0.0.1:8787", "localhost:8787", "[::1]:8787"] {
-            assert_eq!(get_json(&base, "/calls/api/settings", &[("host", host)]).await.0, 200, "{host}");
-            assert_full(&get_json(&base, "/health", &[("host", host)]).await.1);
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{host}");
+            assert_brief(&get_json(&base, "/health", &[("host", host)]).await.1);
         }
         for host in ["bageo.local", "bageo.local:8787"] {
             let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
@@ -15988,10 +16047,12 @@ pub(crate) mod health_access_tests {
     async fn automatic_mode_lets_this_computer_in_by_its_own_address() {
         for (peer, local) in [("127.0.0.1:5000", "127.0.0.1:8787"), ("192.168.1.20:5000", "192.168.1.20:80")] {
             let (base, root) = serve_auto("", peer, local).await;
-            assert_eq!(get_json(&base, "/calls/api/devices", &[]).await.0, 200, "{peer}");
+            // This computer: the page, and the API asks for the first password.
+            let (status, body) = get_json(&base, "/calls/api/devices", &[]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{peer}");
             let (status, body) = get_json(&base, "/health", &[]).await;
             assert_eq!(status, 200);
-            assert_full(&body);
+            assert_brief(&body);
             assert_eq!(reqwest::get(format!("{base}/calls/")).await.unwrap().status().as_u16(), 200);
             // Through a proxy on this computer it is another device.
             let (status, body) = get_json(&base, "/calls/api/devices", &[("x-forwarded-for", "198.51.100.7")]).await;
@@ -16029,7 +16090,8 @@ pub(crate) mod health_access_tests {
         assert_eq!(status, 403);
         assert!(page.contains("このアドレスではコンソールを開けません"), "{page}");
         for host in ["127.0.0.1:8787", "localhost", "LOCALHOST.", "[::1]:8787", "192.168.1.20", "bageo.local", "bageo.local:8787"] {
-            assert_eq!(get_json(&base, "/calls/api/settings", &[("host", host)]).await.0, 200, "{host}");
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{host}");
         }
         let _ = std::fs::remove_dir_all(&root);
         // Another device with the password: the same names only.

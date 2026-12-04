@@ -87,7 +87,8 @@ async fn get(client: &Client, url: &str, cred: Cred<'_>) -> Option<(u16, Option<
     }
     let resp = req.send().await.ok()?;
     let code = resp.status().as_u16();
-    let body = if code == 200 { resp.json::<Value>().await.ok() } else { None };
+    // A 403 says why (`set_password`: Bageo has no console password yet).
+    let body = if code == 200 || code == 403 { resp.json::<Value>().await.ok() } else { None };
     Some((code, body))
 }
 
@@ -108,6 +109,9 @@ fn devices_of(got: Option<(u16, Option<Value>)>) -> DevicesResult {
     match got {
         Some((200, Some(body))) => DevicesResult::Detail(body),
         Some((401, _)) => DevicesResult::Locked,
+        Some((403, Some(body))) if matches!(body.get("code").and_then(Value::as_str), Some("set_password" | "need_password")) => {
+            DevicesResult::SetPassword
+        }
         _ => DevicesResult::Unavailable,
     }
 }
@@ -494,9 +498,10 @@ impl Poller {
         status::apply_adb(&mut snap, adb);
         snap.local = managed;
 
-        // The first time Bageo answers on this computer, show the console once.
+        // The first time Bageo answers on this computer, show the console once
+        // (with the setup code, when its first password is still to be set).
         if local_base.is_some() && !cfg.opened_console && status::is_web_url(&snap.address) {
-            let _ = app.opener().open_url(snap.address.clone(), None::<&str>);
+            let _ = app.opener().open_url(console_url(&shared, &snap), None::<&str>);
             let mut saved = lock(&shared.config);
             saved.opened_console = true;
             let _ = config::save(app, &saved);
@@ -510,6 +515,23 @@ impl Poller {
         }
         snap
     }
+}
+
+/// The address to open the console at: the snapshot's, and while Bageo next to
+/// this program has no console password yet, the one that sets it with the
+/// setup code filled in (read from that Bageo's data folder; only for an
+/// address on this computer).
+pub fn console_url(shared: &Shared, snap: &Snapshot) -> String {
+    if snap.reason == status::Reason::SetPassword {
+        if let Some(local) = shared.local.as_ref() {
+            if status::is_trusted(&snap.address, None, Some(&local.base)) {
+                if let Some(code) = local.setup_code() {
+                    return status::setup_url(&snap.address, &code);
+                }
+            }
+        }
+    }
+    snap.address.clone()
 }
 
 /// Stores the snapshot and, when it differs from the current one, tells the window and the tray.

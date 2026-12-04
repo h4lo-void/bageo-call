@@ -2440,6 +2440,14 @@ async function request(url, opts) {
       netDown = false;
       if (!tokenDeclined) $("netBanner").hidden = true;
     }
+    if (res.status === 403 && !NATIVE_HTTP) {
+      // Bageo has no password yet: the full console sets the first one.
+      const data = await res.clone().json().catch(() => null);
+      if (data && data.code === "set_password") {
+        location.assign(basePath + "/" + location.hash);
+        throw new ApiError(t("token_title"), 403);
+      }
+    }
     if (res.status !== 401) return res;
     if (!(await askToken())) throw new ApiError(t("token_title"), 401);
   }

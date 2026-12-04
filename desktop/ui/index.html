@@ -223,6 +223,7 @@
       case "setup": return t("r_setup", { n: s.setup_todo });
       case "found": return t("r_found", { address: shortAddr(s.candidate) });
       case "locked": return t(s.has_password ? "pw_wrong" : "locked");
+      case "set_password": return t("r_set_password");
       default: return t("r_starting");
     }
   }
@@ -279,7 +280,7 @@
     // The line above already says it when nothing else is known; the button stays.
     if (locked) note = s.reason === "locked" ? "" : t(s.has_password ? "pw_wrong" : "locked");
     else if (reached && adb) note = t(adb === "failed" ? "adb_failed" : "adb_need");
-    else if (reached && !phones.length && !s.ready && !s.calls) note = t("no_phone_hint");
+    else if (reached && s.reason !== "set_password" && !phones.length && !s.ready && !s.calls) note = t("no_phone_hint");
     $("noteText").textContent = note;
     $("noteText").hidden = !note;
     $("note").hidden = !note && !locked;

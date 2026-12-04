@@ -119,7 +119,7 @@ file. All are optional.
 | Variable | Default | Meaning |
 |---|---|---|
 | `AGENT_URL` | `http://127.0.0.1:8787` | Where the agent listens. |
-| `AGENT_TOKEN` | *(none)* | The agent's `CALLS_UI_TOKEN` (the console password), sent as `Authorization: Bearer <token>`. Needed as soon as the console has a password. |
+| `AGENT_TOKEN` | *(none)* | The agent's `CALLS_UI_TOKEN` (the console password), sent as `Authorization: Bearer <token>`. Needed: the agent takes nothing before its console has a password (`deliver failed … 403` until one is set). |
 | `SMS_LANG` | the agent's language | Label language: `en`, `zh-TW`, `zh-CN`, `ja`, `ko`, `es`, `fr`, `de`, `pt`. Unset: the agent's language, asked again every minute; until the agent has told it, messages wait (at most three minutes, then English). |
 | `ADB_BIN` | found automatically | Full path of `adb`. Unset: the adb an agent on this computer reports, then `adb` on the `PATH`, then the Android SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, the usual SDK folders), then a `platform-tools` folder in the repository root or the current folder. |
 | `SMS_SERIALS` | every phone | Only these serials (as in `adb devices`), comma separated. |

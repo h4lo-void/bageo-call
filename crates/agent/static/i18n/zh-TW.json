@@ -343,12 +343,11 @@
     "f_wl_num_ph": "例如：0912345678",
     "f_wl_num_h": "有急事時手機會打這個號碼找你。",
     "f_ui_pw": "控制台密碼",
-    "f_ui_pw_h": "設了以後，打開控制台要輸入密碼，之後 30 天內不用再輸入。要用手機或別台電腦打開控制台，一定要設。",
-    "pw_setup_title": "設定控制台密碼（可不設）",
-    "pw_setup_body": "會從外面連回這個控制台的話，建議設密碼。之後可以到「設定」修改。",
+    "f_ui_pw_h": "打開控制台要輸入，同一個瀏覽器 30 天內不用再輸入。可以在這裡更換，不能移除。",
+    "pw_setup_title": "設定控制台密碼",
+    "pw_setup_body": "控制台要先設密碼才能使用。之後可以到「設定」修改。",
     "pw_setup_ph": "至少 8 個字",
-    "pw_setup_help": "這個瀏覽器會記住密碼；換裝置時再輸入一次。",
-    "pw_setup_skip": "先不設定",
+    "pw_setup_help": "這個瀏覽器會保持登入 30 天。",
     "pw_setup_save": "儲存密碼",
     "pw_setup_short": "密碼至少要 8 個字。",
     "pw_setup_saved": "密碼已設定",
@@ -1502,6 +1501,11 @@
     "signout_all_btn": "全部裝置都登出",
     "signout_h": "登入會記住 30 天。換密碼時，所有裝置都會登出。",
     "signout_all_t": "全部裝置都登出？",
-    "signout_all_b": "每支手機和每台電腦（包括這台）都要重新輸入密碼。"
+    "signout_all_b": "每支手機和每台電腦（包括這台）都要重新輸入密碼。",
+    "pw_setup_code": "設定碼",
+    "pw_setup_code_h": "從 Bageo 圖示打開會自動填好；不然請看 Bageo 啟動時的視窗或記錄檔（bageo.log）。",
+    "pw_setup_code_need": "請輸入設定碼。",
+    "err_wrong_setup_code": "設定碼不對。錯 5 次後 Bageo 會換一組新的。",
+    "err_password_required": "控制台一定要有密碼，可以更換，不能移除。"
   }
 }

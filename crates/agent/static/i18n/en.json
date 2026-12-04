@@ -998,12 +998,11 @@
     "f_wl_num_ph": "e.g. 0912345678",
     "f_wl_num_h": "The number the phone calls when something is urgent.",
     "f_ui_pw": "Console password",
-    "f_ui_pw_h": "Once set, the console asks for it when opened, then not again for 30 days. Needed to open the console on your phone or another computer.",
-    "pw_setup_title": "Set a console password (optional)",
-    "pw_setup_body": "Set a password if you will open this console from outside your home network. You can change it later in Settings.",
+    "f_ui_pw_h": "The console asks for it, then not again for 30 days in that browser. You can change it here, but not remove it.",
+    "pw_setup_title": "Set a console password",
+    "pw_setup_body": "The console can be used once it has a password. You can change it later in Settings.",
     "pw_setup_ph": "At least 8 characters",
-    "pw_setup_help": "This browser remembers it. You will be asked again on a new device.",
-    "pw_setup_skip": "Not now",
+    "pw_setup_help": "This browser stays logged in for 30 days.",
     "pw_setup_save": "Save password",
     "pw_setup_short": "The password needs at least 8 characters.",
     "pw_setup_saved": "Password set",
@@ -1502,6 +1501,11 @@
     "signout_all_btn": "Log out everywhere",
     "signout_h": "You stay logged in for 30 days. A new password logs out every device.",
     "signout_all_t": "Log out everywhere?",
-    "signout_all_b": "Every phone and computer, this one too, will need the password again."
+    "signout_all_b": "Every phone and computer, this one too, will need the password again.",
+    "pw_setup_code": "Setup code",
+    "pw_setup_code_h": "Opened from the Bageo icon, it is filled in for you. Otherwise it is in the window or the log where Bageo started (bageo.log).",
+    "pw_setup_code_need": "Enter the setup code.",
+    "err_wrong_setup_code": "That setup code is not right. After 5 wrong tries Bageo makes a new one.",
+    "err_password_required": "The console needs a password: change it instead of removing it."
   }
 }

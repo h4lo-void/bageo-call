@@ -19,7 +19,7 @@ Bageo 网页控制台做的每件事，都是通过你自己电脑上的一个�
 
 ## 先试试看
 
-Bageo 在这台电脑上运行时，下面几行可以直接用：
+Bageo 在这台电脑上运行时，下面几行都会响应（后两行要加上控制台密码，见下面）：
 
 ```bash
 curl -s http://127.0.0.1:8787/health
@@ -27,7 +27,7 @@ curl -s "http://127.0.0.1:8787/calls/api/list?limit=5"
 curl -s http://127.0.0.1:8787/calls/api/stats
 ```
 
-设置了控制台密码（`CALLS_UI_TOKEN`）的话，加上 `-H "Authorization: Bearer $CALLS_UI_TOKEN"`（见[访问](#访问)）。常见的用法：
+控制台密码（`CALLS_UI_TOKEN`，或在控制台设置的那个）是必需的：加上 `-H "Authorization: Bearer $CALLS_UI_TOKEN"`（见[访问](#访问)）。常见的用法：
 
 | 你想要 | 用这个 |
 |---|---|
@@ -40,7 +40,11 @@ curl -s http://127.0.0.1:8787/calls/api/stats
 
 ## 访问
 
-默认（未设置 `AGENT_HOST`）会对局域网监听：本机在还没设置密码前就能调用，其他设备连进来时则必须带控制台密码（`CALLS_UI_TOKEN` 或设置中保存的密码），并且会检查 `Host` 请求头与限制密码错误次数。经由 loopback 连进来的请求，要用 `localhost`、`127.0.0.1` 或 `[::1]` 称呼这台电脑才算本机：同一台电脑上的反向代理会把访客用的名称原样传过来。设置密码后，每个请求都要用下面其中一种方式带上密码：
+默认（未设置 `AGENT_HOST`）会对局域网监听。还没设置控制台密码（`CALLS_UI_TOKEN` 或设置中保存的密码）之前什么都不能用，这台电脑也一样：API 对这台电脑返回 HTTP 403 `set_password`，对其他设备返回 `need_password`；只有简版 `/health`、控制台自己的文件和下面说的路由会响应。其他设备连进来时还会检查 `Host` 请求头，并限制密码错误次数。
+
+第一个密码只能从这台电脑设置，用 `POST /calls/api/initial-password`，内容 `{"password": "...", "setup_code": "..."}`。经由 loopback 连进来、用 `localhost`、`127.0.0.1` 或 `[::1]` 称呼这台电脑（且没有转发请求头），或从这台电脑自己的局域网地址来的请求，才算这台电脑。同一台电脑上的反向代理看起来可以完全一样，所以第一个密码还要设置码：Bageo 没有密码时启动就会生成一个，写在它的日志和数据文件夹里的 `console-setup-code.txt`（只有这台电脑的用户读得到），错 5 次就换一个（HTTP 403 `wrong_setup_code`）。Bageo Status 会读这个文件，打开控制台时自动填好（`/calls/#setup=<code>`；`#` 后面的部分不会发出浏览器）。设置好密码后这个文件就会删掉。`{"skip": true}` 会被拒绝（HTTP 400 `password_required`）。手机应用里的控制台（Bageo 运行在手机本身）不用密码。
+
+设置密码后，每个请求都要用下面其中一种方式带上密码：
 
 ```text
 GET /calls/api/list?token=<token>
@@ -48,9 +52,11 @@ Authorization: Bearer <token>
 X-Calls-Token: <token>
 ```
 
-密码错误或缺失会得到 HTTP 401，内容是 `{"error": "unauthorized", "code": "unauthorized", "hint": …}`。`/health` 不带密码也会响应，但只返回 `ok`、`version`、`build`（见[手机与健康状态](#手机与健康状态)）。完整的 `/health` 数据也要带密码（没设密码时，只有 Bageo 那台电脑拿得到）；控制台用 `GET /calls/api/health` 读取。
+密码错误或缺失会得到 HTTP 401，内容是 `{"error": "unauthorized", "code": "unauthorized", "hint": …}`。`/health` 不带密码也会响应，但只返回 `ok`、`version`、`build`（见[手机与健康状态](#手机与健康状态)）。完整的 `/health` 数据也要带密码；控制台用 `GET /calls/api/health` 读取。
 
 控制台不保存密码，只登录一次：`POST /calls/api/login`，把密码放在 `X-Calls-Token`（或 `Authorization: Bearer`），内容是 JSON `{}`，会返回一个登录 cookie（`HttpOnly`、`SameSite=Strict`、30 天），能打开的东西跟密码一样。用这个 cookie 改东西的请求还要带 `X-Bageo-Console: 1`（控制台会发送）。`POST /calls/api/logout` 退出这个浏览器的登录，`POST /calls/api/logout-all` 全部退出；改密码也会全部退出。脚本照上面的方式带密码即可。
+
+经过反向代理时，控制台用登录 cookie 改东西，只有在网页地址是 Bageo 认得的才会接受：请让代理原样发出浏览器的 `Host`，或发送 `X-Forwarded-Host`，或把外部地址填进“通知里的地址”。否则这类请求不会用 cookie，控制台会一直要你输入密码。
 
 ```bash
 curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
@@ -250,7 +256,7 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 | `whitelist_mode` | `off`（默认：照常由 AI 接听）、`direct`（直接挂断触发运营商遇忙转移并推送通知）或 `emergency`（AI 接听并在对方有急事时告知 `whitelist_forward_number` 并发送通知）。只对 `transfer_whitelist`、`transfer_contacts`、`transfer_others` 允许的来电生效。 |
 | `whitelist_forward_number` | 直接转接或有急事转接时使用的真实电话号码。 |
 | `transfer_whitelist`、`transfer_contacts`、`transfer_others` | 哪些人可以转：白名单（默认 `true`）、其他联系人（默认 `false`）、不在联系人里的号码，包括未显示号码（默认 `false`）。黑名单和拖延名单永远不转。不在联系人里的号码 30 分钟内最多拨给主人一次；判定为推销或诈骗的来电不发急事通知、不拨号。 |
-| `ui_password` | 外部访问网页控制台与 API 的密码（读取时掩码；`"ui_password_clear": true` 可清空）。 |
+| `ui_password` | 控制台密码（读取时掩码）。可以更换、不能移除：`"ui_password_clear": true` 会返回 HTTP 400 `password_required`，除非有 `CALLS_UI_TOKEN` 顶替。 |
 | `country_code` | 只有数字（`86`、`1`）。控制台不显示；这里有值时优先于 `COUNTRY_CODE`。 |
 | `gemini_thinking_level` | `low`（默认）／`medium`／`high`，只对 thinking 模型有效。 |
 
@@ -286,7 +292,7 @@ curl -s -X PUT "http://127.0.0.1:8787/calls/api/settings" \
 | `POST /calls/api/sms/thread/read?number=<号码或 key>` | 把一条对话收到的短信标成已读，请求体 `{"up_to": <id>}`：id 之后才收到的仍是未读；请求体是 `{}` 就全部标成已读。返回 `{ok: true, marked: N}`。 |
 | `GET /calls/api/quick-action` · `POST /calls/api/quick-action` | 32 种通知渠道内附的单次签名互动按钮路由（`?act=confirm\|ignore\|block\|stall\|white&target=<id或号码>&sig=<hmac>`）。打开链接（`GET`）只会先显示确认页，点页面上的按钮（`POST`）才会执行；链接 7 天后失效。通过 HMAC-SHA256 验证，不用登录控制台，支持全部 9 种语言。 |
 | `POST /calls/api/control/inbound` | 跨平台通用指令 Webhook，用聊天指令控制 Bageo。请求体例如 `{"text": "记录 5", "channel_id": "line", "sender_id": "owner", "reply": false, "token": "..."}`（也兼容 `user`／`channel`）。 |
-| `GET /calls/api/auth-status` · `POST /calls/api/initial-password` | 查询是否已设密码与是否显示首次设置密码弹窗（`{ok, password_set, authenticated, prompt_initial, language}`），以及首次创建或跳过密码（`{"password": "..."}` 或 `{"skip": true}`，仅在尚未设置任何密码／Token 时可用）。 |
+| `GET /calls/api/auth-status` · `POST /calls/api/initial-password` | 查询是否已设密码与是否显示首次设置密码弹窗（`{ok, password_set, authenticated, prompt_initial, language}`），`prompt_initial` 在还没设置密码时为 true；以及设置第一个密码（`{"password": "...", "setup_code": "..."}`，只能从这台电脑，见[访问](#访问)；已有密码时要带那个密码）。 |
 
 `POST /calls/api/notify/test` 的响应：
 
@@ -792,8 +798,8 @@ Content-Type: application/json
 | `POST /calls/api/phone-pairing/renew` | 更换 Wi-Fi 配对密钥（`phone-pairing.key`）并断开通过 Wi-Fi 连接的手机，每部手机重新插上 USB 一次即可获取新密钥：`{ok: true}`（失败返回 HTTP 500 `save_failed`）。密钥本身不会返回。 |
 | `POST /calls/api/phone-pairing/code` | Body `{}`（JSON）。生成 6 位数配对码，10 分钟内有效，让手机不用 USB，输入 IP 地址和配对码就能配对；新的码会取代前一个：`{ok, code, expires_in, port, lan_ips, in_container}`。没设控制台密码时，只有 Bageo 那台电脑能要（否则 HTTP 403 `need_password`）；“手机也能用 Wi-Fi 连接”关闭时返回 HTTP 409 `phone_wifi_off`。 |
 | `POST /api/phone-pairing/claim` | 不在 `/calls/api/` 下面，也不用密码：配对码就是凭证。只接受 HTTPS，Body `{"cnonce": "...", "code_mac": "..."}`（JSON；配对码跟证书绑定，见 `wifi_tls.rs`）。只回答一次 `{ok: true, token, path: "/ws", link_key, tls_pin, wss, proof}`（走 Wi-Fi 入口端口时另有 `ws_port`）：`token` 就是配对密钥，手机接着用 `wss://…/ws?token=<密钥>&pin=<sha256>` 连接；`link_key` 是连接验证用的密钥。旧版应用的明文 `{"code": "123456"}` 或没走 TLS 的请求会收到 `old_app`（HTTP 410）。错误都带 `code`：`bad_request`、`phone_wifi_off`、`no_code`（没有可用的码、已过期或已用过）、`wrong_code`、`too_many_tries`（HTTP 429；输错的次数按来源计算，请等一分钟）。 |
-| `GET /health` | 排查问题用的大型 JSON 对象：版本、语言、哪些东西已配置、已连接的手机、进行中的通话；不含密钥或密码。完整内容要带控制台密码；没设密码时，只有 Bageo 那台电脑拿得到，其他来源拿简版（见下方说明最后一点）。 |
-| `GET /calls/api/health` | 控制台用，内容和 `/health` 的完整版相同。跟其他 `/calls/api/` 路由一样：设置了密码而没带返回 HTTP 401，没设密码就开放。 |
+| `GET /health` | 排查问题用的大型 JSON 对象：版本、语言、哪些东西已配置、已连接的手机、进行中的通话；不含密钥或密码。完整内容要带控制台密码，其他来源拿简版（见下方说明最后一点）。 |
+| `GET /calls/api/health` | 控制台用，内容和 `/health` 的完整版相同。跟其他 `/calls/api/` 路由一样：没带密码返回 HTTP 401；还没设置密码时返回 HTTP 403 `set_password` 或 `need_password`。 |
 
 `GET /calls/api/devices` 的内容：
 
@@ -811,7 +817,7 @@ Content-Type: application/json
 - `local_time` 是 Bageo 按 `TZ` 的时钟。
 - `summary_ready`（`summary_api_key_set` 是同一个值）表示有没有设置摘要服务。
 - `setup_missing` 列出控制台“都准备好了吗？”还没完成的项目：`ai_off`、`gemini_key`、`owner_name`、`notify`、`summary`（只有名称，没有设置值）；全部设置好是空数组。
-- `GET /health` 只有带了控制台密码或控制台登录的请求才拿到完整内容。没设密码时，只有这台电脑自己发的请求拿得到（经过反向代理的不算；用 Docker 默认网络时，从宿主机发的请求也算别的电脑）。其他来源只返回 `ok`、`version` 和 `build`，够看出 Bageo 在运行、运行的是哪个构建。
+- `GET /health` 只有带了控制台密码或控制台登录的请求才拿到完整内容；还没设置密码时谁都拿不到。其他来源只返回 `ok`、`version` 和 `build`，够看出 Bageo 在运行、运行的是哪个构建。
 
 切换模式后，`mode` 是手机现在的模式（不知道时为 `null`）；成功时 `error_code` 为 `null`，否则是下面其中之一：
 

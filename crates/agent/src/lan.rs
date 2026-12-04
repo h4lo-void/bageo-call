@@ -6,11 +6,13 @@
 //! too, so `http://bageo.local/` opens it on this computer and on the phones
 //! and computers of the same Wi-Fi.
 //!
-//! Other devices get in only once a console password is set ([`guard`]):
-//! without one, a browser there gets a short page that says to set it on this
-//! computer first, and the API answers 403 `need_password`. Requests from this
-//! computer itself (loopback, or this computer's own LAN address) go through as
-//! before. The same check stands with a set `AGENT_HOST` (`0.0.0.0`, a LAN
+//! Nobody uses the console before a console password is set ([`guard`]):
+//! another device gets a short page that says to set it on this computer
+//! first (the API answers 403 `need_password`); this computer itself
+//! (loopback, or this computer's own LAN address) gets the page, which asks for
+//! the first password and the setup code (the API answers 403 `set_password`).
+//! Only the phone app's own console (Bageo inside the app, [`InApp`]) needs no
+//! password. The same check stands with a set `AGENT_HOST` (`0.0.0.0`, a LAN
 //! address, Docker): only the check of the address a request names is
 //! narrower there ([`guard`]).
 
@@ -119,6 +121,17 @@ pub fn peer_is_this_computer(ext: &Extensions) -> bool {
     addrs(ext).is_some_and(|(peer, local)| same_computer(peer.ip(), local.map(|l| l.ip())))
 }
 
+/// Marks a request of the phone app's own console (Bageo inside the app,
+/// `crate::embedded`): it never comes over a network, so it needs no console
+/// password. Only the app's in-process requests carry it.
+#[derive(Clone, Copy, Debug)]
+pub struct InApp;
+
+/// The request is one of the phone app's own console ([`InApp`]).
+pub fn in_app(ext: &Extensions) -> bool {
+    ext.get::<InApp>().is_some()
+}
+
 /// The request's peer is this computer and it carries no forwarding header.
 fn peer_here_unproxied(ext: &Extensions, headers: &HeaderMap) -> bool {
     peer_is_this_computer(ext) && !crate::calls_http::came_through_proxy(headers)
@@ -168,6 +181,9 @@ pub enum Gate {
     Page,
     /// The API: 403 `need_password`.
     NeedPassword,
+    /// The API, from this computer with no password set yet: 403
+    /// `set_password` (the console then asks for the first password).
+    SetPassword,
 }
 
 /// What [`gate`] looks at.
@@ -178,6 +194,8 @@ pub struct Facts<'a> {
     pub websocket: bool,
     /// From this computer itself ([`from_this_computer`]).
     pub this_computer: bool,
+    /// The phone app's own console ([`InApp`]).
+    pub in_app: bool,
     /// A console password is set.
     pub password_set: bool,
     /// It carries `DEVICE_TOKEN` or, while phone Wi-Fi is on, the pairing key.
@@ -188,25 +206,28 @@ pub struct Facts<'a> {
     pub ics_key_ok: bool,
 }
 
-/// Who gets through, whatever address is listened on. Everything from this computer.
-/// From other devices: phones only with their key; with a password set,
-/// everything else (each route checks it as before); without one, only what
-/// has its own key or shows nothing private:
+/// Who gets through, whatever address is listened on. Phones: from this
+/// computer (the USB tunnel), else only with their key. With a password set,
+/// everything else (each route checks it). The phone app's own console
+/// ([`InApp`]) needs none. Without one, nobody uses the console, this computer
+/// neither; everyone gets only what has its own key or shows nothing private:
 ///
-/// - `/health` (others get the short version), icons and the app manifest;
+/// - `/health` (the short version), icons and the app manifest;
 /// - `/calls/api/quick-action`: the notification buttons, each link signed;
 /// - an `.ics` link with the key made for that one file;
 /// - `/mcp` (its own token; off until one is set), and the chat command
 ///   webhook `/calls/api/control/inbound` while an MCP token is set (without
 ///   one it would run anyone's command as the owner).
+///
+/// This computer also gets the console's pages, and the routes that set the
+/// first password (which needs the setup code too, see
+/// `crate::console_session::check_setup`); its other API calls answer
+/// [`Gate::SetPassword`].
 pub fn gate(f: &Facts) -> Gate {
-    if f.this_computer {
-        return Gate::Pass;
-    }
     if f.path == "/ws" || (f.path == "/" && f.websocket) {
-        return if f.phone_key_ok { Gate::Pass } else { Gate::Phone };
+        return if f.this_computer || f.phone_key_ok { Gate::Pass } else { Gate::Phone };
     }
-    if f.password_set {
+    if f.password_set || f.in_app {
         return Gate::Pass;
     }
     match f.path {
@@ -231,7 +252,14 @@ pub fn gate(f: &Facts) -> Gate {
     if ics_what(f.path).is_some() && f.ics_key_ok {
         return Gate::Pass;
     }
-    if f.path.starts_with("/calls/api/") || f.path.starts_with("/v1/") {
+    let api = f.path.starts_with("/calls/api/") || f.path.starts_with("/v1/");
+    if f.this_computer {
+        if matches!(f.path, "/calls/api/auth-status" | "/calls/api/initial-password" | "/calls/api/login") {
+            return Gate::Pass;
+        }
+        return if api { Gate::SetPassword } else { Gate::Pass };
+    }
+    if api {
         Gate::NeedPassword
     } else {
         Gate::Page
@@ -299,9 +327,6 @@ pub fn guard(router: Router, settings: Settings, store: Arc<SettingsStore>, auto
                 let (title, detail) = bad_host_words(lang);
                 return page(lang, title, detail);
             }
-            if this_computer {
-                return next.run(req).await;
-            }
             let path = req.uri().path().to_string();
             let query = req.uri().query();
             let token = query_param(query, "token");
@@ -320,7 +345,8 @@ pub fn guard(router: Router, settings: Settings, store: Arc<SettingsStore>, auto
                     .get(header::UPGRADE)
                     .and_then(|v| v.to_str().ok())
                     .is_some_and(|v| v.eq_ignore_ascii_case("websocket")),
-                this_computer: false,
+                this_computer,
+                in_app: in_app(req.extensions()),
                 password_set,
                 phone_key_ok,
                 mcp_token_set: !rt.mcp_token.trim().is_empty(),
@@ -330,6 +356,11 @@ pub fn guard(router: Router, settings: Settings, store: Arc<SettingsStore>, auto
                 Gate::Pass => next.run(req).await,
                 Gate::Phone => (StatusCode::UNAUTHORIZED, "pairing key required").into_response(),
                 Gate::NeedPassword => need_password_json(),
+                Gate::SetPassword => api_refusal(
+                    StatusCode::FORBIDDEN,
+                    "set_password",
+                    "set a console password first: open the console on this computer (it asks for the setup code shown where Bageo started)",
+                ),
                 Gate::Page => {
                     let accept = req.headers().get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok());
                     need_password_page(page_lang(accept).unwrap_or_else(crate::locale::notify_lang))
@@ -1039,8 +1070,28 @@ mod tests {
         assert_eq!(gate(&Facts { password_set: true, ..outside("/ws") }), Gate::Phone);
         assert_eq!(gate(&Facts { phone_key_ok: true, ..outside("/ws") }), Gate::Pass);
         assert_eq!(gate(&Facts { phone_key_ok: true, websocket: true, ..outside("/") }), Gate::Pass);
-        for path in ["/ws", "/calls/", "/calls/api/list", "/calls/api/initial-password", "/v1/turn"] {
-            assert_eq!(gate(&Facts { this_computer: true, ..outside(path) }), Gate::Pass, "{path}");
+        // The USB tunnel, with or without a console password.
+        for password_set in [false, true] {
+            assert_eq!(gate(&Facts { this_computer: true, password_set, ..outside("/ws") }), Gate::Pass);
+            assert_eq!(gate(&Facts { this_computer: true, password_set, websocket: true, ..outside("/") }), Gate::Pass);
+        }
+    }
+
+    /// Without a password, this computer gets the pages and what sets the first
+    /// password, and nothing else; the phone app's own console needs none.
+    #[test]
+    fn without_a_password_this_computer_only_sets_one() {
+        let here = |path: &'static str| Facts { this_computer: true, ..outside(path) };
+        for path in ["/", "/calls/", "/calls/mobile", "/index", "/calls/i18n/ja.json", "/health"] {
+            assert_eq!(gate(&here(path)), Gate::Pass, "{path}");
+        }
+        for path in ["/calls/api/auth-status", "/calls/api/initial-password", "/calls/api/login"] {
+            assert_eq!(gate(&here(path)), Gate::Pass, "{path}");
+        }
+        for path in ["/calls/api/list", "/calls/api/settings", "/calls/api/health", "/calls/api/devices", "/calls/api/notify/send", "/calls/api/backup/export", "/v1/turn"] {
+            assert_eq!(gate(&here(path)), Gate::SetPassword, "{path}");
+            assert_eq!(gate(&Facts { password_set: true, ..here(path) }), Gate::Pass, "{path}");
+            assert_eq!(gate(&Facts { in_app: true, ..outside(path) }), Gate::Pass, "{path}: inside the phone app");
         }
     }
 

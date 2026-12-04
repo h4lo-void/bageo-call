@@ -998,12 +998,11 @@
     "f_wl_num_ph": "p. ej. +34600123456",
     "f_wl_num_h": "El número al que te llama el teléfono cuando es urgente.",
     "f_ui_pw": "Contraseña de la consola",
-    "f_ui_pw_h": "Si la pones, la consola la pedirá al abrirla y no volverá a pedirla en 30 días. Hace falta para abrir la consola en el teléfono u otro equipo.",
-    "pw_setup_title": "Configurar una contraseña de la consola (opcional)",
-    "pw_setup_body": "Si vas a abrir esta consola desde fuera de casa, conviene poner una contraseña. Puedes cambiarla después en Ajustes.",
+    "f_ui_pw_h": "La consola la pide al abrirla y no vuelve a pedirla en 30 días en ese navegador. Puedes cambiarla aquí, pero no quitarla.",
+    "pw_setup_title": "Pon una contraseña a la consola",
+    "pw_setup_body": "La consola se puede usar cuando tenga contraseña. Puedes cambiarla después en Ajustes.",
     "pw_setup_ph": "Mínimo 8 caracteres",
-    "pw_setup_help": "Este navegador la recuerda. Te la pedirán de nuevo en un dispositivo nuevo.",
-    "pw_setup_skip": "Ahora no",
+    "pw_setup_help": "Este navegador mantiene la sesión 30 días.",
     "pw_setup_save": "Guardar contraseña",
     "pw_setup_short": "La contraseña debe tener al menos 8 caracteres.",
     "pw_setup_saved": "Contraseña configurada",
@@ -1502,6 +1501,11 @@
     "signout_all_btn": "Cerrar sesión en todos",
     "signout_h": "La sesión dura 30 días. Si cambias la contraseña, se cierra en todos los dispositivos.",
     "signout_all_t": "¿Cerrar sesión en todos los dispositivos?",
-    "signout_all_b": "Todos los teléfonos y equipos, también este, tendrán que escribir la contraseña de nuevo."
+    "signout_all_b": "Todos los teléfonos y equipos, también este, tendrán que escribir la contraseña de nuevo.",
+    "pw_setup_code": "Código de configuración",
+    "pw_setup_code_h": "Si abres la consola desde el icono de Bageo, se rellena solo. Si no, está en la ventana o el registro donde se inició Bageo (bageo.log).",
+    "pw_setup_code_need": "Escribe el código de configuración.",
+    "err_wrong_setup_code": "El código de configuración no es correcto. Tras 5 intentos fallidos, Bageo crea uno nuevo.",
+    "err_password_required": "La consola necesita una contraseña: cámbiala en lugar de quitarla."
   }
 }

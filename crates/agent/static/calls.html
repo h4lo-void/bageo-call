@@ -2063,9 +2063,13 @@ html[data-embed="android"] .brand .word{display:none}
       <input type="password" id="pwSetupInput" autocomplete="new-password" maxlength="120" data-i18n-ph="pw_setup_ph" />
       <p class="help" data-i18n="pw_setup_help"></p>
     </div>
+    <div class="field" id="pwSetupCodeField">
+      <label for="pwSetupCode" data-i18n="pw_setup_code"></label>
+      <input type="text" id="pwSetupCode" autocomplete="one-time-code" spellcheck="false" autocapitalize="characters" maxlength="40" />
+      <p class="help" data-i18n="pw_setup_code_h"></p>
+    </div>
     <div class="dlg-err" id="pwSetupErr" hidden></div>
     <div class="dlg-btns">
-      <button type="button" class="btn" id="pwSetupSkip" data-i18n="pw_setup_skip"></button>
       <button type="submit" class="btn primary" id="pwSetupSave" data-i18n="pw_setup_save"></button>
     </div>
   </form>
@@ -2431,6 +2435,18 @@ async function signIn(pw) {
   } catch (_) { return 0; }
 }
 let signInFirst = legacyToken ? signIn(legacyToken) : null;
+// Bageo without a password yet: the console opens only once one is set. The first
+// one needs the setup code, which only this computer can read; opened from the
+// Bageo icon, the address brings it (#setup=…) and it is filled in here.
+let setupCode = "";
+{
+  const m = /(?:^#|[#&])setup=([^&]*)/.exec(location.hash);
+  if (m) {
+    try { setupCode = decodeURIComponent(m[1]); } catch (_) { setupCode = ""; }
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
+  }
+}
+const embeddedApp = () => document.documentElement.dataset.embed === "android" || typeof window.BageoAndroid !== "undefined";
 function saveBlobViaAndroid(blob, name) {
   if (!window.BageoAndroid || typeof window.BageoAndroid.saveBase64File !== "function") return false;
   try {
@@ -2500,6 +2516,11 @@ async function request(url, opts) {
     let res;
     try { res = await fetch(url, authInit(opts)); }
     catch (_) { throw new ApiError(t("err_network"), 0); }
+    if (res.status === 403 && !embeddedApp()) {
+      // No password yet: set the first one, then the request goes again.
+      const data = await res.clone().json().catch(() => null);
+      if (data && data.code === "set_password") { await askFirstPassword(); continue; }
+    }
     if (res.status !== 401) return res;
     if (!(await askToken())) throw new ApiError(t("token_title"), 401);
   }
@@ -4713,7 +4734,8 @@ function refreshSecret(key) {
   const clearing = input.dataset.clear === "1";
   input.placeholder = set && !clearing ? `${S[key] || "••••"} · ${t("sec_keep")}` : "";
   input.disabled = clearing;
-  removeBtn.hidden = !set || clearing;
+  // The console password can be changed, not removed: the console needs one.
+  removeBtn.hidden = !set || clearing || key === "ui_password";
   pending.hidden = !clearing;
   if (key === "mcp_token") $("mcpTokShort").hidden = !(S.mcp_token_short && !clearing);
   const flag = document.querySelector(`[data-flag="${key}"]`);
@@ -9846,58 +9868,78 @@ document.addEventListener("visibilitychange", () => {
   if (view === "sms") loadSms();
 });
 
-// ---------------------------------------------------------------- first-time password prompt
-async function checkInitialPassword() {
-  if (document.documentElement.dataset.embed === "android" || typeof window.BageoAndroid !== "undefined") return;
-  try {
-    const res = await fetch(apiBase + "/auth-status", { cache: "no-store" });
-    if (!res.ok) return;
-    const st = await res.json();
-    if (!st || !st.prompt_initial) return;
-    const d = $("pwSetupDlg");
-    if (!d || typeof d.showModal !== "function") return;
+// ---------------------------------------------------------------- the first password
+// Bageo has no password yet: nothing works until one is set (no "Not now"). One
+// dialog for every request that waits for it; it resolves once the password is set
+// and this browser is signed in with it.
+let firstPwAsk = null;
+function askFirstPassword() {
+  if (firstPwAsk) return firstPwAsk;
+  const d = $("pwSetupDlg");
+  if (!d || typeof d.showModal !== "function") return Promise.resolve(false);
+  firstPwAsk = new Promise((resolve) => {
     applyI18n(d);
-    $("pwSetupInput").value = "";
-    $("pwSetupErr").hidden = true;
-    $("pwSetupSkip").onclick = async () => {
-      try { await fetch(apiBase + "/initial-password", authInit(jsonBody("POST", { skip: true }))); } catch (_) {}
-      if (d.open) d.close();
+    const showErr = (text, focus) => {
+      $("pwSetupErr").textContent = text;
+      $("pwSetupErr").hidden = false;
+      if (focus) focus.focus();
     };
+    $("pwSetupInput").value = "";
+    $("pwSetupCode").value = setupCode;
+    // Opened from the Bageo icon the code came with the address: nothing to type.
+    $("pwSetupCodeField").hidden = !!setupCode;
+    $("pwSetupErr").hidden = true;
+    d.oncancel = (e) => e.preventDefault();
     $("pwSetupForm").onsubmit = async (e) => {
       e.preventDefault();
       const pw = $("pwSetupInput").value.trim();
-      if (pw.length < 8) {
-        $("pwSetupErr").textContent = t("pw_setup_short");
-        $("pwSetupErr").hidden = false;
-        $("pwSetupInput").focus();
-        return;
+      const code = $("pwSetupCode").value.trim();
+      // Counted in characters, like Bageo counts them (an emoji is one).
+      if ([...pw].length < 8) return showErr(t("pw_setup_short"), $("pwSetupInput"));
+      if (!code) {
+        $("pwSetupCodeField").hidden = false;
+        return showErr(t("pw_setup_code_need"), $("pwSetupCode"));
       }
       $("pwSetupErr").hidden = true;
       $("pwSetupSave").disabled = true;
       try {
-        const r = await fetch(apiBase + "/initial-password", authInit(jsonBody("POST", { password: pw })));
+        const r = await fetch(apiBase + "/initial-password", authInit(jsonBody("POST", { password: pw, setup_code: code })));
         if (r.ok) {
           await signIn(pw);
-          refreshSignOut();
           if (d.open) d.close();
           toast(t("pw_setup_saved"));
-          loadSettings();
-        } else {
-          const errData = await r.json().catch(() => null);
-          // A code the page knows (password too short, too many tries) in its own words.
-          $("pwSetupErr").textContent = errData && errData.code
-            ? apiErrorText(errData, r.status)
-            : t("save_failed");
-          $("pwSetupErr").hidden = false;
+          firstPwAsk = null;
+          refreshSignOut();
+          resolve(true);
+          return;
         }
+        const errData = await r.json().catch(() => null);
+        if (errData && errData.code === "wrong_setup_code") {
+          setupCode = "";
+          $("pwSetupCode").value = "";
+          $("pwSetupCodeField").hidden = false;
+        }
+        // A code the page knows (password too short, wrong setup code) in its own words.
+        showErr(errData && errData.code ? apiErrorText(errData, r.status) : t("save_failed"),
+          errData && errData.code === "wrong_setup_code" ? $("pwSetupCode") : null);
       } catch (err) {
-        $("pwSetupErr").textContent = t("save_failed");
-        $("pwSetupErr").hidden = false;
+        showErr(t("save_failed"));
       } finally {
         $("pwSetupSave").disabled = false;
       }
     };
     d.showModal();
+    $("pwSetupInput").focus();
+  });
+  return firstPwAsk;
+}
+async function checkInitialPassword() {
+  if (embeddedApp()) return;
+  try {
+    const res = await fetch(apiBase + "/auth-status", { cache: "no-store", credentials: "same-origin" });
+    if (!res.ok) return;
+    const st = await res.json();
+    if (st && st.password_set === false) await askFirstPassword();
   } catch (_) {}
 }
 

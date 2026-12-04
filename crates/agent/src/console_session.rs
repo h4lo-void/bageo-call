@@ -11,6 +11,11 @@
 //!
 //! The agent keeps only a hash of each key, in [`FILE`] next to `settings.json`
 //! (owner-only), so sign-ins last over a restart.
+//!
+//! Before any password is set the console answers nobody. The first password
+//! is set from this computer with a one-time setup code ([`start_setup`]) that
+//! Bageo writes to its log and to [`SETUP_FILE`]: a reverse proxy on this
+//! computer can look exactly like this computer, but cannot read the code.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -347,11 +352,203 @@ pub fn cookie_allowed(method: &Method, headers: &HeaderMap, public_url: &str) ->
         || origin_parts(public_url).is_some_and(|(h, p)| h == o_host && p == o_port)
 }
 
+// ---------------------------------------------------------------------------
+// The first password
+// ---------------------------------------------------------------------------
+
+/// The file in the data directory that holds the setup code while no console
+/// password is set (owner-only): Bageo Status reads it from there.
+pub const SETUP_FILE: &str = "console-setup-code.txt";
+/// Wrong setup codes after which a new code is made.
+pub const SETUP_TRIES: u32 = 5;
+/// The letters of a setup code: no 0/O, 1/I/L that are easy to mix up.
+const SETUP_ALPHABET: &[u8] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+/// Letters in a setup code (about 59 bits).
+const SETUP_LEN: usize = 12;
+
+#[derive(Debug)]
+struct Setup {
+    code: String,
+    wrong: u32,
+    file: Option<PathBuf>,
+}
+
+static SETUP: Mutex<Option<Setup>> = Mutex::new(None);
+
+fn setup_lock() -> std::sync::MutexGuard<'static, Option<Setup>> {
+    SETUP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A new setup code, written `XXXX-XXXX-XXXX` (each letter drawn evenly from
+/// [`SETUP_ALPHABET`]).
+fn new_setup_code() -> String {
+    let n = SETUP_ALPHABET.len();
+    let limit = 256 - 256 % n;
+    let mut letters = Vec::with_capacity(SETUP_LEN);
+    while letters.len() < SETUP_LEN {
+        for b in random_bytes() {
+            if (b as usize) < limit && letters.len() < SETUP_LEN {
+                letters.push(SETUP_ALPHABET[b as usize % n] as char);
+            }
+        }
+    }
+    letters.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join("-")
+}
+
+/// A typed setup code as it is compared: letters and digits only, in upper
+/// case. Full-width letters, digits, spaces and dashes (typed with a Chinese,
+/// Japanese or Korean keyboard) count as the plain ones; spaces and dashes of
+/// any kind are dropped.
+pub fn normalize_setup_code(typed: &str) -> String {
+    typed
+        .chars()
+        .map(|c| match c {
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            _ => c,
+        })
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+fn write_setup_file(path: &std::path::Path, code: &str) {
+    let tmp = path.with_extension("txt.tmp");
+    if let Err(e) = crate::private_file::write_atomic(path, &tmp, format!("{code}\n").as_bytes()) {
+        tracing::warn!("setup code {}: {e}", path.display());
+    }
+}
+
+/// No console password is set: makes the setup code that the first password
+/// needs, keeps it in `file` (none in tests) and returns it.
+pub fn start_setup(file: Option<PathBuf>) -> String {
+    let code = new_setup_code();
+    if let Some(path) = &file {
+        write_setup_file(path, &code);
+    }
+    *setup_lock() = Some(Setup { code: code.clone(), wrong: 0, file });
+    code
+}
+
+/// A console password is set: the setup code is gone, its file too.
+pub fn end_setup(file: Option<&std::path::Path>) {
+    let old = setup_lock().take();
+    for path in [old.and_then(|s| s.file), file.map(std::path::Path::to_path_buf)].into_iter().flatten() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The setup code in use, if any.
+pub fn setup_code() -> Option<String> {
+    setup_lock().as_ref().map(|s| s.code.clone())
+}
+
+/// What a typed setup code came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupCheck {
+    Right,
+    Wrong,
+    /// Wrong, and the last of [`SETUP_TRIES`]: a new code was made.
+    Renewed,
+    /// No setup code is in use (a password is set, or Bageo runs inside the phone app).
+    NoCode,
+}
+
+/// Checks a typed setup code (in constant time). After [`SETUP_TRIES`] wrong
+/// ones a new code is made, so guessing gets nowhere.
+pub fn check_setup(typed: &str) -> SetupCheck {
+    let mut guard = setup_lock();
+    let Some(setup) = guard.as_mut() else {
+        return SetupCheck::NoCode;
+    };
+    let want = normalize_setup_code(&setup.code);
+    let got = normalize_setup_code(typed);
+    if !got.is_empty() && crate::mcp::same(&got, &want) {
+        return SetupCheck::Right;
+    }
+    setup.wrong += 1;
+    if setup.wrong < SETUP_TRIES {
+        return SetupCheck::Wrong;
+    }
+    setup.code = new_setup_code();
+    setup.wrong = 0;
+    if let Some(path) = &setup.file {
+        write_setup_file(path, &setup.code);
+    }
+    tracing::warn!(
+        "{SETUP_TRIES} wrong setup codes: the new setup code is {} (also in {})",
+        setup.code,
+        setup.file.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| SETUP_FILE.to_string())
+    );
+    SetupCheck::Renewed
+}
+
+/// Tests that use the one setup code of this program take turns.
+#[cfg(test)]
+pub(crate) fn setup_test_turn() -> &'static tokio::sync::Mutex<()> {
+    static TURN: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    TURN.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn setup_codes_are_long_plain_and_different() {
+        let a = new_setup_code();
+        assert_eq!(a.len(), SETUP_LEN + 2, "{a}");
+        assert!(a.split('-').all(|g| g.len() == 4), "{a}");
+        assert!(normalize_setup_code(&a).bytes().all(|b| SETUP_ALPHABET.contains(&b)), "{a}");
+        assert_ne!(a, new_setup_code());
+    }
+
+    #[test]
+    fn a_setup_code_is_read_however_it_is_typed() {
+        let want = "ABCD2345WXYZ";
+        for typed in [
+            "ABCD-2345-WXYZ",
+            "abcd 2345 wxyz",
+            " abcd2345wxyz\n",
+            // Full-width letters, digits, dash and space (Chinese, Japanese and Korean keyboards).
+            "ＡＢＣＤ－２３４５　ＷＸＹＺ",
+            "ａｂｃｄ２３４５ｗｘｙｚ",
+        ] {
+            assert_eq!(normalize_setup_code(typed), want, "{typed:?}");
+        }
+        // Other scripts are not letters of a code.
+        for typed in ["設定碼", "кодАБВ", "رمز", "קוד", "कोड", "รหัส", "e\u{301}"] {
+            let n = normalize_setup_code(typed);
+            assert!(n.chars().all(|c| c.is_ascii_alphanumeric()), "{typed:?} -> {n:?}");
+            assert_ne!(n, want);
+        }
+    }
+
+    #[tokio::test]
+    async fn wrong_setup_codes_make_a_new_one() {
+        let _turn = setup_test_turn().lock().await;
+        let dir = std::env::temp_dir().join(format!("bageo-setup-{}", uuid::Uuid::new_v4().simple()));
+        let path = dir.join(SETUP_FILE);
+        let code = start_setup(Some(path.clone()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), code);
+        assert_eq!(setup_code().as_deref(), Some(code.as_str()));
+        assert_eq!(check_setup(""), SetupCheck::Wrong);
+        for _ in 1..SETUP_TRIES - 1 {
+            assert_eq!(check_setup("AAAA-AAAA-AAAA"), SetupCheck::Wrong);
+        }
+        assert_eq!(check_setup(&code.to_ascii_lowercase()), SetupCheck::Right, "right before the limit");
+        assert_eq!(check_setup("AAAA-AAAA-AAAA"), SetupCheck::Renewed);
+        let renewed = setup_code().unwrap();
+        assert_ne!(renewed, code);
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), renewed, "the file has the new one");
+        assert_eq!(check_setup(&code), SetupCheck::Wrong, "the old one no longer works");
+        assert_eq!(check_setup(&renewed), SetupCheck::Right);
+        end_setup(None);
+        assert!(!path.exists(), "a set password removes the file");
+        assert_eq!(check_setup(&renewed), SetupCheck::NoCode);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_sign_in_works_until_it_ends() {

@@ -4159,7 +4159,7 @@
     "placeholders": []
   },
   "f_ui_pw_h": {
-    "where": "a label or sentence in the console. English: Once set, the console asks for it when opened, then not again for 30 days. Needed to op...",
+    "where": "a label or sentence in the console. English: The console asks for it, then not again for 30 days in that browser. You can change it h...",
     "who": "the owner",
     "placeholders": []
   },
@@ -6364,12 +6364,12 @@
     "placeholders": []
   },
   "pw_setup_body": {
-    "where": "a label or sentence in the console. English: Set a password if you will open this console from outside your home network. You can ch...",
+    "where": "a label or sentence in the console. English: The console can be used once it has a password. You can change it later in Settings.",
     "who": "the owner",
     "placeholders": []
   },
   "pw_setup_help": {
-    "where": "a label or sentence in the console. English: This browser remembers it. You will be asked again on a new device.",
+    "where": "a label or sentence in the console. English: This browser stays logged in for 30 days.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6393,13 +6393,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "pw_setup_skip": {
-    "where": "a label or sentence in the console. English: Not now",
-    "who": "the owner",
-    "placeholders": []
-  },
   "pw_setup_title": {
-    "where": "a label or sentence in the console. English: Set a console password (optional)",
+    "where": "a label or sentence in the console. English: Set a console password",
     "who": "the owner",
     "placeholders": []
   },
@@ -7810,6 +7805,31 @@
   },
   "signout_all_b": {
     "where": "the sentence of the dialog that asks before logging out everywhere. English: Every phone and computer, this one too, will need the password again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "pw_setup_code": {
+    "where": "the label of the field for the one-time setup code in the dialog that sets the first console password. English: Setup code",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "pw_setup_code_h": {
+    "where": "a sentence under the setup code field: where the owner finds the code (Bageo Status fills it in; else the window or log where Bageo started; bageo.log is a file name, keep it). English: Opened from the Bageo icon, it is filled in for you. Otherwise it is in the window or the log where Bageo started (bageo.log).",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "pw_setup_code_need": {
+    "where": "an error in the first-password dialog when the setup code field is empty. English: Enter the setup code.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_wrong_setup_code": {
+    "where": "an error in the first-password dialog when the setup code is wrong. English: That setup code is not right. After 5 wrong tries Bageo makes a new one.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_password_required": {
+    "where": "an error when the owner tries to remove the console password, which the console must keep. English: The console needs a password: change it instead of removing it.",
     "who": "the owner",
     "placeholders": []
   }

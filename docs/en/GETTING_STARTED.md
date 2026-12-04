@@ -63,9 +63,10 @@ database and no other service to install.
    system tray (Windows) or the menu bar (macOS), and Bageo runs in the
    background with it. Bageo stops only when you choose "Quit Bageo" from the
    icon's menu.
-4. The first time, your browser opens the web console. It offers to set a
-   console password; set one to open the console on your phone or another
-   computer. Later, click the icon to open the console, or go to
+4. The first time, your browser opens the web console and asks you to set a
+   console password: the console works only once it has one. The setup code it
+   also needs is filled in for you (started another way, it is in Bageo's
+   window or log). Later, click the icon to open the console, or go to
    <http://bageo.local/> (on this computer <http://localhost:8787/> works too).
    The first time, Windows asks whether to allow Bageo on the network: choose
    *Private networks*. Bageo never downloads anything in the background: the
@@ -87,7 +88,8 @@ work in the terminal: it offers the `adb` download, opens the web console and
 puts a **Bageo Console** shortcut on the desktop (to skip the shortcut, start
 with `-NoShortcut` on Windows or `--no-shortcut`, or set
 `BAGEO_NO_SHORTCUT=1` in `.env`). Leave that terminal open: closing it stops
-Bageo.
+Bageo. The first time, the terminal shows the setup code the console asks for
+with the first password (a line that starts with `no console password yet`).
 
 ### From source
 
@@ -367,6 +369,10 @@ reached or no phone is connected.
 Click the icon to see the console address and your phones, and to open the
 console. Right-click it and choose "Quit Bageo" to stop Bageo and remove the
 icon.
+
+Until the console has a password, the icon says to set one and opens the
+console with the setup code filled in. After you set it, enter the same
+password under the icon's "Settings" so it can show your phones.
 
 Under "Settings" you can type the address, enter the console password, turn on
 "Start when I log in", and choose which small notifications to see: when a call

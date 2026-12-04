@@ -1728,6 +1728,7 @@ async fn settings_put(
     State(state): State<CallsState>,
     headers: HeaderMap,
     Query(query): Query<TokenQuery>,
+    ext: Extensions,
     Json(patch): Json<Value>,
 ) -> Response {
     if !token_ok(&state.settings, &headers, &query) {
@@ -1735,6 +1736,11 @@ async fn settings_put(
     }
     if !patch.is_object() {
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "JSON object body required");
+    }
+    // The console cannot be used without a password: the saved one goes only
+    // when `CALLS_UI_TOKEN` takes its place (or inside the phone app).
+    if removes_the_last_password(&patch, &state.settings.calls_ui_token) && !crate::lan::in_app(&ext) {
+        return password_required();
     }
     // A new console password: at least 8 characters (one already saved stays usable).
     if patch.get("ui_password").and_then(Value::as_str).is_some_and(crate::settings_store::ui_password_too_short) {
@@ -4029,31 +4035,39 @@ async fn auth_status(
     let rt = state.settings_store.snapshot();
     let active_tok = crate::settings_store::active_ui_token(&state.settings.calls_ui_token);
     let password_set = !active_tok.trim().is_empty();
-    let authenticated = token_ok(&state.settings, &headers, &query);
-    let prompt_initial = !password_set && !rt.ui_password_prompted;
+    // With no password set nobody is signed in (the console is closed until one is set).
+    let authenticated = password_set && token_ok(&state.settings, &headers, &query);
     Json(json!({
         "ok": true,
         "password_set": password_set,
         "authenticated": authenticated,
-        "prompt_initial": prompt_initial,
+        // The first password must be set before anything else (no "Not now").
+        "prompt_initial": !password_set,
         "language": rt.language,
     }))
     .into_response()
 }
 
-/// First-time password setup (`POST /calls/api/initial-password`): allowed when
-/// no password is set yet, or when already authenticated.
+/// First-time password setup (`POST /calls/api/initial-password`,
+/// `{"password": "...", "setup_code": "..."}`): with no password set yet, only
+/// from this computer (`crate::lan::gate`) and with the setup code
+/// ([`crate::console_session::check_setup`]), which only this computer can read;
+/// the phone app's own console needs no code. With a password set, it takes the
+/// password like every route. The console cannot be used without a password,
+/// so `{"skip": true}` is refused while none is set.
 async fn initial_password(
     State(state): State<CallsState>,
     headers: HeaderMap,
     Query(query): Query<TokenQuery>,
+    ext: Extensions,
     body: axum::body::Bytes,
 ) -> Response {
     if !is_json_request(&headers) {
         return json_required();
     }
     let active_tok = crate::settings_store::active_ui_token(&state.settings.calls_ui_token);
-    if !active_tok.trim().is_empty() && !token_ok(&state.settings, &headers, &query) {
+    let first = active_tok.trim().is_empty();
+    if !first && !token_ok(&state.settings, &headers, &query) {
         return unauthorized();
     }
     let Ok(v) = serde_json::from_slice::<Value>(&body) else {
@@ -4065,6 +4079,9 @@ async fn initial_password(
         .and_then(Value::as_str)
         .map(str::trim)
         .unwrap_or("");
+    if skip && first && !crate::lan::in_app(&ext) {
+        return password_required();
+    }
     let patch = if skip {
         json!({ "ui_password_prompted": true })
     } else if pw.is_empty() {
@@ -4077,18 +4094,57 @@ async fn initial_password(
             "ui_password_prompted": true
         })
     };
+    if first && !skip && !crate::lan::in_app(&ext) {
+        let typed = v.get("setup_code").and_then(Value::as_str).unwrap_or("");
+        match crate::console_session::check_setup(typed) {
+            crate::console_session::SetupCheck::Right => {}
+            crate::console_session::SetupCheck::NoCode => {
+                // None made yet (the password went away while running): make one now.
+                let file = crate::config::data_dir().join(crate::console_session::SETUP_FILE);
+                let code = crate::console_session::start_setup((!cfg!(test)).then(|| file.clone()));
+                tracing::warn!("no console password yet: the setup code is {code} (also in {})", file.display());
+                return wrong_setup_code();
+            }
+            crate::console_session::SetupCheck::Wrong | crate::console_session::SetupCheck::Renewed => {
+                return wrong_setup_code();
+            }
+        }
+    }
     match state.settings_store.apply_patch(&patch) {
-        Ok(_) => Json(json!({
-            "ok": true,
-            "password_set": !skip && !pw.is_empty(),
-        }))
-        .into_response(),
+        Ok(_) => {
+            if !skip && !pw.is_empty() {
+                crate::console_session::end_setup(Some(&crate::config::data_dir().join(crate::console_session::SETUP_FILE)));
+            }
+            Json(json!({
+                "ok": true,
+                "password_set": !skip && !pw.is_empty(),
+            }))
+            .into_response()
+        }
         Err(e) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "save_failed",
             format!("{e:#}"),
         ),
     }
+}
+
+/// `patch` removes the saved console password and `env_token`
+/// (`CALLS_UI_TOKEN`) does not take its place: no password would be left.
+fn removes_the_last_password(patch: &Value, env_token: &str) -> bool {
+    // `ui_password_clear` wins over a new `ui_password` in the same patch.
+    patch.get("ui_password_clear").and_then(Value::as_bool) == Some(true) && env_token.trim().is_empty()
+}
+
+/// 403 `wrong_setup_code`: the first password needs the setup code shown
+/// where Bageo started.
+fn wrong_setup_code() -> Response {
+    api_error(StatusCode::FORBIDDEN, "wrong_setup_code", "wrong setup code; it is shown where Bageo started (its window or log)")
+}
+
+/// 400 `password_required`: the console cannot be used without a password.
+fn password_required() -> Response {
+    api_error(StatusCode::BAD_REQUEST, "password_required", "the console must keep a password")
 }
 
 /// The page came over TLS: here, or ended by a reverse proxy that says so.
@@ -4565,6 +4621,19 @@ pub(crate) mod tests {
         let res = asset_response(&h, &asset, "text/html; charset=utf-8", "Cookie");
         assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(res.headers().get("x-frame-options").unwrap(), "DENY");
+    }
+
+    /// The saved console password can be changed but not removed, unless
+    /// `CALLS_UI_TOKEN` takes its place.
+    #[test]
+    fn the_last_console_password_cannot_be_removed() {
+        assert!(removes_the_last_password(&json!({"ui_password_clear": true}), ""));
+        assert!(removes_the_last_password(&json!({"ui_password_clear": true, "ui_password": "new-password-1"}), " "));
+        assert!(!removes_the_last_password(&json!({"ui_password_clear": true}), "env-password"));
+        assert!(!removes_the_last_password(&json!({"ui_password_clear": false}), ""));
+        assert!(!removes_the_last_password(&json!({"ui_password": "新しいパスワード123"}), ""));
+        assert!(!removes_the_last_password(&json!({"ui_password": ""}), ""), "empty keeps the saved one");
+        assert!(!removes_the_last_password(&json!({"owner_name": "王"}), ""));
     }
 
     /// The console runs only its own two scripts: each is named by its hash,
@@ -6035,6 +6104,7 @@ pub(crate) mod tests {
             State(locked.clone()),
             sms_json_headers(None),
             Query(TokenQuery { token: None }),
+            Extensions::new(),
             axum::body::Bytes::from_static(br#"{"password":"new-pw"}"#),
         )
         .await;
@@ -6045,6 +6115,7 @@ pub(crate) mod tests {
             State(open.clone()),
             sms_json_headers(None),
             Query(TokenQuery { token: None }),
+            Extensions::new(),
             axum::body::Bytes::from_static(br#"{"password":"   "}"#),
         )
         .await;
@@ -6056,6 +6127,7 @@ pub(crate) mod tests {
                 State(open.clone()),
                 sms_json_headers(None),
                 Query(TokenQuery { token: None }),
+                Extensions::new(),
                 axum::body::Bytes::from(body.to_string()),
             )
             .await;
@@ -6063,7 +6135,7 @@ pub(crate) mod tests {
             let got: Value = serde_json::from_str(&body_text(r).await).unwrap();
             assert_eq!(got["code"], json!("password_too_short"), "{body} short={short}");
         }
-        let r = settings_put(State(open.clone()), HeaderMap::new(), Query(TokenQuery { token: None }), Json(json!({"ui_password": " seven77 "}))).await;
+        let r = settings_put(State(open.clone()), HeaderMap::new(), Query(TokenQuery { token: None }), Extensions::new(), Json(json!({"ui_password": " seven77 "}))).await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
         let got: Value = serde_json::from_str(&body_text(r).await).unwrap();
         assert_eq!(got["code"], json!("password_too_short"));
@@ -6075,6 +6147,23 @@ pub(crate) mod tests {
             State(open.clone()),
             sms_json_headers(None),
             Query(TokenQuery { token: None }),
+            Extensions::new(),
+            axum::body::Bytes::from_static(br#"{"skip":true}"#),
+        )
+        .await;
+        // The console cannot be used without a password: no skipping it, except
+        // in the phone app's own console, which needs none.
+        assert_eq!(skipped.status(), StatusCode::BAD_REQUEST);
+        let got: Value = serde_json::from_str(&body_text(skipped).await).unwrap();
+        assert_eq!(got["code"], json!("password_required"));
+        assert!(!open.settings_store.snapshot().ui_password_prompted);
+        let mut in_app = Extensions::new();
+        in_app.insert(crate::lan::InApp);
+        let skipped = initial_password(
+            State(open.clone()),
+            sms_json_headers(None),
+            Query(TokenQuery { token: None }),
+            in_app,
             axum::body::Bytes::from_static(br#"{"skip":true}"#),
         )
         .await;
@@ -6082,12 +6171,15 @@ pub(crate) mod tests {
         let skipped_json = recent_json(skipped).await;
         assert_eq!((skipped_json["ok"].clone(), skipped_json["password_set"].clone()), (json!(true), json!(false)));
         assert!(open.settings_store.snapshot().ui_password_prompted);
+        // With no password yet, auth-status asks for the first one.
+        let st = recent_json(auth_status(State(open.clone()), HeaderMap::new(), Query(TokenQuery { token: None })).await).await;
+        assert_eq!((st["password_set"].clone(), st["authenticated"].clone(), st["prompt_initial"].clone()), (json!(false), json!(false), json!(true)));
     }
 
     #[tokio::test]
     async fn settings_put_refuses_a_short_new_mcp_token() {
         let open = recent_state("mcp-token-short");
-        let r = settings_put(State(open.clone()), HeaderMap::new(), Query(TokenQuery { token: None }), Json(json!({"mcp_token": " too-short "}))).await;
+        let r = settings_put(State(open.clone()), HeaderMap::new(), Query(TokenQuery { token: None }), Extensions::new(), Json(json!({"mcp_token": " too-short "}))).await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
         let got: Value = serde_json::from_str(&body_text(r).await).unwrap();
         assert_eq!(got["code"], json!("mcp_token_too_short"));
