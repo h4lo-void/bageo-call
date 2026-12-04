@@ -5406,7 +5406,8 @@ function updateDirty() {
   const local = host === "localhost" || host === "[::1]" || /^127\./.test(host);
   $("btnUseThisUrl").hidden = local || cur === location.origin;
   $("sumOwn").hidden = $("f-summary_provider").value !== "custom";
-  $("stayOwnerField").hidden = pickedStyle() !== "persona" && $("f-errand_identity").value !== "owner";
+  // Shown where calls really speak as the owner (gemini_persona_mode off answers as the assistant).
+  $("stayOwnerField").hidden = !(pickedStyle() === "persona" && !(S && S.gemini_persona_mode === false)) && $("f-errand_identity").value !== "owner";
   return n;
 }
 function populate() {

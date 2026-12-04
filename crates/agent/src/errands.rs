@@ -6520,7 +6520,9 @@ mod tests {
             let admit = script("owner", true);
             assert!(!stay.contains(admits) && !stay.contains("AI assistant calling for Alex"), "{lang:?}: {stay}");
             assert_eq!(admit.matches(admits).count(), 1, "{lang:?}: {admit}");
-            assert!(admit.contains("\n- If they seriously ask whether you are Alex yourself or a real person"), "{lang:?}: {admit}");
+            // Only an earnest question, "are you an AI?" too; then the call goes on as before.
+            assert!(admit.contains("\n- If they seriously ask (not as a joke) whether you are Alex yourself, a real person or an AI"), "{lang:?}: {admit}");
+            assert!(admit.contains("and carry on with the call as before"), "{lang:?}: {admit}");
             assert_eq!(admit.replacen(&format!("\n- {}", EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &"Alex")])), "", 1), stay, "{lang:?}");
             assert!(!admit.contains("{owner}"), "{lang:?}: {admit}");
             assert_eq!(script("assistant", true), script("assistant", false), "{lang:?}");

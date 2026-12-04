@@ -1922,6 +1922,23 @@ mod tests {
                 let scoped = scope_to_region(&build(&c), lang, Scope { region: Some(region), carrier_note: false, ..Default::default() });
                 let rest = format!("{scoped}{stub}").chars().count() - persona_chars(lang, false, "Wang", "");
                 assert!(rest <= CALL_PROMPT_BUDGET, "{lang:?} {stall:?} owner_admits_ai={owner_admits_ai}: {rest} characters besides the persona");
+                // The "About you" phrases at their most (10 to say and 10 to
+                // avoid, 24 characters each): the about block has its own limit
+                // (ABOUT_BLOCK_MAX), outside the budget, and the rest still fits.
+                let say: Vec<String> = (0..ABOUT_PHRASES_MAX).map(|i| format!("say {i:02} {}", "x".repeat(ABOUT_PHRASE_MAX - 7))).collect();
+                let avoid: Vec<String> = (0..ABOUT_PHRASES_MAX).map(|i| format!("not {i:02} {}", "y".repeat(ABOUT_PHRASE_MAX - 7))).collect();
+                assert!(say.iter().chain(&avoid).all(|s| s.chars().count() == ABOUT_PHRASE_MAX));
+                let about = About { say, avoid, ..About::default() };
+                let block = about_block(lang, false, "Wang", &about, "").chars().count();
+                assert!(block > 0 && block <= ABOUT_BLOCK_MAX, "{lang:?}: {block}");
+                let full = Ctx { about: Some(&about), ..c };
+                let scoped = scope_to_region(&build(&full), lang, Scope { region: Some(region), carrier_note: false, ..Default::default() });
+                let with_about = format!("{scoped}{stub}").chars().count() - persona_chars(lang, false, "Wang", "");
+                assert_eq!(with_about, rest + block, "{lang:?}: the about block is all that was added");
+                assert!(
+                    with_about - block <= CALL_PROMPT_BUDGET && with_about <= CALL_PROMPT_BUDGET + ABOUT_BLOCK_MAX,
+                    "{lang:?} {stall:?} owner_admits_ai={owner_admits_ai}: {with_about} characters besides the persona, {block} of them the about block"
+                );
             }
         }
     }
@@ -2357,7 +2374,7 @@ mod tests {
         match lang {
             Lang::ZhTw => (ZH_AI_IDENTITY_OWNER.get().to_string(), "就老實說你是幫Alex接電話的 AI".to_string()),
             Lang::ZhCn => (to_cn(&ZH_AI_IDENTITY_OWNER.get()), to_cn("就老實說你是幫Alex接電話的 AI")),
-            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "honestly say you are an AI answering for Alex".to_string()),
+            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "say honestly you're an AI for Alex".to_string()),
         }
     }
 
@@ -2416,8 +2433,19 @@ mod tests {
         // Said in words, not left to the model: the line outranks the guard's
         // "say yes" and the persona's own "you are the owner, never say you
         // answer for someone" (built-in, in every language, or the owner's own).
-        assert!(ZH_AI_IDENTITY_OWNER.get().contains("優先於前面「照平常回答」和上面所有要你當{owner}本人的說法") && ZH_AI_IDENTITY_OWNER.get().contains("不替{owner}答應任何事"));
-        assert!(EN_AI_IDENTITY_OWNER.get().contains("This overrides \"say yes\" and all above on who you are") && EN_AI_IDENTITY_OWNER.get().contains("promise nothing"));
+        // Only an earnest question counts, "are you an AI?" too; once it has
+        // said so, the call goes on by the owner's usual rules (not switched to
+        // the assistant's).
+        let zh = ZH_AI_IDENTITY_OWNER.get();
+        for m in ["優先於前面「照平常回答」和上面所有要你當{owner}本人的說法", "認真問", "開玩笑或順口一句不算", "是不是 AI", "說完照原本的方式接著講"] {
+            assert!(zh.contains(m), "{m}");
+        }
+        assert!(!zh.contains("AI 助理的方式"), "{zh}");
+        let en = EN_AI_IDENTITY_OWNER.get();
+        for m in ["This overrides \"say yes\" and all above on who you are", "in earnest (no joke)", "a person or an AI", "then go on as before"] {
+            assert!(en.contains(m), "{m}");
+        }
+        assert!(!en.contains("assistant"), "{en}");
     }
 
     /// Wherever the call is, the region's part goes before the guard and

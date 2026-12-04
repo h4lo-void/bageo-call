@@ -1659,11 +1659,13 @@ impl RuntimeSettings {
         self.answer_style_is_assistant() || self.legacy_flow_replaced()
     }
 
-    /// Answering as the owner with `persona_stay_owner` off. The AI assistant
-    /// (including a turned-off `gemini_persona_mode` outside Traditional
-    /// Chinese) never reads the setting.
+    /// Answering as the owner with `persona_stay_owner` off. Only where calls
+    /// really answer as the owner ("As me" with `gemini_persona_mode` on, what
+    /// the console shows the switch for): the AI assistant, a turned-off
+    /// `gemini_persona_mode` outside Traditional Chinese (the assistant) and the
+    /// older Traditional Chinese relay flow never read the setting.
     pub fn owner_admits_ai(&self) -> bool {
-        !self.is_assistant_style() && !self.persona_stay_owner
+        !self.is_assistant_style() && self.gemini_persona_mode && !self.persona_stay_owner
     }
 
     /// An AI errand as `identity` (sanitized: `owner`, else the assistant)
@@ -5144,6 +5146,45 @@ mod tests {
                         // AI errands go by each errand's own identity.
                         assert!(!rt.errand_admits_ai("assistant"), "{case}");
                         assert_eq!(rt.errand_admits_ai("owner"), !stay_owner, "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The console shows the switch for answering when "As me" is picked and
+    /// `gemini_persona_mode` (sent with the settings) is not off, or when AI
+    /// errands default to the owner: exactly where the setting is read. With
+    /// `gemini_persona_mode` off the call answers as the assistant (other
+    /// languages) or in the older Traditional Chinese relay flow; neither reads
+    /// it, and the call's prompt is the same either way.
+    #[test]
+    fn the_switch_is_shown_exactly_where_it_is_read() {
+        let base = Settings::from_env();
+        for lang in ["zh-TW", "zh-CN", "en", "ja", "ko", "es", "fr", "de", "pt"] {
+            for style in ["persona", "assistant"] {
+                for persona_mode in [true, false] {
+                    for errand in ["assistant", "owner"] {
+                        let mut rt = RuntimeSettings::from_base(&base);
+                        rt.language = lang.into();
+                        rt.owner_name = "Alex".into();
+                        rt.answer_style = style.into();
+                        rt.gemini_persona_mode = persona_mode;
+                        rt.errand_identity = errand.into();
+                        let shown = masked(&rt);
+                        assert_eq!(shown["gemini_persona_mode"], json!(persona_mode));
+                        // The console's own test (calls.html, standalone.html).
+                        let answer_switch = shown["answer_style"] == json!("persona") && shown["gemini_persona_mode"] != json!(false);
+                        let case = format!("{lang} {style} persona_mode={persona_mode} errand={errand}");
+                        rt.persona_stay_owner = true;
+                        let stay = (rt.gemini_system_prompt_for_call(), rt.persona_stall_system_prompt(), rt.locale_active());
+                        rt.persona_stay_owner = false;
+                        assert_eq!(rt.owner_admits_ai(), answer_switch, "{case}");
+                        assert_eq!(rt.errand_admits_ai(&rt.errand_identity), errand == "owner", "{case}");
+                        let admit = (rt.gemini_system_prompt_for_call(), rt.persona_stall_system_prompt(), rt.locale_active());
+                        assert_eq!(stay.0 != admit.0, answer_switch, "{case}");
+                        assert_eq!(stay.1, admit.1, "{case}: a stalled call never admits it");
+                        assert_eq!(stay.2.owner_admits_ai != admit.2.owner_admits_ai, answer_switch, "{case}");
                     }
                 }
             }

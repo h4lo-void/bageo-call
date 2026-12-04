@@ -6247,7 +6247,8 @@ function syncDynamicSettingsUi() {
   $("abSayField").hidden = !asMe;
   $("abAvoidField").hidden = !asMe;
   $("abAsksField").hidden = asMe;
-  $("stayOwnerField").hidden = !asMe && $("f-errand_identity").value !== "owner";
+  // Shown where calls really speak as the owner (gemini_persona_mode off answers as the assistant).
+  $("stayOwnerField").hidden = !(asMe && S.gemini_persona_mode !== false) && $("f-errand_identity").value !== "owner";
   $("statusCount").textContent = String($("f-owner_status_text").value.length);
   $("abExtraCount").textContent = String($("f-about_extra").value.length);
   $("sumOwn").hidden = $("f-summary_provider").value !== "custom";

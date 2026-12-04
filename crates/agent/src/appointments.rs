@@ -4929,6 +4929,8 @@ mod tests {
             assert!(!stay.contains(admits) && !stay.contains("AI assistant"), "{lang:?}: {stay}");
             assert_eq!(admit.matches(admits).count(), 1, "{lang:?}: {admit}");
             assert!(admit.contains("you speak as Alex yourself") && !admit.contains("{owner}"), "{lang:?}: {admit}");
+            // Only an earnest question, "are you an AI?" too; then the call goes on as before.
+            assert!(admit.contains("(not as a joke) whether you are Alex yourself, a real person or an AI") && admit.contains("as before"), "{lang:?}: {admit}");
             assert_eq!(admit.replacen(&format!("\n{}", crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &"Alex")])), "", 1), stay);
             // The assistant says it is an AI either way.
             let assistant = locale::Active { assistant: true, ..me.clone() };
