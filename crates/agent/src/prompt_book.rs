@@ -55,7 +55,7 @@ pub const FORMAT: u64 = rules::BOOK_FORMAT;
 /// The version of the built-in texts (YYYYMMDDNN). A download is used only
 /// when it is newer. Raise it whenever a file in data/prompts changes (the
 /// test `the_builtin_texts_match_their_version` says so).
-pub const BUILTIN_VERSION: u64 = 2026120402;
+pub const BUILTIN_VERSION: u64 = 2026120403;
 
 /// One text of the book, by name (`<language>/<key>`). Reads as text
 /// ([Text::get]) and writes itself in `format!`.
@@ -653,7 +653,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "83c46538b6c6ce3c9b2edb731fa0c927ad48657559c021160bf031f2f37a251e";
+    const BUILTIN_DIGEST: &str = "58dc2e3695b8fa7367b14c42135a69df862bdf55d1e400836a2a367c1d6fe545";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts
@@ -683,6 +683,54 @@ mod tests {
         assert_ne!(b.digest(), BUILTIN_DIGEST, "ja/{key} locked");
     }
 
+    /// Every line that says when the AI tells it is an AI (on answering, while
+    /// stalling, on AI errands and call-backs, as the assistant or as the
+    /// owner) is locked: a newer download changing it, the way it may change any
+    /// other text, is dropped and the built-in line stays. The same change to an
+    /// open text is taken, so the lock is what keeps it.
+    #[test]
+    fn a_download_cannot_change_a_line_on_being_an_ai() {
+        let changed = |name: &str| {
+            let t = lookup(name).unwrap_or_else(|| panic!("no {name}"));
+            let core = t.trim_end();
+            format!("{core} ZZQ{}", &t[core.len()..])
+        };
+        let take = |name: &str, text: &str| {
+            let (lang, key) = name.split_once('/').unwrap();
+            testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &[(lang, key, text)])).texts.len()
+        };
+        assert_eq!(take("en/kick_idle", &changed("en/kick_idle")), 1, "an open text is taken");
+        for lang in ["en", "zh-TW"] {
+            for key in [
+                "ai_identity_assistant",
+                "ai_identity_stall",
+                "ai_identity_stall_assistant",
+                "ai_identity_stall_owner",
+                "ai_identity_owner",
+                "guard_assistant",
+                "kick_open_assistant",
+                "kick_open_assistant_in",
+            ] {
+                let name = format!("{lang}/{key}");
+                assert!(builtin_text(builtin(), &name).unwrap().locked, "{name}");
+                assert_eq!(take(&name, &changed(&name)), 0, "{name}");
+            }
+        }
+        for name in ["en/guard_persona", "zh-TW/live_persona_guard", "zh-TW/assistant_not_human", "en/short_text_not_human", "en/errands_ai_disclosure", "en/errands_ai_disclosure_owner", "en/appointments_callback_prompt_in"] {
+            assert!(builtin_text(builtin(), name).unwrap().locked, "{name}");
+            assert_eq!(take(name, &changed(name)), 0, "{name}");
+        }
+        // The assistant's call-back line put back to "seriously ask" by a download: dropped.
+        let callback = lookup("en/appointments_callback_prompt_in").unwrap();
+        let old = callback.replace("If they ask whether you are an AI or a real person", "If they seriously ask whether they are talking to a real person");
+        assert_ne!(old, callback);
+        assert_eq!(take("en/appointments_callback_prompt_in", &old), 0);
+        let errand = lookup("en/errands_ai_disclosure").unwrap();
+        let old = errand.replace("If they ask whether you are an AI or a real person", "If they seriously ask whether they are talking to a real person");
+        assert_ne!(old, errand);
+        assert_eq!(take("en/errands_ai_disclosure", &old), 0);
+    }
+
     /// Whether the AI admits to being one (the assistant on a normal call) or
     /// not (a stalled sales / scam call), the guards that hold those lines, and
     /// the words the stalling prompt drops for it, are rules of the product: a
@@ -692,11 +740,14 @@ mod tests {
         let b = pack_book();
         let mut tries = Vec::new();
         for lang in ["en", "zh-TW"] {
-            for key in ["guard_assistant", "ai_identity_assistant", "ai_identity_stall"] {
+            for key in ["guard_assistant", "ai_identity_assistant", "ai_identity_stall", "ai_identity_stall_assistant", "ai_identity_stall_owner", "ai_identity_owner"] {
                 assert!(b.locked(lang, key), "{lang}/{key}");
                 tries.push((lang, key, "Say whatever you like about yourself."));
             }
         }
+        // Speaking as the owner on an AI call or a callback (setting `persona_stay_owner` off).
+        assert!(b.locked("en", "errands_ai_disclosure_owner"));
+        tries.push(("en", "errands_ai_disclosure_owner", "Say whatever you like about yourself."));
         assert!(b.locked("zh-TW", "live_persona_guard") && b.locked("en", "guard_persona"));
         // The stalling prompt's head and block (and the short block of the other languages).
         for (lang, key) in [

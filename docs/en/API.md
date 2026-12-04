@@ -496,7 +496,7 @@ something on a question you did not answer, the result is never `done`: it is
 
 **Who calls.** `errand_identity` (setting: `assistant`, your assistant, by
 default, or `owner`, as you); each errand may pick its own. As `assistant` the
-AI admits to being an AI when sincerely asked; either way it gives out no
+AI admits to being an AI whenever asked; either way it gives out no
 personal details beyond the errand, and agrees to no payment, deposit or
 transfer.
 

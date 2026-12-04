@@ -336,8 +336,9 @@ new Bageo. Under **Settings → Updates**, *Check for data updates* in
 *Local data* also downloads newer wording, used from the next call, and *Restore
 the built-in version* goes back to the built-in wording. The rules that protect
 you (never giving personal details; as your assistant, admitting it is an AI
-when asked seriously, but not while keeping a sales or scam caller talking)
-change only with a new Bageo.
+whenever asked, also while keeping a sales or scam caller talking; as you,
+following *Say it's you even when asked if it's AI*) change only with a new
+Bageo.
 
 More, including the techniques that make the biggest difference:
 [Writing the prompt](PROMPTS.md).

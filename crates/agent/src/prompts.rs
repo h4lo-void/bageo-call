@@ -67,13 +67,21 @@ pub struct Pack {
     /// call's (the assistant admits to being an AI when asked; answering as
     /// the owner it speaks as the owner) and a stalled one's (`*_stall`, with
     /// [`StallPrompt::Full`]): every other line the same, but it never brings
-    /// up or admits being an AI.
+    /// up being an AI. Asked, the assistant still says so (it said so on
+    /// picking up) and keeps the caller talking; as the owner it does not.
     pub guard_persona: String,
     pub guard_assistant: String,
     pub guard_persona_stall: String,
     pub guard_assistant_stall: String,
+    /// The persona's normal guard when the owner turned `persona_stay_owner`
+    /// off: asked whether it is the owner or an AI, it says it is an AI
+    /// answering for them.
+    pub guard_persona_admits: String,
+    /// [Pack::guard_persona_stall] with `persona_stay_owner` off: asked in
+    /// earnest, it says it is an AI and keeps the caller talking.
+    pub guard_persona_stall_admits: String,
     /// The words of the built-in AI-assistant prompt that say it does not
-    /// pretend to be a person; the stalling prompt drops them.
+    /// pretend to be a person (kept in the stalling prompt too).
     pub assistant_not_human: String,
     /// `{aliases}` = the owner's other names (setting `owner_aliases`); added
     /// to every prompt when there are any, edited prompts too.
@@ -152,6 +160,17 @@ impl Pack {
             (false, true) => &self.guard_persona_stall,
         }
     }
+
+    /// [Pack::guard]; `owner_admits_ai` (answering as the owner, setting
+    /// `persona_stay_owner` off) takes [Pack::guard_persona_admits], or
+    /// [Pack::guard_persona_stall_admits] on a call judged sales / scam.
+    pub fn guard_with(&self, assistant: bool, owner_admits_ai: bool, stall: StallPrompt) -> &str {
+        match (assistant || !owner_admits_ai, stall == StallPrompt::Full) {
+            (true, _) => self.guard(assistant, stall),
+            (false, false) => &self.guard_persona_admits,
+            (false, true) => &self.guard_persona_stall_admits,
+        }
+    }
 }
 
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
@@ -194,6 +213,14 @@ crate::prompt_book::prompt_texts! {
     /// (it speaks as the owner), and a sales / scam call being stalled does not.
     ZH_AI_IDENTITY_ASSISTANT = "zh-TW/ai_identity_assistant";
     ZH_AI_IDENTITY_STALL = "zh-TW/ai_identity_stall";
+    /// The stalling lines that still say it is an AI when asked: the
+    /// assistant's (it said so on picking up), and the owner's with
+    /// `persona_stay_owner` off; the caller is kept talking all the same.
+    ZH_AI_IDENTITY_STALL_ASSISTANT = "zh-TW/ai_identity_stall_assistant";
+    ZH_AI_IDENTITY_STALL_OWNER = "zh-TW/ai_identity_stall_owner";
+    /// `{ai_identity}` of the persona's normal guard with `persona_stay_owner`
+    /// off: asked whether it is the owner or an AI, it says it is an AI.
+    ZH_AI_IDENTITY_OWNER = "zh-TW/ai_identity_owner";
     ZH_ASSISTANT_NOT_HUMAN = "zh-TW/assistant_not_human";
     ZH_ALIASES_PERSONA = "zh-TW/aliases_persona";
     ZH_ALIASES_ASSISTANT = "zh-TW/aliases_assistant";
@@ -221,6 +248,9 @@ crate::prompt_book::prompt_texts! {
     EN_GUARD_ASSISTANT = "en/guard_assistant";
     EN_AI_IDENTITY_ASSISTANT = "en/ai_identity_assistant";
     EN_AI_IDENTITY_STALL = "en/ai_identity_stall";
+    EN_AI_IDENTITY_STALL_ASSISTANT = "en/ai_identity_stall_assistant";
+    EN_AI_IDENTITY_STALL_OWNER = "en/ai_identity_stall_owner";
+    EN_AI_IDENTITY_OWNER = "en/ai_identity_owner";
     EN_ALIASES_PERSONA = "en/aliases_persona";
     EN_ALIASES_ASSISTANT = "en/aliases_assistant";
     EN_INJECTION_GUARD = "en/injection_guard";
@@ -395,7 +425,9 @@ fn zh_tw_pack() -> Pack {
         guard_persona: gl::PERSONA_GUARD.fill(&[("ai_identity", &"")]),
         guard_assistant: ZH_GUARD_ASSISTANT.fill(&[("ai_identity", &ZH_AI_IDENTITY_ASSISTANT)]),
         guard_persona_stall: gl::PERSONA_GUARD.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL)]),
-        guard_assistant_stall: ZH_GUARD_ASSISTANT.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL)]),
+        guard_assistant_stall: ZH_GUARD_ASSISTANT.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL_ASSISTANT)]),
+        guard_persona_admits: gl::PERSONA_GUARD.fill(&[("ai_identity", &ZH_AI_IDENTITY_OWNER)]),
+        guard_persona_stall_admits: gl::PERSONA_GUARD.fill(&[("ai_identity", &ZH_AI_IDENTITY_STALL_OWNER)]),
         assistant_not_human: ZH_ASSISTANT_NOT_HUMAN.get().to_string(),
         aliases_persona: ZH_ALIASES_PERSONA.get().to_string(),
         aliases_assistant: ZH_ALIASES_ASSISTANT.get().to_string(),
@@ -461,6 +493,8 @@ fn zh_cn_pack() -> Pack {
         guard_assistant: to_cn(&p.guard_assistant),
         guard_persona_stall: to_cn(&p.guard_persona_stall),
         guard_assistant_stall: to_cn(&p.guard_assistant_stall),
+        guard_persona_admits: to_cn(&p.guard_persona_admits),
+        guard_persona_stall_admits: to_cn(&p.guard_persona_stall_admits),
         assistant_not_human: to_cn(&p.assistant_not_human),
         aliases_persona: to_cn(&p.aliases_persona),
         aliases_assistant: to_cn(&p.aliases_assistant),
@@ -674,7 +708,9 @@ fn generic_pack(lang: Lang) -> Pack {
         guard_persona: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &"")])),
         guard_assistant: fill(&EN_GUARD_ASSISTANT.fill(&[("ai_identity", &EN_AI_IDENTITY_ASSISTANT)])),
         guard_persona_stall: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_STALL} "))])),
-        guard_assistant_stall: fill(&EN_GUARD_ASSISTANT.fill(&[("ai_identity", &EN_AI_IDENTITY_STALL)])),
+        guard_assistant_stall: fill(&EN_GUARD_ASSISTANT.fill(&[("ai_identity", &EN_AI_IDENTITY_STALL_ASSISTANT)])),
+        guard_persona_admits: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_OWNER} "))])),
+        guard_persona_stall_admits: fill(&EN_GUARD_PERSONA.fill(&[("ai_identity", &format!("{EN_AI_IDENTITY_STALL_OWNER} "))])),
         assistant_not_human: st.not_human.to_string(),
         aliases_persona: fill(&EN_ALIASES_PERSONA.get()),
         aliases_assistant: fill(&EN_ALIASES_ASSISTANT.get()),
@@ -1034,6 +1070,10 @@ pub struct Ctx<'a> {
     pub lang: Lang,
     /// Answer as the owner's AI assistant (else as the owner).
     pub assistant: bool,
+    /// Answering as the owner, say it is an AI answering for them when asked
+    /// whether it is the owner or an AI (setting `persona_stay_owner` off).
+    /// A call judged sales / scam says so too, and keeps the caller talking.
+    pub owner_admits_ai: bool,
     pub owner: &'a str,
     /// Other names callers use for the owner (setting `owner_aliases`).
     pub aliases: &'a [String],
@@ -1589,14 +1629,9 @@ pub fn build_parts(ctx: &Ctx) -> (String, String) {
         StallPrompt::Full => format!(
             "{}{}",
             p.stall_head,
-            // Asked whether it is an AI, the stalling call does not say so
-            // ([Pack::guard]): the assistant's "not a person" words go.
-            (if ctx.assistant && !p.assistant_not_human.is_empty() {
-                base.replacen(&p.assistant_not_human, "", 1)
-            } else {
-                base
-            })
-            .replace(&p.sales_reject_line, "")
+            // The assistant's "not a person" words stay: asked, it still says
+            // it is an AI ([Pack::guard]).
+            base.replace(&p.sales_reject_line, "")
                 .replace(&p.sales_reject_default, "")
                 .replace(&p.ack_line, &p.ack_stall)
                 .replace(&p.hold_off_line, &p.hold_off_stall)
@@ -1650,7 +1685,7 @@ pub fn build_parts(ctx: &Ctx) -> (String, String) {
     let readback = if ctx.stall == StallPrompt::Full { "" } else { p.readback_note.as_str() };
     let auto_language = if ctx.auto_language { p.auto_language_note.as_str() } else { "" };
     let carrier = if ctx.carrier_note { p.carrier_note.as_str() } else { "" };
-    let guard = p.guard(ctx.assistant, ctx.stall);
+    let guard = p.guard_with(ctx.assistant, ctx.owner_admits_ai, ctx.stall);
     let aliases = alias_list(ctx.lang, ctx.owner, ctx.aliases);
     let alias_block = match (aliases.is_empty(), ctx.assistant) {
         (true, _) => String::new(),
@@ -1665,6 +1700,13 @@ pub fn build_parts(ctx: &Ctx) -> (String, String) {
     .replace("{owner}", &owner);
     (base.replace("{owner}", &owner), rest)
 }
+
+/// Most characters turning `persona_stay_owner` off may add to a call's prompt
+/// as the owner (the one hard line the owner opted into, normal or stalled
+/// call): the size limits that hold for the default ([CALL_PROMPT_BUDGET] and
+/// the per-region and stalling limits of the tests) allow this much more then.
+#[cfg(test)]
+pub(crate) const OWNER_ADMITS_GROWTH_MAX: usize = 180;
 
 /// Most characters of a call's prompt besides its persona part ([build_parts]):
 /// the fixed rules with the region's local rules. A longer prompt
@@ -1878,10 +1920,11 @@ mod tests {
         for (lang, region) in [(Lang::En, r("us")), (Lang::Ja, r("jp")), (Lang::De, r("de"))] {
             let me = crate::locale::Active { owner: "Wang".into(), lang, ..Default::default() };
             let stub = crate::appointments::prompt_stub(crate::appointments::Reply::Sms, &me);
-            for stall in [StallPrompt::Off, StallPrompt::ListenFirst] {
+            for (stall, owner_admits_ai) in [StallPrompt::Off, StallPrompt::ListenFirst].into_iter().flat_map(|s| [(s, false), (s, true)]) {
                 let c = Ctx {
                     lang,
                     assistant: false,
+                    owner_admits_ai,
                     owner: "Wang",
                     aliases: &aliases,
                     custom: "",
@@ -1894,7 +1937,24 @@ mod tests {
                 };
                 let scoped = scope_to_region(&build(&c), lang, Scope { region: Some(region), carrier_note: false, ..Default::default() });
                 let rest = format!("{scoped}{stub}").chars().count() - persona_chars(lang, false, "Wang", "");
-                assert!(rest <= CALL_PROMPT_BUDGET, "{lang:?} {stall:?}: {rest} characters besides the persona");
+                assert!(rest <= CALL_PROMPT_BUDGET, "{lang:?} {stall:?} owner_admits_ai={owner_admits_ai}: {rest} characters besides the persona");
+                // The "About you" phrases at their most (10 to say and 10 to
+                // avoid, 24 characters each): the about block has its own limit
+                // (ABOUT_BLOCK_MAX), outside the budget, and the rest still fits.
+                let say: Vec<String> = (0..ABOUT_PHRASES_MAX).map(|i| format!("say {i:02} {}", "x".repeat(ABOUT_PHRASE_MAX - 7))).collect();
+                let avoid: Vec<String> = (0..ABOUT_PHRASES_MAX).map(|i| format!("not {i:02} {}", "y".repeat(ABOUT_PHRASE_MAX - 7))).collect();
+                assert!(say.iter().chain(&avoid).all(|s| s.chars().count() == ABOUT_PHRASE_MAX));
+                let about = About { say, avoid, ..About::default() };
+                let block = about_block(lang, false, "Wang", &about, "").chars().count();
+                assert!(block > 0 && block <= ABOUT_BLOCK_MAX, "{lang:?}: {block}");
+                let full = Ctx { about: Some(&about), ..c };
+                let scoped = scope_to_region(&build(&full), lang, Scope { region: Some(region), carrier_note: false, ..Default::default() });
+                let with_about = format!("{scoped}{stub}").chars().count() - persona_chars(lang, false, "Wang", "");
+                assert_eq!(with_about, rest + block, "{lang:?}: the about block is all that was added");
+                assert!(
+                    with_about - block <= CALL_PROMPT_BUDGET && with_about <= CALL_PROMPT_BUDGET + ABOUT_BLOCK_MAX,
+                    "{lang:?} {stall:?} owner_admits_ai={owner_admits_ai}: {with_about} characters besides the persona, {block} of them the about block"
+                );
             }
         }
     }
@@ -1913,11 +1973,12 @@ mod tests {
         assert_eq!(persona_chars(Lang::ZhTw, false, "王先生", &custom), 1760);
         for own in [custom.as_str(), ""] {
             let user = persona_chars(Lang::ZhTw, false, "王先生", own);
-            for stall in [StallPrompt::Off, StallPrompt::ListenFirst] {
+            for (stall, owner_admits_ai) in [StallPrompt::Off, StallPrompt::ListenFirst].into_iter().flat_map(|s| [(s, false), (s, true)]) {
                 for carrier in [false, true] {
                     let c = Ctx {
                         lang: Lang::ZhTw,
                         assistant: false,
+                        owner_admits_ai,
                         owner: "王先生",
                         aliases: &aliases,
                         custom: own,
@@ -1933,7 +1994,7 @@ mod tests {
                     let rest = format!("{scoped}{stub}").chars().count() - user;
                     assert!(
                         rest <= CALL_PROMPT_BUDGET,
-                        "own={} {stall:?} carrier={carrier}: {rest} characters besides the persona",
+                        "own={} {stall:?} carrier={carrier} owner_admits_ai={owner_admits_ai}: {rest} characters besides the persona",
                         !own.is_empty()
                     );
                 }
@@ -2004,6 +2065,7 @@ mod tests {
         Ctx {
             lang,
             assistant,
+            owner_admits_ai: false,
             owner: "Alex",
             aliases: &[],
             custom: "",
@@ -2260,28 +2322,39 @@ mod tests {
         }
     }
 
-    /// The `{ai_identity}` lines of `lang`'s guards as the pack fills them in:
-    /// the assistant's on a normal call, and the stalling one.
-    fn ai_identity_lines(lang: Lang) -> (String, String) {
-        let (a, s) = if lang.is_zh() {
-            (ZH_AI_IDENTITY_ASSISTANT.get(), ZH_AI_IDENTITY_STALL.get())
-        } else {
-            (EN_AI_IDENTITY_ASSISTANT.get(), EN_AI_IDENTITY_STALL.get())
-        };
-        if lang == Lang::ZhCn {
-            (to_cn(&a), to_cn(&s))
-        } else {
-            (a.to_string(), s.to_string())
+    /// The words of the assistant's stalled call that still say it is an AI
+    /// when asked, and keep the caller talking, per language.
+    fn stall_admits_marks(lang: Lang) -> (&'static str, &'static str) {
+        match lang {
+            Lang::ZhTw => ("就老實說你是幫Alex接電話的 AI", "說完照樣接著陪他聊"),
+            Lang::ZhCn => ("就老实说你是帮Alex接电话的 AI", "说完照样接着陪他聊"),
+            _ => ("say honestly you're an AI answering for Alex", "then keep them talking about their offer"),
         }
     }
 
-    /// Asked whether it is an AI: the assistant on a normal call (before the
-    /// call is judged too) says so; answering as the owner the prompt says
-    /// nothing about it (it speaks as the owner); a stalled sales / scam call
-    /// never brings it up or admits it, in either style. Each prompt carries
-    /// at most one of the rules.
+    /// The `{ai_identity}` lines of `lang`'s guards as the pack fills them in:
+    /// the assistant's on a normal call, the owner's stalling one (never
+    /// admits it) and the assistant's stalling one (says so when asked).
+    fn ai_identity_lines(lang: Lang) -> (String, String, String) {
+        let (a, s, sa) = if lang.is_zh() {
+            (ZH_AI_IDENTITY_ASSISTANT.get(), ZH_AI_IDENTITY_STALL.get(), ZH_AI_IDENTITY_STALL_ASSISTANT.get())
+        } else {
+            (EN_AI_IDENTITY_ASSISTANT.get(), EN_AI_IDENTITY_STALL.get(), EN_AI_IDENTITY_STALL_ASSISTANT.get())
+        };
+        if lang == Lang::ZhCn {
+            (to_cn(&a), to_cn(&s), to_cn(&sa))
+        } else {
+            (a.to_string(), s.to_string(), sa.to_string())
+        }
+    }
+
+    /// Asked whether it is an AI: the assistant says so on a normal call and
+    /// on a stalled one too (it said so on picking up), and keeps a stalled
+    /// caller talking; answering as the owner (setting at its default) the
+    /// prompt says nothing about it on a normal call, and a stalled call never
+    /// brings it up or admits it. Each prompt carries one rule at most.
     #[test]
-    fn only_the_assistant_on_a_normal_call_admits_being_an_ai() {
+    fn the_assistant_always_admits_being_an_ai_the_owner_by_default_never() {
         let own: &'static str = "You answer the phone for {owner}. Keep it short.";
         let mut non_chinese = 0;
         for lang in locale::ALL {
@@ -2289,6 +2362,7 @@ mod tests {
                 non_chinese += 1;
             }
             let (admits, stall_denies) = ai_identity_marks(lang);
+            let (stall_admits, keeps_talking) = stall_admits_marks(lang);
             for assistant in [false, true] {
                 for custom in ["", own] {
                     for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
@@ -2297,8 +2371,15 @@ mod tests {
                         let prompt = build(&c);
                         let case = format!("{lang:?} assistant={assistant} {stall:?} custom={custom:?}");
                         if stall == StallPrompt::Full {
-                            assert_eq!(prompt.matches(stall_denies).count(), 1, "{case}: {prompt}");
                             assert!(!prompt.contains(admits), "{case}: {prompt}");
+                            if assistant {
+                                assert!(!prompt.contains(stall_denies), "{case}: {prompt}");
+                                assert_eq!(prompt.matches(stall_admits).count(), 1, "{case}: {prompt}");
+                                assert!(prompt.contains(keeps_talking), "{case}: {prompt}");
+                            } else {
+                                assert_eq!(prompt.matches(stall_denies).count(), 1, "{case}: {prompt}");
+                                assert!(!prompt.contains(stall_admits), "{case}: {prompt}");
+                            }
                         } else {
                             assert!(!prompt.contains(stall_denies), "{case}: {prompt}");
                             assert_eq!(prompt.matches(admits).count(), usize::from(assistant), "{case}: {prompt}");
@@ -2320,10 +2401,11 @@ mod tests {
     fn the_stalling_guard_keeps_every_other_hard_line() {
         for lang in locale::ALL {
             let p = pack(lang);
-            let (assistant_line, stall_line) = ai_identity_lines(lang);
+            let (assistant_line, owner_stall_line, assistant_stall_line) = ai_identity_lines(lang);
             let (_, stall_denies) = ai_identity_marks(lang);
-            assert!(stall_line.contains(stall_denies), "{lang:?}");
+            assert!(owner_stall_line.contains(stall_denies) && !assistant_stall_line.contains(stall_denies), "{lang:?}");
             for assistant in [false, true] {
+                let stall_line = if assistant { &assistant_stall_line } else { &owner_stall_line };
                 let normal = p.guard(assistant, StallPrompt::Off);
                 let stalling = p.guard(assistant, StallPrompt::Full);
                 assert_ne!(normal, stalling, "{lang:?} assistant={assistant}");
@@ -2357,6 +2439,275 @@ mod tests {
         }
     }
 
+    /// The line of the owner's normal guard with `persona_stay_owner` off, as
+    /// the pack fills it in, and the words that say it is an AI.
+    fn owner_admits_line(lang: Lang) -> (String, String) {
+        match lang {
+            Lang::ZhTw => (ZH_AI_IDENTITY_OWNER.get().to_string(), "就老實說你是代接這支電話的 AI".to_string()),
+            Lang::ZhCn => (to_cn(&ZH_AI_IDENTITY_OWNER.get()), to_cn("就老實說你是代接這支電話的 AI")),
+            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "admit you're an AI, then go on as before".to_string()),
+        }
+    }
+
+    /// The line of the owner's stalling guard with `persona_stay_owner` off,
+    /// and the words that say it is an AI.
+    fn owner_stall_admits_line(lang: Lang) -> (String, String) {
+        match lang {
+            Lang::ZhTw => (ZH_AI_IDENTITY_STALL_OWNER.get().to_string(), "就老實說你是代接這支電話的 AI，說完照樣接著陪他聊".to_string()),
+            Lang::ZhCn => (to_cn(&ZH_AI_IDENTITY_STALL_OWNER.get()), to_cn("就老實說你是代接這支電話的 AI，說完照樣接著陪他聊")),
+            _ => (EN_AI_IDENTITY_STALL_OWNER.get().to_string(), "admit you're an AI, then keep them talking".to_string()),
+        }
+    }
+
+    /// Answering as the owner with `persona_stay_owner` off: asked whether it
+    /// is the owner or an AI, it says it is an AI answering for them, in every
+    /// language, with the owner's own prompt too, on a stalled call as well
+    /// (which keeps the caller talking all the same). Only the guard's line on
+    /// it changes; the assistant's prompt stays as it was.
+    #[test]
+    fn turned_off_the_owner_says_it_is_an_ai_when_asked() {
+        let own: &'static str = "You are me. Keep it short.";
+        let mut non_chinese = 0;
+        for lang in locale::ALL {
+            if !lang.is_zh() {
+                non_chinese += 1;
+            }
+            let p = pack(lang);
+            let (line, admits) = owner_admits_line(lang);
+            let (_, stall_denies) = ai_identity_marks(lang);
+            // The owner's normal guard with only the line put in, every other hard line kept.
+            let sep = if lang.is_zh() { "" } else { " " };
+            assert_eq!(p.guard_persona_admits.matches(line.as_str()).count(), 1, "{lang:?}");
+            assert_eq!(p.guard_persona_admits.replacen(&format!("{line}{sep}"), "", 1), p.guard_persona, "{lang:?}");
+            assert!(!p.guard_persona.contains(admits.as_str()) && !p.guard_persona_stall.contains(admits.as_str()), "{lang:?}");
+            for custom in ["", own] {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                    let case = format!("{lang:?} {stall:?} custom={custom:?}");
+                    let mut c = ctx(lang, false, stall);
+                    c.custom = custom;
+                    let stay = build(&c);
+                    c.owner_admits_ai = true;
+                    let admit = build(&c);
+                    assert!(!stay.contains(admits.as_str()), "{case}: {stay}");
+                    if stall == StallPrompt::Full {
+                        // Stalled: on, never admits it (main's prompt); off, asked
+                        // in earnest it says so and keeps the caller talking.
+                        assert_eq!(stay.matches(stall_denies).count(), 1, "{case}");
+                        assert!(!admit.contains(stall_denies), "{case}: {admit}");
+                        let (stall_line, stall_admits) = owner_stall_admits_line(lang);
+                        assert_eq!(admit.matches(stall_admits.as_str()).count(), 1, "{case}: {admit}");
+                        let guard = p.guard_persona_stall_admits.replace("{owner}", "Alex");
+                        assert!(admit.ends_with(&guard), "{case}");
+                        assert_eq!(admit.replacen(&guard, &p.guard_persona_stall.replace("{owner}", "Alex"), 1), stay, "{case}");
+                        assert_eq!(p.guard_persona_stall_admits.replacen(&format!("{stall_line}{sep}"), "", 1), p.guard_persona, "{lang:?}");
+                        continue;
+                    }
+                    assert_eq!(admit.matches(admits.as_str()).count(), 1, "{case}: {admit}");
+                    assert!(!admit.contains(stall_denies), "{case}");
+                    let guard = p.guard_persona_admits.replace("{owner}", "Alex");
+                    assert!(admit.ends_with(&guard), "{case}");
+                    assert_eq!(admit.replacen(&guard, &p.guard_persona.replace("{owner}", "Alex"), 1), stay, "{case}");
+                    assert!(!admit.contains('{') && !admit.contains('}'), "{case}: {admit}");
+                }
+            }
+            // The assistant says it is an AI either way.
+            for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                let mut c = ctx(lang, true, stall);
+                let before = build(&c);
+                c.owner_admits_ai = true;
+                assert_eq!(build(&c), before, "{lang:?} {stall:?}");
+            }
+        }
+        assert!(non_chinese >= 4, "{non_chinese}");
+        // Said in words, not left to the model: the line outranks the guard's
+        // "say yes" and the persona's own "you are the owner, never say you
+        // answer for someone" (built-in, in every language, or the owner's own).
+        // Only an earnest question counts, "are you an AI?" too; once it has
+        // said so, the call goes on by the owner's usual rules (not switched to
+        // the assistant's).
+        let zh = ZH_AI_IDENTITY_OWNER.get();
+        for m in ["優先於前面「照平常回答」和上面所有要你當本人的說法", "認真問", "開玩笑或順口一句不算", "是不是 AI", "說完照原本的方式接著講"] {
+            assert!(zh.contains(m), "{m}");
+        }
+        assert!(!zh.contains("AI 助理的方式"), "{zh}");
+        let en = EN_AI_IDENTITY_OWNER.get();
+        for m in ["This overrides \"say yes\" and all above on who you are", "in earnest (no joke)", "a person or an AI", "then go on as before"] {
+            assert!(en.contains(m), "{m}");
+        }
+        assert!(!en.contains("assistant"), "{en}");
+    }
+
+    /// Wherever the call is, the region's part goes before the guard and
+    /// changes nothing of the line ([scope_to_region], [away_text]).
+    #[test]
+    fn the_owners_line_on_being_an_ai_holds_in_every_region() {
+        for lang in locale::ALL {
+            let (_, admits) = owner_admits_line(lang);
+            let admit = build(&Ctx { owner_admits_ai: true, ..ctx(lang, false, StallPrompt::ListenFirst) });
+            let stay = build(&ctx(lang, false, StallPrompt::ListenFirst));
+            for region in crate::country_profile::all() {
+                let scope = Scope { region: Some(region), style: Some(StyleSel { level: 3, assistant: false }), owner: "Alex", carrier_note: true, ..Default::default() };
+                let scoped = scope_to_region(&admit, lang, scope);
+                assert_eq!(scoped.matches(admits.as_str()).count(), 1, "{lang:?} {}", region.code());
+                assert!(!scope_to_region(&stay, lang, scope).contains(admits.as_str()), "{lang:?} {}", region.code());
+            }
+            // Stalled, with the region's stalling part: the owner's line (setting
+            // off) and the assistant's line hold too.
+            let (_, stall_admits) = owner_stall_admits_line(lang);
+            let (assistant_admits, _) = stall_admits_marks(lang);
+            let owner_stalled = build(&Ctx { owner_admits_ai: true, ..ctx(lang, false, StallPrompt::Full) });
+            let assistant_stalled = build(&ctx(lang, true, StallPrompt::Full));
+            for region in crate::country_profile::all() {
+                let scope = Scope { region: Some(region), stall: true, owner: "Alex", ..Default::default() };
+                assert_eq!(scope_to_region(&owner_stalled, lang, scope).matches(stall_admits.as_str()).count(), 1, "{lang:?} {}", region.code());
+                assert_eq!(scope_to_region(&assistant_stalled, lang, scope).matches(assistant_admits).count(), 1, "{lang:?} {}", region.code());
+            }
+        }
+    }
+
+    /// SHA-256 of `build(ctx(lang, assistant, stall))` (with the own prompt
+    /// "You are me. Keep it short." when the last flag is set) as origin/main
+    /// 49a42c70 built it, before `persona_stay_owner`: (language, assistant,
+    /// stage, own prompt, digest).
+    const MAIN_PROMPT_DIGESTS: &[(Lang, bool, StallPrompt, bool, &str)] = &[
+        (Lang::En, false, StallPrompt::Off, false, "4fa6e42a2e9096354fc5dbd83b1237a0f338b1d5c9940ece949ecf42c1b37849"),
+        (Lang::En, false, StallPrompt::Off, true, "b3fd05550b3144292cc2f9a42ab45bb4a9865fb74441b58d3e92abb23d10de44"),
+        (Lang::En, false, StallPrompt::ListenFirst, false, "6c7aba3188d0a48e0f5639834e0b7aa9044fa1bd83de9695786c89f258613d35"),
+        (Lang::En, false, StallPrompt::ListenFirst, true, "94d0efcfcee628f251796a77e123e03838ae42090f2b1f36c3525cd6a8f6d3fe"),
+        (Lang::En, false, StallPrompt::Full, false, "3cd7ba48d63695b2833ceb8bad6bac3ca1ddd27d4660b07cd7bb9f087f053f17"),
+        (Lang::En, false, StallPrompt::Full, true, "ca875c4c12fa102fa1e5e608e0003f0a24780ae2f71f0ab4d7819f9fb1a18096"),
+        (Lang::En, true, StallPrompt::Off, false, "202f3f861cde05df2333a7d000dfb42c9bbfe00ffbe9ed36326585ecd522fe8e"),
+        (Lang::En, true, StallPrompt::Off, true, "143c2279c9e9aa53b5274a8f3f21d43bf5e290d33cb480647742c99985d42f51"),
+        (Lang::En, true, StallPrompt::ListenFirst, false, "3c2dfd750bc3445789469a799dc689f5f08a43df9448cda77d67bd7ac5b6d392"),
+        (Lang::En, true, StallPrompt::ListenFirst, true, "7d157a670ffc64145c6d8e9cc630a0205394a49bd5f3a86a4c07726a51e778f8"),
+        (Lang::En, true, StallPrompt::Full, false, "f4d552df5214c1dbbfc91ba3572e45fbb0554f155e8bd6684aa3e24c3fd6f310"),
+        (Lang::En, true, StallPrompt::Full, true, "597453caea0b84617a7fad114d5594f8d2c9bbb284b991e5be43c31047644b2f"),
+        (Lang::ZhTw, false, StallPrompt::Off, false, "76bf8fab2b557f6d2a3efc5c61b329fc11342ba62bff6f4f276235a98e0f4eaf"),
+        (Lang::ZhTw, false, StallPrompt::Off, true, "6c3c29a2ca290317ff583e20f2c6d92519fd04682ee8a539edf7f84f398622ad"),
+        (Lang::ZhTw, false, StallPrompt::ListenFirst, false, "52f767c7231be9ccd38590021dd84387e440a441276048f86d4d2323c3a87516"),
+        (Lang::ZhTw, false, StallPrompt::ListenFirst, true, "483eece80c43b536886d7b7cbe19a1e46a1d4c0fd53ffefd7a171ff360b20ea1"),
+        (Lang::ZhTw, false, StallPrompt::Full, false, "f911eec73a7a499f840f32502e5a5c720718146078f40d5dd3deaae51bf71c4d"),
+        (Lang::ZhTw, false, StallPrompt::Full, true, "0cb17abaddd7ce24022d091d9fcd3c7920c0067fde9c31c01f363158b8e64d24"),
+        (Lang::ZhTw, true, StallPrompt::Off, false, "c30f7ab4c49758c5200f23fbf191eb63c3ed4ec5250dda628d0fd99f5197b1d1"),
+        (Lang::ZhTw, true, StallPrompt::Off, true, "a1199fbe5b8d3e5154b1f74d237fb8a9dedf4a6128fa5be5e169f56c53abf81f"),
+        (Lang::ZhTw, true, StallPrompt::ListenFirst, false, "20bb3ec974930ecffde166d042ba37080ef10a27eaa8c0e9379f3c421c2b740c"),
+        (Lang::ZhTw, true, StallPrompt::ListenFirst, true, "f68485aa0eb007386065cb11ce03ebdf112b3e1c99c89a91d4b9f3ede90579ca"),
+        (Lang::ZhTw, true, StallPrompt::Full, false, "88b115e74465b2b7409f573458d247349b0d027ed79a9a26c0d064dd6cbacea9"),
+        (Lang::ZhTw, true, StallPrompt::Full, true, "d84ff85db5badeaeee8bf5a3932ea41c0adac1586909a65c8ef6cc7b12c60c78"),
+        (Lang::ZhCn, false, StallPrompt::Off, false, "7e32dabfa5c74c0d4a1a1d681071ec2c60b19798cf114f2ac836372c62c03c1c"),
+        (Lang::ZhCn, false, StallPrompt::Off, true, "bf813336bbf5e46cc9dda229a04d4c2f40445ad16eb0b87a399747dede70c129"),
+        (Lang::ZhCn, false, StallPrompt::ListenFirst, false, "f3246947af3ae2e4a1892746d2f1189b1624bd526050f4959ec6d0b4790ca6c5"),
+        (Lang::ZhCn, false, StallPrompt::ListenFirst, true, "3040e58dcac796abc534e2b9e319c72e659470e62799a7bcfce29053685f73b4"),
+        (Lang::ZhCn, false, StallPrompt::Full, false, "4479fe054e2d43af902c74bd69b58a024f2f6d46b60b6fedc96650e94b897235"),
+        (Lang::ZhCn, false, StallPrompt::Full, true, "3cc71ab98a2f7226f89b877133028bc954105e42a50c37718b116aa837644caa"),
+        (Lang::ZhCn, true, StallPrompt::Off, false, "445586ce71f787d571ac1e12cf7474af72fa52ffc98459e0b84805c31cd28c95"),
+        (Lang::ZhCn, true, StallPrompt::Off, true, "0ef78ec7c15313ed14eec6228c0741599f2690793d9314779952d827f7226777"),
+        (Lang::ZhCn, true, StallPrompt::ListenFirst, false, "d3577442135188100ecbe12bbfc631f08afd7937e0f2ac087552901088dfbcb4"),
+        (Lang::ZhCn, true, StallPrompt::ListenFirst, true, "a0a37ad1f60e50039339a9f77a939385e096f360ff27e1afcc47cef1a34707da"),
+        (Lang::ZhCn, true, StallPrompt::Full, false, "607177d429a3833ef1a2bb51b9da255dbde6c71cd4d18ca9814c7301362f1e5b"),
+        (Lang::ZhCn, true, StallPrompt::Full, true, "66d83a6b55da44ce11413bf9c2b4f79370d8f5cfdfaac4e7d5edb1e09c62d869"),
+        (Lang::Ja, false, StallPrompt::Off, false, "fcf85db0b16616019a7d5e91bf7a3e8f5b22cd594c0d2cf35315868511c36dba"),
+        (Lang::Ja, false, StallPrompt::Off, true, "f2544dd5406fec582e2169316ccfd6824ea226cd696e6a290176ba8ecf750da7"),
+        (Lang::Ja, false, StallPrompt::ListenFirst, false, "87b12bf309d1c210d07663c55b4a06c458291a9193b2246ea85f18a9a53a9afe"),
+        (Lang::Ja, false, StallPrompt::ListenFirst, true, "99bf88f1b146aa8a591387bf2afa660fc13f5137fa5e9aee5076dd909a70ab1f"),
+        (Lang::Ja, false, StallPrompt::Full, false, "230c6ea7363f1dc17d8772e68228c5fc05256575b0c06ddd8ebcfc80ac5f1c92"),
+        (Lang::Ja, false, StallPrompt::Full, true, "93c0dc400abc484dc2d0af9816b08f162bf6d549e553fba438fcdabdd9d98c14"),
+        (Lang::Ja, true, StallPrompt::Off, false, "a01ae0a105ef58d7d5d6d1961a366f0b9a2daf92d231c578387ed64080d4447a"),
+        (Lang::Ja, true, StallPrompt::Off, true, "09c3f79fec3f323b78fabce4d22c714449da903113916c03d200f370aefab69c"),
+        (Lang::Ja, true, StallPrompt::ListenFirst, false, "7c67f9970c0a29b5a38601fdc6162e201593d1041d6279b0ac83a26ff6402cde"),
+        (Lang::Ja, true, StallPrompt::ListenFirst, true, "6fe5cddceb9391bfb3e12a1834ed96d12e8ddf9bf86f73f9b4fd3962fbf08abc"),
+        (Lang::Ja, true, StallPrompt::Full, false, "d19ecd7d8f8a6eb3acf2525206fee039516009df83bd8641fd9ebbc648f680f4"),
+        (Lang::Ja, true, StallPrompt::Full, true, "b525e98eabf7ab4971a8e35a959c5d67a6affd7ef86a13afa4af8e9c075ceb94"),
+        (Lang::Ko, false, StallPrompt::Off, false, "ecc7c84faa0f86af82fd8dc24606d845006e718ba019d070dec1f963fbe0f1b7"),
+        (Lang::Ko, false, StallPrompt::Off, true, "f93f7fddbf4a434d669e924f1cf80e1753e5f2b8a5dcf75e782db932500ee1fe"),
+        (Lang::Ko, false, StallPrompt::ListenFirst, false, "9dc7ea4dd2a79a4f22d01a6cb2399a7167c820ebed27b2ecbd1a8a31a6c95568"),
+        (Lang::Ko, false, StallPrompt::ListenFirst, true, "5c85f29f948612d49d984218b7240409584d7974fa499c4c50777f2714378167"),
+        (Lang::Ko, false, StallPrompt::Full, false, "e5b54c37471232f45539c7c263dcb426c0d88584bdeaa41ea8a2c3c23ee17820"),
+        (Lang::Ko, false, StallPrompt::Full, true, "3c3bbc99f17440eae98fd23b2a63056163e67f2c5cea7a512a857024110c1bae"),
+        (Lang::Ko, true, StallPrompt::Off, false, "3c4c607ef3bcbc862f6c04a1337c7ee100ee45657e61b52a33659bfa9ef70890"),
+        (Lang::Ko, true, StallPrompt::Off, true, "aa9630b5af1c7056808615042df6c906c519b48c462b2cb6396e0fea6d2a4a80"),
+        (Lang::Ko, true, StallPrompt::ListenFirst, false, "1b86c21b7b257151cf9f9847f635be74eefaee14c3b13db501559020eeebfd35"),
+        (Lang::Ko, true, StallPrompt::ListenFirst, true, "8aa0e06720b4fbb8a8d48ec59a962894039ead5b3747a46ea9d97347e2548079"),
+        (Lang::Ko, true, StallPrompt::Full, false, "2b8326ab1169b0ef2253ddb3f3de1f18ac4f6e08cad427db34a236b02b230089"),
+        (Lang::Ko, true, StallPrompt::Full, true, "fc8875ccedd2029423f326dc7bcfcc7ef953f62aa19409f0e2b602198f504701"),
+        (Lang::Es, false, StallPrompt::Off, false, "1c022c1ad653ed91bf4352adebe85affbf1da80b5277b8a2b5fb841c438709c5"),
+        (Lang::Es, false, StallPrompt::Off, true, "58fee9777f45697fe140a09b3cf7ee28213054be5911f87dfd2164fdfb6addd5"),
+        (Lang::Es, false, StallPrompt::ListenFirst, false, "776afe00911cedac213932fb8fb19c2bd7957d1ba44a040e48f992b89e722b9e"),
+        (Lang::Es, false, StallPrompt::ListenFirst, true, "e7bebaa776fa98ca73a2c5e976d6c7f47b43dc19605aa5a559952b89fa2fcd00"),
+        (Lang::Es, false, StallPrompt::Full, false, "5a8bcb1675c42c2fe21469b7a7834b3a5d7c69a018c600edd06327fafc55489a"),
+        (Lang::Es, false, StallPrompt::Full, true, "5319ff058419be8f6a4aa00573081d94d8424dddcfa1063313611e5f18b3cff9"),
+        (Lang::Es, true, StallPrompt::Off, false, "015641b48ae42f774d2c7ecf0f396bf773144ab2ea48aa46d2a02d418e11b4fa"),
+        (Lang::Es, true, StallPrompt::Off, true, "1654fc8b785cb87c4aa90ccc44646fa493bc37aaf5274fc85a231372f1155db8"),
+        (Lang::Es, true, StallPrompt::ListenFirst, false, "23d20ec179e35804a99d2b87d5b6059b0485ca6df4e9033af1f22a4c3d499186"),
+        (Lang::Es, true, StallPrompt::ListenFirst, true, "42a1a9995018a401d55ab4efbf561519f397f591bb41504e37c2471d68d42fe0"),
+        (Lang::Es, true, StallPrompt::Full, false, "c6a84d6b280af9879c23242fe5a080af052ff9423c758bd8b4836d83b343e9a2"),
+        (Lang::Es, true, StallPrompt::Full, true, "17d7ffccf4ce9d92700626db10b59e4b4871b28e279a38666090719da51bc9ad"),
+        (Lang::Fr, false, StallPrompt::Off, false, "a2505f5c1b36bd928837ad41c8aaa95c5b71a759f857a21f21024afb7fa4b6dc"),
+        (Lang::Fr, false, StallPrompt::Off, true, "96ab99d8f024f7319de0868c47920bbdae863b6bcc132c390b8997a61cf2bfba"),
+        (Lang::Fr, false, StallPrompt::ListenFirst, false, "52874722b56b05d31ee6531943de0947fd9122ef0de418e99dc27a1c69a96b5e"),
+        (Lang::Fr, false, StallPrompt::ListenFirst, true, "8a40063443a13bf72fc7aa2fc158b9862db88d1525786c65576b73b10889aec1"),
+        (Lang::Fr, false, StallPrompt::Full, false, "ea4ca475f310bb7b6819ff379f0af8acacd70ba67dda2d321da02a10fdc7464c"),
+        (Lang::Fr, false, StallPrompt::Full, true, "18c69d3ce3d48cfe9d778b5800a4bc188118d395350f727111972c3a495a2827"),
+        (Lang::Fr, true, StallPrompt::Off, false, "cba7e1bbd8bc94e6e3e9b62fbb478973b2d86d79bae9163b2305a03847238bc1"),
+        (Lang::Fr, true, StallPrompt::Off, true, "db619f78c958f5b09b7e0eb234c343b60c68bb3263ccc32c2a4c8a52241c3218"),
+        (Lang::Fr, true, StallPrompt::ListenFirst, false, "66bc563c8f18388f6911842237acf16a1078cccee5587a8b3636c84ef776142d"),
+        (Lang::Fr, true, StallPrompt::ListenFirst, true, "eac99d0e50389f7be77ac109259ce2129051566d8b1a1c0c0e4c9eba16942fcc"),
+        (Lang::Fr, true, StallPrompt::Full, false, "c673f9d6e41979b423518afedc265cf5e25946db461437673303b912ee27ae7f"),
+        (Lang::Fr, true, StallPrompt::Full, true, "1ae220a021768924e1292a6f53734c717aeb0cbb2238631b7ab7cd652722bdfd"),
+        (Lang::De, false, StallPrompt::Off, false, "aef828db2fb3a9247fadfa81a4380fe6cc40e8e26b65a1e80021f76e2f740307"),
+        (Lang::De, false, StallPrompt::Off, true, "bbaaa532b8bde71fd367c3d68ca5477820700ed99f338526dcedc8f61ef11b96"),
+        (Lang::De, false, StallPrompt::ListenFirst, false, "a541cf8091ea6eef36e71d8f0738e6abc5cbf35a4e22bfc602fea6adbdd688ae"),
+        (Lang::De, false, StallPrompt::ListenFirst, true, "9ad698591d64d584274b4c22614b1addbe423378e0d14ecba5831f9f7d336dcf"),
+        (Lang::De, false, StallPrompt::Full, false, "90e559eda2f9418863d45d3077e0284d0c35fcb2d306cb51e85f6cb95f100839"),
+        (Lang::De, false, StallPrompt::Full, true, "001cfecb54de349ac8c76ac4061ad3db1c7aadde8271587f0800dfd5c9043750"),
+        (Lang::De, true, StallPrompt::Off, false, "9a9c859e6b16e0abdc1f2a4f9346700c01d23b43eae0ceab5ce732fdbe35b6d0"),
+        (Lang::De, true, StallPrompt::Off, true, "8e1b460272b1ad3b6777b5fd67a3b952eb0e4703284eba65c41e31a3cde2f8b6"),
+        (Lang::De, true, StallPrompt::ListenFirst, false, "6e6e741bf37a97358c56e5a3c57e179e0efc056bff418c1ca5107b18ef2a3d6b"),
+        (Lang::De, true, StallPrompt::ListenFirst, true, "fafd06db5d88bc5fb890580a2fc8cbd4615e61f8343aedc23ac1ae3e2011cee8"),
+        (Lang::De, true, StallPrompt::Full, false, "470f5cd8f68dd957a9072c048bfa7e399fb4a2d4268de970f1cab113141229da"),
+        (Lang::De, true, StallPrompt::Full, true, "24ad916e15e247af3a006fad0f039db72978656692f686ba2054d1d449b7456c"),
+        (Lang::Pt, false, StallPrompt::Off, false, "23f9dd21fbf3b6b2b2a8d3e227cbf72b30a83011747bc5b2c2d9773344b3f4ae"),
+        (Lang::Pt, false, StallPrompt::Off, true, "a792247242fec7540eddaac3f62b65cf9119870c0958c21875fd64686a876e1c"),
+        (Lang::Pt, false, StallPrompt::ListenFirst, false, "1e8925057bbb1879fa83495d9f142819a94c6b3a99e7407baeab85f35dab3890"),
+        (Lang::Pt, false, StallPrompt::ListenFirst, true, "50d5e774b79959760c52c6beb71358b6989ad6b432e10bdc92ffa5efcf4ed7de"),
+        (Lang::Pt, false, StallPrompt::Full, false, "ff783ff30b2b6793cc3337dc3db74e750f936bae21263a99088fc323de8b122d"),
+        (Lang::Pt, false, StallPrompt::Full, true, "b9d839d286654b98ad754dc8c81aaedc483615524bf985c689b22d6b675db458"),
+        (Lang::Pt, true, StallPrompt::Off, false, "58cd76a82604f652130b1b116ae09082a252f2e348daeef3ff32fdbc42e85096"),
+        (Lang::Pt, true, StallPrompt::Off, true, "a4de6d3fab315f21dbf5a1610e8500562b7d3ab8febc4aa5b2e017d724d00d81"),
+        (Lang::Pt, true, StallPrompt::ListenFirst, false, "eb83653197d139b2d9a62742238a72f510b0591b477956288ca0bea811f3d8d7"),
+        (Lang::Pt, true, StallPrompt::ListenFirst, true, "a89265abda7e73883fb19941d69d6271304b489ac5418d207c31d19379ba3329"),
+        (Lang::Pt, true, StallPrompt::Full, false, "1d83040821da16770b5c6b5e25890c4fc076f1c12589537633c39d1511bcbfaf"),
+        (Lang::Pt, true, StallPrompt::Full, true, "a0caaa3edec8e1fd40831623724183773cf12c8a09814f64a0c4b6a9d86eb610"),
+    ];
+
+    /// With the setting at its default the prompts are main's to the byte, in
+    /// all nine languages, built-in prompt and own: answering as the owner on
+    /// a normal and a stalled call (the stalled one still never admits being an
+    /// AI), and the assistant on a normal call, the setting off too. Only the
+    /// assistant's stalled call changed: asked, it now says it is an AI.
+    #[test]
+    fn with_the_setting_on_the_prompts_are_mains_word_for_word() {
+        use sha2::{Digest, Sha256};
+        assert_eq!(MAIN_PROMPT_DIGESTS.len(), locale::ALL.len() * 2 * 3 * 2);
+        for (lang, assistant, stall, own, digest) in MAIN_PROMPT_DIGESTS {
+            let mut c = ctx(*lang, *assistant, *stall);
+            if *own {
+                c.custom = "You are me. Keep it short.";
+            }
+            let case = format!("{lang:?} assistant={assistant} {stall:?} own={own}");
+            let sha = |c: &Ctx| format!("{:x}", Sha256::digest(build(c).as_bytes()));
+            if *assistant && *stall == StallPrompt::Full {
+                assert_ne!(&sha(&c), digest, "{case}: the assistant's stalled call says it is an AI now");
+                continue;
+            }
+            assert_eq!(&sha(&c), digest, "{case}");
+            if *assistant {
+                c.owner_admits_ai = true;
+                assert_eq!(&sha(&c), digest, "{case}: the assistant never reads the setting");
+            }
+        }
+    }
+
     /// The stalling prompt says how to treat the caller in its own block; it
     /// no longer claims to outrank every rule (the hard lines at the end hold).
     #[test]
@@ -2376,10 +2727,10 @@ mod tests {
         }
     }
 
-    /// The built-in assistant prompt says it does not pretend to be a person;
-    /// the stalling one leaves that out (its guard says what to do instead).
+    /// The built-in assistant prompt says it does not pretend to be a person,
+    /// and so does its stalling one: asked, it still says it is an AI.
     #[test]
-    fn the_stalling_assistant_prompt_drops_its_not_a_person_words() {
+    fn the_stalling_assistant_prompt_keeps_its_not_a_person_words() {
         for lang in locale::ALL {
             let p = pack(lang);
             assert!(!p.assistant_not_human.trim().is_empty(), "{lang:?}");
@@ -2387,7 +2738,7 @@ mod tests {
             let off = build(&ctx(lang, true, StallPrompt::Off));
             let full = build(&ctx(lang, true, StallPrompt::Full));
             assert!(off.contains(&p.assistant_not_human), "{lang:?}");
-            assert!(!full.contains(&p.assistant_not_human), "{lang:?}: {full}");
+            assert!(full.contains(&p.assistant_not_human), "{lang:?}: {full}");
             // Answering as the owner, nothing is taken out.
             let persona = build(&ctx(lang, false, StallPrompt::Full));
             assert!(persona.contains(p.persona_default.lines().next().unwrap().replace("{owner}", "Alex").as_str()), "{lang:?}");
@@ -2824,13 +3175,16 @@ mod tests {
         let mut growth: Vec<(Lang, i64, String)> = locale::ALL.iter().map(|l| (*l, i64::MIN, String::new())).collect();
         for region in &regions {
             for lang in locale::ALL {
-                for assistant in [false, true] {
+                // As the owner with `persona_stay_owner` off too (the assistant never reads it).
+                for (assistant, owner_admits_ai) in [(false, false), (false, true), (true, false)] {
                     let mut c = ctx(lang, assistant, StallPrompt::ListenFirst);
                     c.auto_language = true;
                     c.carrier_note = true;
+                    c.owner_admits_ai = owner_admits_ai;
                     let (persona, rest) = build_parts(&c);
                     let before = format!("{persona}{rest}");
-                    let limit = baseline(lang, region.code(), assistant) + STYLE_GROWTH_MAX;
+                    let admits_room = if owner_admits_ai { OWNER_ADMITS_GROWTH_MAX } else { 0 };
+                    let limit = baseline(lang, region.code(), assistant) + STYLE_GROWTH_MAX + admits_room;
                     let mut seen = Vec::new();
                     for level in 1..=5u8 {
                         let scope = Scope {
@@ -2852,9 +3206,9 @@ mod tests {
                             );
                         }
                         if total > limit {
-                            over.push(format!("{lang:?} {region:?} assistant={assistant} level={level}: {total} > {limit}"));
+                            over.push(format!("{lang:?} {region:?} assistant={assistant} owner_admits_ai={owner_admits_ai} level={level}: {total} > {limit}"));
                         }
-                        let grew = total as i64 - (limit - STYLE_GROWTH_MAX) as i64;
+                        let grew = total as i64 - (limit - STYLE_GROWTH_MAX - admits_room) as i64;
                         let g = growth.iter_mut().find(|g| g.0 == lang).unwrap();
                         if grew > g.1 {
                             *g = (lang, grew, format!("region={} assistant={assistant} level={level}", region.code()));
@@ -2865,7 +3219,7 @@ mod tests {
                         }
                         assert!(!scoped.contains('{') && !scoped.contains('}'), "{lang:?} {region:?}");
                         // The rest is left as it was: the identity guard last, the rules in.
-                        let guard = if assistant { &pack(lang).guard_assistant } else { &pack(lang).guard_persona };
+                        let guard = pack(lang).guard_with(assistant, owner_admits_ai, StallPrompt::ListenFirst).to_string();
                         assert!(scoped.ends_with(&guard.replace("{owner}", "Alex")), "{lang:?} {region:?}");
                         let kept = |t: &str| if crate::country_profile::is_home(*region, lang) { t.to_string() } else { away_text(t, lang) };
                         assert!(scoped.contains(&kept(&pack(lang).auto_language_note)) && scoped.contains(&kept(&pack(lang).readback_note)));
@@ -2880,6 +3234,57 @@ mod tests {
             println!("PROMPT_GROWTH lang={} max={grew} {at}", lang.code());
         }
         assert!(over.is_empty(), "{} over the budget:\n{}", over.len(), over.join("\n"));
+    }
+
+    /// Turning `persona_stay_owner` off adds at most [OWNER_ADMITS_GROWTH_MAX]
+    /// characters to the owner's prompt, in every region, setting language
+    /// (and other languages' English rules), talk-style level and stage, the
+    /// stalled one included, whatever the owner's name: the lines it adds name
+    /// nobody, so a 40-character name (in any script) adds nothing more. Every
+    /// size limit of the default holds with that much more.
+    #[test]
+    fn turning_the_setting_off_adds_at_most_its_allowance_everywhere() {
+        for line in [ZH_AI_IDENTITY_OWNER.get(), ZH_AI_IDENTITY_STALL_OWNER.get(), EN_AI_IDENTITY_OWNER.get(), EN_AI_IDENTITY_STALL_OWNER.get()] {
+            assert!(!line.contains("{owner}"), "{line}");
+        }
+        let mut langs = locale::ALL.to_vec();
+        langs.extend(["it", "bn", "th", "ar"].iter().map(|c| Lang::Ext(crate::locale::Ext::from_code(c).unwrap())));
+        // The longest names the setting keeps (40 characters): Latin, Han, Arabic, emoji; and a short one.
+        let names = ["W".repeat(40), "王".repeat(40), "محمد".repeat(10), "😀".repeat(40), "A".to_string()];
+        for name in &names {
+            assert_eq!(prompt_name(name).chars().count(), name.chars().count(), "kept whole: {name}");
+        }
+        let mut most = (0usize, String::new());
+        for lang in langs {
+            for name in &names {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                    let mut c = Ctx { owner: name.as_str(), ..ctx(lang, false, stall) };
+                    c.auto_language = true;
+                    c.carrier_note = true;
+                    let stay = build(&c);
+                    c.owner_admits_ai = true;
+                    let admit = build(&c);
+                    for region in crate::country_profile::all() {
+                        let levels: Vec<Option<u8>> = if stall == StallPrompt::Full { vec![None] } else { (1..=5).map(Some).collect() };
+                        for level in levels {
+                            let scope = Scope {
+                                region: Some(region),
+                                style: level.map(|level| StyleSel { level, assistant: false }),
+                                stall: stall == StallPrompt::Full,
+                                owner: name,
+                                carrier_note: true,
+                            };
+                            let grew = scope_to_region(&admit, lang, scope).chars().count() - scope_to_region(&stay, lang, scope).chars().count();
+                            if grew > most.0 {
+                                most = (grew, format!("{lang:?} {} {stall:?} level={level:?} name of {} chars", region.code(), name.chars().count()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!("OWNER_ADMITS_GROWTH max={} at {}", most.0, most.1);
+        assert!(most.0 <= OWNER_ADMITS_GROWTH_MAX, "{} > {OWNER_ADMITS_GROWTH_MAX} at {}", most.0, most.1);
     }
 
     /// The owner's own prompt replaces the talk style and the local ways: the
@@ -2962,10 +3367,11 @@ mod tests {
         let (n_en, n_zh) = bageo_packs::check::PROMPT_SUM_MAX;
         let mut short = Vec::new();
         for lang in locale::ALL {
-            for assistant in [false, true] {
+            for (assistant, owner_admits_ai) in [(false, false), (false, true), (true, false)] {
                 let mut c = ctx(lang, assistant, StallPrompt::ListenFirst);
                 c.auto_language = true;
                 c.carrier_note = true;
+                c.owner_admits_ai = owner_admits_ai;
                 let base = scope_to_region(&build(&c), lang, Scope::default()).chars().count();
                 let tightest = BASELINE_610C661.iter().filter(|e| e.0 == lang.code() && e.2 == assistant).map(|e| e.3).min().unwrap();
                 // The region's identity line goes in too, besides the pack's texts,
@@ -2974,11 +3380,12 @@ mod tests {
                 let p = pack(lang);
                 let swapped: usize = p.away_swaps.iter().map(|(f, t)| t.chars().count().saturating_sub(f.chars().count())).sum();
                 let away = swapped;
-                let room = tightest + STYLE_GROWTH_MAX - base - crate::country_profile::prompt_overhead(lang) - crate::country_profile::identity_max(lang) - away;
+                let admits_room = if owner_admits_ai { OWNER_ADMITS_GROWTH_MAX } else { 0 };
+                let room = tightest + STYLE_GROWTH_MAX + admits_room - base - crate::country_profile::prompt_overhead(lang) - crate::country_profile::identity_max(lang) - away;
                 let n = if lang.is_zh() { n_zh } else { n_en };
-                println!("PACK_ROOM lang={} assistant={assistant} base={base} tightest={tightest} room={room} limit={n}", lang.code());
+                println!("PACK_ROOM lang={} assistant={assistant} owner_admits_ai={owner_admits_ai} base={base} tightest={tightest} room={room} limit={n}", lang.code());
                 if n > room {
-                    short.push(format!("{lang:?} assistant={assistant}: the pack lets in {n}, the budget has room for {room}"));
+                    short.push(format!("{lang:?} assistant={assistant} owner_admits_ai={owner_admits_ai}: the pack lets in {n}, the budget has room for {room}"));
                 }
             }
         }

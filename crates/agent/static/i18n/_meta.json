@@ -4081,6 +4081,16 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_stay_owner": {
+    "where": "a switch in the console's Advanced settings, shown when the AI answers or calls as the owner. On: asked whether it is the owner or an AI, it still says it is the owner. English: Say it's you even when asked if it's AI",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_stay_owner_h": {
+    "where": "the note under that switch; quote the two option names as the console shows them in your language. English: Only for “As me” and “You in person”. Off: asked if it's you or an AI, it says it's an AI on the phone for you.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "note_use": {
     "where": "the switch in the phone app's status note sheet that turns the note on for calls. English: Use this note on calls",
     "who": "the owner",

@@ -299,6 +299,7 @@ mod tests {
         Ctx {
             lang,
             assistant,
+            owner_admits_ai: false,
             owner: "Alex",
             aliases: &[],
             custom: "",
@@ -373,6 +374,7 @@ mod tests {
                             lang: *lang,
                             owner_lang: Lang::En,
                             identity,
+                            owner_admits_ai: false,
                             name: "Shop",
                             number: "+15551234567",
                             task: "Book a table for two at seven tonight",

@@ -976,6 +976,8 @@
     "f_er_identity_h": "Als wer sich die KI ausgibt, wenn sie für dich anruft. Jeder Auftrag kann es anders wählen.",
     "er_id_opt_assistant": "Deine Assistenz",
     "er_id_opt_owner": "Du persönlich",
+    "f_stay_owner": "Sagen, dass du es bist, auch bei der Frage nach KI",
+    "f_stay_owner_h": "Nur bei „Als ich selbst“ und „Du persönlich“. Aus: Fragt jemand, ob du es bist oder eine KI, sagt sie ehrlich, dass eine KI für dich spricht.",
     "ct_tab_all": "Alle",
     "ct_tab_contact": "Kontakte",
     "ct_tab_whitelist": "Whitelist",

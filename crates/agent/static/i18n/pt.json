@@ -976,6 +976,8 @@
     "f_er_identity_h": "Quem a IA diz ser quando liga por você. Cada pedido pode escolher outra opção.",
     "er_id_opt_assistant": "Seu assistente",
     "er_id_opt_owner": "Você em pessoa",
+    "f_stay_owner": "Dizer que é você mesmo se perguntarem se é IA",
+    "f_stay_owner_h": "Só com “Como se fosse eu” e “Você em pessoa”. Desligado: se perguntarem se é você ou uma IA, diz com franqueza que é uma IA falando por você.",
     "ct_tab_all": "Todos",
     "ct_tab_contact": "Contatos",
     "ct_tab_whitelist": "Lista branca",

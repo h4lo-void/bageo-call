@@ -976,6 +976,8 @@
     "f_er_identity_h": "AI가 대신 전화할 때 기본으로 밝힐 신분입니다. 부탁할 때마다 따로 고를 수도 있습니다.",
     "er_id_opt_assistant": "비서",
     "er_id_opt_owner": "본인",
+    "f_stay_owner": "AI냐고 물어도 본인이라고 답하기",
+    "f_stay_owner_h": "“본인”을 골랐을 때만 적용됩니다. 끄면 본인인지 AI인지 물을 때 대신 통화하는 AI라고 솔직하게 말합니다.",
     "ct_tab_all": "전체",
     "ct_tab_contact": "연락처",
     "ct_tab_whitelist": "화이트리스트",

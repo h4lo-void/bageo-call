@@ -976,6 +976,8 @@
     "f_er_identity_h": "AI 帮你打电话时默认用什么身份；每次交办还可以另外选。",
     "er_id_opt_assistant": "助理",
     "er_id_opt_owner": "本人",
+    "f_stay_owner": "被问是不是 AI 时，坚持说是本人",
+    "f_stay_owner_h": "只在选“本人”时有效。关：被问是不是你本人或 AI，会如实说是替你接打电话的 AI。",
     "ct_tab_all": "全部",
     "ct_tab_contact": "联系人",
     "ct_tab_whitelist": "白名单",

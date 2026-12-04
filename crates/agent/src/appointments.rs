@@ -3552,6 +3552,19 @@ pub fn callback_prompt(active: &locale::Active, lang: Lang, appt: &Appointment, 
     callback_prompt_in(active, Some(lang), appt, confirmed)
 }
 
+/// An appointment awaiting the owner's answer, for other modules' tests.
+#[cfg(test)]
+pub(crate) fn testing_appointment() -> Appointment {
+    Appointment {
+        start: "2026-11-14T15:00".into(),
+        end: "2026-11-14T16:00".into(),
+        title: "Viewing".into(),
+        mode: "confirm".into(),
+        status: PENDING.into(),
+        ..Default::default()
+    }
+}
+
 /// [`callback_prompt`] for a call held in a language without a setting of its
 /// own (`lang` None): the AI speaks the language the callee answers in.
 pub fn callback_prompt_in(active: &locale::Active, lang: Option<Lang>, appt: &Appointment, confirmed: bool) -> String {
@@ -3579,6 +3592,8 @@ pub fn callback_prompt_in(active: &locale::Active, lang: Option<Lang>, appt: &Ap
     };
     let ai_disclosure = if active.assistant {
         EN_APPOINTMENTS_CALLBACK_PROMPT_IN.get()
+    } else if active.owner_admits_ai {
+        std::borrow::Cow::Owned(format!("\n{}", crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &owner)])))
     } else {
         std::borrow::Cow::Borrowed("")
     };
@@ -4911,6 +4926,34 @@ mod tests {
         assert!(no.contains("王先生's assistant") && no.contains("AI assistant") && no.contains("speak English the whole call"), "{no}");
         // The AI waits for the callee: the ringing is no one to talk to.
         assert!(yes.contains("say nothing until you are told they have picked up and spoken"), "{yes}");
+    }
+
+    /// Calling back as the owner with `persona_stay_owner` off: asked
+    /// seriously, it says it is an AI calling for the owner, whatever the
+    /// language of the call. On, the script is the one it was.
+    #[test]
+    fn the_call_back_as_the_owner_admits_being_an_ai_only_when_turned_on() {
+        let a = appt("2026-11-14T15:00", "2026-11-14T16:00", "看房");
+        let admits = "say honestly that you are an AI calling for Alex";
+        for lang in [Some(Lang::ZhTw), Some(Lang::En), Some(Lang::Ja), Some(Lang::Es), Some(Lang::De), None] {
+            let me = locale::Active { owner: "Alex".into(), ..Default::default() };
+            let stay = callback_prompt_in(&me, lang, &a, true);
+            let admit = callback_prompt_in(&locale::Active { owner_admits_ai: true, ..me.clone() }, lang, &a, true);
+            assert!(!stay.contains(admits) && !stay.contains("AI assistant"), "{lang:?}: {stay}");
+            assert_eq!(admit.matches(admits).count(), 1, "{lang:?}: {admit}");
+            assert!(admit.contains("you speak as Alex yourself") && !admit.contains("{owner}"), "{lang:?}: {admit}");
+            // Only an earnest question, "are you an AI?" too; then the call goes on as before.
+            assert!(admit.contains("(not as a joke) whether you are Alex yourself, a real person or an AI") && admit.contains("as before"), "{lang:?}: {admit}");
+            assert_eq!(admit.replacen(&format!("\n{}", crate::errands::EN_ERRANDS_AI_DISCLOSURE_OWNER.fill(&[("owner", &"Alex")])), "", 1), stay);
+            // The assistant says it is an AI either way, asked at all.
+            let assistant = locale::Active { assistant: true, ..me.clone() };
+            let said = callback_prompt_in(&assistant, lang, &a, false);
+            assert!(said.contains("If they ask whether you are an AI or a real person, say that you are an AI assistant.") && !said.contains("seriously"), "{lang:?}: {said}");
+            assert_eq!(
+                callback_prompt_in(&locale::Active { owner_admits_ai: true, ..assistant.clone() }, lang, &a, false),
+                callback_prompt_in(&assistant, lang, &a, false)
+            );
+        }
     }
 
     #[test]
