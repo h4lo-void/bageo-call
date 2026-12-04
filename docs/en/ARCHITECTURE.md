@@ -58,7 +58,7 @@ flowchart LR
 | `gemini_live.rs` | One Live session per call: audio relay, echo check, interruptions, hang-up rules, sales detection and the switch to Stall Mode, session renewal, and the outbound modes (wait for the callee, ringback filter, tool calls). |
 | `reply_latency.rs` | Measures how long the caller waits for each reply and writes it to the log; it changes nothing in the call. |
 | `prompts.rs`, `locale.rs` | The system prompt of each call, built per language and answer style; the phrases each language says and listens for. |
-| `core_pack.rs` | The built-in data pack `bageo-core.vpk` (cretula): the call wording, prompts, scam words and region data the program reads. It is built from the files in `data/` when Bageo is compiled. |
+| `core_pack.rs` | The built-in data pack `bageo-core.vpk` (format of [cretula](https://github.com/cretula/cretula), another independent project by the same author, with its own license): the call wording, prompts, scam words and region data the program reads. It is built from the files in `data/` when Bageo is compiled. |
 | `prompt_book.rs` | The prompt book: the wording the AI is told, read from the built-in pack (built from `data/prompts/<language>.json`); *Check for updates* can bring a newer version. |
 | `closing.rs` | Local closing state machine across 26 language word sets: detects pre-closings, farewells, resumptions and greetings that also mean goodbye. |
 | `scenario.rs`, `preflight.rs` | Call-situation hints (courier, bank charge check, wrong number, …) and errand preflight question/ladder extraction. |

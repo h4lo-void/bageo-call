@@ -67,6 +67,21 @@ includes no gsm2sip code or binaries.
 Its one Rust dependency, `libc` (`MIT OR Apache-2.0`), is listed in
 `android/roothelper/Cargo.lock`.
 
+## Separate projects by the same author
+
+**cretula** (<https://github.com/cretula/cretula>, crate `cretula` on
+crates.io) is another independent project by h4lo-void, with its own
+repository, versions and license. It is not part of Bageo. Bageo uses version
+`0.1.0` (pinned as `=0.1.0`) only for its read-only data pack format and
+reader; the build step of the Bageo program also uses its pack builder. cretula
+is licensed under `AGPL-3.0-only`, or under a commercial license from its
+copyright holder; its own
+[`LICENSE`](https://github.com/cretula/cretula/blob/main/LICENSE) and
+[`LICENSING.md`](https://github.com/cretula/cretula/blob/main/LICENSING.md)
+govern. The Bageo Commercial License does not include cretula; a commercial
+license for it, where needed, is obtained separately from the same copyright
+holder. The data inside Bageo's built-in data packs is Bageo's own.
+
 ## Trademarks & third-party services
 
 The names **Bageo**, **八哥** and **bageo-call**, together with the project's

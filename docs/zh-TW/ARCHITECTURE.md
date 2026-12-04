@@ -49,7 +49,7 @@ flowchart LR
 | `gemini_live.rs` | 每通電話一條 Live 連線：音訊轉送、回音檢查、插話、掛斷規則、推銷偵測與切換到拖延模式、連線續接，以及撥出用的模式（等對方接起、回鈴音過濾、工具呼叫）。 |
 | `reply_latency.rs` | 量測來電者每次等了多久才聽到 AI 回話，寫進記錄檔，不影響通話。 |
 | `prompts.rs`、`locale.rs` | 依語言和接聽身分組出每通電話的系統提示詞；每種語言要講和要聽的語句。 |
-| `core_pack.rs` | 內建資料包 `bageo-core.vpk`（cretula）：程式讀取的通話說法、提示詞、詐騙關鍵字與各地資料。編譯 Bageo 時由 `data/` 裡的檔案建成。 |
+| `core_pack.rs` | 內建資料包 `bageo-core.vpk`（格式來自同一作者另一個獨立專案 [cretula](https://github.com/cretula/cretula)，有自己的授權）：程式讀取的通話說法、提示詞、詐騙關鍵字與各地資料。編譯 Bageo 時由 `data/` 裡的檔案建成。 |
 | `prompt_book.rs` | 提示詞簿：給 AI 的說法，從內建資料包讀取（由 `data/prompts/<語言>.json` 建成），「檢查更新」可以帶來新版。 |
 | `closing.rs` | 跨 26 種語言詞表的本地端掛斷狀態機：判斷準備掛斷、道別語、繼續講話與兼作問候的道別詞。 |
 | `scenario.rs`、`preflight.rs` | 來電情境小提示（快遞、銀行核對刷卡、打錯電話…）與代打撥出前補問／可接受時間整理。 |
