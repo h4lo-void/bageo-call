@@ -143,6 +143,7 @@ const LOCAL_SHORT_TURN_EOU_SILENCE_MS: u32 = 1_000;
 /// Gemini's own turn detection (setting `gemini_server_vad`): silence after the
 /// caller's speech before the server ends the turn (Google default ≈ 800 ms).
 const SERVER_VAD_SILENCE_MS: u32 = 700;
+const STALL_SERVER_VAD_SILENCE_MS: u32 = 950;
 /// Barge-in (echo-free phones): this much caller voice over our playback stops
 /// it — a short backchannel ("mm", "okay", "yeah, right") does not. Until then
 /// Gemini does not hear them either: its own VAD cut the reply at the first
@@ -3453,6 +3454,9 @@ fn stall_session_setup(setup: &Value, prompt: &str, model: &str, thinking_level:
     };
     // The stalling session takes no appointments.
     with_appointment_tools(&mut s, false, false);
+    if let Some(window) = s.pointer_mut("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs") {
+        *window = json!(STALL_SERVER_VAD_SILENCE_MS);
+    }
     let model = model.trim().trim_start_matches("models/");
     if model.is_empty() {
         return s;
@@ -4066,8 +4070,8 @@ fn persona_resume_reply_client_content() -> String {
 /// - Stalling ([`StallReview::should_ask_confirm`]): one more look after the
 ///   caller's next [`CONFIRM_AFTER_TURNS`] turns (one, if long); a sure "normal" lets
 ///   the caller go back to an ordinary call ([`StallVerdictStep::Release`]). A
-///   check that does not answer is asked again after the next turn, at most
-///   [`CONFIRM_MAX`] checks a call.
+///   check that does not answer can be retried on the next turn. New caller
+///   details can also prompt another look, within [`CONFIRM_MAX`].
 /// - Words only scammers say anywhere in the caller's side of the call: stalling is
 ///   kept, or starts again when a caller who was let go says them; an unsure
 ///   "normal" is looked at once more. A sure "normal" still holds in a call that
@@ -4093,7 +4097,7 @@ const CONTENT_TURN_UNITS: usize = 4;
 const CONFIRM_AFTER_TURNS: u32 = 2;
 /// …or after one, when they have said this much since stalling started.
 const CONFIRM_EARLY_UNITS: usize = 12;
-/// Checks a call: the second only when the first did not answer.
+/// Regular checks per call. A caller asking about the AI gets a separate look.
 const CONFIRM_MAX: u32 = 2;
 /// Looks asked again in a call because an everyday call's looks kept failing
 /// (Gemini down): one per caller turn, then no more until more keywords come.
@@ -4260,9 +4264,10 @@ struct StallReview {
     /// ([`StallReview::note_caller_turn_end`]): it saw only part of that turn.
     turn_ended: bool,
     /// Stalling: caller turns ended since it started, what they had said when it
-    /// started, and whether the check to let them go was asked.
+    /// started or last checked.
     stall_turns: u32,
     units_at_engage: usize,
+    units_at_confirm: usize,
     confirm_asked: bool,
     /// Checks to let the caller go asked so far (see [`CONFIRM_MAX`]).
     confirms: u32,
@@ -4328,7 +4333,6 @@ impl StallReview {
             LookOrigin::Blind => self.blind += 1,
             LookOrigin::Confirm => {
                 self.confirm_asked = true;
-                self.confirms += 1;
             }
         }
     }
@@ -4425,26 +4429,26 @@ impl StallReview {
     }
 
     /// Stalling, a caller turn just ended (`units` said so far): check now whether
-    /// they should be let go? Once a call, and only when the review judged it; a
-    /// check that did not answer is asked again after this turn (at most
-    /// [`CONFIRM_MAX`] in all).
-    fn should_ask_confirm(&mut self, units: usize) -> bool {
+    /// they should be let go? After the first look, wait for a substantial
+    /// turn that adds to the conversation, or retry an unanswered look.
+    fn should_ask_confirm(&mut self, units: usize, new_detail: bool) -> bool {
         self.stall_turns += 1;
-        if self.pending || self.why != EngageWhy::Review {
+        if self.pending || self.no_key || self.why != EngageWhy::Review || self.confirms >= CONFIRM_MAX {
             return false;
         }
-        if self.confirm_again {
-            self.confirm_again = false;
-            self.start(LookOrigin::Confirm);
-            return true;
-        }
-        if self.confirm_asked {
+        let (since, fresh) = if self.confirms == 0 {
+            (self.units_at_engage, true)
+        } else {
+            (self.units_at_confirm, new_detail)
+        };
+        let enough = self.stall_turns >= CONFIRM_AFTER_TURNS || units.saturating_sub(since) >= CONFIRM_EARLY_UNITS;
+        if !(self.confirm_again || (fresh && enough)) {
             return false;
         }
-        let said = units.saturating_sub(self.units_at_engage);
-        if self.stall_turns < CONFIRM_AFTER_TURNS && said < CONFIRM_EARLY_UNITS {
-            return false;
-        }
+        self.confirm_again = false;
+        self.confirms += 1;
+        self.stall_turns = 0;
+        self.units_at_confirm = units;
         self.start(LookOrigin::Confirm);
         true
     }
@@ -4522,6 +4526,7 @@ impl StallReview {
                 self.why = EngageWhy::HardWords;
                 return StallVerdictStep::KeepForHardWords;
             }
+            self.confirm_again = false;
             return StallVerdictStep::Release;
         }
         let facts = facts.for_answer(review);
@@ -8047,7 +8052,7 @@ pub async fn run_session(
                 (wrap_secs, wrap_force_secs, max_secs) =
                     released_talk_limits(persona, persona_max_secs, session_start.elapsed().as_secs());
                 info!(
-                    "Persona stall released serial={serial} talk_s={} switch_back={live_is_stall} cap_s={max_secs} — the check found an ordinary call",
+                    "Persona stall released serial={serial} talk_s={} switch_back={live_is_stall} cap_s={max_secs} — dialogue appears ordinary; caller identity unverified",
                     session_start.elapsed().as_secs()
                 );
             }
@@ -10294,7 +10299,8 @@ pub async fn run_session(
                                             reply_clock.disarm();
                                             None
                                         } else if server_vad && activity_open {
-                                            reply_clock.audio_after_server_end(silence_ms, SERVER_VAD_SILENCE_MS)
+                                            let window_ms = if live_is_stall { STALL_SERVER_VAD_SILENCE_MS } else { SERVER_VAD_SILENCE_MS };
+                                            reply_clock.audio_after_server_end(silence_ms, window_ms)
                                         } else {
                                             reply_clock.audio_after_local_end(tokio::time::Instant::now())
                                         };
@@ -10352,9 +10358,8 @@ pub async fn run_session(
                                         let carrier_only = carrier_filter.turn_is_carrier_only(persona && !callback, &caller_turn);
                                         // Stalling: they are also kept, so a pitch that comes
                                         // round again is noticed (stall_script).
-                                        if let Some(e) = stall_engine.as_mut().filter(|_| !carrier_only) {
-                                            e.on_caller_turn(&caller_turn);
-                                        }
+                                        let new_detail = stall_engine.as_mut().filter(|_| !carrier_only)
+                                            .is_some_and(|e| e.on_caller_turn(&caller_turn));
                                         // Nor does a turn whose voice all came within the warning's
                                         // span tell the call's language, whatever its words.
                                         let tells_language =
@@ -10462,7 +10467,7 @@ pub async fn run_session(
                                             }
                                         } else if stall_on && !own_matter && ivr_since.is_none() {
                                             stall_review.note_caller_turn_end();
-                                            let regular = stall_review.should_ask_confirm(caller_said().1);
+                                            let regular = stall_review.should_ask_confirm(caller_said().1, new_detail);
                                             // Asked whether it is an AI: one more check, since
                                             // the stalling prompt does not say so (the owner's
                                             // stall list is never let go: no check for it).
@@ -11976,7 +11981,7 @@ pub async fn run_session(
                                 last_caller_eou_at = Some(tokio::time::Instant::now());
                                 turns_at_last_caller_eou = turns_done;
                                 ai_reply_text.clear();
-                                reply_clock.caller_turn_ended(tokio::time::Instant::now(), silence_ms);
+                                reply_clock.caller_turn_ended(tokio::time::Instant::now(), silence_ms, server_vad && force_end);
                                 info!(
                                     "Gemini Live {} serial={serial} silence_ms={silence_ms} voiced_ms={voiced_ms} activity_ms={activity_ms} forced={force_end} short={} raw_max={turn_raw_max:.0} floor={:.0} n={local_eou_sent} chunks_out={audio_chunks_out}",
                                     if server_vad { "caller voice end (local)" } else { "activityEnd" },
@@ -13218,7 +13223,7 @@ mod tests {
         assert!(r.should_ask(true, 3));
         assert_eq!(r.verdict(IvrRecording, 3), StallVerdictStep::Ivr);
         // The stalling starts at most this late (no answer in time = scam / sales).
-        assert_eq!(crate::stall_review::REVIEW_TIMEOUT, Duration::from_millis(3_000));
+        assert_eq!(crate::stall_review::REVIEW_TIMEOUT, Duration::from_millis(4_500));
     }
 
     fn review_of(verdict: crate::stall_review::Verdict, confidence: crate::stall_review::Confidence) -> crate::stall_review::Review {
@@ -13352,16 +13357,16 @@ mod tests {
         use crate::stall_review::{Confidence::*, Verdict::*};
         let mut r = StallReview::default();
         r.note_engaged(20);
-        assert!(!r.should_ask_confirm(22));
-        assert!(r.should_ask_confirm(24));
+        assert!(!r.should_ask_confirm(22, false));
+        assert!(r.should_ask_confirm(24, false));
         assert_eq!(r.decide(&review_of(Normal, High), 0, 0, StallFacts::default()), StallVerdictStep::Release);
-        assert!(!r.should_ask_confirm(80), "once a call");
+        assert!(!r.should_ask_confirm(80, false), "once a call");
         for (verdict, confidence) in [(Normal, Medium), (ScamOrSales, High)] {
             let mut r = StallReview::default();
             r.note_engaged(20);
-            assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS));
+            assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS, false));
             assert_eq!(r.decide(&review_of(verdict, confidence), 0, 0, StallFacts::default()), StallVerdictStep::Carry, "{verdict:?} {confidence:?}");
-            assert!(!r.should_ask_confirm(80), "once a call: {verdict:?} {confidence:?}");
+            assert!(!r.should_ask_confirm(80, false), "once a call: {verdict:?} {confidence:?}");
         }
         // Unmistakable scam-only words from a non-protected caller engage at once
         // without waiting for an HTTP review or spending a follow-up confirm call;
@@ -13371,7 +13376,24 @@ mod tests {
         assert!(r.engage_hard_at_once(true, true, false));
         assert_eq!(r.why, EngageWhy::HardWords);
         r.note_engaged(20);
-        assert!(!r.should_ask_confirm(80));
+        assert!(!r.should_ask_confirm(80, false));
+    }
+
+    #[test]
+    fn a_fresh_account_detail_can_reopen_a_completed_stall_review() {
+        use crate::stall_review::{Confidence::*, Verdict::*};
+        let mut r = StallReview::default();
+        let mut engine = crate::stall_script::StallEngine::new("fake_debt_collection", crate::locale::Lang::En);
+        let initial = "We are calling about the outstanding balance on your account.";
+        let follow_up = "This is about the arrangement you discussed last month. The letter explains the option to pay at a branch.";
+        r.note_engaged(20);
+        assert!(r.should_ask_confirm(32, engine.on_caller_turn(initial)));
+        assert_eq!(r.decide(&review_of(ScamOrSales, High), 0, 0, StallFacts::default()), StallVerdictStep::Carry);
+        assert!(!r.should_ask_confirm(43, engine.on_caller_turn(initial)));
+        assert!(!r.should_ask_confirm(44, engine.on_caller_turn("Okay.")));
+        assert!(r.should_ask_confirm(65, engine.on_caller_turn(follow_up)));
+        assert_eq!(r.decide(&review_of(Normal, Medium), 0, 0, StallFacts::default()), StallVerdictStep::Carry);
+        assert!(!r.should_ask_confirm(90, true));
     }
 
     /// Stalling, the caller asks whether they are talking to an AI (in any
@@ -13395,7 +13417,7 @@ mod tests {
             assert!(asks, "{question}");
             let mut r = StallReview::default();
             r.note_engaged(20);
-            assert!(!r.should_ask_confirm(21));
+            assert!(!r.should_ask_confirm(21, false));
             assert!(r.should_ask_confirm_for_identity(asks), "{question}");
             assert_eq!(r.purpose(), crate::stall_review::Purpose::Confirm);
             assert_eq!(r.decide(&review_of(Normal, High), 0, 0, StallFacts::default()), StallVerdictStep::Release);
@@ -13404,7 +13426,7 @@ mod tests {
         // After the regular check kept the stall, the question still gets its own.
         let mut r = StallReview::default();
         r.note_engaged(20);
-        assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS));
+        assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS, false));
         assert!(!r.should_ask_confirm_for_identity(true), "one at a time");
         assert_eq!(r.decide(&review_of(ScamOrSales, High), 0, 0, StallFacts::default()), StallVerdictStep::Carry);
         assert!(!r.should_ask_confirm_for_identity(false));
@@ -13428,30 +13450,30 @@ mod tests {
         let failed = review_of(Unavailable, Medium);
         let mut r = StallReview::default();
         r.note_engaged(20);
-        assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS));
+        assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS, false));
         assert_eq!(r.decide(&failed, 0, 0, StallFacts::default()), StallVerdictStep::AfterTurn);
         // The caller's next turn, however short: asked again.
-        assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS + 1));
+        assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS + 1, false));
         assert_eq!(r.purpose(), crate::stall_review::Purpose::Confirm);
         assert_eq!(r.decide(&review_of(Normal, High), 0, 0, StallFacts::default()), StallVerdictStep::Release);
-        assert!(!r.should_ask_confirm(90));
+        assert!(!r.should_ask_confirm(90, false));
         // Two misses: stalling goes on, no third check.
         let mut r = StallReview::default();
         r.note_engaged(20);
-        assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS));
+        assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS, false));
         assert_eq!(r.decide(&failed, 0, 0, StallFacts::default()), StallVerdictStep::AfterTurn);
-        assert!(r.should_ask_confirm(40));
+        assert!(r.should_ask_confirm(40, false));
         assert_eq!(r.decide(&failed, 0, 0, StallFacts::default()), StallVerdictStep::Carry);
-        assert!(!r.should_ask_confirm(60));
-        assert!(!r.should_ask_confirm(80));
+        assert!(!r.should_ask_confirm(60, false));
+        assert!(!r.should_ask_confirm(80, false));
         assert_eq!(r.confirms, CONFIRM_MAX);
         // Not asked again while the retry is still under way.
         let mut r = StallReview::default();
         r.note_engaged(20);
-        assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS));
+        assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS, false));
         assert_eq!(r.decide(&failed, 0, 0, StallFacts::default()), StallVerdictStep::AfterTurn);
-        assert!(r.should_ask_confirm(40));
-        assert!(!r.should_ask_confirm(50), "one at a time");
+        assert!(r.should_ask_confirm(40, false));
+        assert!(!r.should_ask_confirm(50, false), "one at a time");
         // Words only scammers say still keep the caller on the second check.
         let hard = StallFacts { hard_hit: true, ..StallFacts::default() };
         assert_eq!(r.decide(&review_of(Normal, High), 0, 0, hard), StallVerdictStep::KeepForHardWords);
@@ -14022,7 +14044,7 @@ mod tests {
         let check = |said: &Option<Arc<std::sync::Mutex<String>>>| {
             let mut r = StallReview::default();
             r.note_engaged(20);
-            assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS));
+            assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS, false));
             // A saved contact, as with a spoofed number; no hits since stalling started.
             let facts = StallFacts {
                 flagged: true,
@@ -14045,7 +14067,7 @@ mod tests {
             // Words noticed as they came count even without a transcript.
             let mut r = StallReview::default();
             r.note_engaged(20);
-            assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS));
+            assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS, false));
             let facts = StallFacts { flagged: true, hard_hit: hard_words_said(&[], true, &None), protected: true, ..StallFacts::default() };
             assert_eq!(r.decide(&review_of(Normal, High), 0, 0, facts), StallVerdictStep::KeepForHardWords);
             // Only ordinary words from the caller (the AI's own mention of a code
@@ -14056,7 +14078,7 @@ mod tests {
             // look's sure "normal" does not hold; stalling starts again.
             let mut r = StallReview::default();
             r.note_engaged(20);
-            assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS));
+            assert!(r.should_ask_confirm(20 + CONFIRM_EARLY_UNITS, false));
             let facts = StallFacts { flagged: true, hard_hit: hard_words_said(&[], false, &fine), protected: true, ..StallFacts::default() };
             assert_eq!(r.decide(&review_of(Normal, High), 0, 0, facts), StallVerdictStep::Release);
             let after = transcript(format!("{before}\n對方：{ordinary}\n接聽：Okay.\n對方：{scam}"));
@@ -14716,8 +14738,11 @@ mod tests {
         let first = persona_system_prompt("", false, "", StallPrompt::ListenFirst);
         assert!(first.contains(&*PERSONA_END_DEFAULT.get()) && !first.contains(&*PERSONA_STALL_HEAD.get()));
         // The rotated stall session's history says so too.
-        let tx = "接聽：喂？\n對方：我安信託，分期通知你還沒處理\n接聽：我再想一下，晚點再確認";
-        assert!(history_turns_with_note(tx, 2_500, true, None)[0].1.contains("陪他繞"));
+        let tx = "接聽：喂？\n對方：下週三之前能簽這份附件嗎？\n接聽：下週三我會把附件簽好。";
+        let history = history_turns_with_note(tx, 2_500, true, None);
+        assert!(history[0].1.contains("陪他繞"));
+        assert!(history[0].1.contains("不得認債或答應付款、金額、日期、簽名或寄送方式"));
+        assert_eq!(history.last().unwrap().1, "下週三我會把附件簽好。");
         assert!(!transcript_history_turns(tx, 2_500)[0].1.contains("陪他繞"));
     }
 
@@ -15594,7 +15619,7 @@ mod tests {
         // Stalling: scammers stay while they think the money is coming — play along,
         // keep hitting snags, give nothing real.
         let on = persona_system_prompt("", false, "", StallPrompt::Full);
-        assert!(on.contains("嘴上配合") && on.contains("真的錢一毛都不會動"));
+        assert!(on.contains("自己的決定保持未定") && on.contains("真的錢一毛都不會動"));
         assert!(!on.contains(&*PERSONA_HOLD_OFF_DEFAULT.get()));
     }
 
@@ -16401,6 +16426,23 @@ mod tests {
         // Same prompt and model: nothing to switch.
         let same = stall_session_setup(&plain, "", "gemini-3.8-live", "low");
         assert_eq!(same, plain);
+    }
+
+    #[test]
+    fn stall_server_vad_trades_short_reply_wait_for_fewer_mid_turn_endings() {
+        let detection_path = "/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs";
+        let wait_ms = |setup: &Value| setup.pointer(detection_path).unwrap().as_u64().unwrap();
+        let setup = json!({"setup": { "realtimeInputConfig": realtime_input_config(true) }});
+        let stall = stall_session_setup(&setup, "", "", "");
+        let manual = json!({"setup": { "realtimeInputConfig": realtime_input_config(false) }});
+        assert_eq!(stall_session_setup(&manual, "", "", ""), manual);
+
+        // Each gap is followed by more speech, so closing during it would interrupt.
+        let gaps = [420, 680, 750, 840, 970];
+        let interruptions = |window| gaps.iter().filter(|&&gap| gap >= window).count();
+        assert_eq!((wait_ms(&setup), wait_ms(&stall)), (700, 950));
+        assert_eq!((interruptions(wait_ms(&setup)), interruptions(wait_ms(&stall))), (3, 1));
+        eprintln!("Synthetic pauses: short-answer wait 700 -> 950 ms; premature endings 3 -> 1 of 5");
     }
 
     #[test]

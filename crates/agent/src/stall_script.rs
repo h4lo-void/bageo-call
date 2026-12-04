@@ -545,16 +545,18 @@ impl StallEngine {
 
     /// A caller turn ended with `said`: it is kept, and noted when it says again
     /// what an earlier turn of theirs said. The hint for that goes out after the
-    /// AI's turn ([Self::on_ai_turn]), like every other.
-    pub fn on_caller_turn(&mut self, said: &str) {
+    /// AI's turn ([Self::on_ai_turn]), like every other. Returns whether this
+    /// turn has enough content to be new evidence for a follow-up review.
+    pub fn on_caller_turn(&mut self, said: &str) -> bool {
         let said = said.trim();
         // Too short to tell from another line: no repeat.
         if content_weight(said) < REPEAT_MIN_WEIGHT {
             self.caller_again = false;
-            return;
+            return false;
         }
         self.caller_again = said_before(&self.caller_said, said, CALLER_REPEAT_SIMILARITY);
         remember(&mut self.caller_said, said);
+        !self.caller_again
     }
 
     /// An AI turn ended with `said`: the hint to send in the pause now, if any —
@@ -819,7 +821,7 @@ mod tests {
             for typology in ["investment_group_scam", "fake_official", "fake_debt_collection", "general_promotion"] {
                 let (slim, _) = slim_stall_prompt(&block, typology);
                 let marks: &[&str] = if lang.is_zh() {
-                    &["不問他這個人", "之後誰會聯絡你", "請他在電話上帶你做", "不叫他等你", "不說已經轉了"]
+                    &["不問他這個人", "之後誰會聯絡你", "請他在電話上解釋流程", "不叫他等你", "不說已經轉了"]
                 } else {
                     &["never about them", "who will contact you", "step by step on this call, not by text later", "never ask them to wait", "already did"]
                 };
@@ -1067,6 +1069,35 @@ mod tests {
         assert!(looped(Lang::ZhCn).contains("系统小抄"));
         assert!(looped(Lang::Ja).starts_with(&*EN_OTHER_MARK.get()));
         assert!(looped(Lang::En).starts_with(&*EN_MARK.get()));
+    }
+
+    #[test]
+    fn novel_caller_details_and_repeated_lines_across_scripts() {
+        for line in [
+            "紙本通知裡有臨櫃繳款的說明。",
+            "纸本通知里有线下柜台缴款的说明。",
+            "The letter explains payment at the branch.",
+            "書面で支店窓口での支払い方法をご案内します。",
+            "지점 창구에서 납부하는 방법을 우편으로 안내합니다.",
+            "La carta explica cómo pagar en la sucursal.",
+            "Le courrier explique comment payer en agence.",
+            "Der Brief erklärt die Zahlung in der Filiale.",
+            "A carta explica como pagar na agência.",
+            "В письме описано, как заплатить в отделении.",
+            "Η επιστολή εξηγεί πώς να πληρώσετε στο κατάστημα.",
+            "تشرح الرسالة طريقة الدفع في فرع البنك.",
+            "המכתב מסביר כיצד לשלם בסניף הבנק.",
+            "पत्र में बैंक की शाखा में भुगतान का तरीका बताया गया है।",
+            "จดหมายระบุวิธีชำระเงินที่เคาน์เตอร์ธนาคาร",
+            "ຈົດໝາຍແຈ້ງວິທີຈ່າຍເງິນຢູ່ສາຂາທະນາຄານ",
+            "លិខិតនេះពន្យល់ពីរបៀបបង់ប្រាក់នៅបញ្ជរធនាគារ។",
+            "စာထဲမှာ ဘဏ်ခွဲကောင်တာမှာ ငွေပေးချေပုံကို ရှင်းပြထားပါတယ်။",
+            "La lettre parle du paiement au guichet. Cafe\u{301} ☕",
+        ] {
+            let mut engine = StallEngine::new("fake_debt_collection", Lang::En);
+            assert!(engine.on_caller_turn(line), "{line}");
+            assert!(!engine.on_caller_turn(line), "{line}");
+        }
     }
 
     /// In each language: three replies that have nothing to do with each other,

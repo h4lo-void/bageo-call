@@ -140,10 +140,11 @@ pub struct ReplyClock {
 }
 
 impl ReplyClock {
-    /// The local VAD ended the caller's turn now, after `silence_ms` of quiet.
-    pub fn caller_turn_ended(&mut self, now: Instant, silence_ms: u32) {
+    /// Record the locally observed end of speech. A bookkeeping cut while
+    /// server VAD still owns the turn provides no end time to measure from.
+    pub fn caller_turn_ended(&mut self, now: Instant, silence_ms: u32, bookkeeping_only: bool) {
         let cut_in = std::mem::take(&mut self.cut_in);
-        self.armed = Some(Armed { decided_at: now, silence_ms, cut_in });
+        self.armed = (!bookkeeping_only).then_some(Armed { decided_at: now, silence_ms, cut_in });
     }
 
     /// Nothing is owed any more as a reply to the caller: Bageo prompted the model
@@ -208,6 +209,17 @@ impl ReplyClock {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_server_vad_bookkeeping_cut_is_not_a_speech_end_sample() {
+        let now = Instant::now();
+        let mut clock = ReplyClock::default();
+        clock.caller_turn_ended(now, 0, true);
+        assert!(clock.audio_after_local_end(now + Duration::from_secs(8)).is_none());
+        clock.caller_turn_ended(now, 950, false);
+        let m = clock.audio_after_local_end(now + Duration::from_millis(220)).unwrap();
+        assert_eq!(m.timing.reply_ms, 1_170);
+    }
+
     fn at(ms: u64, base: Instant) -> Instant {
         base + Duration::from_millis(ms)
     }
@@ -260,7 +272,7 @@ mod tests {
         let mut c = ReplyClock::default();
         // An opening (or a prompt of our own): no caller turn ended, nothing measured.
         assert_eq!(c.audio_after_local_end(at(0, base)), None);
-        c.caller_turn_ended(at(1000, base), 700);
+        c.caller_turn_ended(at(1000, base), 700, false);
         let m = c.audio_after_local_end(at(1600, base)).unwrap();
         assert_eq!(m.turn, 1);
         assert_eq!(m.end_by, EndBy::Local);
@@ -274,7 +286,7 @@ mod tests {
     fn bageos_own_prompts_and_rotations_drop_the_pending_turn() {
         let base = Instant::now();
         let mut c = ReplyClock::default();
-        c.caller_turn_ended(at(0, base), 700);
+        c.caller_turn_ended(at(0, base), 700, false);
         c.disarm();
         assert_eq!(c.audio_after_local_end(at(16_000, base)), None);
         assert_eq!(c.summary().count, 0);
@@ -285,12 +297,12 @@ mod tests {
         let base = Instant::now();
         let mut c = ReplyClock::default();
         c.cut_in();
-        c.caller_turn_ended(at(0, base), 700);
+        c.caller_turn_ended(at(0, base), 700, false);
         assert_eq!(c.audio_after_local_end(at(900, base)), None);
-        c.caller_turn_ended(at(5000, base), 700);
+        c.caller_turn_ended(at(5000, base), 700, false);
         assert_eq!(c.audio_after_local_end(at(5500, base)).unwrap().turn, 1);
         // Cutting in while a reply is owed drops that reply too.
-        c.caller_turn_ended(at(8000, base), 700);
+        c.caller_turn_ended(at(8000, base), 700, false);
         c.cut_in();
         assert_eq!(c.audio_after_local_end(at(8500, base)), None);
     }
@@ -299,7 +311,7 @@ mod tests {
     fn a_server_ended_turn_is_measured_from_the_local_silence() {
         let base = Instant::now();
         let mut c = ReplyClock::default();
-        c.caller_turn_ended(at(0, base), 700);
+        c.caller_turn_ended(at(0, base), 700, false);
         // The turn is still open locally when audio comes: the pending local end is stale.
         // The local VAD heard noise inside the server's window: still counted, as an estimate.
         let m = c.audio_after_server_end(300, 700).unwrap();

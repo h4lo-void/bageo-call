@@ -222,7 +222,7 @@ impl CallerContext {
 /// verdict changes the call when it comes. At 1.5 s most answers were cut off
 /// (the acceptance run: 127 of 150 looks timed out, the answers that came took
 /// 1.05–1.49 s), so clinic notices went unrouted and scam calls unjudged.
-pub const REVIEW_TIMEOUT: Duration = Duration::from_millis(3000);
+pub const REVIEW_TIMEOUT: Duration = Duration::from_millis(4_500);
 
 /// A 5xx is asked once more when at least this much of [`REVIEW_TIMEOUT`] is left.
 /// The second try waits only for what is left.
@@ -1844,11 +1844,12 @@ mod tests {
         }
         assert!(late_but_in_time, "the 1200 ms 503 never arrived with time left to retry");
 
-        // 2500 ms, then 503: not enough left. The ready 200 must not be asked for.
+        // A 503 inside the last retry window leaves too little time.
+        let too_late = REVIEW_TIMEOUT - RETRY_5XX_MIN_LEFT / 2;
         let mut saw_late = false;
         for _ in 0..4 {
             let (base, server) = serve(vec![
-                (503, BUSY, Duration::from_millis(2500)),
+                (503, BUSY, too_late),
                 (200, NORMAL, Duration::ZERO),
             ])
             .await;
@@ -2003,9 +2004,10 @@ mod tests {
     #[tokio::test]
     async fn reviewer_retry_after_400_stays_within_the_timeout() {
         let refused = r#"{"error":{"code":400,"message":"thinking budget is not supported by this model"}}"#;
+        let delay = REVIEW_TIMEOUT * 3 / 5;
         let (base, server) = serve(vec![
-            (400, refused, Duration::from_millis(1800)),
-            (200, NORMAL, Duration::from_millis(1800)),
+            (400, refused, delay),
+            (200, NORMAL, delay),
         ])
         .await;
         let started = Instant::now();
@@ -2096,7 +2098,7 @@ mod tests {
         let hint = schema["properties"]["scenario"]["description"].as_str().unwrap();
         assert!(hint.contains("bank_verify = a card or bank desk") && hint.contains("wrong_number"), "{hint}");
         // Long enough for the model's usual 1–2 s answer; the call never waits on it.
-        assert_eq!(REVIEW_TIMEOUT, Duration::from_millis(3000));
+        assert_eq!(REVIEW_TIMEOUT, Duration::from_millis(4_500));
     }
 
     #[tokio::test]
