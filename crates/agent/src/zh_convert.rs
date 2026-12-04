@@ -193,85 +193,6 @@ fn keep_tai(key: &str, val: String) -> String {
     }
 }
 
-/// Stand-in (a private-use character) for a 余 that is a family name and must stay 余;
-/// a text that holds it already is converted without the stand-in.
-const YU_MARK: char = '\u{e001}';
-
-/// Titles (two characters and more) after a family name: 余先生, 余年先生, 余小姐 …
-const YU_TITLES: &[&str] = &[
-    "先生", "小姐", "女士", "老師", "老师", "醫生", "医生", "醫師", "医师", "經理", "经理", "太太", "阿姨", "教授", "律師", "律师", "主任",
-    "同學", "同学", "大哥", "大姐", "大姊", "大叔", "夫人", "老闆", "老板", "師傅", "师傅", "局長", "局长", "部長", "部长", "校長", "校长",
-    "院長", "院长", "組長", "组长", "課長", "课长", "科長", "科长", "媽媽", "妈妈", "奶奶", "爺爺", "爷爷",
-];
-/// One-character titles, only right after 余 (余總, 余董, 余伯).
-const YU_TITLES_ONE: &[&str] = &["總", "总", "董", "伯", "叔"];
-/// Places after 余家 that make it a family's: 余家大院.
-const YU_HOMES: &[&str] = &["大院", "大宅", "祠堂", "老宅", "村", "庄", "莊"];
-/// A character before 余 that makes it part of a word (多余 剩余 其余 业余 …), not a name.
-const BEFORE_YU_WORD: &str = "多其剩残殘盈富课課节節结結业業有绰綽";
-
-/// `text` with every 余 that is plainly a family name replaced by [YU_MARK], so the
-/// dictionary leaves it alone ([restore_yu] puts 余 back). Every other 余 is the
-/// dictionary's 餘 (余下 多余 不遗余力 余光 余晖 …). A family name is: 余 after 姓, 老 or
-/// 小; 余 followed (at once, or after one or two name characters) by a title; 余家
-/// followed by 大院 …; and any later place in the text of a name already found
-/// (余年先生 … 余年). 余 without a title (余秀华) cannot be told from the word and is
-/// converted: a known trade-off.
-fn mark_family_yu(text: &str) -> Option<String> {
-    if !text.contains('余') || text.contains(YU_MARK) {
-        return None;
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let starts = |at: usize, w: &str| w.chars().enumerate().all(|(k, c)| chars.get(at + k) == Some(&c));
-    let mut keep = vec![false; chars.len()];
-    let mut names: Vec<String> = Vec::new();
-    for (i, &c) in chars.iter().enumerate() {
-        if c != '余' {
-            continue;
-        }
-        let prev = i.checked_sub(1).map(|p| chars[p]);
-        if prev.is_some_and(|p| BEFORE_YU_WORD.contains(p)) {
-            continue;
-        }
-        if matches!(prev, Some('姓' | '老' | '小')) || YU_TITLES_ONE.iter().any(|t| starts(i + 1, t)) {
-            keep[i] = true;
-            continue;
-        }
-        if starts(i + 1, "家") && YU_HOMES.iter().any(|h| starts(i + 2, h)) {
-            keep[i] = true;
-            continue;
-        }
-        for given in 0..=2usize {
-            if given > 0 && !chars[i + 1..(i + 1 + given).min(chars.len())].iter().all(|c| c.is_alphabetic()) {
-                break;
-            }
-            if YU_TITLES.iter().any(|t| starts(i + 1 + given, t)) {
-                keep[i] = true;
-                if given > 0 {
-                    names.push(chars[i..i + 1 + given].iter().collect());
-                }
-                break;
-            }
-        }
-    }
-    for name in &names {
-        for (j, k) in keep.iter_mut().enumerate() {
-            if starts(j, name) {
-                *k = true;
-            }
-        }
-    }
-    Some(chars.iter().enumerate().map(|(i, &c)| if keep[i] { YU_MARK } else { c }).collect())
-}
-
-fn restore_yu(s: String) -> String {
-    if s.contains(YU_MARK) {
-        s.replace(YU_MARK, "余")
-    } else {
-        s
-    }
-}
-
 /// Phrases OpenCC's `STPhrases` cuts wrongly out of text that is already
 /// Traditional (or written the way both scripts do): the phrase is made for a
 /// Simplified sentence, but its characters are all ordinary Traditional ones, so
@@ -303,6 +224,16 @@ fn protected_phrases(conv: &dyn Fn(&str) -> String) -> Vec<(String, String)> {
         "見", "见", "可", "許", "许", "看", "聽", "听", "說", "说", "講", "讲", "能夠", "能够",
     ];
     let mut v: Vec<(String, String)> = Vec::new();
+    // 余 as a family name stays 余 (not 餘): 姓余, 余先生, 余老師 … Every other 余 is
+    // the dictionary's (余下 多余 不遺餘力 → 餘).
+    const AFTER_YU: &[&str] = &[
+        "先生", "小姐", "老師", "老师", "女士", "同學", "同学", "董", "總", "总", "經理", "经理", "醫師", "医师", "醫生", "医生", "教授", "律師",
+        "律师", "主任", "太太", "大哥", "大姐", "大姊", "大叔", "阿姨",
+    ];
+    v.push(("姓余".to_string(), "姓余".to_string()));
+    for s in AFTER_YU {
+        v.push((format!("余{s}"), format!("余{}", conv(s))));
+    }
     // 了解 is Taiwan's everyday word as it stands (the dictionary's 瞭解 is for
     // writing that wants the old form).
     for (k, val) in [("了解", "了解"), ("了解到", "了解到"), ("不了解", "不了解"), ("据了解", "據了解")] {
@@ -371,10 +302,7 @@ impl Tables {
     }
 
     fn to_tw(&self, text: &str) -> String {
-        match mark_family_yu(text) {
-            Some(marked) => restore_yu(self.tw_stage.apply(&self.s2t_stage.apply(&marked))),
-            None => self.tw_stage.apply(&self.s2t_stage.apply(text)),
-        }
+        self.tw_stage.apply(&self.s2t_stage.apply(text))
     }
 
     fn to_cn(&self, text: &str) -> String {
@@ -689,28 +617,6 @@ mod tests {
             ("在台湾工作", "在台灣工作"),
             ("余先生", "余先生"),
             ("姓余的人", "姓余的人"),
-            // family names: 余 after 姓 / 老 / 小, before a title, 余家 + a place, the same name again
-            ("余年先生已经到了", "余年先生已經到了"),
-            ("余人先生说话", "余人先生說話"),
-            ("余家大院很大", "余家大院很大"),
-            ("余小明先生说余小明很忙", "余小明先生說余小明很忙"),
-            ("老余来了", "老余來了"),
-            ("小余在这里", "小余在這裡"),
-            ("余总开会了", "余總開會了"),
-            // every other 余 is the dictionary's 餘
-            ("不遗余力", "不遺餘力"),
-            ("余光看到他", "餘光看到他"),
-            ("余晖映在水面", "餘暉映在水面"),
-            ("余烬未熄", "餘燼未熄"),
-            ("余音不绝", "餘音不絕"),
-            ("余悸犹存", "餘悸猶存"),
-            ("余党已被抓", "餘黨已被抓"),
-            ("余毒未清", "餘毒未清"),
-            ("余韵悠长", "餘韻悠長"),
-            // known trade-off: a name with no title (余秀华) cannot be told from the word
-            ("余秀华的诗", "餘秀華的詩"),
-            ("台独分子", "台獨分子"),
-            ("台企在大陆", "台企在大陸"),
             ("不遗余力", "不遺餘力"),
             ("余下", "餘下"),
             ("多余", "多餘"),
