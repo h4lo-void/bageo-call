@@ -83,8 +83,16 @@ pub(crate) fn screen(file: Bytes) -> Result<(Bytes, Kind), Refused> {
         riff(b)?;
         Ok((file, Kind::Wav))
     } else if b.starts_with(b"fLaC") {
-        flac(b)?;
-        Ok((file, Kind::Flac))
+        // Only STREAMINFO (marked last) and the frames go on: tags, pictures, seek
+        // tables and the rest are checked here and never read by the reader.
+        let (info, frames) = flac(b)?;
+        let mut kept = Vec::with_capacity(8 + (info.end - info.start) + (b.len() - frames));
+        kept.extend_from_slice(b"fLaC");
+        kept.push(0x80);
+        kept.extend_from_slice(&((info.end - info.start) as u32).to_be_bytes()[1..]);
+        kept.extend_from_slice(&b[info]);
+        kept.extend_from_slice(&b[frames..]);
+        Ok((Bytes::from(kept), Kind::Flac))
     } else if mp3_frame(b, 0).is_some() {
         let end = mp3(b)?;
         Ok((file.slice(..end), Kind::Mp3))
@@ -204,14 +212,48 @@ fn riff(b: &[u8]) -> Result<(), Refused> {
     Err(BAD)
 }
 
+/// The `fmt ` chunk: the reader sizes its packets from the block size, so it
+/// must be what the format and channels make it.
 fn wav_fmt(f: &[u8]) -> Result<(), Refused> {
+    const PCM: u16 = 0x0001;
+    const MS_ADPCM: u16 = 0x0002;
+    const FLOAT: u16 = 0x0003;
+    const ALAW: u16 = 0x0006;
+    const MULAW: u16 = 0x0007;
+    const IMA_ADPCM: u16 = 0x0011;
+    const EXTENSIBLE: u16 = 0xFFFE;
     if f.len() < 16 {
         return Err(BAD);
     }
+    let mut code = le16(f, 0)?;
     let channels = usize::from(le16(f, 2)?);
     let rate = le32(f, 4)?;
-    let align = le16(f, 12)?;
+    let align = usize::from(le16(f, 12)?);
+    let bits = usize::from(le16(f, 14)?);
     if !channels_ok(channels) || !rate_ok(rate) || align == 0 {
+        return Err(BAD);
+    }
+    if code == EXTENSIBLE {
+        // The real format is the first two bytes of the sub-format GUID.
+        if f.len() < 40 {
+            return Err(BAD);
+        }
+        code = le16(f, 24)?;
+    }
+    let ok = match code {
+        PCM => matches!(bits, 8 | 16 | 24 | 32) && align == channels * bits / 8,
+        FLOAT => matches!(bits, 32 | 64) && align == channels * bits / 8,
+        ALAW | MULAW => bits == 8 && align == channels,
+        // The decoder takes mono and stereo only; each block holds its headers
+        // (7 bytes a channel for MS, 4 for IMA) and at least one sample more.
+        MS_ADPCM => channels <= 2 && bits == 4 && (7 * channels + 1..=8192).contains(&align),
+        // IMA stereo comes in 8-byte groups after the headers.
+        IMA_ADPCM => {
+            channels <= 2 && bits == 4 && (4 * channels + 1..=8192).contains(&align) && (channels == 1 || (align - 8) % 8 == 0)
+        }
+        _ => false,
+    };
+    if !ok {
         return Err(BAD);
     }
     Ok(())
@@ -259,7 +301,7 @@ fn flac_picture(b: &[u8]) -> Result<(), Refused> {
 fn flac_block(kind: u8, body: &[u8]) -> Result<(), Refused> {
     match kind {
         0 => {
-            if body.len() < 18 {
+            if body.len() != 34 {
                 return Err(BAD);
             }
             let rate = (u32::from(body[10]) << 12) | (u32::from(body[11]) << 4) | (u32::from(body[12]) >> 4);
@@ -275,8 +317,10 @@ fn flac_block(kind: u8, body: &[u8]) -> Result<(), Refused> {
     }
 }
 
-fn flac(b: &[u8]) -> Result<(), Refused> {
+/// The blocks checked; returns where STREAMINFO's body lies and where the frames start.
+fn flac(b: &[u8]) -> Result<(std::ops::Range<usize>, usize), Refused> {
     let mut at = 4usize;
+    let mut info = 0..0;
     for i in 0..FLAC_MAX_BLOCKS {
         let head = *b.get(at).ok_or(BAD)?;
         let len = (u64::from(*b.get(at + 1).ok_or(BAD)?) << 16) | u64::from(be16(b, at + 2)?);
@@ -286,9 +330,12 @@ fn flac(b: &[u8]) -> Result<(), Refused> {
             return Err(BAD);
         }
         flac_block(kind, &b[at + 4..end])?;
+        if i == 0 {
+            info = at + 4..end;
+        }
         at = end;
         if head & 0x80 != 0 {
-            return Ok(());
+            return Ok((info, at));
         }
     }
     Err(BAD)
@@ -381,6 +428,102 @@ pub(crate) mod tests {
         // Layer I / II and free-format headers are not MP3 here.
         assert_eq!(mp3_frame(&[0xFF, 0xFD, 0x90, 0x00], 0), None);
         assert_eq!(mp3_frame(&[0xFF, 0xFB, 0x00, 0x00], 0), None);
+    }
+
+    /// A WAV of `code` (and, for 0xFFFE, `sub` as its real format) with 4 KB of data.
+    fn fmt_wav(code: u16, channels: u16, align: u16, bits: u16, sub: Option<u16>) -> Vec<u8> {
+        let mut fmt = Vec::new();
+        fmt.extend_from_slice(&code.to_le_bytes());
+        fmt.extend_from_slice(&channels.to_le_bytes());
+        fmt.extend_from_slice(&16_000u32.to_le_bytes());
+        fmt.extend_from_slice(&(16_000u32 * u32::from(align)).to_le_bytes());
+        fmt.extend_from_slice(&align.to_le_bytes());
+        fmt.extend_from_slice(&bits.to_le_bytes());
+        if let Some(sub) = sub {
+            fmt.extend_from_slice(&22u16.to_le_bytes());
+            fmt.extend_from_slice(&bits.to_le_bytes());
+            fmt.extend_from_slice(&[0; 4]);
+            fmt.extend_from_slice(&sub.to_le_bytes());
+            fmt.extend_from_slice(&[0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71]);
+        } else if code == 0x0002 || code == 0x0011 {
+            fmt.extend_from_slice(&2u16.to_le_bytes());
+            fmt.extend_from_slice(&505u16.to_le_bytes());
+        }
+        let mut f = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        f.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+        f.extend_from_slice(&fmt);
+        f.extend_from_slice(b"data");
+        f.extend_from_slice(&4096u32.to_le_bytes());
+        f.extend(vec![0u8; 4096]);
+        f
+    }
+
+    #[test]
+    fn wav_block_sizes_must_be_what_the_format_makes_them() {
+        // Plain, float, extensible and a-law / mu-law: channels × bits ÷ 8.
+        assert_eq!(ok(&fmt_wav(0x0001, 2, 4, 16, None)), Ok(Kind::Wav));
+        assert_eq!(ok(&fmt_wav(0x0001, 2, 65_535, 16, None)), Err(BAD));
+        assert_eq!(ok(&fmt_wav(0x0001, 1, 2, 12, None)), Err(BAD));
+        assert_eq!(ok(&fmt_wav(0x0003, 2, 8, 32, None)), Ok(Kind::Wav));
+        assert_eq!(ok(&fmt_wav(0x0003, 2, 4, 32, None)), Err(BAD));
+        assert_eq!(ok(&fmt_wav(0xFFFE, 6, 18, 24, Some(0x0001))), Ok(Kind::Wav));
+        assert_eq!(ok(&fmt_wav(0xFFFE, 6, 60_000, 24, Some(0x0001))), Err(BAD));
+        assert_eq!(ok(&fmt_wav(0xFFFE, 2, 4, 16, Some(0x0011))), Err(BAD));
+        assert_eq!(ok(&fmt_wav(0x0007, 1, 1, 8, None)), Ok(Kind::Wav));
+        assert_eq!(ok(&fmt_wav(0x0055, 1, 1, 0, None)), Err(BAD));
+        // ADPCM: mono or stereo, 4 bits, a block that holds its headers, at most 8 KB.
+        assert_eq!(ok(&fmt_wav(0x0011, 1, 512, 4, None)), Ok(Kind::Wav));
+        assert_eq!(ok(&fmt_wav(0x0011, 2, 1024, 4, None)), Ok(Kind::Wav));
+        assert_eq!(ok(&fmt_wav(0x0002, 1, 256, 4, None)), Ok(Kind::Wav));
+        for (code, channels, align) in [
+            (0x0011, 3, 1024),
+            (0x0011, 4, 1024),
+            (0x0002, 8, 2048),
+            (0x0011, 1, 9_000),
+            (0x0011, 1, 4),
+            (0x0011, 2, 13),
+            (0x0002, 1, 6),
+            (0x0002, 2, 60_000),
+        ] {
+            let f = fmt_wav(code, channels, align, 4, None);
+            assert_eq!(ok(&f), Err(BAD), "{code:#06x} {channels} ch block {align}");
+            // Refused before the decoder could get to it: no panic, no overflow.
+            assert_eq!(crate::ambience_user::make_bed(Bytes::from(f)), Err(BAD));
+        }
+    }
+
+    /// A seek table sorted from the last point to the first makes the reader
+    /// sort it point by point (a long time for 100,000s of points): the table
+    /// never reaches it, nor does any block but STREAMINFO.
+    #[test]
+    fn flac_blocks_but_streaminfo_are_cut_off() {
+        let points = 200_000u64;
+        let table: Vec<u8> = (0..points)
+            .rev()
+            .flat_map(|i| [(i * 4096).to_be_bytes().as_slice(), &(i * 100).to_be_bytes(), &4096u16.to_be_bytes()].concat())
+            .collect();
+        let f = flac_with(3, &table);
+        let (kept, kind) = screen(Bytes::from(f.clone())).unwrap();
+        assert_eq!(kind, Kind::Flac);
+        assert_eq!(&kept[..8], b"fLaC\x80\x00\x00\x22");
+        assert_eq!(kept.len(), 8 + 34 + (FLAC.len() - frames_start(FLAC)));
+        let started = std::time::Instant::now();
+        let bed = crate::ambience_user::make_bed(Bytes::from(f)).unwrap();
+        assert!(bed.len() > 16_000 * 8);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+    }
+
+    /// Where the sample FLAC's frames start (after its last metadata block).
+    fn frames_start(b: &[u8]) -> usize {
+        let mut at = 4;
+        loop {
+            let len = (usize::from(b[at + 1]) << 16) | (usize::from(b[at + 2]) << 8) | usize::from(b[at + 3]);
+            let last = b[at] & 0x80 != 0;
+            at += 4 + len;
+            if last {
+                return at;
+            }
+        }
     }
 
     #[test]
