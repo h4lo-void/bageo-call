@@ -298,6 +298,9 @@ pub struct Active {
     pub notify_lang: Lang,
     /// Answer as the owner's AI assistant instead of as the owner.
     pub assistant: bool,
+    /// Answering or calling back as the owner, say it is an AI when asked
+    /// (settings `persona_stay_owner` off).
+    pub owner_admits_ai: bool,
     pub owner: String,
     /// Other names callers use for the owner (settings `owner_aliases`).
     pub owner_aliases: Vec<String>,
@@ -323,6 +326,7 @@ impl Default for Active {
             lang: Lang::ZhTw,
             notify_lang: Lang::ZhTw,
             assistant: false,
+            owner_admits_ai: false,
             owner: String::new(),
             owner_aliases: Vec::new(),
             country_code: "886".to_string(),

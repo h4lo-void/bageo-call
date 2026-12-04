@@ -102,9 +102,10 @@ Business use has its own rules.
 - The **AI assistant** style says in its first sentence that the caller is
   talking to an AI. It is the default and the recommended style.
 - The **As me** style speaks as you without saying it is an AI, so callers
-  assume they are talking to you.
-- While *Keep them talking* holds a sales or scam caller, neither style admits
-  to being an AI.
+  assume they are talking to you. With *Say it's you even when asked if it's
+  AI* turned off, it says it is an AI when asked in earnest.
+- While *Keep them talking* holds a sales or scam caller, the *AI assistant*
+  still says it is an AI when asked; *As me* does only with that switch off.
 - Laws on bots and AI transparency are spreading, for example California's
   bot-disclosure law for commercial and election contexts and the EU AI Act's
   transparency duties for systems that interact with people.
@@ -125,8 +126,9 @@ AI errands and AI call-backs are outgoing calls a machine makes in your name.
   assistant" when your name is filled in) or **You in person**. The errand
   list tags each call *As assistant* or *As you*.
 - With Your assistant, the AI opens with "Hello, I'm <your name>'s assistant"
-  and says it is an AI assistant when sincerely asked; with You in person, it
-  speaks as you without saying it is an AI. Where the law requires telling
+  and says it is an AI assistant whenever asked; with You in person, it
+  speaks as you and says it is an AI only when asked in earnest with *Say it's
+  you even when asked if it's AI* turned off. Where the law requires telling
   people at the start that a call is automated, check that your setup complies.
 - Either way the AI gives out no personal details beyond the errand and agrees
   to no payment, deposit or transfer.

@@ -1672,6 +1672,10 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
           <div class="help" data-i18n="f_simlang_h"></div>
         </div>
 
+        <div class="card pad" id="stayOwnerField">
+          <label class="sw" style="padding-top:0;padding-bottom:0"><span><b data-i18n="f_stay_owner"></b><small data-i18n="f_stay_owner_h"></small></span><input type="checkbox" data-k="persona_stay_owner" data-t="bool" /></label>
+        </div>
+
         <div class="card pad">
           <div class="field"><label for="f-gemini_live_model" data-i18n="f_model"></label>
             <input type="text" id="f-gemini_live_model" data-k="gemini_live_model" data-t="text" list="modelList" spellcheck="false" placeholder="gemini-3.8-live" /></div>
@@ -6367,6 +6371,9 @@ function syncDynamicSettingsUi() {
   $("abSayField").hidden = !asMe;
   $("abAvoidField").hidden = !asMe;
   $("abAsksField").hidden = asMe;
+  // Shown where calls really speak as the owner (gemini_persona_mode off answers as the assistant outside Traditional Chinese).
+  const asAssistantAnyway = S.gemini_persona_mode === false && ($("f-language").value || S.language) !== "zh-TW";
+  $("stayOwnerField").hidden = !(asMe && !asAssistantAnyway) && $("f-errand_identity").value !== "owner";
   $("statusCount").textContent = String($("f-owner_status_text").value.length);
   $("abExtraCount").textContent = String($("f-about_extra").value.length);
   $("sumOwn").hidden = $("f-summary_provider").value !== "custom";

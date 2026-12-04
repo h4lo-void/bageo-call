@@ -52,7 +52,12 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "guard_assistant",
                 "ai_identity_assistant",
                 "ai_identity_stall",
+                "ai_identity_stall_assistant",
+                "ai_identity_stall_owner",
+                "ai_identity_owner",
                 "assistant_not_human",
+                "kick_open_assistant",
+                "kick_open_assistant_in",
                 "live_persona_stall_head",
                 "live_persona_stall_block",
                 "history_note_stall",
@@ -74,6 +79,9 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "guard_assistant",
                 "ai_identity_assistant",
                 "ai_identity_stall",
+                "ai_identity_stall_assistant",
+                "ai_identity_stall_owner",
+                "ai_identity_owner",
                 "stall_head",
                 "stall_block",
                 "stall_script_en_compact_block",
@@ -85,6 +93,10 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "short_text_not_human",
                 "sys",
                 "errands_ai_disclosure",
+                "errands_ai_disclosure_owner",
+                "appointments_callback_prompt_in",
+                "kick_open_assistant",
+                "kick_open_assistant_in",
                 "contacts_caller_block_self",
                 "contacts_caller_block_assistant",
             ][..],
@@ -250,7 +262,7 @@ fn the_hard_lines_of_every_language_are_locked() {
             }
         }
     }
-    assert_eq!(seen, 26);
+    assert_eq!(seen, 27);
 }
 
 // ---- the download ------------------------------------------------------------------------------

@@ -52,7 +52,7 @@ Details for each:
 - **Other names callers use for you** (on the *About you* card): this works in both answer styles, and with your own prompt too. Call summaries still write *Your name*. Saved as `owner_aliases` (a list).
 - **Language of notifications and summaries**: notifications, call summaries (also in the call list), appointment cards and their results, and messages from the SMS forwarder use this language. Handy abroad: the AI answers in English, your notifications stay in 繁體中文. Switching the console's display language (top right) sets this to the same language.
 - **Languages for each SIM**: each SIM gets a main language and region, plus up to two second languages, each with a region. Local and hidden numbers start in the main language, with the main region's local ways. A number from abroad starts in the second language whose region it comes from, else in its country's language (a Japanese number calling the US SIM still hears Japanese). The AI moves between these languages when the caller clearly speaks one of them in a full sentence; any other language needs two such sentences in a row, or the caller asking for it. Nothing set: the SIM country's language. Needs phone app 1.0 or later, which reports the SIM of each call. Saved as `sim_languages`, e.g. `{"us": "en"}`, or `{"tw": {"lang": "zh-TW", "region": "tw", "more": [{"lang": "en", "region": "us"}]}}` with a region or second languages.
-- **AI calls: call as**: who the AI says it is on the calls it makes from the **Errands** tab ([AI errands](#ai-errands)): **Your assistant** (it calls on your behalf, and admits to being an AI when sincerely asked) or **You in person** (it speaks as you). Saved as `errand_identity` (`assistant` / `owner`; anything else reads as `assistant`).
+- **AI calls: call as**: who the AI says it is on the calls it makes from the **Errands** tab ([AI errands](#ai-errands)): **Your assistant** (it calls on your behalf, and admits to being an AI whenever asked) or **You in person** (it speaks as you). Saved as `errand_identity` (`assistant` / `owner`; anything else reads as `assistant`).
 
 ### How it answers
 
@@ -383,6 +383,7 @@ Every download must be signed by the official bageo-packs release. If the signat
 |---|---|---|
 | Days to keep records | 15 | Calls and their recordings, text messages, AI errands and *To do* items older than this are deleted automatically (1 to 365). A change takes effect at once. Saved as `retention_days`; `CALLS_RETENTION_DAYS` only sets the default. |
 | Receive texts from the phone | On | Off: texts the phone gets are not saved or notified, and the *SMS* tab is hidden. Texts already saved stay, and texts Bageo sends for you (such as booking replies) still go out. Saved as `sms_receive`. |
+| Say it's you even when asked if it's AI | On | Shown when the AI speaks as you. On: asked if it's you or an AI, it says it's you (also with sales or scam callers). Off: asked in earnest, it says it's an AI and carries on as before. *AI assistant* always admits it. Saved as `persona_stay_owner`. |
 | Thinking level | Low | For Live models with "thinking" in their name only: Low, Medium or High. Low answers fastest. Saved as `gemini_thinking_level`. |
 | Model for keeping them talking | `gemini-3.8-live` | The model a call switches to once it is judged sales or scam. Empty = keep the call's own model. |
 | Console password | empty | Once set, the console and the API ask for the password (the browser remembers it). Needed to open the console on your phone or another computer. A new password needs at least 8 characters; after 10 wrong ones in a row, another device waits a minute. Saved as `ui_password`. |
@@ -538,6 +539,7 @@ To pre-fill a fresh install from `.env` or Docker, these set the starting value 
 | `OWNER_NAME` | Your name | *(empty)* |
 | `OWNER_ALIASES` | Other names callers use for you | *(empty; comma separated)* |
 | `ANSWER_STYLE` | Answer style | `assistant` (or `persona` = As me) |
+| `PERSONA_STAY_OWNER` | Say it's you even when asked if it's AI | `true` (`false` = says it's an AI) |
 
 Everything else is changed in the console; the first-run default of every setting is in [`settings_store.rs`](../../crates/agent/src/settings_store.rs).
 

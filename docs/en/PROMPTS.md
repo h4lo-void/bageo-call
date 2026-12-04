@@ -398,9 +398,11 @@ After the call, the summary of the result is also told how places there usually 
 Bageo appends these to every prompt, built-in or your own:
 
 - **Identity and commitments.** *AI assistant*: never claims to be a person or
-  to be you, and says it is an AI when asked. *As me*: speaks as you without
-  claiming to be an AI. While keeping a sales or scam caller talking, neither
-  style admits to being an AI. Either way it makes no commitments for you.
+  to be you, and says it is an AI whenever asked, also while keeping a sales or
+  scam caller talking and on calls it makes. *As me*: speaks as you; asked
+  whether it is an AI, it says it is you, unless *Say it's you even when asked
+  if it's AI* is off: then, asked in earnest, it says it is an AI (stalling
+  too). Either way it makes no commitments for you.
 - **No personal details, no codes.** *As me*: asked for an ID number, date of
   birth, card or account number, verification code, password or address, the
   AI gives none and makes none up; it brushes it off ("I'd rather not do that
@@ -450,7 +452,7 @@ or you) and these fixed rules:
   booking name back as a question as soon as it comes up ("today at 4:30 in the
   afternoon, right?"), and wait for a yes before any thanks or goodbye.
 - Leave a two-sentence message on voicemail.
-- Admit to being an AI when sincerely asked (when calling as your assistant).
+- Admit to being an AI whenever asked (when calling as your assistant).
 
 The AI speaks the task's language and switches if the other side answers in
 another.

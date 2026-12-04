@@ -976,6 +976,8 @@
     "f_er_identity_h": "AI があなたの代わりに電話するときの既定の名乗り方です。依頼ごとに変えることもできます。",
     "er_id_opt_assistant": "アシスタント",
     "er_id_opt_owner": "本人",
+    "f_stay_owner": "AI かと聞かれても本人だと答える",
+    "f_stay_owner_h": "「本人」を選んだときだけ有効です。オフ：本人か AI かと聞かれたら、代わりに電話している AI だと正直に答えます。",
     "ct_tab_all": "すべて",
     "ct_tab_contact": "連絡先",
     "ct_tab_whitelist": "ホワイトリスト",

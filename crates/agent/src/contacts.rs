@@ -4330,6 +4330,7 @@ mod tests {
         let prompt = crate::prompts::build(&crate::prompts::Ctx {
             lang: Lang::ZhTw,
             assistant: false,
+            owner_admits_ai: false,
             owner: "林先生",
             aliases: &[],
             custom: "",
@@ -4364,6 +4365,7 @@ mod tests {
         let prompt = crate::prompts::build(&crate::prompts::Ctx {
             lang: Lang::En,
             assistant: false,
+            owner_admits_ai: false,
             owner: "林先生",
             aliases: &[],
             custom: "",
@@ -4417,6 +4419,7 @@ mod tests {
                 let prompt = crate::prompts::build(&crate::prompts::Ctx {
                     lang,
                     assistant,
+                    owner_admits_ai: false,
                     owner: "Sam",
                     aliases: &[],
                     custom: "",

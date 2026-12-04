@@ -675,7 +675,8 @@ fn has_word(text: &str, word: &str) -> bool {
 /// The caller's turn asks (or says) something about talking to a robot, an AI,
 /// a real person or a recording, in any of the languages Bageo speaks. While
 /// stalling, that gets the call one more check whether it was judged wrongly
-/// (the stalling prompt does not admit to being an AI).
+/// (as the owner with `persona_stay_owner` on, the stalling prompt does not
+/// admit to being an AI).
 pub(crate) fn asks_if_ai(text: &str) -> bool {
     let t = text.to_lowercase();
     AI_ACRONYMS.iter().any(|w| has_word(text, w))
@@ -878,14 +879,38 @@ mod tests {
     fn the_english_stall_prompt_stays_within_the_budget() {
         // As a call has it: the region's rules and its stalling snags.
         let scope = crate::prompts::Scope { region: crate::country_profile::Region::of_code("us"), stall: true, ..Default::default() };
-        let full = crate::prompts::scope_to_region(&crate::prompts::build(&english_stall_ctx()), Lang::En, scope);
-        let persona = crate::prompts::persona_chars(Lang::En, false, "Sam", "");
-        for typology in ["investment_group_scam", "fake_official", "fake_debt_collection", "general_promotion"] {
-            let (slim, found) = slim_stall_prompt(&full, typology);
-            assert_eq!(found, Some(Lang::En));
-            let rest = slim.chars().count() - persona;
-            assert!(rest <= STALL_ADDITION_BUDGET, "{typology}: {rest} besides the persona (was {})", full.chars().count() - persona);
+        // As the owner (setting on, and off: says it is an AI when asked) and as the assistant (always says so).
+        for c in english_stall_ctxs() {
+            let full = crate::prompts::scope_to_region(&crate::prompts::build(&c), Lang::En, scope);
+            let persona = crate::prompts::persona_chars(Lang::En, c.assistant, "Sam", "");
+            for typology in ["investment_group_scam", "fake_official", "fake_debt_collection", "general_promotion"] {
+                let (slim, found) = slim_stall_prompt(&full, typology);
+                assert_eq!(found, Some(Lang::En));
+                let rest = slim.chars().count() - persona;
+                assert!(
+                    rest <= STALL_ADDITION_BUDGET + admits_room(&c),
+                    "assistant={} owner_admits_ai={} {typology}: {rest} besides the persona (was {})",
+                    c.assistant,
+                    c.owner_admits_ai,
+                    full.chars().count() - persona
+                );
+            }
         }
+    }
+
+    /// What the budget allows on top for the owner with `persona_stay_owner` off
+    /// ([crate::prompts::OWNER_ADMITS_GROWTH_MAX]).
+    fn admits_room(c: &crate::prompts::Ctx) -> usize {
+        if !c.assistant && c.owner_admits_ai { crate::prompts::OWNER_ADMITS_GROWTH_MAX } else { 0 }
+    }
+
+    /// [english_stall_ctx] as the owner (setting on and off) and as the assistant.
+    fn english_stall_ctxs() -> [crate::prompts::Ctx<'static>; 3] {
+        [
+            english_stall_ctx(),
+            crate::prompts::Ctx { owner_admits_ai: true, ..english_stall_ctx() },
+            crate::prompts::Ctx { assistant: true, ..english_stall_ctx() },
+        ]
     }
 
     const STALL_ADDITION_BUDGET: usize = 3_100;
@@ -932,6 +957,7 @@ mod tests {
         crate::prompts::Ctx {
             lang: Lang::En,
             assistant: false,
+            owner_admits_ai: false,
             owner: "Sam",
             aliases: &[],
             custom: "",
@@ -951,14 +977,16 @@ mod tests {
     #[test]
     fn the_packs_stall_limit_keeps_the_english_stall_prompt_within_the_budget() {
         let (m_en, _) = bageo_packs::check::STALL_SUM_MAX;
-        let bare = crate::prompts::scope_to_region(&crate::prompts::build(&english_stall_ctx()), Lang::En, Default::default());
-        let persona = crate::prompts::persona_chars(Lang::En, false, "Sam", "");
-        for typology in ["investment_group_scam", "fake_official", "fake_debt_collection", "general_promotion"] {
-            let (slim, _) = slim_stall_prompt(&bare, typology);
-            let rest = slim.chars().count() - persona;
-            let room = STALL_ADDITION_BUDGET - rest - crate::country_profile::stall_overhead(Lang::En);
-            println!("STALL_ROOM {typology} rest={rest} room={room} limit={m_en}");
-            assert!(m_en <= room, "{typology}: the pack lets in {m_en}, the budget has room for {room}");
+        for c in english_stall_ctxs() {
+            let bare = crate::prompts::scope_to_region(&crate::prompts::build(&c), Lang::En, Default::default());
+            let persona = crate::prompts::persona_chars(Lang::En, c.assistant, "Sam", "");
+            for typology in ["investment_group_scam", "fake_official", "fake_debt_collection", "general_promotion"] {
+                let (slim, _) = slim_stall_prompt(&bare, typology);
+                let rest = slim.chars().count() - persona;
+                let room = (STALL_ADDITION_BUDGET + admits_room(&c)).saturating_sub(rest + crate::country_profile::stall_overhead(Lang::En));
+                println!("STALL_ROOM assistant={} owner_admits_ai={} {typology} rest={rest} room={room} limit={m_en}", c.assistant, c.owner_admits_ai);
+                assert!(m_en <= room, "assistant={} owner_admits_ai={} {typology}: the pack lets in {m_en}, the budget has room for {room}", c.assistant, c.owner_admits_ai);
+            }
         }
     }
 
