@@ -57,6 +57,7 @@ mod ended_by;
 mod errand_plan;
 mod errands;
 mod extract;
+mod flac;
 mod fulfill;
 mod gemini_live;
 mod gmail;
@@ -10699,8 +10700,9 @@ async fn whisper_call_wav(
     }
 }
 
-/// Calls longer than this skip the post-call Whisper pass (Gemini dialogue only).
-const WHISPER_MAX_CALL_MS: u64 = 5 * 60 * 1000;
+/// Calls longer than this skip the post-call Whisper pass (Gemini dialogue only);
+/// their record has no `_ai` track, which only this pass reads.
+const WHISPER_MAX_CALL_MS: u64 = calls::AI_TRACK_MAX_MS;
 
 /// How long the translation of the lines in another language may still take
 /// once the notes are saved, the notification sent and the appointments
@@ -10947,7 +10949,7 @@ fn spawn_ai_talk_tg_summary(
                 live_transcript.lock().map(|g| g.clone()).unwrap_or_default().trim(),
             ));
         // A stalled sales / scam call — or any long call — may run up to 6 hours
-        // (its recording keeps the first 30 min): Whisper on that would pin the agent
+        // (all of it recorded): Whisper on that would pin the agent
         // host's CPUs during other calls and time out, and Gemini's own dialogue is the
         // primary record anyway.
         let long_call = duration_ms > WHISPER_MAX_CALL_MS;

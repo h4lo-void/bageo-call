@@ -3569,7 +3569,11 @@ $("btnDlRec").addEventListener("click", () => {
   if (!c) return;
   const tracks = tracksFor(c);
   const tr = tracks.find((x) => x.id === detail.track) || tracks[0];
-  if (tr) saveApiFile(`${apiBase}/audio/${encodeURIComponent(c.id)}${tr.path}?download=1`, wavFileName(c, tr.id));
+  if (!tr) return;
+  const path = `${apiBase}/audio/${encodeURIComponent(c.id)}${tr.path}?download=1`;
+  // In the app a recording is saved a piece at a time: hours of it do not fit in memory at once.
+  if (window.BageoAndroid && typeof window.BageoAndroid.downloadRecording === "function") window.BageoAndroid.downloadRecording(path, wavFileName(c, tr.id));
+  else saveApiFile(path, wavFileName(c, tr.id));
 });
 $("btnDeleteCall").addEventListener("click", async () => {
   const c = detail.call;
