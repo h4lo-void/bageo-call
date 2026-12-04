@@ -48,8 +48,37 @@ pub const BRIDGE_KEY_HEADER: &str = "x-bageo-bridge-key";
 /// Fills `Settings.port` (links in settings answers). Nothing listens on it.
 const NOMINAL_CONSOLE_PORT: u16 = 8787;
 
-/// Largest answer handed back to the app in one piece (backups, recordings).
+/// Largest answer handed back to the app in one piece (backups).
 const MAX_LOCAL_BODY: usize = 512 * 1024 * 1024;
+
+/// Largest piece of a recording handed to the app at once: a call is recorded whole
+/// and may run for hours, and the whole answer is held in memory on its way to the
+/// app. The player asks for the next piece as it plays; a download is fetched a
+/// piece at a time (`StandaloneUi.downloadRecording`).
+pub const LOCAL_AUDIO_SLICE: u64 = 4 * 1024 * 1024;
+
+/// A recording's address (`/calls/api/audio/<id>…`).
+fn is_audio_target(path: &str) -> bool {
+    path.starts_with("/calls/api/audio/")
+}
+
+/// The range a recording request asks for, cut to [`LOCAL_AUDIO_SLICE`] bytes. None
+/// leaves the header as it is (several ranges, or one the agent refuses anyway).
+fn slice_range(value: &str) -> Option<String> {
+    let spec = value.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        return None;
+    }
+    let (a, b) = spec.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    if a.is_empty() {
+        let n: u64 = b.parse().ok()?;
+        return Some(format!("bytes=-{}", n.min(LOCAL_AUDIO_SLICE)));
+    }
+    let s: u64 = a.parse().ok()?;
+    let e = if b.is_empty() { u64::MAX } else { b.parse().ok()? };
+    Some(format!("bytes={s}-{}", e.min(s.saturating_add(LOCAL_AUDIO_SLICE - 1))))
+}
 
 /// Runtime handles captured once the embedded agent has initialized its stores.
 #[derive(Clone)]
@@ -345,35 +374,38 @@ pub async fn dispatch_local(app: Router, ui_token: &str, req: LocalRequest) -> L
     let Ok(uri) = target.parse::<Uri>() else {
         return bad();
     };
-    let mut builder = axum::http::Request::builder().method(method).uri(uri);
-    for (name, value) in &req.headers {
-        let name = name.trim().to_ascii_lowercase();
-        if name.is_empty() || dropped_header(&name) {
-            continue;
-        }
-        if let (Ok(n), Ok(v)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_bytes(value.trim().as_bytes())) {
-            builder = builder.header(n, v);
+    let mut headers: Vec<(String, String)> = req
+        .headers
+        .iter()
+        .map(|(n, v)| (n.trim().to_ascii_lowercase(), v.trim().to_string()))
+        .filter(|(n, _)| !n.is_empty() && !dropped_header(n))
+        .collect();
+    // A recording comes to the app a piece at a time, never all of it in one answer.
+    let audio = is_audio_target(uri.path());
+    if audio {
+        for (n, v) in headers.iter_mut() {
+            if n == "range" {
+                if let Some(cut) = slice_range(v) {
+                    *v = cut;
+                }
+            }
         }
     }
-    builder = builder.header(header::HOST, "localhost");
-    if let Ok(v) = HeaderValue::from_str(ui_token.trim()) {
-        if !v.is_empty() {
-            builder = builder.header("x-calls-token", v);
-        }
-    }
-    if !req.body.is_empty() {
-        builder = builder.header(header::CONTENT_LENGTH, req.body.len());
-    }
-    let Ok(mut request) = builder.body(Body::from(req.body)) else {
+    let asked_range = headers.iter().any(|(n, _)| n == "range");
+    // A recording request has no body; only it may be sent twice.
+    let (body, again_body) = if audio { (req.body.clone(), req.body) } else { (req.body, Vec::new()) };
+    let Some(mut response) = run_local(app.clone(), &method, &uri, &headers, ui_token, body).await else {
         return bad();
     };
-    let this_device = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
-    request.extensions_mut().insert(ConnectInfo(lan::ConnAddrs {
-        peer: this_device,
-        local: Some(this_device),
-    }));
-    let routes: MethodRouter<()> = any_service(app);
-    let response = Handler::call(routes, request, ()).await;
+    if audio && !asked_range && response.status() == StatusCode::OK && longer_than_a_slice(&response) {
+        // Not read: asked again for its first piece only (the player asks for the rest).
+        drop(response);
+        headers.push(("range".into(), format!("bytes=0-{}", LOCAL_AUDIO_SLICE - 1)));
+        let Some(again) = run_local(app, &method, &uri, &headers, ui_token, again_body).await else {
+            return bad();
+        };
+        response = again;
+    }
     let status = response.status().as_u16();
     let headers = response
         .headers()
@@ -387,6 +419,51 @@ pub async fn dispatch_local(app: Router, ui_token: &str, req: LocalRequest) -> L
             LocalResponse::failed()
         }
     }
+}
+
+/// An answer whose body says it is longer than [`LOCAL_AUDIO_SLICE`].
+fn longer_than_a_slice(response: &Response) -> bool {
+    response
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .is_some_and(|n| n > LOCAL_AUDIO_SLICE)
+}
+
+/// One request through the agent's routes as a request from this device itself,
+/// with `ui_token` (the console password, or empty) attached. None: not a valid request.
+async fn run_local(
+    app: Router,
+    method: &Method,
+    uri: &Uri,
+    headers: &[(String, String)],
+    ui_token: &str,
+    body: Vec<u8>,
+) -> Option<Response> {
+    let mut builder = axum::http::Request::builder().method(method.clone()).uri(uri.clone());
+    for (name, value) in headers {
+        if let (Ok(n), Ok(v)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_bytes(value.as_bytes())) {
+            builder = builder.header(n, v);
+        }
+    }
+    builder = builder.header(header::HOST, "localhost");
+    if let Ok(v) = HeaderValue::from_str(ui_token.trim()) {
+        if !v.is_empty() {
+            builder = builder.header("x-calls-token", v);
+        }
+    }
+    if !body.is_empty() {
+        builder = builder.header(header::CONTENT_LENGTH, body.len());
+    }
+    let mut request = builder.body(Body::from(body)).ok()?;
+    let this_device = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+    request.extensions_mut().insert(ConnectInfo(lan::ConnAddrs {
+        peer: this_device,
+        local: Some(this_device),
+    }));
+    let routes: MethodRouter<()> = any_service(app);
+    Some(Handler::call(routes, request, ()).await)
 }
 
 /// The routes on [`LOCAL_BRIDGE_PORT`]: only the phone WebSocket (`/` and `/ws`),
@@ -917,6 +994,108 @@ mod tests {
 
     fn body_json(r: &LocalResponse) -> Value {
         serde_json::from_slice(&r.body).unwrap_or(Value::Null)
+    }
+
+    /// A FLAC recording of `samples` (noise: it packs badly) saved as the record `id`.
+    async fn flac_record(state: &AppState, id: &str, samples: usize) -> Vec<u8> {
+        let mut seed = 0x1234_5678_9abc_def1u64 ^ samples as u64;
+        let mut w = crate::flac::Writer::new(std::io::Cursor::new(Vec::new()), 16_000, samples as u64).unwrap();
+        let mut pcm = Vec::with_capacity(samples * 2);
+        for _ in 0..samples {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            pcm.extend_from_slice(&((seed >> 40) as i16).to_le_bytes());
+        }
+        w.push_s16le(&pcm).unwrap();
+        let file = w.finish().unwrap().into_inner();
+        let day = "2026-01-02";
+        std::fs::create_dir_all(state.calls.root().join(day)).unwrap();
+        std::fs::write(state.calls.root().join(day).join(format!("{id}.flac")), &file).unwrap();
+        let rec: crate::calls::CallRecord = serde_json::from_value(json!({
+            "id": id, "started_at": "2026-01-02T03:04:05Z", "ended_at": "2026-01-02T05:04:05Z",
+            "serial": "pixel-test-1", "caller_id": "+15555550100", "duration_ms": 1000, "status": "ended",
+            "audio_path": format!("{day}/{id}.flac"), "tts_audio_path": null, "remote_audio_path": null,
+            "uplink_bytes": 0, "tts_bytes": 0, "sample_rate": 16000, "events": []
+        }))
+        .unwrap();
+        assert_eq!(state.calls.merge_records(vec![rec]).await, 1);
+        file
+    }
+
+    async fn get_audio(app: &Router, tok: &str, target: &str, range: Option<&str>) -> LocalResponse {
+        let headers: Vec<(&str, &str)> = range.map(|r| vec![("range", r)]).unwrap_or_default();
+        dispatch_local(app.clone(), tok, req("GET", target, &headers, b"")).await
+    }
+
+    #[tokio::test]
+    async fn a_long_recording_comes_to_the_app_a_piece_at_a_time() {        let (app, state, root) = full_app("emb-rec", "");
+        let tok = token(&state);
+        let slice = LOCAL_AUDIO_SLICE as usize;
+        // About 150 s of noise: a recording past one piece.
+        let file = flac_record(&state, "long-1", 16_000 * 150).await;
+        let len = file.len();
+        assert!(len > slice + 1000, "{len}");
+        // The player's first ask (no range, or from the start) gets the first piece only.
+        for range in [None, Some("bytes=0-")] {
+            let r = get_audio(&app, &tok, "/calls/api/audio/long-1/listen", range).await;
+            assert_eq!(r.status, 206, "{range:?}");
+            assert_eq!(r.header("content-range"), Some(format!("bytes 0-{}/{len}", slice - 1).as_str()));
+            assert_eq!(r.body, file[..slice], "{range:?}");
+        }
+        // A seek gets one piece from there; near the end, what is left.
+        let r = get_audio(&app, &tok, "/calls/api/audio/long-1/listen", Some("bytes=1000-")).await;
+        assert_eq!((r.status, r.body.len()), (206, slice));
+        assert_eq!(r.body, file[1000..1000 + slice]);
+        let r = get_audio(&app, &tok, "/calls/api/audio/long-1/listen", Some(&format!("bytes={}-{}", len - 100, len + 5))).await;
+        assert_eq!(r.body, file[len - 100..]);
+        let r = get_audio(&app, &tok, "/calls/api/audio/long-1/listen", Some("bytes=-99999999")).await;
+        assert_eq!((r.status, r.body.len()), (206, slice));
+        assert_eq!(r.body, file[len - slice..]);
+        // A download, as the app fetches it: piece after piece, joined into the WAV.
+        let mut wav = Vec::new();
+        let mut total = None;
+        while total.is_none_or(|t| wav.len() < t) {
+            let range = format!("bytes={}-{}", wav.len(), wav.len() + slice - 1);
+            let r = get_audio(&app, &tok, "/calls/api/audio/long-1?download=1", Some(&range)).await;
+            assert_eq!(r.status, 206);
+            assert!(r.body.len() <= slice);
+            assert_eq!(r.header("content-type"), Some("audio/wav"));
+            let cr = r.header("content-range").unwrap().to_string();
+            total = Some(cr.rsplit('/').next().unwrap().parse::<usize>().unwrap());
+            wav.extend_from_slice(&r.body);
+        }
+        let (pcm, sr, ch) = crate::calls::parse_wav_pcm(&wav).unwrap();
+        assert_eq!((sr, ch), (16_000, 1));
+        assert_eq!(pcm, crate::flac::decode(&file).unwrap().0);
+        // The download asked whole is cut to its first piece too, never held whole.
+        let r = get_audio(&app, &tok, "/calls/api/audio/long-1?download=1", None).await;
+        assert_eq!((r.status, r.body.len()), (206, slice));
+        assert_eq!(r.body, wav[..slice]);
+
+        // A short recording comes as before: whole, or the range asked.
+        let short = flac_record(&state, "short-1", 16_000 * 2).await;
+        let r = get_audio(&app, &tok, "/calls/api/audio/short-1/listen", None).await;
+        assert_eq!((r.status, &r.body), (200, &short));
+        let r = get_audio(&app, &tok, "/calls/api/audio/short-1/listen", Some("bytes=0-1")).await;
+        assert_eq!((r.status, &r.body[..]), (206, &b"fL"[..]));
+        let r = get_audio(&app, &tok, "/calls/api/audio/short-1?download=1", None).await;
+        assert_eq!(r.status, 200);
+        assert_eq!(crate::calls::parse_wav_pcm(&r.body).unwrap().0, crate::flac::decode(&short).unwrap().0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_recording_range_is_cut_to_one_piece() {
+        let m = LOCAL_AUDIO_SLICE;
+        assert_eq!(slice_range("bytes=0-").unwrap(), format!("bytes=0-{}", m - 1));
+        assert_eq!(slice_range("bytes=10-20").unwrap(), "bytes=10-20");
+        assert_eq!(slice_range(&format!("bytes=5-{}", 10 * m)).unwrap(), format!("bytes=5-{}", m + 4));
+        assert_eq!(slice_range("bytes=-500").unwrap(), "bytes=-500");
+        assert_eq!(slice_range(&format!("bytes=-{}", 3 * m)).unwrap(), format!("bytes=-{m}"));
+        assert_eq!(slice_range("bytes=0-1,5-9"), None);
+        assert_eq!(slice_range("items=0-1"), None);
+        assert!(is_audio_target("/calls/api/audio/x/listen") && !is_audio_target("/calls/api/backup/download/t"));
     }
 
     #[tokio::test]

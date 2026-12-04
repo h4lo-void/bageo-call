@@ -1003,6 +1003,27 @@ class StandaloneUi(private val activity: Activity) {
         }
 
         /**
+         * A call recording: fetched a piece at a time into a cache file (a call of hours
+         * would not fit in memory at once), then offered under [filename], the name the
+         * page gives it.
+         */
+        @JavascriptInterface
+        fun downloadRecording(url: String, filename: String) {
+            val name = filename.trim().ifEmpty { "bageo-recording.wav" }.replace('/', '_')
+            val target = resolveLocalUrl(url)
+            if (target == null) {
+                activity.runOnUiThread { Toast.makeText(activity, R.string.sa_save_fail, Toast.LENGTH_SHORT).show() }
+                return
+            }
+            try {
+                httpExecutor.execute { stageDownload(target, name, keepName = true) }
+            } catch (e: Exception) {
+                Log.w(TAG, "download not queued: ${e.message}")
+                activity.runOnUiThread { Toast.makeText(activity, R.string.sa_save_fail, Toast.LENGTH_SHORT).show() }
+            }
+        }
+
+        /**
          * Pick a backup file with the system picker and send it to the agent from here (no
          * base64 copy through the page). [headersJson]: the page's headers (its password).
          * The answer comes as `window.__bageoBackupPicked({status, body} | {error})`.
@@ -1170,22 +1191,26 @@ class StandaloneUi(private val activity: Activity) {
         }
     }
 
-    /** Fetch [target] into a cache file now (background thread), then ask where to save it. */
-    private fun stageDownload(target: String, fallbackName: String) {
+    /**
+     * Fetch [target] into a cache file now (background thread), then ask where to save it.
+     * [keepName]: offer it as [fallbackName] even when the agent names it.
+     */
+    private fun stageDownload(target: String, fallbackName: String, keepName: Boolean = false) {
         var staged: File? = null
         var name = fallbackName
         var mime = "application/octet-stream"
         try {
-            val res = EmbeddedAgent.http("GET", target)
+            val dir = File(activity.cacheDir, "exports").apply { mkdirs() }
+            val file = File.createTempFile("dl-", ".tmp", dir)
+            staged = file
+            val res = fetchInPieces(target, file)
             if (res != null && res.ok) {
-                name = attachmentName(res.header("content-disposition")) ?: fallbackName
+                if (!keepName) name = attachmentName(res.header("content-disposition")) ?: fallbackName
                 mime = res.header("content-type")?.substringBefore(';')?.trim()?.ifEmpty { null } ?: mime
-                val dir = File(activity.cacheDir, "exports").apply { mkdirs() }
-                val file = File.createTempFile("dl-", ".tmp", dir)
-                staged = file
-                file.writeBytes(res.body)
             } else {
                 Log.w(TAG, "download answered ${res?.status}")
+                file.delete()
+                staged = null
             }
         } catch (e: Exception) {
             Log.w(TAG, "download failed: ${e.message}")
@@ -1201,6 +1226,37 @@ class StandaloneUi(private val activity: Activity) {
             } else {
                 launchCreateDocument(PendingExport(file, null, name, mime))
             }
+        }
+    }
+
+    /**
+     * [target] into [file]: a piece of [PIECE_BYTES] at a time while the agent answers in
+     * pieces (206, recordings), or whole when it answers whole (200). The first answer
+     * (its status and headers), or null when no piece came or the pieces did not join up.
+     */
+    private fun fetchInPieces(target: String, file: File): EmbeddedAgent.HttpResult? {
+        return file.outputStream().use { out ->
+            var first: EmbeddedAgent.HttpResult? = null
+            var from = 0L
+            var total = Long.MAX_VALUE
+            while (from < total) {
+                val res = EmbeddedAgent.http("GET", target, mapOf("Range" to "bytes=$from-${from + PIECE_BYTES - 1}"))
+                    ?: return null
+                if (first == null) first = res
+                if (res.status != 206) {
+                    if (from != 0L) return null
+                    if (res.ok) out.write(res.body)
+                    return res
+                }
+                val m = CONTENT_RANGE_RE.find(res.header("content-range").orEmpty()) ?: return null
+                val start = m.groupValues[1].toLong()
+                val end = m.groupValues[2].toLong()
+                if (start != from || end < start || res.body.size.toLong() != end - start + 1) return null
+                out.write(res.body)
+                total = m.groupValues[3].toLong()
+                from = end + 1
+            }
+            first
         }
     }
 
@@ -1570,6 +1626,10 @@ class StandaloneUi(private val activity: Activity) {
         private val CHARSET_RE = Regex("charset=([^;]+)", RegexOption.IGNORE_CASE)
         private val STAR_NAME_RE = Regex("filename\\*\\s*=\\s*UTF-8''([^;]+)", RegexOption.IGNORE_CASE)
         private val PLAIN_NAME_RE = Regex("filename\\s*=\\s*\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
+        private val CONTENT_RANGE_RE = Regex("bytes\\s+(\\d+)-(\\d+)/(\\d+)", RegexOption.IGNORE_CASE)
+
+        /** A download's piece (the agent's own limit, embedded.rs LOCAL_AUDIO_SLICE). */
+        private const val PIECE_BYTES = 4L * 1024 * 1024
 
         /** The agent's largest backup import (backup.rs IMPORT_MAX_BYTES). */
         private const val IMPORT_MAX_BYTES = 200L * 1024 * 1024

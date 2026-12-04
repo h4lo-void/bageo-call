@@ -127,11 +127,11 @@ network can reach the console.
 |---|---|
 | `GET /calls/api/list` | Call records, newest first. Filter with the query parameters listed below the table. Answer: `{ok, calls, total, limit, offset, tasks_by_call, contacts_by_number}`. |
 | `GET /calls/api/call/{id}` | One call: `{ok, call, notes, contact, calendar_link, calendar_links, scam_names}`. The fields are explained below the table. |
-| `DELETE /calls/api/call/{id}` | Deletes a finished call record, its WAV files, `_notes.json` and associated tasks: `{ok, id, tasks_deleted}`. HTTP 409 `call_in_progress` if the call is still ringing or active. |
-| `POST /calls/api/calls/clear` | Deletes all finished call records, their WAV files, `_notes.json` and associated tasks while keeping any call in progress: `{ok, deleted, tasks_deleted}`. |
+| `DELETE /calls/api/call/{id}` | Deletes a finished call record, its recordings, `_notes.json` and associated tasks: `{ok, id, tasks_deleted}`. HTTP 409 `call_in_progress` if the call is still ringing or active. |
+| `POST /calls/api/calls/clear` | Deletes all finished call records, their recordings, `_notes.json` and associated tasks while keeping any call in progress: `{ok, deleted, tasks_deleted}`. |
 | `POST /calls/api/call/{id}/scam-feedback` | Your mark for a call: JSON `{"verdict": "scam" \| "sales" \| "safe"}`, optionally with a built-in `typology`. Answer `{ok, call, number}`; HTTP 400 `invalid_verdict` / `invalid_typology`. |
 | `GET /calls/api/call/{id}/event.ics` | The calendar suggestion as an iCalendar file; HTTP 404 `no_calendar` when the call has none. Opens with the console password or with `?k=<key>`. |
-| `GET /calls/api/audio/{id}/listen` | The call as you would have heard it (caller and AI mixed), WAV, with range requests for seeking (`?download=1` adds `Content-Disposition: attachment`). |
+| `GET /calls/api/audio/{id}/listen` | The call as you would have heard it (caller and AI mixed), with range requests for seeking. Calls recorded since streamed recording are FLAC (`audio/flac`, lossless), older ones WAV. `?download=1` always gives a WAV file and adds `Content-Disposition: attachment`; the same goes for `/remote`, `/tts` and the record's own file (`/calls/api/audio/{id}`). |
 | `GET /calls/api/audio/{id}/remote` · `/tts` · `/vm` · `/audio/{id}` | Caller only · AI only · the voicemail of the older menu mode · the raw mixed recording. HTTP 404 `no_audio` when that file does not exist. |
 | `GET /calls/api/live` | Calls in progress and the phones connected: `{ok, count, calls, control_idle_clients, control_idle_serials, normal_mode_serials}`. `normal_mode_serials` are connected phones switched to a normal phone; the page does not count them as ready. |
 | `GET /calls/api/stats` | `{ok, stats: {total, today, voicemails, blocked}}`. |

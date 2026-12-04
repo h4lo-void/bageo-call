@@ -456,7 +456,7 @@
     "f_stall": "Anrufer hinhalten",
     "f_stall_h": "Die KI tut interessiert und fragt nach jedem Detail, um ihre Zeit zu verschwenden. Sie gibt nichts preis und sagt nichts zu. Aus: Sie lehnt ab und legt auf.",
     "f_stall_max": "Längster Anruf dieser Art",
-    "f_stall_max_h": "3 bis 360 (6 Stunden). Längere Anrufe verbrauchen mehr von deinem Gemini-Kontingent, und aufgenommen werden nur die ersten 30 Minuten.",
+    "f_stall_max_h": "3 bis 360 (6 Stunden). Längere Anrufe verbrauchen mehr von deinem Gemini-Kontingent.",
     "f_stall_model": "Modell zum Hinhalten",
     "f_stall_model_h": "Leer = dasselbe Modell wie bei normalen Anrufen.",
     "g_prompt_d": "Ein paar kurze Antworten, und die KI klingt mehr wie du. Alles ist freiwillig.",
