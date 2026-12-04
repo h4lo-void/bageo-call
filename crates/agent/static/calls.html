@@ -367,6 +367,17 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 /* A line said in another language: its translation under it, in the bubble */
 .msg .bub .tr{display:block;margin-top:4px;font-size:.85em;color:var(--muted)}
 .msg .bub .unheard{color:var(--muted)}
+/* Following the recording: the conversation scrolls by itself, the line being said is marked, a line plays from where it starts */
+.chat-wrap{position:relative}
+.chat.timed{max-height:min(62vh,640px);overflow-y:auto;overscroll-behavior:contain;padding:2px 4px 14px}
+.msg.seek .bub{cursor:pointer}
+.msg.seek:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:12px}
+.msg.now .bub{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent)}
+.msg .who2 .at{font-variant-numeric:tabular-nums}
+.msg .line-play{display:inline-grid;place-items:center;inline-size:26px;block-size:26px;margin-inline-start:6px;padding:0;border:1px solid var(--line-strong);border-radius:50%;background:var(--surface);color:var(--accent);font-size:.62rem;line-height:1;cursor:pointer;vertical-align:middle}
+.msg .line-play:hover{background:var(--accent-soft)}
+.msg .line-play:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.follow-now{position:absolute;inset-block-end:10px;inset-inline:0;margin-inline:auto;width:max-content;box-shadow:0 2px 8px rgba(24,25,28,.18)}
 .msg .bub,.msg .bub .tr,#view-sms .b .bub,#view-sms .th .name,#view-sms .th .prev span,#view-sms .convo-head .who,.call .who,.call .gist,.d-head h2,.ct-row .who,.ct-row .gist,.sum .plain,.er-sum,.er-task,.er-head .who{unicode-bidi:plaintext}
 .d-sec>h3.h3row{display:flex;align-items:center;gap:8px;justify-content:space-between}
 .h3row .btn{text-transform:none;letter-spacing:0;margin-block:-4px;margin-inline:auto 0}
@@ -1006,7 +1017,10 @@ html[data-embed="android"] .brand .word{display:none}
           </div>
           <div class="d-sec" id="dDlgSec" hidden>
             <h3 class="h3row"><span data-i18n="d_dialogue"></span><button type="button" class="btn sm" id="btnCopyDlg" data-i18n="d_copy_dlg"></button></h3>
-            <div class="chat" id="dDialogue"></div>
+            <div class="chat-wrap">
+              <div class="chat" id="dDialogue"></div>
+              <button type="button" class="btn sm follow-now" id="btnFollowNow" data-i18n="d_follow_now" hidden></button>
+            </div>
           </div>
           <div class="d-sec" id="dEndSec" hidden>
             <h3 data-i18n="d_ended"></h3>
@@ -3209,6 +3223,7 @@ function closeDetail() {
   detail.notes = undefined;
   detail.audioFor = "";
   detail.track = "";
+  follow.id = "";
   $("detail").hidden = true;
   $("callsGrid").classList.remove("has-detail");
   document.body.classList.remove("detail-open");
@@ -3230,6 +3245,8 @@ function setTrack(id, autoplay) {
   const tr = tracksFor(c).find((x) => x.id === id);
   const audio = $("dAudio");
   detail.track = tr ? tr.id : "";
+  follow.armed = false;
+  follow.pending = null;
   document.querySelectorAll("#dTracks button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tr === detail.track)));
   $("dTrackHint").textContent = tr ? t("tr_" + tr.id + "_h") : "";
   detail.audioFor = c.id + "|" + detail.track;
@@ -3298,14 +3315,17 @@ const DIALOGUE_LABELS = {
 // word joiner (U+2060), and `unheard` (the record's dialogue_unheard) has the
 // words it did not get to say, one for each such line in order: the bubble
 // shows them greyed after the words heard (`rest`). Copied text leaves them out.
+// `starts` (the record's dialogue_starts_ms): where each line starts in the
+// recording; a bubble starts at its earliest line's (`at`, null when none).
 const CUT_TAG = "\u2060";
-function dialogueTurns(text, trs, unheard) {
+function dialogueTurns(text, trs, unheard, starts) {
   const out = [];
   let ended = true;
   let k = 0;
   const lines = String(text || "").split("\n");
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
+    const at = Array.isArray(starts) && Number.isFinite(starts[i]) ? starts[i] : null;
     const cut = raw.trim().endsWith(CUT_TAG);
     const rest = cut && Array.isArray(unheard) && typeof unheard[k] === "string" ? unheard[k] : "";
     if (cut) k++;
@@ -3323,7 +3343,8 @@ function dialogueTurns(text, trs, unheard) {
       last.text += glue + body;
       if (tr) last.tr = last.tr ? last.tr + (CJK.test(last.tr.slice(-1)) || CJK.test(tr[0]) ? "" : " ") + tr : tr;
       if (rest) last.rest = rest;
-    } else out.push({ who, text: body, tr, rest });
+      if (at != null && (last.at == null || at < last.at)) last.at = at;
+    } else out.push({ who, text: body, tr, rest, at });
     ended = cut || /[。？！?!…⋯.]$/.test(body);
   }
   return out;
@@ -3343,6 +3364,125 @@ function dialogueText(turns, withTr) {
     return withTr && x.tr ? line + "\n" + (wide ? "（" + x.tr + "）" : "(" + x.tr + ")") : line;
   }).join("\n");
 }
+
+// Following the recording: while it plays, the bubble being said is marked and
+// kept in view, until the owner scrolls the conversation ("Back to current
+// line" brings it back). A click, tap or Enter on a bubble moves the player to
+// where it starts (playing on if it was playing, else waiting there); its ▶
+// button moves there and plays. The whole call, the caller and the AI tracks
+// share one timeline.
+// `armed`: the owner moved the player, so a line is marked at 0:00 too;
+// `pending`: where it goes once the recording has loaded.
+const follow = { id: "", on: true, cur: -1, rows: [], armed: false, pending: null };
+const FOLLOW_TRACKS = ["listen", "remote", "tts"];
+function clockAt(ms) {
+  const s = Math.floor(ms / 1000);
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return hh ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+}
+// A bubble with a start: shows it after the speaker with a ▶ button, and
+// moves the player there.
+function followRow(el, turn) {
+  if (turn.at == null) return el;
+  el.classList.add("seek");
+  el.tabIndex = 0;
+  el.title = t("d_line_seek");
+  el.dataset.at = String(turn.at);
+  const label = t("d_line_play");
+  el.querySelector(".who2").append(
+    " · ",
+    h("bdi", { class: "at", dir: "ltr", text: clockAt(turn.at) }),
+    h("button", { type: "button", class: "line-play", title: label, attr: { "aria-label": label } }, h("span", { "aria-hidden": "true", text: "\u25b6\ufe0e" })));
+  follow.rows.push({ el, at: turn.at });
+  return el;
+}
+// Mark the bubble being said (the last to start by now; none before the
+// player was started or moved, or on the voicemail track) and, when it
+// changed and the conversation follows, scroll it into view.
+function followTick(scroll) {
+  const audio = $("dAudio");
+  const rows = follow.rows;
+  let cur = -1;
+  if (rows.length && FOLLOW_TRACKS.includes(detail.track) && (follow.armed || audio.currentTime > 0 || !audio.paused)) {
+    const ms = follow.pending != null ? follow.pending : audio.currentTime * 1000;
+    for (let i = 0; i < rows.length; i++) if (rows[i].at <= ms && (cur < 0 || rows[i].at >= rows[cur].at)) cur = i;
+  }
+  rows.forEach((r, i) => {
+    r.el.classList.toggle("now", i === cur);
+    if (i === cur) r.el.setAttribute("aria-current", "true");
+    else r.el.removeAttribute("aria-current");
+  });
+  const moved = cur !== follow.cur;
+  follow.cur = cur;
+  if (scroll && moved && cur >= 0 && follow.on) followScroll(rows[cur].el);
+  $("btnFollowNow").hidden = follow.on || cur < 0;
+}
+// Scroll the conversation (not the page) so `el` sits a third of the way down.
+function followScroll(el) {
+  const box = $("dDialogue");
+  if (box.scrollHeight <= box.clientHeight) return;
+  const b = box.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  const top = box.scrollTop + r.top - b.top - Math.max(0, (b.height - r.height) / 3);
+  box.scrollTo({ top: Math.max(0, top), behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+}
+function followStop() {
+  const box = $("dDialogue");
+  if (!follow.rows.length || !follow.on || box.scrollHeight <= box.clientHeight) return;
+  follow.on = false;
+  followTick(false);
+}
+// Move the player to `at` (ms); `play`: and play from there.
+function followSeek(at, play) {
+  const audio = $("dAudio");
+  if (!FOLLOW_TRACKS.includes(detail.track)) setTrack("listen", false);
+  follow.on = true;
+  follow.armed = true;
+  const sec = Math.max(0, at / 1000);
+  if (audio.readyState >= 1) {
+    follow.pending = null;
+    audio.currentTime = sec;
+  } else {
+    // Not loaded yet (the player loads nothing until asked): load, then go there.
+    follow.pending = at;
+    audio.addEventListener("loadedmetadata", () => { audio.currentTime = sec; follow.pending = null; }, { once: true });
+    if (!play) {
+      audio.preload = "metadata";
+      audio.load();
+    }
+  }
+  if (play) audio.play().catch(() => {});
+  followTick(true);
+}
+$("dAudio").addEventListener("timeupdate", () => followTick(true));
+$("dAudio").addEventListener("seeked", () => followTick(true));
+for (const ev of ["wheel", "touchmove"]) $("dDialogue").addEventListener(ev, followStop, { passive: true });
+// Its scroll bar.
+$("dDialogue").addEventListener("pointerdown", (e) => { if (e.target === e.currentTarget) followStop(); });
+$("dDialogue").addEventListener("keydown", (e) => {
+  // The ▶ button answers Enter and Space itself (a click).
+  if (e.target.closest(".line-play")) return;
+  const row = e.target.closest(".msg.seek");
+  if (row && (e.key === "Enter" || e.key === " ")) {
+    e.preventDefault();
+    followSeek(Number(row.dataset.at), false);
+  } else if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) followStop();
+});
+$("dDialogue").addEventListener("click", (e) => {
+  const row = e.target.closest(".msg.seek");
+  if (!row) return;
+  if (e.target.closest(".line-play")) followSeek(Number(row.dataset.at), true);
+  // Selecting words to copy moves nothing.
+  else if (!String(getSelection() || "")) followSeek(Number(row.dataset.at), false);
+});
+$("btnFollowNow").addEventListener("click", () => {
+  follow.on = true;
+  $("btnFollowNow").hidden = true;
+  const r = follow.rows[follow.cur];
+  if (r) followScroll(r.el);
+});
 
 // Called again whenever the record, its notes or the language change; the
 // player is only reloaded when the call or the chosen track changed.
@@ -3417,20 +3557,27 @@ function renderDetail() {
   else $("dTrackHint").textContent = want ? t("tr_" + want + "_h") : "";
 
   // Conversation; a line said in another language has its translation under it.
-  const turns = dialogueTurns(n && n.dialogue, n && n.dialogue_translations, n && n.dialogue_unheard);
+  const turns = dialogueTurns(n && n.dialogue, n && n.dialogue_translations, n && n.dialogue_unheard, n && n.dialogue_starts_ms);
   $("dDlgSec").hidden = !turns.length;
   $("dTrSw").hidden = !turns.some((x) => x.tr);
   $("dTrToggle").checked = showTr;
+  const sameCall = follow.id === c.id;
+  if (!sameCall) Object.assign(follow, { id: c.id, on: true, cur: -1, armed: false, pending: null });
+  follow.rows = [];
+  const kept = sameCall ? $("dDialogue").scrollTop : 0;
   const chat = clear($("dDialogue"));
   for (const turn of turns) {
     const cls = turn.who === "ai" ? " ai" : turn.who === "carrier" ? " sys" : "";
     const [said, unsaid] = bubbleWords(turn);
-    chat.append(h("div", { class: "msg" + cls },
+    chat.append(followRow(h("div", { class: "msg" + cls },
       h("span", { class: "who2", text: t("who_" + turn.who) }),
       h("div", { class: "bub", text: said },
         unsaid,
-        turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)));
+        turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)), turn));
   }
+  chat.classList.toggle("timed", follow.rows.length > 0);
+  chat.scrollTop = kept;
+  followTick(false);
 
   // How it ended: who hung up, then what happened on the call, labelled apart so
   // the one is not read as the cause of the other. Older records: the text only.

@@ -654,6 +654,41 @@ fn spooled_tracks_hold_what_the_memory_tracks_held() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Line starts are read off the whole call's track, spooled part included, not
+/// off the last seconds memory still holds.
+#[test]
+fn line_starts_count_the_whole_spooled_track() {
+    let dir = temp_root("said");
+    fs::create_dir_all(&dir).unwrap();
+    let mut call = test_call();
+    call.serial = format!("calls-said-spool-{}", Uuid::new_v4().simple());
+    call.mix_bytes_cap = 16_000 * 2 * 60 * 60;
+    call.spool = Some(Spool { dir: dir.clone(), root: dir.clone(), bytes: 0, checked: None, off: false });
+    call.remote_mix = Track::spooled(dir.join("remote.pcm"));
+    call.tts_mix = Track::spooled(dir.join("tts.pcm"));
+    let words = Some(std::sync::Arc::new(std::sync::Mutex::new(String::new())));
+    let buf = words.as_ref().unwrap();
+    // 40 s of the caller, then 2 s of the AI at 41 s.
+    let mut now = 0;
+    for _ in 0..2_000 {
+        now += 640;
+        call.write_uplink_at(&tone_s16le(3000, 320), now);
+    }
+    assert!(call.remote_mix.flushed >= 30 * 32_000 && call.remote_mix.buf.len() < 10 * 32_000, "spooled");
+    crate::said_at::caller_voice(&call.serial, &words, 400);
+    crate::said_at::piece(buf, true, "Hola, ¿quién habla?", true);
+    now += 32_000;
+    call.write_tts_at(&tone_s16le(8000, 32_000), now + 64_000);
+    let id = crate::said_at::ai_reply(&call.serial, &words);
+    crate::said_at::piece(buf, false, "Buenas tardes.", false);
+    call.ai_reply_started(id, 0);
+    let raw = "對方：Hola, ¿quién habla?\n接聽：Buenas tardes.";
+    let starts = crate::said_at::take(buf).line_starts(raw, 2);
+    assert_eq!(starts, vec![Some(40_000 - 400), Some(crate::said_at::ms_at(16_000, call.last_tts_at as u64))]);
+    assert!(starts[1].unwrap() >= 41_000, "{starts:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_failed_spool_write_stops_the_recording_and_keeps_what_came_before() {
     let dir = temp_root("fail");
