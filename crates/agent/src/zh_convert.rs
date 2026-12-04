@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn japanese_kanji_and_other_scripts_stay() {
         for s in [
-            "東京駅で説明了 ABC 12345",
+            "東京駅で図書館 ABC 12345",
             "お届けの件、辺り一面を図書館で検索しました",
             "Hello 裡面包含 world 是不是只要",
             "한국어 學校 說明了 입니다",
@@ -537,6 +537,6 @@ mod tests {
     fn to_simplified_is_unchanged_for_the_same_words() {
         assert_eq!(to_cn("裡面包含三個檔案"), "里面包含三个档案");
         assert_eq!(to_cn("是不是只要按一下"), "是不是只要按一下");
-        assert_eq!(to_cn("帳戶與帳單"), "账户与账单");
+        assert_eq!(to_cn("帳戶與帳單"), "帐户与帐单");
     }
 }

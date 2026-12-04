@@ -246,12 +246,12 @@ mod tests {
     }
 
     fn long_with(key: &[&str], said: &str) -> String {
-        let mut d = filler(300, "對方：", said);
+        let mut d = filler(1000, "對方：", said);
         for k in key {
             d.push('\n');
             d.push_str(k);
             d.push('\n');
-            d.push_str(&filler(150, "接聽：", said));
+            d.push_str(&filler(500, "接聽：", said));
         }
         d.push('\n');
         d.push_str("對方：再見");
