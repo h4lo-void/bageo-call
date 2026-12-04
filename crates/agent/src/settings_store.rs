@@ -176,8 +176,8 @@ pub struct RuntimeSettings {
     #[serde(default = "default_true")]
     pub scam_review_without_keywords: bool,
     /// Cap of a persona-mode call judged sales / scam (the stall cap), minutes
-    /// (clamped 3–360; the recording keeps the first 30). Normal calls have their
-    /// own cap, `persona_normal_max_min`.
+    /// (clamped 3–360; recorded whole). Normal calls have their own cap,
+    /// `persona_normal_max_min`.
     #[serde(default = "default_stall_max_min")]
     pub persona_stall_max_min: u32,
     /// Cap of a normal persona-mode call, minutes (clamped 3–30). Normal calls
@@ -503,8 +503,8 @@ pub const STALL_MAX_MIN_DEFAULT: u32 = 30;
 pub const NORMAL_MAX_MIN_DEFAULT: u32 = 5;
 /// Floor of both talk caps, minutes.
 const TALK_MAX_MIN_FLOOR: u32 = 3;
-/// Ceiling of the stall cap: six hours. Past [`crate::calls::RECORDING_MAX_SECS`]
-/// the call goes on but the recording does not (the transcript keeps the whole call).
+/// Ceiling of the stall cap: six hours, recorded whole (within
+/// [`crate::calls::RECORDING_MAX_SECS`]).
 const STALL_MAX_MIN_CEIL: u32 = 360;
 /// Ceiling of the normal-call cap.
 const NORMAL_MAX_MIN_CEIL: u32 = 30;
