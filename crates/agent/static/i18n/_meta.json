@@ -190,6 +190,28 @@
     "who": "the owner",
     "placeholders": []
   },
+  "amb_del": {
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: Delete",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "amb_del_b": {
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: The sound file is deleted. If it's in use, the background sound turns off.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "amb_del_t": {
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: Delete “{name}”? ({name} is the name the owner gave the sound.)",
+    "who": "the owner",
+    "placeholders": [
+      "{name}"
+    ]
+  },
+  "amb_deleted": {
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: Deleted.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "amb_firecrackers": {
     "where": "a background-sound name. English: Firecrackers / festival",
     "who": "the owner",
@@ -202,6 +224,11 @@
   },
   "amb_hospital": {
     "where": "a background-sound name. English: Hospital",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "amb_mine": {
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: Your own sounds",
     "who": "the owner",
     "placeholders": []
   },
@@ -232,6 +259,38 @@
   },
   "amb_typhoon": {
     "where": "a background-sound name. English: Typhoon",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "amb_up": {
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: Upload a sound",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "amb_up_done": {
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: Added “{name}”. Use the buttons above to listen. ({name} is the name the owner gave the sound.)",
+    "who": "the owner",
+    "placeholders": [
+      "{name}"
+    ]
+  },
+  "amb_up_h": {
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: MP3, WAV, M4A, OGG or FLAC, 10 seconds to 10 minutes, up to 20 MB. Not included in backups.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "amb_up_name": {
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: Name",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "amb_up_name_ph": {
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: e.g. Rainy café",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "amb_uploading": {
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: Uploading…",
     "who": "the owner",
     "placeholders": []
   },
@@ -2913,6 +2972,56 @@
   },
   "err_ai_failed": {
     "where": "an error the console shows. English: Gemini could not read the file.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_amb_bad_file": {
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: This file can't be read as sound. Save it as MP3 or WAV and try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_amb_busy": {
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: Still working on the last one. Try again in a moment.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_amb_full": {
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: You have 10 sounds already. Delete one to add another.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_amb_name": {
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: Give it a name of up to 40 characters.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_amb_name_taken": {
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: A sound with this name already exists. Pick another name.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_amb_save_failed": {
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: The sound couldn't be saved. Check there is free space and try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_amb_silent": {
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: This file has no sound. Pick another one.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_amb_too_big": {
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: This file is larger than 20 MB. Pick a shorter one or save it as MP3.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_amb_too_long": {
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: The sound is longer than 10 minutes. Cut it shorter and try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_amb_too_short": {
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: The sound is shorter than 10 seconds. Pick a longer one.",
     "who": "the owner",
     "placeholders": []
   },

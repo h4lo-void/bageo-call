@@ -1333,6 +1333,21 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
             <span class="pv-status" id="pvAmbStatus" aria-live="polite"></span>
           </div>
           <audio id="pvAmbAudio" controls preload="none" hidden></audio>
+          <div class="hr"></div>
+          <div class="field">
+            <div class="lbl" data-i18n="amb_mine"></div>
+            <div id="ambRows"></div>
+          </div>
+          <div class="field">
+            <label for="ambName" data-i18n="amb_up_name"></label>
+            <input type="text" id="ambName" maxlength="120" dir="auto" autocomplete="off" enterkeyhint="done" data-i18n-ph="amb_up_name_ph" />
+          </div>
+          <div class="pv">
+            <button type="button" class="btn sm" id="btnAmbUp" data-i18n="amb_up"></button>
+            <input type="file" id="ambFile" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac" hidden />
+            <span class="pv-status" id="ambUpStatus" aria-live="polite"></span>
+          </div>
+          <div class="help" data-i18n="amb_up_h"></div>
         </div>
       </div>
 
@@ -2306,7 +2321,7 @@ function askToken(wrong) {
 // Requests give up after REQ_TIMEOUT_MS, except long jobs (backups, downloads, imports,
 // samples, test messages), which wait as long as they take.
 const REQ_TIMEOUT_MS = 10000;
-const LONG_API = /^\/(backup|voices|extras|packs|contacts\/import|notify\/test|preview)(\/|\?|$)/;
+const LONG_API = /^\/(backup|voices|extras|packs|ambience|contacts\/import|notify\/test|preview)(\/|\?|$)/;
 function isLongRequest(url) {
   const path = String(url || "");
   return path.startsWith(apiBase) && LONG_API.test(path.slice(apiBase.length));
@@ -6018,6 +6033,119 @@ $("btnPvBed").addEventListener("click", () => {
   if (kind === "off") { $("pvAmbStatus").className = "pv-status err"; $("pvAmbStatus").textContent = t("pv_bed_off"); return; }
   playPreview({ voice: "none", ambience: kind, level: $("f-ambience_level").value || "2", lang: pvLang() }, $("pvAmbStatus"), $("pvAmbAudio"), selText($("f-ambience_kind")), [$("btnPvBoth"), $("btnPvBed")]);
 });
+
+// The owner's own background sounds: upload a sound file, delete one
+const AMB_MAX_BYTES = 20 * 1024 * 1024;
+let ambBusy = false;
+function ambUser() { return S && Array.isArray(S.ambience_user) ? S.ambience_user : []; }
+// A name inside a sentence keeps its own direction (Arabic or Hebrew in an English line, and back).
+const ambIso = (s) => "\u2068" + s + "\u2069";
+function ambTime(secs) {
+  const s = Math.max(0, Math.round(Number(secs) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+// At most 40 letters as written (a letter and its marks stay together).
+function ambCut(s) {
+  const parts = typeof Intl === "object" && Intl.Segmenter ? Array.from(new Intl.Segmenter().segment(s), (x) => x.segment) : Array.from(s);
+  return parts.slice(0, 40).join("");
+}
+// Background sounds: the built-in ones, then the owner's uploaded ones under their own names.
+function buildAmbMenu() {
+  const sel = $("f-ambience_kind");
+  fillSelect(sel, (s) => {
+    s.append(h("option", { value: "off", text: t("off") }));
+    for (const kind of S.ambience_kinds || []) s.append(h("option", { value: kind, text: tCode("amb_", kind) }));
+    const mine = ambUser();
+    if (mine.length) s.append(h("optgroup", { label: t("amb_mine") }, mine.map((b) => h("option", { value: b.id, text: b.name, attr: { dir: "auto" } }))));
+  });
+  if (sel.selectedIndex < 0) sel.value = "off";
+  ambRender();
+}
+// What Bageo said about uploaded sounds, into the settings shown and the ones it confirmed.
+function ambTake(d) {
+  const s = d && d.settings;
+  if (!s || !S) return;
+  for (const k of ["ambience_user", "ambience_user_max", "ambience_kind"]) {
+    if (!(k in s)) continue;
+    S[k] = s[k];
+    if (serverS) serverS[k] = JSON.parse(JSON.stringify(s[k]));
+  }
+}
+function ambStatus(msg, isErr, spin) {
+  const el = $("ambUpStatus");
+  el.className = "pv-status" + (isErr ? " err" : "");
+  clear(el);
+  if (spin) el.append(h("span", { class: "spin", style: "vertical-align:-3px;margin-inline-end:8px" }));
+  el.append(msg || "");
+}
+function ambRender() {
+  const rows = clear($("ambRows"));
+  for (const b of ambUser()) {
+    const del = h("button", { type: "button", class: "btn sm ghost", text: t("amb_del"), disabled: ambBusy, onclick: () => ambDelete(b, del) });
+    rows.append(h("div", { class: "pv" }, h("span", { class: "pv-status" }, h("bdi", { text: b.name }), ` · ${ambTime(b.secs)}`), del));
+  }
+  const full = ambUser().length >= Number((S && S.ambience_user_max) || 10);
+  $("btnAmbUp").disabled = ambBusy || full;
+  $("ambName").disabled = ambBusy || full;
+  if (full && !ambBusy && !$("ambUpStatus").textContent) ambStatus(t("err_amb_full"), false);
+}
+async function ambUpload(file) {
+  if (!file || ambBusy) return;
+  if (file.size > AMB_MAX_BYTES) { ambStatus(t("err_amb_too_big"), true); return; }
+  const name = ambCut(($("ambName").value.trim() || String(file.name || "").replace(/\.[^.]*$/, "")).trim());
+  const ext = (String(file.name || "").match(/\.([A-Za-z0-9]{1,5})$/) || [])[1] || "";
+  ambBusy = true;
+  ambRender();
+  ambStatus(t("amb_uploading"), false, true);
+  try {
+    const d = await api(`/ambience/upload?${new URLSearchParams({ name, ext })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+    ambTake(d);
+    $("ambName").value = "";
+    buildAmbMenu();
+    // Picked and saved at once, so the two buttons above play it.
+    $("f-ambience_kind").value = d.id;
+    queueFieldAutoSave($("f-ambience_kind"), true);
+    haptic("toggle");
+    ambStatus(t("amb_up_done", { name: ambIso(d.name || name) }), false);
+  } catch (e) {
+    ambStatus(e.status === 401 ? "" : e.message || t("err_try_again"), e.status !== 401);
+  } finally {
+    ambBusy = false;
+    ambRender();
+  }
+}
+async function ambDelete(b, btn) {
+  if (ambBusy) return;
+  if (!(await ask({ title: t("amb_del_t", { name: ambIso(b.name) }), body: t("amb_del_b"), ok: t("amb_del"), danger: true }))) return;
+  ambBusy = true;
+  ambRender();
+  try {
+    const d = await api("/ambience/delete", jsonBody("POST", { id: b.id }));
+    const sel = $("f-ambience_kind");
+    const was = sel.value;
+    ambTake(d);
+    buildAmbMenu();
+    if (was === b.id) sel.value = "off";
+    ambStatus("", false);
+    toast(t("amb_deleted"));
+  } catch (e) {
+    if (e.status !== 401) toast(e.message || t("err_try_again"), true);
+  } finally {
+    ambBusy = false;
+    ambRender();
+    if (btn && btn.isConnected) btn.focus();
+  }
+}
+$("btnAmbUp").addEventListener("click", () => $("ambFile").click());
+$("ambFile").addEventListener("change", () => {
+  const file = $("ambFile").files[0];
+  $("ambFile").value = "";
+  ambUpload(file);
+});
+// Enter in the name picks the file instead of sending the form.
+$("ambName").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("btnAmbUp").click(); }
+});
 $("btnPvReject").addEventListener("click", () => {
   const voice = $("f-reject_voice_name").value || $("f-gemini_voice_name").value;
   playPreview({ clip: "reject", voice, lang: pvLang() }, $("pvRejectStatus"), $("pvRejectAudio"), voice, [$("btnPvReject")]);
@@ -6060,10 +6188,7 @@ function buildMenus() {
   };
   fillSelect($("f-gemini_voice_name"), (sel) => buildVoices(sel, false));
   fillSelect($("f-reject_voice_name"), (sel) => buildVoices(sel, true));
-  fillSelect($("f-ambience_kind"), (sel) => {
-    sel.append(h("option", { value: "off", text: t("off") }));
-    for (const kind of S.ambience_kinds || []) sel.append(h("option", { value: kind, text: tCode("amb_", kind) }));
-  });
+  buildAmbMenu();
   fillSelect($("chanKind"), (sel) => {
     sel.append(h("option", { value: "", text: t("n_pick") }));
     // In the app: no Bark (iPhone only); services you run yourself under "More options".

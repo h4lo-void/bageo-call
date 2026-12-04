@@ -1397,7 +1397,8 @@ pub struct PreviewQuery {
     pub token: Option<String>,
     /// A Gemini voice, or `none` for the room alone. Empty = the saved setting.
     pub voice: Option<String>,
-    /// `off` / `office` / `home` / `street`. Empty = the saved setting.
+    /// `off`, a built-in kind (`office` / `home` / …) or an uploaded bed
+    /// (`user-<id>`). Empty = the saved setting.
     pub ambience: Option<String>,
     /// 1 low / 2 medium / 3 high. Empty = the saved setting.
     pub level: Option<u32>,
@@ -6702,6 +6703,7 @@ pub fn router(state: CallsState) -> Router {
         .merge(crate::backup::router())
         .merge(crate::pack_update::router())
         .merge(crate::voice_packs::router())
+        .merge(crate::ambience_user::router())
         .merge(crate::extras::router())
         .with_state(state)
 }
