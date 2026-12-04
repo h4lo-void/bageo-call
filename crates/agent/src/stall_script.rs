@@ -821,7 +821,7 @@ mod tests {
             for typology in ["investment_group_scam", "fake_official", "fake_debt_collection", "general_promotion"] {
                 let (slim, _) = slim_stall_prompt(&block, typology);
                 let marks: &[&str] = if lang.is_zh() {
-                    &["不問他這個人", "之後誰會聯絡你", "請他在電話上帶你做", "不叫他等你", "不說已經轉了"]
+                    &["不問他這個人", "之後誰會聯絡你", "請他在電話上解釋流程", "不叫他等你", "不說已經轉了"]
                 } else {
                     &["never about them", "who will contact you", "step by step on this call, not by text later", "never ask them to wait", "already did"]
                 };
