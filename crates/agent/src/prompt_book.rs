@@ -653,7 +653,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "0000";
+    const BUILTIN_DIGEST: &str = "428afaf80dfedfd3bf6b67a351a88e6754b7869bc407c8035382ef86c96b864a";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts
