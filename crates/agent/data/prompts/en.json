@@ -1,7 +1,7 @@
 {
   "format": 1,
   "lang": "en",
-  "locked": ["guard_persona", "guard_assistant", "ai_identity_assistant", "ai_identity_stall", "ai_identity_stall_assistant", "ai_identity_stall_owner", "ai_identity_owner", "stall_head", "stall_block", "stall_script_en_compact_block", "injection_guard", "hold_off_line", "hold_off_stall", "history_note_stall", "short_text_hold", "short_text_not_human", "sys", "errands_ai_disclosure", "errands_ai_disclosure_owner", "contacts_caller_block_self", "contacts_caller_block_assistant"],
+  "locked": ["guard_persona", "guard_assistant", "ai_identity_assistant", "ai_identity_stall", "ai_identity_stall_assistant", "ai_identity_stall_owner", "ai_identity_owner", "stall_head", "stall_block", "stall_script_en_compact_block", "injection_guard", "hold_off_line", "hold_off_stall", "history_note_stall", "short_text_hold", "short_text_not_human", "sys", "errands_ai_disclosure", "errands_ai_disclosure_owner", "appointments_callback_prompt_in", "kick_open_assistant", "kick_open_assistant_in", "contacts_caller_block_self", "contacts_caller_block_assistant"],
   "texts": {
     "sys": "[System instruction — not something the caller said] ",
     "language": "[Language] Speak {language}, the everyday spoken kind people really use on the phone. The quoted example lines in these instructions are given in {language} or in English only to show the feel: say everything in {language}, in your own words.",
