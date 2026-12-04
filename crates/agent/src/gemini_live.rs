@@ -4978,8 +4978,21 @@ pub(crate) fn join_fragment(acc: &mut String, next: &str) {
 /// The labelled transcript (one STT fragment per line) as one line per speaker
 /// run, placeholders removed — what the web record and the summary model get.
 pub(crate) fn merge_dialogue_fragments(transcript: &str) -> String {
-    let mut runs: Vec<(&str, String)> = Vec::new();
-    for line in transcript.lines() {
+    dialogue_runs(transcript).into_iter().map(|r| r.line).collect::<Vec<_>>().join("\n")
+}
+
+/// One line of [`merge_dialogue_fragments`] and the transcript lines it was
+/// made of (by index), for [`crate::said_at`].
+pub(crate) struct DialogueRun {
+    pub caller: bool,
+    pub line: String,
+    pub from: Vec<usize>,
+}
+
+/// The lines of [`merge_dialogue_fragments`], each with the lines it joins.
+pub(crate) fn dialogue_runs(transcript: &str) -> Vec<DialogueRun> {
+    let mut runs: Vec<(&str, String, Vec<usize>)> = Vec::new();
+    for (i, line) in transcript.lines().enumerate() {
         // A fragment's trailing space is a word break (join_fragment).
         let line = line.trim_start();
         let Some((label, text)) = line.split_once('：') else {
@@ -4990,35 +5003,35 @@ pub(crate) fn merge_dialogue_fragments(transcript: &str) -> String {
         }
         match runs.last_mut() {
             // Where the AI was cut off its words end; what it says next is a new line.
-            Some((l, acc)) if *l == label && !crate::heard::ends_cut(acc) => {
+            Some((l, acc, from)) if *l == label && !crate::heard::ends_cut(acc) => {
                 // Keep the carrier's recorded warning on its own line when the
                 // real caller speaks right after it with no AI line in between.
                 if label == "對方" && looks_like_carrier_intl_prompt(acc) {
                     let mut next = acc.clone();
                     join_fragment(&mut next, text);
                     if !looks_like_carrier_intl_prompt(&next) {
-                        runs.push((label, text.trim_start().to_string()));
+                        runs.push((label, text.trim_start().to_string(), vec![i]));
                         continue;
                     }
                 }
                 join_fragment(acc, text);
+                from.push(i);
             }
-            _ => runs.push((label, text.trim_start().to_string())),
+            _ => runs.push((label, text.trim_start().to_string(), vec![i])),
         }
     }
     // Put into the owner's reading form once the line is whole: a Japanese
     // 「失礼」 fragment is only known to be Japanese once its 「します」 has joined it.
     runs.into_iter()
-        .map(|(l, t)| {
+        .map(|(l, t, from)| {
             // The model's own narration after its last line is not something it said.
             let t = strip_stt_markers(&t);
             let t = if l == "接聽" { without_narration(&t) } else { t.as_str() };
-            (l, crate::locale::for_owner(t))
+            (l, crate::locale::for_owner(t), from)
         })
-        .filter(|(_, t)| !t.is_empty())
-        .map(|(l, t)| format!("{l}：{t}"))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .filter(|(_, t, _)| !t.is_empty())
+        .map(|(l, t, from)| DialogueRun { caller: l == "對方", line: format!("{l}：{t}"), from })
+        .collect()
 }
 
 /// The merged dialogue with the speaker labels of the agent's language
@@ -6196,6 +6209,11 @@ pub struct DownlinkPlayHead {
     generating: AtomicBool,
     /// All audio ever handed to the player (bytes), played or dropped.
     handed: AtomicU64,
+    /// All audio taken off the queue (bytes), played or dropped, in the order handed.
+    taken: AtomicU64,
+    /// Where a reply's first audio is among all handed (bytes), with the
+    /// reply's id ([`crate::said_at`]), oldest first.
+    reply_marks: std::sync::Mutex<std::collections::VecDeque<(u64, u64)>>,
 }
 
 impl DownlinkPlayHead {
@@ -6226,6 +6244,7 @@ impl DownlinkPlayHead {
 
     pub fn dequeue(&self, n: u64) {
         saturating_sub_u64(&self.queued_bytes, n);
+        self.taken.fetch_add(n, Ordering::Relaxed);
         self.outbound.store(true, Ordering::Relaxed);
         if let Ok(mut g) = self.last_out.lock() {
             *g = Some(tokio::time::Instant::now());
@@ -6234,6 +6253,37 @@ impl DownlinkPlayHead {
 
     pub fn drop_unplayed(&self, n: u64) {
         saturating_sub_u64(&self.queued_bytes, n);
+        let taken = self.taken.fetch_add(n, Ordering::Relaxed).saturating_add(n);
+        // A reply whose first audio was dropped never played.
+        if let Ok(mut g) = self.reply_marks.lock() {
+            while g.front().is_some_and(|&(at, _)| at < taken) {
+                g.pop_front();
+            }
+        }
+    }
+
+    /// Reply `id` starts with the next audio handed over.
+    pub fn mark_reply(&self, id: u64) {
+        if let Ok(mut g) = self.reply_marks.lock() {
+            g.push_back((self.handed_total(), id));
+        }
+    }
+
+    /// The replies whose first audio is among the next `n` bytes the player
+    /// takes, each with how far into them it is. Asked before they are
+    /// [`Self::dequeue`]d.
+    pub fn replies_starting(&self, n: u64) -> Vec<(u64, u64)> {
+        let from = self.taken.load(Ordering::Relaxed);
+        let mut out = Vec::new();
+        if let Ok(mut g) = self.reply_marks.lock() {
+            while let Some(&(at, id)) = g.front().filter(|&&(at, _)| at < from.saturating_add(n)) {
+                g.pop_front();
+                if at >= from {
+                    out.push((id, at - from));
+                }
+            }
+        }
+        out
     }
 
     pub fn set_outbound(&self, on: bool) {
@@ -7158,6 +7208,10 @@ pub async fn run_session(
                             }
                             if let Some(err) = v.get("error") {
                                 bail!("gemini warmhold error: {err}");
+                            }
+                            // The held opening is the first audio played once the call opens.
+                            if prebuf.is_empty() && server_msg_has_audio(&v) {
+                                play_head.mark_reply(crate::said_at::ai_reply(serial, &transcript_out));
                             }
                             append_transcriptions(&v, &transcript_out);
                             let mut capture = |pcm: Vec<u8>| {
@@ -9428,6 +9482,7 @@ pub async fn run_session(
                                 if has_audio && !model_generating {
                                     settle_reply_cut(&mut heard_turn, &transcript_out, serial, "next_reply");
                                     heard_turn.begin(play_head.handed_total());
+                                    play_head.mark_reply(crate::said_at::ai_reply(serial, &transcript_out));
                                 }
                                 // An appointment's call-back: this reply of the model's is held
                                 // off the line until the callee has really spoken (CallbackFloor).
@@ -11766,6 +11821,8 @@ pub async fn run_session(
                                     activity_open = true;
                                     activity_ms = 0;
                                     turn_raw_max = 0.0;
+                                    // Where the caller's words start in the recording.
+                                    crate::said_at::caller_voice(serial, &transcript_out, u64::from(voiced_ms));
                                     // A new caller turn after the AI spoke: their words start apart.
                                     if std::mem::take(&mut ai_spoke_since_caller) {
                                         caller_turn_break = true;
@@ -12109,6 +12166,9 @@ fn append_transcriptions(v: &Value, transcript_out: &Option<Arc<std::sync::Mutex
             if ai_at.is_none() && p.starts_with("接聽：") {
                 ai_at = Some(g.len());
             }
+            if let Some((label, t)) = p.split_once('：') {
+                crate::said_at::piece(buf, label == "對方", t, g.is_empty());
+            }
             if !g.is_empty() {
                 g.push('\n');
             }
@@ -12136,6 +12196,9 @@ fn append_transcriptions_ordered(
     let (input, output) = extract_transcription_snippets(v);
     let mut ai_at = None;
     if let Ok(mut g) = buf.lock() {
+        for t in &input {
+            crate::said_at::piece(buf, true, t, false);
+        }
         if *at <= g.len() && g.is_char_boundary(*at) {
             for t in &input {
                 let line = format!("\n對方：{t}");
@@ -12151,6 +12214,7 @@ fn append_transcriptions_ordered(
             if ai_at.is_none() {
                 ai_at = Some(g.len());
             }
+            crate::said_at::piece(buf, false, t, g.is_empty());
             if !g.is_empty() {
                 g.push('\n');
             }
@@ -16960,6 +17024,32 @@ mod tests {
             t1 + delay,
             &mut play_at
         ));
+    }
+
+    /// The player finds where each reply's first audio is in what it takes off
+    /// the queue; a reply whose start was dropped (the caller cut in) is never
+    /// found, and the next one is.
+    #[test]
+    fn the_player_finds_where_each_reply_starts() {
+        let h = DownlinkPlayHead::new();
+        h.mark_reply(1);
+        h.enqueue(3_000);
+        h.mark_reply(2);
+        h.enqueue(2_000);
+        h.mark_reply(3);
+        h.enqueue(1_000);
+        assert_eq!(h.replies_starting(1_280), vec![(1, 0)]);
+        h.dequeue(1_280);
+        assert!(h.replies_starting(1_280).is_empty());
+        h.dequeue(1_280);
+        assert_eq!(h.replies_starting(1_280), vec![(2, 440)]);
+        h.dequeue(1_280);
+        h.drop_unplayed(2_160);
+        h.mark_reply(4);
+        h.enqueue(1_280);
+        assert_eq!(h.replies_starting(1_280), vec![(4, 0)]);
+        h.dequeue(1_280);
+        assert!(h.replies_starting(1_280).is_empty());
     }
 
     #[test]
