@@ -8615,3 +8615,102 @@ mod moved_words {
     }
     same_as_the_pack!(PREMIUM, NANP_PREMIUM, VOICEMAIL, CARRIER, CARRIER_IF_NAMED, NAMES_THE_LINE, BUSY, BUSY_IF_NAMED, THE_LINE, QUEUE, PLACE, NUMERALS, NOT_OPEN, BUT, BUT_WORDS, YES, YES_WORDS, HOLD, CALL_LATER, GONE);
 }
+
+/// What an errand call tells the model as the system (its script, the notes
+/// it gets during the call, its tools) is locked: only a new Bageo changes it,
+/// never a download, so no note can say the fixed rules changed.
+#[cfg(test)]
+mod locked_texts {
+    use super::*;
+
+    /// Everything an errand call gives the model as the system: the script in
+    /// every language and shape, each note during the call, the tools.
+    fn errand_call_texts() -> Vec<String> {
+        let mut out = Vec::new();
+        let e = Errand { number: "+12125550123".into(), task: "Book a table for 2 tomorrow at 7 pm".into(), ..Default::default() };
+        let local = local_ways(&e, "tw");
+        assert!(!local.is_empty());
+        let earlier = Earlier {
+            task: "Book a table".into(),
+            summary: "Full at 7".into(),
+            details: "7:30 free".into(),
+            options: vec!["7:30".into(), "8:00".into()],
+            dialogue: "them: we are full at 7".into(),
+        };
+        let answers = vec![("time".to_string(), "7 pm".to_string()), ("name".to_string(), "Alex".to_string())];
+        for lang in locale::ALL {
+            for identity in ["assistant", "owner"] {
+                for (owner_admits_ai, redial, earlier) in [(false, false, None), (true, true, Some(&earlier))] {
+                    out.push(errand_prompt_with(
+                        &Script {
+                            owner: "Alex",
+                            lang,
+                            owner_lang: lang,
+                            identity,
+                            owner_admits_ai,
+                            name: "Café Ejemplo",
+                            number: &e.number,
+                            task: &e.task,
+                            note: "a note",
+                            answers: &answers,
+                            earlier,
+                            local: &local,
+                        },
+                        redial,
+                    ));
+                }
+            }
+        }
+        out.push(kick_client_content());
+        out.push(still_asking_client_content());
+        out.push(wrap_up_client_content());
+        out.push(owner_says_client_content("7:30 is fine"));
+        let (owner, asked) = ("Alex", "Is 7:30 fine?");
+        for instruction in [
+            EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
+            EN_ERRANDS_ANSWER_LEAVING.fill(&[("owner", &owner), ("asked", &asked), ("call_language", &CALL_LANGUAGE)]),
+            EN_ERRANDS_ANSWER_UNREACHABLE.fill(&[("owner", &owner), ("asked", &asked), ("call_language", &CALL_LANGUAGE)]),
+        ] {
+            out.push(late_answer_client_content(&json!({"answer": "7:30", "instruction": instruction})));
+            out.push(late_answer_client_content(&json!({"answer": null, "instruction": instruction})));
+        }
+        out.push(EN_ERRANDS_ASK_WITHIN.get().to_string());
+        for lang in locale::ALL {
+            let p = crate::prompts::pack(lang);
+            out.push([&p.kick_idle, &p.kick_stall_idle, &p.kick_repeat, &p.kick_cold, &p.kick_ivr].map(|s| s.as_str()).concat());
+            out.push(crate::prompts::call_language_note(lang, Lang::Ja));
+            out.push(crate::prompts::other_call_language_note(lang));
+        }
+        out.push(tool_declarations().to_string());
+        out.push(crate::end_call::declaration(false).to_string());
+        out.push(crate::end_call::declaration(true).to_string());
+        out
+    }
+
+    #[test]
+    fn every_text_an_errand_call_gives_the_model_is_locked() {
+        let builtin = crate::core_pack::builtin();
+        let mut names: Vec<&str> = ALL_TEXTS.iter().map(|t| t.name()).collect();
+        names.extend(crate::place_habits::ALL_TEXTS.iter().map(|t| t.name()));
+        names.extend(["en/end_call_declaration_1", "en/end_call_declaration_2"]);
+        // The nudges every call shares that an errand call gets too (gemini_live: quiet line,
+        // nothing heard back, a repeated line, a voice menu) and the language note after them.
+        for lang in ["en", "zh-TW"] {
+            for key in ["kick_idle", "kick_stall_idle", "kick_repeat", "kick_cold", "kick_ivr", "in_caller_language", "prompts_call_language_note", "prompts_other_call_language_note"] {
+                names.push(Box::leak(format!("{lang}/{key}").into_boxed_str()));
+            }
+        }
+        for name in &names {
+            assert!(crate::prompt_book::locked_for_test(builtin, name), "{name} is not locked");
+        }
+        // A download that changes every text it may change leaves each of them as built in.
+        let before = errand_call_texts();
+        crate::prompt_book::testing::publish_every_text_changed();
+        let after = errand_call_texts();
+        assert_eq!(before.len(), after.len());
+        for (b, a) in before.iter().zip(&after) {
+            assert!(!a.contains("ZZQ"), "a download changed: {a}");
+            assert_eq!(a, b);
+        }
+    }
+}

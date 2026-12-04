@@ -1,7 +1,7 @@
 {
   "format": 1,
   "lang": "fr",
-  "locked": ["short_text_hold", "short_text_not_human"],
+  "locked": ["short_text_hold", "short_text_not_human", "errands_errand_prompt_with", "errands_check_assistant", "errands_readback", "errands_intro_assistant", "errands_intro_owner"],
   "texts": {
     "short_text_language": "Parle un français courant, celui du téléphone.",
     "short_text_hold": "Argent, virements, contrats, mots de passe, codes, données personnelles, rendez-vous ou date : n'accepte rien, esquive avec légèreté.",

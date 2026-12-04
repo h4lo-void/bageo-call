@@ -1189,16 +1189,18 @@ pub const CONNECTION_FIELDS: [&str; 25] = [
 /// Settings of the backup item `settings` that decide who callers reach and
 /// what strangers hear: whether and how a caller is put through to the owner's
 /// own phone and who may be (Whitelist contacts, other contacts, numbers not
-/// in the contacts), and whether contacts-only notes are withheld from unknown
-/// callers. A restore that changes one says so in its preview
+/// in the contacts), whether a hidden number is answered by the AI (and so may
+/// be put through) at all, and whether contacts-only notes are withheld from
+/// unknown callers. A restore that changes one says so in its preview
 /// ([`SettingsStore::trust_change`]); the forwarding number itself is a
 /// connection ([`CONNECTION_FIELDS`]).
-pub const TRUST_FIELDS: [&str; 6] = [
+pub const TRUST_FIELDS: [&str; 7] = [
     "whitelist_mode",
     "standalone_whitelist_action",
     "transfer_whitelist",
     "transfer_contacts",
     "transfer_others",
+    "answer_unknown_callers",
     "knowledge_contacts_only",
 ];
 

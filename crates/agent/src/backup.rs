@@ -952,8 +952,8 @@ struct Inspected {
     /// What its settings.json holds, and the file itself.
     settings: Option<crate::settings_store::SettingsPeek>,
     settings_text: Option<String>,
-    /// Its Whitelist and Blacklist contacts ([`listed_of`]).
-    listed: Vec<(&'static str, Vec<String>)>,
+    /// Its contacts, kind and numbers ([`listed_of`]); None: it has no contacts.json.
+    listed: Option<Vec<(String, Vec<String>)>>,
     /// What the files it restores unpack to.
     total_size: u64,
 }
@@ -1004,7 +1004,7 @@ fn inspect_plain(mut f: File, len: u64) -> Result<Inspected, Bad> {
         counts,
         settings: Some(peek),
         settings_text: Some(text.to_string()),
-        listed: Vec::new(),
+        listed: None,
         total_size: bytes.len() as u64,
     })
 }
@@ -1072,7 +1072,7 @@ fn inspect_zip(f: File) -> Result<Inspected, Bad> {
     let mut files = Vec::new();
     let mut counts: BTreeMap<&'static str, Option<usize>> = BTreeMap::new();
     let (mut settings, mut settings_text) = (None, None);
-    let mut listed = Vec::new();
+    let mut listed = None;
     let (mut tasks, mut total) = (0usize, 0u64);
     for (rel, item, f) in kept {
         if counted(&rel) {
@@ -1089,7 +1089,7 @@ fn inspect_zip(f: File) -> Result<Inspected, Bad> {
             } else {
                 let v: Value = serde_json::from_slice(&buf).map_err(|_| Bad::Damaged)?;
                 if rel == "contacts.json" {
-                    listed = listed_of(&v);
+                    listed = Some(listed_of(&v));
                 }
                 let n = match rel.as_str() {
                     "contacts.json" => v.get("contacts").and_then(Value::as_array).map(Vec::len),
@@ -1130,21 +1130,16 @@ fn inspect_zip(f: File) -> Result<Inspected, Bad> {
     Ok(Inspected { plain: false, manifest: Some(manifest), files, counts, settings, settings_text, listed, total_size: total })
 }
 
-/// The Whitelist and Blacklist contacts of a backup's contacts.json: each one's
-/// list and numbers.
-fn listed_of(v: &Value) -> Vec<(&'static str, Vec<String>)> {
+/// The contacts of a backup's contacts.json: each one's kind and numbers.
+fn listed_of(v: &Value) -> Vec<(String, Vec<String>)> {
     let Some(all) = v.get("contacts").and_then(Value::as_array) else {
         return Vec::new();
     };
     all.iter()
-        .filter_map(|c| {
-            let kind = match c.get("kind").and_then(Value::as_str).unwrap_or("") {
-                "whitelist" => "whitelist",
-                "blacklist" => "blacklist",
-                _ => return None,
-            };
+        .map(|c| {
+            let kind = c.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
             let phones = c.get("phones").and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-            Some((kind, phones))
+            (kind, phones)
         })
         .collect()
 }
@@ -1183,27 +1178,99 @@ struct Changes {
     /// Who may be put through to the owner or hears contacts-only notes
     /// ([`crate::settings_store::TRUST_FIELDS`]).
     trust: bool,
-    /// Its Whitelist and Blacklist contacts not on that list here.
-    new_whitelist: usize,
-    new_blacklist: usize,
+    /// How the numbers would move between the lists ([`list_shift`]).
+    lists: ListShift,
 }
 
-/// How many of `listed` (a backup's Whitelist and Blacklist contacts) are not
-/// on the same list here: none of their numbers belongs to such a contact.
-fn new_on_lists(here: &crate::contacts::ContactStore, listed: &[(&'static str, Vec<String>)]) -> (usize, usize) {
-    let mut n = (0, 0);
-    for (kind, phones) in listed {
-        let known = phones.iter().any(|p| here.lookup(p, None).is_some_and(|c| c.kind == *kind));
-        if phones.is_empty() || known {
+/// How restoring a backup's contacts (they take the place of these, whole)
+/// would move numbers, one number at a time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ListShift {
+    /// Numbers that would be on the Whitelist and are not now.
+    new_whitelist: usize,
+    /// Numbers that would be on the Blacklist and are not now.
+    new_blacklist: usize,
+    /// Numbers that would be a contact (on no list) and are a stranger now, or
+    /// on the Blacklist or Stall list; counted only when a contact gets more
+    /// than a stranger here (put through, contacts-only notes).
+    new_contacts: usize,
+    /// Numbers on the Blacklist or the Stall list now that would not be any more.
+    unlisted: usize,
+}
+
+/// Where a number stands with the contacts of `store`, least trusted first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Standing {
+    /// On the Blacklist or the Stall list.
+    Listed,
+    Stranger,
+    Contact,
+    Whitelist,
+}
+
+fn standing(store: &crate::contacts::ContactStore, number: &str) -> Standing {
+    if store.blacklisted(number, None).is_some() || store.is_force_stall(number, None).is_some() {
+        return Standing::Listed;
+    }
+    match store.lookup(number, None) {
+        None => Standing::Stranger,
+        Some(c) => match c.kind.as_str() {
+            "whitelist" => Standing::Whitelist,
+            "blacklist" | "stall" => Standing::Listed,
+            _ => Standing::Contact,
+        },
+    }
+}
+
+/// The contacts `listed` as the store a restore would leave, read the way the
+/// agent reads its own file (a file of the staging folder `dir`, gone at once).
+fn store_of(dir: &Path, listed: &[(String, Vec<String>)]) -> Option<Arc<crate::contacts::ContactStore>> {
+    let contacts: Vec<Value> =
+        listed.iter().enumerate().map(|(i, (kind, phones))| json!({"id": format!("p{i}"), "name": format!("p{i}"), "phones": phones, "kind": kind})).collect();
+    let body = serde_json::to_vec(&json!({ "contacts": contacts })).ok()?;
+    std::fs::create_dir_all(dir).ok()?;
+    let path = dir.join(format!("preview-contacts-{}.json", uuid::Uuid::new_v4().simple()));
+    let written = std::fs::write(&path, body);
+    let store = written.is_ok().then(|| crate::contacts::ContactStore::open(path.clone()));
+    let _ = std::fs::remove_file(&path);
+    store
+}
+
+/// Every number of the contacts here and of `after` (the contacts a restore
+/// would leave), each once: how it would move. `contacts_count`: a contact
+/// gets more than a stranger here, so new contacts count too.
+fn list_shift(here: &crate::contacts::ContactStore, after: &crate::contacts::ContactStore, listed: &[(String, Vec<String>)], contacts_count: bool) -> ListShift {
+    let mut s = ListShift::default();
+    // The numbers seen so far by their last eight digits: one written another way is the same.
+    let mut seen: HashMap<String, Vec<&str>> = HashMap::new();
+    let here_numbers: Vec<String> = here.list("").into_iter().flat_map(|c| c.phones).collect();
+    for p in here_numbers.iter().chain(listed.iter().flat_map(|(_, phones)| phones)) {
+        let p = p.trim();
+        let digits: String = p.chars().filter(char::is_ascii_digit).collect();
+        let tail = if digits.len() >= 8 && !p.ends_with('*') { digits[digits.len() - 8..].to_string() } else { p.to_string() };
+        if p.is_empty() {
             continue;
         }
-        if *kind == "whitelist" {
-            n.0 += 1;
-        } else {
-            n.1 += 1;
+        let bucket = seen.entry(tail).or_default();
+        if bucket.iter().any(|q| *q == p || crate::contacts::same_number(q, p, None)) {
+            continue;
+        }
+        bucket.push(p);
+        let (now, then) = (standing(here, p), standing(after, p));
+        if then == Standing::Whitelist && now != Standing::Whitelist {
+            s.new_whitelist += 1;
+        }
+        if after.blacklisted(p, None).is_some() && here.blacklisted(p, None).is_none() {
+            s.new_blacklist += 1;
+        }
+        if contacts_count && then == Standing::Contact && now < Standing::Contact {
+            s.new_contacts += 1;
+        }
+        if now == Standing::Listed && then != Standing::Listed {
+            s.unlisted += 1;
         }
     }
-    n
+    s
 }
 
 fn preview_json(token: &str, source_name: &str, ins: &Inspected, change: Changes, warnings: &[&'static str]) -> Value {
@@ -1215,10 +1282,13 @@ fn preview_json(token: &str, source_name: &str, ins: &Inspected, change: Changes
                     Some(n) => json!({"id": id, "count": n}),
                     None => json!({"id": id}),
                 };
-                // The contacts that would join the Whitelist or the Blacklist.
+                // How the numbers would move between the lists.
                 if *id == "contacts" {
-                    it["new_whitelist"] = json!(change.new_whitelist);
-                    it["new_blacklist"] = json!(change.new_blacklist);
+                    let l = change.lists;
+                    it["new_whitelist"] = json!(l.new_whitelist);
+                    it["new_blacklist"] = json!(l.new_blacklist);
+                    it["new_contacts"] = json!(l.new_contacts);
+                    it["unlisted"] = json!(l.unlisted);
                 }
                 it
             })
@@ -2060,8 +2130,15 @@ fn preview_of(state: &CallsState, token: &str, p: &Pending) -> Value {
         Some(t) if ins.counts.contains_key("settings") => state.settings_store.trust_change(t),
         _ => false,
     };
-    let (new_whitelist, new_blacklist) = new_on_lists(&state.contacts, &ins.listed);
-    let change = Changes { keys, trust, new_whitelist, new_blacklist };
+    let lists = match &ins.listed {
+        Some(listed) => {
+            let rt = state.settings_store.snapshot();
+            let contacts_count = rt.transfer_contacts || rt.knowledge_contacts_only || !rt.contact_knowledge_notes.trim().is_empty();
+            store_of(&staging_dir(&p.data), listed).map(|after| list_shift(&state.contacts, &after, listed, contacts_count)).unwrap_or_default()
+        }
+        None => ListShift::default(),
+    };
+    let change = Changes { keys, trust, lists };
     let mut v = preview_json(token, &p.source_name, ins, change, &p.warnings);
     v["encrypted"] = json!(p.encrypted);
     v["needs_password"] = json!(false);
@@ -3541,7 +3618,7 @@ mod tests {
         assert_eq!(preview["kind"], "export");
         assert_eq!(preview["has_calls"], false);
         assert_eq!(preview_items(&preview), ["settings", "keys", "contacts"]);
-        assert!(preview["items"].as_array().unwrap().contains(&json!({"id": "contacts", "count": 1, "new_whitelist": 0, "new_blacklist": 0})));
+        assert!(preview["items"].as_array().unwrap().contains(&json!({"id": "contacts", "count": 1, "new_whitelist": 0, "new_blacklist": 0, "new_contacts": 0, "unlisted": 0})));
         assert!(preview["warnings"].as_array().unwrap().is_empty());
         assert_eq!(preview["changes_connections"], true, "the channel of the backup is new here");
         assert_eq!(preview["changes_trust"], false, "who is put through stays the default");
@@ -3584,43 +3661,72 @@ mod tests {
         let (ra, rb) = (temp_root("ta"), temp_root("tb"));
         let a = keyed_state(&ra, "Sam Example").await;
         a.settings_store.apply_patch(&json!({"whitelist_mode": "emergency", "transfer_others": true})).unwrap();
-        // Names and notes in several scripts: the count does not read them.
-        for (name, phone, kind) in [
-            ("Ana Ejemplo", "+1 555 555 0140", "whitelist"),
-            ("王小明", "+1 555 555 0141", "whitelist"),
-            ("Борис Пример", "+1 555 555 0142", "blacklist"),
-            ("سامي مثال", "+1 555 555 0143", "blacklist"),
-            ("สมชาย ตัวอย่าง", "+1 555 555 0144", "stall"),
-            ("राम उदाहरण", "+1 555 555 0145", ""),
+        // Names in several scripts: the count goes by the numbers only.
+        for (name, phones, kind) in [
+            // One number on the Whitelist here already, the other one not: that one counts.
+            ("Ana Ejemplo", &["+1 555 555 0140", "+1 555 555 0199"][..], "whitelist"),
+            ("王小明", &["+1 555 555 0141"][..], "whitelist"),
+            ("Борис Пример", &["+1 555 555 0142"][..], "blacklist"),
+            ("سامي مثال", &["+1 555 555 0143"][..], "blacklist"),
+            ("สมชาย ตัวอย่าง", &["+1 555 555 0144"][..], "stall"),
+            ("राम उदाहरण", &["+1 555 555 0145"][..], ""),
         ] {
-            a.contacts.add(&Draft { name: name.into(), phones: vec![phone.into()], kind: kind.into(), ..Default::default() }).await.unwrap();
+            let phones = phones.iter().map(|p| p.to_string()).collect();
+            a.contacts.add(&Draft { name: name.into(), phones, kind: kind.into(), ..Default::default() }).await.unwrap();
         }
         let (name, bytes) = export_bytes(&a, &["settings", "contacts"]).await;
         let b = state_at(&rb);
-        // Already on the same list here (written another way): not new.
-        b.contacts.add(&Draft { name: "王小明".into(), phones: vec!["+15555550141".into()], kind: "whitelist".into(), ..Default::default() }).await.unwrap();
-        // On the other list here: it moves, so it counts.
-        b.contacts.add(&Draft { name: "Борис Пример".into(), phones: vec!["+15555550142".into()], kind: "whitelist".into(), ..Default::default() }).await.unwrap();
+        for (name, phone, kind) in [
+            // On the same list here (written another way): not new.
+            ("Ana Ejemplo", "+15555550140", "whitelist"),
+            ("王小明", "+15555550141", "whitelist"),
+            // On the Whitelist here, on the Blacklist after.
+            ("Борис Пример", "+15555550142", "whitelist"),
+            // On the Blacklist and the Stall list here, in no contact of the file: they would leave.
+            ("Lee Example", "+15555550150", "blacklist"),
+            ("Mia Example", "+15555550151", "stall"),
+        ] {
+            b.contacts.add(&Draft { name: name.into(), phones: vec![phone.into()], kind: kind.into(), ..Default::default() }).await.unwrap();
+        }
         let p = preview_upload(&b, &name, Bytes::from(bytes.clone())).await.unwrap();
         assert_eq!(p["changes_trust"], true);
         let contacts = |p: &Value| p["items"].as_array().unwrap().iter().find(|i| i["id"] == "contacts").cloned().unwrap();
-        let ct = contacts(&p);
-        assert_eq!((ct["count"].as_u64(), ct["new_whitelist"].as_u64(), ct["new_blacklist"].as_u64()), (Some(7), Some(1), Some(2)));
-        // The same settings here: nothing to tell.
-        b.settings_store.apply_patch(&json!({"whitelist_mode": "emergency", "transfer_others": true})).unwrap();
-        let p = preview_upload(&b, &name, Bytes::from(bytes)).await.unwrap();
-        assert_eq!(p["changes_trust"], false);
+        let shift = |p: &Value| {
+            let ct = contacts(p);
+            ["count", "new_whitelist", "new_blacklist", "new_contacts", "unlisted"].map(|k| ct[k].as_u64().unwrap())
+        };
+        // A contact here gets nothing a stranger does not: new contacts are not counted.
+        assert_eq!(shift(&p), [7, 1, 2, 0, 2]);
+        assert_eq!(standing(&b.contacts, "+1 555 555 0199"), Standing::Stranger);
+        // The same settings here: nothing to tell. Contacts put through here: the new contacts count
+        // (Alex Example and राम उदाहरण), and so with contacts-only notes.
+        for (patch, new_contacts) in [
+            (json!({"whitelist_mode": "emergency", "transfer_others": true}), 0),
+            (json!({"transfer_contacts": true}), 2),
+            (json!({"transfer_contacts": false, "knowledge_contacts_only": true}), 2),
+            (json!({"knowledge_contacts_only": false}), 0),
+        ] {
+            b.settings_store.apply_patch(&patch).unwrap();
+            let p = preview_upload(&b, &name, Bytes::from(bytes.clone())).await.unwrap();
+            assert_eq!(shift(&p), [7, 1, 2, new_contacts, 2], "{patch}");
+            // Here those two switches are the only settings that differ from the file's.
+            assert_eq!(p["changes_trust"], new_contacts != 0, "{patch}");
+        }
         // Each of the fields counts on its own.
+        let base = json!({"whitelist_mode": "emergency", "transfer_others": true, "transfer_whitelist": true, "transfer_contacts": false,
+                          "knowledge_contacts_only": false, "standalone_whitelist_action": "urgent_prompt", "answer_unknown_callers": true});
+        b.settings_store.apply_patch(&base).unwrap();
         for (field, value) in [
             ("whitelist_mode", json!("direct")),
             ("standalone_whitelist_action", json!("ring_phone")),
             ("transfer_whitelist", json!(false)),
             ("transfer_contacts", json!(true)),
             ("transfer_others", json!(false)),
+            ("answer_unknown_callers", json!(false)),
             ("knowledge_contacts_only", json!(true)),
         ] {
             assert!(crate::settings_store::TRUST_FIELDS.contains(&field));
-            a.settings_store.apply_patch(&json!({"whitelist_mode": "emergency", "transfer_others": true, "transfer_whitelist": true, "transfer_contacts": false, "knowledge_contacts_only": false, "standalone_whitelist_action": "urgent_prompt"})).unwrap();
+            a.settings_store.apply_patch(&base).unwrap();
             let mut one = serde_json::Map::new();
             one.insert(field.to_string(), value);
             a.settings_store.apply_patch(&Value::Object(one)).unwrap();

@@ -276,6 +276,11 @@ class ParserTests(Base):
         # An address cannot pass for the date.
         tricky = "Row: 0 _id=4, address=A, date=1, sub_id=1, body=x, date=50, sub_id=2, body=real\n"
         self.assertEqual(sf.parse_inbox_row(tricky, 4, 50)["addr"], "A, date=1, sub_id=1, body=x")
+        # Lines printed before the row are passed over; an address may run over lines.
+        noisy = "WARNING: linker: something odd\nRow: 0 _id=4, address=Bank\nInfo, date=50, sub_id=1, body=Код 1234\nстрока\n"
+        r = sf.parse_inbox_row(noisy, 4, 50)
+        self.assertEqual((r["addr"], r["body"], r["sub"]), ("Bank\nInfo", "Код 1234\nстрока", 1))
+        self.assertIsNone(sf.parse_inbox_row("WARNING: x\nRow: 0 _id=5, address=A, date=50, sub_id=1, body=y\n", 4, 50))
 
     def test_inbox_rows_without_a_sim_are_kept_apart(self) -> None:
         """A message the phone did not tie to a SIM prints sub_id=NULL."""
@@ -837,6 +842,31 @@ class ForwarderTests(Base):
         self.assertEqual(len(sent), 2)
         self.assertIn("THIRD", sent[1][1])
         self.assertEqual(fw.state["phones"][P1]["inbox_id"], 3)
+
+    def test_a_message_never_readable_is_skipped_after_some_tries(self) -> None:
+        phone = FakePhone("Pixel 7")
+        adb = FakeAdb({P1: phone})
+        fw, sent, up = self.forwarder(adb)
+        tick(fw)
+        now_ms = int(time.time() * 1000)
+        phone.inbox.append({"id": 3, "addr": "+15555550193", "date": now_ms, "sub": 10, "body": "BROKEN"})
+        phone.inbox.append({"id": 4, "addr": "+15555550194", "date": now_ms + 1, "sub": 10, "body": "مرحبا AFTER"})
+        real = phone.run
+
+        def broken(cmd: str, root: bool) -> str:
+            if "_id=3'" in cmd or '_id=3"' in cmd:
+                return "Something this parser cannot read\n"
+            return real(cmd, root)
+
+        phone.run = broken
+        for _ in range(sf.INBOX_ROW_TRIES - 1):
+            tick(fw)
+            self.assertEqual((len(sent), fw.state["phones"][P1]["inbox_id"]), (0, 0))
+        tick(fw)
+        self.assertEqual([t for _, t in up["fields"]], ["مرحبا AFTER"])
+        self.assertEqual(fw.state["phones"][P1]["inbox_id"], 4)
+        self.assertIn("message 3 unreadable", self.log_text())
+        self.assertEqual(fw.row_fail, {})
 
     def test_hook_message_names_its_sim_and_is_not_sent_again_from_the_inbox(self) -> None:
         phone = FakePhone("Pixel 7")

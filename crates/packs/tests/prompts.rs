@@ -71,6 +71,14 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "contacts_caller_block_assistant_cn",
                 "locked_away_swaps",
                 "knowledge_block",
+                "kick_idle",
+                "kick_stall_idle",
+                "kick_repeat",
+                "kick_cold",
+                "kick_ivr",
+                "in_caller_language",
+                "prompts_call_language_note",
+                "prompts_other_call_language_note",
             ][..],
         ),
         (
@@ -100,10 +108,20 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "kick_open_assistant_in",
                 "contacts_caller_block_self",
                 "contacts_caller_block_assistant",
-                "errands_errand_rules",
-                "errands_tool_declarations_1",
                 "end_call_declaration_1",
+                "end_call_declaration_2",
+                "place_habits_call_block_1",
+                "place_habits_call_block_2",
+                "place_habits_call_block_3",
                 "knowledge_block",
+                "kick_idle",
+                "kick_stall_idle",
+                "kick_repeat",
+                "kick_cold",
+                "kick_ivr",
+                "in_caller_language",
+                "prompts_call_language_note",
+                "prompts_other_call_language_note",
             ][..],
         ),
         ("ja", &hold[..]),
@@ -114,8 +132,11 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
         ("pt", &hold[..]),
     ] {
         let locked: Vec<_> = b.langs[lang].locked.iter().map(String::as_str).collect();
+        // Every text of an AI call (errands_*) is locked, in every language.
         let mut want = keys.to_vec();
+        want.extend(b.langs[lang].texts.keys().map(String::as_str).filter(|k| k.starts_with("errands_")));
         want.sort();
+        want.dedup();
         assert_eq!(locked, want, "{lang}");
         for k in keys {
             assert!(b.text(lang, k).is_some() && b.locked(lang, k), "{lang}/{k}");

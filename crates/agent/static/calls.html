@@ -5885,6 +5885,8 @@ function bkAsk(p) {
       if (ct && on.includes("contacts")) {
         if (ct.new_whitelist > 0) keys.push(["bk_warn_new_whitelist", { n: ct.new_whitelist }]);
         if (ct.new_blacklist > 0) keys.push(["bk_warn_new_blacklist", { n: ct.new_blacklist }]);
+        if (ct.new_contacts > 0) keys.push(["bk_warn_new_contacts", { n: ct.new_contacts }]);
+        if (ct.unlisted > 0) keys.push(["bk_warn_unlisted", { n: ct.unlisted }]);
       }
       if (!on.includes("keys")) keys.push("bk_warn_keys_kept");
       $("bkDlgWarns").replaceChildren(...keys.map((k) => {

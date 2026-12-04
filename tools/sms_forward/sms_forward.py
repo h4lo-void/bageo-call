@@ -186,6 +186,7 @@ BEAT_SEC = 1800
 LATE_SEC = 300  # add the receive time when a message is forwarded later than this
 SEND_GAP_SEC = 1.5
 SENDS_PER_TICK = 15
+INBOX_ROW_TRIES = 5  # inbox polls in a row a message may fail to read before it is skipped
 BODY_MAX = 3000  # the agent cuts a whole notification at 3500 characters
 SMS_TEXT_MAX = 2000  # the agent stores at most this much of one SMS
 LANG_REFRESH_SEC = 60  # the agent's language (and time zone) are asked again this often
@@ -683,15 +684,19 @@ def parse_inbox_ids(out: str) -> list[tuple[int, int]] | None:
 
 
 def parse_inbox_row(out: str, want_id: int, want_date: int) -> dict | str | None:
-    """The one row of INBOX_ONE_QUERY for message `want_id` received at `want_date`: it must
-    start the output and say that _id and date (the body is the last column and keeps every
-    line that follows, whatever it looks like). GONE when there is no such message any more;
-    None on error or when the row is another one."""
+    """The one row of INBOX_ONE_QUERY for message `want_id` received at `want_date`: the first
+    row of the output (anything printed before it is passed over) must say that _id and date;
+    the address may run over lines, and the body is the last column and keeps every line that
+    follows, whatever it looks like. GONE when there is no such message any more; None on error
+    or when the row is another one."""
     head = re.compile(rf"Row: \d+ _id={int(want_id)}, address=(.*?), date={int(want_date)}, "
-                      r"sub_id=(-?\d+|NULL), body=")
-    m = head.match(out)
+                      r"sub_id=(-?\d+|NULL), body=", re.S)
+    first = out.find("Row: ")
+    if first < 0:
+        return GONE if "No result found" in out else None
+    m = head.match(out, first)
     if not m:
-        return GONE if out.strip().startswith("No result found") else None
+        return None
     body = out[m.end():]
     if body.endswith("\n"):
         body = body[:-1]
@@ -868,6 +873,8 @@ class Forwarder:
         self.sims: dict[str, tuple[float, dict[int, str], list[str]]] = {}
         self.sim_retry: dict[str, float] = {}
         self.queue_fail: dict[str, tuple[int, float]] = {}
+        # (serial, _id) -> inbox polls in a row the message could not be read on.
+        self.row_fail: dict[tuple[str, int], int] = {}
         self.warned: dict[str, float] = {}
         self.next_adb = self.next_devices = self.next_inbox = 0.0
         self.next_beat = time.time() + BEAT_SEC
@@ -1067,11 +1074,19 @@ class Forwarder:
         for msg_id, date in rows:
             r = inbox_row(self.adb, serial, msg_id, date)
             if r is None:
-                st["inbox"] = "error"
-                self.warn(f"{serial}:inbox", f"WARN inbox {serial}: message {msg_id} unreadable; tried again later")
-                break
-            if r != GONE and not self.forward(serial, "inbox", str(msg_id), r["addr"], r["body"], date, r["sub"]):
-                break
+                fails = self.row_fail.get((serial, msg_id), 0) + 1
+                if fails < INBOX_ROW_TRIES:
+                    self.row_fail[(serial, msg_id)] = fails
+                    st["inbox"] = "error"
+                    self.warn(f"{serial}:inbox", f"WARN inbox {serial}: message {msg_id} unreadable; tried again later")
+                    break
+                # Never readable: the messages after it still go out.
+                self.row_fail.pop((serial, msg_id), None)
+                log(f"WARN inbox {serial}: message {msg_id} unreadable {fails} times in a row; skipped")
+            else:
+                self.row_fail.pop((serial, msg_id), None)
+                if r != GONE and not self.forward(serial, "inbox", str(msg_id), r["addr"], r["body"], date, r["sub"]):
+                    break
             ph["inbox_id"] = max(ph["inbox_id"], msg_id)
             ph["inbox_date"] = max(ph.get("inbox_date", 0), date)
             self.dirty = True

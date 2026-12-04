@@ -1089,14 +1089,21 @@
     "placeholders": []
   },
   "bk_warn_new_blacklist": {
-    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked. English: Contacts this file adds to the Blacklist: {n}. Their calls won't reach you.",
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers, not contacts. English: Numbers this file adds to the Blacklist: {n}. Their calls won't reach you.",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "bk_warn_new_contacts": {
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked and the owner's settings give saved contacts more than strangers (put through, contacts-only notes); {n} counts phone numbers. English: Numbers this file adds as contacts: {n}. With your settings, contacts can be put through to you or hear notes meant for contacts.",
     "who": "the owner",
     "placeholders": [
       "{n}"
     ]
   },
   "bk_warn_new_whitelist": {
-    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked. English: Contacts this file adds to the Whitelist: {n}. Restore only if you know them.",
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers, not contacts. English: Numbers this file adds to the Whitelist: {n}. Restore only if you know them.",
     "who": "the owner",
     "placeholders": [
       "{n}"
@@ -1121,6 +1128,13 @@
     "where": "a warning in the console's restore dialog, shown when the Settings item is ticked. English: Who can be put through to you, and which callers hear notes meant only for contacts, will change to what this file says.",
     "who": "the owner",
     "placeholders": []
+  },
+  "bk_warn_unlisted": {
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers now on the Blacklist or the Stall list that the restored contacts no longer list. English: Numbers that come off the Blacklist or the Stall list with this file: {n}. Their calls will be answered as usual.",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
   },
   "bl_mode": {
     "where": "a label or sentence in the console. English: When someone on the Blacklist calls:",

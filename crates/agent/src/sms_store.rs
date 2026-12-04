@@ -183,41 +183,50 @@ impl SmsBook {
     /// Add messages from elsewhere (a backup): the same time, direction,
     /// numbers and text (or the same ref) count as one already here. Each is
     /// cleaned up and cut like a pushed one; one with a direction or state
-    /// this agent does not know is left out. An id taken here (or one from
-    /// later than now) gets the next free one; one still "sending" has timed
-    /// out. How many were added.
+    /// this agent does not know is left out. The messages here all stay: of
+    /// the others, only as many as there is room for up to [MAX_MESSAGES], the
+    /// latest received. An id taken here, or one later than now, gets the next
+    /// free one; one still "sending" has timed out. How many were added.
     pub fn merge(&mut self, now_ms: u64, incoming: Vec<SmsMessage>) -> usize {
-        let mut ids: std::collections::HashSet<u64> = self.messages.iter().map(|m| m.id).collect();
+        use std::collections::HashSet;
+        type Key = (u64, String, String, String, String);
+        let key = |m: &SmsMessage| -> Key { (m.at_ms, m.dir.clone(), m.from.clone(), m.to.clone(), m.text.clone()) };
         let soon = now_ms.saturating_add(DAY_MS);
-        let mut added = 0;
-        for m in incoming {
+        let mut seen: HashSet<Key> = self.messages.iter().map(key).collect();
+        let mut refs: HashSet<String> = self.messages.iter().filter(|m| !m.reference.is_empty()).map(|m| m.reference.clone()).collect();
+        let mut fresh: Vec<SmsMessage> = Vec::new();
+        for m in incoming.into_iter().take(MAX_MESSAGES) {
             let Some(mut m) = cleaned(m, soon) else {
                 continue;
             };
-            let known = self.messages.iter().any(|x| {
-                (x.at_ms == m.at_ms && x.dir == m.dir && x.from == m.from && x.to == m.to && x.text == m.text)
-                    || (!m.reference.is_empty() && x.reference == m.reference)
-            });
-            if known {
+            if (!m.reference.is_empty() && refs.contains(&m.reference)) || !seen.insert(key(&m)) {
                 continue;
             }
-            if m.id == 0 || m.id > soon || ids.contains(&m.id) {
-                m.id = self.last_id.saturating_add(1);
+            if !m.reference.is_empty() {
+                refs.insert(m.reference.clone());
             }
             if m.status == STATUS_SENDING {
                 m.status = STATUS_TIMEOUT.to_string();
             }
+            fresh.push(m);
+        }
+        let room = MAX_MESSAGES.saturating_sub(self.messages.len());
+        if fresh.len() > room {
+            fresh.sort_by_key(|m| (m.at_ms, m.id));
+            fresh.drain(..fresh.len() - room);
+        }
+        let mut ids: HashSet<u64> = self.messages.iter().map(|m| m.id).collect();
+        let added = fresh.len();
+        for mut m in fresh {
+            if m.id == 0 || m.id > now_ms || ids.contains(&m.id) {
+                m.id = self.last_id.saturating_add(1);
+            }
             ids.insert(m.id);
             self.last_id = self.last_id.max(m.id);
             self.messages.push(m);
-            added += 1;
         }
         if added > 0 {
             self.messages.sort_by_key(|m| m.id);
-            if self.messages.len() > MAX_MESSAGES {
-                let extra = self.messages.len() - MAX_MESSAGES;
-                self.messages.drain(..extra);
-            }
         }
         added
     }
@@ -591,8 +600,33 @@ pub fn thread_key(peer: &str, region: Option<&str>) -> String {
 
 #[derive(Deserialize)]
 struct SmsFile {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "first_messages")]
     messages: Vec<SmsMessage>,
+}
+
+/// The first [MAX_MESSAGES] messages of the list; the rest are read past, not kept.
+fn first_messages<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SmsMessage>, D::Error> {
+    struct First;
+    impl<'de> serde::de::Visitor<'de> for First {
+        type Value = Vec<SmsMessage>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a list of text messages")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while out.len() < MAX_MESSAGES {
+                match seq.next_element()? {
+                    Some(m) => out.push(m),
+                    None => return Ok(out),
+                }
+            }
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(out)
+        }
+    }
+    d.deserialize_seq(First)
 }
 
 #[derive(Serialize)]
@@ -800,7 +834,7 @@ impl SmsStore {
     }
 }
 
-/// The messages of a `messages.json` (a backup's).
+/// The messages of a `messages.json` (a backup's): the first [MAX_MESSAGES] of them.
 pub fn messages_from_json(bytes: &[u8]) -> serde_json::Result<Vec<SmsMessage>> {
     serde_json::from_slice::<SmsFile>(bytes).map(|f| f.messages)
 }
@@ -1466,6 +1500,48 @@ mod tests {
         same.from = format!("+1 555\n555 0123{}", "9".repeat(200));
         same.at_ms = u64::MAX;
         assert_eq!(book.merge(NOW, vec![same]), 0);
+    }
+
+    #[test]
+    fn a_backup_never_pushes_out_the_messages_here() {
+        let mut book = SmsBook::default();
+        for i in 0..10u64 {
+            book.merge(NOW, vec![backup_msg(NOW - 50_000 + i, DIR_IN, "", &format!("HERE {i}"))]);
+        }
+        assert_eq!(book.len(), 10);
+        // A full backup of messages that would sort after every one here: later ids, later times.
+        let flood: Vec<SmsMessage> = (0..MAX_MESSAGES as u64 + 300)
+            .map(|i| {
+                let mut m = backup_msg(NOW - 2_000 + i, DIR_IN, "", &format!("OTHER {i}"));
+                m.at_ms = NOW - 1_000 + i;
+                m
+            })
+            .collect();
+        assert_eq!(book.merge(NOW, flood), MAX_MESSAGES - 10);
+        assert_eq!(book.len(), MAX_MESSAGES);
+        let here: Vec<&str> = book.messages().iter().map(|m| m.text.as_str()).filter(|t| t.starts_with("HERE")).collect();
+        assert_eq!(here.len(), 10, "every message here stays");
+        assert!(book.messages().iter().all(|m| m.id <= NOW + MAX_MESSAGES as u64), "no id from the future");
+        let ids: std::collections::HashSet<u64> = book.messages().iter().map(|m| m.id).collect();
+        assert_eq!(ids.len(), book.len(), "ids stay one per message");
+        // Only the first MAX_MESSAGES of a list are read; of those, the latest received are kept.
+        let has = |t: String| book.messages().iter().any(|m| m.text == t);
+        assert!(has(format!("OTHER {}", MAX_MESSAGES - 1)));
+        assert!(!has("OTHER 0".into()) && !has(format!("OTHER {MAX_MESSAGES}")));
+        // A pushed message still goes after all of them.
+        let Pushed::Stored(id) = book.push(NOW + 1, 365, sms("+15555550123", "NEW")) else { panic!() };
+        assert!(book.messages().iter().all(|m| m.id <= id));
+    }
+
+    #[test]
+    fn a_backup_file_gives_at_most_the_kept_number_of_messages() {
+        let one = |i: usize| format!(r#"{{"id": {i}, "at_ms": {i}, "from": "+15555550123", "text": "m{i}"}}"#);
+        let body = format!(r#"{{"messages": [{}]}}"#, (0..MAX_MESSAGES + 50).map(one).collect::<Vec<_>>().join(","));
+        let list = messages_from_json(body.as_bytes()).unwrap();
+        assert_eq!(list.len(), MAX_MESSAGES);
+        assert_eq!((list[0].text.as_str(), list[MAX_MESSAGES - 1].text.as_str()), ("m0", format!("m{}", MAX_MESSAGES - 1).as_str()));
+        assert!(messages_from_json(br#"{"messages": [{"id": 1}]}"#).is_err(), "a message without at_ms is still refused");
+        assert_eq!(messages_from_json(br#"{}"#).unwrap().len(), 0);
     }
 
     #[test]

@@ -55,7 +55,7 @@ pub const FORMAT: u64 = rules::BOOK_FORMAT;
 /// The version of the built-in texts (YYYYMMDDNN). A download is used only
 /// when it is newer. Raise it whenever a file in data/prompts changes (the
 /// test `the_builtin_texts_match_their_version` says so).
-pub const BUILTIN_VERSION: u64 = 2026120501;
+pub const BUILTIN_VERSION: u64 = 2026120502;
 
 /// One text of the book, by name (`<language>/<key>`). Reads as text
 /// ([Text::get]) and writes itself in `format!`.
@@ -653,7 +653,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "ed86a7fc00f0698ff0be6e3440dbbb502f99d11830812345bf7205fb0a9cee69";
+    const BUILTIN_DIGEST: &str = "b20addf101573904f17167d651cec260a8d74e55156db1040c22f45de08b77c9";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts
@@ -699,7 +699,7 @@ mod tests {
             let (lang, key) = name.split_once('/').unwrap();
             testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &[(lang, key, text)])).texts.len()
         };
-        assert_eq!(take("en/kick_idle", &changed("en/kick_idle")), 1, "an open text is taken");
+        assert_eq!(take("en/kick_wrap_up", &changed("en/kick_wrap_up")), 1, "an open text is taken");
         for lang in ["en", "zh-TW"] {
             for key in [
                 "ai_identity_assistant",
@@ -767,12 +767,21 @@ mod tests {
             assert!(rules.contains(line), "{line}");
             assert!(!lookup("en/errands_errand_prompt").unwrap().contains(line), "{line} is only in the locked text");
         }
-        // The rest of the errand prompt stays open to a download.
-        let open = lookup("en/errands_errand_prompt").unwrap();
-        assert!(!builtin_text(builtin(), "en/errands_errand_prompt").unwrap().locked);
-        let core = open.trim_end();
-        let one = format!("{core} ZZQ{}", &open[core.len()..]);
-        assert_eq!(testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &[("en", "errands_errand_prompt", &one)])).texts.len(), 1);
+        // Every text of an AI call (errands_*), in every language that has some, is locked
+        // too: a note it gets during the call cannot say the rules changed
+        // (crate::errands::locked_texts checks each one the call uses).
+        let b = pack_book();
+        let mut n = 0;
+        for (lang, file) in &b.langs {
+            for key in file.texts.keys().filter(|k| k.starts_with("errands_")) {
+                assert!(b.locked(lang, key), "{lang}/{key}");
+                n += 1;
+            }
+        }
+        assert!(n > 90, "{n}");
+        for name in ["en/end_call_declaration_2", "en/place_habits_call_block_1", "en/place_habits_call_block_2", "en/place_habits_call_block_3"] {
+            assert!(builtin_text(builtin(), name).unwrap().locked, "{name}");
+        }
     }
 
     /// Whether the AI admits to being one (the assistant on a normal call) or
@@ -955,9 +964,21 @@ mod tests {
     }
 
     /// gemini_live errand tool `ask`: the question to the owner (`errands`).
+    /// Every text of an errand is locked: a download published mid-call
+    /// changes none of them, in the call, in its task or for the next call.
     #[tokio::test]
     async fn the_errand_ask_task_reads_the_calls_texts() {
-        a_calls_task_reads_the_old_texts("errand ask", || all_of(crate::errands::ALL_TEXTS)).await;
+        let read = || all_of(crate::errands::ALL_TEXTS);
+        let before = read();
+        let call = call_snap::for_this_call();
+        let (in_call, in_task) = call_snap::scope(call, async move {
+            testing::publish_every_text_changed();
+            (read(), call_snap::spawn_in_scope(async move { read() }).await.unwrap())
+        })
+        .await;
+        assert_eq!(in_call, before, "errand ask");
+        assert_eq!(in_task, before, "errand ask: a task the call spawns");
+        assert_eq!(read(), before, "errand ask: the next call");
     }
 
     /// gemini_live appointment tools (`appointments::run_tool`).
