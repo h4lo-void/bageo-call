@@ -188,20 +188,23 @@ const AFTER_TAI: &[&str] = &[
     "客", "妹", "味", "式", "版", "劇", "剧", "菜", "派", "海", "生", "新", "啤", "人", "美", "日", "黑",
 ];
 
-/// A dictionary phrase holding 台 + one of [AFTER_TAI] (台北市 → 臺北市, 中华台北 →
-/// 中輯臺北): its value keeps 台, as Taiwan writes it.
-fn keep_tai(key: &str, val: String) -> String {
-    let hit = key.match_indices('台').any(|(i, _)| {
-        let rest = &key[i + '台'.len_utf8()..];
-        AFTER_TAI.iter().any(|s| rest.starts_with(s))
-    });
-    if hit {
-        val.replace('臺', "台")
-    } else {
-        val
+/// 臺 in front of one of [AFTER_TAI] becomes 台 (the dictionary's phrases such as
+/// 在台 → 在臺, 台北市 → 臺北市 or 中华台北 → 中華臺北 end up there; Taiwan writes 台灣
+/// 台北 台中 台幣 …). Other 臺 (舞臺 櫃檯 …) stay as the dictionary has them.
+fn tai_in_place_names(s: String) -> String {
+    if !s.contains('臺') {
+        return s;
     }
+    let mut out = String::with_capacity(s.len());
+    for (i, c) in s.char_indices() {
+        if c == '臺' && AFTER_TAI.iter().any(|a| s[i + c.len_utf8()..].starts_with(a)) {
+            out.push('台');
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
-
 /// Phrases OpenCC's `STPhrases` cuts wrongly out of text that is already
 /// Traditional (or written the way both scripts do): the phrase is made for a
 /// Simplified sentence, but its characters are all ordinary Traditional ones, so
@@ -291,10 +294,7 @@ impl Tables {
         let s2t_stage = Stage::from_pairs(
             protected_phrases(&conv)
                 .into_iter()
-                .chain(parse_dict(file("STPhrases.txt")).map(|(k, v)| {
-                    let v = keep_tai(&k, v);
-                    (k, v)
-                }))
+                .chain(parse_dict(file("STPhrases.txt")))
                 .chain(parse_dict(file("STCharacters.txt"))),
         );
         let tw_stage = Stage::from_pairs(
@@ -314,7 +314,7 @@ impl Tables {
     }
 
     fn to_tw(&self, text: &str) -> String {
-        self.tw_stage.apply(&self.s2t_stage.apply(text))
+        tai_in_place_names(self.tw_stage.apply(&self.s2t_stage.apply(text)))
     }
 
     fn to_cn(&self, text: &str) -> String {

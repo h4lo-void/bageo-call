@@ -400,7 +400,8 @@ mod tests {
     #[test]
     fn a_key_turn_every_third_turn_still_stays_within_the_limit() {
         let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
-        let makers: Vec<(&str, Box<dyn Fn(usize) -> String>)> = vec![
+        type Maker = Box<dyn Fn(usize) -> String>;
+        let makers: Vec<(&str, Maker)> = vec![
             ("zh", Box::new(|n| format!("對方：第{n}期要付{}元", n * 100 + 1000))),
             ("emoji", Box::new(move |n| format!("Caller: {family}{family} pay {} now {family}", n * 100 + 1000))),
             ("th", Box::new(|n| format!("Caller: กรุณาชำระ {} บาท ภายในวันที่ {}", n * 100 + 1000, n % 28 + 1))),
