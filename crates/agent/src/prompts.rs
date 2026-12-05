@@ -1753,9 +1753,9 @@ pub(crate) const OWNER_ADMITS_GROWTH_MAX: usize = 180;
 /// the fixed rules with the region's local rules. A longer prompt
 /// slows every reply's first sound.
 ///
-/// 2,950 (2,350 + 600): the off-topic rule ([Pack::off_topic_guard], 547
+/// 3,200 (2,350 + 850): the off-topic rule ([Pack::off_topic_guard], 761
 /// characters in English) joined the fixed rules.
-pub const CALL_PROMPT_BUDGET: usize = 2_950;
+pub const CALL_PROMPT_BUDGET: usize = 3_200;
 
 /// Characters of a call's persona text as [build_parts] starts from it
 /// (`{owner}` filled in, before the sales / scam line is swapped): the owner's
@@ -3178,8 +3178,9 @@ mod tests {
     /// 48): in another place than its language's own, the identity line says the
     /// prompt's wording is no accent (39) and the home place's sentences give way
     /// to neutral ones a little longer (Portuguese, 8); then to 1570 (1020 +
-    /// 550): the off-topic rule joined the fixed rules (547 characters in English).
-    const STYLE_GROWTH_MAX: usize = 1570;
+    /// 550): the off-topic rule joined the fixed rules (547 characters in English);
+    /// then to 1800 (+230): that rule grew to 761.
+    const STYLE_GROWTH_MAX: usize = 1800;
 
     /// Stalling prompts keep the stricter pre-override region growth limit (640),
     /// independent of STYLE_GROWTH_MAX.
@@ -4499,6 +4500,13 @@ mod tests {
             assert_eq!(pack(lang).off_topic_guard, en.off_topic_guard, "{lang:?}");
         }
         assert!(en.off_topic_guard.contains("no-time-limit"));
+        // Time zones and a phrase for the call's matter pass; unrelated general knowledge does not; it declines aloud.
+        for need in ["time zones", "a booking", "unrelated to the call", "Never stay silent", "aloud"] {
+            assert!(en.off_topic_guard.contains(need), "{need}");
+        }
+        for need in ["時差", "例如預約", "與來電無關的常識問答", "不要沉默", "出聲"] {
+            assert!(pack(Lang::ZhTw).off_topic_guard.contains(need), "{need}");
+        }
         let tw = pack(Lang::ZhTw);
         assert!(tw.off_topic_guard.contains("沒有時間限制"));
         assert_eq!(pack(Lang::ZhCn).off_topic_guard, to_cn(&tw.off_topic_guard));
