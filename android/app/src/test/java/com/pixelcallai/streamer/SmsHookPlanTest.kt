@@ -84,10 +84,13 @@ class SmsHookPlanTest {
         Cls("com.android.internal.telephony.cdma.CdmaInboundSmsHandler", emptyList()),
     )
 
-    /** Redmi K60 Ultra, HyperOS on Android 14 (MediaTek): MtkGsmInboundSmsHandler overrides dispatchIntent only. */
-    private fun hyperOs14() = aosp12to16() + Cls(
-        "com.mediatek.internal.telephony.MtkGsmInboundSmsHandler",
-        listOf(m("dispatchIntent", "void", intent, string, string, bundle, receiver, user, "int")),
+    /**
+     * Redmi K60 Ultra, HyperOS 1.0 on Android 14 (MediaTek), as its status file listed it: the
+     * MediaTek Gsm and Cdma handlers each override dispatchIntent (an override has the base types).
+     */
+    private fun hyperOs14() = aosp12to16() + listOf(
+        Cls("com.mediatek.internal.telephony.cdma.MtkCdmaInboundSmsHandler", listOf(m("dispatchIntent", "void", intent, string, string, bundle, receiver, user, "int"))),
+        Cls("com.mediatek.internal.telephony.gsm.MtkGsmInboundSmsHandler", listOf(m("dispatchIntent", "void", intent, string, string, bundle, receiver, user, "int"))),
     )
 
     @Test
@@ -107,10 +110,14 @@ class SmsHookPlanTest {
     fun hyperos_hooks_the_mediatek_override_as_a_fallback_and_keeps_the_aosp_filter() {
         val p = SmsHookPlan.plan(hyperOs14(), 34)
         assertEquals(
-            listOf("InboundSmsHandler.dispatchIntent(7)" to true, "MtkGsmInboundSmsHandler.dispatchIntent(7)" to false),
+            listOf(
+                "InboundSmsHandler.dispatchIntent(7)" to true,
+                "MtkCdmaInboundSmsHandler.dispatchIntent(7)" to false,
+                "MtkGsmInboundSmsHandler.dispatchIntent(7)" to false,
+            ),
             p.dispatch.map { it.method.label(it.cls) to it.base },
         )
-        assertEquals(listOf("MtkGsmInboundSmsHandler.dispatchIntent(7)"), p.overrides)
+        assertEquals(listOf("MtkCdmaInboundSmsHandler.dispatchIntent(7)", "MtkGsmInboundSmsHandler.dispatchIntent(7)"), p.overrides)
         assertEquals(Locked.FILTER, p.lockedKind)
         assertEquals(2, p.locked.size)
         assertTrue(p.blockInArgs)
