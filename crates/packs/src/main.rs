@@ -26,10 +26,10 @@
 //! packs new-signing-key --out <signing key file>
 //!             (on Windows the file is not limited to you: save it where only you can read it,
 //!             and delete it once the GitHub secret is set)
-//! packs sign-index <index file> --seq <YYYYMMDDNN> [--valid-days <days>] [--out <index file>.sig]
+//! packs sign-index <index file> --seq <YYYYMMDDNN> [--valid-days <days>] [--prev-seq <previous release>] [--out <index file>.sig]
 //!             (signing key in BAGEO_PACKS_SIGNING_KEY; writes the .sig and the stamped .sig2 next to it)
 //! packs sign-keys <bageo-keys.json> --key-file <backup key file> [--out <bageo-keys.json>.sig]
-//!             (the key list, signed with the offline backup key)
+//!             (adds this backup key's signature to the key list's .sig; run once with each of the two keys)
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -65,9 +65,10 @@ const USAGE: &str = "usage:
   packs export-app --packs <packs folder> --android <res folder> --desktop <i18n.ext.json> [--commit <text>] [--check]
   packs new-signing-key --out <signing key file>
       (on Windows the file is not limited to you: save it where only you can read it, and delete it once the GitHub secret is set)
-  packs sign-index <index file> --seq <YYYYMMDDNN> [--valid-days <days>] [--out <index file>.sig]
+  packs sign-index <index file> --seq <YYYYMMDDNN> [--valid-days <days>] [--prev-seq <previous release>] [--out <index file>.sig]
       (signing key in BAGEO_PACKS_SIGNING_KEY; writes the .sig and the stamped .sig2 next to it)
-  packs sign-keys <bageo-keys.json> --key-file <backup key file> [--out <bageo-keys.json>.sig]";
+  packs sign-keys <bageo-keys.json> --key-file <backup key file> [--out <bageo-keys.json>.sig]
+      (adds this backup key's signature; run once with each of the two keys)";
 
 /// Plain `x.y.z` from `CARGO_PKG_VERSION` (stripping `-beta`, `-rc.1`, `+build`).
 fn default_min_bageo() -> String {
@@ -1016,7 +1017,7 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 /// release number --seq, signed now, valid for --valid-days. Made with the
 /// signing key in BAGEO_PACKS_SIGNING_KEY, which is never printed.
 fn cmd_sign_index(args: &[String]) -> ExitCode {
-    let Some(a) = parse_args(args, &["--out", "--seq", "--valid-days"], &[]) else { return usage() };
+    let Some(a) = parse_args(args, &["--out", "--seq", "--valid-days", "--prev-seq"], &[]) else { return usage() };
     let ([index], Some(seq)) = (a.pos.as_slice(), a.opts.get("--seq")) else { return usage() };
     let out = a.opts.get("--out").cloned().unwrap_or_else(|| format!("{index}{SIG_SUFFIX}"));
     let out2 = format!("{out}2");
@@ -1025,6 +1026,15 @@ fn cmd_sign_index(args: &[String]) -> ExitCode {
         Some(v) => v,
         None => return fail(format!("--seq {seq} is not a release number YYYYMMDDNN up to tomorrow; nothing signed")),
     };
+    // The release before this one: a lower number would be refused by every
+    // Bageo that used it.
+    if let Some(prev) = a.opts.get("--prev-seq") {
+        match prev.parse::<u64>() {
+            Ok(p) if seq >= p => {}
+            Ok(p) => return fail(format!("--seq {seq} is lower than the previous release {p}; nothing signed")),
+            Err(_) => return fail(format!("--prev-seq {prev} is not a release number; nothing signed")),
+        }
+    }
     let days = match a.opts.get("--valid-days").map(|d| d.parse::<u32>().ok().filter(|d| (1..=signing::MAX_VALID_DAYS).contains(d))) {
         None => signing::DEFAULT_VALID_DAYS,
         Some(Some(d)) => d,
@@ -1068,9 +1078,10 @@ fn cmd_sign_index(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// sign-keys: the .sig file of a key list, made with the backup key in
-/// --key-file (written by new-signing-key). The key is never printed; the
-/// list is checked first and its keys are printed for a last look.
+/// sign-keys: adds the signature of the backup key in --key-file (written by
+/// new-signing-key) to the key list's .sig, keeping the other backup key's
+/// signature already there; run once with each key. The key is never
+/// printed; the list is checked first and its keys are printed for a last look.
 fn cmd_sign_keys(args: &[String]) -> ExitCode {
     let Some(a) = parse_args(args, &["--out", "--key-file"], &[]) else { return usage() };
     let ([list], Some(key_file)) = (a.pos.as_slice(), a.opts.get("--key-file")) else { return usage() };
@@ -1087,17 +1098,24 @@ fn cmd_sign_keys(args: &[String]) -> ExitCode {
         Some(s) => s,
         None => return fail(format!("{key_file} is not a signing key (64 hex characters); nothing signed")),
     };
-    let (sig, public) = match (signing::sign_key_statement(&seed, &body), signing::public_key_of(&seed)) {
+    let existing = match fs::read(&out) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return fail(format!("cannot read {out}: {e}")),
+    };
+    let (sig, public) = match (signing::add_key_signature(existing.as_deref(), &seed, &body), signing::public_key_of(&seed)) {
         (Ok(s), Ok(p)) => (s, p),
+        (Err(signing::SigError::Mismatch | signing::SigError::Malformed), _) => {
+            return fail(format!("{out} holds signatures of another key list or is not a signature file; delete it and sign again with both keys"))
+        }
         (Err(e), _) | (_, Err(e)) => return fail(format!("cannot sign {list}: {e}")),
     };
-    if let Err(e) = signing::verify_key_statement(&body, sig.as_bytes(), &[public]) {
-        return fail(format!("cannot sign {list}: {e}"));
-    }
+    let signers = signing::parse_key_signatures(sig.as_bytes()).map(|s| s.len()).unwrap_or(0);
     if let Err(e) = fs::write(&out, sig.as_bytes()) {
         return fail(format!("cannot write {out}: {e}"));
     }
     println!("signed {list} into {out} (backup public key {})", signing::to_hex(&public));
+    println!("signatures: {signers} of the {} needed", signing::KEY_LIST_SIGNERS);
     println!("release number: {}", statement.seq);
     for k in &statement.revoked {
         println!("revoked: {}", signing::to_hex(k));

@@ -27,12 +27,13 @@
 //!   update Bageo). One whose release number is lower than the highest this
 //!   Bageo has used for that index, or later than tomorrow, is refused. The
 //!   highest numbers are kept outside backups ([crate::update_trust]).
-//! - With a backup key in the program ([BACKUP_KEYS]), every check first
-//!   asks the same release for the key list ([signing::KEYS_FILE] and its
-//!   `.sig`): signed with a backup key, it revokes index keys and names their
-//!   replacements. None in the release: the kept one stays in force; a
-//!   newer one replaces it, revocations adding up; one that does not check
-//!   out fails the check.
+//! - With the two backup keys in the program ([BACKUP_KEYS]), every check
+//!   first asks the same release for the key list ([signing::KEYS_FILE] and
+//!   its `.sig`): signed with both backup keys, it revokes index or backup
+//!   keys and names replacement index keys. None in the release: the kept
+//!   one stays in force; a newer one replaces it, revocations adding up; one
+//!   that does not check out fails the check. What is kept cannot be read or
+//!   does not read: no update is used.
 //! - Redirects are followed by hand, at most [MAX_HOPS]: every address must be
 //!   https on the default port, without a user name, on one of [HOSTS]; on
 //!   github.com only under this repository's releases ([hop_allowed]).
@@ -70,7 +71,7 @@ use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use bageo_packs::signing::{self, KeyStatement, PublicKey, SigError, MAX_SIG_BYTES, SIG2_SUFFIX, SIG_SUFFIX};
+use bageo_packs::signing::{self, KeyStatement, PublicKey, SigError, SIG2_SUFFIX, SIG_SUFFIX};
 use bageo_packs::{parse_index, Issue, FORMAT};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -91,16 +92,38 @@ const INDEX_NAME: &str = "bageo-pack-index.json";
 /// refused. Settings and the environment cannot change them.
 const PUBLIC_KEYS: &[PublicKey] = &[signing::public_key("86f842aca217cc49da26ce0aac8d08c54ff9ed03b66cda87002c529503504adc")];
 const _: () = assert!(PUBLIC_KEYS.len() <= 2, "at most two update keys");
-/// Index keys never trusted again, even when listed above or in a key list:
-/// a key known to have leaked moves here from [PUBLIC_KEYS] in the next
-/// Bageo. A backup key listed here is not used either.
+/// Keys never trusted again, even when listed above or in a key list: a key
+/// known to have leaked moves here from [PUBLIC_KEYS] or [BACKUP_KEYS] in the
+/// next Bageo. Every key a key list revokes must be added here in the next
+/// Bageo too: a new install, or one that never saw the list, knows only this.
 const REVOKED_KEYS: &[PublicKey] = &[];
-/// The offline backup keys: they sign only the key list that revokes a
-/// leaked index key and names its replacement, never an index. Empty until
-/// the owner makes the first backup key on an offline computer: until then
-/// no key list is asked for or used.
+/// The two offline backup keys: both together sign the key list that revokes
+/// a leaked key and names its replacement ([signing::KEY_LIST_SIGNERS]),
+/// never an index. Empty until the owner makes them on an offline computer:
+/// until then no key list is asked for or used, and a release build stops
+/// ([RELEASE_BUILD]).
 const BACKUP_KEYS: &[PublicKey] = &[];
 const _: () = assert!(BACKUP_KEYS.len() <= 2, "at most two backup keys");
+/// A build to publish: `BAGEO_RELEASE_BUILD=1` at build time, as the release
+/// workflow sets on a tag and the Docker workflow when it pushes an image.
+/// Such a build needs both backup keys, so no published Bageo ships without
+/// a way to revoke a leaked key. Other builds (CI, tests, by hand) do not.
+const RELEASE_BUILD: bool = is_one(option_env!("BAGEO_RELEASE_BUILD"));
+const _: () = assert!(
+    !RELEASE_BUILD || BACKUP_KEYS.len() == signing::KEY_LIST_SIGNERS,
+    "a release build needs the two backup public keys in BACKUP_KEYS (crates/agent/src/pack_update.rs)"
+);
+
+/// The value is exactly "1".
+const fn is_one(v: Option<&str>) -> bool {
+    match v {
+        Some(s) => {
+            let b = s.as_bytes();
+            b.len() == 1 && b[0] == b'1'
+        }
+        None => false,
+    }
+}
 /// The only hosts a download may go through: GitHub and its release downloads.
 const HOSTS: [&str; 3] = ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
 /// Redirects followed for one file.
@@ -297,13 +320,14 @@ impl Source {
         REVOKED_KEYS
     }
 
-    /// The backup keys a key list may be signed with, less the revoked ones.
-    fn backup_keys(&self) -> Vec<PublicKey> {
+    /// The backup keys a key list may be signed with, less the ones the
+    /// program or the kept key list revoke.
+    fn backup_keys(&self, statement: Option<&KeyStatement>) -> Vec<PublicKey> {
         #[cfg(test)]
         let all: &[PublicKey] = if self.test_port.is_some() { &self.test_backup_keys } else { BACKUP_KEYS };
         #[cfg(not(test))]
         let all = BACKUP_KEYS;
-        all.iter().filter(|k| !self.revoked().contains(*k)).copied().collect()
+        signing::usable_backup_keys(all, statement, self.revoked())
     }
 
     /// The keys an index's signature may be made with, given the key list kept.
@@ -461,8 +485,10 @@ pub(crate) async fn read_capped(resp: &mut reqwest::Response, cap: u64, mut each
 /// key at all nothing is asked.
 pub(crate) async fn fetch_index(client: &reqwest::Client, src: &Source, name: &str, cap: u64) -> Result<(String, Vec<Url>), Fail> {
     let trust_path = src.trust_path();
-    let backup = src.backup_keys();
-    if src.trusted(crate::update_trust::load(&trust_path).statement()).is_empty() && backup.is_empty() {
+    let kept = crate::update_trust::load(&trust_path).map_err(trust_fail)?;
+    let backup = src.backup_keys(kept.statement());
+    let lists = backup.len() >= signing::KEY_LIST_SIGNERS;
+    if src.trusted(kept.statement()).is_empty() && !lists {
         return Err(bad(format!("{name}: {}", SigError::NoKey)));
     }
     let url = Url::parse(&src.index_url_named(name)).map_err(|e| bad(e.to_string()))?;
@@ -473,7 +499,7 @@ pub(crate) async fn fetch_index(client: &reqwest::Client, src: &Source, name: &s
         Ok(())
     })
     .await?;
-    let statement = if backup.is_empty() { None } else { fetch_key_statement(client, src, &hops, name, &backup).await? };
+    let statement = if lists { fetch_key_statement(client, src, &hops, name, &backup).await? } else { None };
     let sig = fetch_release_file(client, src, &hops, name, &format!("{name}{SIG2_SUFFIX}"), signing::MAX_SIG2_BYTES)
         .await?
         .ok_or_else(|| bad(format!("{name}: the release has no signature")))?;
@@ -492,9 +518,18 @@ pub(crate) async fn fetch_index(client: &reqwest::Client, src: &Source, name: &s
         t.see(name, stamp.seq);
         Ok(())
     });
-    checked.map_err(|e| Fail::Io(format!("cannot keep the release number: {e}")))??;
+    checked.map_err(trust_fail)??;
     let text = String::from_utf8(raw).map_err(|_| bad("the index is not UTF-8 text"))?;
     Ok((text, hops))
+}
+
+/// What is remembered cannot be read (an I/O failure) or does not read (a
+/// refusal): no update is used either way.
+fn trust_fail(e: crate::update_trust::TrustError) -> Fail {
+    match e {
+        crate::update_trust::TrustError::Io(_) => Fail::Io(e.to_string()),
+        crate::update_trust::TrustError::Unreadable => bad(e.to_string()),
+    }
 }
 
 /// The file `file` of the release the index `index_name` came from (`hops`),
@@ -527,7 +562,7 @@ async fn fetch_key_statement(client: &reqwest::Client, src: &Source, hops: &[Url
         return Ok(None);
     };
     let sig_name = format!("{}{SIG_SUFFIX}", signing::KEYS_FILE);
-    let sig = fetch_release_file(client, src, hops, index_name, &sig_name, MAX_SIG_BYTES)
+    let sig = fetch_release_file(client, src, hops, index_name, &sig_name, signing::MAX_KEYS_SIG_BYTES)
         .await?
         .ok_or_else(|| bad(format!("{}: the release has no signature for it", signing::KEYS_FILE)))?;
     let st = signing::verify_key_statement(&body, &sig, backup).map_err(|e| bad(format!("{}: {e}", signing::KEYS_FILE)))?;
@@ -964,7 +999,7 @@ pub(crate) mod tests {
     use std::net::{Shutdown, TcpListener, TcpStream};
     use std::sync::{Arc, OnceLock};
 
-    use bageo_packs::signing::{key_statement_json, new_seed, public_key_of, sign_index, sign_index_v2, sign_key_statement, Seed, Stamp};
+    use bageo_packs::signing::{add_key_signature, key_statement_json, new_seed, public_key_of, sign_index, sign_index_v2, Seed, Stamp};
 
     /// A signing key the tests make for themselves.
     pub(crate) struct TestKey {
@@ -994,12 +1029,16 @@ pub(crate) mod tests {
             sign_index(&self.seed, name, body).unwrap().into_bytes()
         }
 
-        /// A key list and its `.sig`, signed with this key as the backup key.
-        fn sign_keys(&self, st: &KeyStatement) -> (Vec<u8>, Vec<u8>) {
-            let body = key_statement_json(st);
-            let sig = sign_key_statement(&self.seed, body.as_bytes()).unwrap();
-            (body.into_bytes(), sig.into_bytes())
+    }
+
+    /// A key list and its `.sig`, signed with each of these keys as backup keys.
+    fn sign_keys_by(signers: &[&TestKey], st: &KeyStatement) -> (Vec<u8>, Vec<u8>) {
+        let body = key_statement_json(st);
+        let mut sig: Option<String> = None;
+        for k in signers {
+            sig = Some(add_key_signature(sig.as_deref().map(str::as_bytes), &k.seed, body.as_bytes()).unwrap());
         }
+        (body.into_bytes(), sig.unwrap_or_default().into_bytes())
     }
 
     /// Release `seq`, signed a minute ago, valid for `days`.
@@ -2148,10 +2187,10 @@ pub(crate) mod tests {
         let at = |seq: u64| test_key().sign_stamped(INDEX_NAME, &index, &stamp_of(seq, 90));
         let s = release_full(index.clone(), body.clone(), at(seq_on(0)), None);
         assert_eq!(run(&src(&s), &d.0).await, Outcome::Updated(nv().packs));
-        assert_eq!(crate::update_trust::load(&trust).seen(INDEX_NAME), seq_on(0));
+        assert_eq!(crate::update_trust::load(&trust).unwrap().seen(INDEX_NAME), seq_on(0));
         // Back to the built-in data: the number stays.
         assert_eq!(restore_all(&d.0.join("packs"), &d.0.join("voices")), "restored");
-        assert_eq!(crate::update_trust::load(&trust).seen(INDEX_NAME), seq_on(0));
+        assert_eq!(crate::update_trust::load(&trust).unwrap().seen(INDEX_NAME), seq_on(0));
         // Yesterday's release played back now: refused, though signed and valid.
         let s = release_full(index.clone(), body.clone(), at(seq_on(-1)), None);
         assert_eq!(run(&src(&s), &d.0).await, Outcome::BadPack);
@@ -2160,26 +2199,27 @@ pub(crate) mod tests {
         // A number past tomorrow: refused, and not remembered.
         let s = release_full(index.clone(), body.clone(), at(seq_on(3)), None);
         assert_eq!(run(&src(&s), &d.0).await, Outcome::BadPack);
-        assert_eq!(crate::update_trust::load(&trust).seen(INDEX_NAME), seq_on(0));
+        assert_eq!(crate::update_trust::load(&trust).unwrap().seen(INDEX_NAME), seq_on(0));
         // Today's again, and tomorrow's: used; the number goes up.
         let s = release_full(index.clone(), body.clone(), at(seq_on(0)), None);
         assert_eq!(run(&src(&s), &d.0).await, Outcome::Updated(nv().packs));
         let s = release_full(index.clone(), body.clone(), at(seq_on(1)), None);
         assert_eq!(run(&src(&s), &d.0).await, Outcome::UpToDate);
-        assert_eq!(crate::update_trust::load(&trust).seen(INDEX_NAME), seq_on(1));
+        assert_eq!(crate::update_trust::load(&trust).unwrap().seen(INDEX_NAME), seq_on(1));
         // Other indexes keep numbers of their own.
-        assert_eq!(crate::update_trust::load(&trust).seen(crate::voice_packs::INDEX_NAME), 0);
+        assert_eq!(crate::update_trust::load(&trust).unwrap().seen(crate::voice_packs::INDEX_NAME), 0);
     }
 
-    /// The emergency: the index key leaked. A key list signed with the
-    /// backup key revokes it and trusts its replacement; from then on the
-    /// leaked key is refused, also by releases without the list.
+    /// The emergency: the index key leaked. A key list signed with both
+    /// backup keys revokes it and trusts its replacement; from then on the
+    /// leaked key is refused, also by releases without the list. One backup
+    /// key alone, or one with the leaked key, signs nothing that counts.
     #[tokio::test]
-    async fn a_key_list_from_the_backup_key_revokes_a_leaked_key() {
+    async fn a_key_list_from_both_backup_keys_revokes_a_leaked_key() {
         let d = tmp();
         let trust = d.0.join(crate::update_trust::FILE);
-        let (leaked, new, backup) = (TestKey::fresh(), TestKey::fresh(), TestKey::fresh());
-        let src = |s: &Server| s.source().with_keys(vec![leaked.public]).with_backup(vec![backup.public], Vec::new()).with_trust(trust.clone());
+        let (leaked, new, b1, b2) = (TestKey::fresh(), TestKey::fresh(), TestKey::fresh(), TestKey::fresh());
+        let src = |s: &Server| s.source().with_keys(vec![leaked.public]).with_backup(vec![b1.public, b2.public], Vec::new()).with_trust(trust.clone());
         let (index, body) = good_update();
         let list = KeyStatement { seq: seq_on(0), keys: vec![new.public], revoked: vec![leaked.public] };
         let by = |k: &TestKey| k.sign(INDEX_NAME, &index);
@@ -2187,19 +2227,21 @@ pub(crate) mod tests {
         let s = release_full(index.clone(), body.clone(), by(&leaked), None);
         assert_eq!(run(&src(&s), &d.0).await, Outcome::Updated(nv().packs));
         assert_eq!(s.asked(signing::KEYS_FILE), 1);
-        // A list signed with the leaked index key, or with no signature: the check fails.
-        let (lb, _) = leaked.sign_keys(&list);
-        let (_, leaked_sig) = leaked.sign_keys(&list);
-        for (what, keys) in [("signed with the index key", (lb.clone(), Some(leaked_sig))), ("no signature", (lb.clone(), None))] {
-            let s = release_full(index.clone(), body.clone(), by(&new), Some(keys));
+        // One backup key, one backup key with the leaked index key, the same
+        // backup key twice over, no signature: the check fails, nothing kept.
+        let (lb, one) = sign_keys_by(&[&b1], &list);
+        let (_, with_leaked) = sign_keys_by(&[&b1, &leaked], &list);
+        let (_, twice) = sign_keys_by(&[&b2, &b2], &list);
+        for (what, sig) in [("one backup key", Some(one)), ("with the index key", Some(with_leaked)), ("the same key twice", Some(twice)), ("no signature", None)] {
+            let s = release_full(index.clone(), body.clone(), by(&new), Some((lb.clone(), sig)));
             assert_eq!(run(&src(&s), &d.0).await, Outcome::BadPack, "{what}");
         }
-        assert!(crate::update_trust::load(&trust).statement().is_none());
-        // The real list: the leaked key is refused at once.
-        let (lb, ls) = backup.sign_keys(&list);
+        assert!(crate::update_trust::load(&trust).unwrap().statement().is_none());
+        // Both backup keys: the leaked key is refused at once.
+        let (lb, ls) = sign_keys_by(&[&b1, &b2], &list);
         let s = release_full(index.clone(), body.clone(), by(&leaked), Some((lb.clone(), Some(ls.clone()))));
         assert_eq!(run(&src(&s), &d.0).await, Outcome::BadPack);
-        assert_eq!(crate::update_trust::load(&trust).statement(), Some(&list), "kept");
+        assert_eq!(crate::update_trust::load(&trust).unwrap().statement(), Some(&list), "kept");
         // A release without the list: the kept one is in force.
         let s = release_full(index.clone(), body.clone(), by(&leaked), None);
         assert_eq!(run(&src(&s), &d.0).await, Outcome::BadPack);
@@ -2210,10 +2252,59 @@ pub(crate) mod tests {
         }
         // An older list cannot bring the leaked key back.
         let old_list = KeyStatement { seq: seq_on(-1), keys: vec![leaked.public], revoked: vec![] };
-        let (ob, os) = backup.sign_keys(&old_list);
+        let (ob, os) = sign_keys_by(&[&b1, &b2], &old_list);
         let s = release_full(index.clone(), body.clone(), by(&leaked), Some((ob, Some(os))));
         assert_eq!(run(&src(&s), &d.0).await, Outcome::BadPack);
-        assert_eq!(crate::update_trust::load(&trust).statement(), Some(&list));
+        assert_eq!(crate::update_trust::load(&trust).unwrap().statement(), Some(&list));
+    }
+
+    /// A backup key a list revokes is not used again: with one backup key
+    /// left no later list counts, whoever signed it.
+    #[tokio::test]
+    async fn a_backup_key_a_list_revokes_is_not_used_again() {
+        let d = tmp();
+        let trust = d.0.join(crate::update_trust::FILE);
+        let (b1, b2, x) = (TestKey::fresh(), TestKey::fresh(), TestKey::fresh());
+        let src = |s: &Server| s.source().with_backup(vec![b1.public, b2.public], Vec::new()).with_trust(trust.clone());
+        let (index, body) = good_update();
+        let revoke_b1 = KeyStatement { seq: seq_on(-1), keys: vec![], revoked: vec![b1.public] };
+        let (rb, rs) = sign_keys_by(&[&b1, &b2], &revoke_b1);
+        let s = release_full(index.clone(), body.clone(), test_key().sign(INDEX_NAME, &index), Some((rb, Some(rs))));
+        assert_eq!(run(&src(&s), &d.0).await, Outcome::Updated(nv().packs));
+        assert_eq!(src(&s).backup_keys(crate::update_trust::load(&trust).unwrap().statement()), vec![b2.public]);
+        // A later list trusting another key, signed by both: not even asked for.
+        let add_x = KeyStatement { seq: seq_on(0), keys: vec![x.public], revoked: vec![] };
+        let (ab, asig) = sign_keys_by(&[&b1, &b2], &add_x);
+        let s = release_full(index.clone(), body.clone(), x.sign(INDEX_NAME, &index), Some((ab, Some(asig))));
+        assert_eq!(run(&src(&s), &d.0).await, Outcome::BadPack);
+        assert_eq!(s.asked(signing::KEYS_FILE), 0);
+        assert_eq!(crate::update_trust::load(&trust).unwrap().statement().map(|s| s.seq), Some(seq_on(-1)));
+    }
+
+    /// What is kept cannot be read, or does not read: every check stops
+    /// before anything is asked, and the file is left as it was.
+    #[tokio::test]
+    async fn a_trust_file_that_cannot_be_read_stops_every_check() {
+        let (index, body) = good_update();
+        let s = release_full(index.clone(), body, test_key().sign(INDEX_NAME, &index), None);
+        let d = tmp();
+        let trust = d.0.join(crate::update_trust::FILE);
+        std::fs::write(&trust, b"{not json").unwrap();
+        assert_eq!(run(&s.source().with_trust(trust.clone()), &d.0).await, Outcome::BadPack);
+        assert_eq!(std::fs::read(&trust).unwrap(), b"{not json");
+        std::fs::remove_file(&trust).unwrap();
+        std::fs::create_dir(&trust).unwrap();
+        assert_eq!(run(&s.source().with_trust(trust.clone()), &d.0).await, Outcome::Io);
+        assert!(trust.is_dir());
+        assert!(s.hits.lock().unwrap().is_empty(), "nothing was asked");
+        assert!(empty(&d.0));
+    }
+
+    /// A release build needs both backup keys; the variable must be exactly 1.
+    #[test]
+    fn a_release_build_is_told_by_the_variable() {
+        assert!(is_one(Some("1")));
+        assert!(!is_one(None) && !is_one(Some("")) && !is_one(Some("0")) && !is_one(Some("11")) && !is_one(Some("true")));
     }
 
     /// No backup key in the program: no key list is asked for, and one in the
@@ -2221,13 +2312,17 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn without_a_backup_key_no_key_list_is_used_and_revoked_keys_are_refused() {
         let (index, body) = good_update();
-        let other = TestKey::fresh();
+        let (other, other2) = (TestKey::fresh(), TestKey::fresh());
         let list = KeyStatement { seq: seq_on(0), keys: vec![], revoked: vec![test_key().public] };
-        let (lb, ls) = other.sign_keys(&list);
-        let s = release_full(index.clone(), body.clone(), test_key().sign(INDEX_NAME, &index), Some((lb, Some(ls))));
+        let (lb, ls) = sign_keys_by(&[&other, &other2], &list);
+        let s = release_full(index.clone(), body.clone(), test_key().sign(INDEX_NAME, &index), Some((lb.clone(), Some(ls.clone()))));
         assert_eq!(run(&s.source(), &tmp().0).await, Outcome::Updated(nv().packs));
         assert_eq!(s.asked(signing::KEYS_FILE), 0);
-        assert!(Source::official().backup_keys().len() <= 2);
+        assert!(Source::official().backup_keys(None).len() <= 2);
+        // One backup key in the program is not enough to use any list.
+        let s = release_full(index.clone(), body.clone(), test_key().sign(INDEX_NAME, &index), Some((lb, Some(ls))));
+        assert_eq!(run(&s.source().with_backup(vec![other.public], Vec::new()), &tmp().0).await, Outcome::UpToDate);
+        assert_eq!(s.asked(signing::KEYS_FILE), 0);
         // Revoked in the program: refused, nothing asked when no key is left.
         let s = release_full(index.clone(), body.clone(), test_key().sign(INDEX_NAME, &index), None);
         refused(&s.source().with_backup(Vec::new(), vec![test_key().public]), &s, "revoked").await;

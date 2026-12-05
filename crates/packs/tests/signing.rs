@@ -270,6 +270,20 @@ fn sign_index_without_a_usable_key_or_release_number_signs_nothing() {
         assert_eq!(o.status.code(), Some(1), "{seq} {days}: {}", text(&o));
         assert!(!sig.exists() && !sig2.exists(), "{seq} {days}");
     }
+    // Lower than the previous release, or a previous release that is no number.
+    for prev in [(today() + 1).to_string(), "v2026120501".to_string()] {
+        let o = packs().arg("sign-index").arg(&index).args(["--seq", &seq, "--prev-seq", &prev]).env(SIGNING_KEY_ENV, to_hex(&seed)).output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{prev}: {}", text(&o));
+        assert!(!sig.exists() && !sig2.exists(), "{prev}");
+    }
+    // The same number as the previous release (a release run again) or a higher one: signed.
+    for prev in [seq.clone(), (today() - 100).to_string()] {
+        let o = packs().arg("sign-index").arg(&index).args(["--seq", &seq, "--prev-seq", &prev]).env(SIGNING_KEY_ENV, to_hex(&seed)).output().unwrap();
+        assert!(o.status.success(), "{prev}: {}", text(&o));
+        assert!(sig.exists() && sig2.exists());
+        fs::remove_file(&sig).unwrap();
+        fs::remove_file(&sig2).unwrap();
+    }
 }
 
 /// The stamp a test signs with: release `seq`, signed `ago` seconds ago,
@@ -379,33 +393,59 @@ fn statement(seq: u64, keys: &[PublicKey], revoked: &[PublicKey]) -> String {
     key_statement_json(&KeyStatement { seq, keys: keys.to_vec(), revoked: revoked.to_vec() })
 }
 
+/// The `.sig` of `body` signed by each of `seeds` in turn.
+fn signed_by(seeds: &[&Seed], body: &str) -> String {
+    let mut sig: Option<String> = None;
+    for s in seeds {
+        sig = Some(add_key_signature(sig.as_deref().map(str::as_bytes), s, body.as_bytes()).unwrap());
+    }
+    sig.unwrap_or_default()
+}
+
 #[test]
-fn a_key_list_is_signed_by_a_backup_key_only() {
-    let (backup, pbackup) = key();
+fn a_key_list_needs_both_backup_keys() {
+    let (b1, p1) = key();
+    let (b2, p2) = key();
     let (main, pmain) = key();
     let (_, pnew) = key();
     let body = statement(2026120501, &[pnew], &[pmain]);
-    let sig = sign_key_statement(&backup, body.as_bytes()).unwrap();
-    let st = verify_key_statement(body.as_bytes(), sig.as_bytes(), &[pbackup]).unwrap();
+    let both = signed_by(&[&b1, &b2], &body);
+    assert_eq!(both.lines().count(), 2, "{both}");
+    let st = verify_key_statement(body.as_bytes(), both.as_bytes(), &[p1, p2]).unwrap();
     assert_eq!(st, KeyStatement { seq: 2026120501, keys: vec![pnew], revoked: vec![pmain] });
     assert_eq!(parse_key_statement(body.as_bytes()), Ok(st));
-    // Not by an index key, and an index signature never passes for a list's.
-    assert_eq!(verify_key_statement(body.as_bytes(), sig.as_bytes(), &[pmain]), Err(SigError::Mismatch));
-    let by_main = sign_key_statement(&main, body.as_bytes()).unwrap();
-    assert_eq!(verify_key_statement(body.as_bytes(), by_main.as_bytes(), &[pbackup]), Err(SigError::Mismatch));
-    let as_index = sign_index(&backup, KEYS_FILE, body.as_bytes()).unwrap();
-    assert_eq!(verify_key_statement(body.as_bytes(), as_index.as_bytes(), &[pbackup]), Err(SigError::Mismatch));
-    assert_eq!(verify_index(KEYS_FILE, body.as_bytes(), sig.as_bytes(), &[pbackup]), Err(SigError::Mismatch));
-    // No backup key in the program, a changed list, a bad signature file.
-    assert_eq!(verify_key_statement(body.as_bytes(), sig.as_bytes(), &[]), Err(SigError::NoKey));
+    assert!(verify_key_statement(body.as_bytes(), signed_by(&[&b2, &b1], &body).as_bytes(), &[p1, p2]).is_ok(), "either order");
+    // One backup key, the same one twice, one with an index key: not enough.
+    for (what, sig) in [("one", signed_by(&[&b1], &body)), ("twice", signed_by(&[&b1, &b1], &body)), ("with the index key", signed_by(&[&b1, &main], &body))] {
+        assert_eq!(verify_key_statement(body.as_bytes(), sig.as_bytes(), &[p1, p2]), Err(SigError::Mismatch), "{what}");
+    }
+    // Signed by keys that are not the backup keys.
+    assert_eq!(verify_key_statement(body.as_bytes(), both.as_bytes(), &[pmain, pnew]), Err(SigError::Mismatch));
+    // Fewer than two backup keys in the program: no list is usable.
+    assert_eq!(verify_key_statement(body.as_bytes(), both.as_bytes(), &[p1]), Err(SigError::NoKey));
+    assert_eq!(verify_key_statement(body.as_bytes(), both.as_bytes(), &[]), Err(SigError::NoKey));
+    // An index signature never passes for a list's, nor the other way round.
+    let as_index = sign_index(&b1, KEYS_FILE, body.as_bytes()).unwrap();
+    assert_eq!(verify_key_statement(body.as_bytes(), as_index.as_bytes(), &[p1, p2]), Err(SigError::Malformed));
+    assert_eq!(verify_index(KEYS_FILE, body.as_bytes(), both.as_bytes(), &[p1]), Err(SigError::Malformed));
+    // A changed list, a bad signature file.
     let changed = body.replace("2026120501", "2026120502");
-    assert_eq!(verify_key_statement(changed.as_bytes(), sig.as_bytes(), &[pbackup]), Err(SigError::Mismatch));
-    assert_eq!(verify_key_statement(body.as_bytes(), b"zz", &[pbackup]), Err(SigError::Malformed));
+    assert_eq!(verify_key_statement(changed.as_bytes(), both.as_bytes(), &[p1, p2]), Err(SigError::Mismatch));
+    for bad in [&b"zz"[..], &b""[..], both.to_uppercase().as_bytes(), format!("{both}{both}{both}").as_bytes()] {
+        assert_eq!(verify_key_statement(body.as_bytes(), bad, &[p1, p2]), Err(SigError::Malformed));
+    }
+    // A signature already there for another list is never kept.
+    assert_eq!(add_key_signature(Some(both.as_bytes()), &b1, changed.as_bytes()), Err(SigError::Mismatch));
+    // The backup keys the list revokes are not used again.
+    let revoke_b1 = KeyStatement { seq: 2026120601, keys: vec![], revoked: vec![p1] };
+    assert_eq!(usable_backup_keys(&[p1, p2], Some(&revoke_b1), &[]), vec![p2]);
+    assert_eq!(usable_backup_keys(&[p1, p2], None, &[p2]), vec![p1]);
 }
 
 #[test]
 fn a_key_list_that_does_not_read_is_not_signed_or_used() {
     let (backup, pbackup) = key();
+    let (backup2, pbackup2) = key();
     let (_, pa) = key();
     let (_, pb) = key();
     let (_, pc) = key();
@@ -425,8 +465,15 @@ fn a_key_list_that_does_not_read_is_not_signed_or_used() {
         assert!(parse_key_statement(body.as_bytes()).is_err(), "{what}");
         assert_eq!(sign_key_statement(&backup, body.as_bytes()), Err(SigError::BadStatement), "{what}");
         // Signed anyway (by hand): refused all the same.
-        let sig = format!("{}\n", to_hex(Ed25519::sign(&backup, &signed_keys_message(body.as_bytes())).as_ref()));
-        assert_eq!(verify_key_statement(body.as_bytes(), sig.as_bytes(), &[pbackup]), Err(SigError::BadStatement), "{what}");
+        let msg = signed_keys_message(body.as_bytes());
+        let sig = format!(
+            "{} {}\n{} {}\n",
+            to_hex(&pbackup),
+            to_hex(Ed25519::sign(&backup, &msg).as_ref()),
+            to_hex(&pbackup2),
+            to_hex(Ed25519::sign(&backup2, &msg).as_ref())
+        );
+        assert_eq!(verify_key_statement(body.as_bytes(), sig.as_bytes(), &[pbackup, pbackup2]), Err(SigError::BadStatement), "{what}");
     }
     let big = vec![b' '; MAX_KEYS_BYTES as usize + 1];
     assert!(parse_key_statement(&big).is_err());
@@ -471,13 +518,21 @@ fn the_keys_folder_holds_only_a_well_formed_list_and_its_signature() {
     let keys = d.0.join("keys");
     fs::create_dir_all(&keys).unwrap();
     let (backup, _) = key();
+    let (backup2, _) = key();
     let (_, old) = key();
     let body = statement(2026120501, &[], &[old]);
     fs::write(keys.join(KEYS_FILE), &body).unwrap();
     let issues = check_key_files(&d.0);
     assert_eq!(issues.len(), 1, "{issues:?}");
     assert_eq!(issues[0].rule, bageo_packs::rule::KEYS);
-    fs::write(keys.join(format!("{KEYS_FILE}{SIG_SUFFIX}")), sign_key_statement(&backup, body.as_bytes()).unwrap()).unwrap();
+    let sig_file = keys.join(format!("{KEYS_FILE}{SIG_SUFFIX}"));
+    // One backup key's signature is not enough; a signature of another list neither.
+    fs::write(&sig_file, signed_by(&[&backup], &body)).unwrap();
+    assert_eq!(check_key_files(&d.0).len(), 1);
+    let other = statement(2026120502, &[], &[old]);
+    fs::write(&sig_file, signed_by(&[&backup, &backup2], &other)).unwrap();
+    assert_eq!(check_key_files(&d.0).len(), 1);
+    fs::write(&sig_file, signed_by(&[&backup, &backup2], &body)).unwrap();
     assert!(check_key_files(&d.0).is_empty(), "{:?}", check_key_files(&d.0));
     // Anything else in the folder, a broken list or signature.
     fs::write(keys.join("backup.key"), to_hex(&backup)).unwrap();
@@ -491,24 +546,45 @@ fn the_keys_folder_holds_only_a_well_formed_list_and_its_signature() {
 }
 
 #[test]
-fn sign_keys_signs_a_list_with_the_backup_key_file() {
+fn sign_keys_signs_a_list_with_each_backup_key_file_in_turn() {
     let d = tmp("sign-keys");
-    let key_file = d.0.join("backup.key");
-    let o = packs().args(["new-signing-key", "--out"]).arg(&key_file).output().unwrap();
-    assert!(o.status.success(), "{}", text(&o));
-    let seed = parse_seed(&fs::read_to_string(&key_file).unwrap()).unwrap();
-    let public = public_key_of(&seed).unwrap();
+    let mut keys = Vec::new();
+    for name in ["backup-1.key", "backup-2.key"] {
+        let key_file = d.0.join(name);
+        let o = packs().args(["new-signing-key", "--out"]).arg(&key_file).output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        let seed = parse_seed(&fs::read_to_string(&key_file).unwrap()).unwrap();
+        keys.push((key_file, seed, public_key_of(&seed).unwrap()));
+    }
+    let backups = [keys[0].2, keys[1].2];
+    let key_file = keys[0].0.clone();
     let (_, old) = key();
     let (_, new) = key();
     let list = d.0.join(KEYS_FILE);
+    let sig_file = d.0.join(format!("{KEYS_FILE}{SIG_SUFFIX}"));
     fs::write(&list, statement(2026120501, &[new], &[old])).unwrap();
-    let o = packs().arg("sign-keys").arg(&list).arg("--key-file").arg(&key_file).output().unwrap();
+    // The first key: one signature of the two needed.
+    let o = packs().arg("sign-keys").arg(&list).arg("--key-file").arg(&keys[0].0).output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
     let said = text(&o);
-    assert!(said.contains(&to_hex(&public)) && said.contains(&format!("revoked: {}", to_hex(&old))) && said.contains(&format!("trusted: {}", to_hex(&new))), "{said}");
-    assert!(!said.contains(&to_hex(&seed)), "the backup key is never printed");
-    let sig = fs::read(d.0.join(format!("{KEYS_FILE}{SIG_SUFFIX}"))).unwrap();
-    assert!(verify_key_statement(&fs::read(&list).unwrap(), &sig, &[public]).is_ok());
+    assert!(said.contains(&to_hex(&keys[0].2)) && said.contains(&format!("revoked: {}", to_hex(&old))) && said.contains(&format!("trusted: {}", to_hex(&new))), "{said}");
+    assert!(said.contains("signatures: 1 of the 2 needed"), "{said}");
+    assert!(!said.contains(&to_hex(&keys[0].1)), "the backup key is never printed");
+    assert_eq!(verify_key_statement(&fs::read(&list).unwrap(), &fs::read(&sig_file).unwrap(), &backups), Err(SigError::Mismatch));
+    // The second key adds its own; signing again with a key changes nothing.
+    for (k, n) in [(1, 2), (0, 2)] {
+        let o = packs().arg("sign-keys").arg(&list).arg("--key-file").arg(&keys[k].0).output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(text(&o).contains(&format!("signatures: {n} of the 2 needed")), "{}", text(&o));
+        assert!(!text(&o).contains(&to_hex(&keys[k].1)));
+    }
+    assert!(verify_key_statement(&fs::read(&list).unwrap(), &fs::read(&sig_file).unwrap(), &backups).is_ok());
+    // The list changed after the first signature: the old signatures are not kept.
+    fs::write(&list, statement(2026120502, &[new], &[old])).unwrap();
+    let before = fs::read(&sig_file).unwrap();
+    let o = packs().arg("sign-keys").arg(&list).arg("--key-file").arg(&keys[1].0).output().unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert_eq!(fs::read(&sig_file).unwrap(), before);
     // A list that does not read, or no usable key: nothing signed.
     let bad = d.0.join("bad.json");
     fs::write(&bad, b"{}").unwrap();

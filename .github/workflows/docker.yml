@@ -139,9 +139,12 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform }}
+          # A pushed image is a release: it needs both backup public keys
+          # (BACKUP_KEYS in crates/agent/src/pack_update.rs).
           build-args: |
             CARGO_BUILD_JOBS=4
             BAGEO_BUILD_ID=${{ steps.commit.outputs.short }}
+            BAGEO_RELEASE_BUILD=1
           labels: |
             org.opencontainers.image.title=Bageo
             org.opencontainers.image.description=AI phone assistant for your real phone number

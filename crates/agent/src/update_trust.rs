@@ -10,6 +10,11 @@
 //! number or bring a revoked key back, and "Restore the built-in version"
 //! does not touch it either. Numbers only go up; a key list is replaced only
 //! by a newer one, its revocations adding up. One change at a time.
+//!
+//! Only a missing file means nothing is remembered yet. A file that cannot
+//! be read, or does not read as this file, stops every update check
+//! ([TrustError]) and is left as it is: what it revoked cannot be known, so
+//! nothing is trusted on a guess.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -25,6 +30,24 @@ pub(crate) const FILE: &str = "update-trust.json";
 const MAX_BYTES: u64 = 64 * 1024;
 
 static LOCK: Mutex<()> = Mutex::new(());
+
+/// Why what is remembered cannot be used.
+#[derive(Debug)]
+pub(crate) enum TrustError {
+    /// The file is there but cannot be read, or the change cannot be saved.
+    Io(std::io::Error),
+    /// The file does not read as this file (or is larger than it can be).
+    Unreadable,
+}
+
+impl std::fmt::Display for TrustError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TrustError::Io(e) => write!(f, "{FILE}: {e}"),
+            TrustError::Unreadable => write!(f, "{FILE} does not read; no update is used until it does"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
@@ -77,10 +100,14 @@ impl Trust {
         }
     }
 
-    fn from_saved(s: Saved) -> Trust {
-        let keys = |l: &[String]| l.iter().filter_map(|k| signing::parse_public_key(k)).collect::<Vec<_>>();
-        let statement = s.keys.map(|k| KeyStatement { seq: k.seq, keys: keys(&k.keys), revoked: keys(&k.revoked) });
-        Trust { seen: s.seen, statement }
+    /// None when a key in it is not a key.
+    fn from_saved(s: Saved) -> Option<Trust> {
+        let keys = |l: &[String]| l.iter().map(|k| signing::parse_public_key(k)).collect::<Option<Vec<_>>>();
+        let statement = match s.keys {
+            Some(k) => Some(KeyStatement { seq: k.seq, keys: keys(&k.keys)?, revoked: keys(&k.revoked)? }),
+            None => None,
+        };
+        Some(Trust { seen: s.seen, statement })
     }
 
     fn to_saved(&self) -> Saved {
@@ -90,40 +117,40 @@ impl Trust {
     }
 }
 
-/// What is remembered in `path`; nothing yet when there is no file. A file
-/// that does not read is set aside (kept next to it as `.unreadable`) and
-/// counts as nothing remembered.
-pub(crate) fn load(path: &Path) -> Trust {
+/// What is remembered in `path`: nothing yet when there is no file; an
+/// error when it is there but cannot be read or does not read (the file is
+/// left as it is).
+pub(crate) fn load(path: &Path) -> Result<Trust, TrustError> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     read(path)
 }
 
-fn read(path: &Path) -> Trust {
-    let bytes = match std::fs::metadata(path) {
-        Ok(m) if m.len() <= MAX_BYTES => std::fs::read(path).ok(),
-        Ok(_) => None,
-        Err(_) => return Trust::default(),
+fn read(path: &Path) -> Result<Trust, TrustError> {
+    use std::io::Read as _;
+    let mut file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Trust::default()),
+        Err(e) => return Err(TrustError::Io(e)),
     };
-    match bytes.and_then(|b| serde_json::from_slice::<Saved>(&b).ok()) {
-        Some(s) => Trust::from_saved(s),
-        None => {
-            tracing::warn!("update check: {} does not read; set aside", path.display());
-            let _ = std::fs::rename(path, path.with_extension("json.unreadable"));
-            Trust::default()
-        }
+    let mut bytes = Vec::new();
+    std::io::Read::take(&mut file, MAX_BYTES + 1).read_to_end(&mut bytes).map_err(TrustError::Io)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(TrustError::Unreadable);
     }
+    serde_json::from_slice::<Saved>(&bytes).ok().and_then(Trust::from_saved).ok_or(TrustError::Unreadable)
 }
 
 /// Runs `f` on what is remembered in `path` and saves it when it changed
-/// (also when `f` reports a failure: a key list taken in stays). Err only
-/// when the change cannot be saved.
-pub(crate) fn update<R>(path: &Path, f: impl FnOnce(&mut Trust) -> R) -> std::io::Result<R> {
+/// (also when `f` reports a failure: a key list taken in stays). Err when
+/// the file cannot be read or does not read (`f` is not run), or the change
+/// cannot be saved.
+pub(crate) fn update<R>(path: &Path, f: impl FnOnce(&mut Trust) -> R) -> Result<R, TrustError> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let before = read(path);
+    let before = read(path)?;
     let mut t = before.clone();
     let r = f(&mut t);
     if t != before {
-        save(path, &t)?;
+        save(path, &t).map_err(TrustError::Io)?;
     }
     Ok(r)
 }
@@ -156,11 +183,11 @@ mod tests {
     fn numbers_only_go_up_and_survive_a_reload() {
         let d = tmp();
         let path = d.0.join(FILE);
-        assert_eq!(load(&path), Trust::default());
+        assert_eq!(load(&path).unwrap(), Trust::default());
         update(&path, |t| t.see("bageo-pack-index.json", 2026120502)).unwrap();
         update(&path, |t| t.see("bageo-pack-index.json", 2026120401)).unwrap();
         update(&path, |t| t.see("bageo-voices-index.json", 2026120301)).unwrap();
-        let t = load(&path);
+        let t = load(&path).unwrap();
         assert_eq!(t.seen("bageo-pack-index.json"), 2026120502);
         assert_eq!(t.seen("bageo-voices-index.json"), 2026120301);
         assert_eq!(t.seen("bageo-extras-index.json"), 0);
@@ -174,23 +201,43 @@ mod tests {
         let k = |b: u8| [b; 32];
         let first = KeyStatement { seq: 2026120501, keys: vec![k(2)], revoked: vec![k(1)] };
         assert!(update(&path, |t| t.accept(first.clone())).unwrap());
-        assert_eq!(load(&path).statement(), Some(&first));
+        assert_eq!(load(&path).unwrap().statement(), Some(&first));
         assert!(!update(&path, |t| t.accept(KeyStatement { seq: 2026120401, keys: vec![k(1)], revoked: vec![] })).unwrap());
         assert!(update(&path, |t| t.accept(KeyStatement { seq: 2026120601, keys: vec![k(3)], revoked: vec![k(2)] })).unwrap());
-        let kept = load(&path);
+        let kept = load(&path).unwrap();
         assert_eq!(kept.statement().unwrap().revoked, vec![k(1), k(2)]);
         assert_eq!(kept.statement().unwrap().keys, vec![k(3)]);
     }
 
+    /// A file that does not read, a key in it that is not a key, one larger
+    /// than it can be: an error, the file left exactly as it was, nothing run.
     #[test]
-    fn a_file_that_does_not_read_is_set_aside() {
+    fn a_file_that_does_not_read_stops_and_is_left_alone() {
         let d = tmp();
         let path = d.0.join(FILE);
-        std::fs::write(&path, b"{not json").unwrap();
-        assert_eq!(load(&path), Trust::default());
-        assert!(!path.exists() && d.0.join("update-trust.json.unreadable").exists());
-        update(&path, |t| t.see("bageo-pack-index.json", 2026120501)).unwrap();
-        assert_eq!(load(&path).seen("bageo-pack-index.json"), 2026120501);
+        let not_a_key = br#"{"seen":{},"keys":{"seq":2026120501,"keys":[],"revoked":["zz"]}}"#.to_vec();
+        for (what, body) in [("not JSON", b"{not json".to_vec()), ("not a key", not_a_key), ("too large", vec![b' '; MAX_BYTES as usize + 1])] {
+            std::fs::write(&path, &body).unwrap();
+            assert!(matches!(load(&path), Err(TrustError::Unreadable)), "{what}");
+            let mut ran = false;
+            assert!(matches!(update(&path, |t| { ran = true; t.see("bageo-pack-index.json", 2026120501) }), Err(TrustError::Unreadable)), "{what}");
+            assert!(!ran, "{what}");
+            assert_eq!(std::fs::read(&path).unwrap(), body, "{what}: left as it was");
+            assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 1, "{what}: nothing set aside or written");
+        }
+    }
+
+    /// Something there that cannot be read (here a folder in its place): an
+    /// I/O error, nothing renamed or written over.
+    #[test]
+    fn a_file_that_cannot_be_read_stops_and_is_left_alone() {
+        let d = tmp();
+        let path = d.0.join(FILE);
+        std::fs::create_dir(&path).unwrap();
+        assert!(matches!(load(&path), Err(TrustError::Io(_))));
+        assert!(matches!(update(&path, |t| t.see("bageo-pack-index.json", 2026120501)), Err(TrustError::Io(_))));
+        assert!(path.is_dir());
+        assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 1);
     }
 
     #[test]
