@@ -24,6 +24,7 @@ on:
       - Dockerfile
       - .dockerignore
       - scripts/bundle-assets.sh
+      - scripts/docker-entrypoint.sh
       - .github/workflows/docker.yml
   workflow_dispatch:
     inputs:
@@ -56,6 +57,9 @@ jobs:
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    # The Docker Hub login lives in the "release" environment (only tags and main
+    # may use it); a build that pushes nothing uses no environment.
+    environment: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.tag != '') && 'release' || '' }}
     steps:
       - name: Decide what to build
         id: what
@@ -171,6 +175,7 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.tag != ''
     runs-on: ubuntu-latest
+    environment: release
     env:
       HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
       HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

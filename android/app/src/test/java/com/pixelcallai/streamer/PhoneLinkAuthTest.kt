@@ -109,9 +109,9 @@ class PhoneLinkAuthTest {
         assertEquals(pinned, PhoneLinkAuth.mediaUrl(usb, listOf(usb, pinned), hasKey = false))
         assertTrue(PhoneLinkAuth.mediaPlan(PhoneLinkAuth.Plan.Legacy, usb, listOf(usb, pinned)) === PhoneLinkAuth.Plan.Refuse)
         assertTrue(PhoneLinkAuth.mediaPlan(PhoneLinkAuth.Plan.Legacy, pinned, listOf(usb, pinned)) === PhoneLinkAuth.Plan.Legacy)
-        // No network pairing: as before.
+        // No network pairing and no key: still no unchecked call connection to USB.
         assertEquals(usb, PhoneLinkAuth.mediaUrl(usb, listOf(usb), hasKey = false))
-        assertTrue(PhoneLinkAuth.mediaPlan(PhoneLinkAuth.Plan.Legacy, usb, listOf(usb)) === PhoneLinkAuth.Plan.Legacy)
+        assertTrue(PhoneLinkAuth.mediaPlan(PhoneLinkAuth.Plan.Legacy, usb, listOf(usb)) === PhoneLinkAuth.Plan.Refuse)
         // With a key: USB stays, and the check runs on it.
         assertEquals(usb, PhoneLinkAuth.mediaUrl(usb, listOf(usb, pinned), hasKey = true))
         val check = PhoneLinkAuth.Plan.Check(PhoneLinkAuth.Session(key))
@@ -137,5 +137,62 @@ class PhoneLinkAuthTest {
         assertTrue(PhoneLinkAuth.verified(true, "ws://127.0.0.1:8765"))
         assertFalse(PhoneLinkAuth.verified(false, "ws://127.0.0.1:8765"))
         assertTrue(PhoneLinkAuth.verified(false, "wss://192.168.1.20:8788/ws?token=k&pin=$pin"))
+    }
+
+    @Test
+    fun only_a_checked_or_wss_connection_is_trusted() {
+        val pin = "a1".repeat(32)
+        val usb = "ws://127.0.0.1:8765"
+        assertTrue(PhoneLinkAuth.trusted(true, usb))
+        // No link key yet: whoever listens on the USB address gets only who the phone is.
+        assertFalse(PhoneLinkAuth.trusted(false, usb))
+        // Plain addresses are never trusted unchecked, however they are written.
+        for (plain in listOf(
+            "ws://192.168.1.20:8787/ws?token=k",
+            "ws://[fd00::20]:8787/ws?token=k",
+            "ws://bageo.local:8787/ws",
+            "ws://2130706433:8765",
+            "ws://0x7f000001:8765",
+            "ws://0177.0.0.1:8765",
+            "ws://[::ffff:7f00:1]:8765",
+            "ws://[0::1]:8765",
+        )) {
+            assertFalse(plain, PhoneLinkAuth.trusted(false, plain))
+        }
+        assertTrue("pinned", PhoneLinkAuth.trusted(false, "wss://192.168.1.20:8788/ws?token=k&pin=$pin"))
+        assertTrue("checked by the system's CAs", PhoneLinkAuth.trusted(false, "wss://bageo.example.org/ws?token=k"))
+    }
+
+    @Test
+    fun without_a_key_a_plain_address_typed_by_hand_is_not_used() {
+        val usb = "ws://127.0.0.1:8765"
+        val legacy = PhoneLinkAuth.plan(false, null, null)
+        assertTrue(legacy === PhoneLinkAuth.Plan.Legacy)
+        // The USB default address: only so Bageo hands the key over USB.
+        assertTrue(PhoneLinkAuth.connectPlan(legacy, usb, usb) === PhoneLinkAuth.Plan.Legacy)
+        for (plain in listOf("ws://192.168.1.20:8787/ws?token=k", "ws://127.0.0.1:9000", "ws://localhost:8765")) {
+            assertTrue(plain, PhoneLinkAuth.connectPlan(legacy, plain, usb) === PhoneLinkAuth.Plan.Refuse)
+        }
+        assertTrue(PhoneLinkAuth.connectPlan(legacy, "wss://bageo.example.org/ws", usb) === PhoneLinkAuth.Plan.Legacy)
+        // With the key the check runs anywhere; standalone without its key waits as before.
+        val check = PhoneLinkAuth.Plan.Check(PhoneLinkAuth.Session(key))
+        assertTrue(PhoneLinkAuth.connectPlan(check, "ws://192.168.1.20:8787/ws", usb) === check)
+        assertTrue(PhoneLinkAuth.connectPlan(PhoneLinkAuth.Plan.Refuse, usb, usb) === PhoneLinkAuth.Plan.Refuse)
+        // The call connection: never plain and unchecked; a wss:// address typed by hand still works.
+        val ca = "wss://bageo.example.org/ws?token=k"
+        assertEquals(ca, PhoneLinkAuth.mediaUrl(ca, listOf(ca), hasKey = false))
+        assertTrue(PhoneLinkAuth.mediaPlan(legacy, ca, listOf(ca)) === PhoneLinkAuth.Plan.Legacy)
+        assertTrue(PhoneLinkAuth.mediaPlan(legacy, "ws://192.168.1.20:8787/ws", listOf("ws://192.168.1.20:8787/ws")) === PhoneLinkAuth.Plan.Refuse)
+    }
+
+    @Test
+    fun an_unchecked_call_connection_does_not_dial() {
+        for (type in listOf("place_call", "add_call")) {
+            assertFalse(type, PhoneLinkAuth.mediaMessageAllowed(type, false))
+            assertTrue(type, PhoneLinkAuth.mediaMessageAllowed(type, true))
+        }
+        for (type in listOf("tts_start", "tts_end", "hangup", "dtmf", "add_call_abort", "ready", "")) {
+            assertTrue(type, PhoneLinkAuth.mediaMessageAllowed(type, false))
+        }
     }
 }
