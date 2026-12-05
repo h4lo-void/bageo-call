@@ -114,7 +114,8 @@ pub fn now_days() -> i64 {
     now_secs().div_euclid(86_400)
 }
 
-fn now_secs() -> i64 {
+/// Seconds since 1970-01-01 (UTC) on this machine's clock.
+pub fn now_secs() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
