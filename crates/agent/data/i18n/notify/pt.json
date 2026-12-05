@@ -77,7 +77,7 @@
     "tc_confirm_failed": "Não foi possível confirmar",
     "tc_ignore_failed": "Não foi possível ignorar",
     "f_callback_waiting": "O retorno está agendado, mas a conexão de controle do telefone está offline. Verifique se o telefone está conectado ao agente e confirme de novo.",
-    "f_callback_whitelist": "Esse número não está na lista permitida ou não pode ser discado: adicione-o nas Configurações (com + e o código do país se for do exterior) e confirme de novo.",
+    "f_callback_whitelist": "Esse número não está na lista permitida ou não pode ser discado: adicione-o nas Configurações (com + e o código do país se for do exterior; um início de número termina em * e vai com + ou como se disca no país, ex.: 011*) e confirme de novo.",
     "f_callback_no_number": "Não há número para retornar: a tarefa não tem contato e o número de quem ligou está vazio.",
     "f_callback_send_failed": "Não foi possível enviar o retorno",
     "f_email_no_address": "Esta tarefa envia um e-mail, mas não tem endereço de resposta. Complete o contato a partir da transcrição ou ignore a tarefa.",

@@ -1307,9 +1307,7 @@ pub enum CallbackRefusal {
 enum WhitelistEntry {
     /// `intl`: written with its own country code (`+…` or `00…`).
     Number { e164: String, intl: bool },
-    /// The ways the prefix reads (two for one written without `+` that starts
-    /// with the SIM's country code: `8869*` is `+8869…` or, dialled at home,
-    /// `+8868869…`).
+    /// The international form the prefix reads as (one reading).
     Prefix(Vec<String>),
 }
 
@@ -1335,9 +1333,10 @@ fn without_trunk<'a>(iso: &str, code: &str, digits: &'a str) -> &'a str {
 /// empty, too short, of an unknown country code, without a country code and
 /// no `region` to read it in, or a prefix with nothing after its country code
 /// (`+886*`, `0*`: every number of a country). A prefix written without `+`
-/// or `00` that starts with the SIM's country code reads first with it, as a
-/// whole number does (`8869*` on a Taiwanese SIM: `+8869…`), then as dialled
-/// at home.
+/// or `00` reads only as dialled at home (`09*` on a Taiwanese SIM: `+8869…`;
+/// `8869*` there is `+8868869…`): in countries whose home numbers need no
+/// trunk `0` (Italy, Norway, Singapore…) a home prefix can begin with the
+/// country code's digits, so reading it with the code as well would widen it.
 fn whitelist_entry(entry: &str, region: Option<&str>) -> Option<WhitelistEntry> {
     // Full-width digits and signs (a Chinese or Japanese keyboard) as plain ones.
     let entry: String = entry
@@ -1378,20 +1377,7 @@ fn whitelist_entry(entry: &str, region: Option<&str>) -> Option<WhitelistEntry> 
     }
     let iso = region?;
     let code = crate::phone_region::calling_code(iso)?;
-    match digits.strip_prefix(code) {
-        // Nothing after the code: every number of the country, as `+886*` is.
-        Some(national) => {
-            let with_code = full(code, national)?;
-            let mut readings = vec![with_code];
-            if let Some(home) = full(code, without_trunk(iso, code, &digits)) {
-                if !readings.contains(&home) {
-                    readings.push(home);
-                }
-            }
-            Some(WhitelistEntry::Prefix(readings))
-        }
-        None => full(code, without_trunk(iso, code, &digits)).map(|p| WhitelistEntry::Prefix(vec![p])),
-    }
+    full(code, without_trunk(iso, code, &digits)).map(|p| WhitelistEntry::Prefix(vec![p]))
 }
 
 /// Whether a call-back may dial `number` from a SIM of country `region` (ISO
@@ -1845,28 +1831,41 @@ mod tests {
         assert_eq!((ok.e164.as_str(), ok.abroad_ok), ("+886912345678", false));
     }
 
-    /// A prefix written without `+` or `00` that starts with the SIM's
-    /// country code reads with it first (as a whole number does), then as
-    /// dialled at home.
+    /// A prefix written without `+` or `00` reads only as dialled at home;
+    /// the country code goes in with `+` (or `00`).
     #[test]
-    fn a_prefix_starting_with_the_sims_country_code_reads_with_it() {
+    fn a_prefix_without_plus_reads_as_dialled_at_home() {
         for (n, entry, sim) in [
-            ("0912345678", "8869*", "tw"),
-            ("+886 912 345 678", "886 9*", "tw"),
-            ("０９１２３４５６７８", "8869*", "tw"),
-            ("0912345678", "８８６９＊", "tw"),
-            ("090-1234-5678", "8190*", "jp"),
-            ("+81 90 1234 5678", "81-90*", "jp"),
-            ("010-1234-5678", "8210*", "kr"),
-            ("8 912 345-67-89", "79*", "ru"),
+            ("0912345678", "+8869*", "tw"),
+            ("0912345678", "09*", "tw"),
+            ("０９１２３４５６７８", "０９＊", "tw"),
+            ("0912345678", "＋８８６９＊", "tw"),
+            ("090-1234-5678", "+8190*", "jp"),
+            ("090-1234-5678", "090*", "jp"),
+            ("010-1234-5678", "010*", "kr"),
+            ("8 912 345-67-89", "89*", "ru"),
             ("(212) 555-0143", "1212*", "us"),
-            ("06 1234 5678", "3906*", "it"),
-            ("081 234 5678", "6681*", "th"),
-            ("050 123 4567", "97150*", "ae"),
+            ("06 1234 5678", "06*", "it"),
+            ("081 234 5678", "081*", "th"),
+            ("050 123 4567", "050*", "ae"),
         ] {
             assert!(callback_whitelist_allows(n, &wl(&[entry]), Some(sim)), "{n} under {entry} on {sim}");
         }
-        // Prefixes written as dialled at home read as before.
+        // Written without `+`, the country code is not read as one.
+        for (n, entry, sim) in [
+            ("0912345678", "8869*", "tw"),
+            ("0912345678", "８８６９＊", "tw"),
+            ("090-1234-5678", "8190*", "jp"),
+            // Home numbers that need no trunk 0 may begin with the code's digits:
+            // these stay as narrow as written.
+            ("347 000 0000", "393*", "it"),
+            ("900 00 000", "479*", "no"),
+            ("9000 0000", "659*", "sg"),
+            ("20 00 00 00", "452*", "dk"),
+        ] {
+            assert!(!callback_whitelist_allows(n, &wl(&[entry]), Some(sim)), "{n} under {entry} on {sim}");
+        }
+        assert!(callback_whitelist_allows("393 000 0000", &wl(&["393*"]), Some("it")));
         assert!(callback_whitelist_allows("0988869123", &wl(&["09888*"]), Some("tw")));
         assert!(callback_whitelist_allows("+886 2 8869 1234", &wl(&["028869*"]), Some("tw")));
         // The code alone, or with only zeros after it: every number of the country, refused.
@@ -1876,7 +1875,7 @@ mod tests {
         // Another country's code without `+` is no prefix of it.
         assert!(!callback_whitelist_allows("+81 90 1234 5678", &wl(&["8190*"]), Some("tw")));
         // A prefix gives the SIM's country only.
-        assert_eq!(callback_check("+81 90 1234 5678", &wl(&["8190*"]), Some("jp")).map(|o| o.abroad_ok), Ok(false));
+        assert_eq!(callback_check("+81 90 1234 5678", &wl(&["090*"]), Some("jp")).map(|o| o.abroad_ok), Ok(false));
     }
 
     #[test]

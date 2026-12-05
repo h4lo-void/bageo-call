@@ -77,7 +77,7 @@
     "tc_confirm_failed": "确认失败",
     "tc_ignore_failed": "忽略失败",
     "f_callback_waiting": "回拨已排好，但手机的控制连接已断开 — 请确认手机已连上主程序后再点一次确认",
-    "f_callback_whitelist": "这个号码不在白名单里或不能拨：请到“设置”添加（国外号码要写 + 和国家代码）后再确认",
+    "f_callback_whitelist": "这个号码不在白名单里或不能拨：请到“设置”添加（国外号码要写 + 和国家代码；只写开头的要以 * 结尾，并写 + 或按国内拨法，例如 09*）后再确认",
     "f_callback_no_number": "缺少回拨号码 — 任务没有联系方式，来电号码也是空的",
     "f_callback_send_failed": "回拨发送失败",
     "f_email_no_address": "这个任务要发邮件，但没有回复邮箱 — 请从文字记录补上联系方式，或者忽略",
