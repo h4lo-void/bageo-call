@@ -7,7 +7,7 @@
 - **Phone pairing.** Update the phone app to 2.5.2 before pairing; older apps cannot pair.
 - **Callbacks.** Bageo only calls back numbers in the same country or on your whitelist.
 - **Safer updates and backups.** Data packs and update lists are checked more strictly, and restoring a backup shows a preview with warnings.
-- **Calmer AI calls.** The AI politely declines unrelated requests such as homework or writing code. Docker now runs as a non-root user.
+- **Calmer AI calls.** The AI politely declines unrelated requests such as homework or writing code, and answers in the caller's language from their first whole sentence. Docker now runs as a non-root user.
 
 ## 繁體中文
 
@@ -18,7 +18,7 @@
 - **手機配對。** 手機 App 要先更新到 2.5.2 才能配對，舊版 App 無法配對。
 - **回電。** Bageo 只回撥同一個國家或白名單裡的號碼。
 - **更新與備份更安全。** 資料包與更新清單的檢查更嚴，還原備份前會先預覽並顯示警告。
-- **AI 來電更穩。** AI 會婉拒作業、寫程式等無關請求。Docker 改以非 root 身分執行。
+- **AI 來電更穩。** AI 會婉拒作業、寫程式等無關請求，對方第一句講別的語言時也會直接跟著講。Docker 改以非 root 身分執行。
 
 Full notes / 完整說明：[CHANGELOG.md](https://github.com/h4lo-void/bageo-call/blob/v2.5.2/CHANGELOG.md)
 
