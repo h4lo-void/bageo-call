@@ -27,9 +27,10 @@ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 #   docker build --build-arg BAGEO_BUILD_ID=$(git rev-parse --short=7 HEAD) .
 ARG BAGEO_BUILD_ID=
 ENV BAGEO_BUILD_ID=${BAGEO_BUILD_ID}
-# 1 for an image to publish: the build then needs both backup public keys
-# (BACKUP_KEYS in crates/agent/src/pack_update.rs).
-ARG BAGEO_RELEASE_BUILD=
+# 1 (the default) for an image to publish: the build then needs both backup
+# public keys (BACKUP_KEYS in crates/agent/src/pack_update.rs), whichever
+# workflow builds it. A build that is not published passes 0.
+ARG BAGEO_RELEASE_BUILD=1
 ENV RUSTFLAGS="--remap-path-prefix=/src=/bageo --remap-path-prefix=/usr/local/cargo=/cargo"
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \

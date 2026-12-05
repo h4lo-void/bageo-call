@@ -127,9 +127,11 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform }}
+          # Not published: no backup keys needed (the Dockerfile asks for them by default).
           build-args: |
             CARGO_BUILD_JOBS=4
             BAGEO_BUILD_ID=${{ steps.commit.outputs.short }}
+            BAGEO_RELEASE_BUILD=0
           push: false
 
       - name: Build and push by digest

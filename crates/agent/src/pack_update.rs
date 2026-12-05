@@ -113,6 +113,51 @@ const _: () = assert!(
     !RELEASE_BUILD || BACKUP_KEYS.len() == signing::KEY_LIST_SIGNERS,
     "a release build needs the two backup public keys in BACKUP_KEYS (crates/agent/src/pack_update.rs)"
 );
+// Two different backup keys, neither an update key nor a revoked one: the
+// same key pasted twice would leave no key list that can ever be accepted,
+// and an update key among them would leak with it.
+const _: () = assert!(backup_keys_apart(), "the backup keys must differ from each other and from the update and revoked keys");
+
+const fn same_key(a: &PublicKey, b: &PublicKey) -> bool {
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn in_keys(k: &PublicKey, keys: &[PublicKey]) -> bool {
+    let mut i = 0;
+    while i < keys.len() {
+        if same_key(k, &keys[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+const fn backup_keys_apart() -> bool {
+    let mut i = 0;
+    while i < BACKUP_KEYS.len() {
+        let k = &BACKUP_KEYS[i];
+        if in_keys(k, PUBLIC_KEYS) || in_keys(k, REVOKED_KEYS) {
+            return false;
+        }
+        let mut j = i + 1;
+        while j < BACKUP_KEYS.len() {
+            if same_key(k, &BACKUP_KEYS[j]) {
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
 
 /// The value is exactly "1".
 const fn is_one(v: Option<&str>) -> bool {
