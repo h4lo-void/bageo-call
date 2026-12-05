@@ -9,6 +9,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -98,6 +99,28 @@ class SmsCaptureTest {
             // A second hook object (the phone process restarted) still knows it.
             assertTrue(SmsCapture.Seen(File(dir, "pixel-sms-seen")).has(id))
         } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun a_queue_folder_the_hook_cannot_write_is_named_without_the_text() {
+        val dir = Files.createTempDirectory("sms-queue").toFile()
+        try {
+            val queue = File(dir, "pixel-sms-push")
+            assertNull("missing: the hook makes it", SmsCapture.queueProblem(queue))
+            assertTrue(queue.mkdir())
+            assertNull(SmsCapture.queueProblem(queue))
+            assertTrue(queue.setWritable(false, false))
+            // Running as root ignores the mode: nothing to check then.
+            Assume.assumeFalse(queue.canWrite())
+            assertEquals(SmsCapture.QUEUE_NOT_WRITABLE, SmsCapture.queueProblem(queue))
+            queue.setWritable(true, true)
+            val file = File(dir, "pixel-sms-seen")
+            file.writeText("")
+            assertEquals("the queue path is not a folder", SmsCapture.queueProblem(file))
+        } finally {
+            File(dir, "pixel-sms-push").setWritable(true, true)
             dir.deleteRecursively()
         }
     }

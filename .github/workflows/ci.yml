@@ -192,6 +192,8 @@ jobs:
         run: bash android/scripts/check-not-debuggable.sh android/magisk/dist/bageo-phone-module-*.zip android/magisk/dist/bageo-phone-standalone-*.zip
       - name: Test the phone module's mode scripts
         run: sh android/magisk/tests/test_mode_scripts.sh
+      - name: Test the phone module's SMS queue folder script
+        run: sh android/magisk/tests/test_sms_queue.sh
 
   roothelper:
     name: phone audio helper
