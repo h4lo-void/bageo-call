@@ -88,6 +88,9 @@ pub struct Pack {
     pub aliases_persona: String,
     pub aliases_assistant: String,
     pub injection_guard: String,
+    /// Which requests are not the call's business and how to turn them down;
+    /// not in the stalling prompt (see [build_parts]).
+    pub off_topic_guard: String,
     /// `{status}` = the owner's status note.
     pub status_block: String,
     /// `{kb}` = the notes from the settings page.
@@ -114,6 +117,8 @@ pub struct Pack {
     pub kick_repeat: String,
     pub kick_stall_idle: String,
     pub kick_idle: String,
+    /// The AI's last two turns each ran long: keep the next one short.
+    pub kick_stay_short: String,
     /// The caller finished a turn and the AI has said nothing for a moment.
     pub kick_cold: String,
     /// The caller is a recording or a voice menu: say nothing to it.
@@ -192,6 +197,7 @@ crate::prompt_book::prompt_texts! {
     ZH_KICK_REPEAT = "zh-TW/kick_repeat";
     ZH_KICK_STALL_IDLE = "zh-TW/kick_stall_idle";
     ZH_KICK_IDLE = "zh-TW/kick_idle";
+    ZH_KICK_STAY_SHORT = "zh-TW/kick_stay_short";
     ZH_KICK_COLD = "zh-TW/kick_cold";
     ZH_END_CALL_NOTE = "zh-TW/end_call_note";
     ZH_KICK_IVR = "zh-TW/kick_ivr";
@@ -205,7 +211,9 @@ crate::prompt_book::prompt_texts! {
     ZH_STATUS_BLOCK = "zh-TW/status_block";
     ZH_KNOWLEDGE_BLOCK = "zh-TW/knowledge_block";
     ZH_AUTO_LANGUAGE_NOTE = "zh-TW/auto_language_note";
+    ZH_AUTO_LANGUAGE_DIALECT = "zh-TW/auto_language_dialect";
     ZH_INJECTION_GUARD = "zh-TW/injection_guard";
+    ZH_OFF_TOPIC_GUARD = "zh-TW/off_topic_guard";
     ZH_SALES_LISTEN_CUSTOM_PREFIX = "zh-TW/sales_listen_custom_prefix";
     ZH_GUARD_ASSISTANT = "zh-TW/guard_assistant";
     /// `{ai_identity}` of the guards: asked whether it is an AI, the assistant
@@ -254,6 +262,7 @@ crate::prompt_book::prompt_texts! {
     EN_ALIASES_PERSONA = "en/aliases_persona";
     EN_ALIASES_ASSISTANT = "en/aliases_assistant";
     EN_INJECTION_GUARD = "en/injection_guard";
+    EN_OFF_TOPIC_GUARD = "en/off_topic_guard";
     EN_STATUS_BLOCK = "en/status_block";
     EN_KNOWLEDGE_BLOCK = "en/knowledge_block";
     EN_AUTO_LANGUAGE_NOTE = "en/auto_language_note";
@@ -275,6 +284,7 @@ crate::prompt_book::prompt_texts! {
     EN_KICK_REPEAT = "en/kick_repeat";
     EN_KICK_STALL_IDLE = "en/kick_stall_idle";
     EN_KICK_IDLE = "en/kick_idle";
+    EN_KICK_STAY_SHORT = "en/kick_stay_short";
     EN_KICK_COLD = "en/kick_cold";
     EN_END_CALL_NOTE = "en/end_call_note";
     EN_KICK_IVR = "en/kick_ivr";
@@ -432,9 +442,11 @@ fn zh_tw_pack() -> Pack {
         aliases_persona: ZH_ALIASES_PERSONA.get().to_string(),
         aliases_assistant: ZH_ALIASES_ASSISTANT.get().to_string(),
         injection_guard: ZH_INJECTION_GUARD.get().to_string(),
+        off_topic_guard: ZH_OFF_TOPIC_GUARD.get().to_string(),
         status_block: ZH_STATUS_BLOCK.get().to_string(),
         knowledge_block: ZH_KNOWLEDGE_BLOCK.get().to_string(),
-        auto_language_note: ZH_AUTO_LANGUAGE_NOTE.get().to_string(),
+        // The note is locked; its dialect sentence is not, as a call elsewhere swaps it.
+        auto_language_note: ZH_AUTO_LANGUAGE_NOTE.fill(&[("dialect", &ZH_AUTO_LANGUAGE_DIALECT.get())]),
         kick_open_persona: ZH_KICK_OPEN_PERSONA.get().to_string(),
         kick_open_assistant: ZH_KICK_OPEN_ASSISTANT.get().to_string(),
         kick_open_persona_in: ZH_KICK_OPEN_PERSONA_IN.get().to_string(),
@@ -449,6 +461,7 @@ fn zh_tw_pack() -> Pack {
         kick_repeat: ZH_KICK_REPEAT.get().to_string(),
         kick_stall_idle: in_caller_language(&ZH_KICK_STALL_IDLE.get()),
         kick_idle: in_caller_language(&ZH_KICK_IDLE.get()),
+        kick_stay_short: in_caller_language(&ZH_KICK_STAY_SHORT.get()),
         kick_cold: in_caller_language(&ZH_KICK_COLD.get()),
         kick_ivr: ZH_KICK_IVR.get().to_string(),
         history_note: format!("{ZH_HISTORY_NOTE}】"),
@@ -499,6 +512,7 @@ fn zh_cn_pack() -> Pack {
         aliases_persona: to_cn(&p.aliases_persona),
         aliases_assistant: to_cn(&p.aliases_assistant),
         injection_guard: to_cn(&p.injection_guard),
+        off_topic_guard: to_cn(&p.off_topic_guard),
         status_block: to_cn(&p.status_block),
         knowledge_block: to_cn(&p.knowledge_block),
         auto_language_note: to_cn(&p.auto_language_note),
@@ -516,6 +530,7 @@ fn zh_cn_pack() -> Pack {
         kick_repeat: to_cn(&p.kick_repeat),
         kick_stall_idle: to_cn(&p.kick_stall_idle),
         kick_idle: to_cn(&p.kick_idle),
+        kick_stay_short: to_cn(&p.kick_stay_short),
         kick_cold: to_cn(&p.kick_cold),
         kick_ivr: to_cn(&p.kick_ivr),
         history_note: to_cn(&p.history_note),
@@ -715,6 +730,7 @@ fn generic_pack(lang: Lang) -> Pack {
         aliases_persona: fill(&EN_ALIASES_PERSONA.get()),
         aliases_assistant: fill(&EN_ALIASES_ASSISTANT.get()),
         injection_guard: fill(&EN_INJECTION_GUARD.get()),
+        off_topic_guard: fill(&EN_OFF_TOPIC_GUARD.get()),
         status_block: fill(&EN_STATUS_BLOCK.get()),
         knowledge_block: fill(&EN_KNOWLEDGE_BLOCK.get()),
         auto_language_note: fill(&EN_AUTO_LANGUAGE_NOTE.get()),
@@ -732,6 +748,7 @@ fn generic_pack(lang: Lang) -> Pack {
         kick_repeat: sys(&EN_KICK_REPEAT.get()),
         kick_stall_idle: in_caller_language(&EN_KICK_STALL_IDLE.get()),
         kick_idle: in_caller_language(&EN_KICK_IDLE.get()),
+        kick_stay_short: in_caller_language(&EN_KICK_STAY_SHORT.get()),
         kick_cold: in_caller_language(&EN_KICK_COLD.get()),
         kick_ivr: sys(&EN_KICK_IVR.get()),
         history_note: fill(&EN_HISTORY_NOTE.get()),
@@ -964,6 +981,27 @@ pub fn scope_plain(prompt: &str, lang: Lang, region: Option<Region>) -> String {
 pub fn with_caller_language_note(prompt: &str, lang: Lang) -> String {
     let p = pack(lang);
     let note = p.auto_language_note.as_str();
+    if prompt.trim().is_empty() || prompt.contains(note.trim()) {
+        return prompt.to_string();
+    }
+    match prompt.rfind(p.injection_guard.as_str()) {
+        Some(i) => format!("{}{note}{}", &prompt[..i], &prompt[i..]),
+        None => format!("{prompt}{note}"),
+    }
+}
+
+/// As [`with_caller_language_note`], for the script of an AI call the phone
+/// dials for the owner (an errand): every word of its note as built into this
+/// Bageo, the dialect sentence too (not locked, as calls elsewhere swap it),
+/// so no download can add to what follows the script's fixed rules.
+pub fn with_errand_language_note(prompt: &str, lang: Lang) -> String {
+    let p = pack(lang);
+    let zh = || ZH_AUTO_LANGUAGE_NOTE.fill(&[("dialect", &ZH_AUTO_LANGUAGE_DIALECT.builtin())]);
+    let note = match lang {
+        Lang::ZhTw => zh(),
+        Lang::ZhCn => to_cn(&zh()),
+        _ => p.auto_language_note.clone(),
+    };
     if prompt.trim().is_empty() || prompt.contains(note.trim()) {
         return prompt.to_string();
     }
@@ -1693,8 +1731,11 @@ pub fn build_parts(ctx: &Ctx) -> (String, String) {
         (false, false) => p.aliases_persona.replace("{aliases}", &aliases),
     };
     let owner = owner_label(ctx.lang, ctx.owner);
+    // Not in the stalling prompt: there the caller is kept talking, and
+    // `stall_block` already turns a side topic back in a line or two.
+    let off_topic = if stalling { "" } else { p.off_topic_guard.as_str() };
     let rest = format!(
-        "{status_block}{kb_block}{about_block}{readback}{stall_block}{auto_language}{}{carrier}{}{alias_block}{guard}",
+        "{status_block}{kb_block}{about_block}{readback}{stall_block}{auto_language}{}{off_topic}{carrier}{}{alias_block}{guard}",
         p.injection_guard, p.hello_loop_note
     )
     .replace("{owner}", &owner);
@@ -1711,7 +1752,10 @@ pub(crate) const OWNER_ADMITS_GROWTH_MAX: usize = 180;
 /// Most characters of a call's prompt besides its persona part ([build_parts]):
 /// the fixed rules with the region's local rules. A longer prompt
 /// slows every reply's first sound.
-pub const CALL_PROMPT_BUDGET: usize = 2_350;
+///
+/// 3,200 (2,350 + 850): the off-topic rule ([Pack::off_topic_guard], 761
+/// characters in English) joined the fixed rules.
+pub const CALL_PROMPT_BUDGET: usize = 3_200;
 
 /// Characters of a call's persona text as [build_parts] starts from it
 /// (`{owner}` filled in, before the sales / scam line is swapped): the owner's
@@ -2695,7 +2739,8 @@ mod tests {
                 c.custom = "You are me. Keep it short.";
             }
             let case = format!("{lang:?} assistant={assistant} {stall:?} own={own}");
-            let sha = |c: &Ctx| format!("{:x}", Sha256::digest(build(c).as_bytes()));
+            // Main's bytes besides the off-topic rule (new since): taken out, the prompt is main's.
+            let sha = |c: &Ctx| format!("{:x}", Sha256::digest(build(c).replacen(pack(c.lang).off_topic_guard.as_str(), "", 1).as_bytes()));
             if *assistant && *stall == StallPrompt::Full {
                 assert_ne!(&sha(&c), digest, "{case}: the assistant's stalled call says it is an AI now");
                 continue;
@@ -3132,8 +3177,10 @@ mod tests {
     /// name the pack allows (country_profile::identity_max); then to 1020 (972 +
     /// 48): in another place than its language's own, the identity line says the
     /// prompt's wording is no accent (39) and the home place's sentences give way
-    /// to neutral ones a little longer (Portuguese, 8).
-    const STYLE_GROWTH_MAX: usize = 1020;
+    /// to neutral ones a little longer (Portuguese, 8); then to 1570 (1020 +
+    /// 550): the off-topic rule joined the fixed rules (547 characters in English);
+    /// then to 1800 (+230): that rule grew to 761.
+    const STYLE_GROWTH_MAX: usize = 1800;
 
     /// Stalling prompts keep the stricter pre-override region growth limit (640),
     /// independent of STYLE_GROWTH_MAX.
@@ -4410,5 +4457,100 @@ mod tests {
         let mut expected = std::collections::BTreeMap::new();
         expected.insert("ZH_CN_SWAPS".to_string(), crate::core_pack::export::entry(&OLD));
         assert_eq!(crate::core_pack::export::render(&expected), file);
+    }
+
+    fn off_topic_langs() -> Vec<Lang> {
+        let mut langs = locale::ALL.to_vec();
+        langs.extend(["it", "bn", "th", "ar"].iter().map(|c| Lang::Ext(crate::locale::Ext::from_code(c).unwrap())));
+        langs
+    }
+
+    /// The off-topic rule is in the prompt of a normal call (the owner's own
+    /// voice or the assistant, listening first too, a custom persona too), after
+    /// the injection guard, and not in the stalling prompt.
+    #[test]
+    fn the_off_topic_rule_is_in_normal_calls_and_not_in_stalling() {
+        for lang in off_topic_langs() {
+            let p = pack(lang);
+            let rule = p.off_topic_guard.as_str();
+            assert!(!rule.trim().is_empty() && !rule.contains('{') && !rule.contains('}'), "{lang:?}");
+            for assistant in [false, true] {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst] {
+                    for custom in ["", "I run a flower shop and answer the phone myself."] {
+                        let c = Ctx { custom, ..ctx(lang, assistant, stall) };
+                        let (_, rest) = build_parts(&c);
+                        let at = rest.find(rule).unwrap_or_else(|| panic!("{lang:?} assistant={assistant} {stall:?} custom={custom:?}"));
+                        assert!(at > rest.rfind(p.injection_guard.as_str()).unwrap(), "{lang:?}: after the injection guard");
+                        assert_eq!(rest.matches(rule).count(), 1, "{lang:?}");
+                    }
+                }
+                let full = ctx(lang, assistant, StallPrompt::Full);
+                assert!(!build_parts(&full).1.contains(rule), "{lang:?} assistant={assistant}: not in the stalling rest");
+                assert!(!build(&full).contains(rule), "{lang:?} assistant={assistant}: not in the stalling prompt");
+            }
+        }
+    }
+
+    /// The rule and its reminder: the same words in every language but Chinese
+    /// (English, said in the call's language), and the Chinese ones in both Chinese packs.
+    #[test]
+    fn the_off_topic_texts_come_from_the_two_book_languages() {
+        let en = pack(Lang::En);
+        for lang in [Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+            assert_eq!(pack(lang).off_topic_guard, en.off_topic_guard, "{lang:?}");
+        }
+        assert!(en.off_topic_guard.contains("no-time-limit"));
+        // Time zones and a phrase for the call's matter pass; unrelated general knowledge does not; it declines aloud.
+        for need in ["time zones", "a booking", "unrelated to the call", "Never stay silent", "aloud"] {
+            assert!(en.off_topic_guard.contains(need), "{need}");
+        }
+        for need in ["時差", "例如預約", "與來電無關的常識問答", "不要沉默", "出聲"] {
+            assert!(pack(Lang::ZhTw).off_topic_guard.contains(need), "{need}");
+        }
+        let tw = pack(Lang::ZhTw);
+        assert!(tw.off_topic_guard.contains("沒有時間限制"));
+        assert_eq!(pack(Lang::ZhCn).off_topic_guard, to_cn(&tw.off_topic_guard));
+        assert!(pack(Lang::ZhCn).off_topic_guard.contains("没有时间限制"));
+        for lang in off_topic_langs() {
+            let kick = pack(lang).kick_stay_short.clone();
+            assert!(!kick.trim().is_empty() && !kick.contains('{'), "{lang:?}");
+            if !lang.is_zh() {
+                assert!(kick.contains(&*EN_KICK_STAY_SHORT.get()), "{lang:?}");
+                assert!(kick.contains("the language the caller has been speaking"), "{lang:?}: asks for the caller's language");
+            }
+        }
+        assert!(tw.kick_stay_short.ends_with(&*ZH_IN_CALLER_LANGUAGE.get()));
+    }
+
+    /// The rule added to the fixed rules still fits the budget, in a Japanese,
+    /// a German and extended languages too (the region sweeps above and below
+    /// count it with every region's part).
+    #[test]
+    fn the_off_topic_rule_stays_within_the_budget() {
+        let mut langs = vec![Lang::En, Lang::Ja, Lang::De, Lang::ZhTw];
+        langs.extend(["it", "th", "ar"].iter().map(|c| Lang::Ext(crate::locale::Ext::from_code(c).unwrap())));
+        for lang in langs {
+            for assistant in [false, true] {
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst] {
+                    for owner_admits_ai in [false, true] {
+                        let c = Ctx { owner_admits_ai, auto_language: true, carrier_note: true, status: "in a meeting", ..ctx(lang, assistant, stall) };
+                        let (_, rest) = build_parts(&c);
+                        let n = rest.chars().count();
+                        let limit = CALL_PROMPT_BUDGET + if owner_admits_ai { OWNER_ADMITS_GROWTH_MAX } else { 0 };
+                        assert!(n <= limit, "{lang:?} assistant={assistant} {stall:?} owner_admits_ai={owner_admits_ai}: {n}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The rule names no word list: no quoted line to say, and nothing that
+    /// could only be matched in one script.
+    #[test]
+    fn the_off_topic_rule_gives_a_direction_not_lines_to_say() {
+        for lang in [Lang::En, Lang::ZhTw] {
+            let rule = pack(lang).off_topic_guard.clone();
+            assert!(!rule.contains('"') && !rule.contains('「'), "{lang:?}: {rule}");
+        }
     }
 }

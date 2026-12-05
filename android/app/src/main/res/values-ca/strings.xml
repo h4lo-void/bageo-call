@@ -35,7 +35,7 @@
     <string name="confirm_normal_body">Les trucades sonaran i les respondràs tu. L\'AI ja no respondrà trucades en aquest telèfon.</string>
     <string name="confirm_normal_title">Usar com a telèfon normal?</string>
     <string name="connection_hint_usb">USB (per defecte, recomanat): deixa ws://127.0.0.1:8765. El programa d\'ordinador redirigeix aquest port per cable USB amb adb reverse.</string>
-    <string name="connection_hint_wifi">Wi-Fi: introduïu l\'adreça que mostra l\'ordinador, p. ex. ws://192.0.2.10:8787/ws?token=… El telèfon i l\'ordinador han d\'estar a la mateixa xarxa.</string>
+    <string name="connection_hint_wifi">Wi-Fi: toca «Connecta per adreça IP» i introdueix l\'adreça de Bageo i el codi de vinculació de la consola web. El telèfon i l\'ordinador han d\'estar a la mateixa xarxa.</string>
     <string name="fit_adjusted">L\'àudio de les trucades s\'ha ajustat automàticament</string>
     <string name="fit_noted">Anotat: l\'àudio de les trucades d\'aquest telèfon té un problema</string>
     <string name="fit_problem">L\'àudio de les trucades té un problema i s\'han provat tots els ajustos. Consulta «Primer ús en un telèfon nou» a la guia.</string>
@@ -61,6 +61,7 @@
     <string name="ip_err_code_format">El codi de vinculació té 6 dígits.</string>
     <string name="ip_err_unreachable">No es pot contactar amb aquesta adreça. Comprova que el telèfon i Bageo siguin a la mateixa xarxa.</string>
     <string name="ip_err_wifi_off">Activa primer «Els telèfons també es poden connectar per Wi-Fi» a la consola web.</string>
+    <string name="ip_err_old_host">Primer actualitza Bageo a l\'ordinador.</string>
     <string name="mode_err_busy">El canvi anterior encara no ha acabat.</string>
     <string name="mode_err_dialer">No s\'ha pogut canviar l\'aplicació de telèfon per defecte.</string>
     <string name="mode_err_dnd">No s\'ha pogut canviar No molestis.</string>
@@ -142,6 +143,7 @@
     <string name="steps_header">Passos de configuració (%1$d de %2$d fets)</string>
     <string name="test_details">Detalls</string>
     <string name="test_fail_auth">Rebutjat: falta el Token a l\'adreça o és incorrecte</string>
+    <string name="test_fail_plain_no_key">aquest telèfon encara no està vinculat, així que no farà servir una adreça ws:// sense xifrar. Toca «Connecta per adreça IP» o connecta el telèfon a l\'ordinador per USB un cop</string>
     <string name="test_fail_host">No s\'ha trobat aquesta adreça</string>
     <string name="test_fail_network">No es pot contactar amb aquesta adreça. Són el telèfon i l\'ordinador a la mateixa xarxa?</string>
     <string name="test_fail_other">No s\'ha pogut connectar</string>

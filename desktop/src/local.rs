@@ -36,7 +36,7 @@ const LOG_NAME: &str = "bageo.log";
 const LOG_OLD_NAME: &str = "bageo.log.1";
 const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
-/// platform-tools is about 7 MB; anything far larger is not it.
+/// platform-tools is about 8 to 17 MB; anything far larger is not it.
 const DOWNLOAD_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -61,13 +61,29 @@ impl Platform {
         }
     }
 
-    /// Google's download for the Android platform-tools.
+    /// Google's download for the Android platform-tools: a fixed release (the same one
+    /// start.sh and start.ps1 download), checked against [Platform::adb_sha256].
     pub fn adb_url(self) -> &'static str {
         match self {
-            Platform::Windows => "https://dl.google.com/android/repository/platform-tools-latest-windows.zip",
-            Platform::Mac => "https://dl.google.com/android/repository/platform-tools-latest-darwin.zip",
+            Platform::Windows => "https://dl.google.com/android/repository/platform-tools_r37.0.3-win.zip",
+            Platform::Mac => "https://dl.google.com/android/repository/platform-tools_r37.0.3-darwin.zip",
         }
     }
+
+    /// SHA-256 of the file at [Platform::adb_url]; a download that differs is not unpacked.
+    pub fn adb_sha256(self) -> &'static str {
+        match self {
+            Platform::Windows => "89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d",
+            Platform::Mac => "df21339b9371fef9b19264404338dc686f59a88a1dce634b963da344909001d6",
+        }
+    }
+}
+
+/// True when [bytes] hash to [expected] (SHA-256, lowercase hex).
+fn sha256_matches(bytes: &[u8], expected: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    let hex: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    hex == expected
 }
 
 // ---------------------------------------------------------------------------
@@ -314,13 +330,41 @@ pub struct Local {
     pub base: String,
     /// .env values to give to Bageo.
     env: Vec<(String, String)>,
+    /// Bageo's data folder (`CALLS_DATA_DIR`, else `data/calls` in its working directory).
+    data_dir: PathBuf,
 }
+
+/// The file in Bageo's data folder with the setup code its first console
+/// password needs (only while none is set).
+const SETUP_FILE: &str = "console-setup-code.txt";
 
 impl Local {
     /// Where the Bageo program is, to remember it for the next start.
     pub fn agent_path(&self) -> String {
         self.agent.to_string_lossy().into_owned()
     }
+
+    /// The setup code for the first console password, while Bageo has none.
+    pub fn setup_code(&self) -> Option<String> {
+        read_setup_code(&self.data_dir)
+    }
+}
+
+/// Bageo's data folder: `CALLS_DATA_DIR` (relative to its working directory
+/// `dir`), else `data/calls` there.
+pub fn data_dir_of(dir: &Path, calls_data_dir: Option<&str>) -> PathBuf {
+    match calls_data_dir.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => dir.join(d),
+        None => dir.join("data").join("calls"),
+    }
+}
+
+/// The setup code kept in `data_dir`: letters, digits and dashes only, else none.
+pub fn read_setup_code(data_dir: &Path) -> Option<String> {
+    let text = fs::read_to_string(data_dir.join(SETUP_FILE)).ok()?;
+    let code = text.trim();
+    let plain = !code.is_empty() && code.len() <= 40 && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    plain.then(|| code.to_string())
 }
 
 /// Looks for the Bageo program and reads its .env. None: this program only watches.
@@ -355,7 +399,8 @@ pub fn detect(remembered: &str) -> Option<Local> {
     }
     let port = port_from(get("AGENT_PORT").as_deref());
     let host = probe_host(get("AGENT_HOST").as_deref());
-    Some(Local { agent, dir, base: local_base(&host, port), env })
+    let data_dir = data_dir_of(&dir, get("CALLS_DATA_DIR").as_deref());
+    Some(Local { agent, dir, base: local_base(&host, port), env, data_dir })
 }
 
 /// The Bageo process this program started, and how that is going.
@@ -614,6 +659,9 @@ async fn download_adb(dir: PathBuf) -> Result<(), String> {
     if bytes.len() as u64 > DOWNLOAD_MAX_BYTES {
         return Err("the download is larger than expected".to_string());
     }
+    if !sha256_matches(&bytes, platform.adb_sha256()) {
+        return Err("the download does not match its expected checksum".to_string());
+    }
     let tmp = std::env::temp_dir().join(format!("bageo-platform-tools-{}.zip", std::process::id()));
     tauri::async_runtime::spawn_blocking(move || {
         let unpack = || -> Result<(), String> {
@@ -665,6 +713,27 @@ mod tests {
 
     fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
         list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    /// The setup code is read from Bageo's data folder, and nothing else is taken for one.
+    #[test]
+    fn the_setup_code_is_read_from_the_data_folder() {
+        let dir = std::env::temp_dir().join(format!("bageo-status-setup-{}", std::process::id()));
+        let data = data_dir_of(&dir, None);
+        assert_eq!(data, dir.join("data").join("calls"));
+        assert_eq!(data_dir_of(&dir, Some("  ")), data);
+        assert_eq!(data_dir_of(&dir, Some("mydata")), dir.join("mydata"));
+        let absolute = std::env::temp_dir().join("elsewhere");
+        assert_eq!(data_dir_of(&dir, absolute.to_str()), absolute);
+        fs::create_dir_all(&data).unwrap();
+        assert_eq!(read_setup_code(&data), None, "no file: no password to set");
+        fs::write(data.join(SETUP_FILE), "ABCD-2345-WXYZ\r\n").unwrap();
+        assert_eq!(read_setup_code(&data).as_deref(), Some("ABCD-2345-WXYZ"));
+        for bad in ["", "ABCD 2345", "<script>", "ＡＢＣＤ", &"A".repeat(41)] {
+            fs::write(data.join(SETUP_FILE), bad).unwrap();
+            assert_eq!(read_setup_code(&data), None, "{bad:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -844,10 +913,27 @@ mod tests {
 
     #[test]
     fn download_addresses_per_system() {
-        assert!(Platform::Windows.adb_url().ends_with("platform-tools-latest-windows.zip"));
-        assert!(Platform::Mac.adb_url().ends_with("platform-tools-latest-darwin.zip"));
+        assert!(Platform::Windows.adb_url().ends_with("platform-tools_r37.0.3-win.zip"));
+        assert!(Platform::Mac.adb_url().ends_with("platform-tools_r37.0.3-darwin.zip"));
+        for p in [Platform::Windows, Platform::Mac] {
+            assert!(p.adb_url().starts_with("https://dl.google.com/"));
+            let sum = p.adb_sha256();
+            assert_eq!(sum.len(), 64);
+            assert!(sum.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
+        }
         assert_eq!(Platform::Windows.adb_name(), "adb.exe");
         assert_eq!(Platform::Mac.adb_name(), "adb");
+    }
+
+    #[test]
+    fn download_must_match_its_checksum() {
+        // SHA-256 of "abc" (FIPS 180-2 test vector).
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(sha256_matches(b"abc", abc));
+        assert!(!sha256_matches(b"abd", abc));
+        assert!(!sha256_matches(b"abc", &abc.to_uppercase()));
+        assert!(!sha256_matches(b"", ""));
+        assert!(!sha256_matches(b"not platform-tools", Platform::Mac.adb_sha256()));
     }
 
     fn zip_with(entries: &[(&str, &[u8], u32)]) -> Cursor<Vec<u8>> {

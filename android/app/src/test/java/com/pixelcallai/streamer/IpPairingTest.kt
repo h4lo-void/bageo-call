@@ -65,7 +65,9 @@ class IpPairingTest {
     @Test
     fun claim_and_connection_urls_use_the_address_typed() {
         val a = Address("192.168.1.20", 9000)
-        assertEquals("http://192.168.1.20:9000/api/phone-pairing/claim", IpPairing.claimUrl(a))
+        assertEquals("https://192.168.1.20:9000/api/phone-pairing/v2/start", IpPairing.startUrl(a))
+        assertEquals("https://192.168.1.20:9000/api/phone-pairing/v2/finish", IpPairing.finishUrl(a))
+        assertEquals("https://[fd00::20]:8787/api/phone-pairing/v2/start", IpPairing.startUrl(Address("fd00::20", 8787)))
         assertEquals("ws://192.168.1.20:9000/ws?token=k3y-_x", IpPairing.wsUrl(a, "/ws", "k3y-_x"))
         assertEquals("ws://192.168.1.20:9000/ws?token=k3y", IpPairing.wsUrl(a, null, "k3y"))
         assertEquals("ws://192.168.1.20:9000/ws?token=k3y", IpPairing.wsUrl(a, "", "k3y"))
@@ -86,9 +88,15 @@ class IpPairingTest {
         assertEquals(Failure.TOO_MANY, IpPairing.failureFor(429, "too_many_tries"))
         assertEquals(Failure.TOO_MANY, IpPairing.failureFor(429, null))
         assertEquals(Failure.WIFI_OFF, IpPairing.failureFor(409, "phone_wifi_off"))
-        // An older Bageo, or something else at that address.
-        assertEquals(Failure.UNREACHABLE, IpPairing.failureFor(404, null))
+        assertEquals("the try ran out", Failure.BAD_CODE, IpPairing.failureFor(403, "no_session"))
+        // An older Bageo: no such page, or its sign-in page instead of JSON.
+        assertEquals(Failure.OLD_HOST, IpPairing.failureFor(404, null, answeredJson = false))
+        assertEquals(Failure.OLD_HOST, IpPairing.failureFor(404, null))
+        assertEquals(Failure.OLD_HOST, IpPairing.failureFor(403, null, answeredJson = false))
+        assertEquals(Failure.BAD_CODE, IpPairing.failureFor(403, null, answeredJson = true))
         assertEquals(Failure.UNREACHABLE, IpPairing.failureFor(502, ""))
+        assertEquals(Failure.UNREACHABLE, IpPairing.failureFor(400, "tls_required"))
+        assertEquals(Failure.UNREACHABLE, IpPairing.failureFor(503, "tls_unavailable"))
     }
 
     @Test
@@ -103,24 +111,14 @@ class IpPairingTest {
     }
 
     @Test
-    fun pinned_wss_urls_and_channel_bound_macs_verify_and_reject_mitm() {
+    fun pinned_wss_urls() {
         val a = Address("192.168.1.20", 8788)
         val pin = "A1B2C3D4".repeat(8)
         val expectedPin = pin.lowercase()
-        assertEquals("https://192.168.1.20:8788/api/phone-pairing/claim", IpPairing.httpsClaimUrl(a))
         val wss = IpPairing.wsUrl(a, "/ws", "k3y", pin)
         assertEquals("wss://192.168.1.20:8788/ws?token=k3y&pin=$expectedPin", wss)
         assertEquals(expectedPin, TlsPinning.extractPin(wss))
         assertNull(TlsPinning.extractPin("ws://192.168.1.20:8788/ws?token=k3y&pin=$expectedPin"))
         assertNull(TlsPinning.extractPin("wss://192.168.1.20:8788/ws?token=k3y&pin=short"))
-
-        val reqMac = TlsPinning.claimRequestMac("654321", "cnonce01", expectedPin)
-        val mitmMac = TlsPinning.claimRequestMac("654321", "cnonce01", "f".repeat(64))
-        org.junit.Assert.assertNotEquals(reqMac, mitmMac)
-
-        val validProof = TlsPinning.hmacSha256Hex("654321", "bageo-claim-ack-v1:cnonce01:$expectedPin:tok_xyz")
-        org.junit.Assert.assertTrue(TlsPinning.verifyClaimProof("654321", "cnonce01", expectedPin, "tok_xyz", validProof))
-        org.junit.Assert.assertFalse(TlsPinning.verifyClaimProof("000000", "cnonce01", expectedPin, "tok_xyz", validProof))
-        org.junit.Assert.assertFalse(TlsPinning.verifyClaimProof("654321", "cnonce01", "f".repeat(64), "tok_xyz", validProof))
     }
 }

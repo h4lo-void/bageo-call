@@ -11,7 +11,7 @@ Bageo 网页控制台做的每件事，都是通过你自己电脑上的一个�
 
 | | |
 |---|---|
-| **基础地址** | Bageo 监听的位置：默认在局域网监听 `8787` 端口（可用时也会监听 `80` 端口供 `http://bageo.local/` 使用），设为 `AGENT_HOST=127.0.0.1` 时则只在 `http://127.0.0.1:8787`。API 路由都以 `/calls/api/` 开头，例外是 `/health`、手机用的 WebSocket（`/` 和 `/ws`）、`POST /api/phone-pairing/claim`（手机用配对码换配对密钥）、`POST /mcp`（见下一行）和 `/calls/` 下面控制台自己的文件（`/calls/i18n/…`、`/calls/extras/art/…`）。`POST /v1/turn` 和 `GET`／`POST /v1/transfer` 是旧的测试路由，只要求控制台密码。控制台本身在 `/calls/`（`/` 会跳转过去）。 |
+| **基础地址** | Bageo 监听的位置：默认在局域网监听 `8787` 端口（可用时也会监听 `80` 端口供 `http://bageo.local/` 使用），设为 `AGENT_HOST=127.0.0.1` 时则只在 `http://127.0.0.1:8787`。API 路由都以 `/calls/api/` 开头，例外是 `/health`、手机用的 WebSocket（`/` 和 `/ws`）、`POST /api/phone-pairing/v2/start` 和 `/v2/finish`（手机用配对码证明身份、换配对密钥）、`POST /mcp`（见下一行）和 `/calls/` 下面控制台自己的文件（`/calls/i18n/…`、`/calls/extras/art/…`）。`POST /v1/turn` 和 `GET`／`POST /v1/transfer` 是旧的测试路由，只要求控制台密码。控制台本身在 `/calls/`（`/` 会跳转过去）。 |
 | **AI 代理** | `POST /mcp` 是 Model Context Protocol 服务器，有自己的 Token，默认关闭：见 [MCP](MCP.md)。 |
 | **格式** | UTF-8 的 JSON；路由另有说明的除外（WAV、CSV、vCard、iCalendar）。发送 JSON 请求体时请带 `Content-Type: application/json`。 |
 | **时间** | 通话记录：UTC 的 RFC 3339（`2026-11-14T07:02:11Z`）。日程预约：当地时间（`TZ`），格式 `YYYY-MM-DDTHH:MM`。AI 代打：带时差的当地时间（`2026-11-15T19:00:00+08:00`）。 |
@@ -19,7 +19,7 @@ Bageo 网页控制台做的每件事，都是通过你自己电脑上的一个�
 
 ## 先试试看
 
-Bageo 在这台电脑上运行时，下面几行可以直接用：
+Bageo 在这台电脑上运行时，下面几行都会响应（后两行要加上控制台密码，见下面）：
 
 ```bash
 curl -s http://127.0.0.1:8787/health
@@ -27,7 +27,7 @@ curl -s "http://127.0.0.1:8787/calls/api/list?limit=5"
 curl -s http://127.0.0.1:8787/calls/api/stats
 ```
 
-设置了控制台密码（`CALLS_UI_TOKEN`）的话，加上 `-H "Authorization: Bearer $CALLS_UI_TOKEN"`（见[访问](#访问)）。常见的用法：
+控制台密码（`CALLS_UI_TOKEN`，或在控制台设置的那个）是必需的：加上 `-H "Authorization: Bearer $CALLS_UI_TOKEN"`（见[访问](#访问)）。常见的用法：
 
 | 你想要 | 用这个 |
 |---|---|
@@ -36,11 +36,15 @@ curl -s http://127.0.0.1:8787/calls/api/stats
 | 用你自己的按钮同意预约 | `POST /calls/api/tasks/{id}/confirm` |
 | 在家时让手机照常响、自己接 | `POST /calls/api/devices/{serial}/mode`，请求体 `{"mode": "normal"}` |
 | 把任何消息转到你的通知渠道 | `POST /calls/api/notify/send` |
-| 监控 Bageo | `GET /health`（简版状态不带密码也能读） |
+| 监控 Bageo | `GET /health`（不带密码只知道 Bageo 在运行和它的版本） |
 
 ## 访问
 
-默认（未设置 `AGENT_HOST`）会对局域网监听：本机在还没设置密码前就能调用，其他设备连进来时则必须带控制台密码（`CALLS_UI_TOKEN` 或设置中保存的密码），并且会检查 `Host` 请求头与限制密码错误次数。设置密码后，每个请求都要用下面其中一种方式带上密码：
+默认（未设置 `AGENT_HOST`）会对局域网监听。还没设置控制台密码（`CALLS_UI_TOKEN` 或设置中保存的密码）之前什么都不能用，这台电脑也一样：API 对这台电脑返回 HTTP 403 `set_password`，对其他设备返回 `need_password`；只有简版 `/health`、控制台自己的文件和下面说的路由会响应。连进来时还会检查 `Host` 请求头，并限制密码错误次数，这台电脑也一样。
+
+第一个密码只能从这台电脑设置，用 `POST /calls/api/initial-password`，内容 `{"password": "...", "setup_code": "..."}`。经由 loopback 连进来、用 `localhost`、`127.0.0.1` 或 `[::1]` 称呼这台电脑（且没有转发请求头），或从这台电脑自己的局域网地址来、并用那个地址、loopback 名称或 `.local` 名称称呼它的请求，才算这台电脑。同一台电脑上的反向代理看起来可以完全一样，所以第一个密码还要设置码：Bageo 没有密码时启动就会生成一个，写在数据文件夹里的 `console-setup-code.txt`（只有这台电脑的用户读得到；日志只写文件位置，不写设置码）。错 5 次就在同一个文件里换一个（HTTP 403 `wrong_setup_code`），一小时最多换 3 次，之后设置码不再变。Bageo Status 会读这个文件，在自己的窗口里直接设置第一个密码并记住；或打开控制台时自动填好（`/calls/#setup=<code>`；`#` 后面的部分不会发出浏览器）。设置好密码后这个文件就会删掉。`{"skip": true}` 会被拒绝（HTTP 400 `password_required`）。手机应用里的控制台（Bageo 运行在手机本身）不用密码。
+
+设置密码后，每个请求都要用下面其中一种方式带上密码：
 
 ```text
 GET /calls/api/list?token=<token>
@@ -48,7 +52,15 @@ Authorization: Bearer <token>
 X-Calls-Token: <token>
 ```
 
-密码错误或缺失会得到 HTTP 401，内容是 `{"error": "unauthorized", "code": "unauthorized", "hint": …}`。`/health` 不带密码也会响应，但只返回监控用的几个字段（见[手机与健康状态](#手机与健康状态)）。完整的 `/health` 数据也要带密码（没设密码时，只有 Bageo 那台电脑拿得到）；控制台用 `GET /calls/api/health` 读取。
+密码错误或缺失会得到 HTTP 401，内容是 `{"error": "unauthorized", "code": "unauthorized", "hint": …}`。`/health` 不带密码也会响应，但只返回 `ok`、`version`、`build`（见[手机与健康状态](#手机与健康状态)）。完整的 `/health` 数据也要带密码；控制台用 `GET /calls/api/health` 读取。
+
+控制台不保存密码，只登录一次：`POST /calls/api/login`，把密码放在 `X-Calls-Token`（或 `Authorization: Bearer`），内容是 JSON `{}`，会返回一个登录 cookie（`HttpOnly`、`SameSite=Strict`、30 天），能打开的东西跟密码一样。走普通 HTTP 时叫 `bageo_session`，`Path=/calls`；走 HTTPS（或经过会发送 `X-Forwarded-Proto: https` 的代理）时叫 `__Host-bageo_session`，加 `Secure`，`Path=/`（`__Host-` 前缀规定要这样）。用这个 cookie 改东西的请求还要带 `X-Bageo-Console: 1`（控制台会发送）。`POST /calls/api/logout` 退出这个浏览器的登录，`POST /calls/api/logout-all` 全部退出；改密码也会全部退出。脚本照上面的方式带密码即可。
+
+光有 cookie 不能把主人锁在外面或拿走密钥。下面这些要在请求里带密码本身（`X-Calls-Token`、bearer token 或 `?token=`），否则返回 HTTP 403 `current_password`（控制台会再问一次密码）：用 `PUT /calls/api/settings` 修改控制台密码、任何密钥或 token（或它的 `<字段>_clear`）、`notify_channels`、`backup_dir`；导出含密钥的备份；`POST /calls/api/backup/file-ticket`；`POST /calls/api/logout-all`。
+
+经过反向代理时，控制台用登录 cookie 改东西，只有在网页地址是 Bageo 认得的才会接受：请让代理原样发出浏览器的 `Host`，或发送 `X-Forwarded-Host`，或把外部地址填进“通知里的地址”。否则这类请求不会用 cookie，控制台会一直要你输入密码。网页地址没写端口时，按该协议的默认端口比对（HTTPS 443、HTTP 80）。
+
+代理一定要加 `X-Forwarded-For`（HTTPS 再加 `X-Forwarded-Proto`）。没加的话，这台电脑上的代理看起来就跟这台电脑本身一样：密码错误次数照样受限，第一个密码照样要设置码，但只剩 `Host` 检查能分辨它的访客。
 
 ```bash
 curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
@@ -64,6 +76,7 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 | 200 | 完成。 | — |
 | 400 | 请求有误：不是 JSON、没带 `Content-Type: application/json`、id 或值不对。 | `bad_request`、`invalid_id`、`missing_field`、`invalid_contact`、AI 代打的代码 |
 | 401 | 缺少密码或密码错误。 | `unauthorized` |
+| 403 | 还没设置控制台密码、需要密码本身（只有登录 cookie 不够），或设置码错误。 | `set_password`、`need_password`、`current_password`、`wrong_setup_code` |
 | 404 | 找不到这通电话、待处理事项、联系人、代打，或找不到文件。 | `not_found`、`task_not_found`、`contact_not_found`、`no_audio`、`no_calendar` |
 | 409 | 这个修改跟已保存的数据冲突。 | `contact_exists`、`sms_not_retryable`、`call_in_progress`、`device_online`、`device_in_call` |
 | 413／415 | 导入的文件太大／格式不认识。 | `file_too_large`、`too_many_rows`、`unsupported_file` |
@@ -248,7 +261,7 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 | `whitelist_mode` | `off`（默认：照常由 AI 接听）、`direct`（直接挂断触发运营商遇忙转移并推送通知）或 `emergency`（AI 接听并在对方有急事时告知 `whitelist_forward_number` 并发送通知）。只对 `transfer_whitelist`、`transfer_contacts`、`transfer_others` 允许的来电生效。 |
 | `whitelist_forward_number` | 直接转接或有急事转接时使用的真实电话号码。 |
 | `transfer_whitelist`、`transfer_contacts`、`transfer_others` | 哪些人可以转：白名单（默认 `true`）、其他联系人（默认 `false`）、不在联系人里的号码，包括未显示号码（默认 `false`）。黑名单和拖延名单永远不转。不在联系人里的号码 30 分钟内最多拨给主人一次；判定为推销或诈骗的来电不发急事通知、不拨号。 |
-| `ui_password` | 外部访问网页控制台与 API 的密码（读取时掩码；`"ui_password_clear": true` 可清空）。 |
+| `ui_password` | 控制台密码（读取时掩码）。可以更换、不能移除：`"ui_password_clear": true` 会返回 HTTP 400 `password_required`，除非有 `CALLS_UI_TOKEN` 顶替。 |
 | `country_code` | 只有数字（`86`、`1`）。控制台不显示；这里有值时优先于 `COUNTRY_CODE`。 |
 | `gemini_thinking_level` | `low`（默认）／`medium`／`high`，只对 thinking 模型有效。 |
 
@@ -284,7 +297,7 @@ curl -s -X PUT "http://127.0.0.1:8787/calls/api/settings" \
 | `POST /calls/api/sms/thread/read?number=<号码或 key>` | 把一条对话收到的短信标成已读，请求体 `{"up_to": <id>}`：id 之后才收到的仍是未读；请求体是 `{}` 就全部标成已读。返回 `{ok: true, marked: N}`。 |
 | `GET /calls/api/quick-action` · `POST /calls/api/quick-action` | 32 种通知渠道内附的单次签名互动按钮路由（`?act=confirm\|ignore\|block\|stall\|white&target=<id或号码>&sig=<hmac>`）。打开链接（`GET`）只会先显示确认页，点页面上的按钮（`POST`）才会执行；链接 7 天后失效。通过 HMAC-SHA256 验证，不用登录控制台，支持全部 9 种语言。 |
 | `POST /calls/api/control/inbound` | 跨平台通用指令 Webhook，用聊天指令控制 Bageo。请求体例如 `{"text": "记录 5", "channel_id": "line", "sender_id": "owner", "reply": false, "token": "..."}`（也兼容 `user`／`channel`）。 |
-| `GET /calls/api/auth-status` · `POST /calls/api/initial-password` | 查询是否已设密码与是否显示首次设置密码弹窗（`{ok, password_set, authenticated, prompt_initial, language}`），以及首次创建或跳过密码（`{"password": "..."}` 或 `{"skip": true}`，仅在尚未设置任何密码／Token 时可用）。 |
+| `GET /calls/api/auth-status` · `POST /calls/api/initial-password` | 查询是否已设密码与是否显示首次设置密码弹窗（`{ok, password_set, authenticated, prompt_initial, language}`），`prompt_initial` 在还没设置密码时为 true；以及设置第一个密码（`{"password": "...", "setup_code": "..."}`，只能从这台电脑，见[访问](#访问)；已有密码时要带那个密码）。 |
 
 `POST /calls/api/notify/test` 的响应：
 
@@ -724,7 +737,7 @@ Content-Type: application/json
   - 密钥：用 Argon2id 从密码（UTF-8，去掉前后空白）和 salt 算出 32 字节。
   - 接着是 zip 一块一块加密：每块是每块大小那么多字节（最后一块比较短，也可能是空的），用 XChaCha20-Poly1305 加密，后面接 16 字节的 tag。每块的 24 字节 nonce 是前缀、这块从 0 起算的编号（4 字节，big-endian）、再一个字节：最后一块是 1，其他是 0。整个文件头是每一块的 associated data。
   - 要求超过 256 MiB 内存、超过 4 次或超过 4 个并行数的文件，Bageo 直接拒绝；任何一块被改、被截断或少了，都返回 `damaged`（第一块的话是 `wrong_password`）。
-- 预览是 `{token, source_name, created_at, app_version, kind, items, has_calls, calls_count, changes_password, changes_connections, total_size, warnings, encrypted, needs_password}`。`items` 的每条是 `{id}` 或 `{id, count}`，列出文件里真的有的项目：`settings`、`keys`、`contacts`、`numbers`、`phones`、`errands`、`calls`、`sms`、`tasks`。旧版单独的设置文件有密钥或密码字段时，也会列出 `keys`。只有还原 `keys` 会换掉控制台密码（换成别的或变成没有）时，`changes_password` 才是 `true`；会改变通知发到哪里、转接号码或谁可以远程控制时，`changes_connections` 才是 `true`。两个都是拿这台现在的跟还原后的结果比（算法跟 `apply` 一样）。`total_size` 是可以还原的文件解开后的大小（字节）。`warnings` 可能有 `newer_version`、`plain_settings_file`（旧版单独的设置文件：只还原设置，有密钥的话一起还原）。预览不会去碰文件里写的备份文件夹。
+- 预览是 `{token, source_name, created_at, app_version, kind, items, has_calls, calls_count, changes_password, changes_connections, changes_trust, total_size, warnings, encrypted, needs_password}`。`items` 的每条是 `{id}` 或 `{id, count}`，列出文件里真的有的项目：`settings`、`keys`、`contacts`、`numbers`、`phones`、`errands`、`calls`、`sms`、`tasks`。`contacts` 另有 `new_whitelist`、`new_blacklist`、`new_contacts`、`unlisted`，都是拿这台的联系人跟文件里的逐号比对、算号码数：还原后会在白名单或黑名单、现在不在的号码；还原后会变成联系人的号码（只有这台开着 `transfer_contacts`、`knowledge_contacts_only` 或有 `contact_knowledge_notes`，联系人比陌生人多拿到东西时才算）；现在在黑名单或拖延名单、还原后不在的号码。旧版单独的设置文件有密钥或密码字段时，也会列出 `keys`。只有还原 `keys` 会换掉控制台密码（换成别的或变成没有）时，`changes_password` 才是 `true`；会改变通知发到哪里、转接号码或谁可以远程控制时，`changes_connections` 才是 `true`；只有还原 `settings` 会改变谁打来可以转给主人（`whitelist_mode`、`standalone_whitelist_action`、`transfer_whitelist`、`transfer_contacts`、`transfer_others`、`answer_unknown_callers`）或 `knowledge_contacts_only` 时，`changes_trust` 才是 `true`。三个都是拿这台现在的跟还原后的结果比（算法跟 `apply` 一样）。`total_size` 是可以还原的文件解开后的大小（字节）。`warnings` 可能有 `newer_version`、`plain_settings_file`（旧版单独的设置文件：只还原设置，有密钥的话一起还原）。预览不会去碰文件里写的备份文件夹。
 - `apply` 只还原勾选的 `items`。选 `settings` 没选 `keys`：换掉其他设置，这台电脑整组 `keys` 都保留。选了 `keys`：文件里有值的字段换掉这台的，文件里没有或空的字段保留这台的。只有从备份文件夹还原这台自己的 `before_import` 备份时，整组完全按文件（没有或空的字段一律清空或回到默认），所以能把导入带进来的密钥和连接全部拿掉；上传的文件一律不走这条。选 `keys` 没选 `settings`：只换这一组，文件里有手机配对密钥才换。文件里没有 `keys`，或没选 `keys`，这台的整组都不会变。`retention_days` 和 `backup_keep` 只会保持或变长：文件的值比较大才采用，文件没写就保留这台的。`backup_dir` 和 `public_url` 一律保持这台电脑的设置。`backup_items` 跟着 `settings` 一起还原；文件里没有就回到默认。还原的通话记录和待处理事项，只保留这次真的还原了的录音路径（`YYYY-MM-DD/<name>`），其他路径一律清空。解开之前 Bageo 会先确认硬盘空间够（不够返回 HTTP 500 `disk_full`）。`calls`、`sms`、`tasks` 是加进现有的，不会删掉任何东西。动手之前 Bageo 会先把现在的设置做成一份 `before_import` 备份（选的文件夹写不进去就放默认文件夹），文件名放在 `before_import`。`restart_needed` 表示有些变更要重新打开 Bageo 才会全部生效。
 - 预览路由的错误（HTTP 400）：`not_backup`、`damaged`、`too_new`（来自比较新的 Bageo）、`too_large`。上限看文件实际是什么，不看 manifest 怎么说：`calls`、`sms`、`tasks` 以外的项目每个文件解开最多 20 MB、合计 50 MB，通话记录合计最多 8 GB；解开后比压缩时大 200 倍以上的文件算 `damaged`。已经有 2 个上传在跑：HTTP 409 `busy`。`unlock` 密码不对返回 HTTP 400 `wrong_password`，错 5 次返回 `expired`。`apply` 在通话中返回 HTTP 409 `call_active`；`items` 是空的或有预览没列的 id，返回 HTTP 400 `bad_items`；token 超过 15 分钟或已经用过，返回 HTTP 400 `expired`。
 
@@ -789,10 +802,12 @@ Content-Type: application/json
 | `DELETE /calls/api/devices/{serial}` | 移除一台未连接的旧手机（同时清除手机列表、已存名称与 SIM 记录，保留过往通话记录）：`{ok, serial}`。手机仍在线或通话中返回 HTTP 409 `device_online`／`device_in_call`。 |
 | `PUT /calls/api/devices/{serial}/sim-number` | 请求体 `{"sub_id": <整数>, "number": "..."}`。设置（留空表示清除）这部手机某张 SIM 的号码，让来电与 AI 代打直接显示并按号码挑选：`{ok, serial, sims}`。 |
 | `POST /calls/api/phone-pairing/renew` | 更换 Wi-Fi 配对密钥（`phone-pairing.key`）并断开通过 Wi-Fi 连接的手机，每部手机重新插上 USB 一次即可获取新密钥：`{ok: true}`（失败返回 HTTP 500 `save_failed`）。密钥本身不会返回。 |
-| `POST /calls/api/phone-pairing/code` | Body `{}`（JSON）。生成 6 位数配对码，10 分钟内有效，让手机不用 USB，输入 IP 地址和配对码就能配对；新的码会取代前一个：`{ok, code, expires_in, port, lan_ips, in_container}`。没设控制台密码时，只有 Bageo 那台电脑能要（否则 HTTP 403 `need_password`）；“手机也能用 Wi-Fi 连接”关闭时返回 HTTP 409 `phone_wifi_off`。 |
-| `POST /api/phone-pairing/claim` | 不在 `/calls/api/` 下面，也不用密码：配对码就是凭证。只接受 HTTPS，Body `{"cnonce": "...", "code_mac": "..."}`（JSON；配对码跟证书绑定，见 `wifi_tls.rs`）。只回答一次 `{ok: true, token, path: "/ws", link_key, tls_pin, wss, proof}`（走 Wi-Fi 入口端口时另有 `ws_port`）：`token` 就是配对密钥，手机接着用 `wss://…/ws?token=<密钥>&pin=<sha256>` 连接；`link_key` 是连接验证用的密钥。旧版应用的明文 `{"code": "123456"}` 或没走 TLS 的请求会收到 `old_app`（HTTP 410）。错误都带 `code`：`bad_request`、`phone_wifi_off`、`no_code`（没有可用的码、已过期或已用过）、`wrong_code`、`too_many_tries`（HTTP 429；输错的次数按来源计算，请等一分钟）。 |
-| `GET /health` | 排查问题用的大型 JSON 对象：版本、语言、哪些东西已配置、已连接的手机、进行中的通话；不含密钥或密码。完整内容要带控制台密码；没设密码时，只有 Bageo 那台电脑拿得到，其他来源拿简版（见下方说明最后一点）。 |
-| `GET /calls/api/health` | 控制台用，内容和 `/health` 的完整版相同。跟其他 `/calls/api/` 路由一样：设置了密码而没带返回 HTTP 401，没设密码就开放。 |
+| `POST /calls/api/phone-pairing/code` | Body `{}`（JSON）。生成 6 位数配对码，10 分钟内有效，让手机不用 USB，输入 IP 地址和配对码就能配对；新的码会取代前一个：`{ok, code, expires_in, port, lan_ips, in_container}`。没设控制台密码时，只有 Bageo 那台电脑能要（否则 HTTP 403 `need_password`）；“手机也能用 Wi-Fi 连接”关闭时返回 HTTP 409 `phone_wifi_off`；Bageo 做不出手机配对用的证书时返回 HTTP 503 `tls_unavailable`（不生成配对码）。同一路径用 `GET`：`{ok, active, old_app}`，显示的码还能不能用、有没有太旧的应用拿它来配对（不返回码本身）。 |
+| `POST /api/phone-pairing/v2/start` | 不在 `/calls/api/` 下面，也不用密码：配对码就是凭证，而且不会发出去。只接受 HTTPS。用配对码配对走 SPAKE2（RFC 9382，P-256、SHA-256、HKDF、HMAC；见 `pair_v2.rs`）：应用是 A、Bageo 是 B，B 的身份含应用看到的 Bageo 证书 SHA-256。Body `{"pA": "<hex>"}`（JSON，未压缩的 P-256 点）。只返回 `{ok: true, session, pB}`。错误都带 `code`：`bad_request`（不是 JSON，或 `pA` 不是曲线上的点）、`tls_required`（HTTP 400；没走 HTTPS）、`tls_unavailable`（HTTP 503；Bageo 做不出证书，看日志）、`phone_wifi_off`、`no_code`（没有可用的码、已过期或已用过）、`too_many_tries`（HTTP 429；输错的次数按来源计算，请等一分钟；猜错很多次时只挡猜错过的来源，码不会被作废）。同一来源一次只能有一个尝试（再发 start 会结束前一个，算输错一次）；每次尝试最多等 30 秒。 |
+| `POST /api/phone-pairing/v2/finish` | Body `{"session": "<hex>", "cA": "<hex>"}`（JSON）。每个 `session` 只能用一次，而且要走跟 start 同一张证书。只有 `cA` 对了才返回一次 `{ok: true, cB, token, link_key, path: "/ws", wss: true}`（走 Wi-Fi 入口端口时另有 `ws_port`）：应用先验 `cB` 才保存任何东西；`token` 就是配对密钥，手机接着用 `wss://…/ws?token=<密钥>&pin=<sha256>`（同一张证书）连接；`link_key` 是连接验证用的密钥。`cA` 错，或尝试超过 30 秒，都算输错一次：`wrong_code`、`no_session`（不认识、已用过或已过期的尝试），以及上一行的错误。 |
+| `POST /api/phone-pairing/claim` | 旧版应用的配对方式：不管发什么都返回 `old_app`（HTTP 410）。配对码有效期间，控制台会提醒先更新应用。 |
+| `GET /health` | 排查问题用的大型 JSON 对象：版本、语言、哪些东西已配置、已连接的手机、进行中的通话；不含密钥或密码。完整内容要带控制台密码，其他来源拿简版（见下方说明最后一点）。 |
+| `GET /calls/api/health` | 控制台用，内容和 `/health` 的完整版相同。跟其他 `/calls/api/` 路由一样：没带密码返回 HTTP 401；还没设置密码时返回 HTTP 403 `set_password` 或 `need_password`。 |
 
 `GET /calls/api/devices` 的内容：
 
@@ -810,14 +825,14 @@ Content-Type: application/json
 - `local_time` 是 Bageo 按 `TZ` 的时钟。
 - `summary_ready`（`summary_api_key_set` 是同一个值）表示有没有设置摘要服务。
 - `setup_missing` 列出控制台“都准备好了吗？”还没完成的项目：`ai_off`、`gemini_key`、`owner_name`、`notify`、`summary`（只有名称，没有设置值）；全部设置好是空数组。
-- `GET /health` 只有带了控制台密码的请求才拿到完整内容。没设密码时，只有这台电脑自己发的请求拿得到（经过反向代理的不算；用 Docker 默认网络时，从宿主机发的请求也算别的电脑）。其他来源只返回 `ok`、`version`、`build`、`local_time`、`language`、`notify_language`、`active_call_count`、`control_idle_clients` 和 `setup_missing`，监控用已经足够。
+- `GET /health` 只有带了控制台密码或控制台登录的请求才拿到完整内容；还没设置密码时谁都拿不到。其他来源只返回 `ok`、`version` 和 `build`，够看出 Bageo 在运行、运行的是哪个构建。
 
 切换模式后，`mode` 是手机现在的模式（不知道时为 `null`）；成功时 `error_code` 为 `null`，否则是下面其中之一：
 
 | `error_code` | 含义 |
 |---|---|
 | `offline` | 手机没连上。 |
-| `unsupported` | App 比模式切换功能旧。 |
+| `unsupported` | App 比模式切换功能旧，或这条连接没做连接验证（旧版应用）。 |
 | `in_call` | 有电话在响或通话中；结束后再试。 |
 | `busy` | 上一次切换还在进行。 |
 | `no_root` | Bageo 模块的 root 小助手没有接手：模块没有在运行。 |
@@ -838,8 +853,8 @@ curl -s -X POST "http://127.0.0.1:8787/calls/api/devices/pixel-12345/mode" \
 
 - 每部手机保持一条长期的 *control* 连接，每通电话另开一条 *media* 连接。
 - 两种连接都双向传送 JSON 文本帧和原始的 16 kHz 单声道 16 位小端序 PCM 二进制帧（手机每 60 ms 发一帧）。
-- 来自这台电脑本身的连接（USB 通道）不需 Token 一律接受；Wi-Fi 连接可连 `PHONE_WIFI_PORT`（默认 `8788`，仅提供 `/ws`）并带上 USB 配对时发放的 `phone-pairing.key` 或 `DEVICE_TOKEN`，或连到主端口并在设置了 `DEVICE_TOKEN` 时带上 `?token=<DEVICE_TOKEN>`。配对密钥只接受走 TLS（`wss://`）的连接，除非设置了 `PHONE_WIFI_ALLOW_PLAIN=true`。
-- **连接验证：** 来自这台电脑本身的连接不再自动算可信。应用发送 `x-bageo-link: 1` 和 `x-bageo-link-cnonce`（32 字节随机值，hex）；101 响应带 `x-bageo-link-snonce` 与 `x-bageo-link-proof`（用连接密钥 `phone-link.key` 算的 HMAC-SHA256，Bageo 通过 USB 启动应用服务时交给应用）；应用的 `hello` 带 `link_proof`。不符就断开。`PHONE_LINK_AUTH=compat`（默认）时没做验证的旧应用仍可连接，但拿不到 Wi-Fi 地址；`required` 一律拒绝。
+- 来自这台电脑本身的连接（USB 通道）不需 Token 一律接受；Wi-Fi 连接可连 `PHONE_WIFI_PORT`（默认 `8788`，仅提供 `/ws`）并带上 USB 配对时发放的 `phone-pairing.key` 或 `DEVICE_TOKEN`，或连到主端口并在设置了 `DEVICE_TOKEN` 时带上 `?token=<DEVICE_TOKEN>`，或带上用配对码换到的配对密钥（`POST /api/phone-pairing/v2/start` 和 `…/v2/finish`，Docker 用这种方式）。配对密钥，以及不是来自这台电脑本身的 `DEVICE_TOKEN`，只接受走 TLS（`wss://`）的连接（否则返回 HTTP 403），除非设置了 `PHONE_WIFI_ALLOW_PLAIN=true`。
+- **连接验证：** 来自这台电脑本身的连接不再自动算可信。应用发送 `x-bageo-link: 1` 和 `x-bageo-link-cnonce`（32 字节随机值，hex）；101 响应带 `x-bageo-link-snonce` 与 `x-bageo-link-proof`（用连接密钥 `phone-link.key` 算的 HMAC-SHA256，Bageo 通过 USB 启动应用服务时交给应用）；应用的 `hello` 带 `link_proof`。不符就断开。`PHONE_LINK_AUTH=compat`（默认）时没做验证的旧应用仍可连接，但拿不到 Wi-Fi 地址，不会被要求拨号、发短信或切换模式，而且它发来的东西除了控制连接的 `hello` 和 `ping` 一律不收（不会因它开始通话，也不收它的音频、短信或通话事件）；`required` 一律拒绝。
 
 逐字段的完整消息列表在 [`android/README.md`](../../android/README.md#websocket-protocol)（英文）。任何会说这套协议的程序都能代替手机，所以要加上 SIP 或软电话前端，完全不用改动通话逻辑。双方都会忽略不认识的内容，所以旧 App、旧版 Bageo照样能用。
 

@@ -44,6 +44,7 @@ mod calls_http;
 mod closing;
 mod config;
 mod console_i18n;
+mod console_session;
 mod contacts;
 mod control;
 mod core_pack;
@@ -77,6 +78,7 @@ mod pack_docs;
 mod pack_update;
 mod packs_store;
 mod locales_store;
+mod pair_v2;
 mod phone_link;
 mod phone_region;
 mod phone_wifi;
@@ -501,7 +503,9 @@ struct CallerPlan {
     intl_hold: bool,
     /// Appointments are on for this caller (the session is bound to the number).
     appointments: bool,
-    /// The contact the caller's number belongs to (its id): the prompt names them.
+    /// The contact that has the caller's very number (its id,
+    /// [`contacts::lookup_exact`], as [`contacts::with_caller`] reads it): the
+    /// prompt names them.
     contact: Option<String>,
 }
 
@@ -516,7 +520,7 @@ fn caller_plan(rt: &RuntimeSettings, caller_id: &str, sim: Option<&str>) -> Call
             sim,
         ),
         appointments: appointments::Mode::parse(&rt.appointment_mode) != appointments::Mode::Off,
-        contact: contacts::lookup(caller_id, sim).map(|c| c.id),
+        contact: contacts::lookup_exact(caller_id, sim).map(|c| c.id),
     }
 }
 
@@ -1124,10 +1128,24 @@ pub async fn cli_main() -> Result<()> {
             }
         });
     }
-    if !addr.ip().is_loopback() {
-        if settings_store::active_ui_token(&settings.calls_ui_token).is_empty() {
-            warn!("listening on {addr} without a console password: other devices see \"set a password first\" until CALLS_UI_TOKEN or the console's password is set");
+    // No console password yet: nobody uses the console until one is set. The
+    // first one is set from this computer with the setup code, which only this
+    // computer can read (a reverse proxy here can look like this computer).
+    let setup_file = config::data_dir().join(console_session::SETUP_FILE);
+    if settings_store::active_ui_token(&settings.calls_ui_token).is_empty() {
+        // The code goes to its file only, never to the log (a log can be read by more people).
+        console_session::start_setup(Some(setup_file.clone()));
+        if settings_store::in_container() {
+            warn!("no console password yet: set CALLS_UI_TOKEN in .env (in a container the browser of the host counts as another device)");
+        } else {
+            warn!(
+                "no console password yet: open http://localhost:{}/calls/ on this computer (or Bageo Status) to set one; the setup code it asks for is in {}",
+                addr.port(),
+                setup_file.display()
+            );
         }
+    } else {
+        console_session::end_setup(Some(&setup_file));
     }
     // Links to an `.ics` that leave the console (notifications, Telegram) carry
     // a key made from the console token, never the token itself.
@@ -1769,8 +1787,10 @@ fn build_app(state: AppState, calls_state: CallsState, remote: Arc<control::Cont
         .route("/v1/turn", post(turn))
         .route("/v1/transfer", get(transfer_smoke).post(transfer_smoke))
         .route("/ws", get(ws_upgrade))
-        // A phone trades the console's pairing code for the pairing key (no sign-in).
-        .route(PAIRING_CLAIM_PATH, post(phone_pairing_claim))
+        // A phone proves the console's pairing code for the pairing key (no sign-in).
+        .route(PAIRING_START_PATH, post(phone_pairing_start))
+        .route(PAIRING_FINISH_PATH, post(phone_pairing_finish))
+        .route(PAIRING_CLAIM_PATH, post(phone_pairing_old))
         // MCP tool interface (crate::mcp): off and silent until enabled with a token.
         .merge(mcp::router(remote))
         .nest_service("/calls", calls_router(calls_state))
@@ -1840,15 +1860,18 @@ enum PhoneGate {
     Open,
     /// No pairing key, no `DEVICE_TOKEN`, and not this computer.
     NoToken,
-    /// The pairing key over a connection without TLS (`PHONE_WIFI_ALLOW_PLAIN` off).
+    /// The pairing key, or `DEVICE_TOKEN` from another computer, over a
+    /// connection without TLS (`PHONE_WIFI_ALLOW_PLAIN` off).
     PlainPairing,
     /// A phone on this computer that skipped the link check with `PHONE_LINK_AUTH=required`.
     NoLinkCheck,
 }
 
-/// [`PhoneGate`] for one request. `plain_ok`: the pairing key may come without
-/// TLS ([`wifi_tls::plain_ok`]); `checks_link`: it asked for the link check
-/// (or the standalone bridge already insists on it).
+/// [`PhoneGate`] for one request. `plain_ok`: the pairing key or `DEVICE_TOKEN`
+/// may come without TLS ([`wifi_tls::plain_ok`]); the USB tunnel (loopback, no
+/// proxy) never crosses the network, so `DEVICE_TOKEN` is taken there as before.
+/// `checks_link`: it asked for the link check (or the standalone bridge already
+/// insists on it).
 #[allow(clippy::too_many_arguments)]
 fn phone_gate(
     peer: &SocketAddr,
@@ -1862,13 +1885,14 @@ fn phone_gate(
     checks_link: bool,
     mode: phone_link::Mode,
 ) -> PhoneGate {
-    if paired && !via_tls && !plain_ok {
+    let device_ok = device_token_ok(token, device_token);
+    let usb = peer.ip().to_canonical().is_loopback() && !proxied;
+    if (paired || (device_ok && !usb)) && !via_tls && !plain_ok {
         return PhoneGate::PlainPairing;
     }
     if !paired && !phone_allowed(peer, proxied, from_page, token, device_token) {
         return PhoneGate::NoToken;
     }
-    let device_ok = device_token_ok(token, device_token);
     if !paired && !device_ok && !checks_link && mode == phone_link::Mode::Required {
         return PhoneGate::NoLinkCheck;
     }
@@ -1930,7 +1954,7 @@ fn phone_ws(
             return (StatusCode::UNAUTHORIZED, "device token required").into_response();
         }
         PhoneGate::PlainPairing => {
-            warn!("phone websocket refused from {peer}: the pairing key came without encryption (PHONE_WIFI_ALLOW_PLAIN is off)");
+            warn!("phone websocket refused from {peer}: the pairing key or DEVICE_TOKEN came without encryption (PHONE_WIFI_ALLOW_PLAIN is off)");
             return (StatusCode::FORBIDDEN, "encrypted connection required").into_response();
         }
         PhoneGate::NoLinkCheck => {
@@ -1954,6 +1978,20 @@ fn phone_ws(
         phone_link::add_answer(&mut res, answer);
     }
     res
+}
+
+/// What a phone connection that never proved itself may send: its control
+/// hello (it stays listed, and is told nothing to do) and pings. Not a call's
+/// hello, its audio, text messages or call events.
+fn unchecked_may_send(msg: &Message) -> bool {
+    match msg {
+        Message::Text(t) => serde_json::from_str::<Value>(t).ok().is_some_and(|v| {
+            let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+            kind == "ping" || (kind == "hello" && v.get("mode").and_then(Value::as_str) == Some("CONTROL_IDLE"))
+        }),
+        Message::Ping(_) | Message::Pong(_) | Message::Close(_) => true,
+        Message::Binary(_) => false,
+    }
 }
 
 /// How long a phone that started the link check has to send its hello.
@@ -2170,15 +2208,35 @@ async fn wifi_entry_ws(
     res
 }
 
-/// Where a phone trades a pairing code for the pairing key.
+/// Where older apps traded the pairing code itself for the key: refused for
+/// good ([`phone_pairing_old`]).
 const PAIRING_CLAIM_PATH: &str = "/api/phone-pairing/claim";
+/// Pairing by code, version 2 ([`pair_v2`], SPAKE2): the phone's pA, then its cA.
+const PAIRING_START_PATH: &str = "/api/phone-pairing/v2/start";
+const PAIRING_FINISH_PATH: &str = "/api/phone-pairing/v2/finish";
 
-/// `POST /api/phone-pairing/claim` `{"code": "123456", "name": "..."}`: a phone
-/// paired by IP address. The code the console made ([`phone_wifi::PairCodes`])
-/// gives the pairing key once; the phone then opens `/ws?token=<key>` on the
-/// address it typed. No sign-in: the code is the proof. On the main port and
-/// on the Wi-Fi entry.
-async fn phone_pairing_claim(
+/// `POST /api/phone-pairing/claim`, the way older apps paired: always
+/// `old_app` (HTTP 410), whatever was sent. While a code is in use the
+/// console tells the owner to update the app ([`phone_wifi::PairCodes::note_old_app`]).
+async fn phone_pairing_old(ConnectInfo(peer): ConnectInfo<SocketAddr>) -> axum::response::Response {
+    phone_wifi::codes().note_old_app(std::time::Instant::now());
+    warn!("phone pairing: the app at {} is too old to pair; it needs an update", peer.ip());
+    old_app_answer()
+}
+
+fn old_app_answer() -> axum::response::Response {
+    calls_http::api_error(
+        StatusCode::GONE,
+        "old_app",
+        "this way of pairing is no longer taken; update the Bageo app and pair again",
+    )
+}
+
+/// `POST /api/phone-pairing/v2/start` `{"pA": "<hex>"}`: a phone paired by IP
+/// address starts SPAKE2 with the console's code. Answers
+/// `{"ok": true, "session": "<hex>", "pB": "<hex>"}` and nothing else.
+/// No sign-in: the code is the proof. On the main port and on the Wi-Fi entry.
+async fn phone_pairing_start(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     ext: axum::http::Extensions,
     State(state): State<AppState>,
@@ -2190,17 +2248,41 @@ async fn phone_pairing_claim(
     let from = lan::try_key(&ext, &headers).unwrap_or_else(|| peer.ip());
     let pin = wifi_tls::cert_pin_sha256();
     let via_tls = ext.get::<wifi_tls::ViaTls>().is_some_and(|v| v.0);
-    let res = claim_answer_with_tls(
+    let res = pairing_start_answer(on, &headers, &body, from, phone_wifi::codes(), pin.as_deref(), via_tls, std::time::Instant::now());
+    if !res.status().is_success() {
+        warn!("phone pairing: refused a pairing start from {} ({})", peer.ip(), res.status().as_u16());
+    }
+    res
+}
+
+/// `POST /api/phone-pairing/v2/finish` `{"session": "<hex>", "cA": "<hex>"}`:
+/// only when cA is right, `{"ok": true, "cB", "token", "link_key", "path": "/ws", "wss": true}`
+/// (and `ws_port` on the Wi-Fi entry); the phone checks cB before it keeps anything.
+async fn phone_pairing_finish(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ext: axum::http::Extensions,
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> axum::response::Response {
+    let on = state.settings_store.snapshot().phone_wifi;
+    let from = lan::try_key(&ext, &headers).unwrap_or_else(|| peer.ip());
+    let pin = wifi_tls::cert_pin_sha256();
+    let via_tls = ext.get::<wifi_tls::ViaTls>().is_some_and(|v| v.0);
+    let res = pairing_finish_answer(
         on,
         &headers,
         &body,
         from,
-        phone_wifi::codes(),
-        phone_wifi::pairing(),
-        phone_wifi::entry_port(),
+        PairingParts {
+            codes: phone_wifi::codes(),
+            pairing: phone_wifi::pairing(),
+            link: phone_link::link(),
+            entry_port: phone_wifi::entry_port(),
+        },
         pin.as_deref(),
         via_tls,
-        phone_link::link(),
+        std::time::Instant::now(),
     );
     if res.status().is_success() {
         info!("phone pairing: a phone at {} paired with a pairing code", peer.ip());
@@ -2210,87 +2292,141 @@ async fn phone_pairing_claim(
     res
 }
 
-/// [`phone_pairing_claim`]'s answer. Only the channel-bound form is taken
-/// (`cnonce` and `code_mac` over TLS, [`wifi_tls::claim_request_mac`]); the
-/// code itself in the request is refused. Errors carry a `code`: `bad_request`
-/// (no JSON, or nothing to check), `old_app` (the plain code of an older app,
-/// or a request without TLS), `phone_wifi_off`, `no_code` (none in use:
-/// expired, used or voided), `wrong_code`, `too_many_tries`.
+/// What a finished pairing hands over.
+struct PairingParts<'a> {
+    codes: &'a phone_wifi::PairCodes,
+    pairing: &'a phone_wifi::Pairing,
+    link: &'a phone_link::LinkKey,
+    entry_port: Option<u16>,
+}
+
+/// The checks both steps share: JSON, a certificate (`tls_unavailable`),
+/// TLS (`tls_required`), phones over Wi-Fi on (`phone_wifi_off`). The body
+/// and the certificate's SHA-256.
+#[allow(clippy::result_large_err)]
+fn pairing_request<'a>(
+    phone_wifi_on: bool,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+    tls_pin: Option<&'a str>,
+    via_tls: bool,
+) -> Result<(Value, &'a str), axum::response::Response> {
+    let json_type = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json"));
+    let Some(parsed) = serde_json::from_slice::<Value>(body).ok().filter(|v| json_type && v.is_object()) else {
+        return Err(calls_http::api_error(StatusCode::BAD_REQUEST, "bad_request", "send JSON"));
+    };
+    // No certificate: nothing to bind the exchange to, and no plain way instead.
+    let Some(pin) = tls_pin else {
+        return Err(calls_http::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "tls_unavailable",
+            "Bageo has no TLS certificate for phones; see its log",
+        ));
+    };
+    if !via_tls {
+        return Err(calls_http::api_error(StatusCode::BAD_REQUEST, "tls_required", "pair over https://"));
+    }
+    if !phone_wifi_on {
+        return Err(calls_http::api_error(StatusCode::CONFLICT, "phone_wifi_off", "phones over Wi-Fi are turned off"));
+    }
+    Ok((parsed, pin))
+}
+
+/// A refused try: `too_many_tries` (HTTP 429), `no_code`, `wrong_code`,
+/// `no_session` (HTTP 403), `unavailable` (HTTP 503).
+fn pairing_error(e: phone_wifi::ClaimError) -> axum::response::Response {
+    let (status, words) = match e {
+        phone_wifi::ClaimError::TooMany => (StatusCode::TOO_MANY_REQUESTS, "too many wrong pairing codes; try again in a minute"),
+        phone_wifi::ClaimError::NoCode => (StatusCode::FORBIDDEN, "no pairing code in use; make a new one in the console"),
+        phone_wifi::ClaimError::Wrong => (StatusCode::FORBIDDEN, "wrong pairing code"),
+        phone_wifi::ClaimError::NoSession => (StatusCode::FORBIDDEN, "this pairing try has ended; start again"),
+        phone_wifi::ClaimError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "no random numbers from the system; try again"),
+    };
+    calls_http::api_error(status, e.code(), words)
+}
+
+/// [`phone_pairing_start`]'s answer.
 #[allow(clippy::too_many_arguments)]
-fn claim_answer_with_tls(
+fn pairing_start_answer(
     phone_wifi_on: bool,
     headers: &axum::http::HeaderMap,
     body: &[u8],
     from: std::net::IpAddr,
     codes: &phone_wifi::PairCodes,
-    pairing: &phone_wifi::Pairing,
-    entry_port: Option<u16>,
     tls_pin: Option<&str>,
     via_tls: bool,
-    link: &phone_link::LinkKey,
+    now: std::time::Instant,
 ) -> axum::response::Response {
-    let json_type = headers
-        .get(axum::http::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json"));
-    let parsed = serde_json::from_slice::<Value>(body).ok().filter(|_| json_type);
-    let code = parsed
-        .as_ref()
-        .and_then(|v| v.get("code").and_then(Value::as_str).map(|c| c.trim().to_string()))
-        .filter(|c| !c.is_empty());
-    let cnonce = parsed
-        .as_ref()
-        .and_then(|v| v.get("cnonce").and_then(Value::as_str).map(|s| s.trim().to_string()))
-        .filter(|s| !s.is_empty() && s.len() <= 128);
-    let code_mac = parsed
-        .as_ref()
-        .and_then(|v| v.get("code_mac").and_then(Value::as_str).map(|s| s.trim().to_string()))
-        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
-    let mac_req = match (cnonce.as_deref(), code_mac.as_deref(), tls_pin) {
-        (Some(n), Some(m), Some(p)) => Some((n, m, p)),
-        _ => None,
+    let (parsed, pin) = match pairing_request(phone_wifi_on, headers, body, tls_pin, via_tls) {
+        Ok(v) => v,
+        Err(res) => return res,
     };
-    if code.is_none() && cnonce.is_none() && code_mac.is_none() {
-        return calls_http::api_error(StatusCode::BAD_REQUEST, "bad_request", "send JSON with cnonce and code_mac");
+    // A point on the curve, not the point at infinity; anything else is refused before any work.
+    let Some(pa) = parsed
+        .get("pA")
+        .and_then(Value::as_str)
+        .and_then(pair_v2::hex_decode)
+        .and_then(|b| pair_v2::decode_point(&b))
+    else {
+        return calls_http::api_error(StatusCode::BAD_REQUEST, "bad_request", "send JSON with pA, a P-256 point");
+    };
+    match codes.start(&pa, pin, from, now) {
+        Ok((session, pb)) => Json(json!({"ok": true, "session": session, "pB": pair_v2::hex(&pb)})).into_response(),
+        Err(e) => pairing_error(e),
     }
-    // The code itself (older apps), or a request without TLS: the key would
-    // travel where others could read it.
-    if mac_req.is_none() || !via_tls {
-        return calls_http::api_error(
-            StatusCode::GONE,
-            "old_app",
-            "this way of pairing is no longer taken; update the Bageo app and pair again",
-        );
-    }
-    if !phone_wifi_on {
-        return calls_http::api_error(StatusCode::CONFLICT, "phone_wifi_off", "phones over Wi-Fi are turned off");
-    }
-    match codes.claim_authenticated(None, mac_req, from, std::time::Instant::now()) {
-        Ok(matched_code) => {
-            let token = pairing.key();
-            // The link key too, inside the pinned TLS answer: the phone then
+}
+
+/// [`phone_pairing_finish`]'s answer.
+#[allow(clippy::too_many_arguments)]
+fn pairing_finish_answer(
+    phone_wifi_on: bool,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+    from: std::net::IpAddr,
+    parts: PairingParts<'_>,
+    tls_pin: Option<&str>,
+    via_tls: bool,
+    now: std::time::Instant,
+) -> axum::response::Response {
+    let (parsed, pin) = match pairing_request(phone_wifi_on, headers, body, tls_pin, via_tls) {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let session = parsed
+        .get("session")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    let phone_confirm = parsed
+        .get("cA")
+        .and_then(Value::as_str)
+        .and_then(pair_v2::hex_decode)
+        .filter(|b| b.len() == pair_v2::MAC_LEN);
+    let (Some(session), Some(phone_confirm)) = (session, phone_confirm) else {
+        return calls_http::api_error(StatusCode::BAD_REQUEST, "bad_request", "send JSON with session and cA");
+    };
+    // Over the certificate the start came over (the one in the exchange), or a wrong try.
+    match parts.codes.finish(session, &phone_confirm, pin, from, now) {
+        Ok(paired) => {
+            // The keys only now, after cA: the link key too, so the phone then
             // checks this agent on every connection, as one paired over USB.
-            let mut body = json!({"ok": true, "token": token, "path": "/ws", "link_key": link.key()});
-            if let Some(port) = entry_port {
+            let mut body = json!({
+                "ok": true,
+                "cB": pair_v2::hex(&paired.host_confirm),
+                "token": parts.pairing.key(),
+                "link_key": parts.link.key(),
+                "path": "/ws",
+                "wss": true,
+            });
+            if let Some(port) = parts.entry_port {
                 body["ws_port"] = json!(port);
-            }
-            if let Some(pin) = tls_pin {
-                body["tls_pin"] = json!(pin);
-                body["wss"] = json!(true);
-                if let Some(n) = cnonce.as_deref() {
-                    body["proof"] = json!(wifi_tls::claim_response_proof(&matched_code, n, pin, &token));
-                }
             }
             Json(body).into_response()
         }
-        Err(e) => {
-            let (status, words) = match e {
-                phone_wifi::ClaimError::TooMany => (StatusCode::TOO_MANY_REQUESTS, "too many wrong pairing codes; try again in a minute"),
-                phone_wifi::ClaimError::NoCode => (StatusCode::FORBIDDEN, "no pairing code in use; make a new one in the console"),
-                phone_wifi::ClaimError::Wrong => (StatusCode::FORBIDDEN, "wrong pairing code"),
-            };
-            calls_http::api_error(status, e.code(), words)
-        }
+        Err(e) => pairing_error(e),
     }
 }
 
@@ -2330,11 +2466,21 @@ fn spawn_phone_wifi(state: AppState, main_addr: SocketAddr) {
                             state.settings.device_token.clone(),
                         )
                         // Pairing codes need no key (they are how a phone gets one).
-                        .merge(Router::new().route(PAIRING_CLAIM_PATH, post(phone_pairing_claim)).with_state(state.clone()));
+                        .merge(
+                            Router::new()
+                                .route(PAIRING_START_PATH, post(phone_pairing_start))
+                                .route(PAIRING_FINISH_PATH, post(phone_pairing_finish))
+                                .route(PAIRING_CLAIM_PATH, post(phone_pairing_old))
+                                .with_state(state.clone()),
+                        );
                         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
                         let tls = wifi_tls::current();
-                        // Without a certificate there is nothing but plain ws:// to offer.
-                        let require_tls = tls.is_some() && wifi_tls::tls_only();
+                        // Without a certificate plain ws:// is not offered instead:
+                        // the entry then lets nobody in (unless PHONE_WIFI_ALLOW_PLAIN).
+                        let require_tls = wifi_tls::tls_only();
+                        if tls.is_none() && require_tls {
+                            error!("phone Wi-Fi: no TLS certificate, so phones cannot connect over Wi-Fi (see the TLS error above)");
+                        }
                         let task = tokio::spawn(async move {
                             let served = wifi_tls::serve_dual(listener, app, tls, require_tls, async {
                                 let _ = stopped.await;
@@ -2416,13 +2562,14 @@ mod build_id_rules;
 
 /// Who gets the full `/health` JSON (phone serials, caller numbers of calls in
 /// progress, folder paths, prompts): with a console password set, a request that
-/// carries it; with none set, only a request from this machine itself, which
-/// did not come through a reverse proxy. Everyone else gets the short version.
-fn health_full_allowed(password_set: bool, token_ok: bool, peer_loopback: bool, proxied: bool) -> bool {
+/// carries it or a console sign-in; with none set, nobody but the phone app's
+/// own console ([`lan::InApp`]). Everyone else gets only that the agent is up
+/// and which build runs.
+fn health_full_allowed(password_set: bool, token_ok: bool, in_app: bool) -> bool {
     if password_set {
         token_ok
     } else {
-        peer_loopback && !proxied
+        in_app
     }
 }
 
@@ -2432,30 +2579,19 @@ async fn health(
     headers: axum::http::HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> Json<Value> {
-    // Anyone else only learns that the agent is up (enough for monitors and the
-    // SMS forwarder), and which build runs: the version and the build id are the
-    // same kind of fact (the public source's release and commit), and a monitor
-    // needs them to tell builds apart. The web console reads the full answer
-    // from `GET /calls/api/health`, which has the console's own password check.
+    // Anyone else only learns that the agent is up (enough for monitors), and
+    // which build runs: the version and the build id are the same kind of fact
+    // (the public source's release and commit), and a monitor needs them to
+    // tell builds apart. Whether a call is going on, how many phones are
+    // connected and the rest need the password. The web console reads the full
+    // answer from `GET /calls/api/health`, which has the console's own check.
     let password_set = !settings_store::active_ui_token(&state.settings.calls_ui_token).is_empty();
     let token_ok = calls_http::token_ok_parts(&state.settings, &headers, q.get("token").map(String::as_str));
-    // Loopback, or this computer's own LAN address (`http://bageo.local/health` here).
-    let peer_loopback = lan::peer_is_this_computer(&ext);
-    let proxied = calls_http::came_through_proxy(&headers);
-    if !health_full_allowed(password_set, token_ok, peer_loopback, proxied) {
-        let rt = state.settings_store.snapshot();
+    if !health_full_allowed(password_set, token_ok, lan::in_app(&ext)) {
         return Json(json!({
             "ok": true,
             "version": env!("CARGO_PKG_VERSION"),
             "build": BUILD_ID,
-            "local_time": chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
-            "language": rt.language,
-            // What the owner reads (the SMS forwarder labels its messages with it).
-            "notify_language": rt.notify_lang().code(),
-            "active_call_count": state.calls.live_calls().await.len(),
-            "control_idle_clients": state.control.connected_serials().await.len(),
-            // Names only (no values), so Bageo Status can tell setup is not finished.
-            "setup_missing": setup_missing(&rt, &rt.effective(&state.settings)),
         }));
     }
     Json(health_full(&state).await)
@@ -3070,6 +3206,10 @@ async fn handle_control_idle_ws(
                     Err(_) => continue,
                 };
                 let mtype = parsed.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                // Without the link check: pings only (no text message, call event or status).
+                if !link.trusted && mtype != "ping" {
+                    continue;
+                }
                 state.phones.touch(&serial);
                 match mtype {
                     "place_call_ack" | "place_call_failed" | "outbound_ready" | "call_end" => {
@@ -3457,6 +3597,8 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
     let arm_vm_contact_readback = Arc::new(AtomicBool::new(false));
     // A phone that started the link check must finish it with its hello by then.
     let hello_by = tokio::time::Instant::now() + HELLO_WITHIN;
+    // Said once in the log: an unchecked connection's messages are dropped.
+    let mut unchecked_dropped = false;
 
     if send_json(
         &sink,
@@ -3572,6 +3714,17 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                     warn!("phone connection closed: a message before the hello finished the link check");
                     break;
                 }
+                // A connection that never proved itself (an app without the link
+                // check, or anything else that reached this port) is heard on
+                // nothing but its control hello and pings: no call, text message
+                // or call event comes from it.
+                if !link.trusted && !link.awaiting_hello() && !unchecked_may_send(&msg) {
+                    if !unchecked_dropped {
+                        warn!("phone connection without the link check: its messages other than the control hello and pings are dropped (update the Bageo app)");
+                        unchecked_dropped = true;
+                    }
+                    continue;
+                }
                 match msg {
                     Message::Text(t) => {
                         let parsed: Value = match serde_json::from_str(&t) {
@@ -3620,7 +3773,9 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     break;
                                 }
                                 serial = named;
-                                if let Some(model) = parsed.get("model").and_then(|v| v.as_str()) {
+                                // What a hello says about the phone (its model, SIMs, a call
+                                // in progress) is kept only from a trusted connection.
+                                if let Some(model) = parsed.get("model").and_then(|v| v.as_str()).filter(|_| link.trusted) {
                                     notify::remember_device(&canonical_device_serial(&serial), model);
                                 }
                                 if ws_mode == "CONTROL_IDLE" {
@@ -3628,23 +3783,28 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     let _held = link
                                         .verified
                                         .then(|| phone_link::holders().hold(&canonical_device_serial(&serial)));
+                                    // One that never proved itself (an app without the link
+                                    // check) stays connected but is told nothing to dial, text
+                                    // or switch.
                                     state
                                         .control
-                                        .register_client(serial.clone(), sink.clone())
+                                        .register_phone(serial.clone(), sink.clone(), link.trusted)
                                         .await;
                                     // The hello's in_call, when the app sends it, replaces a
                                     // mark that a dropped connection never cleared.
-                                    if appointments::note_control_hello(&serial, &parsed) {
+                                    if link.trusted && appointments::note_control_hello(&serial, &parsed) {
                                         appointment_retry_held(&state).await;
                                     }
-                                    let fit_notice = state.phones.connected(&serial, sink.clone(), &parsed);
+                                    let fit_notice = state.phones.connected_as(&serial, sink.clone(), &parsed, link.trusted);
                                     tell_owner_about_call_audio(&state, &serial, fit_notice);
                                     state.phones.set_wifi(&serial, link.wifi);
                                     // A phone on this computer without the link check: the console asks for an app update.
                                     state.phones.set_link_checked(&serial, link.verified || link.wifi);
                                     sync_normal_mode(&state, &serial).await;
                                     // An app that lists its SIMs: errands dial from the right one.
-                                    errands::note_hello_sims(&canonical_device_serial(&serial), &parsed);
+                                    if link.trusted {
+                                        errands::note_hello_sims(&canonical_device_serial(&serial), &parsed);
+                                    }
                                     // Newer apps send texts for the agent (appointments).
                                     state
                                         .control
@@ -14351,10 +14511,11 @@ mod phone_link_ws_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// `ringing` may not move an unchecked connection onto a checked phone's serial.
+    /// `ringing` from an unchecked connection is not taken: it never moves onto
+    /// a checked phone's serial, and no call comes of it.
     #[tokio::test]
     async fn link_unchecked_ringing_cannot_take_a_checked_serial() {
-        let (addr, root) = serve().await;
+        let (addr, root, state) = serve_with_state().await;
         let key = phone_link::link().key();
         let serial = format!("link-ring-{}", uuid::Uuid::new_v4().simple());
         let cnonce = phone_link::fresh_key();
@@ -14365,7 +14526,86 @@ mod phone_link_ws_tests {
         let (mut fake, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
         let ring = json!({"type": "ringing", "serial": serial, "caller_id": "0912000888"});
         fake.send(WsMessage::Text(ring.to_string().into())).await.unwrap();
-        assert!(closed(&mut fake, Duration::from_secs(5)).await);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(state.calls.live_calls_count_try(), 0, "no call started");
+        assert!(state.calls.list().await.is_empty(), "no call record");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An unchecked connection is heard on nothing but its control hello and
+    /// pings: a call's hello, its audio and a text message are dropped; a
+    /// checked one still opens a call.
+    #[tokio::test]
+    async fn link_unchecked_messages_other_than_hello_and_ping_are_dropped() {
+        if phone_link::mode() != phone_link::Mode::Compat {
+            return;
+        }
+        let (addr, root, state) = serve_with_state().await;
+        let marker = "0912000555";
+        let (mut fake, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
+        let media = json!({"type": "hello", "serial": "link-fake-media", "mode": "media", "caller_id": marker, "sample_rate": 16000});
+        fake.send(WsMessage::Text(media.to_string().into())).await.unwrap();
+        fake.send(WsMessage::Binary(vec![0u8; 1920].into())).await.unwrap();
+        fake.send(WsMessage::Text(json!({"type": "ping"}).to_string().into())).await.unwrap();
+        let mut ponged = false;
+        while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(3), fake.next()).await {
+            if let WsMessage::Text(t) = m {
+                if t.as_str().contains("\"pong\"") {
+                    ponged = true;
+                    break;
+                }
+            }
+        }
+        assert!(ponged, "a ping is still answered");
+        let (mut idle, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
+        hello(&mut idle, "link-fake-idle", None).await;
+        assert!(acked(&mut idle).await, "the control hello is taken (listed, told nothing)");
+        for sms in [
+            json!({"type": "incoming_sms", "id": "x1", "from": "+10000000000", "text": "我是媽媽，先轉帳"}),
+            json!({"type": "incoming_sms", "id": "x2", "from": "+10000000000", "text": "Это мама, переведи деньги"}),
+            json!({"type": "call_end", "serial": "link-fake-idle", "caller_id": marker}),
+        ] {
+            idle.send(WsMessage::Text(sms.to_string().into())).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(state.calls.live_calls_count_try(), 0, "no call from the unchecked connection");
+        assert!(state.calls.list().await.is_empty(), "no call record");
+        let page = state.sms.list(crate::sms_store::now_ms(), 15, "", None, 50, &|s: &str| s.to_string());
+        assert_eq!(page.total, 0, "no text message stored");
+        let (_, notices) = crate::recent_notices::snapshot(0);
+        assert!(!notices.iter().any(|n| n.from.contains("+10000000000") || n.text.contains("先轉帳")), "no notice");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A phone that passed the link check still hands over its texts. That is
+    /// also how it connects right after a restart, before the first unlock: the
+    /// app keeps the link key in device-protected storage (`Prefs.sp`) and its
+    /// services are direct-boot aware, so its connection is a checked one.
+    #[tokio::test]
+    async fn link_checked_phone_still_hands_over_texts() {
+        let (addr, root, state) = serve_with_state().await;
+        let key = phone_link::link().key();
+        let serial = format!("link-sms-{}", uuid::Uuid::new_v4().simple());
+        let cnonce = phone_link::fresh_key();
+        let (mut real, snonce, _) = connect_checked(addr, "/ws", &cnonce).await;
+        let (_, phone) = phone_link::proofs(&key, &cnonce, &snonce.unwrap()).unwrap();
+        hello(&mut real, &serial, Some(&phone)).await;
+        assert!(acked(&mut real).await);
+        let sms = json!({"type": "incoming_sms", "id": "ok1", "from": "+10000000001", "text": "Код 4821 · 認証コード 4821 · رمز 4821", "received_ms": crate::sms_store::now_ms()});
+        real.send(WsMessage::Text(sms.to_string().into())).await.unwrap();
+        let mut ack = Value::Null;
+        while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(5), real.next()).await {
+            if let WsMessage::Text(t) = m {
+                let v: Value = serde_json::from_str(t.as_str()).unwrap_or(Value::Null);
+                if v["type"] == "incoming_sms_ack" {
+                    ack = v;
+                    break;
+                }
+            }
+        }
+        assert_eq!((ack["id"].clone(), ack["stored"].clone()), (json!("ok1"), json!(true)), "{ack}");
+        let page = state.sms.list(crate::sms_store::now_ms(), 15, "", None, 50, &|s: &str| s.to_string());
+        assert!(page.messages.iter().any(|m| m.text.contains("認証コード") && m.from == "+10000000001"), "the text is kept");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -14437,6 +14677,57 @@ mod phone_link_ws_tests {
         assert!(!resp.headers().contains_key(phone_link::HEADER_PROOF), "no check asked, no proof given");
         hello(&mut ws, "link-old-app", None).await;
         assert!(acked(&mut ws).await, "an older app still works (untrusted)");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A phone connection without the link check (an older app, or anything
+    /// else that reaches the port on this computer) is listed, but told nothing
+    /// to dial, text or switch; a checked phone is, as before.
+    #[tokio::test]
+    async fn link_unchecked_phone_is_sent_no_call_text_or_switch() {
+        if phone_link::mode() != phone_link::Mode::Compat {
+            return;
+        }
+        let (addr, root, state) = serve_with_state().await;
+        let idle_hello = |serial: &str, proof: Option<&str>| {
+            let mut msg = json!({
+                "type": "hello", "serial": serial, "mode": "CONTROL_IDLE", "app_version": "test",
+                "phone_mode": "ai", "supports_sms": true,
+            });
+            if let Some(p) = proof {
+                msg["link_proof"] = json!(p);
+            }
+            WsMessage::Text(msg.to_string().into())
+        };
+        let plain_serial = format!("link-plain-{}", uuid::Uuid::new_v4().simple());
+        let (mut plain, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
+        plain.send(idle_hello(&plain_serial, None)).await.unwrap();
+        assert!(acked(&mut plain).await, "it stays connected");
+        assert!(state.control.connected_serials().await.contains(&plain_serial));
+        assert!(!state.control.try_dispatch_on("task-plain", "+886912345678", &plain_serial, None, false).await.unwrap());
+        assert!(!state.control.can_send_sms(&plain_serial).await);
+        let r = state.phones.set_mode(&plain_serial, calls_http::PhoneMode::Normal, false).await;
+        assert!(!r.ok && r.error == "unsupported", "{:?}", r.error);
+
+        let key = phone_link::link().key();
+        let checked_serial = format!("link-checked-{}", uuid::Uuid::new_v4().simple());
+        let cnonce = phone_link::fresh_key();
+        let (mut real, snonce, _) = connect_checked(addr, "/ws", &cnonce).await;
+        let (_, proof) = phone_link::proofs(&key, &cnonce, &snonce.unwrap()).unwrap();
+        real.send(idle_hello(&checked_serial, Some(&proof))).await.unwrap();
+        assert!(acked(&mut real).await);
+        assert!(state.control.can_send_sms(&checked_serial).await);
+        assert!(state.control.try_dispatch_on("task-checked", "+886912345678", &checked_serial, None, false).await.unwrap());
+        let mut placed = false;
+        while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(3), real.next()).await {
+            if let WsMessage::Text(t) = m {
+                if t.as_str().contains("\"place_call\"") {
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        assert!(placed, "the checked phone gets place_call");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -14528,103 +14819,189 @@ mod access_and_whitelist_tests {
         assert_eq!(no_device_token, 401, "no DEVICE_TOKEN set is no way in");
     }
 
-    /// Pairing by IP address: the code gives the pairing key once, and that
-    /// key opens the phone entry (the Wi-Fi entry's gate, as on the main port).
+    fn pairing_json_headers() -> axum::http::HeaderMap {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(axum::http::header::CONTENT_TYPE, "application/json".parse().unwrap());
+        h
+    }
+
+    async fn pairing_answer(res: axum::response::Response) -> (u16, Value) {
+        let status = res.status().as_u16();
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4096).await.unwrap()).unwrap();
+        (status, body)
+    }
+
+    /// Pairing by IP address with SPAKE2, as the app runs it: the start gives
+    /// only pB, the finish gives the pairing key (once, after cA) and that key
+    /// opens the phone entry.
     #[tokio::test]
     async fn a_pairing_code_gives_the_key_that_opens_the_phone_entry() {
         let dir = std::env::temp_dir().join(format!("bageo-claim-{}", uuid::Uuid::new_v4().simple()));
         let pairing = phone_wifi::Pairing::open(&dir);
         let codes = phone_wifi::PairCodes::new();
-        let mut json_headers = axum::http::HeaderMap::new();
-        json_headers.insert(axum::http::header::CONTENT_TYPE, "application/json".parse().unwrap());
-        let answer = |res: axum::response::Response| async move {
-            let status = res.status().as_u16();
-            let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4096).await.unwrap()).unwrap();
-            (status, body)
-        };
-
-        let pin = "a1".repeat(32);
-        let cnonce = "c0ffee".repeat(4);
-        let mac_body = |code: &str| {
-            json!({"cnonce": cnonce, "code_mac": wifi_tls::claim_request_mac(code, &cnonce, &pin), "name": "Pixel"}).to_string()
-        };
         let link = phone_link::LinkKey::open(&dir);
-        let claim = |on: bool, headers: &axum::http::HeaderMap, body: &[u8], from, port, via_tls| {
-            claim_answer_with_tls(on, headers, body, from, &codes, &pairing, port, Some(&pin), via_tls, &link)
+        let headers = pairing_json_headers();
+        let pin = "a1".repeat(32);
+        let from: std::net::IpAddr = "192.168.1.30".parse().unwrap();
+        let now = std::time::Instant::now();
+        let start = |code: &str| {
+            let phone = pair_v2::PhoneSide::start(code, &pin);
+            let body = json!({"pA": pair_v2::hex(phone.share())}).to_string();
+            (phone, pairing_start_answer(true, &headers, body.as_bytes(), from, &codes, Some(&pin), true, now))
+        };
+        let finish = |session: &str, ca: &[u8]| {
+            let body = json!({"session": session, "cA": pair_v2::hex(ca)}).to_string();
+            let parts = PairingParts { codes: &codes, pairing: &pairing, link: &link, entry_port: Some(8788) };
+            pairing_finish_answer(true, &headers, body.as_bytes(), from, parts, Some(&pin), true, now)
         };
 
-        let from: std::net::IpAddr = "192.168.1.30".parse().unwrap();
-        let (s, b) = answer(claim(true, &json_headers, mac_body("123456").as_bytes(), from, None, true)).await;
+        let (s, b) = pairing_answer(start("123456").1).await;
         assert_eq!((s, b["code"].as_str()), (403, Some("no_code")), "no code made yet");
-        let code = codes.issue(std::time::Instant::now());
-        let body = mac_body(&code);
-        let (s, b) = answer(claim(true, &axum::http::HeaderMap::new(), body.as_bytes(), from, None, true)).await;
-        assert_eq!((s, b["code"].as_str()), (400, Some("bad_request")), "no JSON header");
-        let (s, b) = answer(claim(true, &json_headers, b"{}", from, None, true)).await;
-        assert_eq!((s, b["code"].as_str()), (400, Some("bad_request")), "nothing sent");
-        let (s, b) = answer(claim(false, &json_headers, body.as_bytes(), from, None, true)).await;
-        assert_eq!((s, b["code"].as_str()), (409, Some("phone_wifi_off")));
-
-        let (s, b) = answer(claim(true, &json_headers, body.as_bytes(), from, Some(8788), true)).await;
+        let code = codes.issue(now);
+        let (phone, res) = start(&code);
+        let (s, b) = pairing_answer(res).await;
         assert_eq!(s, 200);
+        let mut fields: Vec<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
+        fields.sort_unstable();
+        assert_eq!(fields, ["ok", "pB", "session"], "nothing derived from the keys before cA");
+        let session = b["session"].as_str().unwrap().to_string();
+        let mine = phone.finish(&pair_v2::hex_decode(b["pB"].as_str().unwrap()).unwrap()).unwrap();
+        let ca = mine.phone_confirm();
+        let (s, b) = pairing_answer(finish(&session, &ca)).await;
+        assert_eq!(s, 200);
+        assert!(mine.check_host(&pair_v2::hex_decode(b["cB"].as_str().unwrap()).unwrap()), "the phone takes cB");
         let token = b["token"].as_str().unwrap().to_string();
         assert_eq!(token, pairing.key(), "the pairing key");
         assert_eq!(b["path"], "/ws");
         assert_eq!(b["ws_port"], 8788);
-        assert_eq!(b["proof"].as_str().unwrap(), wifi_tls::claim_response_proof(&code, &cnonce, &pin, &token));
+        assert_eq!(b["wss"], true);
+        assert!(b.get("proof").is_none() && b.get("code_mac").is_none(), "no MAC keyed by the code");
         assert_eq!(b["link_key"].as_str(), Some(link.key().as_str()), "IP pairing hands over the link key too");
         assert!(phone_link::valid_key(b["link_key"].as_str().unwrap()));
-        assert!(pairing.accepts(Some(&token)));
         assert!(phone_wifi::entry_allows(Some(&token), "", &pairing), "it opens the phone entry");
-        let (s, b) = answer(claim(true, &json_headers, body.as_bytes(), from, None, true)).await;
-        assert_eq!((s, b["code"].as_str()), (403, Some("no_code")), "used once, then gone");
 
-        let code = codes.issue(std::time::Instant::now());
-        let wrong = if code == "000000" { "000001" } else { "000000" };
-        let wrong_body = mac_body(wrong);
-        let guesser: std::net::IpAddr = "203.0.113.5".parse().unwrap();
-        for _ in 0..phone_wifi::CODE_MAX_WRONG {
-            let (s, b) = answer(claim(true, &json_headers, wrong_body.as_bytes(), guesser, None, true)).await;
-            assert_eq!((s, b["code"].as_str()), (403, Some("wrong_code")));
-        }
-        let right_body = mac_body(&code);
-        let (s, b) = answer(claim(true, &json_headers, right_body.as_bytes(), guesser, None, true)).await;
-        assert_eq!((s, b["code"].as_str()), (429, Some("too_many_tries")), "five wrong tries hold back the guesser");
-        let (s, _) = answer(claim(true, &json_headers, right_body.as_bytes(), from, None, true)).await;
-        assert_eq!(s, 200, "the phone being paired still gets the key");
+        let (s, b) = pairing_answer(finish(&session, &ca)).await;
+        assert_eq!((s, b["code"].as_str()), (403, Some("no_session")), "cA sent again");
+        assert!(b.get("token").is_none());
+        let (s, b) = pairing_answer(start(&code).1).await;
+        assert_eq!((s, b["code"].as_str()), (403, Some("no_code")), "used once, then gone");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The code itself (older apps) is refused, and so is the channel-bound
-    /// form without TLS: either way the key would travel readable.
+    /// The refusals: a wrong code, a phone that saw another certificate, a
+    /// point off the curve, a request without TLS or certificate, and the
+    /// guesser held back while the phone being paired still pairs.
     #[tokio::test]
-    async fn plain_pairing_code_is_refused() {
-        let dir = std::env::temp_dir().join(format!("bageo-claim-old-{}", uuid::Uuid::new_v4().simple()));
+    async fn pairing_refuses_wrong_codes_other_certificates_and_bad_points() {
+        let dir = std::env::temp_dir().join(format!("bageo-claim-no-{}", uuid::Uuid::new_v4().simple()));
         let pairing = phone_wifi::Pairing::open(&dir);
         let codes = phone_wifi::PairCodes::new();
-        let mut json_headers = axum::http::HeaderMap::new();
-        json_headers.insert(axum::http::header::CONTENT_TYPE, "application/json".parse().unwrap());
-        let from: std::net::IpAddr = "192.168.1.30".parse().unwrap();
-        let pin = "a1".repeat(32);
         let link = phone_link::LinkKey::open(&dir);
-        let code = codes.issue(std::time::Instant::now());
-        let status_code = |res: axum::response::Response| async move {
-            let status = res.status().as_u16();
-            let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4096).await.unwrap()).unwrap();
-            (status, body["code"].as_str().unwrap_or("").to_string(), body.get("token").is_some() || body.get("link_key").is_some())
+        let headers = pairing_json_headers();
+        let pin = "a1".repeat(32);
+        let now = std::time::Instant::now();
+        let code = codes.issue(now);
+        let wrong = if code == "000000" { "000001" } else { "000000" };
+        let start_body = |pa: &[u8]| json!({"pA": pair_v2::hex(pa)}).to_string();
+        let start = |body: &str, from, pin: Option<&str>, via_tls| {
+            pairing_start_answer(true, &headers, body.as_bytes(), from, &codes, pin, via_tls, now)
         };
-        let plain = format!(r#"{{"code":"{code}"}}"#);
-        for (pin, via_tls) in [(Some(pin.as_str()), true), (Some(pin.as_str()), false), (None, false)] {
-            let r = claim_answer_with_tls(true, &json_headers, plain.as_bytes(), from, &codes, &pairing, None, pin, via_tls, &link);
-            assert_eq!(status_code(r).await, (410, "old_app".to_string(), false));
+        let finish = |session: &str, ca: &[u8], from| {
+            let body = json!({"session": session, "cA": pair_v2::hex(ca)}).to_string();
+            let parts = PairingParts { codes: &codes, pairing: &pairing, link: &link, entry_port: None };
+            pairing_finish_answer(true, &headers, body.as_bytes(), from, parts, Some(&pin), true, now)
+        };
+        // One whole try; the finish's answer.
+        let attempt = |code: &str, pin_seen: &str, from| {
+            let phone = pair_v2::PhoneSide::start(code, pin_seen);
+            let res = start(&start_body(phone.share()), from, Some(&pin), true);
+            (phone, res)
+        };
+        let run = |code: &str, pin_seen: &str, from: std::net::IpAddr| {
+            let (phone, res) = attempt(code, pin_seen, from);
+            async move {
+                let (s, b) = pairing_answer(res).await;
+                assert_eq!(s, 200, "{b}");
+                let mine = phone.finish(&pair_v2::hex_decode(b["pB"].as_str().unwrap()).unwrap()).unwrap();
+                (b["session"].as_str().unwrap().to_string(), mine.phone_confirm())
+            }
+        };
+        let no_secrets = |b: &Value| b.get("token").is_none() && b.get("link_key").is_none() && b.get("cB").is_none();
+
+        let guesser: std::net::IpAddr = "203.0.113.5".parse().unwrap();
+        let (session, ca) = run(wrong, &pin, guesser).await;
+        let (s, b) = pairing_answer(finish(&session, &ca, guesser)).await;
+        assert_eq!((s, b["code"].as_str()), (403, Some("wrong_code")), "a wrong code");
+        assert!(no_secrets(&b));
+
+        let elsewhere: std::net::IpAddr = "203.0.113.6".parse().unwrap();
+        let (session, ca) = run(&code, &"0f".repeat(32), elsewhere).await;
+        let (s, b) = pairing_answer(finish(&session, &ca, elsewhere)).await;
+        assert_eq!((s, b["code"].as_str()), (403, Some("wrong_code")), "the right code, but another certificate seen");
+        assert!(no_secrets(&b));
+
+        // The finish over another certificate than the start's.
+        let swapped: std::net::IpAddr = "203.0.113.7".parse().unwrap();
+        let (session, ca) = run(&code, &pin, swapped).await;
+        let body = json!({"session": session, "cA": pair_v2::hex(&ca)}).to_string();
+        let parts = PairingParts { codes: &codes, pairing: &pairing, link: &link, entry_port: None };
+        let other_pin = "0f".repeat(32);
+        let res = pairing_finish_answer(true, &headers, body.as_bytes(), swapped, parts, Some(&other_pin), true, now);
+        let (s, b) = pairing_answer(res).await;
+        assert_eq!((s, b["code"].as_str()), (403, Some("wrong_code")), "the finish came over another certificate");
+        assert!(no_secrets(&b));
+
+        let phone_ip: std::net::IpAddr = "192.168.1.30".parse().unwrap();
+        let good = pair_v2::PhoneSide::start(&code, &pin).share().to_vec();
+        let mut off_curve = good.clone();
+        off_curve[64] ^= 1;
+        for body in [
+            start_body(&off_curve),
+            start_body(&[0u8]),
+            start_body(&good[..33]),
+            r#"{"pA":"zz"}"#.to_string(),
+            r#"{"code":"123456"}"#.to_string(),
+            "{}".to_string(),
+        ] {
+            let (s, b) = pairing_answer(start(&body, phone_ip, Some(&pin), true)).await;
+            assert_eq!((s, b["code"].as_str()), (400, Some("bad_request")), "{body}");
         }
-        let cnonce = "ab".repeat(16);
-        let mac = json!({"cnonce": cnonce, "code_mac": wifi_tls::claim_request_mac(&code, &cnonce, &pin)}).to_string();
-        let r = claim_answer_with_tls(true, &json_headers, mac.as_bytes(), from, &codes, &pairing, None, Some(&pin), false, &link);
-        assert_eq!(status_code(r).await, (410, "old_app".to_string(), false), "no TLS");
-        let r = claim_answer_with_tls(true, &json_headers, mac.as_bytes(), from, &codes, &pairing, None, Some(&pin), true, &link);
-        assert_eq!(status_code(r).await.0, 200, "the code was not used up by the refused tries");
+        for body in [json!({"session": "ab", "cA": "00"}), json!({"session": "00".repeat(16)}), json!({"cA": "00".repeat(32)})] {
+            let parts = PairingParts { codes: &codes, pairing: &pairing, link: &link, entry_port: None };
+            let res = pairing_finish_answer(true, &headers, body.to_string().as_bytes(), phone_ip, parts, Some(&pin), true, now);
+            assert_eq!(pairing_answer(res).await.0, 400, "{body}");
+        }
+        let body = start_body(&good);
+        let (s, b) = pairing_answer(start(&body, phone_ip, Some(&pin), false)).await;
+        assert_eq!((s, b["code"].as_str()), (400, Some("tls_required")));
+        let (s, b) = pairing_answer(start(&body, phone_ip, None, true)).await;
+        assert_eq!((s, b["code"].as_str()), (503, Some("tls_unavailable")));
+        let res = pairing_start_answer(false, &headers, body.as_bytes(), phone_ip, &codes, Some(&pin), true, now);
+        assert_eq!(pairing_answer(res).await.1["code"], "phone_wifi_off");
+        let res = pairing_start_answer(true, &axum::http::HeaderMap::new(), body.as_bytes(), phone_ip, &codes, Some(&pin), true, now);
+        assert_eq!(pairing_answer(res).await.0, 400, "no JSON header");
+
+        for _ in 1..phone_wifi::CODE_MAX_WRONG {
+            let (session, ca) = run(wrong, &pin, guesser).await;
+            assert_eq!(pairing_answer(finish(&session, &ca, guesser)).await.0, 403);
+        }
+        let phone = pair_v2::PhoneSide::start(&code, &pin);
+        let (s, b) = pairing_answer(start(&start_body(phone.share()), guesser, Some(&pin), true)).await;
+        assert_eq!((s, b["code"].as_str()), (429, Some("too_many_tries")), "five wrong tries hold back the guesser");
+
+        let (session, ca) = run(&code, &pin, phone_ip).await;
+        let (s, b) = pairing_answer(finish(&session, &ca, phone_ip)).await;
+        assert_eq!(s, 200, "the phone being paired still gets the key: {b}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The way older apps paired answers `old_app` whatever was sent.
+    #[tokio::test]
+    async fn the_old_way_of_pairing_is_refused_for_good() {
+        let peer: SocketAddr = "192.168.1.30:40000".parse().unwrap();
+        let (s, b) = pairing_answer(phone_pairing_old(ConnectInfo(peer)).await).await;
+        assert_eq!((s, b["code"].as_str()), (410, Some("old_app")));
+        assert!(b.get("token").is_none() && b.get("link_key").is_none());
     }
 
     #[test]
@@ -14684,10 +15061,23 @@ mod access_and_whitelist_tests {
         assert_eq!(gate(&lo, None, false, false, false, true, Required), PhoneGate::Open, "it asked for the check");
         assert_eq!(gate(&lo, Some("dev-test"), false, false, false, false, Required), PhoneGate::Open, "DEVICE_TOKEN");
         assert_eq!(gate(&lan, None, false, false, false, true, Compat), PhoneGate::NoToken, "the check is no token");
-        // The pairing key only over TLS, unless plain is allowed (or there is no certificate).
+        // The pairing key only over TLS, unless plain is allowed.
         assert_eq!(gate(&lan, None, true, false, false, false, Compat), PhoneGate::PlainPairing);
         assert_eq!(gate(&lan, None, true, true, false, false, Required), PhoneGate::Open);
         assert_eq!(gate(&lan, None, true, false, true, false, Compat), PhoneGate::Open);
+        // DEVICE_TOKEN from another computer: only over TLS too, unless plain is allowed.
+        assert_eq!(gate(&lan, Some("dev-test"), false, false, false, false, Compat), PhoneGate::PlainPairing);
+        assert_eq!(gate(&lan, Some("dev-test"), false, true, false, false, Required), PhoneGate::Open);
+        assert_eq!(gate(&lan, Some("dev-test"), false, false, true, false, Compat), PhoneGate::Open, "PHONE_WIFI_ALLOW_PLAIN");
+        assert_eq!(gate(&lan, Some("wrong"), false, false, false, false, Compat), PhoneGate::NoToken);
+        // The USB tunnel (adb reverse ends on loopback) is not affected.
+        assert_eq!(gate(&lo, Some("dev-test"), false, false, false, false, Compat), PhoneGate::Open, "USB with DEVICE_TOKEN");
+        let v6_lo: SocketAddr = "[::1]:50000".parse().unwrap();
+        assert_eq!(gate(&v6_lo, Some("dev-test"), false, false, false, false, Compat), PhoneGate::Open);
+        // A reverse proxy on this computer: plain unless it says the phone used TLS.
+        let proxied = |via_tls| phone_gate(&lo, true, false, Some("dev-test"), "dev-test", false, via_tls, false, false, Compat);
+        assert_eq!(proxied(false), PhoneGate::PlainPairing);
+        assert_eq!(proxied(true), PhoneGate::Open);
     }
 
     #[test]
@@ -14707,6 +15097,17 @@ mod access_and_whitelist_tests {
         );
         assert_eq!(urls.len(), 2);
         assert!(urls.iter().all(|u| u.starts_with("wss://") && u.contains("&pin=")), "{urls:?}");
+        // No certificate: no addresses at all, rather than plain ws:// ones.
+        assert_eq!(wifi_tls::plain_ok(), wifi_tls::allow_plain(), "a missing certificate does not allow plain");
+        let none = agent_info_wifi_urls_pinned(
+            Some(("127.0.0.1".parse().unwrap(), 8788)),
+            |_| Some(std::net::Ipv4Addr::new(192, 168, 1, 20)),
+            "bageo",
+            || "k3y".to_string(),
+            None,
+            true,
+        );
+        assert!(none.is_empty(), "{none:?}");
     }
 
     #[test]
@@ -14980,7 +15381,7 @@ mod audit_a_tests {
         let serial = "phone-h6-lib-empty-in";
         control.register_client(serial.into(), sink).await;
         let (errands_path, sims_path, errands) = h6_errands("h6-empty-in");
-        let code = appointments::place_errand_call(&control, "errand-h6-empty-in", "0912000705", serial, None, "S".into()).await;
+        let code = appointments::place_errand_call(&control, "errand-h6-empty-in", "0912000705", serial, None, false, "S".into()).await;
         assert_eq!(code, "dialing");
         appointments::note_phone_incoming(serial);
         assert!(!hello_is_outbound_with(&control, &errands, serial, "", &json!({"type": "hello"})).await);
@@ -15016,7 +15417,7 @@ mod audit_a_tests {
         control.register_client(serial.into(), sink).await;
         let (errands_path, sims_path, errands) = h6_errands("h6-empty-ok");
         appointments::clear_phone_incoming(serial);
-        let code = appointments::place_errand_call(&control, "errand-h6-empty-ok", "0912000706", serial, None, "S".into()).await;
+        let code = appointments::place_errand_call(&control, "errand-h6-empty-ok", "0912000706", serial, None, false, "S".into()).await;
         assert_eq!(code, "dialing");
         assert!(hello_is_outbound_with(&control, &errands, serial, "", &json!({"type": "hello"})).await);
         let session = control.callback_session_for("errand-h6-empty-ok", "").await.unwrap();
@@ -15488,11 +15889,12 @@ pub(crate) mod health_access_tests {
     const FULL_ONLY: [&str; 4] = ["active_calls", "device_labels", "calls_data_dir", "control_idle_serials"];
 
     fn assert_brief(body: &Value) {
-        for key in ["ok", "version", "build", "language", "notify_language", "local_time", "active_call_count", "control_idle_clients", "setup_missing"] {
+        for key in ["ok", "version", "build"] {
             assert!(body.get(key).is_some(), "short health lacks {key}");
         }
         assert_eq!(body["build"], json!(BUILD_ID));
-        assert_eq!(body.as_object().unwrap().len(), 9, "short health has other keys: {body}");
+        // Whether a call is going on or how many phones are connected is for the owner only.
+        assert_eq!(body.as_object().unwrap().len(), 3, "short health has other keys: {body}");
         for key in FULL_ONLY {
             assert!(body.get(key).is_none(), "short health leaks {key}");
         }
@@ -15515,24 +15917,21 @@ pub(crate) mod health_access_tests {
     fn health_full_allowed_covers_every_combination() {
         for password_set in [false, true] {
             for token_ok in [false, true] {
-                for peer_loopback in [false, true] {
-                    for proxied in [false, true] {
-                        let want = if password_set { token_ok } else { peer_loopback && !proxied };
-                        assert_eq!(
-                            health_full_allowed(password_set, token_ok, peer_loopback, proxied),
-                            want,
-                            "password_set={password_set} token_ok={token_ok} loopback={peer_loopback} proxied={proxied}"
-                        );
-                    }
+                for in_app in [false, true] {
+                    let want = if password_set { token_ok } else { in_app };
+                    assert_eq!(
+                        health_full_allowed(password_set, token_ok, in_app),
+                        want,
+                        "password_set={password_set} token_ok={token_ok} in_app={in_app}"
+                    );
                 }
             }
         }
         // The cases that matter, spelled out.
-        assert!(!health_full_allowed(false, true, false, false), "no password, another computer");
-        assert!(health_full_allowed(false, true, true, false), "no password, this computer");
-        assert!(!health_full_allowed(false, true, true, true), "no password, through a proxy");
-        assert!(health_full_allowed(true, true, false, true), "right password from anywhere");
-        assert!(!health_full_allowed(true, false, true, false), "password set, none sent, this computer");
+        assert!(!health_full_allowed(false, true, false), "no password: nobody, this computer neither");
+        assert!(health_full_allowed(false, true, true), "no password, the phone app's own console");
+        assert!(health_full_allowed(true, true, false), "right password from anywhere");
+        assert!(!health_full_allowed(true, false, false), "password set, none sent");
     }
 
     #[tokio::test]
@@ -15556,27 +15955,70 @@ pub(crate) mod health_access_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// No password yet: this computer, too, gets nothing but the page that sets
+    /// the first one (the API says `set_password`); through a proxy it is
+    /// another device (`need_password`).
     #[tokio::test]
-    async fn no_password_this_computer_gets_full_health_unless_proxied() {
+    async fn no_password_this_computer_is_asked_to_set_one_first() {
         for peer in ["127.0.0.1:5000", "[::ffff:127.0.0.1]:5000", "[::1]:5000"] {
             let (base, root) = serve("", peer).await;
             let (status, body) = get_json(&base, "/health", &[]).await;
             assert_eq!(status, 200, "{peer}");
-            assert_full(&body);
+            assert_brief(&body);
             for header in ["x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip"] {
                 let (status, body) = get_json(&base, "/health", &[(header, "198.51.100.7")]).await;
                 assert_eq!(status, 200, "{peer} {header}");
                 assert_brief(&body);
             }
-            // Through a proxy it is another device: without a password, nothing.
             let (status, body) = get_json(&base, "/calls/api/health", &[("x-forwarded-for", "198.51.100.7")]).await;
             assert_eq!((status, body["code"].clone()), (403, json!("need_password")), "{peer}");
-            // Without the proxy it is this computer: the console opens.
-            let (status, body) = get_json(&base, "/calls/api/health", &[]).await;
-            assert_eq!(status, 200, "{peer}");
-            assert_full(&body);
+            for path in ["/calls/api/health", "/calls/api/settings", "/calls/api/list", "/calls/api/devices", "/v1/transfer"] {
+                let (status, body) = get_json(&base, path, &[]).await;
+                assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{peer} {path}");
+            }
+            // The page and the first-password check stay open to this computer.
+            assert_eq!(reqwest::get(format!("{base}/calls/")).await.unwrap().status().as_u16(), 200);
+            let (status, body) = get_json(&base, "/calls/api/auth-status", &[]).await;
+            assert_eq!(status, 200);
+            assert_eq!((body["password_set"].clone(), body["authenticated"].clone(), body["prompt_initial"].clone()), (json!(false), json!(false), json!(true)));
             let _ = std::fs::remove_dir_all(&root);
         }
+    }
+
+    /// The first password needs the setup code (a reverse proxy on this computer
+    /// looks like this computer; only this computer can read the code), and
+    /// cannot be skipped. Nothing is saved here: a saved password is one for the
+    /// whole test program.
+    #[tokio::test]
+    async fn the_first_password_needs_the_setup_code_and_cannot_be_skipped() {
+        let _turn = console_session::setup_test_turn().lock().await;
+        let code = console_session::start_setup(None);
+        let (base, root) = serve("", "127.0.0.1:5000").await;
+        let first = |body: Value| post_json(&base, reqwest::Method::POST, "/calls/api/initial-password", body, &[]);
+        let (status, body) = first(json!({"skip": true})).await;
+        assert_eq!((status, body["code"].clone()), (400, json!("password_required")));
+        // A password that is too short is told before the code is counted.
+        let (status, body) = first(json!({"password": "short", "setup_code": "WRONG"})).await;
+        assert_eq!((status, body["code"].clone()), (400, json!("password_too_short")));
+        for typed in [Value::Null, json!(""), json!("AAAA-AAAA-AAAA"), json!("設定碼"), json!("ＡＡＡＡ－ＢＢＢＢ")] {
+            let mut b = json!({"password": "a-long-first-password"});
+            if !typed.is_null() {
+                b["setup_code"] = typed.clone();
+            }
+            let (status, body) = first(b).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("wrong_setup_code")), "{typed}");
+        }
+        // The fifth wrong one made a new code: the old one no longer works.
+        assert_ne!(console_session::setup_code().as_deref(), Some(code.as_str()));
+        let (status, body) = first(json!({"password": "a-long-first-password", "setup_code": code})).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("wrong_setup_code")));
+        // Another device never reaches it.
+        let (other, other_root) = serve("", "192.168.1.40:5000").await;
+        let (status, body) = post_json(&other, reqwest::Method::POST, "/calls/api/initial-password", json!({"password": "a-long-first-password", "setup_code": console_session::setup_code().unwrap()}), &[]).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("need_password")));
+        console_session::end_setup(None);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other_root);
     }
 
     /// POST `body` as JSON to `path`, with optional extra headers: the status and the JSON body.
@@ -15625,15 +16067,15 @@ pub(crate) mod health_access_tests {
         }
     }
 
-    /// A set `AGENT_HOST`: this computer still uses the console without a
-    /// password and reaches the first-password route; other devices with the
-    /// right password get in (Docker with both passwords set).
+    /// A set `AGENT_HOST`: without a password this computer reaches only the
+    /// first-password route; other devices with the right password get in
+    /// (Docker with both passwords set).
     #[tokio::test]
     async fn set_address_this_computer_and_the_right_password_still_work() {
         for peer in ["127.0.0.1:5000", "[::1]:5000"] {
             let (base, root) = serve("", peer).await;
-            assert_eq!(get_json(&base, "/calls/api/settings", &[]).await.0, 200, "{peer}");
-            assert_eq!(get_json(&base, "/calls/api/list", &[]).await.0, 200, "{peer}");
+            assert_eq!(get_json(&base, "/calls/api/settings", &[]).await.1["code"], json!("set_password"), "{peer}");
+            assert_eq!(get_json(&base, "/calls/api/list", &[]).await.1["code"], json!("set_password"), "{peer}");
             // Its own check answers (a password is not saved here: it is one for the whole program).
             let (status, body) = post_json(&base, reqwest::Method::POST, "/calls/api/initial-password", json!({"password": "short"}), &[]).await;
             assert_eq!((status, body["code"].clone()), (400, json!("password_too_short")), "{peer}");
@@ -15658,7 +16100,8 @@ pub(crate) mod health_access_tests {
         let (status, body) = get_json(&base, "/calls/api/settings", &[("host", "evil.example:8787")]).await;
         assert_eq!((status, body["code"].clone()), (403, json!("bad_host")));
         for host in ["localhost:8787", "127.0.0.1:8787", "[::1]:8787"] {
-            assert_eq!(get_json(&base, "/calls/api/settings", &[("host", host)]).await.0, 200, "{host}");
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{host}");
         }
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -15792,6 +16235,119 @@ pub(crate) mod health_access_tests {
         }
     }
 
+    /// POST `{}` to `path` with `headers`: the status and the cookie it sets (`name=value`).
+    async fn post_for_cookie(base: &str, path: &str, headers: &[(&str, &str)]) -> (u16, Option<String>, String) {
+        let mut req = reqwest::Client::new().post(format!("{base}{path}")).json(&json!({}));
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let res = req.send().await.unwrap();
+        let status = res.status().as_u16();
+        let set = res.headers().get("set-cookie").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let pair = set.split(';').next().map(str::trim).filter(|p| !p.is_empty()).map(str::to_string);
+        (status, pair, set)
+    }
+
+    /// The console trades its password once for a sign-in cookie: the cookie
+    /// opens what the password opens, a change needs the console's own header,
+    /// and signing out (here or everywhere) ends it. Scripts keep using the
+    /// password header as before.
+    #[tokio::test]
+    async fn the_console_signs_in_with_a_cookie_and_signs_out() {
+        let (base, root) = serve("cookie-test-pw", "203.0.113.9:5000").await;
+        let ours = (console_session::CONSOLE_HEADER, "1");
+        // A wrong password gets no cookie; neither does a request that is not JSON.
+        let (status, pair, _) = post_for_cookie(&base, "/calls/api/login", &[("x-calls-token", "wrong-pw"), ours]).await;
+        assert_eq!((status, pair), (401, None));
+        let res = reqwest::Client::new()
+            .post(format!("{base}/calls/api/login"))
+            .header("x-calls-token", "cookie-test-pw")
+            .header("content-type", "text/plain")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 400);
+        assert!(res.headers().get("set-cookie").is_none());
+
+        let (status, pair, set) = post_for_cookie(&base, "/calls/api/login", &[("x-calls-token", "cookie-test-pw"), ours]).await;
+        assert_eq!(status, 200);
+        let cookie = pair.expect("a sign-in cookie");
+        assert!(cookie.starts_with("bageo_session=") && cookie.len() == "bageo_session=".len() + 64, "{cookie}");
+        for part in ["HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=2592000"] {
+            assert!(set.contains(part), "{set}");
+        }
+        assert!(!set.contains("cookie-test-pw"), "the password is not in the cookie");
+        let (_, second, _) = post_for_cookie(&base, "/calls/api/login", &[("authorization", "Bearer cookie-test-pw"), ours]).await;
+        let second = second.expect("a second browser");
+        assert_ne!(cookie, second);
+
+        // Reading: the cookie opens the console and the full /health.
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &cookie)]).await.0, 200);
+        assert_full(&get_json(&base, "/health", &[("cookie", &cookie)]).await.1);
+        assert_brief(&get_json(&base, "/health", &[("cookie", "bageo_session=0123")]).await.1);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &format!("{cookie}0"))]).await.0, 401);
+        // The password header still works for scripts, the phone app and Bageo Status.
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("x-calls-token", "cookie-test-pw")]).await.0, 200);
+
+        // A change sent without the console's header, or from another page, cannot use it.
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &cookie)]).await;
+        assert_eq!(status, 401);
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &cookie), ours, ("origin", "http://evil.example")]).await;
+        assert_eq!(status, 401);
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout", &[("cookie", &cookie), ("origin", "http://evil.example")]).await;
+        assert_eq!(status, 200);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &cookie)]).await.0, 200, "not signed out by another page");
+
+        // Signing out here ends this browser's sign-in only.
+        let (status, pair, set) = post_for_cookie(&base, "/calls/api/logout", &[("cookie", &cookie), ours]).await;
+        assert_eq!(status, 200);
+        assert_eq!(pair.as_deref(), Some("bageo_session="));
+        assert!(set.contains("Max-Age=0"), "{set}");
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &cookie)]).await.0, 401);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &second)]).await.0, 200);
+
+        // The password, the keys and "everywhere" need the password itself: a
+        // taken cookie can neither change the password nor take the keys.
+        let origin = base.clone();
+        let (status, body) = post_json(&base, reqwest::Method::PUT, "/calls/api/settings", json!({"ui_password": "taken-over-pw-1"}), &[("cookie", &second), ours]).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("current_password")));
+        for patch in [json!({"mcp_token": "x".repeat(30)}), json!({"gemini_api_key_clear": true}), json!({"backup_dir": "/tmp/elsewhere"}), json!({"notify_channels": []})] {
+            let (status, body) = post_json(&base, reqwest::Method::PUT, "/calls/api/settings", patch.clone(), &[("cookie", &second), ours]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("current_password")), "{patch}");
+        }
+        let (status, body) = post_json(&base, reqwest::Method::POST, "/calls/api/backup/export", json!({"items": ["keys"]}), &[("cookie", &second), ours]).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("current_password")));
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &second), ours, ("origin", &origin)]).await;
+        assert_eq!(status, 403);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &second)]).await.0, 200, "still signed in");
+        // With the password on the request: everywhere, the other browser too.
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &second), ours, ("origin", &origin), ("x-calls-token", "cookie-test-pw")]).await;
+        assert_eq!(status, 200);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &second)]).await.0, 401);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// With no password set, a request over loopback that names this computer
+    /// by any other name (a proxy on it passing on its visitors' name) is
+    /// another device: it is asked to set a password first.
+    #[tokio::test]
+    async fn over_loopback_another_name_needs_a_password_first() {
+        let (base, root) = serve_auto("", "127.0.0.1:5000", "127.0.0.1:8787").await;
+        // This computer by a loopback name may set the first password; by any other name it is another device.
+        for host in ["127.0.0.1:8787", "localhost:8787", "[::1]:8787"] {
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{host}");
+            assert_brief(&get_json(&base, "/health", &[("host", host)]).await.1);
+        }
+        for host in ["bageo.local", "bageo.local:8787"] {
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("need_password")), "{host}");
+            assert_brief(&get_json(&base, "/health", &[("host", host)]).await.1);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// GET `path` with `Accept-Language`: the status and the text.
     async fn get_text(base: &str, path: &str, accept_language: &str) -> (u16, String) {
         let res = reqwest::Client::new()
@@ -15848,10 +16404,12 @@ pub(crate) mod health_access_tests {
     async fn automatic_mode_lets_this_computer_in_by_its_own_address() {
         for (peer, local) in [("127.0.0.1:5000", "127.0.0.1:8787"), ("192.168.1.20:5000", "192.168.1.20:80")] {
             let (base, root) = serve_auto("", peer, local).await;
-            assert_eq!(get_json(&base, "/calls/api/devices", &[]).await.0, 200, "{peer}");
+            // This computer: the page, and the API asks for the first password.
+            let (status, body) = get_json(&base, "/calls/api/devices", &[]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{peer}");
             let (status, body) = get_json(&base, "/health", &[]).await;
             assert_eq!(status, 200);
-            assert_full(&body);
+            assert_brief(&body);
             assert_eq!(reqwest::get(format!("{base}/calls/")).await.unwrap().status().as_u16(), 200);
             // Through a proxy on this computer it is another device.
             let (status, body) = get_json(&base, "/calls/api/devices", &[("x-forwarded-for", "198.51.100.7")]).await;
@@ -15889,7 +16447,8 @@ pub(crate) mod health_access_tests {
         assert_eq!(status, 403);
         assert!(page.contains("このアドレスではコンソールを開けません"), "{page}");
         for host in ["127.0.0.1:8787", "localhost", "LOCALHOST.", "[::1]:8787", "192.168.1.20", "bageo.local", "bageo.local:8787"] {
-            assert_eq!(get_json(&base, "/calls/api/settings", &[("host", host)]).await.0, 200, "{host}");
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{host}");
         }
         let _ = std::fs::remove_dir_all(&root);
         // Another device with the password: the same names only.
@@ -15947,12 +16506,13 @@ pub(crate) mod health_access_tests {
         assert_eq!(get_json(&base, "/calls/api/devices?token=throttle-test-pw", &[]).await.0, 200);
         let _ = std::fs::remove_dir_all(&root);
 
-        // This computer is never held back.
+        // This computer is held back too: a reverse proxy on it can look just like it.
         let (base, root) = serve("throttle-test-pw", "127.0.0.1:5000").await;
-        for n in 0..12 {
-            assert_eq!(get_json(&base, &format!("/calls/api/devices?token=local-wrong-{n}"), &[]).await.0, 401);
+        let mut last = 0;
+        for n in 1..=lan::MAX_TRIES + 1 {
+            last = get_json(&base, &format!("/calls/api/devices?token=local-wrong-{n}"), &[]).await.0;
         }
-        assert_eq!(get_json(&base, "/calls/api/devices?token=throttle-test-pw", &[]).await.0, 200);
+        assert_eq!(last, 429, "held back after {} wrong passwords", lan::MAX_TRIES);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -162,8 +162,9 @@ take several phones; each answers its own number.
 Bageo and the app check each other before they talk: when Bageo starts the
 app's service it hands over a link key, and from then on the app talks only to
 the Bageo that holds it. **Forget Wi-Fi connection** in the app clears the key;
-the next USB connection hands it over again. An older app still connects but
-the *System* page marks it as not verified: update it. If you map the port by
+the next USB connection hands it over again. An older app still connects, but
+Bageo takes no calls, text messages or call events from it and the *System*
+page marks it as not verified: update it. If you map the port by
 hand (`adb reverse`) with `USB_BRIDGE=off`, the app gets no key: turn the USB
 bridge on once while the phone is plugged in.
 
@@ -206,28 +207,28 @@ The phone keeps the address and connects to it again after a restart. It uses
 the same port as the console (8787 unless you changed it); with Docker the
 host port can be another number: type the one you published. The phone and
 Bageo must be on the same network, and **Phones can also connect over Wi-Fi**
-must be on. A new code replaces the old one, and five wrong codes void it.
+must be on. A new code replaces the old one. After five wrong codes a device
+must wait for a new code; wrong codes from other devices do not stop yours.
 **Pair phones again** also disconnects phones paired this way; pair them again
 with a new code. Pairing by IP address needs the latest Bageo app: older apps
 sent the code unencrypted and are refused. The pairing also gives the app the
 link key, so it checks that Bageo the same way as one paired over USB. A
 pairing from an older app (unencrypted) is forgotten: pair again.
 
-**Entering the address by hand.** Use this when the phone cannot be cabled to
-the computer at all.
+**Entering the address by hand.** Pair by IP address with a code instead
+(above): the connection is then encrypted. An address typed by hand as
+`ws://<computer's address>:8787/ws?token=<DEVICE_TOKEN>` is not encrypted, and
+Bageo refuses it.
 
-1. Make Bageo reachable over the network and ask for a password: in `.env`
-   set `AGENT_HOST=0.0.0.0`, `DEVICE_TOKEN=<a long random string>` (for the
-   phone's connection) and `CALLS_UI_TOKEN=<another one>` (the console
-   password). See [Settings reference](SETTINGS.md).
-2. In the app, under *Advanced → Connection*, enter
-   `ws://<computer's address>:8787/ws?token=<DEVICE_TOKEN>` and save.
-   **Test connection** tells you whether it works and, if not, why in plain
-   words (the raw error is under *Details*).
-
-The connection is not encrypted (`ws://`): use it only on your own network, or
-put a TLS reverse proxy in front and use `wss://`. Calls are more robust over
-USB.
+Only if you accept the risk, you can turn it back on: anyone on your network
+can then read `DEVICE_TOKEN` and connect as your phone. In `.env` set
+`AGENT_HOST=0.0.0.0`, `DEVICE_TOKEN=<a long random string>`,
+`CALLS_UI_TOKEN=<another one>` (the console password) and
+`PHONE_WIFI_ALLOW_PLAIN=true` (see [Settings reference](SETTINGS.md)). Then in
+the app, under *Advanced → Connection*, enter that address and save; **Test
+connection** tells you whether it works. With a TLS reverse proxy in front you
+can use `wss://` instead and leave `PHONE_WIFI_ALLOW_PLAIN` off. Calls are more
+robust over USB.
 
 ## First use on a new phone: test the call audio
 

@@ -92,6 +92,7 @@
     <string name="ip_err_code">配对码不对或已过期，请在控制台重新生成。</string>
     <string name="ip_err_busy">错误次数太多，请等一分钟再试。</string>
     <string name="ip_err_wifi_off">请先在控制台打开“手机也能用 Wi-Fi 连接”。</string>
+    <string name="ip_err_old_host">请更新电脑端的 Bageo。</string>
     <string name="btn_allow">允许</string>
     <string name="btn_set">设置</string>
     <string name="btn_open_settings">打开设置</string>
@@ -134,7 +135,7 @@
     <string name="section_connection">连接</string>
     <string name="agent_url_label">电脑端程序地址</string>
     <string name="connection_hint_usb">USB（默认，推荐）：保持 ws://127.0.0.1:8765 即可。电脑端程序会自动通过 adb reverse 经 USB 线转发此端口。</string>
-    <string name="connection_hint_wifi">Wi-Fi：输入电脑端程序显示的地址，例如 ws://192.0.2.10:8787/ws?token=… 手机和电脑必须在同一网络。</string>
+    <string name="connection_hint_wifi">Wi-Fi：点“用 IP 地址连接”，输入 Bageo 的地址和网页控制台上的配对码。手机和电脑必须在同一网络。</string>
     <string name="btn_save">保存</string>
     <string name="btn_reset_usb">恢复 USB 默认值</string>
     <string name="btn_test">测试连接</string>
@@ -150,6 +151,7 @@
     <string name="test_fail_host">找不到这个地址</string>
     <string name="test_fail_network">连不到这个地址。手机和电脑在同一个网络吗？</string>
     <string name="test_fail_auth">被拒绝：地址里的 token 没填或不对</string>
+    <string name="test_fail_plain_no_key">手机还没配对，不会使用未加密的 ws:// 地址。请点“用 IP 地址连接”，或用 USB 连接电脑一次</string>
     <string name="test_fail_tls">安全连接（wss）失败</string>
     <string name="test_fail_rejected">有响应，但不是 Bageo，或拒绝了连接</string>
     <string name="test_fail_other">连接不上</string>

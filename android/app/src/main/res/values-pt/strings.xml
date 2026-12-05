@@ -92,6 +92,7 @@
     <string name="ip_err_code">O código está errado ou expirou. Gere um novo no console web.</string>
     <string name="ip_err_busy">Muitos códigos errados. Espere um minuto e tente de novo.</string>
     <string name="ip_err_wifi_off">Primeiro ative “Conectar celulares também por Wi-Fi” no console web.</string>
+    <string name="ip_err_old_host">Atualize primeiro o Bageo no computador.</string>
     <string name="btn_allow">Permitir</string>
     <string name="btn_set">Definir</string>
     <string name="btn_open_settings">Abrir configurações</string>
@@ -134,7 +135,7 @@
     <string name="section_connection">Conexão</string>
     <string name="agent_url_label">Endereço do agente</string>
     <string name="connection_hint_usb">USB (padrão, recomendado): mantenha ws://127.0.0.1:8765. O programa no PC encaminha essa porta automaticamente pelo cabo USB com adb reverse.</string>
-    <string name="connection_hint_wifi">Wi-Fi: digite o endereço mostrado pelo programa no PC, por exemplo ws://192.0.2.10:8787/ws?token=… O telefone e o PC precisam estar na mesma rede.</string>
+    <string name="connection_hint_wifi">Wi-Fi: toque em “Conectar por endereço IP” e digite o endereço do Bageo e o código de pareamento do console web. O telefone e o PC precisam estar na mesma rede.</string>
     <string name="btn_save">Salvar</string>
     <string name="btn_reset_usb">Restaurar padrão USB</string>
     <string name="btn_test">Testar conexão</string>
@@ -150,6 +151,7 @@
     <string name="test_fail_host">endereço não encontrado</string>
     <string name="test_fail_network">endereço inacessível. O telefone e o computador estão na mesma rede?</string>
     <string name="test_fail_auth">recusado: o token do endereço está faltando ou errado</string>
+    <string name="test_fail_plain_no_key">este celular ainda não está pareado, então não vai usar um endereço ws:// sem criptografia. Toque em “Conectar por endereço IP” ou ligue o celular ao computador por USB uma vez</string>
     <string name="test_fail_tls">a conexão segura (wss) falhou</string>
     <string name="test_fail_rejected">algo respondeu, mas não é o Bageo ou recusou a conexão</string>
     <string name="test_fail_other">não foi possível conectar</string>

@@ -41,6 +41,11 @@ pub enum Reason {
     Setup,
     /// Bageo answered at an address nobody saved: waiting for the user to connect.
     Found,
+    /// Bageo wants the password (none saved, or the saved one is wrong): nothing
+    /// is known about calls and phones until it is given.
+    Locked,
+    /// Bageo has no console password yet: nothing works until one is set in the console.
+    SetPassword,
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,6 +101,12 @@ pub struct Snapshot {
     pub adb: String,
     /// How many items the console's "Ready?" list still asks for (0 for an older Bageo).
     pub setup_todo: u32,
+    /// The Bageo next to this program has no console password yet and its setup
+    /// code is here: this window can set the first password itself.
+    pub can_set_password: bool,
+    /// An older Bageo (from before sign-ins) at this address wants the password with
+    /// every request: the window asks the owner first. Empty: nothing to ask.
+    pub legacy_ask: String,
 }
 
 impl Snapshot {
@@ -119,6 +130,8 @@ impl Snapshot {
             local: false,
             adb: String::new(),
             setup_todo: 0,
+            can_set_password: false,
+            legacy_ask: String::new(),
         }
     }
 
@@ -136,6 +149,8 @@ pub enum DevicesResult {
     Detail(Value),
     /// HTTP 401: the console wants a password.
     Locked,
+    /// HTTP 403 `set_password` / `need_password`: Bageo has no console password yet.
+    SetPassword,
     /// Anything else: no detail, but not a password problem.
     Unavailable,
 }
@@ -321,6 +336,21 @@ fn text(v: Option<&Value>) -> &str {
     v.and_then(Value::as_str).map(str::trim).unwrap_or("")
 }
 
+/// The console address that sets the first password with `code` filled in:
+/// `<address>/calls/#setup=<code>` (the code stays in the browser, never in
+/// what the browser sends).
+pub fn setup_url(address: &str, code: &str) -> String {
+    let base = address.trim().split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
+    let base = base.strip_suffix("/calls").unwrap_or(base);
+    format!("{base}/calls/#setup={code}")
+}
+
+/// A /health answer with calls and phones in it: the full one, or the short one
+/// of an older Bageo. Newer ones tell others only their version.
+pub fn is_full_health(health: &Value) -> bool {
+    health.get("control_idle_clients").is_some()
+}
+
 /// Builds the Snapshot from a successful /health answer and the devices answer.
 pub fn build_snapshot(
     health: &Value,
@@ -341,6 +371,17 @@ pub fn build_snapshot(
 
     match devices {
         DevicesResult::Detail(d) => apply_detail(&mut snap, d),
+        // Locked, and Bageo says nothing more without the password.
+        DevicesResult::Locked if !is_full_health(health) => {
+            snap.level = Level::Warn;
+            snap.reason = Reason::Locked;
+        }
+        // Nothing works before the first password is set.
+        DevicesResult::SetPassword => {
+            snap.level = Level::Warn;
+            snap.reason = Reason::SetPassword;
+            return snap;
+        }
         _ => {
             snap.ready = count(health.get("control_idle_clients"));
             snap.calls = count(health.get("active_call_count"));
@@ -702,6 +743,39 @@ mod tests {
         assert_eq!((s.level, s.reason, s.calls), (Level::Ok, Reason::Busy, 1));
 
         let s = build_snapshot(&health(), &DevicesResult::Locked, false, "", "en");
+        assert_eq!((s.level, s.reason), (Level::Bad, Reason::NoPhone));
+    }
+
+    /// Bageo without a console password: the window says to set one, nothing else.
+    #[test]
+    fn no_password_yet_says_to_set_one() {
+        let short = json!({"ok": true, "version": "9.9.9", "build": "a1b2c3d"});
+        for has_password in [false, true] {
+            let s = build_snapshot(&short, &DevicesResult::SetPassword, has_password, "http://127.0.0.1:8787/", "en");
+            assert_eq!((s.level, s.reason, s.locked), (Level::Warn, Reason::SetPassword, false));
+            assert_eq!(crate::i18n::reason_text(&s), crate::i18n::t("en", "r_set_password"));
+        }
+        assert_eq!(setup_url("http://127.0.0.1:8787/", "ABCD-2345-WXYZ"), "http://127.0.0.1:8787/calls/#setup=ABCD-2345-WXYZ");
+        assert_eq!(setup_url("http://localhost:8787/calls/", "K"), "http://localhost:8787/calls/#setup=K");
+        assert_eq!(setup_url("http://bageo.local/calls?x=1#calls", "K"), "http://bageo.local/calls/#setup=K");
+    }
+
+    /// A newer Bageo tells others only its version: locked, nothing is known
+    /// about phones, so it says to enter the password instead of "no phone".
+    #[test]
+    fn locked_with_only_the_version_asks_for_the_password() {
+        let short = json!({"ok": true, "version": "9.9.9", "build": "a1b2c3d"});
+        assert!(!is_full_health(&short) && is_full_health(&health()));
+        for has_password in [false, true] {
+            let s = build_snapshot(&short, &DevicesResult::Locked, has_password, "", "en");
+            assert!(s.locked);
+            assert_eq!((s.level, s.reason), (Level::Warn, Reason::Locked));
+            assert_eq!(s.version, "9.9.9");
+            let text = crate::i18n::reason_text(&s);
+            assert_eq!(text, crate::i18n::t("en", if has_password { "pw_wrong" } else { "locked" }));
+        }
+        // Not locked (no password asked): the short answer changes nothing else.
+        let s = build_snapshot(&short, &DevicesResult::Unavailable, false, "", "en");
         assert_eq!((s.level, s.reason), (Level::Bad, Reason::NoPhone));
     }
 

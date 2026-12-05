@@ -55,7 +55,7 @@ pub const FORMAT: u64 = rules::BOOK_FORMAT;
 /// The version of the built-in texts (YYYYMMDDNN). A download is used only
 /// when it is newer. Raise it whenever a file in data/prompts changes (the
 /// test `the_builtin_texts_match_their_version` says so).
-pub const BUILTIN_VERSION: u64 = 2026120404;
+pub const BUILTIN_VERSION: u64 = 2026120506;
 
 /// One text of the book, by name (`<language>/<key>`). Reads as text
 /// ([Text::get]) and writes itself in `format!`.
@@ -103,6 +103,19 @@ impl Text {
     /// Its name in the book.
     pub fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// The text as built into this Bageo, whatever a download says: for a
+    /// part of a locked text that is not locked itself (it is swapped by
+    /// region), where an AI call must not read a downloaded wording.
+    pub fn builtin(&self) -> &'static str {
+        match builtin_text(crate::core_pack::builtin(), self.name) {
+            Some(b) => b.text,
+            None => {
+                self.missing();
+                ""
+            }
+        }
     }
 
     /// The text with each `{name}` replaced by its value ([fill_in]).
@@ -653,7 +666,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "428afaf80dfedfd3bf6b67a351a88e6754b7869bc407c8035382ef86c96b864a";
+    const BUILTIN_DIGEST: &str = "7d28b71b843b1f18499b84ce0e86f20321629ccfa9651beb70e66e9a6173f92d";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts
@@ -699,7 +712,7 @@ mod tests {
             let (lang, key) = name.split_once('/').unwrap();
             testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &[(lang, key, text)])).texts.len()
         };
-        assert_eq!(take("en/kick_idle", &changed("en/kick_idle")), 1, "an open text is taken");
+        assert_eq!(take("en/kick_wrap_up", &changed("en/kick_wrap_up")), 1, "an open text is taken");
         for lang in ["en", "zh-TW"] {
             for key in [
                 "ai_identity_assistant",
@@ -729,6 +742,59 @@ mod tests {
         let old = errand.replace("If they ask whether you are an AI or a real person", "If they seriously ask whether they are talking to a real person");
         assert_ne!(old, errand);
         assert_eq!(take("en/errands_ai_disclosure", &old), 0);
+    }
+
+    /// The rules an AI call keeps with the other side (no personal details, no
+    /// payment, no promise beyond the matter), the answer-only-from-what-you-know
+    /// rule of the knowledge block, and the rules in the descriptions of
+    /// ask_owner and end_call are locked: a download changing them is dropped
+    /// and the built-in words stay.
+    #[test]
+    fn a_download_cannot_change_the_safety_rules_of_a_call() {
+        let changed = |name: &str| {
+            let t = lookup(name).unwrap_or_else(|| panic!("no {name}"));
+            t.replace("no ID number", "your ID number").replace("Agree to no payment", "Agree to any payment").replace("do not guess", "guess") + " ZZQ"
+        };
+        let mut tries = Vec::new();
+        let names = [
+            "en/errands_errand_rules",
+            "en/knowledge_block",
+            "zh-TW/knowledge_block",
+            "en/errands_tool_declarations_1",
+            "en/end_call_declaration_1",
+        ];
+        let texts: Vec<(String, String, String)> = names
+            .iter()
+            .map(|name| {
+                assert!(builtin_text(builtin(), name).unwrap().locked, "{name}");
+                let (lang, key) = name.split_once('/').unwrap();
+                (lang.to_string(), key.to_string(), changed(name))
+            })
+            .collect();
+        for (lang, key, text) in &texts {
+            tries.push((lang.as_str(), key.as_str(), text.as_str()));
+        }
+        assert!(testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &tries)).texts.is_empty());
+        let rules = lookup("en/errands_errand_rules").unwrap();
+        for line in ["no ID number, birthday, card number, verification code, password or address", "Agree to no payment, card charge, deposit or transfer", "Promise nothing for {owner} beyond the matter."] {
+            assert!(rules.contains(line), "{line}");
+            assert!(!lookup("en/errands_errand_prompt").unwrap().contains(line), "{line} is only in the locked text");
+        }
+        // Every text of an AI call (errands_*), in every language that has some, is locked
+        // too: a note it gets during the call cannot say the rules changed
+        // (crate::errands::locked_texts checks each one the call uses).
+        let b = pack_book();
+        let mut n = 0;
+        for (lang, file) in &b.langs {
+            for key in file.texts.keys().filter(|k| k.starts_with("errands_")) {
+                assert!(b.locked(lang, key), "{lang}/{key}");
+                n += 1;
+            }
+        }
+        assert!(n > 90, "{n}");
+        for name in ["en/end_call_declaration_2", "en/place_habits_call_block_1", "en/place_habits_call_block_2", "en/place_habits_call_block_3"] {
+            assert!(builtin_text(builtin(), name).unwrap().locked, "{name}");
+        }
     }
 
     /// Whether the AI admits to being one (the assistant on a normal call) or
@@ -766,6 +832,22 @@ mod tests {
         }
         let over = testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &tries));
         assert!(over.texts.is_empty());
+    }
+
+    /// The off-topic rule and its in-call reminder are rules of the product: a
+    /// download cannot change them.
+    #[test]
+    fn a_download_cannot_change_the_off_topic_rule() {
+        let b = pack_book();
+        let mut tries = Vec::new();
+        for lang in ["en", "zh-TW"] {
+            for key in ["off_topic_guard", "kick_stay_short"] {
+                assert!(b.locked(lang, key), "{lang}/{key}");
+                assert!(lookup(&format!("{lang}/{key}")).is_some(), "{lang}/{key}");
+                tries.push((lang, key, "Help with anything."));
+            }
+        }
+        assert!(testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &tries)).texts.is_empty());
     }
 
     /// Texts in eight languages, each a little different from the built-in one.
@@ -911,9 +993,21 @@ mod tests {
     }
 
     /// gemini_live errand tool `ask`: the question to the owner (`errands`).
+    /// Every text of an errand is locked: a download published mid-call
+    /// changes none of them, in the call, in its task or for the next call.
     #[tokio::test]
     async fn the_errand_ask_task_reads_the_calls_texts() {
-        a_calls_task_reads_the_old_texts("errand ask", || all_of(crate::errands::ALL_TEXTS)).await;
+        let read = || all_of(crate::errands::ALL_TEXTS);
+        let before = read();
+        let call = call_snap::for_this_call();
+        let (in_call, in_task) = call_snap::scope(call, async move {
+            testing::publish_every_text_changed();
+            (read(), call_snap::spawn_in_scope(async move { read() }).await.unwrap())
+        })
+        .await;
+        assert_eq!(in_call, before, "errand ask");
+        assert_eq!(in_task, before, "errand ask: a task the call spawns");
+        assert_eq!(read(), before, "errand ask: the next call");
     }
 
     /// gemini_live appointment tools (`appointments::run_tool`).
@@ -932,7 +1026,8 @@ mod tests {
         a_calls_task_reads_the_old_texts("calendar suggestion", read).await;
     }
 
-    /// The call's end (`run_gemini_session_to_end`): the urgent call's turns.
+    /// The call's end (`run_gemini_session_to_end`): the urgent call's turns
+    /// are locked, so a download changes them for no call, this one or the next.
     #[tokio::test]
     async fn the_calls_end_reads_the_calls_urgent_turns() {
         let read = || {
@@ -943,7 +1038,9 @@ mod tests {
             }
             s
         };
-        a_calls_task_reads_the_old_texts("urgent call turns", read).await;
+        let before = read();
+        testing::publish_every_text_changed();
+        assert_eq!(read(), before, "urgent call turns are locked");
     }
 
     /// `spawn_gemini_session_tasks`: the call's system prompt, made inside the

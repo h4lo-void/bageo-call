@@ -2251,15 +2251,19 @@ pub fn callback_lang(appt: &Appointment) -> Lang {
 async fn dispatch_callback(control: &ControlRegistry, cb: &PendingCallback) -> (String, String) {
     let w = reply_words(locale::notify_lang());
     let not_placed = |code: &str, why: &str| (code.to_string(), locale::fill(w.not_placed, why));
-    let only_this_number = [cb.number.clone()];
     // An errand goes out on the phone and SIM it was given, never another.
+    // Another country than the SIM's only as first allowed ([`PendingCallback::abroad_ok`]).
     let placed = match cb.kind {
         CallbackKind::Appointment | CallbackKind::Voicemail => {
             control
-                .try_dispatch_phone_callback(&cb.task_id, &cb.number, &cb.serial, &only_this_number)
+                .try_redial_phone_callback(&cb.task_id, &cb.number, &cb.serial, cb.abroad_ok)
                 .await
         }
-        CallbackKind::Errand => control.try_dispatch_on(&cb.task_id, &cb.number, &cb.serial, cb.sub_id).await,
+        CallbackKind::Errand => {
+            control
+                .try_dispatch_on(&cb.task_id, &cb.number, &cb.serial, cb.sub_id, cb.abroad_ok)
+                .await
+        }
     };
     match placed {
         Ok(true) => {
@@ -2332,6 +2336,10 @@ struct PendingCallback {
     kind: CallbackKind,
     /// The SIM to dial from (an errand's; None: the route's own choice).
     sub_id: Option<i64>,
+    /// It may call another country than the SIM's: an errand the owner
+    /// confirmed so, a to-do's call-back the whitelist has in full with its
+    /// country code. Never an appointment's answer.
+    abroad_ok: bool,
     /// Cancelled after `place_call` went out (an errand): it no longer holds the
     /// phone or the number, and is kept only so that its call, should the phone
     /// still place it, is known and hung up ([`cancel_errand_call`]).
@@ -2359,6 +2367,7 @@ impl PendingCallback {
             since: std::time::Instant::now(),
             kind: CallbackKind::Appointment,
             sub_id: None,
+            abroad_ok: false,
             dropped: false,
             call_id: String::new(),
             incoming_hold: false,
@@ -2375,6 +2384,11 @@ impl PendingCallback {
     /// An errand's call: on that phone (and SIM) only.
     fn errand(id: &str, number: &str, serial: &str, sub_id: Option<i64>, script: String) -> Self {
         Self { kind: CallbackKind::Errand, sub_id, ..Self::new(id, number, serial, script) }
+    }
+
+    fn with_abroad_ok(mut self, abroad_ok: bool) -> Self {
+        self.abroad_ok = abroad_ok;
+        self
     }
 }
 
@@ -2496,7 +2510,9 @@ fn callbacks_add(cb: PendingCallback) -> bool {
 /// A to-do's call-back already went to the phone ([`crate::fulfill`]). It joins
 /// this book so an incoming call can hold it and dial it again, with the same
 /// ten-minute limit as an appointment's call-back. `call_id` is the `place_call`
-/// the phone was just given.
+/// the phone was just given; `abroad_ok`: the whitelist let it call another
+/// country than the SIM's ([`crate::callback::CallbackOk::abroad_ok`]), as it
+/// may again when dialled again.
 pub(crate) fn track_voicemail_dial(
     task_id: &str,
     number: &str,
@@ -2504,8 +2520,9 @@ pub(crate) fn track_voicemail_dial(
     script: String,
     lang: Option<Lang>,
     call_id: &str,
+    abroad_ok: bool,
 ) {
-    let mut cb = PendingCallback::new(task_id, number, serial, script);
+    let mut cb = PendingCallback::new(task_id, number, serial, script).with_abroad_ok(abroad_ok);
     cb.kind = CallbackKind::Voicemail;
     cb.lang = lang;
     cb.call_id = call_id.trim().to_string();
@@ -2855,11 +2872,20 @@ pub async fn end_gated_call(ctx: &CallbackCtx<'_>, task_id: &str) {
 
 /// Errands: have `serial` dial `number` (from the SIM `sub_id`, None: its
 /// default) for errand `id`, its AI following `script` on that call only.
+/// `abroad_ok`: the owner confirmed a call to another country than the SIM's.
 /// `dialing`, `queued` (an earlier call to the number is under way: its end
 /// dials this one), `no_phone` or `send_failed`. An errand whose call is
 /// already out is `dialing` without a second `place_call`.
-pub(crate) async fn place_errand_call(control: &ControlRegistry, id: &str, number: &str, serial: &str, sub_id: Option<i64>, script: String) -> String {
-    let cb = PendingCallback::errand(id, number, serial, sub_id, script);
+pub(crate) async fn place_errand_call(
+    control: &ControlRegistry,
+    id: &str,
+    number: &str,
+    serial: &str,
+    sub_id: Option<i64>,
+    abroad_ok: bool,
+    script: String,
+) -> String {
+    let cb = PendingCallback::errand(id, number, serial, sub_id, script).with_abroad_ok(abroad_ok);
     match callbacks_try_add(cb.clone()) {
         Added::AlreadyOut => {
             warn!("errand id={id}: its call is already out — not dialed again");
@@ -5226,7 +5252,7 @@ mod tests {
         let (sink, mut phone) = phone_socket().await;
         control.register_client(serial.into(), sink).await;
         crate::fulfill::register_voicemail_callback(&task.id, number, serial, "SCRIPT-VM".into(), Some(Lang::En));
-        track_voicemail_dial(&task.id, number, serial, "SCRIPT-VM".into(), Some(Lang::En), "");
+        track_voicemail_dial(&task.id, number, serial, "SCRIPT-VM".into(), Some(Lang::En), "", false);
         let pending = {
             let list = callbacks();
             list.iter().find(|c| c.task_id == task.id).unwrap().clone()

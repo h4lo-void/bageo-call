@@ -31,6 +31,14 @@ pub struct Config {
     /// Where the Bageo program was last found. macOS can run a downloaded app
     /// from a temporary copy, away from the folder Bageo is in.
     pub agent_path: String,
+    /// The owner typed `address` under Settings (or saved Settings with it
+    /// shown). Only then does the password go there: an address found on the
+    /// network and accepted with "Connect" gets nothing until then. True for
+    /// settings files written before this existed.
+    pub address_typed: bool,
+    /// A Bageo from before sign-ins at this address may get the password with
+    /// every request: the owner said so ("Send it").
+    pub legacy_ok: String,
 }
 
 impl Default for Config {
@@ -43,6 +51,8 @@ impl Default for Config {
             notify_summary: true,
             opened_console: false,
             agent_path: String::new(),
+            address_typed: true,
+            legacy_ok: String::new(),
         }
     }
 }
@@ -57,9 +67,35 @@ pub fn load(app: &AppHandle) -> (Config, bool) {
         return (Config::default(), true);
     };
     match fs::read_to_string(&p) {
-        Ok(text) => (serde_json::from_str(&text).unwrap_or_default(), true),
+        Ok(text) => (from_file(&text), true),
         Err(_) => (Config::default(), p.exists()),
     }
+}
+
+/// The settings in `text`. A file from before `address_typed` existed may hold
+/// a name found on the network and accepted with "Connect" (`bageo.local`):
+/// such an address gets the password only once the owner saves it under
+/// Settings; one on this computer or written as an IP address keeps it.
+fn from_file(text: &str) -> Config {
+    let mut cfg: Config = serde_json::from_str(text).unwrap_or_default();
+    let had_mark = serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .is_some_and(|v| v.get("address_typed").is_some());
+    if !had_mark && !cfg.address.trim().is_empty() && !host_is_ip_or_loopback(&cfg.address) {
+        cfg.address_typed = false;
+    }
+    cfg
+}
+
+fn host_is_ip_or_loopback(address: &str) -> bool {
+    let rest = address.trim().split("://").nth(1).unwrap_or(address.trim());
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(v6) = host_port.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        host_port.rsplit_once(':').map_or(host_port, |(h, _)| h)
+    };
+    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok()
 }
 
 pub fn save(app: &AppHandle, cfg: &Config) -> Result<(), String> {
@@ -134,6 +170,25 @@ pub fn delete_password() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_file_keeps_the_password_only_for_this_computer_or_an_ip() {
+        for (address, typed) in [
+            ("http://bageo.local:8787/", false),
+            ("http://büro-bageo.local/", false),
+            ("http://127.0.0.1:8787/", true),
+            ("http://localhost:8787", true),
+            ("http://192.168.1.20:8787/", true),
+            ("http://[::1]:8787/", true),
+            ("", true),
+        ] {
+            let old = serde_json::json!({ "address": address }).to_string();
+            assert_eq!(from_file(&old).address_typed, typed, "{address}");
+        }
+        // A file that has the mark keeps what it says.
+        let new = serde_json::json!({ "address": "http://bageo.local/", "address_typed": true }).to_string();
+        assert!(from_file(&new).address_typed);
+    }
 
     #[test]
     fn config_reads_partial_and_empty_json() {

@@ -28,6 +28,7 @@ resvg = { version = "0.45", default-features = false }
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
 sys-locale = "0.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
 
 [profile.release]
 opt-level = "s"

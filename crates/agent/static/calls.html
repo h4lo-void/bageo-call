@@ -1818,6 +1818,10 @@ html[data-embed="android"] .brand .word{display:none}
             <div class="field"><label for="f-ui_password"><span data-i18n="f_ui_pw"></span><span class="tag" data-flag="ui_password"></span></label>
               <div data-secret="ui_password"></div>
               <div class="help" data-i18n="f_ui_pw_h"></div></div>
+            <div class="field" id="signOutField" hidden>
+              <div class="inline"><button type="button" class="btn sm" id="btnSignOut" data-i18n="signout_btn"></button>
+                <button type="button" class="btn sm ghost" id="btnSignOutAll" data-i18n="signout_all_btn"></button></div>
+              <div class="help" data-i18n="signout_h"></div></div>
             <div class="hr"></div>
             <label class="sw"><input type="checkbox" data-k="phone_wifi" data-t="bool" /><span><b data-i18n="f_phone_wifi"></b><small data-i18n="f_phone_wifi_h"></small></span></label>
             <div class="field"><button type="button" class="btn sm" id="btnRepairPhones" data-i18n="repair_btn"></button>
@@ -1884,6 +1888,7 @@ html[data-embed="android"] .brand .word{display:none}
             <div class="ippair-row"><span class="muted" data-i18n="ippair_code"></span><b class="ippair-code" id="ipPairCode"></b></div>
             <div class="help" data-i18n="ippair_valid"></div>
             <div class="help" data-i18n="ippair_new_app"></div>
+            <div class="help bad" id="ipPairOld" role="alert" data-i18n="ippair_old_app" hidden></div>
           </div>
         </div>
         <div class="card pad">
@@ -2059,9 +2064,13 @@ html[data-embed="android"] .brand .word{display:none}
       <input type="password" id="pwSetupInput" autocomplete="new-password" maxlength="120" data-i18n-ph="pw_setup_ph" />
       <p class="help" data-i18n="pw_setup_help"></p>
     </div>
+    <div class="field" id="pwSetupCodeField">
+      <label for="pwSetupCode" data-i18n="pw_setup_code"></label>
+      <input type="text" id="pwSetupCode" autocomplete="one-time-code" spellcheck="false" autocapitalize="characters" maxlength="40" />
+      <p class="help" data-i18n="pw_setup_code_h"></p>
+    </div>
     <div class="dlg-err" id="pwSetupErr" hidden></div>
     <div class="dlg-btns">
-      <button type="button" class="btn" id="pwSetupSkip" data-i18n="pw_setup_skip"></button>
       <button type="submit" class="btn primary" id="pwSetupSave" data-i18n="pw_setup_save"></button>
     </div>
   </form>
@@ -2394,9 +2403,12 @@ function openDialog(o) {
 // The page lives at <base>/ (normally /calls/); the API under <base>/api.
 const basePath = location.pathname.replace(/\/+$/, "").replace(/\/index(\.html)?$/, "");
 const apiBase = basePath + "/api";
-let token = qs.get("token") || store.get("pca.token") || "";
+// The page keeps no password: it trades it once for a sign-in that Bageo keeps
+// in a cookie this page cannot read (30 days). A password from an older version
+// of this page, or from a ?token= link, is traded the same way and forgotten.
+const legacyToken = qs.get("token") || store.get("pca.token") || "";
+store.set("pca.token", null);
 if (qs.get("token")) {
-  store.set("pca.token", token);
   // Keep the password out of the address bar, history and shared links.
   try {
     qs.delete("token");
@@ -2404,14 +2416,38 @@ if (qs.get("token")) {
     history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
   } catch (_) {}
 }
-// The password goes in a header (x-calls-token). A URL with ?token= is only for
-// what cannot carry a header: the <audio> player and Apple Calendar's .ics link.
-const withTok = (url) => (token ? url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : url);
+// Every request says it comes from this page (Bageo takes changes made with the
+// sign-in only from here); the cookie goes along by itself.
+const CONSOLE_HEADERS = { "X-Bageo-Console": "1" };
 const authInit = (opts) => {
-  const init = { cache: "no-store", ...(opts || {}) };
-  if (token) init.headers = { ...(init.headers || {}), "x-calls-token": token };
+  const init = { cache: "no-store", credentials: "same-origin", ...(opts || {}) };
+  init.headers = { ...(init.headers || {}), ...CONSOLE_HEADERS };
   return init;
 };
+// Sign in with `pw`: the HTTP status (200 when Bageo took it or has no
+// password, 401 for a wrong one, 0 when Bageo cannot be reached).
+async function signIn(pw) {
+  try {
+    const res = await fetch(apiBase + "/login", {
+      method: "POST", cache: "no-store", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "x-calls-token": pw, ...CONSOLE_HEADERS }, body: "{}",
+    });
+    return res.status;
+  } catch (_) { return 0; }
+}
+let signInFirst = legacyToken ? signIn(legacyToken) : null;
+// Bageo without a password yet: the console opens only once one is set. The first
+// one needs the setup code, which only this computer can read; opened from the
+// Bageo icon, the address brings it (#setup=…) and it is filled in here.
+let setupCode = "";
+{
+  const m = /(?:^#|[#&])setup=([^&]*)/.exec(location.hash);
+  if (m) {
+    try { setupCode = decodeURIComponent(m[1]); } catch (_) { setupCode = ""; }
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
+  }
+}
+const embeddedApp = () => document.documentElement.dataset.embed === "android" || typeof window.BageoAndroid !== "undefined";
 function saveBlobViaAndroid(blob, name) {
   if (!window.BageoAndroid || typeof window.BageoAndroid.saveBase64File !== "function") return false;
   try {
@@ -2459,28 +2495,59 @@ class ApiError extends Error {
   // `data`: the parsed answer, for routes with their own error field.
   constructor(msg, status, detail, data) { super(msg); this.status = status; this.detail = detail || ""; this.data = data || null; }
 }
-let tokenAsk = null, tokenDeclined = false;
-function askToken(wrong) {
+let tokenAsk = null, tokenDeclined = false, signInError = "";
+function askToken() {
   if (tokenDeclined) return Promise.resolve(false);
   if (!tokenAsk) {
-    tokenAsk = ask({ title: t("token_title"), body: t("token_body"), label: t("token_label"), ok: t("token_submit"), password: true, error: wrong ? t("token_wrong") : "" })
-      .then((v) => {
-        tokenAsk = null;
+    tokenAsk = (async () => {
+      for (;;) {
+        const v = await ask({ title: t("token_title"), body: t("token_body"), label: t("token_label"), ok: t("token_submit"), password: true, error: signInError });
         if (v == null || !String(v).trim()) { tokenDeclined = true; showNet(t("token_title")); return false; }
-        token = String(v).trim();
-        store.set("pca.token", token);
-        return true;
-      });
+        const status = await signIn(String(v).trim());
+        if (status >= 200 && status < 300) { signInError = ""; refreshSignOut(); return true; }
+        signInError = t(status === 401 ? "token_wrong" : status === 429 ? "err_too_many_tries" : status === 0 ? "err_network" : "err_try_again");
+      }
+    })().finally(() => { tokenAsk = null; });
   }
   return tokenAsk;
 }
+const codeOf = async (res) => ((await res.clone().json().catch(() => null)) || {}).code || "";
+// The password, the keys, where things go, a backup with the keys: Bageo wants
+// the console password itself, not only the sign-in. Asked for here and sent
+// with this one request only (the page keeps no password).
+async function withCurrentPassword(url, opts) {
+  let error = "";
+  for (;;) {
+    const v = await ask({ title: t("cur_pw_title"), body: t("cur_pw_body"), label: t("token_label"), ok: t("cur_pw_ok"), password: true, error });
+    if (v == null || !String(v).trim()) {
+      const err = new ApiError(t("err_current_password"), 403, "", { code: "current_password" });
+      err.known = true;
+      throw err;
+    }
+    const init = authInit(opts);
+    init.headers["x-calls-token"] = String(v).trim();
+    let res;
+    try { res = await fetch(url, init); }
+    catch (_) { throw new ApiError(t("err_network"), 0); }
+    if (res.status === 401 || (res.status === 403 && (await codeOf(res)) === "current_password")) { error = t("token_wrong"); continue; }
+    if (res.status === 429) { error = t("err_too_many_tries"); continue; }
+    return res;
+  }
+}
 async function request(url, opts) {
+  if (signInFirst) { await signInFirst; signInFirst = null; }
   for (;;) {
     let res;
     try { res = await fetch(url, authInit(opts)); }
     catch (_) { throw new ApiError(t("err_network"), 0); }
+    if (res.status === 403) {
+      const code = await codeOf(res);
+      if (code === "current_password") return withCurrentPassword(url, opts);
+      // No password yet: set the first one, then the request goes again.
+      if (code === "set_password" && !embeddedApp()) { await askFirstPassword(); continue; }
+    }
     if (res.status !== 401) return res;
-    if (!(await askToken(!!token))) throw new ApiError(t("token_title"), 401);
+    if (!(await askToken())) throw new ApiError(t("token_title"), 401);
   }
 }
 async function api(path, opts) {
@@ -3262,7 +3329,7 @@ function setTrack(id, autoplay) {
   $("dTrackHint").textContent = tr ? t("tr_" + tr.id + "_h") : "";
   detail.audioFor = c.id + "|" + detail.track;
   if (!tr) { audio.removeAttribute("src"); audio.load(); return; }
-  audio.src = withTok(`${apiBase}/audio/${encodeURIComponent(c.id)}${tr.path}`);
+  audio.src = `${apiBase}/audio/${encodeURIComponent(c.id)}${tr.path}`;
   if (autoplay) audio.play().catch(() => {});
 }
 $("dTracks").addEventListener("click", (e) => {
@@ -4692,7 +4759,8 @@ function refreshSecret(key) {
   const clearing = input.dataset.clear === "1";
   input.placeholder = set && !clearing ? `${S[key] || "••••"} · ${t("sec_keep")}` : "";
   input.disabled = clearing;
-  removeBtn.hidden = !set || clearing;
+  // The console password can be changed, not removed: the console needs one.
+  removeBtn.hidden = !set || clearing || key === "ui_password";
   pending.hidden = !clearing;
   if (key === "mcp_token") $("mcpTokShort").hidden = !(S.mcp_token_short && !clearing);
   const flag = document.querySelector(`[data-flag="${key}"]`);
@@ -5539,8 +5607,9 @@ async function saveSettings() {
   $("btnSave").disabled = true;
   try {
     const d = await api("/settings", jsonBody("PUT", patch));
-    if (patch.ui_password_clear) { token = ""; store.set("pca.token", null); }
-    else if (typeof patch.ui_password === "string" && patch.ui_password) { token = patch.ui_password; store.set("pca.token", token); }
+    // A new password ends every sign-in, this one too: sign in again with it.
+    if (typeof patch.ui_password === "string" && patch.ui_password && !patch.ui_password_clear) await signIn(patch.ui_password);
+    refreshSignOut();
     S = d.settings || S;
     storagePath = d.storage_path || storagePath;
     if ("console_url" in d) consoleUrl = d.console_url || "";
@@ -5577,6 +5646,29 @@ $("btnUseThisUrl").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
+// "Log out on this device" / "Log out everywhere": shown while a console password is set.
+async function refreshSignOut() {
+  try {
+    if (signInFirst) await signInFirst;
+    const res = await fetch(apiBase + "/auth-status", { cache: "no-store", credentials: "same-origin" });
+    const st = res.ok ? await res.json() : null;
+    $("signOutField").hidden = !(st && st.password_set && st.authenticated);
+  } catch (_) {}
+}
+async function signOut(everywhere) {
+  if (everywhere) {
+    const yes = await ask({ title: t("signout_all_t"), body: t("signout_all_b"), ok: t("signout_all_btn"), danger: true });
+    if (!yes) return;
+  }
+  try {
+    await api(everywhere ? "/logout-all" : "/logout", jsonBody("POST", {}));
+  } catch (e) {
+    if (e.status !== 401) { toast(failText("err_try_again", e), true); return; }
+  }
+  location.reload();
+}
+$("btnSignOut").addEventListener("click", () => signOut(false));
+$("btnSignOutAll").addEventListener("click", () => signOut(true));
 // "Pair phones again": new pairing; phones on Wi-Fi must be plugged in by USB once more.
 $("btnRepairPhones").addEventListener("click", async () => {
   const yes = await ask({ title: t("repair_t"), body: t("repair_b"), ok: t("repair_btn"), danger: true });
@@ -5592,7 +5684,13 @@ $("btnRepairPhones").addEventListener("click", async () => {
 // "Get a pairing code": a phone that cannot be plugged in pairs by IP address.
 // The address shown is the one this page was opened at; for localhost or a
 // .local name, the LAN address Bageo found (none inside Docker).
-let ipPairTimer = 0;
+let ipPairTimer = 0, ipPairPoll = 0;
+function ipPairHide() {
+  $("ipPairOut").hidden = true;
+  $("ipPairCode").textContent = "";
+  $("ipPairOld").hidden = true;
+  clearInterval(ipPairPoll);
+}
 const ipPairLocal = (h) => /^(localhost|127\.|0\.0\.0\.0$|\[::1\]$|::1$)/i.test(h) || /\.local\.?$/i.test(h);
 $("btnIpPair").addEventListener("click", async () => {
   let d;
@@ -5617,9 +5715,18 @@ $("btnIpPair").addEventListener("click", async () => {
     box.replaceChildren(hint, ...(port === "8787" ? [] : [document.createTextNode(" "), code(":" + port)]));
   }
   $("ipPairCode").textContent = d.code;
+  $("ipPairOld").hidden = true;
   $("ipPairOut").hidden = false;
   clearTimeout(ipPairTimer);
-  ipPairTimer = setTimeout(() => { $("ipPairOut").hidden = true; $("ipPairCode").textContent = ""; }, (Number(d.expires_in) || 600) * 1000);
+  clearInterval(ipPairPoll);
+  ipPairTimer = setTimeout(ipPairHide, (Number(d.expires_in) || 600) * 1000);
+  // While the code is in use: an app too old to pair it gets named here.
+  ipPairPoll = setInterval(async () => {
+    let s;
+    try { s = await api("/phone-pairing/code"); } catch (_) { return; }
+    if (s.old_app) $("ipPairOld").hidden = false;
+    if (!s.active) clearInterval(ipPairPoll);
+  }, 3000);
 });
 
 // ----- backup & restore
@@ -5880,10 +5987,18 @@ function bkAsk(p) {
       const keys = base.slice();
       if (p.changes_password && on.includes("keys")) keys.push("bk_warn_password");
       if (p.changes_connections && on.includes("keys")) keys.push("bk_warn_connections");
+      if (p.changes_trust && on.includes("settings")) keys.push("bk_warn_trust");
+      const ct = has.find((it) => it.id === "contacts");
+      if (ct && on.includes("contacts")) {
+        if (ct.new_whitelist > 0) keys.push(["bk_warn_new_whitelist", { n: ct.new_whitelist }]);
+        if (ct.new_blacklist > 0) keys.push(["bk_warn_new_blacklist", { n: ct.new_blacklist }]);
+        if (ct.new_contacts > 0) keys.push(["bk_warn_new_contacts", { n: ct.new_contacts }]);
+        if (ct.unlisted > 0) keys.push(["bk_warn_unlisted", { n: ct.unlisted }]);
+      }
       if (!on.includes("keys")) keys.push("bk_warn_keys_kept");
       $("bkDlgWarns").replaceChildren(...keys.map((k) => {
         const e = document.createElement("p");
-        e.textContent = t(k);
+        e.textContent = Array.isArray(k) ? t(k[0], k[1]) : t(k);
         return e;
       }));
       $("bkDlgWarns").hidden = !keys.length;
@@ -9760,7 +9875,8 @@ function erCalLinks(e, ev) {
 function erIcsHref(e, ev) {
   const tm = erEventTimes(ev);
   if (!tm) return "";
-  const esc = (s) => String(s).replace(/[\\;,]/g, (m) => "\\" + m).replace(/\r?\n/g, "\\n");
+  // Like Bageo's own .ics: a line break becomes \n and a lone CR goes, so no text starts a line of its own.
+  const esc = (s) => String(s).replace(/[\\;,]/g, (m) => "\\" + m).replace(/\r\n|\n/g, "\\n").replace(/\r/g, "");
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
   const out = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//bageo-call//EN", "BEGIN:VEVENT",
     "UID:errand-" + esc(e.id) + "@myna-call", "DTSTAMP:" + stamp, "DTSTART:" + erCompact(tm[0]), "DTEND:" + erCompact(tm[1]),
@@ -9800,58 +9916,78 @@ document.addEventListener("visibilitychange", () => {
   if (view === "sms") loadSms();
 });
 
-// ---------------------------------------------------------------- first-time password prompt
-async function checkInitialPassword() {
-  if (document.documentElement.dataset.embed === "android" || typeof window.BageoAndroid !== "undefined") return;
-  try {
-    const res = await fetch(apiBase + "/auth-status", { cache: "no-store" });
-    if (!res.ok) return;
-    const st = await res.json();
-    if (!st || !st.prompt_initial) return;
-    const d = $("pwSetupDlg");
-    if (!d || typeof d.showModal !== "function") return;
+// ---------------------------------------------------------------- the first password
+// Bageo has no password yet: nothing works until one is set (no "Not now"). One
+// dialog for every request that waits for it; it resolves once the password is set
+// and this browser is signed in with it.
+let firstPwAsk = null;
+function askFirstPassword() {
+  if (firstPwAsk) return firstPwAsk;
+  const d = $("pwSetupDlg");
+  if (!d || typeof d.showModal !== "function") return Promise.resolve(false);
+  firstPwAsk = new Promise((resolve) => {
     applyI18n(d);
-    $("pwSetupInput").value = "";
-    $("pwSetupErr").hidden = true;
-    $("pwSetupSkip").onclick = async () => {
-      try { await fetch(apiBase + "/initial-password", jsonBody("POST", { skip: true })); } catch (_) {}
-      if (d.open) d.close();
+    const showErr = (text, focus) => {
+      $("pwSetupErr").textContent = text;
+      $("pwSetupErr").hidden = false;
+      if (focus) focus.focus();
     };
+    $("pwSetupInput").value = "";
+    $("pwSetupCode").value = setupCode;
+    // Opened from the Bageo icon the code came with the address: nothing to type.
+    $("pwSetupCodeField").hidden = !!setupCode;
+    $("pwSetupErr").hidden = true;
+    d.oncancel = (e) => e.preventDefault();
     $("pwSetupForm").onsubmit = async (e) => {
       e.preventDefault();
       const pw = $("pwSetupInput").value.trim();
-      if (pw.length < 8) {
-        $("pwSetupErr").textContent = t("pw_setup_short");
-        $("pwSetupErr").hidden = false;
-        $("pwSetupInput").focus();
-        return;
+      const code = $("pwSetupCode").value.trim();
+      // Counted in characters, like Bageo counts them (an emoji is one).
+      if ([...pw].length < 8) return showErr(t("pw_setup_short"), $("pwSetupInput"));
+      if (!code) {
+        $("pwSetupCodeField").hidden = false;
+        return showErr(t("pw_setup_code_need"), $("pwSetupCode"));
       }
       $("pwSetupErr").hidden = true;
       $("pwSetupSave").disabled = true;
       try {
-        const r = await fetch(apiBase + "/initial-password", jsonBody("POST", { password: pw }));
+        const r = await fetch(apiBase + "/initial-password", authInit(jsonBody("POST", { password: pw, setup_code: code })));
         if (r.ok) {
-          token = pw;
-          store.set("pca.token", pw);
+          await signIn(pw);
           if (d.open) d.close();
           toast(t("pw_setup_saved"));
-          loadSettings();
-        } else {
-          const errData = await r.json().catch(() => null);
-          // A code the page knows (password too short, too many tries) in its own words.
-          $("pwSetupErr").textContent = errData && errData.code
-            ? apiErrorText(errData, r.status)
-            : t("save_failed");
-          $("pwSetupErr").hidden = false;
+          firstPwAsk = null;
+          refreshSignOut();
+          resolve(true);
+          return;
         }
+        const errData = await r.json().catch(() => null);
+        if (errData && errData.code === "wrong_setup_code") {
+          setupCode = "";
+          $("pwSetupCode").value = "";
+          $("pwSetupCodeField").hidden = false;
+        }
+        // A code the page knows (password too short, wrong setup code) in its own words.
+        showErr(errData && errData.code ? apiErrorText(errData, r.status) : t("save_failed"),
+          errData && errData.code === "wrong_setup_code" ? $("pwSetupCode") : null);
       } catch (err) {
-        $("pwSetupErr").textContent = t("save_failed");
-        $("pwSetupErr").hidden = false;
+        showErr(t("save_failed"));
       } finally {
         $("pwSetupSave").disabled = false;
       }
     };
     d.showModal();
+    $("pwSetupInput").focus();
+  });
+  return firstPwAsk;
+}
+async function checkInitialPassword() {
+  if (embeddedApp()) return;
+  try {
+    const res = await fetch(apiBase + "/auth-status", { cache: "no-store", credentials: "same-origin" });
+    if (!res.ok) return;
+    const st = await res.json();
+    if (st && st.password_set === false) await askFirstPassword();
   } catch (_) {}
 }
 
@@ -9902,6 +10038,7 @@ window.__bageoHandleBack = function () {
   refreshCalls();
   loadSettings();
   checkInitialPassword();
+  refreshSignOut();
 })();
 </script>
 </body>

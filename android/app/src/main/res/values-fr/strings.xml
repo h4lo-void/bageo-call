@@ -92,6 +92,7 @@
     <string name="ip_err_code">Le code est incorrect ou a expiré. Obtenez-en un nouveau dans la console web.</string>
     <string name="ip_err_busy">Trop de codes incorrects. Attendez une minute, puis réessayez.</string>
     <string name="ip_err_wifi_off">Activez d\'abord « Connecter aussi les téléphones en Wi-Fi » dans la console web.</string>
+    <string name="ip_err_old_host">Mettez d\'abord à jour Bageo sur l\'ordinateur.</string>
     <string name="btn_allow">Autoriser</string>
     <string name="btn_set">Définir</string>
     <string name="btn_open_settings">Ouvrir les paramètres</string>
@@ -134,7 +135,7 @@
     <string name="section_connection">Connexion</string>
     <string name="agent_url_label">Adresse de l\'agent</string>
     <string name="connection_hint_usb">USB (par défaut, recommandé) : gardez ws://127.0.0.1:8765. Le programme du PC redirige automatiquement ce port via le câble USB avec adb reverse.</string>
-    <string name="connection_hint_wifi">Wi-Fi : saisissez l\'adresse affichée par le programme du PC, par exemple ws://192.0.2.10:8787/ws?token=… Le téléphone et le PC doivent être sur le même réseau.</string>
+    <string name="connection_hint_wifi">Wi-Fi : touchez « Connexion par adresse IP » et saisissez l\'adresse de Bageo et le code d\'association de la console web. Le téléphone et le PC doivent être sur le même réseau.</string>
     <string name="btn_save">Enregistrer</string>
     <string name="btn_reset_usb">Rétablir le réglage USB</string>
     <string name="btn_test">Tester la connexion</string>
@@ -150,6 +151,7 @@
     <string name="test_fail_host">adresse introuvable</string>
     <string name="test_fail_network">adresse injoignable. Le téléphone et l\'ordinateur sont-ils sur le même réseau ?</string>
     <string name="test_fail_auth">refusé : le jeton de l\'adresse manque ou est faux</string>
+    <string name="test_fail_plain_no_key">ce téléphone n\'est pas encore associé : il n\'utilisera pas d\'adresse ws:// non chiffrée. Touchez « Connexion par adresse IP » ou branchez une fois le téléphone à l\'ordinateur en USB</string>
     <string name="test_fail_tls">la connexion sécurisée (wss) a échoué</string>
     <string name="test_fail_rejected">quelque chose a répondu, mais ce n\'est pas Bageo ou la connexion a été refusée</string>
     <string name="test_fail_other">connexion impossible</string>

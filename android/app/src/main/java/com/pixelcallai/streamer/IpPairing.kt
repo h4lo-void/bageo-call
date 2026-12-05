@@ -3,19 +3,20 @@
 
 package com.pixelcallai.streamer
 
-import java.net.HttpURLConnection
+import com.pixelcallai.streamer.pairv2.Spake2
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocketFactory
 import org.json.JSONObject
 
 /**
  * Pairing by IP address, for a Bageo the phone cannot be plugged into (in Docker or on
  * another computer). The owner types Bageo's address and the 6-digit code the web
- * console made; [claim] trades the code for the pairing key (and the link key, see
- * [takeLinkKey]), and the phone then connects to
+ * console made; [claim] proves the code with SPAKE2 ([Spake2]) and gets the pairing key
+ * (and the link key, see [takeLinkKey]); the phone then connects to
  * `wss://<the address typed><path>?token=<key>&pin=<sha256>` (see [Prefs.setIpUrl]).
  *
  * The parsing rules are plain Kotlin (no Android classes) so they are easy to test;
@@ -24,7 +25,8 @@ import org.json.JSONObject
 object IpPairing {
     /** Bageo's port when none is typed. */
     const val DEFAULT_PORT = 8787
-    const val CLAIM_PATH = "/api/phone-pairing/claim"
+    const val START_PATH = "/api/phone-pairing/v2/start"
+    const val FINISH_PATH = "/api/phone-pairing/v2/finish"
     private const val CODE_DIGITS = 6
     private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*://")
     private val NAME = Regex("^[A-Za-z0-9.-]+$")
@@ -36,7 +38,7 @@ object IpPairing {
     }
 
     /** Why pairing failed, for the message shown. */
-    enum class Failure { UNREACHABLE, BAD_CODE, TOO_MANY, WIFI_OFF }
+    enum class Failure { UNREACHABLE, BAD_CODE, TOO_MANY, WIFI_OFF, OLD_HOST }
 
     sealed class Outcome {
         data class Paired(val wsUrl: String) : Outcome()
@@ -90,9 +92,9 @@ object IpPairing {
     fun normalizeCode(raw: String): String? =
         raw.filterNot { it.isWhitespace() || it == '-' }.takeIf { it.length == CODE_DIGITS && it.all { c -> c in '0'..'9' } }
 
-    fun claimUrl(address: Address): String = "http://${address.urlHost}:${address.port}$CLAIM_PATH"
+    fun startUrl(address: Address): String = "https://${address.urlHost}:${address.port}$START_PATH"
 
-    fun httpsClaimUrl(address: Address): String = "https://${address.urlHost}:${address.port}$CLAIM_PATH"
+    fun finishUrl(address: Address): String = "https://${address.urlHost}:${address.port}$FINISH_PATH"
 
     /**
      * Where the phone connects: the address typed, the path Bageo gave (`/ws` when it gave
@@ -131,48 +133,44 @@ object IpPairing {
         return if (pairedLinkKey.compareAndSet(pending, null)) pending.second else null
     }
 
-    /** What an error answer means: Bageo's `code`, else the HTTP status. */
-    fun failureFor(status: Int, code: String?): Failure = when {
+    /**
+     * What an error answer means: Bageo's `code`, else the HTTP status. No such page
+     * (404), or a page instead of JSON (403: an older Bageo's sign-in page), is a Bageo
+     * too old for this way of pairing.
+     */
+    fun failureFor(status: Int, code: String?, answeredJson: Boolean = true): Failure = when {
         code == "too_many_tries" || status == 429 -> Failure.TOO_MANY
         code == "phone_wifi_off" -> Failure.WIFI_OFF
-        code == "wrong_code" || code == "no_code" || code == "bad_request" -> Failure.BAD_CODE
+        code == "wrong_code" || code == "no_code" || code == "no_session" || code == "bad_request" -> Failure.BAD_CODE
+        status == 404 || (status == 403 && !answeredJson) -> Failure.OLD_HOST
         status == 403 -> Failure.BAD_CODE
         else -> Failure.UNREACHABLE
     }
 
+    /** One answer: the HTTP status and the JSON body (null when it is not JSON). */
+    private class Answer(val status: Int, val json: JSONObject?)
+
     /**
-     * Trade [code] for the pairing key at [address] over TLS (`https://`), binding both the
-     * request MAC and the server's response proof to the observed X.509 leaf certificate
-     * SHA-256 digest so passive sniffers and active LAN MITMs cannot steal the code or token.
-     * Blocks: not on the main thread.
+     * POST to [url] over TLS with [factory]. [body] runs once the TLS handshake is done
+     * (so the certificate is known) and gives the JSON to send; null stops.
      */
-    fun claim(address: Address, code: String): Outcome = try {
-        val observedPin = AtomicReference<String?>(null)
-        val sslCtx = TlsPinning.pairingHandshakeContext(observedPin)
-        val conn = URL(httpsClaimUrl(address)).openConnection() as HttpsURLConnection
+    private fun post(url: String, factory: SSLSocketFactory, body: () -> JSONObject?): Answer? {
+        val conn = URL(url).openConnection() as HttpsURLConnection
         try {
-            conn.sslSocketFactory = sslCtx.socketFactory
+            conn.sslSocketFactory = factory
+            // A LAN address has no name a CA vouches for: the certificate is what counts.
             conn.hostnameVerifier = HostnameVerifier { _, _ -> true }
             conn.requestMethod = "POST"
             conn.connectTimeout = 6_000
             conn.readTimeout = 10_000
             conn.instanceFollowRedirects = false
+            conn.useCaches = false
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Accept", "application/json")
-            // Complete the TLS handshake first so `code_mac` is bound to this exact peer cert.
             conn.connect()
-            val peerPin = observedPin.get()
-                ?: conn.serverCertificates.firstOrNull()?.encoded?.let { TlsPinning.sha256Hex(it) }
-                ?: return Outcome.Failed(Failure.UNREACHABLE)
-            val cnonce = TlsPinning.randomNonceHex()
-            val codeMac = TlsPinning.claimRequestMac(code, cnonce, peerPin)
-            val body = JSONObject()
-                .put("cnonce", cnonce)
-                .put("code_mac", codeMac)
-                .toString()
-                .toByteArray(Charsets.UTF_8)
-            conn.outputStream.use { it.write(body) }
+            val bytes = body()?.toString()?.toByteArray(Charsets.UTF_8) ?: return null
+            conn.outputStream.use { it.write(bytes) }
             val status = conn.responseCode
             val stream = if (status in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
@@ -181,27 +179,66 @@ object IpPairing {
             } catch (_: Exception) {
                 null
             }
-            val token = json?.optString("token").orEmpty()
-            val reportedPin = json?.optString("tls_pin").orEmpty()
-            val proof = json?.optString("proof").orEmpty()
-            if (status == 200 && json != null && json.optBoolean("ok") && token.isNotBlank()) {
-                val pinMatches = TlsPinning.constantTimeEquals(reportedPin, peerPin)
-                val proofOk = TlsPinning.verifyClaimProof(code, cnonce, peerPin, token, proof)
-                if (!pinMatches || !proofOk) {
-                    Outcome.Failed(Failure.BAD_CODE)
-                } else {
-                    val url = wsUrl(address, json.optString("path"), token, peerPin)
-                    // The link key came in the same pinned answer; [Prefs.setIpUrl] keeps it.
-                    rememberLinkKey(url, json.optString("link_key"))
-                    Outcome.Paired(url)
-                }
-            } else {
-                Outcome.Failed(failureFor(status, json?.optString("code")))
-            }
+            return Answer(status, json)
         } finally {
             conn.disconnect()
         }
+    }
+
+    /**
+     * Prove [code] to Bageo at [address] with SPAKE2 ([Spake2]) over TLS and get the
+     * pairing key. The start goes to whatever certificate answers; its SHA-256 is in the
+     * exchange (B's identity), so someone in between with another certificate learns
+     * nothing it could test codes with, and Bageo refuses the phone's confirmation. The
+     * finish goes only to that same certificate, and nothing is kept unless Bageo's
+     * confirmation (cB) is right. The phone then pins that certificate for `wss://`.
+     * Never the older way of pairing. Blocks: not on the main thread.
+     */
+    fun claim(address: Address, code: String): Outcome = try {
+        val observedPin = AtomicReference<String?>(null)
+        val firstContact = TlsPinning.pairingHandshakeContext(observedPin).socketFactory
+        var phone: Spake2.Phone? = null
+        var pin: String? = null
+        val started = post(startUrl(address), firstContact) {
+            val seen = observedPin.get()?.takeIf { TlsPinning.isValidPin(it) } ?: return@post null
+            pin = seen
+            val side = Spake2.start(code, seen)
+            phone = side
+            JSONObject().put("pA", Spake2.hex(side.share))
+        }
+        val side = phone
+        val seenPin = pin
+        val json = started?.json
+        when {
+            started == null || side == null || seenPin == null -> Outcome.Failed(Failure.UNREACHABLE)
+            started.status != 200 || json == null || !json.optBoolean("ok") ->
+                Outcome.Failed(failureFor(started.status, json?.optString("code"), json != null))
+            else -> finishClaim(address, side, seenPin, json)
+        }
     } catch (_: Exception) {
         Outcome.Failed(Failure.UNREACHABLE)
+    }
+
+    private fun finishClaim(address: Address, side: Spake2.Phone, pin: String, started: JSONObject): Outcome {
+        val session = started.optString("session")
+        val exchange = side.finish(Spake2.hexDecode(started.optString("pB")))
+        if (session.isBlank() || exchange == null) return Outcome.Failed(Failure.UNREACHABLE)
+        // Only the certificate the start saw: the one in the exchange.
+        val finished = post(finishUrl(address), TlsPinning.pinnedSocketFactory(pin)) {
+            JSONObject().put("session", session).put("cA", Spake2.hex(exchange.phoneConfirm()))
+        } ?: return Outcome.Failed(Failure.UNREACHABLE)
+        val json = finished.json
+        if (finished.status != 200 || json == null || !json.optBoolean("ok")) {
+            return Outcome.Failed(failureFor(finished.status, json?.optString("code"), json != null))
+        }
+        val token = json.optString("token")
+        // Bageo proves it knew the code too; nothing is kept before that.
+        if (!exchange.checkHost(Spake2.hexDecode(json.optString("cB"))) || token.isBlank()) {
+            return Outcome.Failed(Failure.BAD_CODE)
+        }
+        val url = wsUrl(address, json.optString("path"), token, pin)
+        // The link key came in the same pinned answer; [Prefs.setIpUrl] keeps it.
+        rememberLinkKey(url, json.optString("link_key"))
+        return Outcome.Paired(url)
     }
 }

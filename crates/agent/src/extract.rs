@@ -354,7 +354,7 @@ fn heuristic_intent_with(
     };
     let reply_contact = match reply_method.as_deref() {
         Some("phone") if !caller_id.trim().is_empty() => Some(caller_id.trim().to_string()),
-        Some("email") => extract_email_hint(transcript),
+        Some(REPLY_OTHER) => extract_email_hint(transcript),
         _ => None,
     };
     let datetime_hint = if spam {
@@ -588,10 +588,14 @@ fn infer_reply_method_keywords(text: &str) -> Option<String> {
         .iter()
         .any(|k| lower.contains(k))
     {
-        return Some("email".to_string());
+        return Some(REPLY_OTHER.to_string());
     }
     None
 }
+
+/// The reply method of a caller who wants an answer some way other than a
+/// call back (an e-mail): nothing is sent for it, the owner answers.
+const REPLY_OTHER: &str = "other";
 
 /// Pull an alternate phone or email from a short Whisper transcript.
 /// Returns `None` when nothing usable is found or the phone matches `caller_id`.
@@ -915,12 +919,6 @@ fn parse_intent_json(raw_text: &str, caller_id: &str) -> Result<ExtractedIntent>
                 reply_contact = None;
             }
         }
-    } else if reply_method.as_deref() == Some("email") {
-        if let Some(ref rc) = reply_contact {
-            if !rc.contains('@') {
-                reply_contact = None;
-            }
-        }
     }
     if reply_contact.is_none()
         && reply_method.as_deref() == Some("phone")
@@ -979,7 +977,9 @@ fn normalize_reply_method(v: Option<&Value>) -> Option<String> {
     let norm = s.to_ascii_lowercase();
     match norm.as_str() {
         "phone" | "tel" | "call" | "mobile" => Some("phone".to_string()),
-        "email" | "mail" => Some("email".to_string()),
+        // No e-mail goes to an address a caller gives: the owner replies
+        // themselves.
+        "email" | "mail" | "e-mail" => Some(REPLY_OTHER.to_string()),
         "none" | "no" | "null" => None,
         _ => Some(s),
     }
@@ -1192,7 +1192,32 @@ mod tests {
     fn heuristic_email_at() {
         let i = heuristic_intent("請寄到 foo@bar.com", "");
         assert_eq!(i.intent, "Message");
-        assert_eq!(i.reply_method.as_deref(), Some("email"));
+        // No e-mail is sent to an address a caller gives: the owner answers.
+        assert_eq!(i.reply_method.as_deref(), Some("other"));
+        assert_eq!(i.reply_contact.as_deref(), Some("foo@bar.com"));
+        for text in [
+            "请发邮件给我",
+            "メールで連絡ください",
+            "이메일로 보내 주세요",
+            "Please email me the details",
+            "Envíeme un correo",
+            "Напишите мне на почту",
+            "أرسل لي بريد إلكتروني",
+            "मुझे ईमेल भेजें",
+            "ส่งอีเมลมาได้ไหม",
+        ] {
+            let i = heuristic_intent(text, "+15555550100");
+            assert_eq!(i.reply_method.as_deref(), Some("other"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_model_asked_email_reply_sends_nothing() {
+        for method in ["email", "EMAIL", " mail ", "e-mail"] {
+            let raw = json!({"intent": "Message", "summary": "s", "reply_method": method, "reply_contact": "x@example.com"}).to_string();
+            let i = parse_intent_json(&raw, "+886912345678").unwrap();
+            assert_eq!(i.reply_method.as_deref(), Some("other"), "{method}");
+        }
     }
 
     #[test]

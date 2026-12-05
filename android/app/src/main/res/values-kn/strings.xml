@@ -35,7 +35,7 @@
     <string name="confirm_normal_body">ಕರೆಗಳು ರಿಂಗ್ ಆಗುತ್ತವೆ ಮತ್ತು ನೀವೇ ಸ್ವೀಕರಿಸುತ್ತೀರಿ. ಈ ಫೋನ್‌ನಲ್ಲಿ AI ಇನ್ನು ಮುಂದೆ ಕರೆಗಳನ್ನು ಸ್ವೀಕರಿಸುವುದಿಲ್ಲ.</string>
     <string name="confirm_normal_title">ಸಾಮಾನ್ಯ ಫೋನ್ ಆಗಿ ಬಳಸಬೇಕೇ?</string>
     <string name="connection_hint_usb">USB (ಡೀಫಾಲ್ಟ್, ಶಿಫಾರಸು ಮಾಡಲಾಗಿದೆ): ws://127.0.0.1:8765 ಇರಲಿ. ಕಂಪ್ಯೂಟರ್ ಪ್ರೋಗ್ರಾಂ USB ಕೇಬಲ್ ಮೂಲಕ adb reverse ಜೊತೆ ಈ ಪೋರ್ಟ್ ಅನ್ನು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಫಾರ್ವರ್ಡ್ ಮಾಡುತ್ತದೆ.</string>
-    <string name="connection_hint_wifi">Wi-Fi: ಕಂಪ್ಯೂಟರ್ ಪ್ರೋಗ್ರಾಂ ತೋರಿಸುವ ವಿಳಾಸ ಹಾಕಿ, ಉದಾ. ws://192.0.2.10:8787/ws?token=… ಫೋನ್ ಮತ್ತು ಕಂಪ್ಯೂಟರ್ ಒಂದೇ ನೆಟ್‌ವರ್ಕ್‌ನಲ್ಲಿರಬೇಕು.</string>
+    <string name="connection_hint_wifi">Wi-Fi: “IP ವಿಳಾಸದಿಂದ ಸಂಪರ್ಕಿಸಿ” ಟ್ಯಾಪ್ ಮಾಡಿ, Bageo ವಿಳಾಸ ಮತ್ತು ವೆಬ್ ಕನ್ಸೋಲ್‌ನ ಪೇರಿಂಗ್ ಕೋಡ್ ಹಾಕಿ. ಫೋನ್ ಮತ್ತು ಕಂಪ್ಯೂಟರ್ ಒಂದೇ ನೆಟ್‌ವರ್ಕ್‌ನಲ್ಲಿರಬೇಕು.</string>
     <string name="fit_adjusted">ಕರೆ ಧ್ವನಿಯನ್ನು ತಾನಾಗಿಯೇ ಹೊಂದಿಸಲಾಗಿದೆ</string>
     <string name="fit_noted">ಗಮನಿಸಲಾಗಿದೆ: ಈ ಫೋನ್‌ನ ಕರೆ ಧ್ವನಿಯಲ್ಲಿ ಸಮಸ್ಯೆ ಇದೆ</string>
     <string name="fit_problem">ಕರೆ ಧ್ವನಿಯಲ್ಲಿ ಸಮಸ್ಯೆ ಇದೆ ಮತ್ತು ಎಲ್ಲಾ ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ಪ್ರಯತ್ನಿಸಲಾಗಿದೆ. ಮಾರ್ಗದರ್ಶಿಯಲ್ಲಿ “ಹೊಸ ಫೋನ್‌ನಲ್ಲಿ ಮೊದಲ ಬಳಕೆ” ನೋಡಿ.</string>
@@ -61,6 +61,7 @@
     <string name="ip_err_code_format">ಪೇರಿಂಗ್ ಕೋಡ್ 6 ಅಂಕಿಗಳಾಗಿರುತ್ತದೆ.</string>
     <string name="ip_err_unreachable">ಈ ವಿಳಾಸ ತಲುಪಲು ಸಾಧ್ಯವಿಲ್ಲ. ಫೋನ್ ಮತ್ತು Bageo ಒಂದೇ ನೆಟ್‌ವರ್ಕ್‌ನಲ್ಲಿವೆಯೇ ಎಂದು ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ.</string>
     <string name="ip_err_wifi_off">ನಿಯಂತ್ರಣ ಫಲಕದಲ್ಲಿ ಮೊದಲು “ಫೋನ್‌ಗಳು Wi-Fi ಮೂಲಕವೂ ಸಂಪರ್ಕಿಸಬಹುದು” ಆನ್ ಮಾಡಿ.</string>
+    <string name="ip_err_old_host">ಮೊದಲು ಕಂಪ್ಯೂಟರ್‌ನಲ್ಲಿ Bageo ಅಪ್‌ಡೇಟ್ ಮಾಡಿ.</string>
     <string name="mode_err_busy">ಹಿಂದಿನ ಬದಲಾವಣೆ ಇನ್ನೂ ಪೂರ್ಣಗೊಂಡಿಲ್ಲ.</string>
     <string name="mode_err_dialer">ಡೀಫಾಲ್ಟ್ ಫೋನ್ ಆಪ್ ಬದಲಾಯಿಸಲಾಗಲಿಲ್ಲ.</string>
     <string name="mode_err_dnd">ಅಡಚಣೆ ಮಾಡಬೇಡಿ ಬದಲಾಯಿಸಲಾಗಲಿಲ್ಲ.</string>
@@ -142,6 +143,7 @@
     <string name="steps_header">ಸೆಟಪ್ ಹಂತಗಳು (%2$d ರಲ್ಲಿ %1$d ಪೂರ್ಣ)</string>
     <string name="test_details">ವಿವರಗಳು</string>
     <string name="test_fail_auth">ತಿರಸ್ಕರಿಸಲಾಗಿದೆ: ವಿಳಾಸದಲ್ಲಿ Token ಇಲ್ಲ ಅಥವಾ ತಪ್ಪಾಗಿದೆ</string>
+    <string name="test_fail_plain_no_key">ಈ ಫೋನ್ ಇನ್ನೂ ಪೇರ್ ಆಗಿಲ್ಲ, ಹಾಗಾಗಿ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡದ ws:// ವಿಳಾಸ ಬಳಸುವುದಿಲ್ಲ. “IP ವಿಳಾಸದಿಂದ ಸಂಪರ್ಕಿಸಿ” ಟ್ಯಾಪ್ ಮಾಡಿ ಅಥವಾ ಫೋನನ್ನು ಒಮ್ಮೆ USB ಮೂಲಕ ಕಂಪ್ಯೂಟರ್‌ಗೆ ಜೋಡಿಸಿ</string>
     <string name="test_fail_host">ಈ ವಿಳಾಸ ಕಂಡುಬಂದಿಲ್ಲ</string>
     <string name="test_fail_network">ಈ ವಿಳಾಸ ತಲುಪಲು ಸಾಧ್ಯವಿಲ್ಲ. ಫೋನ್ ಮತ್ತು ಕಂಪ್ಯೂಟರ್ ಒಂದೇ ನೆಟ್‌ವರ್ಕ್‌ನಲ್ಲಿವೆಯೇ?</string>
     <string name="test_fail_other">ಸಂಪರ್ಕಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ</string>

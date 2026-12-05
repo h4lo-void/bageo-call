@@ -35,7 +35,7 @@
     <string name="confirm_normal_body">Anrop vil ringe og du svarer på dem selv. AI-en vil ikke lenger svare på anrop på denne telefonen.</string>
     <string name="confirm_normal_title">Bruke som vanlig telefon?</string>
     <string name="connection_hint_usb">USB (standard, anbefalt): behold ws://127.0.0.1:8765. PC-programmet videresender denne porten over USB-kabelen med adb reverse automatisk.</string>
-    <string name="connection_hint_wifi">Wi-Fi: skriv inn adressen fra PC-programmet, f.eks. ws://192.0.2.10:8787/ws?token=… Telefonen og PC-en må være på samme nettverk.</string>
+    <string name="connection_hint_wifi">Wi-Fi: trykk på «Koble til med IP-adresse» og skriv inn adressen til Bageo og paringskoden fra nettkonsollen. Telefonen og PC-en må være på samme nettverk.</string>
     <string name="fit_adjusted">Samtalelyden ble justert automatisk</string>
     <string name="fit_noted">Notert: samtalelyden på denne telefonen har et problem</string>
     <string name="fit_problem">Samtalelyden har et problem, og alle innstillinger er prøvd. Se «Første gangs bruk på en ny telefon» i veiledningen.</string>
@@ -61,6 +61,7 @@
     <string name="ip_err_code_format">Paringskoden er på 6 sifre.</string>
     <string name="ip_err_unreachable">Kan ikke nå denne adressen. Sjekk at telefonen og Bageo er på samme nettverk.</string>
     <string name="ip_err_wifi_off">I nettkonsollen må du først slå på «Telefoner kan også koble til over Wi-Fi».</string>
+    <string name="ip_err_old_host">Oppdater Bageo på datamaskinen først.</string>
     <string name="mode_err_busy">Det forrige byttet er ikke ferdig ennå.</string>
     <string name="mode_err_dialer">Standard telefonapp kunne ikke endres.</string>
     <string name="mode_err_dnd">Ikke forstyrr kunne ikke endres.</string>
@@ -142,6 +143,7 @@
     <string name="steps_header">Oppsettstrinn (%1$d av %2$d utført)</string>
     <string name="test_details">Detaljer</string>
     <string name="test_fail_auth">avvist: Token i adressen mangler eller er feil</string>
+    <string name="test_fail_plain_no_key">denne telefonen er ikke paret ennå, så den bruker ikke en ukryptert ws://-adresse. Trykk på «Koble til med IP-adresse» eller koble telefonen til datamaskinen med USB én gang</string>
     <string name="test_fail_host">denne adressen ble ikke funnet</string>
     <string name="test_fail_network">denne adressen kan ikke nås. Er telefonen og datamaskinen på samme nettverk?</string>
     <string name="test_fail_other">kunne ikke koble til</string>

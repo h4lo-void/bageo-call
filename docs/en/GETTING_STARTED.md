@@ -63,9 +63,12 @@ database and no other service to install.
    system tray (Windows) or the menu bar (macOS), and Bageo runs in the
    background with it. Bageo stops only when you choose "Quit Bageo" from the
    icon's menu.
-4. The first time, your browser opens the web console. It offers to set a
-   console password; set one to open the console on your phone or another
-   computer. Later, click the icon to open the console, or go to
+4. The first time (on Windows, from the installer's last page), the Bageo
+   icon's window asks you to set a console password: Bageo works only once
+   it has one, and the icon remembers it. (Started
+   another way, the console asks instead, for the password and a setup code
+   that is in `console-setup-code.txt` in Bageo's data folder; the log names
+   the file.) Later, click the icon to open the console, or go to
    <http://bageo.local/> (on this computer <http://localhost:8787/> works too).
    The first time, Windows asks whether to allow Bageo on the network: choose
    *Private networks*. Bageo never downloads anything in the background: the
@@ -87,7 +90,15 @@ work in the terminal: it offers the `adb` download, opens the web console and
 puts a **Bageo Console** shortcut on the desktop (to skip the shortcut, start
 with `-NoShortcut` on Windows or `--no-shortcut`, or set
 `BAGEO_NO_SHORTCUT=1` in `.env`). Leave that terminal open: closing it stops
-Bageo.
+Bageo. The first time, the console asks for the first password and a setup
+code; the terminal names the file the code is in (a line that starts with
+`no console password yet`).
+
+**Upgrading from an older Bageo:** the first time you open the console after
+the upgrade, you have to set a console password. If you open it from another
+device, set it first on the computer Bageo is installed on. The
+[SMS forwarder](../../tools/sms_forward/README.md) then needs that password in
+`AGENT_TOKEN`; without it, forwarding stops.
 
 ### From source
 
@@ -130,8 +141,9 @@ the phone's connection).
   open. The host port can be another number (for example `9000:8787`): then
   type the address with that port (`192.168.1.20:9000`). The phone and the
   Docker host must be on the same network. More in
-  [Phone setup → Wi-Fi](PHONE.md#wi-fi). Connecting to
-  `ws://<host>:8787/ws?token=<DEVICE_TOKEN>` by hand still works too.
+  [Phone setup → Wi-Fi](PHONE.md#wi-fi). Pairing with a code keeps the
+  connection encrypted; typing `ws://…?token=<DEVICE_TOKEN>` by hand is
+  refused (see `PHONE_WIFI_ALLOW_PLAIN` in [Settings](SETTINGS.md) and its risk).
 - Set `PUBLIC_URL` in `.env` (for example `http://192.168.1.20:8787`) so the
   links in notifications open. `bageo.local` does not work inside a container.
 - The comments in `docker-compose.yml` cover the time zone.
@@ -367,6 +379,14 @@ reached or no phone is connected.
 Click the icon to see the console address and your phones, and to open the
 console. Right-click it and choose "Quit Bageo" to stop Bageo and remove the
 icon.
+
+Until the console has a password, the icon's window asks you to set one and
+keeps it (for a Bageo on this computer). Set elsewhere, enter the same password
+under the icon's "Settings" so it can show your phones. The icon sends the
+password only to this computer or to an address you typed or saved under
+"Settings", not to one it found on the network and you accepted with
+"Connect". An older Bageo without sign-ins gets the password with every
+request only after you say so in the window.
 
 Under "Settings" you can type the address, enter the console password, turn on
 "Start when I log in", and choose which small notifications to see: when a call
