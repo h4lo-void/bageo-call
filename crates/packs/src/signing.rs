@@ -15,11 +15,29 @@
 //!   optionally followed by one newline; at most [MAX_SIG_BYTES] are read.
 //! - A signing key is its 32-byte Ed25519 seed as 64 lowercase hex
 //!   characters; a public key is 64 lowercase hex characters too.
+//!
+//! Stamped signatures (`<index>.sig2`, [verify_index_v2]) also sign a
+//! [Stamp]: the release number (the tag's YYYYMMDDNN), when the index was
+//! signed and when it expires. Bageo uses an index only with a stamped
+//! signature, before it expires ([check_stamp]) and when its number is not
+//! lower than the highest one it has seen for that index. The plain `.sig` is
+//! still published for Bageo versions that read only it.
+//!
+//! A release may also carry a key list ([KEYS_FILE]) signed with both
+//! offline backup keys ([KEY_LIST_SIGNERS]), never with an index key: it
+//! names keys that are no longer trusted (index or backup keys) and the index
+//! keys that replace them ([KeyStatement], [trusted_keys],
+//! [usable_backup_keys]). Its signature has its own label, so an index signature
+//! can never pass for one, nor the other way round.
 
 use std::fmt::{self, Write as _};
+use std::path::Path;
 
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519};
+use serde::{Deserialize, Serialize};
+
+use crate::{rule, Issue};
 
 /// Appended to an index's file name to name its signature file.
 pub const SIG_SUFFIX: &str = ".sig";
@@ -47,6 +65,14 @@ pub enum SigError {
     Mismatch,
     /// The signing key could not be used.
     BadKey,
+    /// The stamp's release number or times cannot be used.
+    BadStamp,
+    /// The index is past its expiry.
+    Expired,
+    /// The index's release number is lower than one already seen.
+    Older,
+    /// The key list is not a well-formed key list.
+    BadStatement,
 }
 
 impl fmt::Display for SigError {
@@ -57,6 +83,10 @@ impl fmt::Display for SigError {
             SigError::Malformed => "the signature file is not a signature",
             SigError::Mismatch => "the signature does not match",
             SigError::BadKey => "the signing key cannot be used",
+            SigError::BadStamp => "the release number or dates of the signature cannot be used",
+            SigError::Expired => "the index has expired",
+            SigError::Older => "the index is older than one already used",
+            SigError::BadStatement => "the key list is not a key list",
         })
     }
 }
@@ -125,6 +155,11 @@ pub const fn public_key(hex: &str) -> PublicKey {
     out
 }
 
+/// A public key read from a file: 64 lowercase hex characters, else None.
+pub fn parse_public_key(hex: &str) -> Option<PublicKey> {
+    decode_hex::<32>(hex.as_bytes())
+}
+
 /// The signature in a `.sig` file: 128 lowercase hex characters and at most
 /// one newline after them.
 pub fn parse_signature(file: &[u8]) -> Option<[u8; 64]> {
@@ -184,4 +219,408 @@ pub fn verify_index(index_name: &str, index: &[u8], sig_file: &[u8], keys: &[Pub
     } else {
         Err(SigError::Mismatch)
     }
+}
+
+// ---- stamped signatures ----
+
+/// Appended to an index's file name to name its stamped signature file.
+pub const SIG2_SUFFIX: &str = ".sig2";
+/// A stamped signature file larger than this is refused unread.
+pub const MAX_SIG2_BYTES: u64 = 512;
+/// The first line of every stamped message.
+const LABEL2: &[u8] = b"bageo-packs-index-v2\n";
+/// The longest an index may stay valid after it is signed.
+pub const MAX_VALID_DAYS: u32 = 366;
+/// How long `packs sign-index` makes an index valid unless told otherwise.
+pub const DEFAULT_VALID_DAYS: u32 = 90;
+const DAY: i64 = 86_400;
+
+/// What a stamped signature signs besides the index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    /// The release number, YYYYMMDDNN (the release tag's).
+    pub seq: u64,
+    /// When it was signed, in seconds since 1970-01-01 UTC.
+    pub issued: i64,
+    /// From this moment on (seconds since 1970-01-01 UTC) it is refused.
+    pub expires: i64,
+}
+
+impl Stamp {
+    /// The stamp of release `seq` signed at `issued`, valid for `valid_days`
+    /// (1 to [MAX_VALID_DAYS]).
+    pub fn new(seq: u64, issued: i64, valid_days: u32) -> Result<Stamp, SigError> {
+        if !(1..=MAX_VALID_DAYS).contains(&valid_days) {
+            return Err(SigError::BadStamp);
+        }
+        let s = Stamp { seq, issued, expires: issued.saturating_add(i64::from(valid_days) * DAY) };
+        if s.sound() {
+            Ok(s)
+        } else {
+            Err(SigError::BadStamp)
+        }
+    }
+
+    /// A release number of the YYYYMMDDNN shape with a real date, a signing
+    /// time after 1970, and an expiry after it at most [MAX_VALID_DAYS] later.
+    pub fn sound(&self) -> bool {
+        seq_shape(self.seq) && self.issued > 0 && self.expires > self.issued && self.expires - self.issued <= i64::from(MAX_VALID_DAYS) * DAY
+    }
+}
+
+/// Ten digits starting with a real date.
+fn seq_shape(v: u64) -> bool {
+    (1_000_000_000..10_000_000_000).contains(&v) && crate::util::valid_date((v / 1_000_000) as i64, (v / 10_000 % 100) as u32, (v / 100 % 100) as u32)
+}
+
+/// Whether an index stamped so may be used at `now` (seconds since 1970) by
+/// a Bageo whose highest release number seen for that index is `seen`: a
+/// number later than tomorrow is [SigError::BadStamp] (one taken in would
+/// make every later release look older), a lower one [SigError::Older], and
+/// an index past its expiry [SigError::Expired].
+pub fn check_stamp(stamp: &Stamp, now: i64, seen: u64) -> Result<(), SigError> {
+    if !stamp.sound() || crate::util::data_version(stamp.seq, now.div_euclid(DAY)).is_err() {
+        return Err(SigError::BadStamp);
+    }
+    if stamp.seq < seen {
+        return Err(SigError::Older);
+    }
+    if now >= stamp.expires {
+        return Err(SigError::Expired);
+    }
+    Ok(())
+}
+
+/// The bytes a stamped signature covers: its label, the index's file name,
+/// the stamp, one field a line, and the index exactly as published.
+pub fn signed_message_v2(index_name: &str, stamp: &Stamp, index: &[u8]) -> Vec<u8> {
+    let head = format!("{index_name}\nseq {}\nissued {}\nexpires {}\n", stamp.seq, stamp.issued, stamp.expires);
+    let mut m = Vec::with_capacity(LABEL2.len() + head.len() + index.len());
+    m.extend_from_slice(LABEL2);
+    m.extend_from_slice(head.as_bytes());
+    m.extend_from_slice(index);
+    m
+}
+
+/// A `.sig2` file: one line of JSON.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sig2File {
+    seq: u64,
+    issued: i64,
+    expires: i64,
+    sig: String,
+}
+
+/// The stamp and the signature in a `.sig2` file (unchecked).
+pub fn parse_stamped(file: &[u8]) -> Option<(Stamp, [u8; 64])> {
+    let f: Sig2File = serde_json::from_slice(file).ok()?;
+    let sig = decode_hex::<64>(f.sig.as_bytes())?;
+    Some((Stamp { seq: f.seq, issued: f.issued, expires: f.expires }, sig))
+}
+
+/// The `.sig2` file for the index `index_name` holding `index`, stamped so.
+pub fn sign_index_v2(seed: &Seed, index_name: &str, index: &[u8], stamp: &Stamp) -> Result<String, SigError> {
+    if !plain_name(index_name) {
+        return Err(SigError::BadName);
+    }
+    if !stamp.sound() {
+        return Err(SigError::BadStamp);
+    }
+    let sig = key_pair(seed)?.sign(&signed_message_v2(index_name, stamp, index));
+    let file = Sig2File { seq: stamp.seq, issued: stamp.issued, expires: stamp.expires, sig: to_hex(sig.as_ref()) };
+    serde_json::to_string(&file).map(|s| format!("{s}\n")).map_err(|_| SigError::Malformed)
+}
+
+/// Checks the `.sig2` file `sig_file` of the index `index_name` holding
+/// `index` against `keys` (any one of them may have made it) and returns its
+/// stamp, which the caller still holds to [check_stamp].
+pub fn verify_index_v2(index_name: &str, index: &[u8], sig_file: &[u8], keys: &[PublicKey]) -> Result<Stamp, SigError> {
+    if keys.is_empty() {
+        return Err(SigError::NoKey);
+    }
+    if !plain_name(index_name) {
+        return Err(SigError::BadName);
+    }
+    if sig_file.len() as u64 > MAX_SIG2_BYTES {
+        return Err(SigError::Malformed);
+    }
+    let (stamp, sig) = parse_stamped(sig_file).ok_or(SigError::Malformed)?;
+    let msg = signed_message_v2(index_name, &stamp, index);
+    if !keys.iter().any(|k| UnparsedPublicKey::new(&ED25519, k).verify(&msg, &sig).is_ok()) {
+        return Err(SigError::Mismatch);
+    }
+    if !stamp.sound() {
+        return Err(SigError::BadStamp);
+    }
+    Ok(stamp)
+}
+
+// ---- the key list ----
+
+/// The key list's file name in a release and in the bageo-packs `keys/`
+/// folder; its signatures are in `<name>.sig` ([parse_key_signatures]).
+pub const KEYS_FILE: &str = "bageo-keys.json";
+/// A key list larger than this is refused unread.
+pub const MAX_KEYS_BYTES: u64 = 4096;
+/// The format of [KEYS_FILE] this build reads and writes.
+pub const KEYS_FORMAT: u64 = 1;
+/// New index keys one list may name.
+pub const MAX_ADDED_KEYS: usize = 2;
+/// Revoked keys one list may name.
+pub const MAX_REVOKED_KEYS: usize = 16;
+/// The first line of every signed key list.
+const KEYS_LABEL: &[u8] = b"bageo-packs-keys-v1\n";
+
+/// A key list: from release `seq` on, the keys in `revoked` (index or backup
+/// keys) are no longer trusted and the index keys in `keys` are trusted
+/// besides the built-in ones.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KeyStatement {
+    pub seq: u64,
+    pub keys: Vec<PublicKey>,
+    pub revoked: Vec<PublicKey>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStatement {
+    format: u64,
+    seq: u64,
+    #[serde(default)]
+    keys: Vec<String>,
+    #[serde(default)]
+    revoked: Vec<String>,
+}
+
+/// Reads a key list: `{"format": 1, "seq": YYYYMMDDNN, "keys": [..], "revoked": [..]}`,
+/// public keys as 64 lowercase hex characters, at most [MAX_ADDED_KEYS] and
+/// [MAX_REVOKED_KEYS], none twice, none both trusted and revoked.
+pub fn parse_key_statement(body: &[u8]) -> Result<KeyStatement, String> {
+    if body.len() as u64 > MAX_KEYS_BYTES {
+        return Err(format!("larger than {MAX_KEYS_BYTES} bytes"));
+    }
+    let raw: RawStatement = serde_json::from_slice(body).map_err(|e| e.to_string())?;
+    if raw.format != KEYS_FORMAT {
+        return Err(format!("format {} (this build reads {KEYS_FORMAT})", raw.format));
+    }
+    if !seq_shape(raw.seq) {
+        return Err(format!("seq {} is not YYYYMMDDNN", raw.seq));
+    }
+    if raw.keys.len() > MAX_ADDED_KEYS || raw.revoked.len() > MAX_REVOKED_KEYS {
+        return Err(format!("at most {MAX_ADDED_KEYS} keys and {MAX_REVOKED_KEYS} revoked keys"));
+    }
+    if raw.keys.is_empty() && raw.revoked.is_empty() {
+        return Err("names no key".into());
+    }
+    let read = |list: &[String]| -> Result<Vec<PublicKey>, String> {
+        let mut out: Vec<PublicKey> = Vec::new();
+        for k in list {
+            let key = parse_public_key(k).ok_or_else(|| format!("{k:?} is not a public key (64 lowercase hex characters)"))?;
+            if out.contains(&key) {
+                return Err(format!("{k} is listed twice"));
+            }
+            out.push(key);
+        }
+        Ok(out)
+    };
+    let (keys, revoked) = (read(&raw.keys)?, read(&raw.revoked)?);
+    if let Some(k) = keys.iter().find(|k| revoked.contains(k)) {
+        return Err(format!("{} is both trusted and revoked", to_hex(k)));
+    }
+    Ok(KeyStatement { seq: raw.seq, keys, revoked })
+}
+
+/// The key list as JSON text (keys in lowercase hex).
+pub fn key_statement_json(st: &KeyStatement) -> String {
+    let hex = |l: &[PublicKey]| l.iter().map(|k| to_hex(k)).collect::<Vec<_>>();
+    let raw = RawStatement { format: KEYS_FORMAT, seq: st.seq, keys: hex(&st.keys), revoked: hex(&st.revoked) };
+    serde_json::to_string_pretty(&raw).map(|s| format!("{s}\n")).unwrap_or_default()
+}
+
+/// The bytes a key list's signature covers: its label and the file as published.
+pub fn signed_keys_message(body: &[u8]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(KEYS_LABEL.len() + body.len());
+    m.extend_from_slice(KEYS_LABEL);
+    m.extend_from_slice(body);
+    m
+}
+
+/// How many different backup keys must sign a key list: both of the two, so
+/// one backup key on its own can neither trust a key nor revoke one.
+pub const KEY_LIST_SIGNERS: usize = 2;
+/// Signatures one key list's `.sig` may hold.
+const MAX_KEY_LIST_SIGS: usize = 4;
+/// A key list's `.sig` larger than this is refused unread.
+pub const MAX_KEYS_SIG_BYTES: u64 = 1024;
+
+/// The signatures in a key list's `.sig`: one line per backup key,
+/// `<public key> <signature>` (64 and 128 lowercase hex characters), each
+/// key once, at most four lines.
+pub fn parse_key_signatures(file: &[u8]) -> Option<Vec<(PublicKey, [u8; 64])>> {
+    if file.len() as u64 > MAX_KEYS_SIG_BYTES {
+        return None;
+    }
+    let text = std::str::from_utf8(file).ok()?;
+    let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(text).split('\n').collect();
+    if lines.is_empty() || lines.len() > MAX_KEY_LIST_SIGS {
+        return None;
+    }
+    let mut out: Vec<(PublicKey, [u8; 64])> = Vec::new();
+    for line in lines {
+        let (k, s) = line.split_once(' ')?;
+        let (k, s) = (parse_public_key(k)?, decode_hex::<64>(s.as_bytes())?);
+        if out.iter().any(|(o, _)| *o == k) {
+            return None;
+        }
+        out.push((k, s));
+    }
+    Some(out)
+}
+
+fn key_signatures_text(sigs: &[(PublicKey, [u8; 64])]) -> String {
+    sigs.iter().map(|(k, s)| format!("{} {}\n", to_hex(k), to_hex(s))).collect()
+}
+
+/// The key list's `.sig` with this backup key's signature added to the ones
+/// in `existing` (the file another backup key already wrote, if any). Every
+/// signature already there must be of this very list; one by this key is
+/// replaced. A list that does not read is not signed.
+pub fn add_key_signature(existing: Option<&[u8]>, seed: &Seed, body: &[u8]) -> Result<String, SigError> {
+    parse_key_statement(body).map_err(|_| SigError::BadStatement)?;
+    let msg = signed_keys_message(body);
+    let mut sigs = match existing {
+        Some(f) => parse_key_signatures(f).ok_or(SigError::Malformed)?,
+        None => Vec::new(),
+    };
+    if sigs.iter().any(|(k, s)| UnparsedPublicKey::new(&ED25519, k).verify(&msg, s).is_err()) {
+        return Err(SigError::Mismatch);
+    }
+    let pair = key_pair(seed)?;
+    let mut public = [0u8; 32];
+    public.copy_from_slice(pair.public_key().as_ref());
+    let mut sig = [0u8; 64];
+    sig.copy_from_slice(pair.sign(&msg).as_ref());
+    sigs.retain(|(k, _)| *k != public);
+    if sigs.len() >= MAX_KEY_LIST_SIGS {
+        return Err(SigError::Malformed);
+    }
+    sigs.push((public, sig));
+    Ok(key_signatures_text(&sigs))
+}
+
+/// The `.sig` file of the key list `body` holding this backup key's
+/// signature alone.
+pub fn sign_key_statement(seed: &Seed, body: &[u8]) -> Result<String, SigError> {
+    add_key_signature(None, seed, body)
+}
+
+/// Checks the key list `body` and its `.sig` file against the backup keys
+/// `backup` and returns the list: [KEY_LIST_SIGNERS] different keys of
+/// `backup` must have signed it (signatures by other keys count for nothing).
+pub fn verify_key_statement(body: &[u8], sig_file: &[u8], backup: &[PublicKey]) -> Result<KeyStatement, SigError> {
+    if backup.len() < KEY_LIST_SIGNERS {
+        return Err(SigError::NoKey);
+    }
+    if body.len() as u64 > MAX_KEYS_BYTES {
+        return Err(SigError::Malformed);
+    }
+    let sigs = parse_key_signatures(sig_file).ok_or(SigError::Malformed)?;
+    let msg = signed_keys_message(body);
+    let signed = sigs.iter().filter(|(k, s)| backup.contains(k) && UnparsedPublicKey::new(&ED25519, k).verify(&msg, s).is_ok()).count();
+    if signed < KEY_LIST_SIGNERS {
+        return Err(SigError::Mismatch);
+    }
+    parse_key_statement(body).map_err(|_| SigError::BadStatement)
+}
+
+/// The backup keys a key list may be signed with: the program's, less the
+/// ones the program or the kept list revoke.
+pub fn usable_backup_keys(builtin: &[PublicKey], statement: Option<&KeyStatement>, revoked: &[PublicKey]) -> Vec<PublicKey> {
+    builtin.iter().filter(|k| !revoked.contains(*k) && !statement.is_some_and(|s| s.revoked.contains(*k))).copied().collect()
+}
+
+/// The list to keep after `new` arrives where `kept` was kept: None when
+/// `new` is not newer. Revocations add up: a later list cannot trust a key
+/// again once one revoked it.
+pub fn merge_statements(kept: Option<&KeyStatement>, new: KeyStatement) -> Option<KeyStatement> {
+    if kept.is_some_and(|k| new.seq <= k.seq) {
+        return None;
+    }
+    let mut revoked = kept.map(|k| k.revoked.clone()).unwrap_or_default();
+    for r in new.revoked {
+        if !revoked.contains(&r) {
+            revoked.push(r);
+        }
+    }
+    let keys = new.keys.into_iter().filter(|k| !revoked.contains(k)).collect();
+    Some(KeyStatement { seq: new.seq, keys, revoked })
+}
+
+/// The index keys to check with: the built-in ones and those the key list
+/// adds, less the ones the program or the list revokes.
+pub fn trusted_keys(builtin: &[PublicKey], statement: Option<&KeyStatement>, revoked: &[PublicKey]) -> Vec<PublicKey> {
+    let added = statement.map(|s| s.keys.as_slice()).unwrap_or_default();
+    let mut out: Vec<PublicKey> = Vec::new();
+    for k in builtin.iter().chain(added) {
+        let gone = revoked.contains(k) || statement.is_some_and(|s| s.revoked.contains(k));
+        if !gone && !out.contains(k) {
+            out.push(*k);
+        }
+    }
+    out
+}
+
+/// The bageo-packs `keys/` folder, when there is one: only [KEYS_FILE] and
+/// its `.sig`, both or neither, the list well formed and signed by
+/// [KEY_LIST_SIGNERS] different keys, each signature good for the list as
+/// it is. Whether those are Bageo's backup keys is for Bageo to check.
+pub fn check_key_files(dir: &Path) -> Vec<Issue> {
+    let keys = dir.join("keys");
+    let Ok(rd) = std::fs::read_dir(&keys) else { return Vec::new() };
+    let sig_name = format!("{KEYS_FILE}{SIG_SUFFIX}");
+    let mut issues = Vec::new();
+    let mut names: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    for n in &names {
+        if n != KEYS_FILE && n != &sig_name {
+            issues.push(Issue::new(&format!("keys/{n}"), "", rule::KEYS, format!("only {KEYS_FILE} and {sig_name} belong in keys/")));
+        }
+    }
+    let (has_list, has_sig) = (names.iter().any(|n| n == KEYS_FILE), names.iter().any(|n| n == &sig_name));
+    if has_list != has_sig {
+        issues.push(Issue::new("keys", "", rule::KEYS, format!("{KEYS_FILE} and {sig_name} come together")));
+    }
+    let mut body = None;
+    if has_list {
+        let file = format!("keys/{KEYS_FILE}");
+        match std::fs::read(keys.join(KEYS_FILE)) {
+            Ok(b) => match parse_key_statement(&b) {
+                Ok(_) => body = Some(b),
+                Err(e) => issues.push(Issue::new(&file, "", rule::KEYS, e)),
+            },
+            Err(e) => issues.push(Issue::new(&file, "", rule::KEYS, e.to_string())),
+        }
+    }
+    if has_sig {
+        let file = format!("keys/{sig_name}");
+        match std::fs::read(keys.join(&sig_name)) {
+            Ok(b) => match parse_key_signatures(&b) {
+                None => issues.push(Issue::new(&file, "", rule::KEYS, "not signatures (one line per key: public key, a space, signature)")),
+                Some(sigs) => {
+                    if let Some(body) = &body {
+                        let msg = signed_keys_message(body);
+                        let good = sigs.iter().filter(|(k, s)| UnparsedPublicKey::new(&ED25519, k).verify(&msg, s).is_ok()).count();
+                        if good != sigs.len() {
+                            issues.push(Issue::new(&file, "", rule::KEYS, "a signature is not of this key list"));
+                        } else if good < KEY_LIST_SIGNERS {
+                            issues.push(Issue::new(&file, "", rule::KEYS, format!("signed by {good} key(s); both backup keys must sign")));
+                        }
+                    }
+                }
+            },
+            Err(e) => issues.push(Issue::new(&file, "", rule::KEYS, e.to_string())),
+        }
+    }
+    issues
 }

@@ -26,6 +26,12 @@ on:
 permissions:
   contents: read
 
+# A tag build is a release: it stops unless both offline backup public keys
+# are in BACKUP_KEYS (crates/agent/src/pack_update.rs). A run by hand builds
+# as before.
+env:
+  BAGEO_RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/') && '1' || '' }}
+
 jobs:
   agent:
     if: ${{ !contains(github.ref_name, '-beta') }}
