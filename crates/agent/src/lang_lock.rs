@@ -392,28 +392,20 @@ impl CallLanguage {
         if !self.follow_others || self.settled {
             return false;
         }
-        self.pending == Some(to) || self.sentence_outside(late) == Some(to)
+        self.pending == Some(to) || self.late_pending(late) == Some(to)
     }
 
-    /// The language outside the base that `said` holds whole clear sentences
-    /// in, as [Self::caller_turn] would take it toward a switch, read without
-    /// changing the call.
-    fn sentence_outside(&self, said: &str) -> Option<Spoken> {
-        if said.trim().is_empty() || greeting_only(said) {
+    /// The language the caller's late words would leave pending, read by
+    /// [Self::caller_turn] itself on a copy of the call (the same rules: whole
+    /// clear sentences, no hellos or stray words, one language only); none
+    /// when they also speak the call's language there.
+    fn late_pending(&self, late: &str) -> Option<Spoken> {
+        if late.trim().is_empty() {
             return None;
         }
-        let mut outside = None;
-        for part in script_parts(said) {
-            let Some(heard) = self.clear(part) else { continue };
-            if heard == self.now || self.base.contains(&heard) || !whole_sentence(part) {
-                continue;
-            }
-            match outside {
-                Some(o) if o != heard => return None,
-                _ => outside = Some(heard),
-            }
-        }
-        outside
+        let mut after = self.clone();
+        after.caller_turn(late);
+        after.pending.filter(|_| !after.settled)
     }
 }
 
@@ -2169,6 +2161,50 @@ mod follow_first_sentence {
             let mut c = tw_sim(true);
             assert!(c.ai_turn_after(reply, hello, true).is_some(), "late {hello}");
         }
+    }
+
+    /// Hellos, a word or two, and short lines in two languages: nothing is
+    /// left pending, so the AI answering in another language is told as before.
+    #[test]
+    fn hellos_and_short_mixed_lines_leave_nothing_pending() {
+        crate::locales_store::testing::use_table();
+        const EN_REPLY: &str = "Okay, just leave it at the front desk, thank you so much.";
+        let hellos = [
+            "hi 你好", "Hello 你好", "Hi, こんにちは", "Hola", "Hola, buenas.", "もしもし", "여보세요", "Hello?", "喂？", "Привет.",
+            "สวัสดี", "مرحبا", "OK 好", "はい、はい。", "Sí, sí, gracias.",
+        ];
+        let replies = [(JA_REPLY, Lang::Ja), (KO_REPLY, Lang::Ko), (ES_REPLY, Lang::Es), (EN_REPLY, Lang::En)];
+        for hello in hellos {
+            let mut c = tw_sim(true);
+            assert_eq!(c.caller_turn(hello), None, "{hello}");
+            assert_eq!(c.pending, None, "{hello}");
+            assert_eq!(c.late_pending(hello), None, "late {hello}");
+            for (reply, lang) in replies {
+                let mut c = tw_sim(true);
+                c.caller_turn(hello);
+                let d = c.ai_turn(reply, true).map(|d| (d.ai, d.call));
+                assert_eq!(d, Some((lang, Lang::ZhTw)), "{hello} -> {reply}");
+                let mut c = tw_sim(true);
+                let d = c.ai_turn_after(reply, hello, true).map(|d| (d.ai, d.call));
+                assert_eq!(d, Some((lang, Lang::ZhTw)), "late {hello} -> {reply}");
+            }
+        }
+        // Two whole sentences in two languages in one turn tell neither.
+        let mixed = format!("{}{}", LINES[1].1, LINES[3].1);
+        let mut c = tw_sim(true);
+        assert_eq!(c.caller_turn(&mixed), None);
+        assert_eq!(c.pending, None);
+        assert!(c.ai_turn(JA_REPLY, true).is_some());
+        assert!(c.ai_turn(ES_REPLY, true).is_some());
+        // A whole line in the call's language next to one in another script in
+        // the same turn: the call's language was spoken, so the AI is told.
+        let zh_es = format!("{ZH_LINE}{}", LINES[3].1);
+        let mut c = tw_sim(true);
+        assert!(c.ai_turn_after(ES_REPLY, &zh_es, true).is_some());
+        let mut c = tw_sim(true);
+        c.caller_turn(&zh_es);
+        assert_eq!(c.pending, Some(Spoken::Lang(Lang::Es)));
+        assert!(c.ai_turn(ES_REPLY, true).is_some());
     }
 
     #[test]
