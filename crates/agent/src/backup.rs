@@ -3206,9 +3206,15 @@ pub(crate) fn delete_saved(state: &CallsState, name: &str) -> Result<(), ApiErr>
 }
 
 /// `POST /api/backup/apply` `{token, items}`: restore those parts of what the preview showed.
-async fn apply_route(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<TokenQuery>, body: Bytes) -> Response {
+/// A restore can put in a password, keys, connections and who is put through:
+/// only with the console password itself on the request, a sign-in cookie
+/// alone does not do (`current_password`, the console then asks for it).
+async fn apply_route(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<TokenQuery>, ext: Extensions, body: Bytes) -> Response {
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();
+    }
+    if !crate::lan::in_app(&ext) && !crate::calls_http::password_ok_parts(&state.settings, &headers, q.token.as_deref()) {
+        return crate::calls_http::current_password_needed();
     }
     if !json_request(&headers) {
         return json_required();

@@ -3655,7 +3655,9 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     break;
                                 }
                                 serial = named;
-                                if let Some(model) = parsed.get("model").and_then(|v| v.as_str()) {
+                                // What a hello says about the phone (its model, SIMs, a call
+                                // in progress) is kept only from a trusted connection.
+                                if let Some(model) = parsed.get("model").and_then(|v| v.as_str()).filter(|_| link.trusted) {
                                     notify::remember_device(&canonical_device_serial(&serial), model);
                                 }
                                 if ws_mode == "CONTROL_IDLE" {
@@ -3672,7 +3674,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                         .await;
                                     // The hello's in_call, when the app sends it, replaces a
                                     // mark that a dropped connection never cleared.
-                                    if appointments::note_control_hello(&serial, &parsed) {
+                                    if link.trusted && appointments::note_control_hello(&serial, &parsed) {
                                         appointment_retry_held(&state).await;
                                     }
                                     let fit_notice = state.phones.connected_as(&serial, sink.clone(), &parsed, link.trusted);
@@ -3682,7 +3684,9 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     state.phones.set_link_checked(&serial, link.verified || link.wifi);
                                     sync_normal_mode(&state, &serial).await;
                                     // An app that lists its SIMs: errands dial from the right one.
-                                    errands::note_hello_sims(&canonical_device_serial(&serial), &parsed);
+                                    if link.trusted {
+                                        errands::note_hello_sims(&canonical_device_serial(&serial), &parsed);
+                                    }
                                     // Newer apps send texts for the agent (appointments).
                                     state
                                         .control

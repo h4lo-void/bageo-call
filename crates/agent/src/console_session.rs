@@ -14,7 +14,7 @@
 //!
 //! Before any password is set the console answers nobody. The first password
 //! is set from this computer with a one-time setup code ([`start_setup`]) that
-//! Bageo writes to its log and to [`SETUP_FILE`]: a reverse proxy on this
+//! Bageo writes to [`SETUP_FILE`] (its log names only the file): a reverse proxy on this
 //! computer can look exactly like this computer, but cannot read the code.
 
 use std::path::PathBuf;

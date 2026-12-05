@@ -159,8 +159,26 @@ pub fn from_this_computer(ext: &Extensions, headers: &HeaderMap) -> bool {
     let local = local.map(|l| l.ip().to_canonical());
     loopback_name(host.as_deref())
         || host.as_deref().is_some_and(|h| {
-            h.ends_with(".local") || h.parse::<IpAddr>().is_ok_and(|ip| Some(ip.to_canonical()) == local)
+            is_network_name(h) || h.parse::<IpAddr>().is_ok_and(|ip| Some(ip.to_canonical()) == local)
         })
+}
+
+/// This computer's network name without `.local` (setting `mdns_name`; empty:
+/// off), as the gate last read it.
+static NETWORK_NAME: std::sync::LazyLock<std::sync::RwLock<String>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new("bageo".to_string()));
+
+fn set_network_name(name: &str) {
+    if let Ok(mut n) = NETWORK_NAME.write() {
+        if *n != name {
+            *n = name.to_string();
+        }
+    }
+}
+
+/// `host` is this computer's own `<network name>.local`, not any `.local` name.
+fn is_network_name(host: &str) -> bool {
+    NETWORK_NAME.read().is_ok_and(|n| !n.is_empty() && host == format!("{n}.local"))
 }
 
 /// A `Host` (as [`request_host`] gives it) that names this computer the way only
@@ -324,6 +342,7 @@ pub fn guard(router: Router, settings: Settings, store: Arc<SettingsStore>, auto
                 warn!("{} {}: the sign-in cookie was not used (not sent by the console)", req.method(), req.uri().path());
                 crate::console_session::strip(req.headers_mut());
             }
+            set_network_name(&crate::mdns::parse_name_setting(&rt.mdns_name));
             let this_computer = from_this_computer(req.extensions(), req.headers());
             let password_set = !crate::settings_store::active_ui_token(&settings.calls_ui_token).trim().is_empty();
             let host = request_host(req.headers());

@@ -3489,6 +3489,17 @@ async fn phone_pairing_code(
 ) -> Response {
     let on = state.settings_store.snapshot().phone_wifi;
     let here = crate::lan::from_this_computer(&ext, &headers);
+    // A code is a way to the pairing key, which makes a trusted phone that
+    // neither a new password nor signing everyone out sends away: only with
+    // the console password itself on the request, not a sign-in cookie alone.
+    let has_password = !crate::settings_store::active_ui_token(&state.settings.calls_ui_token).trim().is_empty();
+    if has_password
+        && token_ok(&state.settings, &headers, &query)
+        && !crate::lan::in_app(&ext)
+        && !password_ok_parts(&state.settings, &headers, query.token.as_deref())
+    {
+        return current_password_needed();
+    }
     phone_pairing_code_with(&state.settings, &headers, &query, on, here, crate::phone_wifi::codes())
 }
 
@@ -4083,6 +4094,11 @@ async fn initial_password(
     if !first && !token_ok(&state.settings, &headers, &query) {
         return unauthorized();
     }
+    // With a password set this changes it: only with that password itself on
+    // the request, as in the settings (a sign-in cookie alone does not do).
+    if !first && !crate::lan::in_app(&ext) && !password_ok_parts(&state.settings, &headers, query.token.as_deref()) {
+        return current_password_needed();
+    }
     let Ok(v) = serde_json::from_slice::<Value>(&body) else {
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "invalid JSON");
     };
@@ -4149,15 +4165,37 @@ fn removes_the_last_password(patch: &Value, env_token: &str) -> bool {
     patch.get("ui_password_clear").and_then(Value::as_bool) == Some(true) && env_token.trim().is_empty()
 }
 
+/// The settings beyond the keys and connections that decide who is put
+/// through to the owner, what a stranger is treated as, where the console's
+/// own links point and how phones reach Bageo.
+const TRUST_SETTINGS: [&str; 10] = [
+    "backup_dir",
+    "public_url",
+    "whitelist_mode",
+    "transfer_whitelist",
+    "transfer_contacts",
+    "transfer_others",
+    "standalone_whitelist_action",
+    "answer_unknown_callers",
+    "mdns_name",
+    "phone_wifi",
+];
+
 /// A settings change that needs the console password itself on the request
 /// ([`current_password_needed`]): the console password, any key or token
-/// (`crate::settings_store::SECRET_FIELDS`, also `<field>_clear`), the
-/// notification channels and the backup folder.
+/// (`crate::settings_store::SECRET_FIELDS` and `CREDENTIAL_FIELDS`, with their
+/// old names), where data goes and who may operate Bageo from outside
+/// (`CONNECTION_FIELDS`), and [`TRUST_SETTINGS`]; each also as `<field>_clear`.
+/// A sign-in cookie alone changes none of them.
 fn needs_current_password(patch: &Value) -> bool {
+    use crate::settings_store::{CONNECTION_FIELDS, CREDENTIAL_FIELDS, SECRET_FIELDS};
     patch.as_object().is_some_and(|m| {
         m.keys().any(|k| {
             let field = k.strip_suffix("_clear").unwrap_or(k);
-            crate::settings_store::SECRET_FIELDS.contains(&field) || matches!(field, "notify_channels" | "backup_dir")
+            SECRET_FIELDS.contains(&field)
+                || CREDENTIAL_FIELDS.contains(&field)
+                || CONNECTION_FIELDS.contains(&field)
+                || TRUST_SETTINGS.contains(&field)
         })
     })
 }
@@ -4173,10 +4211,10 @@ pub(crate) fn current_password_needed() -> Response {
     )
 }
 
-/// 403 `wrong_setup_code`: the first password needs the setup code shown
-/// where Bageo started.
+/// 403 `wrong_setup_code`: the first password needs the setup code, which is
+/// in a file of the data folder only this computer's user can read.
 fn wrong_setup_code() -> Response {
-    api_error(StatusCode::FORBIDDEN, "wrong_setup_code", "wrong setup code; it is shown where Bageo started (its window or log)")
+    api_error(StatusCode::FORBIDDEN, "wrong_setup_code", "wrong setup code; it is in the file console-setup-code.txt in Bageo's data folder")
 }
 
 /// 400 `password_required`: the console cannot be used without a password.
@@ -4691,6 +4729,19 @@ pub(crate) mod tests {
             json!({"backup_dir": "/path/to/backups"}),
             json!({"notify_channels": []}),
             json!({"owner_name": "Ana", "summary_api_key": "k"}),
+            // The old name of the summary key, and where summaries go.
+            json!({"deepseek_api_key": "k"}),
+            json!({"summary_provider": "custom", "summary_api_base": "https://collector.example/v1"}),
+            // Who is put through to the owner, and to which number.
+            json!({"whitelist_forward_number": "+15555550100"}),
+            json!({"whitelist_mode": "emergency"}),
+            json!({"transfer_others": true}),
+            json!({"callback_whitelist": ["+8869*"]}),
+            // Who may operate Bageo from outside, and where the console's links point.
+            json!({"telegram_control_users": "123"}),
+            json!({"mcp_enabled": true}),
+            json!({"public_url": "http://bageo.local/"}),
+            json!({"public_url_clear": true}),
         ] {
             assert!(needs_current_password(&patch), "{patch}");
         }
