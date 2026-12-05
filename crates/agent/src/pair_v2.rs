@@ -23,9 +23,9 @@
 use hmac::{Hmac, Mac};
 use p256::elliptic_curve::group::Group;
 use p256::elliptic_curve::ops::Reduce;
-use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
+use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
 use p256::elliptic_curve::{Field, PrimeField};
-use p256::{AffinePoint, EncodedPoint, FieldBytes, ProjectivePoint, Scalar, U256};
+use p256::{AffinePoint, FieldBytes, ProjectivePoint, Scalar, Sec1Point, U256};
 use sha2::{Digest, Sha256, Sha512};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -52,8 +52,8 @@ pub fn host_id(cert_pin_sha256: &str) -> String {
 
 fn fixed_point(sec1_hex: &str) -> ProjectivePoint {
     let bytes = hex_decode(sec1_hex).expect("RFC 9382 point in hex");
-    let encoded = EncodedPoint::from_bytes(bytes).expect("RFC 9382 point in SEC1");
-    let affine = Option::<AffinePoint>::from(AffinePoint::from_encoded_point(&encoded)).expect("RFC 9382 point on P-256");
+    let encoded = Sec1Point::from_bytes(bytes).expect("RFC 9382 point in SEC1");
+    let affine = AffinePoint::from_sec1_point(&encoded).into_option().expect("RFC 9382 point on P-256");
     ProjectivePoint::from(affine)
 }
 
@@ -69,10 +69,10 @@ fn n() -> ProjectivePoint {
 /// number mod n (64 bits and more above n's size: no bias worth counting).
 pub fn password(code: &str) -> Scalar {
     let digest = Sha512::digest(format!("{W_PREFIX}{code}").as_bytes());
-    let high = <Scalar as Reduce<U256>>::reduce_bytes(FieldBytes::from_slice(&digest[..32]));
-    let low = <Scalar as Reduce<U256>>::reduce_bytes(FieldBytes::from_slice(&digest[32..]));
+    let half = |part: &[u8]| <Scalar as Reduce<FieldBytes>>::reduce(&FieldBytes::try_from(part).expect("32 bytes"));
+    let (high, low) = (half(&digest[..32]), half(&digest[32..]));
     // 2^256 mod n
-    let shift = <Scalar as Reduce<U256>>::reduce(U256::MAX) + Scalar::ONE;
+    let shift = <Scalar as Reduce<U256>>::reduce(&U256::MAX) + Scalar::ONE;
     high * shift + low
 }
 
@@ -82,7 +82,7 @@ fn random_scalar() -> Option<Scalar> {
     loop {
         let mut bytes = [0u8; 32];
         getrandom::getrandom(&mut bytes).ok()?;
-        let candidate = Option::<Scalar>::from(Scalar::from_repr(FieldBytes::from(bytes)));
+        let candidate = Option::<Scalar>::from(Scalar::from_repr(FieldBytes::try_from(&bytes[..]).ok()?));
         if let Some(s) = candidate {
             if !bool::from(s.is_zero()) {
                 return Some(s);
@@ -97,8 +97,8 @@ pub fn decode_point(bytes: &[u8]) -> Option<ProjectivePoint> {
     if bytes.len() != POINT_LEN || bytes[0] != 0x04 {
         return None;
     }
-    let encoded = EncodedPoint::from_bytes(bytes).ok()?;
-    let affine = Option::<AffinePoint>::from(AffinePoint::from_encoded_point(&encoded))?;
+    let encoded = Sec1Point::from_bytes(bytes).ok()?;
+    let affine = AffinePoint::from_sec1_point(&encoded).into_option()?;
     let point = ProjectivePoint::from(affine);
     if bool::from(point.is_identity()) {
         return None;
@@ -107,7 +107,14 @@ pub fn decode_point(bytes: &[u8]) -> Option<ProjectivePoint> {
 }
 
 fn encode_point(p: &ProjectivePoint) -> Vec<u8> {
-    p.to_affine().to_encoded_point(false).as_bytes().to_vec()
+    p.to_affine().to_sec1_point(false).as_bytes().to_vec()
+}
+
+/// A scalar as 32 big-endian bytes.
+fn scalar_bytes(s: &Scalar) -> Vec<u8> {
+    let repr = s.to_repr();
+    let bytes: &[u8] = repr.as_ref();
+    bytes.to_vec()
 }
 
 fn put(tt: &mut Vec<u8>, part: &[u8]) {
@@ -135,7 +142,7 @@ pub struct Exchange {
 impl Exchange {
     fn new(a: &[u8], b: &[u8], pa: &[u8], pb: &[u8], k: &ProjectivePoint, w: &Scalar) -> Self {
         let k = encode_point(k);
-        let w = w.to_repr();
+        let w = scalar_bytes(w);
         let mut tt = Vec::with_capacity(8 * 6 + a.len() + b.len() + 3 * POINT_LEN + 32);
         let parts: [&[u8]; 6] = [a, b, pa, pb, &k, &w];
         for part in parts {
@@ -274,7 +281,7 @@ mod tests {
 
     fn scalar(s: &str) -> Scalar {
         let b = h(s);
-        Option::<Scalar>::from(Scalar::from_repr(*FieldBytes::from_slice(&b))).unwrap()
+        Option::<Scalar>::from(Scalar::from_repr(FieldBytes::try_from(&b[..]).unwrap())).unwrap()
     }
 
     struct Vector {
@@ -407,8 +414,8 @@ mod tests {
 
     #[test]
     fn m_and_n_are_the_rfc_points() {
-        assert_eq!(hex(m().to_affine().to_encoded_point(true).as_bytes()), M_SEC1);
-        assert_eq!(hex(n().to_affine().to_encoded_point(true).as_bytes()), N_SEC1);
+        assert_eq!(hex(m().to_affine().to_sec1_point(true).as_bytes()), M_SEC1);
+        assert_eq!(hex(n().to_affine().to_sec1_point(true).as_bytes()), N_SEC1);
     }
 
     #[test]
@@ -459,7 +466,7 @@ mod tests {
         let pa = decode_point(phone.share()).unwrap();
         let (host, pb) = HostSide::respond_with(&scalar(BAGEO_Y), &w, PHONE_ID.as_bytes(), host_id(BAGEO_PIN).as_bytes(), &pa);
         let ours = phone.finish(&pb).unwrap();
-        assert_eq!(hex(&w.to_repr()), BAGEO_W);
+        assert_eq!(hex(&scalar_bytes(&w)), BAGEO_W);
         assert_eq!(hex(phone.share()), BAGEO_PA);
         assert_eq!(hex(&pb), BAGEO_PB);
         assert_eq!(hex(&ours.phone_confirm()), BAGEO_CA);
@@ -476,8 +483,8 @@ mod tests {
         assert_eq!(password("123456"), password("123456"));
         assert_ne!(password("123456"), password("123457"));
         // 2^256 mod n = 2^256 - n.
-        let shift = <Scalar as Reduce<U256>>::reduce(U256::MAX) + Scalar::ONE;
-        assert_eq!(hex(&shift.to_repr()), "00000000ffffffff00000000000000004319055258e8617b0c46353d039cdaaf");
+        let shift = <Scalar as Reduce<U256>>::reduce(&U256::MAX) + Scalar::ONE;
+        assert_eq!(hex(&scalar_bytes(&shift)), "00000000ffffffff00000000000000004319055258e8617b0c46353d039cdaaf");
     }
 
     #[test]
@@ -526,7 +533,7 @@ mod tests {
         assert!(decode_point(&[0u8]).is_none(), "the point at infinity");
         assert!(decode_point(&[0u8; POINT_LEN]).is_none());
         assert!(decode_point(&good[..33]).is_none(), "compressed or cut");
-        let mut compressed = m().to_affine().to_encoded_point(true).as_bytes().to_vec();
+        let mut compressed = m().to_affine().to_sec1_point(true).as_bytes().to_vec();
         assert!(decode_point(&compressed).is_none(), "compressed form is not taken");
         compressed.resize(POINT_LEN, 0);
         assert!(decode_point(&compressed).is_none());
