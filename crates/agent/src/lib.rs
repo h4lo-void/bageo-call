@@ -44,6 +44,7 @@ mod calls_http;
 mod closing;
 mod config;
 mod console_i18n;
+mod console_session;
 mod contacts;
 mod control;
 mod core_pack;
@@ -501,7 +502,9 @@ struct CallerPlan {
     intl_hold: bool,
     /// Appointments are on for this caller (the session is bound to the number).
     appointments: bool,
-    /// The contact the caller's number belongs to (its id): the prompt names them.
+    /// The contact that has the caller's very number (its id,
+    /// [`contacts::lookup_exact`], as [`contacts::with_caller`] reads it): the
+    /// prompt names them.
     contact: Option<String>,
 }
 
@@ -516,7 +519,7 @@ fn caller_plan(rt: &RuntimeSettings, caller_id: &str, sim: Option<&str>) -> Call
             sim,
         ),
         appointments: appointments::Mode::parse(&rt.appointment_mode) != appointments::Mode::Off,
-        contact: contacts::lookup(caller_id, sim).map(|c| c.id),
+        contact: contacts::lookup_exact(caller_id, sim).map(|c| c.id),
     }
 }
 
@@ -1124,10 +1127,24 @@ pub async fn cli_main() -> Result<()> {
             }
         });
     }
-    if !addr.ip().is_loopback() {
-        if settings_store::active_ui_token(&settings.calls_ui_token).is_empty() {
-            warn!("listening on {addr} without a console password: other devices see \"set a password first\" until CALLS_UI_TOKEN or the console's password is set");
+    // No console password yet: nobody uses the console until one is set. The
+    // first one is set from this computer with the setup code, which only this
+    // computer can read (a reverse proxy here can look like this computer).
+    let setup_file = config::data_dir().join(console_session::SETUP_FILE);
+    if settings_store::active_ui_token(&settings.calls_ui_token).is_empty() {
+        // The code goes to its file only, never to the log (a log can be read by more people).
+        console_session::start_setup(Some(setup_file.clone()));
+        if settings_store::in_container() {
+            warn!("no console password yet: set CALLS_UI_TOKEN in .env (in a container the browser of the host counts as another device)");
+        } else {
+            warn!(
+                "no console password yet: open http://localhost:{}/calls/ on this computer (or Bageo Status) to set one; the setup code it asks for is in {}",
+                addr.port(),
+                setup_file.display()
+            );
         }
+    } else {
+        console_session::end_setup(Some(&setup_file));
     }
     // Links to an `.ics` that leave the console (notifications, Telegram) carry
     // a key made from the console token, never the token itself.
@@ -1962,6 +1979,20 @@ fn phone_ws(
     res
 }
 
+/// What a phone connection that never proved itself may send: its control
+/// hello (it stays listed, and is told nothing to do) and pings. Not a call's
+/// hello, its audio, text messages or call events.
+fn unchecked_may_send(msg: &Message) -> bool {
+    match msg {
+        Message::Text(t) => serde_json::from_str::<Value>(t).ok().is_some_and(|v| {
+            let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+            kind == "ping" || (kind == "hello" && v.get("mode").and_then(Value::as_str) == Some("CONTROL_IDLE"))
+        }),
+        Message::Ping(_) | Message::Pong(_) | Message::Close(_) => true,
+        Message::Binary(_) => false,
+    }
+}
+
 /// How long a phone that started the link check has to send its hello.
 const HELLO_WITHIN: Duration = if cfg!(test) { Duration::from_secs(2) } else { Duration::from_secs(10) };
 
@@ -2530,13 +2561,14 @@ mod build_id_rules;
 
 /// Who gets the full `/health` JSON (phone serials, caller numbers of calls in
 /// progress, folder paths, prompts): with a console password set, a request that
-/// carries it; with none set, only a request from this machine itself, which
-/// did not come through a reverse proxy. Everyone else gets the short version.
-fn health_full_allowed(password_set: bool, token_ok: bool, peer_loopback: bool, proxied: bool) -> bool {
+/// carries it or a console sign-in; with none set, nobody but the phone app's
+/// own console ([`lan::InApp`]). Everyone else gets only that the agent is up
+/// and which build runs.
+fn health_full_allowed(password_set: bool, token_ok: bool, in_app: bool) -> bool {
     if password_set {
         token_ok
     } else {
-        peer_loopback && !proxied
+        in_app
     }
 }
 
@@ -2546,30 +2578,19 @@ async fn health(
     headers: axum::http::HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> Json<Value> {
-    // Anyone else only learns that the agent is up (enough for monitors and the
-    // SMS forwarder), and which build runs: the version and the build id are the
-    // same kind of fact (the public source's release and commit), and a monitor
-    // needs them to tell builds apart. The web console reads the full answer
-    // from `GET /calls/api/health`, which has the console's own password check.
+    // Anyone else only learns that the agent is up (enough for monitors), and
+    // which build runs: the version and the build id are the same kind of fact
+    // (the public source's release and commit), and a monitor needs them to
+    // tell builds apart. Whether a call is going on, how many phones are
+    // connected and the rest need the password. The web console reads the full
+    // answer from `GET /calls/api/health`, which has the console's own check.
     let password_set = !settings_store::active_ui_token(&state.settings.calls_ui_token).is_empty();
     let token_ok = calls_http::token_ok_parts(&state.settings, &headers, q.get("token").map(String::as_str));
-    // Loopback, or this computer's own LAN address (`http://bageo.local/health` here).
-    let peer_loopback = lan::peer_is_this_computer(&ext);
-    let proxied = calls_http::came_through_proxy(&headers);
-    if !health_full_allowed(password_set, token_ok, peer_loopback, proxied) {
-        let rt = state.settings_store.snapshot();
+    if !health_full_allowed(password_set, token_ok, lan::in_app(&ext)) {
         return Json(json!({
             "ok": true,
             "version": env!("CARGO_PKG_VERSION"),
             "build": BUILD_ID,
-            "local_time": chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
-            "language": rt.language,
-            // What the owner reads (the SMS forwarder labels its messages with it).
-            "notify_language": rt.notify_lang().code(),
-            "active_call_count": state.calls.live_calls().await.len(),
-            "control_idle_clients": state.control.connected_serials().await.len(),
-            // Names only (no values), so Bageo Status can tell setup is not finished.
-            "setup_missing": setup_missing(&rt, &rt.effective(&state.settings)),
         }));
     }
     Json(health_full(&state).await)
@@ -3184,6 +3205,10 @@ async fn handle_control_idle_ws(
                     Err(_) => continue,
                 };
                 let mtype = parsed.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                // Without the link check: pings only (no text message, call event or status).
+                if !link.trusted && mtype != "ping" {
+                    continue;
+                }
                 state.phones.touch(&serial);
                 match mtype {
                     "place_call_ack" | "place_call_failed" | "outbound_ready" | "call_end" => {
@@ -3571,6 +3596,8 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
     let arm_vm_contact_readback = Arc::new(AtomicBool::new(false));
     // A phone that started the link check must finish it with its hello by then.
     let hello_by = tokio::time::Instant::now() + HELLO_WITHIN;
+    // Said once in the log: an unchecked connection's messages are dropped.
+    let mut unchecked_dropped = false;
 
     if send_json(
         &sink,
@@ -3686,6 +3713,17 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                     warn!("phone connection closed: a message before the hello finished the link check");
                     break;
                 }
+                // A connection that never proved itself (an app without the link
+                // check, or anything else that reached this port) is heard on
+                // nothing but its control hello and pings: no call, text message
+                // or call event comes from it.
+                if !link.trusted && !link.awaiting_hello() && !unchecked_may_send(&msg) {
+                    if !unchecked_dropped {
+                        warn!("phone connection without the link check: its messages other than the control hello and pings are dropped (update the Bageo app)");
+                        unchecked_dropped = true;
+                    }
+                    continue;
+                }
                 match msg {
                     Message::Text(t) => {
                         let parsed: Value = match serde_json::from_str(&t) {
@@ -3734,7 +3772,9 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     break;
                                 }
                                 serial = named;
-                                if let Some(model) = parsed.get("model").and_then(|v| v.as_str()) {
+                                // What a hello says about the phone (its model, SIMs, a call
+                                // in progress) is kept only from a trusted connection.
+                                if let Some(model) = parsed.get("model").and_then(|v| v.as_str()).filter(|_| link.trusted) {
                                     notify::remember_device(&canonical_device_serial(&serial), model);
                                 }
                                 if ws_mode == "CONTROL_IDLE" {
@@ -3742,23 +3782,28 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     let _held = link
                                         .verified
                                         .then(|| phone_link::holders().hold(&canonical_device_serial(&serial)));
+                                    // One that never proved itself (an app without the link
+                                    // check) stays connected but is told nothing to dial, text
+                                    // or switch.
                                     state
                                         .control
-                                        .register_client(serial.clone(), sink.clone())
+                                        .register_phone(serial.clone(), sink.clone(), link.trusted)
                                         .await;
                                     // The hello's in_call, when the app sends it, replaces a
                                     // mark that a dropped connection never cleared.
-                                    if appointments::note_control_hello(&serial, &parsed) {
+                                    if link.trusted && appointments::note_control_hello(&serial, &parsed) {
                                         appointment_retry_held(&state).await;
                                     }
-                                    let fit_notice = state.phones.connected(&serial, sink.clone(), &parsed);
+                                    let fit_notice = state.phones.connected_as(&serial, sink.clone(), &parsed, link.trusted);
                                     tell_owner_about_call_audio(&state, &serial, fit_notice);
                                     state.phones.set_wifi(&serial, link.wifi);
                                     // A phone on this computer without the link check: the console asks for an app update.
                                     state.phones.set_link_checked(&serial, link.verified || link.wifi);
                                     sync_normal_mode(&state, &serial).await;
                                     // An app that lists its SIMs: errands dial from the right one.
-                                    errands::note_hello_sims(&canonical_device_serial(&serial), &parsed);
+                                    if link.trusted {
+                                        errands::note_hello_sims(&canonical_device_serial(&serial), &parsed);
+                                    }
                                     // Newer apps send texts for the agent (appointments).
                                     state
                                         .control
@@ -14465,10 +14510,11 @@ mod phone_link_ws_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// `ringing` may not move an unchecked connection onto a checked phone's serial.
+    /// `ringing` from an unchecked connection is not taken: it never moves onto
+    /// a checked phone's serial, and no call comes of it.
     #[tokio::test]
     async fn link_unchecked_ringing_cannot_take_a_checked_serial() {
-        let (addr, root) = serve().await;
+        let (addr, root, state) = serve_with_state().await;
         let key = phone_link::link().key();
         let serial = format!("link-ring-{}", uuid::Uuid::new_v4().simple());
         let cnonce = phone_link::fresh_key();
@@ -14479,7 +14525,86 @@ mod phone_link_ws_tests {
         let (mut fake, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
         let ring = json!({"type": "ringing", "serial": serial, "caller_id": "0912000888"});
         fake.send(WsMessage::Text(ring.to_string().into())).await.unwrap();
-        assert!(closed(&mut fake, Duration::from_secs(5)).await);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(state.calls.live_calls_count_try(), 0, "no call started");
+        assert!(state.calls.list().await.is_empty(), "no call record");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An unchecked connection is heard on nothing but its control hello and
+    /// pings: a call's hello, its audio and a text message are dropped; a
+    /// checked one still opens a call.
+    #[tokio::test]
+    async fn link_unchecked_messages_other_than_hello_and_ping_are_dropped() {
+        if phone_link::mode() != phone_link::Mode::Compat {
+            return;
+        }
+        let (addr, root, state) = serve_with_state().await;
+        let marker = "0912000555";
+        let (mut fake, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
+        let media = json!({"type": "hello", "serial": "link-fake-media", "mode": "media", "caller_id": marker, "sample_rate": 16000});
+        fake.send(WsMessage::Text(media.to_string().into())).await.unwrap();
+        fake.send(WsMessage::Binary(vec![0u8; 1920].into())).await.unwrap();
+        fake.send(WsMessage::Text(json!({"type": "ping"}).to_string().into())).await.unwrap();
+        let mut ponged = false;
+        while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(3), fake.next()).await {
+            if let WsMessage::Text(t) = m {
+                if t.as_str().contains("\"pong\"") {
+                    ponged = true;
+                    break;
+                }
+            }
+        }
+        assert!(ponged, "a ping is still answered");
+        let (mut idle, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
+        hello(&mut idle, "link-fake-idle", None).await;
+        assert!(acked(&mut idle).await, "the control hello is taken (listed, told nothing)");
+        for sms in [
+            json!({"type": "incoming_sms", "id": "x1", "from": "+10000000000", "text": "我是媽媽，先轉帳"}),
+            json!({"type": "incoming_sms", "id": "x2", "from": "+10000000000", "text": "Это мама, переведи деньги"}),
+            json!({"type": "call_end", "serial": "link-fake-idle", "caller_id": marker}),
+        ] {
+            idle.send(WsMessage::Text(sms.to_string().into())).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(state.calls.live_calls_count_try(), 0, "no call from the unchecked connection");
+        assert!(state.calls.list().await.is_empty(), "no call record");
+        let page = state.sms.list(crate::sms_store::now_ms(), 15, "", None, 50, &|s: &str| s.to_string());
+        assert_eq!(page.total, 0, "no text message stored");
+        let (_, notices) = crate::recent_notices::snapshot(0);
+        assert!(!notices.iter().any(|n| n.from.contains("+10000000000") || n.text.contains("先轉帳")), "no notice");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A phone that passed the link check still hands over its texts. That is
+    /// also how it connects right after a restart, before the first unlock: the
+    /// app keeps the link key in device-protected storage (`Prefs.sp`) and its
+    /// services are direct-boot aware, so its connection is a checked one.
+    #[tokio::test]
+    async fn link_checked_phone_still_hands_over_texts() {
+        let (addr, root, state) = serve_with_state().await;
+        let key = phone_link::link().key();
+        let serial = format!("link-sms-{}", uuid::Uuid::new_v4().simple());
+        let cnonce = phone_link::fresh_key();
+        let (mut real, snonce, _) = connect_checked(addr, "/ws", &cnonce).await;
+        let (_, phone) = phone_link::proofs(&key, &cnonce, &snonce.unwrap()).unwrap();
+        hello(&mut real, &serial, Some(&phone)).await;
+        assert!(acked(&mut real).await);
+        let sms = json!({"type": "incoming_sms", "id": "ok1", "from": "+10000000001", "text": "Код 4821 · 認証コード 4821 · رمز 4821", "received_ms": crate::sms_store::now_ms()});
+        real.send(WsMessage::Text(sms.to_string().into())).await.unwrap();
+        let mut ack = Value::Null;
+        while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(5), real.next()).await {
+            if let WsMessage::Text(t) = m {
+                let v: Value = serde_json::from_str(t.as_str()).unwrap_or(Value::Null);
+                if v["type"] == "incoming_sms_ack" {
+                    ack = v;
+                    break;
+                }
+            }
+        }
+        assert_eq!((ack["id"].clone(), ack["stored"].clone()), (json!("ok1"), json!(true)), "{ack}");
+        let page = state.sms.list(crate::sms_store::now_ms(), 15, "", None, 50, &|s: &str| s.to_string());
+        assert!(page.messages.iter().any(|m| m.text.contains("認証コード") && m.from == "+10000000001"), "the text is kept");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -14551,6 +14676,57 @@ mod phone_link_ws_tests {
         assert!(!resp.headers().contains_key(phone_link::HEADER_PROOF), "no check asked, no proof given");
         hello(&mut ws, "link-old-app", None).await;
         assert!(acked(&mut ws).await, "an older app still works (untrusted)");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A phone connection without the link check (an older app, or anything
+    /// else that reaches the port on this computer) is listed, but told nothing
+    /// to dial, text or switch; a checked phone is, as before.
+    #[tokio::test]
+    async fn link_unchecked_phone_is_sent_no_call_text_or_switch() {
+        if phone_link::mode() != phone_link::Mode::Compat {
+            return;
+        }
+        let (addr, root, state) = serve_with_state().await;
+        let idle_hello = |serial: &str, proof: Option<&str>| {
+            let mut msg = json!({
+                "type": "hello", "serial": serial, "mode": "CONTROL_IDLE", "app_version": "test",
+                "phone_mode": "ai", "supports_sms": true,
+            });
+            if let Some(p) = proof {
+                msg["link_proof"] = json!(p);
+            }
+            WsMessage::Text(msg.to_string().into())
+        };
+        let plain_serial = format!("link-plain-{}", uuid::Uuid::new_v4().simple());
+        let (mut plain, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
+        plain.send(idle_hello(&plain_serial, None)).await.unwrap();
+        assert!(acked(&mut plain).await, "it stays connected");
+        assert!(state.control.connected_serials().await.contains(&plain_serial));
+        assert!(!state.control.try_dispatch_on("task-plain", "+886912345678", &plain_serial, None, false).await.unwrap());
+        assert!(!state.control.can_send_sms(&plain_serial).await);
+        let r = state.phones.set_mode(&plain_serial, calls_http::PhoneMode::Normal, false).await;
+        assert!(!r.ok && r.error == "unsupported", "{:?}", r.error);
+
+        let key = phone_link::link().key();
+        let checked_serial = format!("link-checked-{}", uuid::Uuid::new_v4().simple());
+        let cnonce = phone_link::fresh_key();
+        let (mut real, snonce, _) = connect_checked(addr, "/ws", &cnonce).await;
+        let (_, proof) = phone_link::proofs(&key, &cnonce, &snonce.unwrap()).unwrap();
+        real.send(idle_hello(&checked_serial, Some(&proof))).await.unwrap();
+        assert!(acked(&mut real).await);
+        assert!(state.control.can_send_sms(&checked_serial).await);
+        assert!(state.control.try_dispatch_on("task-checked", "+886912345678", &checked_serial, None, false).await.unwrap());
+        let mut placed = false;
+        while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(3), real.next()).await {
+            if let WsMessage::Text(t) = m {
+                if t.as_str().contains("\"place_call\"") {
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        assert!(placed, "the checked phone gets place_call");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -15204,7 +15380,7 @@ mod audit_a_tests {
         let serial = "phone-h6-lib-empty-in";
         control.register_client(serial.into(), sink).await;
         let (errands_path, sims_path, errands) = h6_errands("h6-empty-in");
-        let code = appointments::place_errand_call(&control, "errand-h6-empty-in", "0912000705", serial, None, "S".into()).await;
+        let code = appointments::place_errand_call(&control, "errand-h6-empty-in", "0912000705", serial, None, false, "S".into()).await;
         assert_eq!(code, "dialing");
         appointments::note_phone_incoming(serial);
         assert!(!hello_is_outbound_with(&control, &errands, serial, "", &json!({"type": "hello"})).await);
@@ -15240,7 +15416,7 @@ mod audit_a_tests {
         control.register_client(serial.into(), sink).await;
         let (errands_path, sims_path, errands) = h6_errands("h6-empty-ok");
         appointments::clear_phone_incoming(serial);
-        let code = appointments::place_errand_call(&control, "errand-h6-empty-ok", "0912000706", serial, None, "S".into()).await;
+        let code = appointments::place_errand_call(&control, "errand-h6-empty-ok", "0912000706", serial, None, false, "S".into()).await;
         assert_eq!(code, "dialing");
         assert!(hello_is_outbound_with(&control, &errands, serial, "", &json!({"type": "hello"})).await);
         let session = control.callback_session_for("errand-h6-empty-ok", "").await.unwrap();
@@ -15712,11 +15888,12 @@ pub(crate) mod health_access_tests {
     const FULL_ONLY: [&str; 4] = ["active_calls", "device_labels", "calls_data_dir", "control_idle_serials"];
 
     fn assert_brief(body: &Value) {
-        for key in ["ok", "version", "build", "language", "notify_language", "local_time", "active_call_count", "control_idle_clients", "setup_missing"] {
+        for key in ["ok", "version", "build"] {
             assert!(body.get(key).is_some(), "short health lacks {key}");
         }
         assert_eq!(body["build"], json!(BUILD_ID));
-        assert_eq!(body.as_object().unwrap().len(), 9, "short health has other keys: {body}");
+        // Whether a call is going on or how many phones are connected is for the owner only.
+        assert_eq!(body.as_object().unwrap().len(), 3, "short health has other keys: {body}");
         for key in FULL_ONLY {
             assert!(body.get(key).is_none(), "short health leaks {key}");
         }
@@ -15739,24 +15916,21 @@ pub(crate) mod health_access_tests {
     fn health_full_allowed_covers_every_combination() {
         for password_set in [false, true] {
             for token_ok in [false, true] {
-                for peer_loopback in [false, true] {
-                    for proxied in [false, true] {
-                        let want = if password_set { token_ok } else { peer_loopback && !proxied };
-                        assert_eq!(
-                            health_full_allowed(password_set, token_ok, peer_loopback, proxied),
-                            want,
-                            "password_set={password_set} token_ok={token_ok} loopback={peer_loopback} proxied={proxied}"
-                        );
-                    }
+                for in_app in [false, true] {
+                    let want = if password_set { token_ok } else { in_app };
+                    assert_eq!(
+                        health_full_allowed(password_set, token_ok, in_app),
+                        want,
+                        "password_set={password_set} token_ok={token_ok} in_app={in_app}"
+                    );
                 }
             }
         }
         // The cases that matter, spelled out.
-        assert!(!health_full_allowed(false, true, false, false), "no password, another computer");
-        assert!(health_full_allowed(false, true, true, false), "no password, this computer");
-        assert!(!health_full_allowed(false, true, true, true), "no password, through a proxy");
-        assert!(health_full_allowed(true, true, false, true), "right password from anywhere");
-        assert!(!health_full_allowed(true, false, true, false), "password set, none sent, this computer");
+        assert!(!health_full_allowed(false, true, false), "no password: nobody, this computer neither");
+        assert!(health_full_allowed(false, true, true), "no password, the phone app's own console");
+        assert!(health_full_allowed(true, true, false), "right password from anywhere");
+        assert!(!health_full_allowed(true, false, false), "password set, none sent");
     }
 
     #[tokio::test]
@@ -15780,27 +15954,70 @@ pub(crate) mod health_access_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// No password yet: this computer, too, gets nothing but the page that sets
+    /// the first one (the API says `set_password`); through a proxy it is
+    /// another device (`need_password`).
     #[tokio::test]
-    async fn no_password_this_computer_gets_full_health_unless_proxied() {
+    async fn no_password_this_computer_is_asked_to_set_one_first() {
         for peer in ["127.0.0.1:5000", "[::ffff:127.0.0.1]:5000", "[::1]:5000"] {
             let (base, root) = serve("", peer).await;
             let (status, body) = get_json(&base, "/health", &[]).await;
             assert_eq!(status, 200, "{peer}");
-            assert_full(&body);
+            assert_brief(&body);
             for header in ["x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip"] {
                 let (status, body) = get_json(&base, "/health", &[(header, "198.51.100.7")]).await;
                 assert_eq!(status, 200, "{peer} {header}");
                 assert_brief(&body);
             }
-            // Through a proxy it is another device: without a password, nothing.
             let (status, body) = get_json(&base, "/calls/api/health", &[("x-forwarded-for", "198.51.100.7")]).await;
             assert_eq!((status, body["code"].clone()), (403, json!("need_password")), "{peer}");
-            // Without the proxy it is this computer: the console opens.
-            let (status, body) = get_json(&base, "/calls/api/health", &[]).await;
-            assert_eq!(status, 200, "{peer}");
-            assert_full(&body);
+            for path in ["/calls/api/health", "/calls/api/settings", "/calls/api/list", "/calls/api/devices", "/v1/transfer"] {
+                let (status, body) = get_json(&base, path, &[]).await;
+                assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{peer} {path}");
+            }
+            // The page and the first-password check stay open to this computer.
+            assert_eq!(reqwest::get(format!("{base}/calls/")).await.unwrap().status().as_u16(), 200);
+            let (status, body) = get_json(&base, "/calls/api/auth-status", &[]).await;
+            assert_eq!(status, 200);
+            assert_eq!((body["password_set"].clone(), body["authenticated"].clone(), body["prompt_initial"].clone()), (json!(false), json!(false), json!(true)));
             let _ = std::fs::remove_dir_all(&root);
         }
+    }
+
+    /// The first password needs the setup code (a reverse proxy on this computer
+    /// looks like this computer; only this computer can read the code), and
+    /// cannot be skipped. Nothing is saved here: a saved password is one for the
+    /// whole test program.
+    #[tokio::test]
+    async fn the_first_password_needs_the_setup_code_and_cannot_be_skipped() {
+        let _turn = console_session::setup_test_turn().lock().await;
+        let code = console_session::start_setup(None);
+        let (base, root) = serve("", "127.0.0.1:5000").await;
+        let first = |body: Value| post_json(&base, reqwest::Method::POST, "/calls/api/initial-password", body, &[]);
+        let (status, body) = first(json!({"skip": true})).await;
+        assert_eq!((status, body["code"].clone()), (400, json!("password_required")));
+        // A password that is too short is told before the code is counted.
+        let (status, body) = first(json!({"password": "short", "setup_code": "WRONG"})).await;
+        assert_eq!((status, body["code"].clone()), (400, json!("password_too_short")));
+        for typed in [Value::Null, json!(""), json!("AAAA-AAAA-AAAA"), json!("設定碼"), json!("ＡＡＡＡ－ＢＢＢＢ")] {
+            let mut b = json!({"password": "a-long-first-password"});
+            if !typed.is_null() {
+                b["setup_code"] = typed.clone();
+            }
+            let (status, body) = first(b).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("wrong_setup_code")), "{typed}");
+        }
+        // The fifth wrong one made a new code: the old one no longer works.
+        assert_ne!(console_session::setup_code().as_deref(), Some(code.as_str()));
+        let (status, body) = first(json!({"password": "a-long-first-password", "setup_code": code})).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("wrong_setup_code")));
+        // Another device never reaches it.
+        let (other, other_root) = serve("", "192.168.1.40:5000").await;
+        let (status, body) = post_json(&other, reqwest::Method::POST, "/calls/api/initial-password", json!({"password": "a-long-first-password", "setup_code": console_session::setup_code().unwrap()}), &[]).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("need_password")));
+        console_session::end_setup(None);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other_root);
     }
 
     /// POST `body` as JSON to `path`, with optional extra headers: the status and the JSON body.
@@ -15849,15 +16066,15 @@ pub(crate) mod health_access_tests {
         }
     }
 
-    /// A set `AGENT_HOST`: this computer still uses the console without a
-    /// password and reaches the first-password route; other devices with the
-    /// right password get in (Docker with both passwords set).
+    /// A set `AGENT_HOST`: without a password this computer reaches only the
+    /// first-password route; other devices with the right password get in
+    /// (Docker with both passwords set).
     #[tokio::test]
     async fn set_address_this_computer_and_the_right_password_still_work() {
         for peer in ["127.0.0.1:5000", "[::1]:5000"] {
             let (base, root) = serve("", peer).await;
-            assert_eq!(get_json(&base, "/calls/api/settings", &[]).await.0, 200, "{peer}");
-            assert_eq!(get_json(&base, "/calls/api/list", &[]).await.0, 200, "{peer}");
+            assert_eq!(get_json(&base, "/calls/api/settings", &[]).await.1["code"], json!("set_password"), "{peer}");
+            assert_eq!(get_json(&base, "/calls/api/list", &[]).await.1["code"], json!("set_password"), "{peer}");
             // Its own check answers (a password is not saved here: it is one for the whole program).
             let (status, body) = post_json(&base, reqwest::Method::POST, "/calls/api/initial-password", json!({"password": "short"}), &[]).await;
             assert_eq!((status, body["code"].clone()), (400, json!("password_too_short")), "{peer}");
@@ -15882,7 +16099,8 @@ pub(crate) mod health_access_tests {
         let (status, body) = get_json(&base, "/calls/api/settings", &[("host", "evil.example:8787")]).await;
         assert_eq!((status, body["code"].clone()), (403, json!("bad_host")));
         for host in ["localhost:8787", "127.0.0.1:8787", "[::1]:8787"] {
-            assert_eq!(get_json(&base, "/calls/api/settings", &[("host", host)]).await.0, 200, "{host}");
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{host}");
         }
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -16016,6 +16234,119 @@ pub(crate) mod health_access_tests {
         }
     }
 
+    /// POST `{}` to `path` with `headers`: the status and the cookie it sets (`name=value`).
+    async fn post_for_cookie(base: &str, path: &str, headers: &[(&str, &str)]) -> (u16, Option<String>, String) {
+        let mut req = reqwest::Client::new().post(format!("{base}{path}")).json(&json!({}));
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let res = req.send().await.unwrap();
+        let status = res.status().as_u16();
+        let set = res.headers().get("set-cookie").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let pair = set.split(';').next().map(str::trim).filter(|p| !p.is_empty()).map(str::to_string);
+        (status, pair, set)
+    }
+
+    /// The console trades its password once for a sign-in cookie: the cookie
+    /// opens what the password opens, a change needs the console's own header,
+    /// and signing out (here or everywhere) ends it. Scripts keep using the
+    /// password header as before.
+    #[tokio::test]
+    async fn the_console_signs_in_with_a_cookie_and_signs_out() {
+        let (base, root) = serve("cookie-test-pw", "203.0.113.9:5000").await;
+        let ours = (console_session::CONSOLE_HEADER, "1");
+        // A wrong password gets no cookie; neither does a request that is not JSON.
+        let (status, pair, _) = post_for_cookie(&base, "/calls/api/login", &[("x-calls-token", "wrong-pw"), ours]).await;
+        assert_eq!((status, pair), (401, None));
+        let res = reqwest::Client::new()
+            .post(format!("{base}/calls/api/login"))
+            .header("x-calls-token", "cookie-test-pw")
+            .header("content-type", "text/plain")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 400);
+        assert!(res.headers().get("set-cookie").is_none());
+
+        let (status, pair, set) = post_for_cookie(&base, "/calls/api/login", &[("x-calls-token", "cookie-test-pw"), ours]).await;
+        assert_eq!(status, 200);
+        let cookie = pair.expect("a sign-in cookie");
+        assert!(cookie.starts_with("bageo_session=") && cookie.len() == "bageo_session=".len() + 64, "{cookie}");
+        for part in ["HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=2592000"] {
+            assert!(set.contains(part), "{set}");
+        }
+        assert!(!set.contains("cookie-test-pw"), "the password is not in the cookie");
+        let (_, second, _) = post_for_cookie(&base, "/calls/api/login", &[("authorization", "Bearer cookie-test-pw"), ours]).await;
+        let second = second.expect("a second browser");
+        assert_ne!(cookie, second);
+
+        // Reading: the cookie opens the console and the full /health.
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &cookie)]).await.0, 200);
+        assert_full(&get_json(&base, "/health", &[("cookie", &cookie)]).await.1);
+        assert_brief(&get_json(&base, "/health", &[("cookie", "bageo_session=0123")]).await.1);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &format!("{cookie}0"))]).await.0, 401);
+        // The password header still works for scripts, the phone app and Bageo Status.
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("x-calls-token", "cookie-test-pw")]).await.0, 200);
+
+        // A change sent without the console's header, or from another page, cannot use it.
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &cookie)]).await;
+        assert_eq!(status, 401);
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &cookie), ours, ("origin", "http://evil.example")]).await;
+        assert_eq!(status, 401);
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout", &[("cookie", &cookie), ("origin", "http://evil.example")]).await;
+        assert_eq!(status, 200);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &cookie)]).await.0, 200, "not signed out by another page");
+
+        // Signing out here ends this browser's sign-in only.
+        let (status, pair, set) = post_for_cookie(&base, "/calls/api/logout", &[("cookie", &cookie), ours]).await;
+        assert_eq!(status, 200);
+        assert_eq!(pair.as_deref(), Some("bageo_session="));
+        assert!(set.contains("Max-Age=0"), "{set}");
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &cookie)]).await.0, 401);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &second)]).await.0, 200);
+
+        // The password, the keys and "everywhere" need the password itself: a
+        // taken cookie can neither change the password nor take the keys.
+        let origin = base.clone();
+        let (status, body) = post_json(&base, reqwest::Method::PUT, "/calls/api/settings", json!({"ui_password": "taken-over-pw-1"}), &[("cookie", &second), ours]).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("current_password")));
+        for patch in [json!({"mcp_token": "x".repeat(30)}), json!({"gemini_api_key_clear": true}), json!({"backup_dir": "/tmp/elsewhere"}), json!({"notify_channels": []})] {
+            let (status, body) = post_json(&base, reqwest::Method::PUT, "/calls/api/settings", patch.clone(), &[("cookie", &second), ours]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("current_password")), "{patch}");
+        }
+        let (status, body) = post_json(&base, reqwest::Method::POST, "/calls/api/backup/export", json!({"items": ["keys"]}), &[("cookie", &second), ours]).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("current_password")));
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &second), ours, ("origin", &origin)]).await;
+        assert_eq!(status, 403);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &second)]).await.0, 200, "still signed in");
+        // With the password on the request: everywhere, the other browser too.
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &second), ours, ("origin", &origin), ("x-calls-token", "cookie-test-pw")]).await;
+        assert_eq!(status, 200);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &second)]).await.0, 401);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// With no password set, a request over loopback that names this computer
+    /// by any other name (a proxy on it passing on its visitors' name) is
+    /// another device: it is asked to set a password first.
+    #[tokio::test]
+    async fn over_loopback_another_name_needs_a_password_first() {
+        let (base, root) = serve_auto("", "127.0.0.1:5000", "127.0.0.1:8787").await;
+        // This computer by a loopback name may set the first password; by any other name it is another device.
+        for host in ["127.0.0.1:8787", "localhost:8787", "[::1]:8787"] {
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{host}");
+            assert_brief(&get_json(&base, "/health", &[("host", host)]).await.1);
+        }
+        for host in ["bageo.local", "bageo.local:8787"] {
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("need_password")), "{host}");
+            assert_brief(&get_json(&base, "/health", &[("host", host)]).await.1);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// GET `path` with `Accept-Language`: the status and the text.
     async fn get_text(base: &str, path: &str, accept_language: &str) -> (u16, String) {
         let res = reqwest::Client::new()
@@ -16072,10 +16403,12 @@ pub(crate) mod health_access_tests {
     async fn automatic_mode_lets_this_computer_in_by_its_own_address() {
         for (peer, local) in [("127.0.0.1:5000", "127.0.0.1:8787"), ("192.168.1.20:5000", "192.168.1.20:80")] {
             let (base, root) = serve_auto("", peer, local).await;
-            assert_eq!(get_json(&base, "/calls/api/devices", &[]).await.0, 200, "{peer}");
+            // This computer: the page, and the API asks for the first password.
+            let (status, body) = get_json(&base, "/calls/api/devices", &[]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{peer}");
             let (status, body) = get_json(&base, "/health", &[]).await;
             assert_eq!(status, 200);
-            assert_full(&body);
+            assert_brief(&body);
             assert_eq!(reqwest::get(format!("{base}/calls/")).await.unwrap().status().as_u16(), 200);
             // Through a proxy on this computer it is another device.
             let (status, body) = get_json(&base, "/calls/api/devices", &[("x-forwarded-for", "198.51.100.7")]).await;
@@ -16113,7 +16446,8 @@ pub(crate) mod health_access_tests {
         assert_eq!(status, 403);
         assert!(page.contains("このアドレスではコンソールを開けません"), "{page}");
         for host in ["127.0.0.1:8787", "localhost", "LOCALHOST.", "[::1]:8787", "192.168.1.20", "bageo.local", "bageo.local:8787"] {
-            assert_eq!(get_json(&base, "/calls/api/settings", &[("host", host)]).await.0, 200, "{host}");
+            let (status, body) = get_json(&base, "/calls/api/settings", &[("host", host)]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("set_password")), "{host}");
         }
         let _ = std::fs::remove_dir_all(&root);
         // Another device with the password: the same names only.
@@ -16171,12 +16505,13 @@ pub(crate) mod health_access_tests {
         assert_eq!(get_json(&base, "/calls/api/devices?token=throttle-test-pw", &[]).await.0, 200);
         let _ = std::fs::remove_dir_all(&root);
 
-        // This computer is never held back.
+        // This computer is held back too: a reverse proxy on it can look just like it.
         let (base, root) = serve("throttle-test-pw", "127.0.0.1:5000").await;
-        for n in 0..12 {
-            assert_eq!(get_json(&base, &format!("/calls/api/devices?token=local-wrong-{n}"), &[]).await.0, 401);
+        let mut last = 0;
+        for n in 1..=lan::MAX_TRIES + 1 {
+            last = get_json(&base, &format!("/calls/api/devices?token=local-wrong-{n}"), &[]).await.0;
         }
-        assert_eq!(get_json(&base, "/calls/api/devices?token=throttle-test-pw", &[]).await.0, 200);
+        assert_eq!(last, 429, "held back after {} wrong passwords", lan::MAX_TRIES);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

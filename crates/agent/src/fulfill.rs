@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! Fulfillment orchestration: user confirm → OpenClaw handoff or built-in Gmail / callback queue.
+//! Fulfillment orchestration: user confirm → OpenClaw handoff or built-in callback queue.
 //!
 //! Web (`calls_http`) and Telegram (`main` poller) both call [`on_confirm`] with shared
 //! `http`, `RuntimeSettings`, `TaskStore`, and [`ControlRegistry`].
 //!
-//! Works without OpenRouter — only Gmail / OpenClaw / phone-control credentials matter
-//! for the chosen reply path. No calendar is written: a date goes in the owner's
+//! Works without OpenRouter — only OpenClaw / phone-control credentials matter
+//! for the chosen reply path. No e-mail goes to an address a caller gives: the
+//! owner answers those. No calendar is written: a date goes in the owner's
 //! own calendar through "Add to calendar" ([`crate::calendar`]).
 
 use anyhow::{Context, Result};
@@ -15,8 +16,7 @@ use reqwest::Client;
 use serde_json::to_value;
 use tracing::{info, warn};
 
-use crate::callback::{callback_number, callback_whitelist_allows, ControlRegistry};
-use crate::gmail::{gmail_missing_cred_msg, send_mail};
+use crate::callback::{callback_check, callback_number, ControlRegistry};
 use crate::locale::{self, Lang, Words};
 use crate::openclaw::{configured as openclaw_configured, handoff_task};
 use crate::settings_store::RuntimeSettings;
@@ -30,12 +30,6 @@ fn texts() -> locale::Held<Words> {
 
 fn owner_texts(active: &locale::Active) -> crate::locale::Held<crate::locale::Words> {
     locale::words(active.notify_lang)
-}
-
-/// What the caller reads (the e-mail reply): the language the AI speaks with
-/// callers.
-fn caller_texts() -> crate::locale::Held<crate::locale::Words> {
-    locale::words(locale::current())
 }
 
 /// User confirmed the task (Telegram button or web UI). Runs fulfillment once.
@@ -78,7 +72,7 @@ pub async fn on_confirm(
         return fulfill_via_openclaw(http, rt, store, task_id, &task).await;
     }
 
-    fulfill_builtin(http, rt, store, task_id, &task, control).await
+    fulfill_builtin(rt, store, task_id, &task, control).await
 }
 
 /// User ignored the task — terminal state, no side effects.
@@ -155,7 +149,6 @@ async fn fulfill_via_openclaw(
 }
 
 async fn fulfill_builtin(
-    http: &Client,
     rt: &RuntimeSettings,
     store: &TaskStore,
     task_id: &str,
@@ -167,17 +160,10 @@ async fn fulfill_builtin(
     let mut errors: Vec<String> = Vec::new();
     let mut phone_callback_pending = false;
 
-    // Email reply
-    if task.reply_method == ReplyMethod::Email {
-        match try_send_email(http, rt, task).await {
-            Ok(()) => {
-                store.push_event(task_id, "email_sent").await?;
-            }
-            Err(e) => errors.push(format!("{e:#}")),
-        }
-    }
+    // An e-mail reply is never sent to an address a caller gave: the owner
+    // answers it themselves (confirming it sends nothing).
 
-    // Phone callback — dial only after confirm + whitelist + CONTROL_IDLE.
+    // Phone callback — dial only after confirm + whitelist + number check + CONTROL_IDLE.
     if task.reply_method == ReplyMethod::Phone {
         store.push_event(task_id, "callback_requested").await?;
         phone_callback_pending = true;
@@ -185,19 +171,31 @@ async fn fulfill_builtin(
         let mut waiting_for_control = control.is_none();
         if let Some(ctrl) = control {
             let number = callback_number(task.reply_contact.as_deref(), &task.caller_id);
+            let checked = if number.is_empty() {
+                None
+            } else {
+                Some(callback_check(
+                    &number,
+                    &rt.callback_whitelist,
+                    ctrl.callback_region(task_id, &task.serial).await.as_deref(),
+                ))
+            };
             if number.is_empty() {
                 warn!(task_id, "fulfill: callback number missing");
                 errors.push(texts().f_callback_no_number.to_string());
                 phone_callback_pending = false;
-            } else if !callback_whitelist_allows(&number, &rt.callback_whitelist) {
+            } else if let Some(Err(why)) = &checked {
                 warn!(
                     task_id,
                     whitelist_len = rt.callback_whitelist.len(),
-                    "fulfill: callback number not on whitelist"
+                    why = ?why,
+                    "fulfill: callback number not on whitelist or not callable"
                 );
                 errors.push(texts().f_callback_whitelist.to_string());
                 phone_callback_pending = false;
             } else {
+                // Dialled again after an incoming call holds it: abroad only as now.
+                let abroad_ok = matches!(checked, Some(Ok(ref ok)) if ok.abroad_ok);
                 match ctrl
                     .try_dispatch_phone_callback(
                         task_id,
@@ -226,6 +224,7 @@ async fn fulfill_builtin(
                                 script,
                                 spoken,
                                 &s.call_id,
+                                abroad_ok,
                             );
                         }
                         // Clear prior waiting hint once dial command is on the wire.
@@ -308,68 +307,6 @@ async fn fulfill_builtin(
             .await?;
         store.update_status(task_id, TaskStatus::Failed).await
     }
-}
-
-async fn try_send_email(http: &Client, rt: &RuntimeSettings, task: &TaskRecord) -> Result<()> {
-    let to = task
-        .reply_contact
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let Some(to) = to else {
-        anyhow::bail!("{}", texts().f_email_no_address);
-    };
-
-    if !rt.gmail_configured() {
-        anyhow::bail!("{}", gmail_missing_cred_msg());
-    }
-
-    let subject = email_subject(task);
-    let body = email_body(task);
-
-    send_mail(
-        http,
-        &rt.gmail_user,
-        &rt.gmail_app_password,
-        &rt.gmail_from_name,
-        to,
-        &subject,
-        &body,
-    )
-    .await
-}
-
-fn email_subject(task: &TaskRecord) -> String {
-    let summary = task.summary.trim();
-    if summary.is_empty() {
-        format!("Bageo — {}", caller_texts().e_subject)
-    } else {
-        format!("Re: {summary}")
-    }
-}
-
-fn email_body(task: &TaskRecord) -> String {
-    let p = caller_texts();
-    // "Summary:" heading over its own paragraph ("摘要：", "Résumé :").
-    let heading = |label: &str| format!("{label}{}\n", locale::kv_sep().trim_end());
-    let mut body = String::new();
-    let summary = task.summary.trim();
-    if !summary.is_empty() {
-        body.push_str(&heading(&p.e_summary));
-        body.push_str(summary);
-        body.push_str("\n\n");
-    }
-    let transcript = task.transcript.trim();
-    if !transcript.is_empty() {
-        body.push_str(&heading(&p.tc_transcript));
-        body.push_str(transcript);
-        body.push('\n');
-    }
-    if body.is_empty() {
-        body.push_str(&p.e_empty);
-        body.push('\n');
-    }
-    body
 }
 
 /// Short status line for Telegram follow-up after confirm/ignore.
@@ -673,7 +610,68 @@ How the call goes:\n\
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gmail::gmail_missing_cred_msg;
     use crate::tasks::TaskIntent;
+
+    /// Confirming a task whose caller asked for an e-mail sends none: no
+    /// e-mail goes to an address a caller gives.
+    #[tokio::test]
+    async fn an_email_reply_sends_nothing() {
+        let root = std::env::temp_dir().join(format!("bageo-fulfill-email-{}", uuid::Uuid::new_v4()));
+        let store = TaskStore::new(root.clone());
+        let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.openclaw_url = String::new();
+        let mut task = phone_task("Please email me the price list");
+        task.id = "t-email".into();
+        task.intent = TaskIntent::EmailReply;
+        task.reply_method = ReplyMethod::Email;
+        task.reply_contact = Some("someone@example.com".into());
+        let task = store.create(task).await.unwrap();
+        let done = on_confirm(&Client::new(), &rt, &store, &task.id, None).await.unwrap();
+        assert_eq!(done.status, TaskStatus::Fulfilled);
+        assert!(done.fulfill_error.is_none(), "{:?}", done.fulfill_error);
+        assert!(!done.events.iter().any(|e| e.contains("email")), "{:?}", done.events);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A call-back to a number of another country, or to a premium-rate one,
+    /// is refused before any phone is asked; one of the SIM's country on the
+    /// list waits for a phone.
+    #[tokio::test]
+    async fn a_call_back_checks_the_number_before_it_dials() {
+        let root = std::env::temp_dir().join(format!("bageo-fulfill-cb-{}", uuid::Uuid::new_v4()));
+        let store = TaskStore::new(root.clone());
+        let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.openclaw_url = String::new();
+        rt.callback_whitelist = vec!["+8869*".into(), "+886 204 123 456".into()];
+        let control = ControlRegistry::new();
+        crate::phone_region::note_sim("pixel-fulfill-sec", "tw");
+        for (i, (contact, refused)) in [
+            ("+960 000 0000", true),
+            ("+967 1 234 567", true),
+            ("+882 16 912 345 678", true),
+            ("0204123456", true),
+            ("0912000888", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut task = phone_task("Call me back");
+            task.id = format!("t-cb-{i}");
+            task.serial = "pixel-fulfill-sec".into();
+            task.reply_contact = Some(contact.into());
+            let task = store.create(task).await.unwrap();
+            let done = on_confirm(&Client::new(), &rt, &store, &task.id, Some(&control)).await.unwrap();
+            if refused {
+                assert_eq!(done.status, TaskStatus::Failed, "{contact}");
+                assert_eq!(done.fulfill_error.as_deref(), Some(texts().f_callback_whitelist.as_str()), "{contact}");
+            } else {
+                assert_eq!(done.status, TaskStatus::Confirmed, "{contact}");
+                assert_eq!(done.fulfill_error.as_deref(), Some(texts().f_callback_waiting.as_str()), "{contact}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn actionable_includes_failed_for_retry() {

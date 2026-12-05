@@ -6,11 +6,13 @@
 //! too, so `http://bageo.local/` opens it on this computer and on the phones
 //! and computers of the same Wi-Fi.
 //!
-//! Other devices get in only once a console password is set ([`guard`]):
-//! without one, a browser there gets a short page that says to set it on this
-//! computer first, and the API answers 403 `need_password`. Requests from this
-//! computer itself (loopback, or this computer's own LAN address) go through as
-//! before. The same check stands with a set `AGENT_HOST` (`0.0.0.0`, a LAN
+//! Nobody uses the console before a console password is set ([`guard`]):
+//! another device gets a short page that says to set it on this computer
+//! first (the API answers 403 `need_password`); this computer itself
+//! (loopback, or this computer's own LAN address) gets the page, which asks for
+//! the first password and the setup code (the API answers 403 `set_password`).
+//! Only the phone app's own console (Bageo inside the app, [`InApp`]) needs no
+//! password. The same check stands with a set `AGENT_HOST` (`0.0.0.0`, a LAN
 //! address, Docker): only the check of the address a request names is
 //! narrower there ([`guard`]).
 
@@ -119,9 +121,74 @@ pub fn peer_is_this_computer(ext: &Extensions) -> bool {
     addrs(ext).is_some_and(|(peer, local)| same_computer(peer.ip(), local.map(|l| l.ip())))
 }
 
-/// The request comes from this computer itself, not through a reverse proxy on it.
-pub fn from_this_computer(ext: &Extensions, headers: &HeaderMap) -> bool {
+/// Marks a request of the phone app's own console (Bageo inside the app,
+/// `crate::embedded`): it never comes over a network, so it needs no console
+/// password. Only the app's in-process requests carry it.
+#[derive(Clone, Copy, Debug)]
+pub struct InApp;
+
+/// The request is one of the phone app's own console ([`InApp`]).
+pub fn in_app(ext: &Extensions) -> bool {
+    ext.get::<InApp>().is_some()
+}
+
+/// The request's peer is this computer and it carries no forwarding header.
+fn peer_here_unproxied(ext: &Extensions, headers: &HeaderMap) -> bool {
     peer_is_this_computer(ext) && !crate::calls_http::came_through_proxy(headers)
+}
+
+/// The request comes from this computer itself, not through a reverse proxy on it.
+/// It must also name this computer the way a browser on it does: over loopback
+/// by a loopback name (`localhost`, `127.0.0.1`, `[::1]`); from this computer's
+/// own LAN address by that address, a loopback name or a `.local` network name.
+/// A proxy on this computer that adds no forwarding header still passes on the
+/// name its visitors used. (One that also writes this computer's own name, as
+/// nginx does by default, cannot be told apart: proxies must add
+/// `X-Forwarded-For`, and nothing works before a password is set.)
+pub fn from_this_computer(ext: &Extensions, headers: &HeaderMap) -> bool {
+    if !peer_here_unproxied(ext, headers) {
+        return false;
+    }
+    let Some((peer, local)) = addrs(ext) else {
+        return false;
+    };
+    let host = request_host(headers);
+    if peer.ip().to_canonical().is_loopback() {
+        return loopback_name(host.as_deref());
+    }
+    let local = local.map(|l| l.ip().to_canonical());
+    loopback_name(host.as_deref())
+        || host.as_deref().is_some_and(|h| {
+            is_network_name(h) || h.parse::<IpAddr>().is_ok_and(|ip| Some(ip.to_canonical()) == local)
+        })
+}
+
+/// This computer's network name without `.local` (setting `mdns_name`; empty:
+/// off), as the gate last read it.
+static NETWORK_NAME: std::sync::LazyLock<std::sync::RwLock<String>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new("bageo".to_string()));
+
+fn set_network_name(name: &str) {
+    if let Ok(mut n) = NETWORK_NAME.write() {
+        if *n != name {
+            *n = name.to_string();
+        }
+    }
+}
+
+/// `host` is this computer's own `<network name>.local`, not any `.local` name.
+fn is_network_name(host: &str) -> bool {
+    NETWORK_NAME.read().is_ok_and(|n| !n.is_empty() && host == format!("{n}.local"))
+}
+
+/// A `Host` (as [`request_host`] gives it) that names this computer the way only
+/// this computer would: `localhost` or a loopback address. A request without
+/// one (an HTTP/1.0 tool) counts too: a browser and a proxy always send one.
+pub fn loopback_name(host: Option<&str>) -> bool {
+    match host {
+        None => true,
+        Some(h) => h == "localhost" || h.parse::<IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback()),
+    }
 }
 
 /// Gives the handlers that read `ConnectInfo<SocketAddr>` the peer of a
@@ -146,6 +213,9 @@ pub enum Gate {
     Page,
     /// The API: 403 `need_password`.
     NeedPassword,
+    /// The API, from this computer with no password set yet: 403
+    /// `set_password` (the console then asks for the first password).
+    SetPassword,
 }
 
 /// What [`gate`] looks at.
@@ -156,6 +226,8 @@ pub struct Facts<'a> {
     pub websocket: bool,
     /// From this computer itself ([`from_this_computer`]).
     pub this_computer: bool,
+    /// The phone app's own console ([`InApp`]).
+    pub in_app: bool,
     /// A console password is set.
     pub password_set: bool,
     /// It carries `DEVICE_TOKEN` or, while phone Wi-Fi is on, the pairing key.
@@ -166,25 +238,28 @@ pub struct Facts<'a> {
     pub ics_key_ok: bool,
 }
 
-/// Who gets through, whatever address is listened on. Everything from this computer.
-/// From other devices: phones only with their key; with a password set,
-/// everything else (each route checks it as before); without one, only what
-/// has its own key or shows nothing private:
+/// Who gets through, whatever address is listened on. Phones: from this
+/// computer (the USB tunnel), else only with their key. With a password set,
+/// everything else (each route checks it). The phone app's own console
+/// ([`InApp`]) needs none. Without one, nobody uses the console, this computer
+/// neither; everyone gets only what has its own key or shows nothing private:
 ///
-/// - `/health` (others get the short version), icons and the app manifest;
+/// - `/health` (the short version), icons and the app manifest;
 /// - `/calls/api/quick-action`: the notification buttons, each link signed;
 /// - an `.ics` link with the key made for that one file;
 /// - `/mcp` (its own token; off until one is set), and the chat command
 ///   webhook `/calls/api/control/inbound` while an MCP token is set (without
 ///   one it would run anyone's command as the owner).
+///
+/// This computer also gets the console's pages, and the routes that set the
+/// first password (which needs the setup code too, see
+/// `crate::console_session::check_setup`); its other API calls answer
+/// [`Gate::SetPassword`].
 pub fn gate(f: &Facts) -> Gate {
-    if f.this_computer {
-        return Gate::Pass;
-    }
     if f.path == "/ws" || (f.path == "/" && f.websocket) {
-        return if f.phone_key_ok { Gate::Pass } else { Gate::Phone };
+        return if f.this_computer || f.phone_key_ok { Gate::Pass } else { Gate::Phone };
     }
-    if f.password_set {
+    if f.password_set || f.in_app {
         return Gate::Pass;
     }
     match f.path {
@@ -212,7 +287,14 @@ pub fn gate(f: &Facts) -> Gate {
     if ics_what(f.path).is_some() && f.ics_key_ok {
         return Gate::Pass;
     }
-    if f.path.starts_with("/calls/api/") || f.path.starts_with("/v1/") {
+    let api = f.path.starts_with("/calls/api/") || f.path.starts_with("/v1/");
+    if f.this_computer {
+        if matches!(f.path, "/calls/api/auth-status" | "/calls/api/initial-password" | "/calls/api/login") {
+            return Gate::Pass;
+        }
+        return if api { Gate::SetPassword } else { Gate::Pass };
+    }
+    if api {
         Gate::NeedPassword
     } else {
         Gate::Page
@@ -244,20 +326,37 @@ fn query_param(query: Option<&str>, name: &str) -> Option<String> {
 /// that would pass without a password.
 pub fn guard(router: Router, settings: Settings, store: Arc<SettingsStore>, auto: bool) -> Router {
     let settings = Arc::new(settings);
-    router.layer(axum::middleware::from_fn(move |req: Request, next: Next| {
+    router.layer(axum::middleware::from_fn(move |mut req: Request, next: Next| {
         let settings = settings.clone();
         let store = store.clone();
         async move {
             let rt = store.snapshot();
+            let public_url = if rt.public_url.trim().is_empty() { settings.public_url.clone() } else { rt.public_url.clone() };
+            // A request that changes something may use the sign-in cookie only
+            // when it comes from the console itself (another site's page cannot).
+            if crate::console_session::key_of(req.headers()).is_some()
+                && !crate::console_session::cookie_allowed(
+                    req.method(),
+                    req.headers(),
+                    &public_url,
+                    crate::calls_http::over_tls(req.headers(), req.extensions()),
+                )
+            {
+                warn!("{} {}: the sign-in cookie was not used (not sent by the console)", req.method(), req.uri().path());
+                crate::console_session::strip(req.headers_mut());
+            }
+            set_network_name(&crate::mdns::parse_name_setting(&rt.mdns_name));
             let this_computer = from_this_computer(req.extensions(), req.headers());
             let password_set = !crate::settings_store::active_ui_token(&settings.calls_ui_token).trim().is_empty();
             let host = request_host(req.headers());
-            let check_host = auto || (this_computer && !password_set);
+            // The address check stands for every request from this computer
+            // without a password, also one that names it by another name.
+            let check_host = auto || (peer_here_unproxied(req.extensions(), req.headers()) && !password_set);
             if check_host && !host_allowed(host.as_deref(), &HostRules {
                 local: addrs(req.extensions()).and_then(|(_, local)| local).map(|l| l.ip()),
                 lan: crate::mdns::lan_ipv4(),
                 mdns: crate::mdns::parse_name_setting(&rt.mdns_name),
-                public: public_host(if rt.public_url.trim().is_empty() { &settings.public_url } else { &rt.public_url }),
+                public: public_host(&public_url),
             }) {
                 let path = req.uri().path();
                 warn!("refused a request for {path:?} naming {host:?}: not an address of this computer (see Address in notifications)");
@@ -268,9 +367,6 @@ pub fn guard(router: Router, settings: Settings, store: Arc<SettingsStore>, auto
                 let lang = page_lang(accept).unwrap_or_else(crate::locale::notify_lang);
                 let (title, detail) = bad_host_words(lang);
                 return page(lang, title, detail);
-            }
-            if this_computer {
-                return next.run(req).await;
             }
             let path = req.uri().path().to_string();
             let query = req.uri().query();
@@ -290,7 +386,8 @@ pub fn guard(router: Router, settings: Settings, store: Arc<SettingsStore>, auto
                     .get(header::UPGRADE)
                     .and_then(|v| v.to_str().ok())
                     .is_some_and(|v| v.eq_ignore_ascii_case("websocket")),
-                this_computer: false,
+                this_computer,
+                in_app: in_app(req.extensions()),
                 password_set,
                 phone_key_ok,
                 mcp_token_set: !rt.mcp_token.trim().is_empty(),
@@ -300,6 +397,11 @@ pub fn guard(router: Router, settings: Settings, store: Arc<SettingsStore>, auto
                 Gate::Pass => next.run(req).await,
                 Gate::Phone => (StatusCode::UNAUTHORIZED, "pairing key required").into_response(),
                 Gate::NeedPassword => need_password_json(),
+                Gate::SetPassword => api_refusal(
+                    StatusCode::FORBIDDEN,
+                    "set_password",
+                    "set a console password first: open the console on this computer (it asks for the setup code shown where Bageo started)",
+                ),
                 Gate::Page => {
                     let accept = req.headers().get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok());
                     need_password_page(page_lang(accept).unwrap_or_else(crate::locale::notify_lang))
@@ -703,8 +805,8 @@ fn forwarded_client(headers: &HeaderMap) -> Option<IpAddr> {
     }
 }
 
-/// Slows down and then stops password guessing from other devices
-/// ([`Tries`]); this computer is never held back. A request counts only
+/// Slows down and then stops password guessing ([`Tries`]), from this
+/// computer too (a reverse proxy on it can look just like it). A request counts only
 /// when it carries a password: wrong when it is not the console password
 /// (where one is set), or, on routes with their own token, when the answer is 401.
 /// Only a right console password starts the count over. Counted per [`try_key`].
@@ -717,9 +819,8 @@ pub fn throttle(router: Router, settings: Settings) -> Router {
         let tries = tries.clone();
         let gate = gate.clone();
         async move {
-            if from_this_computer(req.extensions(), req.headers()) {
-                return next.run(req).await;
-            }
+            // This computer is counted too: a reverse proxy on it can look just
+            // like it, and the console signs in once, so the owner is not held back.
             let (req, body_tok) = if req.uri().path() == INBOUND_PATH {
                 match body_token(req).await {
                     Ok(read) => read,
@@ -740,8 +841,9 @@ pub fn throttle(router: Router, settings: Settings) -> Router {
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
             let password_set = !crate::settings_store::active_ui_token(&settings.calls_ui_token).trim().is_empty();
+            // The password itself: a sign-in cookie sent along does not make a wrong one right.
             let right = (password_set && !own_token_route(req.uri().path(), websocket)).then(|| {
-                crate::calls_http::token_ok_parts(&settings, req.headers(), query_param(req.uri().query(), "token").as_deref())
+                crate::calls_http::password_ok_parts(&settings, req.headers(), query_param(req.uri().query(), "token").as_deref())
             });
             // Counted before the request is handled, in one step with the lock check:
             // many requests sent at once are each counted before any is answered.
@@ -918,6 +1020,42 @@ mod tests {
         assert!(!from_this_computer(&Extensions::new(), &plain));
     }
 
+    /// Over loopback, only a request that names this computer by a loopback
+    /// name is its own: a proxy on it passes on the name its visitors used.
+    #[test]
+    fn over_loopback_only_a_loopback_name_is_this_computer() {
+        let conn = |peer: &str, local: &str| {
+            let mut e = Extensions::new();
+            e.insert(ConnectInfo(ConnAddrs { peer: peer.parse().unwrap(), local: Some(local.parse().unwrap()) }));
+            e
+        };
+        let named = |host: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, HeaderValue::from_str(host).unwrap());
+            h
+        };
+        let lo = conn("127.0.0.1:5000", "127.0.0.1:8787");
+        let lo6 = conn("[::1]:5000", "[::1]:8787");
+        for host in ["localhost", "localhost:8787", "LOCALHOST:8787", "127.0.0.1:8787", "127.0.0.2", "[::1]:8787", "[::ffff:127.0.0.1]:80"] {
+            assert!(from_this_computer(&lo, &named(host)), "{host}");
+            assert!(from_this_computer(&lo6, &named(host)), "{host}");
+        }
+        for host in ["bageo.local", "calls.example.org", "192.168.1.20:8787", "evil.localhost", "xn--fiq228c.example", "0.0.0.0", ""] {
+            assert!(!from_this_computer(&lo, &named(host)), "{host:?}");
+        }
+        // This computer's own LAN address, opened on it: its own name stays fine.
+        let lan = conn("192.168.1.20:5000", "192.168.1.20:80");
+        assert!(from_this_computer(&lan, &named("bageo.local")));
+        assert!(from_this_computer(&lan, &named("192.168.1.20")));
+        assert!(from_this_computer(&lan, &named("localhost:8787")));
+        // By any other name (a proxy that connects to this computer's LAN address) it is another device.
+        for host in ["calls.example.org", "192.168.1.21", "xn--fiq228c.example", ""] {
+            assert!(!from_this_computer(&lan, &named(host)), "{host:?}");
+        }
+        assert!(loopback_name(None));
+        assert!(!loopback_name(Some("")));
+    }
+
     #[test]
     fn port_80_is_on_unless_turned_off() {
         assert!(port_80_wanted(None));
@@ -984,8 +1122,28 @@ mod tests {
         assert_eq!(gate(&Facts { password_set: true, ..outside("/ws") }), Gate::Phone);
         assert_eq!(gate(&Facts { phone_key_ok: true, ..outside("/ws") }), Gate::Pass);
         assert_eq!(gate(&Facts { phone_key_ok: true, websocket: true, ..outside("/") }), Gate::Pass);
-        for path in ["/ws", "/calls/", "/calls/api/list", "/calls/api/initial-password", "/v1/turn"] {
-            assert_eq!(gate(&Facts { this_computer: true, ..outside(path) }), Gate::Pass, "{path}");
+        // The USB tunnel, with or without a console password.
+        for password_set in [false, true] {
+            assert_eq!(gate(&Facts { this_computer: true, password_set, ..outside("/ws") }), Gate::Pass);
+            assert_eq!(gate(&Facts { this_computer: true, password_set, websocket: true, ..outside("/") }), Gate::Pass);
+        }
+    }
+
+    /// Without a password, this computer gets the pages and what sets the first
+    /// password, and nothing else; the phone app's own console needs none.
+    #[test]
+    fn without_a_password_this_computer_only_sets_one() {
+        let here = |path: &'static str| Facts { this_computer: true, ..outside(path) };
+        for path in ["/", "/calls/", "/calls/mobile", "/index", "/calls/i18n/ja.json", "/health"] {
+            assert_eq!(gate(&here(path)), Gate::Pass, "{path}");
+        }
+        for path in ["/calls/api/auth-status", "/calls/api/initial-password", "/calls/api/login"] {
+            assert_eq!(gate(&here(path)), Gate::Pass, "{path}");
+        }
+        for path in ["/calls/api/list", "/calls/api/settings", "/calls/api/health", "/calls/api/devices", "/calls/api/notify/send", "/calls/api/backup/export", "/v1/turn"] {
+            assert_eq!(gate(&here(path)), Gate::SetPassword, "{path}");
+            assert_eq!(gate(&Facts { password_set: true, ..here(path) }), Gate::Pass, "{path}");
+            assert_eq!(gate(&Facts { in_app: true, ..outside(path) }), Gate::Pass, "{path}: inside the phone app");
         }
     }
 

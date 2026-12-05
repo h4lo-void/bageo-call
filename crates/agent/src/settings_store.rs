@@ -1186,6 +1186,24 @@ pub const CONNECTION_FIELDS: [&str; 25] = [
     "mcp_allowed_origins",
 ];
 
+/// Settings of the backup item `settings` that decide who callers reach and
+/// what strangers hear: whether and how a caller is put through to the owner's
+/// own phone and who may be (Whitelist contacts, other contacts, numbers not
+/// in the contacts), whether a hidden number is answered by the AI (and so may
+/// be put through) at all, and whether contacts-only notes are withheld from
+/// unknown callers. A restore that changes one says so in its preview
+/// ([`SettingsStore::trust_change`]); the forwarding number itself is a
+/// connection ([`CONNECTION_FIELDS`]).
+pub const TRUST_FIELDS: [&str; 7] = [
+    "whitelist_mode",
+    "standalone_whitelist_action",
+    "transfer_whitelist",
+    "transfer_contacts",
+    "transfer_others",
+    "answer_unknown_callers",
+    "knowledge_contacts_only",
+];
+
 /// Settings whose names look like a credential or an address but are neither
 /// (a test checks every setting against the two lists above and this one):
 /// `public_url` is this computer's own address and never leaves it nor comes
@@ -2930,22 +2948,9 @@ impl SettingsStore {
     /// Worked out the way the restore does it ([`combine_settings`];
     /// `whole_keys` for this computer's own `before_import` copy).
     pub fn keys_change(&self, text: &str, whole_keys: bool) -> KeysChange {
-        let Ok(inc) = serde_json::from_str::<Value>(text) else {
+        let Some((now, after)) = self.before_after(text, false, true, whole_keys) else {
             return KeysChange::default();
         };
-        let (cur, now) = {
-            let st = self.state.read().unwrap_or_else(|e| e.into_inner());
-            (serde_json::to_value(&st.overrides), st.current.clone())
-        };
-        let Ok(cur) = cur else {
-            return KeysChange::default();
-        };
-        let merged = combine_settings(&cur, &inc, false, true, whole_keys);
-        let Ok((ov, _)) = read_overrides(&merged.to_string()) else {
-            return KeysChange::default();
-        };
-        let mut after = RuntimeSettings::from_base(&self.base);
-        after.apply(&ov);
         let (Ok(a), Ok(b)) = (serde_json::to_value(&*now), serde_json::to_value(&after)) else {
             return KeysChange::default();
         };
@@ -2953,6 +2958,33 @@ impl SettingsStore {
             password: now.ui_password.trim() != after.ui_password.trim(),
             connections: CONNECTION_FIELDS.iter().any(|f| destination(f, a.get(*f)) != destination(f, b.get(*f))),
         }
+    }
+
+    /// Restoring the item `settings` of the settings file `text` would change
+    /// who may be put through to the owner or who hears contacts-only notes
+    /// (a value of [`TRUST_FIELDS`]), worked out the way the restore does it.
+    pub fn trust_change(&self, text: &str) -> bool {
+        let Some((now, after)) = self.before_after(text, true, false, false) else {
+            return false;
+        };
+        let (Ok(a), Ok(b)) = (serde_json::to_value(&*now), serde_json::to_value(&after)) else {
+            return false;
+        };
+        TRUST_FIELDS.iter().any(|f| a.get(*f) != b.get(*f))
+    }
+
+    /// The settings in use and those a restore of `text` would leave ([`combine_settings`]).
+    fn before_after(&self, text: &str, settings: bool, keys: bool, whole_keys: bool) -> Option<(Arc<RuntimeSettings>, RuntimeSettings)> {
+        let inc = serde_json::from_str::<Value>(text).ok()?;
+        let (cur, now) = {
+            let st = self.state.read().unwrap_or_else(|e| e.into_inner());
+            (serde_json::to_value(&st.overrides), st.current.clone())
+        };
+        let merged = combine_settings(&cur.ok()?, &inc, settings, keys, whole_keys);
+        let (ov, _) = read_overrides(&merged.to_string()).ok()?;
+        let mut after = RuntimeSettings::from_base(&self.base);
+        after.apply(&ov);
+        Some((now, after))
     }
 
     fn apply_patch_locked(&self, st: &mut StoreState, patch: &Value) -> Result<Arc<RuntimeSettings>> {
@@ -3083,7 +3115,7 @@ fn set_active_ui_password(pw: &str) {
         .unwrap_or_else(|e| e.into_inner()) = pw.trim().to_string();
 }
 
-const SECRET_FIELDS: [&str; 15] = [
+pub(crate) const SECRET_FIELDS: [&str; 15] = [
     "notify_gateway_url",
     "openrouter_api_key",
     "telegram_bot_token",

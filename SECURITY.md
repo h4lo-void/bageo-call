@@ -97,8 +97,10 @@ phone module together.
   following links the app could plant. The module adds no SELinux rule.
 - **Secrets stay hidden.** The settings API returns keys and notification tokens
   masked. `/health` returns only a short status unless the request carries the
-  console password, or, with no password set, comes from this computer itself
-  (not through a reverse proxy).
+  console password.
+- **No console without a password.** Until one is set, the console and its API
+  answer nobody, this computer neither; the first password is set from this
+  computer with a one-time setup code that only this computer can read.
 
 Found a way around any of these? Please report it privately, as above.
 

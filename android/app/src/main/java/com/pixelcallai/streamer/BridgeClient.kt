@@ -35,6 +35,8 @@ class BridgeClient(
 ) {
     private var client: WebSocketClient? = null
     private val open = AtomicBoolean(false)
+    /** The open connection is one the phone works with ([PhoneLinkAuth.trusted]). */
+    @Volatile private var trusted = false
     /** [close] was called: the close that follows is ours, not a lost connection. */
     private val closedLocally = AtomicBoolean(false)
     /** Call audio frames dropped while the connection was not open (logged once). */
@@ -68,7 +70,7 @@ class BridgeClient(
         debugSerial = serial
         agentReady.set(false)
         // The link check: Bageo proves itself before the call's details go out.
-        // Unchecked only where the control connection may be ([PhoneLinkAuth.uncheckedAllowed]).
+        // Without the key only to a wss:// address ([PhoneLinkAuth.mediaPlan]): never plain and unchecked.
         val session = when (val plan = PhoneLinkAuth.mediaPlan(EmbeddedAgent.linkPlan(linkKey), url, candidates)) {
             is PhoneLinkAuth.Plan.Check -> plan.session
             PhoneLinkAuth.Plan.Legacy -> null
@@ -92,6 +94,7 @@ class BridgeClient(
                     }
                     return
                 }
+                trusted = PhoneLinkAuth.trusted(session != null, url)
                 open.set(true)
                 droppedPcm.set(0)
                 if (probeOnly) {
@@ -134,6 +137,11 @@ class BridgeClient(
                             Log.i(TAG, "agent ready type=$t serial=$debugSerial probe=$probeOnly")
                             onAgentReady?.invoke()
                         }
+                    }
+                    if (!PhoneLinkAuth.mediaMessageAllowed(t, trusted)) {
+                        // Nothing vouches for this connection: no dialing from it.
+                        Log.w(TAG, "bridge $t on an unchecked connection: ignored")
+                        return
                     }
                 } catch (_: Exception) {
                 }

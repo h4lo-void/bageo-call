@@ -76,5 +76,80 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{autodesktop}\Bageo"; Filename: "{app}\bageo-status.exe"; WorkingDir: "{app}"
 Name: "{autoprograms}\Bageo"; Filename: "{app}\bageo-status.exe"; WorkingDir: "{app}"
 
+[CustomMessages]
+en.SetConsolePassword=Open Bageo and set the console password
+#if FileExists(CompilerPath + "Languages\ChineseTraditional.isl")
+zhtw.SetConsolePassword=開啟 Bageo 並設定控制台密碼
+#endif
+#if FileExists(CompilerPath + "Languages\ChineseSimplified.isl")
+zhcn.SetConsolePassword=打开 Bageo 并设置控制台密码
+#endif
+ja.SetConsolePassword=Bageo を開いてコンソールのパスワードを設定する
+ko.SetConsolePassword=Bageo를 열고 콘솔 비밀번호 정하기
+es.SetConsolePassword=Abrir Bageo y poner la contraseña de la consola
+fr.SetConsolePassword=Ouvrir Bageo et définir le mot de passe de la console
+de.SetConsolePassword=Bageo öffnen und das Konsolen-Passwort festlegen
+pt.SetConsolePassword=Abrir o Bageo e definir a senha do console
+
 [Run]
-Filename: "{app}\bageo-status.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Bageo}"; Flags: nowait postinstall skipifsilent
+; Bageo works only once its console has a password: while it has none, the last
+; page offers to set it. Bageo Status then opens its window, where the password
+; is set with the setup code Bageo writes to its data folder (never shown here).
+Filename: "{app}\bageo-status.exe"; Parameters: "--set-password"; WorkingDir: "{app}"; Description: "{cm:SetConsolePassword}"; Flags: nowait postinstall skipifsilent; Check: NeedsConsolePassword
+Filename: "{app}\bageo-status.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Bageo}"; Flags: nowait postinstall skipifsilent; Check: not NeedsConsolePassword
+
+[Code]
+{ The value of Key in Bageo's .env, without quotes; empty when it is not set. }
+function EnvValue(const Key: String): String;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+  Line: String;
+begin
+  Result := '';
+  if not LoadStringsFromFile(ExpandConstant('{app}\.env'), Lines) then
+    Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Line := Trim(Lines[I]);
+    if Pos(Key + '=', Line) = 1 then
+    begin
+      Result := Trim(Copy(Line, Length(Key) + 2, MaxInt));
+      if (Length(Result) >= 2) and ((Result[1] = '"') or (Result[1] = '''')) then
+        Result := Copy(Result, 2, Length(Result) - 2);
+    end;
+  end;
+end;
+
+{ Bageo's data folder: CALLS_DATA_DIR (relative to the program folder), else data\calls. }
+function DataDir(): String;
+begin
+  Result := EnvValue('CALLS_DATA_DIR');
+  if Result = '' then
+    Result := ExpandConstant('{app}\data\calls')
+  else if not ((Pos(':', Result) = 2) or (Pos('\', Result) = 1) or (Pos('/', Result) = 1)) then
+    Result := ExpandConstant('{app}\') + Result;
+end;
+
+{ True while this Bageo has no console password: none in .env (CALLS_UI_TOKEN)
+  and none saved in its settings (config\settings.json keeps it sealed). }
+function NeedsConsolePassword(): Boolean;
+var
+  Raw: AnsiString;
+  Text: String;
+  P: Integer;
+begin
+  Result := EnvValue('CALLS_UI_TOKEN') = '';
+  if not Result then
+    Exit;
+  if not LoadStringFromFile(AddBackslash(DataDir()) + 'config\settings.json', Raw) then
+    Exit;
+  Text := String(Raw);
+  StringChangeEx(Text, ' ', '', True);
+  StringChangeEx(Text, #9, '', True);
+  StringChangeEx(Text, #13, '', True);
+  StringChangeEx(Text, #10, '', True);
+  P := Pos('"ui_password":"', Text);
+  if (P > 0) and (Copy(Text, P + 15, 1) <> '"') then
+    Result := False;
+end;

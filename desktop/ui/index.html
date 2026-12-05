@@ -113,6 +113,23 @@
       </div>
     </div>
 
+    <form class="sec" id="secSetup" hidden novalidate>
+      <div class="label" data-i18n="setup_title"></div>
+      <label class="field">
+        <input type="password" id="fFirstPw" autocomplete="new-password" maxlength="120" />
+        <span class="hint" data-i18n="setup_hint"></span>
+        <span class="hint bad" id="setupErr" hidden></span>
+      </label>
+      <button type="submit" class="btn primary" id="btnSetupSave" data-i18n="setup_save"></button>
+    </form>
+
+    <div class="sec" id="secLegacy" hidden>
+      <div class="note">
+        <div id="legacyText"></div>
+        <button type="button" class="btn" id="btnLegacy" data-i18n="legacy_send"></button>
+      </div>
+    </div>
+
     <div class="sec" id="secLang" hidden><span class="hint" data-i18n="lang_unreviewed"></span></div>
 
     <footer class="foot">
@@ -222,6 +239,8 @@
       case "need_adb": return t("r_need_adb");
       case "setup": return t("r_setup", { n: s.setup_todo });
       case "found": return t("r_found", { address: shortAddr(s.candidate) });
+      case "locked": return t(s.has_password ? "pw_wrong" : "locked");
+      case "set_password": return t("r_set_password");
       default: return t("r_starting");
     }
   }
@@ -274,17 +293,27 @@
     let note = "";
     // Android tools, only when this program runs Bageo on this computer.
     const adb = ["missing", "downloading", "failed"].includes(s.adb) ? s.adb : "";
-    if (reached && s.locked) note = t(s.has_password ? "pw_wrong" : "locked");
+    const locked = reached && s.locked;
+    // The line above already says it when nothing else is known; the button stays.
+    if (locked) note = s.reason === "locked" ? "" : t(s.has_password ? "pw_wrong" : "locked");
     else if (reached && adb) note = t(adb === "failed" ? "adb_failed" : "adb_need");
-    else if (reached && !phones.length && !s.ready && !s.calls) note = t("no_phone_hint");
+    else if (reached && s.reason !== "set_password" && !phones.length && !s.ready && !s.calls) note = t("no_phone_hint");
     $("noteText").textContent = note;
-    $("note").hidden = !note;
-    $("btnPw").hidden = !(reached && s.locked);
+    $("noteText").hidden = !note;
+    $("note").hidden = !note && !locked;
+    $("btnPw").hidden = !locked;
     $("btnAdb").hidden = !(reached && adb && !s.locked);
     $("btnAdb").textContent = t(adb === "downloading" ? "adb_getting" : "adb_get");
     $("btnAdb").disabled = adb === "downloading";
     list.hidden = !phones.length;
-    $("secPhones").hidden = !reached || (!phones.length && !note);
+    $("secPhones").hidden = !reached || (!phones.length && !note && !locked);
+
+    // The Bageo on this computer has no password yet: set the first one here.
+    $("secSetup").hidden = !s.can_set_password;
+    // An older Bageo wants the password with every request: only if the owner says yes.
+    const legacy = String(s.legacy_ask || "");
+    $("secLegacy").hidden = !legacy;
+    $("legacyText").textContent = legacy ? t("legacy_ask", { address: shortAddr(legacy) }) : "";
 
     $("ver").textContent = s.version ? "Bageo " + s.version + (s.build ? " (" + s.build + ")" : "") : "Bageo";
     // Quitting also stops Bageo when this program started it.
@@ -352,6 +381,34 @@
     if (snap && snap.candidate) invoke("confirm_address", { address: snap.candidate }).catch(() => {});
   });
   $("btnPw").addEventListener("click", showSettings);
+  $("btnLegacy").addEventListener("click", () => {
+    if (snap && snap.legacy_ask) invoke("allow_legacy", { address: snap.legacy_ask }).catch(() => {});
+  });
+  // The first console password, set from here (Bageo Status keeps it too).
+  $("secSetup").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pw = $("fFirstPw").value.trim();
+    const err = $("setupErr");
+    // Counted in characters, as Bageo counts them.
+    if ([...pw].length < 8) {
+      err.textContent = t("setup_short");
+      err.hidden = false;
+      $("fFirstPw").focus();
+      return;
+    }
+    err.hidden = true;
+    $("btnSetupSave").disabled = true;
+    try {
+      await invoke("set_first_password", { password: pw });
+      $("fFirstPw").value = "";
+    } catch (code) {
+      err.textContent = t(code === "short" ? "setup_short" : "setup_failed");
+      err.hidden = false;
+    } finally {
+      $("btnSetupSave").disabled = false;
+    }
+    fit();
+  });
   $("btnAdb").addEventListener("click", () => invoke("install_adb").catch(() => {}));
   $("btnQuit").addEventListener("click", () => invoke("quit"));
   $("btnCancel").addEventListener("click", showMain);

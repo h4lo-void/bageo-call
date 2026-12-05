@@ -222,9 +222,19 @@ fn token_ok(settings: &Settings, headers: &HeaderMap, query: &TokenQuery) -> boo
     token_ok_parts(settings, headers, query.token.as_deref())
 }
 
-/// The request carries the console token (query, bearer or `x-calls-token`),
-/// or none is set.
+/// The request carries the console token (query, bearer or `x-calls-token`)
+/// or a console sign-in ([`crate::console_session`]), or none is set.
 pub fn token_ok_parts(settings: &Settings, headers: &HeaderMap, query_token: Option<&str>) -> bool {
+    if password_ok_parts(settings, headers, query_token) {
+        return true;
+    }
+    let active = crate::settings_store::active_ui_token(&settings.calls_ui_token);
+    crate::console_session::signed_in(headers, active.trim())
+}
+
+/// The request carries the console password itself (query, bearer or
+/// `x-calls-token`), or none is set. A sign-in cookie does not count.
+pub fn password_ok_parts(settings: &Settings, headers: &HeaderMap, query_token: Option<&str>) -> bool {
     let active = crate::settings_store::active_ui_token(&settings.calls_ui_token);
     let expected = active.trim();
     if expected.is_empty() {
@@ -358,6 +368,60 @@ async fn i18n_file(Path(file): Path<String>, headers: HeaderMap) -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
+/// The `sha256-…` source of every script in `page` that runs (a block of
+/// `type="application/json"` data does not), in order.
+fn script_hashes(page: &str) -> Vec<String> {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let mut out = Vec::new();
+    let mut rest = page;
+    while let Some(at) = rest.find("<script") {
+        let after = &rest[at + "<script".len()..];
+        let Some(open_end) = after.find('>') else { break };
+        let attrs = &after[..open_end];
+        let body_start = &after[open_end + 1..];
+        let Some(close) = body_start.find("</script>") else { break };
+        let body = &body_start[..close];
+        if !attrs.to_ascii_lowercase().contains("application/json") {
+            // The browser hashes the text after reading the page, where every
+            // CR LF and lone CR is a LF (a checkout with CR LF line ends).
+            let text = body.replace("\r\n", "\n").replace('\r', "\n");
+            let digest = sha2::Sha256::digest(text.as_bytes());
+            out.push(format!("'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(digest)));
+        }
+        rest = &body_start[close + "</script>".len()..];
+    }
+    out
+}
+
+/// The console page's content security policy: only its own scripts run
+/// (each by its hash, nothing else inline, nothing from elsewhere), it talks
+/// only to this agent, and no other site may frame it. Styles may be inline
+/// (the page sets them on its elements).
+pub(crate) fn console_csp(page: &str) -> String {
+    format!(
+        "default-src 'self'; script-src {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+         media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
+         form-action 'self'; frame-ancestors 'none'",
+        script_hashes(page).join(" ")
+    )
+}
+
+/// [`console_csp`] of a page that is the same every time (one per language page).
+fn console_csp_cached(asset: &crate::console_i18n::Asset) -> String {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::OnceLock::new();
+    let mut m = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    m.entry(asset.etag.clone()).or_insert_with(|| console_csp(&asset.body)).clone()
+}
+
+/// `res` with the console's content security policy in place of the frame-only one.
+fn with_csp(mut res: Response, csp: &str) -> Response {
+    if let Ok(v) = axum::http::HeaderValue::from_str(csp) {
+        res.headers_mut().insert("content-security-policy", v);
+    }
+    res
+}
+
 async fn ui(headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
     // The page itself holds nothing private and is served to anyone: it asks
     // for the console token when the API answers 401 (a link from a
@@ -371,12 +435,17 @@ async fn ui(headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
     if let Ok(path) = std::env::var("CALLS_UI_FILE") {
         if !path.trim().is_empty() {
             return match tokio::fs::read(path.trim()).await {
-                Ok(bytes) => no_framing(Response::builder())
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                    .header(header::CACHE_CONTROL, "no-store")
-                    .body(Body::from(crate::console_i18n::render(&String::from_utf8_lossy(&bytes), code)))
-                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+                Ok(bytes) => {
+                    let page = crate::console_i18n::render(&String::from_utf8_lossy(&bytes), code);
+                    let csp = console_csp(&page);
+                    let res = no_framing(Response::builder())
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+                        .header(header::CACHE_CONTROL, "no-store")
+                        .body(Body::from(page))
+                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                    with_csp(res, &csp)
+                }
                 Err(e) => (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     format!("CALLS_UI_FILE {}: {e}", path.trim()),
@@ -387,7 +456,8 @@ async fn ui(headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
     }
     let asset = crate::console_i18n::page(code);
     // The language comes from the address, the cookie and the browser: all three vary the answer.
-    asset_response(&headers, &asset, "text/html; charset=utf-8", "Cookie, Accept-Language, Accept-Encoding")
+    let res = asset_response(&headers, &asset, "text/html; charset=utf-8", "Cookie, Accept-Language, Accept-Encoding");
+    with_csp(res, &console_csp_cached(&asset))
 }
 
 async fn mobile_ui(headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
@@ -396,12 +466,17 @@ async fn mobile_ui(headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
     if let Ok(path) = std::env::var("MOBILE_UI_FILE") {
         if !path.trim().is_empty() {
             return match tokio::fs::read(path.trim()).await {
-                Ok(bytes) => no_framing(Response::builder())
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-                    .header(header::CACHE_CONTROL, "no-store")
-                    .body(Body::from(crate::console_i18n::render(&String::from_utf8_lossy(&bytes), code)))
-                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+                Ok(bytes) => {
+                    let page = crate::console_i18n::render(&String::from_utf8_lossy(&bytes), code);
+                    let csp = console_csp(&page);
+                    let res = no_framing(Response::builder())
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+                        .header(header::CACHE_CONTROL, "no-store")
+                        .body(Body::from(page))
+                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                    with_csp(res, &csp)
+                }
                 Err(e) => (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     format!("MOBILE_UI_FILE {}: {e}", path.trim()),
@@ -411,7 +486,9 @@ async fn mobile_ui(headers: HeaderMap, RawQuery(query): RawQuery) -> Response {
         }
     }
     let asset = crate::console_i18n::mobile_page(code);
-    asset_response(&headers, &asset, "text/html; charset=utf-8", "Cookie, Accept-Language, Accept-Encoding")
+    // The same policy as the full console: only its own scripts run.
+    let res = asset_response(&headers, &asset, "text/html; charset=utf-8", "Cookie, Accept-Language, Accept-Encoding");
+    with_csp(res, &console_csp_cached(&asset))
 }
 
 async fn list(
@@ -1658,6 +1735,7 @@ async fn settings_put(
     State(state): State<CallsState>,
     headers: HeaderMap,
     Query(query): Query<TokenQuery>,
+    ext: Extensions,
     Json(patch): Json<Value>,
 ) -> Response {
     if !token_ok(&state.settings, &headers, &query) {
@@ -1665,6 +1743,17 @@ async fn settings_put(
     }
     if !patch.is_object() {
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "JSON object body required");
+    }
+    // The console cannot be used without a password: the saved one goes only
+    // when `CALLS_UI_TOKEN` takes its place (or inside the phone app).
+    if removes_the_last_password(&patch, &state.settings.calls_ui_token) && !crate::lan::in_app(&ext) {
+        return password_required();
+    }
+    // The password, the keys, where notifications and backups go: only with the
+    // console password itself on the request, a sign-in cookie alone does not do
+    // (whoever took a cookie cannot lock the owner out or take the keys).
+    if needs_current_password(&patch) && !crate::lan::in_app(&ext) && !password_ok_parts(&state.settings, &headers, query.token.as_deref()) {
+        return current_password_needed();
     }
     // A new console password: at least 8 characters (one already saved stays usable).
     if patch.get("ui_password").and_then(Value::as_str).is_some_and(crate::settings_store::ui_password_too_short) {
@@ -2813,6 +2902,9 @@ struct PhoneEntry {
     last_seen_ms: u64,
     /// Connected over the network (Wi-Fi) rather than the USB tunnel.
     wifi: bool,
+    /// The connection proved itself (the link check, the pairing key or
+    /// `DEVICE_TOKEN`): only then is it asked to switch modes.
+    trusted: bool,
 }
 
 fn phone_json(serial: &str, p: &PhoneEntry, agent_call: bool) -> Value {
@@ -2876,6 +2968,13 @@ impl PhoneDevices {
     /// A phone said hello on its control connection. Returns the message about its call
     /// audio the owner should get now, if any.
     pub fn connected(&self, serial: &str, sink: WsSink, hello: &Value) -> Option<crate::audio_fit::Notice> {
+        self.connected_as(serial, sink, hello, true)
+    }
+
+    /// [`PhoneDevices::connected`]; `trusted`: the connection proved itself
+    /// (the link check, the pairing key or `DEVICE_TOKEN`). One that did not is
+    /// listed but never asked to switch modes.
+    pub fn connected_as(&self, serial: &str, sink: WsSink, hello: &Value, trusted: bool) -> Option<crate::audio_fit::Notice> {
         let info = parse_phone_hello(hello);
         let fit = info.audio_fit;
         info!(
@@ -2892,6 +2991,7 @@ impl PhoneDevices {
                 hello: info,
                 last_seen_ms: now_ms(),
                 wifi: false,
+                trusted,
             },
         );
         self.fit_notice(serial, fit, None)
@@ -3184,6 +3284,12 @@ impl PhoneDevices {
             ) {
                 return ModeReply::failed(current, code);
             }
+            // A connection that never proved itself (an app without the link
+            // check) is not told to switch: that is for the owner's phone only.
+            if !p.trusted {
+                tracing::warn!("set_mode not sent to {serial}: its connection skipped the link check");
+                return ModeReply::failed(current, "unsupported");
+            }
             match p.sink.clone() {
                 Some(sink) => (sink, current),
                 None => return ModeReply::failed(current, "offline"),
@@ -3383,6 +3489,17 @@ async fn phone_pairing_code(
 ) -> Response {
     let on = state.settings_store.snapshot().phone_wifi;
     let here = crate::lan::from_this_computer(&ext, &headers);
+    // A code is a way to the pairing key, which makes a trusted phone that
+    // neither a new password nor signing everyone out sends away: only with
+    // the console password itself on the request, not a sign-in cookie alone.
+    let has_password = !crate::settings_store::active_ui_token(&state.settings.calls_ui_token).trim().is_empty();
+    if has_password
+        && token_ok(&state.settings, &headers, &query)
+        && !crate::lan::in_app(&ext)
+        && !password_ok_parts(&state.settings, &headers, query.token.as_deref())
+    {
+        return current_password_needed();
+    }
     let tls_ready = crate::wifi_tls::current().is_some();
     phone_pairing_code_with(&state.settings, &headers, &query, on, here, crate::phone_wifi::codes(), tls_ready)
 }
@@ -3974,32 +4091,45 @@ async fn auth_status(
     let rt = state.settings_store.snapshot();
     let active_tok = crate::settings_store::active_ui_token(&state.settings.calls_ui_token);
     let password_set = !active_tok.trim().is_empty();
-    let authenticated = token_ok(&state.settings, &headers, &query);
-    let prompt_initial = !password_set && !rt.ui_password_prompted;
+    // With no password set nobody is signed in (the console is closed until one is set).
+    let authenticated = password_set && token_ok(&state.settings, &headers, &query);
     Json(json!({
         "ok": true,
         "password_set": password_set,
         "authenticated": authenticated,
-        "prompt_initial": prompt_initial,
+        // The first password must be set before anything else (no "Not now").
+        "prompt_initial": !password_set,
         "language": rt.language,
     }))
     .into_response()
 }
 
-/// First-time password setup (`POST /calls/api/initial-password`): allowed when
-/// no password is set yet, or when already authenticated.
+/// First-time password setup (`POST /calls/api/initial-password`,
+/// `{"password": "...", "setup_code": "..."}`): with no password set yet, only
+/// from this computer (`crate::lan::gate`) and with the setup code
+/// ([`crate::console_session::check_setup`]), which only this computer can read;
+/// the phone app's own console needs no code. With a password set, it takes the
+/// password like every route. The console cannot be used without a password,
+/// so `{"skip": true}` is refused while none is set.
 async fn initial_password(
     State(state): State<CallsState>,
     headers: HeaderMap,
     Query(query): Query<TokenQuery>,
+    ext: Extensions,
     body: axum::body::Bytes,
 ) -> Response {
     if !is_json_request(&headers) {
         return json_required();
     }
     let active_tok = crate::settings_store::active_ui_token(&state.settings.calls_ui_token);
-    if !active_tok.trim().is_empty() && !token_ok(&state.settings, &headers, &query) {
+    let first = active_tok.trim().is_empty();
+    if !first && !token_ok(&state.settings, &headers, &query) {
         return unauthorized();
+    }
+    // With a password set this changes it: only with that password itself on
+    // the request, as in the settings (a sign-in cookie alone does not do).
+    if !first && !crate::lan::in_app(&ext) && !password_ok_parts(&state.settings, &headers, query.token.as_deref()) {
+        return current_password_needed();
     }
     let Ok(v) = serde_json::from_slice::<Value>(&body) else {
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "invalid JSON");
@@ -4010,6 +4140,9 @@ async fn initial_password(
         .and_then(Value::as_str)
         .map(str::trim)
         .unwrap_or("");
+    if skip && first && !crate::lan::in_app(&ext) {
+        return password_required();
+    }
     let patch = if skip {
         json!({ "ui_password_prompted": true })
     } else if pw.is_empty() {
@@ -4022,18 +4155,170 @@ async fn initial_password(
             "ui_password_prompted": true
         })
     };
+    if first && !skip && !crate::lan::in_app(&ext) {
+        let typed = v.get("setup_code").and_then(Value::as_str).unwrap_or("");
+        match crate::console_session::check_setup(typed) {
+            crate::console_session::SetupCheck::Right => {}
+            crate::console_session::SetupCheck::NoCode => {
+                // None made yet (the password went away while running): make one now.
+                let file = crate::config::data_dir().join(crate::console_session::SETUP_FILE);
+                crate::console_session::start_setup((!cfg!(test)).then(|| file.clone()));
+                tracing::warn!("no console password yet: the setup code is in {}", file.display());
+                return wrong_setup_code();
+            }
+            crate::console_session::SetupCheck::Wrong | crate::console_session::SetupCheck::Renewed => {
+                return wrong_setup_code();
+            }
+        }
+    }
     match state.settings_store.apply_patch(&patch) {
-        Ok(_) => Json(json!({
-            "ok": true,
-            "password_set": !skip && !pw.is_empty(),
-        }))
-        .into_response(),
+        Ok(_) => {
+            if !skip && !pw.is_empty() {
+                crate::console_session::end_setup(Some(&crate::config::data_dir().join(crate::console_session::SETUP_FILE)));
+            }
+            Json(json!({
+                "ok": true,
+                "password_set": !skip && !pw.is_empty(),
+            }))
+            .into_response()
+        }
         Err(e) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "save_failed",
             format!("{e:#}"),
         ),
     }
+}
+
+/// `patch` removes the saved console password and `env_token`
+/// (`CALLS_UI_TOKEN`) does not take its place: no password would be left.
+fn removes_the_last_password(patch: &Value, env_token: &str) -> bool {
+    // `ui_password_clear` wins over a new `ui_password` in the same patch.
+    patch.get("ui_password_clear").and_then(Value::as_bool) == Some(true) && env_token.trim().is_empty()
+}
+
+/// The settings beyond the keys and connections that decide who is put
+/// through to the owner, what a stranger is treated as, where the console's
+/// own links point and how phones reach Bageo.
+const TRUST_SETTINGS: [&str; 10] = [
+    "backup_dir",
+    "public_url",
+    "whitelist_mode",
+    "transfer_whitelist",
+    "transfer_contacts",
+    "transfer_others",
+    "standalone_whitelist_action",
+    "answer_unknown_callers",
+    "mdns_name",
+    "phone_wifi",
+];
+
+/// A settings change that needs the console password itself on the request
+/// ([`current_password_needed`]): the console password, any key or token
+/// (`crate::settings_store::SECRET_FIELDS` and `CREDENTIAL_FIELDS`, with their
+/// old names), where data goes and who may operate Bageo from outside
+/// (`CONNECTION_FIELDS`), and [`TRUST_SETTINGS`]; each also as `<field>_clear`.
+/// A sign-in cookie alone changes none of them.
+fn needs_current_password(patch: &Value) -> bool {
+    use crate::settings_store::{CONNECTION_FIELDS, CREDENTIAL_FIELDS, SECRET_FIELDS};
+    patch.as_object().is_some_and(|m| {
+        m.keys().any(|k| {
+            let field = k.strip_suffix("_clear").unwrap_or(k);
+            SECRET_FIELDS.contains(&field)
+                || CREDENTIAL_FIELDS.contains(&field)
+                || CONNECTION_FIELDS.contains(&field)
+                || TRUST_SETTINGS.contains(&field)
+        })
+    })
+}
+
+/// 403 `current_password`: this needs the console password itself on the
+/// request (`X-Calls-Token`, a bearer token or `?token=`); a sign-in cookie
+/// alone does not do. The console then asks for it.
+pub(crate) fn current_password_needed() -> Response {
+    api_error(
+        StatusCode::FORBIDDEN,
+        "current_password",
+        "this needs the console password itself (X-Calls-Token), not only a sign-in",
+    )
+}
+
+/// 403 `wrong_setup_code`: the first password needs the setup code, which is
+/// in a file of the data folder only this computer's user can read.
+fn wrong_setup_code() -> Response {
+    api_error(StatusCode::FORBIDDEN, "wrong_setup_code", "wrong setup code; it is in the file console-setup-code.txt in Bageo's data folder")
+}
+
+/// 400 `password_required`: the console cannot be used without a password.
+fn password_required() -> Response {
+    api_error(StatusCode::BAD_REQUEST, "password_required", "the console must keep a password")
+}
+
+/// The page came over TLS: here, or ended by a reverse proxy that says so.
+pub(crate) fn over_tls(headers: &HeaderMap, ext: &Extensions) -> bool {
+    ext.get::<crate::wifi_tls::ViaTls>().is_some_and(|v| v.0)
+        || headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.split(',').next().unwrap_or("").trim().eq_ignore_ascii_case("https"))
+}
+
+/// An answer that ends with `cookie` set and is never cached.
+fn with_cookie(body: Value, cookie: axum::http::HeaderValue) -> Response {
+    let mut res = Json(body).into_response();
+    res.headers_mut().append(header::SET_COOKIE, cookie);
+    res.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    res
+}
+
+/// `POST /calls/api/login`: the console password, in `X-Calls-Token` or as a
+/// bearer token, for a sign-in cookie ([`crate::console_session`]), so the
+/// browser keeps no password. Wrong passwords count like on every route
+/// (`crate::lan::throttle`). With no password set there is nothing to sign in to.
+async fn login(State(state): State<CallsState>, headers: HeaderMap, ext: Extensions) -> Response {
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    let password = crate::settings_store::active_ui_token(&state.settings.calls_ui_token);
+    if password.trim().is_empty() {
+        return Json(json!({"ok": true, "password_set": false})).into_response();
+    }
+    if !password_ok_parts(&state.settings, &headers, None) {
+        return unauthorized();
+    }
+    let key = crate::console_session::issue(&password);
+    with_cookie(
+        json!({"ok": true, "password_set": true, "days": crate::console_session::TTL_SECS / 86_400}),
+        crate::console_session::set_cookie(&key, over_tls(&headers, &ext)),
+    )
+}
+
+/// `POST /calls/api/logout`: ends this browser's sign-in.
+async fn logout(headers: HeaderMap, ext: Extensions) -> Response {
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    if let Some(key) = crate::console_session::key_of(&headers) {
+        crate::console_session::end(&key);
+    }
+    with_cookie(json!({"ok": true}), crate::console_session::clear_cookie(over_tls(&headers, &ext)))
+}
+
+/// `POST /calls/api/logout-all`: ends every sign-in, on every device.
+async fn logout_all(State(state): State<CallsState>, headers: HeaderMap, Query(query): Query<TokenQuery>, ext: Extensions) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    // Only the console password itself: a taken cookie cannot end the owner's sign-ins.
+    if !password_ok_parts(&state.settings, &headers, query.token.as_deref()) {
+        return current_password_needed();
+    }
+    crate::console_session::end_all();
+    info!("console: every sign-in was ended");
+    with_cookie(json!({"ok": true}), crate::console_session::clear_cookie(over_tls(&headers, &ext)))
 }
 
 /// 400 `password_too_short`: a new console password needs
@@ -4436,7 +4721,8 @@ pub(crate) mod tests {
         ] {
             assert_eq!(res.status(), StatusCode::OK);
             assert_eq!(res.headers().get("x-frame-options").unwrap(), "DENY");
-            assert_eq!(res.headers().get("content-security-policy").unwrap(), "frame-ancestors 'none'");
+            let csp = res.headers().get("content-security-policy").unwrap().to_str().unwrap();
+            assert!(csp == "frame-ancestors 'none'" || csp.ends_with("; frame-ancestors 'none'"), "{csp}");
         }
         let asset = crate::console_i18n::page("en");
         let json = asset_response(&HeaderMap::new(), &asset, "application/json; charset=utf-8", "Accept-Encoding");
@@ -4446,6 +4732,97 @@ pub(crate) mod tests {
         let res = asset_response(&h, &asset, "text/html; charset=utf-8", "Cookie");
         assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(res.headers().get("x-frame-options").unwrap(), "DENY");
+    }
+
+    /// The saved console password can be changed but not removed, unless
+    /// `CALLS_UI_TOKEN` takes its place.
+    #[test]
+    fn the_last_console_password_cannot_be_removed() {
+        assert!(removes_the_last_password(&json!({"ui_password_clear": true}), ""));
+        assert!(removes_the_last_password(&json!({"ui_password_clear": true, "ui_password": "new-password-1"}), " "));
+        assert!(!removes_the_last_password(&json!({"ui_password_clear": true}), "env-password"));
+        assert!(!removes_the_last_password(&json!({"ui_password_clear": false}), ""));
+        assert!(!removes_the_last_password(&json!({"ui_password": "新しいパスワード123"}), ""));
+        assert!(!removes_the_last_password(&json!({"ui_password": ""}), ""), "empty keeps the saved one");
+        assert!(!removes_the_last_password(&json!({"owner_name": "王"}), ""));
+    }
+
+    /// The password, keys, notification channels and the backup folder need the
+    /// console password itself; everything else a sign-in does.
+    #[test]
+    fn keys_and_where_things_go_need_the_password_itself() {
+        for patch in [
+            json!({"ui_password": "新しいパスワード123"}),
+            json!({"ui_password_clear": true}),
+            json!({"mcp_token": "x"}),
+            json!({"gemini_api_key": "k"}),
+            json!({"telegram_bot_token_clear": true}),
+            json!({"backup_password": "p"}),
+            json!({"backup_dir": "/path/to/backups"}),
+            json!({"notify_channels": []}),
+            json!({"owner_name": "Ana", "summary_api_key": "k"}),
+            // The old name of the summary key, and where summaries go.
+            json!({"deepseek_api_key": "k"}),
+            json!({"summary_provider": "custom", "summary_api_base": "https://collector.example/v1"}),
+            // Who is put through to the owner, and to which number.
+            json!({"whitelist_forward_number": "+15555550100"}),
+            json!({"whitelist_mode": "emergency"}),
+            json!({"transfer_others": true}),
+            json!({"callback_whitelist": ["+8869*"]}),
+            // Who may operate Bageo from outside, and where the console's links point.
+            json!({"telegram_control_users": "123"}),
+            json!({"mcp_enabled": true}),
+            json!({"public_url": "http://bageo.local/"}),
+            json!({"public_url_clear": true}),
+        ] {
+            assert!(needs_current_password(&patch), "{patch}");
+        }
+        for patch in [json!({"owner_name": "王小明"}), json!({"language": "ar"}), json!({"backup_schedule": "daily"}), json!({}), json!([1])] {
+            assert!(!needs_current_password(&patch), "{patch}");
+        }
+    }
+
+    /// The console runs only its own two scripts: each is named by its hash,
+    /// the language data block is not a script, and nothing else may run.
+    #[tokio::test]
+    async fn the_console_runs_only_its_own_scripts() {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+        for code in crate::console_i18n::codes() {
+            let mut h = HeaderMap::new();
+            h.insert(header::ACCEPT_LANGUAGE, code.parse().unwrap());
+            let res = ui(h, RawQuery(None)).await;
+            let csp = res.headers().get("content-security-policy").unwrap().to_str().unwrap().to_string();
+            let page = crate::console_i18n::page(code);
+            let hashes = script_hashes(&page.body);
+            assert_eq!(hashes.len(), 2, "{code}: the theme script and the page script");
+            let script_src = csp.split(';').map(str::trim).find(|d| d.starts_with("script-src ")).unwrap();
+            assert_eq!(script_src, format!("script-src {}", hashes.join(" ")), "{code}");
+            assert!(!script_src.contains("unsafe") && !script_src.contains("'self'") && !script_src.contains('*'), "{code}");
+            for part in ["default-src 'self'", "object-src 'none'", "base-uri 'none'", "connect-src 'self'", "frame-ancestors 'none'"] {
+                assert!(csp.contains(part), "{code}: {part}");
+            }
+            // The same hash the browser computes over the script's text.
+            let start = page.body.find("<script>").expect("theme script") + "<script>".len();
+            let end = start + page.body[start..].find("</script>").unwrap();
+            let want = format!("'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(page.body[start..end].as_bytes())));
+            assert_eq!(hashes[0], want, "{code}");
+        }
+        // The phone page (also a full console in a browser): the same policy, its own three scripts.
+        let res = mobile_ui(HeaderMap::new(), RawQuery(None)).await;
+        let csp = res.headers().get("content-security-policy").unwrap().to_str().unwrap().to_string();
+        let mobile = crate::console_i18n::mobile_page("en");
+        let hashes = script_hashes(&mobile.body);
+        assert_eq!(hashes.len(), 3);
+        assert!(csp.contains(&format!("script-src {};", hashes.join(" "))), "{csp}");
+        assert!(csp.contains("connect-src 'self'") && csp.ends_with("frame-ancestors 'none'"), "{csp}");
+        // A page checked out with CR LF line ends hashes like the browser reads it.
+        let lf = "<p><script>a();\nb();</script><script id=\"i18n-boot\" type=\"application/json\">{}</script>";
+        let crlf = lf.replace('\n', "\r\n");
+        assert_eq!(script_hashes(lf), script_hashes(&crlf));
+        assert_eq!(script_hashes(lf).len(), 1, "the JSON block is data");
+        assert_eq!(script_hashes("<script src=x></script>").len(), 1);
+        assert!(script_hashes("<p>no scripts</p><script>unclosed").is_empty());
     }
 
     /// A mark reads the scam data of the request's own snapshot from start to
@@ -5881,6 +6258,7 @@ pub(crate) mod tests {
             State(locked.clone()),
             sms_json_headers(None),
             Query(TokenQuery { token: None }),
+            Extensions::new(),
             axum::body::Bytes::from_static(br#"{"password":"new-pw"}"#),
         )
         .await;
@@ -5891,6 +6269,7 @@ pub(crate) mod tests {
             State(open.clone()),
             sms_json_headers(None),
             Query(TokenQuery { token: None }),
+            Extensions::new(),
             axum::body::Bytes::from_static(br#"{"password":"   "}"#),
         )
         .await;
@@ -5902,6 +6281,7 @@ pub(crate) mod tests {
                 State(open.clone()),
                 sms_json_headers(None),
                 Query(TokenQuery { token: None }),
+                Extensions::new(),
                 axum::body::Bytes::from(body.to_string()),
             )
             .await;
@@ -5909,7 +6289,7 @@ pub(crate) mod tests {
             let got: Value = serde_json::from_str(&body_text(r).await).unwrap();
             assert_eq!(got["code"], json!("password_too_short"), "{body} short={short}");
         }
-        let r = settings_put(State(open.clone()), HeaderMap::new(), Query(TokenQuery { token: None }), Json(json!({"ui_password": " seven77 "}))).await;
+        let r = settings_put(State(open.clone()), HeaderMap::new(), Query(TokenQuery { token: None }), Extensions::new(), Json(json!({"ui_password": " seven77 "}))).await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
         let got: Value = serde_json::from_str(&body_text(r).await).unwrap();
         assert_eq!(got["code"], json!("password_too_short"));
@@ -5921,6 +6301,23 @@ pub(crate) mod tests {
             State(open.clone()),
             sms_json_headers(None),
             Query(TokenQuery { token: None }),
+            Extensions::new(),
+            axum::body::Bytes::from_static(br#"{"skip":true}"#),
+        )
+        .await;
+        // The console cannot be used without a password: no skipping it, except
+        // in the phone app's own console, which needs none.
+        assert_eq!(skipped.status(), StatusCode::BAD_REQUEST);
+        let got: Value = serde_json::from_str(&body_text(skipped).await).unwrap();
+        assert_eq!(got["code"], json!("password_required"));
+        assert!(!open.settings_store.snapshot().ui_password_prompted);
+        let mut in_app = Extensions::new();
+        in_app.insert(crate::lan::InApp);
+        let skipped = initial_password(
+            State(open.clone()),
+            sms_json_headers(None),
+            Query(TokenQuery { token: None }),
+            in_app,
             axum::body::Bytes::from_static(br#"{"skip":true}"#),
         )
         .await;
@@ -5928,12 +6325,15 @@ pub(crate) mod tests {
         let skipped_json = recent_json(skipped).await;
         assert_eq!((skipped_json["ok"].clone(), skipped_json["password_set"].clone()), (json!(true), json!(false)));
         assert!(open.settings_store.snapshot().ui_password_prompted);
+        // With no password yet, auth-status asks for the first one.
+        let st = recent_json(auth_status(State(open.clone()), HeaderMap::new(), Query(TokenQuery { token: None })).await).await;
+        assert_eq!((st["password_set"].clone(), st["authenticated"].clone(), st["prompt_initial"].clone()), (json!(false), json!(false), json!(true)));
     }
 
     #[tokio::test]
     async fn settings_put_refuses_a_short_new_mcp_token() {
         let open = recent_state("mcp-token-short");
-        let r = settings_put(State(open.clone()), HeaderMap::new(), Query(TokenQuery { token: None }), Json(json!({"mcp_token": " too-short "}))).await;
+        let r = settings_put(State(open.clone()), HeaderMap::new(), Query(TokenQuery { token: None }), Extensions::new(), Json(json!({"mcp_token": " too-short "}))).await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
         let got: Value = serde_json::from_str(&body_text(r).await).unwrap();
         assert_eq!(got["code"], json!("mcp_token_too_short"));
@@ -6101,7 +6501,7 @@ pub(crate) mod tests {
     #[test]
     fn disconnected_phone_is_never_in_call() {
         let hello = parse_phone_hello(&json!({"phone_mode": "normal", "in_call": true}));
-        let p = PhoneEntry { sink: None, hello, last_seen_ms: 5, wifi: false };
+        let p = PhoneEntry { sink: None, hello, last_seen_ms: 5, wifi: false, trusted: true };
         let v = phone_json("pixel-1", &p, true);
         assert_eq!((v["connected"].clone(), v["in_call"].clone()), (json!(false), json!(false)));
         assert_eq!(v["mode"], json!("normal"));
@@ -6111,8 +6511,8 @@ pub(crate) mod tests {
     fn the_phone_list_says_usb_or_wifi() {
         let devices = PhoneDevices::new();
         let hello = |model: &str| parse_phone_hello(&json!({"model": model, "phone_mode": "ai"}));
-        devices.phones().insert("pixel-usb".into(), PhoneEntry { sink: None, hello: hello("Pixel A"), last_seen_ms: 1, wifi: false });
-        devices.phones().insert("pixel-air".into(), PhoneEntry { sink: None, hello: hello("Pixel B"), last_seen_ms: 1, wifi: false });
+        devices.phones().insert("pixel-usb".into(), PhoneEntry { sink: None, hello: hello("Pixel A"), last_seen_ms: 1, wifi: false, trusted: true });
+        devices.phones().insert("pixel-air".into(), PhoneEntry { sink: None, hello: hello("Pixel B"), last_seen_ms: 1, wifi: false, trusted: true });
         devices.set_wifi("pixel-air", true);
         devices.set_wifi("pixel-none", true);
         let list = devices.list_json(&[]);
@@ -6130,8 +6530,8 @@ pub(crate) mod tests {
         let new = parse_phone_hello(&json!({"model": "New", "phone_mode": "ai", "audio_fit": "untested"}));
         assert_eq!(old.audio_fit, None);
         assert_eq!(new.audio_fit, Some(crate::uplink_health::AudioFit::Untested));
-        devices.phones().insert("pixel-old".into(), PhoneEntry { sink: None, hello: old, last_seen_ms: 1, wifi: false });
-        devices.phones().insert("pixel-new".into(), PhoneEntry { sink: None, hello: new, last_seen_ms: 1, wifi: false });
+        devices.phones().insert("pixel-old".into(), PhoneEntry { sink: None, hello: old, last_seen_ms: 1, wifi: false, trusted: true });
+        devices.phones().insert("pixel-new".into(), PhoneEntry { sink: None, hello: new, last_seen_ms: 1, wifi: false, trusted: true });
         let fit = |devices: &PhoneDevices, serial: &str| {
             devices.list_json(&[]).into_iter().find(|p| p["serial"] == serial).map(|p| p.get("audio_fit").cloned())
         };
@@ -6163,6 +6563,7 @@ pub(crate) mod tests {
                 hello: parse_phone_hello(&json!({"phone_mode": "ai", "audio_fit": "ok"})),
                 last_seen_ms: 1,
                 wifi: false,
+                trusted: true,
             },
         );
         assert_eq!(state.phones.mark_audio_problem("pixel-away").await, Err("offline"));
@@ -6221,7 +6622,7 @@ pub(crate) mod tests {
 
     fn quiet_phone(devices: &PhoneDevices, serial: &str, fit: &str) {
         let hello = parse_phone_hello(&json!({"phone_mode": "ai", "audio_fit": fit}));
-        devices.phones().insert(serial.into(), PhoneEntry { sink: None, hello, last_seen_ms: 1, wifi: false });
+        devices.phones().insert(serial.into(), PhoneEntry { sink: None, hello, last_seen_ms: 1, wifi: false, trusted: true });
     }
 
     fn live_call() -> crate::audio_fit::Call {
@@ -6734,6 +7135,7 @@ pub(crate) mod tests {
                 hello: parse_phone_hello(&json!({"model": "Pixel Old", "phone_mode": "ai"})),
                 last_seen_ms: 12345,
                 wifi: false,
+                trusted: true,
             },
         );
         crate::notify::remember_device(serial, "Pixel Old");
@@ -6981,6 +7383,9 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/list", get(list))
         .route("/api/auth-status", get(auth_status))
         .route("/api/initial-password", post(initial_password))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/logout-all", post(logout_all))
         .route("/api/quick-action", get(quick_action).post(quick_action))
         .route("/api/stats", get(stats))
         .route("/api/live", get(live))
