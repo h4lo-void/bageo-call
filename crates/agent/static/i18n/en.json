@@ -1263,6 +1263,7 @@
     "ippair_docker": "Enter the IP of the Docker host",
     "ippair_need_password": "To get a pairing code from another device, set a console password first, or open the console on the computer that runs Bageo.",
     "err_phone_wifi_off": "Turn on \"Phones can also connect over Wi-Fi\" first.",
+    "err_tls_unavailable": "Pairing by code is unavailable: Bageo could not set up the encrypted connection for phones. Restart Bageo; if it happens again, check its log.",
     "f_home_country": "Region",
     "f_home_country_h": "The AI follows this region's way of speaking and everyday habits. Automatic: from the phone number.",
     "hc_auto": "Decide from the phone number",
@@ -1458,7 +1459,7 @@
     "sl_second1": "Second language 1",
     "sl_second2": "Second language 2",
     "sl_second_none": "None",
-    "ippair_new_app": "The phone needs the latest Bageo app to pair.",
+    "ippair_new_app": "The phone needs Bageo app 2.5.2 or later. If an older app enters this code, someone on the same network may get it.",
     "ph_link_unchecked": "Connection not verified: update the Bageo app on this phone",
     "err_mcp_token_too_short": "The token needs at least 24 characters.",
     "mcp_tok_short": "This token is short and easy to guess. Replace it with one of at least 24 characters.",
@@ -1515,6 +1516,7 @@
     "cur_pw_title": "Enter your current password",
     "cur_pw_body": "Changing the password or keys, where backups and notifications go, a backup with the keys, or signing out everywhere needs the console password itself, not only this sign-in.",
     "cur_pw_ok": "Continue",
-    "err_current_password": "This needs your current console password."
+    "err_current_password": "This needs your current console password.",
+    "ippair_old_app": "The Bageo app on this phone is too old. Update the app first, then pair."
   }
 }

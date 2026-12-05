@@ -20,8 +20,8 @@ import javax.net.ssl.X509TrustManager
 import org.java_websocket.client.WebSocketClient
 
 /**
- * SHA-256 leaf-certificate pinning and channel-bound pairing MAC helpers for
- * `wss://` WebSocket connections and `https://` IP pairing on a local network.
+ * SHA-256 leaf-certificate pinning for `wss://` WebSocket connections and `https://`
+ * IP pairing on a local network, and the HMAC helpers of the link check.
  *
  * Pure JVM / `javax.net.ssl` (no `android.*` imports) so JUnit tests exercise
  * the exact production pinning and HMAC logic.
@@ -79,29 +79,6 @@ object TlsPinning {
         return ba.isNotEmpty() && MessageDigest.isEqual(ba, bb)
     }
 
-    /** Client -> server channel-bound pairing MAC (`bageo-claim-req-v1`). */
-    fun claimRequestMac(code: String, cnonce: String, certPinSha256: String): String =
-        hmacSha256Hex(
-            code.trim(),
-            "bageo-claim-req-v1:${cnonce.trim()}:${certPinSha256.trim().lowercase()}",
-        )
-
-    /** Verify server -> client pairing proof (`bageo-claim-ack-v1`). */
-    fun verifyClaimProof(
-        code: String,
-        cnonce: String,
-        certPinSha256: String,
-        token: String,
-        proof: String?,
-    ): Boolean {
-        if (proof.isNullOrBlank() || !isValidPin(certPinSha256) || token.isBlank()) return false
-        val expected = hmacSha256Hex(
-            code.trim(),
-            "bageo-claim-ack-v1:${cnonce.trim()}:${certPinSha256.trim().lowercase()}:${token.trim()}",
-        )
-        return constantTimeEquals(proof, expected)
-    }
-
     /** Build an [SSLSocketFactory] that accepts ONLY the leaf certificate matching [expectedPinHex]. */
     fun pinnedSocketFactory(expectedPinHex: String): SSLSocketFactory {
         val expectedBytes = hexToBytes(expectedPinHex.trim().lowercase())
@@ -152,10 +129,10 @@ object TlsPinning {
     }
 
     /**
-     * Build an [SSLContext] for the initial HTTPS pairing handshake (`IpPairing.claim`)
-     * that records the server's leaf certificate SHA-256 digest in [observedPin] so the
-     * caller can cryptographically bind `code_mac` and verify `proof` against that exact
-     * certificate before trusting any token.
+     * Build an [SSLContext] for the first HTTPS request of pairing by code
+     * (`IpPairing.claim`) that records the server's leaf certificate SHA-256 digest in
+     * [observedPin]: it goes into the SPAKE2 exchange, and the rest of the pairing is
+     * pinned to it ([pinnedSocketFactory]).
      */
     fun pairingHandshakeContext(observedPin: AtomicReference<String?>): SSLContext {
         val tm = object : X509TrustManager {

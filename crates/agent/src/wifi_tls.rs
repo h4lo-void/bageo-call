@@ -14,18 +14,21 @@
 //! - **USB-paired phones** receive `wss://<ip>:<port>/ws?token=<key>&pin=<sha256>`
 //!   over the loopback `adb reverse` link and verify the server leaf certificate's
 //!   SHA-256 digest before sending the token or call audio.
-//! - **IP-paired phones** connect over `https://` to `/api/phone-pairing/claim`,
-//!   bind their 6-digit pairing code to the observed TLS leaf certificate digest
-//!   via `HMAC-SHA256(code, "bageo-claim-req-v1:<cnonce>:<cert_sha256>")` (so the
-//!   code is never sent in cleartext and cannot be replayed by an active MITM on
-//!   a different certificate), verify the server's `proof` MAC, and pin all
-//!   subsequent `wss://` control and PCM audio connections to `<cert_sha256>`.
+//! - **IP-paired phones** connect over `https://` to `/api/phone-pairing/v2/…`
+//!   and prove their 6-digit pairing code with SPAKE2 (`pair_v2.rs`), whose
+//!   transcript holds the TLS leaf certificate digest they saw: nothing sent
+//!   lets anyone test codes offline, and a phone that saw another certificate
+//!   is refused. They pin all subsequent `wss://` control and PCM audio
+//!   connections to `<cert_sha256>`.
 //! - **Plain connections**: [`serve_dual`] peeks at the first byte of each
 //!   accepted TCP stream (`0x16` = TLS handshake record), so the main port
-//!   serves browsers over `http://` and phones over `wss://` on one port. With
-//!   a certificate, phones over Wi-Fi get `wss://` addresses only and the Wi-Fi
-//!   entry refuses plain connections, unless `PHONE_WIFI_ALLOW_PLAIN=true`
-//!   ([`allow_plain`]); a pairing key on a plain connection is refused too.
+//!   serves browsers over `http://` and phones over `wss://` on one port.
+//!   Phones over Wi-Fi get `wss://` addresses only and the Wi-Fi entry refuses
+//!   plain connections, unless `PHONE_WIFI_ALLOW_PLAIN=true` ([`allow_plain`]);
+//!   the pairing key, or `DEVICE_TOKEN` from another computer, on a plain
+//!   connection is refused too. When no certificate can be made, phones over
+//!   Wi-Fi and pairing by code are refused (logged as an error): plain is
+//!   never the fallback.
 
 use std::future::Future;
 use std::io::Write as _;
@@ -37,7 +40,6 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::extract::ConnectInfo;
 use axum::Router;
-use hmac::{Hmac, Mac};
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
 use ring::rand::SystemRandom;
@@ -47,7 +49,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 const CERT_FILE: &str = "phone-wifi-tls.der";
 const KEY_FILE: &str = "phone-wifi-tls.key";
@@ -137,7 +139,9 @@ pub fn init(data_dir: &Path) -> Option<Arc<WifiTls>> {
                 Some(Arc::new(tls))
             }
             Err(e) => {
-                warn!("phone Wi-Fi TLS unavailable ({e:#}); falling back to plain ws://");
+                error!(
+                    "phone Wi-Fi TLS unavailable ({e:#}); phones over Wi-Fi and pairing by code are refused until Bageo restarts with a working certificate"
+                );
                 None
             }
         })
@@ -159,23 +163,25 @@ fn env_on(name: &str) -> bool {
 }
 
 /// `PHONE_WIFI_ALLOW_PLAIN` (`phone_wifi_allow_plain`) on: phones over Wi-Fi
-/// may also use plain `ws://` with the pairing key (apps that cannot do TLS).
-/// Off by default; `PHONE_WIFI_TLS_ONLY` on still wins.
+/// may also use plain `ws://` with the pairing key or `DEVICE_TOKEN` (apps
+/// that cannot do TLS). Anyone on the same network can then read that key and
+/// connect as the phone. Off by default; `PHONE_WIFI_TLS_ONLY` on still wins.
 pub fn allow_plain() -> bool {
     env_on("PHONE_WIFI_ALLOW_PLAIN") && !env_on("PHONE_WIFI_TLS_ONLY")
 }
 
 /// Phones over Wi-Fi only with TLS (the default): the Wi-Fi entry refuses
 /// non-TLS connections and only `wss://` addresses are given out. Without a
-/// certificate there is only plain `ws://` ([`plain_ok`]).
+/// certificate nothing is given out and the Wi-Fi entry lets nobody in.
 pub fn tls_only() -> bool {
     !allow_plain()
 }
 
-/// The pairing key may come over a connection without TLS: allowed, or this
-/// agent has no certificate at all.
+/// The pairing key, or `DEVICE_TOKEN` from another computer, may come over a
+/// connection without TLS: only with [`allow_plain`]. A missing certificate
+/// does not make plain acceptable.
 pub fn plain_ok() -> bool {
-    allow_plain() || current().is_none()
+    allow_plain()
 }
 
 /// Request extension: whether the connection the request came on is TLS.
@@ -195,47 +201,6 @@ fn hex_encode(bytes: &[u8]) -> String {
         out.push(HEX[(b & 0x0f) as usize] as char);
     }
     out
-}
-
-fn hmac_sha256_hex(key: &str, msg: &str) -> String {
-    type HmacSha256 = Hmac<Sha256>;
-    let mut mac = HmacSha256::new_from_slice(key.as_bytes()).expect("HMAC accepts any key length");
-    mac.update(msg.as_bytes());
-    hex_encode(&mac.finalize().into_bytes())
-}
-
-/// Constant-time ASCII comparison for hex MACs and digests.
-pub fn same_hex(a: &str, b: &str) -> bool {
-    let (a, b) = (a.trim().as_bytes(), b.trim().as_bytes());
-    a.len() == b.len()
-        && !a.is_empty()
-        && a.iter()
-            .zip(b.iter())
-            .fold(0u8, |acc, (&x, &y)| acc | (x.to_ascii_lowercase() ^ y.to_ascii_lowercase()))
-            == 0
-}
-
-/// Client -> server channel-bound pairing MAC:
-/// `HMAC-SHA256(code, "bageo-claim-req-v1:<cnonce>:<cert_pin_sha256>")`.
-pub fn claim_request_mac(code: &str, cnonce: &str, cert_pin_sha256: &str) -> String {
-    hmac_sha256_hex(
-        code.trim(),
-        &format!("bageo-claim-req-v1:{}:{}", cnonce.trim(), cert_pin_sha256.trim().to_ascii_lowercase()),
-    )
-}
-
-/// Server -> client channel-bound pairing proof:
-/// `HMAC-SHA256(code, "bageo-claim-ack-v1:<cnonce>:<cert_pin_sha256>:<token>")`.
-pub fn claim_response_proof(code: &str, cnonce: &str, cert_pin_sha256: &str, token: &str) -> String {
-    hmac_sha256_hex(
-        code.trim(),
-        &format!(
-            "bageo-claim-ack-v1:{}:{}:{}",
-            cnonce.trim(),
-            cert_pin_sha256.trim().to_ascii_lowercase(),
-            token.trim()
-        ),
-    )
 }
 
 /// Serve `app` on `listener`, transparently accepting both TLS (`wss://` / `https://`)
@@ -548,8 +513,13 @@ mod tests {
         }
     }
 
+    /// Case-blind comparison of two hex digests.
+    fn same_hex(a: &str, b: &str) -> bool {
+        !a.is_empty() && a.eq_ignore_ascii_case(b)
+    }
+
     #[test]
-    fn cert_persists_across_restarts_and_claim_mac_binds_to_pin() {
+    fn cert_persists_across_restarts() {
         let dir = std::env::temp_dir().join(format!("bageo-wifi-tls-{}", uuid::Uuid::new_v4()));
         let first = WifiTls::open(&dir).expect("generate WifiTls");
         assert_eq!(first.pin_sha256().len(), 64);
@@ -557,13 +527,6 @@ mod tests {
 
         let second = WifiTls::open(&dir).expect("reload WifiTls");
         assert_eq!(first.pin_sha256(), second.pin_sha256(), "pin survives restart");
-
-        let mac_real = claim_request_mac("654321", "nonce123", first.pin_sha256());
-        let mac_mitm = claim_request_mac("654321", "nonce123", &"0".repeat(64));
-        assert_ne!(mac_real, mac_mitm, "active MITM cert produces a different MAC");
-        let proof = claim_response_proof("654321", "nonce123", first.pin_sha256(), "tok_abc");
-        assert!(same_hex(&proof, &claim_response_proof("654321", "nonce123", &first.pin_sha256().to_uppercase(), "tok_abc")));
-        assert!(!same_hex(&proof, &claim_response_proof("000000", "nonce123", first.pin_sha256(), "tok_abc")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -642,5 +605,30 @@ mod tests {
         let _ = stop_tx.send(());
         let _ = srv.await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn without_a_certificate_tls_only_lets_nobody_in() {
+        assert_eq!(plain_ok(), allow_plain(), "a missing certificate does not allow plain");
+        let app = Router::new().route("/ping", get(|| async { "pong" }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let srv = tokio::spawn(async move {
+            serve_dual(listener, app, None, true, async {
+                let _ = stop_rx.await;
+            })
+            .await
+        });
+        let mut plain = TcpStream::connect(addr).await.unwrap();
+        plain
+            .write_all(b"GET /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut resp = String::new();
+        let _ = plain.read_to_string(&mut resp).await;
+        assert!(resp.is_empty(), "plain connection must be refused: {resp}");
+        let _ = stop_tx.send(());
+        let _ = srv.await;
     }
 }

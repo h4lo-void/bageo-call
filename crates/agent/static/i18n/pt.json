@@ -1263,6 +1263,7 @@
     "ippair_docker": "Digite o IP do host do Docker",
     "ippair_need_password": "Para gerar um código de pareamento em outro dispositivo, defina antes uma senha para o console ou abra o console no computador onde o Bageo está rodando.",
     "err_phone_wifi_off": "Primeiro ative “Conectar celulares também por Wi-Fi”.",
+    "err_tls_unavailable": "Não dá para parear por código agora: o Bageo não conseguiu preparar a conexão criptografada para celulares. Reinicie o Bageo e, se acontecer de novo, veja o registro dele.",
     "f_home_country": "Região",
     "f_home_country_h": "A IA segue o jeito de falar e os costumes dessa região. Automático: pelo número do telefone.",
     "hc_auto": "Pelo número do telefone",
@@ -1458,7 +1459,7 @@
     "sl_second1": "Idioma secundário 1",
     "sl_second2": "Idioma secundário 2",
     "sl_second_none": "Nenhum",
-    "ippair_new_app": "O telefone precisa da versão mais recente do app Bageo para parear.",
+    "ippair_new_app": "O celular precisa do app Bageo 2.5.2 ou mais recente. Se um app mais antigo digitar este código, alguém na mesma rede pode obtê-lo.",
     "ph_link_unchecked": "Conexão não verificada: atualize o app Bageo deste telefone",
     "err_mcp_token_too_short": "O token deve ter pelo menos 24 caracteres.",
     "mcp_tok_short": "Este token é curto e fácil de adivinhar. Troque-o por um com pelo menos 24 caracteres.",
@@ -1515,6 +1516,7 @@
     "cur_pw_title": "Digite sua senha atual",
     "cur_pw_body": "Mudar a senha ou as chaves, para onde vão os backups e as notificações, um backup com as chaves ou sair em todos os lugares precisa da própria senha do console, não só desta sessão.",
     "cur_pw_ok": "Continuar",
-    "err_current_password": "Isto precisa da sua senha atual do console."
+    "err_current_password": "Isto precisa da sua senha atual do console.",
+    "ippair_old_app": "O app Bageo deste celular é antigo demais. Atualize o app primeiro e depois pareie."
   }
 }

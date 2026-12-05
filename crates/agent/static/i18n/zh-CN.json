@@ -1263,6 +1263,7 @@
     "ippair_docker": "输入 Docker 主机的 IP",
     "ippair_need_password": "要从其他设备生成配对码，请先设置控制台密码，或在运行 Bageo 的电脑上打开控制台。",
     "err_phone_wifi_off": "请先打开“手机也能用 Wi-Fi 连接”。",
+    "err_tls_unavailable": "目前无法用配对码配对：Bageo 建立不了手机用的加密连接。请重启 Bageo，再出现的话请查看它的日志。",
     "f_home_country": "地区",
     "f_home_country_h": "AI 按当地的说话方式和生活习惯接电话。自动：按手机号码判断。",
     "hc_auto": "按号码自动判断",
@@ -1458,7 +1459,7 @@
     "sl_second1": "副语言 1",
     "sl_second2": "副语言 2",
     "sl_second_none": "不用",
-    "ippair_new_app": "手机要装最新版 Bageo 应用才能配对。",
+    "ippair_new_app": "手机上的 Bageo 应用要 2.5.2 或以上才能配对。旧版应用输入这个码，同一网络的人可能拿到它。",
     "ph_link_unchecked": "连接未经验证：请更新这部手机的 Bageo 应用",
     "err_mcp_token_too_short": "Token 至少需要 24 个字符。",
     "mcp_tok_short": "这个 Token 太短，容易被猜到。请换成至少 24 个字符的。",
@@ -1515,6 +1516,7 @@
     "cur_pw_title": "输入当前密码",
     "cur_pw_body": "修改密码或密钥、修改备份和通知发到哪里、导出含密钥的备份，或退出所有设备，都要输入控制台密码本身，仅登录还不够。",
     "cur_pw_ok": "继续",
-    "err_current_password": "这需要当前的控制台密码。"
+    "err_current_password": "这需要当前的控制台密码。",
+    "ippair_old_app": "这部手机上的 Bageo 应用版本太旧，请先更新应用再配对。"
   }
 }

@@ -35,7 +35,7 @@
     <string name="confirm_normal_body">Cuộc gọi sẽ đổ chuông và bạn tự nghe máy. AI sẽ không trả lời cuộc gọi trên điện thoại này nữa.</string>
     <string name="confirm_normal_title">Dùng như điện thoại bình thường?</string>
     <string name="connection_hint_usb">USB (mặc định, nên dùng): giữ nguyên ws://127.0.0.1:8765. Chương trình trên máy tính sẽ tự chuyển cổng này qua cáp USB bằng adb reverse.</string>
-    <string name="connection_hint_wifi">Wi-Fi: nhập địa chỉ do chương trình trên máy tính hiển thị, ví dụ ws://192.0.2.10:8787/ws?token=… Điện thoại và máy tính phải dùng chung một mạng.</string>
+    <string name="connection_hint_wifi">Wi-Fi: chạm “Kết nối bằng địa chỉ IP” rồi nhập địa chỉ của Bageo và mã ghép nối trên bảng điều khiển web. Điện thoại và máy tính phải dùng chung một mạng.</string>
     <string name="fit_adjusted">Âm thanh cuộc gọi đã được điều chỉnh tự động</string>
     <string name="fit_noted">Đã ghi nhận: âm thanh cuộc gọi của điện thoại này có vấn đề</string>
     <string name="fit_problem">Âm thanh cuộc gọi có vấn đề và đã thử tất cả cài đặt. Xem “Lần dùng đầu tiên trên điện thoại mới” trong hướng dẫn.</string>
@@ -61,6 +61,7 @@
     <string name="ip_err_code_format">Mã ghép nối gồm 6 chữ số.</string>
     <string name="ip_err_unreachable">Không kết nối được tới địa chỉ này. Hãy chắc rằng điện thoại và Bageo dùng chung một mạng.</string>
     <string name="ip_err_wifi_off">Trên bảng điều khiển, hãy bật “Điện thoại cũng có thể kết nối qua Wi-Fi” trước.</string>
+    <string name="ip_err_old_host">Hãy cập nhật Bageo trên máy tính trước.</string>
     <string name="mode_err_busy">Lần chuyển trước vẫn chưa xong.</string>
     <string name="mode_err_dialer">Không đổi được ứng dụng điện thoại mặc định.</string>
     <string name="mode_err_dnd">Không đổi được chế độ Không làm phiền.</string>
@@ -142,6 +143,7 @@
     <string name="steps_header">Các bước thiết lập (đã xong %1$d/%2$d)</string>
     <string name="test_details">Chi tiết</string>
     <string name="test_fail_auth">bị từ chối: thiếu hoặc sai Token trong địa chỉ</string>
+    <string name="test_fail_plain_no_key">điện thoại này chưa được ghép nối nên sẽ không dùng địa chỉ ws:// không mã hóa. Chạm “Kết nối bằng địa chỉ IP” hoặc cắm điện thoại vào máy tính bằng USB một lần</string>
     <string name="test_fail_host">không tìm thấy địa chỉ này</string>
     <string name="test_fail_network">không kết nối được tới địa chỉ này. Điện thoại và máy tính có dùng chung một mạng không?</string>
     <string name="test_fail_other">không kết nối được</string>

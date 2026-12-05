@@ -172,7 +172,7 @@ address and the app's permissions are kept (mind [Signing keys](#signing-keys)).
 
 | | USB (default, recommended) | Wi-Fi |
 |---|---|---|
-| Address on the phone | `ws://127.0.0.1:8765` | Automatic after plugging in once over USB (`agent_info.wifi.urls`, port `8788` with a pairing key); or enter `ws://<host>:8787/ws?token=<DEVICE_TOKEN>` by hand (required for Docker or when the phone cannot be plugged in). Must start with `ws://` or `wss://`. |
+| Address on the phone | `ws://127.0.0.1:8765` | Automatic after plugging in once over USB (`agent_info.wifi.urls`, port `8788` with a pairing key); for Docker or when the phone cannot be plugged in, **Connect by IP address** with the 6-digit pairing code from the console (`wss://` pinned to Bageo's certificate). An unencrypted `ws://<host>:8787/ws?token=<DEVICE_TOKEN>` typed by hand is refused unless Bageo is started with `PHONE_WIFI_ALLOW_PLAIN=true` (anyone on the network can then read that password). Must start with `ws://` or `wss://`. |
 | How it reaches the agent | `adb reverse tcp:8765 tcp:<agent port>` maps the port through the cable. Bageo sets this up by itself and re-checks it every few seconds. | Phone and PC must be on the same network. When paired, `ConnectionPlan` tries the LAN IP first and `bageo.local` next, and switches back to USB when plugged in. |
 | Good to know | Keeps working with Wi-Fi off. | Anything after `?` is left out of the app's log output. **Forget Wi-Fi connection** clears paired addresses until plugged in again. |
 

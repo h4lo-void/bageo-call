@@ -1263,6 +1263,7 @@
     "ippair_docker": "Gib die IP des Docker-Hosts ein",
     "ippair_need_password": "Um von einem anderen Gerät einen Kopplungscode zu holen, lege zuerst ein Passwort für die Konsole fest oder öffne die Konsole auf dem Computer, auf dem Bageo läuft.",
     "err_phone_wifi_off": "Schalte zuerst „Telefone auch per WLAN verbinden“ ein.",
+    "err_tls_unavailable": "Koppeln per Code geht gerade nicht: Bageo konnte die verschlüsselte Verbindung für Telefone nicht einrichten. Starte Bageo neu und sieh ins Protokoll, falls es wieder passiert.",
     "f_home_country": "Region",
     "f_home_country_h": "Die KI folgt der Sprechweise und den Gewohnheiten dieser Region. Automatisch: nach der Rufnummer.",
     "hc_auto": "Nach der Rufnummer",
@@ -1458,7 +1459,7 @@
     "sl_second1": "Zweitsprache 1",
     "sl_second2": "Zweitsprache 2",
     "sl_second_none": "Keine",
-    "ippair_new_app": "Zum Koppeln braucht das Telefon die neueste Bageo-App.",
+    "ippair_new_app": "Das Telefon braucht die Bageo-App 2.5.2 oder neuer. Gibst du diesen Code in einer älteren App ein, kann ihn jemand im selben Netzwerk bekommen.",
     "ph_link_unchecked": "Verbindung nicht geprüft: Aktualisiere die Bageo-App auf diesem Telefon",
     "err_mcp_token_too_short": "Das Token muss mindestens 24 Zeichen lang sein.",
     "mcp_tok_short": "Dieses Token ist kurz und leicht zu erraten. Ersetze es durch eines mit mindestens 24 Zeichen.",
@@ -1515,6 +1516,7 @@
     "cur_pw_title": "Aktuelles Passwort eingeben",
     "cur_pw_body": "Passwort oder Schlüssel ändern, ändern, wohin Backups und Benachrichtigungen gehen, ein Backup mit den Schlüsseln oder überall abmelden: Dafür braucht es das Konsolen-Passwort selbst, nicht nur diese Anmeldung.",
     "cur_pw_ok": "Weiter",
-    "err_current_password": "Dafür braucht es dein aktuelles Konsolen-Passwort."
+    "err_current_password": "Dafür braucht es dein aktuelles Konsolen-Passwort.",
+    "ippair_old_app": "Die Bageo-App auf diesem Telefon ist zu alt. Aktualisiere zuerst die App und kopple dann."
   }
 }

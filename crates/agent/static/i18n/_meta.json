@@ -3284,6 +3284,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "err_tls_unavailable": {
+    "where": "an error the console shows when \"Get a pairing code\" is clicked but Bageo has no certificate for the encrypted phone connection. English: Pairing by code is unavailable: Bageo could not set up the encrypted connection for phones. Restart Bageo; if it happens again, check its log.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "err_preview_failed": {
     "where": "an error the console shows. English: The sample could not be made. Check the Gemini API key and try again.",
     "who": "the owner",
@@ -7777,7 +7782,12 @@
     "placeholders": []
   },
   "ippair_new_app": {
-    "where": "a help line under the pairing code in the console. English: The phone needs the latest Bageo app to pair.",
+    "where": "a help line under the pairing code in the console, read before the owner types the code in the phone app: the lowest app version that pairs this way (keep the number as is), and the risk of typing the code in an older app (\"it\" is the code). English: The phone needs Bageo app 2.5.2 or later. If an older app enters this code, someone on the same network may get it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ippair_old_app": {
+    "where": "a warning under the pairing code in the console, shown when a phone with an app too old for this pairing tried to pair while the code was in use. English: The Bageo app on this phone is too old. Update the app first, then pair.",
     "who": "the owner",
     "placeholders": []
   },

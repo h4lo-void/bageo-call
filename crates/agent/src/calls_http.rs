@@ -3500,13 +3500,17 @@ async fn phone_pairing_code(
     {
         return current_password_needed();
     }
-    phone_pairing_code_with(&state.settings, &headers, &query, on, here, crate::phone_wifi::codes())
+    let tls_ready = crate::wifi_tls::current().is_some();
+    phone_pairing_code_with(&state.settings, &headers, &query, on, here, crate::phone_wifi::codes(), tls_ready)
 }
 
 /// `from_here`: the request comes from the computer Bageo runs on. Without a
 /// console password only that computer may get a code (a code is a way to the
 /// pairing key, so the open console of a container must not hand it to anyone
-/// on the network).
+/// on the network). `tls_ready`: Bageo has the certificate the phone pairs
+/// over; without it no code is made (it could not be used) and the console
+/// shows why (`tls_unavailable`).
+#[allow(clippy::too_many_arguments)]
 fn phone_pairing_code_with(
     settings: &Settings,
     headers: &HeaderMap,
@@ -3514,6 +3518,7 @@ fn phone_pairing_code_with(
     phone_wifi_on: bool,
     from_here: bool,
     codes: &crate::phone_wifi::PairCodes,
+    tls_ready: bool,
 ) -> Response {
     if !token_ok(settings, headers, query) {
         return unauthorized();
@@ -3532,6 +3537,13 @@ fn phone_pairing_code_with(
     if !phone_wifi_on {
         return api_error(StatusCode::CONFLICT, "phone_wifi_off", "phones over Wi-Fi are turned off");
     }
+    if !tls_ready {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "tls_unavailable",
+            "Bageo has no TLS certificate for phones; see its log",
+        );
+    }
     let code = codes.issue(std::time::Instant::now());
     let in_container = crate::settings_store::in_container();
     let lan_ips: Vec<String> = if in_container {
@@ -3549,6 +3561,26 @@ fn phone_pairing_code_with(
         "in_container": in_container,
     }))
     .into_response()
+}
+
+/// `GET /api/phone-pairing/code`: whether the code shown is still in use, and
+/// whether an app too old to pair tried with it in use (the console then asks
+/// the owner to update the app): `{ok, active, old_app}`. The code is not returned.
+async fn phone_pairing_status(State(state): State<CallsState>, headers: HeaderMap, Query(query): Query<TokenQuery>) -> Response {
+    phone_pairing_status_with(&state.settings, &headers, &query, crate::phone_wifi::codes())
+}
+
+fn phone_pairing_status_with(
+    settings: &Settings,
+    headers: &HeaderMap,
+    query: &TokenQuery,
+    codes: &crate::phone_wifi::PairCodes,
+) -> Response {
+    if !token_ok(settings, headers, query) {
+        return unauthorized();
+    }
+    let (active, old_app) = codes.status(std::time::Instant::now());
+    Json(json!({"ok": true, "active": active, "old_app": old_app})).into_response()
 }
 
 /// `DELETE /api/devices/{serial}`: forget an offline phone from `PhoneDevices`,
@@ -7272,33 +7304,49 @@ pub(crate) mod tests {
         let mut locked = state.settings.clone();
         locked.calls_ui_token = "pair-code-pw".into();
         let none = TokenQuery { token: None };
-        let res = phone_pairing_code_with(&locked, &json_headers, &none, true, false, &codes);
+        let res = phone_pairing_code_with(&locked, &json_headers, &none, true, false, &codes, true);
         assert_eq!(res.status().as_u16(), 401, "not signed in");
         let wrong = TokenQuery { token: Some("nope".into()) };
-        assert_eq!(phone_pairing_code_with(&locked, &json_headers, &wrong, true, false, &codes).status().as_u16(), 401);
+        assert_eq!(phone_pairing_code_with(&locked, &json_headers, &wrong, true, false, &codes, true).status().as_u16(), 401);
         let right = TokenQuery { token: Some("pair-code-pw".into()) };
-        assert_eq!(phone_pairing_code_with(&locked, &HeaderMap::new(), &right, true, false, &codes).status().as_u16(), 400, "no JSON header");
-        let off = phone_pairing_code_with(&locked, &json_headers, &right, false, false, &codes);
+        assert_eq!(phone_pairing_code_with(&locked, &HeaderMap::new(), &right, true, false, &codes, true).status().as_u16(), 400, "no JSON header");
+        let off = phone_pairing_code_with(&locked, &json_headers, &right, false, false, &codes, true);
         assert_eq!(off.status().as_u16(), 409, "phones over Wi-Fi turned off");
+        // No certificate for the encrypted phone connection: no code, and the console says why.
+        let no_tls = phone_pairing_code_with(&locked, &json_headers, &right, true, false, &codes, false);
+        assert_eq!(no_tls.status().as_u16(), 503);
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(no_tls.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["code"], "tls_unavailable");
+        assert_eq!(codes.claim("000000", std::time::Instant::now()), Err(crate::phone_wifi::ClaimError::NoCode), "no code was made");
 
         // No console password: only the computer Bageo runs on gets a code.
         let mut open = state.settings.clone();
         open.calls_ui_token = String::new();
-        let other = phone_pairing_code_with(&open, &json_headers, &none, true, false, &codes);
+        let other = phone_pairing_code_with(&open, &json_headers, &none, true, false, &codes, true);
         assert_eq!(other.status().as_u16(), 403, "another device, no password");
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(other.into_body(), 4096).await.unwrap()).unwrap();
         assert_eq!(body["code"], "need_password");
-        assert_eq!(phone_pairing_code_with(&open, &json_headers, &none, true, true, &codes).status().as_u16(), 200, "this computer, no password");
+        assert_eq!(phone_pairing_code_with(&open, &json_headers, &none, true, true, &codes, true).status().as_u16(), 200, "this computer, no password");
 
         // With a password, another device that signed in gets one.
-        let res = phone_pairing_code_with(&locked, &json_headers, &right, true, false, &codes);
+        let res = phone_pairing_code_with(&locked, &json_headers, &right, true, false, &codes, true);
         assert_eq!(res.status().as_u16(), 200);
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 4096).await.unwrap()).unwrap();
         let code = body["code"].as_str().unwrap().to_string();
         assert_eq!(code.len(), 6);
         assert_eq!(body["expires_in"], 600);
         assert!(body["lan_ips"].is_array());
+        let status = |query: &TokenQuery| phone_pairing_status_with(&locked, &HeaderMap::new(), query, &codes);
+        assert_eq!(status(&none).status().as_u16(), 401, "the code's state needs the password too");
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(status(&right).into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!((body["active"].as_bool(), body["old_app"].as_bool()), (Some(true), Some(false)));
+        assert!(body.get("code").is_none(), "the code is not given again");
+        codes.note_old_app(std::time::Instant::now());
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(status(&right).into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["old_app"], true, "an old app tried: the console says to update it");
         assert_eq!(codes.claim(&code, std::time::Instant::now()), Ok(()), "the code it showed works");
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(status(&right).into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["active"], false, "used");
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -7368,7 +7416,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/devices/{serial}/audio-heard", post(device_audio_heard))
         .route("/api/devices/{serial}/sim-number", axum::routing::put(device_sim_number))
         .route("/api/phone-pairing/renew", post(phone_pairing_renew))
-        .route("/api/phone-pairing/code", post(phone_pairing_code))
+        .route("/api/phone-pairing/code", post(phone_pairing_code).get(phone_pairing_status))
         .route("/api/tasks", get(tasks_list))
         .route("/api/tasks/{id}/confirm", post(tasks_confirm))
         .route("/api/tasks/{id}/ignore", post(tasks_ignore))

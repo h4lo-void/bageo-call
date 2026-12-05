@@ -11,7 +11,7 @@ Bageo 网页控制台做的每件事，都是通过你自己电脑上的一个�
 
 | | |
 |---|---|
-| **基础地址** | Bageo 监听的位置：默认在局域网监听 `8787` 端口（可用时也会监听 `80` 端口供 `http://bageo.local/` 使用），设为 `AGENT_HOST=127.0.0.1` 时则只在 `http://127.0.0.1:8787`。API 路由都以 `/calls/api/` 开头，例外是 `/health`、手机用的 WebSocket（`/` 和 `/ws`）、`POST /api/phone-pairing/claim`（手机用配对码换配对密钥）、`POST /mcp`（见下一行）和 `/calls/` 下面控制台自己的文件（`/calls/i18n/…`、`/calls/extras/art/…`）。`POST /v1/turn` 和 `GET`／`POST /v1/transfer` 是旧的测试路由，只要求控制台密码。控制台本身在 `/calls/`（`/` 会跳转过去）。 |
+| **基础地址** | Bageo 监听的位置：默认在局域网监听 `8787` 端口（可用时也会监听 `80` 端口供 `http://bageo.local/` 使用），设为 `AGENT_HOST=127.0.0.1` 时则只在 `http://127.0.0.1:8787`。API 路由都以 `/calls/api/` 开头，例外是 `/health`、手机用的 WebSocket（`/` 和 `/ws`）、`POST /api/phone-pairing/v2/start` 和 `/v2/finish`（手机用配对码证明身份、换配对密钥）、`POST /mcp`（见下一行）和 `/calls/` 下面控制台自己的文件（`/calls/i18n/…`、`/calls/extras/art/…`）。`POST /v1/turn` 和 `GET`／`POST /v1/transfer` 是旧的测试路由，只要求控制台密码。控制台本身在 `/calls/`（`/` 会跳转过去）。 |
 | **AI 代理** | `POST /mcp` 是 Model Context Protocol 服务器，有自己的 Token，默认关闭：见 [MCP](MCP.md)。 |
 | **格式** | UTF-8 的 JSON；路由另有说明的除外（WAV、CSV、vCard、iCalendar）。发送 JSON 请求体时请带 `Content-Type: application/json`。 |
 | **时间** | 通话记录：UTC 的 RFC 3339（`2026-11-14T07:02:11Z`）。日程预约：当地时间（`TZ`），格式 `YYYY-MM-DDTHH:MM`。AI 代打：带时差的当地时间（`2026-11-15T19:00:00+08:00`）。 |
@@ -801,8 +801,10 @@ Content-Type: application/json
 | `DELETE /calls/api/devices/{serial}` | 移除一台未连接的旧手机（同时清除手机列表、已存名称与 SIM 记录，保留过往通话记录）：`{ok, serial}`。手机仍在线或通话中返回 HTTP 409 `device_online`／`device_in_call`。 |
 | `PUT /calls/api/devices/{serial}/sim-number` | 请求体 `{"sub_id": <整数>, "number": "..."}`。设置（留空表示清除）这部手机某张 SIM 的号码，让来电与 AI 代打直接显示并按号码挑选：`{ok, serial, sims}`。 |
 | `POST /calls/api/phone-pairing/renew` | 更换 Wi-Fi 配对密钥（`phone-pairing.key`）并断开通过 Wi-Fi 连接的手机，每部手机重新插上 USB 一次即可获取新密钥：`{ok: true}`（失败返回 HTTP 500 `save_failed`）。密钥本身不会返回。 |
-| `POST /calls/api/phone-pairing/code` | Body `{}`（JSON）。生成 6 位数配对码，10 分钟内有效，让手机不用 USB，输入 IP 地址和配对码就能配对；新的码会取代前一个：`{ok, code, expires_in, port, lan_ips, in_container}`。没设控制台密码时，只有 Bageo 那台电脑能要（否则 HTTP 403 `need_password`）；“手机也能用 Wi-Fi 连接”关闭时返回 HTTP 409 `phone_wifi_off`。 |
-| `POST /api/phone-pairing/claim` | 不在 `/calls/api/` 下面，也不用密码：配对码就是凭证。只接受 HTTPS，Body `{"cnonce": "...", "code_mac": "..."}`（JSON；配对码跟证书绑定，见 `wifi_tls.rs`）。只回答一次 `{ok: true, token, path: "/ws", link_key, tls_pin, wss, proof}`（走 Wi-Fi 入口端口时另有 `ws_port`）：`token` 就是配对密钥，手机接着用 `wss://…/ws?token=<密钥>&pin=<sha256>` 连接；`link_key` 是连接验证用的密钥。旧版应用的明文 `{"code": "123456"}` 或没走 TLS 的请求会收到 `old_app`（HTTP 410）。错误都带 `code`：`bad_request`、`phone_wifi_off`、`no_code`（没有可用的码、已过期或已用过）、`wrong_code`、`too_many_tries`（HTTP 429；输错的次数按来源计算，请等一分钟）。 |
+| `POST /calls/api/phone-pairing/code` | Body `{}`（JSON）。生成 6 位数配对码，10 分钟内有效，让手机不用 USB，输入 IP 地址和配对码就能配对；新的码会取代前一个：`{ok, code, expires_in, port, lan_ips, in_container}`。没设控制台密码时，只有 Bageo 那台电脑能要（否则 HTTP 403 `need_password`）；“手机也能用 Wi-Fi 连接”关闭时返回 HTTP 409 `phone_wifi_off`；Bageo 做不出手机配对用的证书时返回 HTTP 503 `tls_unavailable`（不生成配对码）。同一路径用 `GET`：`{ok, active, old_app}`，显示的码还能不能用、有没有太旧的应用拿它来配对（不返回码本身）。 |
+| `POST /api/phone-pairing/v2/start` | 不在 `/calls/api/` 下面，也不用密码：配对码就是凭证，而且不会发出去。只接受 HTTPS。用配对码配对走 SPAKE2（RFC 9382，P-256、SHA-256、HKDF、HMAC；见 `pair_v2.rs`）：应用是 A、Bageo 是 B，B 的身份含应用看到的 Bageo 证书 SHA-256。Body `{"pA": "<hex>"}`（JSON，未压缩的 P-256 点）。只返回 `{ok: true, session, pB}`。错误都带 `code`：`bad_request`（不是 JSON，或 `pA` 不是曲线上的点）、`tls_required`（HTTP 400；没走 HTTPS）、`tls_unavailable`（HTTP 503；Bageo 做不出证书，看日志）、`phone_wifi_off`、`no_code`（没有可用的码、已过期或已用过）、`too_many_tries`（HTTP 429；输错的次数按来源计算，请等一分钟；猜错很多次时只挡猜错过的来源，码不会被作废）。同一来源一次只能有一个尝试（再发 start 会结束前一个，算输错一次）；每次尝试最多等 30 秒。 |
+| `POST /api/phone-pairing/v2/finish` | Body `{"session": "<hex>", "cA": "<hex>"}`（JSON）。每个 `session` 只能用一次，而且要走跟 start 同一张证书。只有 `cA` 对了才返回一次 `{ok: true, cB, token, link_key, path: "/ws", wss: true}`（走 Wi-Fi 入口端口时另有 `ws_port`）：应用先验 `cB` 才保存任何东西；`token` 就是配对密钥，手机接着用 `wss://…/ws?token=<密钥>&pin=<sha256>`（同一张证书）连接；`link_key` 是连接验证用的密钥。`cA` 错，或尝试超过 30 秒，都算输错一次：`wrong_code`、`no_session`（不认识、已用过或已过期的尝试），以及上一行的错误。 |
+| `POST /api/phone-pairing/claim` | 旧版应用的配对方式：不管发什么都返回 `old_app`（HTTP 410）。配对码有效期间，控制台会提醒先更新应用。 |
 | `GET /health` | 排查问题用的大型 JSON 对象：版本、语言、哪些东西已配置、已连接的手机、进行中的通话；不含密钥或密码。完整内容要带控制台密码，其他来源拿简版（见下方说明最后一点）。 |
 | `GET /calls/api/health` | 控制台用，内容和 `/health` 的完整版相同。跟其他 `/calls/api/` 路由一样：没带密码返回 HTTP 401；还没设置密码时返回 HTTP 403 `set_password` 或 `need_password`。 |
 
@@ -850,7 +852,7 @@ curl -s -X POST "http://127.0.0.1:8787/calls/api/devices/pixel-12345/mode" \
 
 - 每部手机保持一条长期的 *control* 连接，每通电话另开一条 *media* 连接。
 - 两种连接都双向传送 JSON 文本帧和原始的 16 kHz 单声道 16 位小端序 PCM 二进制帧（手机每 60 ms 发一帧）。
-- 来自这台电脑本身的连接（USB 通道）不需 Token 一律接受；Wi-Fi 连接可连 `PHONE_WIFI_PORT`（默认 `8788`，仅提供 `/ws`）并带上 USB 配对时发放的 `phone-pairing.key` 或 `DEVICE_TOKEN`，或连到主端口并在设置了 `DEVICE_TOKEN` 时带上 `?token=<DEVICE_TOKEN>`。配对密钥只接受走 TLS（`wss://`）的连接，除非设置了 `PHONE_WIFI_ALLOW_PLAIN=true`。
+- 来自这台电脑本身的连接（USB 通道）不需 Token 一律接受；Wi-Fi 连接可连 `PHONE_WIFI_PORT`（默认 `8788`，仅提供 `/ws`）并带上 USB 配对时发放的 `phone-pairing.key` 或 `DEVICE_TOKEN`，或连到主端口并在设置了 `DEVICE_TOKEN` 时带上 `?token=<DEVICE_TOKEN>`，或带上用配对码换到的配对密钥（`POST /api/phone-pairing/v2/start` 和 `…/v2/finish`，Docker 用这种方式）。配对密钥，以及不是来自这台电脑本身的 `DEVICE_TOKEN`，只接受走 TLS（`wss://`）的连接（否则返回 HTTP 403），除非设置了 `PHONE_WIFI_ALLOW_PLAIN=true`。
 - **连接验证：** 来自这台电脑本身的连接不再自动算可信。应用发送 `x-bageo-link: 1` 和 `x-bageo-link-cnonce`（32 字节随机值，hex）；101 响应带 `x-bageo-link-snonce` 与 `x-bageo-link-proof`（用连接密钥 `phone-link.key` 算的 HMAC-SHA256，Bageo 通过 USB 启动应用服务时交给应用）；应用的 `hello` 带 `link_proof`。不符就断开。`PHONE_LINK_AUTH=compat`（默认）时没做验证的旧应用仍可连接，但拿不到 Wi-Fi 地址，不会被要求拨号、发短信或切换模式，而且它发来的东西除了控制连接的 `hello` 和 `ping` 一律不收（不会因它开始通话，也不收它的音频、短信或通话事件）；`required` 一律拒绝。
 
 逐字段的完整消息列表在 [`android/README.md`](../../android/README.md#websocket-protocol)（英文）。任何会说这套协议的程序都能代替手机，所以要加上 SIP 或软电话前端，完全不用改动通话逻辑。双方都会忽略不认识的内容，所以旧 App、旧版 Bageo照样能用。

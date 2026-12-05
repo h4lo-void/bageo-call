@@ -1263,6 +1263,7 @@
     "ippair_docker": "Introduce la IP del equipo con Docker",
     "ippair_need_password": "Para obtener un código de emparejamiento desde otro dispositivo, primero pon una contraseña a la consola o abre la consola en el ordenador donde funciona Bageo.",
     "err_phone_wifi_off": "Primero activa «Conectar teléfonos también por Wi-Fi».",
+    "err_tls_unavailable": "Ahora no se puede emparejar con código: Bageo no pudo preparar la conexión cifrada para teléfonos. Reinicia Bageo y, si vuelve a pasar, revisa su registro.",
     "f_home_country": "Región",
     "f_home_country_h": "La IA sigue la forma de hablar y las costumbres de esa región. Automático: según el número del teléfono.",
     "hc_auto": "Según el número del teléfono",
@@ -1458,7 +1459,7 @@
     "sl_second1": "Idioma secundario 1",
     "sl_second2": "Idioma secundario 2",
     "sl_second_none": "Ninguno",
-    "ippair_new_app": "El teléfono necesita la última versión de la app Bageo para emparejarse.",
+    "ippair_new_app": "El teléfono necesita la app Bageo 2.5.2 o posterior. Si una app más antigua introduce este código, alguien de la misma red podría obtenerlo.",
     "ph_link_unchecked": "Conexión sin verificar: actualiza la app Bageo de este teléfono",
     "err_mcp_token_too_short": "El token debe tener al menos 24 caracteres.",
     "mcp_tok_short": "Este token es corto y fácil de adivinar. Cámbialo por uno de al menos 24 caracteres.",
@@ -1515,6 +1516,7 @@
     "cur_pw_title": "Escribe tu contraseña actual",
     "cur_pw_body": "Cambiar la contraseña o las claves, adónde van las copias y los avisos, una copia con las claves o cerrar sesión en todas partes necesita la contraseña de la consola, no solo esta sesión.",
     "cur_pw_ok": "Continuar",
-    "err_current_password": "Esto necesita tu contraseña actual de la consola."
+    "err_current_password": "Esto necesita tu contraseña actual de la consola.",
+    "ippair_old_app": "La app Bageo de este teléfono es demasiado antigua. Actualízala y luego empareja."
   }
 }

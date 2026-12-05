@@ -1263,6 +1263,7 @@
     "ippair_docker": "Docker 호스트의 IP를 입력하세요",
     "ippair_need_password": "다른 기기에서 페어링 코드를 받으려면 먼저 콘솔 비밀번호를 설정하거나, Bageo가 실행 중인 컴퓨터에서 콘솔을 여세요.",
     "err_phone_wifi_off": "먼저 '휴대폰을 Wi-Fi로도 연결'을 켜세요.",
+    "err_tls_unavailable": "지금은 페어링 코드로 연결할 수 없습니다. Bageo가 휴대폰용 암호화 연결을 준비하지 못했습니다. Bageo를 다시 시작하고, 또 그러면 로그를 확인하세요.",
     "f_home_country": "지역",
     "f_home_country_h": "AI가 이 지역의 말투와 생활 습관대로 전화를 받아요. 자동: 전화번호로 판단.",
     "hc_auto": "전화번호로 자동 판단",
@@ -1458,7 +1459,7 @@
     "sl_second1": "부 언어 1",
     "sl_second2": "부 언어 2",
     "sl_second_none": "없음",
-    "ippair_new_app": "페어링하려면 휴대폰에 최신 Bageo 앱이 있어야 합니다.",
+    "ippair_new_app": "휴대폰의 Bageo 앱이 2.5.2 이상이어야 합니다. 이전 앱에 이 코드를 입력하면 같은 네트워크의 다른 사람이 알아낼 수 있습니다.",
     "ph_link_unchecked": "연결이 확인되지 않았습니다: 이 휴대폰의 Bageo 앱을 업데이트하세요",
     "err_mcp_token_too_short": "토큰은 24자 이상이어야 합니다.",
     "mcp_tok_short": "이 토큰은 짧아서 추측하기 쉽습니다. 24자 이상으로 바꿔 주세요.",
@@ -1515,6 +1516,7 @@
     "cur_pw_title": "현재 비밀번호 입력",
     "cur_pw_body": "비밀번호나 키 변경, 백업과 알림을 보낼 곳 변경, 키가 들어간 백업, 모든 기기에서 로그아웃은 로그인 상태여도 콘솔 비밀번호 자체가 필요합니다.",
     "cur_pw_ok": "계속",
-    "err_current_password": "현재 콘솔 비밀번호가 필요합니다."
+    "err_current_password": "현재 콘솔 비밀번호가 필요합니다.",
+    "ippair_old_app": "이 휴대폰의 Bageo 앱이 너무 오래되었습니다. 앱을 업데이트한 뒤 페어링하세요."
   }
 }

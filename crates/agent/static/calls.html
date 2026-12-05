@@ -1888,6 +1888,7 @@ html[data-embed="android"] .brand .word{display:none}
             <div class="ippair-row"><span class="muted" data-i18n="ippair_code"></span><b class="ippair-code" id="ipPairCode"></b></div>
             <div class="help" data-i18n="ippair_valid"></div>
             <div class="help" data-i18n="ippair_new_app"></div>
+            <div class="help bad" id="ipPairOld" role="alert" data-i18n="ippair_old_app" hidden></div>
           </div>
         </div>
         <div class="card pad">
@@ -5683,7 +5684,13 @@ $("btnRepairPhones").addEventListener("click", async () => {
 // "Get a pairing code": a phone that cannot be plugged in pairs by IP address.
 // The address shown is the one this page was opened at; for localhost or a
 // .local name, the LAN address Bageo found (none inside Docker).
-let ipPairTimer = 0;
+let ipPairTimer = 0, ipPairPoll = 0;
+function ipPairHide() {
+  $("ipPairOut").hidden = true;
+  $("ipPairCode").textContent = "";
+  $("ipPairOld").hidden = true;
+  clearInterval(ipPairPoll);
+}
 const ipPairLocal = (h) => /^(localhost|127\.|0\.0\.0\.0$|\[::1\]$|::1$)/i.test(h) || /\.local\.?$/i.test(h);
 $("btnIpPair").addEventListener("click", async () => {
   let d;
@@ -5708,9 +5715,18 @@ $("btnIpPair").addEventListener("click", async () => {
     box.replaceChildren(hint, ...(port === "8787" ? [] : [document.createTextNode(" "), code(":" + port)]));
   }
   $("ipPairCode").textContent = d.code;
+  $("ipPairOld").hidden = true;
   $("ipPairOut").hidden = false;
   clearTimeout(ipPairTimer);
-  ipPairTimer = setTimeout(() => { $("ipPairOut").hidden = true; $("ipPairCode").textContent = ""; }, (Number(d.expires_in) || 600) * 1000);
+  clearInterval(ipPairPoll);
+  ipPairTimer = setTimeout(ipPairHide, (Number(d.expires_in) || 600) * 1000);
+  // While the code is in use: an app too old to pair it gets named here.
+  ipPairPoll = setInterval(async () => {
+    let s;
+    try { s = await api("/phone-pairing/code"); } catch (_) { return; }
+    if (s.old_app) $("ipPairOld").hidden = false;
+    if (!s.active) clearInterval(ipPairPoll);
+  }, 3000);
 });
 
 // ----- backup & restore

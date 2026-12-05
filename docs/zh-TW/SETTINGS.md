@@ -444,12 +444,12 @@ Bageo 可以自己定期備份設定、讓你隨時手動備份，也能把全�
 | `AGENT_PORT` | `8787` | 網頁控制台和手機連線用的連接埠。 |
 | `CONSOLE_PORT_80` | *（開）* | 沒設 `AGENT_HOST` 時，控制台也開在 80 埠，網址才能省掉 `:8787`。`off` = 不開。80 埠被佔用或沒有權限時，日誌記一行，控制台照常在 `AGENT_PORT`。 |
 | `CALLS_UI_TOKEN` | *（空）* | 網頁控制台和 API 的密碼。用 `?token=…`、`Authorization: Bearer …` 或 `X-Calls-Token` 傳送。**要從其他裝置打開控制台就一定要設定**；也可以在控制台設「控制台密碼」。 |
-| `DEVICE_TOKEN` | *（空）* | 不是透過 USB 連進來的手機，必須用 `…/ws?token=<this>` 連線（`<this>` 換成這個值）。**`AGENT_HOST` 設成 `127.0.0.1` 以外的位址時，就一定要設定。** 沒設時，這些手機只能用配對碼配對。 |
+| `DEVICE_TOKEN` | *（空）* | 不走 USB、也不用配對碼的手機，用 `…/ws?token=<this>` 走加密連線（`wss://`）時的密碼（`<this>` 換成這個值）；沒加密的 `ws://` 會被拒絕，除非設了 `PHONE_WIFI_ALLOW_PLAIN=true`。**`AGENT_HOST` 設成 `127.0.0.1` 以外的位址時，就一定要設定。** 用 IP 位址加配對碼配對比較簡單。 |
 | `PUBLIC_URL` | *（空）* | 等同[通知](#通知)裡的「通知裡的網址」；以網頁控制台裡的值為準。留空 = 自動（見[進階](#進階)）。 |
 | `MDNS_NAME` | `bageo` | 等同「區網名稱」：用 `http://<這個值>.local/` 打開控制台。以網頁控制台裡的值為準。 |
 | `PHONE_WIFI_PORT` | `AGENT_PORT` + 1（`8788`） | 手機走 Wi-Fi 時連的連接埠。只在沒設 `AGENT_HOST` 或設成 `127.0.0.1` 時另外在所有網路介面上開；只給手機連線用（打不開控制台），一定要帶配對碼或 `DEVICE_TOKEN`。`0` = 不開。 |
 | `PHONE_LINK_AUTH` | `compat` | 插 USB 的手機和 Bageo 先互相確認身分才通話。`compat`：舊版 App 還能連，但拿不到 Wi-Fi 位址，「系統」頁會提醒更新。`required`：舊版 App 一律不讓連。 |
-| `PHONE_WIFI_ALLOW_PLAIN` | *（關）* | `true` = 手機走 Wi-Fi 也能用沒加密的 `ws://`（只給不能用 `wss://` 的 App）。關：Wi-Fi 位址只給 `wss://`。 |
+| `PHONE_WIFI_ALLOW_PLAIN` | *（關）* | `true` = 手機走 Wi-Fi 也能用沒加密的 `ws://` 帶配對金鑰或 `DEVICE_TOKEN` 連線（只給不能用 `wss://` 的 App）。手機要先有連結金鑰（IP 配對或接 USB 一次）。**風險：**同一個網路上的人都能看到這把金鑰，拿去冒充你的手機連線；只在信得過的網路上用。關：Wi-Fi 位址只給 `wss://`，從其他裝置沒加密送來的配對金鑰或 `DEVICE_TOKEN` 一律拒絕。Bageo 做不出憑證時，手機走 Wi-Fi 會被拒絕（看記錄），不會改用 `ws://`。 |
 
 走 USB 的手機不受 `DEVICE_TOKEN` 限制，因為 USB 通道的終點就是這台電腦本身。
 

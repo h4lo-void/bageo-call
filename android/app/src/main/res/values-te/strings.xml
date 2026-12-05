@@ -35,7 +35,7 @@
     <string name="confirm_normal_body">కాల్స్ రింగ్ అవుతాయి మరియు మీరే లిఫ్ట్ చేస్తారు. ఈ ఫోన్‌లో AI ఇకపై కాల్స్ లిఫ్ట్ చేయదు.</string>
     <string name="confirm_normal_title">సాధారణ ఫోన్‌గా వాడాలా?</string>
     <string name="connection_hint_usb">USB (డిఫాల్ట్, సిఫార్సు చేయబడింది): ws://127.0.0.1:8765 ఉంచండి. కంప్యూటర్ ప్రోగ్రామ్ USB కేబుల్ ద్వారా adb reverse తో ఈ పోర్ట్‌ను ఆటోమేటిక్‌గా ఫార్వార్డ్ చేస్తుంది.</string>
-    <string name="connection_hint_wifi">Wi-Fi: కంప్యూటర్ ప్రోగ్రామ్ చూపించే చిరునామా వేయండి, ఉదా. ws://192.0.2.10:8787/ws?token=… ఫోన్ మరియు కంప్యూటర్ ఒకే నెట్‌వర్క్‌లో ఉండాలి.</string>
+    <string name="connection_hint_wifi">Wi-Fi: “IP చిరునామాతో కనెక్ట్ చేయి” నొక్కి, Bageo చిరునామా మరియు వెబ్ కన్సోల్‌లోని పెయిరింగ్ కోడ్ వేయండి. ఫోన్ మరియు కంప్యూటర్ ఒకే నెట్‌వర్క్‌లో ఉండాలి.</string>
     <string name="fit_adjusted">కాల్ ధ్వని ఆటోమేటిక్‌గా సర్దుబాటు చేయబడింది</string>
     <string name="fit_noted">గమనించబడింది: ఈ ఫోన్ కాల్ ధ్వనిలో సమస్య ఉంది</string>
     <string name="fit_problem">కాల్ ధ్వనిలో సమస్య ఉంది, అన్ని సెట్టింగ్‌లు ప్రయత్నించబడ్డాయి. గైడ్‌లో “కొత్త ఫోన్‌లో మొదటి వినియోగం” చూడండి.</string>
@@ -61,6 +61,7 @@
     <string name="ip_err_code_format">పెయిరింగ్ కోడ్ 6 అంకెలు ఉంటుంది.</string>
     <string name="ip_err_unreachable">ఈ చిరునామాను చేరుకోలేకపోయాము. ఫోన్ మరియు Bageo ఒకే నెట్‌వర్క్‌లో ఉన్నాయో లేదో చూడండి.</string>
     <string name="ip_err_wifi_off">వెబ్ కన్సోల్‌లో ముందుగా “ఫోన్‌లు Wi-Fi ద్వారా కూడా కనెక్ట్ కావచ్చు” ఆన్ చేయండి.</string>
+    <string name="ip_err_old_host">ముందుగా కంప్యూటర్‌లోని Bageoను అప్‌డేట్ చేయండి.</string>
     <string name="mode_err_busy">మునుపటి మార్పు ఇంకా పూర్తి కాలేదు.</string>
     <string name="mode_err_dialer">డిఫాల్ట్ ఫోన్ యాప్‌ను మార్చలేకపోయాము.</string>
     <string name="mode_err_dnd">అంతరాయం కలిగించవద్దు మార్చలేకపోయాము.</string>
@@ -142,6 +143,7 @@
     <string name="steps_header">సెటప్ దశలు (%2$d లో %1$d పూర్తయ్యాయి)</string>
     <string name="test_details">వివరాలు</string>
     <string name="test_fail_auth">తిరస్కరించబడింది: చిరునామాలో Token లేదు లేదా తప్పు</string>
+    <string name="test_fail_plain_no_key">ఈ ఫోన్ ఇంకా పెయిర్ కాలేదు, కాబట్టి ఎన్‌క్రిప్ట్ చేయని ws:// చిరునామాను ఉపయోగించదు. “IP చిరునామాతో కనెక్ట్ చేయి” నొక్కండి లేదా ఫోన్‌ను ఒకసారి USB ద్వారా కంప్యూటర్‌కు కనెక్ట్ చేయండి</string>
     <string name="test_fail_host">ఈ చిరునామా కనిపించలేదు</string>
     <string name="test_fail_network">ఈ చిరునామాను చేరుకోలేకపోయాము. ఫోన్ మరియు కంప్యూటర్ ఒకే నెట్‌వర్క్‌లో ఉన్నాయా?</string>
     <string name="test_fail_other">కనెక్ట్ చేయలేకపోయాము</string>

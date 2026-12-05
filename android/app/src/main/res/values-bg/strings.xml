@@ -35,7 +35,7 @@
     <string name="confirm_normal_body">Обажданията ще звънят и ще отговаряте вие. AI повече няма да приема обаждания на този телефон.</string>
     <string name="confirm_normal_title">Ползване като обикновен телефон?</string>
     <string name="connection_hint_usb">USB (по подразбиране, препоръчително): оставете ws://127.0.0.1:8765. Програмата на компютъра пренасочва порта по USB кабела с adb reverse автоматично.</string>
-    <string name="connection_hint_wifi">Wi-Fi: въведете адреса от програмата на компютъра, напр. ws://192.0.2.10:8787/ws?token=… Телефонът и компютърът трябва да са в една мрежа.</string>
+    <string name="connection_hint_wifi">Wi-Fi: докоснете „Свързване по IP адрес“ и въведете адреса на Bageo и кода за сдвояване от уеб конзолата. Телефонът и компютърът трябва да са в една мрежа.</string>
     <string name="fit_adjusted">Звукът при разговори е настроен автоматично</string>
     <string name="fit_noted">Отбелязано: има проблем със звука при разговори на този телефон</string>
     <string name="fit_problem">Има проблем със звука при разговори и всички настройки са опитани. Вижте „Първо използване на нов телефон“ в ръководството.</string>
@@ -61,6 +61,7 @@
     <string name="ip_err_code_format">Кодът за сдвояване е от 6 цифри.</string>
     <string name="ip_err_unreachable">Адресът е недостъпен. Уверете се, че телефонът и Bageo са в една мрежа.</string>
     <string name="ip_err_wifi_off">В уеб конзолата първо включете „Телефоните да се свързват и по Wi-Fi“.</string>
+    <string name="ip_err_old_host">Първо обновете Bageo на компютъра.</string>
     <string name="mode_err_busy">Предишното превключване още не е завършило.</string>
     <string name="mode_err_dialer">Приложението за телефон по подразбиране не можа да се смени.</string>
     <string name="mode_err_dnd">Режимът „Не безпокойте“ не можа да се промени.</string>
@@ -142,6 +143,7 @@
     <string name="steps_header">Стъпки за настройка (%1$d от %2$d готови)</string>
     <string name="test_details">Детайли</string>
     <string name="test_fail_auth">отказано: Token в адреса липсва или е грешен</string>
+    <string name="test_fail_plain_no_key">този телефон още не е сдвоен, затова няма да използва некриптиран адрес ws://. Докоснете „Свързване по IP адрес“ или свържете телефона веднъж с компютъра чрез USB</string>
     <string name="test_fail_host">този адрес не беше намерен</string>
     <string name="test_fail_network">този адрес е недостъпен. Телефонът и компютърът в една мрежа ли са?</string>
     <string name="test_fail_other">неуспешно свързване</string>

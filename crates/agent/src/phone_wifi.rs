@@ -21,9 +21,9 @@
 //! A phone that cannot be plugged in (the agent runs in Docker or on another
 //! computer) gets the key with a pairing code instead ([`PairCodes`]): the
 //! console makes a 6-digit code, the owner types it with the agent's address
-//! in the app, and the app trades it once for the key
-//! (`POST /api/phone-pairing/claim`). It then connects to the address typed,
-//! on `/ws` with the key.
+//! in the app, and the app runs SPAKE2 with it ([`crate::pair_v2`],
+//! `POST /api/phone-pairing/v2/start` and `…/v2/finish`) to get the key once.
+//! It then connects to the address typed, on `/ws` with the key.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -260,7 +260,8 @@ pub fn wifi_urls(lan_ip: Option<Ipv4Addr>, port: u16, mdns_host: &str, key: &str
 }
 
 /// [`wifi_urls`] with optional SHA-256 leaf-certificate pinning (`wss://…&pin=<sha256>`
-/// tried first, followed by `ws://` fallback unless `tls_only` is true). Kept within
+/// tried first, followed by `ws://` unless `tls_only` is true). With `tls_only` and
+/// no pin there is nothing to give: plain `ws://` is never the fallback. Kept within
 /// the phone's 4-URL candidate limit (`ConnectionPlan.MAX_WIFI_URLS`).
 pub fn wifi_urls_pinned(
     lan_ip: Option<Ipv4Addr>,
@@ -284,7 +285,7 @@ pub fn wifi_urls_pinned(
             urls.push(format!("wss://{mdns_host}.local:{port}/ws?token={key}&pin={p}"));
         }
     }
-    if !tls_only || pin.is_none() {
+    if !tls_only {
         urls.push(format!("ws://{ip}:{port}/ws?token={key}"));
         if !mdns_host.is_empty() {
             urls.push(format!("ws://{mdns_host}.local:{port}/ws?token={key}"));
@@ -298,13 +299,15 @@ pub const CODE_TTL: Duration = Duration::from_secs(10 * 60);
 /// Wrong tries on the code in use from one source, after which that source
 /// is refused until a new code is made. The code keeps working for the others.
 pub const CODE_MAX_WRONG: u32 = 5;
-/// Wrong tries on the code in use from all sources together that void it.
+/// Wrong tries on the code in use from all sources together, after which only
+/// a source that has not guessed wrong may still try, once ([`PairCodes`]).
+/// The code is not voided: other sources cannot take it from the phone being paired.
 pub const CODE_MAX_WRONG_ALL: u32 = 20;
 /// Wrong tries per minute from one source, after which its tries are refused
 /// until its minute is over.
 pub const CLAIM_WRONG_PER_MINUTE_EACH: u32 = 10;
-/// Wrong tries per minute from all sources together, after which every try
-/// is refused until the minute is over: the last line when many sources guess.
+/// Wrong tries per minute from all sources together, after which, for the
+/// rest of the minute, only a source that has not guessed wrong may try, once.
 pub const CLAIM_WRONG_PER_MINUTE: u32 = 40;
 /// Sources whose wrong tries are kept at most (older, finished ones are
 /// dropped first); past that, a new source counts in the totals only.
@@ -313,15 +316,27 @@ const _: () = assert!(CODE_MAX_WRONG < CODE_MAX_WRONG_ALL && CLAIM_WRONG_PER_MIN
 /// Digits in a pairing code.
 pub const CODE_DIGITS: usize = 6;
 
+/// How long a started exchange waits for the phone's confirmation; one left
+/// waiting counts as a wrong try.
+pub const SESSION_TTL: Duration = Duration::from_secs(30);
+/// Started exchanges waiting at most, from all sources together (one per
+/// source). When full, a source that has not guessed wrong still gets in: the
+/// oldest exchange ends to make room, as one wrong try.
+pub const MAX_SESSIONS: usize = 256;
+
 /// Why a pairing code was not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClaimError {
-    /// No code in use: none was made, it expired, it was used, or it was voided.
+    /// No code in use: none was made, it expired, or it was used.
     NoCode,
-    /// Not the code in use.
+    /// Not the code in use (the phone's confirmation did not match).
     Wrong,
-    /// Too many wrong tries in the last minute.
+    /// Too many wrong tries in the last minute, or too many exchanges waiting.
     TooMany,
+    /// No such exchange waiting: unknown, finished, or past [`SESSION_TTL`].
+    NoSession,
+    /// The system's random source failed.
+    Unavailable,
 }
 
 impl ClaimError {
@@ -331,6 +346,8 @@ impl ClaimError {
             Self::NoCode => "no_code",
             Self::Wrong => "wrong_code",
             Self::TooMany => "too_many_tries",
+            Self::NoSession => "no_session",
+            Self::Unavailable => "unavailable",
         }
     }
 }
@@ -339,6 +356,20 @@ struct PendingCode {
     code: String,
     made: Instant,
     wrong: u32,
+    /// Which code this is: exchanges started on an older one cannot use it.
+    serial: u64,
+    /// An app too old for this pairing tried while this code was in use.
+    old_app: bool,
+}
+
+/// A started exchange: Bageo's side of SPAKE2, waiting for the phone's cA.
+struct Session {
+    from: IpAddr,
+    made: Instant,
+    serial: u64,
+    /// The SHA-256 of the certificate the start came over (in the exchange).
+    pin: String,
+    exchange: crate::pair_v2::Exchange,
 }
 
 /// One source's wrong tries: in its current minute, and on the code in use.
@@ -352,17 +383,33 @@ struct SourceTries {
 #[derive(Default)]
 struct CodesInner {
     pending: Option<PendingCode>,
+    serial: u64,
     window_start: Option<Instant>,
     window_wrong: u32,
     sources: HashMap<IpAddr, SourceTries>,
+    sessions: HashMap<String, Session>,
+}
+
+/// A finished exchange: Bageo's confirmation (cB) for the phone.
+pub struct Paired {
+    pub host_confirm: [u8; crate::pair_v2::MAC_LEN],
 }
 
 /// The pairing code the console made: one at a time, [`CODE_TTL`] long, good
-/// once. Wrong tries are counted per source ([`source_key`]) and in total: a
+/// once. A phone proves it with SPAKE2 ([`crate::pair_v2`]): [`Self::start`]
+/// takes its pA and answers pB, [`Self::finish`] checks its cA and only then
+/// gives cB (and the caller the keys). Each exchange is one try: a wrong cA,
+/// an exchange left waiting past [`SESSION_TTL`] or replaced by its source's
+/// next start, counts as a wrong try. A source has one exchange at a time.
+///
+/// Wrong tries are counted per source ([`source_key`]) and in total: a
 /// source is held back after [`CODE_MAX_WRONG`] on the code or
 /// [`CLAIM_WRONG_PER_MINUTE_EACH`] in a minute, so one source cannot use up
-/// the tries of the phone being paired; [`CODE_MAX_WRONG_ALL`] void the code
-/// and [`CLAIM_WRONG_PER_MINUTE`] stop every try for the minute. Never logged.
+/// the tries of the phone being paired. Past [`CODE_MAX_WRONG_ALL`] on the
+/// code or [`CLAIM_WRONG_PER_MINUTE`] in a minute, every source that guessed
+/// wrong is held back and any other gets a single try: guessing from many
+/// sources stays bounded, and no source can void the code or hold back the
+/// phone being paired. Only a new code, its expiry or its use ends it. Never logged.
 #[derive(Default)]
 pub struct PairCodes {
     inner: Mutex<CodesInner>,
@@ -394,6 +441,13 @@ fn fresh_code() -> String {
     }
 }
 
+/// An exchange's name: 16 random bytes in hex.
+fn fresh_session_id() -> Option<String> {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).ok()?;
+    Some(crate::pair_v2::hex(&b))
+}
+
 impl PairCodes {
     pub fn new() -> Self {
         Self::default()
@@ -407,93 +461,218 @@ impl PairCodes {
     pub fn issue(&self, now: Instant) -> String {
         let code = fresh_code();
         let mut inner = self.lock();
-        inner.pending = Some(PendingCode { code: code.clone(), made: now, wrong: 0 });
+        inner.serial += 1;
+        let serial = inner.serial;
+        inner.pending = Some(PendingCode { code: code.clone(), made: now, wrong: 0, serial, old_app: false });
         for s in inner.sources.values_mut() {
             s.code_wrong = 0;
         }
         code
     }
 
-    /// [`Self::claim_from`] from one fixed source (tests).
-    #[cfg(test)]
-    pub fn claim(&self, code: &str, now: Instant) -> Result<(), ClaimError> {
-        self.claim_from(code, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), now)
+    /// An app too old for this pairing tried: the console says so while the
+    /// code is in use ([`Self::status`]).
+    pub fn note_old_app(&self, now: Instant) {
+        let mut inner = self.lock();
+        inner.expire_code(now);
+        if let Some(p) = inner.pending.as_mut() {
+            p.old_app = true;
+        }
     }
 
-    /// Use `code`, sent from `from`: Ok once for the code in use, which then
-    /// stops working.
-    pub fn claim_from(&self, code: &str, from: IpAddr, now: Instant) -> Result<(), ClaimError> {
-        self.claim_authenticated(Some(code), None, from, now).map(|_| ())
+    /// `(in use, an old app tried)` for the console.
+    pub fn status(&self, now: Instant) -> (bool, bool) {
+        let mut inner = self.lock();
+        inner.expire_code(now);
+        inner.pending.as_ref().map_or((false, false), |p| (true, p.old_app))
     }
 
-    /// Claim either via raw `code` (legacy plain HTTP) or via channel-bound
-    /// `(cnonce, code_mac, server_pin_sha256)` over HTTPS (`crate::wifi_tls::claim_request_mac`),
-    /// returning the matched 6-digit code so the caller can sign the response proof.
-    pub fn claim_authenticated(
+    /// Start an exchange for the phone at `from` with its pA (checked by
+    /// [`crate::pair_v2::decode_point`]): its name and pB. Nothing derived
+    /// from the keys is given before [`Self::finish`] checked the phone's cA.
+    pub fn start(
         &self,
-        code: Option<&str>,
-        mac_req: Option<(&str, &str, &str)>,
+        pa: &p256::ProjectivePoint,
+        cert_pin_sha256: &str,
         from: IpAddr,
         now: Instant,
-    ) -> Result<String, ClaimError> {
-        let code = code.map(str::trim).filter(|c| !c.is_empty());
+    ) -> Result<(String, Vec<u8>), ClaimError> {
         let from = source_key(from);
         let mut inner = self.lock();
-        if inner.window_start.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(60)) {
-            inner.window_start = Some(now);
-            inner.window_wrong = 0;
-        }
-        if inner.window_wrong >= CLAIM_WRONG_PER_MINUTE {
-            return Err(ClaimError::TooMany);
+        inner.roll_window(now);
+        inner.expire_code(now);
+        inner.sweep(now);
+        // One exchange per source: a new start ends the one waiting, as a wrong try.
+        let mine: Vec<String> = inner.sessions.iter().filter(|(_, s)| s.from == from).map(|(id, _)| id.clone()).collect();
+        for id in mine {
+            inner.end_session(&id);
         }
         let source = inner.source(from, now);
         if source.is_some_and(|s| s.window_wrong >= CLAIM_WRONG_PER_MINUTE_EACH) {
             return Err(ClaimError::TooMany);
         }
-        if inner.pending.as_ref().is_some_and(|p| now.saturating_duration_since(p.made) >= CODE_TTL) {
-            inner.pending = None;
+        let open_all = u32::try_from(inner.sessions.len()).unwrap_or(u32::MAX);
+        let open_on_code = inner.open_on_code();
+        // A source that has not guessed wrong (and is counted).
+        let clean = source.is_some_and(|s| s.window_wrong == 0 && s.code_wrong == 0);
+        // Many wrong tries: only a clean source may try, and its one wrong try
+        // holds it back too.
+        let crowded = inner.window_wrong + open_all >= CLAIM_WRONG_PER_MINUTE
+            || inner.pending.as_ref().is_some_and(|p| p.wrong + open_on_code >= CODE_MAX_WRONG_ALL);
+        if crowded && !clean {
+            return Err(ClaimError::TooMany);
         }
-        if inner.pending.is_none() {
+        let Some((code, serial)) = inner.pending.as_ref().map(|p| (p.code.clone(), p.serial)) else {
             inner.count_wrong(from, false);
             return Err(ClaimError::NoCode);
-        }
+        };
         if source.is_some_and(|s| s.code_wrong >= CODE_MAX_WRONG) {
             return Err(ClaimError::TooMany);
         }
-        let Some(pending) = inner.pending.as_mut() else {
+        if inner.sessions.len() >= MAX_SESSIONS {
+            if !clean {
+                return Err(ClaimError::TooMany);
+            }
+            // Full: the oldest exchange makes room for a clean source, as a wrong try.
+            let oldest = inner.sessions.iter().min_by_key(|(_, s)| s.made).map(|(id, _)| id.clone());
+            if let Some(id) = oldest {
+                inner.end_session(&id);
+            }
+        }
+        let (exchange, pb) = crate::pair_v2::HostSide::respond(&code, cert_pin_sha256, pa).ok_or(ClaimError::Unavailable)?;
+        let id = fresh_session_id().ok_or(ClaimError::Unavailable)?;
+        let pin = cert_pin_sha256.trim().to_ascii_lowercase();
+        inner.sessions.insert(id.clone(), Session { from, made: now, serial, pin, exchange });
+        Ok((id, pb))
+    }
+
+    /// Finish exchange `id` with the phone's cA, over the connection whose
+    /// certificate has SHA-256 `cert_pin_sha256` (the same one as the start):
+    /// Ok once, for the code in use, which then stops working. The exchange
+    /// ends either way.
+    pub fn finish(
+        &self,
+        id: &str,
+        phone_confirm: &[u8],
+        cert_pin_sha256: &str,
+        from: IpAddr,
+        now: Instant,
+    ) -> Result<Paired, ClaimError> {
+        let from = source_key(from);
+        let mut inner = self.lock();
+        inner.roll_window(now);
+        inner.expire_code(now);
+        let session = inner.sessions.remove(id);
+        inner.sweep(now);
+        let Some(session) = session else {
+            // No such exchange says nothing about the code: it counts against
+            // this source only, within the source's limit per minute.
+            if inner.source(from, now).is_some_and(|s| s.window_wrong >= CLAIM_WRONG_PER_MINUTE_EACH) {
+                return Err(ClaimError::TooMany);
+            }
+            inner.count_wrong_here(from);
+            return Err(ClaimError::NoSession);
+        };
+        let on_code = inner.pending.as_ref().is_some_and(|p| p.serial == session.serial);
+        if now.saturating_duration_since(session.made) >= SESSION_TTL {
+            inner.charge(session.from, on_code);
+            return Err(ClaimError::NoSession);
+        }
+        if !cert_pin_sha256.trim().eq_ignore_ascii_case(&session.pin) || !session.exchange.check_phone(phone_confirm) {
+            inner.charge(session.from, on_code);
+            return Err(ClaimError::Wrong);
+        }
+        if !on_code {
             return Err(ClaimError::NoCode);
-        };
-        let matched = if let Some((cnonce, client_mac, server_pin)) = mac_req {
-            let expected = crate::wifi_tls::claim_request_mac(&pending.code, cnonce, server_pin);
-            crate::wifi_tls::same_hex(client_mac, &expected)
-        } else if let Some(c) = code {
-            same(c, &pending.code)
-        } else {
-            false
-        };
-        if matched {
-            let taken = pending.code.clone();
-            inner.pending = None;
-            return Ok(taken);
         }
-        pending.wrong += 1;
-        if pending.wrong >= CODE_MAX_WRONG_ALL {
-            inner.pending = None;
-        }
-        inner.count_wrong(from, true);
-        Err(ClaimError::Wrong)
+        inner.pending = None;
+        Ok(Paired { host_confirm: session.exchange.host_confirm() })
+    }
+
+    /// One whole exchange with `code` from one fixed source (tests).
+    #[cfg(test)]
+    pub fn claim(&self, code: &str, now: Instant) -> Result<(), ClaimError> {
+        self.claim_from(code, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), now)
+    }
+
+    /// One whole exchange with `code`, as the app runs it, from `from` (tests).
+    #[cfg(test)]
+    pub fn claim_from(&self, code: &str, from: IpAddr, now: Instant) -> Result<(), ClaimError> {
+        let pin = "a1".repeat(32);
+        let phone = crate::pair_v2::PhoneSide::start(code.trim(), &pin);
+        let pa = crate::pair_v2::decode_point(phone.share()).expect("pA is a point");
+        let (id, pb) = self.start(&pa, &pin, from, now)?;
+        let mine = phone.finish(&pb).expect("pB is a point");
+        let paired = self.finish(&id, &mine.phone_confirm(), &pin, from, now)?;
+        assert!(mine.check_host(&paired.host_confirm), "the phone takes Bageo's confirmation");
+        Ok(())
     }
 }
 
 impl CodesInner {
+    fn roll_window(&mut self, now: Instant) {
+        if self.window_start.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(60)) {
+            self.window_start = Some(now);
+            self.window_wrong = 0;
+        }
+    }
+
+    fn expire_code(&mut self, now: Instant) {
+        if self.pending.as_ref().is_some_and(|p| now.saturating_duration_since(p.made) >= CODE_TTL) {
+            self.pending = None;
+        }
+    }
+
+    /// Exchanges left waiting past [`SESSION_TTL`] end, each a wrong try.
+    fn sweep(&mut self, now: Instant) {
+        let stale: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| now.saturating_duration_since(s.made) >= SESSION_TTL)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            self.end_session(&id);
+        }
+    }
+
+    /// End exchange `id` unfinished: a wrong try from its source.
+    fn end_session(&mut self, id: &str) {
+        if let Some(s) = self.sessions.remove(id) {
+            let on_code = self.pending.as_ref().is_some_and(|p| p.serial == s.serial);
+            self.charge(s.from, on_code);
+        }
+    }
+
+    /// Exchanges waiting on the code in use.
+    fn open_on_code(&self) -> u32 {
+        let Some(serial) = self.pending.as_ref().map(|p| p.serial) else {
+            return 0;
+        };
+        u32::try_from(self.sessions.values().filter(|s| s.serial == serial).count()).unwrap_or(u32::MAX)
+    }
+
+    /// A failed exchange from `from` (`on_code`: on the code in use).
+    fn charge(&mut self, from: IpAddr, on_code: bool) {
+        if on_code {
+            if let Some(p) = self.pending.as_mut() {
+                p.wrong = p.wrong.saturating_add(1);
+            }
+        }
+        self.count_wrong(from, on_code);
+    }
+
     /// `from`'s tries, its minute started over when it is past; None for a
     /// source not counted (none yet, or no room).
     fn source(&mut self, from: IpAddr, now: Instant) -> Option<SourceTries> {
         if !self.sources.contains_key(&from) {
             if self.sources.len() >= MAX_SOURCES {
                 let pending = self.pending.is_some();
-                self.sources.retain(|_, s| {
-                    now.saturating_duration_since(s.window_start) < Duration::from_secs(60) || (pending && s.code_wrong > 0)
+                let open: std::collections::HashSet<IpAddr> = self.sessions.values().map(|s| s.from).collect();
+                self.sources.retain(|ip, s| {
+                    now.saturating_duration_since(s.window_start) < Duration::from_secs(60)
+                        || (pending && s.code_wrong > 0)
+                        || open.contains(ip)
                 });
             }
             if self.sources.len() >= MAX_SOURCES {
@@ -517,6 +696,13 @@ impl CodesInner {
             if on_code {
                 s.code_wrong += 1;
             }
+        }
+    }
+
+    /// A wrong try counted against `from` alone, not in the totals.
+    fn count_wrong_here(&mut self, from: IpAddr) {
+        if let Some(s) = self.sources.get_mut(&from) {
+            s.window_wrong += 1;
         }
     }
 }
@@ -627,6 +813,10 @@ mod tests {
                 format!("wss://bageo.local:8788/ws?token=k3y&pin={pin}"),
             ]
         );
+        assert!(
+            wifi_urls_pinned(ip, 8788, "bageo", "k3y", None, true).is_empty(),
+            "no certificate: no plain ws:// in its place"
+        );
     }
 
     #[test]
@@ -702,17 +892,27 @@ mod tests {
     }
 
     #[test]
-    fn many_sources_together_still_void_the_code() {
+    fn many_sources_together_cannot_void_the_code() {
         let codes = PairCodes::new();
         let t0 = Instant::now();
         let code = codes.issue(t0);
         let wrong = if code == "000000" { "000001" } else { "000000" };
         for n in 0..CODE_MAX_WRONG_ALL {
-            let ip: IpAddr = format!("198.51.100.{}", n / CODE_MAX_WRONG + 1).parse().unwrap();
+            let ip: IpAddr = format!("198.51.100.{}", n / 2 + 1).parse().unwrap();
             assert_eq!(codes.claim_from(wrong, ip, t0), Err(ClaimError::Wrong), "try {n}");
         }
+        let guesser: IpAddr = "198.51.100.1".parse().unwrap();
+        assert_eq!(codes.claim_from(&code, guesser, t0), Err(ClaimError::TooMany), "a source that guessed wrong waits");
+        let fresh: IpAddr = "198.51.100.200".parse().unwrap();
+        assert_eq!(codes.claim_from(wrong, fresh, t0), Err(ClaimError::Wrong), "a new source gets one try");
+        assert_eq!(codes.claim_from(&code, fresh, t0), Err(ClaimError::TooMany), "and no more");
+        for n in 0..50u32 {
+            let ip: IpAddr = format!("203.0.113.{}", n + 1).parse().unwrap();
+            assert_eq!(codes.claim_from(wrong, ip, t0 + Duration::from_secs(u64::from(n))), Err(ClaimError::Wrong));
+            assert_eq!(codes.claim_from(wrong, ip, t0 + Duration::from_secs(u64::from(n))), Err(ClaimError::TooMany));
+        }
         let phone: IpAddr = "192.168.1.30".parse().unwrap();
-        assert_eq!(codes.claim_from(&code, phone, t0), Err(ClaimError::NoCode), "voided for everyone");
+        assert_eq!(codes.claim_from(&code, phone, t0 + Duration::from_secs(60)), Ok(()), "the phone being paired still pairs");
     }
 
     #[test]
@@ -729,16 +929,218 @@ mod tests {
     }
 
     #[test]
-    fn too_many_wrong_tries_a_minute_stop_every_try() {
+    fn a_busy_minute_holds_back_only_the_sources_that_guessed_wrong() {
         let codes = PairCodes::new();
         let t0 = Instant::now();
         for n in 0..CLAIM_WRONG_PER_MINUTE {
-            let ip: IpAddr = format!("198.51.100.{}", n / CLAIM_WRONG_PER_MINUTE_EACH + 1).parse().unwrap();
+            let ip: IpAddr = format!("198.51.100.{}", n / CODE_MAX_WRONG + 1).parse().unwrap();
             assert_eq!(codes.claim_from("123456", ip, t0), Err(ClaimError::NoCode));
         }
         let code = codes.issue(t0);
+        let guesser: IpAddr = "198.51.100.1".parse().unwrap();
+        assert_eq!(codes.claim_from(&code, guesser, t0), Err(ClaimError::TooMany), "held for the rest of the minute");
         let phone: IpAddr = "192.168.1.30".parse().unwrap();
-        assert_eq!(codes.claim_from(&code, phone, t0), Err(ClaimError::TooMany), "held for the rest of the minute");
-        assert_eq!(codes.claim_from(&code, phone, t0 + Duration::from_secs(60)), Ok(()), "the next minute it works");
+        assert_eq!(codes.claim_from(&code, phone, t0), Ok(()), "the phone being paired is not held back");
+        let code = codes.issue(t0);
+        assert_eq!(codes.claim_from(&code, guesser, t0 + Duration::from_secs(60)), Ok(()), "the next minute it works");
+    }
+
+    #[test]
+    fn guessing_with_no_code_in_use_cannot_block_the_next_one() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        for n in 0..200u32 {
+            let ip: IpAddr = format!("198.51.100.{}", n + 1).parse().unwrap();
+            let _ = codes.claim_from("123456", ip, t0);
+        }
+        let code = codes.issue(t0 + Duration::from_secs(1));
+        let phone: IpAddr = "2001:db8:5::30".parse().unwrap();
+        assert_eq!(codes.claim_from(&code, phone, t0 + Duration::from_secs(2)), Ok(()));
+    }
+
+    const PIN: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+
+    /// A phone's first step with `code`: its side, and Bageo's answer.
+    fn begin(
+        codes: &PairCodes,
+        code: &str,
+        pin: &str,
+        from: IpAddr,
+        now: Instant,
+    ) -> (crate::pair_v2::PhoneSide, Result<(String, Vec<u8>), ClaimError>) {
+        let phone = crate::pair_v2::PhoneSide::start(code, pin);
+        let pa = crate::pair_v2::decode_point(phone.share()).unwrap();
+        let started = codes.start(&pa, PIN, from, now);
+        (phone, started)
+    }
+
+    fn other(code: &str) -> &'static str {
+        if code == "000000" { "000001" } else { "000000" }
+    }
+
+    #[test]
+    fn an_exchange_works_once_and_its_confirmation_cannot_be_sent_again() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let phone_ip: IpAddr = "192.168.1.30".parse().unwrap();
+        let (phone, started) = begin(&codes, &code, PIN, phone_ip, t0);
+        let (id, pb) = started.unwrap();
+        let ca = phone.finish(&pb).unwrap().phone_confirm();
+        let paired = codes.finish(&id, &ca, PIN, phone_ip, t0).expect("paired");
+        assert!(phone.finish(&pb).unwrap().check_host(&paired.host_confirm));
+        assert_eq!(codes.finish(&id, &ca, PIN, phone_ip, t0).err(), Some(ClaimError::NoSession), "cA sent again");
+        assert_eq!(codes.claim_from(&code, phone_ip, t0), Err(ClaimError::NoCode), "the code is used");
+    }
+
+    #[test]
+    fn a_wrong_confirmation_is_one_wrong_try_and_gives_nothing() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let guesser: IpAddr = "203.0.113.5".parse().unwrap();
+        let (_, started) = begin(&codes, other(&code), PIN, guesser, t0);
+        let (id, _) = started.unwrap();
+        assert_eq!(codes.finish(&id, &[0u8; 32], PIN, guesser, t0).err(), Some(ClaimError::Wrong));
+        for _ in 1..CODE_MAX_WRONG {
+            assert_eq!(codes.claim_from(other(&code), guesser, t0), Err(ClaimError::Wrong));
+        }
+        assert_eq!(codes.claim_from(&code, guesser, t0), Err(ClaimError::TooMany), "five exchanges, five tries");
+        assert_eq!(codes.claim_from(&code, "192.168.1.30".parse().unwrap(), t0), Ok(()));
+    }
+
+    #[test]
+    fn the_phone_must_have_seen_bageos_certificate() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let from: IpAddr = "192.168.1.30".parse().unwrap();
+        // The phone talked to another certificate (someone in between): the keys differ.
+        let (phone, started) = begin(&codes, &code, &"0f".repeat(32), from, t0);
+        let (id, pb) = started.unwrap();
+        let ca = phone.finish(&pb).unwrap().phone_confirm();
+        assert_eq!(codes.finish(&id, &ca, PIN, from, t0).err(), Some(ClaimError::Wrong));
+        assert_eq!(codes.claim_from(&code, from, t0), Ok(()), "the code still works with the right certificate");
+    }
+
+    #[test]
+    fn an_exchange_left_waiting_counts_as_a_wrong_try() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let guesser: IpAddr = "203.0.113.5".parse().unwrap();
+        for _ in 0..CODE_MAX_WRONG {
+            assert!(begin(&codes, other(&code), PIN, guesser, t0).1.is_ok());
+        }
+        assert_eq!(codes.lock().sessions.len(), 1, "one exchange per source: each start ended the one before");
+        assert_eq!(begin(&codes, &code, PIN, guesser, t0).1.err(), Some(ClaimError::TooMany), "five ended unfinished are five tries");
+        assert!(codes.lock().sessions.is_empty());
+        let later = t0 + SESSION_TTL;
+        assert_eq!(codes.claim_from(&code, guesser, later), Err(ClaimError::TooMany), "they ran out: five wrong tries");
+        assert_eq!(codes.claim_from(&code, "192.168.1.30".parse().unwrap(), later), Ok(()), "the phone still pairs");
+    }
+
+    #[test]
+    fn a_late_confirmation_is_refused_and_counted() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let from: IpAddr = "192.168.1.30".parse().unwrap();
+        let (phone, started) = begin(&codes, &code, PIN, from, t0);
+        let (id, pb) = started.unwrap();
+        let ca = phone.finish(&pb).unwrap().phone_confirm();
+        assert_eq!(codes.finish(&id, &ca, PIN, from, t0 + SESSION_TTL).err(), Some(ClaimError::NoSession));
+        assert_eq!(codes.lock().sources[&from].code_wrong, 1, "one wrong try, not two");
+        assert_eq!(codes.claim_from(&code, from, t0 + SESSION_TTL), Ok(()), "a new exchange in time works");
+    }
+
+    #[test]
+    fn an_exchange_on_a_replaced_code_cannot_use_the_new_one() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let old = codes.issue(t0);
+        let from: IpAddr = "192.168.1.30".parse().unwrap();
+        let (phone, started) = begin(&codes, &old, PIN, from, t0);
+        let (id, pb) = started.unwrap();
+        let new = codes.issue(t0);
+        let ca = phone.finish(&pb).unwrap().phone_confirm();
+        assert_eq!(codes.finish(&id, &ca, PIN, from, t0).err(), Some(ClaimError::NoCode));
+        assert_eq!(codes.claim_from(&new, from, t0), Ok(()));
+    }
+
+    #[test]
+    fn a_full_table_still_lets_a_clean_source_in() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let ip = |n: usize| -> IpAddr { format!("10.0.{}.{}", n / 250, n % 250 + 1).parse().unwrap() };
+        for n in 0..MAX_SESSIONS {
+            let at = t0 + Duration::from_millis(n as u64);
+            assert!(begin(&codes, other(&code), PIN, ip(n), at).1.is_ok(), "exchange {n}");
+        }
+        assert_eq!(codes.lock().sessions.len(), MAX_SESSIONS);
+        let at = t0 + Duration::from_secs(1);
+        let phone: IpAddr = "192.168.1.30".parse().unwrap();
+        let (mine, started) = begin(&codes, &code, PIN, phone, at);
+        let (id, pb) = started.expect("a source that has not guessed wrong gets in");
+        assert_eq!(codes.lock().sessions.len(), MAX_SESSIONS, "the oldest made room");
+        assert_eq!(codes.lock().sources[&ip(0)].code_wrong, 1, "the oldest ended as a wrong try");
+        assert_eq!(begin(&codes, other(&code), PIN, ip(0), at).1.err(), Some(ClaimError::TooMany), "one that guessed wrong waits");
+        let ca = mine.finish(&pb).unwrap().phone_confirm();
+        assert!(codes.finish(&id, &ca, PIN, phone, at).is_ok(), "the phone pairs");
+    }
+
+    #[test]
+    fn unknown_exchanges_count_against_their_source_only() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let prober: IpAddr = "203.0.113.9".parse().unwrap();
+        for n in 0..CLAIM_WRONG_PER_MINUTE_EACH {
+            let unknown = codes.finish(&format!("{n:032x}"), &[0u8; 32], PIN, prober, t0).err();
+            assert_eq!(unknown, Some(ClaimError::NoSession), "try {n}");
+        }
+        for _ in 0..50 {
+            let held = codes.finish(&"00".repeat(16), &[0u8; 32], PIN, prober, t0).err();
+            assert_eq!(held, Some(ClaimError::TooMany), "past its limit per minute");
+        }
+        assert_eq!(codes.lock().window_wrong, 0, "nothing in the totals: nobody else is held back");
+        let phone: IpAddr = "192.168.1.30".parse().unwrap();
+        let wrong = other(&code);
+        assert_eq!(codes.claim_from(wrong, phone, t0), Err(ClaimError::Wrong), "a typo");
+        assert_eq!(codes.claim_from(&code, phone, t0), Ok(()), "the phone still pairs");
+    }
+
+    #[test]
+    fn the_finish_must_come_over_the_same_certificate() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let from: IpAddr = "192.168.1.30".parse().unwrap();
+        let (phone, started) = begin(&codes, &code, PIN, from, t0);
+        let (id, pb) = started.unwrap();
+        let ca = phone.finish(&pb).unwrap().phone_confirm();
+        let other_pin = "0f".repeat(32);
+        assert_eq!(codes.finish(&id, &ca, &other_pin, from, t0).err(), Some(ClaimError::Wrong));
+        assert_eq!(codes.lock().sources[&from].code_wrong, 1, "counted as a wrong try");
+        assert_eq!(codes.finish(&id, &ca, PIN, from, t0).err(), Some(ClaimError::NoSession), "and the exchange is over");
+        assert_eq!(codes.claim_from(&code, from, t0), Ok(()));
+    }
+
+    #[test]
+    fn the_console_hears_of_an_old_app() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        codes.note_old_app(t0);
+        assert_eq!(codes.status(t0), (false, false), "no code in use");
+        codes.issue(t0);
+        assert_eq!(codes.status(t0), (true, false));
+        codes.note_old_app(t0);
+        assert_eq!(codes.status(t0), (true, true));
+        assert_eq!(codes.status(t0 + CODE_TTL), (false, false), "expired");
+        let code = codes.issue(t0);
+        assert_eq!(codes.status(t0), (true, false), "a new code starts clean");
+        assert_eq!(codes.claim(&code, t0), Ok(()));
+        assert_eq!(codes.status(t0), (false, false), "used");
     }
 }

@@ -272,7 +272,10 @@ pub fn gate(f: &Facts) -> Gate {
         | "/calls/apple-touch-icon.png"
         | "/calls/api/quick-action"
         | "/mcp"
-        // A phone trades a pairing code for its key; the code is the proof.
+        // A phone proves a pairing code for its key; the code is the proof
+        // (the old way only answers that the app is too old).
+        | "/api/phone-pairing/v2/start"
+        | "/api/phone-pairing/v2/finish"
         | "/api/phone-pairing/claim" => return Gate::Pass,
         "/calls/api/control/inbound" if f.mcp_token_set => return Gate::Pass,
         _ => {}
@@ -408,9 +411,14 @@ pub fn guard(router: Router, settings: Settings, store: Arc<SettingsStore>, auto
     }))
 }
 
-/// The API (JSON answers) rather than a page.
+/// The API (JSON answers) rather than a page. Pairing by code answers JSON
+/// too: the app reads a page there as an older Bageo.
 fn is_api(path: &str) -> bool {
-    path.starts_with("/calls/api/") || path.starts_with("/v1/") || path == "/mcp" || path == "/health"
+    path.starts_with("/calls/api/")
+        || path.starts_with("/v1/")
+        || path.starts_with("/api/phone-pairing/")
+        || path == "/mcp"
+        || path == "/health"
 }
 
 /// An API refusal: `code` for the console, `error` for scripts.
@@ -1092,6 +1100,8 @@ mod tests {
             "/calls/extras/art/art-vn.json",
             "/calls/api/quick-action",
             "/mcp",
+            "/api/phone-pairing/v2/start",
+            "/api/phone-pairing/v2/finish",
             "/api/phone-pairing/claim",
         ] {
             assert_eq!(gate(&outside(path)), Gate::Pass, "{path}");

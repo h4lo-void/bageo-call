@@ -61,7 +61,7 @@ docker run -d --name bageo-call --restart unless-stopped \
 3. Pair the phone by IP address ([Phone setup → Wi-Fi](https://github.com/h4lo-void/bageo-call/blob/main/docs/en/PHONE.md#wi-fi)):
    1. In the console open **System** and, under **Pair a phone by IP address**, click **Get a pairing code**.
    2. In the **Bageo** app on the phone tap **Connect by IP address** and enter this host's IP, for example `192.168.1.20:8787`, and the code.
-   3. Only port 8787 is needed. If you publish another host port (`-p 9000:8787`), type that port in the app. The phone and this host must be on the same network. Connecting to `ws://<this host>:8787/ws?token=<DEVICE_TOKEN>` by hand still works too.
+   3. Only port 8787 is needed. If you publish another host port (`-p 9000:8787`), type that port in the app. The phone and this host must be on the same network. Pairing with a code keeps the connection encrypted; an unencrypted `ws://<this host>:8787/ws?token=<DEVICE_TOKEN>` typed by hand is refused (`-e PHONE_WIFI_ALLOW_PLAIN=true` allows it again, but then anyone on your network can read that password and connect as your phone).
 4. Call your number from another phone: one ring, and the AI answers.
 
 Or with Docker Compose:
@@ -91,7 +91,7 @@ volumes:
 | | What it does |
 |---|---|
 | `CALLS_UI_TOKEN` | The console password. Required. |
-| `DEVICE_TOKEN` | The password the phone uses to connect. Required. |
+| `DEVICE_TOKEN` | A phone password for connections without a pairing code (encrypted only). Required. |
 | `PUBLIC_URL` | The address used in notification links, like `http://192.168.1.20:8787`. |
 | `TZ` | Time zone for notification times and "today", like `Asia/Taipei`. |
 | `CALLS_RETENTION_DAYS` | How many days call records are kept. Default 15. |
@@ -152,7 +152,7 @@ docker run -d --name bageo-call --restart unless-stopped \
 
 1. 控制台打開「系統」頁，在「**用 IP 位址配對手機**」按「**產生配對碼**」。
 2. 手機的 **Bageo** App 點「**用 IP 位址連線**」，輸入這台主機的 IP（例如 `192.168.1.20:8787`）和配對碼。
-3. 只要開 8787。主機上的埠換成別的號碼也可以（`-p 9000:8787`），手機輸入的位址就填你對外開的那個埠。手機和主機要在同一個網路。原本的 `ws://<這台主機>:8787/ws?token=<DEVICE_TOKEN>` 也照樣能用。
+3. 只要開 8787。主機上的埠換成別的號碼也可以（`-p 9000:8787`），手機輸入的位址就填你對外開的那個埠。手機和主機要在同一個網路。用配對碼配對，連線會加密；手動填沒加密的 `ws://<這台主機>:8787/ws?token=<DEVICE_TOKEN>` 會被拒絕（加 `-e PHONE_WIFI_ALLOW_PLAIN=true` 可以再打開，但同一個網路上的人都能看到這組密碼，拿去冒充你的手機連線）。
 
 完整說明：[中文 README](https://github.com/h4lo-void/bageo-call/blob/main/README.zh-TW.md) · [開始使用](https://github.com/h4lo-void/bageo-call/blob/main/docs/zh-TW/GETTING_STARTED.md)
 
