@@ -573,7 +573,11 @@ not open again 3 seconds later, the app ends the call.
 LSPosed-style framework is installed** and this app is enabled as a module for
 `com.android.phone`. When active, it writes each incoming SMS (sender, text,
 timestamp) as a JSON file into the `pixel-sms-push` folder of the phone process's
-device-protected cache directory. Nothing on the phone forwards those files; the
+device-protected cache directory. That includes texts that arrive after a restart,
+before the phone is unlocked: Android keeps those back until the unlock, and the hook
+takes them as they arrive. When Android hands one on after the unlock, it is not
+written again (the `pixel-sms-seen` folder next to it remembers each text for 30
+days). Nothing on the phone forwards those files; the
 optional [SMS forwarder](../tools/sms_forward/README.md) on the PC picks them up and
 sends them to your notification channels, such as Telegram.
 

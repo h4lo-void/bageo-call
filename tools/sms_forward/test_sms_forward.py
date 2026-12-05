@@ -927,6 +927,34 @@ class ForwarderTests(Base):
         tick(fw)
         self.assertEqual((fw.state["phones"][P1]["inbox_id"], sent), (9, []))
 
+    def test_text_before_the_first_unlock_goes_out_once(self) -> None:
+        """Restarted and still locked: the hook queues the text, it goes out at once. After the
+        unlock the same text reaches the inbox (and, from an older hook, the queue again)."""
+        phone = FakePhone("Pixel 9")
+        phone.inbox.append({"id": 3, "addr": "+15555550190", "date": 1, "sub": 10, "body": "OLD"})
+        adb = FakeAdb({P1: phone})
+        fw, sent, _ = self.forwarder(adb)
+        tick(fw)
+        self.assertEqual((sent, fw.state["phones"][P1]["inbox_id"]), ([], 3))
+
+        phone.unlocked = False
+        text = "TEST-CODE 123456 before unlock"
+        phone.queue[qname("f")] = (int(time.time()), hook_json("+15555550191", text, 10))
+        tick(fw)
+        self.assertEqual(len(sent), 1)
+        self.assertIn(f"Original SMS: {text}", sent[0][1])
+        self.assertIn("To: +15555550100", sent[0][1])
+        self.assertEqual((phone.queue, fw.state["phones"][P1]["inbox_id"]), ({}, 3))
+
+        phone.unlocked = True
+        phone.inbox.append({"id": 4, "addr": "5555550191", "date": int(time.time() * 1000) + 60000, "sub": 10,
+                            "body": text})
+        phone.queue[qname("f")] = (int(time.time()), hook_json("+15555550191", text, 10))
+        tick(fw)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual((phone.queue, fw.state["phones"][P1]["inbox_id"]), ({}, 4))
+        self.assertEqual(self.log_text().count("dedup skip"), 2)
+
     def test_dry_run_changes_nothing(self) -> None:
         phone = FakePhone("Pixel 7")
         adb = FakeAdb({P1: phone})
