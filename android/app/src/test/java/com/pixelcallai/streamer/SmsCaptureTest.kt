@@ -3,7 +3,6 @@
 
 package com.pixelcallai.streamer
 
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -15,65 +14,8 @@ import java.io.File
 import java.nio.file.Files
 
 class SmsCaptureTest {
-    private class InboundSmsTracker
-    private class SmsBroadcastReceiver
-
     private val part1 = byteArrayOf(0x07, 0x91.toByte(), 0x11, 0x22)
     private val part2 = byteArrayOf(0x44, 0x0b, 0x7f, 0x00)
-
-    /** filterSms(pdus, destPort, tracker, receiver, userUnlocked, block, filters) */
-    private fun args(
-        pdus: Array<ByteArray>,
-        port: Int = SmsCapture.NO_PORT,
-        unlocked: Boolean = false,
-        block: Boolean = false,
-    ): Array<Any?> = arrayOf(pdus, port, InboundSmsTracker(), SmsBroadcastReceiver(), unlocked, block, emptyList<Any>())
-
-    @Test
-    fun a_text_kept_before_the_unlock_is_taken_whole() {
-        val got = SmsCapture.keptWhileLocked(args(arrayOf(part1, part2)), false)
-        assertEquals(2, got!!.size)
-        assertArrayEquals(part1, got[0])
-        assertArrayEquals(part2, got[1])
-    }
-
-    @Test
-    fun after_the_unlock_the_dispatch_takes_it_instead() {
-        assertNull(SmsCapture.keptWhileLocked(args(arrayOf(part1), unlocked = true), false))
-    }
-
-    @Test
-    fun a_text_a_filter_took_is_not_taken() {
-        // A carrier app still deciding, a visual voicemail or a missed-call notice.
-        assertNull(SmsCapture.keptWhileLocked(args(arrayOf(part1)), true))
-        assertNull(SmsCapture.keptWhileLocked(args(arrayOf(part1)), null))
-    }
-
-    @Test
-    fun a_blocked_sender_is_not_taken() {
-        assertNull(SmsCapture.keptWhileLocked(args(arrayOf(part1), block = true), false))
-    }
-
-    @Test
-    fun data_texts_and_wap_push_are_not_taken() {
-        assertNull(SmsCapture.keptWhileLocked(args(arrayOf(part1), port = 2948), false))
-        assertNull(SmsCapture.keptWhileLocked(args(arrayOf(part1), port = 16999), false))
-    }
-
-    @Test
-    fun the_older_call_without_block_still_counts() {
-        val old = arrayOf<Any?>(arrayOf(part1), SmsCapture.NO_PORT, InboundSmsTracker(), SmsBroadcastReceiver(), false)
-        assertEquals(1, SmsCapture.keptWhileLocked(old, false)!!.size)
-    }
-
-    @Test
-    fun calls_that_do_not_look_like_filterSms_are_ignored() {
-        assertNull(SmsCapture.keptWhileLocked(null, false))
-        assertNull(SmsCapture.keptWhileLocked(arrayOf(), false))
-        assertNull(SmsCapture.keptWhileLocked(arrayOf(emptyArray<ByteArray>(), -1, false, false), false))
-        assertNull(SmsCapture.keptWhileLocked(arrayOf(arrayOf("x"), -1, false, false), false))
-        assertNull(SmsCapture.keptWhileLocked(arrayOf(arrayOf(part1), -1), false))
-    }
 
     @Test
     fun the_same_parts_give_the_same_queue_file() {

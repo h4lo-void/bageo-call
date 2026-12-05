@@ -1,3 +1,9 @@
+# Bageo v2.5.3 (not released yet)
+
+- **Texts are forwarded right away on more phones, and the console shows how each phone does it.** The SMS part of the phone module now finds where each brand and Android 10 to 16 hand over a text, and on Android 10 and 11 checks the phone's blocked numbers itself before the unlock. The System page lists each phone as "Right away (even when locked)", "Only after unlocking" or "Off", with the reason.
+- **更多手機能即時轉發簡訊，控制台也看得到每支手機怎麼轉。** 手機模組的簡訊功能會自己找出各廠牌、Android 10～16 收簡訊的地方；Android 10、11 解鎖前會自己查手機擋掉的號碼。「系統」頁每支手機會顯示「即時（鎖定也可）」「只在解鎖後」或「未啟用」，並寫出原因。
+- **更多手机能即时转发短信，控制台也看得到每部手机怎么转。** 手机模块的短信功能会自己找出各品牌、Android 10～16 收短信的地方；Android 10、11 解锁前会自己查手机拦截的号码。“系统”页每部手机会显示“即时（锁定也可以）”“只在解锁后”或“未启用”，并写出原因。
+
 # Bageo v2.5.2
 
 - **The console always needs a password.** The first password is set once with a one-time setup code, and the desktop app can set it too. After upgrading, set a password the first time you open the console; to open it from another device, set it first on the computer or phone that runs Bageo. Logging in is remembered for 30 days, and you can log out of all devices.

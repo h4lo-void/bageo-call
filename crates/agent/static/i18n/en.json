@@ -1519,6 +1519,21 @@
     "cur_pw_body": "Changing the password or keys, where backups and notifications go, a backup with the keys, or signing out everywhere needs the console password itself, not only this sign-in.",
     "cur_pw_ok": "Continue",
     "err_current_password": "This needs your current console password.",
-    "ippair_old_app": "The Bageo app on this phone is too old. Update the app first, then pair."
+    "ippair_old_app": "The Bageo app on this phone is too old. Update the app first, then pair.",
+    "sys_sms_hook": "SMS forwarding",
+    "ph_sms_live": "Right away (even when locked)",
+    "ph_sms_unlocked": "Only after unlocking",
+    "ph_sms_off": "Off",
+    "ph_sms_r_ok": "Texts go out as they arrive, even before the first unlock after a restart.",
+    "ph_sms_r_no_locked_hook": "This phone's system doesn't pass texts to Bageo while locked, so they go out after you unlock it.",
+    "ph_sms_r_block_unknown": "While locked, the phone's blocked numbers can't be checked, so texts wait for the unlock.",
+    "ph_sms_r_no_hook": "Bageo's SMS part didn't load on this phone, so texts go out from the inbox after unlocking. Update the phone module and turn Bageo on in LSPosed.",
+    "ph_sms_r_no_hook_point": "Bageo couldn't find where this phone's system receives texts, so they go out from the inbox after unlocking.",
+    "ph_sms_r_hook_failed": "Bageo's SMS part hit an error on this phone, so texts go out from the inbox after unlocking.",
+    "ph_sms_r_queue": "The phone couldn't save texts for Bageo. Restart the phone to fix it.",
+    "ph_sms_r_no_root": "The computer has no root access on this phone, so texts go out from the inbox after unlocking.",
+    "ph_sms_r_inbox": "The phone's inbox can't be read, so no texts are forwarded.",
+    "ph_sms_r_receive_off": "“Receive texts from the phone” is off.",
+    "ph_sms_r_stale": "The SMS forwarder on the computer isn't running."
   }
 }

@@ -54,6 +54,12 @@ For every phone that `adb devices` lists as `device`, it reads two sources:
   restored phone.
 - **SMS only.** MMS and chat (RCS) messages are not in the SMS inbox and are not
   forwarded.
+- **How each phone forwards.** Once a minute it reads `pixel-sms-hook.json`, what the
+  hook found when the phone started (never a text or a number), and tells Bageo
+  (`POST /calls/api/sms/hook-status`, every 5 minutes or when it changes). The console's
+  System page then shows each phone as "Right away (even when locked)", "Only after
+  unlocking" or "Off", with the reason. An older Bageo without that route is asked
+  again an hour later; forwarding is not affected.
 
 A forwarded message looks like this. The labels follow `SMS_LANG`; the SMS text is
 passed on as it is. A text of several lines gets a bar in front of every line after the

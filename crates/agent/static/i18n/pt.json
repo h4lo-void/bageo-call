@@ -1519,6 +1519,21 @@
     "cur_pw_body": "Mudar a senha ou as chaves, para onde vão os backups e as notificações, um backup com as chaves ou sair em todos os lugares precisa da própria senha do console, não só desta sessão.",
     "cur_pw_ok": "Continuar",
     "err_current_password": "Isto precisa da sua senha atual do console.",
-    "ippair_old_app": "O app Bageo deste celular é antigo demais. Atualize o app primeiro e depois pareie."
+    "ippair_old_app": "O app Bageo deste celular é antigo demais. Atualize o app primeiro e depois pareie.",
+    "sys_sms_hook": "Encaminhamento de SMS",
+    "ph_sms_live": "Na hora (mesmo bloqueado)",
+    "ph_sms_unlocked": "Só depois de desbloquear",
+    "ph_sms_off": "Desativado",
+    "ph_sms_r_ok": "Os SMS são encaminhados assim que chegam, mesmo antes do primeiro desbloqueio após reiniciar.",
+    "ph_sms_r_no_locked_hook": "O sistema deste celular não passa os SMS para o Bageo enquanto está bloqueado; eles saem depois do desbloqueio.",
+    "ph_sms_r_block_unknown": "Com o celular bloqueado não dá para verificar os números bloqueados, então os SMS esperam o desbloqueio.",
+    "ph_sms_r_no_hook": "A função de SMS do Bageo não carregou desta vez; os SMS saem da caixa de entrada depois do desbloqueio. Atualize o módulo do celular e ative o Bageo no LSPosed.",
+    "ph_sms_r_no_hook_point": "O Bageo não encontrou onde o sistema deste celular recebe SMS; eles saem da caixa de entrada depois do desbloqueio.",
+    "ph_sms_r_hook_failed": "A função de SMS do Bageo deu erro neste celular; os SMS saem da caixa de entrada depois do desbloqueio.",
+    "ph_sms_r_queue": "O celular não conseguiu guardar os SMS para o Bageo. Reinicie o celular para corrigir.",
+    "ph_sms_r_no_root": "O computador não tem acesso root a este celular; os SMS saem da caixa de entrada depois do desbloqueio.",
+    "ph_sms_r_inbox": "Não dá para ler a caixa de entrada do celular, então nenhum SMS é encaminhado.",
+    "ph_sms_r_receive_off": "“Receber SMS” está desativado.",
+    "ph_sms_r_stale": "O encaminhamento de SMS no computador não está rodando."
   }
 }

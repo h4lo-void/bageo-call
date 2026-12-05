@@ -8044,6 +8044,18 @@ function renderSystem() {
       });
       box.append(sysItem("", name, lines, act));
     }
+    // How each phone the SMS forwarder reads gets its texts out: right away (also while
+    // locked after a restart), only after the unlock, or not at all, with one reason.
+    const smsHooks = devices.sms_hook || [];
+    if (smsHooks.length) {
+      box.append(h("h3", { text: t("sys_sms_hook") }));
+      for (const p of smsHooks) {
+        const st = ["live", "unlocked", "off"].includes(p.state) ? p.state : "off";
+        const why = I18N[lang]["ph_sms_r_" + p.reason] ?? I18N.en["ph_sms_r_" + p.reason] ?? "";
+        const name = devName(p.serial) !== p.serial ? devName(p.serial) : (p.device || p.serial);
+        box.append(sysItem(st === "live" ? "ok" : st === "unlocked" ? "warn" : "bad", name, [t("ph_sms_" + st), why]));
+      }
+    }
     if (usb.enabled) {
       box.append(h("h3", { text: t("sys_usb") }));
       if (!usb.adb_found) box.append(sysItem("warn", t("usb_noadb"), [t("usb_noadb_d")]));

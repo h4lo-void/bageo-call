@@ -1519,6 +1519,21 @@
     "cur_pw_body": "要改密碼或金鑰、改備份和通知送去哪裡、匯出含金鑰的備份，或登出所有裝置，都要輸入控制台密碼本身，光是已登入還不夠。",
     "cur_pw_ok": "繼續",
     "err_current_password": "這需要目前的控制台密碼。",
-    "ippair_old_app": "這支手機的 App 太舊，請先更新 App 再配對。"
+    "ippair_old_app": "這支手機的 App 太舊，請先更新 App 再配對。",
+    "sys_sms_hook": "簡訊轉發",
+    "ph_sms_live": "即時（鎖定也可）",
+    "ph_sms_unlocked": "只在解鎖後",
+    "ph_sms_off": "未啟用",
+    "ph_sms_r_ok": "收到就轉，手機重開後還沒解鎖也會轉。",
+    "ph_sms_r_no_locked_hook": "這支手機的系統鎖定時不讓 Bageo 拿到簡訊，解鎖後才轉。",
+    "ph_sms_r_block_unknown": "鎖定時查不到手機擋掉的號碼，為了不轉出被擋的簡訊，解鎖後才轉。",
+    "ph_sms_r_no_hook": "這次開機沒有載入 Bageo 的簡訊功能，解鎖後才從收件匣轉。請更新手機模組，並在 LSPosed 開啟 Bageo。",
+    "ph_sms_r_no_hook_point": "Bageo 找不到這支手機的系統收簡訊的地方，解鎖後才從收件匣轉。",
+    "ph_sms_r_hook_failed": "Bageo 的簡訊功能在這支手機上出錯，解鎖後才從收件匣轉。",
+    "ph_sms_r_queue": "手機沒辦法幫 Bageo 存簡訊，重開手機就會修好。",
+    "ph_sms_r_no_root": "電腦拿不到這支手機的 root 權限，解鎖後才從收件匣轉。",
+    "ph_sms_r_inbox": "讀不到手機的收件匣，簡訊不會轉。",
+    "ph_sms_r_receive_off": "「接收簡訊」已關閉。",
+    "ph_sms_r_stale": "電腦上的簡訊轉發程式沒有在執行。"
   }
 }

@@ -586,6 +586,31 @@ number). Nothing on the phone forwards those files; the
 optional [SMS forwarder](../tools/sms_forward/README.md) on the PC picks them up and
 sends them to your notification channels, such as Telegram.
 
+The hook does not depend on one exact method signature. When the phone app starts it
+lists `InboundSmsHandler` and every class that extends it (`GsmInboundSmsHandler`,
+`CdmaInboundSmsHandler`, and brand classes such as MediaTek's, Xiaomi's or OPPO's), and
+picks its methods by name and by the shape of their parameters (`SmsHookPlan.kt`):
+
+| Where | First choice | Then |
+|---|---|---|
+| After the unlock | `dispatchIntent` | `dispatchSmsDeliveryIntent`, a method shaped like it, `processMessagePart` |
+| Before the first unlock | `filterSms` (all its forms) | a method shaped like it (parts, tracker, port, flags), `processMessagePartWithUserLocked` |
+
+A brand class that overrides one of these is hooked too; the text is taken there only
+when the override returned without reaching the `InboundSmsHandler` method. From
+Android 12 the before-unlock call says whether the sender is blocked. Android 10 does
+not say, and Android 11 always says "not blocked" there, so on those versions the hook
+asks the phone's blocked numbers itself; when they cannot be read, the text waits for the
+unlock instead. Brand spam filters of their own (for example in MIUI and HyperOS) are
+not asked.
+
+What it found is written to `pixel-sms-hook.json` next to the queue (the methods it
+hooked, the Android version, the brand system, whether the queue can be written; never a
+text or a number). The forwarder reads it once a minute and the console's System page
+shows each phone as "Right away (even when locked)", "Only after unlocking" or "Off",
+with the reason. A file from before the last restart counts as missing: the hook did not
+load this time.
+
 `service.sh` enables the hook automatically when the `zygisk_vector` module is
 present ([step 7](#at-every-boot-servicesh)). If you do not want it, do not install an
 LSPosed framework, or disable this app in the framework's module list.

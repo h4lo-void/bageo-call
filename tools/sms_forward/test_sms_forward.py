@@ -66,6 +66,9 @@ class FakePhone:
         self.nodir = False         # no hook queue folder
         self.queue: dict[str, tuple[int, str]] = {}
         self.inbox: list[dict] = []
+        self.hook_answers = False  # answers the hook status read (older tests leave it unanswered)
+        self.hook: str | None = None  # the hook status file, None when there is none
+        self.boot = (1700000000, 100)  # (the phone's clock, its uptime) in seconds
 
     @staticmethod
     def rows(rows: list[dict]) -> str:
@@ -79,6 +82,10 @@ class FakePhone:
             return self.model + "\n"
         if cmd == "getprop sys.user.0.ce_available":
             return "true\n" if self.unlocked else "false\n"
+        if sf.HOOK_FILE in cmd:
+            if not self.hook_answers:
+                return ""
+            return (self.hook or "") + f"\n@@BOOT {self.boot[0]} {self.boot[1]}\n@@END\n"
         if "@@FILE" in cmd:
             if self.nodir:
                 return "@@NODIR\n"
@@ -144,6 +151,7 @@ class FakeAgent:
         self.requests: list[dict] = []
         self.notify: tuple[int, object] = (200, {"ok": True})
         self.health: tuple[int, object] = (200, {"active_call_count": 0, "language": "en"})
+        self.hook_reply: tuple[int, object] | None = None  # None: an agent without the route (404)
         agent = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -171,6 +179,8 @@ class FakeAgent:
                 self.record(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 if self.path == "/calls/api/notify/send":
                     self.reply(*agent.notify)
+                elif self.path == "/calls/api/sms/hook-status" and agent.hook_reply:
+                    self.reply(*agent.hook_reply)
                 else:
                     self.reply(404, {"error": "not found"})
 
@@ -247,6 +257,7 @@ class Base(unittest.TestCase):
         kw.setdefault("in_call", lambda: False)
         kw.setdefault("lang", lambda: "en")
         kw.setdefault("zone", lambda: None)
+        kw.setdefault("report_fn", lambda payload: 200)
         return sf.Forwarder(adb=adb, deliver_fn=deliver, **kw), sent, up
 
 
@@ -1123,6 +1134,135 @@ class LanguageTests(Base):
         self.assertEqual(sent[0][0], "新簡訊")
         self.assertEqual(sent[0][1].split("\n"), ["寄件人：+15555550123", "收件號碼：+15555550100",
                                                   "簡訊原文：Text is not translated", f"裝置：Pixel 7 ({P1})"])
+
+
+def hook_status(state: str = "live", reason: str = "ok", at_ms: int = 1700000000000, **extra) -> str:
+    """A status file as SmsRilHook writes it (made-up phone)."""
+    obj = {"v": 1, "at": at_ms, "boot_ms": at_ms - 60000, "state": state, "reason": reason, "sdk": 36,
+           "release": "16", "manufacturer": "Test", "brand": "test", "model": "Test Phone", "rom": "android",
+           "chip": "Test", "subclasses": ["com.android.internal.telephony.gsm.GsmInboundSmsHandler"],
+           "unlocked": ["InboundSmsHandler.dispatchIntent(7)"],
+           "locked": ["InboundSmsHandler.filterSms(6)", "InboundSmsHandler.filterSms(7)"],
+           "locked_kind": "filter", "block": "args", "overrides": [], "queue": "ok"}
+    obj.update(extra)
+    return json.dumps(obj)
+
+
+class HookStatusTests(Base):
+    """What each phone's SMS hook found reaches the agent, for the console."""
+
+    def phone(self, **kw) -> FakePhone:
+        p = FakePhone("Test Phone", **kw)
+        p.hook_answers = True
+        # Booted 100 s before 1700000000; the hook wrote its file 60 s after the boot.
+        p.boot = (1700000000, 100)
+        return p
+
+    def test_parse(self) -> None:
+        obj, boot = sf.parse_hook_status(hook_status() + "\n@@BOOT 1700000000 100\n@@END\n")
+        self.assertEqual((obj["state"], boot), ("live", 1699999900.0))
+        self.assertEqual(sf.parse_hook_status("\n@@BOOT 1700000000 100\n@@END\n"), (None, 1699999900.0))
+        self.assertEqual(sf.parse_hook_status("not json\n@@END\n"), (None, None))
+        self.assertIsNone(sf.parse_hook_status(hook_status()))
+        self.assertIsNone(sf.parse_hook_status(""))
+
+    def test_view(self) -> None:
+        live = json.loads(hook_status())
+        never = lambda: self.fail("asked whether the phone was unlocked")  # noqa: E731
+        boot = 1700000000 - 100
+        self.assertEqual(sf.hook_view(live, boot, True, "ok", never), ("live", "ok"))
+        self.assertEqual(sf.hook_view(json.loads(hook_status("unlocked", "block_unknown")), boot, True, None, never),
+                         ("unlocked", "block_unknown"))
+        # A file from before this boot is not believed: the hook did not load this time.
+        old = json.loads(hook_status(at_ms=(boot - 3600) * 1000))
+        self.assertEqual(sf.hook_view(old, boot, True, "ok", never), ("unlocked", "no_hook"))
+        # The hook takes nothing, the inbox still forwards after the unlock.
+        self.assertEqual(sf.hook_view(json.loads(hook_status("off", "queue")), boot, True, "ok", never),
+                         ("unlocked", "queue"))
+        self.assertEqual(sf.hook_view(None, boot, True, None, never), ("unlocked", "no_hook"))
+        self.assertEqual(sf.hook_view(None, None, False, "ok", never), ("unlocked", "no_root"))
+        # Unlocked and the inbox cannot be read either: nothing goes out.
+        self.assertEqual(sf.hook_view(None, boot, False, "error", lambda: True), ("off", "inbox"))
+        # Still locked since the boot: the inbox will be readable after the unlock.
+        self.assertEqual(sf.hook_view(None, boot, True, "error", lambda: False), ("unlocked", "no_hook"))
+        # Odd words from the phone are not passed on.
+        odd = json.loads(hook_status("live", "Text; rm -rf"))
+        self.assertEqual(sf.hook_view(odd, boot, True, "ok", never), ("live", "ok"))
+        self.assertEqual(sf.hook_view(json.loads(hook_status("weird", "ok")), boot, True, "ok", never),
+                         ("unlocked", "ok"))
+
+    def test_report_says_no_text_number_or_name(self) -> None:
+        obj = json.loads(hook_status(model="Owner's\nPhone", release="16\u202e", unlocked=["a"] * 20))
+        rep = sf.hook_report(P1, "Pixel\u0007 9", "live", "ok", obj)
+        self.assertEqual(set(rep), {"serial", "device", "state", "reason", "android", "sdk", "rom", "chip",
+                                    "unlocked_hooks", "locked_hooks", "locked_kind", "block"})
+        self.assertEqual((rep["device"], rep["android"], rep["sdk"]), ("Pixel 9", "16", 36))
+        self.assertEqual(len(rep["unlocked_hooks"]), 8)
+        self.assertEqual(sf.hook_report(P1, "", "unlocked", "no_root", None)["locked_hooks"], [])
+
+    def test_forwarder_reports_once_and_again_when_it_changes(self) -> None:
+        phone = self.phone()
+        phone.hook = hook_status()
+        reports: list[dict] = []
+        fw, sent, _ = self.forwarder(FakeAdb({P1: phone}), report_fn=lambda p: reports.append(p) or 200)
+        tick(fw)
+        self.assertEqual([(r["serial"], r["state"], r["reason"]) for r in reports], [(P1, "live", "ok")])
+        self.assertEqual(reports[0]["locked_hooks"], ["InboundSmsHandler.filterSms(6)", "InboundSmsHandler.filterSms(7)"])
+        tick(fw)
+        self.assertEqual(len(reports), 1, "read once a minute")
+        fw.next_hook[P1] = 0
+        tick(fw)
+        self.assertEqual(len(reports), 1, "unchanged: not sent again so soon")
+        phone.hook = hook_status("unlocked", "no_locked_hook")
+        fw.next_hook[P1] = 0
+        tick(fw)
+        self.assertEqual(reports[-1]["state"], "unlocked")
+        self.assertEqual(sf.read_json(sf.HEALTH)["phones"][P1]["sms_hook"], "unlocked")
+        self.assertEqual(sent, [])
+        self.assertIn(f"sms hook {P1}: unlocked (no_locked_hook)", self.log_text())
+
+    def test_no_root_and_no_su_are_reported(self) -> None:
+        reports: list[dict] = []
+        fw, _, _ = self.forwarder(FakeAdb({P1: self.phone(root=False)}), report_fn=lambda p: reports.append(p) or 200)
+        tick(fw)
+        self.assertEqual((reports[0]["state"], reports[0]["reason"]), ("unlocked", "no_root"))
+        self.patch("USE_SU", False)
+        reports.clear()
+        fw, _, _ = self.forwarder(FakeAdb({P1: self.phone()}), report_fn=lambda p: reports.append(p) or 200)
+        tick(fw)
+        self.assertEqual(reports[0]["reason"], "no_root")
+
+    def test_an_answer_cut_short_is_not_reported(self) -> None:
+        phone = self.phone()
+        phone.hook_answers = False
+        reports: list[dict] = []
+        fw, _, _ = self.forwarder(FakeAdb({P1: phone}), report_fn=lambda p: reports.append(p) or 200)
+        tick(fw)
+        self.assertEqual(reports, [])
+
+    def test_an_older_agent_is_asked_again_an_hour_later(self) -> None:
+        phone = self.phone()
+        phone.hook = hook_status()
+        calls: list[dict] = []
+        fw, _, _ = self.forwarder(FakeAdb({P1: phone}), report_fn=lambda p: calls.append(p) or 404)
+        tick(fw)
+        self.assertEqual(len(calls), 1)
+        fw.next_hook[P1] = 0
+        tick(fw)
+        self.assertEqual(len(calls), 1)
+        self.assertGreater(fw.hook_paused_until, time.time() + 3000)
+
+    def test_dry_run_reports_nothing(self) -> None:
+        phone = self.phone()
+        phone.hook = hook_status()
+        calls: list[dict] = []
+        fw, _, _ = self.forwarder(FakeAdb({P1: phone}), report_fn=lambda p: calls.append(p) or 200, dry_run=True)
+        tick(fw)
+        self.assertEqual(calls, [])
+
+    def test_the_hook_read_touches_nothing_on_the_phone(self) -> None:
+        self.assertNotRegex(sf.HOOK_READ, r"\b(rm|mkdir|chown|chmod|chcon|touch|mv|cp)\b")
+        self.assertNotIn("'", sf.HOOK_READ)
 
 
 class AgentTests(Base):
