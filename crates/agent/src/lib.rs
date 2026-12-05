@@ -501,7 +501,9 @@ struct CallerPlan {
     intl_hold: bool,
     /// Appointments are on for this caller (the session is bound to the number).
     appointments: bool,
-    /// The contact the caller's number belongs to (its id): the prompt names them.
+    /// The contact that has the caller's very number (its id,
+    /// [`contacts::lookup_exact`], as [`contacts::with_caller`] reads it): the
+    /// prompt names them.
     contact: Option<String>,
 }
 
@@ -516,7 +518,7 @@ fn caller_plan(rt: &RuntimeSettings, caller_id: &str, sim: Option<&str>) -> Call
             sim,
         ),
         appointments: appointments::Mode::parse(&rt.appointment_mode) != appointments::Mode::Off,
-        contact: contacts::lookup(caller_id, sim).map(|c| c.id),
+        contact: contacts::lookup_exact(caller_id, sim).map(|c| c.id),
     }
 }
 
@@ -14586,7 +14588,7 @@ mod phone_link_ws_tests {
         plain.send(idle_hello(&plain_serial, None)).await.unwrap();
         assert!(acked(&mut plain).await, "it stays connected");
         assert!(state.control.connected_serials().await.contains(&plain_serial));
-        assert!(!state.control.try_dispatch_on("task-plain", "+886912345678", &plain_serial, None).await.unwrap());
+        assert!(!state.control.try_dispatch_on("task-plain", "+886912345678", &plain_serial, None, false).await.unwrap());
         assert!(!state.control.can_send_sms(&plain_serial).await);
         let r = state.phones.set_mode(&plain_serial, calls_http::PhoneMode::Normal, false).await;
         assert!(!r.ok && r.error == "unsupported", "{:?}", r.error);
@@ -14599,7 +14601,7 @@ mod phone_link_ws_tests {
         real.send(idle_hello(&checked_serial, Some(&proof))).await.unwrap();
         assert!(acked(&mut real).await);
         assert!(state.control.can_send_sms(&checked_serial).await);
-        assert!(state.control.try_dispatch_on("task-checked", "+886912345678", &checked_serial, None).await.unwrap());
+        assert!(state.control.try_dispatch_on("task-checked", "+886912345678", &checked_serial, None, false).await.unwrap());
         let mut placed = false;
         while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(3), real.next()).await {
             if let WsMessage::Text(t) = m {
@@ -15153,7 +15155,7 @@ mod audit_a_tests {
         let serial = "phone-h6-lib-empty-in";
         control.register_client(serial.into(), sink).await;
         let (errands_path, sims_path, errands) = h6_errands("h6-empty-in");
-        let code = appointments::place_errand_call(&control, "errand-h6-empty-in", "0912000705", serial, None, "S".into()).await;
+        let code = appointments::place_errand_call(&control, "errand-h6-empty-in", "0912000705", serial, None, false, "S".into()).await;
         assert_eq!(code, "dialing");
         appointments::note_phone_incoming(serial);
         assert!(!hello_is_outbound_with(&control, &errands, serial, "", &json!({"type": "hello"})).await);
@@ -15189,7 +15191,7 @@ mod audit_a_tests {
         control.register_client(serial.into(), sink).await;
         let (errands_path, sims_path, errands) = h6_errands("h6-empty-ok");
         appointments::clear_phone_incoming(serial);
-        let code = appointments::place_errand_call(&control, "errand-h6-empty-ok", "0912000706", serial, None, "S".into()).await;
+        let code = appointments::place_errand_call(&control, "errand-h6-empty-ok", "0912000706", serial, None, false, "S".into()).await;
         assert_eq!(code, "dialing");
         assert!(hello_is_outbound_with(&control, &errands, serial, "", &json!({"type": "hello"})).await);
         let session = control.callback_session_for("errand-h6-empty-ok", "").await.unwrap();

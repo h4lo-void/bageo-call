@@ -49,6 +49,10 @@ import java.util.concurrent.atomic.AtomicLong
  * is only taken from a connection Bageo proved itself on ([isVerified]); on others its
  * addresses are dropped. Without a link key but with a pinned network pairing, an
  * unchecked address (USB) is closed before the hello too ([PhoneLinkAuth.uncheckedAllowed]).
+ * Without a link key a plain address typed by hand is not used ([PhoneLinkAuth.connectPlan]),
+ * and a connection that is not [PhoneLinkAuth.trusted] (the USB default address before the
+ * key came) only says who the phone is, so Bageo hands the key over USB: no SIMs or state,
+ * no events, no commands, and it does not count as connected ([isOpen]).
  */
 class AgentControlClient(
     private val candidates: () -> List<String>,
@@ -75,8 +79,11 @@ class AgentControlClient(
     @Volatile private var currentUrl: String = ""
     /** The open connection is one Bageo proved itself on ([PhoneLinkAuth.verified]). */
     @Volatile private var verified = false
+    /** The open connection is one the phone works with ([PhoneLinkAuth.trusted]). */
+    @Volatile private var trusted = false
 
-    fun isOpen(): Boolean = open.get() && client?.isOpen == true
+    /** Connected to a Bageo the phone works with (not only waiting for the link key over USB). */
+    fun isOpen(): Boolean = open.get() && client?.isOpen == true && trusted
 
     /** Connected, and Bageo proved itself on this connection. */
     fun isVerified(): Boolean = isOpen() && verified
@@ -91,12 +98,19 @@ class AgentControlClient(
             val url = target?.takeIf { it in list } ?: list.first()
             currentUrl = url
             val openedHere = AtomicBoolean(false)
-            val session = when (val plan = EmbeddedAgent.linkPlan(linkKey())) {
+            val base = EmbeddedAgent.linkPlan(linkKey())
+            val session = when (val plan = PhoneLinkAuth.connectPlan(base, url, usbUrl)) {
                 is PhoneLinkAuth.Plan.Check -> plan.session
                 PhoneLinkAuth.Plan.Legacy -> null
                 PhoneLinkAuth.Plan.Refuse -> {
-                    // Standalone before its agent's bridge listens: nothing to connect to yet.
-                    Log.i(TAG, "control WS waits: no link key yet")
+                    if (base === PhoneLinkAuth.Plan.Refuse) {
+                        // Standalone before its agent's bridge listens: nothing to connect to yet.
+                        Log.i(TAG, "control WS waits: no link key yet")
+                    } else {
+                        // A plain address typed by hand, and no link key: not used (pairing by IP gives the key).
+                        Log.w(TAG, "control WS ${Prefs.redactUrl(url)}: plain address without a link key; not used")
+                        target = ConnectionPlan.nextAfterFailure(list, url)
+                    }
                     scheduleReconnect(serial)
                     return
                 }
@@ -136,9 +150,25 @@ class AgentControlClient(
                         open.set(true)
                         openedHere.set(true)
                         verified = PhoneLinkAuth.verified(checked, url)
+                        trusted = PhoneLinkAuth.trusted(checked, url)
                         target = url
                         lastGoodUrl = url
                         current = this@AgentControlClient
+                    }
+                    if (!trusted) {
+                        // Nothing vouches for this one (USB default address, no link key yet):
+                        // say only who the phone is, so Bageo hands the key over USB.
+                        send(
+                            JSONObject()
+                                .put("type", "hello")
+                                .put("serial", serial)
+                                .put("mode", "CONTROL_IDLE")
+                                .put("app_version", BuildConfig.VERSION_NAME)
+                                .toString(),
+                        )
+                        Log.i(TAG, "control WS open ${Prefs.redactUrl(url)} unchecked: waiting for the link key over USB")
+                        ensurePingLoop()
+                        return
                     }
                     val hello = JSONObject()
                         .put("type", "hello")
@@ -175,6 +205,11 @@ class AgentControlClient(
 
                 override fun onMessage(message: String?) {
                     if (message == null) return
+                    if (!trusted) {
+                        // Waiting for the link key: nothing from this connection is acted on.
+                        Log.i(TAG, "control TEXT on an unchecked connection: ignored len=${message.length}")
+                        return
+                    }
                     try {
                         val obj = JSONObject(message)
                         when (obj.optString("type")) {
@@ -205,6 +240,7 @@ class AgentControlClient(
                             client = null
                             open.set(false)
                             verified = false
+                            trusted = false
                             if (current === this@AgentControlClient) current = null
                             cleared = true
                         }
@@ -247,7 +283,7 @@ class AgentControlClient(
 
     fun sendEvent(obj: JSONObject): Boolean {
         val c = client ?: return false
-        if (!open.get() || !c.isOpen) return false
+        if (!open.get() || !c.isOpen || !trusted) return false
         return try {
             c.send(obj.toString())
             true
@@ -263,6 +299,7 @@ class AgentControlClient(
             shouldRun.set(false)
             open.set(false)
             verified = false
+            trusted = false
             if (current === this) current = null
             toClose = client
             client = null

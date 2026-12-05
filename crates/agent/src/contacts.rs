@@ -742,6 +742,34 @@ impl Book {
         out
     }
 
+    /// The contacts that have this very number: the same international form,
+    /// read in the book's country or, for a call on a SIM of another country
+    /// (`sim_region`), in that one. No near match ([`match_level`] 1, equal
+    /// digits of two countries): a number without an international form
+    /// matches nothing.
+    fn find_exact_all(&self, key: &NumKey, sim_region: Option<&str>) -> Vec<usize> {
+        let Some(e164) = key.e164.as_deref() else {
+            return Vec::new();
+        };
+        let mut out: Vec<usize> = self.exact.get(e164).cloned().unwrap_or_default();
+        if let Some(sim_reg) = sim_region {
+            if !self.region.as_deref().is_some_and(|r| r.eq_ignore_ascii_case(sim_reg)) {
+                for (i, c) in self.contacts.iter().enumerate() {
+                    if !out.contains(&i)
+                        && c.phones
+                            .iter()
+                            .filter(|p| !is_prefix(p))
+                            .filter_map(|p| num_key(p, Some(sim_reg)))
+                            .any(|pk| pk.e164.as_deref() == Some(e164))
+                    {
+                        out.push(i);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The contact (other than `except`) that has one of `phones` already
     /// (the same number, or almost surely it: [`match_level`]; a prefix: the
     /// same prefix).
@@ -1040,10 +1068,11 @@ impl ContactStore {
         let key = num_key(number, effective_region.as_deref());
         self.with_book(|b| {
             if let Some(ref k) = key {
-                let matches = b.find_all_matches(k, call_region.as_deref());
-                if matches.iter().any(|&i| b.contacts[i].kind == "whitelist") {
+                // Only the Whitelist's very number is let through.
+                if b.find_exact_all(k, call_region.as_deref()).iter().any(|&i| b.contacts[i].kind == "whitelist") {
                     return None;
                 }
+                let matches = b.find_all_matches(k, call_region.as_deref());
                 if let Some(&i) = matches.iter().find(|&&i| b.contacts[i].kind == "blacklist") {
                     return Some(b.contacts[i].clone());
                 }
@@ -1060,12 +1089,37 @@ impl ContactStore {
         })
     }
 
-    /// Whether `number` matches a Whitelist contact (`kind == "whitelist"`),
-    /// preferring exact whitelist entries over conflicting entries.
+    /// Whether `number` is a Whitelist contact's very number (`kind ==
+    /// "whitelist"`, [`Book::find_exact_all`]): a caller ID only like it gets
+    /// no Whitelist treatment. Read in `region` (the SIM the call came in on;
+    /// None: the owner's country).
     pub fn is_whitelist(&self, number: &str, region: Option<&str>) -> Option<Contact> {
         if is_prefix(number) {
             return self.lookup(number, region).filter(|c| c.kind == "whitelist");
         }
+        self.exact_matches(number, region, |b, found| {
+            found
+                .into_iter()
+                .find(|&i| b.contacts[i].kind == "whitelist")
+                .map(|i| b.contacts[i].clone())
+        })
+    }
+
+    /// The contact that has this very number ([`Book::find_exact_all`], read
+    /// as [`Self::lookup`] reads it): what gives a caller the contact's own
+    /// treatment (its note and the contacts-only knowledge in the prompt,
+    /// forwarding, the urgent call to the owner). A near match is none here;
+    /// it still names the caller ([`Self::lookup`]). None for a prefix.
+    pub fn lookup_exact(&self, number: &str, region: Option<&str>) -> Option<Contact> {
+        if is_prefix(number) {
+            return None;
+        }
+        self.exact_matches(number, region, |b, found| found.first().map(|&i| b.contacts[i].clone()))
+    }
+
+    /// `f` of the contacts that have `number` itself, read on a SIM of
+    /// `region` (None: the owner's country).
+    fn exact_matches<R>(&self, number: &str, region: Option<&str>, f: impl FnOnce(&Book, Vec<usize>) -> Option<R>) -> Option<R> {
         let call_region = region
             .map(str::trim)
             .filter(|r| !r.is_empty())
@@ -1073,10 +1127,8 @@ impl ContactStore {
         let effective_region = call_region.clone().or_else(|| (self.region)());
         let key = num_key(number, effective_region.as_deref())?;
         self.with_book(|b| {
-            b.find_all_matches(&key, call_region.as_deref())
-                .into_iter()
-                .find(|&i| b.contacts[i].kind == "whitelist")
-                .map(|i| b.contacts[i].clone())
+            let found = b.find_exact_all(&key, call_region.as_deref());
+            f(b, found)
         })
     }
 
@@ -1102,41 +1154,35 @@ impl ContactStore {
     }
 
     /// Whether `number` belongs to a contact the owner trusts: not on the Stall
-    /// list or the Blacklist, and some entry for it on another list (an
-    /// ordinary contact or the Whitelist), whether or not its name can be shown
-    /// ([`review_label`] is None for a name of only brackets or quotes).
+    /// list or the Blacklist, and the very number held by an entry on another
+    /// list (an ordinary contact or the Whitelist, [`Book::find_exact_all`]),
+    /// whether or not its name can be shown ([`review_label`] is None for a
+    /// name of only brackets or quotes). A number only like it is not.
     pub fn is_trusted_contact(&self, number: &str, region: Option<&str>) -> bool {
-        if is_prefix(number) || self.is_force_stall(number, region).is_some() || self.blacklisted(number, region).is_some() {
-            return false;
-        }
-        let call_region = region
-            .map(str::trim)
-            .filter(|r| !r.is_empty())
-            .map(|r| r.to_ascii_lowercase());
-        let effective_region = call_region.clone().or_else(|| (self.region)());
-        let Some(key) = num_key(number, effective_region.as_deref()) else {
-            return false;
-        };
-        self.with_book(|b| {
-            b.find_all_matches(&key, call_region.as_deref())
-                .into_iter()
-                .any(|i| !matches!(b.contacts[i].kind.as_str(), "blacklist" | "stall"))
-        })
+        self.trusted_entry(number, region).is_some()
     }
 
     /// [`review_label`] for this store: the label of the saved contact (or
-    /// Whitelist entry) the number belongs to; None when it is unknown, on the
-    /// Blacklist or the Stall list (any entry for the number on the Stall list
-    /// is enough).
+    /// Whitelist entry) that has this very number; None when it is unknown,
+    /// only like a saved one, on the Blacklist or the Stall list (any entry for
+    /// the number on the Stall list is enough).
     pub fn review_label(&self, number: &str, region: Option<&str>) -> Option<String> {
-        if self.is_force_stall(number, region).is_some() || self.blacklisted(number, region).is_some() {
-            return None;
-        }
-        let c = self.lookup(number, region)?;
-        if c.kind == "blacklist" || c.kind == "stall" {
-            return None;
-        }
+        let c = self.trusted_entry(number, region)?;
         review_text(&c.name, &c.note)
+    }
+
+    /// The contact or Whitelist entry with this very number, when it is on
+    /// neither the Stall list nor the Blacklist (both still read loosely).
+    fn trusted_entry(&self, number: &str, region: Option<&str>) -> Option<Contact> {
+        if is_prefix(number) || self.is_force_stall(number, region).is_some() || self.blacklisted(number, region).is_some() {
+            return None;
+        }
+        self.exact_matches(number, region, |b, found| {
+            found
+                .into_iter()
+                .find(|&i| !matches!(b.contacts[i].kind.as_str(), "blacklist" | "stall"))
+                .map(|i| b.contacts[i].clone())
+        })
     }
 
     /// How many contacts are on the Blacklist.
@@ -1486,6 +1532,11 @@ pub fn lookup(number: &str, region: Option<&str>) -> Option<Contact> {
     STORE.get()?.lookup(number, region)
 }
 
+/// The contact that has this very number ([`ContactStore::lookup_exact`]).
+pub fn lookup_exact(number: &str, region: Option<&str>) -> Option<Contact> {
+    STORE.get()?.lookup_exact(number, region)
+}
+
 /// The contact with this id ([`ContactStore::get`]).
 pub fn by_id(id: &str) -> Option<Contact> {
     STORE.get()?.get(id)
@@ -1709,7 +1760,8 @@ pub fn with_caller(
     lang: Lang,
     urgent: Option<(TransferWho, bool)>,
 ) -> String {
-    let c = lookup(caller_id, sim_country);
+    // The contact's note and the contacts-only knowledge go to its very number only.
+    let c = lookup_exact(caller_id, sim_country);
     with_contact(prompt, rt, c.as_ref(), lang, urgent)
 }
 
@@ -3363,7 +3415,9 @@ fn drafts_from_json(text: &str) -> Option<Vec<Draft>> {
                 },
                 note: s(e, "note"),
                 source: "ai".into(),
-                kind: sanitize_kind(&s(e, "kind")),
+                // What the model read in a file never puts a number on the
+                // Whitelist, the Blacklist or the Stall list: the owner does.
+                kind: String::new(),
             })
             .collect(),
     )
@@ -3868,6 +3922,110 @@ mod tests {
         assert_eq!(again.list("0912 000").len(), 1);
         assert_eq!(again.list("sis").len(), 1);
         let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    /// A contact's own treatment (its note and the contacts-only knowledge in
+    /// the prompt, the Whitelist, forwarding, the urgent call) goes to its very
+    /// number only, read in the SIM's country; a number only like it still
+    /// shows the name but gets nothing more.
+    #[tokio::test]
+    async fn only_the_very_number_gets_a_contacts_treatment() {
+        let s = temp_store();
+        let mut w = draft("王小明", &["0912-000-000"], "sister");
+        w.kind = "whitelist".into();
+        let mei = s.add(&w).await.unwrap();
+        // Saved without +1 in a Taiwanese address book.
+        let amy = s.add(&draft("Amy", &["202-555-0143"], "")).await.unwrap();
+        let jp = s.add(&draft("山田", &["+81 3 1234 5678"], "")).await.unwrap();
+        let ru = s.add(&draft("Мария", &["+7 912 345 6789"], "")).await.unwrap();
+        let ar = s.add(&draft("أحمد", &["+971 50 123 4567"], "")).await.unwrap();
+        // Saved as dialled at home (09…): the SIM's country is added before comparing.
+        for caller in ["+886912000000", "0912000000", "886912000000", "+886 0912 000 000"] {
+            assert_eq!(s.lookup_exact(caller, TW).map(|c| c.id), Some(mei.id.clone()), "{caller}");
+            assert_eq!(s.is_whitelist(caller, TW).map(|c| c.id), Some(mei.id.clone()), "{caller}");
+        }
+        for (caller, c) in [("+81312345678", &jp), ("+79123456789", &ru), ("+971501234567", &ar)] {
+            assert_eq!(s.lookup_exact(caller, TW).map(|x| x.id), Some(c.id.clone()), "{caller}");
+        }
+        // The same last digits without a country that reads them: named, nothing more.
+        assert_eq!(s.lookup("1912000000", Some("us")).map(|c| c.id), Some(mei.id.clone()));
+        assert!(s.lookup_exact("1912000000", Some("us")).is_none());
+        assert!(s.is_whitelist("1912000000", Some("us")).is_none());
+        // Another country's code with the same national digits is another number.
+        for caller in ["+86912000000", "+1 912 000 0000", "+44 912 000 000"] {
+            assert!(s.lookup_exact(caller, TW).is_none(), "{caller}");
+            assert!(s.is_whitelist(caller, TW).is_none(), "{caller}");
+        }
+        // A number saved without its country code is its owner's on a SIM of that country.
+        assert_eq!(s.lookup("+12025550143", TW).map(|c| c.id), Some(amy.id.clone()));
+        assert!(s.lookup_exact("+12025550143", TW).is_none());
+        assert_eq!(s.lookup_exact("+12025550143", Some("us")).map(|c| c.id), Some(amy.id.clone()));
+        assert_eq!(s.lookup_exact("(202) 555-0143", Some("us")).map(|c| c.id), Some(amy.id));
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    /// Being let off the sales / scam review goes to a contact's very number
+    /// only: a caller ID only like a saved one (the same last ten digits, the
+    /// same digits after a leading 0) is reviewed like a stranger.
+    #[tokio::test]
+    async fn only_the_very_number_is_let_off_the_review() {
+        let s = temp_store();
+        s.add(&draft("Amy", &["202-555-0143"], "")).await.unwrap();
+        s.add(&draft("María", &["0912-000-000"], "")).await.unwrap();
+        let mut w = draft("山田", &["+81 3 1234 5678"], "");
+        w.kind = "whitelist".into();
+        s.add(&w).await.unwrap();
+        s.add(&draft("Мария", &["+7 912 345 6789"], "")).await.unwrap();
+        s.add(&draft("أحمد", &["+971 50 123 4567"], "")).await.unwrap();
+        s.add(&draft("สมชาย", &["+66 81 234 5678"], "")).await.unwrap();
+        let us = Some("us");
+        for (caller, region, name) in [
+            ("+12025550143", us, "Amy"),
+            ("(202) 555-0143", us, "Amy"),
+            ("0912000000", TW, "María"),
+            ("+886 912 000 000", TW, "María"),
+            ("886912000000", TW, "María"),
+            ("０９１２－０００－０００", TW, "María"),
+            ("＋８８６ ９１２ ０００ ０００", TW, "María"),
+            ("+886 0912 000 000", TW, "María"),
+            ("+81312345678", TW, "山田"),
+            ("0081 3 1234 5678", TW, "山田"),
+            ("+7 912 345-67-89", TW, "Мария"),
+            ("+971501234567", TW, "أحمد"),
+            ("+66812345678", TW, "สมชาย"),
+        ] {
+            assert!(s.is_trusted_contact(caller, region), "{caller}");
+            assert_eq!(s.review_label(caller, region).as_deref(), Some(name), "{caller}");
+        }
+        // Only like a saved number: still named by `lookup`, but reviewed.
+        for (caller, region) in [
+            ("+44 20 2555 0143", TW),
+            ("+12025550143", TW),
+            ("00 91 2000000", TW),
+            ("1912000000", us),
+            ("+86912000000", TW),
+            ("+82 3 1234 5678", TW),
+            ("+380 912 345 6789", TW),
+        ] {
+            assert!(!s.is_trusted_contact(caller, region), "{caller}");
+            assert!(s.review_label(caller, region).is_none(), "{caller}");
+        }
+        assert!(s.lookup("+44 20 2555 0143", TW).is_some(), "the near match still names the caller");
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    /// What the model reads in an imported file never puts a number on the
+    /// Whitelist, the Blacklist or the Stall list.
+    #[test]
+    fn a_model_never_puts_an_imported_number_on_a_list() {
+        let text = r#"[{"name": "王小明", "phones": ["0912-000-020"], "kind": "whitelist"},
+            {"name": "Мария", "phone": "+7 912 345 6789", "kind": "blacklist"},
+            {"name": "أحمد", "phones": ["+971 50 123 4567"], "kind": "stall"},
+            {"name": "สมชาย", "phones": ["+66 81 234 5678"], "kind": "vip"},
+            {"name": "राहुल", "phones": ["+91 98765 43210"], "kind": "WHITELIST"}]"#;
+        let got = drafts_from_json(text).unwrap();
+        assert_eq!(got.len(), 5);
+        assert!(got.iter().all(|d| d.kind.is_empty() && d.source == "ai"), "{got:?}");
     }
 
     /// Who is never looked at for sales / scam: a saved contact, a Whitelist

@@ -36,7 +36,7 @@ const LOG_NAME: &str = "bageo.log";
 const LOG_OLD_NAME: &str = "bageo.log.1";
 const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
-/// platform-tools is about 7 MB; anything far larger is not it.
+/// platform-tools is about 8 to 17 MB; anything far larger is not it.
 const DOWNLOAD_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -61,13 +61,29 @@ impl Platform {
         }
     }
 
-    /// Google's download for the Android platform-tools.
+    /// Google's download for the Android platform-tools: a fixed release (the same one
+    /// start.sh and start.ps1 download), checked against [Platform::adb_sha256].
     pub fn adb_url(self) -> &'static str {
         match self {
-            Platform::Windows => "https://dl.google.com/android/repository/platform-tools-latest-windows.zip",
-            Platform::Mac => "https://dl.google.com/android/repository/platform-tools-latest-darwin.zip",
+            Platform::Windows => "https://dl.google.com/android/repository/platform-tools_r37.0.3-win.zip",
+            Platform::Mac => "https://dl.google.com/android/repository/platform-tools_r37.0.3-darwin.zip",
         }
     }
+
+    /// SHA-256 of the file at [Platform::adb_url]; a download that differs is not unpacked.
+    pub fn adb_sha256(self) -> &'static str {
+        match self {
+            Platform::Windows => "89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d",
+            Platform::Mac => "df21339b9371fef9b19264404338dc686f59a88a1dce634b963da344909001d6",
+        }
+    }
+}
+
+/// True when [bytes] hash to [expected] (SHA-256, lowercase hex).
+fn sha256_matches(bytes: &[u8], expected: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    let hex: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    hex == expected
 }
 
 // ---------------------------------------------------------------------------
@@ -643,6 +659,9 @@ async fn download_adb(dir: PathBuf) -> Result<(), String> {
     if bytes.len() as u64 > DOWNLOAD_MAX_BYTES {
         return Err("the download is larger than expected".to_string());
     }
+    if !sha256_matches(&bytes, platform.adb_sha256()) {
+        return Err("the download does not match its expected checksum".to_string());
+    }
     let tmp = std::env::temp_dir().join(format!("bageo-platform-tools-{}.zip", std::process::id()));
     tauri::async_runtime::spawn_blocking(move || {
         let unpack = || -> Result<(), String> {
@@ -894,10 +913,27 @@ mod tests {
 
     #[test]
     fn download_addresses_per_system() {
-        assert!(Platform::Windows.adb_url().ends_with("platform-tools-latest-windows.zip"));
-        assert!(Platform::Mac.adb_url().ends_with("platform-tools-latest-darwin.zip"));
+        assert!(Platform::Windows.adb_url().ends_with("platform-tools_r37.0.3-win.zip"));
+        assert!(Platform::Mac.adb_url().ends_with("platform-tools_r37.0.3-darwin.zip"));
+        for p in [Platform::Windows, Platform::Mac] {
+            assert!(p.adb_url().starts_with("https://dl.google.com/"));
+            let sum = p.adb_sha256();
+            assert_eq!(sum.len(), 64);
+            assert!(sum.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
+        }
         assert_eq!(Platform::Windows.adb_name(), "adb.exe");
         assert_eq!(Platform::Mac.adb_name(), "adb");
+    }
+
+    #[test]
+    fn download_must_match_its_checksum() {
+        // SHA-256 of "abc" (FIPS 180-2 test vector).
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(sha256_matches(b"abc", abc));
+        assert!(!sha256_matches(b"abd", abc));
+        assert!(!sha256_matches(b"abc", &abc.to_uppercase()));
+        assert!(!sha256_matches(b"", ""));
+        assert!(!sha256_matches(b"not platform-tools", Platform::Mac.adb_sha256()));
     }
 
     fn zip_with(entries: &[(&str, &[u8], u32)]) -> Cursor<Vec<u8>> {

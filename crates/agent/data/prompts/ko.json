@@ -1,7 +1,7 @@
 {
   "format": 1,
   "lang": "ko",
-  "locked": ["short_text_hold", "short_text_not_human"],
+  "locked": ["short_text_hold", "short_text_not_human", "errands_check_assistant", "errands_check_owner", "errands_example_question", "errands_readback", "errands_intro_assistant", "errands_intro_owner"],
   "texts": {
     "short_text_language": "말은 일상적인 구어체 한국어로 합니다.",
     "short_text_hold": "돈, 송금, 계약, 비밀번호, 인증번호, 개인정보, 만남이나 날짜 약속은 무엇도 승낙하지 말고 부드럽게 넘깁니다.",

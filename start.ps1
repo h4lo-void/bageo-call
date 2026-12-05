@@ -85,9 +85,17 @@ if (-not $usbOff -and -not $env:ADB_BIN) {
         $answer = "y"
         if (-not $Yes) { $answer = Read-Host "Download it from Google (about 7 MB) into .\platform-tools? [Y/n]" }
         if ($answer -eq "" -or $answer -match "^[Yy]") {
-            $zip = Join-Path $env:TEMP "platform-tools-latest-windows.zip"
-            Say "downloading platform-tools..."
-            Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile $zip -UseBasicParsing
+            # A fixed platform-tools release, checked against its SHA-256 before it is unpacked.
+            $ptVersion = "37.0.3"
+            $ptSha256 = "89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d"
+            $zip = Join-Path $env:TEMP "platform-tools_r$ptVersion-win.zip"
+            Say "downloading platform-tools $ptVersion..."
+            Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools_r$ptVersion-win.zip" -OutFile $zip -UseBasicParsing
+            $got = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($got -ne $ptSha256) {
+                Remove-Item $zip -Force
+                throw "the platform-tools download does not match its expected checksum; nothing was installed"
+            }
             Expand-Archive -Path $zip -DestinationPath $root -Force
             Remove-Item $zip -Force
             if (-not (Test-Path $localAdb)) { throw "platform-tools download did not contain adb.exe" }

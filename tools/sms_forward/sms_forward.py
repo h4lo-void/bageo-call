@@ -186,6 +186,7 @@ BEAT_SEC = 1800
 LATE_SEC = 300  # add the receive time when a message is forwarded later than this
 SEND_GAP_SEC = 1.5
 SENDS_PER_TICK = 15
+INBOX_ROW_TRIES = 5  # inbox polls in a row a message may fail to read before it is skipped
 BODY_MAX = 3000  # the agent cuts a whole notification at 3500 characters
 SMS_TEXT_MAX = 2000  # the agent stores at most this much of one SMS
 LANG_REFRESH_SEC = 60  # the agent's language (and time zone) are asked again this often
@@ -200,13 +201,16 @@ QUEUE_NAME = re.compile(r"[0-9a-f]{16,64}\.json")
 LIST_QUEUE = (f"[ -d {QUEUE_DIR} ] || {{ echo @@NODIR; exit 0; }}; cd {QUEUE_DIR}; "
               "for f in *.json; do [ -e $f ] || continue; echo @@FILE $f $(stat -c %Y $f); cat $f; echo; done; "
               "echo @@END")
-INBOX_QUERY = ("content query --uri content://sms/inbox --projection _id:address:date:sub_id:body "
-               "--where {where} --sort _id")
+# The inbox is read in two steps: which messages are new (numbers only, so the text of a
+# message can never pass for another row), then each of them on its own.
+INBOX_IDS_QUERY = "content query --uri content://sms/inbox --projection _id:date --where {where} --sort _id"
+INBOX_ONE_QUERY = "content query --uri content://sms/inbox --projection _id:address:date:sub_id:body --where {where}"
 INBOX_MAX_QUERY = "content query --uri content://sms/inbox --projection _id:date"
 SIM_QUERY = ("content query --uri content://telephony/siminfo "
              "--projection _id:sim_id:icc_id:number:carrier_name")
-# `sub_id` is NULL for a message the phone did not tie to a SIM.
-INBOX_ROW = re.compile(r"^Row: \d+ _id=(\d+), address=(.*?), date=(\d+), sub_id=(-?\d+|NULL), body=", re.M)
+INBOX_ID_ROW = re.compile(r"Row: \d+ _id=(\d+), date=(\d+)")
+# A message that was deleted between the two steps.
+GONE = "gone"
 SIM_ROW = re.compile(r"^Row: \d+ _id=(\d+), sim_id=(-?\d+), icc_id=(.*?), number=(.*?), carrier_name=(.*)$", re.M)
 
 # Labels of the forwarded message. The SMS text itself is never translated; its label says it is the sender's own words.
@@ -217,18 +221,22 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "(unknown)", "truncated": "(truncated)", "flood_title": "SMS forwarder",
         "flood": "{device}: {count} messages that were never forwarded appeared in the inbox "
                  "at once. They were skipped; a backlog is not forwarded.",
+        "skipped": "{device}: a message received {received} could not be read from the inbox, "
+                   "so it was not forwarded. Check it on the phone.",
     },
     "zh-TW": {
         "title": "新簡訊", "sep": "：", "from": "寄件人", "to": "收件號碼", "text": "簡訊原文",
         "received": "收到時間", "late": "延遲轉發", "device": "裝置",
         "unknown": "（不明）", "truncated": "（已截斷）", "flood_title": "簡訊轉發",
         "flood": "{device}：收件匣一次出現 {count} 則尚未轉發的簡訊，已略過，不會補發。",
+        "skipped": "{device}：{received} 收到的一則簡訊讀不出來，沒有轉發，請到手機上看。",
     },
     "zh-CN": {
         "title": "新短信", "sep": "：", "from": "发件人", "to": "接收号码", "text": "短信原文",
         "received": "接收时间", "late": "延迟转发", "device": "设备",
         "unknown": "（未知）", "truncated": "（已截断）", "flood_title": "短信转发",
         "flood": "{device}：收件箱一次出现 {count} 条尚未转发的短信，已跳过，不会补发。",
+        "skipped": "{device}：{received} 收到的一条短信读不出来，没有转发，请到手机上查看。",
     },
     "ja": {
         "title": "新着SMS", "sep": "：", "from": "差出人", "to": "宛先", "text": "SMS原文",
@@ -236,6 +244,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "（不明）", "truncated": "（省略）", "flood_title": "SMS転送",
         "flood": "{device}：未転送のSMSが受信トレイに一度に{count}件見つかりました。"
                  "これらは転送せずにスキップしました。",
+        "skipped": "{device}：{received} に受信したSMSを読み取れなかったため、転送していません。"
+                   "スマホで確認してください。",
     },
     "ko": {
         "title": "새 문자", "sep": ": ", "from": "보낸 사람", "to": "받은 번호", "text": "문자 원문",
@@ -243,6 +253,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "(알 수 없음)", "truncated": "(잘림)", "flood_title": "문자 전달",
         "flood": "{device}: 받은편지함에 전달되지 않은 문자 {count}건이 한꺼번에 나타났습니다. "
                  "건너뛰었으며 나중에 전달하지 않습니다.",
+        "skipped": "{device}: {received}에 받은 문자를 읽지 못해 전달하지 않았습니다. 휴대폰에서 확인하세요.",
     },
     "es": {
         "title": "Nuevo SMS", "sep": ": ", "from": "De", "to": "Para", "text": "SMS original",
@@ -250,6 +261,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "(desconocido)", "truncated": "(truncado)", "flood_title": "Reenvío de SMS",
         "flood": "{device}: aparecieron a la vez {count} mensajes sin reenviar en la bandeja de "
                  "entrada. Se omitieron; los mensajes atrasados no se reenvían.",
+        "skipped": "{device}: no se pudo leer un mensaje recibido el {received}, así que no se "
+                   "reenvió. Revísalo en el teléfono.",
     },
     "fr": {
         "title": "Nouveau SMS", "sep": " : ", "from": "De", "to": "À", "text": "SMS d'origine",
@@ -257,6 +270,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "(inconnu)", "truncated": "(tronqué)", "flood_title": "Transfert de SMS",
         "flood": "{device} : {count} messages non transférés sont apparus d'un coup dans la boîte "
                  "de réception. Ils ont été ignorés ; les anciens messages ne sont pas transférés.",
+        "skipped": "{device} : un message reçu le {received} n'a pas pu être lu, il n'a donc pas "
+                   "été transféré. Vérifiez-le sur le téléphone.",
     },
     "de": {
         "title": "Neue SMS", "sep": ": ", "from": "Von", "to": "An", "text": "Original-SMS",
@@ -265,6 +280,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "flood": "{device}: {count} nicht weitergeleitete Nachrichten sind auf einmal im "
                  "Posteingang erschienen. Sie wurden übersprungen; ältere Nachrichten werden "
                  "nicht nachträglich weitergeleitet.",
+        "skipped": "{device}: Eine am {received} empfangene Nachricht konnte nicht gelesen werden "
+                   "und wurde nicht weitergeleitet. Bitte auf dem Telefon nachsehen.",
     },
     "pt": {
         "title": "Novo SMS", "sep": ": ", "from": "De", "to": "Para", "text": "SMS original",
@@ -272,6 +289,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "(desconhecido)", "truncated": "(truncado)", "flood_title": "Encaminhamento de SMS",
         "flood": "{device}: {count} mensagens não encaminhadas apareceram de uma só vez na caixa "
                  "de entrada. Foram ignoradas; mensagens antigas não são encaminhadas.",
+        "skipped": "{device}: não foi possível ler uma mensagem recebida em {received}, então ela "
+                   "não foi encaminhada. Confira no telefone.",
     },
 }
 
@@ -667,37 +686,66 @@ def queue_remove(adb, serial: str, names: list[str]) -> None:
         su(adb, serial, f"cd {QUEUE_DIR} && rm -f {' '.join(names[i:i + 40])}")
 
 
-def parse_inbox(out: str) -> list[dict] | None:
-    """Rows of INBOX_QUERY (body is the last column and may span lines); None on error."""
-    ms = list(INBOX_ROW.finditer(out))
-    if not ms:
-        return [] if "No result found" in out else None
+def parse_inbox_ids(out: str) -> list[tuple[int, int]] | None:
+    """[(_id, date)] of an `_id:date` listing, each from a whole line; None on error."""
     rows = []
-    for i, m in enumerate(ms):
-        end = ms[i + 1].start() if i + 1 < len(ms) else len(out)
-        body = out[m.end():end]
-        if body.endswith("\n"):
-            body = body[:-1]
-        addr = m.group(2)
-        rows.append({
-            "id": int(m.group(1)),
-            "addr": "" if addr == "NULL" else addr,
-            "date": int(m.group(3)),
-            "sub": None if m.group(4) == "NULL" else int(m.group(4)),
-            "body": "" if body == "NULL" else body,
-        })
-    return rows
+    for line in out.split("\n"):
+        m = INBOX_ID_ROW.fullmatch(line.strip())
+        if m:
+            rows.append((int(m.group(1)), int(m.group(2))))
+    if rows:
+        return rows
+    return [] if "No result found" in out else None
 
 
-def inbox_after(adb, serial: str, last_id: int, last_date: int) -> list[dict] | None:
-    """Inbox rows past the cursor. `date>` also catches a reused _id after a deletion."""
+def parse_inbox_row(out: str, want_id: int, want_date: int) -> dict | str | None:
+    """The one row of INBOX_ONE_QUERY for message `want_id` received at `want_date`: the first
+    row of the output (anything printed before it is passed over) must say that _id and date;
+    the address may run over lines, and the body is the last column and keeps every line that
+    follows, whatever it looks like. GONE when there is no such message any more; None on error
+    or when the row is another one."""
+    head = re.compile(rf"Row: \d+ _id={int(want_id)}, address=(.*?), date={int(want_date)}, "
+                      r"sub_id=(-?\d+|NULL), body=", re.S)
+    first = out.find("Row: ")
+    if first < 0:
+        return GONE if "No result found" in out else None
+    m = head.match(out, first)
+    if not m:
+        return None
+    body = out[m.end():]
+    if body.endswith("\n"):
+        body = body[:-1]
+    addr = m.group(1)
+    return {
+        "id": int(want_id),
+        "addr": "" if addr == "NULL" else addr,
+        "date": int(want_date),
+        "sub": None if m.group(2) == "NULL" else int(m.group(2)),
+        "body": "" if body == "NULL" else body,
+    }
+
+
+def _inbox_query(adb, serial: str, query: str, cond: str, parse, timeout: float = 30):
+    """Run `query` with the condition `cond` through the shell, then through su when the
+    shell's answer does not read (parse gives None)."""
+    _, out, _ = adb(["-s", serial, "shell", query.format(where=f"'{cond}'")], timeout)
+    got = parse(out)
+    if got is None and USE_SU:
+        _, out, _ = su(adb, serial, query.format(where=f'"{cond}"'), timeout)
+        got = parse(out)
+    return got
+
+
+def inbox_ids_after(adb, serial: str, last_id: int, last_date: int) -> list[tuple[int, int]] | None:
+    """[(_id, date)] of the inbox past the cursor. `date>` also catches a reused _id after a deletion."""
     cond = f"_id>{int(last_id)} OR date>{int(last_date)}"
-    _, out, _ = adb(["-s", serial, "shell", INBOX_QUERY.format(where=f"'{cond}'")], 30)
-    rows = parse_inbox(out)
-    if rows is None and USE_SU:
-        _, out, _ = su(adb, serial, INBOX_QUERY.format(where=f'"{cond}"'), 30)
-        rows = parse_inbox(out)
-    return rows
+    return _inbox_query(adb, serial, INBOX_IDS_QUERY, cond, parse_inbox_ids)
+
+
+def inbox_row(adb, serial: str, msg_id: int, date: int) -> dict | str | None:
+    """Message `msg_id` of the inbox ([parse_inbox_row])."""
+    return _inbox_query(adb, serial, INBOX_ONE_QUERY, f"_id={int(msg_id)}",
+                        lambda out: parse_inbox_row(out, msg_id, date))
 
 
 def inbox_max(adb, serial: str) -> tuple[int, int] | None:
@@ -707,10 +755,10 @@ def inbox_max(adb, serial: str) -> tuple[int, int] | None:
         runners.append(lambda: su(adb, serial, INBOX_MAX_QUERY, 60))
     for runner in runners:
         _, out, _ = runner()
-        pairs = re.findall(r"^Row: \d+ _id=(\d+), date=(\d+)", out, re.M)
+        pairs = parse_inbox_ids(out)
         if pairs:
-            return max(int(a) for a, _ in pairs), max(int(b) for _, b in pairs)
-        if "No result found" in out:
+            return max(a for a, _ in pairs), max(b for _, b in pairs)
+        if pairs is not None:
             return 0, 0
     return None
 
@@ -819,6 +867,15 @@ def format_flood(lang: str, serial: str, model: str, count: int) -> tuple[str, s
     return t["flood_title"], t["flood"].format(device=device, count=count)
 
 
+def format_skipped(lang: str, serial: str, model: str, received_ms: int,
+                   tz: dt.tzinfo | None = None) -> tuple[str, str]:
+    """A message that could never be read from the inbox: the owner looks on the phone."""
+    t = TEXTS.get(lang) or TEXTS["en"]
+    device = f"{model} ({serial})" if model else serial
+    received = format_stamp(received_ms / 1000, tz) if received_ms else t["unknown"]
+    return t["flood_title"], t["skipped"].format(device=device, received=received)
+
+
 # --- forwarder -------------------------------------------------------------------------
 
 class Forwarder:
@@ -840,6 +897,8 @@ class Forwarder:
         self.sims: dict[str, tuple[float, dict[int, str], list[str]]] = {}
         self.sim_retry: dict[str, float] = {}
         self.queue_fail: dict[str, tuple[int, float]] = {}
+        # (serial, _id) -> inbox polls in a row the message could not be read on.
+        self.row_fail: dict[tuple[str, int], int] = {}
         self.warned: dict[str, float] = {}
         self.next_adb = self.next_devices = self.next_inbox = 0.0
         self.next_beat = time.time() + BEAT_SEC
@@ -1016,7 +1075,7 @@ class Forwarder:
                 st["inbox"] = "ok"
                 log(f"inbox cursor {serial} seeded _id={mx[0]} (no backlog)")
             return
-        rows = inbox_after(self.adb, serial, ph["inbox_id"], ph.get("inbox_date", 0))
+        rows = inbox_ids_after(self.adb, serial, ph["inbox_id"], ph.get("inbox_date", 0))
         if rows is None:
             st["inbox"] = "error"
             self.warn(f"{serial}:inbox", f"WARN inbox {serial} unreadable "
@@ -1030,17 +1089,34 @@ class Forwarder:
             log(f"WARN inbox {serial}: {len(rows)} rows past the cursor at once; skipped (no backlog)")
             if self.dry:
                 return
-            ph["inbox_id"] = max([ph["inbox_id"]] + [r["id"] for r in rows])
-            ph["inbox_date"] = max([ph.get("inbox_date", 0)] + [r["date"] for r in rows])
+            ph["inbox_id"] = max([ph["inbox_id"]] + [i for i, _ in rows])
+            ph["inbox_date"] = max([ph.get("inbox_date", 0)] + [d for _, d in rows])
             self.dirty = True
             ok, via = self.deliver(*format_flood(lang or "en", serial, ph.get("model", ""), len(rows)))
             self.note_delivery(ok, via, f"flood notice {serial}")
             return
-        for r in rows:
-            if not self.forward(serial, "inbox", str(r["id"]), r["addr"], r["body"], r["date"], r["sub"]):
-                break
-            ph["inbox_id"] = max(ph["inbox_id"], r["id"])
-            ph["inbox_date"] = max(ph.get("inbox_date", 0), r["date"])
+        for msg_id, date in rows:
+            r = inbox_row(self.adb, serial, msg_id, date)
+            if r is None:
+                fails = self.row_fail.get((serial, msg_id), 0) + 1
+                if fails < INBOX_ROW_TRIES:
+                    self.row_fail[(serial, msg_id)] = fails
+                    st["inbox"] = "error"
+                    self.warn(f"{serial}:inbox", f"WARN inbox {serial}: message {msg_id} unreadable; tried again later")
+                    break
+                # Never readable: the messages after it still go out.
+                self.row_fail.pop((serial, msg_id), None)
+                log(f"WARN inbox {serial}: message {msg_id} unreadable {fails} times in a row; skipped")
+                if not self.dry:
+                    lang = self.lang() or "en"
+                    ok, via = self.deliver(*format_skipped(lang, serial, ph.get("model", ""), date, self.zone()))
+                    self.note_delivery(ok, via, f"skipped notice {serial}")
+            else:
+                self.row_fail.pop((serial, msg_id), None)
+                if r != GONE and not self.forward(serial, "inbox", str(msg_id), r["addr"], r["body"], date, r["sub"]):
+                    break
+            ph["inbox_id"] = max(ph["inbox_id"], msg_id)
+            ph["inbox_date"] = max(ph.get("inbox_date", 0), date)
             self.dirty = True
 
     def tick(self) -> None:
