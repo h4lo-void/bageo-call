@@ -18,6 +18,9 @@
 - **The AI politely declines unrelated requests.** On AI calls, requests such as homework or writing code get a short, polite no.
 - **AI 會婉拒無關的請求。** AI 來電遇到作業、寫程式等無關請求，會簡短婉拒。
 - **AI 会婉拒无关的请求。** AI 来电遇到作业、写程序等无关请求，会简短婉拒。
+- **Texts are forwarded even when a restarted phone is not unlocked yet.** The same text is not sent again after the unlock.
+- **手機重開機還沒解鎖時，簡訊也會轉發。** 解鎖後同一則不會再轉一次。
+- **手机重启后还没解锁时，短信也会转发。** 解锁后同一条不会再转一次。
 - **The AI follows the caller's first whole sentence.** When it is in a language outside the call's languages, the AI answers in it right away instead of first saying a line in the set language.
 - **AI 跟著對方第一整句話的語言。** 對方第一句整句講設定以外的語言時，AI 直接用那個語言回，不會先講一句設定的語言。
 - **AI 跟着对方第一整句话的语言。** 对方第一句整句讲设置以外的语言时，AI 直接用那个语言回，不会先讲一句设置的语言。

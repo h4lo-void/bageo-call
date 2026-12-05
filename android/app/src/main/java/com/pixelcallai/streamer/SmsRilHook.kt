@@ -13,7 +13,6 @@ import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 
 class SmsRilHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
@@ -34,8 +33,42 @@ class SmsRilHook : IXposedHookLoadPackage {
                 val n2 = XposedBridge.hookAllMethods(cls, "processMessagePart", hook).size
                 XposedBridge.log("SmsRil: processMessagePart hooks=$n2")
             }
+            // Before the first unlock nothing is dispatched: the text waits in the raw table
+            // until then. Take it once the filters let it through; the dispatch after the
+            // unlock finds it already queued.
+            val locked = object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val pdus = SmsCapture.keptWhileLocked(param.args, param.result) ?: return
+                    captureLocked(param.args, pdus)
+                }
+            }
+            val n3 = XposedBridge.hookAllMethods(cls, "filterSms", locked).size
+            XposedBridge.log("SmsRil: filterSms hooks=$n3")
         } catch (t: Throwable) {
             XposedBridge.log("SmsRil: hook fail ${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun captureLocked(args: Array<Any?>, pdus: Array<ByteArray>) {
+        try {
+            val tracker = args.firstOrNull { it != null && it.javaClass.name.contains("InboundSmsTracker") }
+            val format = tracker?.let {
+                try {
+                    XposedHelpers.callMethod(it, "getFormat") as? String
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            val sub = tracker?.let {
+                try {
+                    XposedHelpers.callMethod(it, "getSubId") as? Int
+                } catch (_: Throwable) {
+                    null
+                }
+            } ?: -1
+            decode(pdus, format, sub)
+        } catch (t: Throwable) {
+            XposedBridge.log("SmsRil: locked fail ${t.javaClass.simpleName}")
         }
     }
 
@@ -98,11 +131,8 @@ class SmsRilHook : IXposedHookLoadPackage {
         val body = StringBuilder()
         var addr: String? = null
         var ts = 0L
-        val raw = StringBuilder()
         for (p in pdus) {
             val bytes = p as? ByteArray ?: continue
-            raw.append(bytes.size).append(':')
-            for (b in bytes) raw.append(b.toInt() and 0xff).append(',')
             val msg = try {
                 if (format != null) SmsMessage.createFromPdu(bytes, format)
                 else @Suppress("DEPRECATION") SmsMessage.createFromPdu(bytes)
@@ -116,15 +146,18 @@ class SmsRilHook : IXposedHookLoadPackage {
             if (msg.timestampMillis > ts) ts = msg.timestampMillis
         }
         if (addr.isNullOrBlank() || body.isEmpty()) return
-        drop(addr, body.toString(), if (ts > 0L) ts else System.currentTimeMillis(), raw.toString(), sub)
+        drop(addr, body.toString(), if (ts > 0L) ts else System.currentTimeMillis(), SmsCapture.pduKey(pdus), sub)
     }
 
     private fun drop(addr: String, body: String, ts: Long, pduKey: String, sub: Int) {
         try {
             val app = currentApp() ?: return
-            val dir = File(app.createDeviceProtectedStorageContext().cacheDir, "pixel-sms-push")
+            val cache = app.createDeviceProtectedStorageContext().cacheDir
+            val dir = File(cache, "pixel-sms-push")
             if (!dir.exists() && !dir.mkdirs()) return
-            val id = sha(pduKey).substring(0, 32)
+            val id = SmsCapture.queueId(pduKey)
+            val seen = SmsCapture.Seen(File(cache, "pixel-sms-seen"))
+            if (seen.has(id)) return
             val out = File(dir, "$id.json")
             if (out.exists()) return
             val json = JSONObject()
@@ -140,6 +173,10 @@ class SmsRilHook : IXposedHookLoadPackage {
                 out.writeText(text, Charsets.UTF_8)
                 tmp.delete()
             }
+            try {
+                seen.mark(id, System.currentTimeMillis())
+            } catch (_: Throwable) {
+            }
             XposedBridge.log("SmsRil: drop len=${body.length}")
         } catch (t: Throwable) {
             XposedBridge.log("SmsRil: drop fail ${t.javaClass.simpleName}")
@@ -153,10 +190,5 @@ class SmsRilHook : IXposedHookLoadPackage {
         } catch (_: Throwable) {
             null
         }
-    }
-
-    private fun sha(s: String): String {
-        val dig = MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
-        return dig.joinToString("") { "%02x".format(it) }
     }
 }
