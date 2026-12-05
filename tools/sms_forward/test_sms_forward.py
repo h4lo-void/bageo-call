@@ -893,6 +893,27 @@ class ForwarderTests(Base):
         tick(fw)
         self.assertEqual(len(sent), 3)
 
+    def test_locked_phone_queue_is_read_and_emptied_without_touching_the_folder(self) -> None:
+        # Before the first unlock only the hook queue can be read. The forwarder lists and
+        # deletes files as root but never makes, moves or re-owns the folder: a folder made by
+        # root is not writable for the hook (it runs as radio) and every text would be lost.
+        phone = FakePhone("Test Phone")
+        phone.unlocked = False
+        adb = FakeAdb({P1: phone})
+        fw, sent, _ = self.forwarder(adb)
+        tick(fw)
+        phone.queue[qname("7")] = (int(time.time()), hook_json("+15550001234", "LOCKED-HOOK-TEST"))
+        tick(fw)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("LOCKED-HOOK-TEST", sent[0][1])
+        self.assertEqual(phone.queue, {})
+        touched = [c for _, c in adb.cmds if sf.QUEUE_DIR in c]
+        self.assertTrue(touched)
+        for c in touched:
+            self.assertNotRegex(c, r"\b(mkdir|chown|chmod|chcon|touch|mv|cp|install|restorecon)\b", c)
+        deletes = [c for c in touched if "rm -f" in c]
+        self.assertEqual(deletes, [f"su -c 'cd {sf.QUEUE_DIR} && rm -f {qname('7')}'"])
+
     def test_inbox_is_not_polled_during_a_call(self) -> None:
         phone = FakePhone("Pixel 7")
         adb = FakeAdb({P1: phone})

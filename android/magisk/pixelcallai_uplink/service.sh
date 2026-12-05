@@ -27,6 +27,8 @@ rm -f /data/local/tmp/pixelcallai_uplink.pcm 2>/dev/null || true
 # and the pid of the last boot's mode helper.
 rm -rf /data/adb/pixelcallai/apply.lock 2>/dev/null || true
 rm -f /data/adb/pixelcallai/daemon.pid 2>/dev/null || true
+# The SMS hook's queue folders must belong to the phone app before the first text.
+/system/bin/sh "$MODDIR/sms_queue.sh" </dev/null >/dev/null 2>&1 || true
 
 (
   i=0

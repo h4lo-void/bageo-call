@@ -154,7 +154,14 @@ class SmsRilHook : IXposedHookLoadPackage {
             val app = currentApp() ?: return
             val cache = app.createDeviceProtectedStorageContext().cacheDir
             val dir = File(cache, "pixel-sms-push")
-            if (!dir.exists() && !dir.mkdirs()) return
+            if (!dir.exists() && !dir.mkdirs()) {
+                XposedBridge.log("SmsRil: drop fail: cannot make the queue folder")
+                return
+            }
+            SmsCapture.queueProblem(dir)?.let {
+                XposedBridge.log("SmsRil: drop fail: $it")
+                return
+            }
             val id = SmsCapture.queueId(pduKey)
             val seen = SmsCapture.Seen(File(cache, "pixel-sms-seen"))
             if (seen.has(id)) return

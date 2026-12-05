@@ -51,6 +51,19 @@ internal object SmsCapture {
         return raw.toString()
     }
 
+    /**
+     * Why no text can be put in the queue folder [dir], or null when it can (or when it is
+     * missing and will be made). Never names a text or a number.
+     */
+    fun queueProblem(dir: File): String? = when {
+        dir.isDirectory -> if (dir.canWrite() && dir.canExecute()) null else QUEUE_NOT_WRITABLE
+        dir.exists() -> "the queue path is not a folder"
+        else -> null
+    }
+
+    const val QUEUE_NOT_WRITABLE =
+        "the queue folder is not writable for the phone app (owner or mode wrong; the module sets it right at boot)"
+
     /** File name (without `.json`) of a text in the queue. */
     fun queueId(pduKey: String): String {
         val dig = MessageDigest.getInstance("SHA-256").digest(pduKey.toByteArray(Charsets.UTF_8))

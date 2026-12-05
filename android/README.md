@@ -182,7 +182,8 @@ The address and paired Wi-Fi URLs are stored on the phone in device-protected st
 
 ### At every boot (`service.sh`)
 
-The script waits for the system to finish booting (up to about 3 minutes), then 10 more
+First, right away, `sms_queue.sh` sets up the folders of the
+[optional SMS hook](#optional-sms-hook). Then the script waits for the system to finish booting (up to about 3 minutes), then 10 more
 seconds, then until the package manager knows the app (it gives up after about a
 minute and does nothing). Every command is best effort; none of them can stop the boot.
 
@@ -577,7 +578,11 @@ device-protected cache directory. That includes texts that arrive after a restar
 before the phone is unlocked: Android keeps those back until the unlock, and the hook
 takes them as they arrive. When Android hands one on after the unlock, it is not
 written again (the `pixel-sms-seen` folder next to it remembers each text for 30
-days). Nothing on the phone forwards those files; the
+days). At every boot `sms_queue.sh` makes both folders, or puts them back, as the
+hook needs them: owned by the phone process (`radio`), mode `2700`, with the label of
+the cache folder they sit in. When the hook still cannot write there, the framework log
+shows `SmsRil: drop fail: the queue folder is not writable …` (never the text or the
+number). Nothing on the phone forwards those files; the
 optional [SMS forwarder](../tools/sms_forward/README.md) on the PC picks them up and
 sends them to your notification channels, such as Telegram.
 
