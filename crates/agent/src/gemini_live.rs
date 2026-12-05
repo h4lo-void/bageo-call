@@ -4807,6 +4807,45 @@ fn persona_idle_nudge_client_content() -> String {
     crate::prompts::client_turn(&crate::prompts::current().kick_idle)
 }
 
+fn persona_stay_short_client_content() -> String {
+    crate::prompts::client_turn(&crate::prompts::current().kick_stay_short)
+}
+
+/// An AI turn that spoke for longer than this (ms) counts as a long one.
+const STAY_SHORT_TURN_MS: u64 = 15_000;
+/// Long turns in a row that bring the one reminder to keep it short.
+const STAY_SHORT_TURNS: u32 = 2;
+
+/// Second layer of the off-topic rule (`prompts::Pack::off_topic_guard`): the
+/// AI talking long two turns in a row gets one reminder per call. It goes by
+/// how long the AI spoke, not by what it said, so it works in every language.
+#[derive(Default)]
+struct StayShort {
+    long_turns: u32,
+    sent: bool,
+}
+
+impl StayShort {
+    /// An AI turn ended after `ms` of speech; `applies` is false for a call
+    /// the rule is not for (an errand, a call-back, stalling). True when the
+    /// reminder is due now.
+    fn turn_over(&mut self, ms: u64, applies: bool) -> bool {
+        if !applies || self.sent {
+            return false;
+        }
+        if ms > STAY_SHORT_TURN_MS {
+            self.long_turns += 1;
+        } else {
+            self.long_turns = 0;
+        }
+        if self.long_turns >= STAY_SHORT_TURNS {
+            self.sent = true;
+            return true;
+        }
+        false
+    }
+}
+
 fn persona_cold_nudge_client_content() -> String {
     crate::prompts::client_turn(&crate::prompts::current().kick_cold)
 }
@@ -7435,6 +7474,8 @@ pub async fn run_session(
     // Downlink chunk count at last caller activityEnd (detect recap audio after caller).
     let mut chunks_at_last_caller_eou: u64 = 0;
     let mut downlink_pcm_bytes: u64 = prebuf_flushed_bytes;
+    let mut pcm_at_turn_start: u64 = 0;
+    let mut stay_short = StayShort::default();
     let mut bytes_at_last_caller_eou: u64 = 0;
     let mut turn_base_bytes: u64 = prebuf_flushed_bytes;
     let mut out_tx_window = String::with_capacity(512);
@@ -10583,8 +10624,33 @@ pub async fn run_session(
                                     last_turn_complete_at = Some(tokio::time::Instant::now());
                                     turns_done += 1;
                                     chunks_at_turn_start = audio_chunks_out;
+                                    let turn_ms = u64::from(pcm16_ms(downlink_pcm_bytes.saturating_sub(pcm_at_turn_start), phone_sr));
+                                    pcm_at_turn_start = downlink_pcm_bytes;
                                     if cb_once {
                                         cb_floor.turn_over(tokio::time::Instant::now());
+                                    }
+                                    let stay_short_on = persona
+                                        && !cb_once
+                                        && errand.is_none()
+                                        && !stall_on
+                                        && !live_is_stall
+                                        && turn_had_audio
+                                        && !tool_quiet;
+                                    if stay_short.turn_over(turn_ms, stay_short_on) {
+                                        model_turn_pending = true;
+                                        reply_clock.disarm();
+                                        repeat_guard.clear();
+                                        match send_text_before_deadline(
+                                            &mut sink,
+                                            in_spoken_language(persona_stay_short_client_content(), Some(call_language.spoken())),
+                                            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                                            "gemini stay-short nudge send",
+                                        )
+                                        .await
+                                        {
+                                            Ok(()) => info!("Persona stay-short nudge serial={serial} turn_ms={turn_ms}"),
+                                            Err(e) => warn!("Persona stay-short nudge failed serial={serial}: {e:#}"),
+                                        }
                                     }
                                 }
                                 if turn_complete && dropped_turn {
@@ -12234,6 +12300,74 @@ mod tests {
     use super::*;
     use std::pin::Pin;
     use std::task::{Context, Poll};
+
+    /// The reminder to keep it short comes after two long AI turns in a row,
+    /// once per call.
+    #[test]
+    fn the_stay_short_reminder_comes_after_two_long_turns_once_per_call() {
+        let long = STAY_SHORT_TURN_MS + 1;
+        let mut s = StayShort::default();
+        assert!(!s.turn_over(long, true), "one long turn is not enough");
+        assert!(s.turn_over(long, true), "the second in a row");
+        for _ in 0..4 {
+            assert!(!s.turn_over(long, true), "once per call");
+        }
+        let mut s = StayShort::default();
+        assert!(!s.turn_over(long, true));
+        assert!(!s.turn_over(STAY_SHORT_TURN_MS, true), "a turn of exactly the limit is not long, and breaks the run");
+        assert!(!s.turn_over(long, true));
+        assert!(s.turn_over(long * 2, true));
+    }
+
+    /// Not for a stalled call, an errand or a call-back: their turns never count.
+    #[test]
+    fn the_stay_short_reminder_is_not_for_stalling_or_errands() {
+        let mut s = StayShort::default();
+        for _ in 0..6 {
+            assert!(!s.turn_over(60_000, false));
+        }
+        assert!(!s.turn_over(60_000, true), "turns that did not apply were not counted");
+        assert!(s.turn_over(60_000, true));
+    }
+
+    /// It goes by the milliseconds the AI spoke, not by its words: the same
+    /// speaking time is the same in any script, however many characters it takes.
+    #[test]
+    fn the_stay_short_reminder_goes_by_speaking_time_in_any_script() {
+        let samples = [
+            ("zh-TW", "好的我知道了"),
+            ("ja", "かしこまりました、少々お待ちください"),
+            ("ko", "네 알겠습니다"),
+            ("en", "Of course, let me explain how photosynthesis works in several detailed steps, starting with the light reactions in the chloroplast"),
+            ("ru", "Конечно, сейчас я подробно объясню"),
+            ("ar", "بالطبع سأشرح لك الأمر"),
+            ("hi", "ज़रूर, मैं समझाता हूँ"),
+            ("th", "ได้เลยค่ะ เดี๋ยวอธิบายให้ฟัง"),
+        ];
+        for (lang, text) in samples {
+            assert!(!text.is_empty());
+            let mut s = StayShort::default();
+            // Turns of 12 s: never, whatever the length of the words.
+            for _ in 0..5 {
+                assert!(!s.turn_over(12_000, true), "{lang}");
+            }
+            // Two turns of 16 s: yes, at the second, whatever the words.
+            assert!(!s.turn_over(16_000, true), "{lang}");
+            assert!(s.turn_over(16_000, true), "{lang}");
+        }
+        assert_eq!(pcm16_ms(24_000 * 2 * 16, 24_000), 16_000);
+        assert_eq!(pcm16_ms(8_000 * 2 * 16, 8_000), 16_000);
+    }
+
+    /// The reminder is a client turn with the locked text of the pack.
+    #[test]
+    fn the_stay_short_reminder_is_a_client_turn_of_the_locked_text() {
+        let text = crate::prompts::current().kick_stay_short.clone();
+        assert!(!text.is_empty());
+        let v: Value = serde_json::from_str(&persona_stay_short_client_content()).unwrap();
+        assert_eq!(v.pointer("/clientContent/turns/0/parts/0/text").and_then(|t| t.as_str()), Some(text.as_str()));
+        assert_eq!(v.pointer("/clientContent/turnComplete").and_then(|t| t.as_bool()), Some(true));
+    }
 
     /// A contact, a whitelisted number and a number marked safe are never
     /// watched for sales / scam, whatever they say; a stranger saying the same

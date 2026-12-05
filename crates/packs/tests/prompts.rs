@@ -62,6 +62,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "live_persona_stall_block",
                 "history_note_stall",
                 "injection_guard",
+                "off_topic_guard",
                 "live_persona_hold_off_default",
                 "live_persona_hold_off_line",
                 "live_persona_hold_off_stall",
@@ -72,6 +73,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "locked_away_swaps",
                 "knowledge_block",
                 "kick_idle",
+                "kick_stay_short",
                 "kick_stall_idle",
                 "kick_repeat",
                 "kick_cold",
@@ -122,6 +124,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "stall_script_en_compact_block",
                 "history_note_stall",
                 "injection_guard",
+                "off_topic_guard",
                 "hold_off_line",
                 "hold_off_stall",
                 "short_text_hold",
@@ -141,6 +144,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "place_habits_call_block_3",
                 "knowledge_block",
                 "kick_idle",
+                "kick_stay_short",
                 "kick_stall_idle",
                 "kick_repeat",
                 "kick_cold",
@@ -334,7 +338,7 @@ fn the_hard_lines_of_every_language_are_locked() {
             }
         }
     }
-    assert_eq!(seen, 27);
+    assert_eq!(seen, 29);
 }
 
 // ---- the download ------------------------------------------------------------------------------

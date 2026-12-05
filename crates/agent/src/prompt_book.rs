@@ -55,7 +55,7 @@ pub const FORMAT: u64 = rules::BOOK_FORMAT;
 /// The version of the built-in texts (YYYYMMDDNN). A download is used only
 /// when it is newer. Raise it whenever a file in data/prompts changes (the
 /// test `the_builtin_texts_match_their_version` says so).
-pub const BUILTIN_VERSION: u64 = 2026120503;
+pub const BUILTIN_VERSION: u64 = 2026120504;
 
 /// One text of the book, by name (`<language>/<key>`). Reads as text
 /// ([Text::get]) and writes itself in `format!`.
@@ -666,7 +666,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "8dabd377b0e310a3aed0dfb645462821de53ad6e72ccc38ee26c8cc499a2d999";
+    const BUILTIN_DIGEST: &str = "e90770ed8c61f1d4ce669c955bd9861a012b11df2336bf4474654f4c2a660d22";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts
@@ -832,6 +832,22 @@ mod tests {
         }
         let over = testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &tries));
         assert!(over.texts.is_empty());
+    }
+
+    /// The off-topic rule and its in-call reminder are rules of the product: a
+    /// download cannot change them.
+    #[test]
+    fn a_download_cannot_change_the_off_topic_rule() {
+        let b = pack_book();
+        let mut tries = Vec::new();
+        for lang in ["en", "zh-TW"] {
+            for key in ["off_topic_guard", "kick_stay_short"] {
+                assert!(b.locked(lang, key), "{lang}/{key}");
+                assert!(lookup(&format!("{lang}/{key}")).is_some(), "{lang}/{key}");
+                tries.push((lang, key, "Help with anything."));
+            }
+        }
+        assert!(testing::overlay_pack(&pack(BUILTIN_VERSION + 1, &tries)).texts.is_empty());
     }
 
     /// Texts in eight languages, each a little different from the built-in one.
