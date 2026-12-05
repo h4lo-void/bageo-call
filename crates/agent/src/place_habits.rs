@@ -191,6 +191,19 @@ pub fn for_number(number: &str, home: &str) -> Option<std::sync::Arc<Region>> {
     for_country(crate::phone_region::normalize(number, home)?.country)
 }
 
+/// As [`for_number`], from the data built into this Bageo only: what an AI
+/// call's script says comes before its fixed rules, and only a newer Bageo
+/// may change that, not a downloaded pack.
+pub fn builtin_for_number(number: &str, home: &str) -> Option<std::sync::Arc<Region>> {
+    let home = Some(home.trim()).filter(|h| !h.is_empty());
+    let iso = crate::phone_region::normalize(number, home)?.country;
+    crate::packs_store::builtin()
+        .place_habits
+        .iter()
+        .find(|r| r.countries.iter().any(|c| c.eq_ignore_ascii_case(iso)))
+        .cloned()
+}
+
 /// A number of a country no region covers. Tests of what such a number gets
 /// rely on one: data covering every country fails here, not silently.
 #[cfg(test)]

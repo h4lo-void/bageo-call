@@ -62,6 +62,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "live_persona_stall_block",
                 "history_note_stall",
                 "injection_guard",
+                "off_topic_guard",
                 "live_persona_hold_off_default",
                 "live_persona_hold_off_line",
                 "live_persona_hold_off_stall",
@@ -70,6 +71,42 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "contacts_caller_block_self_cn",
                 "contacts_caller_block_assistant_cn",
                 "locked_away_swaps",
+                "knowledge_block",
+                "kick_idle",
+                "kick_stay_short",
+                "kick_stall_idle",
+                "kick_repeat",
+                "kick_cold",
+                "kick_ivr",
+                "in_caller_language",
+                "prompts_call_language_note",
+                "prompts_other_call_language_note",
+                "kick_resume",
+                "end_call_note",
+                "history_note",
+                "auto_language_note",
+                "contacts_urgent_intro_1",
+                "contacts_urgent_intro_2",
+                "urgent_call_not_answered_turn_1",
+                "urgent_call_not_answered_turn_2",
+                "urgent_call_callback_turn_1",
+                "urgent_call_callback_turn_2",
+                "contacts_urgent_dial_self",
+                "contacts_urgent_dial_assistant",
+                "contacts_urgent_dial_self_cn",
+                "contacts_urgent_dial_assistant_cn",
+                "contacts_urgent_alert_self",
+                "contacts_urgent_alert_assistant",
+                "contacts_urgent_alert_self_cn",
+                "contacts_urgent_alert_assistant_cn",
+                "contacts_urgent_intro_whitelist_self",
+                "contacts_urgent_intro_whitelist_assistant",
+                "contacts_urgent_intro_contact_self",
+                "contacts_urgent_intro_contact_assistant",
+                "contacts_urgent_intro_whitelist_self_cn",
+                "contacts_urgent_intro_whitelist_assistant_cn",
+                "contacts_urgent_intro_contact_self_cn",
+                "contacts_urgent_intro_contact_assistant_cn",
             ][..],
         ),
         (
@@ -87,6 +124,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "stall_script_en_compact_block",
                 "history_note_stall",
                 "injection_guard",
+                "off_topic_guard",
                 "hold_off_line",
                 "hold_off_stall",
                 "short_text_hold",
@@ -99,6 +137,41 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "kick_open_assistant_in",
                 "contacts_caller_block_self",
                 "contacts_caller_block_assistant",
+                "end_call_declaration_1",
+                "end_call_declaration_2",
+                "place_habits_call_block_1",
+                "place_habits_call_block_2",
+                "place_habits_call_block_3",
+                "knowledge_block",
+                "kick_idle",
+                "kick_stay_short",
+                "kick_stall_idle",
+                "kick_repeat",
+                "kick_cold",
+                "kick_ivr",
+                "in_caller_language",
+                "prompts_call_language_note",
+                "prompts_other_call_language_note",
+                "auto_language_note",
+                "kick_resume",
+                "history_note",
+                "end_call_note",
+                "end_call_next_1",
+                "end_call_next_2",
+                "end_call_next_3",
+                "urgent_call_not_answered_turn",
+                "urgent_call_callback_turn",
+                "urgent_call_with_caller_language",
+                "contacts_urgent_intro",
+                "contacts_urgent_dial_self",
+                "contacts_urgent_dial_assistant",
+                "contacts_urgent_alert_self",
+                "contacts_urgent_alert_assistant",
+                "contacts_urgent_intro_whitelist_self",
+                "contacts_urgent_intro_whitelist_assistant",
+                "contacts_urgent_intro_contact_self",
+                "contacts_urgent_intro_contact_assistant",
+                "stall_review_system_prompt",
             ][..],
         ),
         ("ja", &hold[..]),
@@ -109,8 +182,11 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
         ("pt", &hold[..]),
     ] {
         let locked: Vec<_> = b.langs[lang].locked.iter().map(String::as_str).collect();
+        // Every text of an AI call (errands_*) is locked, in every language.
         let mut want = keys.to_vec();
+        want.extend(b.langs[lang].texts.keys().map(String::as_str).filter(|k| k.starts_with("errands_")));
         want.sort();
+        want.dedup();
         assert_eq!(locked, want, "{lang}");
         for k in keys {
             assert!(b.text(lang, k).is_some() && b.locked(lang, k), "{lang}/{k}");
@@ -262,7 +338,7 @@ fn the_hard_lines_of_every_language_are_locked() {
             }
         }
     }
-    assert_eq!(seen, 27);
+    assert_eq!(seen, 29);
 }
 
 // ---- the download ------------------------------------------------------------------------------

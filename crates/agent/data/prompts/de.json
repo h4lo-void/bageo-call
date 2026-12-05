@@ -1,7 +1,7 @@
 {
   "format": 1,
   "lang": "de",
-  "locked": ["short_text_hold", "short_text_not_human"],
+  "locked": ["short_text_hold", "short_text_not_human", "errands_errand_prompt_with_1", "errands_errand_prompt_with_2", "errands_check_assistant", "errands_check_owner", "errands_intro_assistant", "errands_intro_owner"],
   "texts": {
     "short_text_language": "Sprich alltägliches, gesprochenes Deutsch wie am Telefon.",
     "short_text_hold": "Geld, Überweisungen, Verträge, Passwörter, Codes, persönliche Daten, Treffen oder Termine: stimm nichts davon zu, weich freundlich aus.",
