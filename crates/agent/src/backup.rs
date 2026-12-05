@@ -1208,9 +1208,15 @@ enum Standing {
     Whitelist,
 }
 
+/// Read in the order a call reads it: the Stall list, then the Blacklist,
+/// then any Whitelist entry of the number (another entry of the same number
+/// first in the file must not hide it), then any contact.
 fn standing(store: &crate::contacts::ContactStore, number: &str) -> Standing {
-    if store.blacklisted(number, None).is_some() || store.is_force_stall(number, None).is_some() {
+    if store.is_force_stall(number, None).is_some() || store.blacklisted(number, None).is_some() {
         return Standing::Listed;
+    }
+    if store.is_whitelist(number, None).is_some() {
+        return Standing::Whitelist;
     }
     match store.lookup(number, None) {
         None => Standing::Stranger,
@@ -1241,21 +1247,15 @@ fn store_of(dir: &Path, listed: &[(String, Vec<String>)]) -> Option<Arc<crate::c
 /// gets more than a stranger here, so new contacts count too.
 fn list_shift(here: &crate::contacts::ContactStore, after: &crate::contacts::ContactStore, listed: &[(String, Vec<String>)], contacts_count: bool) -> ListShift {
     let mut s = ListShift::default();
-    // The numbers seen so far by their last eight digits: one written another way is the same.
-    let mut seen: HashMap<String, Vec<&str>> = HashMap::new();
+    // Each number as written, once. A number written two ways counts twice:
+    // the preview may warn of one more, never of one less.
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let here_numbers: Vec<String> = here.list("").into_iter().flat_map(|c| c.phones).collect();
     for p in here_numbers.iter().chain(listed.iter().flat_map(|(_, phones)| phones)) {
         let p = p.trim();
-        let digits: String = p.chars().filter(char::is_ascii_digit).collect();
-        let tail = if digits.len() >= 8 && !p.ends_with('*') { digits[digits.len() - 8..].to_string() } else { p.to_string() };
-        if p.is_empty() {
+        if p.is_empty() || !seen.insert(p) {
             continue;
         }
-        let bucket = seen.entry(tail).or_default();
-        if bucket.iter().any(|q| *q == p || crate::contacts::same_number(q, p, None)) {
-            continue;
-        }
-        bucket.push(p);
         let (now, then) = (standing(here, p), standing(after, p));
         if then == Standing::Whitelist && now != Standing::Whitelist {
             s.new_whitelist += 1;
@@ -3696,7 +3696,9 @@ mod tests {
             ["count", "new_whitelist", "new_blacklist", "new_contacts", "unlisted"].map(|k| ct[k].as_u64().unwrap())
         };
         // A contact here gets nothing a stranger does not: new contacts are not counted.
-        assert_eq!(shift(&p), [7, 1, 2, 0, 2]);
+        // Борис Пример's number is written two ways (here and in the file) and so counts
+        // twice: the preview may warn of one more, never of one less.
+        assert_eq!(shift(&p), [7, 1, 3, 0, 2]);
         assert_eq!(standing(&b.contacts, "+1 555 555 0199"), Standing::Stranger);
         // The same settings here: nothing to tell. Contacts put through here: the new contacts count
         // (Alex Example and राम उदाहरण), and so with contacts-only notes.
@@ -3708,7 +3710,7 @@ mod tests {
         ] {
             b.settings_store.apply_patch(&patch).unwrap();
             let p = preview_upload(&b, &name, Bytes::from(bytes.clone())).await.unwrap();
-            assert_eq!(shift(&p), [7, 1, 2, new_contacts, 2], "{patch}");
+            assert_eq!(shift(&p), [7, 1, 3, new_contacts, 2], "{patch}");
             // Here those two switches are the only settings that differ from the file's.
             assert_eq!(p["changes_trust"], new_contacts != 0, "{patch}");
         }

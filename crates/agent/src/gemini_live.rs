@@ -3569,9 +3569,8 @@ fn call_system_prompt(
 fn session_prompt(prompt: &str, outbound: Outbound) -> String {
     match outbound {
         Outbound::Incoming => prompt.to_string(),
-        Outbound::CallBack | Outbound::Errand => {
-            crate::prompts::with_caller_language_note(prompt, crate::locale::current())
-        }
+        Outbound::CallBack => crate::prompts::with_caller_language_note(prompt, crate::locale::current()),
+        Outbound::Errand => crate::prompts::with_errand_language_note(prompt, crate::locale::current()),
     }
 }
 

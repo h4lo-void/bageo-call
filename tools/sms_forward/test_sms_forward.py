@@ -863,7 +863,11 @@ class ForwarderTests(Base):
             tick(fw)
             self.assertEqual((len(sent), fw.state["phones"][P1]["inbox_id"]), (0, 0))
         tick(fw)
-        self.assertEqual([t for _, t in up["fields"]], ["مرحبا AFTER"])
+        # The owner is told a message was left out (no SMS text in it), and the next one goes out.
+        self.assertEqual([t for _, t in up["fields"] if t], ["مرحبا AFTER"])
+        notices = [body for _, body in sent if "could not be read" in body]
+        self.assertEqual(len(notices), 1)
+        self.assertNotIn("BROKEN", notices[0])
         self.assertEqual(fw.state["phones"][P1]["inbox_id"], 4)
         self.assertIn("message 3 unreadable", self.log_text())
         self.assertEqual(fw.row_fail, {})

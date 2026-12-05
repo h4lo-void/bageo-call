@@ -55,7 +55,7 @@ pub const FORMAT: u64 = rules::BOOK_FORMAT;
 /// The version of the built-in texts (YYYYMMDDNN). A download is used only
 /// when it is newer. Raise it whenever a file in data/prompts changes (the
 /// test `the_builtin_texts_match_their_version` says so).
-pub const BUILTIN_VERSION: u64 = 2026120502;
+pub const BUILTIN_VERSION: u64 = 2026120503;
 
 /// One text of the book, by name (`<language>/<key>`). Reads as text
 /// ([Text::get]) and writes itself in `format!`.
@@ -103,6 +103,19 @@ impl Text {
     /// Its name in the book.
     pub fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// The text as built into this Bageo, whatever a download says: for a
+    /// part of a locked text that is not locked itself (it is swapped by
+    /// region), where an AI call must not read a downloaded wording.
+    pub fn builtin(&self) -> &'static str {
+        match builtin_text(crate::core_pack::builtin(), self.name) {
+            Some(b) => b.text,
+            None => {
+                self.missing();
+                ""
+            }
+        }
     }
 
     /// The text with each `{name}` replaced by its value ([fill_in]).
@@ -653,7 +666,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "b20addf101573904f17167d651cec260a8d74e55156db1040c22f45de08b77c9";
+    const BUILTIN_DIGEST: &str = "8dabd377b0e310a3aed0dfb645462821de53ad6e72ccc38ee26c8cc499a2d999";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts
@@ -997,7 +1010,8 @@ mod tests {
         a_calls_task_reads_the_old_texts("calendar suggestion", read).await;
     }
 
-    /// The call's end (`run_gemini_session_to_end`): the urgent call's turns.
+    /// The call's end (`run_gemini_session_to_end`): the urgent call's turns
+    /// are locked, so a download changes them for no call, this one or the next.
     #[tokio::test]
     async fn the_calls_end_reads_the_calls_urgent_turns() {
         let read = || {
@@ -1008,7 +1022,9 @@ mod tests {
             }
             s
         };
-        a_calls_task_reads_the_old_texts("urgent call turns", read).await;
+        let before = read();
+        testing::publish_every_text_changed();
+        assert_eq!(read(), before, "urgent call turns are locked");
     }
 
     /// `spawn_gemini_session_tasks`: the call's system prompt, made inside the

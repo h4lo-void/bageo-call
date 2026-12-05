@@ -205,6 +205,7 @@ crate::prompt_book::prompt_texts! {
     ZH_STATUS_BLOCK = "zh-TW/status_block";
     ZH_KNOWLEDGE_BLOCK = "zh-TW/knowledge_block";
     ZH_AUTO_LANGUAGE_NOTE = "zh-TW/auto_language_note";
+    ZH_AUTO_LANGUAGE_DIALECT = "zh-TW/auto_language_dialect";
     ZH_INJECTION_GUARD = "zh-TW/injection_guard";
     ZH_SALES_LISTEN_CUSTOM_PREFIX = "zh-TW/sales_listen_custom_prefix";
     ZH_GUARD_ASSISTANT = "zh-TW/guard_assistant";
@@ -434,7 +435,8 @@ fn zh_tw_pack() -> Pack {
         injection_guard: ZH_INJECTION_GUARD.get().to_string(),
         status_block: ZH_STATUS_BLOCK.get().to_string(),
         knowledge_block: ZH_KNOWLEDGE_BLOCK.get().to_string(),
-        auto_language_note: ZH_AUTO_LANGUAGE_NOTE.get().to_string(),
+        // The note is locked; its dialect sentence is not, as a call elsewhere swaps it.
+        auto_language_note: ZH_AUTO_LANGUAGE_NOTE.fill(&[("dialect", &ZH_AUTO_LANGUAGE_DIALECT.get())]),
         kick_open_persona: ZH_KICK_OPEN_PERSONA.get().to_string(),
         kick_open_assistant: ZH_KICK_OPEN_ASSISTANT.get().to_string(),
         kick_open_persona_in: ZH_KICK_OPEN_PERSONA_IN.get().to_string(),
@@ -964,6 +966,27 @@ pub fn scope_plain(prompt: &str, lang: Lang, region: Option<Region>) -> String {
 pub fn with_caller_language_note(prompt: &str, lang: Lang) -> String {
     let p = pack(lang);
     let note = p.auto_language_note.as_str();
+    if prompt.trim().is_empty() || prompt.contains(note.trim()) {
+        return prompt.to_string();
+    }
+    match prompt.rfind(p.injection_guard.as_str()) {
+        Some(i) => format!("{}{note}{}", &prompt[..i], &prompt[i..]),
+        None => format!("{prompt}{note}"),
+    }
+}
+
+/// As [`with_caller_language_note`], for the script of an AI call the phone
+/// dials for the owner (an errand): every word of its note as built into this
+/// Bageo, the dialect sentence too (not locked, as calls elsewhere swap it),
+/// so no download can add to what follows the script's fixed rules.
+pub fn with_errand_language_note(prompt: &str, lang: Lang) -> String {
+    let p = pack(lang);
+    let zh = || ZH_AUTO_LANGUAGE_NOTE.fill(&[("dialect", &ZH_AUTO_LANGUAGE_DIALECT.builtin())]);
+    let note = match lang {
+        Lang::ZhTw => zh(),
+        Lang::ZhCn => to_cn(&zh()),
+        _ => p.auto_language_note.clone(),
+    };
     if prompt.trim().is_empty() || prompt.contains(note.trim()) {
         return prompt.to_string();
     }

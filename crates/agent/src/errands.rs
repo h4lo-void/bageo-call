@@ -3087,9 +3087,10 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
 
 /// What businesses where `e`'s number is usually ask, for its script: its
 /// kind as the pre-dial check found it, else as its words read. Empty for a
-/// number outside every region and for a personal call.
+/// number outside every region and for a personal call. From the built-in
+/// data only: a downloaded pack cannot put words into an AI call's script.
 fn local_ways(e: &Errand, home: &str) -> String {
-    let Some(region) = crate::place_habits::for_number(&e.number, home) else {
+    let Some(region) = crate::place_habits::builtin_for_number(&e.number, home) else {
         return String::new();
     };
     let kind = if e.place_type.is_empty() { crate::preflight::place_type_of(&e.task).to_string() } else { e.place_type.clone() };
@@ -8680,6 +8681,11 @@ mod locked_texts {
             out.push([&p.kick_idle, &p.kick_stall_idle, &p.kick_repeat, &p.kick_cold, &p.kick_ivr].map(|s| s.as_str()).concat());
             out.push(crate::prompts::call_language_note(lang, Lang::Ja));
             out.push(crate::prompts::other_call_language_note(lang));
+            // A switch-over: the line that resumes the reply and the note before the history.
+            out.push([&p.kick_resume, &p.history_note].map(|s| s.as_str()).concat());
+            // The session's prompt: the script with the caller-language note after its fixed rules.
+            let script = out[0].clone();
+            out.push(crate::prompts::with_errand_language_note(&script, lang));
         }
         out.push(tool_declarations().to_string());
         out.push(crate::end_call::declaration(false).to_string());
@@ -8696,7 +8702,19 @@ mod locked_texts {
         // The nudges every call shares that an errand call gets too (gemini_live: quiet line,
         // nothing heard back, a repeated line, a voice menu) and the language note after them.
         for lang in ["en", "zh-TW"] {
-            for key in ["kick_idle", "kick_stall_idle", "kick_repeat", "kick_cold", "kick_ivr", "in_caller_language", "prompts_call_language_note", "prompts_other_call_language_note"] {
+            for key in [
+                "kick_idle",
+                "kick_stall_idle",
+                "kick_repeat",
+                "kick_cold",
+                "kick_ivr",
+                "in_caller_language",
+                "prompts_call_language_note",
+                "prompts_other_call_language_note",
+                "kick_resume",
+                "history_note",
+                "auto_language_note",
+            ] {
                 names.push(Box::leak(format!("{lang}/{key}").into_boxed_str()));
             }
         }

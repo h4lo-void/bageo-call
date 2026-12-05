@@ -221,18 +221,22 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "(unknown)", "truncated": "(truncated)", "flood_title": "SMS forwarder",
         "flood": "{device}: {count} messages that were never forwarded appeared in the inbox "
                  "at once. They were skipped; a backlog is not forwarded.",
+        "skipped": "{device}: a message received {received} could not be read from the inbox, "
+                   "so it was not forwarded. Check it on the phone.",
     },
     "zh-TW": {
         "title": "新簡訊", "sep": "：", "from": "寄件人", "to": "收件號碼", "text": "簡訊原文",
         "received": "收到時間", "late": "延遲轉發", "device": "裝置",
         "unknown": "（不明）", "truncated": "（已截斷）", "flood_title": "簡訊轉發",
         "flood": "{device}：收件匣一次出現 {count} 則尚未轉發的簡訊，已略過，不會補發。",
+        "skipped": "{device}：{received} 收到的一則簡訊讀不出來，沒有轉發，請到手機上看。",
     },
     "zh-CN": {
         "title": "新短信", "sep": "：", "from": "发件人", "to": "接收号码", "text": "短信原文",
         "received": "接收时间", "late": "延迟转发", "device": "设备",
         "unknown": "（未知）", "truncated": "（已截断）", "flood_title": "短信转发",
         "flood": "{device}：收件箱一次出现 {count} 条尚未转发的短信，已跳过，不会补发。",
+        "skipped": "{device}：{received} 收到的一条短信读不出来，没有转发，请到手机上查看。",
     },
     "ja": {
         "title": "新着SMS", "sep": "：", "from": "差出人", "to": "宛先", "text": "SMS原文",
@@ -240,6 +244,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "（不明）", "truncated": "（省略）", "flood_title": "SMS転送",
         "flood": "{device}：未転送のSMSが受信トレイに一度に{count}件見つかりました。"
                  "これらは転送せずにスキップしました。",
+        "skipped": "{device}：{received} に受信したSMSを読み取れなかったため、転送していません。"
+                   "スマホで確認してください。",
     },
     "ko": {
         "title": "새 문자", "sep": ": ", "from": "보낸 사람", "to": "받은 번호", "text": "문자 원문",
@@ -247,6 +253,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "(알 수 없음)", "truncated": "(잘림)", "flood_title": "문자 전달",
         "flood": "{device}: 받은편지함에 전달되지 않은 문자 {count}건이 한꺼번에 나타났습니다. "
                  "건너뛰었으며 나중에 전달하지 않습니다.",
+        "skipped": "{device}: {received}에 받은 문자를 읽지 못해 전달하지 않았습니다. 휴대폰에서 확인하세요.",
     },
     "es": {
         "title": "Nuevo SMS", "sep": ": ", "from": "De", "to": "Para", "text": "SMS original",
@@ -254,6 +261,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "(desconocido)", "truncated": "(truncado)", "flood_title": "Reenvío de SMS",
         "flood": "{device}: aparecieron a la vez {count} mensajes sin reenviar en la bandeja de "
                  "entrada. Se omitieron; los mensajes atrasados no se reenvían.",
+        "skipped": "{device}: no se pudo leer un mensaje recibido el {received}, así que no se "
+                   "reenvió. Revísalo en el teléfono.",
     },
     "fr": {
         "title": "Nouveau SMS", "sep": " : ", "from": "De", "to": "À", "text": "SMS d'origine",
@@ -261,6 +270,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "(inconnu)", "truncated": "(tronqué)", "flood_title": "Transfert de SMS",
         "flood": "{device} : {count} messages non transférés sont apparus d'un coup dans la boîte "
                  "de réception. Ils ont été ignorés ; les anciens messages ne sont pas transférés.",
+        "skipped": "{device} : un message reçu le {received} n'a pas pu être lu, il n'a donc pas "
+                   "été transféré. Vérifiez-le sur le téléphone.",
     },
     "de": {
         "title": "Neue SMS", "sep": ": ", "from": "Von", "to": "An", "text": "Original-SMS",
@@ -269,6 +280,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "flood": "{device}: {count} nicht weitergeleitete Nachrichten sind auf einmal im "
                  "Posteingang erschienen. Sie wurden übersprungen; ältere Nachrichten werden "
                  "nicht nachträglich weitergeleitet.",
+        "skipped": "{device}: Eine am {received} empfangene Nachricht konnte nicht gelesen werden "
+                   "und wurde nicht weitergeleitet. Bitte auf dem Telefon nachsehen.",
     },
     "pt": {
         "title": "Novo SMS", "sep": ": ", "from": "De", "to": "Para", "text": "SMS original",
@@ -276,6 +289,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "unknown": "(desconhecido)", "truncated": "(truncado)", "flood_title": "Encaminhamento de SMS",
         "flood": "{device}: {count} mensagens não encaminhadas apareceram de uma só vez na caixa "
                  "de entrada. Foram ignoradas; mensagens antigas não são encaminhadas.",
+        "skipped": "{device}: não foi possível ler uma mensagem recebida em {received}, então ela "
+                   "não foi encaminhada. Confira no telefone.",
     },
 }
 
@@ -852,6 +867,15 @@ def format_flood(lang: str, serial: str, model: str, count: int) -> tuple[str, s
     return t["flood_title"], t["flood"].format(device=device, count=count)
 
 
+def format_skipped(lang: str, serial: str, model: str, received_ms: int,
+                   tz: dt.tzinfo | None = None) -> tuple[str, str]:
+    """A message that could never be read from the inbox: the owner looks on the phone."""
+    t = TEXTS.get(lang) or TEXTS["en"]
+    device = f"{model} ({serial})" if model else serial
+    received = format_stamp(received_ms / 1000, tz) if received_ms else t["unknown"]
+    return t["flood_title"], t["skipped"].format(device=device, received=received)
+
+
 # --- forwarder -------------------------------------------------------------------------
 
 class Forwarder:
@@ -1083,6 +1107,10 @@ class Forwarder:
                 # Never readable: the messages after it still go out.
                 self.row_fail.pop((serial, msg_id), None)
                 log(f"WARN inbox {serial}: message {msg_id} unreadable {fails} times in a row; skipped")
+                if not self.dry:
+                    lang = self.lang() or "en"
+                    ok, via = self.deliver(*format_skipped(lang, serial, ph.get("model", ""), date, self.zone()))
+                    self.note_delivery(ok, via, f"skipped notice {serial}")
             else:
                 self.row_fail.pop((serial, msg_id), None)
                 if r != GONE and not self.forward(serial, "inbox", str(msg_id), r["addr"], r["body"], date, r["sub"]):

@@ -215,8 +215,25 @@ impl SmsBook {
             fresh.sort_by_key(|m| (m.at_ms, m.id));
             fresh.drain(..fresh.len() - room);
         }
-        let mut ids: HashSet<u64> = self.messages.iter().map(|m| m.id).collect();
         let added = fresh.len();
+        // With messages here, the restored ones take the ids just below the
+        // oldest of them, in the order received: over the limit, pruning
+        // (oldest id first) drops restored messages before any received here,
+        // so a backup full of made-up texts cannot push real ones out later.
+        let oldest_here = self.messages.iter().map(|m| m.id).min();
+        if let Some(first) = oldest_here.filter(|&o| o > added as u64) {
+            fresh.sort_by_key(|m| (m.at_ms, m.id));
+            let base = first - added as u64;
+            for (i, mut m) in fresh.into_iter().enumerate() {
+                m.id = base + i as u64;
+                self.messages.push(m);
+            }
+            if added > 0 {
+                self.messages.sort_by_key(|m| m.id);
+            }
+            return added;
+        }
+        let mut ids: HashSet<u64> = self.messages.iter().map(|m| m.id).collect();
         for mut m in fresh {
             if m.id == 0 || m.id > now_ms || ids.contains(&m.id) {
                 m.id = self.last_id.saturating_add(1);
@@ -444,6 +461,8 @@ fn fold(s: &str) -> String {
 
 /// At most `max` characters of `s`, never cut inside a grapheme (a letter and
 /// its vowel signs or marks stay together); true when something was cut off.
+/// A single grapheme longer than `max` on its own (made up: one letter with
+/// thousands of marks) is cut by characters, so the text never comes out empty.
 fn cut_chars(s: &str, max: usize) -> (String, bool) {
     use unicode_segmentation::UnicodeSegmentation;
     let mut out = String::new();
@@ -451,6 +470,9 @@ fn cut_chars(s: &str, max: usize) -> (String, bool) {
     for g in s.graphemes(true) {
         let len = g.chars().count();
         if n + len > max {
+            if len > max {
+                out.extend(g.chars().take(max - n));
+            }
             return (out, true);
         }
         out.push_str(g);
