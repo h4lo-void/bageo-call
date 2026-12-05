@@ -99,10 +99,13 @@ const _: () = assert!(PUBLIC_KEYS.len() <= 2, "at most two update keys");
 const REVOKED_KEYS: &[PublicKey] = &[];
 /// The two offline backup keys: both together sign the key list that revokes
 /// a leaked key and names its replacement ([signing::KEY_LIST_SIGNERS]),
-/// never an index. Empty until the owner makes them on an offline computer:
-/// until then no key list is asked for or used, and a release build stops
+/// never an index. Each is kept on its own hardware token, held apart. Without
+/// them no key list is asked for or used, and a release build stops
 /// ([RELEASE_BUILD]).
-const BACKUP_KEYS: &[PublicKey] = &[];
+const BACKUP_KEYS: &[PublicKey] = &[
+    signing::public_key("60a64b76c9751e4e844da10338427d391e6b5429f6151ca5b5f83a483a7dff7d"),
+    signing::public_key("60af6a683b44195b2b4387ca4c0954174a897c1ea17bd8534884335258e02dab"),
+];
 const _: () = assert!(BACKUP_KEYS.len() <= 2, "at most two backup keys");
 /// A build to publish: `BAGEO_RELEASE_BUILD=1` at build time, as the release
 /// workflow sets on a tag and the Docker workflow when it pushes an image.
