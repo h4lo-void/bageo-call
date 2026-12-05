@@ -67,7 +67,7 @@ object PhoneLinkAuth {
         /** Do not connect at all (standalone without its key yet). */
         object Refuse : Plan()
 
-        /** No key known: connect as before, unverified. */
+        /** No key known: connect unverified, only where [connectPlan] lets it; see [trusted]. */
         object Legacy : Plan()
 
         /** Run the check; Bageo must prove itself. */
@@ -77,7 +77,7 @@ object PhoneLinkAuth {
     /**
      * Standalone: always the check with the in-app key, and no connection while there is
      * none. Bridge flavor: once a key was received, the check on every connection (until
-     * the owner forgets the pairing); before that, as before.
+     * the owner forgets the pairing); before that, [Plan.Legacy] ([connectPlan], [trusted]).
      */
     fun plan(standalone: Boolean, bridgeKey: String?, storedKey: String?): Plan {
         val key = if (standalone) normalizeKey(bridgeKey) else normalizeKey(storedKey)
@@ -94,6 +94,32 @@ object PhoneLinkAuth {
      */
     fun verified(checkedOk: Boolean, url: String): Boolean =
         checkedOk || TlsPinning.extractPin(url) != null
+
+    /** `wss://`: pinned to a certificate from a checked Bageo, or checked by the system's CAs and host name. */
+    fun isWss(url: String): Boolean = url.trim().startsWith("wss://", ignoreCase = true)
+
+    /**
+     * A connection the phone works with (commands, call events, call audio): Bageo proved
+     * itself ([verified]), or it is `wss://`. Any other one (the USB default address before
+     * the key came) only says who the phone is, so Bageo hands the key over USB.
+     */
+    fun trusted(checkedOk: Boolean, url: String): Boolean = verified(checkedOk, url) || isWss(url)
+
+    /**
+     * Without a link key (bridge flavor, [Plan.Legacy]) the phone connects only to a
+     * `wss://` address or to the USB default address [usbUrl] (there only so Bageo hands
+     * the key over USB). A plain `ws://` address typed by hand is not used without the
+     * key: pairing by IP address gives it.
+     */
+    fun connectPlan(plan: Plan, url: String, usbUrl: String): Plan =
+        if (plan === Plan.Legacy && !isWss(url) && url.trim() != usbUrl) Plan.Refuse else plan
+
+    /** Messages on the in-call connection that make the phone dial. */
+    private val MEDIA_COMMANDS = setOf("place_call", "add_call")
+
+    /** May the in-call connection pass a message of [type] on? Dialing only on a [trusted] one. */
+    fun mediaMessageAllowed(type: String, trusted: Boolean): Boolean =
+        type !in MEDIA_COMMANDS || trusted
 
     /**
      * A host on the local network: a private or link-local IP address written out, or a
@@ -160,14 +186,18 @@ object PhoneLinkAuth {
 
     /**
      * The address for the in-call connection: [active] (where the control one got through),
-     * unless the phone has no link key ([hasKey]) and [active] may not go unchecked
-     * ([uncheckedAllowed]); then the first pinned one of [candidates].
+     * unless the phone has no link key ([hasKey]) and [active] is not a `wss://` address
+     * that may go unchecked ([uncheckedAllowed]); then the first pinned one of [candidates].
      */
     fun mediaUrl(active: String, candidates: List<String>, hasKey: Boolean): String =
-        if (hasKey || uncheckedAllowed(active, candidates)) active
+        if (hasKey || (isWss(active) && uncheckedAllowed(active, candidates))) active
         else candidates.firstOrNull { isPinned(it) } ?: active
 
-    /** The plan for the in-call connection to [url]: unchecked only where [uncheckedAllowed] lets it. */
+    /**
+     * The plan for the in-call connection to [url]: without the link key only to a `wss://`
+     * address [uncheckedAllowed] lets through. Never plain and unchecked: no call details or
+     * call audio to an address nothing vouches for.
+     */
     fun mediaPlan(plan: Plan, url: String, candidates: List<String>): Plan =
-        if (plan === Plan.Legacy && !uncheckedAllowed(url, candidates)) Plan.Refuse else plan
+        if (plan === Plan.Legacy && (!isWss(url) || !uncheckedAllowed(url, candidates))) Plan.Refuse else plan
 }

@@ -49,8 +49,10 @@ jobs:
           - { os: ubuntu-22.04, name: linux-x64, exe: agent, bin_dir: target/release, status_dir: desktop/target/release }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # A fixed Rust version, so a release build does not depend on what "stable" is that day.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: "1.100.1"
           targets: ${{ matrix.target }}
       # No build cache: a release is built from scratch. (A cache saved by CI
       # on a newer Ubuntu image does not link on ubuntu-22.04.)
@@ -119,9 +121,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          # A fixed Inno Setup version: the build machine's own copy when it is that
+          # version, otherwise that version from Chocolatey (its package checks the
+          # installer's checksum).
+          $innoVersion = '6.7.1'
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $have = if (Test-Path $iscc) { "$((Get-Item $iscc).VersionInfo.ProductVersion)".Trim() } else { '' }
+          if ($have -ne $innoVersion -and -not $have.StartsWith("$innoVersion.")) {
+            choco install innosetup --version $innoVersion --allow-downgrade -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup $innoVersion could not be installed: $LASTEXITCODE" }
+          }
           if (-not (Test-Path $iscc)) { throw 'Inno Setup is not installed' }
+          Write-Host "Inno Setup: $((Get-Item $iscc).VersionInfo.ProductVersion)"
           # Chinese installer texts are not part of Inno Setup itself.
           $lang = Join-Path (Split-Path $iscc) 'Languages'
           foreach ($n in 'ChineseTraditional', 'ChineseSimplified') {
@@ -144,6 +155,10 @@ jobs:
   android:
     name: phone module
     runs-on: ubuntu-latest
+    # The signing key lives in the "release" environment, which only tags and main
+    # may use. A run by hand on another branch uses no environment and gets no key
+    # (the module is then signed with a throw-away debug key, as without the secrets).
+    environment: ${{ (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && 'release' || '' }}
     permissions:
       contents: read
     steps:
@@ -154,6 +169,7 @@ jobs:
           java-version: "17"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: "1.100.1"
           targets: aarch64-linux-android
       # Sign with the project's own key when the repository has one, so an
       # update installs over the previous release. Without the secrets the APK

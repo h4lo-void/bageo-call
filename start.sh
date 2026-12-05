@@ -96,10 +96,12 @@ case "$usb" in 0|false|off|no) usb_off=1 ;; *) usb_off=0 ;; esac
 if [ "$usb_off" -eq 0 ] && [ -z "${ADB_BIN:-}" ]; then
   if [ ! -x "$root/platform-tools/adb" ] && ! command -v adb >/dev/null 2>&1; then
     say "adb (Android platform-tools) was not found. It is needed to reach a phone over USB."
+    # A fixed platform-tools release, checked against its SHA-256 before it is unpacked.
+    pt_version=37.0.3
     case "$(uname -s)" in
-      Darwin) pt=darwin ;;
-      Linux) pt=linux ;;
-      *) pt="" ;;
+      Darwin) pt=darwin; pt_sha256=df21339b9371fef9b19264404338dc686f59a88a1dce634b963da344909001d6 ;;
+      Linux) pt=linux; pt_sha256=214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1 ;;
+      *) pt=""; pt_sha256="" ;;
     esac
     answer=y
     if [ "$yes" -eq 0 ] && [ -t 0 ]; then
@@ -114,11 +116,23 @@ if [ "$usb_off" -eq 0 ] && [ -z "${ADB_BIN:-}" ]; then
           say "unzip is not installed; install adb with your package manager instead (brew install android-platform-tools / apt install adb)."
         else
           tmp=$(mktemp -d)
-          say "downloading platform-tools..."
+          pt_url="https://dl.google.com/android/repository/platform-tools_r$pt_version-$pt.zip"
+          say "downloading platform-tools $pt_version..."
           if command -v curl >/dev/null 2>&1; then
-            curl -fsSL -o "$tmp/pt.zip" "https://dl.google.com/android/repository/platform-tools-latest-$pt.zip"
+            curl -fsSL -o "$tmp/pt.zip" "$pt_url"
           else
-            wget -q -O "$tmp/pt.zip" "https://dl.google.com/android/repository/platform-tools-latest-$pt.zip"
+            wget -q -O "$tmp/pt.zip" "$pt_url"
+          fi
+          if command -v sha256sum >/dev/null 2>&1; then
+            got=$(sha256sum "$tmp/pt.zip" | awk '{print $1}')
+          else
+            got=$(shasum -a 256 "$tmp/pt.zip" | awk '{print $1}')
+          fi
+          if [ "$got" != "$pt_sha256" ]; then
+            rm -rf "$tmp"
+            say "the platform-tools download does not match its expected checksum; nothing was installed."
+            say "install adb with your package manager instead (brew install android-platform-tools / apt install adb)."
+            exit 1
           fi
           unzip -q -o "$tmp/pt.zip" -d "$root"
           rm -rf "$tmp"
