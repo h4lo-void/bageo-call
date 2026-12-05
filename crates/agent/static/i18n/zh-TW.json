@@ -1455,7 +1455,7 @@
     "sl_second1": "副語言 1",
     "sl_second2": "副語言 2",
     "sl_second_none": "不用",
-    "ippair_new_app": "手機要裝最新版 Bageo App 才能配對。",
+    "ippair_new_app": "配對前請先把手機 App 更新到最新版。",
     "ph_link_unchecked": "連線未經驗證：請更新這支手機的 Bageo App",
     "err_mcp_token_too_short": "Token 至少要 24 個字。",
     "mcp_tok_short": "這組 Token 太短，容易被猜到。請換成至少 24 個字的。",
@@ -1498,6 +1498,7 @@
     "bk_auto_title": "自動備份要存哪些項目？",
     "bk_auto_ok": "儲存",
     "bk_run_title": "這次要備份哪些項目？",
-    "bk_run_ok": "備份"
+    "bk_run_ok": "備份",
+    "ippair_old_app": "這支手機的 App 太舊，請先更新 App 再配對。"
   }
 }

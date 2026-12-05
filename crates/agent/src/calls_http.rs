@@ -3446,6 +3446,26 @@ fn phone_pairing_code_with(
     .into_response()
 }
 
+/// `GET /api/phone-pairing/code`: whether the code shown is still in use, and
+/// whether an app too old to pair tried with it in use (the console then asks
+/// the owner to update the app): `{ok, active, old_app}`. The code is not returned.
+async fn phone_pairing_status(State(state): State<CallsState>, headers: HeaderMap, Query(query): Query<TokenQuery>) -> Response {
+    phone_pairing_status_with(&state.settings, &headers, &query, crate::phone_wifi::codes())
+}
+
+fn phone_pairing_status_with(
+    settings: &Settings,
+    headers: &HeaderMap,
+    query: &TokenQuery,
+    codes: &crate::phone_wifi::PairCodes,
+) -> Response {
+    if !token_ok(settings, headers, query) {
+        return unauthorized();
+    }
+    let (active, old_app) = codes.status(std::time::Instant::now());
+    Json(json!({"ok": true, "active": active, "old_app": old_app})).into_response()
+}
+
 /// `DELETE /api/devices/{serial}`: forget an offline phone from `PhoneDevices`,
 /// `notify` labels, `phone_sims.json`, and `settings.json` (`device_labels`),
 /// keeping past call records intact. Connected or busy phones are refused.
@@ -6914,7 +6934,17 @@ pub(crate) mod tests {
         assert_eq!(code.len(), 6);
         assert_eq!(body["expires_in"], 600);
         assert!(body["lan_ips"].is_array());
+        let status = |query: &TokenQuery| phone_pairing_status_with(&locked, &HeaderMap::new(), query, &codes);
+        assert_eq!(status(&none).status().as_u16(), 401, "the code's state needs the password too");
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(status(&right).into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!((body["active"].as_bool(), body["old_app"].as_bool()), (Some(true), Some(false)));
+        assert!(body.get("code").is_none(), "the code is not given again");
+        codes.note_old_app(std::time::Instant::now());
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(status(&right).into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["old_app"], true, "an old app tried: the console says to update it");
         assert_eq!(codes.claim(&code, std::time::Instant::now()), Ok(()), "the code it showed works");
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(status(&right).into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["active"], false, "used");
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -6981,7 +7011,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/devices/{serial}/audio-heard", post(device_audio_heard))
         .route("/api/devices/{serial}/sim-number", axum::routing::put(device_sim_number))
         .route("/api/phone-pairing/renew", post(phone_pairing_renew))
-        .route("/api/phone-pairing/code", post(phone_pairing_code))
+        .route("/api/phone-pairing/code", post(phone_pairing_code).get(phone_pairing_status))
         .route("/api/tasks", get(tasks_list))
         .route("/api/tasks/{id}/confirm", post(tasks_confirm))
         .route("/api/tasks/{id}/ignore", post(tasks_ignore))

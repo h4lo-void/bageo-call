@@ -11,4 +11,8 @@
 -dontwarn kotlin.**
 -dontwarn org.java_websocket.**
 -dontwarn de.robv.android.xposed.**
+# BouncyCastle: only its curve arithmetic is used; parts the app never reaches
+# refer to desktop Java classes.
+-dontwarn org.bouncycastle.**
+-dontwarn javax.naming.**
 -keepattributes *Annotation*,InnerClasses,Signature,EnclosingMethod

@@ -95,6 +95,18 @@ object PhoneLinkAuth {
     fun verified(checkedOk: Boolean, url: String): Boolean =
         checkedOk || TlsPinning.extractPin(url) != null
 
+    /** `wss://`: pinned to a certificate from a checked Bageo, or checked by the system's CAs and host name. */
+    fun isWss(url: String): Boolean = url.trim().startsWith("wss://", ignoreCase = true)
+
+    /**
+     * Without a link key (bridge flavor, [Plan.Legacy]) the phone connects only to a
+     * `wss://` address or to the USB default address [usbUrl] (there only so Bageo hands
+     * the key over USB). A plain `ws://` address typed by hand is not used without the
+     * key: pairing by IP address gives it.
+     */
+    fun connectPlan(plan: Plan, url: String, usbUrl: String): Plan =
+        if (plan === Plan.Legacy && !isWss(url) && url.trim() != usbUrl) Plan.Refuse else plan
+
     /**
      * A host on the local network: a private or link-local IP address written out, or a
      * `.local` name. No name is looked up.

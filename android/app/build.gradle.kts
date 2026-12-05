@@ -108,5 +108,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.java-websocket:Java-WebSocket:1.5.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Pairing by code (pairv2/Spake2.kt): P-256 arithmetic from the lightweight API only;
+    // no security provider is registered. Exact version, no ranges.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     testImplementation("junit:junit:4.13.2")
 }

@@ -1455,7 +1455,7 @@
     "sl_second1": "Second language 1",
     "sl_second2": "Second language 2",
     "sl_second_none": "None",
-    "ippair_new_app": "The phone needs the latest Bageo app to pair.",
+    "ippair_new_app": "Before pairing, update the Bageo app on the phone to the latest version.",
     "ph_link_unchecked": "Connection not verified: update the Bageo app on this phone",
     "err_mcp_token_too_short": "The token needs at least 24 characters.",
     "mcp_tok_short": "This token is short and easy to guess. Replace it with one of at least 24 characters.",
@@ -1498,6 +1498,7 @@
     "bk_auto_title": "What should automatic backups save?",
     "bk_auto_ok": "Save",
     "bk_run_title": "What do you want to back up this time?",
-    "bk_run_ok": "Back up"
+    "bk_run_ok": "Back up",
+    "ippair_old_app": "The Bageo app on this phone is too old. Update the app first, then pair."
   }
 }

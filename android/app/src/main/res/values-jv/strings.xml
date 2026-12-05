@@ -35,7 +35,7 @@
     <string name="confirm_normal_body">Telpon bakal muni lan sampeyan njawab dhéwé. AI ora bakal njawab telpon manèh ing kéné.</string>
     <string name="confirm_normal_title">Enggo minangka telpon biasa?</string>
     <string name="connection_hint_usb">USB (baku, disaranaké): tetep ws://127.0.0.1:8765. Program komputer nerusaké port iki liwat kabel USB nganggo adb reverse.</string>
-    <string name="connection_hint_wifi">Wi-Fi: lebokaké alamat saka komputer, contoné ws://192.0.2.10:8787/ws?token=… Telpon lan komputer kudu ing jaringan sing padha.</string>
+    <string name="connection_hint_wifi">Wi-Fi: tutul “Sambung nganggo alamat IP” lan lebokaké alamat Bageo lan kode pasang saka konsol web. Telpon lan komputer kudu ing jaringan sing padha.</string>
     <string name="fit_adjusted">Swara telpon wis disetel kanthi otomatis</string>
     <string name="fit_noted">Wis dicathet: swara telpon ing telpon iki ana masalah</string>
     <string name="fit_problem">Swara telpon ana masalah lan kabeh setelan wis dicoba. Delengen “Panggunaan pisanan ing telpon anyar” ing pandhuan.</string>
@@ -61,6 +61,7 @@
     <string name="ip_err_code_format">Kode pasang cacahé 6 angka.</string>
     <string name="ip_err_unreachable">Alamat iki ora bisa dihubungi. Priksa telpon lan Bageo ing jaringan sing padha.</string>
     <string name="ip_err_wifi_off">Uripaké dhisik “Telpon uga bisa nyambung liwat Wi-Fi” ing konsol web.</string>
+    <string name="ip_err_old_host">Anyari dhisik Bageo ing komputer.</string>
     <string name="mode_err_busy">Owahan sadurungé durung rampung.</string>
     <string name="mode_err_dialer">Gagal ngganti aplikasi telpon baku.</string>
     <string name="mode_err_dnd">Gagal ngganti Aja Ngganggu.</string>
@@ -142,6 +143,7 @@
     <string name="steps_header">Langkah setèlan (%1$d saka %2$d rampung)</string>
     <string name="test_details">Rincian</string>
     <string name="test_fail_auth">ditolak: Token ing alamat ora ana utawa salah</string>
+    <string name="test_fail_plain_no_key">telpon iki durung dipasangaké, mula ora bakal nganggo alamat ws:// sing ora dienkripsi. Tutul “Sambung nganggo alamat IP” utawa colokaké telpon menyang komputer nganggo USB sapisan</string>
     <string name="test_fail_host">alamat iki ora ketemu</string>
     <string name="test_fail_network">alamat iki ora bisa dihubungi. Apa telpon lan komputer ing jaringan sing padha?</string>
     <string name="test_fail_other">gagal nyambung</string>

@@ -14,12 +14,12 @@
 //! - **USB-paired phones** receive `wss://<ip>:<port>/ws?token=<key>&pin=<sha256>`
 //!   over the loopback `adb reverse` link and verify the server leaf certificate's
 //!   SHA-256 digest before sending the token or call audio.
-//! - **IP-paired phones** connect over `https://` to `/api/phone-pairing/claim`,
-//!   bind their 6-digit pairing code to the observed TLS leaf certificate digest
-//!   via `HMAC-SHA256(code, "bageo-claim-req-v1:<cnonce>:<cert_sha256>")` (so the
-//!   code is never sent in cleartext and cannot be replayed by an active MITM on
-//!   a different certificate), verify the server's `proof` MAC, and pin all
-//!   subsequent `wss://` control and PCM audio connections to `<cert_sha256>`.
+//! - **IP-paired phones** connect over `https://` to `/api/phone-pairing/v2/…`
+//!   and prove their 6-digit pairing code with SPAKE2 (`pair_v2.rs`), whose
+//!   transcript holds the TLS leaf certificate digest they saw: nothing sent
+//!   lets anyone test codes offline, and a phone that saw another certificate
+//!   is refused. They pin all subsequent `wss://` control and PCM audio
+//!   connections to `<cert_sha256>`.
 //! - **Plain connections**: [`serve_dual`] peeks at the first byte of each
 //!   accepted TCP stream (`0x16` = TLS handshake record), so the main port
 //!   serves browsers over `http://` and phones over `wss://` on one port.
@@ -40,7 +40,6 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::extract::ConnectInfo;
 use axum::Router;
-use hmac::{Hmac, Mac};
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
 use ring::rand::SystemRandom;
@@ -202,47 +201,6 @@ fn hex_encode(bytes: &[u8]) -> String {
         out.push(HEX[(b & 0x0f) as usize] as char);
     }
     out
-}
-
-fn hmac_sha256_hex(key: &str, msg: &str) -> String {
-    type HmacSha256 = Hmac<Sha256>;
-    let mut mac = HmacSha256::new_from_slice(key.as_bytes()).expect("HMAC accepts any key length");
-    mac.update(msg.as_bytes());
-    hex_encode(&mac.finalize().into_bytes())
-}
-
-/// Constant-time ASCII comparison for hex MACs and digests.
-pub fn same_hex(a: &str, b: &str) -> bool {
-    let (a, b) = (a.trim().as_bytes(), b.trim().as_bytes());
-    a.len() == b.len()
-        && !a.is_empty()
-        && a.iter()
-            .zip(b.iter())
-            .fold(0u8, |acc, (&x, &y)| acc | (x.to_ascii_lowercase() ^ y.to_ascii_lowercase()))
-            == 0
-}
-
-/// Client -> server channel-bound pairing MAC:
-/// `HMAC-SHA256(code, "bageo-claim-req-v1:<cnonce>:<cert_pin_sha256>")`.
-pub fn claim_request_mac(code: &str, cnonce: &str, cert_pin_sha256: &str) -> String {
-    hmac_sha256_hex(
-        code.trim(),
-        &format!("bageo-claim-req-v1:{}:{}", cnonce.trim(), cert_pin_sha256.trim().to_ascii_lowercase()),
-    )
-}
-
-/// Server -> client channel-bound pairing proof:
-/// `HMAC-SHA256(code, "bageo-claim-ack-v1:<cnonce>:<cert_pin_sha256>:<token>")`.
-pub fn claim_response_proof(code: &str, cnonce: &str, cert_pin_sha256: &str, token: &str) -> String {
-    hmac_sha256_hex(
-        code.trim(),
-        &format!(
-            "bageo-claim-ack-v1:{}:{}:{}",
-            cnonce.trim(),
-            cert_pin_sha256.trim().to_ascii_lowercase(),
-            token.trim()
-        ),
-    )
 }
 
 /// Serve `app` on `listener`, transparently accepting both TLS (`wss://` / `https://`)
@@ -555,8 +513,13 @@ mod tests {
         }
     }
 
+    /// Case-blind comparison of two hex digests.
+    fn same_hex(a: &str, b: &str) -> bool {
+        !a.is_empty() && a.eq_ignore_ascii_case(b)
+    }
+
     #[test]
-    fn cert_persists_across_restarts_and_claim_mac_binds_to_pin() {
+    fn cert_persists_across_restarts() {
         let dir = std::env::temp_dir().join(format!("bageo-wifi-tls-{}", uuid::Uuid::new_v4()));
         let first = WifiTls::open(&dir).expect("generate WifiTls");
         assert_eq!(first.pin_sha256().len(), 64);
@@ -564,13 +527,6 @@ mod tests {
 
         let second = WifiTls::open(&dir).expect("reload WifiTls");
         assert_eq!(first.pin_sha256(), second.pin_sha256(), "pin survives restart");
-
-        let mac_real = claim_request_mac("654321", "nonce123", first.pin_sha256());
-        let mac_mitm = claim_request_mac("654321", "nonce123", &"0".repeat(64));
-        assert_ne!(mac_real, mac_mitm, "active MITM cert produces a different MAC");
-        let proof = claim_response_proof("654321", "nonce123", first.pin_sha256(), "tok_abc");
-        assert!(same_hex(&proof, &claim_response_proof("654321", "nonce123", &first.pin_sha256().to_uppercase(), "tok_abc")));
-        assert!(!same_hex(&proof, &claim_response_proof("000000", "nonce123", first.pin_sha256(), "tok_abc")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

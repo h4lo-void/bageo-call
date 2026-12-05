@@ -138,4 +138,20 @@ class PhoneLinkAuthTest {
         assertFalse(PhoneLinkAuth.verified(false, "ws://127.0.0.1:8765"))
         assertTrue(PhoneLinkAuth.verified(false, "wss://192.168.1.20:8788/ws?token=k&pin=$pin"))
     }
+
+    /** "Test connection" counts only an address the app would use ([PhoneLinkAuth.connectPlan]). */
+    @Test
+    fun the_connection_test_follows_the_connect_plan() {
+        val usb = "ws://127.0.0.1:8765"
+        val noKey = PhoneLinkAuth.plan(standalone = false, bridgeKey = null, storedKey = null)
+        assertTrue(noKey === PhoneLinkAuth.Plan.Legacy)
+        val typed = "ws://192.168.1.20:8787/ws?token=secret"
+        assertTrue("plain, typed, no key", PhoneLinkAuth.connectPlan(noKey, typed, usb) === PhoneLinkAuth.Plan.Refuse)
+        assertTrue("the USB address", PhoneLinkAuth.connectPlan(noKey, usb, usb) === PhoneLinkAuth.Plan.Legacy)
+        assertTrue("wss://", PhoneLinkAuth.connectPlan(noKey, "WSS://192.168.1.20:8788/ws", usb) === PhoneLinkAuth.Plan.Legacy)
+        val withKey = PhoneLinkAuth.plan(standalone = false, bridgeKey = null, storedKey = key)
+        assertTrue("with the key it is checked", PhoneLinkAuth.connectPlan(withKey, typed, usb) === withKey)
+        assertTrue(PhoneLinkAuth.isWss(" wss://x/ws"))
+        assertFalse(PhoneLinkAuth.isWss("ws://x/ws"))
+    }
 }

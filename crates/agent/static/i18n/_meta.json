@@ -7754,7 +7754,12 @@
     "placeholders": []
   },
   "ippair_new_app": {
-    "where": "a help line under the pairing code in the console. English: The phone needs the latest Bageo app to pair.",
+    "where": "a help line under the pairing code in the console, read before the owner types the code in the phone app. English: Before pairing, update the Bageo app on the phone to the latest version.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ippair_old_app": {
+    "where": "a warning under the pairing code in the console, shown when a phone with an app too old for this pairing tried to pair while the code was in use. English: The Bageo app on this phone is too old. Update the app first, then pair.",
     "who": "the owner",
     "placeholders": []
   },

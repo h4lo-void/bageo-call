@@ -35,7 +35,7 @@
     <string name="confirm_normal_body">Simu zitaita na utazipokea mwenyewe. AI haitajibu tena simu kwenye simu hii.</string>
     <string name="confirm_normal_title">Tumia kama simu ya kawaida?</string>
     <string name="connection_hint_usb">USB (chaguomsingi, inapendekezwa): acha ws://127.0.0.1:8765. Programu ya kompyuta huelekeza mlango huu kupitia kebo ya USB kwa adb reverse kiotomatiki.</string>
-    <string name="connection_hint_wifi">Wi-Fi: weka anwani inayoonyeshwa na kompyuta, mfano ws://192.0.2.10:8787/ws?token=… Simu na kompyuta lazima ziwe kwenye mtandao mmoja.</string>
+    <string name="connection_hint_wifi">Wi-Fi: gusa “Unganisha kwa anwani ya IP” kisha weka anwani ya Bageo na msimbo wa kuoanisha kutoka dashibodi ya wavuti. Simu na kompyuta lazima ziwe kwenye mtandao mmoja.</string>
     <string name="fit_adjusted">Sauti ya simu imerekebishwa kiotomatiki</string>
     <string name="fit_noted">Imebainishwa: simu hii ina tatizo la sauti ya simu</string>
     <string name="fit_problem">Sauti ya simu ina tatizo na mipangilio yote imejaribiwa. Tazama “Matumizi ya kwanza kwenye simu mpya” kwenye mwongozo.</string>
@@ -61,6 +61,7 @@
     <string name="ip_err_code_format">Msimbo wa kuoanisha una tarakimu 6.</string>
     <string name="ip_err_unreachable">Haiwezi kufikia anwani hii. Hakikisha simu na Bageo ziko kwenye mtandao mmoja.</string>
     <string name="ip_err_wifi_off">Kwenye dashibodi ya wavuti, washa kwanza “Simu zinaweza pia kuunganishwa kwa Wi-Fi”.</string>
+    <string name="ip_err_old_host">Sasisha kwanza Bageo kwenye kompyuta.</string>
     <string name="mode_err_busy">Ubadilishaji uliopita haujakamilika bado.</string>
     <string name="mode_err_dialer">Programu chaguomsingi ya simu haikuweza kubadilishwa.</string>
     <string name="mode_err_dnd">Hali ya Usinisumbue haikuweza kubadilishwa.</string>
@@ -142,6 +143,7 @@
     <string name="steps_header">Hatua za usanidi (%1$d kati ya %2$d tayari)</string>
     <string name="test_details">Maelezo</string>
     <string name="test_fail_auth">imekataliwa: Token kwenye anwani haipo au si sahihi</string>
+    <string name="test_fail_plain_no_key">simu hii bado haijaoanishwa, kwa hivyo haitatumia anwani ya ws:// isiyosimbwa. Gusa “Unganisha kwa anwani ya IP” au chomeka simu kwenye kompyuta kwa USB mara moja</string>
     <string name="test_fail_host">anwani hii haikupatikana</string>
     <string name="test_fail_network">anwani hii haifikiwi. Je, simu na kompyuta ziko kwenye mtandao mmoja?</string>
     <string name="test_fail_other">haikuweza kuunganisha</string>

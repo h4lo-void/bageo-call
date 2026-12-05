@@ -1455,7 +1455,7 @@
     "sl_second1": "Langue secondaire 1",
     "sl_second2": "Langue secondaire 2",
     "sl_second_none": "Aucune",
-    "ippair_new_app": "Le téléphone doit avoir la dernière version de l'appli Bageo pour s'appairer.",
+    "ippair_new_app": "Avant l’association, mettez à jour l’appli Bageo du téléphone vers la dernière version.",
     "ph_link_unchecked": "Connexion non vérifiée : mettez à jour l'appli Bageo de ce téléphone",
     "err_mcp_token_too_short": "Le token doit contenir au moins 24 caractères.",
     "mcp_tok_short": "Ce token est court et facile à deviner. Remplacez-le par un token d'au moins 24 caractères.",
@@ -1498,6 +1498,7 @@
     "bk_auto_title": "Que voulez-vous mettre dans la sauvegarde automatique ?",
     "bk_auto_ok": "Enregistrer",
     "bk_run_title": "Que voulez-vous sauvegarder cette fois ?",
-    "bk_run_ok": "Sauvegarder"
+    "bk_run_ok": "Sauvegarder",
+    "ippair_old_app": "L’appli Bageo de ce téléphone est trop ancienne. Mettez-la à jour, puis associez-le."
   }
 }

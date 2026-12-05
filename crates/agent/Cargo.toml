@@ -51,6 +51,8 @@ hyper-util.workspace = true
 tower-service.workspace = true
 hmac.workspace = true
 sha2.workspace = true
+# Pairing a phone by code (pair_v2.rs): SPAKE2 (RFC 9382) on P-256, curve arithmetic only.
+p256 = { version = "0.13.2", default-features = false, features = ["arithmetic"] }
 base64.workspace = true
 flate2.workspace = true
 # Contacts import: CSV files saved in Big5, GBK, Shift_JIS … (Excel's local encodings).

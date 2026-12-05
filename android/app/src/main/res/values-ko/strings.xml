@@ -92,6 +92,7 @@
     <string name="ip_err_code">페어링 코드가 틀렸거나 만료되었습니다. 웹 콘솔에서 다시 받으세요.</string>
     <string name="ip_err_busy">잘못 입력한 횟수가 너무 많습니다. 1분 후에 다시 시도하세요.</string>
     <string name="ip_err_wifi_off">먼저 웹 콘솔에서 \'휴대폰을 Wi-Fi로도 연결\'을 켜세요.</string>
+    <string name="ip_err_old_host">먼저 컴퓨터의 Bageo를 업데이트하세요.</string>
     <string name="btn_allow">허용</string>
     <string name="btn_set">설정</string>
     <string name="btn_open_settings">설정 열기</string>
@@ -134,7 +135,7 @@
     <string name="section_connection">연결</string>
     <string name="agent_url_label">에이전트 주소</string>
     <string name="connection_hint_usb">USB(기본값, 권장): ws://127.0.0.1:8765를 그대로 두세요. PC 프로그램이 adb reverse로 이 포트를 USB 케이블을 통해 자동으로 전달합니다.</string>
-    <string name="connection_hint_wifi">Wi-Fi: PC 프로그램에 표시된 주소를 입력하세요(예: ws://192.0.2.10:8787/ws?token=…). 휴대전화와 PC가 같은 네트워크에 있어야 합니다.</string>
+    <string name="connection_hint_wifi">Wi-Fi: \'IP 주소로 연결\'을 누르고 Bageo 주소와 웹 콘솔의 페어링 코드를 입력하세요. 휴대전화와 PC가 같은 네트워크에 있어야 합니다.</string>
     <string name="btn_save">저장</string>
     <string name="btn_reset_usb">USB 기본값으로 재설정</string>
     <string name="btn_test">연결 테스트</string>
@@ -150,6 +151,7 @@
     <string name="test_fail_host">이 주소를 찾을 수 없습니다</string>
     <string name="test_fail_network">이 주소에 연결할 수 없습니다. 휴대전화과 컴퓨터가 같은 네트워크에 있나요?</string>
     <string name="test_fail_auth">거부됨: 주소의 토큰이 없거나 틀렸습니다</string>
+    <string name="test_fail_plain_no_key">이 휴대폰은 아직 페어링되지 않아 암호화되지 않은 ws:// 주소를 사용하지 않습니다. \'IP 주소로 연결\'을 누르거나 휴대폰을 USB로 컴퓨터에 한 번 연결하세요</string>
     <string name="test_fail_tls">보안 연결(wss)에 실패했습니다</string>
     <string name="test_fail_rejected">응답은 있지만 Bageo가 아니거나 연결을 거부했습니다</string>
     <string name="test_fail_other">연결할 수 없습니다</string>

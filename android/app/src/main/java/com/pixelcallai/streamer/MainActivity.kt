@@ -717,6 +717,7 @@ class MainActivity : Activity() {
                                     IpPairing.Failure.BAD_CODE -> R.string.ip_err_code
                                     IpPairing.Failure.TOO_MANY -> R.string.ip_err_busy
                                     IpPairing.Failure.WIFI_OFF -> R.string.ip_err_wifi_off
+                                    IpPairing.Failure.OLD_HOST -> R.string.ip_err_old_host
                                 },
                                 CheckState.MISSING,
                             )
@@ -758,6 +759,19 @@ class MainActivity : Activity() {
         }
         if (!Prefs.isValidAgentUrl(url)) {
             showTestResult(getString(R.string.msg_url_invalid), CheckState.MISSING, null)
+            return
+        }
+        // The app would not use this address (a plain one typed by hand, no link key yet):
+        // reaching it is no success.
+        val base = EmbeddedAgent.linkPlan(Prefs.linkKey(this))
+        if (base === PhoneLinkAuth.Plan.Legacy &&
+            PhoneLinkAuth.connectPlan(base, url, BuildConfig.BRIDGE_WS_URL) === PhoneLinkAuth.Plan.Refuse
+        ) {
+            showTestResult(
+                getString(R.string.test_failed, getString(R.string.test_fail_plain_no_key)),
+                CheckState.MISSING,
+                null,
+            )
             return
         }
         val sequence = ++testSequence
