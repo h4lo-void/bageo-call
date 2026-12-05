@@ -1455,7 +1455,7 @@
     "sl_second1": "Idioma secundário 1",
     "sl_second2": "Idioma secundário 2",
     "sl_second_none": "Nenhum",
-    "ippair_new_app": "Antes de parear, atualize o app Bageo do celular para a versão mais recente.",
+    "ippair_new_app": "O celular precisa do app Bageo 2.5.2 ou mais recente. Se um app mais antigo digitar este código, alguém na mesma rede pode obtê-lo.",
     "ph_link_unchecked": "Conexão não verificada: atualize o app Bageo deste telefone",
     "err_mcp_token_too_short": "O token deve ter pelo menos 24 caracteres.",
     "mcp_tok_short": "Este token é curto e fácil de adivinhar. Troque-o por um com pelo menos 24 caracteres.",

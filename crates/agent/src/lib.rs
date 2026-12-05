@@ -2359,7 +2359,7 @@ fn pairing_finish_answer(
     via_tls: bool,
     now: std::time::Instant,
 ) -> axum::response::Response {
-    let (parsed, _) = match pairing_request(phone_wifi_on, headers, body, tls_pin, via_tls) {
+    let (parsed, pin) = match pairing_request(phone_wifi_on, headers, body, tls_pin, via_tls) {
         Ok(v) => v,
         Err(res) => return res,
     };
@@ -2376,7 +2376,8 @@ fn pairing_finish_answer(
     let (Some(session), Some(phone_confirm)) = (session, phone_confirm) else {
         return calls_http::api_error(StatusCode::BAD_REQUEST, "bad_request", "send JSON with session and cA");
     };
-    match parts.codes.finish(session, &phone_confirm, from, now) {
+    // Over the certificate the start came over (the one in the exchange), or a wrong try.
+    match parts.codes.finish(session, &phone_confirm, pin, from, now) {
         Ok(paired) => {
             // The keys only now, after cA: the link key too, so the phone then
             // checks this agent on every connection, as one paired over USB.
@@ -14760,6 +14761,17 @@ mod access_and_whitelist_tests {
         let (session, ca) = run(&code, &"0f".repeat(32), elsewhere).await;
         let (s, b) = pairing_answer(finish(&session, &ca, elsewhere)).await;
         assert_eq!((s, b["code"].as_str()), (403, Some("wrong_code")), "the right code, but another certificate seen");
+        assert!(no_secrets(&b));
+
+        // The finish over another certificate than the start's.
+        let swapped: std::net::IpAddr = "203.0.113.7".parse().unwrap();
+        let (session, ca) = run(&code, &pin, swapped).await;
+        let body = json!({"session": session, "cA": pair_v2::hex(&ca)}).to_string();
+        let parts = PairingParts { codes: &codes, pairing: &pairing, link: &link, entry_port: None };
+        let other_pin = "0f".repeat(32);
+        let res = pairing_finish_answer(true, &headers, body.as_bytes(), swapped, parts, Some(&other_pin), true, now);
+        let (s, b) = pairing_answer(res).await;
+        assert_eq!((s, b["code"].as_str()), (403, Some("wrong_code")), "the finish came over another certificate");
         assert!(no_secrets(&b));
 
         let phone_ip: std::net::IpAddr = "192.168.1.30".parse().unwrap();

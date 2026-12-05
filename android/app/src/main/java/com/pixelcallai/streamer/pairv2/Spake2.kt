@@ -12,6 +12,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import org.bouncycastle.crypto.ec.CustomNamedCurves
 import org.bouncycastle.math.ec.ECPoint
+import org.bouncycastle.math.ec.FixedPointCombMultiplier
 
 /**
  * Pairing a phone by code, version 2: SPAKE2 as in RFC 9382, suite
@@ -92,6 +93,18 @@ object Spake2 {
     internal fun encode(p: ECPoint): ByteArray =
         if (p.isInfinity) byteArrayOf(0) else p.normalize().getEncoded(false)
 
+    private val comb = FixedPointCombMultiplier()
+
+    /**
+     * [k] times [p] in a fixed number of steps (RFC 9382 section 7): BouncyCastle's comb
+     * multiplier walks every column of the scalar with a constant-time table lookup,
+     * unlike `ECPoint.multiply` (wNAF, whose additions follow the scalar). The table for
+     * M, N and P is made once and kept with the point; for K's point it is made each time
+     * from public values. Known, accepted remainder: turning the scalar into words
+     * (`BigInteger`) is not strictly constant-time; on the phone this is local only.
+     */
+    internal fun mul(p: ECPoint, k: BigInteger): ECPoint = comb.multiply(p, k).normalize()
+
     private fun fixed32(v: BigInteger): ByteArray {
         val raw = v.toByteArray()
         val out = ByteArray(32)
@@ -153,12 +166,12 @@ object Spake2 {
         private val b: ByteArray,
     ) {
         /** pA = x*P + w*M, to send. */
-        val share: ByteArray = encode(generator.multiply(x).add(m.multiply(w)))
+        val share: ByteArray = encode(mul(generator, x).add(mul(m, w)))
 
         /** The exchange once pB came; null when pB is not a usable point. */
         fun finish(pb: ByteArray?): Exchange? {
             val pbPoint = decodePoint(pb) ?: return null
-            val k = pbPoint.subtract(n.multiply(w)).multiply(x)
+            val k = mul(pbPoint.subtract(mul(n, w)), x)
             return exchange(a, b, share, pb!!, k, w)
         }
     }
@@ -172,8 +185,8 @@ object Spake2 {
     /** Bageo's side (B) with a given y, for the tests: the exchange and pB; null for a bad pA. */
     internal fun respondWith(y: BigInteger, w: BigInteger, a: ByteArray, b: ByteArray, pa: ByteArray): Pair<Exchange, ByteArray>? {
         val paPoint = decodePoint(pa) ?: return null
-        val pb = encode(generator.multiply(y).add(n.multiply(w)))
-        val k = paPoint.subtract(m.multiply(w)).multiply(y)
+        val pb = encode(mul(generator, y).add(mul(n, w)))
+        val k = mul(paPoint.subtract(mul(m, w)), y)
         return exchange(a, b, pa, pb, k, w) to pb
     }
 

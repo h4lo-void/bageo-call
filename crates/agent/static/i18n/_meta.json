@@ -7754,7 +7754,7 @@
     "placeholders": []
   },
   "ippair_new_app": {
-    "where": "a help line under the pairing code in the console, read before the owner types the code in the phone app. English: Before pairing, update the Bageo app on the phone to the latest version.",
+    "where": "a help line under the pairing code in the console, read before the owner types the code in the phone app: the lowest app version that pairs this way (keep the number as is), and the risk of typing the code in an older app (\"it\" is the code). English: The phone needs Bageo app 2.5.2 or later. If an older app enters this code, someone on the same network may get it.",
     "who": "the owner",
     "placeholders": []
   },

@@ -274,6 +274,20 @@ class Spake2Test {
     }
 
     @Test
+    fun the_fixed_step_multiply_matches_the_plain_one() {
+        val rng = java.security.SecureRandom()
+        val points = listOf(Spake2.m, Spake2.n, Spake2.decodePoint(h(rfcVectors[0].pa))!!, Spake2.decodePoint(h(rfcVectors[1].pb))!!)
+        val scalars = rfcVectors.flatMap { listOf(n(it.w), n(it.x), n(it.y)) } +
+            listOf(BigInteger.ONE, BigInteger.TWO, Spake2.order.subtract(BigInteger.ONE), Spake2.password(code)) +
+            List(20) { BigInteger(256, rng).mod(Spake2.order) }
+        for (p in points) {
+            for (k in scalars) {
+                assertEquals("k=${k.toString(16)}", p.multiply(k).normalize(), Spake2.mul(p, k))
+            }
+        }
+    }
+
+    @Test
     fun hex_round_trip() {
         assertEquals("00abff", Spake2.hex(byteArrayOf(0, 0xab.toByte(), 0xff.toByte())))
         assertArrayEquals(byteArrayOf(0, 0xab.toByte(), 0xff.toByte()), Spake2.hexDecode("00ABff"))
