@@ -273,6 +273,9 @@ fn get_extra_i18n() -> Option<(String, std::collections::HashMap<String, String>
     i18n::get_extra()
 }
 
+/// Passed by the Windows installer's "set the console password" choice.
+const SET_PASSWORD_ARG: &str = "--set-password";
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -336,7 +339,9 @@ fn main() {
             }
 
             poll::spawn(handle.clone());
-            if !existed {
+            // `--set-password`: the installer's last page, while Bageo has no console
+            // password yet. The window then asks for it as soon as Bageo is up.
+            if !existed || std::env::args().any(|a| a == SET_PASSWORD_ARG) {
                 window::show(&handle, None);
             }
             Ok(())

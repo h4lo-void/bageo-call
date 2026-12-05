@@ -40,11 +40,13 @@
    - **macOS：** 打開 `.dmg`，把 **Bageo** 拖進「應用程式」，再點一下它。通話、錄音和設定存在 `~/Library/Application Support/Bageo`，更新 App 不會動到。第一次如果 macOS 說無法驗證開發者：在 Finder 對 Bageo 按右鍵 →「打開」，或到「系統設定 → 隱私權與安全性」按「強制打開」。
    - **Linux：** 解壓縮後，在終端機執行 `./start.sh`。
 3. Windows 和 macOS 不會出現命令視窗。系統匣（Windows）或選單列（macOS）會多一個圖示，Bageo 跟著它在背景執行。在圖示的選單按「結束 Bageo」才會停。
-4. 第一次 Bageo 圖示的視窗會要你設控制台密碼：設好之後 Bageo 才能用，圖示也會記住它。（用別的方式啟動時改由控制台問你，除了密碼還要輸入設定碼，設定碼在 Bageo 資料資料夾裡的 `console-setup-code.txt`，記錄會寫出檔案位置。）之後點圖示就能開控制台，或直接開 <http://bageo.local/>（這台電腦也能用 <http://localhost:8787/>）。Windows 第一次會問要不要允許 Bageo 存取網路，請選「私人網路」允許。Bageo 不會在背景自己下載東西：第一次開控制台時會建議一次語言或語音包，按了才下載；「檢查更新」也是按了才去找新版或新資料。
+4. 第一次（Windows 從安裝程式最後一頁就會打開）Bageo 圖示的視窗會要你設控制台密碼：設好之後 Bageo 才能用，圖示也會記住它。（用別的方式啟動時改由控制台問你，除了密碼還要輸入設定碼，設定碼在 Bageo 資料資料夾裡的 `console-setup-code.txt`，記錄會寫出檔案位置。）之後點圖示就能開控制台，或直接開 <http://bageo.local/>（這台電腦也能用 <http://localhost:8787/>）。Windows 第一次會問要不要允許 Bageo 存取網路，請選「私人網路」允許。Bageo 不會在背景自己下載東西：第一次開控制台時會建議一次語言或語音包，按了才下載；「檢查更新」也是按了才去找新版或新資料。
 5. USB 連線要用 `adb`（Google 的 Android platform-tools）。沒裝的話，點圖示後按「下載」，它會放進程式旁邊的 `platform-tools` 資料夾。
 6. 進階：想用 `.env` 的話，Windows 放在安裝資料夾，macOS 放在 `~/Library/Application Support/Bageo/.env`。Windows 安裝資料夾裡另有 `start.cmd` 和 `start.ps1`，可以用命令列啟動 Bageo；Mac 的 App 裡沒有啟動腳本。想在終端機看輸出，用 `start.cmd -Console`（Windows）或 `./start.sh --console`（Linux）。
 
 Linux，以及 Windows 加了 `-Console` 的時候，啟動腳本會在終端機裡做同樣的事：詢問要不要下載 `adb`、打開網頁控制台，並在桌面放一個「**Bageo 控制台**」捷徑（不想要捷徑的話，Windows 加 `-NoShortcut`、其他系統加 `--no-shortcut`，或在 `.env` 設 `BAGEO_NO_SHORTCUT=1`）。那個終端機視窗請保持開著：關掉它，Bageo 就停了。第一次時，控制台會要你設第一組密碼並輸入設定碼；終端機會寫出設定碼放在哪個檔案（開頭是 `no console password yet` 的那一行）。
+
+**從舊版升級：** 升級後第一次開控制台要先設密碼；從別台裝置開的話，請先到裝 Bageo 的那台電腦上設。之後[簡訊轉發](../../tools/sms_forward/README.md)要把這組密碼填進 `AGENT_TOKEN`，否則會停。
 
 ### 從原始碼
 

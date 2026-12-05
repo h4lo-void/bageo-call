@@ -14448,9 +14448,42 @@ mod phone_link_ws_tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(state.calls.live_calls_count_try(), 0, "no call from the unchecked connection");
         assert!(state.calls.list().await.is_empty(), "no call record");
-        assert!(state.sms.get(1).is_none(), "no text message stored");
+        let page = state.sms.list(crate::sms_store::now_ms(), 15, "", None, 50, &|s: &str| s.to_string());
+        assert_eq!(page.total, 0, "no text message stored");
         let (_, notices) = crate::recent_notices::snapshot(0);
         assert!(!notices.iter().any(|n| n.from.contains("+10000000000") || n.text.contains("先轉帳")), "no notice");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A phone that passed the link check still hands over its texts. That is
+    /// also how it connects right after a restart, before the first unlock: the
+    /// app keeps the link key in device-protected storage (`Prefs.sp`) and its
+    /// services are direct-boot aware, so its connection is a checked one.
+    #[tokio::test]
+    async fn link_checked_phone_still_hands_over_texts() {
+        let (addr, root, state) = serve_with_state().await;
+        let key = phone_link::link().key();
+        let serial = format!("link-sms-{}", uuid::Uuid::new_v4().simple());
+        let cnonce = phone_link::fresh_key();
+        let (mut real, snonce, _) = connect_checked(addr, "/ws", &cnonce).await;
+        let (_, phone) = phone_link::proofs(&key, &cnonce, &snonce.unwrap()).unwrap();
+        hello(&mut real, &serial, Some(&phone)).await;
+        assert!(acked(&mut real).await);
+        let sms = json!({"type": "incoming_sms", "id": "ok1", "from": "+10000000001", "text": "Код 4821 · 認証コード 4821 · رمز 4821", "received_ms": crate::sms_store::now_ms()});
+        real.send(WsMessage::Text(sms.to_string().into())).await.unwrap();
+        let mut ack = Value::Null;
+        while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(5), real.next()).await {
+            if let WsMessage::Text(t) = m {
+                let v: Value = serde_json::from_str(t.as_str()).unwrap_or(Value::Null);
+                if v["type"] == "incoming_sms_ack" {
+                    ack = v;
+                    break;
+                }
+            }
+        }
+        assert_eq!((ack["id"].clone(), ack["stored"].clone()), (json!("ok1"), json!(true)), "{ack}");
+        let page = state.sms.list(crate::sms_store::now_ms(), 15, "", None, 50, &|s: &str| s.to_string());
+        assert!(page.messages.iter().any(|m| m.text.contains("認証コード") && m.from == "+10000000001"), "the text is kept");
         let _ = std::fs::remove_dir_all(&root);
     }
 

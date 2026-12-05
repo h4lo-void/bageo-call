@@ -63,8 +63,9 @@ database and no other service to install.
    system tray (Windows) or the menu bar (macOS), and Bageo runs in the
    background with it. Bageo stops only when you choose "Quit Bageo" from the
    icon's menu.
-4. The first time, the Bageo icon's window asks you to set a console password:
-   Bageo works only once it has one, and the icon remembers it. (Started
+4. The first time (on Windows, from the installer's last page), the Bageo
+   icon's window asks you to set a console password: Bageo works only once
+   it has one, and the icon remembers it. (Started
    another way, the console asks instead, for the password and a setup code
    that is in `console-setup-code.txt` in Bageo's data folder; the log names
    the file.) Later, click the icon to open the console, or go to
@@ -92,6 +93,12 @@ with `-NoShortcut` on Windows or `--no-shortcut`, or set
 Bageo. The first time, the console asks for the first password and a setup
 code; the terminal names the file the code is in (a line that starts with
 `no console password yet`).
+
+**Upgrading from an older Bageo:** the first time you open the console after
+the upgrade, you have to set a console password. If you open it from another
+device, set it first on the computer Bageo is installed on. The
+[SMS forwarder](../../tools/sms_forward/README.md) then needs that password in
+`AGENT_TOKEN`; without it, forwarding stops.
 
 ### From source
 

@@ -395,6 +395,8 @@ Every download must be signed by the official bageo-packs release. If the signat
 
 Until a console password is set, nothing in the console works. The first time, the Bageo icon (Bageo Status) asks for it in its own window and remembers it. Otherwise open the console on the computer Bageo runs on: it asks for a password and for the setup code. Opened from the Bageo icon the code is filled in; otherwise it is in `console-setup-code.txt` in Bageo's data folder (the window or log where Bageo started, `bageo.log`, names the file, not the code). After 5 wrong codes Bageo writes a new one there, at most 3 times an hour. The code is needed because a reverse proxy on this computer can look like this computer; only someone who can read this computer's files has it.
 
+After upgrading from an older Bageo, the first time you open the console you have to set a password; opened from another device, set it first on the computer Bageo is installed on. If you never had a console password, the [SMS forwarder](../../tools/sms_forward/README.md) then needs it in `AGENT_TOKEN` (the console password); without it, forwarding stops.
+
 Even when signed in, the console asks for the current password again before it changes the password, a key or token, the notification channels or the backup folder, makes a backup with the keys, downloads a saved backup, or signs out everywhere: a sign-in taken from a browser is not enough for those.
 
 *Let other AI tools connect (MCP)* is a fold-out section: a built-in Model Context Protocol server at `POST /mcp`. See [MCP](MCP.md). It has five fields:
