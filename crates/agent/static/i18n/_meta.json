@@ -7814,7 +7814,7 @@
     "placeholders": []
   },
   "pw_setup_code_h": {
-    "where": "a sentence under the setup code field: where the owner finds the code (Bageo Status fills it in; else the window or log where Bageo started; bageo.log is a file name, keep it). English: Opened from the Bageo icon, it is filled in for you. Otherwise it is in the window or the log where Bageo started (bageo.log).",
+    "where": "a sentence under the setup code field: where the owner finds the code (Bageo Status fills it in; else a file in Bageo's data folder, which the start log names; console-setup-code.txt is a file name, keep it). English: Opened from the Bageo icon, it is filled in for you. Otherwise it is in the file console-setup-code.txt in Bageo's data folder (the log where Bageo started names the folder).",
     "who": "the owner",
     "placeholders": []
   },
@@ -7824,12 +7824,32 @@
     "placeholders": []
   },
   "err_wrong_setup_code": {
-    "where": "an error in the first-password dialog when the setup code is wrong. English: That setup code is not right. After 5 wrong tries Bageo makes a new one.",
+    "where": "an error in the first-password dialog when the setup code is wrong. English: That setup code is not right. After 5 wrong tries Bageo puts a new one in the same file.",
     "who": "the owner",
     "placeholders": []
   },
   "err_password_required": {
     "where": "an error when the owner tries to remove the console password, which the console must keep. English: The console needs a password: change it instead of removing it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "cur_pw_title": {
+    "where": "the title of a dialog that asks for the console password again before a sensitive change (password, keys, where backups and notifications go, a backup with the keys, signing out everywhere), although the owner is signed in. English: Enter your current password",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "cur_pw_body": {
+    "where": "the text of that dialog: what needs the password itself and why a sign-in is not enough. English: Changing the password or keys, where backups and notifications go, a backup with the keys, or signing out everywhere needs the console password itself, not only this sign-in.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "cur_pw_ok": {
+    "where": "the button of that dialog that sends the password and goes on with the change. English: Continue",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_current_password": {
+    "where": "an error when the owner closed that dialog without the password, so the change was not made. English: This needs your current console password.",
     "who": "the owner",
     "placeholders": []
   }

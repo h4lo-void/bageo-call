@@ -32,6 +32,8 @@ const TOKEN_HEADER: &str = "x-calls-token";
 const CONSOLE_HEADER: &str = "x-bageo-console";
 /// The cookie of a console sign-in.
 const SESSION_COOKIE: &str = "bageo_session";
+/// The sign-in cookie Bageo sets when it is reached over TLS.
+const HOST_SESSION_COOKIE: &str = "__Host-bageo_session";
 /// After Bageo turned the saved password down, rounds before it is tried again
 /// (about five minutes), so a wrong password is not guessed over and over.
 const RETRY_REFUSED_AFTER: u64 = 60;
@@ -132,8 +134,12 @@ enum Access {
     Cookie(String),
     /// Bageo has no password.
     Open,
-    /// A Bageo from before sign-ins: the password goes with every request, as it did.
+    /// A Bageo from before sign-ins: the password goes with every request, as it
+    /// did, because the owner said so for this address.
     Password,
+    /// A Bageo from before sign-ins that the owner has not said yes to: nothing
+    /// is sent, the window asks first ([`Snapshot::legacy_ask`]).
+    AskLegacy,
     /// Bageo turned the password down (or asked to wait) in this round: tried
     /// again after [`RETRY_REFUSED_AFTER`] rounds or when the settings change.
     Refused(u64),
@@ -147,7 +153,10 @@ fn session_cookie(headers: &reqwest::header::HeaderMap) -> Option<String> {
         .filter_map(|v| v.to_str().ok())
         .filter_map(|v| v.split(';').next())
         .map(str::trim)
-        .find(|p| p.split_once('=').is_some_and(|(k, v)| k.trim() == SESSION_COOKIE && !v.trim().is_empty()))
+        .find(|p| {
+            p.split_once('=')
+                .is_some_and(|(k, v)| matches!(k.trim(), SESSION_COOKIE | HOST_SESSION_COOKIE) && !v.trim().is_empty())
+        })
         .map(str::to_string)
 }
 
@@ -166,8 +175,9 @@ async fn sign_in(client: &Client, base: &str, password: &str, round: u64) -> Opt
     match resp.status().as_u16() {
         200 => Some(session_cookie(resp.headers()).map(Access::Cookie).unwrap_or(Access::Open)),
         401 | 429 => Some(Access::Refused(round)),
-        // No such route: a Bageo from before sign-ins.
-        404 | 405 => Some(Access::Password),
+        // No such route: a Bageo from before sign-ins (or something posing as
+        // one): the password goes there with every request only once the owner says so.
+        404 | 405 => Some(Access::AskLegacy),
         _ => None,
     }
 }
@@ -198,6 +208,10 @@ struct Poller {
     watched_base: Option<String>,
     /// How this program gets in at the Bageo it talks to (its base address).
     access: Option<(String, Access)>,
+    /// The address where the owner let an older Bageo have the password with every request.
+    legacy_ok: String,
+    /// The window was shown once to set the first password.
+    asked_first_password: bool,
 }
 
 impl Poller {
@@ -224,6 +238,8 @@ impl Poller {
             summary_on: false,
             watched_base: None,
             access: None,
+            legacy_ok: String::new(),
+            asked_first_password: false,
         })
     }
 
@@ -254,7 +270,7 @@ impl Poller {
             Some(_) => false,
         };
         if due {
-            self.access = sign_in(&self.client, base, pw, round).await.map(|a| (base.to_string(), a));
+            self.access = self.sign_in_at(base, pw, round).await;
         }
         let got = get(&self.client, url, self.cred(pw)).await;
         let ended = matches!(got, Some((401, _)))
@@ -263,8 +279,27 @@ impl Poller {
         if !ended {
             return got;
         }
-        self.access = sign_in(&self.client, base, pw, round).await.map(|a| (base.to_string(), a));
+        self.access = self.sign_in_at(base, pw, round).await;
         get(&self.client, url, self.cred(pw)).await
+    }
+
+    /// [`sign_in`], and for an older Bageo the owner's answer about it.
+    async fn sign_in_at(&self, base: &str, pw: &str, round: u64) -> Option<(String, Access)> {
+        let access = sign_in(&self.client, base, pw, round).await?;
+        let same = |a: &str| status::normalize_address(a).map(|n| n.to_lowercase());
+        let access = match access {
+            Access::AskLegacy if !self.legacy_ok.is_empty() && same(&self.legacy_ok) == same(base) => Access::Password,
+            other => other,
+        };
+        Some((base.to_string(), access))
+    }
+
+    /// The address whose older Bageo waits for the owner's yes, if any.
+    fn legacy_ask(&self) -> String {
+        match &self.access {
+            Some((base, Access::AskLegacy)) => base.clone(),
+            _ => String::new(),
+        }
     }
 
     fn forget(&mut self) {
@@ -422,6 +457,14 @@ impl Poller {
             self.last_good = None;
             return Snapshot::found(&self.lang, has_password, &base);
         }
+        // The password itself goes only to this computer or to an address the owner
+        // typed (or saved under Settings with it in view), never to one only accepted
+        // with "Connect": a name on the network that anyone could claim.
+        let typed = configured.as_deref().filter(|_| cfg.address_typed);
+        let password = password.filter(|_| status::is_trusted(&base, typed, local_base));
+        // Not sent: the window asks for the password (and the address) under Settings.
+        let has_password = password.is_some();
+        self.legacy_ok = cfg.legacy_ok.clone();
 
         // Anyone gets only Bageo's version from /health; calls, phones and setup
         // come with the sign-in (or from this computer while Bageo has no password).
@@ -497,10 +540,18 @@ impl Poller {
         };
         status::apply_adb(&mut snap, adb);
         snap.local = managed;
-
-        // The first time Bageo answers on this computer, show the console once
-        // (with the setup code, when its first password is still to be set).
-        if local_base.is_some() && !cfg.opened_console && status::is_web_url(&snap.address) {
+        snap.legacy_ask = self.legacy_ask();
+        // The Bageo next to this program has no password yet: this window sets the
+        // first one (with the setup code from its data folder), shown once for it.
+        snap.can_set_password = snap.reason == status::Reason::SetPassword && first_password_here(&shared, &base);
+        if snap.can_set_password {
+            if !self.asked_first_password {
+                self.asked_first_password = true;
+                crate::window::show(app, None);
+            }
+        } else if local_base.is_some() && !cfg.opened_console && status::is_web_url(&snap.address) {
+            // The first time Bageo answers on this computer, show the console once
+            // (with the setup code, when its first password is still to be set).
             let _ = app.opener().open_url(console_url(&shared, &snap), None::<&str>);
             let mut saved = lock(&shared.config);
             saved.opened_console = true;
@@ -514,6 +565,37 @@ impl Poller {
             toast::show(app, notice, &snap.lang);
         }
         snap
+    }
+}
+
+/// The Bageo at `base` is the one next to this program (its address on this
+/// computer) and its setup code is here: the first password can be set from here.
+fn first_password_here(shared: &Shared, base: &str) -> bool {
+    shared.local.as_ref().is_some_and(|local| {
+        status::is_trusted(base, None, Some(&local.base)) && local.setup_code().is_some()
+    })
+}
+
+/// Sets the first console password of the Bageo at `base` (on this computer) with
+/// its setup code. Err: `code` (wrong setup code), `short`, `failed`.
+pub async fn set_first_password(base: &str, password: &str, code: &str) -> Result<(), String> {
+    let client = http_client().ok_or_else(|| "failed".to_string())?;
+    let body = serde_json::json!({"password": password, "setup_code": code}).to_string();
+    let resp = client
+        .post(format!("{base}calls/api/initial-password"))
+        .header(CONSOLE_HEADER, "1")
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|_| "failed".to_string())?;
+    let status = resp.status().as_u16();
+    let code_of = resp.json::<Value>().await.ok().and_then(|v| v.get("code").and_then(Value::as_str).map(str::to_string));
+    match (status, code_of.as_deref()) {
+        (200, _) => Ok(()),
+        (_, Some("wrong_setup_code")) => Err("code".to_string()),
+        (_, Some("password_too_short")) => Err("short".to_string()),
+        _ => Err("failed".to_string()),
     }
 }
 
@@ -779,10 +861,19 @@ mod tests {
         let base = format!("http://127.0.0.1:{port}/");
         let mut p = Poller::new("en".into()).unwrap();
         let url = format!("{base}calls/api/devices");
+        // An older Bageo (or something posing as one): nothing more goes there until the owner says yes.
+        for _ in 0..2 {
+            assert_eq!(tauri::async_runtime::block_on(p.get_in(&base, &url, Some("pw-123"))).map(|g| g.0), Some(401));
+        }
+        assert_eq!(p.legacy_ask(), base);
+        assert!(!carried_password(&seen.lock().unwrap()[1..]), "only the sign-in carried it");
+        p.legacy_ok = base.clone();
+        p.access = None;
         for _ in 0..2 {
             assert_eq!(tauri::async_runtime::block_on(p.get_in(&base, &url, Some("pw-123"))).map(|g| g.0), Some(200));
         }
-        assert_eq!(seen.lock().unwrap().iter().filter(|h| h.starts_with("post /calls/api/login")).count(), 1);
+        assert_eq!(p.legacy_ask(), "");
+        assert_eq!(seen.lock().unwrap().iter().filter(|h| h.starts_with("post /calls/api/login")).count(), 2);
 
         let (port, seen) = serve_heads(|head| {
             if head.starts_with("post /calls/api/login") {
@@ -817,6 +908,10 @@ mod tests {
         let mut h = reqwest::header::HeaderMap::new();
         h.append(reqwest::header::SET_COOKIE, "bageo_session=; Max-Age=0".parse().unwrap());
         assert_eq!(session_cookie(&h), None);
+        // Over TLS Bageo sets the __Host- one.
+        let mut h = reqwest::header::HeaderMap::new();
+        h.append(reqwest::header::SET_COOKIE, "__Host-bageo_session=tls1; Path=/; Secure; HttpOnly".parse().unwrap());
+        assert_eq!(session_cookie(&h).as_deref(), Some("__Host-bageo_session=tls1"));
     }
 
     #[test]

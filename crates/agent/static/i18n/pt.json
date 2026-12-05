@@ -1503,9 +1503,13 @@
     "signout_all_t": "Sair em todos os aparelhos?",
     "signout_all_b": "Todos os celulares e computadores, inclusive este, vão precisar da senha de novo.",
     "pw_setup_code": "Código de configuração",
-    "pw_setup_code_h": "Aberto pelo ícone do Bageo, ele já vem preenchido. Se não, está na janela ou no registro onde o Bageo foi iniciado (bageo.log).",
+    "pw_setup_code_h": "Aberto pelo ícone do Bageo, ele já vem preenchido. Se não, está no arquivo console-setup-code.txt da pasta de dados do Bageo (o registro de quando o Bageo foi iniciado mostra a pasta).",
     "pw_setup_code_need": "Digite o código de configuração.",
-    "err_wrong_setup_code": "O código de configuração não está certo. Depois de 5 erros, o Bageo cria um novo.",
-    "err_password_required": "O console precisa de uma senha: troque-a em vez de removê-la."
+    "err_wrong_setup_code": "O código de configuração não está certo. Depois de 5 erros, o Bageo coloca um novo no mesmo arquivo.",
+    "err_password_required": "O console precisa de uma senha: troque-a em vez de removê-la.",
+    "cur_pw_title": "Digite sua senha atual",
+    "cur_pw_body": "Mudar a senha ou as chaves, para onde vão os backups e as notificações, um backup com as chaves ou sair em todos os lugares precisa da própria senha do console, não só desta sessão.",
+    "cur_pw_ok": "Continuar",
+    "err_current_password": "Isto precisa da sua senha atual do console."
   }
 }

@@ -24,8 +24,12 @@ use axum::http::{header, HeaderMap, HeaderValue, Method};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The cookie that carries a sign-in.
+/// The cookie that carries a sign-in over plain HTTP.
 pub const COOKIE: &str = "bageo_session";
+/// The cookie that carries a sign-in over TLS (`Secure`, bound to this host).
+pub const HOST_COOKIE: &str = "__Host-bageo_session";
+/// The path the plain HTTP cookie goes to: the console and its API only.
+pub const COOKIE_PATH: &str = "/calls";
 /// How long a sign-in lasts: 30 days.
 pub const TTL_SECS: i64 = 30 * 24 * 60 * 60;
 /// The header the console sends with every request. A page on another site
@@ -223,17 +227,26 @@ pub fn end_all() {
     with_store(Sessions::end_all)
 }
 
-/// The sign-in key a request's cookies carry.
+/// Is `name` one of the sign-in cookies ([`COOKIE`], [`HOST_COOKIE`])?
+fn is_session_cookie(name: &str) -> bool {
+    let name = name.trim();
+    name == COOKIE || name == HOST_COOKIE
+}
+
+/// The sign-in key a request's cookies carry (the `__Host-` one first).
 pub fn key_of(headers: &HeaderMap) -> Option<String> {
-    headers
+    let pairs: Vec<(String, String)> = headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .filter_map(|p| p.trim().split_once('='))
-        .find(|(k, _)| *k == COOKIE)
-        .map(|(_, v)| v.trim().trim_matches('"').to_string())
-        .filter(|v| !v.is_empty())
+        .map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    [HOST_COOKIE, COOKIE]
+        .iter()
+        .find_map(|name| pairs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()))
 }
 
 /// The request carries a sign-in made with `password` that has not ended.
@@ -244,25 +257,29 @@ pub fn signed_in(headers: &HeaderMap, password: &str) -> bool {
     }
 }
 
-/// The cookie that keeps the sign-in `key` (`Secure` when the page came over TLS).
+/// The cookie that keeps the sign-in `key`. Over TLS it is `__Host-` with
+/// `Secure` (the browser sends it only over TLS, to this host; that prefix
+/// requires `Path=/`); over plain HTTP it goes to the console's paths only
+/// (`/calls`), not to the rest of this host.
 pub fn set_cookie(key: &str, secure: bool) -> HeaderValue {
-    let v = format!(
-        "{COOKIE}={key}; Path=/; Max-Age={TTL_SECS}; HttpOnly; SameSite=Strict{}",
-        if secure { "; Secure" } else { "" }
-    );
-    HeaderValue::from_str(&v).unwrap_or_else(|_| HeaderValue::from_static("bageo_session=; Path=/; Max-Age=0"))
+    let v = if secure {
+        format!("{HOST_COOKIE}={key}; Path=/; Max-Age={TTL_SECS}; HttpOnly; SameSite=Strict; Secure")
+    } else {
+        format!("{COOKIE}={key}; Path={COOKIE_PATH}; Max-Age={TTL_SECS}; HttpOnly; SameSite=Strict")
+    };
+    HeaderValue::from_str(&v).unwrap_or_else(|_| clear_cookie(secure))
 }
 
 /// The cookie that ends the sign-in in the browser.
 pub fn clear_cookie(secure: bool) -> HeaderValue {
     if secure {
-        HeaderValue::from_static("bageo_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure")
+        HeaderValue::from_static("__Host-bageo_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure")
     } else {
-        HeaderValue::from_static("bageo_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")
+        HeaderValue::from_static("bageo_session=; Path=/calls; Max-Age=0; HttpOnly; SameSite=Strict")
     }
 }
 
-/// Takes the sign-in cookie out of a request; other cookies stay.
+/// Takes the sign-in cookies out of a request; other cookies stay.
 pub fn strip(headers: &mut HeaderMap) {
     let kept: Vec<String> = headers
         .get_all(header::COOKIE)
@@ -270,7 +287,7 @@ pub fn strip(headers: &mut HeaderMap) {
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .map(str::trim)
-        .filter(|p| !p.is_empty() && p.split_once('=').map_or(*p, |(k, _)| k).trim() != COOKIE)
+        .filter(|p| !p.is_empty() && !is_session_cookie(p.split_once('=').map_or(*p, |(k, _)| k)))
         .map(str::to_string)
         .collect();
     headers.remove(header::COOKIE);
@@ -322,7 +339,9 @@ fn origin_parts(url: &str) -> Option<(String, u16)> {
 /// [`CONSOLE_HEADER`], and its `Origin`, when it has one, is the address it was
 /// sent to (`Host`, a proxy's `X-Forwarded-Host`, or the console address in
 /// `public_url`). A WebSocket must name such an `Origin` (it cannot carry the header).
-pub fn cookie_allowed(method: &Method, headers: &HeaderMap, public_url: &str) -> bool {
+/// A `Host` without a port stands for the request's own default port (`secure`:
+/// it came over TLS, 443; else 80).
+pub fn cookie_allowed(method: &Method, headers: &HeaderMap, public_url: &str, secure: bool) -> bool {
     let websocket = headers
         .get(header::UPGRADE)
         .and_then(|v| v.to_str().ok())
@@ -341,10 +360,11 @@ pub fn cookie_allowed(method: &Method, headers: &HeaderMap, public_url: &str) ->
     let Some((o_host, o_port)) = origin_parts(origin) else {
         return false;
     };
+    let default_port = if secure { 443 } else { 80 };
     let named = |raw: Option<&str>| {
         raw.and_then(|r| r.split(',').next())
             .and_then(split_authority)
-            .is_some_and(|(h, p)| h == o_host && p.unwrap_or(o_port) == o_port)
+            .is_some_and(|(h, p)| h == o_host && p.unwrap_or(default_port) == o_port)
     };
     let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     named(text("host"))
@@ -361,6 +381,11 @@ pub fn cookie_allowed(method: &Method, headers: &HeaderMap, public_url: &str) ->
 pub const SETUP_FILE: &str = "console-setup-code.txt";
 /// Wrong setup codes after which a new code is made.
 pub const SETUP_TRIES: u32 = 5;
+/// New codes made for wrong ones within [`SETUP_RENEW_WINDOW`] at most: past
+/// that the code stays (still about 59 bits against guessing), so a stranger
+/// sending wrong codes cannot keep replacing the owner's.
+pub const SETUP_RENEWALS: usize = 3;
+pub const SETUP_RENEW_WINDOW: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 /// The letters of a setup code: no 0/O, 1/I/L that are easy to mix up.
 const SETUP_ALPHABET: &[u8] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 /// Letters in a setup code (about 59 bits).
@@ -371,6 +396,8 @@ struct Setup {
     code: String,
     wrong: u32,
     file: Option<PathBuf>,
+    /// When codes were replaced after wrong ones (within the last window).
+    renewed: Vec<std::time::Instant>,
 }
 
 static SETUP: Mutex<Option<Setup>> = Mutex::new(None);
@@ -425,7 +452,7 @@ pub fn start_setup(file: Option<PathBuf>) -> String {
     if let Some(path) = &file {
         write_setup_file(path, &code);
     }
-    *setup_lock() = Some(Setup { code: code.clone(), wrong: 0, file });
+    *setup_lock() = Some(Setup { code: code.clone(), wrong: 0, file, renewed: Vec::new() });
     code
 }
 
@@ -454,7 +481,8 @@ pub enum SetupCheck {
 }
 
 /// Checks a typed setup code (in constant time). After [`SETUP_TRIES`] wrong
-/// ones a new code is made, so guessing gets nowhere.
+/// ones a new code is made, at most [`SETUP_RENEWALS`] times an hour. The new
+/// code goes to the file only, never to the log.
 pub fn check_setup(typed: &str) -> SetupCheck {
     let mut guard = setup_lock();
     let Some(setup) = guard.as_mut() else {
@@ -469,14 +497,20 @@ pub fn check_setup(typed: &str) -> SetupCheck {
     if setup.wrong < SETUP_TRIES {
         return SetupCheck::Wrong;
     }
-    setup.code = new_setup_code();
     setup.wrong = 0;
+    let now = std::time::Instant::now();
+    setup.renewed.retain(|at| now.duration_since(*at) < SETUP_RENEW_WINDOW);
+    if setup.renewed.len() >= SETUP_RENEWALS {
+        tracing::warn!("{SETUP_TRIES} more wrong setup codes: the code stays (enough new ones this hour)");
+        return SetupCheck::Wrong;
+    }
+    setup.renewed.push(now);
+    setup.code = new_setup_code();
     if let Some(path) = &setup.file {
         write_setup_file(path, &setup.code);
     }
     tracing::warn!(
-        "{SETUP_TRIES} wrong setup codes: the new setup code is {} (also in {})",
-        setup.code,
+        "{SETUP_TRIES} wrong setup codes: a new setup code is in {}",
         setup.file.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| SETUP_FILE.to_string())
     );
     SetupCheck::Renewed
@@ -648,14 +682,48 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, HeaderValue::from_static("xbageo_session=abc; bageo_session_x=1"));
         assert_eq!(key_of(&h), None, "only the exact name");
+        // Plain HTTP: the console's paths only.
         let c = set_cookie(&"a".repeat(64), false);
         let c = c.to_str().unwrap();
-        for part in ["HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=2592000"] {
+        assert!(c.starts_with("bageo_session="), "{c}");
+        for part in ["HttpOnly", "SameSite=Strict", "; Path=/calls;", "Max-Age=2592000"] {
             assert!(c.contains(part), "{c}");
         }
         assert!(!c.contains("Secure"));
-        assert!(set_cookie("k", true).to_str().unwrap().ends_with("; Secure"));
-        assert!(clear_cookie(false).to_str().unwrap().contains("Max-Age=0"));
+        // Over TLS: __Host- (Secure, Path=/, no Domain), read before the plain one.
+        let s = set_cookie("k", true);
+        let s = s.to_str().unwrap();
+        assert!(s.starts_with("__Host-bageo_session=k; Path=/;") && s.ends_with("; Secure") && !s.contains("Domain"), "{s}");
+        assert!(clear_cookie(false).to_str().unwrap().contains("Max-Age=0; ") && clear_cookie(false).to_str().unwrap().contains("Path=/calls"));
+        assert!(clear_cookie(true).to_str().unwrap().starts_with("__Host-bageo_session=;"));
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, HeaderValue::from_static("bageo_session=plain; __Host-bageo_session=tls; pca_lang=ko"));
+        assert_eq!(key_of(&h).as_deref(), Some("tls"));
+        strip(&mut h);
+        assert_eq!(h.get(header::COOKIE).unwrap(), "pca_lang=ko");
+    }
+
+    #[tokio::test]
+    async fn new_setup_codes_are_made_a_few_times_an_hour_at_most() {
+        let _turn = setup_test_turn().lock().await;
+        let first = start_setup(None);
+        let mut codes = vec![first.clone()];
+        for _ in 0..SETUP_RENEWALS {
+            for _ in 0..SETUP_TRIES - 1 {
+                assert_eq!(check_setup("WRONG"), SetupCheck::Wrong);
+            }
+            assert_eq!(check_setup("WRONG"), SetupCheck::Renewed);
+            codes.push(setup_code().unwrap());
+        }
+        let kept = setup_code().unwrap();
+        for _ in 0..SETUP_TRIES * 2 {
+            assert_eq!(check_setup("WRONG"), SetupCheck::Wrong, "no more new codes this hour");
+        }
+        assert_eq!(setup_code().as_deref(), Some(kept.as_str()), "the owner's code stays");
+        codes.dedup();
+        assert_eq!(codes.len(), SETUP_RENEWALS + 1);
+        assert_eq!(check_setup(&kept), SetupCheck::Right);
+        end_setup(None);
     }
 
     fn req(pairs: &[(&str, &str)]) -> HeaderMap {
@@ -672,37 +740,38 @@ mod tests {
         let host = ("host", "192.168.1.20:8787");
         let ours = (CONSOLE_HEADER, "1");
         // Reading is fine from anywhere the browser sends the cookie.
-        assert!(cookie_allowed(&Method::GET, &req(&[host]), ""));
-        assert!(cookie_allowed(&Method::HEAD, &req(&[host, ("origin", "http://evil.example")]), ""));
+        assert!(cookie_allowed(&Method::GET, &req(&[host]), "", false));
+        assert!(cookie_allowed(&Method::HEAD, &req(&[host, ("origin", "http://evil.example")]), "", false));
         // A change needs the console's header...
-        assert!(!cookie_allowed(&post, &req(&[host]), ""));
-        assert!(!cookie_allowed(&Method::PUT, &req(&[host, ("origin", "http://192.168.1.20:8787")]), ""));
-        assert!(cookie_allowed(&post, &req(&[host, ours]), ""));
+        assert!(!cookie_allowed(&post, &req(&[host]), "", false));
+        assert!(!cookie_allowed(&Method::PUT, &req(&[host, ("origin", "http://192.168.1.20:8787")]), "", false));
+        assert!(cookie_allowed(&post, &req(&[host, ours]), "", false));
         // ... and, with an Origin, the address it was sent to.
-        assert!(cookie_allowed(&post, &req(&[host, ours, ("origin", "http://192.168.1.20:8787")]), ""));
-        assert!(!cookie_allowed(&post, &req(&[host, ours, ("origin", "http://192.168.1.20:9000")]), ""), "another port");
-        assert!(!cookie_allowed(&post, &req(&[host, ours, ("origin", "http://evil.example")]), ""));
-        assert!(!cookie_allowed(&post, &req(&[host, ours, ("origin", "null")]), ""));
-        assert!(cookie_allowed(&Method::DELETE, &req(&[("host", "bageo.local"), ours, ("origin", "http://bageo.local")]), ""));
-        assert!(cookie_allowed(&post, &req(&[("host", "bageo.local:80"), ours, ("origin", "http://BAGEO.local")]), ""));
-        assert!(cookie_allowed(&post, &req(&[("host", "[::1]:8787"), ours, ("origin", "http://[::1]:8787")]), ""));
+        assert!(cookie_allowed(&post, &req(&[host, ours, ("origin", "http://192.168.1.20:8787")]), "", false));
+        assert!(!cookie_allowed(&post, &req(&[host, ours, ("origin", "http://192.168.1.20:9000")]), "", false), "another port");
+        assert!(!cookie_allowed(&post, &req(&[host, ours, ("origin", "http://evil.example")]), "", false));
+        assert!(!cookie_allowed(&post, &req(&[host, ours, ("origin", "null")]), "", false));
+        assert!(cookie_allowed(&Method::DELETE, &req(&[("host", "bageo.local"), ours, ("origin", "http://bageo.local")]), "", false));
+        assert!(cookie_allowed(&post, &req(&[("host", "bageo.local:80"), ours, ("origin", "http://BAGEO.local")]), "", false));
+        assert!(cookie_allowed(&post, &req(&[("host", "[::1]:8787"), ours, ("origin", "http://[::1]:8787")]), "", false));
         // Behind a proxy: its forwarded host, or the console address.
         let proxied = [("host", "127.0.0.1:8787"), ours, ("origin", "https://calls.example.org")];
-        assert!(!cookie_allowed(&post, &req(&proxied), ""));
-        assert!(cookie_allowed(&post, &req(&proxied), "https://calls.example.org/"));
-        assert!(!cookie_allowed(&post, &req(&proxied), "http://calls.example.org/"), "another scheme");
+        assert!(!cookie_allowed(&post, &req(&proxied), "", false));
+        assert!(cookie_allowed(&post, &req(&proxied), "https://calls.example.org/", false));
+        assert!(!cookie_allowed(&post, &req(&proxied), "http://calls.example.org/", false), "another scheme");
         let mut fwd = proxied.to_vec();
         fwd.push(("x-forwarded-host", "calls.example.org"));
-        assert!(cookie_allowed(&post, &req(&fwd), ""));
+        assert!(cookie_allowed(&post, &req(&fwd), "", true), "the proxy says it came over TLS");
+        assert!(!cookie_allowed(&post, &req(&fwd), "", false), "a host without a port is the plain port 80");
         // A WebSocket names its page: only the console's own.
         let ws = [("upgrade", "websocket"), host];
-        assert!(!cookie_allowed(&Method::GET, &req(&ws), ""));
+        assert!(!cookie_allowed(&Method::GET, &req(&ws), "", false));
         let mut ws_ok = ws.to_vec();
         ws_ok.push(("origin", "http://192.168.1.20:8787"));
-        assert!(cookie_allowed(&Method::GET, &req(&ws_ok), ""));
+        assert!(cookie_allowed(&Method::GET, &req(&ws_ok), "", false));
         let mut ws_bad = ws.to_vec();
         ws_bad.push(("origin", "http://192.168.1.20:9000"));
-        assert!(!cookie_allowed(&Method::GET, &req(&ws_bad), ""));
+        assert!(!cookie_allowed(&Method::GET, &req(&ws_bad), "", false));
     }
 
     #[test]

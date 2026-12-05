@@ -84,11 +84,22 @@ async fn save_config(
         failed = Some("autostart");
     }
 
-    let (opened_console, agent_path) = {
+    let (opened_console, agent_path, legacy_ok) = {
         let old = lock(&state.config);
-        (old.opened_console, old.agent_path.clone())
+        (old.opened_console, old.agent_path.clone(), old.legacy_ok.clone())
     };
-    let cfg = Config { address, autostart: autostart_on, notify_calls, notify_sms, notify_summary, opened_console, agent_path };
+    // Saved here with the address in view: the owner's own address, the password may go there.
+    let cfg = Config {
+        address,
+        autostart: autostart_on,
+        notify_calls,
+        notify_sms,
+        notify_summary,
+        opened_console,
+        agent_path,
+        address_typed: true,
+        legacy_ok,
+    };
     if config::save(&app, &cfg).is_err() {
         failed = failed.or(Some("config"));
     }
@@ -119,8 +130,9 @@ async fn save_config(
     }
 }
 
-/// Saves the address Bageo was found at, after the user pressed "Connect". From then on the
-/// password is sent there. `address` must be the one the window showed.
+/// Saves the address Bageo was found at, after the user pressed "Connect". `address` must
+/// be the one the window showed. The password does not go there yet: only once the owner
+/// saves it under Settings (a name on the network that anyone could claim).
 #[tauri::command(rename_all = "snake_case")]
 fn confirm_address(app: AppHandle, state: State<'_, Shared>, address: String) -> Result<(), String> {
     let wanted = status::normalize_address(&address).ok_or_else(|| "addr".to_string())?;
@@ -132,12 +144,54 @@ fn confirm_address(app: AppHandle, state: State<'_, Shared>, address: String) ->
     let cfg = {
         let mut cfg = lock(&state.config);
         cfg.address = wanted;
+        cfg.address_typed = false;
         cfg.clone()
     };
     let saved = config::save(&app, &cfg);
     state.reset.store(true, Ordering::SeqCst);
     state.notify.notify_one();
     saved
+}
+
+/// The owner said an older Bageo (from before sign-ins) at `address` may get the password
+/// with every request. `address` must be the one the window asked about.
+#[tauri::command(rename_all = "snake_case")]
+fn allow_legacy(app: AppHandle, state: State<'_, Shared>, address: String) -> Result<(), String> {
+    let asked = lock(&state.snapshot).legacy_ask.clone();
+    let same = |a: &str| status::normalize_address(a).map(|n| n.to_lowercase());
+    if asked.is_empty() || same(&asked) != same(&address) {
+        return Err("changed".to_string());
+    }
+    let cfg = {
+        let mut cfg = lock(&state.config);
+        cfg.legacy_ok = status::normalize_address(&asked).unwrap_or_default();
+        cfg.clone()
+    };
+    let saved = config::save(&app, &cfg);
+    state.reset.store(true, Ordering::SeqCst);
+    state.notify.notify_one();
+    saved
+}
+
+/// Sets the first console password of the Bageo next to this program (it has none yet),
+/// with the setup code from its data folder, and keeps the password in the keychain.
+#[tauri::command(rename_all = "snake_case")]
+async fn set_first_password(state: State<'_, Shared>, password: String) -> Result<(), String> {
+    let password = password.trim().to_string();
+    if password.chars().count() < 8 {
+        return Err("short".to_string());
+    }
+    let local = state.local.as_ref().ok_or_else(|| "no_local".to_string())?;
+    let code = local.setup_code().ok_or_else(|| "no_code".to_string())?;
+    poll::set_first_password(&local.base, &password, &code).await?;
+    let to_store = password.clone();
+    // The password is set in Bageo now; when the keychain refuses it, it is kept
+    // until this program closes (then asked for under Settings).
+    let _ = tauri::async_runtime::spawn_blocking(move || config::store_password(&to_store)).await;
+    *lock(&state.password) = Some(password);
+    state.reset.store(true, Ordering::SeqCst);
+    state.notify.notify_one();
+    Ok(())
 }
 
 /// Opens the console in the default browser, then hides the window. Does nothing without an address.
@@ -231,6 +285,8 @@ fn main() {
             get_config,
             save_config,
             confirm_address,
+            allow_legacy,
+            set_first_password,
             open_console,
             toast_get,
             toast_open,

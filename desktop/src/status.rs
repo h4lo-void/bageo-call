@@ -101,6 +101,12 @@ pub struct Snapshot {
     pub adb: String,
     /// How many items the console's "Ready?" list still asks for (0 for an older Bageo).
     pub setup_todo: u32,
+    /// The Bageo next to this program has no console password yet and its setup
+    /// code is here: this window can set the first password itself.
+    pub can_set_password: bool,
+    /// An older Bageo (from before sign-ins) at this address wants the password with
+    /// every request: the window asks the owner first. Empty: nothing to ask.
+    pub legacy_ask: String,
 }
 
 impl Snapshot {
@@ -124,6 +130,8 @@ impl Snapshot {
             local: false,
             adb: String::new(),
             setup_todo: 0,
+            can_set_password: false,
+            legacy_ask: String::new(),
         }
     }
 

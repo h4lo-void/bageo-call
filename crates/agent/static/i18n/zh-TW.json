@@ -1503,9 +1503,13 @@
     "signout_all_t": "全部裝置都登出？",
     "signout_all_b": "每支手機和每台電腦（包括這台）都要重新輸入密碼。",
     "pw_setup_code": "設定碼",
-    "pw_setup_code_h": "從 Bageo 圖示打開會自動填好；不然請看 Bageo 啟動時的視窗或記錄檔（bageo.log）。",
+    "pw_setup_code_h": "從 Bageo 圖示打開會自動填好；不然請看 Bageo 資料夾裡的 console-setup-code.txt（Bageo 啟動時的記錄會寫出資料夾位置）。",
     "pw_setup_code_need": "請輸入設定碼。",
-    "err_wrong_setup_code": "設定碼不對。錯 5 次後 Bageo 會換一組新的。",
-    "err_password_required": "控制台一定要有密碼，可以更換，不能移除。"
+    "err_wrong_setup_code": "設定碼不對。錯 5 次後 Bageo 會在同一個檔案換一組新的。",
+    "err_password_required": "控制台一定要有密碼，可以更換，不能移除。",
+    "cur_pw_title": "輸入目前的密碼",
+    "cur_pw_body": "要改密碼或金鑰、改備份和通知送去哪裡、匯出含金鑰的備份，或登出所有裝置，都要輸入控制台密碼本身，光是已登入還不夠。",
+    "cur_pw_ok": "繼續",
+    "err_current_password": "這需要目前的控制台密碼。"
   }
 }

@@ -1503,9 +1503,13 @@
     "signout_all_t": "모든 기기에서 로그아웃할까요?",
     "signout_all_b": "이 기기를 포함해 모든 휴대폰과 컴퓨터에서 비밀번호를 다시 입력해야 합니다.",
     "pw_setup_code": "설정 코드",
-    "pw_setup_code_h": "Bageo 아이콘에서 열면 자동으로 채워집니다. 아니면 Bageo를 시작한 창이나 로그(bageo.log)를 보세요.",
+    "pw_setup_code_h": "Bageo 아이콘에서 열면 자동으로 채워집니다. 아니면 Bageo 데이터 폴더의 console-setup-code.txt를 보세요(폴더 위치는 Bageo를 시작한 로그에 나옵니다).",
     "pw_setup_code_need": "설정 코드를 입력하세요.",
-    "err_wrong_setup_code": "설정 코드가 맞지 않습니다. 5번 틀리면 Bageo가 새 코드를 만듭니다.",
-    "err_password_required": "콘솔에는 비밀번호가 꼭 필요합니다. 지우지 말고 바꾸세요."
+    "err_wrong_setup_code": "설정 코드가 맞지 않습니다. 5번 틀리면 Bageo가 같은 파일에 새 코드를 씁니다.",
+    "err_password_required": "콘솔에는 비밀번호가 꼭 필요합니다. 지우지 말고 바꾸세요.",
+    "cur_pw_title": "현재 비밀번호 입력",
+    "cur_pw_body": "비밀번호나 키 변경, 백업과 알림을 보낼 곳 변경, 키가 들어간 백업, 모든 기기에서 로그아웃은 로그인 상태여도 콘솔 비밀번호 자체가 필요합니다.",
+    "cur_pw_ok": "계속",
+    "err_current_password": "현재 콘솔 비밀번호가 필요합니다."
   }
 }

@@ -3083,7 +3083,7 @@ fn set_active_ui_password(pw: &str) {
         .unwrap_or_else(|e| e.into_inner()) = pw.trim().to_string();
 }
 
-const SECRET_FIELDS: [&str; 15] = [
+pub(crate) const SECRET_FIELDS: [&str; 15] = [
     "notify_gateway_url",
     "openrouter_api_key",
     "telegram_bot_token",

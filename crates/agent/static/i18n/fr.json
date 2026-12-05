@@ -1503,9 +1503,13 @@
     "signout_all_t": "Se déconnecter partout ?",
     "signout_all_b": "Chaque téléphone et ordinateur, celui-ci compris, devra saisir à nouveau le mot de passe.",
     "pw_setup_code": "Code de configuration",
-    "pw_setup_code_h": "Si vous ouvrez la console depuis l'icône de Bageo, il est déjà rempli. Sinon, il figure dans la fenêtre ou le journal où Bageo a démarré (bageo.log).",
+    "pw_setup_code_h": "Si vous ouvrez la console depuis l'icône de Bageo, il est déjà rempli. Sinon, il figure dans le fichier console-setup-code.txt du dossier de données de Bageo (le journal du démarrage de Bageo indique ce dossier).",
     "pw_setup_code_need": "Saisissez le code de configuration.",
-    "err_wrong_setup_code": "Ce code de configuration est incorrect. Après 5 essais faux, Bageo en crée un nouveau.",
-    "err_password_required": "La console a besoin d'un mot de passe : modifiez-le au lieu de le supprimer."
+    "err_wrong_setup_code": "Ce code de configuration est incorrect. Après 5 essais faux, Bageo en met un nouveau dans le même fichier.",
+    "err_password_required": "La console a besoin d'un mot de passe : modifiez-le au lieu de le supprimer.",
+    "cur_pw_title": "Saisissez votre mot de passe actuel",
+    "cur_pw_body": "Changer le mot de passe ou les clés, l’endroit où vont les sauvegardes et les notifications, une sauvegarde avec les clés ou la déconnexion partout demande le mot de passe de la console lui-même, pas seulement cette connexion.",
+    "cur_pw_ok": "Continuer",
+    "err_current_password": "Il faut votre mot de passe actuel de la console."
   }
 }

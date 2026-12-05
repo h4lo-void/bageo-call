@@ -40,9 +40,9 @@ curl -s http://127.0.0.1:8787/calls/api/stats
 
 ## 存取
 
-預設（未設定 `AGENT_HOST`）會對區網監聽。還沒設控制台密碼（`CALLS_UI_TOKEN` 或設定中儲存的密碼）之前什麼都不能用，這台電腦也一樣：API 對這台電腦回 HTTP 403 `set_password`，對其他裝置回 `need_password`；只有短版 `/health`、控制台自己的檔案和下面說的路由會回應。其他裝置連進來時還會檢查 `Host` 標頭，並限制密碼錯誤次數。
+預設（未設定 `AGENT_HOST`）會對區網監聽。還沒設控制台密碼（`CALLS_UI_TOKEN` 或設定中儲存的密碼）之前什麼都不能用，這台電腦也一樣：API 對這台電腦回 HTTP 403 `set_password`，對其他裝置回 `need_password`；只有短版 `/health`、控制台自己的檔案和下面說的路由會回應。連進來時還會檢查 `Host` 標頭，並限制密碼錯誤次數，這台電腦也一樣。
 
-第一組密碼只能從這台電腦設，用 `POST /calls/api/initial-password`，內容 `{"password": "...", "setup_code": "..."}`。經由 loopback 連進來、用 `localhost`、`127.0.0.1` 或 `[::1]` 稱呼這台電腦（且沒有轉送標頭），或從這台電腦自己的區網位址來的請求，才算這台電腦。同一台電腦上的反向代理看起來可以完全一樣，所以第一組密碼還要設定碼：Bageo 沒有密碼時啟動就會產生一組，寫在它的記錄和資料資料夾裡的 `console-setup-code.txt`（只有這台電腦的使用者讀得到），錯 5 次就換一組（HTTP 403 `wrong_setup_code`）。Bageo Status 會讀這個檔，打開控制台時自動填好（`/calls/#setup=<code>`；`#` 後面的部分不會送出瀏覽器）。設好密碼後這個檔就會刪掉。`{"skip": true}` 會被拒絕（HTTP 400 `password_required`）。手機 App 裡的控制台（Bageo 跑在手機本身）不用密碼。
+第一組密碼只能從這台電腦設，用 `POST /calls/api/initial-password`，內容 `{"password": "...", "setup_code": "..."}`。經由 loopback 連進來、用 `localhost`、`127.0.0.1` 或 `[::1]` 稱呼這台電腦（且沒有轉送標頭），或從這台電腦自己的區網位址來、並用那個位址、loopback 名稱或 `.local` 名稱稱呼它的請求，才算這台電腦。同一台電腦上的反向代理看起來可以完全一樣，所以第一組密碼還要設定碼：Bageo 沒有密碼時啟動就會產生一組，寫在資料資料夾裡的 `console-setup-code.txt`（只有這台電腦的使用者讀得到；記錄只寫檔案位置，不寫設定碼）。錯 5 次就在同一個檔換一組（HTTP 403 `wrong_setup_code`），一小時最多換 3 次，之後設定碼不再變。Bageo Status 會讀這個檔，在自己的視窗裡直接設第一組密碼並記住；或打開控制台時自動填好（`/calls/#setup=<code>`；`#` 後面的部分不會送出瀏覽器）。設好密碼後這個檔就會刪掉。`{"skip": true}` 會被拒絕（HTTP 400 `password_required`）。手機 App 裡的控制台（Bageo 跑在手機本身）不用密碼。
 
 有設定密碼時，每個請求都要用下列其中一種方式帶上密碼：
 
@@ -54,9 +54,13 @@ X-Calls-Token: <token>
 
 密碼錯誤或沒帶，會得到 HTTP 401，內容是 `{"error": "unauthorized", "code": "unauthorized", "hint": …}`。`/health` 沒帶密碼也會回應，但只給 `ok`、`version`、`build`（見[手機與健康狀態](#手機與健康狀態)）。完整的 `/health` 資料也要帶密碼；控制台用 `GET /calls/api/health` 讀。
 
-控制台不保存密碼，只登入一次：`POST /calls/api/login`，把密碼放在 `X-Calls-Token`（或 `Authorization: Bearer`），內容是 JSON `{}`，會回一個登入 cookie（`HttpOnly`、`SameSite=Strict`、30 天），能打開的東西跟密碼一樣。用這個 cookie 改東西的請求還要帶 `X-Bageo-Console: 1`（控制台會送）。`POST /calls/api/logout` 登出這個瀏覽器，`POST /calls/api/logout-all` 全部登出；換密碼也會全部登出。腳本照上面的方式帶密碼就好。
+控制台不保存密碼，只登入一次：`POST /calls/api/login`，把密碼放在 `X-Calls-Token`（或 `Authorization: Bearer`），內容是 JSON `{}`，會回一個登入 cookie（`HttpOnly`、`SameSite=Strict`、30 天），能打開的東西跟密碼一樣。走一般 HTTP 時叫 `bageo_session`，`Path=/calls`；走 HTTPS（或經過會送 `X-Forwarded-Proto: https` 的代理）時叫 `__Host-bageo_session`，加 `Secure`，`Path=/`（`__Host-` 前綴規定要這樣）。用這個 cookie 改東西的請求還要帶 `X-Bageo-Console: 1`（控制台會送）。`POST /calls/api/logout` 登出這個瀏覽器，`POST /calls/api/logout-all` 全部登出；換密碼也會全部登出。腳本照上面的方式帶密碼就好。
 
-經過反向代理時，控制台用登入 cookie 改東西，只有在網頁位址是 Bageo 認得的才會接受：請讓代理照原樣送出瀏覽器的 `Host`，或送 `X-Forwarded-Host`，或把外部網址填進「通知裡的網址」。不然這類請求不會用 cookie，控制台會一直要你輸入密碼。
+光有 cookie 不能把主人鎖在外面或拿走金鑰。下面這些要在請求裡帶密碼本身（`X-Calls-Token`、bearer token 或 `?token=`），不然回 HTTP 403 `current_password`（控制台會再問一次密碼）：用 `PUT /calls/api/settings` 改控制台密碼、任何金鑰或 token（或它的 `<欄位>_clear`）、`notify_channels`、`backup_dir`；匯出含金鑰的備份；`POST /calls/api/backup/file-ticket`；`POST /calls/api/logout-all`。
+
+經過反向代理時，控制台用登入 cookie 改東西，只有在網頁位址是 Bageo 認得的才會接受：請讓代理照原樣送出瀏覽器的 `Host`，或送 `X-Forwarded-Host`，或把外部網址填進「通知裡的網址」。不然這類請求不會用 cookie，控制台會一直要你輸入密碼。網頁位址沒寫埠號時，以該協定的預設埠號比對（HTTPS 443、HTTP 80）。
+
+代理一定要加 `X-Forwarded-For`（HTTPS 再加 `X-Forwarded-Proto`）。沒加的話，這台電腦上的代理看起來就跟這台電腦本身一樣：密碼錯誤次數照樣受限，第一組密碼照樣要設定碼，但只剩 `Host` 檢查能分辨它的訪客。
 
 ```bash
 curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
@@ -72,6 +76,7 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 | 200 | 完成。 | — |
 | 400 | 請求有誤：不是 JSON、沒帶 `Content-Type: application/json`、id 或值不對。 | `bad_request`、`invalid_id`、`missing_field`、`invalid_contact`、AI 代打的代碼 |
 | 401 | 沒帶密碼或密碼錯誤。 | `unauthorized` |
+| 403 | 還沒設控制台密碼、需要密碼本身（只有登入 cookie 不夠），或設定碼錯誤。 | `set_password`、`need_password`、`current_password`、`wrong_setup_code` |
 | 404 | 找不到這通電話、待處理事項、聯絡人、代打，或找不到檔案。 | `not_found`、`task_not_found`、`contact_not_found`、`no_audio`、`no_calendar` |
 | 409 | 這個變更跟已存的資料衝突。 | `contact_exists`、`sms_not_retryable`、`call_in_progress`、`device_online`、`device_in_call` |
 | 413／415 | 匯入的檔案太大／格式不認得。 | `file_too_large`、`too_many_rows`、`unsupported_file` |
@@ -846,7 +851,7 @@ curl -s -X POST "http://127.0.0.1:8787/calls/api/devices/pixel-12345/mode" \
 - 每支手機維持一條長期的 *control* 連線，每通電話另開一條 *media* 連線。
 - 兩種連線都雙向傳送 JSON 文字訊框和原始的 16 kHz 單聲道 16 位元小端序 PCM 二進位訊框（手機每 60 ms 送一框）。
 - 從這台電腦本身來的連線（USB 通道）不需 Token 一律接受；Wi-Fi 連線可連 `PHONE_WIFI_PORT`（預設 `8788`，僅提供 `/ws`）並帶上 USB 配對時發放的 `phone-pairing.key` 或 `DEVICE_TOKEN`，或連到主連接埠並在有設定 `DEVICE_TOKEN` 時帶上 `?token=<DEVICE_TOKEN>`。配對金鑰只接受走 TLS（`wss://`）的連線，除非設了 `PHONE_WIFI_ALLOW_PLAIN=true`。
-- **連線驗證：** 從這台電腦本身來的連線不再自動算可信。App 送 `x-bageo-link: 1` 和 `x-bageo-link-cnonce`（32 位元組隨機值，hex）；101 回應帶 `x-bageo-link-snonce` 與 `x-bageo-link-proof`（用連線金鑰 `phone-link.key` 算的 HMAC-SHA256，Bageo 透過 USB 啟動 App 服務時交給 App）；App 的 `hello` 帶 `link_proof`。不符就關線。`PHONE_LINK_AUTH=compat`（預設）時沒做驗證的舊 App 仍可連，但拿不到 Wi-Fi 位址，也不會被要求撥號、發簡訊或切換模式；`required` 一律拒絕。
+- **連線驗證：** 從這台電腦本身來的連線不再自動算可信。App 送 `x-bageo-link: 1` 和 `x-bageo-link-cnonce`（32 位元組隨機值，hex）；101 回應帶 `x-bageo-link-snonce` 與 `x-bageo-link-proof`（用連線金鑰 `phone-link.key` 算的 HMAC-SHA256，Bageo 透過 USB 啟動 App 服務時交給 App）；App 的 `hello` 帶 `link_proof`。不符就關線。`PHONE_LINK_AUTH=compat`（預設）時沒做驗證的舊 App 仍可連，但拿不到 Wi-Fi 位址，不會被要求撥號、發簡訊或切換模式，而且它送來的東西除了控制連線的 `hello` 和 `ping` 一律不收（不會因它開始通話，也不收它的音訊、簡訊或通話事件）；`required` 一律拒絕。
 
 逐欄位的完整訊息列表在 [`android/README.md`](../../android/README.md#websocket-protocol)（英文）。任何會講這個通訊協定的程式都能代替手機，所以要加上 SIP 或軟體電話前端，完全不用動通話邏輯。雙方都會忽略不認得的東西，所以舊 App、舊版 Bageo照樣能用。
 

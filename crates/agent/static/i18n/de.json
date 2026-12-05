@@ -1503,9 +1503,13 @@
     "signout_all_t": "Überall abmelden?",
     "signout_all_b": "Jedes Handy und jeder Computer, auch dieser, braucht dann wieder das Passwort.",
     "pw_setup_code": "Einrichtungscode",
-    "pw_setup_code_h": "Über das Bageo-Symbol geöffnet, ist er schon eingetragen. Sonst steht er im Fenster oder Protokoll, wo Bageo gestartet wurde (bageo.log).",
+    "pw_setup_code_h": "Über das Bageo-Symbol geöffnet, ist er schon eingetragen. Sonst steht er in der Datei console-setup-code.txt im Datenordner von Bageo (das Protokoll vom Start von Bageo nennt den Ordner).",
     "pw_setup_code_need": "Gib den Einrichtungscode ein.",
-    "err_wrong_setup_code": "Der Einrichtungscode stimmt nicht. Nach 5 falschen Versuchen erstellt Bageo einen neuen.",
-    "err_password_required": "Die Konsole braucht ein Passwort: Ändere es, statt es zu entfernen."
+    "err_wrong_setup_code": "Der Einrichtungscode stimmt nicht. Nach 5 falschen Versuchen legt Bageo einen neuen in dieselbe Datei.",
+    "err_password_required": "Die Konsole braucht ein Passwort: Ändere es, statt es zu entfernen.",
+    "cur_pw_title": "Aktuelles Passwort eingeben",
+    "cur_pw_body": "Passwort oder Schlüssel ändern, ändern, wohin Backups und Benachrichtigungen gehen, ein Backup mit den Schlüsseln oder überall abmelden: Dafür braucht es das Konsolen-Passwort selbst, nicht nur diese Anmeldung.",
+    "cur_pw_ok": "Weiter",
+    "err_current_password": "Dafür braucht es dein aktuelles Konsolen-Passwort."
   }
 }

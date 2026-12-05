@@ -1503,9 +1503,13 @@
     "signout_all_t": "¿Cerrar sesión en todos los dispositivos?",
     "signout_all_b": "Todos los teléfonos y equipos, también este, tendrán que escribir la contraseña de nuevo.",
     "pw_setup_code": "Código de configuración",
-    "pw_setup_code_h": "Si abres la consola desde el icono de Bageo, se rellena solo. Si no, está en la ventana o el registro donde se inició Bageo (bageo.log).",
+    "pw_setup_code_h": "Si abres la consola desde el icono de Bageo, se rellena solo. Si no, está en el archivo console-setup-code.txt de la carpeta de datos de Bageo (el registro de cuando se inició Bageo dice cuál es).",
     "pw_setup_code_need": "Escribe el código de configuración.",
-    "err_wrong_setup_code": "El código de configuración no es correcto. Tras 5 intentos fallidos, Bageo crea uno nuevo.",
-    "err_password_required": "La consola necesita una contraseña: cámbiala en lugar de quitarla."
+    "err_wrong_setup_code": "El código de configuración no es correcto. Tras 5 intentos fallidos, Bageo pone uno nuevo en el mismo archivo.",
+    "err_password_required": "La consola necesita una contraseña: cámbiala en lugar de quitarla.",
+    "cur_pw_title": "Escribe tu contraseña actual",
+    "cur_pw_body": "Cambiar la contraseña o las claves, adónde van las copias y los avisos, una copia con las claves o cerrar sesión en todas partes necesita la contraseña de la consola, no solo esta sesión.",
+    "cur_pw_ok": "Continuar",
+    "err_current_password": "Esto necesita tu contraseña actual de la consola."
   }
 }

@@ -162,8 +162,9 @@ take several phones; each answers its own number.
 Bageo and the app check each other before they talk: when Bageo starts the
 app's service it hands over a link key, and from then on the app talks only to
 the Bageo that holds it. **Forget Wi-Fi connection** in the app clears the key;
-the next USB connection hands it over again. An older app still connects but
-the *System* page marks it as not verified: update it. If you map the port by
+the next USB connection hands it over again. An older app still connects, but
+Bageo takes no calls, text messages or call events from it and the *System*
+page marks it as not verified: update it. If you map the port by
 hand (`adb reverse`) with `USB_BRIDGE=off`, the app gets no key: turn the USB
 bridge on once while the phone is plugged in.
 

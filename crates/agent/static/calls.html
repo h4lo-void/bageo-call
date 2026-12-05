@@ -2510,16 +2510,40 @@ function askToken() {
   }
   return tokenAsk;
 }
+const codeOf = async (res) => ((await res.clone().json().catch(() => null)) || {}).code || "";
+// The password, the keys, where things go, a backup with the keys: Bageo wants
+// the console password itself, not only the sign-in. Asked for here and sent
+// with this one request only (the page keeps no password).
+async function withCurrentPassword(url, opts) {
+  let error = "";
+  for (;;) {
+    const v = await ask({ title: t("cur_pw_title"), body: t("cur_pw_body"), label: t("token_label"), ok: t("cur_pw_ok"), password: true, error });
+    if (v == null || !String(v).trim()) {
+      const err = new ApiError(t("err_current_password"), 403, "", { code: "current_password" });
+      err.known = true;
+      throw err;
+    }
+    const init = authInit(opts);
+    init.headers["x-calls-token"] = String(v).trim();
+    let res;
+    try { res = await fetch(url, init); }
+    catch (_) { throw new ApiError(t("err_network"), 0); }
+    if (res.status === 401 || (res.status === 403 && (await codeOf(res)) === "current_password")) { error = t("token_wrong"); continue; }
+    if (res.status === 429) { error = t("err_too_many_tries"); continue; }
+    return res;
+  }
+}
 async function request(url, opts) {
   if (signInFirst) { await signInFirst; signInFirst = null; }
   for (;;) {
     let res;
     try { res = await fetch(url, authInit(opts)); }
     catch (_) { throw new ApiError(t("err_network"), 0); }
-    if (res.status === 403 && !embeddedApp()) {
+    if (res.status === 403) {
+      const code = await codeOf(res);
+      if (code === "current_password") return withCurrentPassword(url, opts);
       // No password yet: set the first one, then the request goes again.
-      const data = await res.clone().json().catch(() => null);
-      if (data && data.code === "set_password") { await askFirstPassword(); continue; }
+      if (code === "set_password" && !embeddedApp()) { await askFirstPassword(); continue; }
     }
     if (res.status !== 401) return res;
     if (!(await askToken())) throw new ApiError(t("token_title"), 401);

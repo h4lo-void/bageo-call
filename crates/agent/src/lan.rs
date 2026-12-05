@@ -138,15 +138,29 @@ fn peer_here_unproxied(ext: &Extensions, headers: &HeaderMap) -> bool {
 }
 
 /// The request comes from this computer itself, not through a reverse proxy on it.
-/// Over loopback it must also name this computer by a loopback name
-/// (`localhost`, `127.0.0.1`, `[::1]`): a proxy on this computer that adds no
-/// forwarding header still passes on the name its visitors used.
+/// It must also name this computer the way a browser on it does: over loopback
+/// by a loopback name (`localhost`, `127.0.0.1`, `[::1]`); from this computer's
+/// own LAN address by that address, a loopback name or a `.local` network name.
+/// A proxy on this computer that adds no forwarding header still passes on the
+/// name its visitors used. (One that also writes this computer's own name, as
+/// nginx does by default, cannot be told apart: proxies must add
+/// `X-Forwarded-For`, and nothing works before a password is set.)
 pub fn from_this_computer(ext: &Extensions, headers: &HeaderMap) -> bool {
     if !peer_here_unproxied(ext, headers) {
         return false;
     }
-    let over_loopback = addrs(ext).is_some_and(|(peer, _)| peer.ip().to_canonical().is_loopback());
-    !over_loopback || loopback_name(request_host(headers).as_deref())
+    let Some((peer, local)) = addrs(ext) else {
+        return false;
+    };
+    let host = request_host(headers);
+    if peer.ip().to_canonical().is_loopback() {
+        return loopback_name(host.as_deref());
+    }
+    let local = local.map(|l| l.ip().to_canonical());
+    loopback_name(host.as_deref())
+        || host.as_deref().is_some_and(|h| {
+            h.ends_with(".local") || h.parse::<IpAddr>().is_ok_and(|ip| Some(ip.to_canonical()) == local)
+        })
 }
 
 /// A `Host` (as [`request_host`] gives it) that names this computer the way only
@@ -300,7 +314,12 @@ pub fn guard(router: Router, settings: Settings, store: Arc<SettingsStore>, auto
             // A request that changes something may use the sign-in cookie only
             // when it comes from the console itself (another site's page cannot).
             if crate::console_session::key_of(req.headers()).is_some()
-                && !crate::console_session::cookie_allowed(req.method(), req.headers(), &public_url)
+                && !crate::console_session::cookie_allowed(
+                    req.method(),
+                    req.headers(),
+                    &public_url,
+                    crate::calls_http::over_tls(req.headers(), req.extensions()),
+                )
             {
                 warn!("{} {}: the sign-in cookie was not used (not sent by the console)", req.method(), req.uri().path());
                 crate::console_session::strip(req.headers_mut());
@@ -759,8 +778,8 @@ fn forwarded_client(headers: &HeaderMap) -> Option<IpAddr> {
     }
 }
 
-/// Slows down and then stops password guessing from other devices
-/// ([`Tries`]); this computer is never held back. A request counts only
+/// Slows down and then stops password guessing ([`Tries`]), from this
+/// computer too (a reverse proxy on it can look just like it). A request counts only
 /// when it carries a password: wrong when it is not the console password
 /// (where one is set), or, on routes with their own token, when the answer is 401.
 /// Only a right console password starts the count over. Counted per [`try_key`].
@@ -773,9 +792,8 @@ pub fn throttle(router: Router, settings: Settings) -> Router {
         let tries = tries.clone();
         let gate = gate.clone();
         async move {
-            if from_this_computer(req.extensions(), req.headers()) {
-                return next.run(req).await;
-            }
+            // This computer is counted too: a reverse proxy on it can look just
+            // like it, and the console signs in once, so the owner is not held back.
             let (req, body_tok) = if req.uri().path() == INBOUND_PATH {
                 match body_token(req).await {
                     Ok(read) => read,
@@ -1002,6 +1020,11 @@ mod tests {
         let lan = conn("192.168.1.20:5000", "192.168.1.20:80");
         assert!(from_this_computer(&lan, &named("bageo.local")));
         assert!(from_this_computer(&lan, &named("192.168.1.20")));
+        assert!(from_this_computer(&lan, &named("localhost:8787")));
+        // By any other name (a proxy that connects to this computer's LAN address) it is another device.
+        for host in ["calls.example.org", "192.168.1.21", "xn--fiq228c.example", ""] {
+            assert!(!from_this_computer(&lan, &named(host)), "{host:?}");
+        }
         assert!(loopback_name(None));
         assert!(!loopback_name(Some("")));
     }

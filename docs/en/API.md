@@ -52,21 +52,24 @@ By default (`AGENT_HOST` unset), Bageo listens on your local network. Nothing
 works before a console password is set (`CALLS_UI_TOKEN` or a saved password),
 from this computer neither: the API answers HTTP 403 `set_password` to this
 computer and `need_password` to other devices; only `/health` (short), the
-console's own files and the routes below answer. Calls from other devices also
-get a `Host` header check, and failed attempts are rate-limited.
+console's own files and the routes below answer. Calls also get a `Host` header
+check, and wrong passwords are rate-limited, from this computer too.
 
 The first password is set from this computer only, with
 `POST /calls/api/initial-password` and the body
 `{"password": "...", "setup_code": "..."}`. A call counts as this computer's
 when it reaches Bageo over loopback and names it `localhost`, `127.0.0.1` or
 `[::1]` (with no forwarding header), or comes from this computer's own LAN
-address. A reverse proxy on the same computer can look exactly like that, so the
-first password also needs the setup code: Bageo makes it when it starts without
-a password, writes it to its log and to `console-setup-code.txt` in its data
-folder (readable by this computer's user only), and makes a new one after 5
-wrong tries (HTTP 403 `wrong_setup_code`). Bageo Status reads the file and opens
-the console with the code filled in (`/calls/#setup=<code>`; the part after `#`
-never leaves the browser). The file goes once a password is set.
+address and names it by that address, a loopback name or a `.local` name. A
+reverse proxy on the same computer can look exactly like that, so the first
+password also needs the setup code: Bageo makes it when it starts without a
+password and writes it to `console-setup-code.txt` in its data folder
+(readable by this computer's user only; the log names the file, not the code).
+After 5 wrong tries it writes a new one there (HTTP 403 `wrong_setup_code`), at
+most 3 times an hour; after that the code stays. Bageo Status reads the file and
+sets the first password in its own window (and keeps it), or opens the console
+with the code filled in (`/calls/#setup=<code>`; the part after `#` never
+leaves the browser). The file goes once a password is set.
 `{"skip": true}` is refused (HTTP 400 `password_required`). Inside the phone
 app (Bageo on the phone itself) the console needs no password.
 
@@ -87,17 +90,34 @@ password too; the console reads it from `GET /calls/api/health`.
 The web console keeps no password: it signs in once. `POST /calls/api/login`
 with the password in `X-Calls-Token` (or `Authorization: Bearer`) and the JSON
 body `{}` answers with a sign-in cookie (`HttpOnly`, `SameSite=Strict`, 30
-days) that opens what the password opens. A request that changes something
+days) that opens what the password opens. Over plain HTTP it is
+`bageo_session` with `Path=/calls`; over HTTPS (also behind a proxy that sends
+`X-Forwarded-Proto: https`) it is `__Host-bageo_session`, `Secure`, with
+`Path=/` (the `__Host-` prefix requires it). A request that changes something
 with that cookie must also carry `X-Bageo-Console: 1`, which the console sends.
 `POST /calls/api/logout` ends this browser's sign-in, `POST /calls/api/logout-all`
 every one; a new password ends them all too. Scripts keep sending the password
 as above.
 
+The cookie alone is not enough to lock the owner out or take the keys. These
+need the password itself on the request (`X-Calls-Token`, a bearer token or
+`?token=`), else HTTP 403 `current_password` (the console then asks for it):
+changing the console password, any key or token (or its `<field>_clear`),
+`notify_channels` or `backup_dir` with `PUT /calls/api/settings`; a backup
+export that holds the keys; `POST /calls/api/backup/file-ticket`; and
+`POST /calls/api/logout-all`.
+
 Behind a reverse proxy, the console's changes made with the sign-in cookie are
 taken only when the page's address is one Bageo knows: let the proxy pass on the
 browser's `Host`, or send `X-Forwarded-Host`, or enter the outside address under
 *Address in notifications*. Otherwise the cookie is not used for them and the
-console keeps asking for the password.
+console keeps asking for the password. A page address without a port counts as
+the scheme's default port (443 for HTTPS, 80 for HTTP).
+
+The proxy must add `X-Forwarded-For` (and `X-Forwarded-Proto` for HTTPS).
+Without it, a proxy on this computer looks like this computer itself: wrong
+passwords are still rate-limited and the first password still needs the setup
+code, but only the `Host` check tells its visitors apart.
 
 ```bash
 curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
@@ -119,6 +139,7 @@ Two route groups use their own shape: the phone mode switch answers
 | 200 | Done. | — |
 | 400 | The request is wrong: not JSON, no `Content-Type: application/json`, a bad id or value. | `bad_request`, `invalid_id`, `missing_field`, `invalid_contact`, an errand code |
 | 401 | Password missing or wrong. | `unauthorized` |
+| 403 | No console password yet, the password itself is needed (not only the sign-in cookie), or a wrong setup code. | `set_password`, `need_password`, `current_password`, `wrong_setup_code` |
 | 404 | No such call, task, contact or errand, or no such file. | `not_found`, `task_not_found`, `contact_not_found`, `no_audio`, `no_calendar` |
 | 409 | The change conflicts with what is stored. | `contact_exists`, `sms_not_retryable`, `call_in_progress`, `device_online`, `device_in_call` |
 | 413 / 415 | An import file too large / of an unknown type. | `file_too_large`, `too_many_rows`, `unsupported_file` |
@@ -934,8 +955,9 @@ bytes, hex); the 101 answer carries `x-bageo-link-snonce` and
 handed to the app when Bageo starts its service over USB); the app's `hello`
 carries `link_proof`. A wrong proof closes the connection. With
 `PHONE_LINK_AUTH=compat` (default) an app without the check still connects but
-gets no Wi-Fi addresses, and is never asked to place a call, send a text or
-switch modes; `required` refuses it.
+gets no Wi-Fi addresses, is never asked to place a call, send a text or switch
+modes, and is heard on nothing but its control `hello` and `ping` (no call,
+audio, text message or call event comes from it); `required` refuses it.
 
 The complete message list, field by field, is in
 [`android/README.md`](../../android/README.md#websocket-protocol).

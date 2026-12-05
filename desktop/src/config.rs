@@ -31,6 +31,14 @@ pub struct Config {
     /// Where the Bageo program was last found. macOS can run a downloaded app
     /// from a temporary copy, away from the folder Bageo is in.
     pub agent_path: String,
+    /// The owner typed `address` under Settings (or saved Settings with it
+    /// shown). Only then does the password go there: an address found on the
+    /// network and accepted with "Connect" gets nothing until then. True for
+    /// settings files written before this existed.
+    pub address_typed: bool,
+    /// A Bageo from before sign-ins at this address may get the password with
+    /// every request: the owner said so ("Send it").
+    pub legacy_ok: String,
 }
 
 impl Default for Config {
@@ -43,6 +51,8 @@ impl Default for Config {
             notify_summary: true,
             opened_console: false,
             agent_path: String::new(),
+            address_typed: true,
+            legacy_ok: String::new(),
         }
     }
 }

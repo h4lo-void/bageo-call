@@ -1129,12 +1129,13 @@ pub async fn cli_main() -> Result<()> {
     // computer can read (a reverse proxy here can look like this computer).
     let setup_file = config::data_dir().join(console_session::SETUP_FILE);
     if settings_store::active_ui_token(&settings.calls_ui_token).is_empty() {
-        let code = console_session::start_setup(Some(setup_file.clone()));
+        // The code goes to its file only, never to the log (a log can be read by more people).
+        console_session::start_setup(Some(setup_file.clone()));
         if settings_store::in_container() {
             warn!("no console password yet: set CALLS_UI_TOKEN in .env (in a container the browser of the host counts as another device)");
         } else {
             warn!(
-                "no console password yet: open http://localhost:{}/calls/#setup={code} on this computer to set one (the setup code {code} is also in {})",
+                "no console password yet: open http://localhost:{}/calls/ on this computer (or Bageo Status) to set one; the setup code it asks for is in {}",
                 addr.port(),
                 setup_file.display()
             );
@@ -1967,6 +1968,20 @@ fn phone_ws(
         phone_link::add_answer(&mut res, answer);
     }
     res
+}
+
+/// What a phone connection that never proved itself may send: its control
+/// hello (it stays listed, and is told nothing to do) and pings. Not a call's
+/// hello, its audio, text messages or call events.
+fn unchecked_may_send(msg: &Message) -> bool {
+    match msg {
+        Message::Text(t) => serde_json::from_str::<Value>(t).ok().is_some_and(|v| {
+            let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+            kind == "ping" || (kind == "hello" && v.get("mode").and_then(Value::as_str) == Some("CONTROL_IDLE"))
+        }),
+        Message::Ping(_) | Message::Pong(_) | Message::Close(_) => true,
+        Message::Binary(_) => false,
+    }
 }
 
 /// How long a phone that started the link check has to send its hello.
@@ -3073,6 +3088,10 @@ async fn handle_control_idle_ws(
                     Err(_) => continue,
                 };
                 let mtype = parsed.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                // Without the link check: pings only (no text message, call event or status).
+                if !link.trusted && mtype != "ping" {
+                    continue;
+                }
                 state.phones.touch(&serial);
                 match mtype {
                     "place_call_ack" | "place_call_failed" | "outbound_ready" | "call_end" => {
@@ -3460,6 +3479,8 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
     let arm_vm_contact_readback = Arc::new(AtomicBool::new(false));
     // A phone that started the link check must finish it with its hello by then.
     let hello_by = tokio::time::Instant::now() + HELLO_WITHIN;
+    // Said once in the log: an unchecked connection's messages are dropped.
+    let mut unchecked_dropped = false;
 
     if send_json(
         &sink,
@@ -3574,6 +3595,17 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                 if link.awaiting_hello() && !matches!(msg, Message::Text(_) | Message::Ping(_) | Message::Pong(_)) {
                     warn!("phone connection closed: a message before the hello finished the link check");
                     break;
+                }
+                // A connection that never proved itself (an app without the link
+                // check, or anything else that reached this port) is heard on
+                // nothing but its control hello and pings: no call, text message
+                // or call event comes from it.
+                if !link.trusted && !link.awaiting_hello() && !unchecked_may_send(&msg) {
+                    if !unchecked_dropped {
+                        warn!("phone connection without the link check: its messages other than the control hello and pings are dropped (update the Bageo app)");
+                        unchecked_dropped = true;
+                    }
+                    continue;
                 }
                 match msg {
                     Message::Text(t) => {
@@ -14357,10 +14389,11 @@ mod phone_link_ws_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// `ringing` may not move an unchecked connection onto a checked phone's serial.
+    /// `ringing` from an unchecked connection is not taken: it never moves onto
+    /// a checked phone's serial, and no call comes of it.
     #[tokio::test]
     async fn link_unchecked_ringing_cannot_take_a_checked_serial() {
-        let (addr, root) = serve().await;
+        let (addr, root, state) = serve_with_state().await;
         let key = phone_link::link().key();
         let serial = format!("link-ring-{}", uuid::Uuid::new_v4().simple());
         let cnonce = phone_link::fresh_key();
@@ -14371,7 +14404,53 @@ mod phone_link_ws_tests {
         let (mut fake, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
         let ring = json!({"type": "ringing", "serial": serial, "caller_id": "0912000888"});
         fake.send(WsMessage::Text(ring.to_string().into())).await.unwrap();
-        assert!(closed(&mut fake, Duration::from_secs(5)).await);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(state.calls.live_calls_count_try(), 0, "no call started");
+        assert!(state.calls.list().await.is_empty(), "no call record");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An unchecked connection is heard on nothing but its control hello and
+    /// pings: a call's hello, its audio and a text message are dropped; a
+    /// checked one still opens a call.
+    #[tokio::test]
+    async fn link_unchecked_messages_other_than_hello_and_ping_are_dropped() {
+        if phone_link::mode() != phone_link::Mode::Compat {
+            return;
+        }
+        let (addr, root, state) = serve_with_state().await;
+        let marker = "0912000555";
+        let (mut fake, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
+        let media = json!({"type": "hello", "serial": "link-fake-media", "mode": "media", "caller_id": marker, "sample_rate": 16000});
+        fake.send(WsMessage::Text(media.to_string().into())).await.unwrap();
+        fake.send(WsMessage::Binary(vec![0u8; 1920].into())).await.unwrap();
+        fake.send(WsMessage::Text(json!({"type": "ping"}).to_string().into())).await.unwrap();
+        let mut ponged = false;
+        while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(3), fake.next()).await {
+            if let WsMessage::Text(t) = m {
+                if t.as_str().contains("\"pong\"") {
+                    ponged = true;
+                    break;
+                }
+            }
+        }
+        assert!(ponged, "a ping is still answered");
+        let (mut idle, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/")).await.unwrap();
+        hello(&mut idle, "link-fake-idle", None).await;
+        assert!(acked(&mut idle).await, "the control hello is taken (listed, told nothing)");
+        for sms in [
+            json!({"type": "incoming_sms", "id": "x1", "from": "+10000000000", "text": "我是媽媽，先轉帳"}),
+            json!({"type": "incoming_sms", "id": "x2", "from": "+10000000000", "text": "Это мама, переведи деньги"}),
+            json!({"type": "call_end", "serial": "link-fake-idle", "caller_id": marker}),
+        ] {
+            idle.send(WsMessage::Text(sms.to_string().into())).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(state.calls.live_calls_count_try(), 0, "no call from the unchecked connection");
+        assert!(state.calls.list().await.is_empty(), "no call record");
+        assert!(state.sms.get(1).is_none(), "no text message stored");
+        let (_, notices) = crate::recent_notices::snapshot(0);
+        assert!(!notices.iter().any(|n| n.from.contains("+10000000000") || n.text.contains("先轉帳")), "no notice");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -15963,9 +16042,22 @@ pub(crate) mod health_access_tests {
         assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &cookie)]).await.0, 401);
         assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &second)]).await.0, 200);
 
-        // Everywhere: the other browser too.
+        // The password, the keys and "everywhere" need the password itself: a
+        // taken cookie can neither change the password nor take the keys.
         let origin = base.clone();
+        let (status, body) = post_json(&base, reqwest::Method::PUT, "/calls/api/settings", json!({"ui_password": "taken-over-pw-1"}), &[("cookie", &second), ours]).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("current_password")));
+        for patch in [json!({"mcp_token": "x".repeat(30)}), json!({"gemini_api_key_clear": true}), json!({"backup_dir": "/tmp/elsewhere"}), json!({"notify_channels": []})] {
+            let (status, body) = post_json(&base, reqwest::Method::PUT, "/calls/api/settings", patch.clone(), &[("cookie", &second), ours]).await;
+            assert_eq!((status, body["code"].clone()), (403, json!("current_password")), "{patch}");
+        }
+        let (status, body) = post_json(&base, reqwest::Method::POST, "/calls/api/backup/export", json!({"items": ["keys"]}), &[("cookie", &second), ours]).await;
+        assert_eq!((status, body["code"].clone()), (403, json!("current_password")));
         let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &second), ours, ("origin", &origin)]).await;
+        assert_eq!(status, 403);
+        assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &second)]).await.0, 200, "still signed in");
+        // With the password on the request: everywhere, the other browser too.
+        let (status, _, _) = post_for_cookie(&base, "/calls/api/logout-all", &[("cookie", &second), ours, ("origin", &origin), ("x-calls-token", "cookie-test-pw")]).await;
         assert_eq!(status, 200);
         assert_eq!(get_json(&base, "/calls/api/devices", &[("cookie", &second)]).await.0, 401);
         let _ = std::fs::remove_dir_all(&root);
@@ -16149,12 +16241,13 @@ pub(crate) mod health_access_tests {
         assert_eq!(get_json(&base, "/calls/api/devices?token=throttle-test-pw", &[]).await.0, 200);
         let _ = std::fs::remove_dir_all(&root);
 
-        // This computer is never held back.
+        // This computer is held back too: a reverse proxy on it can look just like it.
         let (base, root) = serve("throttle-test-pw", "127.0.0.1:5000").await;
-        for n in 0..12 {
-            assert_eq!(get_json(&base, &format!("/calls/api/devices?token=local-wrong-{n}"), &[]).await.0, 401);
+        let mut last = 0;
+        for n in 1..=lan::MAX_TRIES + 1 {
+            last = get_json(&base, &format!("/calls/api/devices?token=local-wrong-{n}"), &[]).await.0;
         }
-        assert_eq!(get_json(&base, "/calls/api/devices?token=throttle-test-pw", &[]).await.0, 200);
+        assert_eq!(last, 429, "held back after {} wrong passwords", lan::MAX_TRIES);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
