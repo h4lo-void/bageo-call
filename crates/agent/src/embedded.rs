@@ -462,6 +462,8 @@ async fn run_local(
         peer: this_device,
         local: Some(this_device),
     }));
+    // Never over a network: the app's console needs no console password.
+    request.extensions_mut().insert(lan::InApp);
     let routes: MethodRouter<()> = any_service(app);
     Some(Handler::call(routes, request, ()).await)
 }

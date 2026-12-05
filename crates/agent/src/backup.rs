@@ -2964,6 +2964,20 @@ fn may_download_keys(state: &CallsState, ext: &Extensions, headers: &HeaderMap) 
     !password.trim().is_empty() || (from_this_computer(ext, headers) && loopback_host(headers))
 }
 
+/// Taking the keys away (an export that holds them, the file of a saved backup)
+/// also needs the console password itself on the request: a sign-in cookie
+/// alone does not do (`current_password`, the console then asks for it). None
+/// when it may go on.
+fn keys_refused(state: &CallsState, ext: &Extensions, headers: &HeaderMap, query_token: Option<&str>) -> Option<Response> {
+    if !may_download_keys(state, ext, headers) {
+        return Some(err_response((StatusCode::FORBIDDEN, "need_password")));
+    }
+    if crate::lan::in_app(ext) || crate::calls_http::password_ok_parts(&state.settings, headers, query_token) {
+        return None;
+    }
+    Some(crate::calls_http::current_password_needed())
+}
+
 fn can_open_folder(ext: &Extensions, headers: &HeaderMap) -> bool {
     cfg!(any(target_os = "windows", target_os = "macos")) && from_this_computer(ext, headers)
 }
@@ -3178,8 +3192,10 @@ async fn export(State(state): State<CallsState>, headers: HeaderMap, Query(q): Q
         Some(p) if backup_crypt::password_ok(&p) => Some(p.trim().to_string()),
         Some(_) => return err_response((StatusCode::BAD_REQUEST, "backup_password_short")),
     };
-    if want.contains(&"keys") && !may_download_keys(&state, &ext, &headers) {
-        return err_response((StatusCode::FORBIDDEN, "need_password"));
+    if want.contains(&"keys") {
+        if let Some(refused) = keys_refused(&state, &ext, &headers, q.token.as_deref()) {
+            return refused;
+        }
     }
     match export_file(&state, want, password).await {
         Ok((name, path)) => match issue_ticket(path.clone(), name.clone(), true) {
@@ -3211,8 +3227,8 @@ async fn file_ticket(State(state): State<CallsState>, headers: HeaderMap, Query(
     let Ok(b) = serde_json::from_slice::<NameBody>(&body) else {
         return err_response((StatusCode::BAD_REQUEST, "bad_request"));
     };
-    if !may_download_keys(&state, &ext, &headers) {
-        return err_response((StatusCode::FORBIDDEN, "need_password"));
+    if let Some(refused) = keys_refused(&state, &ext, &headers, q.token.as_deref()) {
+        return refused;
     }
     let name = b.name.trim().to_string();
     let path = configured_dir(&state.settings_store.snapshot(), &PathBuf::from(&state.settings.calls_data_dir)).join(&name);
@@ -3339,9 +3355,15 @@ pub(crate) fn delete_saved(state: &CallsState, name: &str) -> Result<(), ApiErr>
 }
 
 /// `POST /api/backup/apply` `{token, items}`: restore those parts of what the preview showed.
-async fn apply_route(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<TokenQuery>, body: Bytes) -> Response {
+/// A restore can put in a password, keys, connections and who is put through:
+/// only with the console password itself on the request, a sign-in cookie
+/// alone does not do (`current_password`, the console then asks for it).
+async fn apply_route(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<TokenQuery>, ext: Extensions, body: Bytes) -> Response {
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();
+    }
+    if !crate::lan::in_app(&ext) && !crate::calls_http::password_ok_parts(&state.settings, &headers, q.token.as_deref()) {
+        return crate::calls_http::current_password_needed();
     }
     if !json_request(&headers) {
         return json_required();

@@ -22,7 +22,8 @@ including the WebSocket protocol the rooted Android phone speaks.
 
 ## Try it
 
-With Bageo running on this computer, these work as they are:
+With Bageo running on this computer, these answer (the last two once you add
+the console password, below):
 
 ```bash
 curl -s http://127.0.0.1:8787/health
@@ -30,7 +31,8 @@ curl -s "http://127.0.0.1:8787/calls/api/list?limit=5"
 curl -s http://127.0.0.1:8787/calls/api/stats
 ```
 
-If you set a console password (`CALLS_UI_TOKEN`), add `-H "Authorization: Bearer $CALLS_UI_TOKEN"` (see
+The console password (`CALLS_UI_TOKEN`, or the one set in the console) is
+required: add `-H "Authorization: Bearer $CALLS_UI_TOKEN"` (see
 [Access](#access)).
 
 A few things people build on top:
@@ -42,14 +44,34 @@ A few things people build on top:
 | Accept an appointment from your own button | `POST /calls/api/tasks/{id}/confirm` |
 | Let a phone ring normally while you are home | `POST /calls/api/devices/{serial}/mode` with `{"mode": "normal"}` |
 | Forward any message to your channels | `POST /calls/api/notify/send` |
-| Monitor Bageo | `GET /health` (the short status works without the password) |
+| Monitor Bageo | `GET /health` (without the password it says only that Bageo is up, and its version) |
 
 ## Access
 
-By default (`AGENT_HOST` unset), Bageo listens on your local network: calls
-from this computer work even before a password is set, while calls from other
-devices require a console password (`CALLS_UI_TOKEN` or a saved password),
-enforce a `Host` header check, and rate-limit failed attempts.
+By default (`AGENT_HOST` unset), Bageo listens on your local network. Nothing
+works before a console password is set (`CALLS_UI_TOKEN` or a saved password),
+from this computer neither: the API answers HTTP 403 `set_password` to this
+computer and `need_password` to other devices; only `/health` (short), the
+console's own files and the routes below answer. Calls also get a `Host` header
+check, and wrong passwords are rate-limited, from this computer too.
+
+The first password is set from this computer only, with
+`POST /calls/api/initial-password` and the body
+`{"password": "...", "setup_code": "..."}`. A call counts as this computer's
+when it reaches Bageo over loopback and names it `localhost`, `127.0.0.1` or
+`[::1]` (with no forwarding header), or comes from this computer's own LAN
+address and names it by that address, a loopback name or a `.local` name. A
+reverse proxy on the same computer can look exactly like that, so the first
+password also needs the setup code: Bageo makes it when it starts without a
+password and writes it to `console-setup-code.txt` in its data folder
+(readable by this computer's user only; the log names the file, not the code).
+After 5 wrong tries it writes a new one there (HTTP 403 `wrong_setup_code`), at
+most 3 times an hour; after that the code stays. Bageo Status reads the file and
+sets the first password in its own window (and keeps it), or opens the console
+with the code filled in (`/calls/#setup=<code>`; the part after `#` never
+leaves the browser). The file goes once a password is set.
+`{"skip": true}` is refused (HTTP 400 `password_required`). Inside the phone
+app (Bageo on the phone itself) the console needs no password.
 
 With a password set, every request must carry it in one of these ways:
 
@@ -61,9 +83,41 @@ X-Calls-Token: <token>
 
 A wrong or missing password gets HTTP 401 with
 `{"error": "unauthorized", "code": "unauthorized", "hint": …}`. `/health` still
-answers without it, with a short subset for monitoring (see
+answers without it, with only `ok`, `version` and `build` (see
 [Phones and health](#phones-and-health)). The full `/health` data needs the
-password too (with none set, only the computer Bageo runs on gets it); the console reads it from `GET /calls/api/health`.
+password too; the console reads it from `GET /calls/api/health`.
+
+The web console keeps no password: it signs in once. `POST /calls/api/login`
+with the password in `X-Calls-Token` (or `Authorization: Bearer`) and the JSON
+body `{}` answers with a sign-in cookie (`HttpOnly`, `SameSite=Strict`, 30
+days) that opens what the password opens. Over plain HTTP it is
+`bageo_session` with `Path=/calls`; over HTTPS (also behind a proxy that sends
+`X-Forwarded-Proto: https`) it is `__Host-bageo_session`, `Secure`, with
+`Path=/` (the `__Host-` prefix requires it). A request that changes something
+with that cookie must also carry `X-Bageo-Console: 1`, which the console sends.
+`POST /calls/api/logout` ends this browser's sign-in, `POST /calls/api/logout-all`
+every one; a new password ends them all too. Scripts keep sending the password
+as above.
+
+The cookie alone is not enough to lock the owner out or take the keys. These
+need the password itself on the request (`X-Calls-Token`, a bearer token or
+`?token=`), else HTTP 403 `current_password` (the console then asks for it):
+changing the console password, any key or token (or its `<field>_clear`),
+`notify_channels` or `backup_dir` with `PUT /calls/api/settings`; a backup
+export that holds the keys; `POST /calls/api/backup/file-ticket`; and
+`POST /calls/api/logout-all`.
+
+Behind a reverse proxy, the console's changes made with the sign-in cookie are
+taken only when the page's address is one Bageo knows: let the proxy pass on the
+browser's `Host`, or send `X-Forwarded-Host`, or enter the outside address under
+*Address in notifications*. Otherwise the cookie is not used for them and the
+console keeps asking for the password. A page address without a port counts as
+the scheme's default port (443 for HTTPS, 80 for HTTP).
+
+The proxy must add `X-Forwarded-For` (and `X-Forwarded-Proto` for HTTPS).
+Without it, a proxy on this computer looks like this computer itself: wrong
+passwords are still rate-limited and the first password still needs the setup
+code, but only the `Host` check tells its visitors apart.
 
 ```bash
 curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
@@ -85,6 +139,7 @@ Two route groups use their own shape: the phone mode switch answers
 | 200 | Done. | — |
 | 400 | The request is wrong: not JSON, no `Content-Type: application/json`, a bad id or value. | `bad_request`, `invalid_id`, `missing_field`, `invalid_contact`, an errand code |
 | 401 | Password missing or wrong. | `unauthorized` |
+| 403 | No console password yet, the password itself is needed (not only the sign-in cookie), or a wrong setup code. | `set_password`, `need_password`, `current_password`, `wrong_setup_code` |
 | 404 | No such call, task, contact or errand, or no such file. | `not_found`, `task_not_found`, `contact_not_found`, `no_audio`, `no_calendar` |
 | 409 | The change conflicts with what is stored. | `contact_exists`, `sms_not_retryable`, `call_in_progress`, `device_online`, `device_in_call` |
 | 413 / 415 | An import file too large / of an unknown type. | `file_too_large`, `too_many_rows`, `unsupported_file` |
@@ -275,7 +330,7 @@ Fields worth knowing (all of them are in `RuntimeSettings` in
 | `whitelist_mode` | `off` (default: AI answers normally), `direct` (decline to trigger carrier call forwarding and alert), or `emergency` (urgent: AI answers and gives out `whitelist_forward_number` if the caller has an urgent matter). Applies to the callers `transfer_whitelist`, `transfer_contacts` and `transfer_others` allow. |
 | `whitelist_forward_number` | Your real forwarding phone number used by direct and urgent transfer. |
 | `transfer_whitelist`, `transfer_contacts`, `transfer_others` | Who may be forwarded: Whitelist contacts (default `true`), other contacts (default `false`), numbers not in the contacts including hidden ones (default `false`). Blacklist and stall-list contacts never are. A number not in the contacts gets the owner called at most once every 30 minutes; a call judged sales or scam gets no urgent alert or call. |
-| `ui_password` | Password for external console/API access (masked on read; `"ui_password_clear": true` clears it). |
+| `ui_password` | The console password (masked on read). It can be changed but not removed: `"ui_password_clear": true` answers HTTP 400 `password_required` unless `CALLS_UI_TOKEN` takes its place. |
 | `country_code` | Digits only (`886`, `1`). Not shown in the console; a value here wins over `COUNTRY_CODE`. |
 | `gemini_thinking_level` | `low` (default) / `medium` / `high`, for thinking models only. |
 
@@ -319,7 +374,7 @@ curl -s -X PUT "http://127.0.0.1:8787/calls/api/settings" \
 | `POST /calls/api/sms/thread/read?number=<number or key>` | Marks the received texts of one conversation read. Body `{"up_to": <id>}`: texts that came in after that id stay unread; `{}` marks them all. Answers `{ok: true, marked: N}`. |
 | `GET /calls/api/quick-action` · `POST /calls/api/quick-action` | Signed one-tap action links included in notifications across all 32 channels (`?act=confirm\|ignore\|block\|stall\|white&target=<id_or_number>&sig=<hmac>`). Opening a link (`GET`) only shows a confirmation page; the action runs when you press the button on that page (`POST`). A link stops working after 7 days. Verified with HMAC-SHA256 so no console login is needed; localized in all 9 languages. |
 | `POST /calls/api/control/inbound` | Universal chat command webhook, accepting `{"text": "calls 5", "channel_id": "line", "sender_id": "owner", "reply": false, "token": "..."}` (`user` / `channel` aliases also work). Runs a chat command and returns `{ok, text, buttons, pushed}` in your notification language. |
-| `GET /calls/api/auth-status` · `POST /calls/api/initial-password` | Public status check (`{ok, password_set, authenticated, prompt_initial, language}`) and first-time password setup (`{"password": "..."}` or `{"skip": true}`, allowed before any password/token is set). |
+| `GET /calls/api/auth-status` · `POST /calls/api/initial-password` | Public status check (`{ok, password_set, authenticated, prompt_initial, language}`; `prompt_initial` is true while no password is set) and the first password (`{"password": "...", "setup_code": "..."}`, from this computer only, see [Access](#access); with a password set it needs that password). |
 
 Details for `POST /calls/api/notify/test`:
 
@@ -842,8 +897,8 @@ Details:
 | `POST /calls/api/phone-pairing/renew` | Rotates the Wi-Fi pairing key (`phone-pairing.key`) and disconnects Wi-Fi-paired phones so each must plug in via USB once more to get the new key: `{ok: true}` (or HTTP 500 `save_failed`). The key is never returned. |
 | `POST /calls/api/phone-pairing/code` | Body `{}` (JSON). Makes a 6-digit pairing code, good for 10 minutes, so a phone can pair by IP address and code without USB; a new code replaces the one before: `{ok, code, expires_in, port, lan_ips, in_container}`. With no console password set, only the computer Bageo runs on may ask (HTTP 403 `need_password`); HTTP 409 `phone_wifi_off` when *Phones can also connect over Wi-Fi* is off. |
 | `POST /api/phone-pairing/claim` | Not under `/calls/api/` and without a password: the code is the proof. Over HTTPS only, body `{"cnonce": "...", "code_mac": "..."}` (JSON; the code bound to the certificate, see `wifi_tls.rs`). Answers once `{ok: true, token, path: "/ws", link_key, tls_pin, wss, proof}` (and `ws_port` on the Wi-Fi entry port): `token` is the pairing key the phone then opens `wss://…/ws?token=<key>&pin=<sha256>` with, `link_key` the key of the link check. The plain `{"code": "123456"}` of older apps, or a request without TLS, gets `old_app` (HTTP 410). Errors carry a `code`: `bad_request`, `phone_wifi_off`, `no_code` (none in use, expired or already used), `wrong_code`, `too_many_tries` (HTTP 429; wrong codes are counted per source, so wait a minute). |
-| `GET /health` | A large flat JSON object for troubleshooting: version, language, what is configured, connected phones, calls in progress; no keys or tokens. The full JSON needs the console password; with none set, only the computer Bageo runs on gets it, and everyone else gets a short version (see the last point below the table). Details are below the table. |
-| `GET /calls/api/health` | The same full JSON as `/health`, for the console. Like the other `/calls/api/` routes: HTTP 401 without the password when one is set, open when none is set. |
+| `GET /health` | A large flat JSON object for troubleshooting: version, language, what is configured, connected phones, calls in progress; no keys or tokens. The full JSON needs the console password; everyone else gets a short version (see the last point below the table). Details are below the table. |
+| `GET /calls/api/health` | The same full JSON as `/health`, for the console. Like the other `/calls/api/` routes: HTTP 401 without the password; HTTP 403 `set_password` or `need_password` while none is set. |
 
 Details for these routes:
 
@@ -855,7 +910,7 @@ Details for these routes:
 - `GET /health`: `control_idle_clients` / `control_idle_serials` count every connected phone; `normal_mode_serials` lists those switched to a normal phone; `local_time` is Bageo's clock in its `TZ`; `summary_ready` (and `summary_api_key_set`, the same value) says whether a summary service is set.
 - `GET /health`: `build` is the short git commit this Bageo was built from (with `-dirty` when it had uncommitted changes), else the build id given when it was built, else `unknown`; `version` alone stays the same between releases. The short version has it too.
 - `GET /health`: `setup_missing` lists what the console's "Ready?" list still needs: `ai_off`, `gemini_key`, `owner_name`, `notify`, `summary` (names only, never values). It is empty when everything is set.
-- `GET /health` returns the full JSON only to a request that carries the console password. With no password set, only a request from this computer itself gets it (not one through a reverse proxy; in Docker's default network, a request from the host counts as another computer). Everyone else gets only `ok`, `version`, `build`, `local_time`, `language`, `notify_language`, `active_call_count`, `control_idle_clients` and `setup_missing`, enough for monitoring.
+- `GET /health` returns the full JSON only to a request that carries the console password or a console sign-in; with none set, nobody gets it. Everyone else gets only `ok`, `version` and `build`, enough to see that Bageo is up and which build runs.
 
 After a mode switch, `mode` is the phone's mode (`null` when unknown) and
 `error_code` is `null` on success, otherwise one of:
@@ -863,7 +918,7 @@ After a mode switch, `mode` is the phone's mode (`null` when unknown) and
 | `error_code` | Meaning |
 |---|---|
 | `offline` | The phone is not connected. |
-| `unsupported` | Its app is older than the mode switch. |
+| `unsupported` | Its app is older than the mode switch, or its connection skipped the link check (an older app). |
 | `in_call` | A call rings or is up; try after it. |
 | `busy` | A switch is already running. |
 | `no_root` | The Bageo module's root helper did not take the request: the module is not running. |
@@ -900,7 +955,9 @@ bytes, hex); the 101 answer carries `x-bageo-link-snonce` and
 handed to the app when Bageo starts its service over USB); the app's `hello`
 carries `link_proof`. A wrong proof closes the connection. With
 `PHONE_LINK_AUTH=compat` (default) an app without the check still connects but
-gets no Wi-Fi addresses; `required` refuses it.
+gets no Wi-Fi addresses, is never asked to place a call, send a text or switch
+modes, and is heard on nothing but its control `hello` and `ping` (no call,
+audio, text message or call event comes from it); `required` refuses it.
 
 The complete message list, field by field, is in
 [`android/README.md`](../../android/README.md#websocket-protocol).

@@ -40,11 +40,13 @@
    - **macOS：** 打开 `.dmg`，把 **Bageo** 拖进“应用程序”，再点一下它。通话、录音和设置存在 `~/Library/Application Support/Bageo`，更新 App 不会动到。第一次如果 macOS 说无法验证开发者：在 Finder 里对 Bageo 点右键 →“打开”，或到“系统设置 → 隐私与安全性”点“仍要打开”。
    - **Linux：** 解压后，在终端运行 `./start.sh`。
 3. Windows 和 macOS 不会出现命令窗口。系统托盘（Windows）或菜单栏（macOS）会多一个图标，Bageo 跟着它在后台运行。在图标的菜单里点“退出 Bageo”才会停。
-4. 第一次会自动用浏览器打开网页控制台，并问要不要设置控制台密码；要用手机或别的电脑打开控制台就要设置。之后点图标就能打开控制台，或直接打开 <http://bageo.local/>（这台电脑也能用 <http://localhost:8787/>）。Windows 第一次会问要不要允许 Bageo 访问网络，请选“专用网络”允许。Bageo 不会在后台自己下载东西：第一次打开控制台时会建议一次语言或语音包，点了才下载；“检查更新”也是点了才去找新版或新数据。
+4. 第一次（Windows 从安装程序最后一页就会打开）Bageo 图标的窗口会要你设置控制台密码：设置好之后 Bageo 才能用，图标也会记住它。（用别的方式启动时改由控制台问你，除了密码还要输入设置码，设置码在 Bageo 数据文件夹里的 `console-setup-code.txt`，日志会写出文件位置。）之后点图标就能打开控制台，或直接打开 <http://bageo.local/>（这台电脑也能用 <http://localhost:8787/>）。Windows 第一次会问要不要允许 Bageo 访问网络，请选“专用网络”允许。Bageo 不会在后台自己下载东西：第一次打开控制台时会建议一次语言或语音包，点了才下载；“检查更新”也是点了才去找新版或新数据。
 5. USB 连接要用 `adb`（Google 的 Android platform-tools）。没装的话，点图标后按“下载”，它会放进程序旁边的 `platform-tools` 文件夹。
 6. 进阶：想用 `.env` 的话，Windows 放在安装文件夹，macOS 放在 `~/Library/Application Support/Bageo/.env`。Windows 安装文件夹里另有 `start.cmd` 和 `start.ps1`，可以用命令行启动 Bageo；Mac 的 App 里没有启动脚本。想在终端里看输出，用 `start.cmd -Console`（Windows）或 `./start.sh --console`（Linux）。
 
-Linux，以及 Windows 加了 `-Console` 的时候，启动脚本会在终端里做同样的事：询问是否下载 `adb`、打开网页控制台，并在桌面放一个“**Bageo 控制台**”快捷方式（不想要快捷方式的话，Windows 加 `-NoShortcut`、其他系统加 `--no-shortcut`，或在 `.env` 里设置 `BAGEO_NO_SHORTCUT=1`）。那个终端窗口请保持打开：关掉它，Bageo 就停了。
+Linux，以及 Windows 加了 `-Console` 的时候，启动脚本会在终端里做同样的事：询问是否下载 `adb`、打开网页控制台，并在桌面放一个“**Bageo 控制台**”快捷方式（不想要快捷方式的话，Windows 加 `-NoShortcut`、其他系统加 `--no-shortcut`，或在 `.env` 里设置 `BAGEO_NO_SHORTCUT=1`）。那个终端窗口请保持打开：关掉它，Bageo 就停了。第一次时，控制台会要你设置第一个密码并输入设置码；终端会写出设置码放在哪个文件（开头是 `no console password yet` 的那一行）。
+
+**从旧版升级：** 升级后第一次打开控制台要先设置密码；从别的设备打开的话，请先到装 Bageo 的那台电脑上设置。之后[短信转发](../../tools/sms_forward/README.md)要把这个密码填进 `AGENT_TOKEN`，否则会停。
 
 ### 从源码
 
@@ -215,6 +217,8 @@ Bageo 在运行，才接得到电话。
 - **macOS：** 图标在菜单栏右边。
 
 点图标可以看到控制台地址和手机，也可以直接打开控制台。在图标上点右键选“退出 Bageo”，Bageo 会停止，图标也会消失。
+
+控制台还没有密码时，图标的窗口会要你直接设置一个并记住（限这台电脑上的 Bageo）。在别处设置的话，请在图标的“设置”里输入同一个密码，它才看得到你的手机。图标只把密码发送到这台电脑，或你在“设置”里输入或保存的地址；在网络上自己找到、你只点了“连接”的地址不会收到密码。没有登录功能的旧版 Bageo，要你在窗口里同意后，才会每次都直接发送密码过去。
 
 在“设置”里可以填地址、输入控制台的密码、打开“开机时自动启动”，以及选择要弹出哪些小通知：有来电时、收到短信时、通话摘要写好时。点一下通知就打开控制台。
 
