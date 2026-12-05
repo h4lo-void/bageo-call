@@ -1,3 +1,30 @@
+# Bageo v2.5.2
+
+- **The console always needs a password.** The first password is set once with a one-time setup code, and the desktop app can set it too. After upgrading, set a password the first time you open the console; to open it from another device, set it first on the computer or phone that runs Bageo. Logging in is remembered for 30 days, and you can log out of all devices.
+- **控制台一律要密碼。** 第一組密碼用一次性設定碼設定，桌面小程式也能設定。升級後第一次開控制台要先設密碼；從別台裝置開，請先到主機上設。登入會記住 30 天，也可以登出所有裝置。
+- **控制台一律要密码。** 第一组密码用一次性设置码设置，桌面小程序也能设置。升级后第一次打开控制台要先设密码；从别的设备打开，请先到主机上设置。登录会记住 30 天，也可以登出所有设备。
+- **Phone pairing uses a new, safer protocol.** The phone app must be updated to 2.5.2 before it can pair.
+- **手機配對改用新的安全協定。** 手機 App 要先更新到 2.5.2 才能配對。
+- **手机配对改用新的安全协议。** 手机应用要先更新到 2.5.2 才能配对。
+- **Callbacks only dial the same country or whitelisted numbers.**
+- **回電只撥同國或白名單的號碼。**
+- **回电只拨同国或白名单的号码。**
+- **Stronger checks on data packs and update lists.** Signatures can now expire and a backup key is supported.
+- **資料包與更新清單的檢查更嚴。** 簽章會過期，也支援備援金鑰。
+- **数据包与更新清单的检查更严。** 签名会过期，也支持备援密钥。
+- **Restoring a backup shows a preview with warnings first.**
+- **還原備份前會先預覽並顯示警告。**
+- **还原备份前会先预览并显示警告。**
+- **The AI politely declines unrelated requests.** On AI calls, requests such as homework or writing code get a short, polite no.
+- **AI 會婉拒無關的請求。** AI 來電遇到作業、寫程式等無關請求，會簡短婉拒。
+- **AI 会婉拒无关的请求。** AI 来电遇到作业、写程序等无关请求，会简短婉拒。
+- **The AI follows the caller's first whole sentence.** When it is in a language outside the call's languages, the AI answers in it right away instead of first saying a line in the set language.
+- **AI 跟著對方第一整句話的語言。** 對方第一句整句講設定以外的語言時，AI 直接用那個語言回，不會先講一句設定的語言。
+- **AI 跟着对方第一整句话的语言。** 对方第一句整句讲设置以外的语言时，AI 直接用那个语言回，不会先讲一句设置的语言。
+- **Docker runs as a non-root user, and build and release checks are stricter.**
+- **Docker 改以非 root 身分執行，建置與發版檢查也更嚴。**
+- **Docker 改以非 root 身份运行，构建与发版检查也更严。**
+
 # Bageo v2.5.1
 
 - **Stall calls up to 6 hours, and the whole call is recorded.** The stalling time can be set up to 6 hours. Recording now writes to disk as the call goes and saves as lossless FLAC, so long calls are kept whole and files are about half the size or less (PRs #218, #222).
