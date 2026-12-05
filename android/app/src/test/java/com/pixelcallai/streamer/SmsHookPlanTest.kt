@@ -16,8 +16,10 @@ import org.junit.Test
 
 /**
  * The methods of InboundSmsHandler as AOSP declares them on each Android version (from the
- * AOSP sources of android-10.0.0_r47, android-11.0.0_r48 and API 31 to 36), and as brand
- * systems change them. Only the shapes matter: names of types as `Class.getName()` gives them.
+ * AOSP sources on android.googlesource.com: android-10.0.0_r47, android-11.0.0_r48 and the
+ * android12-release to android16-release branches), and as brand systems seen on our own
+ * phones change them. Only the parameter types are written here, as `Class.getName()` gives
+ * them; no AOSP code. A brand class name under com.example is made up for a test.
  */
 class SmsHookPlanTest {
     private val base = "com.android.internal.telephony.InboundSmsHandler"
@@ -53,7 +55,7 @@ class SmsHookPlanTest {
             m("processMessagePartWithUserLocked", "boolean", tracker, pdus, "int", receiver),
             m("dispatchSmsDeliveryIntent", "void", pdus, string, "int", receiver, "boolean"),
         ), base = true),
-        Cls("com.android.internal.telephony.gsm.GsmInboundSmsHandler", listOf(m("dispatchMessageRadioSpecific", "int", "com.android.internal.telephony.SmsMessageBase"))),
+        Cls("com.android.internal.telephony.gsm.GsmInboundSmsHandler", emptyList()),
     )
 
     /** Android 11 (API 30): filterSms gets a block flag, but the before-unlock call passes false. */
@@ -78,17 +80,14 @@ class SmsHookPlanTest {
             m("processMessagePartWithUserLocked", "boolean", tracker, pdus, "int", receiver, "boolean"),
             m("dispatchSmsDeliveryIntent", "void", pdus, string, "int", receiver, "boolean", "int", "long"),
         ), base = true),
-        Cls("com.android.internal.telephony.gsm.GsmInboundSmsHandler", listOf(m("dispatchMessageRadioSpecific", "int", "com.android.internal.telephony.SmsMessageBase", "int", "int"))),
-        Cls("com.android.internal.telephony.cdma.CdmaInboundSmsHandler", listOf(m("dispatchMessageRadioSpecific", "int", "com.android.internal.telephony.SmsMessageBase", "int", "int"))),
+        Cls("com.android.internal.telephony.gsm.GsmInboundSmsHandler", emptyList()),
+        Cls("com.android.internal.telephony.cdma.CdmaInboundSmsHandler", emptyList()),
     )
 
     /** Redmi K60 Ultra, HyperOS on Android 14 (MediaTek): MtkGsmInboundSmsHandler overrides dispatchIntent only. */
     private fun hyperOs14() = aosp12to16() + Cls(
         "com.mediatek.internal.telephony.MtkGsmInboundSmsHandler",
-        listOf(
-            m("dispatchIntent", "void", intent, string, string, bundle, receiver, user, "int"),
-            m("isBlocked", "boolean", string),
-        ),
+        listOf(m("dispatchIntent", "void", intent, string, string, bundle, receiver, user, "int")),
     )
 
     @Test
@@ -132,7 +131,7 @@ class SmsHookPlanTest {
             assertEquals(State.UNLOCKED to "block_unknown", SmsHookPlan.state(p, true, false))
             assertEquals(State.LIVE to "ok", SmsHookPlan.state(p, true, true))
         }
-        // The December 2019 update added an int to dispatchIntent: still found.
+        // A later Android 10 update added an int to dispatchIntent: still found.
         assertEquals(7, SmsHookPlan.plan(aosp10(securityUpdate = true), 29).dispatch[0].method.params.size)
     }
 
@@ -211,10 +210,10 @@ class SmsHookPlanTest {
     fun an_abstract_base_method_is_left_to_the_subclass_that_implements_it() {
         val classes = listOf(
             Cls(base, listOf(processMessagePart, m("dispatchIntent", "void", intent, string, string, bundle, receiver, user, "int", abstract = true)), base = true),
-            Cls("com.oplus.internal.telephony.OplusGsmInboundSmsHandler", listOf(m("dispatchIntent", "void", intent, string, string, bundle, receiver, user, "int"))),
+            Cls("com.example.telephony.BrandInboundSmsHandler", listOf(m("dispatchIntent", "void", intent, string, string, bundle, receiver, user, "int"))),
         )
         val p = SmsHookPlan.plan(classes, 34)
-        assertEquals(listOf("OplusGsmInboundSmsHandler" to false), p.dispatch.map { it.cls.substringAfterLast('.') to it.base })
+        assertEquals(listOf("BrandInboundSmsHandler" to false), p.dispatch.map { it.cls.substringAfterLast('.') to it.base })
     }
 
     @Test

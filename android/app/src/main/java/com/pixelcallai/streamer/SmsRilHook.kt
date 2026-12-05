@@ -196,7 +196,7 @@ class SmsRilHook : IXposedHookLoadPackage {
         if (args == null) return
         try {
             val intent = args.firstOrNull { it is Intent } as Intent?
-            val got: Triple<Array<*>, String?, Int>? = when {
+            val got: Triple<Array<*>, String?, Int> = when {
                 intent != null -> {
                     val pdus = intent.getSerializableExtra("pdus") as? Array<*> ?: return
                     Triple(pdus, intent.getStringExtra("format"), subIdOf(intent))
