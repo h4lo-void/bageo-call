@@ -3628,6 +3628,22 @@ fn non_blocking_refused(why: &str) -> bool {
         .any(|k| w.contains(k))
 }
 
+/// A function answer after which the model owes a reply (the reply clock waits
+/// for it): a blocking one, unless it went `SILENT`.
+fn tool_answer_owes_reply(blocking: bool, silent: bool) -> bool {
+    blocking && !silent
+}
+
+/// A setup failure worth sending again on the same model without the declarations:
+/// one that names them ([`non_blocking_refused`]). A gone model, a reached limit, a
+/// key that does not work or a dropped line go straight to the caller, which may
+/// try the call on another model ([`per_call_fallback_model`]).
+fn setup_retry_without_declarations(why: &str) -> bool {
+    !model_gone(why)
+        && non_blocking_refused(why)
+        && crate::voice_preview::ai_fail_kind(why) == crate::voice_preview::AiFailKind::Other
+}
+
 /// A setup refused for a function declaration sets that model's flag only
 /// ([`NON_BLOCKING_REFUSED`], [`END_CALL_REFUSED`]); a gone model sets none.
 fn note_declaration_refused(flags: &[AtomicBool; 4], fam: LiveFamily, why: &str) {
@@ -7210,6 +7226,11 @@ pub async fn run_session(
             if model_gone(&why) {
                 bail!("gemini model unavailable: {why}");
             }
+            // Only a failure naming the declarations is sent again here, without
+            // them; a limit, a bad key or a dropped line would fail the same way.
+            if !setup_retry_without_declarations(&why) {
+                bail!("{why}");
+            }
             if non_blocking {
                 // Maybe the model / API does not take NON_BLOCKING: the old way once
                 // more (propose_appointment blocking, its answer still silent).
@@ -9486,9 +9507,11 @@ pub async fn run_session(
                                                     why.as_str()
                                                 ),
                                             }
+                                            // Silent only once our closing line has started: called
+                                            // before it, the model still says its goodbye.
                                             if let Err(e) = send_text_before_deadline(
                                                 &mut sink,
-                                                crate::end_call::response(&call.id, verdict).to_string(),
+                                                crate::end_call::response(&call.id, verdict, non_blocking, spoke).to_string(),
                                                 now + API_SEND_TIMEOUT,
                                                 "gemini end_call toolResponse send",
                                             )
@@ -9510,6 +9533,8 @@ pub async fn run_session(
                                                     &call.id,
                                                     &call.name,
                                                     json!({ "error": "unavailable" }),
+                                                    true,
+                                                    false,
                                                 );
                                                 let _ = send_text_before_deadline(
                                                     &mut sink,
@@ -9559,6 +9584,8 @@ pub async fn run_session(
                                                 &call.id,
                                                 &call.name,
                                                 json!({ "error": "unavailable" }),
+                                                true,
+                                                false,
                                             );
                                             let _ = send_text_before_deadline(
                                                 &mut sink,
@@ -11516,10 +11543,14 @@ pub async fn run_session(
                     continue;
                 }
                 let now = tokio::time::Instant::now();
+                // propose_appointment: silent only when the model spoke before calling it.
+                let spoke_first = done.after_speech.is_some();
+                let silent = done.name != crate::errands::ASK_OWNER
+                    && crate::appointments::answer_scheduling(&done.name, &done.response, done.blocking, spoke_first) == Some("SILENT");
                 let msg = if done.name == crate::errands::ASK_OWNER {
                     crate::errands::ask_response(&done.id, done.response.clone(), done.blocking)
                 } else {
-                    crate::appointments::tool_response(&done.id, &done.name, done.response.clone())
+                    crate::appointments::tool_response(&done.id, &done.name, done.response.clone(), done.blocking, spoke_first)
                 };
                 match send_text_before_deadline(
                     &mut sink,
@@ -11539,18 +11570,15 @@ pub async fn run_session(
                 // Said before the call and answered silently: a turn of its own
                 // right after would be the same line again. Not once the call is
                 // judged sales / scam: the stalling kicks own every turn then.
-                if let Some(call) = done
-                    .after_speech
-                    .filter(|_| !stall_on && crate::appointments::answer_is_silent(&done.name, &done.response))
-                {
+                if let Some(call) = done.after_speech.filter(|_| !stall_on && silent) {
                     repeat_guard.arm(call, turns_done, audio_chunks_out > chunks_at_turn_start, now);
                     info!(
                         "Gemini Live repeat guard armed serial={serial} id={} turns_done={turns_done}",
                         done.key
                     );
                 }
-                if done.blocking {
-                    // The model speaks after a blocking answer.
+                if tool_answer_owes_reply(done.blocking, silent) {
+                    // The model speaks after a blocking answer (not after a silent one).
                     model_turn_pending = true;
                     reply_clock.disarm();
                     tool_answer_at = Some(now);
@@ -16832,6 +16860,48 @@ mod tests {
         assert_eq!(live_model_effective().as_deref(), Some("gemini-4-live"));
         note_live_model_effective("gemini-3.8-live");
         assert_eq!(live_model_effective().as_deref(), Some("gemini-3.8-live"));
+    }
+
+    #[test]
+    fn only_a_refused_declaration_is_sent_again_on_the_same_model() {
+        // Named declarations: once more without them.
+        for why in [
+            "gemini setup error: {\"code\":400,\"message\":\"Invalid JSON payload received. Unknown name \\\"behavior\\\"\"}",
+            "gemini ws closed before setup: Some(CloseFrame { code: Invalid, reason: \"Request contains an invalid argument.\" })",
+            "gemini setup error: NON_BLOCKING is not supported for this model",
+        ] {
+            assert!(setup_retry_without_declarations(why), "{why}");
+        }
+        // Anything else goes to the per-call fallback at once.
+        for why in [
+            GONE_4,
+            GONE_38,
+            QUOTA,
+            BAD_KEY_1007,
+            BAD_KEY_1008,
+            "gemini ws closed (none) before setup",
+            "gemini ws error during setup: Connection reset by peer",
+            // A limit or a key error that happens to share a word with the list.
+            "gemini setup error: {\"code\":429,\"message\":\"invalid argument: quota exceeded\"}",
+            "gemini setup error: {\"code\":403,\"message\":\"Invalid JSON: PERMISSION_DENIED\"}",
+        ] {
+            assert!(!setup_retry_without_declarations(why), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_silent_function_answer_owes_no_reply() {
+        assert!(tool_answer_owes_reply(true, false));
+        assert!(!tool_answer_owes_reply(true, true));
+        assert!(!tool_answer_owes_reply(false, false));
+        assert!(!tool_answer_owes_reply(false, true));
+        // As the loop decides it for propose_appointment: silent only when the model spoke first.
+        let kept = json!({"status": "pending_owner_confirmation"});
+        let silent = |blocking, spoke| {
+            crate::appointments::answer_scheduling(crate::appointments::PROPOSE, &kept, blocking, spoke) == Some("SILENT")
+        };
+        assert!(tool_answer_owes_reply(true, silent(true, false)));
+        assert!(!tool_answer_owes_reply(true, silent(true, true)));
     }
 
     #[test]

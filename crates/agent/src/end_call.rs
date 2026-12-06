@@ -179,25 +179,40 @@ pub fn judge(c: &Check) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The answer to one end_call. Accepted: silent (the model has said its line).
-/// Refused: spoken when idle, so the model carries on. The scheduling is a
-/// field of the function response itself, beside `response` (inside it the
-/// API ignores it and the model speaks anyway).
-pub fn response(id: &str, verdict: Result<(), Refusal>) -> Value {
-    let (response, scheduling) = match verdict {
-        Ok(()) => (json!({ "status": "ending" }), "SILENT"),
-        Err(r) => (
-            json!({
-                "status": "not_ended",
-                "reason": r.as_str(),
-                "next": r.next()
-            }),
-            "WHEN_IDLE",
-        ),
+/// How the model is to take an end_call answer. Accepted after its closing
+/// line has started (`spoke_first`): `SILENT`, it has said it. Accepted before
+/// it said anything: it still has its goodbye to say — no scheduling when
+/// end_call blocks (it speaks after the answer), `WHEN_IDLE` when not. Refused:
+/// `WHEN_IDLE`, so the model carries on.
+pub fn answer_scheduling(accepted: bool, non_blocking: bool, spoke_first: bool) -> Option<&'static str> {
+    match (accepted, spoke_first, non_blocking) {
+        (false, _, _) => Some("WHEN_IDLE"),
+        (true, true, _) => Some("SILENT"),
+        (true, false, false) => None,
+        (true, false, true) => Some("WHEN_IDLE"),
+    }
+}
+
+/// The answer to one end_call, with its scheduling ([`answer_scheduling`]).
+/// The scheduling is a field of the function response itself, beside
+/// `response` (inside it the API ignores it and the model speaks anyway).
+pub fn response(id: &str, verdict: Result<(), Refusal>, non_blocking: bool, spoke_first: bool) -> Value {
+    let scheduling = answer_scheduling(verdict.is_ok(), non_blocking, spoke_first);
+    let response = match verdict {
+        Ok(()) => json!({ "status": "ending" }),
+        Err(r) => json!({
+            "status": "not_ended",
+            "reason": r.as_str(),
+            "next": r.next()
+        }),
     };
+    let mut item = json!({ "id": id, "name": NAME, "response": response });
+    if let Some(s) = scheduling {
+        item["scheduling"] = json!(s);
+    }
     json!({
         "toolResponse": {
-            "functionResponses": [{ "id": id, "name": NAME, "response": response, "scheduling": scheduling }]
+            "functionResponses": [item]
         }
     })
 }
@@ -631,24 +646,38 @@ mod tests {
 
     #[test]
     fn the_answer_says_whether_the_call_goes_on() {
-        let ok = response("fc-1", Ok(()));
-        let r = &ok["toolResponse"]["functionResponses"][0];
-        assert_eq!(r["id"], "fc-1");
-        assert_eq!(r["name"], NAME);
-        assert_eq!(r["response"]["status"], "ending");
-        // The scheduling is beside the response (inside it the API ignores it).
-        assert_eq!(r["scheduling"], "SILENT");
-        assert!(r["response"].get("scheduling").is_none());
-        for refusal in [Refusal::Stalling, Refusal::TooEarly, Refusal::UnansweredQuestion] {
-            let no = response("fc-2", Err(refusal));
-            let item = &no["toolResponse"]["functionResponses"][0];
-            assert_eq!(item["scheduling"], "WHEN_IDLE");
-            let r = &item["response"];
-            assert_eq!(r["status"], "not_ended");
-            assert_eq!(r["reason"], refusal.as_str());
-            assert!(r.get("scheduling").is_none());
-            assert!(r["next"].as_str().is_some_and(|n| !n.is_empty()));
+        // Accepted once our closing line has started: silent, for blocking and not.
+        for nb in [false, true] {
+            let ok = response("fc-1", Ok(()), nb, true);
+            let r = &ok["toolResponse"]["functionResponses"][0];
+            assert_eq!(r["id"], "fc-1");
+            assert_eq!(r["name"], NAME);
+            assert_eq!(r["response"]["status"], "ending");
+            // The scheduling is beside the response (inside it the API ignores it).
+            assert_eq!(r["scheduling"], "SILENT");
+            assert!(r["response"].get("scheduling").is_none());
         }
+        // Accepted before the AI said anything: it still says its goodbye, never silent.
+        let first = response("fc-1", Ok(()), false, false);
+        assert!(first["toolResponse"]["functionResponses"][0].get("scheduling").is_none());
+        let first_nb = response("fc-1", Ok(()), true, false);
+        assert_eq!(first_nb["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
+        for refusal in [Refusal::Stalling, Refusal::TooEarly, Refusal::UnansweredQuestion] {
+            for (nb, spoke) in [(false, false), (false, true), (true, false), (true, true)] {
+                let no = response("fc-2", Err(refusal), nb, spoke);
+                let item = &no["toolResponse"]["functionResponses"][0];
+                assert_eq!(item["scheduling"], "WHEN_IDLE");
+                let r = &item["response"];
+                assert_eq!(r["status"], "not_ended");
+                assert_eq!(r["reason"], refusal.as_str());
+                assert!(r.get("scheduling").is_none());
+                assert!(r["next"].as_str().is_some_and(|n| !n.is_empty()));
+            }
+        }
+        assert_eq!(answer_scheduling(true, false, true), Some("SILENT"));
+        assert_eq!(answer_scheduling(true, false, false), None);
+        assert_eq!(answer_scheduling(true, true, false), Some("WHEN_IDLE"));
+        assert_eq!(answer_scheduling(false, true, true), Some("WHEN_IDLE"));
     }
 
     fn view() -> PendingView {
