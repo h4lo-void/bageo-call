@@ -107,7 +107,7 @@ crate::prompt_book::prompt_texts! {
     ZH_LIVE_DEFAULT_PERSONA_PROMPT = "zh-TW/live_default_persona_prompt";
 }
 
-const DEFAULT_MODEL: &str = "gemini-3.8-live";
+const DEFAULT_MODEL: &str = LIVE4_MODEL;
 const WS_BASE: &str =
     "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);

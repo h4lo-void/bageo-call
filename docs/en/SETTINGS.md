@@ -45,7 +45,7 @@ The few things the AI needs before it can answer your phone.
 | Language of notifications and summaries | Same as the AI's language | The language you read your notifications and summaries in. The AI keeps speaking the *Language* above with callers. |
 | Languages for each SIM | none | Pick a main language and region for each SIM, plus up to two second languages with regions. |
 | AI calls: call as | Your assistant | Who the AI says it is on calls it makes for you: **Your assistant** or **You in person**. Each errand can pick its own. |
-| Live model | `gemini-3.8-live` | The Gemini Live model that talks on calls; you rarely need to change it. Models with "thinking" in the name (such as `gemini-3.8-live-extended-thinking`) answer more carefully and a little slower; see *Thinking level* under [Advanced](#advanced). |
+| Live model | `gemini-4-live` | The Gemini Live model that talks on calls; you rarely need to change it. To go back to the older model, pick `gemini-3.8-live`; older models with "thinking" in the name (such as `gemini-3.8-live-extended-thinking`) answer more carefully and more slowly; see *Thinking level* under [Advanced](#advanced). |
 
 Details for each:
 
@@ -385,7 +385,7 @@ Every download must be signed by the official bageo-packs release. If the signat
 | Receive texts from the phone | On | Off: texts the phone gets are not saved or notified, and the *SMS* tab is hidden. Texts already saved stay, and texts Bageo sends for you (such as booking replies) still go out. Saved as `sms_receive`. |
 | Say it's you even when asked if it's AI | On | Shown when the AI speaks as you. On: asked if it's you or an AI, it says it's you (also with sales or scam callers). Off: asked in earnest, it says it's an AI and carries on as before. *AI assistant* always admits it. Saved as `persona_stay_owner`. |
 | Thinking level | Low | For Live models with "thinking" in their name only: Low, Medium or High. Low answers fastest. Saved as `gemini_thinking_level`. |
-| Model for keeping them talking | `gemini-3.8-live` | The model a call switches to once it is judged sales or scam. Empty = keep the call's own model. |
+| Model for keeping them talking | (empty) | The model a call switches to once it is judged sales or scam. Empty = keep the call's own model. |
 | Console password | none (required) | The console and the API work only once it is set; a browser stays logged in for 30 days. It can be changed here, not removed. A new password needs at least 8 characters; after 10 wrong ones in a row, another device waits a minute. Saved as `ui_password`. |
 | Let other AI tools connect (MCP) | off | Lets AI tools such as Claude or ChatGPT look up your calls and *To do* items. Leave it off if you do not need it. |
 | Network name | `bageo` | The name phones and computers on your network can use instead of the IP: `http://bageo.local/`. Letters, digits and hyphens; empty, `off`, `0`, `none` or `false` turns it off. |

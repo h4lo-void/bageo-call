@@ -1678,7 +1678,7 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
 
         <div class="card pad">
           <div class="field"><label for="f-gemini_live_model" data-i18n="f_model"></label>
-            <input type="text" id="f-gemini_live_model" data-k="gemini_live_model" data-t="text" list="modelList" spellcheck="false" placeholder="gemini-3.8-live" /></div>
+            <input type="text" id="f-gemini_live_model" data-k="gemini_live_model" data-t="text" list="modelList" spellcheck="false" placeholder="gemini-4-live" /></div>
           <div class="field"><label for="f-gemini_thinking_level" data-i18n="f_think"></label>
             <select id="f-gemini_thinking_level" data-k="gemini_thinking_level" data-t="text">
               <option value="low" data-i18n="th_low"></option><option value="medium" data-i18n="th_medium"></option><option value="high" data-i18n="th_high"></option>
@@ -1724,7 +1724,7 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
         </div>
       </div>
     </form>
-    <datalist id="modelList"><option value="gemini-3.8-live"></option><option value="gemini-3.8-live-extended-thinking"></option></datalist>
+    <datalist id="modelList"><option value="gemini-4-live"></option><option value="gemini-3.8-live"></option><option value="gemini-3.8-live-extended-thinking"></option></datalist>
   </section>
 </main>
 
@@ -6388,8 +6388,13 @@ function curValue(el) {
       return abCleanList(abChipVals(el).concat(inp && inp.value.trim() ? [inp.value] : []));
     }
     case "multi": return Array.from(el.querySelectorAll("input:checked")).map((i) => i.value);
-    default: return el.value.trim();
+    default: return el.value.trim() || defaultShown(el);
   }
+}
+
+// The Live model field shows the default model as its placeholder, empty.
+function defaultShown(el) {
+  return el.dataset.k === "gemini_live_model" ? el.placeholder : "";
 }
 
 function buildMenus() {
@@ -6490,7 +6495,7 @@ function populate() {
           el.querySelectorAll("input").forEach((i) => { i.checked = vals.includes(i.value); });
           break;
         }
-        default: el.value = v == null ? "" : String(v);
+        default: el.value = v == null || (defaultShown(el) && String(v).trim() === defaultShown(el)) ? "" : String(v);
       }
     }
     chansFromSettings();
