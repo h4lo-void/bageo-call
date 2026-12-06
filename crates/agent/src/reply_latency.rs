@@ -117,6 +117,37 @@ pub fn summarize(samples: &[u64]) -> Summary {
     }
 }
 
+/// Finds the first audio of a model turn that reaches the line, where a reply
+/// is measured. gemini-4-live opens a turn with an audio part of one sample
+/// ("AAA="), which comes out empty at the phone's rate: the turn has begun but
+/// nothing is heard until the next part.
+#[derive(Default)]
+pub struct TurnAudio {
+    waiting: bool,
+}
+
+impl TurnAudio {
+    /// A model message: `new_turn`, the first one with audio of a turn; `played`,
+    /// the bytes of it that went to the line. True once per turn: this message
+    /// brought its first audio heard. A turn none of whose audio is played (muted,
+    /// held, dropped) gives none.
+    pub fn first_heard(&mut self, new_turn: bool, played: u64) -> bool {
+        if new_turn {
+            self.waiting = true;
+        }
+        if played > 0 && self.waiting {
+            self.waiting = false;
+            return true;
+        }
+        false
+    }
+
+    /// The model's turn ended, was cut off or its connection switched.
+    pub fn turn_over(&mut self) {
+        self.waiting = false;
+    }
+}
+
 /// The caller's end-of-turn decision that no reply has answered yet.
 #[derive(Clone, Copy)]
 struct Armed {
@@ -324,6 +355,39 @@ mod tests {
         assert_eq!(c.summary().count, 2);
         c.cut_in();
         assert_eq!(c.audio_after_server_end(1000, 700), None);
+    }
+
+    /// gemini-4-live: the turn's first part is one sample ("AAA="), nothing to
+    /// play; the reply is measured at the next part, the first heard.
+    #[test]
+    fn a_turn_that_opens_with_an_empty_audio_part_is_measured_at_its_first_heard_audio() {
+        let base = Instant::now();
+        let mut c = ReplyClock::default();
+        let mut t = TurnAudio::default();
+        c.caller_turn_ended(at(0, base), 720, false);
+        // "AAA=": the turn begins, 0 bytes played.
+        assert!(!t.first_heard(true, 0));
+        // Its next parts: the first heard is the reply; later ones are not.
+        assert!(t.first_heard(false, 3_200));
+        let m = c.audio_after_local_end(at(470, base)).unwrap();
+        assert_eq!(m.timing, ReplyTiming { reply_ms: 1_190, wait_ms: 720, model_ms: 470 });
+        assert!(!t.first_heard(false, 15_360));
+        t.turn_over();
+        // gemini-3.8-live: the first part is heard at once.
+        assert!(t.first_heard(true, 7_680));
+        assert!(!t.first_heard(false, 7_680));
+    }
+
+    #[test]
+    fn a_turn_never_heard_gives_no_first_audio_and_leaves_the_next_turn_alone() {
+        let mut t = TurnAudio::default();
+        // Muted or dropped all through: nothing played.
+        assert!(!t.first_heard(true, 0));
+        assert!(!t.first_heard(false, 0));
+        t.turn_over();
+        // A later message of no new turn (late audio after the end) is no first audio.
+        assert!(!t.first_heard(false, 640));
+        assert!(t.first_heard(true, 640));
     }
 
     #[test]

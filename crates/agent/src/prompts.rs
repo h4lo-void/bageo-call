@@ -1065,12 +1065,14 @@ pub fn language_switch_note(pack_lang: Lang, call: Option<Lang>) -> String {
 }
 
 /// `prompt` carries the note on following a caller into their language (the
-/// setting `reply_in_caller_language`, or a call the phone dialed), in any language.
+/// setting `reply_in_caller_language`, or a call the phone dialed), in any language,
+/// also as a call in another place than the one its language's prompts are
+/// written for has it ([away_text]: the home place's sentences swapped).
 pub fn has_caller_language_note(prompt: &str) -> bool {
     locale::ALL.iter().any(|l| {
         let p = pack(*l);
         let note = p.auto_language_note.trim();
-        !note.is_empty() && prompt.contains(note)
+        !note.is_empty() && (prompt.contains(note) || prompt.contains(away_text(note, *l).trim()))
     })
 }
 
@@ -3612,6 +3614,26 @@ mod tests {
         let tw_held = pack(Lang::ZhTw);
         let tw = tw_held.auto_language_note.as_str();
         assert!(tw.contains("請你改講") && tw.contains("不管本地號碼、隱藏號碼或國外號碼"), "{tw}");
+    }
+
+    /// The note on following the caller is still found in a call's prompt in
+    /// another place than the one its language's prompts are written for (a
+    /// Traditional Chinese owner's SIM in India, Germany, Egypt, Hong Kong; an
+    /// English owner's in Japan), where the home place's sentences are swapped:
+    /// the call follows the caller into their language there too
+    /// (`lang_lock::CallLanguage::following_others`).
+    #[test]
+    fn the_follow_note_is_found_in_a_prompt_for_another_place() {
+        for (lang, region) in [(Lang::ZhTw, "in"), (Lang::ZhTw, "de"), (Lang::ZhTw, "eg"), (Lang::ZhTw, "hk"), (Lang::ZhTw, "tw"), (Lang::En, "jp"), (Lang::En, "us")] {
+            assert!(Region::of_country(region).is_some(), "{region}");
+            let mut c = ctx(lang, false, StallPrompt::ListenFirst);
+            c.auto_language = true;
+            let p = scope_to_region(&build(&c), lang, Scope { region: Region::of_country(region), carrier_note: false, ..Default::default() });
+            assert!(has_caller_language_note(&p), "{lang:?} {region}");
+            c.auto_language = false;
+            let off = scope_to_region(&build(&c), lang, Scope { region: Region::of_country(region), carrier_note: false, ..Default::default() });
+            assert!(!has_caller_language_note(&off), "{lang:?} {region}: setting off");
+        }
     }
 
     /// Words that would put on a language Gemini Live does not speak, or hold a
