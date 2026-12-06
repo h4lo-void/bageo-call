@@ -743,8 +743,11 @@ impl Book {
     /// scam, nothing is kept (an event it already wrote goes on the voided list).
     fn put(&mut self, target: Target, appt: Appointment, seq: u64, replaces: bool) -> bool {
         // A proposal kept after one sent back: the caller answered the
-        // read-back (or changed the time), so the one sent back is over.
-        self.held.retain(|h| h.seq > seq);
+        // read-back of that time, or changed the time, so the one sent back is
+        // over. Another time sent back as a separate one or a back-up
+        // (replaces_previous false on either) still stands.
+        self.held
+            .retain(|h| h.seq > seq || (h.appt.start != appt.start && !(replaces && h.replaces)));
         if self.discarded {
             if !appt.event_id.is_empty() {
                 self.voided.push(Earlier::of(&appt));
@@ -4857,15 +4860,21 @@ mod tests {
         // No waiting on the line; saying it will be checked after the call is that line.
         assert!(p.contains("never say you are looking something up right now") && p.contains("ちょっと待って"), "{p}");
         assert!(!p.contains("\"let me check\""), "{p}");
-        assert!(p.contains("A back-up time the caller offers") && p.contains("do not call it for that"));
+        // A back-up time goes on too, always with replaces_previous false; a time named in passing does not.
+        assert!(p.contains("A back-up time the caller offers") && p.contains("it goes on too, as a second choice"), "{p}");
+        assert!(p.contains("replaces_previous = false and confirmed_by_caller = false — always false") && p.contains("both times will be passed on"), "{p}");
+        assert!(p.contains("A time only named in passing is no appointment: do not call it for that"), "{p}");
         assert!(p.contains("weekday_mismatch"));
         assert!(p.contains("scam caller"));
-        // The time is asked back in full (tomorrow's date as the example) and
-        // confirmed before the check-back line and the proposal.
-        assert!(p.contains("first ask it back as a question, in full") && p.contains("for example 「是11月14號星期六下午3點半，對嗎？」"), "{p}");
-        assert!(p.contains("Only after a clear yes, say") && p.contains("then call propose_appointment with confirmed_by_caller = true"), "{p}");
-        assert!(p.find("first ask it back").unwrap() < p.find("Only after a clear yes, say").unwrap());
-        assert!(p.contains("ask the corrected time back the same way") && p.contains("never guess"), "{p}");
+        // The time is sent as soon as it is named (unconfirmed, kept aside), then
+        // asked back in full (tomorrow's date as the example); the caller's yes
+        // sends it again, confirmed, with the check-back line.
+        assert!(p.contains("As soon as the caller has named a day and a time, call propose_appointment with confirmed_by_caller = false"), "{p}");
+        assert!(p.contains("ask it back as a question, in full") && p.contains("for example 「是11月14號星期六下午3點半，對嗎？」"), "{p}");
+        assert!(p.contains("After a clear yes, call propose_appointment again for that time with confirmed_by_caller = true, and say"), "{p}");
+        assert!(p.find("with confirmed_by_caller = false").unwrap() < p.find("ask it back as a question").unwrap());
+        assert!(p.find("ask it back as a question").unwrap() < p.find("After a clear yes").unwrap());
+        assert!(p.contains("call again with the corrected time (confirmed_by_caller = false)") && p.contains("never guess"), "{p}");
         assert!(p.contains("do not ask again about a time they already confirmed") && p.contains("{\"error\": \"confirm_first\"}"), "{p}");
         // No calendar to look at: it never says the time is free.
         assert!(p.contains("do not call check_availability") && p.contains("do not say it is free"), "{p}");
@@ -4892,9 +4901,9 @@ mod tests {
         let none = prompt_block(Reply::None, &me, now, "+08:00");
         assert!(none.contains("that you'll get back to them"), "{none}");
         assert!(none.contains("never promise to text or call them") && !none.contains("text you back") && !none.contains("call you back"), "{none}");
-        // Every prompt says it before the proposal and never calls it settled.
+        // Every prompt says it with the confirmed proposal and never calls it settled.
         for p in [&text, &call, &none] {
-            assert!(p.contains("then call propose_appointment") && p.contains("never say it is booked"), "{p}");
+            assert!(p.contains("call propose_appointment again for that time with confirmed_by_caller = true, and say") && p.contains("never say it is booked"), "{p}");
         }
         // Simplified Chinese, English and the assistant style.
         let cn = locale::Active { lang: Lang::ZhCn, ..Default::default() };
@@ -6009,6 +6018,8 @@ mod tests {
         let ask = r["ask_caller"].as_str().unwrap();
         assert!(ask.contains("month, day and weekday, morning or afternoon, hour and minutes") && ask.contains(&start.day().to_string()), "{ask}");
         assert!(ask.contains("confirmed_by_caller = true") && ask.contains("never guess") && ask.contains("say nothing more about it"), "{ask}");
+        // A back-up time offered instead goes on too, never replacing this one.
+        assert!(ask.starts_with("Kept aside, not confirmed yet.") && ask.contains("back-up time") && ask.contains("replaces_previous = false and confirmed_by_caller = false"), "{ask}");
         assert_eq!(s.book.outcome(), None);
         assert!(!answer_is_silent(PROPOSE, &r));
         assert_eq!(tool_response("r", PROPOSE, r, true, true)["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
@@ -6168,6 +6179,65 @@ mod tests {
         let all = s.book.outcomes();
         assert_eq!(all.len(), 1);
         assert_eq!((all[0].start.clone(), all[0].time_unconfirmed), (later(2, 16), true));
+    }
+
+    /// "Tomorrow at 8?" sent at once, unconfirmed; then "if not, the day after
+    /// at 7?" — a back-up, sent with replaces_previous false — and the caller
+    /// says goodbye without a yes: the owner gets both, unconfirmed, each with its
+    /// own task. Left out, replaces_previous would have made it one.
+    #[tokio::test]
+    async fn a_back_up_time_reaches_the_owner_next_to_the_first_one() {
+        let s = session(Mode::Confirm);
+        let unconfirmed = |id: &str, start: String, replaces: Option<bool>| {
+            let mut args = json!({"start": start, "title": "晚餐", "confirmed_by_caller": false});
+            if let Some(r) = replaces {
+                args["replaces_previous"] = json!(r);
+            }
+            ToolCall { id: id.into(), name: PROPOSE.into(), args, seq: next_seq(), after: 0 }
+        };
+        assert_eq!(s.run_tool(&unconfirmed("a", later(1, 20), None)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&unconfirmed("b", later(2, 19), Some(false))).await["error"], "confirm_first");
+        s.book.seal_unconfirmed();
+        let kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
+        assert_eq!(kept, vec![(later(1, 20), true), (later(2, 19), true)]);
+        let root = std::env::temp_dir().join(format!("bageo-appt-{}", uuid::Uuid::new_v4()));
+        let tasks = TaskStore::new(root.join("tasks"));
+        let calls = CallStore::new(root.join("calls"), true, false);
+        let mut call = calls.start("pixel-1", "+4930123456", 16000, "active").await.unwrap();
+        call.set_appointments(s.book.clone());
+        let rec = calls.finalize(call, "ended").await;
+        assert_eq!(create_tasks(&tasks, &rec, &rec.appointment.clone().unwrap()).await.len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+        // The caller then says yes to the back-up read back: it is kept, and the
+        // first one still waits, unconfirmed (it is no change of time).
+        let s = session(Mode::Confirm);
+        assert_eq!(s.run_tool(&unconfirmed("a", later(1, 20), None)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&unconfirmed("b", later(2, 19), Some(false))).await["error"], "confirm_first");
+        let yes = |id: &str, start: String, replaces: Option<bool>| {
+            let mut c = unconfirmed(id, start, replaces);
+            c.args["confirmed_by_caller"] = json!(true);
+            c
+        };
+        assert_eq!(s.run_tool(&yes("c", later(2, 19), Some(false))).await["status"], "pending_owner_confirmation");
+        s.book.seal_unconfirmed();
+        let kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
+        assert_eq!(kept, vec![(later(1, 20), true), (later(2, 19), false)]);
+        // Or yes to the first one (replaces_previous left out): the back-up still goes on.
+        let s = session(Mode::Confirm);
+        assert_eq!(s.run_tool(&unconfirmed("a", later(1, 20), None)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&unconfirmed("b", later(2, 19), Some(false))).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&yes("c", later(1, 20), None)).await["status"], "pending_owner_confirmation");
+        s.book.seal_unconfirmed();
+        let mut kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
+        kept.sort();
+        assert_eq!(kept, vec![(later(1, 20), false), (later(2, 19), true)]);
+        // The back-up sent without replaces_previous: it takes the first one's place.
+        let s = session(Mode::Confirm);
+        assert_eq!(s.run_tool(&unconfirmed("a", later(1, 20), None)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&unconfirmed("c", later(2, 19), None)).await["error"], "confirm_first");
+        s.book.seal_unconfirmed();
+        let all = s.book.outcomes();
+        assert_eq!((all.len(), all[0].start.clone()), (1, later(2, 19)));
     }
 
     #[tokio::test]
@@ -7028,7 +7098,8 @@ mod prompt_note_edges {
                     assert!(n.chars().count() * 2 < full.chars().count(), "{lang:?}");
                     assert!(n.contains(&check_back_said(&active, reply)), "{n}");
                     for must in ["today = Fri 2026-11-13", "tomorrow = Sat 2026-11-14", "Next week: Mon 11-16", "Sun 11-22",
-                        "propose_appointment", "confirmed_by_caller = true", "replaces_previous", "never say a time is free",
+                        "propose_appointment", "confirmed_by_caller = false", "confirmed_by_caller = true", "replaces_previous",
+                        "false for a back-up time", "never say a time is free",
                         "never guess", "UTC+08:00"] {
                         assert!(n.contains(must), "{lang:?} {must}: {n}");
                     }
