@@ -423,7 +423,7 @@ struct LangRequest {
     lang: Option<String>,
 }
 
-/// `GET /api/extras`: all 70 extra languages and their install status.
+/// `GET /api/extras`: all 62 extra languages and their install status.
 async fn list(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<TokenQuery>) -> Response {
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();

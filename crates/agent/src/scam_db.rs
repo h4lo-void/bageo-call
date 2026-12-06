@@ -2144,12 +2144,12 @@ mod tests {
     use super::*;
     use crate::locale::Lang;
 
-    /// The 80 languages the database covers (9 core languages, then 71 extra languages).
-    const LANGS: [&str; 80] = [
+    /// The 72 languages the database covers (9 core languages, then 63 extra languages).
+    const LANGS: [&str; 72] = [
         "zh-TW", "zh-CN", "en", "es", "fr", "de", "pt", "ja", "ko", "it", "vi", "id", "ms", "tl", "tr", "ru", "hi", "ar", "th",
         "nl", "pl", "ro", "uk", "bn", "mr", "ta", "te", "sv", "nb", "da", "fi", "is", "cs", "sk", "hu", "bg", "el", "hr", "sr",
         "sl", "mk", "sq", "he", "ur", "ne", "si", "my", "lo", "mn", "fa", "ps", "az", "hy", "ka", "sw", "am", "af", "et", "lv", "lt", "be",
-        "ca", "ceb", "eu", "fil", "gl", "gu", "ht", "jv", "kn", "kok", "la", "lb", "mai", "mg", "ml", "nn", "or", "pa", "sd",
+        "ca", "ceb", "eu", "fil", "gl", "gu", "kn", "ml", "or", "pa", "sd",
     ];
 
     fn temp_dir(tag: &str) -> PathBuf {

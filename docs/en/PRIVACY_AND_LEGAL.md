@@ -41,8 +41,8 @@ Details for some rows:
   Voice packs for other languages and regions are downloaded only when you
   press Download, and only from GitHub. GitHub sees your IP address and which
   language you download ([API](API.md#voice-downloads)).
-- **Extra languages and regional artwork**: the Android app has all 79
-  languages built in. The console has nine built in and can download 70 more.
+- **Extra languages and regional artwork**: the Android app has all 71
+  languages built in. The console has nine built in and can download 62 more.
   The installers carry only the English voices; other voices download when you
   pick them. Extra console/notification language packs (with the artwork of the
   regions that speak them), local data updates (the prompt texts file

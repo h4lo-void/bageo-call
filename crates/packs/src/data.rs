@@ -7,12 +7,16 @@
 /// Where the language list comes from.
 pub const OFFICIAL_LANGS_SOURCE: &str = "https://firebase.google.com/docs/ai-logic/live-api/limits-and-specs";
 
-/// When the list below was put together.
-pub const OFFICIAL_LANGS_SNAPSHOT_DATE: &str = "2026-11-20";
+/// When the list below was last checked: on 2026-12-06 against the Gemini API
+/// page (https://ai.google.dev/gemini-api/docs/live-api/capabilities, 99
+/// languages). Eight languages this list used to carry are not on that page and
+/// were taken out (Haitian Creole, Javanese, Konkani, Latin, Luxembourgish,
+/// Maithili, Malagasy, Norwegian Nynorsk). The codes keep the form of the page above.
+pub const OFFICIAL_LANGS_SNAPSHOT_DATE: &str = "2026-12-06";
 
 /// Language and speech-to-text codes a pack may use: the Gemini Live languages
 /// (snapshot of the official page, last updated 2026-11-18 UTC; see
-/// [OFFICIAL_LANGS_SOURCE]), written exactly as the page writes them: 79 codes.
+/// [OFFICIAL_LANGS_SOURCE]), written exactly as the page writes them: 71 codes.
 /// Chinese is Mandarin only (cmn), Spanish is es-US, Portuguese is pt-BR.
 /// Dialects (Cantonese, Hokkien, ...) and codes such as cmn-TW, es-ES, pt-PT or
 /// en-GB are not on the list and cannot be used.
@@ -20,10 +24,10 @@ pub const OFFICIAL_LANGS: &[&str] = &[
     // Every model that speaks (24).
     "ar-EG", "de-DE", "en-US", "es-US", "fr-FR", "hi-IN", "id-ID", "it-IT", "ja-JP", "ko-KR", "pt-BR", "ru-RU",
     "nl-NL", "pl-PL", "th-TH", "tr-TR", "vi-VN", "ro-RO", "uk-UA", "bn-BD", "en-IN", "mr-IN", "ta-IN", "te-IN",
-    // Only the 3.x models (55).
+    // Only the 3.x models (47).
     "af", "sq", "am", "hy", "az", "eu", "be", "bg", "my", "ca", "ceb", "cmn", "hr", "cs", "da", "et", "fil", "fi", "gl",
-    "ka", "el", "gu", "ht", "he", "hu", "is", "jv", "kn", "kok", "lo", "la", "lv", "lt", "lb", "mk", "mai", "mg", "ms",
-    "ml", "mn", "ne", "nb", "nn", "or", "ps", "fa", "pa", "sr", "sd", "si", "sk", "sl", "sw", "sv", "ur",
+    "ka", "el", "gu", "he", "hu", "is", "kn", "lo", "lv", "lt", "mk", "ms",
+    "ml", "mn", "ne", "nb", "or", "ps", "fa", "pa", "sr", "sd", "si", "sk", "sl", "sw", "sv", "ur",
 ];
 
 pub fn is_official_lang(code: &str) -> bool {
@@ -82,11 +86,11 @@ pub struct OfficialLang {
 /// language is identified by its `code` alone. Only core entries share one:
 /// en-US and en-IN are both `en` (English is a core language; en-IN is listed
 /// on the page as an "en-IN & hi-IN bundle" and adds no language of its own).
-/// Norwegian is two separate entries, `nb` (Bokmål) and `nn` (Nynorsk), each
-/// with its own code; neither is merged into the other. Codes the page does not
-/// list (the macro code `no`, legacy `iw`, `in`, `tl`) are not entries here;
+/// Norwegian is the single entry `nb` (Bokmål); Nynorsk (`nn`) is not on the
+/// page and not an entry. Codes the page does not list (the macro code `no`,
+/// legacy `iw`, `in`, `tl`) are not entries here;
 /// callers that accept them map them onto an entry themselves.
-pub const OFFICIAL_LANG_INFO: [OfficialLang; 79] = [
+pub const OFFICIAL_LANG_INFO: [OfficialLang; 71] = [
     OfficialLang { official: "ar-EG", code: "ar", name_en: "Arabic", script: Script::Arabic, rtl: true, core: false },
     OfficialLang { official: "de-DE", code: "de", name_en: "German", script: Script::Latin, rtl: false, core: true },
     OfficialLang { official: "en-US", code: "en", name_en: "English", script: Script::Latin, rtl: false, core: true },
@@ -133,27 +137,19 @@ pub const OFFICIAL_LANG_INFO: [OfficialLang; 79] = [
     OfficialLang { official: "ka", code: "ka", name_en: "Georgian", script: Script::Georgian, rtl: false, core: false },
     OfficialLang { official: "el", code: "el", name_en: "Greek", script: Script::Greek, rtl: false, core: false },
     OfficialLang { official: "gu", code: "gu", name_en: "Gujarati", script: Script::Gujarati, rtl: false, core: false },
-    OfficialLang { official: "ht", code: "ht", name_en: "Haitian Creole", script: Script::Latin, rtl: false, core: false },
     OfficialLang { official: "he", code: "he", name_en: "Hebrew", script: Script::Hebrew, rtl: true, core: false },
     OfficialLang { official: "hu", code: "hu", name_en: "Hungarian", script: Script::Latin, rtl: false, core: false },
     OfficialLang { official: "is", code: "is", name_en: "Icelandic", script: Script::Latin, rtl: false, core: false },
-    OfficialLang { official: "jv", code: "jv", name_en: "Javanese", script: Script::Latin, rtl: false, core: false },
     OfficialLang { official: "kn", code: "kn", name_en: "Kannada", script: Script::Kannada, rtl: false, core: false },
-    OfficialLang { official: "kok", code: "kok", name_en: "Konkani", script: Script::Devanagari, rtl: false, core: false },
     OfficialLang { official: "lo", code: "lo", name_en: "Lao", script: Script::Lao, rtl: false, core: false },
-    OfficialLang { official: "la", code: "la", name_en: "Latin", script: Script::Latin, rtl: false, core: false },
     OfficialLang { official: "lv", code: "lv", name_en: "Latvian", script: Script::Latin, rtl: false, core: false },
     OfficialLang { official: "lt", code: "lt", name_en: "Lithuanian", script: Script::Latin, rtl: false, core: false },
-    OfficialLang { official: "lb", code: "lb", name_en: "Luxembourgish", script: Script::Latin, rtl: false, core: false },
     OfficialLang { official: "mk", code: "mk", name_en: "Macedonian", script: Script::Cyrillic, rtl: false, core: false },
-    OfficialLang { official: "mai", code: "mai", name_en: "Maithili", script: Script::Devanagari, rtl: false, core: false },
-    OfficialLang { official: "mg", code: "mg", name_en: "Malagasy", script: Script::Latin, rtl: false, core: false },
     OfficialLang { official: "ms", code: "ms", name_en: "Malay", script: Script::Latin, rtl: false, core: false },
     OfficialLang { official: "ml", code: "ml", name_en: "Malayalam", script: Script::Malayalam, rtl: false, core: false },
     OfficialLang { official: "mn", code: "mn", name_en: "Mongolian", script: Script::Cyrillic, rtl: false, core: false },
     OfficialLang { official: "ne", code: "ne", name_en: "Nepali", script: Script::Devanagari, rtl: false, core: false },
     OfficialLang { official: "nb", code: "nb", name_en: "Norwegian Bokmål", script: Script::Latin, rtl: false, core: false },
-    OfficialLang { official: "nn", code: "nn", name_en: "Norwegian Nynorsk", script: Script::Latin, rtl: false, core: false },
     OfficialLang { official: "or", code: "or", name_en: "Odia", script: Script::Odia, rtl: false, core: false },
     OfficialLang { official: "ps", code: "ps", name_en: "Pashto", script: Script::Arabic, rtl: true, core: false },
     OfficialLang { official: "fa", code: "fa", name_en: "Persian", script: Script::Arabic, rtl: true, core: false },
@@ -478,7 +474,7 @@ mod lang_info_tests {
         for l in OFFICIAL_LANG_INFO.iter().filter(|l| !l.core) {
             assert!(seen.insert(l.code), "duplicate primary code {}", l.code);
         }
-        assert_eq!(seen.len(), 70);
+        assert_eq!(seen.len(), 62);
         // No non-core code collides with a core one.
         for l in OFFICIAL_LANG_INFO.iter().filter(|l| l.core) {
             assert!(!seen.contains(l.code), "{}", l.code);
@@ -491,10 +487,8 @@ mod lang_info_tests {
         assert_eq!(en, ["en-US", "en-IN"]);
         assert!(OFFICIAL_LANG_INFO.iter().filter(|l| l.code == "en").all(|l| l.core));
         let nb = official_ext_index("nb").unwrap();
-        let nn = official_ext_index("nn").unwrap();
-        assert_ne!(nb, nn);
         assert_eq!(OFFICIAL_LANG_INFO[nb].name_en, "Norwegian Bokmål");
-        assert_eq!(OFFICIAL_LANG_INFO[nn].name_en, "Norwegian Nynorsk");
+        assert_eq!(official_ext_index("nn"), None);
         assert_eq!(official_ext_index("no"), None);
         assert_eq!(official_ext_index("en"), None);
     }

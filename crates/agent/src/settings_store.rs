@@ -816,6 +816,7 @@ fn sanitize_appointment_mode(s: &str) -> String {
 }
 
 fn sanitize_language(s: &str) -> String {
+    let s = crate::locale::retired_language(s).unwrap_or(s);
     match ext_code(s) {
         Some(code) => code.to_string(),
         None => crate::locale::Lang::parse(s).code().to_string(),
@@ -835,6 +836,7 @@ fn ext_code(s: &str) -> Option<&'static str> {
 /// One of the language codes (any case, `_` for `-`), core or another
 /// official language ([ext_code]); anything else is empty (= the AI's language).
 fn sanitize_notify_language(s: &str) -> String {
+    let s = crate::locale::retired_language(s).unwrap_or(s);
     let t = s.trim().replace('_', "-");
     crate::locale::ALL
         .iter()
@@ -5006,6 +5008,55 @@ mod tests {
         let countries = shown["countries"].as_array().expect("countries");
         assert!(countries.iter().any(|c| c == "tw") && countries.iter().any(|c| c == "us"));
         assert!(shown["seen_sim_countries"].is_array());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Settings saved while Haitian Creole, Javanese, Konkani, Latin,
+    /// Luxembourgish, Maithili, Malagasy or Nynorsk were listed move to a
+    /// language on Gemini Live's list: nothing breaks and nothing goes blank.
+    #[test]
+    fn settings_saved_with_a_language_taken_out_move_to_a_listed_one() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-retired-lang-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let saved = json!({
+            "language": "kok",
+            "notify_language": "nn",
+            "sim_languages": {
+                "ht": "ht", "mg": {"lang": "mg", "region": "mg"}, "id": "jv-ID", "va": "la",
+                "lu": {"lang": "lb", "region": "lu", "more": [{"lang": "fr", "region": "lu"}, {"lang": "de", "region": "lu"}]},
+                "in": {"lang": "kok", "region": "in", "more": [{"lang": "mai", "region": "in"}, {"lang": "hi", "region": "in"}]},
+                "no": {"lang": "nn_NO", "more": [{"lang": "nb"}]},
+                "it": "it", "th": "th", "sa": "ar"
+            }
+        });
+        std::fs::write(dir.join("config").join("settings.json"), saved.to_string()).unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let rt = SettingsStore::load(base.clone()).snapshot();
+        assert_eq!((rt.language.as_str(), rt.notify_language.as_str()), ("hi", "nb"));
+        let main = |c: &str| rt.sim_languages.get(c).and_then(SimLang::lang).map(str::to_string);
+        assert_eq!(main("ht").as_deref(), Some("fr"));
+        assert_eq!(main("mg").as_deref(), Some("fr"));
+        assert_eq!(main("id").as_deref(), Some("id"), "a region tag does not hide it");
+        assert_eq!(main("va").as_deref(), Some("it"));
+        assert_eq!(main("lu").as_deref(), Some("de"));
+        assert_eq!(main("in").as_deref(), Some("hi"));
+        assert_eq!(main("no").as_deref(), Some("nb"));
+        assert_eq!((main("it").as_deref(), main("th").as_deref(), main("sa").as_deref()), (Some("it"), Some("th"), Some("ar")));
+        let lu = &rt.sim_languages["lu"];
+        assert_eq!(lu.region(), Some("lu"));
+        assert_eq!(lu.more.iter().map(|m| m.lang.as_str()).collect::<Vec<_>>(), ["fr", "de"]);
+        let india = &rt.sim_languages["in"];
+        assert_eq!(india.more.iter().map(|m| (m.lang.as_str(), m.region.as_str())).collect::<Vec<_>>(), [("hi", "in")], "two second languages that became Hindi are one");
+        assert_eq!(rt.sim_languages["no"].more.iter().map(|m| m.lang.as_str()).collect::<Vec<_>>(), ["nb"]);
+        // The console and a backup send the same codes: they move too.
+        let store = SettingsStore::load(base);
+        let rt = store.apply_patch(&json!({ "language": "lb", "notify_language": "mg", "sim_languages": {"id": "jv", "mg": {"lang": "ht", "more": [{"lang": "mg"}]}} })).unwrap();
+        assert_eq!((rt.language.as_str(), rt.notify_language.as_str()), ("de", "fr"));
+        assert_eq!(rt.sim_languages.get("id").and_then(SimLang::lang), Some("id"));
+        let mg = &rt.sim_languages["mg"];
+        assert_eq!((mg.lang(), mg.more.iter().map(|m| m.lang.as_str()).collect::<Vec<_>>()), (Some("fr"), vec!["fr"]));
+        assert_eq!(rt.lang(), crate::locale::Lang::De);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1301,7 +1301,7 @@ pub(crate) mod tests {
         assert_eq!(st["locales"]["version"].as_u64(), Some(nv().locales));
         assert_eq!(st["scams"]["version"].as_u64(), Some(nv().scams));
         assert_eq!(st["prompts"]["version"].as_u64(), Some(nv().prompts));
-        assert_eq!(st["locales"]["languages"].as_u64(), Some(70));
+        assert_eq!(st["locales"]["languages"].as_u64(), Some(62));
         assert_eq!(s.asked(&format!("{TAGGED}{VPK}")), 1, "the pack comes from the index's release");
         let packs = d.0.join("packs");
         assert_eq!(std::fs::read(packs.join(VPK)).unwrap(), body);
