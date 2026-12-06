@@ -9656,13 +9656,16 @@ pub async fn run_session(
                                             "Gemini Live toolCallCancellation serial={serial} id={id} — its answer will not be sent"
                                         );
                                         // An errand's question still waits for the owner:
-                                        // the AI is told so, and gets the answer as a note.
+                                        // the AI is told so, as context that asks for no
+                                        // reply (it said it is asking already; the other
+                                        // side's words get their own answer), and gets the
+                                        // answer as a note. The next reminder waits for
+                                        // them to speak again.
                                         if ask_waiting.contains(&id) {
-                                            model_turn_pending = true;
-                                            reply_clock.disarm();
+                                            still_asking_at_eou = local_eou_sent;
                                             if let Err(e) = send_text_before_deadline(
                                                 &mut sink,
-                                                crate::errands::still_asking_client_content(),
+                                                crate::errands::still_asking_context(),
                                                 tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                 "gemini errand still-asking note send",
                                             )

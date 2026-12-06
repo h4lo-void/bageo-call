@@ -2676,15 +2676,11 @@ pub fn kick_client_content() -> String {
 
 /// The model dropped its `ask_owner` call (the other side spoke over the wait)
 /// while the owner may still answer: the AI still settles nothing about it.
-pub fn still_asking_client_content() -> String {
-    let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
-    crate::prompts::client_turn(&EN_ERRANDS_STILL_ASKING.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]))
-}
-
-/// The same note, as context only (`turnComplete` false: it asks for no reply),
-/// put in after each of the AI's turns while the owner's answer is still owed
-/// and the model no longer waits for its call ([`owner_answer_owed`]): a model
-/// that only heard it once, turns ago, has claimed the owner's yes.
+/// Context only (`turnComplete` false: it asks for no reply — a reply forced
+/// here said "I'm asking" again and again), when the call is dropped and after
+/// the AI's turns that follow the other side's words while the answer is still
+/// owed ([`owner_answer_owed`]): a model told only once, turns ago, has claimed
+/// the owner's yes.
 pub fn still_asking_context() -> String {
     let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
     serde_json::json!({
@@ -6750,8 +6746,10 @@ mod tests {
         settle_unanswered(&mut r, &e, &w);
         assert_eq!(r.outcome, "not_done");
         // The model dropped its call: told it still waits, then the answer as a note.
-        assert!(still_asking_client_content().contains("Do not agree to, decide or confirm"));
-        assert!(still_asking_client_content().contains(&*CALL_LANGUAGE.get()) && wrap_up_client_content().contains(&*CALL_LANGUAGE.get()));
+        assert!(still_asking_context().contains("Do not agree to, decide or confirm"));
+        assert!(still_asking_context().contains(&*CALL_LANGUAGE.get()) && wrap_up_client_content().contains(&*CALL_LANGUAGE.get()));
+        // Said once that it is asking: a short word or a pause gets nothing more.
+        assert!(still_asking_context().contains("needs nothing more from you: do not say it again"));
         // …and after each of its turns while the answer is owed, as context that
         // asks for no reply.
         let ctx: Value = serde_json::from_str(&still_asking_context()).unwrap();
@@ -8761,7 +8759,7 @@ mod locked_texts {
             }
         }
         out.push(kick_client_content());
-        out.push(still_asking_client_content());
+        out.push(still_asking_context());
         out.push(wrap_up_client_content());
         out.push(owner_says_client_content("7:30 is fine"));
         let (owner, asked) = ("Alex", "Is 7:30 fine?");
