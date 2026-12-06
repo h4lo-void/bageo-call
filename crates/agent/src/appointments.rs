@@ -752,11 +752,13 @@ impl Book {
         }
     }
 
-    /// A new appointment and the call already has [`MAX_APPOINTMENTS_PER_CALL`]:
-    /// the oldest one the caller never confirmed gives way, so the latest
-    /// time said is kept. False: all of them were confirmed, nothing gave way.
-    fn make_room(&mut self) -> bool {
-        let Some(i) = self.slots.iter().position(|s| s.appt.time_unconfirmed) else {
+    /// A new appointment (proposal `seq`) and the call already has
+    /// [`MAX_APPOINTMENTS_PER_CALL`]: the oldest one the caller never confirmed
+    /// that was said before it gives way, so the latest times said are kept.
+    /// False: none of them is both unconfirmed and older, nothing gave way (the
+    /// new one is the one to leave out).
+    fn make_room(&mut self, seq: u64) -> bool {
+        let Some(i) = self.slots.iter().position(|s| s.appt.time_unconfirmed && s.born < seq) else {
             return false;
         };
         let gone = self.slots.remove(i);
@@ -971,9 +973,9 @@ impl CallAppointments {
             if target == Target::Stale {
                 continue;
             }
-            if target == Target::New && b.slots.len() >= MAX_APPOINTMENTS_PER_CALL && !b.make_room() {
+            if target == Target::New && b.slots.len() >= MAX_APPOINTMENTS_PER_CALL && !b.make_room(h.seq) {
                 warn!(
-                    "appointment dropped at call end seq={}: call already has {} confirmed appointments",
+                    "appointment dropped at call end seq={}: call already has {} appointments, each confirmed or said later",
                     h.seq, MAX_APPOINTMENTS_PER_CALL
                 );
                 continue;
@@ -1441,7 +1443,7 @@ impl ApptSession {
             let mut b = self.book.book();
             let target = b.target_of(seq, replaces, &start, &end, !confirmed);
             // Full: the oldest time never confirmed gives way to this later one.
-            let over = target == Target::New && b.slots.len() >= MAX_APPOINTMENTS_PER_CALL && !b.make_room();
+            let over = target == Target::New && b.slots.len() >= MAX_APPOINTMENTS_PER_CALL && !b.make_room(seq);
             let tag = if over || target == Target::Stale { String::new() } else { b.tag_for(target, &self.tag) };
             (target, tag, over)
         };
@@ -6423,8 +6425,20 @@ mod tests {
         s.book.seal_unconfirmed();
         let mut starts: Vec<String> = s.book.outcomes().iter().map(|a| a.start.clone()).collect();
         starts.sort();
-        assert_eq!(starts.len(), MAX_APPOINTMENTS_PER_CALL);
-        assert!(starts.contains(&later(4, 10)), "the latest is kept: {starts:?}");
+        assert_eq!(starts, vec![later(2, 10), later(3, 10), later(4, 10)], "the three said last");
+        // Five times, all unconfirmed: the first two sent back (read-backs used up),
+        // the other three kept at once. At the end the two older ones sent back give
+        // way to nothing newer: the three said last stay.
+        let s = strict_session(Mode::Confirm);
+        assert_eq!(s.run_tool(&raw("a", later(1, 9), false)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&raw("b", later(2, 9), false)).await["error"], "confirm_first");
+        for (id, d) in [("c", 3), ("d", 4), ("e", 5)] {
+            assert_eq!(s.run_tool(&raw(id, later(d, 9), false)).await["status"], "pending_owner_confirmation");
+        }
+        s.book.seal_unconfirmed();
+        let mut starts: Vec<String> = s.book.outcomes().iter().map(|a| a.start.clone()).collect();
+        starts.sort();
+        assert_eq!(starts, vec![later(3, 9), later(4, 9), later(5, 9)], "the three said last");
         // Three confirmed: a fourth unconfirmed one is refused, the three stand.
         let s = session(Mode::Confirm);
         for (id, d) in [("a", 1), ("b", 2), ("c", 3)] {
