@@ -755,7 +755,7 @@ Content-Type: application/json
 | `POST /calls/api/packs/restore` | Body `{}`。刪掉下載的資料、翻譯與提示詞，以及下載的語音清單（`voice_list_kept`）和擴充包清單（`extras_index_kept`），改回 Bageo 內建的版本：欄位同上，`result` 是 `restored`（正在檢查時是 `busy`；有檔案刪不掉時是 `io`，刪不掉的那個繼續使用）。 |
 | `GET /calls/api/packs/regions` | 目前使用的當地資料裡的地區清單，給控制台的國家選單用（不含機密，也不連網）：`{version, regions: [{code, countries, name: {en, native, zh}, lang, other_langs, status, delivery: {en, zh}}], bubbles}`。 |
 | `POST /calls/api/packs/bageo-check` | Body `{}`。問 GitHub 最新的 Bageo 是哪一版，什麼都不安裝：`{ok, result, current, latest, url}`；`result` 是 `update_available`、`up_to_date` 或 `offline`（這時沒有 `latest`）。`url` 是下載頁。就是控制台「Bageo」下面的「檢查 Bageo 新版」。 |
-| `GET /calls/api/extras` | 全部 70 種擴充語言與各自是否已下載：`{ok, version, running, langs}`。 |
+| `GET /calls/api/extras` | 全部 63 種擴充語言與各自是否已下載：`{ok, version, running, langs}`。 |
 | `POST /calls/api/extras/download` | Body `{"lang": "<code>"}`。直接從 GitHub 下載並安裝一個語言擴充包，連同主要語言是這個語言的地區插圖，回 `{..., result}`。 |
 | `POST /calls/api/extras/delete` | Body `{"lang": "<code>"}`。刪除已下載的語言擴充包和它帶來的地區插圖（設定仍在使用時回 `in_use`，其餘為 `removed`、`not_listed`、`restart`）。 |
 | `GET /calls/extras/art/{file}` | 公開靜態路由，以 `art-<region>.json` 回傳一個地區的插圖：所有地區的插圖都由 Bageo 內建（tw 直接畫在頁面裡），不用下載語言包；尚未內建的地區，仍可由已下載的語言擴充包帶來（不會觸發下載；附 `no-cache`、`nosniff`）。 |
@@ -769,7 +769,7 @@ Content-Type: application/json
 - Bageo 怎麼檢查：從 `https://github.com/h4lo-void/bageo-packs/releases/latest/download/` 讀 `bageo-pack-index.json`（最多 16 KiB），再下載同一個 Release 裡它指名的檔（只能是純檔名，最多 4 MiB）。每個網址，包括最多 5 次轉址的每一跳，都必須是 `https`、標準連接埠、不帶使用者名稱，主機只能是 `github.com`（限該資料庫的 Release）、`objects.githubusercontent.com` 或 `release-assets.githubusercontent.com`。讀 index 之前，Bageo 會先從同一個 Release 下載 `bageo-pack-index.json.sig2`（最多 512 位元組），確認它是 Bageo 內建金鑰對這份 index 連同發佈序號（Release tag 的 `YYYYMMDDNN`）、簽章時間和過期時間做的 Ed25519 簽章。沒有、不對，或序號比這個 Bageo 用過的最大序號還小（或晚於明天），就什麼都不再下載、什麼都不改（`bad_pack`）；已過期的 index 也不用（`stale`）。用過的最大序號存在資料資料夾的 `update-trust.json`，不列入備份，還原備份不會把它調低；`bageo-pack-index.json.sig` 是給舊版 Bageo 用的。大小和 SHA-256 要跟 index 一致，index 的 `format` 與 `min_bageo` 要符合這版 Bageo，版本要比現在用的新。接著跟內建版本一樣做完整檢查，再一次改名到位。下載來源不能用設定改。
 - 下載的版本存在資料資料夾的 `packs/bageo-pack.json`，Bageo 每次啟動都會再檢查一次；沒下載完的暫存檔會刪掉。
 - 萬一更新金鑰外洩，Release 可以附上 `bageo-keys.json` 和它的 `.sig`，要由 Bageo 內建的兩把離線備援金鑰都簽過（只有一把不算）：清單會作廢外洩的金鑰（更新金鑰或備援金鑰），並指定換上的新更新金鑰。Bageo 把檢查過的最新清單存在 `update-trust.json`，作廢過的金鑰不會再被信任。沒有內建兩把備援金鑰的 Bageo 不會去要這份清單。`update-trust.json` 在但讀不到時，所有更新都不用（`io` 或 `bad_pack`），檔案保持原樣。
-- 依需求下載的語言擴充包（`lang-<code>.json.gz`，壓縮與解開後各最多 600 KiB；通話用的 70 種語言全部已內建）來自同一個 GitHub 資料庫的 `bageo-extras-index.json`（最多 256 KiB，一樣要有簽章），放在 `packs/extras/`，不列入備份。語言包帶著主要語言是這個語言的地區插圖；每個地區的插圖各自檢查（最多 64 KiB，僅允許白名單 SVG 元素與屬性），不合格的那一區單獨略過，不影響語言本身。
+- 依需求下載的語言擴充包（`lang-<code>.json.gz`，壓縮與解開後各最多 600 KiB；通話用的 63 種語言全部已內建）來自同一個 GitHub 資料庫的 `bageo-extras-index.json`（最多 256 KiB，一樣要有簽章），放在 `packs/extras/`，不列入備份。語言包帶著主要語言是這個語言的地區插圖；每個地區的插圖各自檢查（最多 64 KiB，僅允許白名單 SVG 元素與屬性），不合格的那一區單獨略過，不影響語言本身。
 
 ## 語音下載
 

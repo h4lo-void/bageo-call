@@ -988,7 +988,7 @@ mod tests {
     fn builtin_translations_read_with_their_languages_and_desktop_english() {
         let t = builtin();
         assert!(shipped_version_ok(t.version), "{}", t.version);
-        assert_eq!(t.langs().count(), 70);
+        assert_eq!(t.langs().count(), 63);
         assert!(t.get(ext("fa")).is_some());
         let en = &english().files[&Kind::Notify];
         assert!(en.text.keys().count() >= 140);
@@ -1008,7 +1008,7 @@ mod tests {
         assert_eq!(loc.version, crate::packs_store::builtin().version, "the built-in translations and data pack come from different releases");
         assert!(dropped.is_empty(), "{:?}", dropped.iter().map(|i| i.to_string()).collect::<Vec<_>>());
         let t = builtin();
-        assert_eq!(t.langs().count(), 70);
+        assert_eq!(t.langs().count(), 63);
         for (e, l) in t.langs() {
             assert_eq!(l.stage, Stage::Call, "{e:?}");
             assert!(!l.downloaded, "{e:?}");
@@ -1065,7 +1065,7 @@ mod tests {
         let shipped = testing::builtin_gz();
         assert!(parse_from(&shipped, Origin::Builtin, 0).is_ok());
         assert!(parse_json(builtin_json().unwrap(), Origin::Builtin, 0).is_ok());
-        assert_eq!(builtin().langs().count(), 70);
+        assert_eq!(builtin().langs().count(), 63);
         // ...and the same bytes as a download are refused for their date.
         let e = parse_from(&shipped, Origin::Downloaded, 0).unwrap_err();
         assert!(e.iter().any(|i| i.detail.contains("later than tomorrow")), "{}", e[0]);
@@ -1528,7 +1528,7 @@ mod tests {
 
     /// The built-in translations read back from the data pack are the shipped
     /// file read the way 2.4 read it, and merge with language packs into the
-    /// same 70 languages: stage, review, English fallbacks, call wording and
+    /// same 63 languages: stage, review, English fallbacks, call wording and
     /// closing words, language by language.
     #[test]
     fn the_translations_of_the_data_pack_merge_with_language_packs_as_the_file_did() {
@@ -1555,7 +1555,7 @@ mod tests {
         let read = load_extra_langs(&extras);
         let old = LocaleTable::of(&old_base, read.clone());
         let new = LocaleTable::of(new_base, read);
-        assert_eq!(new.langs().count(), 70);
+        assert_eq!(new.langs().count(), 63);
         assert_eq!(new.langs().filter(|(_, l)| l.downloaded).count(), packed);
         assert!(new.langs().any(|(_, l)| l.stage == Stage::Console) && new.langs().any(|(_, l)| l.stage == Stage::Call));
         assert!(new.langs().any(|(_, l)| l.reviewed()));
