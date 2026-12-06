@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! Verifies that the phone app (APK) ships built-in string resources for all 71
-//! supported languages (the 9 core languages plus all 62 extra languages from
+//! Verifies that the phone app (APK) ships built-in string resources for all 72
+//! supported languages (the 9 core languages plus all 63 extra languages from
 //! [OFFICIAL_LANG_INFO]) in `android/app/src/main/res/values-*/strings.xml` and
-//! lists all 71 in `xml/locales_config.xml`, while the desktop widget does not
+//! lists all 72 in `xml/locales_config.xml`, while the desktop widget does not
 //! bundle `desktop/ui/i18n.ext.json` (it fetches extra languages from Bageo on demand).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -105,7 +105,7 @@ fn tokens(s: &str) -> Vec<String> {
 #[test]
 fn android_folders_use_the_codes_android_reads() {
     let files = generated();
-    assert_eq!(files.len(), 62, "expected all 62 non-core official languages in APK");
+    assert_eq!(files.len(), 63, "expected all 63 non-core official languages in APK");
     let suffixes: BTreeSet<&str> = files.iter().map(|(s, _)| s.as_str()).collect();
     // Indonesian and Hebrew are in and iw to Android, not id and he.
     assert!(suffixes.contains("in") && suffixes.contains("iw"), "{suffixes:?}");
@@ -131,7 +131,7 @@ fn the_language_list_names_the_nine_and_every_exported_language() {
     want.extend(generated().iter().map(|(s, _)| code_of(s)));
     want.sort();
     assert_eq!(got, want);
-    assert_eq!(got.len(), 71);
+    assert_eq!(got.len(), 72);
     let mut official_ext: Vec<String> = OFFICIAL_LANG_INFO.iter().filter(|l| !l.core).map(|l| l.code.to_string()).collect();
     official_ext.sort();
     let mut exported_ext: Vec<String> = generated().iter().map(|(s, _)| code_of(s)).collect();

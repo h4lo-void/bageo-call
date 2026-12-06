@@ -257,13 +257,13 @@ fn a_language_outside_the_official_list_is_refused() {
     expect(&i, rule::LANG, "other_langs");
     let i = issues_of(|s| s.layers[0].data.stt = Some("nan-TW".into()));
     expect(&i, rule::LANG, "stt");
-    for ok in ["th-TH", "nb", "ar-EG", "hi-IN", "cmn", "es-US", "pt-BR", "uk-UA", "fil"] {
+    for ok in ["th-TH", "nb", "ar-EG", "hi-IN", "cmn", "es-US", "pt-BR", "uk-UA", "fil", "jv"] {
         assert!(data::is_official_lang(ok), "{ok}");
     }
-    for no in ["zh-TW", "cmn-TW", "cmn-CN", "es-ES", "pt-PT", "en-GB", "th", "ja", "yue", "nan", "hak", "ar-SA", "ht", "jv", "kok", "la", "lb", "mai", "mg", "nn"] {
+    for no in ["zh-TW", "cmn-TW", "cmn-CN", "es-ES", "pt-PT", "en-GB", "th", "ja", "yue", "nan", "hak", "ar-SA", "ht", "kok", "la", "lb", "mai", "mg", "nn"] {
         assert!(!data::is_official_lang(no), "{no}");
     }
-    assert_eq!(data::OFFICIAL_LANGS.len(), 71);
+    assert_eq!(data::OFFICIAL_LANGS.len(), 72);
 }
 
 #[test]

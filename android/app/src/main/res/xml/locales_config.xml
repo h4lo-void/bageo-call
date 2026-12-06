@@ -37,6 +37,7 @@
     <locale android:name="id"/>
     <locale android:name="is"/>
     <locale android:name="it"/>
+    <locale android:name="jv"/>
     <locale android:name="ka"/>
     <locale android:name="kn"/>
     <locale android:name="lo"/>

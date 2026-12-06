@@ -5011,7 +5011,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Settings saved while Haitian Creole, Javanese, Konkani, Latin,
+    /// Settings saved while Haitian Creole, Konkani, Latin,
     /// Luxembourgish, Maithili, Malagasy or Nynorsk were listed move to a
     /// language on Gemini Live's list: nothing breaks and nothing goes blank.
     #[test]
@@ -5022,7 +5022,7 @@ mod tests {
             "language": "kok",
             "notify_language": "nn",
             "sim_languages": {
-                "ht": "ht", "mg": {"lang": "mg", "region": "mg"}, "id": "jv-ID", "va": "la",
+                "ht": "ht", "mg": {"lang": "mg", "region": "mg"}, "id": "jv", "va": "la",
                 "lu": {"lang": "lb", "region": "lu", "more": [{"lang": "fr", "region": "lu"}, {"lang": "de", "region": "lu"}]},
                 "in": {"lang": "kok", "region": "in", "more": [{"lang": "mai", "region": "in"}, {"lang": "hi", "region": "in"}]},
                 "no": {"lang": "nn_NO", "more": [{"lang": "nb"}]},
@@ -5037,7 +5037,7 @@ mod tests {
         let main = |c: &str| rt.sim_languages.get(c).and_then(SimLang::lang).map(str::to_string);
         assert_eq!(main("ht").as_deref(), Some("fr"));
         assert_eq!(main("mg").as_deref(), Some("fr"));
-        assert_eq!(main("id").as_deref(), Some("id"), "a region tag does not hide it");
+        assert_eq!(main("id").as_deref(), Some("jv"), "Javanese has native voices and stays");
         assert_eq!(main("va").as_deref(), Some("it"));
         assert_eq!(main("lu").as_deref(), Some("de"));
         assert_eq!(main("in").as_deref(), Some("hi"));
@@ -5053,7 +5053,7 @@ mod tests {
         let store = SettingsStore::load(base);
         let rt = store.apply_patch(&json!({ "language": "lb", "notify_language": "mg", "sim_languages": {"id": "jv", "mg": {"lang": "ht", "more": [{"lang": "mg"}]}} })).unwrap();
         assert_eq!((rt.language.as_str(), rt.notify_language.as_str()), ("de", "fr"));
-        assert_eq!(rt.sim_languages.get("id").and_then(SimLang::lang), Some("id"));
+        assert_eq!(rt.sim_languages.get("id").and_then(SimLang::lang), Some("jv"));
         let mg = &rt.sim_languages["mg"];
         assert_eq!((mg.lang(), mg.more.iter().map(|m| m.lang.as_str()).collect::<Vec<_>>()), (Some("fr"), vec!["fr"]));
         assert_eq!(rt.lang(), crate::locale::Lang::De);

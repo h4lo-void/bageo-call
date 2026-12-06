@@ -83,7 +83,7 @@ impl Ext {
             "hr" => "hr",
             "hu" => "hu",
             "hy" => "am",
-            "id" => "id",
+            "id" | "jv" => "id",
             "is" => "is",
             "it" => "it",
             "ka" => "ge",
@@ -157,15 +157,14 @@ pub const CORE: [Lang; 9] = [
 pub const ALL: [Lang; 9] = CORE;
 
 /// Languages Bageo used to list that are not on Gemini Live's official list and
-/// were taken out (Haitian Creole, Javanese, Konkani, Latin, Luxembourgish,
-/// Maithili, Malagasy, Norwegian Nynorsk). For a setting saved with one of
+/// were taken out (Haitian Creole, Konkani, Latin, Luxembourgish,
+/// Maithili, Malagasy, Norwegian Nynorsk; Javanese stays, it has native voices). For a setting saved with one of
 /// them (a region tag such as `nn-NO` or `ht_HT` counts), the code of the
 /// language spoken in the same place that is on the list.
 pub fn retired_language(code: &str) -> Option<&'static str> {
     let t = code.trim().to_ascii_lowercase().replace('_', "-");
     match t.split('-').next().unwrap_or("") {
         "ht" | "mg" => Some("fr"),
-        "jv" => Some("id"),
         "kok" | "mai" => Some("hi"),
         "la" => Some("it"),
         "lb" => Some("de"),
@@ -2718,7 +2717,7 @@ mod ext_tests {
 
     #[test]
     fn every_official_code_round_trips() {
-        assert_eq!(Ext::all().count(), 62);
+        assert_eq!(Ext::all().count(), 63);
         for info in &OFFICIAL_LANG_INFO {
             for input in [info.official.to_string(), info.official.to_ascii_lowercase(), info.official.replace('-', "_")] {
                 let l = Lang::parse_any(&input).unwrap_or_else(|| panic!("{input}"));
@@ -2765,7 +2764,7 @@ mod ext_tests {
             assert_eq!(Lang::parse_any(s), None, "{s:?}");
         }
         // Not on Gemini Live's list: taken out, so unknown.
-        for s in ["ht", "jv", "kok", "la", "lb", "mai", "mg", "nn", "nn-NO", "HT_ht"] {
+        for s in ["ht", "kok", "la", "lb", "mai", "mg", "nn", "nn-NO", "HT_ht"] {
             assert_eq!(Lang::parse_any(s), None, "{s:?}");
         }
         assert!(ext("ar").rtl() && ext("he").rtl() && ext("fa").rtl() && ext("ur").rtl());
@@ -2778,14 +2777,14 @@ mod ext_tests {
 
     #[test]
     fn a_language_taken_out_has_a_listed_one_to_move_to() {
-        for (old, new) in [("ht", "fr"), ("jv", "id"), ("kok", "hi"), ("la", "it"), ("lb", "de"), ("mai", "hi"), ("mg", "fr"), ("nn", "nb")] {
+        for (old, new) in [("ht", "fr"), ("kok", "hi"), ("la", "it"), ("lb", "de"), ("mai", "hi"), ("mg", "fr"), ("nn", "nb")] {
             assert_eq!(retired_language(old), Some(new), "{old}");
             assert!(Lang::parse_any(new).is_some(), "{old} -> {new} is not on the list");
             assert_eq!(Ext::from_code(old), None, "{old}");
         }
         assert_eq!(retired_language(" NN-no "), Some("nb"));
         assert_eq!(retired_language("ht_HT"), Some("fr"));
-        for kept in ["", "en", "zh-TW", "it", "nb", "no", "hi", "fil", "lo", "ceb", "lv", "lt", "mk", "ms", "ml", "mn", "mr"] {
+        for kept in ["", "en", "zh-TW", "it", "jv", "nb", "no", "hi", "fil", "lo", "ceb", "lv", "lt", "mk", "ms", "ml", "mn", "mr"] {
             assert_eq!(retired_language(kept), None, "{kept}");
         }
     }

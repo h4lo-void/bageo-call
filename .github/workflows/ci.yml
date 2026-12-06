@@ -226,7 +226,7 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Check the 71 Android app locales, folder qualifiers and format tokens
+      - name: Check the 72 Android app locales, folder qualifiers and format tokens
         run: cargo test -p bageo-packs --test exported_files
 
   sms-forward:

@@ -9,14 +9,15 @@ pub const OFFICIAL_LANGS_SOURCE: &str = "https://firebase.google.com/docs/ai-log
 
 /// When the list below was last checked: on 2026-12-06 against the Gemini API
 /// page (https://ai.google.dev/gemini-api/docs/live-api/capabilities, 99
-/// languages). Eight languages this list used to carry are not on that page and
-/// were taken out (Haitian Creole, Javanese, Konkani, Latin, Luxembourgish,
-/// Maithili, Malagasy, Norwegian Nynorsk). The codes keep the form of the page above.
+/// languages). Seven languages this list used to carry have no native Gemini Live
+/// voice and are not on that page; they were taken out (Haitian Creole, Konkani,
+/// Latin, Luxembourgish, Maithili, Malagasy, Norwegian Nynorsk). Javanese stays:
+/// it has native voices (jv-ID). The codes keep the form of the page above.
 pub const OFFICIAL_LANGS_SNAPSHOT_DATE: &str = "2026-12-06";
 
 /// Language and speech-to-text codes a pack may use: the Gemini Live languages
 /// (snapshot of the official page, last updated 2026-11-18 UTC; see
-/// [OFFICIAL_LANGS_SOURCE]), written exactly as the page writes them: 71 codes.
+/// [OFFICIAL_LANGS_SOURCE]), written exactly as the page writes them: 72 codes.
 /// Chinese is Mandarin only (cmn), Spanish is es-US, Portuguese is pt-BR.
 /// Dialects (Cantonese, Hokkien, ...) and codes such as cmn-TW, es-ES, pt-PT or
 /// en-GB are not on the list and cannot be used.
@@ -24,9 +25,9 @@ pub const OFFICIAL_LANGS: &[&str] = &[
     // Every model that speaks (24).
     "ar-EG", "de-DE", "en-US", "es-US", "fr-FR", "hi-IN", "id-ID", "it-IT", "ja-JP", "ko-KR", "pt-BR", "ru-RU",
     "nl-NL", "pl-PL", "th-TH", "tr-TR", "vi-VN", "ro-RO", "uk-UA", "bn-BD", "en-IN", "mr-IN", "ta-IN", "te-IN",
-    // Only the 3.x models (47).
+    // Only the 3.x models (48).
     "af", "sq", "am", "hy", "az", "eu", "be", "bg", "my", "ca", "ceb", "cmn", "hr", "cs", "da", "et", "fil", "fi", "gl",
-    "ka", "el", "gu", "he", "hu", "is", "kn", "lo", "lv", "lt", "mk", "ms",
+    "ka", "el", "gu", "he", "hu", "is", "jv", "kn", "lo", "lv", "lt", "mk", "ms",
     "ml", "mn", "ne", "nb", "or", "ps", "fa", "pa", "sr", "sd", "si", "sk", "sl", "sw", "sv", "ur",
 ];
 
@@ -90,7 +91,7 @@ pub struct OfficialLang {
 /// page and not an entry. Codes the page does not list (the macro code `no`,
 /// legacy `iw`, `in`, `tl`) are not entries here;
 /// callers that accept them map them onto an entry themselves.
-pub const OFFICIAL_LANG_INFO: [OfficialLang; 71] = [
+pub const OFFICIAL_LANG_INFO: [OfficialLang; 72] = [
     OfficialLang { official: "ar-EG", code: "ar", name_en: "Arabic", script: Script::Arabic, rtl: true, core: false },
     OfficialLang { official: "de-DE", code: "de", name_en: "German", script: Script::Latin, rtl: false, core: true },
     OfficialLang { official: "en-US", code: "en", name_en: "English", script: Script::Latin, rtl: false, core: true },
@@ -140,6 +141,7 @@ pub const OFFICIAL_LANG_INFO: [OfficialLang; 71] = [
     OfficialLang { official: "he", code: "he", name_en: "Hebrew", script: Script::Hebrew, rtl: true, core: false },
     OfficialLang { official: "hu", code: "hu", name_en: "Hungarian", script: Script::Latin, rtl: false, core: false },
     OfficialLang { official: "is", code: "is", name_en: "Icelandic", script: Script::Latin, rtl: false, core: false },
+    OfficialLang { official: "jv", code: "jv", name_en: "Javanese", script: Script::Latin, rtl: false, core: false },
     OfficialLang { official: "kn", code: "kn", name_en: "Kannada", script: Script::Kannada, rtl: false, core: false },
     OfficialLang { official: "lo", code: "lo", name_en: "Lao", script: Script::Lao, rtl: false, core: false },
     OfficialLang { official: "lv", code: "lv", name_en: "Latvian", script: Script::Latin, rtl: false, core: false },
@@ -474,7 +476,7 @@ mod lang_info_tests {
         for l in OFFICIAL_LANG_INFO.iter().filter(|l| !l.core) {
             assert!(seen.insert(l.code), "duplicate primary code {}", l.code);
         }
-        assert_eq!(seen.len(), 62);
+        assert_eq!(seen.len(), 63);
         // No non-core code collides with a core one.
         for l in OFFICIAL_LANG_INFO.iter().filter(|l| l.core) {
             assert!(!seen.contains(l.code), "{}", l.code);
