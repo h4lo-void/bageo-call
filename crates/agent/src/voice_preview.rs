@@ -90,15 +90,16 @@ pub struct VoicePreviews {
     gen_lock: tokio::sync::Mutex<()>,
 }
 
-/// Model name as a directory name.
+/// Model name as a directory name. Empty = the default model (the one its
+/// clips were made with), never a folder of its own that would outlive a new default.
 fn model_dir(model: &str) -> String {
-    let m: String = model
-        .trim()
-        .trim_start_matches("models/")
-        .chars()
+    let m = match model.trim().trim_start_matches("models/") {
+        "" => crate::gemini_live::default_model(),
+        m => m,
+    };
+    m.chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' })
-        .collect();
-    if m.is_empty() { "default".into() } else { m }
+        .collect()
 }
 
 /// Whether `lang` speaks its own words: a core language, or an extended one
@@ -910,6 +911,12 @@ mod tests {
         assert!(VOICES[first_female..].iter().all(|v| !v.2));
         assert_eq!(model_dir("models/gemini-3.8-live"), "gemini-3.8-live");
         assert_eq!(model_dir("a/../b"), "a_.._b");
+        // Empty: the default model's folder, not one of its own.
+        let default = model_dir(crate::gemini_live::default_model());
+        for empty in ["", "  ", "models/"] {
+            assert_eq!(model_dir(empty), default, "{empty:?}");
+        }
+        assert_eq!(model_dir(" models/gemini-4-live "), "gemini-4-live");
     }
 
     #[test]

@@ -2629,9 +2629,10 @@ impl CallHooks {
 /// The `ask_owner` declaration for an errand's Live session. Blocking: the AI
 /// says nothing more until the answer is there, so it cannot settle the matter
 /// meanwhile (with `NON_BLOCKING` it went on and booked what it had asked
-/// about).
-pub fn tool_declarations() -> Value {
-    json!([{
+/// about). `explicit_blocking`: says `"behavior": "BLOCKING"` (models whose
+/// default is `NON_BLOCKING`, [`crate::gemini_live::LiveFamily::explicit_blocking`]).
+pub fn tool_declarations(explicit_blocking: bool) -> Value {
+    let mut decl = json!([{
         "functionDeclarations": [{
             "name": ASK_OWNER,
             "description": EN_ERRANDS_TOOL_DECLARATIONS_1.get(),
@@ -2644,21 +2645,24 @@ pub fn tool_declarations() -> Value {
                 "required": ["question"]
             }
         }]
-    }])
+    }]);
+    if explicit_blocking {
+        decl[0]["functionDeclarations"][0]["behavior"] = json!("BLOCKING");
+    }
+    decl
 }
 
 /// The answer to one `ask_owner` call. A non-blocking one waits until the AI
-/// has finished what it is saying (`WHEN_IDLE`).
+/// has finished what it is saying (`WHEN_IDLE`: a field of the function
+/// response itself, beside `response`; inside it the API ignores it).
 pub fn ask_response(id: &str, response: Value, blocking: bool) -> Value {
-    let mut response = response;
+    let mut item = json!({ "id": id, "name": ASK_OWNER, "response": response });
     if !blocking {
-        if let Some(o) = response.as_object_mut() {
-            o.insert("scheduling".into(), json!("WHEN_IDLE"));
-        }
+        item["scheduling"] = json!("WHEN_IDLE");
     }
     json!({
         "toolResponse": {
-            "functionResponses": [{ "id": id, "name": ASK_OWNER, "response": response }]
+            "functionResponses": [item]
         }
     })
 }
@@ -6658,11 +6662,23 @@ mod tests {
         assert!(f.contains("[EARLIER TASK]\n訂明天 7 點 4 位\n[END EARLIER TASK]"), "{f}");
         assert!(f.contains("7點半; 8點") && f.contains("對方：7點半有位子") && f.contains("last time you said"), "{f}");
         // Blocking: the model waits for the answer.
-        let decl = tool_declarations();
+        let decl = tool_declarations(false);
         assert_eq!(decl[0]["functionDeclarations"][0]["name"].as_str(), Some(ASK_OWNER));
         assert!(decl[0]["functionDeclarations"][0].get("behavior").is_none());
-        assert_eq!(ask_response("c1", json!({"answer": "好"}), false)["toolResponse"]["functionResponses"][0]["response"]["scheduling"], "WHEN_IDLE");
-        assert!(ask_response("c1", json!({"answer": "好"}), true)["toolResponse"]["functionResponses"][0]["response"].get("scheduling").is_none());
+        // gemini-4-live / gemini-3.8-live: written out.
+        let explicit = tool_declarations(true);
+        assert_eq!(explicit[0]["functionDeclarations"][0]["behavior"], "BLOCKING");
+        assert!(!explicit.to_string().contains("NON_BLOCKING"));
+        // The scheduling goes beside the response, never in it.
+        let nb = ask_response("c1", json!({"answer": "好"}), false);
+        let item = &nb["toolResponse"]["functionResponses"][0];
+        assert_eq!(item["scheduling"], "WHEN_IDLE");
+        assert_eq!(item["response"], json!({"answer": "好"}));
+        let b = ask_response("c1", json!({"answer": "好"}), true);
+        let item = &b["toolResponse"]["functionResponses"][0];
+        assert!(item.get("scheduling").is_none() && item["response"].get("scheduling").is_none());
+        assert_eq!(item["id"], "c1");
+        assert_eq!(item["name"], ASK_OWNER);
     }
 
     #[tokio::test]
@@ -8731,9 +8747,9 @@ mod locked_texts {
             let script = out[0].clone();
             out.push(crate::prompts::with_errand_language_note(&script, lang));
         }
-        out.push(tool_declarations().to_string());
-        out.push(crate::end_call::declaration(false).to_string());
-        out.push(crate::end_call::declaration(true).to_string());
+        out.push(tool_declarations(false).to_string());
+        out.push(crate::end_call::declaration(false, false).to_string());
+        out.push(crate::end_call::declaration(true, false).to_string());
         out
     }
 
