@@ -258,27 +258,37 @@ pub fn seal_overrides_json(settings_path: &Path, v: &mut Value, secret_fields: &
     Ok(())
 }
 
-/// Unseal any `enc:v1:` fields in `v` (loaded from `settings_path`). Returns `true`
-/// if at least one non-empty secret was still stored in legacy plaintext on disk.
-pub fn unseal_overrides_json(settings_path: Option<&Path>, v: &mut Value, secret_fields: &[&str]) -> bool {
+/// What [`unseal_overrides_json`] found.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unsealed {
+    /// At least one non-empty secret was still stored in legacy plaintext on disk.
+    pub saw_plain: bool,
+    /// At least one sealed value could not be read (no key, or another key) and
+    /// was cleared in memory: the file must not be written back from it.
+    pub had_unseal_error: bool,
+}
+
+/// Unseal any `enc:v1:` fields in `v` (loaded from `settings_path`).
+pub fn unseal_overrides_json(settings_path: Option<&Path>, v: &mut Value, secret_fields: &[&str]) -> Unsealed {
+    let mut out = Unsealed::default();
     let Some(obj) = v.as_object_mut() else {
-        return false;
+        return out;
     };
     let key = env_master_key()
         .or_else(|| settings_path.and_then(|p| load_or_create_key(p, false).ok().flatten()));
-    let mut saw_plain = false;
     for &field in secret_fields {
         if let Some(val) = obj.get_mut(field) {
             if let Some(s) = val.as_str() {
                 match unseal_str(key.as_ref(), field, s) {
                     Ok((plain, was_plain)) => {
                         if was_plain {
-                            saw_plain = true;
+                            out.saw_plain = true;
                         }
                         *val = Value::String(plain);
                     }
                     Err(e) => {
                         tracing::warn!("settings: could not unseal {field} ({e}); clearing unreadable value");
+                        out.had_unseal_error = true;
                         *val = Value::String(String::new());
                     }
                 }
@@ -295,12 +305,13 @@ pub fn unseal_overrides_json(settings_path: Option<&Path>, v: &mut Value, secret
                             match unseal_str(key.as_ref(), &aad_name, s) {
                                 Ok((plain, was_plain)) => {
                                     if was_plain {
-                                        saw_plain = true;
+                                        out.saw_plain = true;
                                     }
                                     *val = Value::String(plain);
                                 }
                                 Err(e) => {
                                     tracing::warn!("settings: could not unseal {aad_name} ({e}); clearing unreadable value");
+                                    out.had_unseal_error = true;
                                     *val = Value::String(String::new());
                                 }
                             }
@@ -310,7 +321,7 @@ pub fn unseal_overrides_json(settings_path: Option<&Path>, v: &mut Value, secret
             }
         }
     }
-    saw_plain
+    out
 }
 
 #[cfg(test)]
@@ -361,12 +372,44 @@ mod tests {
         assert!(!raw.contains("fake-gemini-secret") && !raw.contains("fake-bot-token") && !raw.contains("fake-app-token"));
         assert!(raw.contains("Alex"));
 
-        let saw_plain = unseal_overrides_json(Some(&settings_path), &mut v, &["gemini_api_key", "ui_password"]);
-        assert!(!saw_plain);
+        let got = unseal_overrides_json(Some(&settings_path), &mut v, &["gemini_api_key", "ui_password"]);
+        assert_eq!(got, Unsealed::default());
         assert_eq!(v["gemini_api_key"], "fake-gemini-secret");
         assert_eq!(v["notify_channels"][0]["token"], "fake-bot-token");
         assert_eq!(v["notify_channels"][0]["app_token"], "fake-app-token");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_sealed_value_that_cannot_be_read_is_reported() {
+        if env_master_key().is_some() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("bageo-seal-lost-{}", uuid::Uuid::new_v4()));
+        let here = dir.join("here").join("config").join("settings.json");
+        let other = dir.join("other").join("config").join("settings.json");
+        let key = load_or_create_key(&other, true).unwrap().unwrap();
+        let sealed = json!({
+            "gemini_api_key": seal_str(&key, "gemini_api_key", "fake-gemini-secret").unwrap(),
+            "notify_channels": [{ "id": "1", "token": seal_str(&key, "notify_channels.token", "fake-bot-token").unwrap() }]
+        });
+        // No key file here.
+        let mut v = sealed.clone();
+        let got = unseal_overrides_json(Some(&here), &mut v, &["gemini_api_key"]);
+        assert!(got.had_unseal_error && !got.saw_plain);
+        assert_eq!(v["gemini_api_key"], "");
+        // Another key here.
+        load_or_create_key(&here, true).unwrap().unwrap();
+        let mut v = json!({ "notify_channels": sealed["notify_channels"].clone() });
+        assert!(unseal_overrides_json(Some(&here), &mut v, &["gemini_api_key"]).had_unseal_error);
+        assert_eq!(v["notify_channels"][0]["token"], "");
+        // Plaintext only: nothing failed.
+        let mut v = json!({ "gemini_api_key": "plain-legacy" });
+        assert_eq!(
+            unseal_overrides_json(Some(&here), &mut v, &["gemini_api_key"]),
+            Unsealed { saw_plain: true, had_unseal_error: false }
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

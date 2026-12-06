@@ -90,16 +90,26 @@ pub struct VoicePreviews {
     gen_lock: tokio::sync::Mutex<()>,
 }
 
+/// Longest model folder name (a file name stays within every file system's limit).
+const MODEL_DIR_MAX: usize = 120;
+
 /// Model name as a directory name. Empty = the default model (the one its
 /// clips were made with), never a folder of its own that would outlive a new default.
+/// Never `.` or `..` (the default model's folder then) and at most [`MODEL_DIR_MAX`] long.
 fn model_dir(model: &str) -> String {
     let m = match model.trim().trim_start_matches("models/") {
         "" => crate::gemini_live::default_model(),
         m => m,
     };
-    m.chars()
+    let d: String = m
+        .chars()
+        .take(MODEL_DIR_MAX)
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' })
-        .collect()
+        .collect();
+    if d.chars().all(|c| c == '.') {
+        return model_dir(crate::gemini_live::default_model());
+    }
+    d
 }
 
 /// Whether `lang` speaks its own words: a core language, or an extended one
@@ -917,6 +927,13 @@ mod tests {
             assert_eq!(model_dir(empty), default, "{empty:?}");
         }
         assert_eq!(model_dir(" models/gemini-4-live "), "gemini-4-live");
+        // Never a way out of the previews folder, never too long a name.
+        for dots in [".", "..", "...", "models/.", "models/..", " models/models/.. "] {
+            assert_eq!(model_dir(dots), default, "{dots:?}");
+        }
+        assert_eq!(model_dir("../x"), ".._x");
+        assert_eq!(model_dir(&"a".repeat(300)).len(), MODEL_DIR_MAX);
+        assert_eq!(model_dir("gemini\n\u{1b}[31m-live"), "gemini___31m-live");
     }
 
     #[test]
