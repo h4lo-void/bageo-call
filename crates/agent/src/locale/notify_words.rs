@@ -174,6 +174,8 @@ pub struct Words {
     pub ap_already: String,
     /// The link that adds an accepted appointment to the owner's calendar; `{}` = the link.
     pub ap_cal_link: String,
+    /// After an accepted appointment: the others of the same call still waiting; `{}` = their times.
+    pub ap_others_pending: String,
     pub ap_sms_sent: String,
     pub ap_sms_not_sent: String,
     pub ap_sms_old_app: String,
@@ -324,15 +326,15 @@ mod tests {
     /// `n_fit_` texts about a phone's call audio; change a value on purpose
     /// and update the line here in the same commit.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "8f499147a9c9d055ceb13fe52b8e51426896cde18f63564a47e9c347927acdc8", 161),
-        ("zh-TW", "7c4e0127e945d9765297808c350a34048bb584c0938e6b7c492ad63738118864", 161),
-        ("zh-CN", "12d5019f7d72f4813ad4be445498032c460b330e45161b745e41c244e47a23a8", 161),
-        ("ja", "8acf7c98b4ce499e01c66d41dd9601dafa018a5233989e48ed1b5bb099872bc9", 161),
-        ("ko", "00e85fcc58ade329a4d9eedb1278247e33b09ed657a912601dcd57f0190be0f9", 161),
-        ("es", "92b2e5a6a280ee15625cdbf9ce9c78542db84f61f38d86b2a022bf8c4cc92834", 161),
-        ("fr", "bd633141118c3b064e0522d95a7cede711647c91bfa1cce18398cfac1f6d126e", 161),
-        ("de", "6029b7cc5765b788ab349d907a50baed0ea10ffd8206b5c4101426ced897397d", 161),
-        ("pt", "51f9ad6fc2614fd9d9ddbd5ade106b652a968643b1ae665f7a79944ddba27b0c", 161),
+        ("en", "cffe6bd51a086e4b5d97ddfdd995b1c05ec332a36cf8884e2100c3d49434db42", 162),
+        ("zh-TW", "7344f41c8122e0245125296159749ebe7d0804a43006e7061426c5748e6f5c2c", 162),
+        ("zh-CN", "39f474fb9395aae4ae7764ede95f971840cb86a02707f9f57557c44530786f5a", 162),
+        ("ja", "bc04cbbbfec5d7cdf7bc6fba2f84be67c771cc34bef57a2a7a63ddc368e7e754", 162),
+        ("ko", "f5391a9dcd732e1b25dbfb864ac0aadf199c7f9588e01b057d91e7adf8b2d560", 162),
+        ("es", "3b8ab703c9be541a5bc1e768c1d380abe455dd3b076a37ea8f001d1b93795e49", 162),
+        ("fr", "3a40a34f7f38c315453eec989577343c9353a04e5da19a441b9a2ea1f4a2121b", 162),
+        ("de", "1a6275cd922cd16a665e8cafc8fce7dd1643fe6a1c82daa75fb977cefd470902", 162),
+        ("pt", "17f01b421b0c414cd7101a06dcea27f490f1c5350f57d0283cb3bbd92989f291", 162),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

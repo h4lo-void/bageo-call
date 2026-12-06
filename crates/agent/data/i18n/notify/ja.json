@@ -108,6 +108,7 @@
     "ap_declined": "予約をお断りしました",
     "ap_already": "この予約はすでに処理済みです",
     "ap_cal_link": "カレンダーに追加：{}",
+    "ap_others_pending": "同じ通話でまだ返事を待っている予約：{}",
     "ap_sms_sent": "{} に SMS を送りました",
     "ap_sms_not_sent": "SMS は送れませんでした：{}",
     "ap_sms_old_app": "スマホのアプリが古く SMS を送れません",

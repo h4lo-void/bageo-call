@@ -652,6 +652,9 @@ struct Book {
     read_back_asked: std::collections::HashSet<String>,
     /// Proposals sent back for the caller's yes ([`Held`]).
     held: Vec<Held>,
+    /// Tests of the rest of the flow: a yes counts without a send-back first.
+    #[cfg(test)]
+    trust_yes: bool,
 }
 
 /// A proposal sent back for the caller's yes ([`confirm_first`]): kept in
@@ -729,6 +732,44 @@ impl Book {
         }
     }
 
+    /// [`Self::target`] for a proposal the caller has not confirmed read back
+    /// (`unconfirmed`): it never replaces another unconfirmed time — a change
+    /// and a back-up cannot be told apart then — but goes next to it. A time
+    /// the caller said yes to replaces as before.
+    fn target_of(&self, seq: u64, replaces: bool, start: &str, end: &str, unconfirmed: bool) -> Target {
+        let same = |s: &Slot| s.appt.start == start && s.appt.end == end;
+        match self.target(seq, replaces, start, end) {
+            Target::Change(i) if unconfirmed && self.slots[i].appt.time_unconfirmed && !same(&self.slots[i]) => Target::New,
+            // Not over because a later unconfirmed time came: only a later time the
+            // caller confirmed, or this very time kept already, makes it so.
+            Target::Stale
+                if unconfirmed
+                    && !self.slots.iter().any(|s| same(s) || (s.seq > seq && !s.appt.time_unconfirmed)) =>
+            {
+                Target::New
+            }
+            t => t,
+        }
+    }
+
+    /// A new appointment (proposal `seq`) and the call already has
+    /// [`MAX_APPOINTMENTS_PER_CALL`]: the oldest one the caller never confirmed
+    /// that was said before it gives way, so the latest times said are kept.
+    /// False: none of them is both unconfirmed and older, nothing gave way (the
+    /// new one is the one to leave out).
+    fn make_room(&mut self, seq: u64) -> bool {
+        let Some(i) = self.slots.iter().position(|s| s.appt.time_unconfirmed && s.born < seq) else {
+            return false;
+        };
+        let gone = self.slots.remove(i);
+        if !gone.appt.event_id.is_empty() {
+            self.voided.push(Earlier::of(&gone.appt));
+        }
+        self.voided.extend(gone.earlier);
+        info!("appointment given way to a later one: start={} (never confirmed)", gone.appt.start);
+        true
+    }
+
     /// The tag of the events a proposal writes: the appointment's own, or for
     /// a new one the call's tag (the first) or the call's tag and its number.
     fn tag_for(&self, target: Target, call_tag: &str) -> String {
@@ -743,8 +784,13 @@ impl Book {
     /// scam, nothing is kept (an event it already wrote goes on the voided list).
     fn put(&mut self, target: Target, appt: Appointment, seq: u64, replaces: bool) -> bool {
         // A proposal kept after one sent back: the caller answered the
-        // read-back (or changed the time), so the one sent back is over.
-        self.held.retain(|h| h.seq > seq);
+        // read-back of that time, or changed the time, so the one sent back is
+        // over. Another time sent back as a separate one or a back-up
+        // (replaces_previous false on either) still stands, and an unconfirmed
+        // time replaces no other ([`Self::target_of`]).
+        let changes = replaces && !appt.time_unconfirmed;
+        self.held
+            .retain(|h| h.seq > seq || (h.appt.start != appt.start && !(changes && h.replaces)));
         if self.discarded {
             if !appt.event_id.is_empty() {
                 self.voided.push(Earlier::of(&appt));
@@ -890,6 +936,16 @@ impl CallAppointments {
         b.read_back_asked.len() < READ_BACK_REFUSALS_MAX && b.read_back_asked.insert(start.to_string())
     }
 
+    /// `start` was sent back once to be read back to the caller ([`Self::read_back_first`]).
+    fn was_sent_back(&self, start: &str) -> bool {
+        let b = self.book();
+        #[cfg(test)]
+        if b.trust_yes {
+            return true;
+        }
+        b.read_back_asked.contains(start)
+    }
+
     /// Keep a proposal sent back for the caller's yes ([`Held`]).
     fn hold(&self, held: Held) {
         let mut b = self.book();
@@ -901,8 +957,10 @@ impl CallAppointments {
     /// The call is over. Proposals sent back for the caller's yes that no
     /// later kept proposal replaced are kept after all, marked unconfirmed: a
     /// caller who hangs up before the AI asks still reaches the owner, who
-    /// checks the time with them. A change of time takes the place of the time
-    /// it changed, as it would have on the call.
+    /// checks the time with them. A change of time takes the place of a time
+    /// the caller confirmed, never of another unconfirmed one
+    /// ([`Book::target_of`]); with the call full, the oldest unconfirmed one
+    /// gives way to the later one ([`Book::make_room`]).
     pub fn seal_unconfirmed(&self) {
         let mut b = self.book();
         let mut held = std::mem::take(&mut b.held);
@@ -911,13 +969,13 @@ impl CallAppointments {
         }
         held.sort_by_key(|h| h.seq);
         for h in held {
-            let target = b.target(h.seq, h.replaces, &h.appt.start, &h.appt.end);
+            let target = b.target_of(h.seq, h.replaces, &h.appt.start, &h.appt.end, true);
             if target == Target::Stale {
                 continue;
             }
-            if target == Target::New && b.slots.len() >= MAX_APPOINTMENTS_PER_CALL {
+            if target == Target::New && b.slots.len() >= MAX_APPOINTMENTS_PER_CALL && !b.make_room(h.seq) {
                 warn!(
-                    "appointment dropped at call end seq={}: call already reached {} appointments",
+                    "appointment dropped at call end seq={}: call already has {} appointments, each confirmed or said later",
                     h.seq, MAX_APPOINTMENTS_PER_CALL
                 );
                 continue;
@@ -1339,7 +1397,13 @@ impl ApptSession {
         }
         // The caller's yes to the time read back is what makes it theirs: a
         // misheard hour otherwise goes to the owner as what they asked for.
-        let confirmed = args.get("confirmed_by_caller").and_then(Value::as_bool) == Some(true);
+        // The yes counts only for a time this call sent back to be read back
+        // first; a "yes" on a time never sent back is taken as none.
+        let said_yes = args.get("confirmed_by_caller").and_then(Value::as_bool) == Some(true);
+        let confirmed = said_yes && self.book.was_sent_back(&stamp(start));
+        if said_yes && !confirmed {
+            info!("appointment proposal seq={seq} start={} confirmed without a read-back asked: taken as unconfirmed", stamp(start));
+        }
         if !confirmed && self.book.read_back_first(&stamp(start)) {
             info!("appointment proposal seq={seq} start={} sent back: not read back to the caller yet", stamp(start));
             // Kept aside: should the caller hang up before the AI asks, the
@@ -1376,10 +1440,11 @@ impl ApptSession {
             .unwrap_or(true);
         let (start, end) = (stamp(start), stamp(end));
         let (target, tag, over_limit) = {
-            let b = self.book.book();
-            let target = b.target(seq, replaces, &start, &end);
-            let over = target == Target::New && b.slots.len() >= MAX_APPOINTMENTS_PER_CALL;
-            let tag = if over { String::new() } else { b.tag_for(target, &self.tag) };
+            let mut b = self.book.book();
+            let target = b.target_of(seq, replaces, &start, &end, !confirmed);
+            // Full: the oldest time never confirmed gives way to this later one.
+            let over = target == Target::New && b.slots.len() >= MAX_APPOINTMENTS_PER_CALL && !b.make_room(seq);
+            let tag = if over || target == Target::Stale { String::new() } else { b.tag_for(target, &self.tag) };
             (target, tag, over)
         };
         if target == Target::Stale {
@@ -4123,6 +4188,12 @@ async fn decide_inner_with(
         if !link.is_empty() {
             lines.push(locale::fill(&p.ap_cal_link, &link));
         }
+        // The call's other appointments still wait: named, left to the owner.
+        let others = others_pending(store, &task).await;
+        if !others.is_empty() {
+            let when: Vec<String> = others.iter().map(|a| a.headline(lang)).collect();
+            lines.push(locale::fill(&p.ap_others_pending, &when.join("; ")));
+        }
     }
     store
         .patch(
@@ -4150,6 +4221,23 @@ async fn decide_inner_with(
         text.push_str(&l);
     }
     Ok((updated, text, Decision::Settled))
+}
+
+/// The other appointments of `task`'s call that still wait for the owner's
+/// decision, oldest first.
+async fn others_pending(store: &TaskStore, task: &TaskRecord) -> Vec<Appointment> {
+    if task.call_id.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<(String, Appointment)> = store
+        .list(0)
+        .await
+        .into_iter()
+        .filter(|t| t.id != task.id && t.call_id == task.call_id)
+        .filter_map(|t| t.appointment.filter(|a| a.status == PENDING).map(|a| (t.created_at, a)))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.into_iter().map(|(_, a)| a).collect()
 }
 
 /// What [`retry_sms`] did.
@@ -4309,7 +4397,16 @@ mod tests {
         }
     }
 
+    /// A session whose proposals sent with confirmed_by_caller = true count as
+    /// confirmed (the tests of everything but the read-back rule).
     fn session(mode: Mode) -> ApptSession {
+        let s = strict_session(mode);
+        s.book.book().trust_yes = true;
+        s
+    }
+
+    /// A session where a yes counts only after the time was sent back once.
+    fn strict_session(mode: Mode) -> ApptSession {
         ApptSession {
             mode,
             reply: Reply::None,
@@ -4857,15 +4954,21 @@ mod tests {
         // No waiting on the line; saying it will be checked after the call is that line.
         assert!(p.contains("never say you are looking something up right now") && p.contains("ちょっと待って"), "{p}");
         assert!(!p.contains("\"let me check\""), "{p}");
-        assert!(p.contains("A back-up time the caller offers") && p.contains("do not call it for that"));
+        // A back-up time goes on too, always with replaces_previous false; a time named in passing does not.
+        assert!(p.contains("A back-up time the caller offers") && p.contains("it goes on too, as a second choice"), "{p}");
+        assert!(p.contains("replaces_previous = false and confirmed_by_caller = false — always false") && p.contains("both times will be passed on"), "{p}");
+        assert!(p.contains("A time only named in passing is no appointment: do not call it for that"), "{p}");
         assert!(p.contains("weekday_mismatch"));
         assert!(p.contains("scam caller"));
-        // The time is asked back in full (tomorrow's date as the example) and
-        // confirmed before the check-back line and the proposal.
-        assert!(p.contains("first ask it back as a question, in full") && p.contains("for example 「是11月14號星期六下午3點半，對嗎？」"), "{p}");
-        assert!(p.contains("Only after a clear yes, say") && p.contains("then call propose_appointment with confirmed_by_caller = true"), "{p}");
-        assert!(p.find("first ask it back").unwrap() < p.find("Only after a clear yes, say").unwrap());
-        assert!(p.contains("ask the corrected time back the same way") && p.contains("never guess"), "{p}");
+        // The time is sent as soon as it is named (unconfirmed, kept aside), then
+        // asked back in full (tomorrow's date as the example); the caller's yes
+        // sends it again, confirmed, with the check-back line.
+        assert!(p.contains("As soon as the caller has named a day and a time, call propose_appointment with confirmed_by_caller = false"), "{p}");
+        assert!(p.contains("ask it back as a question, in full") && p.contains("for example 「是11月14號星期六下午3點半，對嗎？」"), "{p}");
+        assert!(p.contains("After a clear yes, call propose_appointment again for that time with confirmed_by_caller = true, and say"), "{p}");
+        assert!(p.find("with confirmed_by_caller = false").unwrap() < p.find("ask it back as a question").unwrap());
+        assert!(p.find("ask it back as a question").unwrap() < p.find("After a clear yes").unwrap());
+        assert!(p.contains("call again with the corrected time (confirmed_by_caller = false)") && p.contains("never guess"), "{p}");
         assert!(p.contains("do not ask again about a time they already confirmed") && p.contains("{\"error\": \"confirm_first\"}"), "{p}");
         // No calendar to look at: it never says the time is free.
         assert!(p.contains("do not call check_availability") && p.contains("do not say it is free"), "{p}");
@@ -4892,9 +4995,9 @@ mod tests {
         let none = prompt_block(Reply::None, &me, now, "+08:00");
         assert!(none.contains("that you'll get back to them"), "{none}");
         assert!(none.contains("never promise to text or call them") && !none.contains("text you back") && !none.contains("call you back"), "{none}");
-        // Every prompt says it before the proposal and never calls it settled.
+        // Every prompt says it with the confirmed proposal and never calls it settled.
         for p in [&text, &call, &none] {
-            assert!(p.contains("then call propose_appointment") && p.contains("never say it is booked"), "{p}");
+            assert!(p.contains("call propose_appointment again for that time with confirmed_by_caller = true, and say") && p.contains("never say it is booked"), "{p}");
         }
         // Simplified Chinese, English and the assistant style.
         let cn = locale::Active { lang: Lang::ZhCn, ..Default::default() };
@@ -6009,6 +6112,8 @@ mod tests {
         let ask = r["ask_caller"].as_str().unwrap();
         assert!(ask.contains("month, day and weekday, morning or afternoon, hour and minutes") && ask.contains(&start.day().to_string()), "{ask}");
         assert!(ask.contains("confirmed_by_caller = true") && ask.contains("never guess") && ask.contains("say nothing more about it"), "{ask}");
+        // A back-up time offered instead goes on too, never replacing this one.
+        assert!(ask.starts_with("Kept aside, not confirmed yet.") && ask.contains("back-up time") && ask.contains("replaces_previous = false and confirmed_by_caller = false"), "{ask}");
         assert_eq!(s.book.outcome(), None);
         assert!(!answer_is_silent(PROPOSE, &r));
         assert_eq!(tool_response("r", PROPOSE, r, true, true)["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
@@ -6170,6 +6275,179 @@ mod tests {
         assert_eq!((all[0].start.clone(), all[0].time_unconfirmed), (later(2, 16), true));
     }
 
+    /// "Tomorrow at 8?" sent at once, unconfirmed; then "if not, the day after
+    /// at 7?" — a back-up, sent with replaces_previous false — and the caller
+    /// says goodbye without a yes: the owner gets both, unconfirmed, each with its
+    /// own task. Left out, replaces_previous would have made it one.
+    #[tokio::test]
+    async fn a_back_up_time_reaches_the_owner_next_to_the_first_one() {
+        let s = session(Mode::Confirm);
+        let unconfirmed = |id: &str, start: String, replaces: Option<bool>| {
+            let mut args = json!({"start": start, "title": "晚餐", "confirmed_by_caller": false});
+            if let Some(r) = replaces {
+                args["replaces_previous"] = json!(r);
+            }
+            ToolCall { id: id.into(), name: PROPOSE.into(), args, seq: next_seq(), after: 0 }
+        };
+        assert_eq!(s.run_tool(&unconfirmed("a", later(1, 20), None)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&unconfirmed("b", later(2, 19), Some(false))).await["error"], "confirm_first");
+        s.book.seal_unconfirmed();
+        let kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
+        assert_eq!(kept, vec![(later(1, 20), true), (later(2, 19), true)]);
+        let root = std::env::temp_dir().join(format!("bageo-appt-{}", uuid::Uuid::new_v4()));
+        let tasks = TaskStore::new(root.join("tasks"));
+        let calls = CallStore::new(root.join("calls"), true, false);
+        let mut call = calls.start("pixel-1", "+4930123456", 16000, "active").await.unwrap();
+        call.set_appointments(s.book.clone());
+        let rec = calls.finalize(call, "ended").await;
+        assert_eq!(create_tasks(&tasks, &rec, &rec.appointment.clone().unwrap()).await.len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+        // The caller then says yes to the back-up read back: it is kept, and the
+        // first one still waits, unconfirmed (it is no change of time).
+        let s = session(Mode::Confirm);
+        assert_eq!(s.run_tool(&unconfirmed("a", later(1, 20), None)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&unconfirmed("b", later(2, 19), Some(false))).await["error"], "confirm_first");
+        let yes = |id: &str, start: String, replaces: Option<bool>| {
+            let mut c = unconfirmed(id, start, replaces);
+            c.args["confirmed_by_caller"] = json!(true);
+            c
+        };
+        assert_eq!(s.run_tool(&yes("c", later(2, 19), Some(false))).await["status"], "pending_owner_confirmation");
+        s.book.seal_unconfirmed();
+        let kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
+        assert_eq!(kept, vec![(later(1, 20), true), (later(2, 19), false)]);
+        // Or yes to the first one (replaces_previous left out): the back-up still goes on.
+        let s = session(Mode::Confirm);
+        assert_eq!(s.run_tool(&unconfirmed("a", later(1, 20), None)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&unconfirmed("b", later(2, 19), Some(false))).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&yes("c", later(1, 20), None)).await["status"], "pending_owner_confirmation");
+        s.book.seal_unconfirmed();
+        let mut kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
+        kept.sort();
+        assert_eq!(kept, vec![(later(1, 20), false), (later(2, 19), true)]);
+        // The back-up sent without replaces_previous (= true): an unconfirmed time
+        // replaces no other unconfirmed one, so both still reach the owner.
+        let s = session(Mode::Confirm);
+        assert_eq!(s.run_tool(&unconfirmed("a", later(1, 20), None)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&unconfirmed("c", later(2, 19), None)).await["error"], "confirm_first");
+        s.book.seal_unconfirmed();
+        let kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
+        assert_eq!(kept, vec![(later(1, 20), true), (later(2, 19), true)]);
+    }
+
+    /// Both times sent, unconfirmed, whatever replaces_previous says: the owner
+    /// always gets both. Once the read-backs are used up, an unconfirmed time is
+    /// kept at once — and still replaces no other unconfirmed one; a time the
+    /// caller said yes to still replaces the one sent back before it.
+    #[tokio::test]
+    async fn an_unconfirmed_time_never_replaces_another_unconfirmed_one() {
+        let call = |id: &str, start: String, replaces: Option<bool>, yes: bool| {
+            let mut args = json!({"start": start, "title": "晚餐", "confirmed_by_caller": yes});
+            if let Some(r) = replaces {
+                args["replaces_previous"] = json!(r);
+            }
+            ToolCall { id: id.into(), name: PROPOSE.into(), args, seq: next_seq(), after: 0 }
+        };
+        for replaces in [None, Some(true), Some(false)] {
+            let s = strict_session(Mode::Confirm);
+            assert_eq!(s.run_tool(&call("a", later(1, 20), None, false)).await["error"], "confirm_first");
+            assert_eq!(s.run_tool(&call("b", later(2, 19), replaces, false)).await["error"], "confirm_first");
+            s.book.seal_unconfirmed();
+            let starts: Vec<String> = s.book.outcomes().iter().map(|a| a.start.clone()).collect();
+            assert_eq!(starts, vec![later(1, 20), later(2, 19)], "{replaces:?}");
+        }
+        // Read-backs used up (2 a call): the third time is kept at once, unconfirmed, next to the others.
+        let s = strict_session(Mode::Confirm);
+        assert_eq!(s.run_tool(&call("a", later(1, 20), None, false)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&call("b", later(2, 19), None, false)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&call("c", later(3, 18), None, false)).await["status"], "pending_owner_confirmation");
+        s.book.seal_unconfirmed();
+        let mut starts: Vec<String> = s.book.outcomes().iter().map(|a| a.start.clone()).collect();
+        starts.sort();
+        assert_eq!(starts, vec![later(1, 20), later(2, 19), later(3, 18)]);
+        // The caller's yes to a changed time still replaces the time sent back before it.
+        let s = strict_session(Mode::Confirm);
+        assert_eq!(s.run_tool(&call("a", later(1, 20), None, false)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&call("b", later(1, 21), None, false)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&call("c", later(1, 21), None, true)).await["status"], "pending_owner_confirmation");
+        s.book.seal_unconfirmed();
+        let kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
+        assert_eq!(kept, vec![(later(1, 21), false)]);
+    }
+
+    /// A yes counts only for a time this call sent back to be read back first;
+    /// otherwise the time is sent back once, then kept marked unconfirmed.
+    #[tokio::test]
+    async fn a_yes_counts_only_after_the_time_was_sent_back() {
+        let yes = |id: &str, start: String| ToolCall {
+            id: id.into(),
+            name: PROPOSE.into(),
+            args: json!({"start": start, "title": "晚餐", "confirmed_by_caller": true}),
+            seq: next_seq(),
+            after: 0,
+        };
+        let s = strict_session(Mode::Confirm);
+        // Never sent back: taken as no yes — sent back now.
+        assert_eq!(s.run_tool(&yes("a", later(1, 20))).await["error"], "confirm_first");
+        assert!(s.book.outcomes().is_empty());
+        // After the send-back, the yes counts.
+        assert_eq!(s.run_tool(&yes("b", later(1, 20))).await["status"], "pending_owner_confirmation");
+        s.book.seal_unconfirmed();
+        let kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
+        assert_eq!(kept, vec![(later(1, 20), false)]);
+        // Read-backs used up: a "yes" on a time never sent back is kept, marked unconfirmed.
+        let s = strict_session(Mode::Confirm);
+        assert_eq!(s.run_tool(&yes("a", later(1, 20))).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&yes("b", later(2, 19))).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&yes("c", later(3, 18))).await["status"], "pending_owner_confirmation");
+        let third = s.book.outcomes().into_iter().find(|a| a.start == later(3, 18)).unwrap();
+        assert!(third.time_unconfirmed);
+    }
+
+    /// The call is full (3): the oldest time never confirmed gives way to the
+    /// time said last; three confirmed ones keep their places.
+    #[tokio::test]
+    async fn a_full_call_keeps_the_latest_time() {
+        let raw = |id: &str, start: String, yes: bool| ToolCall {
+            id: id.into(),
+            name: PROPOSE.into(),
+            args: json!({"start": start, "title": "看房", "replaces_previous": false, "confirmed_by_caller": yes}),
+            seq: next_seq(),
+            after: 0,
+        };
+        // Three times sent back, a fourth sent back too would be over the read-backs:
+        // kept unconfirmed at once in a strict session; all four are unconfirmed.
+        let s = strict_session(Mode::Confirm);
+        assert_eq!(s.run_tool(&raw("a", later(1, 10), false)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&raw("b", later(2, 10), false)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&raw("c", later(3, 10), false)).await["status"], "pending_owner_confirmation");
+        assert_eq!(s.run_tool(&raw("d", later(4, 10), false)).await["status"], "pending_owner_confirmation");
+        s.book.seal_unconfirmed();
+        let mut starts: Vec<String> = s.book.outcomes().iter().map(|a| a.start.clone()).collect();
+        starts.sort();
+        assert_eq!(starts, vec![later(2, 10), later(3, 10), later(4, 10)], "the three said last");
+        // Five times, all unconfirmed: the first two sent back (read-backs used up),
+        // the other three kept at once. At the end the two older ones sent back give
+        // way to nothing newer: the three said last stay.
+        let s = strict_session(Mode::Confirm);
+        assert_eq!(s.run_tool(&raw("a", later(1, 9), false)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&raw("b", later(2, 9), false)).await["error"], "confirm_first");
+        for (id, d) in [("c", 3), ("d", 4), ("e", 5)] {
+            assert_eq!(s.run_tool(&raw(id, later(d, 9), false)).await["status"], "pending_owner_confirmation");
+        }
+        s.book.seal_unconfirmed();
+        let mut starts: Vec<String> = s.book.outcomes().iter().map(|a| a.start.clone()).collect();
+        starts.sort();
+        assert_eq!(starts, vec![later(3, 9), later(4, 9), later(5, 9)], "the three said last");
+        // Three confirmed: a fourth unconfirmed one is refused, the three stand.
+        let s = session(Mode::Confirm);
+        for (id, d) in [("a", 1), ("b", 2), ("c", 3)] {
+            assert_eq!(s.run_tool(&raw(id, later(d, 10), true)).await["status"], "pending_owner_confirmation");
+        }
+        assert_eq!(s.run_tool(&raw("d", later(4, 10), true)).await["error"], "too_many_appointments");
+        assert_eq!(s.book.outcomes().len(), 3);
+    }
+
     #[tokio::test]
     async fn a_time_sent_back_still_reaches_the_owner_when_the_caller_hangs_up() {
         let s = session(Mode::Confirm);
@@ -6322,8 +6600,17 @@ mod tests {
             .unwrap();
         assert!(text.starts_with("已同意預約"), "{text}");
         assert_eq!(tasks.get(&made[0].id).await.unwrap().appointment.unwrap().status, PENDING);
+        // The reply names the one still waiting from the same call; nothing is done to it.
+        let first = made[0].appointment.as_ref().unwrap().headline(locale::notify_lang());
+        let waiting = text.lines().find(|l| l.starts_with("同一通電話還在等你決定：")).unwrap_or_else(|| panic!("{text}"));
+        assert!(waiting.ends_with(&first), "{text}");
         let n = calls.load_notes(&rec.id).await.unwrap().appointment.unwrap();
         assert_eq!((n.status.as_str(), n.more.len(), n.more[0].status.as_str()), (PENDING, 1, CONFIRMED));
+        // Declining the other one names nothing more: none waits now.
+        let (_, text) = decide(&plain_settings(), "", &tasks, &calls, None, &made[0].id, false)
+            .await
+            .unwrap();
+        assert!(!text.contains("同一通電話還在等你決定"), "{text}");
         // Notes from before a call could take two: replaced as a whole.
         let mut only = made[0].appointment.clone().unwrap();
         only.status = DECLINED.into();
@@ -7028,7 +7315,8 @@ mod prompt_note_edges {
                     assert!(n.chars().count() * 2 < full.chars().count(), "{lang:?}");
                     assert!(n.contains(&check_back_said(&active, reply)), "{n}");
                     for must in ["today = Fri 2026-11-13", "tomorrow = Sat 2026-11-14", "Next week: Mon 11-16", "Sun 11-22",
-                        "propose_appointment", "confirmed_by_caller = true", "replaces_previous", "never say a time is free",
+                        "propose_appointment", "confirmed_by_caller = false", "confirmed_by_caller = true", "replaces_previous",
+                        "false for a back-up time", "never say a time is free",
                         "never guess", "UTC+08:00"] {
                         assert!(n.contains(must), "{lang:?} {must}: {n}");
                     }

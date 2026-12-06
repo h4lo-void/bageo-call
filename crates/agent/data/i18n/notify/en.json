@@ -108,6 +108,7 @@
     "ap_declined": "Appointment declined",
     "ap_already": "This appointment has already been handled",
     "ap_cal_link": "Add it to your calendar: {}",
+    "ap_others_pending": "Also from this call, still waiting for your decision: {}",
     "ap_sms_sent": "Text sent to {}",
     "ap_sms_not_sent": "Text not sent: {}",
     "ap_sms_old_app": "the phone app is too old to send texts",
