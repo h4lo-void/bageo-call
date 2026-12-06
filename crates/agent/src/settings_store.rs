@@ -1035,11 +1035,15 @@ fn language_chosen_in(o: &Overrides, env_set: impl Fn(&str) -> bool) -> bool {
 }
 
 fn read_overrides(text: &str) -> serde_json::Result<(Overrides, bool)> {
-    let (ov, moved, _) = read_overrides_from(None, text)?;
+    let (ov, moved, _, _) = read_overrides_from(None, text)?;
     Ok((ov, moved))
 }
 
-fn read_overrides_from(path: Option<&Path>, text: &str) -> serde_json::Result<(Overrides, bool, bool)> {
+/// settings.json as read (`path`: where it is, for its sealing key): the
+/// overrides, the summary key moved from its old name, a secret still in
+/// plaintext on disk (`path` only), a sealed secret that could not be read
+/// (cleared in memory, so the file must not be written back from it).
+fn read_overrides_from(path: Option<&Path>, text: &str) -> serde_json::Result<(Overrides, bool, bool, bool)> {
     let mut v: Value = serde_json::from_str(text)?;
     let mut moved = false;
     if let Some(m) = v.as_object_mut() {
@@ -1052,7 +1056,7 @@ fn read_overrides_from(path: Option<&Path>, text: &str) -> serde_json::Result<(O
             }
         }
     }
-    let had_plain = crate::secret_seal::unseal_overrides_json(path, &mut v, &SEALED_FIELDS);
+    let unsealed = crate::secret_seal::unseal_overrides_json(path, &mut v, &SEALED_FIELDS);
     let overrides = match serde_json::from_value::<Overrides>(v.clone()) {
         Ok(o) => o,
         Err(e) => match v {
@@ -1073,7 +1077,7 @@ fn read_overrides_from(path: Option<&Path>, text: &str) -> serde_json::Result<(O
             _ => return Err(e),
         },
     };
-    Ok((overrides, moved, path.is_some() && had_plain))
+    Ok((overrides, moved, path.is_some() && unsealed.saw_plain, unsealed.had_unseal_error))
 }
 
 /// Write settings.json whole (with credential fields sealed at rest, mode 600 on Unix):
@@ -1979,6 +1983,8 @@ impl RuntimeSettings {
     }
 
     fn apply(&mut self, ov: &Overrides) {
+        let base_live = self.gemini_live_model.clone();
+        let base_stall = self.gemini_stall_model.clone();
         macro_rules! set {
             ($($f:ident),+ $(,)?) => {$(
                 if let Some(v) = &ov.$f { self.$f = v.clone(); }
@@ -2067,6 +2073,19 @@ impl RuntimeSettings {
             standalone_whitelist_action,
             ui_password,
         );
+        // A model name from a file that is none (a path, an address, too long)
+        // counts as not saved.
+        for (saved, slot, unsaved, name) in [
+            (&ov.gemini_live_model, &mut self.gemini_live_model, base_live, "gemini_live_model"),
+            (&ov.gemini_stall_model, &mut self.gemini_stall_model, base_stall, "gemini_stall_model"),
+        ] {
+            if saved.is_some() {
+                *slot = clean_model_name(slot).unwrap_or_else(|| {
+                    warn!("settings: {name} is not a model name; it is left out");
+                    unsaved
+                });
+            }
+        }
         macro_rules! set_copy {
             ($($f:ident),+ $(,)?) => {$(
                 if let Some(v) = ov.$f { self.$f = v; }
@@ -2702,8 +2721,35 @@ struct Overrides {
     backup_password: Option<String>,
 }
 
-/// [`Overrides::live_model_gen`] of settings in `gemini-4-live` days.
+/// [`Overrides::live_model_gen`] of settings in `gemini-4-live` days (a
+/// higher one, from a later version, counts as moved too).
 const LIVE_MODEL_GEN: u32 = 4;
+
+/// Longest Live model name kept.
+pub const MODEL_NAME_MAX: usize = 128;
+
+/// A Live model setting as saved, spaces and control characters dropped; None
+/// when the rest is longer than [`MODEL_NAME_MAX`] or no model name: only ASCII
+/// letters, digits, `-`, `_`, `.` and `/`, the parts between `/` not empty and
+/// not `.` or `..` (no address, no way out of a folder). Empty = the default.
+pub fn clean_model_name(raw: &str) -> Option<String> {
+    let s: String = raw.chars().filter(|c| !c.is_control() && !c.is_whitespace()).collect();
+    if s.is_empty() {
+        return Some(s);
+    }
+    let ok = s.len() <= MODEL_NAME_MAX
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+        && s.split('/').all(|p| !p.is_empty() && p != "." && p != "..");
+    ok.then_some(s)
+}
+
+/// The first Live model field of a settings change (`patch`) that is no model
+/// name ([`clean_model_name`]): the change is refused.
+pub fn bad_model_field(patch: &Value) -> Option<&'static str> {
+    ["gemini_live_model", "gemini_stall_model"]
+        .into_iter()
+        .find(|k| patch.get(*k).and_then(Value::as_str).is_some_and(|v| clean_model_name(v).is_none()))
+}
 
 /// A Live model name of the days before `gemini-4-live` was the default:
 /// `gemini-3.8-live` or its thinking model (spaces, `models/` and case do not count).
@@ -2732,7 +2778,7 @@ fn stall_model_default_slot(base_stall: &str) -> Option<String> {
 /// (moved before, or set by hand since) are left alone. `base_live` /
 /// `base_stall`: the values with nothing saved. True when it changed something.
 fn migrate_live_models(ov: &mut Overrides, base_live: &str, base_stall: &str) -> bool {
-    if ov.live_model_gen == Some(LIVE_MODEL_GEN) {
+    if ov.live_model_gen.is_some_and(|g| g >= LIVE_MODEL_GEN) {
         return false;
     }
     let mut changed = false;
@@ -2770,7 +2816,7 @@ fn mark_live_models_set(ov: &mut Overrides, patch: &Value, base_live: &str, base
     if !live && !stall {
         return;
     }
-    ov.live_model_gen = Some(LIVE_MODEL_GEN);
+    ov.live_model_gen = Some(ov.live_model_gen.map_or(LIVE_MODEL_GEN, |g| g.max(LIVE_MODEL_GEN)));
     if live
         && live_family(base_live) == LiveFamily::Live4
         && ov.gemini_live_model.as_deref().is_some_and(|m| live_family(m) == LiveFamily::Live4)
@@ -2803,12 +2849,14 @@ impl SettingsStore {
             .join("settings.json");
         let mut old_key_moved = false;
         let mut had_plain_secrets = false;
+        let mut unseal_failed = false;
         let overrides = match std::fs::read_to_string(&path) {
             Ok(text) => match read_overrides_from(Some(&path), &text) {
-                Ok((o, moved, plain)) => {
+                Ok((o, moved, plain, failed)) => {
                     info!("runtime settings overrides loaded path={}", path.display());
                     old_key_moved = moved;
                     had_plain_secrets = plain;
+                    unseal_failed = failed;
                     o
                 }
                 Err(e) => {
@@ -2821,7 +2869,7 @@ impl SettingsStore {
             },
             Err(_) => Overrides::default(),
         };
-        let (overrides, rt) = Self::settle_overrides(&base, &path, overrides, old_key_moved, had_plain_secrets);
+        let (overrides, rt) = Self::settle_overrides(&base, &path, overrides, old_key_moved, had_plain_secrets, unseal_failed);
         rt.warn_if_legacy_flow_replaced();
         set_active_ui_password(&rt.ui_password);
         crate::calendar::set_link_secret(&active_ui_token(&base.calls_ui_token));
@@ -2843,13 +2891,16 @@ impl SettingsStore {
 
     /// A settings file as read (`overrides`) after the changes settings of
     /// older versions need, and the runtime settings it makes. The file at
-    /// `path` is written again when one of those changed it.
+    /// `path` is written again when one of those changed it, but never when a
+    /// sealed secret could not be read (`unseal_failed`): it is cleared in
+    /// memory only, and writing would wipe it on disk too.
     fn settle_overrides(
         base: &Settings,
         path: &Path,
         mut overrides: Overrides,
         old_key_moved: bool,
         had_plain_secrets: bool,
+        unseal_failed: bool,
     ) -> (Overrides, RuntimeSettings) {
         // An `auto` from before the Google Calendar connection was removed is
         // `confirm` now, and is saved so.
@@ -2935,7 +2986,12 @@ impl SettingsStore {
             }
             info!("summary service of an older version written down path={}", path.display());
         }
-        if old_key_moved || filled || prompt_split || had_plain_secrets || live_moved {
+        if unseal_failed {
+            warn!(
+                "settings: a saved key could not be read (missing .settings.key or BAGEO_MASTER_KEY?); path={} is left as it is until it can",
+                path.display()
+            );
+        } else if old_key_moved || filled || prompt_split || had_plain_secrets || live_moved {
             if let Err(e) = write_overrides(path, &overrides) {
                 warn!("settings from an older version not saved yet: {e:#}");
             }
@@ -2993,7 +3049,7 @@ impl SettingsStore {
                 m.insert("ui_password_prompted".into(), json!(true));
             }
         }
-        let (mut ov, moved, _) = read_overrides_from(Some(&self.path), &merged.to_string()).context("not a settings file")?;
+        let (mut ov, moved, _, _) = read_overrides_from(Some(&self.path), &merged.to_string()).context("not a settings file")?;
         // An address from the file with no key of its own does not take this
         // computer's ([`combine_settings`] keeps a key the file leaves empty).
         if keys && !whole_keys {
@@ -3014,14 +3070,14 @@ impl SettingsStore {
             anyhow::bail!("not a settings file");
         };
         keep_this_computers(m, &cur);
-        let (ov, moved, _) = read_overrides_from(Some(&self.path), &inc.to_string()).context("not a settings file")?;
+        let (ov, moved, _, _) = read_overrides_from(Some(&self.path), &inc.to_string()).context("not a settings file")?;
         let rt = self.swap_in(&mut st, ov, moved)?;
         info!("runtime settings replaced from a backup path={}", self.path.display());
         Ok(rt)
     }
 
     fn swap_in(&self, st: &mut StoreState, ov: Overrides, moved: bool) -> Result<Arc<RuntimeSettings>> {
-        let (ov, rt) = Self::settle_overrides(&self.base, &self.path, ov, moved, false);
+        let (ov, rt) = Self::settle_overrides(&self.base, &self.path, ov, moved, false, false);
         write_overrides(&self.path, &ov)?;
         st.overrides = ov;
         set_active_ui_password(&rt.ui_password);
@@ -3076,6 +3132,9 @@ impl SettingsStore {
     }
 
     fn apply_patch_locked(&self, st: &mut StoreState, patch: &Value) -> Result<Arc<RuntimeSettings>> {
+        if let Some(f) = bad_model_field(patch) {
+            anyhow::bail!("{f} is not a model name");
+        }
         let mut ov = st.overrides.clone();
         patch_overrides(&mut ov, patch);
         if crate::config::is_embedded() {
@@ -3607,6 +3666,9 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     p_bool(patch, "gemini_live_enabled", &mut ov.gemini_live_enabled);
     p_secret(patch, "gemini_api_key", &mut ov.gemini_api_key);
     p_string(patch, "gemini_live_model", &mut ov.gemini_live_model);
+    if let Some(v) = ov.gemini_live_model.take() {
+        ov.gemini_live_model = Some(clean_model_name(&v).unwrap_or_default());
+    }
     p_string(patch, "gemini_system_prompt", &mut ov.gemini_system_prompt);
     p_string(patch, "gemini_voice_name", &mut ov.gemini_voice_name);
     p_string(patch, "reject_voice_name", &mut ov.reject_voice_name);
@@ -3664,6 +3726,9 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
         ov.retention_days = Some(v.clamp(RETENTION_DAYS_MIN, RETENTION_DAYS_MAX));
     }
     p_string(patch, "gemini_stall_model", &mut ov.gemini_stall_model);
+    if let Some(v) = ov.gemini_stall_model.take() {
+        ov.gemini_stall_model = Some(clean_model_name(&v).unwrap_or_default());
+    }
     p_string(patch, "language", &mut ov.language);
     if let Some(v) = ov.language.take() {
         ov.language = Some(sanitize_language(&v));
@@ -6534,9 +6599,10 @@ mod live_model_migration_tests {
 
     const CUSTOM: &str = "gemini-2.5-flash-native-audio-preview-12-2025";
 
-    /// The store tests take the models without a saved one from the defaults.
+    /// The store tests take the models without a saved one from the defaults,
+    /// and the sealing key from the settings folder.
     fn env_free() -> bool {
-        ["GEMINI_LIVE_MODEL", "GEMINI_STALL_MODEL"].iter().all(|k| std::env::var_os(k).is_none())
+        ["GEMINI_LIVE_MODEL", "GEMINI_STALL_MODEL", "BAGEO_MASTER_KEY"].iter().all(|k| std::env::var_os(k).is_none())
     }
 
     struct Dir(PathBuf);
@@ -6797,5 +6863,100 @@ mod live_model_migration_tests {
         assert_eq!(set.gemini_live_model.as_deref(), Some(LIVE4_MODEL));
         assert_eq!(set.gemini_stall_model.as_deref(), Some(""));
         assert_eq!(set.live_model_gen, Some(LIVE_MODEL_GEN));
+    }
+
+    #[test]
+    fn a_later_versions_mark_is_never_moved_or_lowered() {
+        let mut newer = read_overrides(&json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_MODEL, "live_model_gen": 5}).to_string())
+            .unwrap()
+            .0;
+        assert!(!migrate_live_models(&mut newer, LIVE4_MODEL, ""));
+        assert_eq!(newer.gemini_live_model.as_deref(), Some(LIVE38_MODEL));
+        assert_eq!(newer.gemini_stall_model.as_deref(), Some(LIVE38_MODEL));
+        assert_eq!(newer.live_model_gen, Some(5));
+        let patch = json!({"gemini_stall_model": ""});
+        patch_overrides(&mut newer, &patch);
+        mark_live_models_set(&mut newer, &patch, LIVE4_MODEL, "");
+        assert_eq!(newer.live_model_gen, Some(5), "set by hand: the mark stays as high as it was");
+    }
+
+    #[test]
+    fn a_move_never_writes_over_a_key_that_cannot_be_read() {
+        if !env_free() {
+            return;
+        }
+        let d = Dir::new();
+        let elsewhere = d.0.join("elsewhere").join("settings.json");
+        let key = crate::secret_seal::load_or_create_key(&elsewhere, true).unwrap().unwrap();
+        let sealed = crate::secret_seal::seal_str(&key, "gemini_api_key", "fake-gemini-secret").unwrap();
+        d.write(&json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_MODEL, "gemini_api_key": sealed}));
+        let before = d.text();
+        // No key here (.settings.key lost, BAGEO_MASTER_KEY not given).
+        let rt = d.load().snapshot();
+        assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""), "moved in memory");
+        assert_eq!(rt.gemini_api_key, "");
+        assert_eq!(d.text(), before, "the sealed key stays on disk");
+        // Another key here: the same.
+        crate::secret_seal::load_or_create_key(&d.file(), true).unwrap().unwrap();
+        assert_eq!(d.load().snapshot().gemini_live_model, LIVE4_MODEL);
+        assert_eq!(d.text(), before);
+        // The right key back: the key reads and the move is saved, sealed.
+        std::fs::copy(elsewhere.with_file_name(".settings.key"), d.file().with_file_name(".settings.key")).unwrap();
+        let rt = d.load().snapshot();
+        assert_eq!(rt.gemini_api_key, "fake-gemini-secret");
+        assert_eq!(rt.gemini_live_model, LIVE4_MODEL);
+        let saved = d.saved();
+        assert!(saved.get("gemini_live_model").is_none() && saved.get("gemini_stall_model").is_none(), "{saved}");
+        assert!(saved["gemini_api_key"].as_str().is_some_and(crate::secret_seal::is_sealed));
+    }
+
+    #[test]
+    fn model_names_are_cleaned_and_bad_ones_refused() {
+        let longest = "a".repeat(MODEL_NAME_MAX);
+        for (raw, want) in [
+            (LIVE4_MODEL, LIVE4_MODEL),
+            (" models/gemini-4-live ", "models/gemini-4-live"),
+            ("gemini-\n4-\u{1b}live\t", "gemini-4-live"),
+            (CUSTOM, CUSTOM),
+            ("", ""),
+            ("  ", ""),
+            (longest.as_str(), longest.as_str()),
+        ] {
+            assert_eq!(clean_model_name(raw).as_deref(), Some(want), "{raw:?}");
+        }
+        let too_long = "a".repeat(MODEL_NAME_MAX + 1);
+        for bad in [
+            ".", "..", "models/.", "models/..", "../x", "a/../b", "models//x", "/etc", "models/",
+            "https://example.com/m", "m?x=1", "m#x", "m%2e%2e", "a\\b", "user@host", "模型", too_long.as_str(),
+        ] {
+            assert_eq!(clean_model_name(bad), None, "{bad:?}");
+        }
+        assert_eq!(bad_model_field(&json!({"gemini_live_model": LIVE4_MODEL, "gemini_stall_model": "x/../y"})), Some("gemini_stall_model"));
+        assert_eq!(bad_model_field(&json!({"gemini_live_model": "", "gemini_stall_model": " "})), None);
+        assert_eq!(bad_model_field(&json!({"gemini_live_model": 4, "owner_name": "../x"})), None);
+    }
+
+    #[test]
+    fn a_bad_model_name_is_not_saved_or_used() {
+        if !env_free() {
+            return;
+        }
+        let d = Dir::new();
+        let store = d.load();
+        store.apply_patch(&json!({"owner_name": "Lee"})).unwrap();
+        let before = d.text();
+        for bad in [json!({"gemini_live_model": "..", "owner_name": "Wang"}), json!({"gemini_stall_model": "models/../../x"})] {
+            assert!(store.apply_patch(&bad).is_err(), "{bad}");
+        }
+        assert_eq!(d.text(), before, "nothing of a refused change is saved");
+        assert_eq!(store.snapshot().owner_name, "Lee");
+        // Control characters are dropped from a name that is kept.
+        let rt = store.apply_patch(&json!({"gemini_live_model": "gemini-3.8-\u{1b}live\n"})).unwrap();
+        assert_eq!(rt.gemini_live_model, LIVE38_MODEL);
+        // One written into the file by hand is left out: the default is used.
+        let f = Dir::new();
+        f.write(&json!({"gemini_live_model": "../../x", "gemini_stall_model": "a/..", "live_model_gen": LIVE_MODEL_GEN}));
+        let rt = f.load().snapshot();
+        assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""));
     }
 }

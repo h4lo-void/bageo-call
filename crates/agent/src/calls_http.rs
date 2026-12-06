@@ -1766,6 +1766,16 @@ async fn settings_put(
             format!("the MCP token needs at least {} characters", crate::settings_store::MIN_MCP_TOKEN_CHARS),
         );
     }
+    if let Some(field) = crate::settings_store::bad_model_field(&patch) {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "bad_model",
+            format!(
+                "{field}: a model name has only letters, digits, - _ . and / (at most {} characters)",
+                crate::settings_store::MODEL_NAME_MAX
+            ),
+        );
+    }
     // A backup folder this computer cannot write in, or a backup password that
     // does not work, is not saved.
     if let Some(refused) = crate::backup::check_settings_patch(&patch, &state.settings_store.snapshot()) {
