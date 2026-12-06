@@ -11,34 +11,9 @@ internal object SmsCapture {
     /** `destPort` of a regular text (not a data SMS, not a WAP push). */
     const val NO_PORT = -1
 
-    /**
-     * The parts of a text the phone keeps for after the first unlock, read from one call of
-     * `InboundSmsHandler.filterSms(pdus, destPort, tracker, receiver, userUnlocked, block[, filters])`;
-     * null when this call does not settle that.
-     *
-     * Before the first unlock Android never dispatches a text: once no filter took it
-     * (`result` false) and it is not blocked, the text stays in the raw table with a "new
-     * message" notification and is dispatched only after the unlock.
-     */
-    fun keptWhileLocked(args: Array<Any?>?, result: Any?): Array<ByteArray>? {
-        if (args == null || result != false) return null
-        var pdus: Array<ByteArray>? = null
-        var port: Int? = null
-        val flags = ArrayList<Boolean>(2)
-        for (a in args) {
-            when (a) {
-                is Array<*> -> if (pdus == null && a.isNotEmpty() && a.all { it is ByteArray }) {
-                    pdus = Array(a.size) { a[it] as ByteArray }
-                }
-                is Int -> if (port == null) port = a
-                is Boolean -> flags.add(a)
-            }
-        }
-        if (pdus == null || port != NO_PORT || flags.isEmpty()) return null
-        val unlocked = flags[0]
-        val blocked = flags.getOrElse(1) { false }
-        return if (!unlocked && !blocked) pdus else null
-    }
+    /** The queue folder in the phone app's device-encrypted cache, and its "already queued" marks. */
+    const val QUEUE_NAME = "pixel-sms-push"
+    const val SEEN_NAME = "pixel-sms-seen"
 
     /** What one text is known by: the same parts give the same key, before and after the unlock. */
     fun pduKey(pdus: Array<*>): String {

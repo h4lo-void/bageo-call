@@ -94,6 +94,7 @@ mod reply_latency;
 mod said_at;
 mod services;
 mod settings_store;
+mod sms_hook;
 mod sms_store;
 mod scam_db;
 mod scenario;

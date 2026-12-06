@@ -198,6 +198,14 @@ SEND_TIMEOUT = 30.0
 
 QUEUE_DIR = "/data/user_de/0/com.android.phone/cache/pixel-sms-push"
 QUEUE_NAME = re.compile(r"[0-9a-f]{16,64}\.json")
+# What the hook found when the phone app started (written by SmsRilHook, no text or number in
+# it), with the phone's clock and uptime so a file left from an earlier boot is not believed.
+HOOK_FILE = "/data/user_de/0/com.android.phone/cache/pixel-sms-hook.json"
+HOOK_READ = (f"cat {HOOK_FILE} 2>/dev/null; echo; "
+             "echo @@BOOT $(date +%s) $(cut -d. -f1 /proc/uptime); echo @@END")
+HOOK_SEC = 60  # how often each phone's hook status is read
+HOOK_REPORT_SEC = 300  # an unchanged status is sent to the agent again this often
+HOOK_WORD = re.compile(r"[a-z][a-z0-9_]{0,31}")
 LIST_QUEUE = (f"[ -d {QUEUE_DIR} ] || {{ echo @@NODIR; exit 0; }}; cd {QUEUE_DIR}; "
               "for f in *.json; do [ -e $f ] || continue; echo @@FILE $f $(stat -c %Y $f); cat $f; echo; done; "
               "echo @@END")
@@ -686,6 +694,77 @@ def queue_remove(adb, serial: str, names: list[str]) -> None:
         su(adb, serial, f"cd {QUEUE_DIR} && rm -f {' '.join(names[i:i + 40])}")
 
 
+def parse_hook_status(out: str) -> tuple[dict | None, float | None] | None:
+    """(the hook's status or None, the phone's boot time in epoch seconds or None);
+    None when the answer did not finish."""
+    lines = [line.strip() for line in out.split("\n")]
+    if "@@END" not in lines:
+        return None
+    obj, boot = None, None
+    for line in lines:
+        m = re.fullmatch(r"@@BOOT (\d+) (\d+)", line)
+        if m:
+            boot = float(int(m.group(1)) - int(m.group(2)))
+        elif obj is None and line.startswith("{"):
+            try:
+                got = json.loads(line)
+            except ValueError:
+                continue
+            obj = got if isinstance(got, dict) else None
+    return obj, boot
+
+
+def _hook_word(v: object, default: str) -> str:
+    return v if isinstance(v, str) and HOOK_WORD.fullmatch(v) else default
+
+
+def hook_view(obj: dict | None, boot: float | None, su_ok: bool, inbox: str | None,
+              unlocked: Callable[[], bool]) -> tuple[str, str]:
+    """(state, reason) of a phone's SMS forwarding for the console.
+
+    live: the hook takes texts as they arrive, also before the first unlock after a restart.
+    unlocked: texts go out only once the phone was unlocked (by the hook after the unlock,
+    or from the inbox, which the forwarder reads without the hook). off: none go out."""
+    at = obj.get("at") if isinstance(obj, dict) else None
+    fresh = isinstance(at, (int, float)) and not isinstance(at, bool) and (boot is None or at / 1000 >= boot - 120)
+    reason = "no_hook" if su_ok else "no_root"
+    if fresh:
+        state = obj.get("state")
+        if state in ("live", "unlocked"):
+            return state, _hook_word(obj.get("reason"), "ok" if state == "live" else "unknown")
+        reason = _hook_word(obj.get("reason"), "unknown")
+    # The hook takes nothing: the inbox still does after the unlock, if it can be read then.
+    if inbox == "error" and unlocked():
+        return "off", "inbox"
+    return "unlocked", reason
+
+
+def hook_report(serial: str, model: str, state: str, reason: str, obj: dict | None) -> dict:
+    """What the agent is told about one phone: no text, number or name of anyone."""
+    def text(v: object, cap: int = 40) -> str:
+        s = v if isinstance(v, str) else ""
+        return "".join(ch for ch in s if ch.isprintable())[:cap].strip()
+
+    def labels(v: object) -> list[str]:
+        return [text(x, 80) for x in v][:8] if isinstance(v, list) else []
+
+    o = obj if isinstance(obj, dict) else {}
+    sdk = o.get("sdk")
+    return {
+        "serial": serial, "device": text(model, 64), "state": state, "reason": reason,
+        "android": text(o.get("release"), 16), "sdk": sdk if isinstance(sdk, int) and not isinstance(sdk, bool) else 0,
+        "rom": text(o.get("rom")), "chip": text(o.get("chip")),
+        "unlocked_hooks": labels(o.get("unlocked")), "locked_hooks": labels(o.get("locked")),
+        "locked_kind": _hook_word(o.get("locked_kind"), ""), "block": _hook_word(o.get("block"), ""),
+    }
+
+
+def report_hook_status(payload: dict) -> int:
+    """Hand one phone's SMS forwarding status to the agent. The HTTP status (0: no answer)."""
+    status, _ = agent_request("/calls/api/sms/hook-status", payload, HEALTH_TIMEOUT)
+    return status
+
+
 def parse_inbox_ids(out: str) -> list[tuple[int, int]] | None:
     """[(_id, date)] of an `_id:date` listing, each from a whole line; None on error."""
     rows = []
@@ -881,9 +960,15 @@ def format_skipped(lang: str, serial: str, model: str, received_ms: int,
 class Forwarder:
     def __init__(self, adb=None, deliver_fn=deliver, in_call=agent_in_call,
                  lang: Callable[[], str | None] | None = None,
-                 zone: Callable[[], dt.tzinfo | None] | None = None, dry_run: bool = False) -> None:
+                 zone: Callable[[], dt.tzinfo | None] | None = None, dry_run: bool = False,
+                 report_fn: Callable[[dict], int] = report_hook_status) -> None:
         self.adb = adb or Adb(agent_adb_path)
         self.deliver = deliver_fn
+        self.report = report_fn
+        # serial -> next read of its hook status; serial -> (what was last sent, when)
+        self.next_hook: dict[str, float] = {}
+        self.hook_sent: dict[str, tuple[str, float]] = {}
+        self.hook_paused_until = 0.0  # an agent without the status route
         self.in_call = in_call
         self.lang = lang or Language(SMS_LANG, agent_language).code
         self.zone = zone or AgentZone(agent_utc_offset).get
@@ -1119,6 +1204,42 @@ class Forwarder:
             ph["inbox_date"] = max(ph.get("inbox_date", 0), date)
             self.dirty = True
 
+    def check_hook(self, serial: str) -> None:
+        """Read what the phone's SMS hook found at boot and tell the agent (for the console)."""
+        now = time.time()
+        if now < self.next_hook.get(serial, 0):
+            return
+        self.next_hook[serial] = now + HOOK_SEC
+        obj, boot, su_ok = None, None, False
+        if USE_SU:
+            code, out, _ = su(self.adb, serial, HOOK_READ)
+            parsed = parse_hook_status(out)
+            if parsed is None and code == 0:
+                return  # an answer cut short says nothing: read again next time
+            if parsed is not None:
+                (obj, boot), su_ok = parsed, True
+        st = self.status.setdefault(serial, {})
+        state, reason = hook_view(obj, boot, su_ok, st.get("inbox"), lambda: ce_unlocked(self.adb, serial))
+        st["sms_hook"] = state
+        st["sms_hook_reason"] = reason
+        if self.dry or now < self.hook_paused_until:
+            return
+        payload = hook_report(serial, self.phone(serial).get("model", ""), state, reason, obj)
+        key = json.dumps(payload, sort_keys=True)
+        last = self.hook_sent.get(serial)
+        if last and last[0] == key and now - last[1] < HOOK_REPORT_SEC:
+            return
+        status = self.report(payload)
+        if status == 200:
+            if not last or last[0] != key:
+                log(f"sms hook {serial}: {state} ({reason})")
+            self.hook_sent[serial] = (key, now)
+        elif status in (404, 405):
+            # An older agent: it has nowhere to show it. Asked again in an hour.
+            self.hook_paused_until = now + 3600
+            self.warn("hook-report", "the agent does not take SMS hook status (older version); "
+                                     "forwarding is not affected", 3600)
+
     def tick(self) -> None:
         now = time.time()
         self.sends = 0
@@ -1149,6 +1270,10 @@ class Forwarder:
                     self.seed(s)
             except Exception as e:
                 self.warn(f"{s}:tick", f"ERROR {s} {err_tag(e)}")
+            try:
+                self.check_hook(s)
+            except Exception as e:
+                self.warn(f"{s}:hook", f"ERROR hook status {s} {err_tag(e)}")
         if now >= self.next_inbox:
             if self.in_call():
                 self.next_inbox = now + IN_CALL_RECHECK_SEC

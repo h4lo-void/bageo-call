@@ -7905,5 +7905,80 @@
     "where": "an error when the owner closed that dialog without the password, so the change was not made. English: This needs your current console password.",
     "who": "the owner",
     "placeholders": []
+  },
+  "sys_sms_hook": {
+    "where": "heading on the console's System page, above one line per phone that the SMS forwarder on the computer reads. It says how each phone's texts get forwarded. English: SMS forwarding",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_live": {
+    "where": "state of one phone under that heading: its texts are forwarded as they arrive, also while the phone is locked after a restart. English: Right away (even when locked)",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_unlocked": {
+    "where": "state of one phone under that heading: its texts are forwarded only once the phone was unlocked after a restart. English: Only after unlocking",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_off": {
+    "where": "state of one phone under that heading: its texts are not forwarded at all. English: Off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_r_ok": {
+    "where": "reason under the state Right away (even when locked). English: Texts go out as they arrive, even before the first unlock after a restart.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_r_no_locked_hook": {
+    "where": "reason under Only after unlocking: the phone's system has no place where Bageo can take a text before the unlock. English: This phone's system doesn't pass texts to Bageo while locked, so they go out after you unlock it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_r_block_unknown": {
+    "where": "reason under Only after unlocking: on Android 10 and 11 Bageo checks the phone's own blocked numbers itself before the unlock, and here it could not read them, so it waits rather than forward a blocked sender. English: While locked, the phone's blocked numbers can't be checked, so texts wait for the unlock.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_r_no_hook": {
+    "where": "reason under Only after unlocking: the phone module's SMS part did not load this time (old module, or not turned on in LSPosed, the Xposed framework app; keep the name LSPosed). The inbox is read after the unlock instead. English: Bageo's SMS part didn't load on this phone, so texts go out from the inbox after unlocking. Update the phone module and turn Bageo on in LSPosed.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_r_no_hook_point": {
+    "where": "reason under Only after unlocking: Bageo found none of the places where Android hands over an incoming text. English: Bageo couldn't find where this phone's system receives texts, so they go out from the inbox after unlocking.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_r_hook_failed": {
+    "where": "reason under Only after unlocking: the SMS part of the phone module stopped with an error when the phone started. English: Bageo's SMS part hit an error on this phone, so texts go out from the inbox after unlocking.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_r_queue": {
+    "where": "reason under Only after unlocking: the folder on the phone where texts wait for the computer cannot be written; the module fixes it at the next start of the phone. English: The phone couldn't save texts for Bageo. Restart the phone to fix it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_r_no_root": {
+    "where": "reason under Only after unlocking: the computer cannot run root commands on the phone, so it only reads the inbox, after the unlock. Keep the word root. English: The computer has no root access on this phone, so texts go out from the inbox after unlocking.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_r_inbox": {
+    "where": "reason under Off: the phone is unlocked but its inbox cannot be read either. English: The phone's inbox can't be read, so no texts are forwarded.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_r_receive_off": {
+    "where": "reason under Off: the owner turned off the setting Receive texts from the phone (key sms_receive); quote that setting's name as the console shows it in the language. English: “Receive texts from the phone” is off.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_sms_r_stale": {
+    "where": "reason under Off: the SMS forwarder on the computer has not reported for 15 minutes. English: The SMS forwarder on the computer isn't running.",
+    "who": "the owner",
+    "placeholders": []
   }
 }

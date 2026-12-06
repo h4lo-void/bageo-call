@@ -1977,6 +1977,26 @@ async fn notify_send(
     Json(json!({"ok": ok})).into_response()
 }
 
+/// The SMS forwarder's report on one phone: whether its texts go out right away, only after
+/// the unlock, or not at all (`crate::sms_hook`). Shown with the phones in the console.
+async fn sms_hook_status(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    Json(body): Json<Value>,
+) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    match crate::sms_hook::HookReport::parse(&body, now_ms()) {
+        Ok(report) => {
+            crate::sms_hook::record(report);
+            Json(json!({"ok": true})).into_response()
+        }
+        Err(why) => api_error(StatusCode::BAD_REQUEST, "bad_report", why),
+    }
+}
+
 #[derive(Deserialize)]
 struct RecentQuery {
     token: Option<String>,
@@ -2723,6 +2743,8 @@ async fn devices(
         "phones": state.phones.list_json(&agent_calls),
         // Known SIMs per phone: sub_id, country, slot, carrier, auto_number, number, effective_number.
         "sims": state.errands.sims.all_json(),
+        // What the SMS forwarder reported per phone: state live / unlocked / off and a reason.
+        "sms_hook": crate::sms_hook::list_json(now_ms(), state.settings_store.snapshot().sms_receive),
     }))
     .into_response()
 }
@@ -6822,6 +6844,37 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn the_forwarder_reports_a_phones_sms_hook_and_the_phone_list_shows_it() {
+        let root = std::env::temp_dir().join(format!("bageo-hook-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let serial = format!("TESTHOOK{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let post = |body: Value| {
+            client
+                .post(format!("{base}/api/sms/hook-status"))
+                .header("content-type", "application/json")
+                .body(body.to_string())
+                .send()
+        };
+        let report = json!({"serial": serial, "device": "Test Phone", "state": "live", "reason": "ok",
+            "android": "16", "sdk": 36, "locked_hooks": ["InboundSmsHandler.filterSms(6)"]});
+        assert_eq!(post(report).await.unwrap().status(), StatusCode::OK);
+        let bad = json!({"serial": serial, "state": "maybe"});
+        assert_eq!(post(bad).await.unwrap().status(), StatusCode::BAD_REQUEST);
+        let devices: Value = client.get(format!("{base}/api/devices")).send().await.unwrap().json().await.unwrap();
+        let mine = devices["sms_hook"].as_array().unwrap().iter().find(|p| p["serial"] == json!(serial)).cloned().unwrap();
+        assert_eq!((mine["state"].as_str(), mine["reason"].as_str(), mine["device"].as_str()), (Some("live"), Some("ok"), Some("Test Phone")));
+        // Receiving texts turned off: every phone says off, whatever it reported.
+        state.settings_store.apply_patch(&json!({"sms_receive": false})).unwrap();
+        let devices: Value = client.get(format!("{base}/api/devices")).send().await.unwrap().json().await.unwrap();
+        let mine = devices["sms_hook"].as_array().unwrap().iter().find(|p| p["serial"] == json!(serial)).cloned().unwrap();
+        assert_eq!((mine["state"].as_str(), mine["reason"].as_str()), (Some("off"), Some("receive_off")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
     async fn a_call_is_translated_on_demand_from_the_phone_and_kept() {
         let root = std::env::temp_dir().join(format!("bageo-ctr-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&root).unwrap();
@@ -7361,6 +7414,7 @@ fn sms_router(texts: bool) -> Router<CallsState> {
     Router::new()
         .route("/api/sms", get(sms_list))
         .route("/api/sms/clear", post(sms_clear))
+        .route("/api/sms/hook-status", post(sms_hook_status))
         .route("/api/sms/threads", get(sms_threads))
         .route("/api/sms/thread", get(sms_thread).delete(sms_thread_delete))
         .route("/api/sms/thread/read", post(sms_thread_read))

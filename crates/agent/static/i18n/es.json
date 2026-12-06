@@ -1519,6 +1519,21 @@
     "cur_pw_body": "Cambiar la contraseña o las claves, adónde van las copias y los avisos, una copia con las claves o cerrar sesión en todas partes necesita la contraseña de la consola, no solo esta sesión.",
     "cur_pw_ok": "Continuar",
     "err_current_password": "Esto necesita tu contraseña actual de la consola.",
-    "ippair_old_app": "La app Bageo de este teléfono es demasiado antigua. Actualízala y luego empareja."
+    "ippair_old_app": "La app Bageo de este teléfono es demasiado antigua. Actualízala y luego empareja.",
+    "sys_sms_hook": "Reenvío de SMS",
+    "ph_sms_live": "Al instante (también bloqueado)",
+    "ph_sms_unlocked": "Solo después de desbloquear",
+    "ph_sms_off": "Desactivado",
+    "ph_sms_r_ok": "Los SMS se reenvían al llegar, incluso antes del primer desbloqueo tras reiniciar.",
+    "ph_sms_r_no_locked_hook": "El sistema de este teléfono no pasa los SMS a Bageo mientras está bloqueado; se reenvían al desbloquearlo.",
+    "ph_sms_r_block_unknown": "Con el teléfono bloqueado no se pueden revisar los números bloqueados, así que los SMS esperan al desbloqueo.",
+    "ph_sms_r_no_hook": "Esta vez no se cargó la función de SMS de Bageo; se reenvían desde la bandeja de entrada al desbloquear. Actualiza el módulo del teléfono y activa Bageo en LSPosed.",
+    "ph_sms_r_no_hook_point": "Bageo no encontró dónde recibe los SMS el sistema de este teléfono; se reenvían desde la bandeja de entrada al desbloquear.",
+    "ph_sms_r_hook_failed": "La función de SMS de Bageo falló en este teléfono; se reenvían desde la bandeja de entrada al desbloquear.",
+    "ph_sms_r_queue": "El teléfono no pudo guardar los SMS para Bageo. Reinícialo para arreglarlo.",
+    "ph_sms_r_no_root": "El ordenador no tiene acceso root a este teléfono, así que los SMS se reenvían desde la bandeja de entrada al desbloquear.",
+    "ph_sms_r_inbox": "No se puede leer la bandeja de entrada del teléfono, así que no se reenvía ningún SMS.",
+    "ph_sms_r_receive_off": "«Recibir SMS» está desactivado.",
+    "ph_sms_r_stale": "El reenvío de SMS del ordenador no está funcionando."
   }
 }

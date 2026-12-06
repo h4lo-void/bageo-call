@@ -1519,6 +1519,21 @@
     "cur_pw_body": "Passwort oder Schlüssel ändern, ändern, wohin Backups und Benachrichtigungen gehen, ein Backup mit den Schlüsseln oder überall abmelden: Dafür braucht es das Konsolen-Passwort selbst, nicht nur diese Anmeldung.",
     "cur_pw_ok": "Weiter",
     "err_current_password": "Dafür braucht es dein aktuelles Konsolen-Passwort.",
-    "ippair_old_app": "Die Bageo-App auf diesem Telefon ist zu alt. Aktualisiere zuerst die App und kopple dann."
+    "ippair_old_app": "Die Bageo-App auf diesem Telefon ist zu alt. Aktualisiere zuerst die App und kopple dann.",
+    "sys_sms_hook": "SMS-Weiterleitung",
+    "ph_sms_live": "Sofort (auch gesperrt)",
+    "ph_sms_unlocked": "Erst nach dem Entsperren",
+    "ph_sms_off": "Aus",
+    "ph_sms_r_ok": "SMS werden sofort weitergeleitet, auch vor dem ersten Entsperren nach einem Neustart.",
+    "ph_sms_r_no_locked_hook": "Das System dieses Telefons gibt SMS im gesperrten Zustand nicht an Bageo weiter; sie gehen nach dem Entsperren raus.",
+    "ph_sms_r_block_unknown": "Im gesperrten Zustand lassen sich die blockierten Nummern nicht prüfen, deshalb warten SMS auf das Entsperren.",
+    "ph_sms_r_no_hook": "Die SMS-Funktion von Bageo wurde diesmal nicht geladen; SMS gehen nach dem Entsperren aus dem Posteingang raus. Aktualisiere das Telefonmodul und schalte Bageo in LSPosed ein.",
+    "ph_sms_r_no_hook_point": "Bageo hat nicht gefunden, wo das System dieses Telefons SMS empfängt; sie gehen nach dem Entsperren aus dem Posteingang raus.",
+    "ph_sms_r_hook_failed": "Die SMS-Funktion von Bageo hatte auf diesem Telefon einen Fehler; SMS gehen nach dem Entsperren aus dem Posteingang raus.",
+    "ph_sms_r_queue": "Das Telefon konnte SMS nicht für Bageo speichern. Starte es neu, dann klappt es wieder.",
+    "ph_sms_r_no_root": "Der Computer hat keinen Root-Zugriff auf dieses Telefon; SMS gehen nach dem Entsperren aus dem Posteingang raus.",
+    "ph_sms_r_inbox": "Der Posteingang des Telefons lässt sich nicht lesen, daher werden keine SMS weitergeleitet.",
+    "ph_sms_r_receive_off": "„SMS empfangen“ ist aus.",
+    "ph_sms_r_stale": "Die SMS-Weiterleitung auf dem Computer läuft nicht."
   }
 }

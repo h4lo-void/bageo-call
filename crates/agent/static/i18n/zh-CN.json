@@ -1519,6 +1519,21 @@
     "cur_pw_body": "修改密码或密钥、修改备份和通知发到哪里、导出含密钥的备份，或退出所有设备，都要输入控制台密码本身，仅登录还不够。",
     "cur_pw_ok": "继续",
     "err_current_password": "这需要当前的控制台密码。",
-    "ippair_old_app": "这部手机上的 Bageo 应用版本太旧，请先更新应用再配对。"
+    "ippair_old_app": "这部手机上的 Bageo 应用版本太旧，请先更新应用再配对。",
+    "sys_sms_hook": "短信转发",
+    "ph_sms_live": "即时（锁定也可以）",
+    "ph_sms_unlocked": "只在解锁后",
+    "ph_sms_off": "未启用",
+    "ph_sms_r_ok": "收到就转，手机重启后还没解锁也会转。",
+    "ph_sms_r_no_locked_hook": "这部手机的系统锁定时不让 Bageo 拿到短信，解锁后才转。",
+    "ph_sms_r_block_unknown": "锁定时查不到手机拦截的号码，为了不转出被拦截的短信，解锁后才转。",
+    "ph_sms_r_no_hook": "这次开机没有加载 Bageo 的短信功能，解锁后才从收件箱转。请更新手机模块，并在 LSPosed 中开启 Bageo。",
+    "ph_sms_r_no_hook_point": "Bageo 找不到这部手机的系统收短信的地方，解锁后才从收件箱转。",
+    "ph_sms_r_hook_failed": "Bageo 的短信功能在这部手机上出错，解锁后才从收件箱转。",
+    "ph_sms_r_queue": "手机没办法帮 Bageo 存短信，重启手机就会修好。",
+    "ph_sms_r_no_root": "电脑拿不到这部手机的 root 权限，解锁后才从收件箱转。",
+    "ph_sms_r_inbox": "读不到手机的收件箱，短信不会转。",
+    "ph_sms_r_receive_off": "「接收短信」已关闭。",
+    "ph_sms_r_stale": "电脑上的短信转发程序没有在运行。"
   }
 }

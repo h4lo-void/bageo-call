@@ -1519,6 +1519,21 @@
     "cur_pw_body": "Changer le mot de passe ou les clés, l’endroit où vont les sauvegardes et les notifications, une sauvegarde avec les clés ou la déconnexion partout demande le mot de passe de la console lui-même, pas seulement cette connexion.",
     "cur_pw_ok": "Continuer",
     "err_current_password": "Il faut votre mot de passe actuel de la console.",
-    "ippair_old_app": "L’appli Bageo de ce téléphone est trop ancienne. Mettez-la à jour, puis associez-le."
+    "ippair_old_app": "L’appli Bageo de ce téléphone est trop ancienne. Mettez-la à jour, puis associez-le.",
+    "sys_sms_hook": "Transfert des SMS",
+    "ph_sms_live": "Immédiat (même verrouillé)",
+    "ph_sms_unlocked": "Seulement après déverrouillage",
+    "ph_sms_off": "Désactivé",
+    "ph_sms_r_ok": "Les SMS sont transférés dès leur arrivée, même avant le premier déverrouillage après un redémarrage.",
+    "ph_sms_r_no_locked_hook": "Le système de ce téléphone ne transmet pas les SMS à Bageo quand il est verrouillé : ils partent après le déverrouillage.",
+    "ph_sms_r_block_unknown": "Téléphone verrouillé, les numéros bloqués ne peuvent pas être vérifiés : les SMS attendent le déverrouillage.",
+    "ph_sms_r_no_hook": "La fonction SMS de Bageo ne s’est pas chargée à ce démarrage : les SMS partent de la boîte de réception après déverrouillage. Mettez à jour le module du téléphone et activez Bageo dans LSPosed.",
+    "ph_sms_r_no_hook_point": "Bageo n’a pas trouvé où le système de ce téléphone reçoit les SMS : ils partent de la boîte de réception après déverrouillage.",
+    "ph_sms_r_hook_failed": "La fonction SMS de Bageo a rencontré une erreur sur ce téléphone : les SMS partent de la boîte de réception après déverrouillage.",
+    "ph_sms_r_queue": "Le téléphone n’a pas pu enregistrer les SMS pour Bageo. Redémarrez-le pour corriger.",
+    "ph_sms_r_no_root": "L’ordinateur n’a pas d’accès root à ce téléphone : les SMS partent de la boîte de réception après déverrouillage.",
+    "ph_sms_r_inbox": "La boîte de réception du téléphone est illisible : aucun SMS n’est transféré.",
+    "ph_sms_r_receive_off": "« Recevoir les SMS » est désactivé.",
+    "ph_sms_r_stale": "Le transfert des SMS ne tourne pas sur l’ordinateur."
   }
 }
