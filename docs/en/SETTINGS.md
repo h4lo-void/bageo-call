@@ -373,7 +373,7 @@ Before anything is restored, the console shows when the backup was made, which v
 - *Bageo*: shows your version. *Check for a new Bageo* opens the download page when a newer Bageo exists.
 - *Local data*: *Check for data updates* downloads newer regional data, scam tables, translations and the wording the AI is told ([Prompts](PROMPTS.md#writing-or-editing-it-yourself)). The next call uses it; *Restore the built-in version* goes back.
 - *Voice downloads*: the voices on this computer (*No voices downloaded yet* when there are none). Delete one here, or *Import a file* when you have no internet.
-- *Other languages*: press *Manage languages* to download or delete the 70 extra language packs. Calls work in all of them without a download; a pack adds the console or notifications in that language.
+- *Other languages*: press *Manage languages* to download or delete the 63 extra language packs. Calls work in all of them without a download; a pack adds the console or notifications in that language.
 
 Every download must be signed by the official bageo-packs release. If the signature is missing or wrong, Bageo refuses the update and keeps what it has.
 

@@ -78,27 +78,23 @@ impl Ext {
             "et" => "ee",
             "fa" => "ir",
             "fi" => "fi",
-            "gu" | "hi" | "kn" | "kok" | "mai" | "ml" | "mr" | "or" | "pa" | "ta" | "te" => "in",
+            "gu" | "hi" | "kn" | "ml" | "mr" | "or" | "pa" | "ta" | "te" => "in",
             "he" => "il",
             "hr" => "hr",
-            "ht" => "ht",
             "hu" => "hu",
             "hy" => "am",
             "id" | "jv" => "id",
             "is" => "is",
             "it" => "it",
             "ka" => "ge",
-            "la" => "va",
-            "lb" => "lu",
             "lo" => "la",
             "lt" => "lt",
             "lv" => "lv",
-            "mg" => "mg",
             "mk" => "mk",
             "mn" => "mn",
             "ms" => "my",
             "my" => "mm",
-            "nb" | "nn" => "no",
+            "nb" => "no",
             "ne" => "np",
             "nl" => "nl",
             "pl" => "pl",
@@ -159,6 +155,23 @@ pub const CORE: [Lang; 9] = [
 
 /// Same as [`CORE`]. Code that walks every language a user can pick today.
 pub const ALL: [Lang; 9] = CORE;
+
+/// Languages Bageo used to list that are not on Gemini Live's official list and
+/// were taken out (Haitian Creole, Konkani, Latin, Luxembourgish,
+/// Maithili, Malagasy, Norwegian Nynorsk; Javanese stays, it has native voices). For a setting saved with one of
+/// them (a region tag such as `nn-NO` or `ht_HT` counts), the code of the
+/// language spoken in the same place that is on the list.
+pub fn retired_language(code: &str) -> Option<&'static str> {
+    let t = code.trim().to_ascii_lowercase().replace('_', "-");
+    match t.split('-').next().unwrap_or("") {
+        "ht" | "mg" => Some("fr"),
+        "kok" | "mai" => Some("hi"),
+        "la" => Some("it"),
+        "lb" => Some("de"),
+        "nn" => Some("nb"),
+        _ => None,
+    }
+}
 
 /// A language in a word list of the data pack ([`crate::core_pack`]) is its
 /// code ([`Lang::code`]); anything else stops with the list's name. Several
@@ -2704,7 +2717,7 @@ mod ext_tests {
 
     #[test]
     fn every_official_code_round_trips() {
-        assert_eq!(Ext::all().count(), 70);
+        assert_eq!(Ext::all().count(), 63);
         for info in &OFFICIAL_LANG_INFO {
             for input in [info.official.to_string(), info.official.to_ascii_lowercase(), info.official.replace('-', "_")] {
                 let l = Lang::parse_any(&input).unwrap_or_else(|| panic!("{input}"));
@@ -2736,8 +2749,6 @@ mod ext_tests {
         // Legacy and macro codes browsers and Android still send.
         assert_eq!(Lang::parse_any("no"), Some(ext("nb")));
         assert_eq!(Lang::parse_any("nb-NO"), Some(ext("nb")));
-        assert_eq!(Lang::parse_any("nn"), Some(ext("nn")));
-        assert_ne!(ext("nb"), ext("nn"));
         assert_eq!(Lang::parse_any("iw"), Some(ext("he")));
         assert_eq!(Lang::parse_any("in-ID"), Some(ext("id")));
         assert_eq!(Lang::parse_any("tl"), Some(ext("fil")));
@@ -2752,12 +2763,30 @@ mod ext_tests {
         for s in ["", " ", "xx", "zh-MO", "yue", "nan", "hak", "-", "english"] {
             assert_eq!(Lang::parse_any(s), None, "{s:?}");
         }
+        // Not on Gemini Live's list: taken out, so unknown.
+        for s in ["ht", "kok", "la", "lb", "mai", "mg", "nn", "nn-NO", "HT_ht"] {
+            assert_eq!(Lang::parse_any(s), None, "{s:?}");
+        }
         assert!(ext("ar").rtl() && ext("he").rtl() && ext("fa").rtl() && ext("ur").rtl());
         assert!(!ext("it").rtl() && !ext("th").rtl() && !ext("ru").rtl() && !ext("hi").rtl());
         assert_eq!(format!("{:?}", ext("th")), "Ext(th)");
         assert!(Ext::from_code("ar").unwrap() < Ext::from_code("ur").unwrap());
         assert_eq!(Ext::from_code("en"), None);
         assert_eq!(Ext::from_code("cmn"), None);
+    }
+
+    #[test]
+    fn a_language_taken_out_has_a_listed_one_to_move_to() {
+        for (old, new) in [("ht", "fr"), ("kok", "hi"), ("la", "it"), ("lb", "de"), ("mai", "hi"), ("mg", "fr"), ("nn", "nb")] {
+            assert_eq!(retired_language(old), Some(new), "{old}");
+            assert!(Lang::parse_any(new).is_some(), "{old} -> {new} is not on the list");
+            assert_eq!(Ext::from_code(old), None, "{old}");
+        }
+        assert_eq!(retired_language(" NN-no "), Some("nb"));
+        assert_eq!(retired_language("ht_HT"), Some("fr"));
+        for kept in ["", "en", "zh-TW", "it", "jv", "nb", "no", "hi", "fil", "lo", "ceb", "lv", "lt", "mk", "ms", "ml", "mn", "mr"] {
+            assert_eq!(retired_language(kept), None, "{kept}");
+        }
     }
 
     /// Until a non-core language has its own phrases and prompts, every entry

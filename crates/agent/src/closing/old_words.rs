@@ -501,9 +501,8 @@ pub(super) const FAREWELLS: &[(&str, &[&str])] = &[
         "பத்திரமா போயிட்டு வாங்க", "உடம்பை பார்த்துக்கோங்க", "சரிங்க வச்சிடறேன்", "அப்புறம் பேசலாம்",
         "நாளைக்கு பேசலாம்", "சரி வைக்கிறேன்", "போயிட்டு வாங்க", "சரி பாய்",
     ]),
-    // Sixth batch: Cebuano, Haitian Creole, Kannada, Malayalam, Gujarati, Punjabi.
+    // Sixth batch: Cebuano, Kannada, Malayalam, Gujarati, Punjabi.
     ("ceb", &["amping kanunay", "hangtod sa sunod", "una na ko ha", "ari na ko", "sige babay", "babay na"]),
-    ("ht", &["n a pale pita", "nap pale pita", "n a wè pita", "nap wè pita", "pran swen tèt ou", "pase yon bon jounen", "babay"]),
     ("kn", &["ಹೋಗಿ ಬರುತ್ತೇನೆ", "ಮತ್ತೆ ಸಿಗೋಣ", "ಮತ್ತೆ ಮಾತನಾಡೋಣ", "ಶುಭ ರಾತ್ರಿ", "ಇರುತ್ತೇನೆ", "ಬೈ ಬೈ"]),
     ("ml", &["പോയി വരാം", "പിന്നെ സംസാരിക്കാം", "പിന്നെ കാണാം", "ശരി വെക്കട്ടെ", "ശുഭരാത്രി", "ബൈ ബൈ"]),
     ("gu", &["પછી વાત કરીએ", "ફરી મળીશું", "ચાલો મૂકું છું", "આવજો", "શુભ રાત્રિ", "બાય બાય"]),
@@ -653,7 +652,6 @@ pub(super) const GREETING_BYES: &[(&str, &[&str])] = &[
     ("be", &["добрага вечара", "стэлефануемся", "беражы сябе", "добрага дня", "шчасліва", "пакуль"]),
     ("ta", &["வணக்கம்"]),
     ("ceb", &["maayong buntag", "maayong hapon", "maayong gabii", "maayong adlaw", "amping"]),
-    ("ht", &["bonjou", "bonswa", "pase bon jounen"]),
     ("kn", &["ನಮಸ್ಕಾರ", "ಶುಭ ದಿನ"]),
     ("ml", &["നമസ്കാരം", "ശുഭദിനം"]),
     ("gu", &["નમસ્તે", "જય શ્રી કૃષ્ણ", "શુભ દિવસ"]),

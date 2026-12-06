@@ -256,7 +256,7 @@ mod tests {
             let file: Json = serde_json::from_slice(&read_gz(&data.join(doc.file)).unwrap()).unwrap();
             assert_eq!(read_back(&pack, doc.name), file, "{}", doc.name);
         }
-        assert_eq!(pack.table("call_locale").unwrap().len(), 70);
+        assert_eq!(pack.table("call_locale").unwrap().len(), 63);
         assert!(pack.table("regions").unwrap().len() >= 74);
     }
 }

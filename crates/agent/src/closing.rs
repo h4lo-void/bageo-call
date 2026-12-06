@@ -6674,11 +6674,10 @@ mod parting_wish_gaps_tests {
     }
 
     #[test]
-    fn cebuano_haitian_kannada_malayalam_gujarati_and_punjabi_farewells_close_cleanly() {
+    fn cebuano_kannada_malayalam_gujarati_and_punjabi_farewells_close_cleanly() {
         let first = "Parcel delivery at the gate";
         for (lang, opening, farewell) in [
             ("ceb", "Maayong buntag, naa koy pakete", "Salamat kaayo, sige babay!"),
-            ("ht", "Bonjou, mwen gen yon pake pou ou", "Mèsi anpil, n a pale pita!"),
             ("kn", "ನಮಸ್ಕಾರ, ನಿಮಗೆ ಒಂದು ಪಾರ್ಸೆಲ್ ಇದೆ", "ಧನ್ಯವಾದಗಳು, ಹೋಗಿ ಬರುತ್ತೇನೆ."),
             ("ml", "നമസ്കാരം, നിങ്ങൾക്ക് ഒരു പാഴ്സൽ ഉണ്ട്", "നന്ദി, പിന്നെ സംസാരിക്കാം."),
             ("gu", "નમસ્તે, તમારું પાર્સલ આવ્યું છે", "આભાર, આવજો."),

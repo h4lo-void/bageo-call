@@ -233,10 +233,10 @@ Every contact can be assigned to one of four lists (from the Contacts page, via 
 
 ## Nine languages, dual SIM, translated transcripts
 
-- **79 languages in the phone app.** The web console has nine built in:
+- **72 languages in the phone app.** The web console has nine built in:
   English, 繁體中文 (Taiwan), 简体中文, 日本語, 한국어, Español, Français,
-  Deutsch, Português. It can download 70 more under **Settings → Updates →
-  Other languages**, six of them written right to left. All 70 work
+  Deutsch, Português. It can download 63 more under **Settings → Updates →
+  Other languages**, six of them written right to left. All 63 work
   for calls right away; the download adds the console in that language. On a
   call, Bageo speaks the languages Gemini supports. The built-in prompts and
   the notifications come in the nine.
