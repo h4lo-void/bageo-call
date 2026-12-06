@@ -9201,6 +9201,15 @@ async fn run_gemini_session_to_end(
         (Ok(reason), Ok(stats)) if stats.bytes == 0 => {
             let was_open = audio_open.load(Ordering::Relaxed);
             if !was_open {
+                // Same hand-off as a failed pickup session (the error arm below): the
+                // greeting's wait may start the fallback model instead of voicemail.
+                let configured = match retry_cfg.as_ref() {
+                    Some(c) => c.model.clone(),
+                    None => state.settings_store.snapshot().gemini_live_model.clone(),
+                };
+                if let (Some(to), Some(cfg)) = (note_prewarm_fallback(&serial, &configured, reason.as_str()), retry_cfg.clone()) {
+                    keep_prewarm_cold_cfg(&serial, GeminiRetryCfg { model: to.to_string(), ..cfg });
+                }
                 connect_failed.store(true, Ordering::Relaxed);
                 warn!(
                     "Gemini Live ConnectAtAnswer ended without delivered audio serial={serial} reason={} -- soft until UnmuteAfterGreet",
