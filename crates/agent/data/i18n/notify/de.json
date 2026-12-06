@@ -108,6 +108,7 @@
     "ap_declined": "Termin abgesagt",
     "ap_already": "Dieser Termin wurde bereits bearbeitet",
     "ap_cal_link": "In den Kalender eintragen: {}",
+    "ap_others_pending": "Aus diesem Anruf wartet noch auf deine Entscheidung: {}",
     "ap_sms_sent": "SMS an {} gesendet",
     "ap_sms_not_sent": "SMS nicht gesendet: {}",
     "ap_sms_old_app": "die App auf dem Telefon ist zu alt für SMS",

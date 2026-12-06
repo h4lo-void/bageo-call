@@ -108,6 +108,7 @@
     "ap_declined": "已婉拒预约",
     "ap_already": "这个预约已经处理过了",
     "ap_cal_link": "添加到日历：{}",
+    "ap_others_pending": "同一通电话还在等你决定：{}",
     "ap_sms_sent": "已发短信给 {}",
     "ap_sms_not_sent": "短信没发出：{}",
     "ap_sms_old_app": "手机 App 太旧，不支持发短信",
