@@ -191,7 +191,8 @@ pub struct RuntimeSettings {
     pub retention_days: u32,
     /// Model a call switches to once judged sales / scam (its stall session);
     /// empty = keep the call's model. E.g. normal calls on
-    /// `gemini-3.8-live-extended-thinking`, stalling on `gemini-3.8-live`.
+    /// `gemini-3.8-live-extended-thinking`, stalling on `gemini-3.8-live`;
+    /// `gemini-4-live` needs none.
     #[serde(default = "default_stall_model")]
     pub gemini_stall_model: String,
     /// Let Gemini decide when the caller has finished: Gemini Live's own voice
@@ -220,7 +221,8 @@ pub struct RuntimeSettings {
     #[serde(default = "default_ambience_level")]
     pub ambience_level: u32,
     /// Thinking level `low` / `medium` / `high` for Live models that require one
-    /// (`gemini-3.8-live-extended-thinking`); ignored by the others.
+    /// (`gemini-3.8-live-extended-thinking`); ignored by the others
+    /// (`gemini-4-live` always runs in its fast mode on calls).
     #[serde(default = "default_thinking_level")]
     pub gemini_thinking_level: String,
     /// The language the AI speaks with callers: its prompt, its first words, the

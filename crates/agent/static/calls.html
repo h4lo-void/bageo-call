@@ -8136,7 +8136,7 @@ function renderSystem() {
       const buildId = health.build && health.build !== "unknown" ? `（${health.build}）` : "";
       kv.append(h("dt", { text: t("ab_version") }), h("dd", {}, h("span", { text: String(health.version) + buildId }), verBtn, verStatus));
     }
-    row(t("ab_model"), health.gemini_live_model, true);
+    row(t("ab_model"), health.gemini_live_model_effective || health.gemini_live_model, true);
     row(t("ab_data"), health.calls_data_dir, true);
     row(t("ab_settings"), storagePath, true);
     const keepDays = health.retention_days ?? health.calls_retention_days;

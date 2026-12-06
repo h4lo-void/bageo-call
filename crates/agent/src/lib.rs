@@ -419,7 +419,7 @@ impl RingPrewarmRegistry {
         sample_rate: u32,
         plan: &CallerPlan,
     ) -> Option<RingPrewarm> {
-        let e = self.entries().remove(serial)?;
+        let mut e = self.entries().remove(serial)?;
         let why = if e.cancel.load(Ordering::Relaxed) {
             "cancelled"
         } else if e.core.session.is_finished() {
@@ -459,6 +459,13 @@ impl RingPrewarmRegistry {
             }
             return Some(e);
         };
+        // It failed while the phone rang: nothing else saw why. The kind goes with
+        // the call, and the session opened now may go on another model.
+        if why == "session already ended" {
+            if let Some(Ok(ended)) = futures_util::FutureExt::now_or_never(&mut e.core.session) {
+                note_ended_ring_prewarm(serial, &e.cfg.model, &ended);
+            }
+        }
         e.cancel.store(true, Ordering::Relaxed);
         warn!(
             "Ring prewarm not used serial={serial} id={} why={why} rang_caller={} hello_caller={} age_ms={}",
@@ -2947,6 +2954,10 @@ async fn health_full(state: &AppState) -> Value {
             rt.gemini_live_model.clone()
         }),
     );
+    // The model the last call session really ran on (a per-call fallback may differ).
+    if let Some(m) = gemini_live::live_model_effective() {
+        body.insert("gemini_live_model_effective".into(), json!(m));
+    }
     // Sent only to models that need it (gemini_live::live_thinking_level).
     body.insert(
         "gemini_thinking_level".into(),
@@ -3295,6 +3306,7 @@ async fn handle_control_idle_ws(
                         // before this call's ring prewarm starts, so a failure the prewarm
                         // records while the phone rings is still there at the hangup.
                         forget_ai_fail(&serial);
+                        forget_call_live_model(&serial);
                         let caller = extract_caller_id_from_msg(&parsed).unwrap_or_default();
                         note_call_sim(&serial, &parsed);
                         // A new call on this phone: a blocked call still waiting for its
@@ -6982,6 +6994,8 @@ fn enter_gemini_or_voicemail(
             );
             *gemini_prewarmed = false;
             stop_hold_loop(hold_cancel);
+            // The cold start below reads the fallback model itself (call_live_model).
+            let _ = take_prewarm_cold_cfg(serial);
         } else {
             info!("IVR UnmuteAfterGreet serial={serial} (prewarmed Gemini)");
             unmute_gemini_after_greet(
@@ -6993,6 +7007,9 @@ fn enter_gemini_or_voicemail(
                 hold_started,
                 hold_cancel,
                 active_call,
+                gemini_transcript,
+                gemini_uplink_tx,
+                sample_rate,
                 gemini_audio_open,
                 gemini_audio_opened_at,
                 gemini_setup_ready,
@@ -7064,6 +7081,7 @@ fn enter_gemini_or_voicemail(
 }
 
 /// Wait briefly for warm setup, then open Gemini speech to telephony (never mid-greet).
+#[allow(clippy::too_many_arguments)]
 fn unmute_gemini_after_greet(
     sink: &WsSink,
     state: &AppState,
@@ -7073,6 +7091,9 @@ fn unmute_gemini_after_greet(
     hold_started: &mut bool,
     hold_cancel: &mut Option<Arc<AtomicBool>>,
     active_call: &ActiveCallSlot,
+    gemini_transcript: &Arc<std::sync::Mutex<String>>,
+    gemini_uplink_tx: &Arc<std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
+    sample_rate: u32,
     gemini_audio_open: &Arc<AtomicBool>,
     gemini_audio_opened_at: &GeminiAudioOpenedAt,
     gemini_setup_ready: &Arc<AtomicBool>,
@@ -7104,6 +7125,8 @@ fn unmute_gemini_after_greet(
     let connect_failed = gemini_connect_failed.clone();
     let cancel = hold_cancel.clone();
     let media_call_guard = media_call_guard.clone();
+    let gemini_transcript = gemini_transcript.clone();
+    let gemini_uplink_tx = gemini_uplink_tx.clone();
 
     tokio::spawn(async move {
         // Brief wait only if warm setup lagged entire greet duration (normally 0).
@@ -7153,6 +7176,52 @@ fn unmute_gemini_after_greet(
                 .unwrap_or(false)
             {
                 return;
+            }
+            // It failed (not just slow): when it picked a fallback model for this
+            // call, a fresh session on it (same call, number and cancel flag) before
+            // voicemail. Its own end goes to voicemail if that one fails too.
+            if connect_failed.load(Ordering::Relaxed) {
+                if let (Some(cfg), Some(c)) = (take_prewarm_cold_cfg(&serial), cancel.as_ref()) {
+                    let go = {
+                        let Some(_lease) = media_call_guard.lease_current().await else {
+                            return;
+                        };
+                        claim_live_ai(&phase)
+                    };
+                    if go {
+                        let rt = state.settings_store.snapshot();
+                        let model = cfg.model.clone();
+                        let snap = call_data(&active_call).await;
+                        let started = call_snap::sync_scope(snap, || {
+                            spawn_gemini_fresh_retry(
+                                &sink,
+                                &state,
+                                &serial,
+                                &active_call,
+                                c,
+                                &gemini_uplink_tx,
+                                &gemini_transcript,
+                                cfg,
+                                sample_rate,
+                                &audio_open,
+                                &audio_opened_at,
+                                &setup_ready,
+                                &connect_failed,
+                                Some((phase.clone(), busy.clone())),
+                                u64::from(state.settings.goodbye_hangup_delay_ms),
+                                &media_call_guard,
+                                rt.persona_flow_active(),
+                                "pickup session failed",
+                                false,
+                                false,
+                            )
+                        });
+                        if started {
+                            info!("IVR UnmuteAfterGreet serial={serial} pickup session failed → fallback session model={model}");
+                            return;
+                        }
+                    }
+                }
             }
             if let Some(c) = cancel.as_ref() {
                 c.store(true, Ordering::Relaxed);
@@ -7539,7 +7608,8 @@ fn start_gemini_connect_at_answer(
     let phase = phase.clone();
     let busy = busy.clone();
     let api_key = rt.gemini_api_key.clone();
-    let model = rt.gemini_live_model.clone();
+    // A ring prewarm of this call that failed may have picked another model for it.
+    let model = call_live_model(&serial, &rt.gemini_live_model);
     let voice_name = if rt.gemini_voice_name.trim().is_empty() {
         gemini_live::default_voice_name().to_string()
     } else {
@@ -9131,6 +9201,15 @@ async fn run_gemini_session_to_end(
         (Ok(reason), Ok(stats)) if stats.bytes == 0 => {
             let was_open = audio_open.load(Ordering::Relaxed);
             if !was_open {
+                // Same hand-off as a failed pickup session (the error arm below): the
+                // greeting's wait may start the fallback model instead of voicemail.
+                let configured = match retry_cfg.as_ref() {
+                    Some(c) => c.model.clone(),
+                    None => state.settings_store.snapshot().gemini_live_model.clone(),
+                };
+                if let (Some(to), Some(cfg)) = (note_prewarm_fallback(&serial, &configured, reason.as_str()), retry_cfg.clone()) {
+                    keep_prewarm_cold_cfg(&serial, GeminiRetryCfg { model: to.to_string(), ..cfg });
+                }
                 connect_failed.store(true, Ordering::Relaxed);
                 warn!(
                     "Gemini Live ConnectAtAnswer ended without delivered audio serial={serial} reason={} -- soft until UnmuteAfterGreet",
@@ -9161,6 +9240,8 @@ async fn run_gemini_session_to_end(
                         &media_call_guard,
                         persona,
                         reason.as_str(),
+                        true,
+                        true,
                     ) {
                         return;
                     }
@@ -9240,10 +9321,20 @@ async fn run_gemini_session_to_end(
             remember_ai_fail(&serial, &format!("{e:#}"));
             let was_open = audio_open.load(Ordering::Relaxed);
             if !was_open {
-                connect_failed.store(true, Ordering::Relaxed);
                 warn!(
                     "Gemini Live ConnectAtAnswer fail serial={serial} err={e:#} — soft until UnmuteAfterGreet"
                 );
+                // The session opened at pickup may go on another model; one that fails
+                // while the greeting's wait is on goes there too (unmute_gemini_after_greet).
+                // Noted before connect_failed, which that wait reads.
+                let configured = match retry_cfg.as_ref() {
+                    Some(c) => c.model.clone(),
+                    None => state.settings_store.snapshot().gemini_live_model.clone(),
+                };
+                if let (Some(to), Some(cfg)) = (note_prewarm_fallback(&serial, &configured, &format!("{e:#}")), retry_cfg.clone()) {
+                    keep_prewarm_cold_cfg(&serial, GeminiRetryCfg { model: to.to_string(), ..cfg });
+                }
+                connect_failed.store(true, Ordering::Relaxed);
             } else if !cancel.load(Ordering::Relaxed) {
                 warn!(
                     "Gemini Live session failed serial={serial} err={e:#} → auto voicemail (prewarm={prewarm})"
@@ -9270,6 +9361,8 @@ async fn run_gemini_session_to_end(
                             &media_call_guard,
                             persona,
                             &why,
+                            false,
+                            true,
                         ) {
                             return;
                         }
@@ -9343,6 +9436,8 @@ fn spawn_gemini_fresh_retry(
     media_call_guard: &MediaCallGuard,
     persona: bool,
     why: &str,
+    no_audio: bool,
+    pick_model: bool,
 ) -> bool {
     if cancel.load(Ordering::Relaxed) || !media_call_guard.is_current() {
         return false;
@@ -9372,13 +9467,30 @@ fn spawn_gemini_fresh_retry(
         *t = Some(tokio::time::Instant::now());
     }
     audio_open.store(true, Ordering::Relaxed);
-    // The extended-thinking model answers the opening with text only more often
-    // (in test calls about 3 of 10 re-kicked, 1 needed this retry): the
-    // last try goes on the stall model (`gemini-3.8-live`) instead.
+    // The try goes on another model for this call only when a known model failed
+    // (gemini_live::per_call_fallback_model: 4 → 3.8, a gone 3.8 → 4, the
+    // extended-thinking model → 3.8: it answers the opening with text only more
+    // often). A model Bageo does not know by name keeps the old rule: a thinking
+    // one's last try goes on the stall model. `pick_model` false: the caller
+    // already picked it (a failed pickup session's fallback).
     let mut cfg = cfg;
-    let fallback = state.settings_store.snapshot().gemini_stall_model.trim().to_string();
-    if gemini_live::live_thinking_level(&cfg.model, "").is_some() && !fallback.is_empty() {
-        cfg.model = fallback;
+    match pick_model.then(|| gemini_live::per_call_fallback_model(&cfg.model, why)) {
+        None => {}
+        Some(Some(to)) => {
+            warn!(
+                "Gemini Live per-call fallback serial={serial} from={} to={to} kind={}",
+                live_model_name(&cfg.model),
+                gemini_live::per_call_fallback_kind(why, no_audio)
+            );
+            cfg.model = to.to_string();
+        }
+        Some(None) if gemini_live::live_family(&cfg.model) == gemini_live::LiveFamily::Other => {
+            let fallback = state.settings_store.snapshot().gemini_stall_model.trim().to_string();
+            if gemini_live::live_thinking_level(&cfg.model, "").is_some() && !fallback.is_empty() {
+                cfg.model = fallback;
+            }
+        }
+        Some(None) => {}
     }
     warn!(
         "Gemini Live no audio delivered serial={serial} why={why} → fresh Live session (1 retry, new WS) model={}",
@@ -9648,7 +9760,8 @@ fn start_gemini_live_after_choice(
     let phase = phase.clone();
     let busy = busy.clone();
     let api_key = rt.gemini_api_key.clone();
-    let model = rt.gemini_live_model.clone();
+    // A ring prewarm of this call that failed may have picked another model for it.
+    let model = call_live_model(&serial, &rt.gemini_live_model);
     let voice_name = if rt.gemini_voice_name.trim().is_empty() {
         gemini_live::default_voice_name().to_string()
     } else {
@@ -9759,15 +9872,15 @@ fn start_gemini_live_after_choice(
             return;
         }
 
-        {
+        // The caller's number from the call's record (what the hello reported): the
+        // session reads it for the contact, the stall and whitelist lists, urgent
+        // transfers, appointments and the call's languages.
+        let caller_id = {
             let Some(_call_lease) = media_call_guard.lease_current().await else {
                 return;
             };
-            let mut slot = active_call.lock().await;
-            if let Some(c) = slot.as_mut() {
-                c.set_ai_segment_active(true);
-            }
-        }
+            start_ai_segment(&active_call).await
+        };
         if !media_call_guard.is_current() {
             return;
         }
@@ -9798,10 +9911,34 @@ fn start_gemini_live_after_choice(
             media_call_guard,
             persona,
             true, // 0 audio → one fresh Live session first
-            String::new(), // cold start after the menu: nothing held to drop
+            caller_id,
         ))
         .await;
     });
+}
+
+/// The call goes to the AI now (`LiveAi`): only from the wait after the greeting
+/// (or already there); never while the greeting plays, in voicemail, or once over.
+fn claim_live_ai(phase: &std::sync::Mutex<IvrPhase>) -> bool {
+    let mut p = phase.lock().unwrap_or_else(|e| e.into_inner());
+    if !matches!(*p, IvrPhase::WaitDtmf | IvrPhase::LiveAi) {
+        return false;
+    }
+    *p = IvrPhase::LiveAi;
+    true
+}
+
+/// A cold start's AI segment begins: marked on the call's record, which gives
+/// the caller's number (what the hello reported) for the session.
+async fn start_ai_segment(active_call: &ActiveCallSlot) -> String {
+    let mut slot = active_call.lock().await;
+    match slot.as_mut() {
+        Some(c) => {
+            c.set_ai_segment_active(true);
+            c.caller().to_string()
+        }
+        None => String::new(),
+    }
 }
 
 fn start_ivr_stub_hangup(
@@ -9990,6 +10127,88 @@ fn forget_ai_fail(serial: &str) {
 fn take_ai_fail(serial: &str) -> Option<voice_preview::AiFailKind> {
     let (at, kind) = ai_fail_kinds().lock().unwrap_or_else(|e| e.into_inner()).remove(serial)?;
     (at.elapsed() < AI_FAIL_KIND_TTL).then_some(kind)
+}
+
+type CallLiveModels = std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, &'static str)>>;
+
+fn call_live_models() -> &'static CallLiveModels {
+    static MODELS: std::sync::OnceLock<CallLiveModels> = std::sync::OnceLock::new();
+    MODELS.get_or_init(Default::default)
+}
+
+/// A model name for the log: empty is the default model.
+fn live_model_name(model: &str) -> &str {
+    match model.trim() {
+        "" => gemini_live::default_model(),
+        m => m,
+    }
+}
+
+/// The session started while the phone rang failed: the session opened at pickup
+/// goes on the model [`gemini_live::per_call_fallback_model`] picks, for this call
+/// only (kept as long as an AI failure's kind, cleared by the next call).
+fn note_prewarm_fallback(serial: &str, configured: &str, why: &str) -> Option<&'static str> {
+    let to = gemini_live::per_call_fallback_model(configured, why)?;
+    warn!(
+        "Gemini Live per-call fallback serial={serial} from={} to={to} kind={}",
+        live_model_name(configured),
+        gemini_live::per_call_fallback_kind(why, false)
+    );
+    let now = std::time::Instant::now();
+    let mut map = call_live_models().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, (at, _)| now.duration_since(*at) < AI_FAIL_KIND_TTL);
+    map.insert(serial.to_string(), (now, to));
+    Some(to)
+}
+
+type PrewarmColdCfgs = std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, GeminiRetryCfg)>>;
+
+fn prewarm_cold_cfgs() -> &'static PrewarmColdCfgs {
+    static CFGS: std::sync::OnceLock<PrewarmColdCfgs> = std::sync::OnceLock::new();
+    CFGS.get_or_init(Default::default)
+}
+
+/// The failed pickup session's set-up (its number, languages and prompt) on the
+/// model it falls back to, for the session started once the greeting's wait sees
+/// the failure ([`unmute_gemini_after_greet`]).
+fn keep_prewarm_cold_cfg(serial: &str, cfg: GeminiRetryCfg) {
+    let now = std::time::Instant::now();
+    let mut map = prewarm_cold_cfgs().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, (at, _)| now.duration_since(*at) < AI_FAIL_KIND_TTL);
+    map.insert(serial.to_string(), (now, cfg));
+}
+
+/// [`keep_prewarm_cold_cfg`]'s set-up for this phone's call, once.
+fn take_prewarm_cold_cfg(serial: &str) -> Option<GeminiRetryCfg> {
+    let (at, cfg) = prewarm_cold_cfgs().lock().unwrap_or_else(|e| e.into_inner()).remove(serial)?;
+    (at.elapsed() < AI_FAIL_KIND_TTL).then_some(cfg)
+}
+
+/// The model this phone's call opens its Live session on: the per-call fallback
+/// [`note_prewarm_fallback`] kept, or the setting.
+fn call_live_model(serial: &str, configured: &str) -> String {
+    let map = call_live_models().lock().unwrap_or_else(|e| e.into_inner());
+    match map.get(serial) {
+        Some((at, m)) if at.elapsed() < AI_FAIL_KIND_TTL => (*m).to_string(),
+        _ => configured.to_string(),
+    }
+}
+
+/// A ring prewarm that ended before pickup: when it failed, its kind is kept
+/// for the call ([`remember_ai_fail`]) and the session opened at pickup may go
+/// on another model ([`note_prewarm_fallback`]).
+fn note_ended_ring_prewarm(serial: &str, model: &str, ended: &anyhow::Result<gemini_live::SessionEndReason>) {
+    if let Err(e) = ended {
+        let why = format!("{e:#}");
+        remember_ai_fail(serial, &why);
+        note_prewarm_fallback(serial, model, &why);
+    }
+}
+
+/// A new call on this phone: the last call's fallback model is not this one's.
+fn forget_call_live_model(serial: &str) {
+    call_live_models().lock().unwrap_or_else(|e| e.into_inner()).remove(serial);
+    prewarm_cold_cfgs().lock().unwrap_or_else(|e| e.into_inner()).remove(serial);
 }
 
 /// Persona-mode AI failure: play the announcement a blocked number hears (same voice,
@@ -14294,6 +14513,99 @@ mod ai_fail_announce_tests {
         forget_ai_fail("pixel-aifail-i"); // incoming
         remember_ai_fail("pixel-aifail-i", spend); // prewarm fails while ringing
         assert_eq!(take_ai_fail("pixel-aifail-i"), Some(AiFailKind::Quota)); // hangup after pickup
+    }
+
+    #[test]
+    fn a_failed_ring_prewarm_moves_only_that_call_to_another_model() {
+        let gone = "gemini model unavailable: gemini ws closed before setup: Some(CloseFrame { code: Policy, reason: \"models/gemini-3.8-live is not found for API version v1beta, or is not supported for bidiGenerateContent.\" })";
+        // 4 fails while ringing: the pickup session goes on 3.8.
+        forget_call_live_model("pixel-fallback-a"); // incoming
+        note_prewarm_fallback("pixel-fallback-a", "gemini-4-live", "gemini ws closed (none) before setup");
+        assert_eq!(call_live_model("pixel-fallback-a", "gemini-4-live"), "gemini-3.8-live");
+        // Another phone keeps its setting; the next call on this phone too.
+        assert_eq!(call_live_model("pixel-fallback-b", "gemini-4-live"), "gemini-4-live");
+        forget_call_live_model("pixel-fallback-a");
+        assert_eq!(call_live_model("pixel-fallback-a", "gemini-4-live"), "gemini-4-live");
+        // 3.8 gone: 4. Any other 3.8 failure: no change.
+        note_prewarm_fallback("pixel-fallback-c", "gemini-3.8-live", gone);
+        assert_eq!(call_live_model("pixel-fallback-c", "gemini-3.8-live"), "gemini-4-live");
+        note_prewarm_fallback("pixel-fallback-d", "gemini-3.8-live", "429 Too Many Requests");
+        assert_eq!(call_live_model("pixel-fallback-d", "gemini-3.8-live"), "gemini-3.8-live");
+        // A model Bageo does not know by name: untouched.
+        note_prewarm_fallback("pixel-fallback-e", "my-live-model", gone);
+        assert_eq!(call_live_model("pixel-fallback-e", "my-live-model"), "my-live-model");
+        assert_eq!(live_model_name(" "), gemini_live::default_model());
+        assert_eq!(note_prewarm_fallback("pixel-fallback-f", "gemini-4-live", "x"), Some("gemini-3.8-live"));
+        assert_eq!(note_prewarm_fallback("pixel-fallback-g", "gemini-3.8-live", "x"), None);
+    }
+
+    #[test]
+    fn a_ring_prewarm_that_failed_before_pickup_is_not_tried_again() {
+        let quota = "gemini setup error: {\"code\":429,\"message\":\"Resource has been exhausted (e.g. check quota).\",\"status\":\"RESOURCE_EXHAUSTED\"}";
+        // Failed while ringing: the kind goes with the call, pickup goes on 3.8.
+        forget_ai_fail("pixel-ring-a");
+        forget_call_live_model("pixel-ring-a");
+        note_ended_ring_prewarm("pixel-ring-a", "gemini-4-live", &Err(anyhow::anyhow!(quota.to_string())));
+        assert_eq!(take_ai_fail("pixel-ring-a"), Some(AiFailKind::Quota));
+        assert_eq!(call_live_model("pixel-ring-a", "gemini-4-live"), "gemini-3.8-live");
+        // Ended without failing (the caller hung up): nothing is noted.
+        forget_call_live_model("pixel-ring-b");
+        note_ended_ring_prewarm("pixel-ring-b", "gemini-4-live", &Ok(gemini_live::SessionEndReason::Cancelled));
+        assert_eq!(take_ai_fail("pixel-ring-b"), None);
+        assert_eq!(call_live_model("pixel-ring-b", "gemini-4-live"), "gemini-4-live");
+    }
+
+    #[tokio::test]
+    async fn a_cold_start_takes_the_callers_number_from_the_call() {
+        let (slot, dir) = call_slot().await;
+        assert_eq!(start_ai_segment(&slot).await, "0911111111");
+        let empty: ActiveCallSlot = Arc::new(Mutex::new(None));
+        assert_eq!(start_ai_segment(&empty).await, "");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_fallback_session_never_takes_a_call_that_ended_or_went_to_voicemail() {
+        for p in [IvrPhase::WaitDtmf, IvrPhase::LiveAi] {
+            let phase = std::sync::Mutex::new(p);
+            assert!(claim_live_ai(&phase), "{p:?}");
+            assert_eq!(*phase.lock().unwrap(), IvrPhase::LiveAi);
+        }
+        for p in [
+            IvrPhase::PlayPrompt,
+            IvrPhase::VoicemailIntro,
+            IvrPhase::VoicemailRecord,
+            IvrPhase::VoicemailContactReadback,
+            IvrPhase::VoicemailConfirm,
+            IvrPhase::Goodbye,
+            IvrPhase::Done,
+        ] {
+            let phase = std::sync::Mutex::new(p);
+            assert!(!claim_live_ai(&phase), "{p:?}");
+            assert_eq!(*phase.lock().unwrap(), p);
+        }
+    }
+
+    #[test]
+    fn a_failed_pickup_session_hands_its_set_up_to_the_fallback_once() {
+        let cfg = |model: &str| GeminiRetryCfg {
+            api_key: "k".into(),
+            model: model.into(),
+            system: "s".into(),
+            voice_name: "Kore".into(),
+            caller_id: "+15555550123".into(),
+            lang: gemini_live::CallLangPlan::default(),
+        };
+        keep_prewarm_cold_cfg("pixel-cold-a", cfg("gemini-3.8-live"));
+        let got = take_prewarm_cold_cfg("pixel-cold-a").expect("kept");
+        // The caller's number and the rest go with it; the model is the fallback.
+        assert_eq!((got.model.as_str(), got.caller_id.as_str()), ("gemini-3.8-live", "+15555550123"));
+        assert!(take_prewarm_cold_cfg("pixel-cold-a").is_none());
+        // Another phone has none; a new call on the phone drops it.
+        assert!(take_prewarm_cold_cfg("pixel-cold-b").is_none());
+        keep_prewarm_cold_cfg("pixel-cold-c", cfg("gemini-3.8-live"));
+        forget_call_live_model("pixel-cold-c");
+        assert!(take_prewarm_cold_cfg("pixel-cold-c").is_none());
     }
 
     #[test]

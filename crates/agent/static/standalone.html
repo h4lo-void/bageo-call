@@ -1716,6 +1716,10 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
             <span class="mono small" id="abVerLine"></span>
             <button type="button" class="btn sm" id="btnBgCheck" data-i18n="pk_check"></button>
           </div>
+          <div class="row small" id="abModelRow" style="margin-top:6px" hidden>
+            <span class="muted" data-i18n="ab_model"></span>
+            <span class="mono" id="abModel"></span>
+          </div>
           <div class="help" id="bgVerStatus" aria-live="polite"></div>
         </div>
       </div>
@@ -7015,6 +7019,9 @@ async function loadHealth() {
     const v = health.version || native.version_name || "";
     const b = health.build && health.build !== "unknown" ? ` (${health.build})` : "";
     $("abVerLine").textContent = v ? `Bageo v${v}${b}` : "Bageo";
+    const model = health.gemini_live_model_effective || health.gemini_live_model || "";
+    $("abModel").textContent = model;
+    $("abModelRow").hidden = !model;
     $("sysRaw").textContent = JSON.stringify(health, null, 2);
     renderSetMenuSummaries();
   } catch (_) {}
