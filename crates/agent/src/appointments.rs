@@ -1006,7 +1006,10 @@ impl CallAppointments {
 /// talking and the answer comes back silent ([`tool_response`]); blocking, it
 /// said the same sentence a second time after the answer (seen on a real call).
 /// [`CHECK`] always blocks: the reply depends on its answer.
-pub fn tool_declarations(non_blocking: bool) -> Value {
+///
+/// `explicit_blocking`: the blocking ones say `"behavior": "BLOCKING"` (models
+/// whose default is `NON_BLOCKING`, [`crate::gemini_live::LiveFamily::explicit_blocking`]).
+pub fn tool_declarations(non_blocking: bool, explicit_blocking: bool) -> Value {
     let mut decl = json!([{
         "functionDeclarations": [
             {
@@ -1043,6 +1046,10 @@ pub fn tool_declarations(non_blocking: bool) -> Value {
             }
         ]
     }]);
+    if explicit_blocking {
+        decl[0]["functionDeclarations"][0]["behavior"] = json!("BLOCKING");
+        decl[0]["functionDeclarations"][1]["behavior"] = json!("BLOCKING");
+    }
     if non_blocking {
         decl[0]["functionDeclarations"][1]["behavior"] = json!("NON_BLOCKING");
     }
@@ -1113,18 +1120,17 @@ pub fn parse_tool_cancellation(msg: &Value) -> Vec<String> {
 /// `"scheduling": "SILENT"`: the model already said what it had to (blocking
 /// or not, it is not to speak about it again) — except when the call was
 /// refused (`"error"`, e.g. a wrong weekday): then `"WHEN_IDLE"`, so it calls
-/// again.
+/// again. The scheduling is a field of the function response itself, beside
+/// `response` (inside it the API ignores it and the model speaks anyway).
 pub fn tool_response(id: &str, name: &str, response: Value) -> Value {
-    let mut response = response;
-    if name == PROPOSE {
-        let silent = answer_is_silent(name, &response);
-        if let Some(o) = response.as_object_mut() {
-            o.insert("scheduling".into(), json!(if silent { "SILENT" } else { "WHEN_IDLE" }));
-        }
+    let scheduling = (name == PROPOSE).then(|| if answer_is_silent(name, &response) { "SILENT" } else { "WHEN_IDLE" });
+    let mut item = json!({ "id": id, "name": name, "response": response });
+    if let Some(s) = scheduling {
+        item["scheduling"] = json!(s);
     }
     json!({
         "toolResponse": {
-            "functionResponses": [{ "id": id, "name": name, "response": response }]
+            "functionResponses": [item]
         }
     })
 }
@@ -4505,23 +4511,42 @@ mod tests {
             json!({"toolResponse": {"functionResponses": [{"id": "fc-1", "name": "check_availability", "response": {"free": true}}]}})
         );
         // propose_appointment's answer is silent (the model already said it).
+        // The scheduling is beside the response (inside it the API ignores it).
         let silent = tool_response("fc-2", PROPOSE, json!({"status": "pending_owner_confirmation"}));
         assert_eq!(
             silent,
             json!({"toolResponse": {"functionResponses": [{"id": "fc-2", "name": "propose_appointment",
-                "response": {"status": "pending_owner_confirmation", "scheduling": "SILENT"}}]}})
+                "response": {"status": "pending_owner_confirmation"}, "scheduling": "SILENT"}]}})
         );
+        assert!(r["toolResponse"]["functionResponses"][0].get("scheduling").is_none());
         assert!(r["toolResponse"]["functionResponses"][0]["response"].get("scheduling").is_none());
         // A refused call (wrong weekday): the model gets to call again.
         let speak = tool_response("fc-3", PROPOSE, json!({"error": "weekday_mismatch", "date_is": "Wed"}));
-        assert_eq!(speak["toolResponse"]["functionResponses"][0]["response"]["scheduling"], "WHEN_IDLE");
+        assert_eq!(speak["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
+        assert!(speak["toolResponse"]["functionResponses"][0]["response"].get("scheduling").is_none());
         // NON_BLOCKING only on propose_appointment, and only when asked for.
-        let nb = tool_declarations(true);
+        let nb = tool_declarations(true, false);
         assert_eq!(nb[0]["functionDeclarations"][1]["behavior"], "NON_BLOCKING");
         assert!(nb[0]["functionDeclarations"][0].get("behavior").is_none());
         assert!(!is_blocking(PROPOSE, true) && is_blocking(PROPOSE, false) && is_blocking(CHECK, true));
-        let decl = tool_declarations(false);
+        let decl = tool_declarations(false, false);
         assert!(!decl.to_string().contains("behavior"));
+        // gemini-4-live / gemini-3.8-live: the blocking ones say so.
+        let x = tool_declarations(false, true);
+        assert_eq!(x[0]["functionDeclarations"][0]["behavior"], "BLOCKING");
+        assert_eq!(x[0]["functionDeclarations"][1]["behavior"], "BLOCKING");
+        let x_nb = tool_declarations(true, true);
+        assert_eq!(x_nb[0]["functionDeclarations"][0]["behavior"], "BLOCKING");
+        assert_eq!(x_nb[0]["functionDeclarations"][1]["behavior"], "NON_BLOCKING");
+        // Otherwise the same declarations.
+        let strip = |mut d: Value| {
+            for f in d[0]["functionDeclarations"].as_array_mut().unwrap() {
+                f.as_object_mut().unwrap().remove("behavior");
+            }
+            d
+        };
+        assert_eq!(strip(x), decl);
+        assert_eq!(strip(x_nb), decl);
         let names: Vec<&str> = decl[0]["functionDeclarations"]
             .as_array()
             .unwrap()
@@ -4559,8 +4584,8 @@ mod tests {
         }
         // The refusal makes the model speak (call again), never silently.
         let r = tool_response("p", PROPOSE, e);
-        assert_eq!(r["toolResponse"]["functionResponses"][0]["response"]["scheduling"], "WHEN_IDLE");
-        let decl = tool_declarations(true);
+        assert_eq!(r["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
+        let decl = tool_declarations(true, false);
         for f in decl[0]["functionDeclarations"].as_array().unwrap() {
             assert!(f["parameters"]["properties"].get("weekday").is_some(), "{f}");
         }
@@ -5953,7 +5978,7 @@ mod tests {
         assert!(ask.contains("confirmed_by_caller = true") && ask.contains("never guess") && ask.contains("say nothing more about it"), "{ask}");
         assert_eq!(s.book.outcome(), None);
         assert!(!answer_is_silent(PROPOSE, &r));
-        assert_eq!(tool_response("r", PROPOSE, r)["toolResponse"]["functionResponses"][0]["response"]["scheduling"], "WHEN_IDLE");
+        assert_eq!(tool_response("r", PROPOSE, r)["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
         // After the caller's yes: kept as usual.
         assert_eq!(s.run_tool(&call(Some(true))).await["status"], "pending_owner_confirmation");
         assert_eq!(s.book.outcome().unwrap().start, stamp(start));
@@ -5961,7 +5986,7 @@ mod tests {
         let s2 = session(Mode::Confirm);
         assert_eq!(s2.run_tool(&call(Some(false))).await["error"], "confirm_first");
         // Declared, and required, on propose_appointment.
-        let decl = tool_declarations(true);
+        let decl = tool_declarations(true, false);
         let params = &decl[0]["functionDeclarations"][1]["parameters"];
         assert_eq!(params["properties"]["confirmed_by_caller"]["type"], "BOOLEAN");
         assert!(params["required"].as_array().unwrap().contains(&json!("confirmed_by_caller")));
@@ -6304,12 +6329,12 @@ mod tests {
         assert_eq!(s.run_tool(&check).await["error"], "period_mismatch");
         let r = s.run_tool(&propose_args("p", json!({"start": later(2, 8), "period": "evening", "title": "晚餐"}), 0)).await;
         assert_eq!(r["error"], "period_mismatch");
-        assert_eq!(tool_response("p", PROPOSE, r)["toolResponse"]["functionResponses"][0]["response"]["scheduling"], "WHEN_IDLE");
+        assert_eq!(tool_response("p", PROPOSE, r)["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
         assert_eq!(s.book.outcome(), None);
         let ok = s.run_tool(&propose_args("p", json!({"start": later(2, 20), "period": "evening", "title": "晚餐"}), 0)).await;
         assert_eq!(ok["status"], "pending_owner_confirmation");
         // Offered on both functions; "replaces_previous" on propose_appointment.
-        let decl = tool_declarations(true);
+        let decl = tool_declarations(true, false);
         for f in decl[0]["functionDeclarations"].as_array().unwrap() {
             assert!(f["parameters"]["properties"].get("period").is_some(), "{f}");
         }

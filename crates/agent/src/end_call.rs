@@ -67,8 +67,10 @@ pub const COLD_GAP_FORCE: Duration = Duration::from_secs(4);
 pub const REASONS: &[&str] = &["matter_done", "caller_finishing", "other"];
 
 /// The function declaration. `non_blocking`: the model goes on speaking while
-/// it is answered (its closing line is not held up).
-pub fn declaration(non_blocking: bool) -> Value {
+/// it is answered (its closing line is not held up). `explicit_blocking`: a
+/// blocking one says `"behavior": "BLOCKING"` (models whose default is
+/// `NON_BLOCKING`, [`crate::gemini_live::LiveFamily::explicit_blocking`]).
+pub fn declaration(non_blocking: bool, explicit_blocking: bool) -> Value {
     let mut d = json!({
         "name": NAME,
         "description": EN_END_CALL_DECLARATION_1.get(),
@@ -85,13 +87,15 @@ pub fn declaration(non_blocking: bool) -> Value {
     });
     if non_blocking {
         d["behavior"] = json!("NON_BLOCKING");
+    } else if explicit_blocking {
+        d["behavior"] = json!("BLOCKING");
     }
     d
 }
 
 /// Adds end_call to the setup's functions: after the ones already there (the
 /// appointments'), or as the only one.
-pub fn add_to_setup(setup: &mut Value, non_blocking: bool) {
+pub fn add_to_setup(setup: &mut Value, non_blocking: bool, explicit_blocking: bool) {
     let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) else {
         return;
     };
@@ -100,7 +104,7 @@ pub fn add_to_setup(setup: &mut Value, non_blocking: bool) {
         *tools = json!([]);
     }
     let list = tools.as_array_mut().expect("tools is an array");
-    let decl = declaration(non_blocking);
+    let decl = declaration(non_blocking, explicit_blocking);
     if let Some(fns) = list
         .iter_mut()
         .find_map(|t| t.get_mut("functionDeclarations").and_then(Value::as_array_mut))
@@ -176,20 +180,24 @@ pub fn judge(c: &Check) -> Result<(), Refusal> {
 }
 
 /// The answer to one end_call. Accepted: silent (the model has said its line).
-/// Refused: spoken when idle, so the model carries on.
+/// Refused: spoken when idle, so the model carries on. The scheduling is a
+/// field of the function response itself, beside `response` (inside it the
+/// API ignores it and the model speaks anyway).
 pub fn response(id: &str, verdict: Result<(), Refusal>) -> Value {
-    let response = match verdict {
-        Ok(()) => json!({ "status": "ending", "scheduling": "SILENT" }),
-        Err(r) => json!({
-            "status": "not_ended",
-            "reason": r.as_str(),
-            "next": r.next(),
-            "scheduling": "WHEN_IDLE"
-        }),
+    let (response, scheduling) = match verdict {
+        Ok(()) => (json!({ "status": "ending" }), "SILENT"),
+        Err(r) => (
+            json!({
+                "status": "not_ended",
+                "reason": r.as_str(),
+                "next": r.next()
+            }),
+            "WHEN_IDLE",
+        ),
     };
     json!({
         "toolResponse": {
-            "functionResponses": [{ "id": id, "name": NAME, "response": response }]
+            "functionResponses": [{ "id": id, "name": NAME, "response": response, "scheduling": scheduling }]
         }
     })
 }
@@ -457,31 +465,39 @@ mod tests {
 
     #[test]
     fn the_declaration_is_one_function_with_a_reason() {
-        let d = declaration(false);
+        let d = declaration(false, false);
         assert_eq!(d["name"], NAME);
         assert_eq!(d["parameters"]["type"], "OBJECT");
         assert_eq!(d["parameters"]["properties"]["reason"]["type"], "STRING");
         assert_eq!(d["parameters"]["required"], json!(["reason"]));
         assert!(d.get("behavior").is_none());
-        assert_eq!(declaration(true)["behavior"], "NON_BLOCKING");
+        assert_eq!(declaration(true, false)["behavior"], "NON_BLOCKING");
+        // gemini-4-live / gemini-3.8-live: blocking is written out; NON_BLOCKING stays.
+        assert_eq!(declaration(false, true)["behavior"], "BLOCKING");
+        assert_eq!(declaration(true, true)["behavior"], "NON_BLOCKING");
         // Only the keys a Live function declaration takes.
-        let nb = declaration(true);
-        let keys: Vec<&str> = nb.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(keys.len(), 4, "{keys:?}");
-        for k in keys {
-            assert!(["name", "description", "parameters", "behavior"].contains(&k), "{k}");
+        for nb in [declaration(true, false), declaration(false, true)] {
+            let keys: Vec<&str> = nb.as_object().unwrap().keys().map(String::as_str).collect();
+            assert_eq!(keys.len(), 4, "{keys:?}");
+            for k in keys {
+                assert!(["name", "description", "parameters", "behavior"].contains(&k), "{k}");
+            }
         }
     }
 
     #[test]
     fn added_after_the_appointments_or_alone() {
         let mut plain = json!({"setup": {"model": "m"}});
-        add_to_setup(&mut plain, true);
+        add_to_setup(&mut plain, true, false);
         assert_eq!(plain.pointer("/setup/tools/0/functionDeclarations/0/name"), Some(&json!(NAME)));
         assert_eq!(plain.pointer("/setup/tools/0/functionDeclarations/0/behavior"), Some(&json!("NON_BLOCKING")));
-        let mut appt = json!({"setup": {"tools": crate::appointments::tool_declarations(false)}});
-        add_to_setup(&mut appt, false);
-        add_to_setup(&mut appt, false);
+        let mut explicit = json!({"setup": {"tools": crate::appointments::tool_declarations(false, true)}});
+        add_to_setup(&mut explicit, false, true);
+        assert_eq!(explicit.pointer("/setup/tools/0/functionDeclarations/2/name"), Some(&json!(NAME)));
+        assert_eq!(explicit.pointer("/setup/tools/0/functionDeclarations/2/behavior"), Some(&json!("BLOCKING")));
+        let mut appt = json!({"setup": {"tools": crate::appointments::tool_declarations(false, false)}});
+        add_to_setup(&mut appt, false, false);
+        add_to_setup(&mut appt, false, false);
         let names: Vec<&str> = appt
             .pointer("/setup/tools/0/functionDeclarations")
             .and_then(Value::as_array)
@@ -620,13 +636,17 @@ mod tests {
         assert_eq!(r["id"], "fc-1");
         assert_eq!(r["name"], NAME);
         assert_eq!(r["response"]["status"], "ending");
-        assert_eq!(r["response"]["scheduling"], "SILENT");
+        // The scheduling is beside the response (inside it the API ignores it).
+        assert_eq!(r["scheduling"], "SILENT");
+        assert!(r["response"].get("scheduling").is_none());
         for refusal in [Refusal::Stalling, Refusal::TooEarly, Refusal::UnansweredQuestion] {
             let no = response("fc-2", Err(refusal));
-            let r = &no["toolResponse"]["functionResponses"][0]["response"];
+            let item = &no["toolResponse"]["functionResponses"][0];
+            assert_eq!(item["scheduling"], "WHEN_IDLE");
+            let r = &item["response"];
             assert_eq!(r["status"], "not_ended");
             assert_eq!(r["reason"], refusal.as_str());
-            assert_eq!(r["scheduling"], "WHEN_IDLE");
+            assert!(r.get("scheduling").is_none());
             assert!(r["next"].as_str().is_some_and(|n| !n.is_empty()));
         }
     }

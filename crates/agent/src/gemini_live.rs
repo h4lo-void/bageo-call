@@ -2266,19 +2266,120 @@ pub fn expects_carrier_intl_prompt(
 /// international-call warning?
 pub type IntlPromptCheck = Box<dyn Fn() -> bool + Send + Sync>;
 
+pub const LIVE4_MODEL: &str = "gemini-4-live";
+pub const LIVE38_MODEL: &str = "gemini-3.8-live";
+pub const LIVE38_THINKING_MODEL: &str = "gemini-3.8-live-extended-thinking";
+
+/// The Live models Bageo knows by name; any other name is `Other`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveFamily {
+    Live4,
+    Live38,
+    Live38Thinking,
+    Other,
+}
+
+/// Which Live model a model setting names: spaces, a `models/` prefix and case
+/// do not count; only the three full names above are known. Empty = the
+/// default model.
+pub fn live_family(model: &str) -> LiveFamily {
+    let m = model.trim().to_ascii_lowercase();
+    let m = m.strip_prefix("models/").unwrap_or(&m).trim();
+    match if m.is_empty() { DEFAULT_MODEL } else { m } {
+        LIVE4_MODEL => LiveFamily::Live4,
+        LIVE38_MODEL => LiveFamily::Live38,
+        LIVE38_THINKING_MODEL => LiveFamily::Live38Thinking,
+        _ => LiveFamily::Other,
+    }
+}
+
+impl LiveFamily {
+    /// The functions whose answer the model waits for say `"behavior": "BLOCKING"`
+    /// (both models list `NON_BLOCKING` as their default). The thinking model takes
+    /// `NON_BLOCKING` only, and other models are left as they were.
+    pub fn explicit_blocking(self) -> bool {
+        matches!(self, LiveFamily::Live4 | LiveFamily::Live38)
+    }
+
+    /// Its slot in the per-model refusal flags.
+    fn idx(self) -> usize {
+        match self {
+            LiveFamily::Live4 => 0,
+            LiveFamily::Live38 => 1,
+            LiveFamily::Live38Thinking => 2,
+            LiveFamily::Other => 3,
+        }
+    }
+}
+
 /// `generationConfig.thinkingConfig.thinkingLevel` for Live models that refuse a
 /// setup without it (`gemini-3.8-live-extended-thinking`: "Thinking level must be
-/// specified for this model"); `gemini-3.8-live` refuses the field, and the
-/// thinking model refuses `minimal`.
+/// specified for this model"; it refuses `minimal`). `gemini-3.8-live` refuses
+/// the field; `gemini-4-live` never gets it, whatever level is stored: it runs
+/// in its fast mode on calls. Other models: those named "thinking" get it.
 pub fn live_thinking_level(model: &str, level: &str) -> Option<&'static str> {
-    if !model.to_ascii_lowercase().contains("thinking") {
-        return None;
+    match live_family(model) {
+        LiveFamily::Live4 | LiveFamily::Live38 => return None,
+        LiveFamily::Live38Thinking => {}
+        LiveFamily::Other => {
+            if !model.to_ascii_lowercase().contains("thinking") {
+                return None;
+            }
+        }
     }
     Some(match level.trim().to_ascii_lowercase().as_str() {
         "medium" => "medium",
         "high" => "high",
         _ => "low",
     })
+}
+
+/// While `gemini-3.8-live` is still served, a call that fails on `gemini-4-live`
+/// goes on with it ([`per_call_fallback_model`]).
+const LIVE38_FALLBACK_ON: bool = true;
+
+/// The error says the model does not exist or is not served for Live (seen as
+/// a close before setup: "models/… is not found for API version v1beta, or is
+/// not supported for bidiGenerateContent"). A key, quota or network error never is.
+pub fn model_gone(why: &str) -> bool {
+    let w = why.to_ascii_lowercase();
+    w.contains("is not found for api version") || w.contains("not supported for bidigeneratecontent")
+}
+
+/// The model the same call tries again on after a failed session (None: the
+/// configured one, as before). Only that call: the setting is not changed.
+pub fn per_call_fallback_model(configured: &str, why: &str) -> Option<&'static str> {
+    match live_family(configured) {
+        LiveFamily::Live4 => LIVE38_FALLBACK_ON.then_some(LIVE38_MODEL),
+        LiveFamily::Live38 => model_gone(why).then_some(LIVE4_MODEL),
+        LiveFamily::Live38Thinking => Some(if model_gone(why) { LIVE4_MODEL } else { LIVE38_MODEL }),
+        LiveFamily::Other => None,
+    }
+}
+
+/// What a per-call fallback is logged as (never the error's own text).
+pub fn per_call_fallback_kind(why: &str, no_audio: bool) -> &'static str {
+    if model_gone(why) {
+        "model_gone"
+    } else if crate::voice_preview::ai_fail_kind(why) == crate::voice_preview::AiFailKind::Quota {
+        "quota"
+    } else if no_audio {
+        "no_audio"
+    } else {
+        "setup"
+    }
+}
+
+static LIVE_MODEL_EFFECTIVE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn note_live_model_effective(model_path: &str) {
+    let m = model_path.trim().trim_start_matches("models/").to_string();
+    *LIVE_MODEL_EFFECTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
+}
+
+/// The model of the last call session that got its setupComplete.
+pub fn live_model_effective() -> Option<String> {
+    LIVE_MODEL_EFFECTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Output transcript carrying the model's own instructions instead of what it
@@ -3411,7 +3512,8 @@ pub struct StallCfg {
     pub system_prompt: String,
     /// Model of the rotated stall session (setting `gemini_stall_model`; empty =
     /// the call's model). E.g. normal calls on the extended-thinking
-    /// model, sales / scam calls go on with `gemini-3.8-live`.
+    /// model, sales / scam calls go on with `gemini-3.8-live`; with
+    /// `gemini-4-live` it is normally left empty.
     pub model: String,
     /// Talk cap once engaged (setting `persona_stall_max_min`), replacing the
     /// normal-call cap.
@@ -3445,7 +3547,8 @@ fn setup_with_system_prompt(setup: &Value, prompt: &str) -> Value {
 }
 
 /// The rotated stall session's setup: its prompt and, when set, its own model
-/// (thinkingConfig follows that model — `gemini-3.8-live` refuses it).
+/// (thinkingConfig follows that model, [`live_thinking_level`]: only the
+/// extended-thinking model takes it).
 fn stall_session_setup(setup: &Value, prompt: &str, model: &str, thinking_level: &str) -> Value {
     let mut s = if prompt.trim().is_empty() {
         setup.clone()
@@ -3453,7 +3556,7 @@ fn stall_session_setup(setup: &Value, prompt: &str, model: &str, thinking_level:
         setup_with_system_prompt(setup, prompt)
     };
     // The stalling session takes no appointments.
-    with_appointment_tools(&mut s, false, false);
+    with_appointment_tools(&mut s, false, false, false);
     if let Some(window) = s.pointer_mut("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs") {
         *window = json!(STALL_SERVER_VAD_SILENCE_MS);
     }
@@ -3485,11 +3588,12 @@ const STALL_PROMPT_SWITCH_FORCE_SECS: u64 = 8;
 
 /// A normal call with appointments on declares their two functions
 /// ([`crate::appointments::tool_declarations`]); every other session has none.
-/// `non_blocking`: propose_appointment as `NON_BLOCKING`.
-fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool) {
+/// `non_blocking`: propose_appointment as `NON_BLOCKING`; `explicit_blocking`:
+/// the blocking ones say so ([`LiveFamily::explicit_blocking`]).
+fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, explicit_blocking: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
         if on {
-            s.insert("tools".into(), crate::appointments::tool_declarations(non_blocking));
+            s.insert("tools".into(), crate::appointments::tool_declarations(non_blocking, explicit_blocking));
         } else {
             s.remove("tools");
         }
@@ -3498,27 +3602,38 @@ fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool) {
 
 /// An errand call declares `ask_owner` ([`crate::errands::tool_declarations`];
 /// blocking: the AI settles nothing while the owner is asked).
-fn with_errand_tools(setup: &mut Value) {
+fn with_errand_tools(setup: &mut Value, explicit_blocking: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
-        s.insert("tools".into(), crate::errands::tool_declarations());
+        s.insert("tools".into(), crate::errands::tool_declarations(explicit_blocking));
     }
 }
 
-/// Set once a setup with a `NON_BLOCKING` function was refused for that reason:
-/// later calls declare propose_appointment blocking (its answer stays silent).
-static NON_BLOCKING_REFUSED: AtomicBool = AtomicBool::new(false);
+/// Set (per model, [`LiveFamily`]) once a setup with a `NON_BLOCKING` function
+/// was refused for that reason: later calls on that model declare
+/// propose_appointment blocking (its answer stays silent).
+static NON_BLOCKING_REFUSED: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
 
-/// Set once a setup declaring end_call was refused for its function
-/// declaration: later calls go without it (the closing words still end them).
-static END_CALL_REFUSED: AtomicBool = AtomicBool::new(false);
+/// Set (per model) once a setup declaring end_call was refused for its function
+/// declaration: later calls on that model go without it (the closing words
+/// still end them).
+static END_CALL_REFUSED: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
 
 /// The setup failure names the function declaration (not a network hiccup):
-/// stop asking for `NON_BLOCKING` until the agent restarts.
+/// stop asking for `NON_BLOCKING` until the agent restarts. Asked only once
+/// [`model_gone`] has said no.
 fn non_blocking_refused(why: &str) -> bool {
     let w = why.to_ascii_lowercase();
     ["behavior", "non_blocking", "function_declarations", "functiondeclarations", "invalid argument", "invalid json", "unknown name"]
         .iter()
         .any(|k| w.contains(k))
+}
+
+/// A setup refused for a function declaration sets that model's flag only
+/// ([`NON_BLOCKING_REFUSED`], [`END_CALL_REFUSED`]); a gone model sets none.
+fn note_declaration_refused(flags: &[AtomicBool; 4], fam: LiveFamily, why: &str) {
+    if !model_gone(why) && non_blocking_refused(why) {
+        flags[fam.idx()].store(true, Ordering::Relaxed);
+    }
 }
 
 /// What the session rotation state becomes when stalling is released (`Release`):
@@ -3527,6 +3642,7 @@ fn non_blocking_refused(why: &str) -> bool {
 ///   tools when `appt` is `Some`, and ask for a rotation back;
 /// - still on the normal session (`!live_is_stall`): clear any pending stall
 ///   `rotate_setup` and `rotate_due` so no stale rotation fires.
+#[allow(clippy::too_many_arguments)]
 fn release_rotation(
     live_is_stall: bool,
     setup: &Value,
@@ -3535,12 +3651,13 @@ fn release_rotation(
     now: chrono::DateTime<chrono::Local>,
     appt_block_sent: bool,
     non_blocking: bool,
+    explicit_blocking: bool,
 ) -> (Option<Value>, bool) {
     if !live_is_stall {
         return (None, false);
     }
     let mut s = setup_with_system_prompt(setup, &call_system_prompt(base_prompt, appt, now, appt_block_sent));
-    with_appointment_tools(&mut s, appt.is_some(), non_blocking);
+    with_appointment_tools(&mut s, appt.is_some(), non_blocking, explicit_blocking);
     (Some(s), true)
 }
 
@@ -6936,7 +7053,9 @@ pub async fn run_session(
     };
     // An answered persona call: the AI may end it itself (end_call) and is told
     // how to pick up and close; never an errand or a call-back.
-    let end_call_on = persona && outbound == Outbound::Incoming && !END_CALL_REFUSED.load(Ordering::Relaxed);
+    let fam = live_family(model);
+    let explicit_blocking = fam.explicit_blocking();
+    let end_call_on = persona && outbound == Outbound::Incoming && !END_CALL_REFUSED[fam.idx()].load(Ordering::Relaxed);
     let base_prompt = if end_call_on {
         format!("{base_prompt}{}", crate::prompts::pack(prompt_lang).end_call_note)
     } else {
@@ -6985,12 +7104,12 @@ pub async fn run_session(
                 gc.insert("thinkingConfig".into(), json!({ "thinkingLevel": level }));
             }
         }
-        with_appointment_tools(&mut setup, appt.is_some(), non_blocking);
+        with_appointment_tools(&mut setup, appt.is_some(), non_blocking, explicit_blocking);
         if end_call {
-            crate::end_call::add_to_setup(&mut setup, non_blocking);
+            crate::end_call::add_to_setup(&mut setup, non_blocking, explicit_blocking);
         }
         if errand.is_some() {
-            with_errand_tools(&mut setup);
+            with_errand_tools(&mut setup, explicit_blocking);
         }
         setup
     };
@@ -6998,7 +7117,7 @@ pub async fn run_session(
     // that before; a setup that fails with it is sent once more without it.
     // end_call too goes NON_BLOCKING (its closing line is not held up), and
     // without end_call when a setup with it is refused.
-    let mut non_blocking = (appt.is_some() || end_call_on) && !NON_BLOCKING_REFUSED.load(Ordering::Relaxed);
+    let mut non_blocking = (appt.is_some() || end_call_on) && !NON_BLOCKING_REFUSED[fam.idx()].load(Ordering::Relaxed);
     let mut end_call_tool = end_call_on;
     let mut debug_raw_left = debug_raw_budget();
     let (mut sink, mut stream, setup, mut conn_opened_at, setup_ok) = 'connect: loop {
@@ -7054,6 +7173,7 @@ pub async fn run_session(
                     if let Some(t) = text_from_ws(msg) {
                         if t.contains("setupComplete") || t.contains("setup_complete") {
                             setup_ok = true;
+                            note_live_model_effective(&model_path);
                             info!("Gemini Live setupComplete serial={serial}");
                             break;
                         }
@@ -7085,12 +7205,15 @@ pub async fn run_session(
             }
         }
         if let Some(why) = failed {
+            // The model itself is not there: no function declaration is to blame, and
+            // the caller may try the call on another model (per_call_fallback_model).
+            if model_gone(&why) {
+                bail!("gemini model unavailable: {why}");
+            }
             if non_blocking {
                 // Maybe the model / API does not take NON_BLOCKING: the old way once
                 // more (propose_appointment blocking, its answer still silent).
-                if non_blocking_refused(&why) {
-                    NON_BLOCKING_REFUSED.store(true, Ordering::Relaxed);
-                }
+                note_declaration_refused(&NON_BLOCKING_REFUSED, fam, &why);
                 warn!(
                     "Gemini Live setup with a NON_BLOCKING function failed serial={serial} ({why}) — sending it again without"
                 );
@@ -7099,9 +7222,7 @@ pub async fn run_session(
             }
             if end_call_tool {
                 // The API may not take end_call at all: once more without it.
-                if non_blocking_refused(&why) {
-                    END_CALL_REFUSED.store(true, Ordering::Relaxed);
-                }
+                note_declaration_refused(&END_CALL_REFUSED, fam, &why);
                 warn!(
                     "Gemini Live setup with end_call failed serial={serial} ({why}) — sending it again without"
                 );
@@ -7220,6 +7341,7 @@ pub async fn run_session(
                         if t.contains("setupComplete") || t.contains("setup_complete") {
                             if !setup_ready.load(Ordering::Relaxed) {
                                 setup_ready.store(true, Ordering::Relaxed);
+                                note_live_model_effective(&model_path);
                                 info!(
                                     "Gemini Live setupComplete (during warmhold) serial={serial}"
                                 );
@@ -8077,11 +8199,12 @@ pub async fn run_session(
                     chrono::Local::now(),
                     appt_block_sent,
                     non_blocking,
+                    explicit_blocking,
                 );
                 // The normal session's end_call comes back with it.
                 let next_setup = next_setup.map(|mut s| {
                     if end_call_tool {
-                        crate::end_call::add_to_setup(&mut s, non_blocking);
+                        crate::end_call::add_to_setup(&mut s, non_blocking, explicit_blocking);
                     }
                     s
                 });
@@ -15657,11 +15780,11 @@ mod tests {
         let appt = crate::appointments::ApptSession::for_call(&rt, "0912345678").unwrap();
 
         // Still on the normal session (!live_is_stall): cancel pending stall rotation, whether appt is off or on.
-        assert_eq!(release_rotation(false, &setup, "一般", None, now, false, false), (None, false));
-        assert_eq!(release_rotation(false, &setup, "一般", Some(&appt), now, false, true), (None, false));
+        assert_eq!(release_rotation(false, &setup, "一般", None, now, false, false, false), (None, false));
+        assert_eq!(release_rotation(false, &setup, "一般", Some(&appt), now, false, true, false), (None, false));
 
         // Already on the stall session (live_is_stall) without appointments: ALWAYS Some(...) to revert model/prompt, no tools.
-        let (back_plain, need_rotate) = release_rotation(true, &setup, "一般", None, now, false, false);
+        let (back_plain, need_rotate) = release_rotation(true, &setup, "一般", None, now, false, false, false);
         assert!(need_rotate);
         let back_plain = back_plain.expect("must rotate back even with appt=None");
         assert_eq!(back_plain.pointer("/setup/model"), Some(&json!(format!("models/{think}"))));
@@ -15670,7 +15793,7 @@ mod tests {
         assert!(back_plain.pointer("/setup/tools").is_none());
 
         // Already on the stall session (live_is_stall) with appointments: revert prompt/model AND re-enable appointment tools.
-        let (back_appt, need_rotate) = release_rotation(true, &setup, "一般", Some(&appt), now, false, true);
+        let (back_appt, need_rotate) = release_rotation(true, &setup, "一般", Some(&appt), now, false, true, false);
         assert!(need_rotate);
         let back_appt = back_appt.expect("must rotate back with appt=Some");
         assert_eq!(back_appt.pointer("/setup/model"), Some(&json!(format!("models/{think}"))));
@@ -15678,12 +15801,23 @@ mod tests {
         assert_eq!(back_appt.pointer("/setup/tools/0/functionDeclarations/1/behavior"), Some(&json!("NON_BLOCKING")));
 
         // Blocking fallback and full appointment note when appt_block_sent was true.
-        let (back_blocking, need_rotate) = release_rotation(true, &setup, "一般", Some(&appt), now, true, false);
+        let (back_blocking, need_rotate) = release_rotation(true, &setup, "一般", Some(&appt), now, true, false, false);
         assert!(need_rotate);
         let back_blocking = back_blocking.unwrap();
         assert!(setup_system_prompt(&back_blocking).starts_with("一般\n\n[Appointments"));
         assert!(!back_blocking.to_string().contains("NON_BLOCKING"));
+        assert!(!back_blocking.to_string().contains("behavior"));
         assert!(back_blocking.pointer("/setup/tools/0/functionDeclarations/0/name").is_some());
+
+        // gemini-4-live / gemini-3.8-live: the tools come back saying BLOCKING where they wait.
+        let (back_explicit, _) = release_rotation(true, &setup, "一般", Some(&appt), now, true, false, true);
+        let back_explicit = back_explicit.unwrap();
+        assert_eq!(back_explicit.pointer("/setup/tools/0/functionDeclarations/0/behavior"), Some(&json!("BLOCKING")));
+        assert_eq!(back_explicit.pointer("/setup/tools/0/functionDeclarations/1/behavior"), Some(&json!("BLOCKING")));
+        let (back_explicit_nb, _) = release_rotation(true, &setup, "一般", Some(&appt), now, false, true, true);
+        let back_explicit_nb = back_explicit_nb.unwrap();
+        assert_eq!(back_explicit_nb.pointer("/setup/tools/0/functionDeclarations/0/behavior"), Some(&json!("BLOCKING")));
+        assert_eq!(back_explicit_nb.pointer("/setup/tools/0/functionDeclarations/1/behavior"), Some(&json!("NON_BLOCKING")));
     }
 
     #[test]
@@ -16533,6 +16667,194 @@ mod tests {
         assert_eq!(live_thinking_level(m, "minimal"), Some("low"));
         assert_eq!(live_thinking_level(m, ""), Some("low"));
         assert_eq!(live_thinking_level(&format!("models/{m}"), "high"), Some("high"));
+        // gemini-4-live runs in its fast mode whatever level is stored.
+        for level in ["low", "medium", "high", "minimal", "", " HIGH "] {
+            for model in ["gemini-4-live", "models/gemini-4-live", " Gemini-4-Live "] {
+                assert_eq!(live_thinking_level(model, level), None, "{model:?} {level:?}");
+            }
+        }
+        // A model Bageo does not know by name: named "thinking", it gets one.
+        assert_eq!(live_thinking_level("some-live-thinking-preview", "medium"), Some("medium"));
+    }
+
+    #[test]
+    fn live_models_are_told_apart_by_their_full_name() {
+        for m in ["gemini-4-live", "models/gemini-4-live", " Gemini-4-Live ", "MODELS/gemini-4-live"] {
+            assert_eq!(live_family(m), LiveFamily::Live4, "{m:?}");
+        }
+        assert_eq!(live_family("gemini-3.8-live"), LiveFamily::Live38);
+        assert_eq!(live_family("models/gemini-3.8-live"), LiveFamily::Live38);
+        assert_eq!(live_family("gemini-3.8-live-extended-thinking"), LiveFamily::Live38Thinking);
+        assert_eq!(live_family(" models/Gemini-3.8-Live-Extended-Thinking "), LiveFamily::Live38Thinking);
+        for m in ["gemini-2.5-flash-native-audio-preview-12-2025", "gemini-4-live-x", "gemini-4", "live"] {
+            assert_eq!(live_family(m), LiveFamily::Other, "{m:?}");
+        }
+        // Empty = the default model.
+        assert_eq!(live_family(""), live_family(DEFAULT_MODEL));
+        assert_eq!(live_family("  "), live_family(DEFAULT_MODEL));
+        // BLOCKING is written for 4 and 3.8 only.
+        assert!(LiveFamily::Live4.explicit_blocking() && LiveFamily::Live38.explicit_blocking());
+        assert!(!LiveFamily::Live38Thinking.explicit_blocking() && !LiveFamily::Other.explicit_blocking());
+        let idx: std::collections::BTreeSet<usize> =
+            [LiveFamily::Live4, LiveFamily::Live38, LiveFamily::Live38Thinking, LiveFamily::Other].iter().map(|f| f.idx()).collect();
+        assert_eq!(idx.len(), 4);
+        assert!(idx.iter().all(|&i| i < NON_BLOCKING_REFUSED.len() && i < END_CALL_REFUSED.len()));
+    }
+
+    /// Close reasons as the setup loop words them (`gemini ws closed before setup: …`),
+    /// with the texts the Live API sent in a probe (2026-12).
+    const GONE_38: &str = "gemini ws closed before setup: Some(CloseFrame { code: Policy, reason: \"models/gemini-3.8-live is not found for API version v1beta, or is not supported for bidiGenerateContent. Call ModelServic\" })";
+    const GONE_4: &str = "gemini ws closed before setup: Some(CloseFrame { code: Policy, reason: \"models/gemini-4-live is not found for API version v1beta, or is not supported for bidiGenerateContent. Call ModelService.\" })";
+    const BAD_KEY_1007: &str = "gemini ws closed before setup: Some(CloseFrame { code: Invalid, reason: \"API key not valid. Please pass a valid API key.\" })";
+    const BAD_KEY_1008: &str = "gemini ws closed before setup: Some(CloseFrame { code: Policy, reason: \"API key not valid. Please pass a valid API key.\" })";
+    const QUOTA: &str = "gemini setup error: {\"code\":429,\"message\":\"Resource has been exhausted (e.g. check quota).\",\"status\":\"RESOURCE_EXHAUSTED\"}";
+
+    #[test]
+    fn a_model_that_is_gone_is_told_from_key_quota_and_network_errors() {
+        for why in [GONE_38, GONE_4, "gemini model unavailable: models/not-a-model is not found for API version v1beta"] {
+            assert!(model_gone(why), "{why}");
+        }
+        for why in [
+            BAD_KEY_1007,
+            BAD_KEY_1008,
+            QUOTA,
+            "gemini ws closed (none) before setup",
+            "gemini ws error during setup: Connection reset by peer",
+            "gemini live ws connect timeout after 12s",
+            "gemini ws closed before setup: Some(CloseFrame { code: Invalid, reason: \"Request contains an invalid argument.\" })",
+            "",
+        ] {
+            assert!(!model_gone(why), "{why}");
+        }
+        // A key error still reads as the key, never as a gone model or a refused function.
+        assert_eq!(crate::voice_preview::ai_fail_kind(BAD_KEY_1008), crate::voice_preview::AiFailKind::Key);
+        assert_eq!(crate::voice_preview::ai_fail_kind(GONE_4), crate::voice_preview::AiFailKind::Other);
+    }
+
+    #[test]
+    fn a_failed_call_goes_on_another_model_only_for_that_call() {
+        // 4 fails in any way: the call tries 3.8 (while it is served).
+        for why in [GONE_4, QUOTA, BAD_KEY_1008, "gemini ws closed (none) before setup", "no_audio"] {
+            assert_eq!(per_call_fallback_model("gemini-4-live", why), Some(LIVE38_MODEL), "{why}");
+            assert_eq!(per_call_fallback_model("models/gemini-4-live", why), Some(LIVE38_MODEL), "{why}");
+        }
+        // 3.8 gone: 4; any other 3.8 failure: the same model again (as before).
+        assert_eq!(per_call_fallback_model("gemini-3.8-live", GONE_38), Some(LIVE4_MODEL));
+        assert_eq!(per_call_fallback_model("gemini-3.8-live", QUOTA), None);
+        assert_eq!(per_call_fallback_model("gemini-3.8-live", "no_audio"), None);
+        // The thinking model: gone → 4, else 3.8 (it took the stall model before).
+        assert_eq!(per_call_fallback_model(LIVE38_THINKING_MODEL, GONE_38), Some(LIVE4_MODEL));
+        assert_eq!(per_call_fallback_model(LIVE38_THINKING_MODEL, "no_audio"), Some(LIVE38_MODEL));
+        // Another model: left to the old rule.
+        assert_eq!(per_call_fallback_model("gemini-2.5-flash-native-audio-preview-12-2025", GONE_4), None);
+        // Empty: the default model's rule.
+        assert_eq!(per_call_fallback_model("", GONE_38), per_call_fallback_model(DEFAULT_MODEL, GONE_38));
+        // Logged by kind only.
+        assert_eq!(per_call_fallback_kind(GONE_4, false), "model_gone");
+        assert_eq!(per_call_fallback_kind(GONE_4, true), "model_gone");
+        assert_eq!(per_call_fallback_kind(QUOTA, false), "quota");
+        assert_eq!(per_call_fallback_kind("goodbye", true), "no_audio");
+        assert_eq!(per_call_fallback_kind(BAD_KEY_1007, false), "setup");
+    }
+
+    /// Both models put audio and its transcript in one message, and send
+    /// messages of their own (`sessionResumptionUpdate`, `voiceActivity`) even
+    /// though the setup asks for neither: those are passed over.
+    #[test]
+    fn recorded_server_messages_of_both_models_are_read() {
+        let fixtures = [
+            ("gemini-4-live", include_str!("../tests/data/live/server_messages_live4.json"), "Yes, this is his phone."),
+            ("gemini-3.8-live", include_str!("../tests/data/live/server_messages_live38.json"), "Mr. Wang is unavailable right"),
+        ];
+        // Shapes of the other messages (synthetic values).
+        let extra = [
+            json!({"sessionResumptionUpdate": {"newHandle": "h-1", "resumable": true}}),
+            json!({"voiceActivity": {"voiceActivityType": "ACTIVITY_START"}}),
+            json!({"usageMetadata": {"totalTokenCount": 12}}),
+            json!({"serverContent": {"generationComplete": true}}),
+            json!({"serverContent": {"turnComplete": true}}),
+        ];
+        for (model, raw, said) in fixtures {
+            let f: Value = serde_json::from_str(raw).unwrap();
+            assert_eq!(f["model"], model);
+            let mut msgs = f["messages"].as_array().unwrap().clone();
+            assert!(msgs.len() >= 5, "{model}");
+            // Unknown messages in between and after.
+            msgs.insert(1, extra[0].clone());
+            msgs.insert(3, extra[1].clone());
+            msgs.extend(extra.iter().cloned());
+            let transcript = Arc::new(std::sync::Mutex::new(String::new()));
+            let buf = Some(transcript.clone());
+            let mut both = 0;
+            let mut played = 0u64;
+            let mut turn_end = false;
+            for v in &msgs {
+                let mut chunks = 0;
+                // At the model's own rate (a 2-byte part resampled to 8 kHz is empty).
+                let bytes = handle_server_msg(v, 24_000, &mut |pcm: Vec<u8>| {
+                    assert!(!pcm.is_empty());
+                    chunks += 1;
+                });
+                assert_eq!(server_msg_has_audio(v), bytes > 0, "{model}: {v}");
+                assert_eq!(model_audio_bytes(v) > 0, bytes > 0, "{model}");
+                assert_eq!(chunks > 0, bytes > 0);
+                played += bytes;
+                let text = output_transcription_text(v);
+                if bytes > 0 && text.is_some() {
+                    both += 1;
+                }
+                let (heard, said_now) = extract_transcription_snippets(v);
+                assert!(heard.is_empty());
+                assert_eq!(said_now.is_empty(), text.is_none(), "{model}");
+                append_transcriptions(v, &buf);
+                if v.pointer("/serverContent/turnComplete").and_then(Value::as_bool) == Some(true) {
+                    turn_end = true;
+                }
+            }
+            for v in &extra[..3] {
+                assert!(!server_msg_has_audio(v) && output_transcription_text(v).is_none());
+                assert_eq!(append_transcriptions(v, &buf), None);
+            }
+            assert!(both >= 1, "{model}: no message with audio and transcript together");
+            assert!(played > 0 && turn_end, "{model}");
+            let text = transcript.lock().unwrap().clone();
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines.len(), 2, "{model}: {text}");
+            assert!(lines.iter().all(|l| l.starts_with("接聽：")), "{text}");
+            let joined: String = lines.iter().map(|l| l.trim_start_matches("接聽：")).collect::<Vec<_>>().join("");
+            assert_eq!(joined.split_whitespace().collect::<Vec<_>>().join(" "), said, "{model}");
+        }
+    }
+
+    #[test]
+    fn the_effective_model_is_the_last_one_set_up() {
+        note_live_model_effective("models/gemini-4-live");
+        assert_eq!(live_model_effective().as_deref(), Some("gemini-4-live"));
+        note_live_model_effective("gemini-3.8-live");
+        assert_eq!(live_model_effective().as_deref(), Some("gemini-3.8-live"));
+    }
+
+    #[test]
+    fn a_refusal_on_one_model_leaves_the_other_models_alone() {
+        let flags: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
+        let set = |f: LiveFamily| flags[f.idx()].load(Ordering::Relaxed);
+        let refused = "gemini setup error: NON_BLOCKING is not supported for this model";
+        note_declaration_refused(&flags, LiveFamily::Live4, refused);
+        assert!(set(LiveFamily::Live4));
+        assert!(!set(LiveFamily::Live38) && !set(LiveFamily::Live38Thinking) && !set(LiveFamily::Other));
+        let flags: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
+        let set = |f: LiveFamily| flags[f.idx()].load(Ordering::Relaxed);
+        note_declaration_refused(&flags, LiveFamily::Live38, refused);
+        assert!(set(LiveFamily::Live38) && !set(LiveFamily::Live4));
+        // A gone model, a bad key or a dropped line sets nothing.
+        let flags: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
+        let gone_with_generic_words = format!("{GONE_4} invalid argument");
+        for why in [GONE_4, GONE_38, gone_with_generic_words.as_str(), BAD_KEY_1008, "gemini ws closed (none) before setup"] {
+            for fam in [LiveFamily::Live4, LiveFamily::Live38, LiveFamily::Live38Thinking, LiveFamily::Other] {
+                note_declaration_refused(&flags, fam, why);
+            }
+        }
+        assert!(flags.iter().all(|f| !f.load(Ordering::Relaxed)));
     }
 
     #[test]
@@ -16587,10 +16909,10 @@ mod tests {
             "systemInstruction": {"parts": [{"text": "一般"}]}
         }});
         let mut off = base.clone();
-        with_appointment_tools(&mut off, false, true);
+        with_appointment_tools(&mut off, false, true, true);
         assert_eq!(off, base);
         let mut on = base.clone();
-        with_appointment_tools(&mut on, true, false);
+        with_appointment_tools(&mut on, true, false, false);
         let names: Vec<&str> = on
             .pointer("/setup/tools/0/functionDeclarations")
             .and_then(|f| f.as_array())
@@ -16599,12 +16921,28 @@ mod tests {
             .filter_map(|f| f["name"].as_str())
             .collect();
         assert_eq!(names, vec!["check_availability", "propose_appointment"]);
-        // Blocking (the fallback): no "behavior" anywhere.
-        assert!(!on.to_string().contains("NON_BLOCKING"));
+        // Blocking (the fallback) on a model left as it was: no "behavior" anywhere.
+        assert!(!on.to_string().contains("behavior"));
         let mut nb = base.clone();
-        with_appointment_tools(&mut nb, true, true);
+        with_appointment_tools(&mut nb, true, true, false);
         assert_eq!(nb.pointer("/setup/tools/0/functionDeclarations/1/behavior"), Some(&json!("NON_BLOCKING")));
         assert!(nb.pointer("/setup/tools/0/functionDeclarations/0/behavior").is_none());
+        // gemini-4-live / gemini-3.8-live: the ones it waits for say BLOCKING.
+        let mut on_x = base.clone();
+        with_appointment_tools(&mut on_x, true, false, true);
+        assert_eq!(on_x.pointer("/setup/tools/0/functionDeclarations/0/behavior"), Some(&json!("BLOCKING")));
+        assert_eq!(on_x.pointer("/setup/tools/0/functionDeclarations/1/behavior"), Some(&json!("BLOCKING")));
+        let mut nb_x = base.clone();
+        with_appointment_tools(&mut nb_x, true, true, true);
+        assert_eq!(nb_x.pointer("/setup/tools/0/functionDeclarations/0/behavior"), Some(&json!("BLOCKING")));
+        assert_eq!(nb_x.pointer("/setup/tools/0/functionDeclarations/1/behavior"), Some(&json!("NON_BLOCKING")));
+        assert!(stall_session_setup(&nb_x, "拖延", "", "low").pointer("/setup/tools").is_none());
+        let mut errand = base.clone();
+        with_errand_tools(&mut errand, true);
+        assert_eq!(errand.pointer("/setup/tools/0/functionDeclarations/0/behavior"), Some(&json!("BLOCKING")));
+        let mut errand = base.clone();
+        with_errand_tools(&mut errand, false);
+        assert!(!errand.to_string().contains("behavior"));
         assert!(stall_session_setup(&nb, "拖延", "gemini-3.8-live", "low").pointer("/setup/tools").is_none());
         // The stalling session never has them, whichever way it is built…
         let s = stall_session_setup(&on, "拖延", "gemini-3.8-live", "low");
