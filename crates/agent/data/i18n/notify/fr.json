@@ -108,6 +108,7 @@
     "ap_declined": "Rendez-vous refusé",
     "ap_already": "Ce rendez-vous a déjà été traité",
     "ap_cal_link": "Ajoutez-le à votre agenda : {}",
+    "ap_others_pending": "De ce même appel, en attente de votre réponse : {}",
     "ap_sms_sent": "SMS envoyé au {}",
     "ap_sms_not_sent": "SMS non envoyé : {}",
     "ap_sms_old_app": "l'application du téléphone est trop ancienne pour envoyer des SMS",

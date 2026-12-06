@@ -108,6 +108,7 @@
     "ap_declined": "已婉拒預約",
     "ap_already": "這個預約已經處理過了",
     "ap_cal_link": "加入行事曆：{}",
+    "ap_others_pending": "同一通電話還在等你決定：{}",
     "ap_sms_sent": "已傳簡訊給 {}",
     "ap_sms_not_sent": "簡訊沒傳出：{}",
     "ap_sms_old_app": "手機 App 太舊，不支援傳簡訊",

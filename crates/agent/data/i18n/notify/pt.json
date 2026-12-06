@@ -108,6 +108,7 @@
     "ap_declined": "Compromisso recusado",
     "ap_already": "Este compromisso já foi resolvido",
     "ap_cal_link": "Adicione à agenda: {}",
+    "ap_others_pending": "Desta mesma ligação, ainda aguardando sua decisão: {}",
     "ap_sms_sent": "SMS enviado para {}",
     "ap_sms_not_sent": "SMS não enviado: {}",
     "ap_sms_old_app": "o app do telefone é antigo demais para enviar SMS",

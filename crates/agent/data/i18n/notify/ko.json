@@ -108,6 +108,7 @@
     "ap_declined": "예약을 거절했습니다",
     "ap_already": "이미 처리된 예약입니다",
     "ap_cal_link": "캘린더에 추가: {}",
+    "ap_others_pending": "같은 통화에서 아직 결정을 기다리는 약속: {}",
     "ap_sms_sent": "{} 번호로 문자를 보냈습니다",
     "ap_sms_not_sent": "문자를 보내지 못했습니다: {}",
     "ap_sms_old_app": "휴대폰 앱이 오래되어 문자를 보낼 수 없습니다",

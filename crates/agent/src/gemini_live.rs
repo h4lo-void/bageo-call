@@ -3736,11 +3736,19 @@ fn call_language_for(
         !matches!(l, Lang::Ext(_)) || crate::locales_store::stage(*l) >= crate::locales_store::Stage::Call
     });
     let follows = outbound != Outbound::Incoming || crate::prompts::has_caller_language_note(system_prompt);
-    crate::lang_lock::CallLanguage::new(opening.unwrap_or(prompt), prompt)
+    // The language of the caller's country the AI has no setting for (Hindi on a
+    // number from India, whose way of answering is English): a base one too.
+    let caller_other = plan
+        .caller_other_stt
+        .and_then(Lang::parse_any)
+        .filter(|l| !matches!(l, Lang::Ext(_)) || crate::locales_store::stage(*l) >= crate::locales_store::Stage::Call);
+    // A call opened the local way is held in that way's language from the start.
+    crate::lang_lock::CallLanguage::new(opening.or(local_lang).unwrap_or(prompt), prompt)
         .with_base(
             std::iter::once(plan.sim_lang.unwrap_or(prompt))
                 .chain(plan.base_langs.iter().copied())
-                .chain(local_lang),
+                .chain(local_lang)
+                .chain(caller_other),
             local.is_some() && local_lang.is_none(),
         )
         .following_others(follows)
@@ -7576,6 +7584,7 @@ pub async fn run_session(
     let mut audio_chunks_in: u64 = 0;
     // Reply latency per call (measurement only, see reply_latency.rs).
     let mut reply_clock = crate::reply_latency::ReplyClock::default();
+    let mut turn_audio = crate::reply_latency::TurnAudio::default();
     let mut local_eou_sent: u64 = 0;
 
     // Manual activity: activityStart on first sustained voice, activityEnd after short silence.
@@ -7827,6 +7836,9 @@ pub async fn run_session(
     // An errand's ask_owner calls whose answer has not come yet (still waited for
     // when the model dropped the call: the answer then goes as a note).
     let mut ask_waiting: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Reminders sent that the owner's answer is still owed (errands::still_asking_context).
+    let mut still_asking_reminders: u32 = 0;
+    let mut still_asking_at_eou: u64 = 0;
     let mut tool_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let mut tool_seq: u64 = 0;
     let mut live_gen: u32 = 0;
@@ -8417,6 +8429,7 @@ pub async fn run_session(
                         // turn is still streaming, muted, being cut or held back.
                         let keep_owed = std::mem::take(&mut stall_keep_after_turn) && stall_on && !wrap_up_sent;
                         model_generating = false;
+                        turn_audio.turn_over();
                         out_tx_turn.clear();
                         mute_model_audio = false;
                         play_head.set_generating(false);
@@ -9643,13 +9656,16 @@ pub async fn run_session(
                                             "Gemini Live toolCallCancellation serial={serial} id={id} — its answer will not be sent"
                                         );
                                         // An errand's question still waits for the owner:
-                                        // the AI is told so, and gets the answer as a note.
+                                        // the AI is told so, as context that asks for no
+                                        // reply (it said it is asking already; the other
+                                        // side's words get their own answer), and gets the
+                                        // answer as a note. The next reminder waits for
+                                        // them to speak again.
                                         if ask_waiting.contains(&id) {
-                                            model_turn_pending = true;
-                                            reply_clock.disarm();
+                                            still_asking_at_eou = local_eou_sent;
                                             if let Err(e) = send_text_before_deadline(
                                                 &mut sink,
-                                                crate::errands::still_asking_client_content(),
+                                                crate::errands::still_asking_context(),
                                                 tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                 "gemini errand still-asking note send",
                                             )
@@ -10402,6 +10418,7 @@ pub async fn run_session(
                                         e.turn_done();
                                     }
                                     model_generating = false;
+                                    turn_audio.turn_over();
                                     play_head.set_generating(false);
                                     mute_model_audio = false;
                                     repeat_guard.interrupted();
@@ -10474,6 +10491,9 @@ pub async fn run_session(
                                 } else {
                                     handle_server_msg(&v, phone_sr, &mut on_downlink)
                                 };
+                                // Reply latency: the first audio of the turn that is heard
+                                // (gemini-4-live's first part of a turn is one empty sample).
+                                let first_heard = turn_audio.first_heard(new_turn_audio, n);
                                 if n > 0 {
                                     // A reply is heard: the next farewell may be cut again.
                                     stall_turn_kept = false;
@@ -10484,7 +10504,7 @@ pub async fn run_session(
                                     // follows the decision. If the local turn is still open, Gemini's
                                     // server VAD ended it first: the caller stopped `silence_ms` ago
                                     // and the server's own window is the wait.
-                                    if new_turn_audio {
+                                    if first_heard {
                                         // No model audio before this one is the opening: never a reply.
                                         let measured = if first_downlink_at.is_none() {
                                             reply_clock.disarm();
@@ -10723,6 +10743,7 @@ pub async fn run_session(
                                         == Some(true);
                                 if turn_done {
                                     model_generating = false;
+                                    turn_audio.turn_over();
                                     play_head.set_generating(false);
                                     mute_model_audio = false;
                                     if let Some(e) = &errand {
@@ -10774,6 +10795,31 @@ pub async fn run_session(
                                     last_turn_complete_at = Some(tokio::time::Instant::now());
                                     turns_done += 1;
                                     chunks_at_turn_start = audio_chunks_out;
+                                    // An errand's question to the owner whose call the model
+                                    // dropped: after each of its turns it is reminded, as
+                                    // context, that the answer has not come (it must not
+                                    // claim the owner's yes).
+                                    // Once per turn of the other side's: they spoke since the last one.
+                                    if still_asking_reminders < crate::errands::STILL_ASKING_REMINDERS_MAX
+                                        && local_eou_sent > still_asking_at_eou
+                                        && crate::errands::owner_answer_owed(ask_waiting.iter(), &tool_open)
+                                    {
+                                        still_asking_reminders += 1;
+                                        still_asking_at_eou = local_eou_sent;
+                                        match send_text_before_deadline(
+                                            &mut sink,
+                                            crate::errands::still_asking_context(),
+                                            tokio::time::Instant::now() + API_SEND_TIMEOUT,
+                                            "gemini errand still-asking reminder send",
+                                        )
+                                        .await
+                                        {
+                                            Ok(()) => info!(
+                                                "Gemini Live errand still-asking reminder serial={serial} n={still_asking_reminders}"
+                                            ),
+                                            Err(e) => warn!("Gemini Live errand still-asking reminder failed serial={serial}: {e:#}"),
+                                        }
+                                    }
                                     let turn_ms = u64::from(pcm16_ms(downlink_pcm_bytes.saturating_sub(pcm_at_turn_start), phone_sr));
                                     pcm_at_turn_start = downlink_pcm_bytes;
                                     if cb_once {
@@ -19048,6 +19094,41 @@ mod call_language_tests {
         let de = "Guten Tag, ich habe ein Paket für Sie, sind Sie heute zu Hause?";
         assert_eq!(c.caller_turn(de), None);
         assert_eq!(c.caller_turn(de), Some(Spoken::Lang(Lang::De)));
+    }
+
+    /// A local number on an Indian SIM, a Traditional Chinese owner: the call
+    /// opens the way India answers (English) and is held in English from the
+    /// start, so the English opening is no drift toward the owner's Chinese;
+    /// Hindi, the country's language the AI has no setting for, is a base
+    /// language: one clear Hindi line takes the call there. The same for a
+    /// local number on an Egyptian SIM (Arabic).
+    #[test]
+    fn a_call_opened_the_local_way_is_held_in_that_language_and_the_countrys_other_language_is_a_base_one() {
+        crate::locales_store::testing::use_builtin();
+        let ext = |c: &str| Lang::Ext(crate::locale::Ext::from_code(c).unwrap());
+        let none = BTreeMap::new();
+        let plan = call_lang_plan("+911125550100", Some("in"), Lang::ZhTw, "886", &none);
+        assert_eq!(plan.opening, None);
+        assert_eq!(plan.local_hello.as_ref().map(|h| h.code.as_str()), Some("en"));
+        let mut c = call_language_for(&plan, plan.opening, Lang::ZhTw, true, Outbound::Incoming, &follow_note());
+        assert_eq!(c.lang(), Some(Lang::En));
+        assert!(c.base().contains(&Spoken::Lang(ext("hi"))), "{:?}", c.base());
+        assert_eq!(c.ai_turn("Hello, Mr Wang is unable to take your call right now. May I take a message?", true), None);
+        assert_eq!(
+            c.caller_turn("नमस्ते, मैं वांग जी का दोस्त बोल रहा हूँ, क्या वे कल शाम आठ बजे खाली हैं?"),
+            Some(Spoken::Lang(ext("hi")))
+        );
+        // The owner's language, said clearly, still takes it back.
+        assert_eq!(c.caller_turn("你好，我是他的朋友，想約他明天晚上吃飯。"), Some(Spoken::Lang(Lang::ZhTw)));
+        let plan = call_lang_plan("+20225550100", Some("eg"), Lang::ZhTw, "886", &none);
+        let mut c = call_language_for(&plan, plan.opening, Lang::ZhTw, true, Outbound::Incoming, &follow_note());
+        assert_eq!(c.lang(), Some(ext("ar")));
+        assert_eq!(c.caller_turn("مرحبا، أنا صديق السيد وانغ، هل هو متاح غدا في المساء؟"), None);
+        assert_eq!(c.lang(), Some(ext("ar")));
+        // Hidden on a Taiwan SIM: no local way, the prompt's language as before.
+        let plan = call_lang_plan("", Some("tw"), Lang::ZhTw, "886", &none);
+        let c = call_language_for(&plan, plan.opening, Lang::ZhTw, true, Outbound::Incoming, &follow_note());
+        assert_eq!(c.lang(), Some(Lang::ZhTw));
     }
 
     /// A prompt with the note on following the caller (the setting's default).

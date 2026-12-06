@@ -106,6 +106,7 @@
   "ap_declined": {"where": "reply after the owner declines an appointment", "who": "the owner", "placeholders": []},
   "ap_already": {"where": "reply when an appointment was already decided", "who": "the owner", "placeholders": []},
   "ap_cal_link": {"where": "reply line with the link that adds the appointment to a calendar", "who": "the owner", "placeholders": ["{}"]},
+  "ap_others_pending": {"where": "reply line after the owner accepts an appointment: the other appointments from the same call that still wait for a decision", "who": "the owner", "placeholders": ["{}"]},
   "ap_sms_sent": {"where": "result of the SMS to the caller, shown to the owner", "who": "the owner", "placeholders": ["{}"]},
   "ap_sms_not_sent": {"where": "result of the SMS to the caller, shown to the owner", "who": "the owner", "placeholders": ["{}"]},
   "ap_sms_old_app": {"where": "why the SMS to the caller was not sent, shown to the owner", "who": "the owner", "placeholders": []},

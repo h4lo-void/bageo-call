@@ -108,6 +108,7 @@
     "ap_declined": "Cita rechazada",
     "ap_already": "Esta cita ya se gestionó",
     "ap_cal_link": "Añádela al calendario: {}",
+    "ap_others_pending": "De esta misma llamada, aún esperan tu respuesta: {}",
     "ap_sms_sent": "SMS enviado a {}",
     "ap_sms_not_sent": "SMS no enviado: {}",
     "ap_sms_old_app": "la app del teléfono es demasiado antigua para enviar SMS",

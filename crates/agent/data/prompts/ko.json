@@ -43,7 +43,7 @@
       "note: the local note of the chosen type, for the person, in one or two short sentences; empty when that type has no local note there. The local notes are in Chinese: always write the note in the language named in the request, translated, never copied.",
       "Answer with JSON only."
     ],
-    "errands_check_assistant": "{owner}님께 확인해 볼게요. 잠시만요",
+    "errands_check_assistant": "{owner}님께 여쭤볼게요. 잠시만요",
     "errands_check_owner": "확인해 볼게요. 잠시만 기다려 주세요",
     "errands_example_question": "7시는 자리가 없고 7시 반은 괜찮으신가요?",
     "errands_readback": "오늘 오후 4시 30분 맞으신가요?",
