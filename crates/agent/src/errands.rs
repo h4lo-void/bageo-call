@@ -2681,6 +2681,32 @@ pub fn still_asking_client_content() -> String {
     crate::prompts::client_turn(&EN_ERRANDS_STILL_ASKING.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]))
 }
 
+/// The same note, as context only (`turnComplete` false: it asks for no reply),
+/// put in after each of the AI's turns while the owner's answer is still owed
+/// and the model no longer waits for its call ([`owner_answer_owed`]): a model
+/// that only heard it once, turns ago, has claimed the owner's yes.
+pub fn still_asking_context() -> String {
+    let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
+    serde_json::json!({
+        "clientContent": {
+            "turns": [{ "role": "user", "parts": [{ "text": EN_ERRANDS_STILL_ASKING.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]) }] }],
+            "turnComplete": false
+        }
+    })
+    .to_string()
+}
+
+/// The owner has been asked (`asked`: the `ask_owner` calls still without an
+/// answer) and the model no longer waits for one of them (its call was
+/// cancelled: it is not in `open`, the calls the model still waits on).
+pub fn owner_answer_owed<'a>(asked: impl IntoIterator<Item = &'a String>, open: &std::collections::HashSet<String>) -> bool {
+    asked.into_iter().any(|k| !open.contains(k))
+}
+
+/// How many times a call reminds the model that the owner's answer is still
+/// owed ([`still_asking_context`]).
+pub const STILL_ASKING_REMINDERS_MAX: u32 = 8;
+
 /// The answer to an `ask_owner` call the model no longer waits for (it was
 /// cancelled, or the session changed): `response` as a note.
 pub fn late_answer_client_content(response: &Value) -> String {
@@ -6726,6 +6752,18 @@ mod tests {
         // The model dropped its call: told it still waits, then the answer as a note.
         assert!(still_asking_client_content().contains("Do not agree to, decide or confirm"));
         assert!(still_asking_client_content().contains(&*CALL_LANGUAGE.get()) && wrap_up_client_content().contains(&*CALL_LANGUAGE.get()));
+        // …and after each of its turns while the answer is owed, as context that
+        // asks for no reply.
+        let ctx: Value = serde_json::from_str(&still_asking_context()).unwrap();
+        assert_eq!(ctx["clientContent"]["turnComplete"], false);
+        assert!(ctx["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap().contains("Do not agree to, decide or confirm"));
+        let open: std::collections::HashSet<String> = ["q-open".to_string()].into_iter().collect();
+        let asked = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        // Still waited on by the model: no reminder; dropped: reminded; nothing asked: none.
+        assert!(!owner_answer_owed(asked(&["q-open"]).iter(), &open));
+        assert!(owner_answer_owed(asked(&["q-dropped"]).iter(), &open));
+        assert!(owner_answer_owed(asked(&["q-open", "q-dropped"]).iter(), &open));
+        assert!(!owner_answer_owed(asked(&[]).iter(), &open));
         let note = late_answer_client_content(&json!({"answer": "7點半可以", "instruction": "Pass it on."}));
         assert!(note.contains("clientContent") && note.contains("«7點半可以»") && note.contains("Pass it on.") && note.contains(&*CALL_LANGUAGE.get()), "{note}");
     }

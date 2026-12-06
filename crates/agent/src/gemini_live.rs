@@ -7836,6 +7836,9 @@ pub async fn run_session(
     // An errand's ask_owner calls whose answer has not come yet (still waited for
     // when the model dropped the call: the answer then goes as a note).
     let mut ask_waiting: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Reminders sent that the owner's answer is still owed (errands::still_asking_context).
+    let mut still_asking_reminders: u32 = 0;
+    let mut still_asking_at_eou: u64 = 0;
     let mut tool_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let mut tool_seq: u64 = 0;
     let mut live_gen: u32 = 0;
@@ -10789,6 +10792,31 @@ pub async fn run_session(
                                     last_turn_complete_at = Some(tokio::time::Instant::now());
                                     turns_done += 1;
                                     chunks_at_turn_start = audio_chunks_out;
+                                    // An errand's question to the owner whose call the model
+                                    // dropped: after each of its turns it is reminded, as
+                                    // context, that the answer has not come (it must not
+                                    // claim the owner's yes).
+                                    // Once per turn of the other side's: they spoke since the last one.
+                                    if still_asking_reminders < crate::errands::STILL_ASKING_REMINDERS_MAX
+                                        && local_eou_sent > still_asking_at_eou
+                                        && crate::errands::owner_answer_owed(ask_waiting.iter(), &tool_open)
+                                    {
+                                        still_asking_reminders += 1;
+                                        still_asking_at_eou = local_eou_sent;
+                                        match send_text_before_deadline(
+                                            &mut sink,
+                                            crate::errands::still_asking_context(),
+                                            tokio::time::Instant::now() + API_SEND_TIMEOUT,
+                                            "gemini errand still-asking reminder send",
+                                        )
+                                        .await
+                                        {
+                                            Ok(()) => info!(
+                                                "Gemini Live errand still-asking reminder serial={serial} n={still_asking_reminders}"
+                                            ),
+                                            Err(e) => warn!("Gemini Live errand still-asking reminder failed serial={serial}: {e:#}"),
+                                        }
+                                    }
                                     let turn_ms = u64::from(pcm16_ms(downlink_pcm_bytes.saturating_sub(pcm_at_turn_start), phone_sr));
                                     pcm_at_turn_start = downlink_pcm_bytes;
                                     if cb_once {
