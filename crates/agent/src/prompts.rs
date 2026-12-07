@@ -2088,7 +2088,7 @@ mod tests {
         let en = en_held.auto_language_note.as_str();
         assert!(en.contains("[Caller speaks another language]") && en.contains("a hello or stray word is no switch"), "{en}");
         assert!(en.contains("never switch on your own or mix languages"), "{en}");
-        assert!(en.contains("local, hidden or foreign number") && en.contains("Switch only on a system note or when asked for a language"), "{en}");
+        assert!(en.contains("when asked for a language (any number)") && en.contains("Switch only on a system note or when asked for a language"), "{en}");
         assert!(en.contains("a bank checking a card charge"), "{en}");
         // An opening in another language keeps to it; the owner's language, said
         // clearly, takes the call back. Every language names its own.
@@ -3548,7 +3548,7 @@ mod tests {
         assert!(cn.contains("普通话") && cn.contains("方言") && cn.contains("粤语"), "{cn}");
         let hk = dialect_note(r("hk-mo"), Lang::En);
         assert!(hk.contains("Hokkien or Hakka") && hk.contains("answer in Mandarin, never in the dialect"), "{hk}");
-        assert!(hk.contains("Cantonese in whole sentences: switch to it"), "{hk}");
+        assert!(hk.contains("Cantonese in whole sentences: follow it"), "{hk}");
         // Away from Taiwan, Taiwanese is named the way the place names it; Cantonese is still followed.
         let mut c = ctx(Lang::ZhTw, false, StallPrompt::Off);
         c.auto_language = false;
@@ -3561,7 +3561,7 @@ mod tests {
         assert!(note_cn.contains("粤语算别的语言") || note_cn.contains("粤语"), "{note_cn}");
         for lang in [Lang::En, Lang::Ja, Lang::Es, Lang::De] {
             let note = pack(lang).auto_language_note.clone();
-            assert!(note.contains("Hokkien/Hakka→Mandarin; Cantonese→follow."), "{lang:?} {note}");
+            assert!(note.contains("Hokkien/Hakka→Mandarin; Cantonese in whole sentences→follow."), "{lang:?} {note}");
         }
         assert!(!dialect_note(r("my"), Lang::En).is_empty());
         for r in [r("us"), r("jp"), r("de"), r("ch"), r("pt"), r("ca")] {
@@ -3627,7 +3627,7 @@ mod tests {
         }
         let us_held = pack(Lang::En);
         let us = us_held.auto_language_note.as_str();
-        assert!(us.contains("when asked for a language") && us.contains("local, hidden or foreign number"), "{us}");
+        assert!(us.contains("when asked for a language (any number)"), "{us}");
         let tw_held = pack(Lang::ZhTw);
         let tw = tw_held.auto_language_note.as_str();
         assert!(tw.contains("請你改講") && tw.contains("不管本地號碼、隱藏號碼或國外號碼"), "{tw}");
