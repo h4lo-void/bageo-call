@@ -290,9 +290,9 @@
       "{end}"
     ],
     "errands_check_assistant": "我問一下他，請稍等一下",
-    "errands_check_owner": "我確認一下，請稍等一下",
+    "errands_check_owner": "我考慮一下，請稍等一下",
     "errands_check_assistant_cn": "我问一下他，请稍等一下",
-    "errands_check_owner_cn": "我确认一下，请稍等一下",
+    "errands_check_owner_cn": "我考虑一下，请稍等一下",
     "errands_example_question": "店家說 7 點沒位子，7 點半可以嗎？",
     "errands_example_question_cn": "店家说 7 点没位子，7 点半可以吗？",
     "errands_readback": "是今天下午四點三十分，對嗎？",

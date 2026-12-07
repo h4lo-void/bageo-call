@@ -39,7 +39,7 @@
       ""
     ],
     "errands_check_assistant": "{owner}に聞いてみますので、少々お待ちください",
-    "errands_check_owner": "確認しますので、少々お待ちください",
+    "errands_check_owner": "少し考えさせてください。少々お待ちください",
     "errands_example_question": "7時は満席ですが、7時半でもよろしいですか？",
     "errands_readback": "今日の午後4時30分でお間違いないですか？",
     "errands_intro_assistant": "{owner}の代理の者です",

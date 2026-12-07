@@ -3702,10 +3702,11 @@ fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, expli
 }
 
 /// An errand call declares `ask_owner` ([`crate::errands::tool_declarations`];
-/// blocking: the AI settles nothing while the owner is asked).
-fn with_errand_tools(setup: &mut Value, explicit_blocking: bool) {
+/// blocking: the AI settles nothing while the owner is asked). `as_owner`: it
+/// speaks as the owner.
+fn with_errand_tools(setup: &mut Value, explicit_blocking: bool, as_owner: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
-        s.insert("tools".into(), crate::errands::tool_declarations(explicit_blocking));
+        s.insert("tools".into(), crate::errands::tool_declarations(explicit_blocking, as_owner));
     }
 }
 
@@ -7251,6 +7252,7 @@ pub async fn run_session(
     reply_metrics: Arc<crate::TrtcTalkMetrics>,
 ) -> Result<SessionEndReason> {
     let outbound = Outbound::of(callback, errand.is_some());
+    let errand_as_owner = errand.as_ref().is_some_and(|e| e.as_owner());
     let errand_spoken = errand.as_ref().and_then(|h| h.spoken());
     // The owner chose Cantonese: an errand's script says so itself; a call that
     // came in and a call-back get the note ([`with_cantonese_note`]).
@@ -7417,7 +7419,7 @@ pub async fn run_session(
             crate::end_call::add_to_setup(&mut setup, non_blocking, explicit_blocking);
         }
         if errand.is_some() {
-            with_errand_tools(&mut setup, explicit_blocking);
+            with_errand_tools(&mut setup, explicit_blocking, errand_as_owner);
         }
         setup
     };
@@ -10061,7 +10063,7 @@ pub async fn run_session(
                                             still_asking_at_eou = local_eou_sent;
                                             if let Err(e) = send_text_before_deadline(
                                                 &mut sink,
-                                                crate::errands::still_asking_context(),
+                                                crate::errands::still_asking_context(errand_as_owner),
                                                 tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                 "gemini errand still-asking note send",
                                             )
@@ -11215,7 +11217,7 @@ pub async fn run_session(
                                         still_asking_at_eou = local_eou_sent;
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            crate::errands::still_asking_context(),
+                                            crate::errands::still_asking_context(errand_as_owner),
                                             tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                             "gemini errand still-asking reminder send",
                                         )
@@ -11776,6 +11778,16 @@ pub async fn run_session(
                                             Ok(()) => info!("errand_ask_not_sent_note n={ask_not_sent_notes} turn={turns_done} serial={serial}"),
                                             Err(e) => warn!("Errand ask-not-sent note send failed serial={serial}: {e:#}"),
                                         }
+                                    }
+                                    // An errand turn heard on the line that read out the question
+                                    // written for the owner: logged only, its words are out by now.
+                                    if turn_began_at.is_some()
+                                        && errand
+                                            .as_ref()
+                                            .and_then(|e| e.open_question())
+                                            .is_some_and(|q| crate::errands::question_read_out(&turn_out_text, &q))
+                                    {
+                                        info!("errand_question_read_out turn={turns_done} serial={serial}");
                                     }
                                     if errand.is_some() && crate::closing::says_more_than_greetings(&turn_out_text) {
                                         errand_ai_opened = true;
@@ -18064,10 +18076,10 @@ mod tests {
         assert_eq!(nb_x.pointer("/setup/tools/0/functionDeclarations/1/behavior"), Some(&json!("NON_BLOCKING")));
         assert!(stall_session_setup(&nb_x, "拖延", "", "low").pointer("/setup/tools").is_none());
         let mut errand = base.clone();
-        with_errand_tools(&mut errand, true);
+        with_errand_tools(&mut errand, true, false);
         assert_eq!(errand.pointer("/setup/tools/0/functionDeclarations/0/behavior"), Some(&json!("BLOCKING")));
         let mut errand = base.clone();
-        with_errand_tools(&mut errand, false);
+        with_errand_tools(&mut errand, false, true);
         assert!(!errand.to_string().contains("behavior"));
         assert!(stall_session_setup(&nb, "拖延", "gemini-3.8-live", "low").pointer("/setup/tools").is_none());
         // The stalling session never has them, whichever way it is built…

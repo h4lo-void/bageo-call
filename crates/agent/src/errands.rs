@@ -98,6 +98,44 @@ crate::prompt_book::prompt_texts! {
     PT_ERRANDS_CHECK_ASSISTANT = "pt/errands_check_assistant";
     EN_ERRANDS_CHECK_ASSISTANT = "en/errands_check_assistant";
     EN_ERRANDS_CHECK_OWNER = "en/errands_check_owner";
+    /// What the AI tells the other side once a question has reached the owner:
+    /// as their assistant, that it is asking them; as the owner, that it needs
+    /// a moment to think (it cannot say it is asking itself). The short forms
+    /// go in "never say …".
+    EN_ERRANDS_ASKING_ASSISTANT = "en/errands_asking_assistant";
+    EN_ERRANDS_ASKING_OWNER = "en/errands_asking_owner";
+    EN_ERRANDS_ASKING_SHORT_ASSISTANT = "en/errands_asking_short_assistant";
+    EN_ERRANDS_ASKING_SHORT_OWNER = "en/errands_asking_short_owner";
+    /// The owner cannot answer: as their assistant, they could not be reached;
+    /// as the owner, it cannot decide just now.
+    EN_ERRANDS_UNREACHED_ASSISTANT = "en/errands_unreached_assistant";
+    EN_ERRANDS_UNREACHED_OWNER = "en/errands_unreached_owner";
+    /// What comes after the call, said to the other side: as the assistant,
+    /// what the owner will do; as the owner, what it will do itself ([by_identity]).
+    EN_ERRANDS_GET_BACK_ASSISTANT = "en/errands_get_back_assistant";
+    EN_ERRANDS_GET_BACK_OWNER = "en/errands_get_back_owner";
+    EN_ERRANDS_CONFIRM_BACK_ASSISTANT = "en/errands_confirm_back_assistant";
+    EN_ERRANDS_CONFIRM_BACK_OWNER = "en/errands_confirm_back_owner";
+    EN_ERRANDS_CONFIRM_CALL_BACK_ASSISTANT = "en/errands_confirm_call_back_assistant";
+    EN_ERRANDS_CONFIRM_CALL_BACK_OWNER = "en/errands_confirm_call_back_owner";
+    EN_ERRANDS_ASK_FIRST_ASSISTANT = "en/errands_ask_first_assistant";
+    EN_ERRANDS_ASK_FIRST_OWNER = "en/errands_ask_first_owner";
+    /// A call in another language than English: the question to the owner is
+    /// not written in English either, though the instructions are.
+    EN_ERRANDS_NOT_ENGLISH = "en/errands_not_english";
+    /// The script's first line and whom ask_owner asks: as the assistant, a
+    /// call for the owner; as the owner, its own call (a Japanese call as the
+    /// owner opened 「王先生の代理で」).
+    EN_ERRANDS_CALLING_ASSISTANT = "en/errands_calling_assistant";
+    EN_ERRANDS_CALLING_OWNER = "en/errands_calling_owner";
+    EN_ERRANDS_ASK_WHOM_ASSISTANT = "en/errands_ask_whom_assistant";
+    EN_ERRANDS_ASK_WHOM_OWNER = "en/errands_ask_whom_owner";
+    /// The owner's name is in letters the call's language does not read
+    /// ([crate::prompts::name_in_other_letters]): how to say it.
+    EN_ERRANDS_SAY_NAME = "en/errands_say_name";
+    /// The call is in another language than the owner's: the question to them
+    /// is still written in the call's.
+    EN_ERRANDS_NOT_OWNER_LANGUAGE = "en/errands_not_owner_language";
     ZH_ERRANDS_EXAMPLE_QUESTION = "zh-TW/errands_example_question";
     ZH_ERRANDS_EXAMPLE_QUESTION_CN = "zh-TW/errands_example_question_cn";
     JA_ERRANDS_EXAMPLE_QUESTION = "ja/errands_example_question";
@@ -185,7 +223,8 @@ pub const SAY_MAX_CHARS: usize = 300;
 const NAME_MAX_CHARS: usize = 80;
 const NOTE_MAX_CHARS: usize = 200;
 const QUESTION_MAX_CHARS: usize = 200;
-const OPTION_MAX_CHARS: usize = 60;
+/// Longest choice kept, in letters as written ([clip_words]).
+const OPTION_MAX_CHARS: usize = 80;
 const OPTIONS_MAX: usize = 4;
 const RESULT_OPTIONS_MAX: usize = 8;
 /// Most key details of a result kept as not confirmed by the other side.
@@ -679,6 +718,52 @@ fn clean_text(s: &str) -> String {
 fn clip(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
+
+/// A choice (to the owner, of a result) as one line, cut by [clip_words] to
+/// [OPTION_MAX_CHARS].
+fn choice_text(s: &str) -> String {
+    clip_words(&one_line(s, usize::MAX), OPTION_MAX_CHARS)
+}
+
+/// `s` with at most `max` letters as written (grapheme clusters: never between
+/// a letter and its vowel signs, tone marks or accents). A longer one ends at
+/// the last space or punctuation within the limit, so no word is cut in half
+/// (a Greek choice came out as 「…στις 7 το απόγ」); in writing without spaces
+/// (Chinese, Japanese, Thai…), or when such a break would drop more than half,
+/// after the last whole letter that fits. No mark is added for the cut.
+fn clip_words(s: &str, max: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let g: Vec<&str> = s.graphemes(true).collect();
+    if g.len() <= max {
+        return s.to_string();
+    }
+    // Where the text may end: before a space or an opening mark, after a
+    // closing or separating mark that takes no space after it (「、」「。」);
+    // ASCII ones end a text at the space after them ("7:30", "don't" stay whole).
+    let brk = (max / 2..=max).rev().find_map(|i| {
+        let c = g[i].chars().next()?;
+        if c.is_whitespace() || OPENING.contains(c) {
+            Some(i)
+        } else if i < max && CLOSING.contains(c) {
+            Some(i + 1)
+        } else {
+            None
+        }
+    });
+    let trimmed = |end: usize| g[..end].concat().trim_end_matches(|c: char| c.is_whitespace() || TRAILING.contains(c)).to_string();
+    match brk.map(&trimmed) {
+        Some(t) if !t.is_empty() => t,
+        _ => trimmed(max),
+    }
+}
+
+/// Marks a cut text may end right after, with no space after them (ASCII ones
+/// end it only at the space that follows).
+const CLOSING: &str = "、，。；：！？）」』】〉》・·،؛۔।॥…»”";
+/// Marks a cut text ends before.
+const OPENING: &str = "（「『【〈《«“‘¿¡([{";
+/// Separators left dangling at the end of a cut text.
+const TRAILING: &str = ",;:-–—、，；：·・";
 
 /// A name or note for the script: one line, without the brackets and braces the
 /// script marks its parts with.
@@ -2047,7 +2132,7 @@ impl ErrandStore {
                     .get(k + 1)
                     .cloned()
                     .flatten()
-                    .map(|t| one_line(&t, OPTION_MAX_CHARS))
+                    .map(|t| choice_text(&t))
                     .filter(|t| !t.is_empty())
                     .unwrap_or_else(|| o.clone())
             })
@@ -2650,7 +2735,7 @@ impl CallHooks {
             .map(|a| {
                 a.iter()
                     .filter_map(Value::as_str)
-                    .map(|o| one_line(o, OPTION_MAX_CHARS))
+                    .map(choice_text)
                     .filter(|o| !o.is_empty())
                     .take(OPTIONS_MAX)
                     .collect()
@@ -2815,14 +2900,99 @@ impl CallHooks {
             None if leaving => json!({
                 "answer": Value::Null,
                 "owner_available": false,
-                "instruction": EN_ERRANDS_ANSWER_LEAVING.fill(&[("owner", &owner), ("asked", &asked), ("call_language", &CALL_LANGUAGE)]),
+                "instruction": leaving_instruction(self.as_owner(), &owner, &asked),
             }),
             None => json!({
                 "answer": Value::Null,
                 "owner_available": false,
-                "instruction": EN_ERRANDS_ANSWER_UNREACHABLE.fill(&[("owner", &owner), ("asked", &asked), ("call_language", &CALL_LANGUAGE)]),
+                "instruction": unreachable_instruction(self.as_owner(), &owner, &asked),
             }),
         }
+    }
+
+    /// The AI speaks as the owner on this errand (identity `owner`), not as their assistant.
+    pub fn as_owner(&self) -> bool {
+        self.store.get(&self.errand_id).is_some_and(|e| e.identity == "owner")
+    }
+
+    /// The question still waiting for the owner, as the AI wrote it.
+    pub fn open_question(&self) -> Option<String> {
+        let all = self.store.live();
+        let p = all.get(&self.errand_id)?.pending.as_ref()?;
+        Some(if p.original.is_empty() { p.text.clone() } else { p.original.clone() })
+    }
+}
+
+/// The AI's turn `said` read out `question`, the one it had just written for
+/// the owner (a Taiwanese call heard 「店家表示七點大廳已滿…」 before 「我問一下他」):
+/// most pairs of neighbouring letters of the question (any script, case and
+/// spacing aside, Chinese compared in traditional characters) are in what it
+/// said. Questions under ten letters are left alone.
+pub fn question_read_out(said: &str, question: &str) -> bool {
+    let norm = |s: &str| -> Vec<char> {
+        crate::zh_tw::to_tw_whole_in(Lang::ZhTw, s).chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    };
+    let (q, s) = (norm(question), norm(said));
+    if q.len() < 10 {
+        return false;
+    }
+    let mut heard: Vec<(char, char)> = s.windows(2).map(|w| (w[0], w[1])).collect();
+    let asked: Vec<(char, char)> = q.windows(2).map(|w| (w[0], w[1])).collect();
+    let mut common = 0usize;
+    for p in &asked {
+        if let Some(i) = heard.iter().position(|h| h == p) {
+            heard.swap_remove(i);
+            common += 1;
+        }
+    }
+    common * 10 >= asked.len() * 6
+}
+
+/// What the AI tells the other side once a question has reached the owner,
+/// and its short form for "never say …": as the assistant, that it is asking
+/// `owner`; as the owner (`as_owner`), that it needs a moment to think it
+/// over — it cannot say it is asking someone when it speaks as them.
+fn asking_lines(as_owner: bool, owner: &str) -> (String, String) {
+    if as_owner {
+        (EN_ERRANDS_ASKING_OWNER.get().to_string(), EN_ERRANDS_ASKING_SHORT_OWNER.get().to_string())
+    } else {
+        (EN_ERRANDS_ASKING_ASSISTANT.fill(&[("owner", &owner)]), EN_ERRANDS_ASKING_SHORT_ASSISTANT.get().to_string())
+    }
+}
+
+/// The answer's instruction when the owner cannot answer about `asked`.
+fn unreachable_instruction(as_owner: bool, owner: &str, asked: &str) -> String {
+    let unreached = if as_owner {
+        EN_ERRANDS_UNREACHED_OWNER.get().to_string()
+    } else {
+        EN_ERRANDS_UNREACHED_ASSISTANT.fill(&[("owner", &owner)])
+    };
+    let call_back = by_identity(as_owner, owner, &EN_ERRANDS_CONFIRM_CALL_BACK_ASSISTANT, &EN_ERRANDS_CONFIRM_CALL_BACK_OWNER);
+    EN_ERRANDS_ANSWER_UNREACHABLE.fill(&[
+        ("owner", &owner),
+        ("asked", &asked),
+        ("unreached", &unreached),
+        ("confirm_call_back", &call_back),
+        ("call_language", &CALL_LANGUAGE),
+    ])
+}
+
+/// The answer's instruction when the other side is ending the call before the
+/// owner has answered about `asked`.
+fn leaving_instruction(as_owner: bool, owner: &str, asked: &str) -> String {
+    let back = by_identity(as_owner, owner, &EN_ERRANDS_CONFIRM_BACK_ASSISTANT, &EN_ERRANDS_CONFIRM_BACK_OWNER);
+    EN_ERRANDS_ANSWER_LEAVING.fill(&[("owner", &owner), ("asked", &asked), ("confirm_back", &back), ("call_language", &CALL_LANGUAGE)])
+}
+
+/// What the AI tells the other side about what comes after the call: as the
+/// assistant what `owner` will do (`assistant`), as the owner (`as_owner`) what
+/// it will do itself (`mine`), never naming itself or saying it will ask or
+/// confirm with anyone.
+fn by_identity(as_owner: bool, owner: &str, assistant: &crate::prompt_book::Text, mine: &crate::prompt_book::Text) -> String {
+    if as_owner {
+        mine.fill(&[("owner", &owner)])
+    } else {
+        assistant.fill(&[("owner", &owner)])
     }
 }
 
@@ -2918,11 +3088,14 @@ pub fn ask_again<'a>(
 /// `NON_BLOCKING` it went on and booked what it had asked about).
 /// `explicit_blocking`: says `"behavior": "BLOCKING"` (models whose
 /// default is `NON_BLOCKING`, [`crate::gemini_live::LiveFamily::explicit_blocking`]).
-pub fn tool_declarations(explicit_blocking: bool) -> Value {
+/// `as_owner`: the AI speaks as the owner ([`asking_lines`]).
+pub fn tool_declarations(explicit_blocking: bool, as_owner: bool) -> Value {
+    let (asking, asking_short) = asking_lines(as_owner, "the person you call for");
+    let ask_whom = if as_owner { EN_ERRANDS_ASK_WHOM_OWNER.get() } else { EN_ERRANDS_ASK_WHOM_ASSISTANT.get() };
     let mut decl = json!([{
         "functionDeclarations": [{
             "name": ASK_OWNER,
-            "description": EN_ERRANDS_TOOL_DECLARATIONS_1.get(),
+            "description": EN_ERRANDS_TOOL_DECLARATIONS_1.fill(&[("ask_whom", &ask_whom), ("asking", &asking), ("asking_short", &asking_short)]),
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
@@ -2967,12 +3140,15 @@ pub fn kick_client_content() -> String {
 /// here said "I'm asking" again and again), when the call is dropped and after
 /// the AI's turns that follow the other side's words while the answer is still
 /// owed ([`owner_answer_owed`]): a model told only once, turns ago, has claimed
-/// the owner's yes.
-pub fn still_asking_context() -> String {
+/// the owner's yes. `as_owner`: the AI speaks as the owner ([`asking_lines`]).
+pub fn still_asking_context(as_owner: bool) -> String {
     let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
+    let (asking, _) = asking_lines(as_owner, &owner);
+    let get_back = by_identity(as_owner, &owner, &EN_ERRANDS_GET_BACK_ASSISTANT, &EN_ERRANDS_GET_BACK_OWNER);
+    let text = EN_ERRANDS_STILL_ASKING.fill(&[("owner", &owner), ("asking", &asking), ("get_back", &get_back), ("call_language", &CALL_LANGUAGE)]);
     serde_json::json!({
         "clientContent": {
-            "turns": [{ "role": "user", "parts": [{ "text": EN_ERRANDS_STILL_ASKING.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]) }] }],
+            "turns": [{ "role": "user", "parts": [{ "text": text }] }],
             "turnComplete": false
         }
     })
@@ -3294,7 +3470,7 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         if assistant {
             format!("say briefly in natural {language} (never in English) that you are asking {owner}")
         } else {
-            format!("say briefly in natural {language} (never in English) to give you a second while you check")
+            format!("say briefly in natural {language} (never in English) that you need a moment to think it over")
         }
     };
     let check = match (s.lang, assistant) {
@@ -3318,7 +3494,9 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         (Lang::En, true) => EN_ERRANDS_CHECK_ASSISTANT.fill(&[("owner", &owner)]),
         (Lang::En, false) => EN_ERRANDS_CHECK_OWNER.get().to_string(),
         (Lang::Ext(_), assistant) => check_direction(assistant),
+
     };
+    let (asking, asking_short) = asking_lines(!assistant, &owner);
     // The question to the owner is written in the language of the call (it is
     // translated for them): its example too, and none for a language without
     // one (an English one would be copied).
@@ -3336,6 +3514,14 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         Lang::Ext(_) => None,
     };
     let example_question = example.map_or(String::new(), |ex| EN_ERRANDS_EXAMPLE_IN_CALL.fill(&[("example", &ex)]));
+    // Named when the call is in another language: with the matter and the
+    // owner's name in theirs, questions came out in it (Japanese, Russian calls).
+    // Not English either on a call in another language: with the instructions
+    // in English and no example, a Greek call wrote it in English.
+    let mut not_owner_language = if s.lang == Lang::En { String::new() } else { EN_ERRANDS_NOT_ENGLISH.get().to_string() };
+    if !(s.lang == s.owner_lang || s.owner_lang == Lang::En || (s.lang.is_zh() && s.owner_lang.is_zh())) {
+        not_owner_language.push_str(&EN_ERRANDS_NOT_OWNER_LANGUAGE.fill(&[("owner_language", &owner_language), ("owner", &owner)]));
+    }
     // A read-back is a question with the time said in full: a real call took
     // a fast 「四點半可以」 (transcribed 「字點看可以」) for four o'clock and
     // closed with 「好的，四點可以過去拿，謝謝您！」 — no question, no check.
@@ -3386,10 +3572,19 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         (Lang::Ext(_), assistant) => intro_direction(assistant),
     };
     let whose = if assistant { EN_ERRANDS_WHOSE_ASSISTANT.get() } else { EN_ERRANDS_WHOSE_OWNER.get() };
+    // 「王先生」 on a Spanish call was read out in Chinese (heard as "Juan").
+    let say_name = if crate::prompts::name_in_other_letters(s.lang, &owner) {
+        format!(" {}", EN_ERRANDS_SAY_NAME.fill(&[("owner", &owner), ("language", &language)]))
+    } else {
+        String::new()
+    };
+    let get_back = by_identity(!assistant, &owner, &EN_ERRANDS_GET_BACK_ASSISTANT, &EN_ERRANDS_GET_BACK_OWNER);
+    let ask_first = by_identity(!assistant, &owner, &EN_ERRANDS_ASK_FIRST_ASSISTANT, &EN_ERRANDS_ASK_FIRST_OWNER);
+    let calling = by_identity(!assistant, &owner, &EN_ERRANDS_CALLING_ASSISTANT, &EN_ERRANDS_CALLING_OWNER);
     let voicemail = if redial {
         EN_ERRANDS_ERRAND_PROMPT_WITH_5.get().to_string()
     } else {
-        EN_ERRANDS_VOICEMAIL_MESSAGE.fill(&[("owner", &owner)])
+        EN_ERRANDS_VOICEMAIL_MESSAGE.fill(&[("owner", &owner), ("get_back", &get_back)])
     };
     let block = crate::preflight::prompt_block(s.task, s.answers, s.lang);
     let local = if s.local.trim().is_empty() { String::new() } else { format!("\n{}", s.local.trim()) };
@@ -3411,7 +3606,7 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
                 b.push_str(&EN_ERRANDS_EARLIER_HOW_IT_ENDED.fill(&[("how", &prompt_safe(&how, 400))]));
             }
             if !e.options.is_empty() {
-                let opts: Vec<String> = e.options.iter().map(|o| prompt_safe(o, OPTION_MAX_CHARS)).collect();
+                let opts: Vec<String> = e.options.iter().map(|o| clip_words(&prompt_safe(o, usize::MAX), OPTION_MAX_CHARS)).collect();
                 b.push_str(&EN_ERRANDS_EARLIER_OFFERED.fill(&[("options", &opts.join("; "))]));
             }
             if !e.dialogue.trim().is_empty() {
@@ -3440,9 +3635,16 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         ("local", &local),
         ("whose", &whose),
         ("intro", &intro),
+        ("say_name", &say_name),
         ("check", &check),
+        ("asking", &asking),
+        ("asking_short", &asking_short),
+        ("get_back", &get_back),
+        ("ask_first", &ask_first),
+        ("calling", &calling),
         ("owner_language", &owner_language),
         ("example_question", &example_question),
+        ("not_owner_language", &not_owner_language),
         ("readback", &readback),
         ("voicemail", &voicemail),
         ("language", &language),
@@ -3565,7 +3767,7 @@ fn local_ways(e: &Errand, home: &str) -> String {
         return String::new();
     };
     let kind = if e.place_type.is_empty() { crate::preflight::place_type_of(&e.task).to_string() } else { e.place_type.clone() };
-    crate::place_habits::call_block(&region, &kind)
+    crate::place_habits::call_block_for(&region, &kind, e.identity == "owner")
 }
 
 async fn earlier_of(calls: &CallStore, prev: &Errand) -> Earlier {
@@ -3712,7 +3914,7 @@ pub fn parse_result(reply: &str) -> Option<Outcome> {
         .map(|a| {
             a.iter()
                 .filter_map(Value::as_str)
-                .map(|o| one_line(o, OPTION_MAX_CHARS))
+                .map(choice_text)
                 .filter(|o| !o.is_empty())
                 .take(RESULT_OPTIONS_MAX)
                 .collect()
@@ -3733,13 +3935,13 @@ pub fn parse_result(reply: &str) -> Option<Outcome> {
         Some(Value::Array(a)) => a
             .iter()
             .filter_map(Value::as_str)
-            .map(|o| one_line(o, OPTION_MAX_CHARS))
+            .map(choice_text)
             .filter(|o| !o.is_empty())
             .take(RESULT_UNCONFIRMED_MAX)
             .collect(),
         // A list of one sometimes comes back as a plain string: a warning dropped
         // silently is worse than one shown as it came.
-        Some(Value::String(s)) => Some(one_line(s, OPTION_MAX_CHARS)).filter(|o| !o.is_empty()).into_iter().collect(),
+        Some(Value::String(s)) => Some(choice_text(s)).filter(|o| !o.is_empty()).into_iter().collect(),
         _ => Vec::new(),
     };
     Some(Outcome {
@@ -7291,7 +7493,7 @@ mod tests {
         assert!(s.contains("- Anything the matter does not settle is 王小明's to decide, not yours, even when one choice looks close"), "{s}");
         assert!(s.contains("anything outside the room it leaves. Then call ask_owner") && s.contains("never pick one of them yourself"), "{s}");
         assert!(!s.contains("not sure what 王小明 would want"), "{s}");
-        assert!(tool_declarations(false).to_string().contains("even when one choice looks close; never pick for them"));
+        assert!(tool_declarations(false, false).to_string().contains("even when one choice looks close; never pick for them"));
         // It says it is asking only once the question has gone out, never before.
         assert!(s.contains("Only once it answers that the question has reached 王小明"), "{s}");
         assert!(!s.contains("call ask_owner right after it"), "{s}");
@@ -7323,7 +7525,7 @@ mod tests {
         assert!(en.contains("\"So that's today at 4:30 in the afternoon, right?\"") && !en.contains("對嗎"), "{en}");
         let me = base("owner", None);
         assert!(me.contains("You speak as 王小明 yourself") && !me.contains("AI assistant"));
-        assert!(me.contains("我確認一下，請稍等一下") && me.contains("\"您好，我是王小明\""));
+        assert!(me.contains("我考慮一下，請稍等一下") && me.contains("\"您好，我是王小明\""));
         static EARLIER: OnceLock<Earlier> = OnceLock::new();
         let earlier = EARLIER.get_or_init(|| Earlier {
             task: "訂明天 7 點 4 位".into(),
@@ -7336,11 +7538,11 @@ mod tests {
         assert!(f.contains("[EARLIER TASK]\n訂明天 7 點 4 位\n[END EARLIER TASK]"), "{f}");
         assert!(f.contains("7點半; 8點") && f.contains("對方：7點半有位子") && f.contains("last time you said"), "{f}");
         // Blocking: the model waits for the answer.
-        let decl = tool_declarations(false);
+        let decl = tool_declarations(false, false);
         assert_eq!(decl[0]["functionDeclarations"][0]["name"].as_str(), Some(ASK_OWNER));
         assert!(decl[0]["functionDeclarations"][0].get("behavior").is_none());
         // gemini-4-live / gemini-3.8-live: written out.
-        let explicit = tool_declarations(true);
+        let explicit = tool_declarations(true, false);
         assert_eq!(explicit[0]["functionDeclarations"][0]["behavior"], "BLOCKING");
         assert!(!explicit.to_string().contains("NON_BLOCKING"));
         // The scheduling goes beside the response, never in it.
@@ -7420,13 +7622,13 @@ mod tests {
         settle_unanswered(&mut r, &e, &w);
         assert_eq!(r.outcome, "not_done");
         // The model dropped its call: told it still waits, then the answer as a note.
-        assert!(still_asking_context().contains("Do not agree to, decide or confirm"));
-        assert!(still_asking_context().contains(&*CALL_LANGUAGE.get()) && wrap_up_client_content().contains(&*CALL_LANGUAGE.get()));
+        assert!(still_asking_context(false).contains("Do not agree to, decide or confirm"));
+        assert!(still_asking_context(false).contains(&*CALL_LANGUAGE.get()) && wrap_up_client_content().contains(&*CALL_LANGUAGE.get()));
         // Said once that it is asking: a short word or a pause gets nothing more.
-        assert!(still_asking_context().contains("needs nothing more from you: do not say it again"));
+        assert!(still_asking_context(false).contains("needs nothing more from you: do not say it again"));
         // …and after each of its turns while the answer is owed, as context that
         // asks for no reply.
-        let ctx: Value = serde_json::from_str(&still_asking_context()).unwrap();
+        let ctx: Value = serde_json::from_str(&still_asking_context(false)).unwrap();
         assert_eq!(ctx["clientContent"]["turnComplete"], false);
         assert!(ctx["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap().contains("Do not agree to, decide or confirm"));
         let open: std::collections::HashSet<String> = ["q-open".to_string()].into_iter().collect();
@@ -8106,7 +8308,7 @@ mod tests {
         use crate::gemini_live::{live_family, LiveFamily, LIVE38_MODEL, LIVE38_THINKING_MODEL, LIVE4_MODEL};
         for model in [LIVE4_MODEL, LIVE38_MODEL, LIVE38_THINKING_MODEL, "gemini-2.5-flash-native-audio-preview-09-2025"] {
             let fam = live_family(model);
-            let decl = tool_declarations(fam.explicit_blocking());
+            let decl = tool_declarations(fam.explicit_blocking(), false);
             let behavior = decl[0]["functionDeclarations"][0].get("behavior").cloned();
             match fam {
                 LiveFamily::Live4 | LiveFamily::Live38 => assert_eq!(behavior, Some(json!("BLOCKING")), "{model}"),
@@ -8144,17 +8346,157 @@ mod tests {
                 local: "",
             })
         };
+        // With the call in another language than the owner's, that one is named
+        // as the one not to write in (a Japanese and a Russian call wrote the
+        // question in the owner's Chinese, the language of the matter).
+        let not_theirs = format!(", not in {}, even where 王小明's own words above are in it; ", locale::phrases(Lang::ZhTw).name_en);
+        // Not English either on a call in another language (a Greek call wrote it in English).
+        let not_english = EN_ERRANDS_NOT_ENGLISH.get().to_string();
+        assert_eq!(not_english, ", not in English, even though these instructions are");
         let ja = script(Lang::Ja);
-        let line = format!("Write the question and the choices in the language you are speaking with them (for example \"{}\"); ", JA_ERRANDS_EXAMPLE_QUESTION.get());
+        let line = format!("Write the question and the choices in the language you are speaking with them (for example \"{}\"){not_english}{not_theirs}", JA_ERRANDS_EXAMPLE_QUESTION.get());
         assert!(ja.contains(&line) && ja.contains("gets them translated."), "{ja}");
         assert!(!ja.contains(&*ZH_ERRANDS_EXAMPLE_QUESTION.get()) && !ja.contains("{example"), "{ja}");
-        for code in ["ru", "ar", "th"] {
+        for lang in [Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+            assert!(script(lang).contains(&format!("{not_english}{not_theirs}")), "{lang:?}");
+        }
+        let en = script(Lang::En);
+        assert!(en.contains(&format!("\"){not_theirs}")) && !en.contains(&not_english), "{en}");
+        for code in ["ru", "ar", "th", "el", "hi"] {
             let p = script(Lang::Ext(crate::locale::Ext::from_code(code).unwrap()));
-            assert!(p.contains("Write the question and the choices in the language you are speaking with them; ") && p.contains("gets them translated."), "{code}: {p}");
+            assert!(p.contains(&format!("Write the question and the choices in the language you are speaking with them{not_english}{not_theirs}")) && p.contains("gets them translated."), "{code}: {p}");
             assert!(!p.contains(&*EN_ERRANDS_EXAMPLE_QUESTION.get()) && !p.contains("{example"), "{code}");
         }
-        let decl = tool_declarations(true).to_string();
-        assert!(decl.contains("in the language you are speaking on the call") && !decl.contains("owner's language"), "{decl}");
+        // Same language as the owner's (Chinese either way): only English is named.
+        for lang in [Lang::ZhTw, Lang::ZhCn] {
+            let p = script(lang);
+            assert!(p.contains("Write the question and the choices in the language you are speaking with them (for example \"") && p.contains(&format!("\"){not_english}; ")) && !p.contains(&not_theirs), "{lang:?}: {p}");
+        }
+        // An English call for an English-reading owner names nothing; a Greek call for one names English only.
+        let for_en = |lang: Lang| errand_prompt(&Script { owner: "Sam", lang, owner_lang: Lang::En, identity: "assistant", owner_admits_ai: false, name: "", number: "+15550100", task: "Book a table", note: "", answers: &[], earlier: None, local: "" });
+        assert!(!for_en(Lang::En).contains(", not in "), "{}", for_en(Lang::En));
+        let el = for_en(Lang::Ext(crate::locale::Ext::from_code("el").unwrap()));
+        assert!(el.contains(&format!("with them{not_english}; ")) && !el.contains("even where Sam"), "{el}");
+        let decl = tool_declarations(true, false).to_string();
+        assert!(decl.contains("in the language you are speaking on the call, even when the matter and the owner's name are written in another, and even though these instructions are in English") && !decl.contains("owner's language"), "{decl}");
+    }
+
+    /// The owner chooses among what the other side offered: each of their
+    /// choices goes to ask_owner as an option of its own, none left out, merged
+    /// or made into yes / no (a Japanese call sent only "book 7:30" and
+    /// "cancel" for three offers).
+    #[test]
+    fn every_choice_they_offered_goes_to_the_owner() {
+        for lang in [Lang::ZhTw, Lang::Ja, Lang::Es, Lang::Ext(crate::locale::Ext::from_code("ru").unwrap())] {
+            let s = errand_prompt(&Script { owner: "王小明", lang, owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "0312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" });
+            assert!(s.contains("Then call ask_owner with the question and each choice they gave as its own option (none left out or merged)"), "{lang:?}: {s}");
+        }
+        let decl = tool_declarations(true, false);
+        let options = decl[0]["functionDeclarations"][0]["parameters"]["properties"]["options"]["description"].as_str().unwrap();
+        assert!(options.contains("one for each of them as they offered it (up to four): none left out, merged or turned into yes or no"), "{options}");
+        assert!(options.contains("in the language you are speaking on the call"), "{options}");
+        // 「個室かカウンター席」 came out as one choice.
+        assert!(options.contains("choices they name together in one phrase (\"A or B\") are separate options"), "{options}");
+        // A Greek call opened in Japanese saying it could not make calls: it placed the
+        // call, it is connected, and it opens in the language the script names.
+        let el = errand_prompt(&Script { owner: "王小明", lang: Lang::Ext(crate::locale::Ext::from_code("el").unwrap()), owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "+302101234560", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" });
+        assert!(el.contains("- You placed this call and it goes through. When a person answers, greet them in one short sentence in Greek"), "{el}");
+        assert!(kick_client_content().contains("You placed this call and it is connected") && kick_client_content().contains("greet them in the language your instructions name"));
+        // Once it has gone out, the one sentence that it is asking is all: not the question, its choices or their offer.
+        let s = errand_prompt(&Script { owner: "王小明", lang: Lang::Ja, owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "0312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" });
+        assert!(s.contains("that sentence is all you say then: not the question or its choices (they are for 王小明), nor what they just offered back to them. Then wait quietly"), "{s}");
+        let decl = tool_declarations(true, false).to_string();
+        assert!(decl.contains("nor what the other side offered back to them: that one sentence only"), "{decl}");
+    }
+
+    /// A long choice ends between words at a space or a mark, never inside a
+    /// word or a letter (a Greek one came out as 「…στις 7 το απόγ」); in
+    /// writing without spaces at a mark or after the last whole letter.
+    #[test]
+    fn long_choices_are_cut_between_words_or_letters() {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        for (s, max, want) in [
+            ("Private room at seven with minimum spend", 20, "Private room at"),
+            ("Table at 7:30 in the hall for four people", 12, "Table at"),
+            ("Mesa en la barra (sin consumo mínimo)", 18, "Mesa en la barra"),
+            ("Ιδιωτικό δωμάτιο με ελάχιστη κατανάλωση", 20, "Ιδιωτικό δωμάτιο με"),
+            ("Отдельный кабинет с минимальным заказом", 20, "Отдельный кабинет с"),
+            ("غرفة خاصة بحد أدنى للإنفاق الساعة السابعة", 12, "غرفة خاصة"),
+            ("निजी कमरा न्यूनतम खर्च के साथ सात बजे", 7, "निजी कमरा"),
+            ("7시 룸 최소 이용 금액이 있는 개인실", 10, "7시 룸 최소 이용"),
+            ("明天晚上七點，有最低消費的包廂座位", 10, "明天晚上七點"),
+            ("明天晚上七點有最低消費的包廂座位可以使用嗎", 10, "明天晚上七點有最低消"),
+            ("7時からカウンター席、または最低料金のある個室", 12, "7時からカウンター席"),
+            ("Donaudampfschifffahrtsgesellschaft", 10, "Donaudampf"),
+            ("Bar seating at 7", 16, "Bar seating at 7"),
+            ("Bar seating", 80, "Bar seating"),
+        ] {
+            assert_eq!(clip_words(s, max), want, "{s}");
+        }
+        // Thai has no spaces and vowel and tone marks of its own: whole letters only.
+        let th = "ห้องส่วนตัวตอนหนึ่งทุ่มมีค่าใช้จ่ายขั้นต่ำ";
+        let cut = clip_words(th, 8);
+        assert_eq!(cut, th.graphemes(true).take(8).collect::<String>());
+        assert_eq!(cut.graphemes(true).count(), 8);
+        // Accents written as separate marks stay with their letter.
+        let decomposed = "Cafe\u{301} au lait avec cre\u{300}me et sucre\u{301}";
+        assert_eq!(clip_words(decomposed, 4), "Cafe\u{301}");
+        // A choice as it comes in: one line, at most OPTION_MAX_CHARS letters, cut between words.
+        let el = "Ιδιωτικό δωμάτιο με ελάχιστη κατανάλωση αύριο στις επτά το απόγευμα για τέσσερα άτομα στη σάλα";
+        let c = choice_text(el);
+        assert!(c.graphemes(true).count() <= OPTION_MAX_CHARS && el.starts_with(&c) && el[c.len()..].starts_with(' '), "{c}");
+        assert_eq!(choice_text("  Mesa\n a las\t7:30  "), "Mesa a las 7:30");
+    }
+
+    /// A turn that read out the question written for the owner is told from
+    /// one that only says it is asking, in any script: spacing, punctuation,
+    /// case and simplified characters (as speech-to-text writes them) aside.
+    #[test]
+    fn a_question_read_out_on_the_call_is_told() {
+        let zh = "店家表示七點大廳已滿，目前有七點半大廳四人桌、七點包廂含低消，或是吧檯座位可以選擇。";
+        for (question, read, asking) in [
+            (
+                zh,
+                "店 家 表 示 。 七 点 大 厅 已 满 。 目 前 有 七 点 半 大 厅 四 人 桌 、 七 点 包 厢 含 低 消 , 或 是 吧 台 座 位 可 以 选 择 。 我 问 一 下 他 。 请 稍 等 一 下 。",
+                "我问一下他，请稍等一下。",
+            ),
+            (
+                "7時はホール席が満席です。7時半のホール席、7時の個室、または7時のカウンター席のどれになさいますか？",
+                "7時はホール席が満席です。7時半のホール席、7時の個室、または7時のカウンター席のどれになさいますか。少々お待ちください。",
+                "王先生に聞いてみますので、少々お待ちください。",
+            ),
+            (
+                "7시는 홀이 만석입니다. 7시 반 홀 4인석, 7시 룸, 바 좌석 중 어느 것으로 할까요?",
+                "7시는 홀이 만석입니다. 7시 반 홀 4인석, 7시 룸, 바 좌석 중 어느 것으로 할까요? 여쭤볼게요.",
+                "왕 선생님께 여쭤볼게요. 잠시만요.",
+            ),
+            (
+                "¿Prefiere la mesa en el salón a las 7:30, el reservado con consumo mínimo a las 7, o la barra?",
+                "Prefiere la mesa en el salón a las 7:30, el reservado con consumo mínimo a las 7 o la barra. Se lo pregunto.",
+                "Se lo pregunto al Sr. Wang, un momento por favor.",
+            ),
+            (
+                "Столик в зале на 19:30, кабинет с минимальным заказом на 19:00 или барная стойка?",
+                "Столик в зале на 19:30, кабинет с минимальным заказом на 19:00 или барная стойка. Я уточню у господина Вана.",
+                "Я спрошу у господина Вана, одну минуту.",
+            ),
+            (
+                "طاولة في الصالة الساعة 7:30، أو غرفة خاصة بحد أدنى الساعة 7، أو البار؟",
+                "طاولة في الصالة الساعة 7:30، أو غرفة خاصة بحد أدنى الساعة 7، أو البار. سأسأل السيد وانغ.",
+                "سأسأل السيد وانغ، لحظة من فضلك.",
+            ),
+            (
+                "โต๊ะในห้องโถงตอนหนึ่งทุ่มครึ่ง ห้องส่วนตัวตอนหนึ่งทุ่ม หรือที่บาร์",
+                "โต๊ะในห้องโถงตอนหนึ่งทุ่มครึ่ง ห้องส่วนตัวตอนหนึ่งทุ่ม หรือที่บาร์ ขอถามคุณหวังก่อนนะคะ",
+                "ขอถามคุณหวังก่อนนะคะ รอสักครู่ค่ะ",
+            ),
+        ] {
+            assert!(question_read_out(read, question), "{read}");
+            assert!(!question_read_out(asking, question), "{asking}");
+            assert!(!question_read_out("", question));
+        }
+        // A question too short to tell by its letters is left alone.
+        assert!(!question_read_out("7:30 ok?", "7:30 ok?"));
     }
 
     /// The owner is asked silently: the call to ask_owner comes first in its
@@ -8217,11 +8559,141 @@ mod tests {
                 assert!(!words.iter().any(|w| low.contains(w)), "{lang:?}: the example says it is asking, not checking: {example}");
             }
         }
-        let decl = tool_declarations(true).to_string();
+        let decl = tool_declarations(true, false).to_string();
         let silent = decl.find("silently").unwrap_or_else(|| panic!("{decl}"));
         let sent = decl.find("{\\\"sent\\\": true}").unwrap_or_else(|| panic!("{decl}"));
         assert!(silent < sent && decl[silent..sent].contains("say nothing"), "{decl}");
         assert!(decl[sent..].contains("never that you are checking or confirming"), "{decl}");
+    }
+
+    /// Speaking as the owner, the AI cannot say it is asking the owner: once
+    /// the question has gone out it says it needs a moment to think it over —
+    /// in the script, the tool's description, the reminder while the answer is
+    /// owed and the answer when the owner cannot answer — and the example in
+    /// the call's language neither checks nor asks anyone. As the assistant
+    /// nothing of it changes.
+    #[test]
+    fn speaking_as_the_owner_it_takes_a_moment_to_think_instead_of_asking() {
+        let script = |lang: Lang, identity: &'static str| {
+            errand_prompt(&Script { owner: "王小明", lang, owner_lang: Lang::ZhTw, identity, owner_admits_ai: false, name: "", number: "0312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" })
+        };
+        // Words that would say it is looking something up or asking someone.
+        let not_said: &[(Lang, &[&str])] = &[
+            (Lang::ZhTw, &["確認", "查", "問"]),
+            (Lang::ZhCn, &["确认", "查", "问"]),
+            (Lang::Ja, &["確認", "調べ", "聞", "伺"]),
+            (Lang::Ko, &["확인", "여쭤", "물어"]),
+            (Lang::Es, &["verific", "comprob", "confirm", "pregunt"]),
+            (Lang::Fr, &["vérifi", "confirm", "demande"]),
+            (Lang::De, &["prüf", "frag", "bestätig"]),
+            (Lang::Pt, &["verific", "confirm", "checar", "pergunt"]),
+            (Lang::En, &["check", "confirm", "look", "ask"]),
+        ];
+        for (lang, words) in not_said {
+            let s = script(*lang, "owner");
+            let rule = s.lines().find(|l| l.contains("call ask_owner with the question")).unwrap_or_else(|| panic!("{s}"));
+            let after = &rule[rule.find("the question has reached").unwrap_or_else(|| panic!("{lang:?}: {rule}"))..];
+            assert!(after.contains("that you need a moment to think it over (for example \""), "{lang:?}: {after}");
+            assert!(after.contains("never say you need a moment when you have not called ask_owner"), "{lang:?}: {after}");
+            assert!(!after.contains("you are asking"), "{lang:?}: {after}");
+            let example = after.split("(for example \"").nth(1).and_then(|x| x.split("\")").next()).unwrap_or_else(|| panic!("{lang:?}: {after}"));
+            let low = example.to_lowercase();
+            assert!(!words.iter().any(|w| low.contains(w)), "{lang:?}: the example neither checks nor asks: {example}");
+            let theirs = script(*lang, "assistant");
+            assert!(theirs.contains("that you are asking 王小明 (for example \"") && !theirs.contains("think it over"), "{lang:?}: {theirs}");
+            assert!(theirs.contains("never say you are asking when you have not called ask_owner"), "{lang:?}: {theirs}");
+        }
+        for code in ["ru", "el", "ar", "th", "hi"] {
+            let s = script(Lang::Ext(crate::locale::Ext::from_code(code).unwrap()), "owner");
+            assert!(s.contains("(never in English) that you need a moment to think it over") && !s.contains("you are asking"), "{code}: {s}");
+            assert!(!s.contains("while you check"), "{code}: {s}");
+        }
+        let mine = tool_declarations(true, true).to_string();
+        assert!(mine.contains("that you need a moment to think it over (not the question itself") && mine.contains("do not say you need a moment any more"), "{mine}");
+        assert!(!mine.contains("you are asking"), "{mine}");
+        let theirs = tool_declarations(true, false).to_string();
+        assert!(theirs.contains("that you are asking the person you call for (not the question itself") && theirs.contains("do not say you are asking any more"), "{theirs}");
+        let mine = still_asking_context(true);
+        assert!(mine.contains("answer once, briefly, that you need a moment to think it over.") && !mine.contains("you are asking"), "{mine}");
+        assert!(still_asking_context(false).contains("answer once, briefly, that you are asking "));
+        let mine = unreachable_instruction(true, "王小明", "7點半可以嗎？");
+        assert!(mine.contains("Tell them you cannot decide it just now, ask them") && !mine.contains("could not be reached"), "{mine}");
+        let theirs = unreachable_instruction(false, "王小明", "7點半可以嗎？");
+        assert!(theirs.contains("Tell them 王小明 could not be reached just now, ask them"), "{theirs}");
+        // Nothing it is told to say names the owner as someone who will confirm,
+        // call back or be asked: the whole script (closing, voicemail, a deposit,
+        // what the matter does not settle) and every answer and reminder.
+        let bad = ["王小明 will", "ask 王小明 first", "王小明 could not be reached", "you are asking"];
+        for lang in [Lang::ZhTw, Lang::Ja, Lang::Es, Lang::En, Lang::Ext(crate::locale::Ext::from_code("el").unwrap())] {
+            let mine = script(lang, "owner");
+            assert!(!bad.iter().any(|b| mine.contains(b)), "{lang:?}: {mine}");
+            assert!(mine.contains("note the choices still open, say you will get back to them and close the call"), "{lang:?}: {mine}");
+            assert!(mine.contains("If they ask for one, say you cannot agree to that right now."), "{lang:?}: {mine}");
+            assert!(mine.contains("note what they want and say you will get back to them, or ask 王小明 with ask_owner"), "{lang:?}: {mine}");
+            assert!(mine.contains("what it is about, that you will get back to them), then say goodbye"), "{lang:?}: {mine}");
+            let theirs = script(lang, "assistant");
+            assert!(theirs.contains("note the choices still open, say 王小明 will get back to them and close the call"), "{lang:?}: {theirs}");
+            assert!(theirs.contains("If they ask for one, say you have to ask 王小明 first."), "{lang:?}: {theirs}");
+            assert!(theirs.contains("what it is about, that 王小明 will get back to them), then say goodbye"), "{lang:?}: {theirs}");
+        }
+        let q = "7點半可以嗎？";
+        for mine in [leaving_instruction(true, "王小明", q), unreachable_instruction(true, "王小明", q)] {
+            assert!(!bad.iter().any(|b| mine.contains(b)) && !mine.contains("confirm and"), "{mine}");
+            assert!(mine.contains("you will think it over and"), "{mine}");
+        }
+        assert!(leaving_instruction(false, "王小明", q).contains("say in one sentence that 王小明 will confirm and get back to them"));
+        assert!(unreachable_instruction(false, "王小明", q).contains("say 王小明 will confirm and call them back"));
+        // Its own call, not one for the owner or on their behalf (a Japanese call
+        // as the owner opened 「王先生の代理で」); the assistant's lines are unchanged.
+        for lang in [Lang::Ja, Lang::ZhTw, Lang::Es, Lang::Ext(crate::locale::Ext::from_code("el").unwrap())] {
+            let mine = script(lang, "owner");
+            assert!(mine.starts_with("You are 王小明, making a phone call of your own. You speak as 王小明 yourself, in the first person: the call is your own, so never present yourself as calling for 王小明 or on anyone's behalf."), "{lang:?}: {mine}");
+            assert!(mine.contains("Who is who: 王小明 is you yourself; when you say who is calling") && !mine.contains("making a phone call for") && !mine.contains("the one you call for"), "{lang:?}: {mine}");
+            let theirs = script(lang, "assistant");
+            assert!(theirs.starts_with("You are making a phone call for 王小明. You are 王小明's assistant"), "{lang:?}: {theirs}");
+            assert!(theirs.contains("Who is who: 王小明 is the one you call for (whose assistant you are); when you say who is calling"), "{lang:?}: {theirs}");
+        }
+        let mine = tool_declarations(true, true).to_string();
+        assert!(mine.contains("Ask the owner, the real person you speak as (they read it; on the call you are them) anything") && !mine.contains("person you are calling for"), "{mine}");
+        assert!(tool_declarations(true, false).to_string().contains("Ask the person you are calling for anything"));
+        let e = Errand { number: "+12125550123".into(), task: "Book a table for 2 tomorrow at 7 pm".into(), identity: "owner".into(), ..Default::default() };
+        let local = local_ways(&e, "tw");
+        assert!(local.contains("say you will provide them yourself later") && !local.contains("person you call for"), "{local}");
+        assert!(local_ways(&Errand { identity: "assistant".into(), ..e }, "tw").contains("say the person you call for will provide them"));
+        let mine = still_asking_context(true);
+        assert!(mine.contains("say you will get back to them and close the call") && !mine.contains("you are asking"), "{mine}");
+        assert!(still_asking_context(false).contains(" will get back to them and close the call"));
+    }
+
+    /// An owner's name in letters the call's language does not read comes with
+    /// a direction to say it as a speaker of that language would (the family
+    /// name in its spelling there, a courtesy title of theirs), never read out
+    /// in its own language nor changed into another name; right after how the
+    /// AI says who is calling, as the assistant and as the owner. None where
+    /// the language reads it.
+    #[test]
+    fn an_owner_name_in_other_letters_is_said_the_way_the_call_says_it() {
+        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).unwrap());
+        let script = |lang: Lang, owner: &'static str, identity: &'static str| {
+            errand_prompt(&Script { owner, lang, owner_lang: Lang::ZhTw, identity, owner_admits_ai: false, name: "", number: "+34912345678", task: "訂明天晚上 7 點 4 位", note: "", answers: &[], earlier: None, local: "" })
+        };
+        for lang in [Lang::Es, Lang::En, Lang::Fr, Lang::De, Lang::Pt, Lang::Ko, ext("el"), ext("ru"), ext("ar"), ext("th"), ext("hi")] {
+            for identity in ["assistant", "owner"] {
+                let s = script(lang, "王先生", identity);
+                let note = s.find("\"). 王先生 is written in letters ").unwrap_or_else(|| panic!("{lang:?} {identity}: {s}"));
+                let who = s.find("Who is who:").unwrap();
+                assert!(who < note && note < s.find("[ERRAND]").unwrap(), "{lang:?} {identity}: {s}");
+                assert!(s.contains("the family name in its usual ") && s.contains("courtesy title"), "{lang:?} {identity}: {s}");
+                assert!(s.contains("never change it into another name"), "{lang:?} {identity}: {s}");
+                for bad in SCRIPTED {
+                    assert!(!s.to_lowercase().contains(bad), "{lang:?} {identity} scripted word {bad}");
+                }
+            }
+        }
+        assert!(script(ext("el"), "王先生", "assistant").contains("Greek speakers do not read"));
+        for (lang, owner) in [(Lang::ZhTw, "王先生"), (Lang::ZhCn, "王先生"), (Lang::Ja, "王先生"), (Lang::Ko, "김민수"), (Lang::Es, "Alex"), (ext("el"), "Alex"), (ext("ru"), "Иван")] {
+            assert!(!script(lang, owner, "assistant").contains("is written in letters"), "{lang:?} {owner}");
+        }
     }
 
     /// The AI made the other side wait without asking the owner (no question
@@ -9870,14 +10342,17 @@ mod locked_texts {
             }
         }
         out.push(kick_client_content());
-        out.push(still_asking_context());
+        out.push(still_asking_context(false));
+        out.push(still_asking_context(true));
         out.push(wrap_up_client_content());
         out.push(owner_says_client_content("7:30 is fine"));
         let (owner, asked) = ("Alex", "Is 7:30 fine?");
         for instruction in [
             EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
-            EN_ERRANDS_ANSWER_LEAVING.fill(&[("owner", &owner), ("asked", &asked), ("call_language", &CALL_LANGUAGE)]),
-            EN_ERRANDS_ANSWER_UNREACHABLE.fill(&[("owner", &owner), ("asked", &asked), ("call_language", &CALL_LANGUAGE)]),
+            leaving_instruction(false, owner, asked),
+            leaving_instruction(true, owner, asked),
+            unreachable_instruction(false, owner, asked),
+            unreachable_instruction(true, owner, asked),
         ] {
             out.push(late_answer_client_content(&json!({"answer": "7:30", "instruction": instruction})));
             out.push(late_answer_client_content(&json!({"answer": null, "instruction": instruction})));
@@ -9894,7 +10369,8 @@ mod locked_texts {
             let script = out[0].clone();
             out.push(crate::prompts::with_errand_language_note(&script, lang));
         }
-        out.push(tool_declarations(false).to_string());
+        out.push(tool_declarations(false, false).to_string());
+        out.push(tool_declarations(false, true).to_string());
         out.push(crate::end_call::declaration(false, false).to_string());
         out.push(crate::end_call::declaration(true, false).to_string());
         out

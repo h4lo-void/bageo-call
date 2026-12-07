@@ -21,6 +21,8 @@ use serde::Deserialize;
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
 crate::prompt_book::prompt_texts! {
     EN_PLACE_HABITS_CALL_BLOCK_1 = "en/place_habits_call_block_1";
+    /// [EN_PLACE_HABITS_CALL_BLOCK_1] when the AI speaks as the owner: it gives them later itself.
+    EN_PLACE_HABITS_CALL_BLOCK_1_OWNER = "en/place_habits_call_block_1_owner";
     EN_PLACE_HABITS_CALL_BLOCK_2 = "en/place_habits_call_block_2";
     EN_PLACE_HABITS_CALL_BLOCK_3 = "en/place_habits_call_block_3";
 }
@@ -472,6 +474,12 @@ fn push_within(out: &mut String, lead: &str, items: &[String], max: usize) {
 /// always fit: what they ask and how to handle it leave room for them. A
 /// direction in English, at most [CALL_BLOCK_MAX] characters.
 pub fn call_block(r: &Region, kind: &str) -> String {
+    call_block_for(r, kind, false)
+}
+
+/// [call_block] for an AI that speaks as the owner (`as_owner`): what not to
+/// give is given later by the AI itself, not by "the person you call for".
+pub fn call_block_for(r: &Region, kind: &str, as_owner: bool) -> String {
     if kind == "contact" || r.region_name.trim().is_empty() {
         return String::new();
     }
@@ -518,7 +526,8 @@ pub fn call_block(r: &Region, kind: &str) -> String {
                 .take(HANDLED_MAX)
                 .collect()
         };
-        push_within(&mut out, &EN_PLACE_HABITS_CALL_BLOCK_1.get(), &handled("owner_only"), room);
+        let not_given = if as_owner { EN_PLACE_HABITS_CALL_BLOCK_1_OWNER.get() } else { EN_PLACE_HABITS_CALL_BLOCK_1.get() };
+        push_within(&mut out, &not_given, &handled("owner_only"), room);
         push_within(&mut out, "Politely decline", &handled("decline"), room);
         push_within(&mut out, &EN_PLACE_HABITS_CALL_BLOCK_2.get(), &handled("ask_owner"), room);
         push_within(&mut out, &EN_PLACE_HABITS_CALL_BLOCK_3.get(), &handled("ai_can_answer"), room);
@@ -1038,12 +1047,20 @@ mod tests {
                     assert!(b.contains("- Language there"), "{} {kind}: {b}", r.region);
                     assert!(b.contains("you cannot press keys"), "{} {kind}: {b}", r.region);
                 }
+                // Speaking as the owner, what not to give is given later by the AI itself,
+                // never by "the person you call for"; it fits the same way.
+                let mine = call_block_for(&r, kind, true);
+                let (theirs_lead, mine_lead) = (EN_PLACE_HABITS_CALL_BLOCK_1.get(), EN_PLACE_HABITS_CALL_BLOCK_1_OWNER.get());
+                assert!(!mine.contains(&*theirs_lead) && mine.chars().count() <= CALL_BLOCK_MAX, "{mine}");
+                assert_eq!(b.contains(&*theirs_lead), mine.contains(&*mine_lead), "{} {kind}: {mine}", r.region);
             }
             assert_eq!(call_block(&r, "contact"), "");
         }
         let us = call_block(&for_country("us").unwrap(), "restaurant");
         assert!(us.contains("the United States; this is a restaurant call"), "{us}");
         assert!(us.contains("- Do not give these"), "{us}");
+        let us_mine = call_block_for(&for_country("us").unwrap(), "restaurant", true);
+        assert!(us_mine.contains("- Do not give these now; say you will provide them yourself later") && !us_mine.contains("person you call for"), "{us_mine}");
         assert!(us.contains("- They may also ask about these") && us.contains("allergies"), "{us}");
         assert!(us.find("- Language there").unwrap() < us.find("- They may also ask").unwrap(), "{us}");
         assert!(us.len() > 900, "{us}");

@@ -1195,6 +1195,51 @@ fn prompt_name(name: &str) -> String {
     n.trim().to_string()
 }
 
+/// `name` is written only in letters a speaker of `lang` does not read
+/// (「王先生」 on a Spanish or Greek call, 「김민수」 on a French one): left to
+/// itself the model read such a name out in Chinese, or put a local name in its
+/// place. Latin letters count as read in every language, Chinese characters in
+/// Japanese too, and a letter of a script not told apart here as read.
+pub fn name_in_other_letters(lang: Lang, name: &str) -> bool {
+    use bageo_packs::data::Script;
+    let call = match lang {
+        Lang::ZhTw | Lang::ZhCn => Script::Han,
+        Lang::Ja => Script::Japanese,
+        Lang::Ko => Script::Hangul,
+        Lang::Ext(e) => e.script(),
+        Lang::En | Lang::Es | Lang::Fr | Lang::De | Lang::Pt => Script::Latin,
+    };
+    let mut other = false;
+    for c in name.chars().filter(|c| c.is_alphabetic()) {
+        let Some(s) = letter_script(c) else {
+            return false;
+        };
+        if s == call || s == Script::Latin || (s == Script::Han && call == Script::Japanese) {
+            return false;
+        }
+        other = true;
+    }
+    other
+}
+
+/// The script of a letter, for the scripts names are most often written in.
+fn letter_script(c: char) -> Option<bageo_packs::data::Script> {
+    use bageo_packs::data::Script;
+    Some(match c as u32 {
+        0x41..=0x5A | 0x61..=0x7A | 0xC0..=0x24F | 0x1E00..=0x1EFF => Script::Latin,
+        0x3005..=0x3007 | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF => Script::Han,
+        0x3040..=0x30FF | 0x31F0..=0x31FF => Script::Japanese,
+        0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF => Script::Hangul,
+        0x0370..=0x03FF | 0x1F00..=0x1FFF => Script::Greek,
+        0x0400..=0x052F => Script::Cyrillic,
+        0x0590..=0x05FF => Script::Hebrew,
+        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF => Script::Arabic,
+        0x0900..=0x097F => Script::Devanagari,
+        0x0E00..=0x0E7F => Script::Thai,
+        _ => return None,
+    })
+}
+
 /// Most other names of the owner kept (setting `owner_aliases`).
 pub const OWNER_ALIASES_MAX: usize = 10;
 
@@ -2904,6 +2949,56 @@ mod tests {
         let mut c = ctx(Lang::En, true, StallPrompt::Off);
         c.custom = "You answer for {owner}.";
         assert!(build(&c).starts_with("You answer for Alex."));
+    }
+
+    /// A name is "in other letters" when none of its letters is one the call's
+    /// language reads, in any script: Chinese characters on a Spanish, Greek,
+    /// Korean, Arabic or Thai call, hangul on a French one, Cyrillic on a
+    /// Spanish one. Latin letters are read everywhere, Chinese characters in
+    /// Japanese too; a script not told apart counts as read.
+    #[test]
+    fn a_name_in_letters_the_call_does_not_read_is_told_apart() {
+        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).unwrap());
+        for (lang, name) in [
+            (Lang::Es, "王先生"),
+            (ext("el"), "王先生"),
+            (ext("ru"), "王先生"),
+            (Lang::Ko, "王先生"),
+            (Lang::En, "王小明"),
+            (ext("ar"), "王先生"),
+            (ext("he"), "王先生"),
+            (ext("hi"), "王先生"),
+            (ext("th"), "王先生"),
+            (Lang::Fr, "김민수"),
+            (Lang::De, "さくら"),
+            (Lang::Es, "Иван"),
+            (Lang::En, "Γιώργος"),
+            (Lang::Pt, "دانا"),
+            (Lang::Es, "佐々木様"),
+        ] {
+            assert!(name_in_other_letters(lang, name), "{lang:?} {name}");
+        }
+        for (lang, name) in [
+            (Lang::ZhTw, "王先生"),
+            (Lang::ZhCn, "王先生"),
+            (Lang::Ja, "王先生"),
+            (Lang::Ja, "さくら"),
+            (Lang::Ko, "김민수"),
+            (ext("ru"), "Иван"),
+            (ext("uk"), "Іван"),
+            (ext("el"), "Γιώργος"),
+            (ext("fa"), "دانا"),
+            (Lang::Es, "Alex"),
+            (ext("ru"), "Alex"),
+            (Lang::ZhTw, "Alex"),
+            (ext("th"), "José"),
+            (Lang::Es, "王 Wang"),
+            (Lang::Es, "ქეთი"),
+            (Lang::Es, ""),
+            (Lang::Es, "123"),
+        ] {
+            assert!(!name_in_other_letters(lang, name), "{lang:?} {name}");
+        }
     }
 
     #[test]
