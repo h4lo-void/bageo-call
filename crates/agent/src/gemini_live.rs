@@ -1962,10 +1962,11 @@ pub struct Cantonese {
 /// (`sim_set`; none: no language of its own, or the SIM is not known), with
 /// the setting `language` `lang` (2026-12-07, the owner: a Cantonese voice, or
 /// the region "Hong Kong / Macau (Cantonese)"; another language's voice wins):
-/// - a voice that speaks Cantonese natively: every call;
-/// - the region on the SIM's row (its main language Chinese), or, for a SIM
-///   with no main language of its own, the region of the setting `language`
-///   (Chinese): unless the voice is one marked with another language. The
+/// - a voice that speaks Cantonese natively: every SIM (in the calls held in
+///   Chinese: [`call_lang_plan_chosen`]);
+/// - the region on the SIM's row (its main language Traditional Chinese), or,
+///   for a SIM with no main language of its own, the region of the setting
+///   `language` (Traditional Chinese): unless the voice is one marked with another language. The
 ///   thirty older voices mark none and keep it.
 ///
 /// A Hong Kong or Macau region or number alone is no choice: Mandarin.
@@ -1975,15 +1976,18 @@ pub fn cantonese_chosen(sim_set: Option<&crate::settings_store::SimLang>, lang: 
     }
     let by_region = match sim_set.filter(|s| s.lang().is_some()) {
         Some(s) => s.speaks_cantonese(),
-        None => choice.home && lang.is_zh(),
+        None => choice.home && lang == crate::locale::Lang::ZhTw,
     };
     by_region && !crate::region_voices::speaks_other_language(&choice.voice)
 }
 
 /// [`call_lang_plan_for`], and Cantonese when the owner chose it
-/// ([`cantonese_chosen`]) for a call held in the owner's side's language: not
-/// when the number's country picks the opening (a Japanese number opens in
-/// Japanese, a Thai one the Thai way); a Chinese one leaves it Cantonese.
+/// ([`cantonese_chosen`]) for a call that would otherwise be held in Mandarin:
+/// Cantonese takes the place of Chinese only. A call that opens in Japanese,
+/// English or a local way of answering stays so, whether the number's country
+/// or the SIM's (a Japanese number on any SIM, a local number on a Japanese or
+/// US SIM, a Thai one the Thai way); with an English setting and no Chinese for
+/// the SIM, a local call stays English.
 pub fn call_lang_plan_chosen(
     caller_id: &str,
     sim: Option<&str>,
@@ -2031,8 +2035,6 @@ pub fn call_lang_plan_chosen(
         }
         _ => None,
     };
-    // The language the number's country gives the opening, when it does.
-    let mut by_number: Option<Lang> = None;
     let opening = match sim {
         Some(_) if caller_hello.is_some() => None,
         Some(sim) => {
@@ -2040,16 +2042,10 @@ pub fn call_lang_plan_chosen(
             let caller = set_for_number
                 .or_else(|| number.as_ref().filter(|n| n.country != sim).and_then(|n| country_lang(n.country)))
                 .filter(|l| !(l.is_zh() && main.is_zh()));
-            by_number = caller;
             Some(caller.unwrap_or(main)).filter(|l| *l != lang)
         }
-        None => {
-            by_number = opening_lang_for(caller_id, home_code, lang);
-            by_number
-        }
+        None => opening_lang_for(caller_id, home_code, lang),
     };
-    let cantonese =
-        caller_hello.is_none() && by_number.is_none_or(|l| l.is_zh()) && cantonese_chosen(sim_set, lang, choice);
     // The languages the call moves between on one clear sentence of the
     // caller's, besides its opening's and its prompt's: the SIM's main language
     // (the owner's, else its country's) and second languages and the number's
@@ -2072,6 +2068,11 @@ pub fn call_lang_plan_chosen(
         }
         _ => None,
     };
+    // Cantonese takes the place of Chinese only: of a call that would be held in
+    // Mandarin without it (its opening, else the setting's language), never of
+    // one held in Japanese, English or a local way of answering, whatever made
+    // it so (the number's country, the SIM's language or its country's).
+    let cantonese = local_hello.is_none() && opening.unwrap_or(lang).is_zh() && cantonese_chosen(sim_set, lang, choice);
     // What the caller most likely speaks: the SIM's main language for a number of
     // the SIM's own country, else the language of the number's country.
     let caller_lang = number.as_ref().and_then(|n| match sim_lang {
@@ -15312,7 +15313,8 @@ mod tests {
         // The region of the setting `language`: a Chinese setting, a SIM with no
         // main language of its own; a SIM's own row wins.
         assert!(cantonese_chosen(None, Lang::ZhTw, &choice("", true)));
-        assert!(cantonese_chosen(None, Lang::ZhCn, &choice("Kore", true)));
+        assert!(cantonese_chosen(None, Lang::ZhTw, &choice("Kore", true)));
+        assert!(!cantonese_chosen(None, Lang::ZhCn, &choice("Kore", true)));
         assert!(!cantonese_chosen(None, Lang::En, &choice("", true)));
         assert!(!cantonese_chosen(Some(&hk), Lang::ZhTw, &choice("", true)));
         let region_only = SimLang::from_value(&json!({"lang": "", "region": "tw"}));
@@ -15360,6 +15362,37 @@ mod tests {
         let tw_yue = plan("0912345678", "tw", Lang::ZhTw, &choice("yue-hk-advisor-1", false));
         assert!(tw_yue.cantonese);
         assert_eq!(tw_yue.caller_stt.as_ref().map(|c| c[0]), Some(CANTONESE_STT));
+        // Cantonese takes the place of Chinese only: a call held in another
+        // language without it stays so, whatever made it so. A Japanese SIM with
+        // no row, a US SIM set to English, a Thai SIM: their own local calls,
+        // with a Cantonese voice, the region of the setting or both.
+        let abroad = sims_of(&[("us", "en", "us", "")]);
+        let yue_voice = choice("yue-hk-advisor-1", true);
+        for (n, sim, lang, want) in [
+            ("0312345678", "jp", Lang::ZhTw, Some(Lang::Ja)),
+            ("+81312345678", "jp", Lang::ZhTw, Some(Lang::Ja)),
+            ("2025550143", "us", Lang::ZhTw, Some(Lang::En)),
+            ("+12025550143", "us", Lang::ZhTw, Some(Lang::En)),
+            ("2025550143", "us", Lang::En, None),
+        ] {
+            let p = call_lang_plan_chosen(n, Some(sim), lang, "886", &abroad, &yue_voice);
+            assert!(!p.cantonese, "{n} {sim}");
+            assert_eq!(p.opening, want, "{n} {sim}");
+            assert_eq!(p, call_lang_plan_for(n, Some(sim), lang, "886", &abroad), "{n} {sim}");
+        }
+        let th = call_lang_plan_chosen("021234567", Some("th"), Lang::ZhTw, "886", &abroad, &yue_voice);
+        assert!(!th.cantonese && th.local_hello.is_some());
+        // An English setting with a Cantonese voice: a local call on a SIM with
+        // no Chinese stays English; on a SIM set to Chinese it is Cantonese.
+        let en_us = call_lang_plan_chosen("2025550143", Some("us"), Lang::En, "1", &std::collections::BTreeMap::new(), &yue_voice);
+        assert!(!en_us.cantonese && en_us.opening.is_none());
+        let hk_zh = sims_of(&[("hk", "zh-TW", "hk", "")]);
+        let en_hk = call_lang_plan_chosen("91234567", Some("hk"), Lang::En, "852", &hk_zh, &choice("yue-hk-advisor-1", false));
+        assert!(en_hk.cantonese);
+        assert_eq!(en_hk.opening, Some(Lang::ZhTw));
+        // The same Chinese call on a Hong Kong SIM with no row: Cantonese by the voice.
+        let hk_none = call_lang_plan_chosen("91234567", Some("hk"), Lang::ZhTw, "886", &std::collections::BTreeMap::new(), &choice("yue-hk-advisor-1", false));
+        assert!(hk_none.cantonese);
         // A Hong Kong SIM and number with no choice: Mandarin, as before.
         let plain = call_lang_plan_for("91234567", Some("hk"), Lang::ZhTw, "886", &std::collections::BTreeMap::new());
         assert!(!plain.cantonese);

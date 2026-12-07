@@ -292,7 +292,7 @@ pub struct RuntimeSettings {
     #[serde(default)]
     pub home_country: String,
     /// `yue`: the owner picked "Hong Kong / Macau (Cantonese)" as the region
-    /// of a Chinese setting `language` (`home_country` is then `hk` or `mo`):
+    /// of the setting `language` Traditional Chinese (`home_country` is then `hk` or `mo`):
     /// a call on a SIM without a language of its own speaks Cantonese
     /// ([crate::gemini_live::cantonese_chosen]). Empty = no.
     #[serde(default)]
@@ -886,7 +886,7 @@ pub const SIM_MORE_MAX: usize = 2;
 /// nothing more (`"zh-TW"`, the only form older versions know), else as
 /// `{"lang": "zh-TW", "region": "tw", "more": [{"lang": "en", "region": "us"}]}`;
 /// both forms are read (a settings file, a backup, a change from the console).
-/// "Hong Kong / Macau (Cantonese)" is a Chinese main language with region `hk`
+/// "Hong Kong / Macau (Cantonese)" is the main language `zh-TW` with region `hk`
 /// or `mo` and `"speak": "yue"`; older versions read it as plain Hong Kong.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SimLang {
@@ -978,8 +978,9 @@ impl SimLang {
             }
         }
         let lang = sanitize_notify_language(&self.lang);
-        // Cantonese goes with a Chinese main language, in Hong Kong or Macau.
-        let speak = if lang.starts_with("zh") { sanitize_speak(&self.speak) } else { String::new() };
+        // Cantonese goes with Traditional Chinese (the only menu that offers
+        // it), in Hong Kong or Macau.
+        let speak = if lang == "zh-TW" { sanitize_speak(&self.speak) } else { String::new() };
         let region = if speak.is_empty() { sanitize_sim_region(&self.region) } else { cantonese_region(&self.region.trim().to_ascii_lowercase()) };
         let s = Self { lang, region, more, speak };
         (!s.lang.is_empty() || !s.region.is_empty() || !s.more.is_empty()).then_some(s)
@@ -2224,7 +2225,9 @@ impl RuntimeSettings {
         self.standalone_whitelist_action = sanitize_standalone_whitelist_action(&self.standalone_whitelist_action);
         self.country_code = digits_only(&self.country_code);
         self.home_country = sanitize_home_country(&self.home_country);
-        self.home_speak = if matches!(self.home_country.as_str(), "hk" | "mo") { sanitize_speak(&self.home_speak) } else { String::new() };
+        // Cantonese as the language's region: Traditional Chinese, Hong Kong or Macau.
+        let yue_home = matches!(self.home_country.as_str(), "hk" | "mo") && self.language.trim().eq_ignore_ascii_case("zh-TW");
+        self.home_speak = if yue_home { sanitize_speak(&self.home_speak) } else { String::new() };
         self.talk_style_level = clamp_talk_style(u64::from(self.talk_style_level));
         self.public_url = sanitize_public_url(&self.public_url);
         self.mdns_name = crate::mdns::parse_name_setting(&self.mdns_name);
@@ -5326,14 +5329,16 @@ mod tests {
             "jp": {"lang": "ja", "region": "jp", "speak": "yue"},
             "us": {"lang": "en", "speak": "cmn"},
             "my": {"lang": "", "region": "my", "speak": "yue"}
-        }, "home_country": "mo", "home_speak": "yue" });
+        }, "language": "zh-TW", "home_country": "mo", "home_speak": "yue" });
         let rt = store.apply_patch(&sent).unwrap();
         let get = |k: &str| rt.sim_languages.get(k).cloned().unwrap_or_default();
-        for (k, region) in [("hk", "hk"), ("mo", "mo"), ("tw", "hk"), ("cn", "hk")] {
+        for (k, region) in [("hk", "hk"), ("mo", "mo"), ("tw", "hk")] {
             assert!(get(k).speaks_cantonese(), "{k}");
             assert_eq!(get(k).region, region, "{k}");
         }
-        // Only with Chinese: another language keeps its row without it.
+        // Only with Traditional Chinese (the only menu that offers it): Simplified
+        // Chinese and another language keep their row without it.
+        assert_eq!(get("cn"), SimLang::main("zh-CN"));
         assert_eq!(get("jp"), SimLang { lang: "ja".into(), region: "jp".into(), ..Default::default() });
         assert_eq!(get("us"), SimLang::main("en"));
         assert_eq!(get("my"), SimLang { region: "my".into(), ..Default::default() });
@@ -5349,7 +5354,14 @@ mod tests {
         assert_eq!(back.home_speak, "yue");
         let old = SimLang::from_value(&json!({"lang": "zh-TW", "region": "hk", "speak": "yue"}));
         assert_eq!((old.lang.as_str(), old.region.as_str()), ("zh-TW", "hk"));
-        // Another region for the setting language: no Cantonese; an unknown value neither.
+        // Another language or region for the setting language: no Cantonese; an
+        // unknown value neither.
+        for lang in ["zh-CN", "en", "ja"] {
+            let rt = store.apply_patch(&json!({ "language": lang })).unwrap();
+            assert_eq!(rt.home_speak, "", "{lang}");
+            assert!(!rt.cantonese_choice().home, "{lang}");
+            store.apply_patch(&json!({ "language": "zh-TW", "home_speak": "yue" })).unwrap();
+        }
         let rt = store.apply_patch(&json!({ "home_country": "tw" })).unwrap();
         assert_eq!(rt.home_speak, "");
         let rt = store.apply_patch(&json!({ "home_country": "hk", "home_speak": "zh" })).unwrap();

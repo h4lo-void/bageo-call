@@ -5829,7 +5829,7 @@ fn call_lang_plan(
 /// An appointment's call-back in `spoken`, the language of the call it
 /// answers: Cantonese when that was Chinese and the owner chose Cantonese for
 /// the SIM it goes out on (`sim`) or by the voice.
-fn callback_lang_plan(rt: &RuntimeSettings, spoken: locale::Lang, sim: Option<&str>) -> gemini_live::CallLangPlan {
+pub(crate) fn callback_lang_plan(rt: &RuntimeSettings, spoken: locale::Lang, sim: Option<&str>) -> gemini_live::CallLangPlan {
     let sim_set = sim.map(|s| s.trim().to_ascii_lowercase()).and_then(|s| rt.sim_languages.get(&s));
     let cantonese = spoken.is_zh() && gemini_live::cantonese_chosen(sim_set, rt.lang(), &rt.cantonese_choice());
     gemini_live::callback_lang_plan(spoken, rt.lang()).speaking_cantonese(cantonese, rt.lang(), Some(spoken))

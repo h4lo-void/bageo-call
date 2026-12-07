@@ -3523,7 +3523,8 @@ fn script_lang(number: &str, sim: Option<&str>, setting: Lang, home_code: &str, 
 
 /// [`script_lang`], in Cantonese when the owner chose it for the SIM it goes
 /// out on or by the voice (`choice`, [`crate::gemini_live::cantonese_chosen`])
-/// and the number's country does not pick another language: the script is
+/// and the call would otherwise speak Chinese (Cantonese takes the place of
+/// Chinese only, [`crate::gemini_live::call_lang_plan_chosen`]): the script is
 /// written in Chinese and says to speak Cantonese ([`CANTONESE`]).
 fn script_lang_chosen(
     number: &str,

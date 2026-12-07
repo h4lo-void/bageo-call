@@ -4984,7 +4984,7 @@ const slYueLang = (l) => l === "zh-TW";
 const slRegionCode = (v, cc) => (v === SL_YUE ? (String(cc || "").toLowerCase() === "mo" ? "mo" : "hk") : v);
 const slYueOption = () => {
   const name = t("sl_region_yue");
-  return { value: SL_YUE, label: `\u2068${name}\u2069`, searchLabel: name, rank: 9999, search: [name, "yue", "Cantonese", "粵語", "粤语", "廣東話", "Hong Kong", "Macau", "香港", "澳門"] };
+  return { value: SL_YUE, label: `\u2068${name}\u2069`, searchLabel: `\u2068${name}\u2069`, rank: 9999, search: [name, "yue", "Cantonese", "粵語", "粤语", "廣東話", "Hong Kong", "Macau", "香港", "澳門"] };
 };
 // A SIM's row or the region of the language speaks Cantonese (SL_YUE).
 function slYueChosen() {
@@ -5288,6 +5288,8 @@ $("simLangRows").addEventListener("click", (e) => {
   if (!del) return;
   del.closest(".slrow").remove();
   if (!$("simLangRows").querySelector(".slrow")) renderSimLangRows([]);
+  // A Cantonese row gone: its voices leave the voice menu.
+  buildVoiceMenus();
   updateDirty();
 });
 
