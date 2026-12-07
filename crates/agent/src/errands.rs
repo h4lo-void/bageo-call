@@ -2062,7 +2062,7 @@ impl ErrandStore {
             }
         };
         self.update(id, |e| {
-            if let Some(q) = e.questions.iter_mut().find(|q| q.id == qid) {
+            if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == qid) {
                 q.text = text.clone();
                 q.options = options.clone();
                 q.original = original.clone();
@@ -2761,7 +2761,7 @@ impl CallHooks {
             }
         }
         let saved = self.store.update(&self.errand_id, |e| {
-            if let Some(q) = e.questions.iter_mut().find(|q| q.id == qid) {
+            if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == qid) {
                 q.answer = answer.clone();
                 q.answered_by = Some(by.to_string());
             }
@@ -2773,7 +2773,7 @@ impl CallHooks {
         let answer = answer.map(|a| {
             saved
                 .as_ref()
-                .and_then(|e| e.questions.iter().find(|q| q.id == qid))
+                .and_then(|e| e.questions.iter().rfind(|q| q.id == qid))
                 .and_then(|q| choice_as_asked(q, &a))
                 .unwrap_or(a)
         });
@@ -7817,6 +7817,21 @@ mod tests {
         let input = result_input(&e, "", "tw");
         assert!(input.contains(&format!("- {tq} -> {}", topts[1])), "{input}");
         assert!(serde_json::to_value(&e).unwrap()["questions"][0]["original"] == q);
+    }
+
+    /// Two questions of one errand with the same id (an earlier try's and this
+    /// one's): a translation goes to the newest, never to the older one.
+    #[tokio::test]
+    async fn a_translation_goes_to_the_newest_question_of_its_id() {
+        let rig = Rig::new();
+        let older = Question { id: "q1".into(), text: "前の質問".into(), answered_by: Some("owner".into()), ..Default::default() };
+        let newer = Question { id: "q1".into(), text: "7時半でよろしいですか？".into(), ..Default::default() };
+        rig.store.insert(Errand { id: "e-tr-twice".into(), number: "0223456799".into(), task: "訂位".into(), questions: vec![older.clone(), newer], ..Default::default() });
+        let asked = vec!["7時半でよろしいですか？".to_string()];
+        assert!(rig.store.translated("e-tr-twice", "q1", "", &asked, &[Some("7 點半可以嗎？".into())], Duration::ZERO));
+        let qs = rig.store.get("e-tr-twice").unwrap().questions;
+        assert_eq!(qs[0], older);
+        assert_eq!((qs[1].text.as_str(), qs[1].original.as_str()), ("7 點半可以嗎？", "7時半でよろしいですか？"));
     }
 
     /// The call never waits for the translation, and without one the owner

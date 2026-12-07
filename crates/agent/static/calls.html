@@ -9606,7 +9606,7 @@ function erRenderQ(id, st) {
   st.qShown = shown;
   clear(box);
   const left = h("span", { class: "er-q-left" });
-  const inp = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_q_ph"), "aria-label": t("er_q_ph"), value: typed });
+  const inp = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_q_ph"), "aria-label": t("er_q_ph"), dir: "auto", value: typed });
   const send = h("button", { type: "submit", class: "btn sm primary", text: t("er_send") });
   const opts = (Array.isArray(q.options) ? q.options : []).filter((o) => String(o || "").trim());
   const asked = String(q.original || "").trim();
@@ -9740,7 +9740,7 @@ function erAsked(e) {
       h("div", { text: String(q.text || ""), dir: "auto" }),
       // The question as the AI asked it, when the line above is its translation.
       asked && asked !== String(q.text || "").trim() ? h("div", { class: "muted small", text: asked, dir: "auto" }) : null,
-      h("div", { class: "er-qa-a" + (mine ? "" : " muted"), text: mine ? String(q.answer) : t(q.answered_by === "timeout" ? "er_ans_timeout" : "er_ans_absent") })));
+      h("div", { class: "er-qa-a" + (mine ? "" : " muted"), dir: "auto", text: mine ? String(q.answer) : t(q.answered_by === "timeout" ? "er_ans_timeout" : "er_ans_absent") })));
   }
   return sec;
 }

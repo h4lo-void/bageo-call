@@ -233,6 +233,8 @@ fn the_limits_count_per_chat_over_their_window() {
 #[tokio::test]
 async fn a_call_is_checked_before_it_is_offered_and_counts_against_the_hourly_limit() {
     let rig = Rig::with_env_bot();
+    // The owner in Taiwan, whatever SIMs other tests have reported: 0912… is a Taiwan mobile number.
+    rig.set(json!({"call_notify": false, "country_code": "886"}));
     let c = rig.controller();
     // No phone connected: said at once, nothing to confirm.
     let out = c.handle(&owner("/errand 0912345678 訂明天晚上七點兩位")).await.unwrap();
