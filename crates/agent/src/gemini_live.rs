@@ -1871,7 +1871,7 @@ pub struct CallLangPlan {
     pub local_hello: Option<crate::prompts::LocalHello>,
     /// The spoken variety of where the caller is, in the language the call
     /// opens in ([`crate::prompts::Dialect`]): the number's country, else the
-    /// SIM's, else the call's region.
+    /// SIM's, else the owner's own country.
     pub dialect: Option<crate::prompts::Dialect>,
 }
 
@@ -2075,17 +2075,21 @@ pub fn call_lang_plan_for(
         .filter(|n| country_lang(n.country).is_none())
         .and_then(|n| other_lang_stt_of_country(n.country));
     // The spoken variety of where the caller is (the number's country, else the
-    // SIM's, else the call's region) in the language the call opens in.
+    // SIM's, else the owner's own country) in the language the call opens in.
+    // Countries only: a region can hold several (Sudan is in Egypt's,
+    // Liechtenstein in Switzerland's).
     let open_code = match (opening, local_hello.as_ref()) {
         (Some(l), _) => l.code(),
         (None, Some(h)) => h.code.as_str(),
         (None, None) => prompt_lang.unwrap_or(lang).code(),
     };
+    let home_country = crate::locale::active().home_country.clone();
     let dialect = number
         .as_ref()
         .map(|n| n.country)
         .or(sim)
-        .or_else(|| region.as_ref().map(|r| r.code()))
+        .or(home_country.as_deref())
+        .or(home)
         .and_then(|place| crate::prompts::Dialect::of(place, open_code));
     CallLangPlan {
         opening,
@@ -7170,8 +7174,9 @@ pub async fn run_session(
     let outbound = Outbound::of(callback, errand.is_some());
     let errand_spoken = errand.as_ref().and_then(|h| h.spoken());
     let opening_lang = lang_plan.opening.filter(|_| persona);
-    // Every mid-call note names the call's language, with its spoken variety's way into it.
-    let call_dialect = lang_plan.dialect;
+    // Every mid-call note names the call's language, with its spoken variety's
+    // way into it; an errand's notes stay as they are.
+    let call_dialect = lang_plan.dialect.filter(|_| errand.is_none());
     let in_spoken_language =
         move |payload: String, spoken: Option<crate::lang_lock::Spoken>| in_spoken_language(payload, spoken, call_dialect);
     // The language the call's prompts are written in, and — a persona call that
@@ -8570,7 +8575,7 @@ pub async fn run_session(
                 let history = transcript_out
                     .as_ref()
                     .and_then(|b| b.lock().ok().map(|g| g.clone()))
-                    .map(|t| history_turns_with_note(&t, LIVE_HISTORY_MAX_CHARS, stall_on, call_language.lang(), lang_plan.dialect))
+                    .map(|t| history_turns_with_note(&t, LIVE_HISTORY_MAX_CHARS, stall_on, call_language.lang(), lang_plan.dialect.filter(|_| errand.is_none())))
                     .unwrap_or_default();
                 // Appointments: the new session gets the current time.
                 let fresh_setup;
@@ -19198,6 +19203,15 @@ mod local_hello_opening {
         for (caller, sim, lang, want) in cases {
             assert_eq!(dialect(caller, sim, lang, &none), want, "{caller} sim={sim:?} {lang:?}");
         }
+        // A hidden number and no SIM: the owner's own country, never its region's
+        // neighbours (Sudan shares Egypt's region, Liechtenstein Switzerland's).
+        let ar = Lang::Ext(crate::locale::Ext::from_code("ar").unwrap());
+        let home = |lang: Lang, code: &str| call_lang_plan("", None, lang, code, &none).dialect;
+        assert_eq!(home(ar, "20"), Some(Dialect::Egyptian));
+        assert_eq!(home(ar, "249"), None);
+        assert_eq!(home(Lang::De, "41"), Some(Dialect::SwissGerman));
+        assert_eq!(home(Lang::De, "423"), None);
+        assert_eq!(home(Lang::De, "49"), None);
         // The owner set French for the Swiss SIM: no Swiss German.
         let ch_fr: BTreeMap<String, String> = [("ch".to_string(), "fr".to_string())].into_iter().collect();
         assert_eq!(dialect("0441234567", Some("ch"), Lang::ZhTw, &ch_fr), None);
