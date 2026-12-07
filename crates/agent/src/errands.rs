@@ -1769,6 +1769,8 @@ struct Live {
     callee_spoke: bool,
     cause: Option<EndCause>,
     asks: u32,
+    /// What its script speaks when not its written language ([`ScriptLang::spoken`]).
+    spoken: Option<&'static str>,
 }
 
 fn ends_sentence(s: &str) -> bool {
@@ -2398,7 +2400,12 @@ impl ErrandStore {
     /// script); `record_id` is its call record. The hooks for its Live session.
     pub fn attach_call(self: &Arc<Self>, id: &str, record_id: &str) -> Arc<CallHooks> {
         let (tx, rx) = mpsc::unbounded_channel();
-        self.live().entry(id.to_string()).or_default().say = Some(tx);
+        let spoken = {
+            let mut all = self.live();
+            let l = all.entry(id.to_string()).or_default();
+            l.say = Some(tx);
+            l.spoken
+        };
         if !record_id.is_empty() {
             self.update(id, |e| e.record_id = record_id.to_string());
             self.persist_later();
@@ -2408,6 +2415,7 @@ impl ErrandStore {
             errand_id: id.to_string(),
             says: Mutex::new(Some(rx)),
             asked: std::sync::atomic::AtomicU32::new(0),
+            spoken,
         })
     }
 
@@ -2481,9 +2489,17 @@ pub struct CallHooks {
     says: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
     /// Questions asked on this call ([`ASKS_PER_CALL_MAX`]).
     asked: std::sync::atomic::AtomicU32,
+    /// What the call's script speaks when not its written language ([`ScriptLang::spoken`]).
+    spoken: Option<&'static str>,
 }
 
 impl CallHooks {
+    /// What the call's script speaks when it is not the language it is written
+    /// in (Cantonese, for a number in Hong Kong or Macau); None otherwise.
+    pub fn spoken(&self) -> Option<&'static str> {
+        self.spoken
+    }
+
     /// What the owner types on the web console during the call (taken once).
     pub fn take_says(&self) -> Option<mpsc::UnboundedReceiver<String>> {
         self.says.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -3217,8 +3233,20 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         EN_ERRANDS_WHO_OWNER.fill(&[("owner", &owner)])
     };
     // Examples in the languages they are used in: the model repeats an English
-    // example word for word.
+    // example word for word. A script that speaks another language than the
+    // one it is written in (`spoken`: Cantonese, written in Chinese) gets the
+    // directions of a language without examples: its examples would be
+    // Mandarin lines, and such calls slid into Mandarin.
+    let direct = spoken.is_some();
+    let check_direction = |assistant: bool| {
+        if assistant {
+            format!("say briefly in natural {language} (never in English) that you are asking {owner}")
+        } else {
+            format!("say briefly in natural {language} (never in English) to give you a second while you check")
+        }
+    };
     let check = match (s.lang, assistant) {
+        _ if direct => check_direction(assistant),
         (Lang::ZhTw, true) => ZH_ERRANDS_CHECK_ASSISTANT.get().to_string(),
         (Lang::ZhTw, false) => ZH_ERRANDS_CHECK_OWNER.get().to_string(),
         (Lang::ZhCn, true) => ZH_ERRANDS_CHECK_ASSISTANT_CN.get().to_string(),
@@ -3237,17 +3265,13 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         (Lang::Pt, false) => EN_ERRANDS_ERRAND_PROMPT_WITH_3.get().to_string(),
         (Lang::En, true) => EN_ERRANDS_CHECK_ASSISTANT.fill(&[("owner", &owner)]),
         (Lang::En, false) => EN_ERRANDS_CHECK_OWNER.get().to_string(),
-        (Lang::Ext(_), true) => format!(
-            "say briefly in natural {language} (never in English) that you are asking {owner}"
-        ),
-        (Lang::Ext(_), false) => format!(
-            "say briefly in natural {language} (never in English) to give you a second while you check"
-        ),
+        (Lang::Ext(_), assistant) => check_direction(assistant),
     };
     // The question to the owner is written in the language of the call (it is
     // translated for them): its example too, and none for a language without
     // one (an English one would be copied).
     let example = match s.lang {
+        _ if direct => None,
         Lang::ZhTw => Some(ZH_ERRANDS_EXAMPLE_QUESTION.get()),
         Lang::ZhCn => Some(ZH_ERRANDS_EXAMPLE_QUESTION_CN.get()),
         Lang::Ja => Some(JA_ERRANDS_EXAMPLE_QUESTION.get()),
@@ -3263,7 +3287,13 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
     // A read-back is a question with the time said in full: a real call took
     // a fast 「四點半可以」 (transcribed 「字點看可以」) for four o'clock and
     // closed with 「好的，四點可以過去拿，謝謝您！」 — no question, no check.
+    let readback_direction = || {
+        std::borrow::Cow::Owned(format!(
+            "Before wrapping up a booking or appointment, repeat the full day, time, and count back in natural {language} as a yes/no question (never in English) and wait for confirmation."
+        ))
+    };
     let readback: std::borrow::Cow<'static, str> = match s.lang {
+        _ if direct => readback_direction(),
         Lang::ZhTw => ZH_ERRANDS_READBACK.get(),
         Lang::ZhCn => ZH_ERRANDS_READBACK_CN.get(),
         Lang::Ja => JA_ERRANDS_READBACK.get(),
@@ -3273,12 +3303,18 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         Lang::De => DE_ERRANDS_ERRAND_PROMPT_WITH_2.get(),
         Lang::Pt => PT_ERRANDS_READBACK.get(),
         Lang::En => EN_ERRANDS_ERRAND_PROMPT_WITH_4.get(),
-        Lang::Ext(_) => std::borrow::Cow::Owned(format!(
-            "Before wrapping up a booking or appointment, repeat the full day, time, and count back in natural {language} as a yes/no question (never in English) and wait for confirmation."
-        )),
+        Lang::Ext(_) => readback_direction(),
     };
     // How the AI says who calls: always the owner, never a name from the matter.
+    let intro_direction = |assistant: bool| {
+        if assistant {
+            format!("Greet and introduce yourself naturally in {language} (never in English) as calling on behalf of {owner} — never invent another caller name from the task.")
+        } else {
+            format!("Greet and introduce yourself naturally in {language} (never in English) as {owner} — never invent another caller name from the task.")
+        }
+    };
     let intro = match (s.lang, assistant) {
+        _ if direct => intro_direction(assistant),
         (Lang::ZhTw | Lang::ZhCn, true) => ZH_ERRANDS_INTRO_ASSISTANT.fill(&[("owner", &owner)]),
         (Lang::ZhTw | Lang::ZhCn, false) => ZH_ERRANDS_INTRO_OWNER.fill(&[("owner", &owner)]),
         (Lang::Ja, true) => JA_ERRANDS_INTRO_ASSISTANT.fill(&[("owner", &owner)]),
@@ -3295,12 +3331,7 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         (Lang::Pt, false) => PT_ERRANDS_INTRO_OWNER.fill(&[("owner", &owner)]),
         (Lang::En, true) => EN_ERRANDS_INTRO_ASSISTANT.fill(&[("owner", &owner)]),
         (Lang::En, false) => EN_ERRANDS_INTRO_OWNER.fill(&[("owner", &owner)]),
-        (Lang::Ext(_), true) => format!(
-            "Greet and introduce yourself naturally in {language} (never in English) as calling on behalf of {owner} — never invent another caller name from the task."
-        ),
-        (Lang::Ext(_), false) => format!(
-            "Greet and introduce yourself naturally in {language} (never in English) as {owner} — never invent another caller name from the task."
-        ),
+        (Lang::Ext(_), assistant) => intro_direction(assistant),
     };
     let whose = if assistant { EN_ERRANDS_WHOSE_ASSISTANT.get() } else { EN_ERRANDS_WHOSE_OWNER.get() };
     let voicemail = if redial {
@@ -3371,6 +3402,8 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
 /// The script of `e`'s next call from a SIM of country `sim`.
 async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
     let speaks = script_lang(&e.number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages);
+    // For its call's session ([`CallHooks::spoken`]).
+    env.store.live().entry(e.id.clone()).or_default().spoken = speaks.spoken;
     let lang = speaks.lang;
     let note = if e.contact_id.is_empty() {
         String::new()
@@ -6897,6 +6930,31 @@ mod tests {
         assert_eq!(create(&rig.env(vec![busy]), &json!({"number": "abc", "task": "x"})).await.map(|e| e.id), Err("bad_number"));
     }
 
+    /// What the script speaks when it is not the language it is written in
+    /// (Cantonese for Hong Kong and Macau) reaches the call's session through
+    /// its hooks, which then leaves out the note that answers Cantonese in
+    /// Mandarin; any other place, none (Chinese, Japanese, English, Thai).
+    #[tokio::test]
+    async fn the_call_knows_its_script_speaks_cantonese() {
+        let rig = Rig::new();
+        let mut busy = phone("pixel-errand-yue", &[(7, "tw")]);
+        busy.busy = true;
+        for (number, want) in [
+            ("+85221234560", Some("Cantonese (Hong Kong)")),
+            ("+85328123456", Some("Cantonese (Macau)")),
+            ("0223456706", None),
+            ("+81312305550", None),
+            ("+13125550143", None),
+            ("+6621234567", None),
+        ] {
+            let body = json!({"number": number, "task": "訂明天晚上 7 點 4 位", "serial": "pixel-errand-yue", "sub_id": 7, "abroad_ok": true});
+            let e = create(&rig.env(vec![busy.clone()]), &body).await.unwrap();
+            let s = build_script(&rig.env(vec![busy.clone()]), &e, "tw").await;
+            assert_eq!(s.contains("- Speak Cantonese ("), want.is_some(), "{number} {s}");
+            assert_eq!(rig.store.attach_call(&e.id, "").spoken(), want, "{number}");
+        }
+    }
+
     /// The model asking the owner again: the same question (in other words,
     /// any script) right after their answer and before the other side spoke
     /// gets that answer, once; another question, or one after the other side
@@ -6995,6 +7053,43 @@ mod tests {
             Some("Cantonese (Hong Kong)"),
         );
         assert!(hk.contains("- Speak Cantonese (Hong Kong).") && !hk.contains("Speak Traditional Chinese"), "{hk}");
+        // Its examples would be Mandarin lines: directions in Cantonese instead,
+        // as for a language without examples; a script in Chinese keeps them.
+        let tw = errand_prompt_in(
+            &Script {
+                owner: "王小明",
+                lang: Lang::ZhTw,
+                owner_lang: Lang::ZhTw,
+                identity: "assistant",
+                owner_admits_ai: false,
+                name: "Harbor Kitchen",
+                number: "0223450143",
+                task: "訂明天晚上 7 點 4 位",
+                note: "",
+                answers: &[],
+                earlier: None,
+                local: "",
+            },
+            false,
+            None,
+        );
+        let owner = crate::prompts::owner_label(Lang::ZhTw, "王小明");
+        let mandarin = [
+            ZH_ERRANDS_INTRO_ASSISTANT.fill(&[("owner", &owner)]),
+            ZH_ERRANDS_CHECK_ASSISTANT.get().to_string(),
+            ZH_ERRANDS_EXAMPLE_QUESTION.get().to_string(),
+            ZH_ERRANDS_READBACK.get().to_string(),
+        ];
+        for line in &mandarin {
+            assert!(tw.contains(line.as_str()) && !hk.contains(line.as_str()), "{line}");
+        }
+        for direction in [
+            "Greet and introduce yourself naturally in Cantonese (Hong Kong)",
+            "say briefly in natural Cantonese (Hong Kong) (never in English) that you are asking",
+            "back in natural Cantonese (Hong Kong) as a yes/no question",
+        ] {
+            assert!(hk.contains(direction) && !tw.contains(direction), "{direction}\n{hk}");
+        }
         // The script then says so, in the language's own name.
         let p = errand_prompt(&Script {
             owner: "王小明",
