@@ -3453,7 +3453,7 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
 
 /// The script of `e`'s next call from a SIM of country `sim`.
 async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
-    let speaks = script_lang(&e.number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages);
+    let speaks = script_lang_chosen(&e.number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages, &env.rt.cantonese_choice());
     // For its call's session ([`CallHooks::spoken`]).
     env.store.live().entry(e.id.clone()).or_default().spoken = speaks.spoken;
     let lang = speaks.lang;
@@ -3516,10 +3516,30 @@ struct ScriptLang {
 /// Where a country has more than one language (Switzerland, Belgium, Canada,
 /// India, Singapore) it is its main one; the call follows the other side into
 /// another language on a clear sentence of theirs.
+#[cfg(test)]
 fn script_lang(number: &str, sim: Option<&str>, setting: Lang, home_code: &str, sims: &std::collections::BTreeMap<String, crate::settings_store::SimLang>) -> ScriptLang {
+    script_lang_chosen(number, sim, setting, home_code, sims, &crate::gemini_live::Cantonese::default())
+}
+
+/// [`script_lang`], in Cantonese when the owner chose it for the SIM it goes
+/// out on or by the voice (`choice`, [`crate::gemini_live::cantonese_chosen`])
+/// and the number's country does not pick another language: the script is
+/// written in Chinese and says to speak Cantonese ([`CANTONESE`]).
+fn script_lang_chosen(
+    number: &str,
+    sim: Option<&str>,
+    setting: Lang,
+    home_code: &str,
+    sims: &std::collections::BTreeMap<String, crate::settings_store::SimLang>,
+    choice: &crate::gemini_live::Cantonese,
+) -> ScriptLang {
+    let sim = sim.map(str::trim).filter(|s| !s.is_empty());
+    let plan = crate::gemini_live::call_lang_plan_chosen(number, sim, setting, home_code, sims, choice);
+    if plan.cantonese {
+        return ScriptLang { lang: plan.opening.unwrap_or(setting), spoken: Some(CANTONESE) };
+    }
     let as_setting = ScriptLang { lang: setting, spoken: None };
     let home = crate::phone_region::country_of_code(home_code);
-    let sim = sim.map(str::trim).filter(|s| !s.is_empty());
     let Some(country) = crate::phone_region::normalize(number, sim.or(home)).map(|n| n.country) else {
         return as_setting;
     };
@@ -3529,9 +3549,11 @@ fn script_lang(number: &str, sim: Option<&str>, setting: Lang, home_code: &str, 
     if locale::country_lang(country).is_none() && local.is_none() {
         return as_setting;
     }
-    let plan = crate::gemini_live::call_lang_plan_for(number, sim, setting, home_code, sims);
     ScriptLang { lang: plan.opening.or(local).unwrap_or(setting), spoken: None }
 }
+
+/// What an errand's script says it speaks when the owner chose Cantonese.
+pub(crate) const CANTONESE: &str = "Cantonese (Hong Kong)";
 
 /// What businesses where `e`'s number is usually ask, for its script: its
 /// kind as the pre-dial check found it, else as its words read. Empty for a
@@ -7025,6 +7047,49 @@ mod tests {
         let (v, _) = ask_again(&mut answered, 3, &waiting, "七點客滿，七點半可以嗎").unwrap();
         assert_eq!(v["sent"], true);
         assert!(ask_again(&mut answered, 3, &waiting, "要付訂金三百元嗎？").is_none());
+    }
+
+    /// The owner chose Cantonese (the SIM's region "Hong Kong / Macau
+    /// (Cantonese)", the setting language's, or a Cantonese voice): an errand
+    /// from that SIM (any SIM, for the voice) speaks Cantonese wherever it calls
+    /// in Chinese, written in the owner's Chinese; a number whose country picks
+    /// another language keeps it. No choice: Hong Kong and Macau numbers too
+    /// get the owner's Chinese, and a voice of another language wins.
+    #[test]
+    fn an_errand_speaks_cantonese_when_the_owner_chose_it() {
+        use crate::gemini_live::Cantonese;
+        let row = |sim: &str, speak: &str| -> std::collections::BTreeMap<String, crate::settings_store::SimLang> {
+            let v = serde_json::json!({"lang": "zh-TW", "region": sim, "speak": speak});
+            [(sim.to_string(), crate::settings_store::SimLang::from_value(&v))].into_iter().collect()
+        };
+        let none = Cantonese::default();
+        let yue = ScriptLang { lang: Lang::ZhTw, spoken: Some(CANTONESE) };
+        let hk = row("hk", "yue");
+        for number in ["+85221234560", "21234560", "+886223450143", "+85328123456", "+862155550143"] {
+            assert_eq!(script_lang_chosen(number, Some("hk"), Lang::ZhTw, "886", &hk, &none), yue, "{number}");
+        }
+        assert_eq!(script_lang_chosen("+85221234560", Some("hk"), Lang::ZhCn, "86", &hk, &none), ScriptLang { lang: Lang::ZhCn, spoken: Some(CANTONESE) });
+        for (number, lang) in [("+81312305550", Lang::Ja), ("+13125550143", Lang::En), ("+34912345560", Lang::Es)] {
+            assert_eq!(script_lang_chosen(number, Some("hk"), Lang::ZhTw, "886", &hk, &none), ScriptLang { lang, spoken: None }, "{number}");
+        }
+        // The same SIM picked as plain Hong Kong, and a Taiwan SIM: no Cantonese.
+        let plain = row("hk", "");
+        let tw = row("tw", "");
+        for (number, sim, sims) in [("+85221234560", "hk", &plain), ("+85221234560", "tw", &tw), ("0223450143", "tw", &tw)] {
+            assert_eq!(script_lang_chosen(number, Some(sim), Lang::ZhTw, "886", sims, &none).spoken, None, "{number} {sim}");
+        }
+        // A Cantonese voice: from any SIM; a voice of another language over the region gives way.
+        let voice = Cantonese { voice: "yue-hk-concierge-1".into(), home: false };
+        assert_eq!(script_lang_chosen("0223450143", Some("tw"), Lang::ZhTw, "886", &tw, &voice), yue);
+        assert_eq!(script_lang_chosen("+85221234560", Some("tw"), Lang::En, "1", &tw, &voice), ScriptLang { lang: Lang::ZhTw, spoken: Some(CANTONESE) });
+        let mandarin_voice = Cantonese { voice: "zh-cn-concierge-1".into(), home: false };
+        assert_eq!(script_lang_chosen("+85221234560", Some("hk"), Lang::ZhTw, "886", &hk, &mandarin_voice).spoken, None);
+        let old_voice = Cantonese { voice: "Charon".into(), home: false };
+        assert_eq!(script_lang_chosen("+85221234560", Some("hk"), Lang::ZhTw, "886", &hk, &old_voice), yue);
+        // The region of the setting language, for a SIM with no row.
+        let home = Cantonese { voice: String::new(), home: true };
+        assert_eq!(script_lang_chosen("0223450143", Some("tw"), Lang::ZhTw, "886", &Default::default(), &home), yue);
+        assert_eq!(script_lang_chosen("0223450143", Some("tw"), Lang::ZhTw, "886", &tw, &home).spoken, None);
     }
 
     /// A shop in a country whose language the AI speaks but has no setting for

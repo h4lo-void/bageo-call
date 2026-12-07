@@ -95,6 +95,20 @@ pub(crate) fn language_of(voice: &str) -> Option<&'static str> {
     file().languages.iter().find(|(_, vs)| vs.iter().any(|v| v == voice)).map(|(code, _)| code.as_str())
 }
 
+/// `voice` speaks Cantonese natively (`yue-HK`): calls speak Cantonese.
+pub(crate) fn speaks_cantonese(voice: &str) -> bool {
+    language_of(voice.trim()).is_some_and(|l| l.starts_with("yue"))
+}
+
+/// `voice` is marked with a language other than Cantonese (`zh-CN`, `ja-JP`…):
+/// picked over a Cantonese region, the region gives way. The thirty older
+/// voices ([crate::voice_preview::VOICES]) speak every language and mark none,
+/// though the lists file them under `en-US`; a voice no list has marks none.
+pub(crate) fn speaks_other_language(voice: &str) -> bool {
+    let voice = voice.trim();
+    !crate::voice_preview::VOICES.iter().any(|(n, _, _)| *n == voice) && language_of(voice).is_some_and(|l| !l.starts_with("yue"))
+}
+
 /// The voices offered in country `cc` (`tw`, `eg`…, any case): a lead dialect's
 /// first, then the country's accent (or the general ones) up to ten, then the
 /// other dialects spoken there. Each voice once.
@@ -242,6 +256,29 @@ mod tests {
         assert_eq!(language_of("Kore"), Some("en-US"));
         assert_eq!(language_of("Puck"), None);
         assert_eq!(settings_json()["languages"]["yue-hk-concierge-1"], "yue-HK");
+    }
+
+    #[test]
+    fn only_marked_voices_say_what_a_call_speaks() {
+        for v in ["yue-hk-advisor-1", "yue-hk-concierge-1", " yue-hk-advisor-1 "] {
+            assert!(speaks_cantonese(v), "{v}");
+            assert!(!speaks_other_language(v), "{v}");
+        }
+        // Marked with another language: Mandarin, Japanese, British English,
+        // Egyptian Arabic, Swiss German, Javanese.
+        for v in ["zh-cn-concierge-1", "ja-jp-csagent-7", "en-gb-csagent-6", "ar-eg-tutor-9", "de-ch-podcaster-1", "jv-id-concierge-1", "ms-my-advisor-1"] {
+            assert!(speaks_other_language(v), "{v}");
+            assert!(!speaks_cantonese(v), "{v}");
+        }
+        // Every one of the thirty, listed under en-US or not, marks nothing; nor
+        // does a voice no list has, or none.
+        for (v, _, _) in crate::voice_preview::VOICES {
+            assert!(!speaks_other_language(v) && !speaks_cantonese(v), "{v}");
+        }
+        assert_eq!(language_of("Charon"), Some("en-US"));
+        for v in ["", "Charon", "Puck", "en-us-csagent-999", "yue-hk-unknown-9"] {
+            assert!(!speaks_other_language(v) && !speaks_cantonese(v), "{v}");
+        }
     }
 
     #[test]

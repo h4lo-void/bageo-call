@@ -5809,19 +5809,30 @@ fn on_call_waiting_rejected(state: &AppState, conn_serial: &str, parsed: &Value)
 
 /// The call's languages ([`gemini_live::call_lang_plan`]): `caller_id` on the SIM
 /// of country `sim` (`None` = unknown), with the settings `language`,
-/// `country_code` and `sim_languages`.
+/// `country_code` and `sim_languages`, and Cantonese when the owner chose it
+/// (the voice, the region: [`gemini_live::cantonese_chosen`]).
 fn call_lang_plan(
     rt: &RuntimeSettings,
     caller_id: &str,
     sim: Option<&str>,
 ) -> gemini_live::CallLangPlan {
-    gemini_live::call_lang_plan_for(
+    gemini_live::call_lang_plan_chosen(
         caller_id,
         sim,
         rt.lang(),
         &rt.effective_country_code(),
         &rt.sim_languages,
+        &rt.cantonese_choice(),
     )
+}
+
+/// An appointment's call-back in `spoken`, the language of the call it
+/// answers: Cantonese when that was Chinese and the owner chose Cantonese for
+/// the SIM it goes out on (`sim`) or by the voice.
+fn callback_lang_plan(rt: &RuntimeSettings, spoken: locale::Lang, sim: Option<&str>) -> gemini_live::CallLangPlan {
+    let sim_set = sim.map(|s| s.trim().to_ascii_lowercase()).and_then(|s| rt.sim_languages.get(&s));
+    let cantonese = spoken.is_zh() && gemini_live::cantonese_chosen(sim_set, rt.lang(), &rt.cantonese_choice());
+    gemini_live::callback_lang_plan(spoken, rt.lang()).speaking_cantonese(cantonese, rt.lang(), Some(spoken))
 }
 
 /// Prefer `caller_id`, then `from` (Android may send either). Empty omitted.
@@ -7808,7 +7819,7 @@ async fn spawn_gemini_session_tasks(
     // it answers, else the setting's: appointments::callback_lang), whatever the
     // number and the SIM suggest. An errand's call plans its languages as any call.
     let lang = match callback.as_ref().filter(|c| !c.errand).and_then(|c| c.lang) {
-        Some(spoken) => gemini_live::callback_lang_plan(spoken, rt.lang()),
+        Some(spoken) => callback_lang_plan(&rt, spoken, call_sim_country(&serial).as_deref()),
         None => call_lang_plan(&rt, &caller_id, call_sim_country(&serial).as_deref()),
     };
     // A SIM's own number in that SIM's language (setting `sim_languages`): the

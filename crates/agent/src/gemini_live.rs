@@ -1869,6 +1869,10 @@ pub struct CallLangPlan {
     /// ([`crate::prompts::local_hello`]: a SIM of Italy, a number from Thailand):
     /// persona mode opens that way instead of in the setting's language.
     pub local_hello: Option<crate::prompts::LocalHello>,
+    /// The owner chose Cantonese for this call ([`cantonese_chosen`]): it opens
+    /// and goes on in Cantonese (Hong Kong), the prompt says so and no prompt
+    /// line sends it to Mandarin, and Cantonese is a speech-to-text hint.
+    pub cantonese: bool,
 }
 
 /// Two plans set a session up the same way (a ring prewarm serves the call it
@@ -1886,6 +1890,7 @@ impl PartialEq for CallLangPlan {
             && self.region == other.region
             && self.local_hello == other.local_hello
             && self.hk_alert == other.hk_alert
+            && self.cantonese == other.cantonese
             && ((self.opening.is_none() && self.local_hello.is_none()) || self.sim_local == other.sim_local)
     }
 }
@@ -1940,6 +1945,53 @@ pub fn call_lang_plan_for(
     home_code: &str,
     sim_langs: &std::collections::BTreeMap<String, crate::settings_store::SimLang>,
 ) -> CallLangPlan {
+    call_lang_plan_chosen(caller_id, sim, lang, home_code, sim_langs, &Cantonese::default())
+}
+
+/// What makes a call speak Cantonese besides a SIM's own choice (setting
+/// `sim_languages`, `speak`): the AI's voice (setting `gemini_voice_name`) and
+/// the region picked for the setting `language` (`home_speak`).
+#[derive(Debug, Clone, Default)]
+pub struct Cantonese {
+    pub voice: String,
+    /// Setting `home_speak` is Cantonese.
+    pub home: bool,
+}
+
+/// The owner chose Cantonese for a call on a SIM with these languages
+/// (`sim_set`; none: no language of its own, or the SIM is not known), with
+/// the setting `language` `lang` (2026-12-07, the owner: a Cantonese voice, or
+/// the region "Hong Kong / Macau (Cantonese)"; another language's voice wins):
+/// - a voice that speaks Cantonese natively: every call;
+/// - the region on the SIM's row (its main language Chinese), or, for a SIM
+///   with no main language of its own, the region of the setting `language`
+///   (Chinese): unless the voice is one marked with another language. The
+///   thirty older voices mark none and keep it.
+///
+/// A Hong Kong or Macau region or number alone is no choice: Mandarin.
+pub fn cantonese_chosen(sim_set: Option<&crate::settings_store::SimLang>, lang: crate::locale::Lang, choice: &Cantonese) -> bool {
+    if crate::region_voices::speaks_cantonese(&choice.voice) {
+        return true;
+    }
+    let by_region = match sim_set.filter(|s| s.lang().is_some()) {
+        Some(s) => s.speaks_cantonese(),
+        None => choice.home && lang.is_zh(),
+    };
+    by_region && !crate::region_voices::speaks_other_language(&choice.voice)
+}
+
+/// [`call_lang_plan_for`], and Cantonese when the owner chose it
+/// ([`cantonese_chosen`]) for a call held in the owner's side's language: not
+/// when the number's country picks the opening (a Japanese number opens in
+/// Japanese, a Thai one the Thai way); a Chinese one leaves it Cantonese.
+pub fn call_lang_plan_chosen(
+    caller_id: &str,
+    sim: Option<&str>,
+    lang: crate::locale::Lang,
+    home_code: &str,
+    sim_langs: &std::collections::BTreeMap<String, crate::settings_store::SimLang>,
+    choice: &Cantonese,
+) -> CallLangPlan {
     use crate::locale::{country_lang, Lang};
     let at_call = |code: &str| crate::locales_store::lang_at(code, crate::locales_store::Stage::Call);
     let sim = sim
@@ -1979,6 +2031,8 @@ pub fn call_lang_plan_for(
         }
         _ => None,
     };
+    // The language the number's country gives the opening, when it does.
+    let mut by_number: Option<Lang> = None;
     let opening = match sim {
         Some(_) if caller_hello.is_some() => None,
         Some(sim) => {
@@ -1986,10 +2040,16 @@ pub fn call_lang_plan_for(
             let caller = set_for_number
                 .or_else(|| number.as_ref().filter(|n| n.country != sim).and_then(|n| country_lang(n.country)))
                 .filter(|l| !(l.is_zh() && main.is_zh()));
+            by_number = caller;
             Some(caller.unwrap_or(main)).filter(|l| *l != lang)
         }
-        None => opening_lang_for(caller_id, home_code, lang),
+        None => {
+            by_number = opening_lang_for(caller_id, home_code, lang);
+            by_number
+        }
     };
+    let cantonese =
+        caller_hello.is_none() && by_number.is_none_or(|l| l.is_zh()) && cantonese_chosen(sim_set, lang, choice);
     // The languages the call moves between on one clear sentence of the
     // caller's, besides its opening's and its prompt's: the SIM's main language
     // (the owner's, else its country's) and second languages and the number's
@@ -2081,6 +2141,32 @@ pub fn call_lang_plan_for(
         sim_country: sim.map(str::to_string),
         region,
         local_hello,
+        cantonese: false,
+    }
+    .speaking_cantonese(cantonese, lang, sim_lang)
+}
+
+/// Speech-to-text code of Cantonese (Hong Kong) on Gemini Live's list.
+pub const CANTONESE_STT: &str = "yue-HK";
+
+impl CallLangPlan {
+    /// The plan with Cantonese when `on`: held in Chinese (`setting`'s
+    /// Chinese, else the SIM's `sim_lang` when Chinese, else Traditional), no
+    /// local way of answering, and Cantonese the first hint for the caller's
+    /// speech when the caller's language is hinted at all.
+    pub fn speaking_cantonese(mut self, on: bool, setting: crate::locale::Lang, sim_lang: Option<crate::locale::Lang>) -> Self {
+        if !on {
+            return self;
+        }
+        let zh = if setting.is_zh() { setting } else { sim_lang.filter(|l| l.is_zh()).unwrap_or(crate::locale::Lang::ZhTw) };
+        self.opening = Some(zh).filter(|l| *l != setting);
+        self.local_hello = None;
+        if let Some(codes) = self.caller_stt.as_mut() {
+            codes.retain(|c| *c != CANTONESE_STT);
+            codes.insert(0, CANTONESE_STT);
+        }
+        self.cantonese = true;
+        self
     }
 }
 
@@ -3710,6 +3796,30 @@ fn session_prompt(prompt: &str, outbound: Outbound, spoken: Option<&str>) -> Str
         Outbound::Errand if spoken.is_some() => prompt.to_string(),
         Outbound::Errand => crate::prompts::with_errand_language_note(prompt, crate::locale::current()),
     }
+}
+
+/// A session's prompt (in `lang`) when the owner chose Cantonese for the call
+/// (`cantonese`): a call that came in and a call-back get the note to speak
+/// it ([`crate::prompts::with_cantonese`]); an errand's script says so itself.
+fn with_cantonese_note(prompt: &str, cantonese: bool, outbound: Outbound, lang: crate::locale::Lang) -> String {
+    if cantonese && outbound != Outbound::Errand {
+        crate::prompts::with_cantonese(prompt, lang)
+    } else {
+        prompt.to_string()
+    }
+}
+
+/// A speech-to-text config with Cantonese the first language hint when the
+/// call speaks it (`cantonese`). One that detects the language itself (no
+/// hints) stays so.
+fn with_cantonese_stt(mut cfg: Value, cantonese: bool) -> Value {
+    if cantonese {
+        if let Some(codes) = cfg.get_mut("languageCodes").and_then(Value::as_array_mut) {
+            codes.retain(|c| c.as_str() != Some(CANTONESE_STT));
+            codes.insert(0, json!(CANTONESE_STT));
+        }
+    }
+    cfg
 }
 
 /// The language a call starts held in and its base languages
@@ -7127,6 +7237,9 @@ pub async fn run_session(
 ) -> Result<SessionEndReason> {
     let outbound = Outbound::of(callback, errand.is_some());
     let errand_spoken = errand.as_ref().and_then(|h| h.spoken());
+    // The owner chose Cantonese: an errand's script says so itself; a call that
+    // came in and a call-back get the note ([`with_cantonese_note`]).
+    let cantonese = lang_plan.cantonese || errand_spoken.is_some();
     let opening_lang = lang_plan.opening.filter(|_| persona);
     // The language the call's prompts are written in, and — a persona call that
     // came in — what they are scoped to: the SIM's region, decided before pickup
@@ -7153,10 +7266,11 @@ pub async fn run_session(
         // Stalling keeps the local rules and swaps the talk style for the
         // region's stalling snags.
         let p = session_prompt(c.system_prompt.as_str(), outbound, errand_spoken);
-        c.system_prompt = match scope {
+        let p = match scope {
             Some(s) => crate::prompts::scope_to_region(&p, prompt_lang, crate::prompts::Scope { stall: true, style: None, ..s }),
             None => p,
         };
+        c.system_prompt = with_cantonese_note(&p, cantonese, outbound, prompt_lang);
         c
     });
     // Appointments: persona calls only (setting `appointment_mode`).
@@ -7229,6 +7343,7 @@ pub async fn run_session(
         Some(_) => scoped(&session_prompt(system_prompt, outbound, errand_spoken)),
         None => crate::prompts::scope_plain(&session_prompt(system_prompt, outbound, errand_spoken), prompt_lang, legacy_region),
     };
+    let base_prompt = with_cantonese_note(&base_prompt, cantonese, outbound, prompt_lang);
     // An answered persona call: the AI may end it itself (end_call) and is told
     // how to pick up and close; never an errand or a call-back.
     let fam = live_family(model);
@@ -7264,13 +7379,13 @@ pub async fn run_session(
                 // and stall / carrier-prompt / bye detection all read this STT; a caller
                 // from abroad gets their own language first (or auto-detect).
                 // An appointment's call-back: no vocabulary for its callee (Outbound::other_side_stt).
-                "inputAudioTranscription": outbound.other_side_stt_for(
+                "inputAudioTranscription": with_cantonese_stt(outbound.other_side_stt_for(
                     lang_plan.caller_stt.as_deref(),
                     lang_plan.opening,
                     lang_plan.caller_other_stt,
                     &crate::locale::active(),
-                ),
-                "outputAudioTranscription": stt_ai_config(opening_lang, lang_plan.caller_other_stt),
+                ), cantonese),
+                "outputAudioTranscription": with_cantonese_stt(stt_ai_config(opening_lang, lang_plan.caller_other_stt), cantonese),
                 "realtimeInputConfig": realtime_input_config(server_vad)
             }
         });
@@ -7442,19 +7557,29 @@ pub async fn run_session(
         // call. SIM unknown: when the carrier's international-call warning is due
         // (expects_carrier_intl_prompt).
         let from_abroad = opening_from_abroad(opening_lang, lang_plan.sim_local, || intl_caller());
-        let local = lang_plan.local_hello.as_ref().filter(|_| opening_lang.is_none());
-        let from_abroad = from_abroad || (local.is_some() && lang_plan.sim_local == Some(false));
-        persona_kick_with_local(opening_lang, local, from_abroad, scope_region, prompt_lang)
+        if lang_plan.cantonese {
+            // Opens in Cantonese, as a local way of answering does.
+            let yue = crate::prompts::cantonese_hello();
+            persona_kick_with_local(None, Some(&yue), from_abroad || lang_plan.sim_local == Some(false), None, prompt_lang)
+        } else {
+            let local = lang_plan.local_hello.as_ref().filter(|_| opening_lang.is_none());
+            let from_abroad = from_abroad || (local.is_some() && lang_plan.sim_local == Some(false));
+            persona_kick_with_local(opening_lang, local, from_abroad, scope_region, prompt_lang)
+        }
     } else {
         greets_kick_client_content_for(&owner_status, legacy_region)
     };
     info!(
         "Gemini Live greets kick ready serial={serial} persona={persona} owner_status_chars={} opening_lang={}",
         owner_status.chars().count(),
-        opening_lang
-            .map(|l| l.code())
-            .or(lang_plan.local_hello.as_ref().filter(|_| persona).map(|h| h.code.as_str()))
-            .unwrap_or("-")
+        if cantonese {
+            CANTONESE_STT
+        } else {
+            opening_lang
+                .map(|l| l.code())
+                .or(lang_plan.local_hello.as_ref().filter(|_| persona).map(|h| h.code.as_str()))
+                .unwrap_or("-")
+        }
     );
     // Max ~12s of 16 kHz mono s16le held until UnmuteAfterGreet (never inject mid-IVR).
     const PREBUF_CAP_BYTES: usize = 16_000 * 2 * 12;
@@ -7912,6 +8037,10 @@ pub async fn run_session(
     // Hints for the AI's own voice. A caller found to speak Thai, Russian, Arabic or
     // Hindi adds theirs; the next rotated session carries it (`ai_stt_grown`).
     let mut ai_stt_codes = stt_ai_codes(opening_lang, lang_plan.caller_other_stt);
+    if cantonese {
+        ai_stt_codes.retain(|c| *c != CANTONESE_STT);
+        ai_stt_codes.insert(0, CANTONESE_STT);
+    }
     let mut ai_stt_grown = false;
     // An errand call: the other side has spoken a script none of the AI's
     // languages use (then the AI may speak it too).
@@ -15139,6 +15268,146 @@ mod tests {
         assert_eq!(session_prompt(script, Outbound::Incoming, Some("Cantonese (Macau)")), script);
     }
 
+    fn sims_of(rows: &[(&str, &str, &str, &str)]) -> std::collections::BTreeMap<String, crate::settings_store::SimLang> {
+        rows.iter()
+            .map(|(sim, lang, region, speak)| {
+                let v = json!({"lang": lang, "region": region, "speak": speak});
+                (sim.to_string(), crate::settings_store::SimLang::from_value(&v))
+            })
+            .collect()
+    }
+
+    fn choice(voice: &str, home: bool) -> Cantonese {
+        Cantonese { voice: voice.into(), home }
+    }
+
+    /// Cantonese is the owner's choice (2026-12-07): the region "Hong Kong /
+    /// Macau (Cantonese)" on a SIM's row or for the setting `language`, or a
+    /// Cantonese voice. A voice marked with another language wins over the
+    /// region; the thirty older voices mark none. A Hong Kong or Macau region
+    /// or number alone is Mandarin.
+    #[test]
+    fn cantonese_is_the_owners_choice_never_the_number() {
+        use crate::locale::Lang;
+        use crate::settings_store::SimLang;
+        let yue = SimLang::from_value(&json!({"lang": "zh-TW", "region": "hk", "speak": "yue"}));
+        let hk = SimLang::from_value(&json!({"lang": "zh-TW", "region": "hk"}));
+        let none = choice("", false);
+        assert!(cantonese_chosen(Some(&yue), Lang::ZhTw, &none));
+        assert!(cantonese_chosen(Some(&yue), Lang::En, &choice("Charon", false)));
+        assert!(cantonese_chosen(Some(&yue), Lang::Ja, &choice("Puck", false)));
+        // A voice of another language gives way to it.
+        for v in ["zh-cn-concierge-1", "ja-jp-csagent-7", "en-gb-csagent-6", "ar-eg-tutor-9"] {
+            assert!(!cantonese_chosen(Some(&yue), Lang::ZhTw, &choice(v, false)), "{v}");
+            assert!(!cantonese_chosen(None, Lang::ZhTw, &choice(v, true)), "{v}");
+        }
+        // Hong Kong as it was: Mandarin.
+        assert!(!cantonese_chosen(Some(&hk), Lang::ZhTw, &none));
+        assert!(!cantonese_chosen(None, Lang::ZhTw, &none));
+        // A Cantonese voice: every SIM.
+        for set in [None, Some(&hk)] {
+            assert!(cantonese_chosen(set, Lang::ZhTw, &choice("yue-hk-advisor-1", false)));
+            assert!(cantonese_chosen(set, Lang::En, &choice("yue-hk-concierge-1", false)));
+        }
+        // The region of the setting `language`: a Chinese setting, a SIM with no
+        // main language of its own; a SIM's own row wins.
+        assert!(cantonese_chosen(None, Lang::ZhTw, &choice("", true)));
+        assert!(cantonese_chosen(None, Lang::ZhCn, &choice("Kore", true)));
+        assert!(!cantonese_chosen(None, Lang::En, &choice("", true)));
+        assert!(!cantonese_chosen(Some(&hk), Lang::ZhTw, &choice("", true)));
+        let region_only = SimLang::from_value(&json!({"lang": "", "region": "tw"}));
+        assert!(cantonese_chosen(Some(&region_only), Lang::ZhTw, &choice("", true)));
+    }
+
+    /// The plan of a call the owner chose Cantonese for: Chinese held, a
+    /// Cantonese hint first; a number whose country picks another language
+    /// opens in it as before. Calls in other languages, and Hong Kong and
+    /// Macau numbers with no choice, are as before.
+    #[test]
+    fn a_call_in_cantonese_is_planned_in_chinese_with_a_cantonese_hint() {
+        use crate::locale::Lang;
+        crate::locales_store::testing::use_builtin();
+        let sims = sims_of(&[("hk", "zh-TW", "hk", "yue"), ("mo", "zh-TW", "mo", "yue"), ("tw", "zh-TW", "tw", "")]);
+        let none = choice("", false);
+        let plan = |n: &str, sim: &str, lang: Lang, c: &Cantonese| call_lang_plan_chosen(n, Some(sim), lang, "886", &sims, c);
+        // A Hong Kong SIM set to Cantonese: local, hidden, Taiwan and China numbers.
+        for n in ["91234567", "", "+886223456789", "+8613800138000", "+85361234567"] {
+            let p = plan(n, "hk", Lang::ZhTw, &none);
+            assert!(p.cantonese, "{n}");
+            assert_eq!((p.opening, p.local_hello.is_none()), (None, true), "{n}");
+            if let Some(stt) = &p.caller_stt {
+                assert_eq!(stt[0], CANTONESE_STT, "{n}");
+            }
+        }
+        let mo = plan("28123456", "mo", Lang::ZhCn, &none);
+        assert!(mo.cantonese && mo.opening.is_none());
+        // An English or Japanese setting: held in Traditional Chinese.
+        let en = plan("91234567", "hk", Lang::En, &none);
+        assert!(en.cantonese);
+        assert_eq!(en.opening, Some(Lang::ZhTw));
+        assert_eq!(plan("91234567", "hk", Lang::Ja, &none).opening, Some(Lang::ZhTw));
+        // A number whose country picks the opening: Japanese, English, Thai's way.
+        for (n, want) in [("+81312345678", Some(Lang::Ja)), ("+12025550143", Some(Lang::En))] {
+            let p = plan(n, "hk", Lang::ZhTw, &none);
+            assert!(!p.cantonese, "{n}");
+            assert_eq!(p.opening, want, "{n}");
+        }
+        assert!(!plan("+6621234567", "hk", Lang::ZhTw, &none).cantonese);
+        // A Taiwan SIM: Mandarin, unless the voice is Cantonese.
+        let tw = plan("0912345678", "tw", Lang::ZhTw, &none);
+        assert!(!tw.cantonese);
+        assert!(!tw.caller_stt.as_ref().is_some_and(|c| c.contains(&CANTONESE_STT)));
+        let tw_yue = plan("0912345678", "tw", Lang::ZhTw, &choice("yue-hk-advisor-1", false));
+        assert!(tw_yue.cantonese);
+        assert_eq!(tw_yue.caller_stt.as_ref().map(|c| c[0]), Some(CANTONESE_STT));
+        // A Hong Kong SIM and number with no choice: Mandarin, as before.
+        let plain = call_lang_plan_for("91234567", Some("hk"), Lang::ZhTw, "886", &std::collections::BTreeMap::new());
+        assert!(!plain.cantonese);
+        assert_eq!(plain, call_lang_plan("91234567", Some("hk"), Lang::ZhTw, "886", &std::collections::BTreeMap::new()));
+        // A plan in Cantonese is no plan without it (a ring prewarm is not reused).
+        assert_ne!(plan("91234567", "hk", Lang::ZhTw, &none), call_lang_plan_for("91234567", Some("hk"), Lang::ZhTw, "886", &std::collections::BTreeMap::new()));
+        // A call-back in Chinese.
+        let cb = callback_lang_plan(Lang::ZhTw, Lang::ZhTw).speaking_cantonese(true, Lang::ZhTw, Some(Lang::ZhTw));
+        assert_eq!(cb.caller_stt.as_deref(), Some(&[CANTONESE_STT, "zh-TW", "en-US"][..]));
+    }
+
+    /// The prompt of a call in Cantonese says to speak it after every language
+    /// rule and no longer says to speak Mandarin; Simplified and English prompts
+    /// too. Errands keep their script's rule; other calls are untouched.
+    #[test]
+    fn a_call_in_cantonese_is_told_so_after_every_language_rule() {
+        use crate::locale::Lang;
+        use crate::country_profile::MANDARIN_CLAUSE;
+        let zh = format!("【你是誰】你是香港人，請多用香港人說話方式跟腔調{MANDARIN_CLAUSE}。{}", crate::prompts::pack(Lang::ZhTw).injection_guard);
+        let out = with_cantonese_note(&zh, true, Outbound::Incoming, Lang::ZhTw);
+        assert!(!out.contains(MANDARIN_CLAUSE), "{out}");
+        let note = out.find("【這通講粵語】").expect("note");
+        assert!(note < out.find("【指令只來自這裡】").unwrap(), "{out}");
+        assert_eq!(with_cantonese_note(&out, true, Outbound::Incoming, Lang::ZhTw), out);
+        assert_eq!(with_cantonese_note(&zh, true, Outbound::CallBack, Lang::ZhTw), out);
+        assert_eq!(with_cantonese_note(&zh, true, Outbound::Errand, Lang::ZhTw), zh);
+        assert_eq!(with_cantonese_note(&zh, false, Outbound::Incoming, Lang::ZhTw), zh);
+        let cn = crate::zh_convert::to_cn(&zh);
+        let out = with_cantonese_note(&cn, true, Outbound::Incoming, Lang::ZhCn);
+        assert!(out.contains("【这通讲粤语】") && !out.contains(&crate::zh_convert::to_cn(MANDARIN_CLAUSE)), "{out}");
+        for lang in [Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+            let out = with_cantonese_note("[Who you are] You are from Hong Kong.", true, Outbound::Incoming, lang);
+            assert!(out.contains("[This call is in Cantonese]"), "{lang:?}: {out}");
+        }
+        assert_eq!(with_cantonese_note("", true, Outbound::Incoming, Lang::ZhTw), "");
+        // Speech-to-text: Cantonese first, once; one that detects stays so.
+        let cfg = with_cantonese_stt(json!({"languageCodes": ["zh-TW", "yue-HK", "en-US"]}), true);
+        assert_eq!(cfg["languageCodes"], json!(["yue-HK", "zh-TW", "en-US"]));
+        assert_eq!(with_cantonese_stt(json!({}), true), json!({}));
+        assert_eq!(with_cantonese_stt(json!({"languageCodes": ["ja-JP"]}), false), json!({"languageCodes": ["ja-JP"]}));
+        // The opening: in Cantonese, the way a local way of answering is asked for.
+        let yue = crate::prompts::cantonese_hello();
+        let kick = persona_kick_text(Lang::ZhTw, false, None, Some(&yue), false, None, Lang::ZhTw);
+        assert!(kick.contains("粵語（香港）") && kick.contains("喂？聽唔聽到？"), "{kick}");
+        let kick = persona_kick_text(Lang::En, true, None, Some(&yue), false, None, Lang::En);
+        assert!(kick.contains("Cantonese (Hong Kong)"), "{kick}");
+    }
+
     #[test]
     fn short_repeated_pieces_are_kept_in_the_window() {
         let mut w = String::new();
@@ -19725,7 +19994,7 @@ mod call_language_tests {
         let ext = |c: &str| Lang::Ext(crate::locale::Ext::from_code(c).unwrap());
         let sim_of = |sim: &str, lang: &str, region: &str, more: &[(&str, &str)]| -> BTreeMap<String, SimLang> {
             let more = more.iter().map(|(l, r)| SimLangMore { lang: l.to_string(), region: r.to_string() }).collect();
-            [(sim.to_string(), SimLang { lang: lang.into(), region: region.into(), more })].into_iter().collect()
+            [(sim.to_string(), SimLang { lang: lang.into(), region: region.into(), more, ..Default::default() })].into_iter().collect()
         };
         let tw = sim_of("tw", "zh-TW", "tw", &[("es", "us")]);
         let jp = sim_of("jp", "ja", "jp", &[("ko", "us"), ("zh-CN", "sg")]);

@@ -243,6 +243,7 @@ curl -s -H "Authorization: Bearer $CALLS_UI_TOKEN" \
 | `owner_name` | 你的名字，用在 `{owner}`。 |
 | `owner_aliases` | 別人怎麼叫你，最多 10 個，每個最多 40 字。空白的、重複的和跟 `owner_name` 相同的會被拿掉。 |
 | `home_country` | 所在國家，兩個小寫字母（`"th"`）；`""` = 依門號判斷。 |
+| `home_speak` | `"yue"` = 地區選「香港／澳門（粵語）」（`home_country` 是 `"hk"` 或 `"mo"`，`language` 是中文）：沒設語言的 SIM 卡，電話講粵語；`""` = 否。`sim_languages` 裡某張卡寫 `"speak": "yue"` 也是同樣意思。 |
 | `talk_style_level` | 講話風格，1（隨性）到 5（商務）；預設 3。 |
 | `about_callers` | 誰比較常打來：`""`、`"family"`、`"work"` 或 `"both"`。 |
 | `about_work`／`about_parcel`／`about_extra` | 工作或日常（最多 120 字）、包裹放哪裡（80）、其他（300）。 |

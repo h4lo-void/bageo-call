@@ -312,6 +312,7 @@ Fields worth knowing (all of them are in `RuntimeSettings` in
 | `owner_name` | Your name, used for `{owner}`. |
 | `owner_aliases` | Up to 10 other names callers use for you, each up to 40 characters. Blanks, repeats and your own `owner_name` are dropped. |
 | `home_country` | The country you live in, two lowercase letters (`"th"`); `""` = from the phone number. |
+| `home_speak` | `"yue"` = the region is "Hong Kong / Macau (Cantonese)" (`home_country` `"hk"` or `"mo"`, a Chinese `language`): calls on a SIM without a language of its own speak Cantonese; `""` = no. In `sim_languages` a SIM's row says the same with `"speak": "yue"`. |
 | `talk_style_level` | Talk style, 1 (casual) to 5 (businesslike); default 3. |
 | `about_callers` | Who calls most: `""`, `"family"`, `"work"` or `"both"`. |
 | `about_work` / `about_parcel` / `about_extra` | Your work or day (up to 120 characters), where parcels go (80), anything else (300). |

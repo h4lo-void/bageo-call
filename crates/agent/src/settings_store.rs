@@ -291,6 +291,12 @@ pub struct RuntimeSettings {
     /// country_code. Empty = worked out from the phone's SIMs and the language.
     #[serde(default)]
     pub home_country: String,
+    /// `yue`: the owner picked "Hong Kong / Macau (Cantonese)" as the region
+    /// of a Chinese setting `language` (`home_country` is then `hk` or `mo`):
+    /// a call on a SIM without a language of its own speaks Cantonese
+    /// ([crate::gemini_live::cantonese_chosen]). Empty = no.
+    #[serde(default)]
+    pub home_speak: String,
     /// How the AI talks on a call, 1 (casual, like with a friend) to 5 (crisp
     /// business register); 3 = everyday. Only with the built-in prompt: an
     /// owner's own prompt replaces it ([crate::locale::Active::talk_style]).
@@ -848,6 +854,25 @@ fn sanitize_notify_language(s: &str) -> String {
         .unwrap_or_default()
 }
 
+/// What a region picked as "Hong Kong / Macau (Cantonese)" stores to say the
+/// call speaks Cantonese (`speak` of `sim_languages`, setting `home_speak`).
+pub const SPEAK_CANTONESE: &str = "yue";
+
+/// `speak` / `home_speak` as stored: [`SPEAK_CANTONESE`], else empty.
+fn sanitize_speak(s: &str) -> String {
+    if s.trim().eq_ignore_ascii_case(SPEAK_CANTONESE) {
+        SPEAK_CANTONESE.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// The country a Cantonese region keeps: Macau when that is the one given,
+/// else Hong Kong.
+fn cantonese_region(region: &str) -> String {
+    if region == "mo" { "mo" } else { "hk" }.to_string()
+}
+
 /// Most SIM countries kept in `sim_languages`.
 const SIM_LANGUAGES_MAX: usize = 50;
 
@@ -861,6 +886,8 @@ pub const SIM_MORE_MAX: usize = 2;
 /// nothing more (`"zh-TW"`, the only form older versions know), else as
 /// `{"lang": "zh-TW", "region": "tw", "more": [{"lang": "en", "region": "us"}]}`;
 /// both forms are read (a settings file, a backup, a change from the console).
+/// "Hong Kong / Macau (Cantonese)" is a Chinese main language with region `hk`
+/// or `mo` and `"speak": "yue"`; older versions read it as plain Hong Kong.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SimLang {
     /// Language code; empty = the SIM country's language.
@@ -869,6 +896,9 @@ pub struct SimLang {
     /// empty = the SIM's own.
     pub region: String,
     pub more: Vec<SimLangMore>,
+    /// [`SPEAK_CANTONESE`]: calls on this SIM speak Cantonese; empty = the main
+    /// language as it is (Chinese is Mandarin).
+    pub speak: String,
 }
 
 /// A second language of a SIM ([`SimLang`]).
@@ -897,6 +927,11 @@ impl SimLang {
         (!self.region.is_empty()).then_some(self.region.as_str())
     }
 
+    /// The owner picked "Hong Kong / Macau (Cantonese)" for this SIM.
+    pub fn speaks_cantonese(&self) -> bool {
+        self.speak == SPEAK_CANTONESE
+    }
+
     /// Every language it names: the main one (when set), then the second ones.
     pub fn codes(&self) -> impl Iterator<Item = &str> {
         self.lang().into_iter().chain(self.more.iter().map(|m| m.lang.as_str()))
@@ -921,6 +956,7 @@ impl SimLang {
                             .collect()
                     })
                     .unwrap_or_default(),
+                speak: text(o, "speak"),
             },
             _ => Self::default(),
         }
@@ -941,7 +977,11 @@ impl SimLang {
                 break;
             }
         }
-        let s = Self { lang: sanitize_notify_language(&self.lang), region: sanitize_sim_region(&self.region), more };
+        let lang = sanitize_notify_language(&self.lang);
+        // Cantonese goes with a Chinese main language, in Hong Kong or Macau.
+        let speak = if lang.starts_with("zh") { sanitize_speak(&self.speak) } else { String::new() };
+        let region = if speak.is_empty() { sanitize_sim_region(&self.region) } else { cantonese_region(&self.region.trim().to_ascii_lowercase()) };
+        let s = Self { lang, region, more, speak };
         (!s.lang.is_empty() || !s.region.is_empty() || !s.more.is_empty()).then_some(s)
     }
 }
@@ -949,7 +989,7 @@ impl SimLang {
 impl Serialize for SimLang {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        if self.region.is_empty() && self.more.is_empty() {
+        if self.region.is_empty() && self.more.is_empty() && self.speak.is_empty() {
             return s.serialize_str(&self.lang);
         }
         let mut m = s.serialize_map(None)?;
@@ -959,6 +999,9 @@ impl Serialize for SimLang {
         }
         if !self.more.is_empty() {
             m.serialize_entry("more", &self.more)?;
+        }
+        if !self.speak.is_empty() {
+            m.serialize_entry("speak", &self.speak)?;
         }
         m.end()
     }
@@ -1560,6 +1603,7 @@ impl RuntimeSettings {
             reply_in_caller_language: env_bool("REPLY_IN_CALLER_LANGUAGE", default_reply_in_caller_language()),
             country_code: digits_only(&env_or("COUNTRY_CODE", "")),
             home_country: sanitize_home_country(&env_or("HOME_COUNTRY", "")),
+            home_speak: String::new(),
             talk_style_level: clamp_talk_style(env_parse("TALK_STYLE_LEVEL", u64::from(TALK_STYLE_DEFAULT))),
             about_callers: String::new(),
             about_work: String::new(),
@@ -1782,6 +1826,15 @@ impl RuntimeSettings {
             name_fixes: crate::locale::parse_name_fixes(&self.name_corrections),
             home_country: Some(self.home_country.clone()).filter(|c| !c.is_empty()),
             talk_style: self.uses_builtin_prompt().then_some(self.talk_style_level.clamp(1, 5)),
+        }
+    }
+
+    /// What else than a SIM's own row makes a call speak Cantonese: the voice
+    /// and the region of the setting `language` ([crate::gemini_live::cantonese_chosen]).
+    pub fn cantonese_choice(&self) -> crate::gemini_live::Cantonese {
+        crate::gemini_live::Cantonese {
+            voice: self.gemini_voice_name.trim().to_string(),
+            home: self.home_speak == SPEAK_CANTONESE,
         }
     }
 
@@ -2054,6 +2107,7 @@ impl RuntimeSettings {
             about_message_asks,
             dismissed_pack_prompts,
             home_country,
+            home_speak,
             summary_api_base,
             summary_model,
             summary_provider,
@@ -2170,6 +2224,7 @@ impl RuntimeSettings {
         self.standalone_whitelist_action = sanitize_standalone_whitelist_action(&self.standalone_whitelist_action);
         self.country_code = digits_only(&self.country_code);
         self.home_country = sanitize_home_country(&self.home_country);
+        self.home_speak = if matches!(self.home_country.as_str(), "hk" | "mo") { sanitize_speak(&self.home_speak) } else { String::new() };
         self.talk_style_level = clamp_talk_style(u64::from(self.talk_style_level));
         self.public_url = sanitize_public_url(&self.public_url);
         self.mdns_name = crate::mdns::parse_name_setting(&self.mdns_name);
@@ -2621,6 +2676,8 @@ struct Overrides {
     country_code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     home_country: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    home_speak: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     talk_style_level: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3786,6 +3843,9 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     }
     if let Some(v) = patch.get("home_country").and_then(|v| v.as_str()) {
         ov.home_country = Some(sanitize_home_country(v));
+    }
+    if let Some(v) = patch.get("home_speak").and_then(|v| v.as_str()) {
+        ov.home_speak = Some(sanitize_speak(v));
     }
     if let Some(v) = patch.get("talk_style_level").and_then(|v| v.as_u64()) {
         ov.talk_style_level = Some(clamp_talk_style(v));
@@ -5242,6 +5302,65 @@ mod tests {
     /// older versions read), as an object otherwise; both forms read from a
     /// settings file, a change from the console and a backup.
     #[test]
+    fn a_cantonese_region_is_kept_with_chinese_in_hong_kong_or_macau() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-sim-yue-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        // Settings of an older version: Hong Kong and Macau as they were stay Mandarin.
+        std::fs::write(
+            dir.join("config").join("settings.json"),
+            r#"{"sim_languages": {"hk": {"lang": "zh-TW", "region": "hk"}, "mo": "zh-TW"}, "home_country": "hk"}"#,
+        )
+        .unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        let rt = store.snapshot();
+        assert!(rt.sim_languages.values().all(|s| !s.speaks_cantonese()));
+        assert_eq!(rt.home_speak, "");
+        assert!(!rt.cantonese_choice().home);
+        let sent = json!({ "sim_languages": {
+            "hk": {"lang": "zh-TW", "region": "hk", "speak": "yue"},
+            "mo": {"lang": "zh-TW", "region": "mo", "speak": " YUE "},
+            "tw": {"lang": "zh-TW", "region": "tw", "speak": "yue"},
+            "cn": {"lang": "zh-CN", "speak": "yue"},
+            "jp": {"lang": "ja", "region": "jp", "speak": "yue"},
+            "us": {"lang": "en", "speak": "cmn"},
+            "my": {"lang": "", "region": "my", "speak": "yue"}
+        }, "home_country": "mo", "home_speak": "yue" });
+        let rt = store.apply_patch(&sent).unwrap();
+        let get = |k: &str| rt.sim_languages.get(k).cloned().unwrap_or_default();
+        for (k, region) in [("hk", "hk"), ("mo", "mo"), ("tw", "hk"), ("cn", "hk")] {
+            assert!(get(k).speaks_cantonese(), "{k}");
+            assert_eq!(get(k).region, region, "{k}");
+        }
+        // Only with Chinese: another language keeps its row without it.
+        assert_eq!(get("jp"), SimLang { lang: "ja".into(), region: "jp".into(), ..Default::default() });
+        assert_eq!(get("us"), SimLang::main("en"));
+        assert_eq!(get("my"), SimLang { region: "my".into(), ..Default::default() });
+        assert_eq!((rt.home_country.as_str(), rt.home_speak.as_str()), ("mo", "yue"));
+        assert!(rt.cantonese_choice().home);
+        let shown = store.masked_json();
+        assert_eq!(shown["sim_languages"]["hk"], json!({"lang": "zh-TW", "region": "hk", "speak": "yue"}));
+        assert_eq!(shown["sim_languages"]["us"], json!("en"));
+        assert_eq!(shown["home_speak"], json!("yue"));
+        // Kept over a restart; an older version reading it sees Hong Kong in Chinese.
+        let back = SettingsStore::load(base.clone()).snapshot();
+        assert_eq!(back.sim_languages, rt.sim_languages);
+        assert_eq!(back.home_speak, "yue");
+        let old = SimLang::from_value(&json!({"lang": "zh-TW", "region": "hk", "speak": "yue"}));
+        assert_eq!((old.lang.as_str(), old.region.as_str()), ("zh-TW", "hk"));
+        // Another region for the setting language: no Cantonese; an unknown value neither.
+        let rt = store.apply_patch(&json!({ "home_country": "tw" })).unwrap();
+        assert_eq!(rt.home_speak, "");
+        let rt = store.apply_patch(&json!({ "home_country": "hk", "home_speak": "zh" })).unwrap();
+        assert_eq!(rt.home_speak, "");
+        let rt = store.apply_patch(&json!({ "sim_languages": {"hk": {"lang": "zh-TW", "region": "hk"}} })).unwrap();
+        assert!(!rt.sim_languages["hk"].speaks_cantonese());
+        assert_eq!(store.masked_json()["sim_languages"]["hk"], json!({"lang": "zh-TW", "region": "hk"}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn sim_languages_keep_a_main_and_two_second_languages_with_regions() {
         let dir = std::env::temp_dir().join(format!("bageo-call-sim-more-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
@@ -5269,7 +5388,7 @@ mod tests {
         let more = |pairs: &[(&str, &str)]| -> Vec<SimLangMore> {
             pairs.iter().map(|(l, r)| SimLangMore { lang: l.to_string(), region: r.to_string() }).collect()
         };
-        let sim = |lang: &str, region: &str, m: &[(&str, &str)]| SimLang { lang: lang.into(), region: region.into(), more: more(m) };
+        let sim = |lang: &str, region: &str, m: &[(&str, &str)]| SimLang { lang: lang.into(), region: region.into(), more: more(m), ..Default::default() };
         let want: std::collections::BTreeMap<String, SimLang> = [
             ("de", sim("", "", &[("th", "th"), ("vi", "")])),
             ("fr", SimLang::main("fr")),
