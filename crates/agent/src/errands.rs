@@ -2964,25 +2964,54 @@ pub fn still_asking_context() -> String {
 }
 
 /// How many times a call reminds the model that it made the other side wait
-/// without asking the owner ([`ask_not_sent_client_content`]).
+/// without asking the owner ([`ask_not_sent_context`]).
 pub const ASK_NOT_SENT_MAX: u32 = 2;
+
+/// How long before a turn's first audio an owner's answer may reach the model
+/// and still not have been heard in that turn: the model had begun it already
+/// (its first audio comes some way behind).
+pub const ANSWER_UNHEARD_BEFORE_TURN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A question to the owner was out while the AI spoke this turn: one still
+/// waited for (`waiting`), or one whose answer reached the model (`answer_in`)
+/// after the turn had begun (`turn_began`: its first audio), less
+/// [`ANSWER_UNHEARD_BEFORE_TURN`]. A turn begun well after the answer went in
+/// was spoken knowing it, and a turn without audio said nothing on the line.
+pub fn question_out_in_turn(
+    waiting: bool,
+    answer_in: Option<tokio::time::Instant>,
+    turn_began: Option<tokio::time::Instant>,
+) -> bool {
+    waiting
+        || matches!((answer_in, turn_began), (Some(a), Some(b)) if a + ANSWER_UNHEARD_BEFORE_TURN >= b)
+}
 
 /// The AI's turn just over asked the other side to wait (the words
 /// [`crate::end_call::asks_to_wait`] knows, in every language it has) while it
-/// called no function in that turn and no question to the owner is out
-/// (`asking`): it said it was asking, or made them wait, without asking — a
-/// model once settled the matter itself right after. `sent`: the reminders so far.
-pub fn wait_without_asking(said: &str, asking: bool, tool_in_turn: bool, sent: u32) -> bool {
-    !asking && !tool_in_turn && sent < ASK_NOT_SENT_MAX && crate::end_call::asks_to_wait(said)
+/// called no function in that turn and no question to the owner was out
+/// ([`question_out_in_turn`]): it said it was asking, or made them wait,
+/// without asking — a model once settled the matter itself right after.
+/// `line_free`: the other side is not talking, the call is not closing and no
+/// reply is already asked for (as for the other notes of a turn's end).
+/// `sent`: the reminders so far.
+pub fn wait_without_asking(said: &str, question_out: bool, tool_in_turn: bool, line_free: bool, sent: u32) -> bool {
+    line_free && !question_out && !tool_in_turn && sent < ASK_NOT_SENT_MAX && crate::end_call::asks_to_wait(said)
 }
 
-/// The reminder after [`wait_without_asking`]: call ask_owner now, silently,
-/// and settle nothing until its answer. It asks for the model's turn at once
-/// (a note kept for later is read only after the other side's next words, and
-/// a model once settled the matter in that very turn).
-pub fn ask_not_sent_client_content() -> String {
+/// The reminder after [`wait_without_asking`]: call ask_owner, silently, and
+/// settle nothing until its answer. Context only (`turnComplete` false, as
+/// [`still_asking_context`]): read with the other side's next words, before
+/// the AI answers them. A forced reply here was spoken first ("still
+/// checking, one moment") and called ask_owner only after.
+pub fn ask_not_sent_context() -> String {
     let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
-    crate::prompts::client_turn(&EN_ERRANDS_ASK_NOT_SENT.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]))
+    serde_json::json!({
+        "clientContent": {
+            "turns": [{ "role": "user", "parts": [{ "text": EN_ERRANDS_ASK_NOT_SENT.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]) }] }],
+            "turnComplete": false
+        }
+    })
+    .to_string()
 }
 
 /// The owner has been asked (`asked`: the `ask_owner` calls still without an
@@ -8070,11 +8099,12 @@ mod tests {
             "ขอถามคุณหวังก่อนนะคะ รอสักครู่ค่ะ",
         ];
         for said in waits {
-            assert!(wait_without_asking(said, false, false, 0), "{said}");
-            assert!(!wait_without_asking(said, true, false, 0), "a question is out: {said}");
-            assert!(!wait_without_asking(said, false, true, 0), "a function was called in the turn: {said}");
-            assert!(wait_without_asking(said, false, false, ASK_NOT_SENT_MAX - 1), "{said}");
-            assert!(!wait_without_asking(said, false, false, ASK_NOT_SENT_MAX), "at most {ASK_NOT_SENT_MAX} a call: {said}");
+            assert!(wait_without_asking(said, false, false, true, 0), "{said}");
+            assert!(!wait_without_asking(said, true, false, true, 0), "a question is out: {said}");
+            assert!(!wait_without_asking(said, false, true, true, 0), "a function was called in the turn: {said}");
+            assert!(!wait_without_asking(said, false, false, false, 0), "they are talking, the call is closing or a reply is asked for: {said}");
+            assert!(wait_without_asking(said, false, false, true, ASK_NOT_SENT_MAX - 1), "{said}");
+            assert!(!wait_without_asking(said, false, false, true, ASK_NOT_SENT_MAX), "at most {ASK_NOT_SENT_MAX} a call: {said}");
         }
         for said in [
             "お待たせいたしました。7時半でお願いいたします。",
@@ -8085,13 +8115,38 @@ mod tests {
             "您好，我是王先生的助理，想訂明天晚上七點四位。",
             "",
         ] {
-            assert!(!wait_without_asking(said, false, false, 0), "{said}");
+            assert!(!wait_without_asking(said, false, false, true, 0), "{said}");
         }
-        let note: Value = serde_json::from_str(&ask_not_sent_client_content()).unwrap();
+        // Context only: it makes the AI say nothing of its own.
+        let note: Value = serde_json::from_str(&ask_not_sent_context()).unwrap();
         let text = note["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap();
-        assert_eq!(note["clientContent"]["turnComplete"], json!(true), "{note}");
+        assert_eq!(note["clientContent"]["turnComplete"], json!(false), "{note}");
         assert!(text.contains("ask_owner") && text.contains("silently") && text.contains("do not agree to, decide or confirm"), "{text}");
         assert!(text.contains(&*CALL_LANGUAGE.get()), "{text}");
+    }
+
+    /// Whether a question was out while the AI spoke a turn goes by when the
+    /// owner's answer reached the model against the turn's first audio, not by
+    /// turn counts: an answer that came just before the last turn ended still
+    /// counts for a turn begun right after it (the model had begun it before it
+    /// heard), and one that came long before the turn does not.
+    #[test]
+    fn a_question_counts_as_out_until_its_answer_was_heard() {
+        use std::time::Duration;
+        let t0 = tokio::time::Instant::now();
+        let at = |ms: u64| Some(t0 + Duration::from_millis(ms));
+        assert!(question_out_in_turn(true, None, at(0)), "still waited for");
+        assert!(question_out_in_turn(true, at(0), None), "still waited for, no audio");
+        // The answer came while the turn was spoken, or just before it began.
+        assert!(question_out_in_turn(false, at(1_500), at(1_000)));
+        assert!(question_out_in_turn(false, at(1_000), at(1_000)));
+        assert!(question_out_in_turn(false, at(1_000), at(2_900)), "the turn began right after the answer went in");
+        // The answer went in well before the turn began: heard, so a wait in it is the AI's own.
+        assert!(!question_out_in_turn(false, at(1_000), at(1_000 + ANSWER_UNHEARD_BEFORE_TURN.as_millis() as u64 + 1)));
+        assert!(!question_out_in_turn(false, at(1_000), at(60_000)));
+        // No answer yet and nothing waited for; a turn without audio said nothing.
+        assert!(!question_out_in_turn(false, None, at(1_000)));
+        assert!(!question_out_in_turn(false, at(1_000), None));
     }
 
     /// Which questions are translated for the owner: those in another

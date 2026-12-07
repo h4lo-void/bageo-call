@@ -8013,8 +8013,10 @@ pub async fn run_session(
     // Errands: reminders sent after the AI made the other side wait without
     // asking the owner ([`crate::errands::wait_without_asking`]).
     let mut ask_not_sent_notes: u32 = 0;
-    // The turn (turns_done then) in which an ask_owner question last got its answer.
-    let mut ask_done_turn: Option<u64> = None;
+    // When the owner's last answer to an ask_owner question went to the model,
+    // and when the model's turn under way began to play (its first audio).
+    let mut ask_answer_in: Option<tokio::time::Instant> = None;
+    let mut turn_audio_from: Option<tokio::time::Instant> = None;
     // The turn (turns_done then) in which the model last called a function other than end_call.
     let mut last_tool_turn = None;
     // What the caller has said since the AI last started speaking (end_call's guard).
@@ -9739,10 +9741,13 @@ pub async fn run_session(
                                                 )
                                                 .await
                                                 {
-                                                    Ok(()) => info!(
-                                                        "Gemini Live toolCall serial={serial} name={} id={key} — asked again: {why}",
-                                                        call.name
-                                                    ),
+                                                    Ok(()) => {
+                                                        ask_answer_in = Some(tokio::time::Instant::now());
+                                                        info!(
+                                                            "Gemini Live toolCall serial={serial} name={} id={key} — asked again: {why}",
+                                                            call.name
+                                                        )
+                                                    }
                                                     Err(e) => warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}"),
                                                 }
                                                 continue;
@@ -10776,6 +10781,7 @@ pub async fn run_session(
                                         silence_ms = 0;
                                     }
                                     audio_chunks_out += 1;
+                                    turn_audio_from.get_or_insert_with(tokio::time::Instant::now);
                                     downlink_pcm_bytes = downlink_pcm_bytes.saturating_add(n);
                                     last_activity_at = tokio::time::Instant::now();
                                     // New model audio after the caller finished: this is the recap
@@ -11003,6 +11009,7 @@ pub async fn run_session(
                                     audio_chunks_out > tool_answer_chunks,
                                 );
                                 let turn_tx_mark = if turn_complete { ai_turn_tx_mark.take() } else { None };
+                                let turn_began_at = if turn_complete { turn_audio_from.take() } else { None };
                                 if turn_complete {
                                     // Its words, with no audio played and none held to play
                                     // later (a held or dropped turn is handled on its own).
@@ -11566,27 +11573,29 @@ pub async fn run_session(
                                         }
                                     }
                                     // An errand: the AI made the other side wait (said it was asking,
-                                    // or "one moment") but called no ask_owner in this turn and no
-                                    // question was out during it (one answered while it spoke still
-                                    // counts: its "one moment" was said before the answer came).
-                                    // Told at once to ask now and settle nothing meanwhile; its words
-                                    // went out as they came (nothing held back).
+                                    // or "one moment") in a turn heard on the line, but called no
+                                    // ask_owner in it and no question was out while it spoke (an
+                                    // answer that reached the model only after the turn began still
+                                    // counts: its "one moment" was said before it knew). A note for
+                                    // its next turn: ask now and settle nothing meanwhile. Its words
+                                    // went out as they came (nothing held back); not while they talk,
+                                    // the call closes or a reply is already asked for.
                                     if errand.is_some()
+                                        && turn_began_at.is_some()
                                         && !wrap_up_sent
                                         && ivr_since.is_none()
                                         && crate::errands::wait_without_asking(
                                             &turn_out_text,
-                                            !ask_waiting.is_empty() || ask_done_turn.is_some_and(|t| t + 1 >= turns_done),
+                                            crate::errands::question_out_in_turn(!ask_waiting.is_empty(), ask_answer_in, turn_began_at),
                                             last_tool_turn.is_some_and(|t| t + 1 >= turns_done),
+                                            !activity_open && !goodbye_pending && !model_turn_pending,
                                             ask_not_sent_notes,
                                         )
                                     {
                                         ask_not_sent_notes += 1;
-                                        model_turn_pending = true;
-                                        reply_clock.disarm();
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            crate::errands::ask_not_sent_client_content(),
+                                            crate::errands::ask_not_sent_context(),
                                             tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                                             "gemini errand ask-not-sent note send",
                                         )
@@ -11816,9 +11825,6 @@ pub async fn run_session(
                     tool_bg.remove(&done.key)
                 };
                 let asked = done.name == crate::errands::ASK_OWNER && ask_waiting.remove(&done.key);
-                if asked {
-                    ask_done_turn = Some(turns_done);
-                }
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {
                     owner_answered = Some((done.response.clone(), local_eou_sent, asked_question));
@@ -11848,10 +11854,14 @@ pub async fn run_session(
                     )
                     .await
                     {
-                        Ok(()) => info!(
-                            "Gemini Live errand answer sent as a note serial={serial} id={} response={}",
-                            done.key, Said(&done.response.to_string())
-                        ),
+                        Ok(()) => {
+                            ask_answer_in = Some(tokio::time::Instant::now());
+                            info!(
+                                "Gemini Live errand answer sent as a note serial={serial} id={} response={}",
+                                done.key,
+                                Said(&done.response.to_string())
+                            )
+                        }
                         Err(e) => warn!("Gemini Live errand late answer send failed serial={serial}: {e:#}"),
                     }
                     continue;
@@ -11881,10 +11891,18 @@ pub async fn run_session(
                 )
                 .await
                 {
-                    Ok(()) => info!(
-                        "Gemini Live toolResponse serial={serial} name={} id={} blocking={} response={}",
-                        done.name, done.key, done.blocking, Said(&done.response.to_string())
-                    ),
+                    Ok(()) => {
+                        if asked {
+                            ask_answer_in = Some(tokio::time::Instant::now());
+                        }
+                        info!(
+                            "Gemini Live toolResponse serial={serial} name={} id={} blocking={} response={}",
+                            done.name,
+                            done.key,
+                            done.blocking,
+                            Said(&done.response.to_string())
+                        )
+                    }
                     Err(e) => warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}"),
                 }
                 last_activity_at = now;
