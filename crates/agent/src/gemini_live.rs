@@ -3601,10 +3601,11 @@ fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, expli
 }
 
 /// An errand call declares `ask_owner` ([`crate::errands::tool_declarations`];
-/// blocking: the AI settles nothing while the owner is asked).
-fn with_errand_tools(setup: &mut Value, explicit_blocking: bool) {
+/// blocking: the AI settles nothing while the owner is asked). `as_owner`: it
+/// speaks as the owner.
+fn with_errand_tools(setup: &mut Value, explicit_blocking: bool, as_owner: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
-        s.insert("tools".into(), crate::errands::tool_declarations(explicit_blocking));
+        s.insert("tools".into(), crate::errands::tool_declarations(explicit_blocking, as_owner));
     }
 }
 
@@ -7121,6 +7122,7 @@ pub async fn run_session(
     reply_metrics: Arc<crate::TrtcTalkMetrics>,
 ) -> Result<SessionEndReason> {
     let outbound = Outbound::of(callback, errand.is_some());
+    let errand_as_owner = errand.as_ref().is_some_and(|e| e.as_owner());
     let opening_lang = lang_plan.opening.filter(|_| persona);
     // The language the call's prompts are written in, and — a persona call that
     // came in — what they are scoped to: the SIM's region, decided before pickup
@@ -7281,7 +7283,7 @@ pub async fn run_session(
             crate::end_call::add_to_setup(&mut setup, non_blocking, explicit_blocking);
         }
         if errand.is_some() {
-            with_errand_tools(&mut setup, explicit_blocking);
+            with_errand_tools(&mut setup, explicit_blocking, errand_as_owner);
         }
         setup
     };
@@ -9908,7 +9910,7 @@ pub async fn run_session(
                                             still_asking_at_eou = local_eou_sent;
                                             if let Err(e) = send_text_before_deadline(
                                                 &mut sink,
-                                                crate::errands::still_asking_context(),
+                                                crate::errands::still_asking_context(errand_as_owner),
                                                 tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                 "gemini errand still-asking note send",
                                             )
@@ -11053,7 +11055,7 @@ pub async fn run_session(
                                         still_asking_at_eou = local_eou_sent;
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            crate::errands::still_asking_context(),
+                                            crate::errands::still_asking_context(errand_as_owner),
                                             tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                             "gemini errand still-asking reminder send",
                                         )
@@ -17642,10 +17644,10 @@ mod tests {
         assert_eq!(nb_x.pointer("/setup/tools/0/functionDeclarations/1/behavior"), Some(&json!("NON_BLOCKING")));
         assert!(stall_session_setup(&nb_x, "拖延", "", "low").pointer("/setup/tools").is_none());
         let mut errand = base.clone();
-        with_errand_tools(&mut errand, true);
+        with_errand_tools(&mut errand, true, false);
         assert_eq!(errand.pointer("/setup/tools/0/functionDeclarations/0/behavior"), Some(&json!("BLOCKING")));
         let mut errand = base.clone();
-        with_errand_tools(&mut errand, false);
+        with_errand_tools(&mut errand, false, true);
         assert!(!errand.to_string().contains("behavior"));
         assert!(stall_session_setup(&nb, "拖延", "gemini-3.8-live", "low").pointer("/setup/tools").is_none());
         // The stalling session never has them, whichever way it is built…

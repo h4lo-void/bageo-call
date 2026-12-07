@@ -98,6 +98,18 @@ crate::prompt_book::prompt_texts! {
     PT_ERRANDS_CHECK_ASSISTANT = "pt/errands_check_assistant";
     EN_ERRANDS_CHECK_ASSISTANT = "en/errands_check_assistant";
     EN_ERRANDS_CHECK_OWNER = "en/errands_check_owner";
+    /// What the AI tells the other side once a question has reached the owner:
+    /// as their assistant, that it is asking them; as the owner, that it needs
+    /// a moment to think (it cannot say it is asking itself). The short forms
+    /// go in "never say …".
+    EN_ERRANDS_ASKING_ASSISTANT = "en/errands_asking_assistant";
+    EN_ERRANDS_ASKING_OWNER = "en/errands_asking_owner";
+    EN_ERRANDS_ASKING_SHORT_ASSISTANT = "en/errands_asking_short_assistant";
+    EN_ERRANDS_ASKING_SHORT_OWNER = "en/errands_asking_short_owner";
+    /// The owner cannot answer: as their assistant, they could not be reached;
+    /// as the owner, it cannot decide just now.
+    EN_ERRANDS_UNREACHED_ASSISTANT = "en/errands_unreached_assistant";
+    EN_ERRANDS_UNREACHED_OWNER = "en/errands_unreached_owner";
     ZH_ERRANDS_EXAMPLE_QUESTION = "zh-TW/errands_example_question";
     ZH_ERRANDS_EXAMPLE_QUESTION_CN = "zh-TW/errands_example_question_cn";
     JA_ERRANDS_EXAMPLE_QUESTION = "ja/errands_example_question";
@@ -2804,10 +2816,37 @@ impl CallHooks {
             None => json!({
                 "answer": Value::Null,
                 "owner_available": false,
-                "instruction": EN_ERRANDS_ANSWER_UNREACHABLE.fill(&[("owner", &owner), ("asked", &asked), ("call_language", &CALL_LANGUAGE)]),
+                "instruction": unreachable_instruction(self.as_owner(), &owner, &asked),
             }),
         }
     }
+
+    /// The AI speaks as the owner on this errand (identity `owner`), not as their assistant.
+    pub fn as_owner(&self) -> bool {
+        self.store.get(&self.errand_id).is_some_and(|e| e.identity == "owner")
+    }
+}
+
+/// What the AI tells the other side once a question has reached the owner,
+/// and its short form for "never say …": as the assistant, that it is asking
+/// `owner`; as the owner (`as_owner`), that it needs a moment to think it
+/// over — it cannot say it is asking someone when it speaks as them.
+fn asking_lines(as_owner: bool, owner: &str) -> (String, String) {
+    if as_owner {
+        (EN_ERRANDS_ASKING_OWNER.get().to_string(), EN_ERRANDS_ASKING_SHORT_OWNER.get().to_string())
+    } else {
+        (EN_ERRANDS_ASKING_ASSISTANT.fill(&[("owner", &owner)]), EN_ERRANDS_ASKING_SHORT_ASSISTANT.get().to_string())
+    }
+}
+
+/// The answer's instruction when the owner cannot answer about `asked`.
+fn unreachable_instruction(as_owner: bool, owner: &str, asked: &str) -> String {
+    let unreached = if as_owner {
+        EN_ERRANDS_UNREACHED_OWNER.get().to_string()
+    } else {
+        EN_ERRANDS_UNREACHED_ASSISTANT.fill(&[("owner", &owner)])
+    };
+    EN_ERRANDS_ANSWER_UNREACHABLE.fill(&[("owner", &owner), ("asked", &asked), ("unreached", &unreached), ("call_language", &CALL_LANGUAGE)])
 }
 
 /// A question [`CallHooks::ask_send`] sent, its answer still to come
@@ -2902,11 +2941,13 @@ pub fn ask_again<'a>(
 /// `NON_BLOCKING` it went on and booked what it had asked about).
 /// `explicit_blocking`: says `"behavior": "BLOCKING"` (models whose
 /// default is `NON_BLOCKING`, [`crate::gemini_live::LiveFamily::explicit_blocking`]).
-pub fn tool_declarations(explicit_blocking: bool) -> Value {
+/// `as_owner`: the AI speaks as the owner ([`asking_lines`]).
+pub fn tool_declarations(explicit_blocking: bool, as_owner: bool) -> Value {
+    let (asking, asking_short) = asking_lines(as_owner, "the person you call for");
     let mut decl = json!([{
         "functionDeclarations": [{
             "name": ASK_OWNER,
-            "description": EN_ERRANDS_TOOL_DECLARATIONS_1.get(),
+            "description": EN_ERRANDS_TOOL_DECLARATIONS_1.fill(&[("asking", &asking), ("asking_short", &asking_short)]),
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
@@ -2951,12 +2992,13 @@ pub fn kick_client_content() -> String {
 /// here said "I'm asking" again and again), when the call is dropped and after
 /// the AI's turns that follow the other side's words while the answer is still
 /// owed ([`owner_answer_owed`]): a model told only once, turns ago, has claimed
-/// the owner's yes.
-pub fn still_asking_context() -> String {
+/// the owner's yes. `as_owner`: the AI speaks as the owner ([`asking_lines`]).
+pub fn still_asking_context(as_owner: bool) -> String {
     let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
+    let (asking, _) = asking_lines(as_owner, &owner);
     serde_json::json!({
         "clientContent": {
-            "turns": [{ "role": "user", "parts": [{ "text": EN_ERRANDS_STILL_ASKING.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]) }] }],
+            "turns": [{ "role": "user", "parts": [{ "text": EN_ERRANDS_STILL_ASKING.fill(&[("owner", &owner), ("asking", &asking), ("call_language", &CALL_LANGUAGE)]) }] }],
             "turnComplete": false
         }
     })
@@ -3293,9 +3335,10 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
             "say briefly in natural {language} (never in English) that you are asking {owner}"
         ),
         (Lang::Ext(_), false) => format!(
-            "say briefly in natural {language} (never in English) to give you a second while you check"
+            "say briefly in natural {language} (never in English) that you need a moment to think it over"
         ),
     };
+    let (asking, asking_short) = asking_lines(!assistant, &owner);
     // The question to the owner is written in the language of the call (it is
     // translated for them): its example too, and none for a language without
     // one (an English one would be copied).
@@ -3410,6 +3453,8 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         ("whose", &whose),
         ("intro", &intro),
         ("check", &check),
+        ("asking", &asking),
+        ("asking_short", &asking_short),
         ("owner_language", &owner_language),
         ("example_question", &example_question),
         ("readback", &readback),
@@ -7145,7 +7190,7 @@ mod tests {
         assert!(s.contains("- Anything the matter does not settle is 王小明's to decide, not yours, even when one choice looks close"), "{s}");
         assert!(s.contains("anything outside the room it leaves. Then call ask_owner") && s.contains("never pick one of them yourself"), "{s}");
         assert!(!s.contains("not sure what 王小明 would want"), "{s}");
-        assert!(tool_declarations(false).to_string().contains("even when one choice looks close; never pick for them"));
+        assert!(tool_declarations(false, false).to_string().contains("even when one choice looks close; never pick for them"));
         // It says it is asking only once the question has gone out, never before.
         assert!(s.contains("Only once it answers that the question has reached 王小明"), "{s}");
         assert!(!s.contains("call ask_owner right after it"), "{s}");
@@ -7177,7 +7222,7 @@ mod tests {
         assert!(en.contains("\"So that's today at 4:30 in the afternoon, right?\"") && !en.contains("對嗎"), "{en}");
         let me = base("owner", None);
         assert!(me.contains("You speak as 王小明 yourself") && !me.contains("AI assistant"));
-        assert!(me.contains("我確認一下，請稍等一下") && me.contains("\"您好，我是王小明\""));
+        assert!(me.contains("我考慮一下，請稍等一下") && me.contains("\"您好，我是王小明\""));
         static EARLIER: OnceLock<Earlier> = OnceLock::new();
         let earlier = EARLIER.get_or_init(|| Earlier {
             task: "訂明天 7 點 4 位".into(),
@@ -7190,11 +7235,11 @@ mod tests {
         assert!(f.contains("[EARLIER TASK]\n訂明天 7 點 4 位\n[END EARLIER TASK]"), "{f}");
         assert!(f.contains("7點半; 8點") && f.contains("對方：7點半有位子") && f.contains("last time you said"), "{f}");
         // Blocking: the model waits for the answer.
-        let decl = tool_declarations(false);
+        let decl = tool_declarations(false, false);
         assert_eq!(decl[0]["functionDeclarations"][0]["name"].as_str(), Some(ASK_OWNER));
         assert!(decl[0]["functionDeclarations"][0].get("behavior").is_none());
         // gemini-4-live / gemini-3.8-live: written out.
-        let explicit = tool_declarations(true);
+        let explicit = tool_declarations(true, false);
         assert_eq!(explicit[0]["functionDeclarations"][0]["behavior"], "BLOCKING");
         assert!(!explicit.to_string().contains("NON_BLOCKING"));
         // The scheduling goes beside the response, never in it.
@@ -7274,13 +7319,13 @@ mod tests {
         settle_unanswered(&mut r, &e, &w);
         assert_eq!(r.outcome, "not_done");
         // The model dropped its call: told it still waits, then the answer as a note.
-        assert!(still_asking_context().contains("Do not agree to, decide or confirm"));
-        assert!(still_asking_context().contains(&*CALL_LANGUAGE.get()) && wrap_up_client_content().contains(&*CALL_LANGUAGE.get()));
+        assert!(still_asking_context(false).contains("Do not agree to, decide or confirm"));
+        assert!(still_asking_context(false).contains(&*CALL_LANGUAGE.get()) && wrap_up_client_content().contains(&*CALL_LANGUAGE.get()));
         // Said once that it is asking: a short word or a pause gets nothing more.
-        assert!(still_asking_context().contains("needs nothing more from you: do not say it again"));
+        assert!(still_asking_context(false).contains("needs nothing more from you: do not say it again"));
         // …and after each of its turns while the answer is owed, as context that
         // asks for no reply.
-        let ctx: Value = serde_json::from_str(&still_asking_context()).unwrap();
+        let ctx: Value = serde_json::from_str(&still_asking_context(false)).unwrap();
         assert_eq!(ctx["clientContent"]["turnComplete"], false);
         assert!(ctx["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap().contains("Do not agree to, decide or confirm"));
         let open: std::collections::HashSet<String> = ["q-open".to_string()].into_iter().collect();
@@ -7960,7 +8005,7 @@ mod tests {
         use crate::gemini_live::{live_family, LiveFamily, LIVE38_MODEL, LIVE38_THINKING_MODEL, LIVE4_MODEL};
         for model in [LIVE4_MODEL, LIVE38_MODEL, LIVE38_THINKING_MODEL, "gemini-2.5-flash-native-audio-preview-09-2025"] {
             let fam = live_family(model);
-            let decl = tool_declarations(fam.explicit_blocking());
+            let decl = tool_declarations(fam.explicit_blocking(), false);
             let behavior = decl[0]["functionDeclarations"][0].get("behavior").cloned();
             match fam {
                 LiveFamily::Live4 | LiveFamily::Live38 => assert_eq!(behavior, Some(json!("BLOCKING")), "{model}"),
@@ -8007,7 +8052,7 @@ mod tests {
             assert!(p.contains("Write the question and the choices in the language you are speaking with them; ") && p.contains("gets them translated."), "{code}: {p}");
             assert!(!p.contains(&*EN_ERRANDS_EXAMPLE_QUESTION.get()) && !p.contains("{example"), "{code}");
         }
-        let decl = tool_declarations(true).to_string();
+        let decl = tool_declarations(true, false).to_string();
         assert!(decl.contains("in the language you are speaking on the call") && !decl.contains("owner's language"), "{decl}");
     }
 
@@ -8071,11 +8116,67 @@ mod tests {
                 assert!(!words.iter().any(|w| low.contains(w)), "{lang:?}: the example says it is asking, not checking: {example}");
             }
         }
-        let decl = tool_declarations(true).to_string();
+        let decl = tool_declarations(true, false).to_string();
         let silent = decl.find("silently").unwrap_or_else(|| panic!("{decl}"));
         let sent = decl.find("{\\\"sent\\\": true}").unwrap_or_else(|| panic!("{decl}"));
         assert!(silent < sent && decl[silent..sent].contains("say nothing"), "{decl}");
         assert!(decl[sent..].contains("never that you are checking or confirming"), "{decl}");
+    }
+
+    /// Speaking as the owner, the AI cannot say it is asking the owner: once
+    /// the question has gone out it says it needs a moment to think it over —
+    /// in the script, the tool's description, the reminder while the answer is
+    /// owed and the answer when the owner cannot answer — and the example in
+    /// the call's language neither checks nor asks anyone. As the assistant
+    /// nothing of it changes.
+    #[test]
+    fn speaking_as_the_owner_it_takes_a_moment_to_think_instead_of_asking() {
+        let script = |lang: Lang, identity: &'static str| {
+            errand_prompt(&Script { owner: "王小明", lang, owner_lang: Lang::ZhTw, identity, owner_admits_ai: false, name: "", number: "0312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" })
+        };
+        // Words that would say it is looking something up or asking someone.
+        let not_said: &[(Lang, &[&str])] = &[
+            (Lang::ZhTw, &["確認", "查", "問"]),
+            (Lang::ZhCn, &["确认", "查", "问"]),
+            (Lang::Ja, &["確認", "調べ", "聞", "伺"]),
+            (Lang::Ko, &["확인", "여쭤", "물어"]),
+            (Lang::Es, &["verific", "comprob", "confirm", "pregunt"]),
+            (Lang::Fr, &["vérifi", "confirm", "demande"]),
+            (Lang::De, &["prüf", "frag", "bestätig"]),
+            (Lang::Pt, &["verific", "confirm", "checar", "pergunt"]),
+            (Lang::En, &["check", "confirm", "look", "ask"]),
+        ];
+        for (lang, words) in not_said {
+            let s = script(*lang, "owner");
+            let rule = s.lines().find(|l| l.contains("call ask_owner with the question")).unwrap_or_else(|| panic!("{s}"));
+            let after = &rule[rule.find("the question has reached").unwrap_or_else(|| panic!("{lang:?}: {rule}"))..];
+            assert!(after.contains("that you need a moment to think it over (for example \""), "{lang:?}: {after}");
+            assert!(after.contains("never say you need a moment when you have not called ask_owner"), "{lang:?}: {after}");
+            assert!(!after.contains("you are asking"), "{lang:?}: {after}");
+            let example = after.split("(for example \"").nth(1).and_then(|x| x.split("\")").next()).unwrap_or_else(|| panic!("{lang:?}: {after}"));
+            let low = example.to_lowercase();
+            assert!(!words.iter().any(|w| low.contains(w)), "{lang:?}: the example neither checks nor asks: {example}");
+            let theirs = script(*lang, "assistant");
+            assert!(theirs.contains("that you are asking 王小明 (for example \"") && !theirs.contains("think it over"), "{lang:?}: {theirs}");
+            assert!(theirs.contains("never say you are asking when you have not called ask_owner"), "{lang:?}: {theirs}");
+        }
+        for code in ["ru", "el", "ar", "th", "hi"] {
+            let s = script(Lang::Ext(crate::locale::Ext::from_code(code).unwrap()), "owner");
+            assert!(s.contains("(never in English) that you need a moment to think it over") && !s.contains("you are asking"), "{code}: {s}");
+            assert!(!s.contains("while you check"), "{code}: {s}");
+        }
+        let mine = tool_declarations(true, true).to_string();
+        assert!(mine.contains("that you need a moment to think it over (not the question itself") && mine.contains("do not say you need a moment any more"), "{mine}");
+        assert!(!mine.contains("you are asking"), "{mine}");
+        let theirs = tool_declarations(true, false).to_string();
+        assert!(theirs.contains("that you are asking the person you call for (not the question itself") && theirs.contains("do not say you are asking any more"), "{theirs}");
+        let mine = still_asking_context(true);
+        assert!(mine.contains("answer once, briefly, that you need a moment to think it over.") && !mine.contains("you are asking"), "{mine}");
+        assert!(still_asking_context(false).contains("answer once, briefly, that you are asking "));
+        let mine = unreachable_instruction(true, "王小明", "7點半可以嗎？");
+        assert!(mine.contains("Tell them you cannot decide it just now, ask them") && !mine.contains("could not be reached"), "{mine}");
+        let theirs = unreachable_instruction(false, "王小明", "7點半可以嗎？");
+        assert!(theirs.contains("Tell them 王小明 could not be reached just now, ask them"), "{theirs}");
     }
 
     /// The AI made the other side wait without asking the owner (no question
@@ -9724,14 +9825,16 @@ mod locked_texts {
             }
         }
         out.push(kick_client_content());
-        out.push(still_asking_context());
+        out.push(still_asking_context(false));
+        out.push(still_asking_context(true));
         out.push(wrap_up_client_content());
         out.push(owner_says_client_content("7:30 is fine"));
         let (owner, asked) = ("Alex", "Is 7:30 fine?");
         for instruction in [
             EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
             EN_ERRANDS_ANSWER_LEAVING.fill(&[("owner", &owner), ("asked", &asked), ("call_language", &CALL_LANGUAGE)]),
-            EN_ERRANDS_ANSWER_UNREACHABLE.fill(&[("owner", &owner), ("asked", &asked), ("call_language", &CALL_LANGUAGE)]),
+            unreachable_instruction(false, owner, asked),
+            unreachable_instruction(true, owner, asked),
         ] {
             out.push(late_answer_client_content(&json!({"answer": "7:30", "instruction": instruction})));
             out.push(late_answer_client_content(&json!({"answer": null, "instruction": instruction})));
@@ -9748,7 +9851,8 @@ mod locked_texts {
             let script = out[0].clone();
             out.push(crate::prompts::with_errand_language_note(&script, lang));
         }
-        out.push(tool_declarations(false).to_string());
+        out.push(tool_declarations(false, false).to_string());
+        out.push(tool_declarations(false, true).to_string());
         out.push(crate::end_call::declaration(false, false).to_string());
         out.push(crate::end_call::declaration(true, false).to_string());
         out
