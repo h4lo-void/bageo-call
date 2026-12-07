@@ -3370,6 +3370,15 @@ fn looks_like_persona_closing(text: &str) -> bool {
             .any(|m| text.contains(m))
 }
 
+/// An AI errand's natural closing ([looks_like_persona_closing]) in its words so
+/// far, without the greeting-goodbyes it opens with
+/// ([crate::closing::without_opening_greeting_byes]): a piece that stops at
+/// 「お忙しいところ失礼いたします」 is no farewell. `opened`: it has said more than
+/// greetings in a turn before.
+fn errand_ai_closing(said: &str, opened: bool) -> bool {
+    looks_like_persona_closing(&crate::closing::without_opening_greeting_byes(said, opened))
+}
+
 /// Speech-to-text config for the caller's side: `langs` as language hints
 /// ([`CallLangPlan::caller_stt`]; `None` = it detects the language itself) and
 /// no vocabulary.
@@ -8017,6 +8026,9 @@ pub async fn run_session(
     // Errands: reminders sent after the AI made the other side wait without
     // asking the owner ([`crate::errands::wait_without_asking`]).
     let mut ask_not_sent_notes: u32 = 0;
+    // Errands: the AI has said more than greetings in a finished turn (its
+    // greeting-goodbyes no longer open the call, [errand_ai_closing]).
+    let mut errand_ai_opened = false;
     // When the owner's last answer to an ask_owner question went to the model,
     // and when the model's turn under way began to play (its first audio).
     let mut ask_answer_in: Option<tokio::time::Instant> = None;
@@ -10176,8 +10188,13 @@ pub async fn run_session(
                                         }
                                         // Natural closing from the model ends the call; no recap gate.
                                         // Never on the opening line (caller has not spoken yet).
-                                        let closing = looks_like_persona_closing(s)
-                                            || looks_like_persona_closing(&out_tx_window);
+                                        // An errand's words go with what it said before them: its
+                                        // opening 「お忙しいところ失礼いたします」 is no farewell.
+                                        let closing = if errand.is_some() {
+                                            errand_ai_closing(&out_tx_window, errand_ai_opened)
+                                        } else {
+                                            looks_like_persona_closing(s) || looks_like_persona_closing(&out_tx_window)
+                                        };
                                         if closing
                                             && !callback
                                             && !wrap_up_sent
@@ -10547,7 +10564,8 @@ pub async fn run_session(
                                         // goodbyes and keeps opening greetings from closing.
                                         let heard = with_latest(&in_tx_window, s);
                                         let state_before = closing_sm.state();
-                                        // AI errands keep the old rule (only caller_wraps_up).
+                                        // AI errands keep the old rule (only caller_wraps_up),
+                                        // the opening guarded as the machine guards it.
                                         let step = errand
                                             .is_none()
                                             .then(|| closing_sm.on_caller(&heard, s, caller_wraps_up(&heard), stall_on));
@@ -10563,7 +10581,8 @@ pub async fn run_session(
                                         }
                                         caller_end_signal = match &step {
                                             Some(step) => step.ends_call,
-                                            None => caller_wraps_up(&heard),
+                                            // Not on the shop's opening (「お忙しいところ失礼いたします」).
+                                            None => closing_sm.errand_caller_closes(&heard, caller_wraps_up(&heard)),
                                         };
                                         // Stalling: their pre-closing or bye is the moment for the
                                         // last bait (stall_script's retain stage); nothing hangs up.
@@ -10661,6 +10680,8 @@ pub async fn run_session(
                                         e.turn_done();
                                     }
                                     model_generating = false;
+                                    // No turnComplete for the cut turn: the next one starts its own clock.
+                                    turn_audio_from = None;
                                     turn_audio.turn_over();
                                     play_head.set_generating(false);
                                     mute_model_audio = false;
@@ -11614,6 +11635,9 @@ pub async fn run_session(
                                             Ok(()) => info!("errand_ask_not_sent_note n={ask_not_sent_notes} turn={turns_done} serial={serial}"),
                                             Err(e) => warn!("Errand ask-not-sent note send failed serial={serial}: {e:#}"),
                                         }
+                                    }
+                                    if errand.is_some() && crate::closing::says_more_than_greetings(&turn_out_text) {
+                                        errand_ai_opened = true;
                                     }
                                     turn_out_text.clear();
                                     turn_base_bytes = delivered_bytes.load(Ordering::Relaxed);
@@ -15523,6 +15547,73 @@ mod tests {
         assert!(!looks_like_persona_closing("喂？"));
         assert!(!looks_like_persona_closing("好，我知道了，我晚點處理。"));
         assert!(!looks_like_persona_closing("嗯，你說"));
+    }
+
+    #[test]
+    fn an_errands_opening_is_no_farewell_wherever_its_words_stop() {
+        // The plain check reads a piece stopped there as a goodbye.
+        assert!(looks_like_persona_closing("お忙しいところ失礼いたします"));
+        assert!(looks_like_persona_closing("お忙しいところ失礼いたします。山田の"));
+        // Its first turn as the transcript streams in, stopped anywhere.
+        for said in [
+            "お忙しいところ失礼いたします。山田の代理でお電話しております。本日七時に四名で予約をお願いしたいのですが。",
+            "夜分に失礼します。予約の件でお電話しました。",
+            "もしもし、失礼いたします。山田の代理の者です。",
+            "안녕하세요, 수고하십니다. 오늘 저녁 일곱 시에 네 명 예약하려고 전화드렸습니다.",
+            "Hi, good evening! I'm calling to book a table for four at seven tonight.",
+            "您好，我想幫山田先生訂今晚七點四位的位子。",
+            "Buongiorno! Chiamo per prenotare un tavolo per quattro stasera.",
+            "Hola, buenas tardes. Llamo para reservar una mesa para cuatro esta noche.",
+        ] {
+            for (i, _) in said.char_indices().skip(1) {
+                assert!(!errand_ai_closing(&said[..i], false), "{}", &said[..i]);
+            }
+            assert!(!errand_ai_closing(said, false), "{said}");
+        }
+        // Later turns: an opening apology is still none, its goodbye is one.
+        assert!(!errand_ai_closing("お忙しいところ失礼いたします", true));
+        assert!(!errand_ai_closing("たびたび失礼いたします。先ほどの予約の件ですが", true));
+        for said in [
+            "かしこまりました。それでは失礼いたします。",
+            "ありがとうございました。失礼いたします。",
+            "お忙しいところ失礼いたしました。予約をお願いします。かしこまりました。それでは失礼いたします。",
+            "네, 감사합니다. 안녕히 계세요.",
+            "Great, thank you so much. Bye!",
+            "好的，謝謝，掰掰。",
+            "好，那就先這樣，再見。",
+            "Perfetto, grazie mille. Arrivederci!",
+        ] {
+            assert!(errand_ai_closing(said, true), "{said}");
+        }
+    }
+
+    #[test]
+    fn an_errands_other_side_does_not_close_on_its_opening_in_any_language() {
+        // The older check alone closes on them.
+        assert!(caller_wraps_up("お忙しいところ失礼いたします。"));
+        assert!(caller_wraps_up("はい、さくら食堂でございます。失礼いたします。"));
+        for (lang, opening) in [
+            ("ja", "お忙しいところ失礼いたします。"),
+            ("ja", "はい、さくら食堂でございます。失礼いたします。"),
+            ("ja", "失礼いたします。"),
+            ("ko", "여보세요, 수고하십니다."),
+            ("en", "Hello?"),
+            ("zh-TW", "喂，您好。"),
+        ] {
+            let mut m = crate::closing::ClosingMachine::new(lang);
+            assert!(!m.errand_caller_closes(opening, caller_wraps_up(opening)), "{opening}");
+        }
+        for (lang, talk, bye) in [
+            ("ja", "はい、さくら食堂でございます。七時に四名様ですね。", "かしこまりました。それでは失礼いたします。"),
+            ("ko", "네, 하나식당입니다. 일곱 시 네 분이시죠?", "네, 알겠습니다. 안녕히 계세요."),
+            ("en", "Hi, Luigi's Pizza. Four at seven, sure.", "Okay, see you at seven. Bye!"),
+            ("zh-TW", "您好，小林餐廳。七點四位可以。", "好，那就先這樣，掰掰。"),
+        ] {
+            let mut m = crate::closing::ClosingMachine::new(lang);
+            assert!(!m.errand_caller_closes(talk, caller_wraps_up(talk)), "{talk}");
+            let heard = format!("{talk}{bye}");
+            assert!(m.errand_caller_closes(&heard, caller_wraps_up(&heard)), "{bye}");
+        }
     }
 
     #[test]

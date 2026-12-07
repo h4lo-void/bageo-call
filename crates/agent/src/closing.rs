@@ -345,6 +345,21 @@ impl ClosingMachine {
         }
     }
 
+    /// An AI errand's other side, whose words do not go through [Self::on_caller]:
+    /// the older check (`old_rules`) alone says they close, as errands always
+    /// went by, but the opening is guarded the same way: greetings before real
+    /// talk and greeting-goodbyes that do not count yet (the shop's
+    /// 「お忙しいところ失礼いたします」, a first "ciao") never close. Nothing else
+    /// of the machine moves.
+    pub fn errand_caller_closes(&mut self, heard: &str, old_rules: bool) -> bool {
+        let opening_only = !self.substance && greeting_only(heard);
+        let held = classify(heard).is_some_and(|h| h.ambiguous && !self.greeting_bye_counts(&h));
+        if !self.substance && !greeting_only(heard) {
+            self.substance = true;
+        }
+        old_rules && !opening_only && !held
+    }
+
     /// A finished AI turn: its words, and whether the older check says it ends
     /// on a closing. While stalling its farewell is cut anyway: nothing moves.
     pub fn on_ai_turn(&mut self, said: &str, ends_on_closing: bool, stalling: bool) -> ClosingEvent {
@@ -1122,6 +1137,73 @@ fn asks_to_stay(before: &str, word: &str) -> bool {
 fn ja_opening_apology(before: &str) -> bool {
     let compact: String = before.chars().filter(|c| !c.is_whitespace()).collect();
     JA_OPENING_APOLOGY_OPENERS.iter().any(|p| compact.contains(p))
+}
+
+/// What an AI errand said, to be judged for its own farewell, without the
+/// greeting-goodbyes it opens with: a Japanese opening apology in its sentence
+/// (「お忙しいところ失礼いたします」「夜分に失礼します」, no thanks or closing cue
+/// before it), and until it has said more than greetings (`opened` false) any
+/// greeting-goodbye after greetings only (「もしもし、失礼いたします」). The words
+/// around them stay; the parting ones (「かしこまりました。失礼いたします」) too.
+pub fn without_opening_greeting_byes(said: &str, opened: bool) -> String {
+    let mut out = String::with_capacity(said.len());
+    let mut kept_from = 0;
+    let ends = said.char_indices().skip(1).map(|(i, _)| i).chain(std::iter::once(said.len()));
+    for end in ends {
+        if end <= kept_from {
+            continue;
+        }
+        let head = &said[..end];
+        let Some(last) = head.chars().next_back() else { continue };
+        // Words of spaced scripts end where no letter follows.
+        if !is_cjk_or_unspaced(last) && said[end..].chars().next().is_some_and(|c| !is_punct(c)) {
+            continue;
+        }
+        let low = last.to_lowercase().next();
+        if !GREETING_BYES.iter().any(|(_, list)| list.iter().any(|w| w.chars().next_back() == low)) {
+            continue;
+        }
+        let n = norm(head);
+        let Some((lang, before)) = ends_with_any(&n, *GREETING_BYES) else { continue };
+        let Some(start) = raw_word_start(head, &n[before.len()..]) else { continue };
+        if start < kept_from {
+            continue;
+        }
+        let lead = &said[..start];
+        let sentence = norm(lead.rsplit(|c: char| "。．！？!?\n".contains(c)).next().unwrap_or(lead));
+        let opening = (lang == "ja" && ja_opening_apology(&sentence) && !cue_before(&sentence)) || (!opened && greeting_only(lead));
+        if opening {
+            out.push_str(&said[kept_from..start]);
+            kept_from = end;
+        }
+    }
+    out.push_str(&said[kept_from..]);
+    out
+}
+
+/// Where `word` (as [norm] wrote it) starts in `raw`, which ends with it.
+fn raw_word_start(raw: &str, word: &str) -> Option<usize> {
+    let mut want: Vec<char> = word.chars().filter(|c| *c != ' ').collect();
+    for (i, c) in raw.char_indices().rev() {
+        if is_punct(c) {
+            continue;
+        }
+        let c = if c == '’' || c == '´' { '\'' } else { c };
+        let lower: Vec<char> = c.to_lowercase().filter(|&l| l != '\u{307}').collect();
+        if !want.ends_with(&lower) {
+            return None;
+        }
+        want.truncate(want.len() - lower.len());
+        if want.is_empty() {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// What was said is more than greetings, thanks and short replies.
+pub fn says_more_than_greetings(said: &str) -> bool {
+    !greeting_only(said)
 }
 
 /// 「…管理人室に預けておきますね。失礼します。」: after real talk, 「失礼します」 said as
@@ -2649,6 +2731,78 @@ mod p0_p1_multilingual_closing_tests {
                 assert!(m.may_hang_up(false));
             }
         }
+    }
+
+    #[test]
+    fn an_errands_other_side_never_closes_on_its_opening() {
+        // Whatever the older check says, their opening words never close.
+        for (lang, opening) in [
+            ("ja", "お忙しいところ失礼いたします"),
+            ("ja", "失礼いたします。"),
+            ("ja", "はい、さくら食堂でございます。お忙しいところ失礼いたします。"),
+            ("ko", "여보세요, 수고하십니다."),
+            ("en", "Hello?"),
+            ("zh-TW", "喂，您好。"),
+            ("it", "Pronto, ciao!"),
+            ("vi", "Alo, chào anh ạ"),
+        ] {
+            for old_rules in [false, true] {
+                let mut m = ClosingMachine::new(lang);
+                assert!(!m.errand_caller_closes(opening, old_rules), "{opening} old_rules={old_rules}");
+                assert_eq!(m.state(), ClosingState::Talking, "{opening}");
+            }
+        }
+        // After real talk, their goodbye closes as the older check says; an
+        // opening apology mid-call still does not.
+        for (lang, talk, bye) in [
+            ("ja", "はい、さくら食堂でございます。", "かしこまりました。それでは失礼いたします。"),
+            ("ja", "はい、さくら食堂でございます。七時に四名様ですね。", "はい、お待ちしております。失礼いたします。"),
+            ("ko", "네, 하나식당입니다.", "네, 감사합니다. 안녕히 계세요."),
+            ("en", "Hi, this is Luigi's Pizza.", "Okay, see you at seven. Bye!"),
+            ("zh-TW", "您好，小林餐廳。", "好的，那就先這樣，掰掰。"),
+            ("it", "Pronto, trattoria da Mario.", "Grazie mille, ciao!"),
+        ] {
+            let mut m = ClosingMachine::new(lang);
+            assert!(!m.errand_caller_closes(talk, false), "{talk}");
+            let heard = format!("{talk}{bye}");
+            assert!(m.errand_caller_closes(&heard, true), "{bye}");
+            assert!(!m.errand_caller_closes(&heard, false), "{bye}: the older check alone decides");
+            assert_eq!(m.state(), ClosingState::Talking, "{bye}: nothing else of the machine moves");
+        }
+        let mut m = ClosingMachine::new("ja");
+        assert!(!m.errand_caller_closes("はい、さくら食堂でございます。", false));
+        assert!(!m.errand_caller_closes("夜分に失礼します", true));
+        assert_eq!(m.caller_updates(), 0);
+    }
+
+    #[test]
+    fn an_errands_opening_greeting_byes_are_taken_out_of_its_words() {
+        assert_eq!(without_opening_greeting_byes("お忙しいところ失礼いたします", true), "お忙しいところ");
+        assert_eq!(
+            without_opening_greeting_byes("お忙しいところ失礼いたします。山田の代理です", true),
+            "お忙しいところ。山田の代理です"
+        );
+        assert_eq!(without_opening_greeting_byes("夜分に失礼します、予約の件で", true), "夜分に、予約の件で");
+        // Before it has said more than greetings, any greeting-goodbye after greetings only.
+        assert_eq!(without_opening_greeting_byes("もしもし、失礼いたします", false), "もしもし、");
+        assert_eq!(without_opening_greeting_byes("Ciao! Chiamo per una prenotazione", false), "! Chiamo per una prenotazione");
+        assert_eq!(without_opening_greeting_byes("Ciao! Chiamo per una prenotazione", true), "Ciao! Chiamo per una prenotazione");
+        // The parting ones stay.
+        for said in [
+            "かしこまりました。それでは失礼いたします。",
+            "ありがとうございました、失礼いたします。",
+            "お忙しいところありがとうございました、失礼いたします。",
+            "お忙しいところ失礼いたしました。予約をお願いします。かしこまりました。失礼いたします。",
+            "네, 감사합니다. 안녕히 계세요.",
+            "Great, thank you so much. Bye!",
+            "好的，謝謝，掰掰。",
+            "Grazie mille, ciao!",
+        ] {
+            assert_eq!(without_opening_greeting_byes(said, true), said, "{said}");
+        }
+        // Words of spaced scripts are whole: "ciaone" is not "ciao".
+        assert_eq!(without_opening_greeting_byes("Ciaone", false), "Ciaone");
+        assert_eq!(without_opening_greeting_byes("", false), "");
     }
 
     #[test]
