@@ -3363,6 +3363,8 @@ fn masked(rt: &RuntimeSettings) -> Value {
             .map(|(name, character, male)| json!({"name": name, "character": character, "male": male}))
             .collect::<Vec<_>>()),
     );
+    // The voice menus list the region's voices first (see region_voices).
+    m.insert("region_voices".into(), crate::region_voices::settings_json());
     m.insert("ambience_kinds".into(), json!(crate::ambience::KINDS));
     m.insert(
         "sample_lines".into(),
@@ -5162,6 +5164,27 @@ mod tests {
         let countries = shown["countries"].as_array().expect("countries");
         assert!(countries.iter().any(|c| c == "tw") && countries.iter().any(|c| c == "us"));
         assert!(shown["seen_sim_countries"].is_array());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A voice from a region's list is saved as it is; one no list has any more
+    /// (an old setting) stays too, and the page still gets every list.
+    #[test]
+    fn region_voices_and_old_voices_are_kept() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-region-voices-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        let rt = store.apply_patch(&json!({ "gemini_voice_name": "yue-hk-advisor-1", "reject_voice_name": "ar-eg-tutor-9" })).unwrap();
+        assert_eq!((rt.gemini_voice_name.as_str(), rt.reject_voice_name.as_str()), ("yue-hk-advisor-1", "ar-eg-tutor-9"));
+        let rt = store.apply_patch(&json!({ "gemini_voice_name": "Puck" })).unwrap();
+        assert_eq!(rt.gemini_voice_name, "Puck");
+        assert_eq!(SettingsStore::load(base).snapshot().gemini_voice_name, "Puck");
+        let shown = store.masked_json();
+        assert_eq!(shown["gemini_voice_name"], "Puck");
+        assert_eq!(shown["region_voices"]["countries"]["hk"][0], "yue-hk-advisor-1");
+        assert!(shown["region_voices"]["general"].as_array().is_some_and(|g| g.len() == 10));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

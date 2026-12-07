@@ -59,8 +59,9 @@ pub const VOICES: &[(&str, &str, bool)] = &[
     ("Sulafat", "warm", false),
 ];
 
+/// One of the thirty, or a voice the region lists offer ([crate::region_voices]).
 pub fn valid_voice(voice: &str) -> bool {
-    VOICES.iter().any(|(name, _, _)| *name == voice)
+    VOICES.iter().any(|(name, _, _)| *name == voice) || crate::region_voices::is_listed(voice)
 }
 
 /// What the AI says in the sample, in `lang`; the gaps between lines are the
@@ -846,7 +847,11 @@ fn says_the_line(line: &str, heard: &str) -> bool {
 /// else the default voice.
 fn file_voice(voice: &str) -> &str {
     let v = voice.trim();
-    if !v.is_empty() && v.len() <= 32 && v.chars().all(|c| c.is_ascii_alphabetic()) {
+    // `Charon`, `en-gb-csagent-6`: never a dot or a slash.
+    if v.len() <= crate::region_voices::MAX_ID
+        && v.starts_with(|c: char| c.is_ascii_alphabetic())
+        && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
         v
     } else {
         crate::gemini_live::default_voice_name()
@@ -917,6 +922,9 @@ mod tests {
         assert_eq!(names.len(), VOICES.len());
         assert!(valid_voice("Charon") && valid_voice(crate::gemini_live::default_voice_name()));
         assert!(!valid_voice("charon") && !valid_voice("../x") && !valid_voice(""));
+        // A voice of a region's list, not any id that looks like one.
+        assert!(valid_voice("en-gb-csagent-6") && valid_voice("yue-hk-advisor-1") && valid_voice("ar-eg-tutor-9"));
+        assert!(!valid_voice("en-gb-csagent-999") && !valid_voice("EN-GB-CSAGENT-6") && !valid_voice(" en-gb-csagent-6"));
         let first_female = VOICES.iter().position(|v| !v.2).unwrap();
         assert!(VOICES[first_female..].iter().all(|v| !v.2));
         assert_eq!(model_dir("models/gemini-3.8-live"), "gemini-3.8-live");
@@ -988,6 +996,15 @@ mod tests {
         // A free-text voice setting never escapes the cache directory.
         assert_eq!(file_voice("../../etc"), crate::gemini_live::default_voice_name());
         assert_eq!(file_voice(" Rasalgethi "), "Rasalgethi");
+        assert_eq!(file_voice("es-419-podcaster-12"), "es-419-podcaster-12");
+        for bad in ["..", "-x", "a.b", "a/b", "a\\b", "1abc", "", "a b"] {
+            assert_eq!(file_voice(bad), crate::gemini_live::default_voice_name(), "{bad:?}");
+        }
+        assert_eq!(file_voice(&"a".repeat(33)), crate::gemini_live::default_voice_name());
+        // A region voice's announcement is kept under its own name.
+        let path = p.reject_path("gemini-4-live", "de-ch-podcaster-1", zh, None);
+        assert_eq!(path.file_name().and_then(|n| n.to_str()), Some("de-ch-podcaster-1_reject.pcm"));
+        assert!(path.starts_with(&dir));
         assert!(reject_announce_text().contains("無法接通"));
         assert!(reject_announce_text_in(Lang::En).contains("not available"));
         let _ = std::fs::remove_dir_all(&dir);
