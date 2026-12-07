@@ -30,6 +30,8 @@
     "s_todo": "要處理",
     "s_no_summary": "（沒有摘要，請看網頁逐字稿）",
     "s_ai_failed": "AI 沒接上，沒講話",
+    "s_quota_wait": "（摘要額度用完，{time} 後自動補上）",
+    "s_late_summary": "補上的摘要：{time} 那通電話",
     "sep": "：",
     "list_sep": "、",
     "u_sec": "{} 秒",

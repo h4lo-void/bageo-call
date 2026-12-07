@@ -44,6 +44,8 @@
   "s_ai_fail_why_quota": {"where": "fallback summary when the AI never answered: the cause, Gemini quota or spending cap", "who": "the owner", "placeholders": []},
   "s_ai_fail_why_key": {"where": "fallback summary when the AI never answered: the cause, the Gemini key is not valid", "who": "the owner", "placeholders": []},
   "s_ai_fail_todo_quota": {"where": "fallback summary when the AI never answered: what to do about the quota or spending cap", "who": "the owner", "placeholders": []},
+  "s_quota_wait": {"where": "post-call summary when the summary service's quota ran out: the summary will be written and sent again once the quota is back; in brackets like s_no_summary", "who": "the owner", "placeholders": ["{time}"]},
+  "s_late_summary": {"where": "first line of the notification that brings a summary written later, after the summary service's quota came back", "who": "the owner", "placeholders": ["{time}"]},
   "s_ai_fail_todo_key": {"where": "fallback summary when the AI never answered: what to do about the invalid key", "who": "the owner", "placeholders": []},
   "s_stall_topic": {"where": "summary of a sales or scam call the AI kept talking: the matter", "who": "the owner", "placeholders": []},
   "s_stall_topic_kw": {"where": "summary of a sales or scam call the AI kept talking: the matter with the words named", "who": "the owner", "placeholders": ["{}"]},

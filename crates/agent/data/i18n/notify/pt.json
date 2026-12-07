@@ -30,6 +30,8 @@
     "s_todo": "A fazer",
     "s_no_summary": "(Sem resumo — veja a transcrição no console web.)",
     "s_ai_failed": "A IA não conectou e não disse nada",
+    "s_quota_wait": "(A cota de resumos acabou; o resumo será adicionado sozinho depois de {time}.)",
+    "s_late_summary": "Resumo adicionado depois: chamada de {time}",
     "sep": ": ",
     "list_sep": ", ",
     "u_sec": "{} s",

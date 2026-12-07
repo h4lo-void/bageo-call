@@ -30,6 +30,8 @@
     "s_todo": "Zu tun",
     "s_no_summary": "(Keine Zusammenfassung – siehe Transkript in der Web-Konsole.)",
     "s_ai_failed": "Die KI konnte sich nicht verbinden und hat nichts gesagt",
+    "s_quota_wait": "(Kontingent für Zusammenfassungen aufgebraucht; die Zusammenfassung kommt automatisch ab {time}.)",
+    "s_late_summary": "Nachgereichte Zusammenfassung: Anruf vom {time}",
     "sep": ": ",
     "list_sep": ", ",
     "u_sec": "{} s",

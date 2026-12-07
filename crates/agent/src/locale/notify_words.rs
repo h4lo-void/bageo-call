@@ -64,6 +64,10 @@ pub struct Words {
     pub s_todo: String,
     pub s_no_summary: String,
     pub s_ai_failed: String,
+    /// The summary waits for the quota; `{time}` = when it is tried again.
+    pub s_quota_wait: String,
+    /// First line of a summary sent later; `{time}` = when the call was.
+    pub s_late_summary: String,
     // Formats
     /// Between a label and its value ("Number: …", "號碼：…").
     pub sep: String,
@@ -323,18 +327,19 @@ mod tests {
     /// next 22 from the lines of the code that were Chinese and English only,
     /// `h_urgent_scam_words` came after them, then the six `s_ai_fail_` and
     /// `h_ai_fail_announced` texts on why the AI could not answer, and the eight
-    /// `n_fit_` texts about a phone's call audio; change a value on purpose
+    /// `n_fit_` texts about a phone's call audio, then `s_quota_wait` and
+    /// `s_late_summary` for a summary that waits for the quota; change a value on purpose
     /// and update the line here in the same commit.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "cffe6bd51a086e4b5d97ddfdd995b1c05ec332a36cf8884e2100c3d49434db42", 162),
-        ("zh-TW", "7344f41c8122e0245125296159749ebe7d0804a43006e7061426c5748e6f5c2c", 162),
-        ("zh-CN", "39f474fb9395aae4ae7764ede95f971840cb86a02707f9f57557c44530786f5a", 162),
-        ("ja", "bc04cbbbfec5d7cdf7bc6fba2f84be67c771cc34bef57a2a7a63ddc368e7e754", 162),
-        ("ko", "f5391a9dcd732e1b25dbfb864ac0aadf199c7f9588e01b057d91e7adf8b2d560", 162),
-        ("es", "3b8ab703c9be541a5bc1e768c1d380abe455dd3b076a37ea8f001d1b93795e49", 162),
-        ("fr", "3a40a34f7f38c315453eec989577343c9353a04e5da19a441b9a2ea1f4a2121b", 162),
-        ("de", "1a6275cd922cd16a665e8cafc8fce7dd1643fe6a1c82daa75fb977cefd470902", 162),
-        ("pt", "17f01b421b0c414cd7101a06dcea27f490f1c5350f57d0283cb3bbd92989f291", 162),
+        ("en", "f96f7451f0d564e12aa74112f45c8ea06cfab3c5e9efb623291063180c7cb37d", 164),
+        ("zh-TW", "374052f0671096c91fad2b54c6dfc047932bd547433248510a7e8d406d3f219a", 164),
+        ("zh-CN", "8f4256e882d1b516142a90c14b9292fbfc5e117425a537a6352fe9acb009d304", 164),
+        ("ja", "26a01fec4f74a3f0bb28312193a430388e51962e3409c0c9f0f2fa80df4d10ae", 164),
+        ("ko", "7d136b8677b21798f5525b856bb43c66c5939762068037bc28c99b4a74c9842e", 164),
+        ("es", "801f9769c3c4956f34b47669b79d4da7553f930997a2840e9ab05e892b79797b", 164),
+        ("fr", "e51105f77e8e66c426e42272c6bde749b4c304c3ee20dd015d38dcfb4f76f9b1", 164),
+        ("de", "974d2e7fa49fc680d40b17ae6552555d0ffb9b06c28d45b2975fc6fa335c3213", 164),
+        ("pt", "c07538ad4d72b1c1115823766c700091e4a700094880bf5801f26760c0e07915", 164),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

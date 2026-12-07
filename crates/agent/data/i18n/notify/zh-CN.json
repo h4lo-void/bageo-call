@@ -30,6 +30,8 @@
     "s_todo": "要处理",
     "s_no_summary": "（没有摘要，请看网页通话记录）",
     "s_ai_failed": "AI 没接上，没说话",
+    "s_quota_wait": "（摘要额度用完，{time} 后自动补上）",
+    "s_late_summary": "补上的摘要：{time} 那通电话",
     "sep": "：",
     "list_sep": "、",
     "u_sec": "{} 秒",
