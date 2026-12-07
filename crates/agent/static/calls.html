@@ -635,21 +635,10 @@ dialog .terms li+li{margin-top:8px}
 .er-hist p{margin-top:4px;white-space:pre-wrap;color:var(--muted)}
 .er-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .er-acts .er-del{margin-inline-start:auto}
-.ct-item{display:flex;gap:8px;align-items:center}
-.ct-item>.ct-row{flex:1 1 auto;min-width:0}
-.ct-call{flex:0 0 auto}
-/* Every contact card the same width, with or without an "Ask AI to call" button beside it */
-#ctList{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px}
-#ctList>*{grid-column:1/-1}
-#ctList>.ct-row{grid-column:1}
-#ctList>.ct-item{display:contents}
-#ctList>.ct-item>.ct-row{grid-column:1;min-width:0}
-#ctList>.ct-item>.ct-call{grid-column:2;align-self:center}
 @media (max-width:720px){
   .er-head{grid-template-columns:minmax(0,1fr);gap:6px}
   .er-side{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 10px}
   .er-lines{max-height:260px}
-  .ct-call{padding:5px 10px}
 }
 
 /* ---------- responsive ---------- */
@@ -721,7 +710,6 @@ dialog form{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflo
   .filters select{flex:1 1 auto;min-height:44px}
   .snav a{min-height:40px}
   .ct-row .who{white-space:normal;overflow-wrap:anywhere}
-  .ct-call{min-height:40px}
   .btn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .btn-grid>.btn{width:100%;min-width:0;white-space:normal}
   .btn-grid>:nth-last-child(1 of :not([hidden])):nth-child(odd of :not([hidden])){grid-column:1/-1}
@@ -4315,11 +4303,7 @@ function contactRow(c) {
       h("div", { class: "nums", text: (c.phones || []).join(" · ") }),
       c.note ? h("div", { class: "gist", text: c.note }) : null),
     h("span", { class: "tag src", text: tCode("ct_src_", c.source || "manual") }));
-  // "Ask AI to call": this contact under "Who to call" on the Errands view.
-  const phones = (c.phones || []).filter(Boolean);
-  if (!phones.length || c.kind === "blacklist") return row;
-  return h("div", { class: "ct-item" }, row,
-    h("button", { type: "button", class: "btn sm ct-call", title: t("er_ct_call"), "aria-label": t("er_ct_call") + " · " + c.name, onclick: () => errandFromContact(c), text: t("er_ct_call") }));
+  return row;
 }
 function renderContacts() {
   const box = clear($("ctList"));
@@ -9150,15 +9134,6 @@ function erChoose(c, number) {
   erHideSugg();
   erRenderPick();
   erFormErr("");
-}
-// Contacts → "Ask AI to call": this contact here, the cursor in "What to take care of".
-function errandFromContact(c) {
-  const phones = (c.phones || []).filter(Boolean);
-  if (!phones.length) return;
-  erChoose(c, phones[0]);
-  history.pushState(null, "", location.pathname + location.search + "#errands");
-  route();
-  $("erTask").focus();
 }
 $("erTo").addEventListener("input", () => {
   if (erPick) { erPick = null; erRenderPick(); }
