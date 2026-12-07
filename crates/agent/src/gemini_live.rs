@@ -3370,6 +3370,15 @@ fn looks_like_persona_closing(text: &str) -> bool {
             .any(|m| text.contains(m))
 }
 
+/// An AI errand's natural closing ([looks_like_persona_closing]) in its words so
+/// far, without the greeting-goodbyes it opens with
+/// ([crate::closing::without_opening_greeting_byes]): a piece that stops at
+/// 「お忙しいところ失礼いたします」 is no farewell. `opened`: it has said more than
+/// greetings in a turn before.
+fn errand_ai_closing(said: &str, opened: bool) -> bool {
+    looks_like_persona_closing(&crate::closing::without_opening_greeting_byes(said, opened))
+}
+
 /// Speech-to-text config for the caller's side: `langs` as language hints
 /// ([`CallLangPlan::caller_stt`]; `None` = it detects the language itself) and
 /// no vocabulary.
@@ -3700,10 +3709,15 @@ fn call_system_prompt(
 /// setting `reply_in_caller_language` is on (`prompts::build`), so switching it
 /// off takes the note away. The calls the phone dials (an errand, a call-back)
 /// get the note on every call, as before. Unchanged when the note is there already.
-fn session_prompt(prompt: &str, outbound: Outbound) -> String {
+/// An errand whose script speaks a language other than the one it is written in
+/// (`spoken`: Cantonese, when the owner chose it) keeps its script's language
+/// rule only: the note is about the opening language and Chinese dialects and
+/// comes before every language rule above it.
+fn session_prompt(prompt: &str, outbound: Outbound, spoken: Option<&str>) -> String {
     match outbound {
         Outbound::Incoming => prompt.to_string(),
         Outbound::CallBack => crate::prompts::with_caller_language_note(prompt, crate::locale::current()),
+        Outbound::Errand if spoken.is_some() => prompt.to_string(),
         Outbound::Errand => crate::prompts::with_errand_language_note(prompt, crate::locale::current()),
     }
 }
@@ -7123,6 +7137,7 @@ pub async fn run_session(
 ) -> Result<SessionEndReason> {
     let outbound = Outbound::of(callback, errand.is_some());
     let errand_as_owner = errand.as_ref().is_some_and(|e| e.as_owner());
+    let errand_spoken = errand.as_ref().and_then(|h| h.spoken());
     let opening_lang = lang_plan.opening.filter(|_| persona);
     // The language the call's prompts are written in, and — a persona call that
     // came in — what they are scoped to: the SIM's region, decided before pickup
@@ -7148,7 +7163,7 @@ pub async fn run_session(
     let stall = stall.filter(|_| persona).map(|mut c| {
         // Stalling keeps the local rules and swaps the talk style for the
         // region's stalling snags.
-        let p = session_prompt(c.system_prompt.as_str(), outbound);
+        let p = session_prompt(c.system_prompt.as_str(), outbound, errand_spoken);
         c.system_prompt = match scope {
             Some(s) => crate::prompts::scope_to_region(&p, prompt_lang, crate::prompts::Scope { stall: true, style: None, ..s }),
             None => p,
@@ -7222,8 +7237,8 @@ pub async fn run_session(
     // region's identity line goes in front.
     let legacy_region = lang_plan.region.filter(|_| !persona && outbound == Outbound::Incoming);
     let base_prompt = match scope {
-        Some(_) => scoped(&session_prompt(system_prompt, outbound)),
-        None => crate::prompts::scope_plain(&session_prompt(system_prompt, outbound), prompt_lang, legacy_region),
+        Some(_) => scoped(&session_prompt(system_prompt, outbound, errand_spoken)),
+        None => crate::prompts::scope_plain(&session_prompt(system_prompt, outbound, errand_spoken), prompt_lang, legacy_region),
     };
     // An answered persona call: the AI may end it itself (end_call) and is told
     // how to pick up and close; never an errand or a call-back.
@@ -8019,6 +8034,9 @@ pub async fn run_session(
     // Errands: reminders sent after the AI made the other side wait without
     // asking the owner ([`crate::errands::wait_without_asking`]).
     let mut ask_not_sent_notes: u32 = 0;
+    // Errands: the AI has said more than greetings in a finished turn (its
+    // greeting-goodbyes no longer open the call, [errand_ai_closing]).
+    let mut errand_ai_opened = false;
     // When the owner's last answer to an ask_owner question went to the model,
     // and when the model's turn under way began to play (its first audio).
     let mut ask_answer_in: Option<tokio::time::Instant> = None;
@@ -10178,8 +10196,13 @@ pub async fn run_session(
                                         }
                                         // Natural closing from the model ends the call; no recap gate.
                                         // Never on the opening line (caller has not spoken yet).
-                                        let closing = looks_like_persona_closing(s)
-                                            || looks_like_persona_closing(&out_tx_window);
+                                        // An errand's words go with what it said before them: its
+                                        // opening 「お忙しいところ失礼いたします」 is no farewell.
+                                        let closing = if errand.is_some() {
+                                            errand_ai_closing(&out_tx_window, errand_ai_opened)
+                                        } else {
+                                            looks_like_persona_closing(s) || looks_like_persona_closing(&out_tx_window)
+                                        };
                                         if closing
                                             && !callback
                                             && !wrap_up_sent
@@ -10549,7 +10572,8 @@ pub async fn run_session(
                                         // goodbyes and keeps opening greetings from closing.
                                         let heard = with_latest(&in_tx_window, s);
                                         let state_before = closing_sm.state();
-                                        // AI errands keep the old rule (only caller_wraps_up).
+                                        // AI errands keep the old rule (only caller_wraps_up),
+                                        // the opening guarded as the machine guards it.
                                         let step = errand
                                             .is_none()
                                             .then(|| closing_sm.on_caller(&heard, s, caller_wraps_up(&heard), stall_on));
@@ -10565,7 +10589,8 @@ pub async fn run_session(
                                         }
                                         caller_end_signal = match &step {
                                             Some(step) => step.ends_call,
-                                            None => caller_wraps_up(&heard),
+                                            // Not on the shop's opening (「お忙しいところ失礼いたします」).
+                                            None => closing_sm.errand_caller_closes(&heard, caller_wraps_up(&heard)),
                                         };
                                         // Stalling: their pre-closing or bye is the moment for the
                                         // last bait (stall_script's retain stage); nothing hangs up.
@@ -10663,6 +10688,8 @@ pub async fn run_session(
                                         e.turn_done();
                                     }
                                     model_generating = false;
+                                    // No turnComplete for the cut turn: the next one starts its own clock.
+                                    turn_audio_from = None;
                                     turn_audio.turn_over();
                                     play_head.set_generating(false);
                                     mute_model_audio = false;
@@ -11626,6 +11653,9 @@ pub async fn run_session(
                                             .is_some_and(|q| crate::errands::question_read_out(&turn_out_text, &q))
                                     {
                                         info!("errand_question_read_out turn={turns_done} serial={serial}");
+                                    }
+                                    if errand.is_some() && crate::closing::says_more_than_greetings(&turn_out_text) {
+                                        errand_ai_opened = true;
                                     }
                                     turn_out_text.clear();
                                     turn_base_bytes = delivered_bytes.load(Ordering::Relaxed);
@@ -15098,16 +15128,16 @@ mod tests {
         let p = persona_system_prompt("", false, "", StallPrompt::Off);
         let s = crate::prompts::with_caller_language_note(&p, crate::locale::Lang::ZhTw);
         assert!(s.contains("【對方講別的語言】") && s.contains("問你能不能講某種語言"), "{s}");
-        assert_eq!(session_prompt(&s, Outbound::Incoming), s, "once");
+        assert_eq!(session_prompt(&s, Outbound::Incoming, None), s, "once");
         // The calls the phone dials still get it on every call.
-        assert_eq!(session_prompt(&p, Outbound::Errand), s);
-        assert_eq!(session_prompt(&s, Outbound::CallBack), s, "once");
+        assert_eq!(session_prompt(&p, Outbound::Errand, None), s);
+        assert_eq!(session_prompt(&s, Outbound::CallBack, None), s, "once");
         let base = default_persona_prompt();
         assert!(!base.contains("不要講英文") && base.contains("就直接改用他的語言"));
         assert!(base.contains(&*PERSONA_LANGUAGE_LINE.get()));
         assert!(legacy_persona_prompt().contains(&*PERSONA_LANGUAGE_LINE_LEGACY.get()));
         // A custom prompt keeps its words; the note goes before the fixed guard.
-        let c = session_prompt(&persona_system_prompt("你是我，只講中文。", false, "", StallPrompt::Off), Outbound::Errand);
+        let c = session_prompt(&persona_system_prompt("你是我，只講中文。", false, "", StallPrompt::Off), Outbound::Errand, None);
         assert!(c.starts_with("你是我，只講中文。") && c.contains("【對方講別的語言】"));
         assert!(c.ends_with(&persona_guard(StallPrompt::Off)));
         // Asked for personal details or a code: none given, none made up.
@@ -15121,11 +15151,28 @@ mod tests {
         // does not add one (it did on every call, so the switch could not be turned off).
         let off = persona_system_prompt("", false, "", StallPrompt::Off);
         assert!(!off.contains("【對方講別的語言】"));
-        assert_eq!(session_prompt(&off, Outbound::Incoming), off);
+        assert_eq!(session_prompt(&off, Outbound::Incoming, None), off);
         let custom = persona_system_prompt("你是我，只講中文。", false, "", StallPrompt::Off);
-        assert!(!session_prompt(&custom, Outbound::Incoming).contains("【對方講別的語言】"));
+        assert!(!session_prompt(&custom, Outbound::Incoming, None).contains("【對方講別的語言】"));
         let stall = persona_system_prompt("", false, "", StallPrompt::Full);
-        assert!(!session_prompt(&stall, Outbound::Incoming).contains("【對方講別的語言】"));
+        assert!(!session_prompt(&stall, Outbound::Incoming, None).contains("【對方講別的語言】"));
+    }
+
+    /// An errand whose script speaks Cantonese (the owner chose it) keeps its
+    /// script's own language rule, without the note on the opening language
+    /// and Chinese dialects. Every other errand still gets the note.
+    #[test]
+    fn an_errand_in_cantonese_keeps_its_own_language_rule() {
+        let script = "You are making a phone call for 王小明.\nFixed rules (they come before everything above):\n- Speak Cantonese (Hong Kong).";
+        for spoken in ["Cantonese (Hong Kong)", "Cantonese (Macau)"] {
+            assert_eq!(session_prompt(script, Outbound::Errand, Some(spoken)), script);
+        }
+        let other = session_prompt(script, Outbound::Errand, None);
+        assert_eq!(other, crate::prompts::with_errand_language_note(script, crate::locale::current()));
+        assert!(other.len() > script.len(), "{other}");
+        // A call-back and a call that came in are as before.
+        assert_eq!(session_prompt(script, Outbound::CallBack, Some("Cantonese (Hong Kong)")), session_prompt(script, Outbound::CallBack, None));
+        assert_eq!(session_prompt(script, Outbound::Incoming, Some("Cantonese (Macau)")), script);
     }
 
     #[test]
@@ -15535,6 +15582,73 @@ mod tests {
         assert!(!looks_like_persona_closing("喂？"));
         assert!(!looks_like_persona_closing("好，我知道了，我晚點處理。"));
         assert!(!looks_like_persona_closing("嗯，你說"));
+    }
+
+    #[test]
+    fn an_errands_opening_is_no_farewell_wherever_its_words_stop() {
+        // The plain check reads a piece stopped there as a goodbye.
+        assert!(looks_like_persona_closing("お忙しいところ失礼いたします"));
+        assert!(looks_like_persona_closing("お忙しいところ失礼いたします。山田の"));
+        // Its first turn as the transcript streams in, stopped anywhere.
+        for said in [
+            "お忙しいところ失礼いたします。山田の代理でお電話しております。本日七時に四名で予約をお願いしたいのですが。",
+            "夜分に失礼します。予約の件でお電話しました。",
+            "もしもし、失礼いたします。山田の代理の者です。",
+            "안녕하세요, 수고하십니다. 오늘 저녁 일곱 시에 네 명 예약하려고 전화드렸습니다.",
+            "Hi, good evening! I'm calling to book a table for four at seven tonight.",
+            "您好，我想幫山田先生訂今晚七點四位的位子。",
+            "Buongiorno! Chiamo per prenotare un tavolo per quattro stasera.",
+            "Hola, buenas tardes. Llamo para reservar una mesa para cuatro esta noche.",
+        ] {
+            for (i, _) in said.char_indices().skip(1) {
+                assert!(!errand_ai_closing(&said[..i], false), "{}", &said[..i]);
+            }
+            assert!(!errand_ai_closing(said, false), "{said}");
+        }
+        // Later turns: an opening apology is still none, its goodbye is one.
+        assert!(!errand_ai_closing("お忙しいところ失礼いたします", true));
+        assert!(!errand_ai_closing("たびたび失礼いたします。先ほどの予約の件ですが", true));
+        for said in [
+            "かしこまりました。それでは失礼いたします。",
+            "ありがとうございました。失礼いたします。",
+            "お忙しいところ失礼いたしました。予約をお願いします。かしこまりました。それでは失礼いたします。",
+            "네, 감사합니다. 안녕히 계세요.",
+            "Great, thank you so much. Bye!",
+            "好的，謝謝，掰掰。",
+            "好，那就先這樣，再見。",
+            "Perfetto, grazie mille. Arrivederci!",
+        ] {
+            assert!(errand_ai_closing(said, true), "{said}");
+        }
+    }
+
+    #[test]
+    fn an_errands_other_side_does_not_close_on_its_opening_in_any_language() {
+        // The older check alone closes on them.
+        assert!(caller_wraps_up("お忙しいところ失礼いたします。"));
+        assert!(caller_wraps_up("はい、さくら食堂でございます。失礼いたします。"));
+        for (lang, opening) in [
+            ("ja", "お忙しいところ失礼いたします。"),
+            ("ja", "はい、さくら食堂でございます。失礼いたします。"),
+            ("ja", "失礼いたします。"),
+            ("ko", "여보세요, 수고하십니다."),
+            ("en", "Hello?"),
+            ("zh-TW", "喂，您好。"),
+        ] {
+            let mut m = crate::closing::ClosingMachine::new(lang);
+            assert!(!m.errand_caller_closes(opening, caller_wraps_up(opening)), "{opening}");
+        }
+        for (lang, talk, bye) in [
+            ("ja", "はい、さくら食堂でございます。七時に四名様ですね。", "かしこまりました。それでは失礼いたします。"),
+            ("ko", "네, 하나식당입니다. 일곱 시 네 분이시죠?", "네, 알겠습니다. 안녕히 계세요."),
+            ("en", "Hi, Luigi's Pizza. Four at seven, sure.", "Okay, see you at seven. Bye!"),
+            ("zh-TW", "您好，小林餐廳。七點四位可以。", "好，那就先這樣，掰掰。"),
+        ] {
+            let mut m = crate::closing::ClosingMachine::new(lang);
+            assert!(!m.errand_caller_closes(talk, caller_wraps_up(talk)), "{talk}");
+            let heard = format!("{talk}{bye}");
+            assert!(m.errand_caller_closes(&heard, caller_wraps_up(&heard)), "{bye}");
+        }
     }
 
     #[test]
