@@ -644,6 +644,7 @@ async fn the_ais_question_reaches_the_command_chat_and_a_late_press_is_too_late(
         who: "王小明".into(),
         text: "對方問七點還是八點？".into(),
         options: vec!["七點".into(), "八點".into()],
+        original: String::new(),
         wait: Duration::from_secs(40),
     };
     let hook = c.question_hook();
@@ -654,6 +655,14 @@ async fn the_ais_question_reaches_the_command_chat_and_a_late_press_is_too_late(
     assert_eq!((push.channel_id.as_str(), push.chat_id.as_str()), (ENV_TELEGRAM, "42"));
     assert!(push.out.text.contains("對方問七點還是八點？") && push.out.text.contains("40"), "{}", push.out.text);
     assert_eq!(push.out.buttons[1].data, "q:e0123456789abcdef:q1:1");
+    // Its translation comes once more, the words as the AI asked under it, the
+    // same buttons for the same question.
+    let translated = crate::errands::OwnerQuestion { original: "7時と8時、どちらがよろしいですか？".into(), wait: Duration::from_secs(31), ..q.clone() };
+    assert!(hook(&translated));
+    let again = rx.try_recv().unwrap();
+    assert!(again.out.text.contains("對方問七點還是八點？") && again.out.text.contains("7時と8時、どちらがよろしいですか？") && again.out.text.contains("31"), "{}", again.out.text);
+    assert!(!push.out.text.contains("7時と8時"), "{}", push.out.text);
+    assert_eq!(again.out.buttons.iter().map(|b| b.data.as_str()).collect::<Vec<_>>(), ["q:e0123456789abcdef:q1:0", "q:e0123456789abcdef:q1:1"]);
     // The errand is gone (or its question closed): the press says so.
     let late = c.handle(&press("q:e0123456789abcdef:q1:1")).await.unwrap();
     assert!(!late.text.is_empty());
@@ -788,6 +797,7 @@ async fn review_a_question_is_not_counted_as_sent_to_a_chat_no_bot_can_reach() {
         who: "王小明".into(),
         text: "七點還是八點？".into(),
         options: vec![],
+        original: String::new(),
         wait: Duration::from_secs(40),
     };
     assert!(!(c.question_hook())(&q), "the AI would wait 40 s on the phone for an answer no chat can give");

@@ -9596,20 +9596,30 @@ function erRenderQ(id, st) {
   const q = st.question;
   const box = st.els.q;
   if (!q || !q.id || q.id === st.answered) { box.hidden = true; clear(box); st.qShown = ""; st.els.qLeft = null; return; }
-  if (st.qShown === q.id) { erTickQ(st); return; }
-  st.qShown = q.id;
+  // The same question comes again once translated: shown anew, what the owner typed kept.
+  const shown = q.id + "\n" + String(q.text || "") + "\n" + (Array.isArray(q.options) ? q.options.join("\n") : "");
+  if (st.qShown === shown) { erTickQ(st); return; }
+  const same = st.qShown.split("\n")[0] === q.id;
+  const old = box.querySelector(".er-say input");
+  const typed = same && old ? old.value : "";
+  const typing = same && old && document.activeElement === old;
+  st.qShown = shown;
   clear(box);
   const left = h("span", { class: "er-q-left" });
-  const inp = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_q_ph"), "aria-label": t("er_q_ph") });
+  const inp = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_q_ph"), "aria-label": t("er_q_ph"), value: typed });
   const send = h("button", { type: "submit", class: "btn sm primary", text: t("er_send") });
   const opts = (Array.isArray(q.options) ? q.options : []).filter((o) => String(o || "").trim());
+  const asked = String(q.original || "").trim();
   box.append(
     h("div", { class: "row" }, h("span", { class: "grow er-q-h", text: t("er_q_title") }), left),
-    h("b", { text: String(q.text || "") }));
-  if (opts.length) box.append(h("div", { class: "btns" }, opts.map((o) => h("button", { type: "button", class: "btn sm", text: String(o), onclick: (ev) => erAnswer(id, q.id, String(o), ev.currentTarget) }))));
+    h("b", { text: String(q.text || ""), dir: "auto" }));
+  // The words the AI asked in, in the language of the call.
+  if (asked && asked !== String(q.text || "").trim()) box.append(h("div", { class: "muted small", text: asked, dir: "auto" }));
+  if (opts.length) box.append(h("div", { class: "btns" }, opts.map((o) => h("button", { type: "button", class: "btn sm", text: String(o), dir: "auto", onclick: (ev) => erAnswer(id, q.id, String(o), ev.currentTarget) }))));
   box.append(h("form", { class: "er-say", onsubmit: (ev) => { ev.preventDefault(); const v = inp.value.trim(); if (v) erAnswer(id, q.id, v, send); } }, inp, send));
   st.els.qLeft = left;
   box.hidden = false;
+  if (typing) inp.focus();
   erTickQ(st);
 }
 // Seconds left to answer (the question's expires_at); afterwards the AI decides on its own.
@@ -9725,8 +9735,11 @@ function erAsked(e) {
   const sec = h("div", { class: "er-sec" }, h("h3", { text: t("er_asked") }));
   for (const q of list) {
     const mine = q.answered_by === "owner" && String(q.answer || "").trim();
+    const asked = String(q.original || "").trim();
     sec.append(h("div", { class: "er-qa" },
-      h("div", { text: String(q.text || "") }),
+      h("div", { text: String(q.text || ""), dir: "auto" }),
+      // The question as the AI asked it, when the line above is its translation.
+      asked && asked !== String(q.text || "").trim() ? h("div", { class: "muted small", text: asked, dir: "auto" }) : null,
       h("div", { class: "er-qa-a" + (mine ? "" : " muted"), text: mine ? String(q.answer) : t(q.answered_by === "timeout" ? "er_ans_timeout" : "er_ans_absent") })));
   }
   return sec;
