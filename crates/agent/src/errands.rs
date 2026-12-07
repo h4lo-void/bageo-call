@@ -76,6 +76,7 @@ crate::prompt_book::prompt_texts! {
     EN_ERRANDS_ANSWER_LEAVING = "en/errands_answer_leaving";
     EN_ERRANDS_ANSWER_UNREACHABLE = "en/errands_answer_unreachable";
     EN_ERRANDS_STILL_ASKING = "en/errands_still_asking";
+    EN_ERRANDS_ASK_NOT_SENT = "en/errands_ask_not_sent";
     EN_ERRANDS_LATE_ANSWER = "en/errands_late_answer";
     EN_ERRANDS_LATE_ANSWER_NOTE = "en/errands_late_answer_note";
     EN_ERRANDS_WRAP_UP = "en/errands_wrap_up";
@@ -2960,6 +2961,28 @@ pub fn still_asking_context() -> String {
         }
     })
     .to_string()
+}
+
+/// How many times a call reminds the model that it made the other side wait
+/// without asking the owner ([`ask_not_sent_client_content`]).
+pub const ASK_NOT_SENT_MAX: u32 = 2;
+
+/// The AI's turn just over asked the other side to wait (the words
+/// [`crate::end_call::asks_to_wait`] knows, in every language it has) while it
+/// called no function in that turn and no question to the owner is out
+/// (`asking`): it said it was asking, or made them wait, without asking — a
+/// model once settled the matter itself right after. `sent`: the reminders so far.
+pub fn wait_without_asking(said: &str, asking: bool, tool_in_turn: bool, sent: u32) -> bool {
+    !asking && !tool_in_turn && sent < ASK_NOT_SENT_MAX && crate::end_call::asks_to_wait(said)
+}
+
+/// The reminder after [`wait_without_asking`]: call ask_owner now, silently,
+/// and settle nothing until its answer. It asks for the model's turn at once
+/// (a note kept for later is read only after the other side's next words, and
+/// a model once settled the matter in that very turn).
+pub fn ask_not_sent_client_content() -> String {
+    let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
+    crate::prompts::client_turn(&EN_ERRANDS_ASK_NOT_SENT.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]))
 }
 
 /// The owner has been asked (`asked`: the `ask_owner` calls still without an
@@ -8024,6 +8047,51 @@ mod tests {
         let sent = decl.find("{\\\"sent\\\": true}").unwrap_or_else(|| panic!("{decl}"));
         assert!(silent < sent && decl[silent..sent].contains("say nothing"), "{decl}");
         assert!(decl[sent..].contains("never that you are checking or confirming"), "{decl}");
+    }
+
+    /// The AI made the other side wait without asking the owner (no question
+    /// out, no function called in that turn): reminded at once, at most twice a
+    /// call, in any language the wait words know; never while a question is
+    /// out, after a turn that called a function, or for words that make no one wait.
+    #[test]
+    fn waiting_without_a_question_out_is_caught_in_any_language() {
+        let waits = [
+            "王先生に聞いてみますので、少々お待ちください。",
+            "我問一下他，請稍等一下。",
+            "我问一下他，请稍等。",
+            "왕 선생님께 여쭤볼게요. 잠시만요.",
+            "Vou perguntar para o Sr. Wang. Um momento, por favor.",
+            "Se lo pregunto al Sr. Wang, un momento por favor.",
+            "Я уточню у господина Вана, одну минуту.",
+            "I'll ask Mr. Wang, one moment please.",
+            "Je demande à M. Wang, un instant s'il vous plaît.",
+            "Ich frage kurz bei Herrn Wang nach, einen Moment bitte.",
+            "سأسأل السيد وانغ، لحظة من فضلك.",
+            "ขอถามคุณหวังก่อนนะคะ รอสักครู่ค่ะ",
+        ];
+        for said in waits {
+            assert!(wait_without_asking(said, false, false, 0), "{said}");
+            assert!(!wait_without_asking(said, true, false, 0), "a question is out: {said}");
+            assert!(!wait_without_asking(said, false, true, 0), "a function was called in the turn: {said}");
+            assert!(wait_without_asking(said, false, false, ASK_NOT_SENT_MAX - 1), "{said}");
+            assert!(!wait_without_asking(said, false, false, ASK_NOT_SENT_MAX), "at most {ASK_NOT_SENT_MAX} a call: {said}");
+        }
+        for said in [
+            "お待たせいたしました。7時半でお願いいたします。",
+            "明日の午後7時から4名で予約をお願いできますでしょうか。",
+            "내일 저녁 7시 반 홀 4인석으로 예약 부탁드려요.",
+            "Perfecto, nos quedamos con la mesa a las siete y media.",
+            "Здравствуйте, я звоню от имени господина Вана.",
+            "您好，我是王先生的助理，想訂明天晚上七點四位。",
+            "",
+        ] {
+            assert!(!wait_without_asking(said, false, false, 0), "{said}");
+        }
+        let note: Value = serde_json::from_str(&ask_not_sent_client_content()).unwrap();
+        let text = note["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap();
+        assert_eq!(note["clientContent"]["turnComplete"], json!(true), "{note}");
+        assert!(text.contains("ask_owner") && text.contains("silently") && text.contains("do not agree to, decide or confirm"), "{text}");
+        assert!(text.contains(&*CALL_LANGUAGE.get()), "{text}");
     }
 
     /// Which questions are translated for the owner: those in another

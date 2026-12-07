@@ -8010,6 +8010,11 @@ pub async fn run_session(
     let mut cold_gap = crate::end_call::ColdGap::default();
     // Notes sent after the AI asked the caller to wait ([`crate::end_call::asks_to_wait`]).
     let mut wait_notes: u32 = 0;
+    // Errands: reminders sent after the AI made the other side wait without
+    // asking the owner ([`crate::errands::wait_without_asking`]).
+    let mut ask_not_sent_notes: u32 = 0;
+    // The turn (turns_done then) in which an ask_owner question last got its answer.
+    let mut ask_done_turn: Option<u64> = None;
     // The turn (turns_done then) in which the model last called a function other than end_call.
     let mut last_tool_turn = None;
     // What the caller has said since the AI last started speaking (end_call's guard).
@@ -11560,6 +11565,37 @@ pub async fn run_session(
                                             Err(e) => warn!("Persona no-wait note send failed serial={serial}: {e:#}"),
                                         }
                                     }
+                                    // An errand: the AI made the other side wait (said it was asking,
+                                    // or "one moment") but called no ask_owner in this turn and no
+                                    // question was out during it (one answered while it spoke still
+                                    // counts: its "one moment" was said before the answer came).
+                                    // Told at once to ask now and settle nothing meanwhile; its words
+                                    // went out as they came (nothing held back).
+                                    if errand.is_some()
+                                        && !wrap_up_sent
+                                        && ivr_since.is_none()
+                                        && crate::errands::wait_without_asking(
+                                            &turn_out_text,
+                                            !ask_waiting.is_empty() || ask_done_turn.is_some_and(|t| t + 1 >= turns_done),
+                                            last_tool_turn.is_some_and(|t| t + 1 >= turns_done),
+                                            ask_not_sent_notes,
+                                        )
+                                    {
+                                        ask_not_sent_notes += 1;
+                                        model_turn_pending = true;
+                                        reply_clock.disarm();
+                                        match send_text_before_deadline(
+                                            &mut sink,
+                                            crate::errands::ask_not_sent_client_content(),
+                                            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                                            "gemini errand ask-not-sent note send",
+                                        )
+                                        .await
+                                        {
+                                            Ok(()) => info!("errand_ask_not_sent_note n={ask_not_sent_notes} turn={turns_done} serial={serial}"),
+                                            Err(e) => warn!("Errand ask-not-sent note send failed serial={serial}: {e:#}"),
+                                        }
+                                    }
                                     turn_out_text.clear();
                                     turn_base_bytes = delivered_bytes.load(Ordering::Relaxed);
                                     out_leak_turn = false;
@@ -11780,6 +11816,9 @@ pub async fn run_session(
                     tool_bg.remove(&done.key)
                 };
                 let asked = done.name == crate::errands::ASK_OWNER && ask_waiting.remove(&done.key);
+                if asked {
+                    ask_done_turn = Some(turns_done);
+                }
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {
                     owner_answered = Some((done.response.clone(), local_eou_sent, asked_question));
