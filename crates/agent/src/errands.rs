@@ -110,6 +110,9 @@ crate::prompt_book::prompt_texts! {
     /// as the owner, it cannot decide just now.
     EN_ERRANDS_UNREACHED_ASSISTANT = "en/errands_unreached_assistant";
     EN_ERRANDS_UNREACHED_OWNER = "en/errands_unreached_owner";
+    /// The owner's name is in letters the call's language does not read
+    /// ([crate::prompts::name_in_other_letters]): how to say it.
+    EN_ERRANDS_SAY_NAME = "en/errands_say_name";
     ZH_ERRANDS_EXAMPLE_QUESTION = "zh-TW/errands_example_question";
     ZH_ERRANDS_EXAMPLE_QUESTION_CN = "zh-TW/errands_example_question_cn";
     JA_ERRANDS_EXAMPLE_QUESTION = "ja/errands_example_question";
@@ -3398,6 +3401,12 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         ),
     };
     let whose = if assistant { EN_ERRANDS_WHOSE_ASSISTANT.get() } else { EN_ERRANDS_WHOSE_OWNER.get() };
+    // 「王先生」 on a Spanish call was read out in Chinese (heard as "Juan").
+    let say_name = if crate::prompts::name_in_other_letters(s.lang, &owner) {
+        format!(" {}", EN_ERRANDS_SAY_NAME.fill(&[("owner", &owner), ("language", &language)]))
+    } else {
+        String::new()
+    };
     let voicemail = if redial {
         EN_ERRANDS_ERRAND_PROMPT_WITH_5.get().to_string()
     } else {
@@ -3452,6 +3461,7 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         ("local", &local),
         ("whose", &whose),
         ("intro", &intro),
+        ("say_name", &say_name),
         ("check", &check),
         ("asking", &asking),
         ("asking_short", &asking_short),
@@ -8177,6 +8187,37 @@ mod tests {
         assert!(mine.contains("Tell them you cannot decide it just now, ask them") && !mine.contains("could not be reached"), "{mine}");
         let theirs = unreachable_instruction(false, "王小明", "7點半可以嗎？");
         assert!(theirs.contains("Tell them 王小明 could not be reached just now, ask them"), "{theirs}");
+    }
+
+    /// An owner's name in letters the call's language does not read comes with
+    /// a direction to say it as a speaker of that language would (the family
+    /// name in its spelling there, a courtesy title of theirs), never read out
+    /// in its own language nor changed into another name; right after how the
+    /// AI says who is calling, as the assistant and as the owner. None where
+    /// the language reads it.
+    #[test]
+    fn an_owner_name_in_other_letters_is_said_the_way_the_call_says_it() {
+        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).unwrap());
+        let script = |lang: Lang, owner: &'static str, identity: &'static str| {
+            errand_prompt(&Script { owner, lang, owner_lang: Lang::ZhTw, identity, owner_admits_ai: false, name: "", number: "+34912345678", task: "訂明天晚上 7 點 4 位", note: "", answers: &[], earlier: None, local: "" })
+        };
+        for lang in [Lang::Es, Lang::En, Lang::Fr, Lang::De, Lang::Pt, Lang::Ko, ext("el"), ext("ru"), ext("ar"), ext("th"), ext("hi")] {
+            for identity in ["assistant", "owner"] {
+                let s = script(lang, "王先生", identity);
+                let note = s.find("\"). 王先生 is written in letters ").unwrap_or_else(|| panic!("{lang:?} {identity}: {s}"));
+                let who = s.find("Who is who:").unwrap();
+                assert!(who < note && note < s.find("[ERRAND]").unwrap(), "{lang:?} {identity}: {s}");
+                assert!(s.contains("the family name in its usual ") && s.contains("courtesy title"), "{lang:?} {identity}: {s}");
+                assert!(s.contains("never change it into another name"), "{lang:?} {identity}: {s}");
+                for bad in SCRIPTED {
+                    assert!(!s.to_lowercase().contains(bad), "{lang:?} {identity} scripted word {bad}");
+                }
+            }
+        }
+        assert!(script(ext("el"), "王先生", "assistant").contains("Greek speakers do not read"));
+        for (lang, owner) in [(Lang::ZhTw, "王先生"), (Lang::ZhCn, "王先生"), (Lang::Ja, "王先生"), (Lang::Ko, "김민수"), (Lang::Es, "Alex"), (ext("el"), "Alex"), (ext("ru"), "Иван")] {
+            assert!(!script(lang, owner, "assistant").contains("is written in letters"), "{lang:?} {owner}");
+        }
     }
 
     /// The AI made the other side wait without asking the owner (no question
