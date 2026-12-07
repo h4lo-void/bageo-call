@@ -207,8 +207,8 @@ Errands and appointment call-backs share one outbound route in
   incoming call from the same number never gets the outbound script.
 
 1. **The request.**
-   - An errand comes from `POST /calls/api/errands` (the **Errands** page, or
-     **Ask AI to call** on a contact; see [the API](API.md#ai-errands)).
+   - An errand comes from `POST /calls/api/errands` (the **Errands** page; see
+     [the API](API.md#ai-errands)).
    - A call-back comes from **Accept** / **Decline** with **AI call-back**
      chosen on a **To do** item or its Telegram card (see
      [appointments](API.md#appointments-and-tasks)).

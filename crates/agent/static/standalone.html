@@ -431,7 +431,6 @@ audio{width:100%;height:42px;margin-top:10px;display:block}
 .er-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .er-acts .er-del{margin-inline-start:auto}
 
-.ct-item{display:flex;gap:8px;align-items:center}
 .ct-row{flex:1 1 auto;min-width:0;display:flex;gap:12px;align-items:center;padding:12px 14px;border-radius:var(--radius);background:var(--surface);border:1px solid var(--line);cursor:pointer;text-align:start;box-shadow:var(--card-shadow)}
 .ct-row:active{background-image:linear-gradient(var(--press),var(--press))}
 .ct-row .who{font-weight:650;overflow-wrap:anywhere}
@@ -742,9 +741,6 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
 .help+.sw{margin-top:8px}
 .chan.offc{opacity:.88}
 .ct-row{border:0;background:var(--md-sc);border-radius:var(--radius);padding:12px 16px}
-.ct-item{flex-wrap:wrap;align-items:center;gap:0 8px;background:var(--md-sc);border-radius:var(--radius)}
-.ct-item>.ct-row{flex:1 1 12.5rem;background:transparent}
-.ct-item>.btn{flex:0 0 auto;margin-block:2px 12px;margin-inline:auto 12px;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -4220,10 +4216,7 @@ function contactRow(c) {
       h("div", { class: "who" }, c.name, badge ? " " : null, badge),
       h("div", { class: "nums", text: (c.phones || []).join(" · ") }),
       c.note ? h("div", { class: "gist", text: c.note }) : null));
-  const phones = (c.phones || []).filter(Boolean);
-  if (!phones.length || c.kind === "blacklist") return row;
-  return h("div", { class: "ct-item" }, row,
-    h("button", { type: "button", class: "btn sm", onclick: () => errandFromContact(c), text: t("er_ct_call") }));
+  return row;
 }
 function renderContacts() {
   const box = clear($("ctList"));
@@ -4612,13 +4605,6 @@ function erChoose(c, number) {
   $("erSugg").hidden = true;
   erRenderPick();
   $("erErr").hidden = true;
-}
-function errandFromContact(c) {
-  const phones = (c.phones || []).filter(Boolean);
-  if (!phones.length) return;
-  erChoose(c, phones[0]);
-  setHash("errands");
-  setTimeout(() => $("erTask").focus(), 60);
 }
 $("erTo").addEventListener("input", () => {
   if (erPick) { erPick = null; erRenderPick(); }

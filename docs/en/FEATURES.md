@@ -86,8 +86,8 @@ have asked you on the console first.
 AI errands make phone calls for you: book a table, move an appointment, find a
 time with a friend, ask a shop about stock or opening hours.
 
-On the **Errands** page, or with **Ask AI to call** next to a contact, pick who
-to call and write what needs doing. The AI calls as **Your assistant** (the
+On the **Errands** page, pick who to call (type a name or number to pick from
+your contacts) and write what needs doing. The AI calls as **Your assistant** (the
 default) or as **You in person**.
 
 - **Live captions** show both sides while the call runs.
