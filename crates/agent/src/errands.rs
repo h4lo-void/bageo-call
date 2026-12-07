@@ -7095,9 +7095,8 @@ mod tests {
         assert!(!s.contains("not sure what 王小明 would want"), "{s}");
         assert!(tool_declarations(false).to_string().contains("even when one choice looks close; never pick for them"));
         // It says it is asking only once the question has gone out, never before.
-        assert!(s.contains("Call ask_owner before you say anything about asking; only once it answers that the question has reached 王小明"), "{s}");
+        assert!(s.contains("Only once it answers that the question has reached 王小明"), "{s}");
         assert!(!s.contains("call ask_owner right after it"), "{s}");
-        assert!(tool_declarations(false).to_string().contains("Call it before you say anything about asking"));
         // Notes in English never change the language of the call.
         assert!(s.contains("they never change the language you speak"), "{s}");
         // Switching language takes a whole sentence, and only to a language they spoke.
@@ -7958,6 +7957,73 @@ mod tests {
         }
         let decl = tool_declarations(true).to_string();
         assert!(decl.contains("in the language you are speaking on the call") && !decl.contains("owner's language"), "{decl}");
+    }
+
+    /// The owner is asked silently: the call to ask_owner comes first in its
+    /// turn with nothing said before it (a model that spoke first said it was
+    /// asking before the question had gone out), and afterwards the AI says it
+    /// is asking, never that it is checking or confirming. In every language
+    /// of the call and in the tool's own description; the examples of what to
+    /// say in the call's language keep to it too.
+    #[test]
+    fn the_owner_is_asked_silently_before_anything_is_said_about_it() {
+        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).unwrap());
+        let calls = [
+            (Lang::ZhTw, None),
+            (Lang::ZhTw, Some("Cantonese")),
+            (Lang::Ja, None),
+            (Lang::Ko, None),
+            (Lang::Es, None),
+            (Lang::Pt, None),
+            (Lang::En, None),
+            (ext("ru"), None),
+            (ext("ar"), None),
+            (ext("th"), None),
+        ];
+        // Words that would say the AI is looking something up, in the
+        // languages that have an example of what to say.
+        let lookup: &[(Lang, &[&str])] = &[
+            (Lang::ZhTw, &["確認", "查"]),
+            (Lang::Ja, &["確認", "調べ"]),
+            (Lang::Ko, &["확인"]),
+            (Lang::Es, &["verific", "comprob", "confirm"]),
+            (Lang::Pt, &["verific", "confirm", "checar"]),
+            (Lang::En, &["check", "confirm", "look"]),
+        ];
+        for (lang, spoken) in calls {
+            let s = errand_prompt_in(
+                &Script { owner: "王小明", lang, owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "0312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" },
+                false,
+                spoken,
+            );
+            let rule = s.lines().find(|l| l.contains("call ask_owner with the question")).unwrap_or_else(|| panic!("{s}"));
+            let silent = rule.find("silently").unwrap_or_else(|| panic!("{lang:?}: {rule}"));
+            let reached = rule.find("the question has reached").unwrap_or_else(|| panic!("{lang:?}: {rule}"));
+            assert!(silent < reached, "{lang:?}: the silent call comes before anything is said: {rule}");
+            let before = &rule[silent..reached];
+            for w in ["say nothing", "ask", "check", "confirm", "question"] {
+                assert!(before.contains(w), "{lang:?}: nothing said before the call ({w}): {before}");
+            }
+            let after = &rule[reached..];
+            assert!(after.contains("that you are asking 王小明"), "{lang:?}: {after}");
+            let never = after.find("never that you are").unwrap_or_else(|| panic!("{lang:?}: {after}"));
+            assert!(["checking", "confirming", "verifying", "looking something up"].iter().all(|w| after[never..].contains(w)), "{lang:?}: {after}");
+            // An offer outside the room that is asked back waits for their answer; the silent call comes after it.
+            let readback = s.lines().find(|l| l.contains("Read every key detail back")).unwrap();
+            let offer = &readback[readback.find("outside the room").unwrap_or_else(|| panic!("{lang:?}: {readback}"))..];
+            let wait = offer.find("wait for their answer").unwrap_or_else(|| panic!("{lang:?}: {offer}"));
+            assert!(offer[wait..].contains("ask_owner") && offer[wait..].contains("silently"), "{lang:?}: {offer}");
+            if let Some((_, words)) = lookup.iter().find(|(l, _)| *l == lang && spoken.is_none()) {
+                let example = after.split("(for example \"").nth(1).and_then(|x| x.split("\")").next()).unwrap_or_else(|| panic!("{lang:?}: {after}"));
+                let low = example.to_lowercase();
+                assert!(!words.iter().any(|w| low.contains(w)), "{lang:?}: the example says it is asking, not checking: {example}");
+            }
+        }
+        let decl = tool_declarations(true).to_string();
+        let silent = decl.find("silently").unwrap_or_else(|| panic!("{decl}"));
+        let sent = decl.find("{\\\"sent\\\": true}").unwrap_or_else(|| panic!("{decl}"));
+        assert!(silent < sent && decl[silent..sent].contains("say nothing"), "{decl}");
+        assert!(decl[sent..].contains("never that you are checking or confirming"), "{decl}");
     }
 
     /// Which questions are translated for the owner: those in another
