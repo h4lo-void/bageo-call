@@ -255,7 +255,7 @@ pub async fn chat_at(
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
-        anyhow::bail!("summary model={model} status {status}: {body}");
+        return Err(Refused { model: model.to_string(), status, body }.into());
     }
     let data: Value = resp.json().await.context("summary chat json")?;
     Ok(data
@@ -264,6 +264,167 @@ pub async fn chat_at(
         .unwrap_or("")
         .trim()
         .to_string())
+}
+
+/// A summary service's answer that was no success: its status and body as sent.
+#[derive(Debug)]
+pub struct Refused {
+    pub model: String,
+    pub status: reqwest::StatusCode,
+    pub body: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "summary model={} status {}: {}", self.model, self.status, self.body)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// What a failed summary request says about waiting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// Too many requests, and the quota that ran out is a daily one (Gemini's
+    /// free tier: `GenerateRequestsPerDayPerProjectPerModel-FreeTier`).
+    /// `retry`: how long the service said to wait, when it did.
+    DailyQuota { retry: Option<std::time::Duration> },
+    /// Too many requests of another kind (a per-minute limit, or no reason given).
+    TooMany { retry: Option<std::time::Duration> },
+    /// Anything else: no answer in time, a server error, a bad key, an empty answer.
+    Other,
+}
+
+impl Refusal {
+    fn retry(self) -> Option<std::time::Duration> {
+        match self {
+            Refusal::DailyQuota { retry } | Refusal::TooMany { retry } => retry,
+            Refusal::Other => None,
+        }
+    }
+}
+
+/// A failed request of [`chat_at`] read as a [`Refusal`].
+pub fn refusal_of(err: &anyhow::Error) -> Refusal {
+    match err.downcast_ref::<Refused>() {
+        Some(r) => classify_refusal(r.status.as_u16(), &r.body),
+        None => Refusal::Other,
+    }
+}
+
+/// A service's error answer read as a [`Refusal`]: only "too many requests"
+/// (429) is a quota. Google sends `QuotaFailure` violations whose `quotaId`
+/// names the period, and `RetryInfo.retryDelay` ("5064s"); the body may be a
+/// JSON object or a list of them.
+pub fn classify_refusal(status: u16, body: &str) -> Refusal {
+    if status != 429 {
+        return Refusal::Other;
+    }
+    let (daily, retry) = match serde_json::from_str::<Value>(body) {
+        Ok(v) => {
+            let mut daily = false;
+            let mut retry = None;
+            walk_json(&v, &mut |key, value| {
+                let Some(s) = value.as_str() else { return };
+                match key {
+                    "quotaId" | "quotaMetric" => {
+                        let lower = s.to_ascii_lowercase();
+                        if lower.contains("perday") || lower.contains("per_day") {
+                            daily = true;
+                        }
+                    }
+                    "retryDelay" => retry = retry.or_else(|| parse_retry_delay(s)),
+                    _ => {}
+                }
+            });
+            (daily, retry)
+        }
+        Err(_) => (body.contains("PerDay"), None),
+    };
+    if daily {
+        Refusal::DailyQuota { retry }
+    } else {
+        Refusal::TooMany { retry }
+    }
+}
+
+/// Every key and value of a JSON document, depth first.
+fn walk_json(v: &Value, f: &mut impl FnMut(&str, &Value)) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                f(k, x);
+                walk_json(x, f);
+            }
+        }
+        Value::Array(a) => {
+            for x in a {
+                walk_json(x, f);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Google's duration text ("5064s", "1.5s") as a duration.
+fn parse_retry_delay(s: &str) -> Option<std::time::Duration> {
+    let secs: f64 = s.trim().strip_suffix('s')?.trim().parse().ok()?;
+    (secs.is_finite() && secs >= 0.0).then(|| std::time::Duration::from_secs_f64(secs.min(86_400.0)))
+}
+
+/// The longest a summary waits for its quota, in hours.
+pub const QUOTA_WAIT_MAX_HOURS: i64 = 24;
+/// Added to the time the service named, so the retry does not come a moment early.
+const QUOTA_MARGIN_SECS: i64 = 120;
+
+/// When no model wrote the summary: the time to try again if the quota ran
+/// out — a daily quota on any model, or "too many requests" from every one —
+/// else `None` (a timeout, a server error, a bad key: no retry). The time is
+/// the longest wait the service named, else the next midnight in California
+/// (when Google's daily quotas start over), at most a day away.
+pub fn quota_back_at(refusals: &[Refusal], now: chrono::DateTime<chrono::Utc>) -> Option<chrono::DateTime<chrono::Utc>> {
+    if refusals.is_empty() {
+        return None;
+    }
+    let daily = refusals.iter().any(|r| matches!(r, Refusal::DailyQuota { .. }));
+    let all_too_many = refusals.iter().all(|r| !matches!(r, Refusal::Other));
+    if !daily && !all_too_many {
+        return None;
+    }
+    let most = chrono::Duration::hours(QUOTA_WAIT_MAX_HOURS);
+    let margin = chrono::Duration::seconds(QUOTA_MARGIN_SECS);
+    let named = refusals.iter().filter_map(|r| r.retry()).max();
+    let wait = match named {
+        Some(d) => chrono::Duration::from_std(d).unwrap_or(most) + margin,
+        None => next_pacific_midnight(now) - now + margin,
+    };
+    Some(now + wait.min(most))
+}
+
+/// Hours California is behind UTC at `t`: 7 from the second Sunday of March
+/// (2:00 local) to the first Sunday of November (2:00 local), else 8.
+fn pacific_offset_hours(t: chrono::DateTime<chrono::Utc>) -> i64 {
+    use chrono::{Datelike, NaiveDate, TimeZone, Weekday};
+    let year = t.year();
+    let at = |month: u32, n: u8, utc_hour: u32| {
+        NaiveDate::from_weekday_of_month_opt(year, month, Weekday::Sun, n)
+            .and_then(|d| d.and_hms_opt(utc_hour, 0, 0))
+            .map(|d| chrono::Utc.from_utc_datetime(&d))
+    };
+    match (at(3, 2, 10), at(11, 1, 9)) {
+        (Some(start), Some(end)) if t >= start && t < end => 7,
+        _ => 8,
+    }
+}
+
+/// The next midnight in California after `now`.
+pub fn next_pacific_midnight(now: chrono::DateTime<chrono::Utc>) -> chrono::DateTime<chrono::Utc> {
+    let off = chrono::Duration::hours(pacific_offset_hours(now));
+    let local = (now - off).date_naive();
+    let midnight = (local + chrono::Duration::days(1)).and_hms_opt(0, 0, 0).unwrap_or_default().and_utc();
+    // The offset of the midnight itself (the clocks may change before it).
+    let guess = midnight + off;
+    midnight + chrono::Duration::hours(pacific_offset_hours(guess))
 }
 
 /// Gemini's OpenAI-compatible endpoint (only a Gemini key is set).
@@ -344,33 +505,70 @@ fn summary_max_tokens(endpoint: &Endpoint) -> u32 {
 /// marked safe. The model is told so, and a sales / scam label it writes anyway
 /// is taken out ([`without_sales_labels`]).
 pub async fn summarize(http: &Client, settings: &Settings, caller_id: &str, transcript: &str, trusted: bool) -> String {
-    let text = summarize_inner(http, settings, caller_id, transcript, trusted).await;
+    summarize_full(http, settings, caller_id, transcript, trusted, false).await.text
+}
+
+/// A summary and how it came about.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Summary {
+    pub text: String,
+    /// A model wrote it (else it is a stand-in).
+    pub answered: bool,
+    /// No model wrote it because the quota ran out: when to try again
+    /// ([`quota_back_at`]).
+    pub quota_back: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// [`summarize`], saying whether a model wrote it. `retry_later`: the caller
+/// tries again once the quota is back, so a stand-in for a quota that ran out
+/// says when the summary will come ([`quota_stand_in`]).
+pub async fn summarize_full(
+    http: &Client,
+    settings: &Settings,
+    caller_id: &str,
+    transcript: &str,
+    trusted: bool,
+    retry_later: bool,
+) -> Summary {
+    let mut s = summarize_inner(http, settings, caller_id, transcript, trusted, retry_later).await;
     if trusted {
-        without_sales_labels(locale::active().notify_lang, &text)
-    } else {
-        text
+        s.text = without_sales_labels(locale::active().notify_lang, &s.text);
     }
+    s
 }
 
 /// What the summary model is told about a trusted caller (added to the call facts).
 const TRUSTED_CALLER_NOTE: &str = "\nNote: this caller is a saved contact of the owner (or a number the owner marked safe). Write what they actually wanted. Never label the call as a sales call or a suspected scam.\n";
 
-async fn summarize_inner(http: &Client, settings: &Settings, caller_id: &str, transcript: &str, trusted: bool) -> String {
+async fn summarize_inner(
+    http: &Client,
+    settings: &Settings,
+    caller_id: &str,
+    transcript: &str,
+    trusted: bool,
+    retry_later: bool,
+) -> Summary {
     let active = locale::active();
     let lang = active.notify_lang;
     let trimmed = transcript.trim().to_string();
     let prompt = if trusted && !trimmed.is_empty() { format!("{trimmed}{TRUSTED_CALLER_NOTE}") } else { trimmed.clone() };
     let caller = caller_id.trim();
+    let stand_in = |text: String| Summary { text, answered: false, quota_back: None };
     if trimmed.is_empty() {
-        return empty_transcript_summary(lang);
+        return stand_in(empty_transcript_summary(lang));
     }
     let Some(endpoint) = summary_endpoint(settings) else {
-        return fallback_summary_in(lang, caller, &trimmed);
+        return stand_in(fallback_summary_in(lang, caller, &trimmed));
     };
     let system = summary_system_prompt(lang, &active.owner, &active.owner_aliases);
+    let mut refusals: Vec<Refusal> = Vec::new();
     // A busy service (503 on every model) gets one more round a few seconds later.
     for round in 0..2 {
         if round > 0 {
+            // Every model's daily quota ran out: a few seconds change nothing.
+            if refusals.iter().all(|r| matches!(r, Refusal::DailyQuota { .. })) {
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             info!("call summary retry caller={}", crate::urgent_call::masked(caller));
         }
@@ -383,15 +581,80 @@ async fn summarize_inner(http: &Client, settings: &Settings, caller_id: &str, tr
                         crate::urgent_call::masked(caller),
                         text.chars().count()
                     );
-                    return text;
+                    return Summary { text, answered: true, quota_back: None };
                 }
-                Ok(_) => warn!("call summary empty model={model}"),
-                Err(e) => warn!("call summary failed model={model}: {e:#}"),
+                Ok(_) => {
+                    warn!("call summary empty model={model}");
+                    refusals.push(Refusal::Other);
+                }
+                Err(e) => {
+                    let why = refusal_of(&e);
+                    warn!("call summary failed model={model} refusal={why:?}: {e:#}");
+                    refusals.push(why);
+                }
             }
         }
     }
+    if let Some(at) = quota_back_at(&refusals, chrono::Utc::now()) {
+        warn!("call summary: the summary quota ran out; back at {}", at.to_rfc3339());
+        let text = if retry_later {
+            quota_stand_in(lang, &trimmed, at)
+        } else {
+            fallback_summary_in(lang, caller, &trimmed)
+        };
+        return Summary { text, answered: false, quota_back: Some(at) };
+    }
     warn!("call summary: no model answered; using the caller's first words");
-    fallback_summary_in(lang, caller, &trimmed)
+    stand_in(fallback_summary_in(lang, caller, &trimmed))
+}
+
+/// [`fallback_summary_in`] in the owner's language, for a summary that was
+/// waited for and given up on.
+pub fn stand_in_summary(caller: &str, transcript: &str) -> String {
+    fallback_summary_in(locale::active().notify_lang, caller.trim(), transcript.trim())
+}
+
+/// "Back at" as the owner reads it: date and time on this machine's clock.
+pub fn local_stamp(lang: Lang, at: chrono::DateTime<chrono::Utc>) -> String {
+    locale::date_time(lang, &at.with_timezone(&chrono::Local).naive_local())
+}
+
+/// The stand-in while the quota is out: the caller's first words, as
+/// [`fallback_summary_in`], and that the summary comes after `back`.
+fn quota_stand_in(lang: Lang, transcript: &str, back: chrono::DateTime<chrono::Utc>) -> String {
+    let when = local_stamp(lang, back);
+    let note = |l: Lang| locale::fill_in(l, &locale::words(l).s_quota_wait, &[("time", &when)]);
+    match lang {
+        Lang::ZhTw => return fallback_summary_led(transcript, &note(Lang::ZhTw)),
+        Lang::ZhCn => return crate::zh_convert::to_cn(&fallback_summary_led(transcript, &note(Lang::ZhTw))),
+        _ => {}
+    }
+    let p = locale::words(lang);
+    let sep = p.sep.as_str();
+    match first_caller_line(transcript) {
+        Some(t) => format!(
+            "{}{sep}{}\n{}{sep}{}",
+            p.s_matter,
+            locale::quoted(lang, &clip_chars(t, 80)),
+            p.s_todo,
+            note(lang)
+        ),
+        None => format!("{}{sep}{}", p.s_matter, note(lang)),
+    }
+}
+
+/// The caller's first real line: not the carrier's international-call
+/// warning, not 1–2 char speech-to-text noise.
+fn first_caller_line(transcript: &str) -> Option<&str> {
+    transcript
+        .lines()
+        .map(str::trim)
+        .filter_map(|l| l.strip_prefix("Caller:").or_else(|| l.strip_prefix("對方：")))
+        .map(str::trim)
+        .find(|t| {
+            t.chars().filter(|c| c.is_alphanumeric()).count() >= 3
+                && !crate::gemini_live::looks_like_carrier_intl_prompt(t)
+        })
 }
 
 /// A model's summary as the owner reads it: in Chinese a matter the model
@@ -431,16 +694,7 @@ fn fallback_summary_in(lang: Lang, caller: &str, transcript: &str) -> String {
     }
     let p = locale::words(lang);
     let sep = p.sep.as_str();
-    let first = transcript
-        .lines()
-        .map(str::trim)
-        .filter_map(|l| l.strip_prefix("Caller:").or_else(|| l.strip_prefix("對方：")))
-        .map(str::trim)
-        .find(|t| {
-            t.chars().filter(|c| c.is_alphanumeric()).count() >= 3
-                && !crate::gemini_live::looks_like_carrier_intl_prompt(t)
-        });
-    match first {
+    match first_caller_line(transcript) {
         Some(t) => format!(
             "{}{sep}{}\n{}{sep}{}",
             p.s_matter,
@@ -642,18 +896,17 @@ pub fn api_key_from_llm_config(llm_config: &str) -> Option<String> {
 /// The notification stays short: without the summary model, one gist line —
 /// the caller's first words — and the web has the rest.
 fn fallback_summary(caller: &str, transcript: &str) -> String {
+    let _ = caller;
+    fallback_summary_led(transcript, "")
+}
+
+/// [`fallback_summary`] with `lead` before the gist in place of the note that
+/// the summary service did not answer (empty: that note).
+fn fallback_summary_led(transcript: &str, lead: &str) -> String {
     // Never the 【對話】/【錄音轉寫】/【通話資訊】 scaffolding meant for the summary model.
     // First real caller sentence: not the carrier's international-call warning,
     // not 1–2 char STT noise — at least three letters/digits in any script.
-    let first_caller = transcript
-        .lines()
-        .map(str::trim)
-        .filter_map(|l| l.strip_prefix("對方：").or_else(|| l.strip_prefix("Caller:")))
-        .map(str::trim)
-        .find(|t| {
-            t.chars().filter(|c| c.is_alphanumeric()).count() >= 3
-                && !crate::gemini_live::looks_like_carrier_intl_prompt(t)
-        });
+    let first_caller = first_caller_line(transcript);
     let has_dialogue = transcript.lines().any(|l| {
         let t = l.trim_start();
         t.starts_with("對方：")
@@ -661,12 +914,12 @@ fn fallback_summary(caller: &str, transcript: &str) -> String {
             || t.starts_with("Caller:")
             || t.starts_with("Answer:")
     });
+    let no_answer = "（摘要服務暫時沒回應）";
     let gist = match first_caller {
-        Some(t) => format!("（摘要服務暫時沒回應）對方開頭說：「{}」", clip_chars(t, 40)),
-        None if has_dialogue => "（摘要服務暫時沒回應）對方沒講到話".to_string(),
-        None => clip_chars(transcript.trim(), 60),
+        Some(t) => format!("{}對方開頭說：「{}」", if lead.is_empty() { no_answer } else { lead }, clip_chars(t, 40)),
+        None if has_dialogue => format!("{}對方沒講到話", if lead.is_empty() { no_answer } else { lead }),
+        None => format!("{lead}{}", clip_chars(transcript.trim(), 60)),
     };
-    let _ = caller;
     locale::for_owner(&overlay_summary_matter(
         &format!("事情：{gist}\n要處理：請看網頁逐字稿"),
         transcript,
@@ -1414,8 +1667,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_trusted_callers_fallback_summary_has_no_english_note() {
-        let out = summarize_inner(&Client::new(), &settings(), "+12025550100", "對方：週末要不要吃飯", true).await;
-        assert!(!out.contains("Note: this caller"), "{out}");
+        let out = summarize_inner(&Client::new(), &settings(), "+12025550100", "對方：週末要不要吃飯", true, true).await;
+        assert!(!out.text.contains("Note: this caller") && !out.answered, "{out:?}");
     }
 
     fn settings() -> Settings {
@@ -1892,6 +2145,147 @@ mod tests {
             let (sales, scam) = sales_labels(l);
             let p = summary_system_prompt(l, "Alex", &[]);
             assert!(l.is_zh() || (p.contains(sales) && p.contains(scam) && !p.contains("{s_sales}")), "{l:?}");
+        }
+    }
+
+    /// Gemini's answer when the free tier's daily requests are used up (the
+    /// OpenAI-compatible endpoint wraps Google's error in a list).
+    const DAILY_QUOTA_429: &str = r#"[{
+  "error": {
+    "code": 429,
+    "message": "You exceeded your current quota, please check your plan and billing details.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-flash-lite\nPlease retry in 1h24m24.5s.",
+    "status": "RESOURCE_EXHAUSTED",
+    "details": [
+      {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests", "quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier", "quotaDimensions": {"location": "global", "model": "gemini-flash-lite"}, "quotaValue": "20"}]},
+      {"@type": "type.googleapis.com/google.rpc.Help", "links": [{"description": "Learn more about Gemini API quotas", "url": "https://ai.google.dev/gemini-api/docs/rate-limits"}]},
+      {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "5064s"}
+    ]
+  }
+}]"#;
+
+    /// The same for the per-minute limit.
+    const MINUTE_QUOTA_429: &str = r#"{"error": {"code": 429, "message": "Resource has been exhausted.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests", "quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "quotaValue": "15"}]}, {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "17.5s"}]}}"#;
+
+    fn utc(s: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&chrono::Utc)
+    }
+
+    #[test]
+    fn a_used_up_daily_quota_is_told_from_other_failures() {
+        let secs = std::time::Duration::from_secs;
+        assert_eq!(classify_refusal(429, DAILY_QUOTA_429), Refusal::DailyQuota { retry: Some(secs(5064)) });
+        assert_eq!(
+            classify_refusal(429, MINUTE_QUOTA_429),
+            Refusal::TooMany { retry: Some(std::time::Duration::from_secs_f64(17.5)) }
+        );
+        assert_eq!(classify_refusal(429, "Too Many Requests"), Refusal::TooMany { retry: None });
+        assert_eq!(classify_refusal(429, "quota GenerateRequestsPerDayPerProjectPerModel-FreeTier"), Refusal::DailyQuota { retry: None });
+        // Not a quota: busy, broken, a bad key, even with the same words in the body.
+        for status in [400, 401, 403, 500, 503, 504] {
+            assert_eq!(classify_refusal(status, DAILY_QUOTA_429), Refusal::Other, "{status}");
+        }
+        // Read from the error chat_at returns; any other error is no quota.
+        let err: anyhow::Error = Refused {
+            model: GEMINI_SUMMARY_LITE_MODEL.into(),
+            status: reqwest::StatusCode::TOO_MANY_REQUESTS,
+            body: DAILY_QUOTA_429.into(),
+        }
+        .into();
+        assert_eq!(refusal_of(&err), Refusal::DailyQuota { retry: Some(secs(5064)) });
+        assert!(err.to_string().starts_with("summary model=gemini-flash-lite-latest status 429 Too Many Requests: "), "{err}");
+        assert_eq!(refusal_of(&anyhow::anyhow!("summary chat request: timed out")), Refusal::Other);
+    }
+
+    #[test]
+    fn the_retry_time_is_the_wait_google_names_else_californian_midnight() {
+        let now = utc("2026-12-07T06:35:36Z");
+        let daily = Refusal::DailyQuota { retry: Some(std::time::Duration::from_secs(5064)) };
+        let margin = chrono::Duration::seconds(QUOTA_MARGIN_SECS);
+        assert_eq!(quota_back_at(&[daily, daily], now), Some(now + chrono::Duration::seconds(5064) + margin));
+        // A daily quota on one model, a timeout on the other: still the quota.
+        assert_eq!(quota_back_at(&[daily, Refusal::Other], now), Some(now + chrono::Duration::seconds(5064) + margin));
+        // Too many requests from every model, no wait named: the next midnight in California.
+        let many = Refusal::TooMany { retry: None };
+        assert_eq!(quota_back_at(&[many, many], now), Some(utc("2026-12-07T08:00:00Z") + margin));
+        // Other failures, or a mix without a daily quota: no retry.
+        assert_eq!(quota_back_at(&[Refusal::Other, Refusal::Other], now), None);
+        assert_eq!(quota_back_at(&[many, Refusal::Other], now), None);
+        assert_eq!(quota_back_at(&[], now), None);
+        // Never more than a day away.
+        let far = Refusal::DailyQuota { retry: Some(std::time::Duration::from_secs(400_000)) };
+        assert_eq!(quota_back_at(&[far], now), Some(now + chrono::Duration::hours(24)));
+        assert_eq!(parse_retry_delay("bad"), None);
+        assert_eq!(parse_retry_delay("-3s"), None);
+    }
+
+    #[test]
+    fn californian_midnight_follows_daylight_saving_time() {
+        // Winter (UTC−8) and summer (UTC−7).
+        assert_eq!(next_pacific_midnight(utc("2026-12-07T05:00:00Z")), utc("2026-12-07T08:00:00Z"));
+        assert_eq!(next_pacific_midnight(utc("2026-12-07T08:00:00Z")), utc("2026-12-08T08:00:00Z"));
+        assert_eq!(next_pacific_midnight(utc("2026-07-01T12:00:00Z")), utc("2026-07-02T07:00:00Z"));
+        // The nights the clocks change (8 March and 1 November 2026).
+        assert_eq!(next_pacific_midnight(utc("2026-03-08T07:30:00Z")), utc("2026-03-08T08:00:00Z"));
+        assert_eq!(next_pacific_midnight(utc("2026-03-08T09:00:00Z")), utc("2026-03-09T07:00:00Z"));
+        assert_eq!(next_pacific_midnight(utc("2026-11-01T06:30:00Z")), utc("2026-11-01T07:00:00Z"));
+        assert_eq!(next_pacific_midnight(utc("2026-11-01T08:00:00Z")), utc("2026-11-02T08:00:00Z"));
+    }
+
+    #[test]
+    fn the_quota_stand_in_says_when_the_summary_comes_in_every_language() {
+        let back = utc("2026-12-07T08:02:00Z");
+        let zh_input = build_summary_input("+12025550143", 30_000, "", "接聽：喂？\n對方：我是小明，明天中午吃飯？", "", "");
+        let tw = quota_stand_in(Lang::ZhTw, &zh_input, back);
+        let when = local_stamp(Lang::ZhTw, back);
+        assert!(tw.starts_with(&format!("事情：（摘要額度用完，{when} 後自動補上）對方開頭說：「")), "{tw}");
+        assert!(!tw.contains("摘要服務暫時沒回應") && !is_fallback_summary(&tw), "{tw}");
+        let cn = quota_stand_in(Lang::ZhCn, &zh_input, back);
+        assert!(cn.contains("摘要额度用完") && cn.contains("自动补上") && !cn.contains("摘要服务暂时没回应"), "{cn}");
+        // The plain stand-in still says the service did not answer.
+        assert!(fallback_summary("", &zh_input).contains("（摘要服務暫時沒回應）"));
+        // Callers in many scripts, owners in the other seven languages.
+        let callers = [
+            "Hello, I have a delivery for the front desk.",
+            "もしもし、ゆうパックです",
+            "여보세요, 택배 기사입니다.",
+            "Алло, это курьер, вы дома?",
+            "สวัสดีครับ ผมเป็นคนส่งของครับ",
+            "नमस्ते, मैं डिलीवरी वाला हूँ।",
+            "مرحبا، أنا من شركة التوصيل",
+            "שלום, יש לי חבילה בשבילך",
+            "Γεια σας, έχω ένα δέμα για εσάς.",
+        ];
+        for lang in [Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+            let w = locale::words(lang);
+            let when = local_stamp(lang, back);
+            let note = locale::fill_in(lang, &w.s_quota_wait, &[("time", &when)]);
+            assert!(!note.contains('{') && note.contains(&when), "{lang:?}: {note}");
+            for line in callers {
+                let s = quota_stand_in(lang, &format!("Caller: {line}"), back);
+                assert!(s.contains(&locale::quoted(lang, line)), "{lang:?}: {s}");
+                assert!(s.ends_with(&note), "{lang:?}: {s}");
+                assert!(!s.contains(w.s_no_summary.as_str()), "{lang:?}: {s}");
+            }
+            let silent = quota_stand_in(lang, "Answer: Hello?", back);
+            assert_eq!(silent, format!("{}{}{note}", w.s_matter, w.sep), "{lang:?}");
+        }
+    }
+
+    #[test]
+    fn the_quota_and_late_summary_lines_are_written_in_all_nine_languages() {
+        let en = locale::words(Lang::En);
+        for lang in locale::CORE {
+            let w = locale::words(lang);
+            for (key, text) in [("s_quota_wait", &w.s_quota_wait), ("s_late_summary", &w.s_late_summary)] {
+                assert_eq!(text.matches("{time}").count(), 1, "{lang:?} {key}: {text}");
+                let filled = locale::fill_in(lang, text, &[("time", "12/07 14:05")]);
+                assert!(filled.contains("12/07 14:05") && !filled.contains('{'), "{lang:?} {key}: {filled}");
+                let english = if key == "s_quota_wait" { &en.s_quota_wait } else { &en.s_late_summary };
+                assert!(lang == Lang::En || text != english, "{lang:?} {key} is left in English");
+                for tech in ["429", "API", "HTTP"] {
+                    assert!(!text.contains(tech), "{lang:?} {key}: {text}");
+                }
+            }
         }
     }
 }

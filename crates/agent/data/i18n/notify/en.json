@@ -30,6 +30,8 @@
     "s_todo": "To do",
     "s_no_summary": "(No summary — see the transcript in the web console.)",
     "s_ai_failed": "The AI did not connect and said nothing",
+    "s_quota_wait": "(Summary quota used up; the summary will be added automatically after {time}.)",
+    "s_late_summary": "Summary added later: the call on {time}",
     "sep": ": ",
     "list_sep": ", ",
     "u_sec": "{} s",

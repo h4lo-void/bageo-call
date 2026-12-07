@@ -39,6 +39,7 @@ mod backup_crypt;
 mod calendar;
 mod call_snap;
 mod callback;
+mod caller_tail;
 mod calls;
 mod calls_http;
 mod closing;
@@ -53,6 +54,7 @@ mod debug_probe;
 mod dialect;
 pub mod embedded;
 mod summary;
+mod summary_retry;
 mod dtmf;
 mod end_call;
 mod ended_by;
@@ -117,6 +119,7 @@ mod voice_preview;
 mod voice_packs;
 mod extras;
 mod voice_lines;
+mod region_voices;
 mod zh_convert;
 mod zh_tw;
 
@@ -1482,6 +1485,25 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                 tokio::select! {
                     _ = tokio::time::sleep(wait) => errand_due(&state).await,
                     _ = state.errands.woken() => {}
+                }
+            }
+        });
+    }
+    // Summaries that waited for the summary service's quota: written once it
+    // is back, one call at a time, a few seconds apart.
+    {
+        let waiting = summary_retry::Store::open(PathBuf::from(&settings.calls_data_dir).join("summary_retry.json"));
+        summary_retry::install(waiting.clone());
+        let redo = SummaryRedo { state: state.clone() };
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep(summary_retry::wait_from(&waiting, chrono::Utc::now())) => {
+                        while summary_retry::run_one(&waiting, &redo, chrono::Utc::now()).await.is_some() {
+                            tokio::time::sleep(summary_retry::GAP).await;
+                        }
+                    }
+                    _ = waiting.woken() => {}
                 }
             }
         });
@@ -6424,6 +6446,7 @@ async fn record_whitelist_direct_transfer(
             recording_text: String::new(),
             end_hint: end_hint.to_string(),
             source: "whitelist_transfer".to_string(),
+            summary_retry_at: None,
             updated_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             calendar: None,
             appointment: None,
@@ -6515,6 +6538,7 @@ fn save_reject_list_notes(state: &AppState, record: &CallRecord) {
             p.bl_announced_hint.clone()
         },
         source: "reject_list".to_string(),
+        summary_retry_at: None,
         updated_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         calendar: None,
         appointment: None,
@@ -11222,7 +11246,35 @@ fn scam_at_end(
 /// Press-1 hangup: Gemini live STT (+ optional Whisper AI segment) → **summary** → notification.
 /// The notification body is the summary only (not raw fragment dump). Hangup already stopped Live.
 /// `snap`: the data the call read ([call_snap]); the summary keeps it to its end.
+/// The caller hung up right after speaking: their last words may still be on
+/// their way, and the Live session reads on a moment for them ([caller_tail]):
+/// the record waits for it (at most `caller_tail::RECORD_WAIT`), in the background.
 fn spawn_ai_talk_tg_summary(
+    state: &AppState,
+    record: &CallRecord,
+    live_transcript: Arc<std::sync::Mutex<String>>,
+    appointment_book: Option<Arc<appointments::CallAppointments>>,
+    snap: Arc<call_snap::CallSnap>,
+) {
+    if !caller_tail::pending(&live_transcript) {
+        ai_talk_tg_summary_now(state, record, live_transcript, appointment_book, snap);
+        return;
+    }
+    let state = state.clone();
+    let record = record.clone();
+    tokio::spawn(async move {
+        let waited = caller_tail::settled(&live_transcript, caller_tail::RECORD_WAIT).await;
+        info!(
+            "ai talk summary waited for the caller's last words serial={} call_id={} waited_ms={}",
+            record.serial,
+            record.id,
+            waited.as_millis()
+        );
+        ai_talk_tg_summary_now(&state, &record, live_transcript, appointment_book, snap);
+    });
+}
+
+fn ai_talk_tg_summary_now(
     state: &AppState,
     record: &CallRecord,
     live_transcript: Arc<std::sync::Mutex<String>>,
@@ -11456,6 +11508,9 @@ fn spawn_ai_talk_tg_summary(
         };
         let secs = duration_ms as f64 / 1000.0;
         let mut note_source = "model";
+        // The summary service's quota ran out: when the summary is tried again
+        // (not for a stalled sales / scam call, whose stand-in already says what it was).
+        let mut quota_back: Option<chrono::DateTime<chrono::Utc>> = None;
 
         let mut body = if !transcript.trim().is_empty() {
             if summary::summary_endpoint(&eff).is_some() {
@@ -11464,7 +11519,11 @@ fn spawn_ai_talk_tg_summary(
                     transcript.chars().count()
                 );
                 source = "llm_summary";
-                summary::summarize(&http, &eff, &caller, &transcript, trusted).await
+                let s = summary::summarize_full(&http, &eff, &caller, &transcript, trusted, !stalled).await;
+                if !stalled {
+                    quota_back = s.quota_back;
+                }
+                s.text
             } else {
                 warn!("ai talk summary skipped serial={serial}: no summary service (set a Gemini key or another OpenAI-compatible service)");
                 let _ = caller_disp;
@@ -11492,7 +11551,11 @@ fn spawn_ai_talk_tg_summary(
                 p.s_listen_recording
             )
         };
-        if note_source == "model" && summary::is_fallback_summary(&body) {
+        // The stand-in the summary written later takes the place of.
+        let quota_stand_in = if quota_back.is_some() { body.clone() } else { String::new() };
+        if note_source == "model" && quota_back.is_some() {
+            note_source = "quota";
+        } else if note_source == "model" && summary::is_fallback_summary(&body) {
             note_source = "fallback";
             if stalled {
                 // We know what it was without the summary model: say so instead of a quote.
@@ -11598,16 +11661,35 @@ fn spawn_ai_talk_tg_summary(
             recording_text: remote_tx.clone(),
             end_hint: end_hint.clone(),
             source: note_source.to_string(),
+            summary_retry_at: quota_back.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
             updated_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             calendar: appointment.as_ref().map(|a| a.calendar_event()),
             appointment: appointment.clone(),
         };
         match calls.save_notes(&call_id, &notes).await {
-            Ok(()) => info!(
-                "call notes saved id={call_id} source={note_source} summary_chars={} dialogue_chars={}",
-                notes.summary.chars().count(),
-                notes.dialogue.chars().count()
-            ),
+            Ok(()) => {
+                info!(
+                    "call notes saved id={call_id} source={note_source} summary_chars={} dialogue_chars={}",
+                    notes.summary.chars().count(),
+                    notes.dialogue.chars().count()
+                );
+                // Summarized again once the quota is back, and sent then.
+                if let (Some(due), Some(waiting)) = (quota_back, summary_retry::current()) {
+                    waiting.add(summary_retry::Pending {
+                        call_id: call_id.clone(),
+                        caller: caller.clone(),
+                        serial: serial.clone(),
+                        input: transcript.clone(),
+                        trusted,
+                        stand_in: quota_stand_in,
+                        notify: !errand_call,
+                        callback: ai_callback,
+                        call_at: chrono::Utc::now(),
+                        due,
+                        tries: 0,
+                    });
+                }
+            }
             Err(e) => warn!("call notes save failed id={call_id}: {e:#}"),
         }
         if crate::config::is_embedded() && !errand_call {
@@ -11801,6 +11883,124 @@ async fn voicemail_script_caller(
         return None;
     }
     Some(caller_id.to_string())
+}
+
+/// What [`summary_retry`] does with a call: summarize it again, put the
+/// summary in its notes and send it.
+struct SummaryRedo {
+    state: AppState,
+}
+
+impl summary_retry::Redo for SummaryRedo {
+    async fn exists(&self, call_id: &str) -> bool {
+        self.state.calls.get(call_id).await.is_some()
+    }
+
+    async fn summarize(&self, p: &summary_retry::Pending) -> summary_retry::Attempt {
+        let eff = self.state.settings_store.snapshot().effective(&self.state.settings);
+        if summary::summary_endpoint(&eff).is_none() {
+            return summary_retry::Attempt::Failed;
+        }
+        let s = summary::summarize_full(&self.state.http, &eff, &p.caller, &p.input, p.trusted, true).await;
+        match (s.answered, s.quota_back) {
+            (true, _) => summary_retry::Attempt::Done(s.text),
+            (false, Some(at)) => summary_retry::Attempt::Quota(at),
+            (false, None) => summary_retry::Attempt::Failed,
+        }
+    }
+
+    async fn finish(&self, p: &summary_retry::Pending, text: &str) {
+        let state = &self.state;
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let mut written = String::new();
+        let saved = state
+            .calls
+            .update_notes(&p.call_id, |n| {
+                n.summary = if !p.stand_in.is_empty() && n.summary.contains(&p.stand_in) {
+                    n.summary.replacen(&p.stand_in, text, 1)
+                } else {
+                    text.to_string()
+                };
+                n.source = "model".to_string();
+                n.summary_retry_at = None;
+                n.updated_at = now;
+                written = n.summary.clone();
+                true
+            })
+            .await;
+        match saved {
+            Ok(true) => info!("summary retry notes saved id={} summary_chars={}", p.call_id, written.chars().count()),
+            Ok(false) => {
+                info!("summary retry: no notes for call_id={}, nothing sent", p.call_id);
+                return;
+            }
+            Err(e) => {
+                warn!("summary retry notes save failed id={}: {e:#}", p.call_id);
+                return;
+            }
+        }
+        if !p.notify {
+            return;
+        }
+        let eff = state.settings_store.snapshot().effective(&state.settings);
+        let lang = locale::notify_lang();
+        let when = summary::local_stamp(lang, p.call_at);
+        let mut body = locale::fill_in(lang, &locale::words(lang).s_late_summary, &[("time", &when)]);
+        body.push('\n');
+        body.push_str(&written);
+        if crate::config::is_embedded() {
+            let ct_name = contacts::lookup(&p.caller, None).map(|c| c.name);
+            let title = contacts::named_number(&display_caller_id(&p.caller), ct_name.as_deref());
+            let notice = serde_json::json!({
+                "type": "local_notice",
+                "kind": "call_summary",
+                "call_id": p.call_id,
+                "caller_id": p.caller,
+                "caller_name": ct_name.unwrap_or_default(),
+                "title": title,
+                "body": body,
+                "scam": false,
+            });
+            let _ = state.control.broadcast_control_json(&notice).await;
+        }
+        if !notify_configured(&eff) {
+            info!("summary retry notify skipped (notify not configured) call_id={}", p.call_id);
+            return;
+        }
+        let link = call_detail_line(&eff, &p.call_id);
+        if !link.is_empty() {
+            body.push('\n');
+            body.push_str(&link);
+        }
+        let ok = if p.callback {
+            let title = appointments::callback_headline(lang, &p.caller);
+            notify::notify_ai_callback(&state.http, &eff, &p.caller, &p.serial, &title, &body).await
+        } else {
+            notify_ai_request(&state.http, &eff, &p.caller, &p.serial, &body).await
+        };
+        info!("summary retry notify call_id={} ok={ok} body_chars={}", p.call_id, body.chars().count());
+    }
+
+    async fn give_up(&self, p: &summary_retry::Pending) {
+        let plain = summary::stand_in_summary(&p.caller, &p.input);
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let saved = self
+            .state
+            .calls
+            .update_notes(&p.call_id, |n| {
+                if !p.stand_in.is_empty() && n.summary.contains(&p.stand_in) {
+                    n.summary = n.summary.replacen(&p.stand_in, &plain, 1);
+                }
+                n.source = "fallback".to_string();
+                n.summary_retry_at = None;
+                n.updated_at = now;
+                true
+            })
+            .await;
+        if let Err(e) = saved {
+            warn!("summary retry notes save failed id={}: {e:#}", p.call_id);
+        }
+    }
 }
 
 async fn appointment_retry_held(state: &AppState) {

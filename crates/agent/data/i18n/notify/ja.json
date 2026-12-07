@@ -30,6 +30,8 @@
     "s_todo": "対応",
     "s_no_summary": "（要約なし。Web の文字起こしを確認してください）",
     "s_ai_failed": "AI が接続できず、何も話していません",
+    "s_quota_wait": "（要約の利用枠を使い切りました。{time} 以降に自動で追加します）",
+    "s_late_summary": "後から追加した要約：{time} の通話",
     "sep": "：",
     "list_sep": "、",
     "u_sec": "{}秒",

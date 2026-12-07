@@ -30,6 +30,8 @@
     "s_todo": "Pendiente",
     "s_no_summary": "(Sin resumen: consulta la transcripción en la consola web.)",
     "s_ai_failed": "La IA no se conectó y no dijo nada",
+    "s_quota_wait": "(Se agotó la cuota de resúmenes; el resumen se añadirá solo a partir del {time}.)",
+    "s_late_summary": "Resumen añadido más tarde: llamada del {time}",
     "sep": ": ",
     "list_sep": ", ",
     "u_sec": "{} s",

@@ -294,16 +294,14 @@ audio{width:100%;height:42px;margin-top:10px;display:block}
 .msg.sys .bub{background:transparent;border:1px dashed var(--line-strong);color:var(--muted);font-size:.84rem;border-radius:9px}
 .msg .bub .tr{display:block;margin-top:4px;font-size:.85em;color:var(--muted)}
 .msg .bub .unheard{color:var(--muted)}
-/* Following the recording: the conversation scrolls by itself, the line being said is marked, a line plays from where it starts */
+/* Following the recording: the line being said is marked and kept in sight (the page scrolls), a tap on a line plays from where it starts */
 .chat-wrap{position:relative}
-.chat.timed{max-height:58vh;overflow-y:auto;overscroll-behavior:contain;padding:2px 2px 14px}
+.chat.timed{padding:2px 2px 14px}
 .msg.seek .bub{cursor:pointer}
 .msg.seek:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:14px}
 .msg.now .bub{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent)}
 .msg .who2 .at{font-variant-numeric:tabular-nums}
-.msg .line-play{display:inline-grid;place-items:center;inline-size:32px;block-size:32px;margin-inline-start:6px;padding:0;border:1px solid var(--line-strong);border-radius:50%;background:var(--surface);color:var(--accent);font-size:.7rem;line-height:1;cursor:pointer;vertical-align:middle;touch-action:manipulation}
-.msg .line-play:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.follow-now{position:absolute;inset-block-end:10px;inset-inline:0;margin-inline:auto;width:max-content;box-shadow:0 2px 8px rgba(24,25,28,.18)}
+.follow-now{position:sticky;inset-block-end:calc(16px + env(safe-area-inset-bottom));z-index:3;display:flex;margin:8px auto 0;width:max-content;box-shadow:0 2px 8px rgba(24,25,28,.18)}
 .msg .bub,.msg .bub .tr,.call-who,.call-gist,.ct-row .who,.ct-row .gist,.sum .plain,.er-sum,.er-task,.er-head .who{unicode-bidi:plaintext}
 .trsw{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;color:var(--muted);cursor:pointer}
 .trsw input{width:17px;height:17px;accent-color:var(--accent);margin:0}
@@ -3387,11 +3385,10 @@ function dialogueText(turns, withTr) {
 }
 
 // Following the recording: while it plays, the bubble being said is marked and
-// kept in view, until the owner scrolls the conversation ("Back to current
-// line" brings it back). A click, tap or Enter on a bubble moves the player to
-// where it starts (playing on if it was playing, else waiting there); its ▶
-// button moves there and plays. The whole call, the caller and the AI tracks
-// share one timeline.
+// kept in sight by scrolling the page, until the owner scrolls it ("Back to
+// current line" brings it back). A click, tap or Enter on a bubble plays from
+// where it starts. The whole call, the caller and the AI tracks share one
+// timeline.
 // `armed`: the owner moved the player, so a line is marked at 0:00 too;
 // `pending`: where it goes once the recording has loaded.
 const follow = { id: "", on: true, cur: -1, rows: [], armed: false, pending: null };
@@ -3403,19 +3400,16 @@ function clockAt(ms) {
   const ss = String(s % 60).padStart(2, "0");
   return hh ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
 }
-// A bubble with a start: shows it after the speaker with a ▶ button, and
-// moves the player there.
+// A bubble with a start: shows it after the speaker, and plays from there.
 function followRow(el, turn) {
   if (turn.at == null) return el;
   el.classList.add("seek");
   el.tabIndex = 0;
-  el.title = t("d_line_seek");
+  el.title = t("d_line_play");
   el.dataset.at = String(turn.at);
-  const label = t("d_line_play");
   el.querySelector(".who2").append(
     " · ",
-    h("bdi", { class: "at", dir: "ltr", text: clockAt(turn.at) }),
-    h("button", { type: "button", class: "line-play", title: label, attr: { "aria-label": label } }, h("span", { "aria-hidden": "true", text: "\u25b6\ufe0e" })));
+    h("bdi", { class: "at", dir: "ltr", text: clockAt(turn.at) }));
   follow.rows.push({ el, at: turn.at });
   return el;
 }
@@ -3440,18 +3434,18 @@ function followTick(scroll) {
   if (scroll && moved && cur >= 0 && follow.on) followScroll(rows[cur].el);
   $("btnFollowNow").hidden = follow.on || cur < 0;
 }
-// Scroll the conversation (not the page) so `el` sits a third of the way down.
+// Bring `el` into sight when it has left it (the page scrolls); a line already
+// on screen leaves everything in place.
 function followScroll(el) {
-  const box = $("dDialogue");
-  if (box.scrollHeight <= box.clientHeight) return;
-  const b = box.getBoundingClientRect();
   const r = el.getBoundingClientRect();
-  const top = box.scrollTop + r.top - b.top - Math.max(0, (b.height - r.height) / 3);
-  box.scrollTo({ top: Math.max(0, top), behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+  // Below the bar at the top.
+  const top = document.querySelector(".app-bar").getBoundingClientRect().bottom;
+  if (r.top >= top && r.bottom <= innerHeight) return;
+  el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
 }
+// The owner scrolled while it plays: stop following.
 function followStop() {
-  const box = $("dDialogue");
-  if (!follow.rows.length || !follow.on || box.scrollHeight <= box.clientHeight) return;
+  if (!follow.rows.length || !follow.on || $("dAudio").paused) return;
   follow.on = false;
   followTick(false);
 }
@@ -3479,24 +3473,23 @@ function followSeek(at, play) {
 }
 $("dAudio").addEventListener("timeupdate", () => followTick(true));
 $("dAudio").addEventListener("seeked", () => followTick(true));
-for (const ev of ["wheel", "touchmove"]) $("dDialogue").addEventListener(ev, followStop, { passive: true });
-// Its scroll bar.
-$("dDialogue").addEventListener("pointerdown", (e) => { if (e.target === e.currentTarget) followStop(); });
+for (const ev of ["wheel", "touchmove"]) addEventListener(ev, followStop, { passive: true });
+document.addEventListener("keydown", (e) => {
+  if (!["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) return;
+  if (e.target.closest && e.target.closest("input,textarea,select,audio,[contenteditable]")) return;
+  followStop();
+});
 $("dDialogue").addEventListener("keydown", (e) => {
-  // The ▶ button answers Enter and Space itself (a click).
-  if (e.target.closest(".line-play")) return;
   const row = e.target.closest(".msg.seek");
   if (row && (e.key === "Enter" || e.key === " ")) {
     e.preventDefault();
-    followSeek(Number(row.dataset.at), false);
-  } else if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) followStop();
+    followSeek(Number(row.dataset.at), true);
+  }
 });
 $("dDialogue").addEventListener("click", (e) => {
   const row = e.target.closest(".msg.seek");
-  if (!row) return;
-  if (e.target.closest(".line-play")) followSeek(Number(row.dataset.at), true);
-  // Selecting words to copy moves nothing.
-  else if (!String(getSelection() || "")) followSeek(Number(row.dataset.at), false);
+  // Selecting words to copy plays nothing.
+  if (row && !String(getSelection() || "")) followSeek(Number(row.dataset.at), true);
 });
 $("btnFollowNow").addEventListener("click", () => {
   follow.on = true;
@@ -3534,6 +3527,7 @@ function renderDetail() {
     }
     const src = n && n.source;
     if (src === "fallback" || src === "no_key") sumNotes.append(h("p", { class: "note", text: t(src === "fallback" ? "d_src_fallback" : "d_src_nokey") }));
+    else if (src === "quota") sumNotes.append(h("p", { class: "note", text: t("d_src_quota", { time: fmtFull(n.summary_retry_at) }) }));
   } else if (isLive(c)) {
     sum.append(h("p", { class: "plain muted", text: t("d_live_phone") }));
   } else if (n === undefined || (n === null && endedRecently(c))) {
@@ -3733,7 +3727,6 @@ function renderDialogue() {
   const sameCall = !!c && follow.id === c.id;
   if (!sameCall) Object.assign(follow, { id: c ? c.id : "", on: true, cur: -1, armed: false, pending: null });
   follow.rows = [];
-  const kept = sameCall ? $("dDialogue").scrollTop : 0;
   const chat = clear($("dDialogue"));
   if (live && !turns.length) chat.append(h("p", { class: "muted small", text: t("d_live_wait") }));
   for (const turn of turns) {
@@ -3746,7 +3739,6 @@ function renderDialogue() {
         turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)), turn));
   }
   chat.classList.toggle("timed", follow.rows.length > 0);
-  chat.scrollTop = kept;
   followTick(false);
   if (atEnd && turns.length) window.scrollTo(0, document.documentElement.scrollHeight);
   if (live && showTr) liveTranslate();
@@ -5562,6 +5554,7 @@ function renderHomeCountry() {
       tsRender(true);
       if (typeof offerPackOnPick === "function") offerPackOnPick(curCallLang(), homeCountryNow());
       vpRender();
+      buildVoiceMenus();
     } });
   }
   const cur = $("f-home_country").value;
@@ -5576,6 +5569,8 @@ function renderHomeCountry() {
   });
   hcCombo.setOptions([{ value: "", label: t("hc_auto"), search: [] }, ...rows]);
   hcCombo.setValue(cur);
+  // The voice menus follow the language and the region.
+  buildVoiceMenus();
 }
 
 // Mascot (#tsBox)
@@ -6393,19 +6388,88 @@ function defaultShown(el) {
   return el.dataset.k === "gemini_live_model" ? el.placeholder : "";
 }
 
+// Voice menus: the voices for the region first (region_voices), the rest on request.
+const VOICE_TAG_KEYS = { yue: "voice_tag_yue", "ar-EG": "voice_tag_ar_eg", jv: "voice_tag_jv", "de-CH": "voice_tag_gsw" };
+function voiceMenu(sel, saved, withSame) {
+  const legacy = Array.isArray(S.voices) ? S.voices : [];
+  const rv = S.region_voices || {};
+  const male = new Set(Array.isArray(rv.male) ? rv.male : []);
+  const marks = rv.dialects || {};
+  const old = (name) => legacy.find((v) => v.name === name);
+  const isMale = (name) => { const v = old(name); return v ? !!v.male : male.has(name); };
+  // Gemini ids are Latin: kept whole inside right-to-left text.
+  const label = (name) => {
+    const v = old(name);
+    if (v) return `${v.name} · ${String(v.character || "").split(",").map((w) => tCode("vc_", w)).join(t("list_sep"))}`;
+    const mark = VOICE_TAG_KEYS[marks[name]];
+    return `\u2068${name}\u2069` + (mark ? ` · ${t(mark)}` : "");
+  };
+  const known = (name) => !!old(name) || (rv.groups || []).some((g) => (g.voices || []).includes(name)) || (rv.general || []).includes(name);
+  const shown = new Set();
+  const group = (title, names) => {
+    const list = names.filter((n) => n && !shown.has(n));
+    list.forEach((n) => shown.add(n));
+    if (list.length) sel.append(h("optgroup", { label: title }, list.map((n) => h("option", { value: n, text: label(n) }))));
+  };
+  const byGender = (title, names) => {
+    group(title ? `${title} · ${t("v_male")}` : t("v_male"), names.filter(isMale));
+    group(title ? `${title} · ${t("v_female")}` : t("v_female"), names.filter((n) => !isMale(n)));
+  };
+  const cc = homeCountryNow();
+  const countries = rv.countries || {};
+  // An older Bageo sends no lists: every voice, as before.
+  const here = (cc && countries[cc]) || rv.general || legacy.map((v) => v.name);
+  if (withSame) sel.append(h("option", { value: "", text: t("rv_same") }));
+  else if (!saved) sel.append(h("option", { value: "", text: "–" }));
+  // A voice picked before that the region's list does not have stays on top.
+  for (const cur of [saved, sel.dataset.prev]) {
+    if (!cur || shown.has(cur) || here.includes(cur)) continue;
+    shown.add(cur);
+    sel.append(h("option", { value: cur, text: known(cur) ? label(cur) : `\u2068${cur}\u2069 (${t("v_custom")})` }));
+  }
+  // A dialect's voices in a group of their own ("Cantonese"), the others by male and female.
+  const tagName = (tag) => (VOICE_TAG_KEYS[tag] ? t(VOICE_TAG_KEYS[tag]) : tag);
+  byGender("", here.filter((n) => !marks[n]));
+  for (const tag of new Set(here.map((n) => marks[n]).filter(Boolean))) group(tagName(tag), here.filter((n) => marks[n] === tag));
+  if (!rv.countries) return;
+  if (sel.dataset.all !== "1") {
+    sel.append(h("option", { value: "__all__", text: t("voice_show_all") }));
+    return;
+  }
+  for (const g of rv.groups || []) {
+    const cs = g.countries || [];
+    if (g.dialect) { group(tagName(g.tag), g.voices || []); continue; }
+    byGender(cs.length === 1 ? (countryName(cs[0]) || g.tag) : (voiceTagName(g.tag) || g.tag), (g.voices || []).filter((n) => !marks[n]));
+  }
+  byGender(t("voice_group_general"), [...(rv.general || []), ...legacy.map((v) => v.name)]);
+}
+function voiceTagName(tag) {
+  try { return new Intl.DisplayNames([loc()], { type: "language" }).of(tag) || ""; } catch (_) { return ""; }
+}
+function buildVoiceMenus() {
+  if (!S) return;
+  fillSelect($("f-gemini_voice_name"), (sel) => voiceMenu(sel, String(S.gemini_voice_name || ""), false));
+  fillSelect($("f-reject_voice_name"), (sel) => voiceMenu(sel, String(S.reject_voice_name || ""), true));
+}
+// "Show all voices…" opens the full list and keeps the voice that was picked (nothing is saved).
+for (const id of ["f-gemini_voice_name", "f-reject_voice_name"]) {
+  const sel = $(id);
+  sel.addEventListener("change", (e) => {
+    if (sel.value !== "__all__") { sel.dataset.prev = sel.value; return; }
+    e.stopImmediatePropagation();
+    e.stopPropagation();
+    sel.dataset.all = "1";
+    const keep = sel.dataset.prev != null ? sel.dataset.prev : String(S[sel.dataset.k] || "");
+    clear(sel);
+    voiceMenu(sel, String(S[sel.dataset.k] || ""), id === "f-reject_voice_name");
+    sel.value = keep;
+    try { if (sel.showPicker) sel.showPicker(); } catch (_) {}
+  });
+}
 function buildMenus() {
   if (!S) return;
   fillLanguageSelects();
-  const buildVoices = (sel, withSame) => {
-    const voices = Array.isArray(S.voices) ? S.voices : [];
-    const label = (v) => `${v.name} · ${String(v.character || "").split(",").map((w) => tCode("vc_", w)).join(t("list_sep"))}`;
-    const group = (key, list) => { if (list.length) sel.append(h("optgroup", { label: t(key) }, list.map((v) => h("option", { value: v.name, text: label(v) })))); };
-    if (withSame) sel.append(h("option", { value: "", text: t("rv_same") }));
-    group("v_male", voices.filter((v) => v.male));
-    group("v_female", voices.filter((v) => !v.male));
-  };
-  fillSelect($("f-gemini_voice_name"), (sel) => buildVoices(sel, false));
-  fillSelect($("f-reject_voice_name"), (sel) => buildVoices(sel, true));
+  buildVoiceMenus();
   buildAmbMenu();
   fillSelect($("chanKind"), (sel) => {
     sel.append(h("option", { value: "", text: t("n_pick") }));
@@ -6475,6 +6539,7 @@ function populate() {
   if (!S) return;
   populating = true;
   try {
+    for (const id of ["f-gemini_voice_name", "f-reject_voice_name"]) { delete $(id).dataset.prev; delete $(id).dataset.all; }
     buildMenus();
     for (const el of fieldEls()) {
       const k = el.dataset.k, v = S[k];

@@ -2051,6 +2051,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "d_src_quota": {
+    "where": "note under a call's summary in the console when the summary service's quota ran out; Bageo writes the summary again by itself once the quota is back. English: The summary service ran out of quota. The summary will be added automatically once it is back ({time}).",
+    "who": "the owner",
+    "placeholders": ["{time}"]
+  },
   "d_src_nokey": {
     "where": "a label or sentence in the console. English: No summary service is set up.",
     "who": "the owner",
@@ -7517,6 +7522,36 @@
   },
   "vc_youthful": {
     "where": "a voice name in the voice list. English: youthful",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "voice_group_general": {
+    "where": "heading of a group in the voice menu (Settings, Voice) once all voices are shown: Gemini voices that suit any region. English: General voices",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "voice_show_all": {
+    "where": "last item of the voice menu (Settings, Voice); the menu first lists the voices for the owner's region, this item lists every voice. English: Show all voices…",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "voice_tag_ar_eg": {
+    "where": "mark after a voice in the voice menu: the voice speaks Egyptian Arabic (the dialect of Egypt). Name of the language variety only. English: Egyptian Arabic",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "voice_tag_gsw": {
+    "where": "mark after a voice in the voice menu: the voice speaks Swiss German (as spoken in German-speaking Switzerland). Name of the language variety only. English: Swiss German",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "voice_tag_jv": {
+    "where": "mark after a voice in the voice menu: the voice speaks Javanese (a language of Indonesia). Name of the language only. English: Javanese",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "voice_tag_yue": {
+    "where": "mark after a voice in the voice menu: the voice speaks Cantonese. Name of the language only. English: Cantonese",
     "who": "the owner",
     "placeholders": []
   },
