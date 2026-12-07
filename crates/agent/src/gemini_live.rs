@@ -5282,20 +5282,50 @@ fn history_turns_with_note(
     // Keep the newest turns within the budget (a cut first turn keeps its tail).
     let mut kept: Vec<(&'static str, String)> = Vec::new();
     let mut used = 0usize;
-    for (role, text) in turns.into_iter().rev() {
+    let mut older = turns.len();
+    let mut cut_head: Option<(&'static str, String)> = None;
+    for &(role, ref text) in turns.iter().rev() {
         let n = text.chars().count();
         if used + n > max_chars {
             let room = max_chars.saturating_sub(used);
             if room >= 20 {
                 let tail: String = text.chars().skip(n - room).collect();
                 kept.push((role, tail));
+                cut_head = Some((role, text.chars().take(n - room).collect()));
+                older -= 1;
             }
             break;
         }
         used += n;
-        kept.push((role, text));
+        kept.push((role, text.clone()));
+        older -= 1;
     }
     kept.reverse();
+    // What fell out of the budget keeps its sentences with numbers (an ID, an
+    // amount, a time said early in a long call), oldest first, ahead of the rest.
+    let earlier: Vec<(&'static str, String)> = turns[..older]
+        .iter()
+        .map(|(r, t)| (*r, t.clone()))
+        .chain(cut_head)
+        .filter_map(|(r, t)| numbered_sentences(&t).map(|s| (r, s)))
+        .scan(0usize, |room, (r, s)| {
+            *room += s.chars().count();
+            (*room <= HISTORY_NUMBERS_MAX_CHARS).then_some((r, s))
+        })
+        .collect();
+    if !earlier.is_empty() {
+        let mut joined: Vec<(&'static str, String)> = Vec::new();
+        for (role, text) in earlier.into_iter().chain(kept) {
+            match joined.last_mut() {
+                Some((r, acc)) if *r == role => {
+                    acc.push(' ');
+                    acc.push_str(&text);
+                }
+                _ => joined.push((role, text)),
+            }
+        }
+        kept = joined;
+    }
     let p = crate::prompts::current();
     let note = if stall { &p.history_note_stall } else { &p.history_note };
     let note = match call {
@@ -5309,6 +5339,46 @@ fn history_turns_with_note(
         _ => kept.insert(0, ("user", note)),
     }
     kept
+}
+
+/// Most characters of earlier sentences with numbers a fresh session's history
+/// keeps ([`history_turns_with_note`]).
+const HISTORY_NUMBERS_MAX_CHARS: usize = 600;
+
+/// Most characters kept of one such sentence: around its first number.
+const HISTORY_NUMBER_SENTENCE_MAX_CHARS: usize = 160;
+
+/// The sentences of `text` with a number in them (digits of any script: 4821,
+/// ٤٨٢١, ४८२१, ４８２１), each led by "… " (what is between them is left out);
+/// None when there is none. A point between digits (4.5, 19.30) does not end
+/// a sentence; text without sentence marks (Thai) is one sentence, kept
+/// around its first number.
+fn numbered_sentences(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut start = 0usize;
+    for i in 0..=chars.len() {
+        let end = i == chars.len()
+            || match chars[i] {
+                '.' => !(i > 0 && chars[i - 1].is_numeric() && chars.get(i + 1).is_some_and(|c| c.is_numeric())),
+                '!' | '?' | '。' | '！' | '？' | '؟' | '।' | '॥' | '\n' => true,
+                _ => false,
+            };
+        if !end {
+            continue;
+        }
+        let stop = (i + 1).min(chars.len());
+        let s = &chars[start..stop];
+        start = stop;
+        let Some(first) = s.iter().position(|c| c.is_numeric()) else { continue };
+        let from = first.saturating_sub(HISTORY_NUMBER_SENTENCE_MAX_CHARS / 3);
+        let s: String = s[from..].iter().take(HISTORY_NUMBER_SENTENCE_MAX_CHARS).collect();
+        let s = s.trim();
+        if !s.is_empty() {
+            out.push(format!("… {s}"));
+        }
+    }
+    (!out.is_empty()).then(|| out.join(" "))
 }
 
 /// Seconds in a protobuf JSON Duration (`12s` / `0.5s`); None if unparsable.
@@ -7839,6 +7909,10 @@ pub async fn run_session(
     // Reminders sent that the owner's answer is still owed (errands::still_asking_context).
     let mut still_asking_reminders: u32 = 0;
     let mut still_asking_at_eou: u64 = 0;
+    // The owner's last answer to an errand's ask_owner and the other side's turn
+    // count when it reached the model: asked again before they spoke, the model
+    // gets the same answer at once, and the owner is not asked twice.
+    let mut owner_answered: Option<(Value, u64)> = None;
     let mut tool_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let mut tool_seq: u64 = 0;
     let mut live_gen: u32 = 0;
@@ -9556,6 +9630,30 @@ pub async fn run_session(
                                                     "gemini toolResponse send",
                                                 )
                                                 .await;
+                                                continue;
+                                            }
+                                            // Asked again right after the owner's answer came,
+                                            // before the other side said anything: that answer
+                                            // stands (a model said "I'll check with him" after
+                                            // the answer and asked the owner the same again).
+                                            if let Some((answer, _)) =
+                                                owner_answered.as_ref().filter(|(_, at)| *at == local_eou_sent)
+                                            {
+                                                let msg = crate::errands::ask_response(&call.id, answer.clone(), true);
+                                                match send_text_before_deadline(
+                                                    &mut sink,
+                                                    msg.to_string(),
+                                                    now + API_SEND_TIMEOUT,
+                                                    "gemini toolResponse send",
+                                                )
+                                                .await
+                                                {
+                                                    Ok(()) => info!(
+                                                        "Gemini Live toolCall serial={serial} name={} id={key} — asked again before the other side spoke: the owner's answer given again",
+                                                        call.name
+                                                    ),
+                                                    Err(e) => warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}"),
+                                                }
                                                 continue;
                                             }
                                             // Always blocking: the AI waits for the
@@ -11557,7 +11655,19 @@ pub async fn run_session(
                     tool_bg.remove(&done.key)
                 };
                 let asked = done.name == crate::errands::ASK_OWNER && ask_waiting.remove(&done.key);
+                if asked && done.response.get("answer").is_some_and(Value::is_string) {
+                    owner_answered = Some((done.response.clone(), local_eou_sent));
+                }
                 if asked && (done.gen != live_gen || !open) {
+                    // Dropped and asked again since: the newer question's answer
+                    // is the one that goes to the AI.
+                    if done.response.get("superseded").and_then(Value::as_bool) == Some(true) {
+                        info!(
+                            "Gemini Live errand question asked again serial={serial} id={} — no note for the older one",
+                            done.key
+                        );
+                        continue;
+                    }
                     // The model dropped the call (the other side spoke over the
                     // wait) or the socket changed: the owner's answer still
                     // reaches the AI, as a note.
@@ -17195,7 +17305,7 @@ mod tests {
         assert_eq!(h[2].1, "您好，我是安心人壽的業務");
         assert_eq!(h[3].1, "喔？醫療險喔");
         // Budget keeps the newest turns; the note always leads with a user turn.
-        let long: String = (0..400).map(|i| format!("對方：第{i}句保費多少\n接聽：嗯嗯\n")).collect();
+        let long: String = (0..400).map(|_| "對方：這句問保費多少\n接聽：嗯嗯\n").collect();
         let h = transcript_history_turns(&long, 300);
         assert_eq!(h[0].0, "user");
         assert!(h.last().unwrap().1 == "嗯嗯");
@@ -17203,6 +17313,42 @@ mod tests {
         assert!(body <= 300 + 60, "{body}");
         // Nothing usable: just the note.
         assert_eq!(transcript_history_turns("", 100).len(), 1);
+    }
+
+    /// A number said early in a long call (an ID, an amount, a time) is still in
+    /// a fresh session's history once its turn has fallen out of the budget:
+    /// the sentence with it, in any script, oldest first and within its own
+    /// budget; sentences without one stay out.
+    #[test]
+    fn rotation_history_keeps_early_numbers() {
+        let chat: String = (0..300).map(|_| "對方：Nice weather today, isn't it?\n接聽：It really is.\n").collect();
+        for (said, number) in [
+            ("Hello there. My employee ID is 4 8 2 1, in case you want to check. Please keep it safe.", "4 8 2 1"),
+            ("您好。我的員工編號是 4821，請記下來。", "4821"),
+            ("こんにちは。社員番号は４８２１です。", "４８２１"),
+            ("مرحبا. رقم الموظف هو ٤٨٢١ احتفظ به.", "٤٨٢١"),
+            ("नमस्ते। मेरा कर्मचारी नंबर ४८२१ है।", "४८२१"),
+            ("สวัสดีครับ รหัสพนักงานของผมคือ 4821 จดไว้นะครับ", "4821"),
+            ("Здравствуйте. Мой номер 4821, запишите. Ставка 4.5 процента.", "4.5 процента"),
+        ] {
+            let tx = format!("接聽：喂？\n對方：{said}\n{chat}");
+            let h = transcript_history_turns(&tx, 2_500);
+            let all: String = h.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n");
+            assert!(all.contains(number), "{said}: {all}");
+            // Only its sentence: what had no number in it is left out.
+            assert!(!all.contains("Hello there") && !all.contains("您好。") && !all.contains("Здравствуйте"), "{all}");
+            let roles: Vec<&str> = h.iter().map(|(r, _)| *r).collect();
+            assert!(roles.windows(2).all(|w| w[0] != w[1]), "{roles:?}");
+            assert_eq!(h.last().unwrap().1, "It really is.");
+        }
+        // Many numbers: the earliest ones, within their budget.
+        let many: String = (0..200).map(|i| format!("對方：Order number {i} is ready.\n接聽：Okay.\n")).collect();
+        let h = transcript_history_turns(&format!("{many}{chat}"), 2_500);
+        let all: String = h.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n");
+        assert!(all.contains("Order number 0 is ready.") && !all.contains("Order number 199 "), "{all}");
+        let body: usize = h.iter().skip(1).map(|(_, t)| t.chars().count()).sum();
+        assert!(body <= 2_500 + HISTORY_NUMBERS_MAX_CHARS + 200, "{body}");
+        assert_eq!(numbered_sentences("No numbers here. None at all."), None);
     }
 
     #[test]

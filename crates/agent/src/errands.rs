@@ -2578,13 +2578,13 @@ impl CallHooks {
             })
         });
         self.store.persist_later();
-        let (answer, by, leaving) = match rx {
-            None => (None, "absent", false),
+        let (answer, by, leaving, superseded) = match rx {
+            None => (None, "absent", false, false),
             Some(rx) => match tokio::time::timeout(wait, rx).await {
-                Ok(Ok(Reply::Owner(a))) => (Some(a), "owner", false),
-                Ok(Ok(Reply::Leaving)) => (None, "absent", true),
-                Ok(Ok(Reply::Superseded)) => (None, "absent", false),
-                _ => (None, "timeout", false),
+                Ok(Ok(Reply::Owner(a))) => (Some(a), "owner", false, false),
+                Ok(Ok(Reply::Leaving)) => (None, "absent", true, false),
+                Ok(Ok(Reply::Superseded)) => (None, "absent", false, true),
+                _ => (None, "timeout", false, false),
             },
         };
         {
@@ -2611,6 +2611,15 @@ impl CallHooks {
                 "answer": a,
                 "owner_available": true,
                 "instruction": EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
+            }),
+            // Asked again (the model dropped this call and made a new one): the
+            // owner still has the newer question, so nothing here says they
+            // cannot answer (a model told so closed the call while they were
+            // being asked); its answer comes for the newer one.
+            None if superseded => json!({
+                "answer": Value::Null,
+                "owner_available": false,
+                "superseded": true,
             }),
             None if leaving => json!({
                 "answer": Value::Null,
@@ -3089,7 +3098,7 @@ pub fn errand_prompt_with(s: &Script, redial: bool) -> String {
 /// The script of `e`'s next call from a SIM of country `sim`.
 async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
     let plan = crate::gemini_live::call_lang_plan_for(&e.number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages);
-    let lang = plan.opening.unwrap_or_else(|| env.rt.lang());
+    let lang = script_lang(&plan, env.rt.lang());
     let note = if e.contact_id.is_empty() {
         String::new()
     } else {
@@ -3121,6 +3130,20 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
         },
         e.redial,
     )
+}
+
+/// The language an errand's script speaks: the call's opening language, else
+/// the language of the place it calls when the AI speaks it but has no setting
+/// for it (a shop in Russia, Egypt or Italy: [`crate::gemini_live::CallLangPlan::local_hello`],
+/// as the call's session holds it), else the setting's. With the setting's
+/// Chinese the AI greeted shops there in Chinese.
+fn script_lang(plan: &crate::gemini_live::CallLangPlan, setting: Lang) -> Lang {
+    let local = plan
+        .local_hello
+        .as_ref()
+        .and_then(|h| Lang::parse_any(&h.code))
+        .filter(|l| !matches!(l, Lang::Ext(_)) || crate::locales_store::stage(*l) >= crate::locales_store::Stage::Call);
+    plan.opening.or(local).unwrap_or(setting)
 }
 
 /// What businesses where `e`'s number is usually ask, for its script: its
@@ -6567,6 +6590,50 @@ mod tests {
         assert_eq!(create(&rig.env(vec![busy]), &json!({"number": "abc", "task": "x"})).await.map(|e| e.id), Err("bad_number"));
     }
 
+    /// A shop in a country whose language the AI speaks but has no setting for
+    /// (Russia, Egypt, Italy, Thailand) is called in that language, from the
+    /// shop's own country's SIM or from home; the nine settings languages and
+    /// a local number keep what they had.
+    #[test]
+    fn an_errand_speaks_the_language_of_the_place_it_calls() {
+        let none = std::collections::BTreeMap::new();
+        let ext = |c: &str| Lang::Ext(crate::locale::Ext::from_code(c).unwrap());
+        let lang_of = |number: &str, sim: &str| {
+            script_lang(&crate::gemini_live::call_lang_plan_for(number, Some(sim), Lang::ZhTw, "886", &none), Lang::ZhTw)
+        };
+        for (number, sim, want) in [
+            ("+74951234560", "ru", ext("ru")),
+            ("+74951234560", "tw", ext("ru")),
+            ("+20225550143", "eg", ext("ar")),
+            ("+20225550143", "tw", ext("ar")),
+            ("+390612345560", "it", ext("it")),
+            ("+6621234567", "tw", ext("th")),
+            ("+34912345560", "es", Lang::Es),
+            ("+81312305550", "tw", Lang::Ja),
+            ("+13125550143", "tw", Lang::En),
+            ("+862155550143", "cn", Lang::ZhTw),
+            ("0223450143", "tw", Lang::ZhTw),
+        ] {
+            assert_eq!(lang_of(number, sim), want, "{number} {sim}");
+        }
+        // The script then says so, in the language's own name.
+        let p = errand_prompt(&Script {
+            owner: "王小明",
+            lang: lang_of("+74951234560", "ru"),
+            owner_lang: Lang::ZhTw,
+            identity: "assistant",
+            owner_admits_ai: false,
+            name: "Harbor Kitchen",
+            number: "+74951234560",
+            task: "訂明天晚上 7 點 4 位",
+            note: "",
+            answers: &[],
+            earlier: None,
+            local: "",
+        });
+        assert!(p.contains("- Speak Russian."), "{p}");
+    }
+
     /// Calling as the owner with `persona_stay_owner` off: asked seriously, it
     /// says it is an AI calling for the owner, in every language of the call.
     /// On (the default), the script is the one it was; the assistant's is the
@@ -6642,7 +6709,12 @@ mod tests {
         assert!(s.contains("Until the answer comes, do not agree to, decide or confirm what you asked about"), "{s}");
         // What the matter already allows is accepted, never asked about.
         assert!(s.contains("what they offer inside it is already 王小明's yes: accept it at once yourself") && s.contains("Never ask 王小明 about it"), "{s}");
-        assert!(s.contains("- Only if something comes up that the matter does not cover at all, or that falls outside the room it leaves"), "{s}");
+        // Outside it, the owner decides, however close or likely one of their
+        // choices looks: a model told to ask "only if not sure" chose 7:30 itself.
+        assert!(s.contains("- Anything the matter does not settle is 王小明's to decide, not yours, even when one choice looks close"), "{s}");
+        assert!(s.contains("anything outside the room it leaves. Then call ask_owner") && s.contains("never pick one of them yourself"), "{s}");
+        assert!(!s.contains("not sure what 王小明 would want"), "{s}");
+        assert!(tool_declarations(false).to_string().contains("even when one choice looks close; never pick for them"));
         // Notes in English never change the language of the call.
         assert!(s.contains("they never change the language you speak"), "{s}");
         // Switching language takes a whole sentence, and only to a language they spoke.
@@ -6734,6 +6806,10 @@ mod tests {
         assert!(input.contains("7點沒位子，7點半可以嗎？ -> (NOT ANSWERED by the owner)") && input.contains("is not the owner's consent"), "{input}");
         // Only then: a call with every question answered (or none) is read as usual.
         assert!(result_prompt("王小明", Lang::ZhTw, chrono::Local::now()).contains("within the room the errand leaves"));
+        // An option outside the errand the AI took without asking at all is no
+        // consent either: the summary model reads it as the owner's to confirm.
+        let p = result_prompt("王小明", Lang::ZhTw, chrono::Local::now());
+        assert!(p.contains("and the AI accepted or chose with no answer from 王小明 to a question about it in the input is not 王小明's consent either"), "{p}");
         // Answered by the owner, or not done: left as it is.
         let mut ok = rig.store.get("e-ask-3").unwrap();
         ok.questions[0].answered_by = Some("owner".into());
@@ -7253,6 +7329,8 @@ mod tests {
         });
         let q1_res = tokio::time::timeout(Duration::from_secs(1), first).await.expect("q1 wakes immediately").unwrap();
         assert_eq!(q1_res["owner_available"], false);
+        // …and says nothing about the owner not answering: q2 is still with them.
+        assert_eq!((q1_res["superseded"].as_bool(), q1_res.get("instruction")), (Some(true), None), "{q1_res}");
 
         for _ in 0..100 {
             if rig.store.live_view("e-p111-overlap", 0).unwrap()["question"]["id"] == "q2" {
