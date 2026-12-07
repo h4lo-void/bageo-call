@@ -123,6 +123,13 @@ crate::prompt_book::prompt_texts! {
     /// A call in another language than English: the question to the owner is
     /// not written in English either, though the instructions are.
     EN_ERRANDS_NOT_ENGLISH = "en/errands_not_english";
+    /// The script's first line and whom ask_owner asks: as the assistant, a
+    /// call for the owner; as the owner, its own call (a Japanese call as the
+    /// owner opened 「王先生の代理で」).
+    EN_ERRANDS_CALLING_ASSISTANT = "en/errands_calling_assistant";
+    EN_ERRANDS_CALLING_OWNER = "en/errands_calling_owner";
+    EN_ERRANDS_ASK_WHOM_ASSISTANT = "en/errands_ask_whom_assistant";
+    EN_ERRANDS_ASK_WHOM_OWNER = "en/errands_ask_whom_owner";
     /// The owner's name is in letters the call's language does not read
     /// ([crate::prompts::name_in_other_letters]): how to say it.
     EN_ERRANDS_SAY_NAME = "en/errands_say_name";
@@ -2920,7 +2927,7 @@ fn leaving_instruction(as_owner: bool, owner: &str, asked: &str) -> String {
 /// confirm with anyone.
 fn by_identity(as_owner: bool, owner: &str, assistant: &crate::prompt_book::Text, mine: &crate::prompt_book::Text) -> String {
     if as_owner {
-        mine.get().to_string()
+        mine.fill(&[("owner", &owner)])
     } else {
         assistant.fill(&[("owner", &owner)])
     }
@@ -3021,10 +3028,11 @@ pub fn ask_again<'a>(
 /// `as_owner`: the AI speaks as the owner ([`asking_lines`]).
 pub fn tool_declarations(explicit_blocking: bool, as_owner: bool) -> Value {
     let (asking, asking_short) = asking_lines(as_owner, "the person you call for");
+    let ask_whom = if as_owner { EN_ERRANDS_ASK_WHOM_OWNER.get() } else { EN_ERRANDS_ASK_WHOM_ASSISTANT.get() };
     let mut decl = json!([{
         "functionDeclarations": [{
             "name": ASK_OWNER,
-            "description": EN_ERRANDS_TOOL_DECLARATIONS_1.fill(&[("asking", &asking), ("asking_short", &asking_short)]),
+            "description": EN_ERRANDS_TOOL_DECLARATIONS_1.fill(&[("ask_whom", &ask_whom), ("asking", &asking), ("asking_short", &asking_short)]),
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
@@ -3493,6 +3501,7 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
     };
     let get_back = by_identity(!assistant, &owner, &EN_ERRANDS_GET_BACK_ASSISTANT, &EN_ERRANDS_GET_BACK_OWNER);
     let ask_first = by_identity(!assistant, &owner, &EN_ERRANDS_ASK_FIRST_ASSISTANT, &EN_ERRANDS_ASK_FIRST_OWNER);
+    let calling = by_identity(!assistant, &owner, &EN_ERRANDS_CALLING_ASSISTANT, &EN_ERRANDS_CALLING_OWNER);
     let voicemail = if redial {
         EN_ERRANDS_ERRAND_PROMPT_WITH_5.get().to_string()
     } else {
@@ -3553,6 +3562,7 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         ("asking_short", &asking_short),
         ("get_back", &get_back),
         ("ask_first", &ask_first),
+        ("calling", &calling),
         ("owner_language", &owner_language),
         ("example_question", &example_question),
         ("not_owner_language", &not_owner_language),
@@ -3658,7 +3668,7 @@ fn local_ways(e: &Errand, home: &str) -> String {
         return String::new();
     };
     let kind = if e.place_type.is_empty() { crate::preflight::place_type_of(&e.task).to_string() } else { e.place_type.clone() };
-    crate::place_habits::call_block(&region, &kind)
+    crate::place_habits::call_block_for(&region, &kind, e.identity == "owner")
 }
 
 async fn earlier_of(calls: &CallStore, prev: &Errand) -> Earlier {
@@ -8400,6 +8410,23 @@ mod tests {
         }
         assert!(leaving_instruction(false, "王小明", q).contains("say in one sentence that 王小明 will confirm and get back to them"));
         assert!(unreachable_instruction(false, "王小明", q).contains("say 王小明 will confirm and call them back"));
+        // Its own call, not one for the owner or on their behalf (a Japanese call
+        // as the owner opened 「王先生の代理で」); the assistant's lines are unchanged.
+        for lang in [Lang::Ja, Lang::ZhTw, Lang::Es, Lang::Ext(crate::locale::Ext::from_code("el").unwrap())] {
+            let mine = script(lang, "owner");
+            assert!(mine.starts_with("You are 王小明, making a phone call of your own. You speak as 王小明 yourself, in the first person: the call is your own, so never present yourself as calling for 王小明 or on anyone's behalf."), "{lang:?}: {mine}");
+            assert!(mine.contains("Who is who: 王小明 is you yourself; when you say who is calling") && !mine.contains("making a phone call for") && !mine.contains("the one you call for"), "{lang:?}: {mine}");
+            let theirs = script(lang, "assistant");
+            assert!(theirs.starts_with("You are making a phone call for 王小明. You are 王小明's assistant"), "{lang:?}: {theirs}");
+            assert!(theirs.contains("Who is who: 王小明 is the one you call for (whose assistant you are); when you say who is calling"), "{lang:?}: {theirs}");
+        }
+        let mine = tool_declarations(true, true).to_string();
+        assert!(mine.contains("Ask the owner, the real person you speak as (they read it; on the call you are them) anything") && !mine.contains("person you are calling for"), "{mine}");
+        assert!(tool_declarations(true, false).to_string().contains("Ask the person you are calling for anything"));
+        let e = Errand { number: "+12125550123".into(), task: "Book a table for 2 tomorrow at 7 pm".into(), identity: "owner".into(), ..Default::default() };
+        let local = local_ways(&e, "tw");
+        assert!(local.contains("say you will provide them yourself later") && !local.contains("person you call for"), "{local}");
+        assert!(local_ways(&Errand { identity: "assistant".into(), ..e }, "tw").contains("say the person you call for will provide them"));
         let mine = still_asking_context(true);
         assert!(mine.contains("say you will get back to them and close the call") && !mine.contains("you are asking"), "{mine}");
         assert!(still_asking_context(false).contains(" will get back to them and close the call"));
