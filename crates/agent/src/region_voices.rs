@@ -54,6 +54,9 @@ struct File {
     regions: Vec<Group>,
     general: Vec<String>,
     dialects: Vec<Dialect>,
+    /// What each voice speaks natively, by Gemini's `language_code` (`yue-HK`,
+    /// `en-GB`; the thirty are `en-US`): every voice of the file once.
+    languages: BTreeMap<String, Vec<String>>,
     /// Every voice of the file that is male; the rest are female.
     male: Vec<String>,
 }
@@ -84,6 +87,12 @@ pub(crate) fn is_listed(voice: &str) -> bool {
 /// The dialect `voice` speaks natively, when it is one of them.
 pub(crate) fn dialect_of(voice: &str) -> Option<&'static str> {
     file().dialects.iter().find(|d| d.voices.iter().any(|v| v == voice)).map(|d| d.tag.as_str())
+}
+
+/// The language `voice` speaks natively (`yue-HK` for the Cantonese voices),
+/// for a voice a list offers.
+pub(crate) fn language_of(voice: &str) -> Option<&'static str> {
+    file().languages.iter().find(|(_, vs)| vs.iter().any(|v| v == voice)).map(|(code, _)| code.as_str())
 }
 
 /// The voices offered in country `cc` (`tw`, `eg`…, any case): a lead dialect's
@@ -119,8 +128,8 @@ pub(crate) fn for_country(cc: &str) -> Vec<&'static str> {
 
 /// What the settings page builds the voice menus from: the list of every
 /// country that has one of its own (any other gets `general`), every list by
-/// accent or dialect (for "Show all voices"), each dialect voice's dialect and
-/// the male voices.
+/// accent or dialect (for "Show all voices"), each dialect voice's dialect,
+/// each voice's language and the male voices.
 pub(crate) fn settings_json() -> Value {
     let f = file();
     let mut countries: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -135,11 +144,14 @@ pub(crate) fn settings_json() -> Value {
         .collect();
     let dialects: BTreeMap<&str, &str> =
         f.dialects.iter().flat_map(|d| d.voices.iter().map(move |v| (v.as_str(), d.tag.as_str()))).collect();
+    let languages: BTreeMap<&str, &str> =
+        f.languages.iter().flat_map(|(code, vs)| vs.iter().map(move |v| (v.as_str(), code.as_str()))).collect();
     json!({
         "countries": countries,
         "general": f.general,
         "groups": groups,
         "dialects": dialects,
+        "languages": languages,
         "male": f.male,
     })
 }
@@ -195,6 +207,41 @@ mod tests {
                 assert_eq!(f.male.iter().any(|v| v == *name), *male, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn every_voice_has_one_language_that_fits_its_id_and_dialect() {
+        let f = file();
+        let mut seen = HashSet::new();
+        for (code, voices) in &f.languages {
+            for v in voices {
+                assert!(is_listed(v), "{code}: {v} is in no list");
+                assert!(seen.insert(v.as_str()), "{v} has two languages");
+                if legacy(v) {
+                    assert_eq!(code, "en-US", "{v}");
+                } else {
+                    // `yue-hk-advisor-1` speaks `yue-HK`.
+                    assert!(v.starts_with(&format!("{}-", code.to_ascii_lowercase())), "{code}: {v}");
+                }
+            }
+        }
+        for list in every_list() {
+            for v in list {
+                assert!(language_of(v).is_some(), "{v} has no language");
+            }
+        }
+        // A dialect's voices speak it.
+        for d in &f.dialects {
+            for v in &d.voices {
+                let lang = language_of(v).unwrap();
+                assert!(lang == d.tag || lang.starts_with(&format!("{}-", d.tag)), "{}: {v} speaks {lang}", d.tag);
+            }
+        }
+        assert_eq!(language_of("yue-hk-advisor-1"), Some("yue-HK"));
+        assert_eq!(language_of("yue-hk-concierge-1"), Some("yue-HK"));
+        assert_eq!(language_of("Kore"), Some("en-US"));
+        assert_eq!(language_of("Puck"), None);
+        assert_eq!(settings_json()["languages"]["yue-hk-concierge-1"], "yue-HK");
     }
 
     #[test]

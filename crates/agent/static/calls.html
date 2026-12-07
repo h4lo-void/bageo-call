@@ -4876,7 +4876,10 @@ function voiceMenu(sel, saved, withSame) {
     shown.add(cur);
     sel.append(h("option", { value: cur, text: known(cur) ? label(cur) : `${cur} (${t("v_custom")})` }));
   }
-  byGender("", here);
+  // A dialect's voices in a group of their own ("Cantonese"), the others by male and female.
+  const tagName = (tag) => (VOICE_TAG_KEYS[tag] ? t(VOICE_TAG_KEYS[tag]) : tag);
+  byGender("", here.filter((n) => !marks[n]));
+  for (const tag of new Set(here.map((n) => marks[n]).filter(Boolean))) group(tagName(tag), here.filter((n) => marks[n] === tag));
   if (!rv.countries) return;
   if (sel.dataset.all !== "1") {
     sel.append(h("option", { value: "__all__", text: t("voice_show_all") }));
@@ -4884,8 +4887,8 @@ function voiceMenu(sel, saved, withSame) {
   }
   for (const g of rv.groups || []) {
     const cs = g.countries || [];
-    const title = g.dialect ? t(VOICE_TAG_KEYS[g.tag] || "") : cs.length === 1 ? (countryName(cs[0]) || g.tag) : (voiceTagName(g.tag) || g.tag);
-    byGender(title, g.voices || []);
+    if (g.dialect) { group(tagName(g.tag), g.voices || []); continue; }
+    byGender(cs.length === 1 ? (countryName(cs[0]) || g.tag) : (voiceTagName(g.tag) || g.tag), (g.voices || []).filter((n) => !marks[n]));
   }
   byGender(t("voice_group_general"), [...(rv.general || []), ...legacy.map((v) => v.name)]);
 }
