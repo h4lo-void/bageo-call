@@ -424,12 +424,16 @@ fn infer_voicemail_callback_lang(
         }
     }
     let sim = crate::phone_region::last_sim(serial.trim());
-    let plan = crate::gemini_live::call_lang_plan_for(
+    // With the owner's Cantonese choice (voice, region): a call it makes
+    // Cantonese is one in Chinese, and the call-back is Cantonese again
+    // (`callback_lang_plan` at dial time).
+    let plan = crate::gemini_live::call_lang_plan_chosen(
         number,
         sim.as_deref(),
         rt.lang(),
         &rt.effective_country_code(),
         &rt.sim_languages,
+        &rt.cantonese_choice(),
     );
     if plan.caller_other_stt.is_some() || plan.local_hello.is_some() {
         None
@@ -876,5 +880,53 @@ mod tests {
         assert_eq!(infer_voicemail_callback_lang(&rt, "+66812345678", "s-vm", &th_task), None);
         let script = voicemail_callback_script(&locale::Active::default(), None, &th_task);
         assert!(script.contains("the language they answer in"), "{script}");
+    }
+
+    /// A voicemail's call-back carries the owner's Cantonese choice: a message
+    /// that would be answered in Chinese is called back in Cantonese (with the
+    /// Cantonese speech-to-text hint first), by the voice or by the SIM's row;
+    /// one in Japanese or English stays so, and no choice stays Mandarin.
+    #[test]
+    fn a_voicemail_call_back_speaks_cantonese_when_the_owner_chose_it() {
+        crate::locales_store::testing::use_builtin();
+        let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.language = "zh-TW".into();
+        rt.country_code = "886".into();
+        crate::phone_region::note_sim("pixel-vm-yue-hk", "hk");
+        crate::phone_region::note_sim("pixel-vm-yue-tw", "tw");
+        crate::phone_region::note_sim("pixel-vm-yue-jp", "jp");
+        let empty = phone_task("");
+        let dial = |rt: &RuntimeSettings, number: &str, serial: &str, sim: &str| {
+            let spoken = infer_voicemail_callback_lang(rt, number, serial, &empty).expect("a language");
+            (spoken, crate::callback_lang_plan(rt, spoken, Some(sim)))
+        };
+        // No choice: Mandarin, no Cantonese hint.
+        let (spoken, plan) = dial(&rt, "91234567", "pixel-vm-yue-hk", "hk");
+        assert!(spoken.is_zh() && !plan.cantonese);
+        assert!(!plan.caller_stt.as_ref().is_some_and(|c| c.contains(&crate::gemini_live::CANTONESE_STT)));
+        // A Cantonese voice: every SIM, in Chinese.
+        rt.gemini_voice_name = "yue-hk-advisor-1".into();
+        for (number, serial, sim) in [("91234567", "pixel-vm-yue-hk", "hk"), ("0912345678", "pixel-vm-yue-tw", "tw")] {
+            let (spoken, plan) = dial(&rt, number, serial, sim);
+            assert!(spoken.is_zh() && plan.cantonese, "{number}");
+            assert_eq!(plan.caller_stt.as_ref().map(|c| c[0]), Some(crate::gemini_live::CANTONESE_STT), "{number}");
+        }
+        // A Japanese number on a Japanese SIM stays Japanese.
+        let (spoken, plan) = dial(&rt, "0312345678", "pixel-vm-yue-jp", "jp");
+        assert_eq!(spoken, Lang::Ja);
+        assert!(!plan.cantonese);
+        // The SIM's row "Hong Kong / Macau (Cantonese)", an older voice.
+        rt.gemini_voice_name = "Charon".into();
+        rt.sim_languages = [("hk".to_string(), crate::settings_store::SimLang::from_value(&serde_json::json!({"lang": "zh-TW", "region": "hk", "speak": "yue"})))]
+            .into_iter()
+            .collect();
+        let (_, plan) = dial(&rt, "91234567", "pixel-vm-yue-hk", "hk");
+        assert!(plan.cantonese);
+        let (_, plan) = dial(&rt, "0912345678", "pixel-vm-yue-tw", "tw");
+        assert!(!plan.cantonese);
+        // A voice of another language over the region: Mandarin.
+        rt.gemini_voice_name = "zh-cn-concierge-1".into();
+        let (_, plan) = dial(&rt, "91234567", "pixel-vm-yue-hk", "hk");
+        assert!(!plan.cantonese);
     }
 }
