@@ -4874,7 +4874,7 @@ function voiceMenu(sel, saved, withSame) {
   for (const cur of [saved, sel.dataset.prev]) {
     if (!cur || shown.has(cur) || here.includes(cur)) continue;
     shown.add(cur);
-    sel.append(h("option", { value: cur, text: known(cur) ? label(cur) : `${cur} (${t("v_custom")})` }));
+    sel.append(h("option", { value: cur, text: known(cur) ? label(cur) : `\u2068${cur}\u2069 (${t("v_custom")})` }));
   }
   // A dialect's voices in a group of their own ("Cantonese"), the others by male and female.
   const tagName = (tag) => (VOICE_TAG_KEYS[tag] ? t(VOICE_TAG_KEYS[tag]) : tag);
@@ -4907,6 +4907,7 @@ for (const id of ["f-gemini_voice_name", "f-reject_voice_name"]) {
   sel.addEventListener("change", (e) => {
     if (sel.value !== "__all__") { sel.dataset.prev = sel.value; return; }
     e.stopImmediatePropagation();
+    e.stopPropagation();
     sel.dataset.all = "1";
     const keep = sel.dataset.prev != null ? sel.dataset.prev : String(S[sel.dataset.k] || "");
     clear(sel);
