@@ -113,6 +113,9 @@ crate::prompt_book::prompt_texts! {
     /// The owner's name is in letters the call's language does not read
     /// ([crate::prompts::name_in_other_letters]): how to say it.
     EN_ERRANDS_SAY_NAME = "en/errands_say_name";
+    /// The call is in another language than the owner's: the question to them
+    /// is still written in the call's.
+    EN_ERRANDS_NOT_OWNER_LANGUAGE = "en/errands_not_owner_language";
     ZH_ERRANDS_EXAMPLE_QUESTION = "zh-TW/errands_example_question";
     ZH_ERRANDS_EXAMPLE_QUESTION_CN = "zh-TW/errands_example_question_cn";
     JA_ERRANDS_EXAMPLE_QUESTION = "ja/errands_example_question";
@@ -2828,6 +2831,38 @@ impl CallHooks {
     pub fn as_owner(&self) -> bool {
         self.store.get(&self.errand_id).is_some_and(|e| e.identity == "owner")
     }
+
+    /// The question still waiting for the owner, as the AI wrote it.
+    pub fn open_question(&self) -> Option<String> {
+        let all = self.store.live();
+        let p = all.get(&self.errand_id)?.pending.as_ref()?;
+        Some(if p.original.is_empty() { p.text.clone() } else { p.original.clone() })
+    }
+}
+
+/// The AI's turn `said` read out `question`, the one it had just written for
+/// the owner (a Taiwanese call heard 「店家表示七點大廳已滿…」 before 「我問一下他」):
+/// most pairs of neighbouring letters of the question (any script, case and
+/// spacing aside, Chinese compared in traditional characters) are in what it
+/// said. Questions under ten letters are left alone.
+pub fn question_read_out(said: &str, question: &str) -> bool {
+    let norm = |s: &str| -> Vec<char> {
+        crate::zh_tw::to_tw_whole_in(Lang::ZhTw, s).chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    };
+    let (q, s) = (norm(question), norm(said));
+    if q.len() < 10 {
+        return false;
+    }
+    let mut heard: Vec<(char, char)> = s.windows(2).map(|w| (w[0], w[1])).collect();
+    let asked: Vec<(char, char)> = q.windows(2).map(|w| (w[0], w[1])).collect();
+    let mut common = 0usize;
+    for p in &asked {
+        if let Some(i) = heard.iter().position(|h| h == p) {
+            heard.swap_remove(i);
+            common += 1;
+        }
+    }
+    common * 10 >= asked.len() * 6
 }
 
 /// What the AI tells the other side once a question has reached the owner,
@@ -3358,6 +3393,13 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         Lang::Ext(_) => None,
     };
     let example_question = example.map_or(String::new(), |ex| EN_ERRANDS_EXAMPLE_IN_CALL.fill(&[("example", &ex)]));
+    // Named when the call is in another language: with the matter and the
+    // owner's name in theirs, questions came out in it (Japanese, Russian calls).
+    let not_owner_language = if s.lang == s.owner_lang || (s.lang.is_zh() && s.owner_lang.is_zh()) {
+        String::new()
+    } else {
+        EN_ERRANDS_NOT_OWNER_LANGUAGE.fill(&[("owner_language", &owner_language), ("owner", &owner)])
+    };
     // A read-back is a question with the time said in full: a real call took
     // a fast 「四點半可以」 (transcribed 「字點看可以」) for four o'clock and
     // closed with 「好的，四點可以過去拿，謝謝您！」 — no question, no check.
@@ -3467,6 +3509,7 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         ("asking_short", &asking_short),
         ("owner_language", &owner_language),
         ("example_question", &example_question),
+        ("not_owner_language", &not_owner_language),
         ("readback", &readback),
         ("voicemail", &voicemail),
         ("language", &language),
@@ -8053,17 +8096,101 @@ mod tests {
                 local: "",
             })
         };
+        // With the call in another language than the owner's, that one is named
+        // as the one not to write in (a Japanese and a Russian call wrote the
+        // question in the owner's Chinese, the language of the matter).
+        let not_theirs = format!(", not in {}, even where 王小明's own words above are in it; ", locale::phrases(Lang::ZhTw).name_en);
         let ja = script(Lang::Ja);
-        let line = format!("Write the question and the choices in the language you are speaking with them (for example \"{}\"); ", JA_ERRANDS_EXAMPLE_QUESTION.get());
+        let line = format!("Write the question and the choices in the language you are speaking with them (for example \"{}\"){not_theirs}", JA_ERRANDS_EXAMPLE_QUESTION.get());
         assert!(ja.contains(&line) && ja.contains("gets them translated."), "{ja}");
         assert!(!ja.contains(&*ZH_ERRANDS_EXAMPLE_QUESTION.get()) && !ja.contains("{example"), "{ja}");
-        for code in ["ru", "ar", "th"] {
+        for lang in [Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt, Lang::En] {
+            assert!(script(lang).contains(&not_theirs), "{lang:?}");
+        }
+        for code in ["ru", "ar", "th", "el", "hi"] {
             let p = script(Lang::Ext(crate::locale::Ext::from_code(code).unwrap()));
-            assert!(p.contains("Write the question and the choices in the language you are speaking with them; ") && p.contains("gets them translated."), "{code}: {p}");
+            assert!(p.contains(&format!("Write the question and the choices in the language you are speaking with them{not_theirs}")) && p.contains("gets them translated."), "{code}: {p}");
             assert!(!p.contains(&*EN_ERRANDS_EXAMPLE_QUESTION.get()) && !p.contains("{example"), "{code}");
         }
+        // Same language as the owner's (Chinese either way): nothing to name.
+        for lang in [Lang::ZhTw, Lang::ZhCn] {
+            let p = script(lang);
+            assert!(p.contains("Write the question and the choices in the language you are speaking with them (for example \"") && !p.contains(", not in "), "{lang:?}: {p}");
+        }
         let decl = tool_declarations(true, false).to_string();
-        assert!(decl.contains("in the language you are speaking on the call") && !decl.contains("owner's language"), "{decl}");
+        assert!(decl.contains("in the language you are speaking on the call, even when the matter and the owner's name are written in another") && !decl.contains("owner's language"), "{decl}");
+    }
+
+    /// The owner chooses among what the other side offered: each of their
+    /// choices goes to ask_owner as an option of its own, none left out, merged
+    /// or made into yes / no (a Japanese call sent only "book 7:30" and
+    /// "cancel" for three offers).
+    #[test]
+    fn every_choice_they_offered_goes_to_the_owner() {
+        for lang in [Lang::ZhTw, Lang::Ja, Lang::Es, Lang::Ext(crate::locale::Ext::from_code("ru").unwrap())] {
+            let s = errand_prompt(&Script { owner: "王小明", lang, owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "0312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" });
+            assert!(s.contains("Then call ask_owner with the question and each choice they gave as its own option (none left out or merged)"), "{lang:?}: {s}");
+        }
+        let decl = tool_declarations(true, false);
+        let options = decl[0]["functionDeclarations"][0]["parameters"]["properties"]["options"]["description"].as_str().unwrap();
+        assert!(options.contains("one for each of them as they offered it (up to four): none left out, merged or turned into yes or no"), "{options}");
+        assert!(options.contains("in the language you are speaking on the call"), "{options}");
+        // Once it has gone out, the one sentence that it is asking is all: not the question, its choices or their offer.
+        let s = errand_prompt(&Script { owner: "王小明", lang: Lang::Ja, owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "0312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" });
+        assert!(s.contains("that sentence is all you say then: not the question or its choices (they are for 王小明), nor what they just offered back to them. Then wait quietly"), "{s}");
+        let decl = tool_declarations(true, false).to_string();
+        assert!(decl.contains("nor what the other side offered back to them: that one sentence only"), "{decl}");
+    }
+
+    /// A turn that read out the question written for the owner is told from
+    /// one that only says it is asking, in any script: spacing, punctuation,
+    /// case and simplified characters (as speech-to-text writes them) aside.
+    #[test]
+    fn a_question_read_out_on_the_call_is_told() {
+        let zh = "店家表示七點大廳已滿，目前有七點半大廳四人桌、七點包廂含低消，或是吧檯座位可以選擇。";
+        for (question, read, asking) in [
+            (
+                zh,
+                "店 家 表 示 。 七 点 大 厅 已 满 。 目 前 有 七 点 半 大 厅 四 人 桌 、 七 点 包 厢 含 低 消 , 或 是 吧 台 座 位 可 以 选 择 。 我 问 一 下 他 。 请 稍 等 一 下 。",
+                "我问一下他，请稍等一下。",
+            ),
+            (
+                "7時はホール席が満席です。7時半のホール席、7時の個室、または7時のカウンター席のどれになさいますか？",
+                "7時はホール席が満席です。7時半のホール席、7時の個室、または7時のカウンター席のどれになさいますか。少々お待ちください。",
+                "王先生に聞いてみますので、少々お待ちください。",
+            ),
+            (
+                "7시는 홀이 만석입니다. 7시 반 홀 4인석, 7시 룸, 바 좌석 중 어느 것으로 할까요?",
+                "7시는 홀이 만석입니다. 7시 반 홀 4인석, 7시 룸, 바 좌석 중 어느 것으로 할까요? 여쭤볼게요.",
+                "왕 선생님께 여쭤볼게요. 잠시만요.",
+            ),
+            (
+                "¿Prefiere la mesa en el salón a las 7:30, el reservado con consumo mínimo a las 7, o la barra?",
+                "Prefiere la mesa en el salón a las 7:30, el reservado con consumo mínimo a las 7 o la barra. Se lo pregunto.",
+                "Se lo pregunto al Sr. Wang, un momento por favor.",
+            ),
+            (
+                "Столик в зале на 19:30, кабинет с минимальным заказом на 19:00 или барная стойка?",
+                "Столик в зале на 19:30, кабинет с минимальным заказом на 19:00 или барная стойка. Я уточню у господина Вана.",
+                "Я спрошу у господина Вана, одну минуту.",
+            ),
+            (
+                "طاولة في الصالة الساعة 7:30، أو غرفة خاصة بحد أدنى الساعة 7، أو البار؟",
+                "طاولة في الصالة الساعة 7:30، أو غرفة خاصة بحد أدنى الساعة 7، أو البار. سأسأل السيد وانغ.",
+                "سأسأل السيد وانغ، لحظة من فضلك.",
+            ),
+            (
+                "โต๊ะในห้องโถงตอนหนึ่งทุ่มครึ่ง ห้องส่วนตัวตอนหนึ่งทุ่ม หรือที่บาร์",
+                "โต๊ะในห้องโถงตอนหนึ่งทุ่มครึ่ง ห้องส่วนตัวตอนหนึ่งทุ่ม หรือที่บาร์ ขอถามคุณหวังก่อนนะคะ",
+                "ขอถามคุณหวังก่อนนะคะ รอสักครู่ค่ะ",
+            ),
+        ] {
+            assert!(question_read_out(read, question), "{read}");
+            assert!(!question_read_out(asking, question), "{asking}");
+            assert!(!question_read_out("", question));
+        }
+        // A question too short to tell by its letters is left alone.
+        assert!(!question_read_out("7:30 ok?", "7:30 ok?"));
     }
 
     /// The owner is asked silently: the call to ask_owner comes first in its

@@ -11617,6 +11617,16 @@ pub async fn run_session(
                                             Err(e) => warn!("Errand ask-not-sent note send failed serial={serial}: {e:#}"),
                                         }
                                     }
+                                    // An errand turn heard on the line that read out the question
+                                    // written for the owner: logged only, its words are out by now.
+                                    if turn_began_at.is_some()
+                                        && errand
+                                            .as_ref()
+                                            .and_then(|e| e.open_question())
+                                            .is_some_and(|q| crate::errands::question_read_out(&turn_out_text, &q))
+                                    {
+                                        info!("errand_question_read_out turn={turns_done} serial={serial}");
+                                    }
                                     turn_out_text.clear();
                                     turn_base_bytes = delivered_bytes.load(Ordering::Relaxed);
                                     out_leak_turn = false;
