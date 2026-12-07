@@ -76,6 +76,7 @@ crate::prompt_book::prompt_texts! {
     EN_ERRANDS_ANSWER_LEAVING = "en/errands_answer_leaving";
     EN_ERRANDS_ANSWER_UNREACHABLE = "en/errands_answer_unreachable";
     EN_ERRANDS_STILL_ASKING = "en/errands_still_asking";
+    EN_ERRANDS_ASK_NOT_SENT = "en/errands_ask_not_sent";
     EN_ERRANDS_LATE_ANSWER = "en/errands_late_answer";
     EN_ERRANDS_LATE_ANSWER_NOTE = "en/errands_late_answer_note";
     EN_ERRANDS_WRAP_UP = "en/errands_wrap_up";
@@ -1769,6 +1770,8 @@ struct Live {
     callee_spoke: bool,
     cause: Option<EndCause>,
     asks: u32,
+    /// What its script speaks when not its written language ([`ScriptLang::spoken`]).
+    spoken: Option<&'static str>,
 }
 
 fn ends_sentence(s: &str) -> bool {
@@ -2398,7 +2401,12 @@ impl ErrandStore {
     /// script); `record_id` is its call record. The hooks for its Live session.
     pub fn attach_call(self: &Arc<Self>, id: &str, record_id: &str) -> Arc<CallHooks> {
         let (tx, rx) = mpsc::unbounded_channel();
-        self.live().entry(id.to_string()).or_default().say = Some(tx);
+        let spoken = {
+            let mut all = self.live();
+            let l = all.entry(id.to_string()).or_default();
+            l.say = Some(tx);
+            l.spoken
+        };
         if !record_id.is_empty() {
             self.update(id, |e| e.record_id = record_id.to_string());
             self.persist_later();
@@ -2408,6 +2416,7 @@ impl ErrandStore {
             errand_id: id.to_string(),
             says: Mutex::new(Some(rx)),
             asked: std::sync::atomic::AtomicU32::new(0),
+            spoken,
         })
     }
 
@@ -2481,9 +2490,17 @@ pub struct CallHooks {
     says: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
     /// Questions asked on this call ([`ASKS_PER_CALL_MAX`]).
     asked: std::sync::atomic::AtomicU32,
+    /// What the call's script speaks when not its written language ([`ScriptLang::spoken`]).
+    spoken: Option<&'static str>,
 }
 
 impl CallHooks {
+    /// What the call's script speaks when it is not the language it is written
+    /// in (Cantonese, when the owner chose it); None otherwise.
+    pub fn spoken(&self) -> Option<&'static str> {
+        self.spoken
+    }
+
     /// What the owner types on the web console during the call (taken once).
     pub fn take_says(&self) -> Option<mpsc::UnboundedReceiver<String>> {
         self.says.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -2962,6 +2979,57 @@ pub fn still_asking_context() -> String {
     .to_string()
 }
 
+/// How many times a call reminds the model that it made the other side wait
+/// without asking the owner ([`ask_not_sent_context`]).
+pub const ASK_NOT_SENT_MAX: u32 = 2;
+
+/// How long before a turn's first audio an owner's answer may reach the model
+/// and still not have been heard in that turn: the model had begun it already
+/// (its first audio comes some way behind).
+pub const ANSWER_UNHEARD_BEFORE_TURN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A question to the owner was out while the AI spoke this turn: one still
+/// waited for (`waiting`), or one whose answer reached the model (`answer_in`)
+/// after the turn had begun (`turn_began`: its first audio), less
+/// [`ANSWER_UNHEARD_BEFORE_TURN`]. A turn begun well after the answer went in
+/// was spoken knowing it, and a turn without audio said nothing on the line.
+pub fn question_out_in_turn(
+    waiting: bool,
+    answer_in: Option<tokio::time::Instant>,
+    turn_began: Option<tokio::time::Instant>,
+) -> bool {
+    waiting
+        || matches!((answer_in, turn_began), (Some(a), Some(b)) if a + ANSWER_UNHEARD_BEFORE_TURN >= b)
+}
+
+/// The AI's turn just over asked the other side to wait (the words
+/// [`crate::end_call::asks_to_wait`] knows, in every language it has) while it
+/// called no function in that turn and no question to the owner was out
+/// ([`question_out_in_turn`]): it said it was asking, or made them wait,
+/// without asking — a model once settled the matter itself right after.
+/// `line_free`: the other side is not talking, the call is not closing and no
+/// reply is already asked for (as for the other notes of a turn's end).
+/// `sent`: the reminders so far.
+pub fn wait_without_asking(said: &str, question_out: bool, tool_in_turn: bool, line_free: bool, sent: u32) -> bool {
+    line_free && !question_out && !tool_in_turn && sent < ASK_NOT_SENT_MAX && crate::end_call::asks_to_wait(said)
+}
+
+/// The reminder after [`wait_without_asking`]: call ask_owner, silently, and
+/// settle nothing until its answer. Context only (`turnComplete` false, as
+/// [`still_asking_context`]): read with the other side's next words, before
+/// the AI answers them. A forced reply here was spoken first ("still
+/// checking, one moment") and called ask_owner only after.
+pub fn ask_not_sent_context() -> String {
+    let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
+    serde_json::json!({
+        "clientContent": {
+            "turns": [{ "role": "user", "parts": [{ "text": EN_ERRANDS_ASK_NOT_SENT.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]) }] }],
+            "turnComplete": false
+        }
+    })
+    .to_string()
+}
+
 /// The owner has been asked (`asked`: the `ask_owner` calls still without an
 /// answer) and the model no longer waits for one of them (its call was
 /// cancelled: it is not in `open`, the calls the model still waits on).
@@ -3204,8 +3272,8 @@ pub fn errand_prompt_with(s: &Script, redial: bool) -> String {
 }
 
 /// [`errand_prompt_with`]; `spoken`: the name of the language to speak when it
-/// is not `s.lang`'s own (Cantonese for a shop in Hong Kong or Macau, Chinese
-/// as `s.lang` writes it).
+/// is not `s.lang`'s own (Cantonese when the owner chose it, Chinese as
+/// `s.lang` writes it).
 fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
     let owner = crate::prompts::owner_label(s.lang, s.owner);
     let language = spoken.unwrap_or(locale::phrases(s.lang).name_en);
@@ -3217,8 +3285,20 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         EN_ERRANDS_WHO_OWNER.fill(&[("owner", &owner)])
     };
     // Examples in the languages they are used in: the model repeats an English
-    // example word for word.
+    // example word for word. A script that speaks another language than the
+    // one it is written in (`spoken`: Cantonese, written in Chinese) gets the
+    // directions of a language without examples: its examples would be
+    // Mandarin lines, and such calls slid into Mandarin.
+    let direct = spoken.is_some();
+    let check_direction = |assistant: bool| {
+        if assistant {
+            format!("say briefly in natural {language} (never in English) that you are asking {owner}")
+        } else {
+            format!("say briefly in natural {language} (never in English) to give you a second while you check")
+        }
+    };
     let check = match (s.lang, assistant) {
+        _ if direct => check_direction(assistant),
         (Lang::ZhTw, true) => ZH_ERRANDS_CHECK_ASSISTANT.get().to_string(),
         (Lang::ZhTw, false) => ZH_ERRANDS_CHECK_OWNER.get().to_string(),
         (Lang::ZhCn, true) => ZH_ERRANDS_CHECK_ASSISTANT_CN.get().to_string(),
@@ -3237,17 +3317,13 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         (Lang::Pt, false) => EN_ERRANDS_ERRAND_PROMPT_WITH_3.get().to_string(),
         (Lang::En, true) => EN_ERRANDS_CHECK_ASSISTANT.fill(&[("owner", &owner)]),
         (Lang::En, false) => EN_ERRANDS_CHECK_OWNER.get().to_string(),
-        (Lang::Ext(_), true) => format!(
-            "say briefly in natural {language} (never in English) that you are asking {owner}"
-        ),
-        (Lang::Ext(_), false) => format!(
-            "say briefly in natural {language} (never in English) to give you a second while you check"
-        ),
+        (Lang::Ext(_), assistant) => check_direction(assistant),
     };
     // The question to the owner is written in the language of the call (it is
     // translated for them): its example too, and none for a language without
     // one (an English one would be copied).
     let example = match s.lang {
+        _ if direct => None,
         Lang::ZhTw => Some(ZH_ERRANDS_EXAMPLE_QUESTION.get()),
         Lang::ZhCn => Some(ZH_ERRANDS_EXAMPLE_QUESTION_CN.get()),
         Lang::Ja => Some(JA_ERRANDS_EXAMPLE_QUESTION.get()),
@@ -3263,7 +3339,13 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
     // A read-back is a question with the time said in full: a real call took
     // a fast 「四點半可以」 (transcribed 「字點看可以」) for four o'clock and
     // closed with 「好的，四點可以過去拿，謝謝您！」 — no question, no check.
+    let readback_direction = || {
+        std::borrow::Cow::Owned(format!(
+            "Before wrapping up a booking or appointment, repeat the full day, time, and count back in natural {language} as a yes/no question (never in English) and wait for confirmation."
+        ))
+    };
     let readback: std::borrow::Cow<'static, str> = match s.lang {
+        _ if direct => readback_direction(),
         Lang::ZhTw => ZH_ERRANDS_READBACK.get(),
         Lang::ZhCn => ZH_ERRANDS_READBACK_CN.get(),
         Lang::Ja => JA_ERRANDS_READBACK.get(),
@@ -3273,12 +3355,18 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         Lang::De => DE_ERRANDS_ERRAND_PROMPT_WITH_2.get(),
         Lang::Pt => PT_ERRANDS_READBACK.get(),
         Lang::En => EN_ERRANDS_ERRAND_PROMPT_WITH_4.get(),
-        Lang::Ext(_) => std::borrow::Cow::Owned(format!(
-            "Before wrapping up a booking or appointment, repeat the full day, time, and count back in natural {language} as a yes/no question (never in English) and wait for confirmation."
-        )),
+        Lang::Ext(_) => readback_direction(),
     };
     // How the AI says who calls: always the owner, never a name from the matter.
+    let intro_direction = |assistant: bool| {
+        if assistant {
+            format!("Greet and introduce yourself naturally in {language} (never in English) as calling on behalf of {owner} — never invent another caller name from the task.")
+        } else {
+            format!("Greet and introduce yourself naturally in {language} (never in English) as {owner} — never invent another caller name from the task.")
+        }
+    };
     let intro = match (s.lang, assistant) {
+        _ if direct => intro_direction(assistant),
         (Lang::ZhTw | Lang::ZhCn, true) => ZH_ERRANDS_INTRO_ASSISTANT.fill(&[("owner", &owner)]),
         (Lang::ZhTw | Lang::ZhCn, false) => ZH_ERRANDS_INTRO_OWNER.fill(&[("owner", &owner)]),
         (Lang::Ja, true) => JA_ERRANDS_INTRO_ASSISTANT.fill(&[("owner", &owner)]),
@@ -3295,12 +3383,7 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         (Lang::Pt, false) => PT_ERRANDS_INTRO_OWNER.fill(&[("owner", &owner)]),
         (Lang::En, true) => EN_ERRANDS_INTRO_ASSISTANT.fill(&[("owner", &owner)]),
         (Lang::En, false) => EN_ERRANDS_INTRO_OWNER.fill(&[("owner", &owner)]),
-        (Lang::Ext(_), true) => format!(
-            "Greet and introduce yourself naturally in {language} (never in English) as calling on behalf of {owner} — never invent another caller name from the task."
-        ),
-        (Lang::Ext(_), false) => format!(
-            "Greet and introduce yourself naturally in {language} (never in English) as {owner} — never invent another caller name from the task."
-        ),
+        (Lang::Ext(_), assistant) => intro_direction(assistant),
     };
     let whose = if assistant { EN_ERRANDS_WHOSE_ASSISTANT.get() } else { EN_ERRANDS_WHOSE_OWNER.get() };
     let voicemail = if redial {
@@ -3371,6 +3454,8 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
 /// The script of `e`'s next call from a SIM of country `sim`.
 async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
     let speaks = script_lang(&e.number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages);
+    // For its call's session ([`CallHooks::spoken`]).
+    env.store.live().entry(e.id.clone()).or_default().spoken = speaks.spoken;
     let lang = speaks.lang;
     let note = if e.contact_id.is_empty() {
         String::new()
@@ -3410,14 +3495,15 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ScriptLang {
     lang: Lang,
-    /// Said instead of `lang`'s name: Cantonese for a number in Hong Kong or
-    /// Macau (written as `lang`, Chinese).
+    /// Said instead of `lang`'s name when the call speaks another language
+    /// than the one its script is written in (Cantonese, written in Chinese).
+    /// Never from the number alone: a shop in Hong Kong or Macau gets the
+    /// owner's language and is followed into Cantonese when it speaks it.
     spoken: Option<&'static str>,
 }
 
 /// What an errand to `number` speaks, by the country of the number (read the
 /// way SIM `sim` reads it; none: as the owner's country code `home_code` does):
-/// - Hong Kong and Macau: Cantonese.
 /// - a country of one of the nine settings languages: the call's opening
 ///   ([`crate::gemini_live::call_lang_plan_for`], with the owner's SIM
 ///   languages `sims`), Chinese never switching between its two;
@@ -3437,12 +3523,6 @@ fn script_lang(number: &str, sim: Option<&str>, setting: Lang, home_code: &str, 
     let Some(country) = crate::phone_region::normalize(number, sim.or(home)).map(|n| n.country) else {
         return as_setting;
     };
-    let chinese = if setting.is_zh() { setting } else { Lang::ZhTw };
-    match country {
-        "hk" => return ScriptLang { lang: chinese, spoken: Some("Cantonese (Hong Kong)") },
-        "mo" => return ScriptLang { lang: chinese, spoken: Some("Cantonese (Macau)") },
-        _ => {}
-    }
     let local = crate::prompts::local_hello(country)
         .and_then(|h| Lang::parse_any(&h.code))
         .filter(|l| !matches!(l, Lang::Ext(_)) || crate::locales_store::stage(*l) >= crate::locales_store::Stage::Call);
@@ -6897,6 +6977,24 @@ mod tests {
         assert_eq!(create(&rig.env(vec![busy]), &json!({"number": "abc", "task": "x"})).await.map(|e| e.id), Err("bad_number"));
     }
 
+    /// What the script speaks when it is not the language it is written in
+    /// reaches the call's session through its hooks. A number alone never
+    /// makes it Cantonese: a shop in Hong Kong or Macau is called in the
+    /// owner's language like any other (Chinese, Japanese, English, Thai).
+    #[tokio::test]
+    async fn a_number_alone_never_makes_the_call_speak_cantonese() {
+        let rig = Rig::new();
+        let mut busy = phone("pixel-errand-yue", &[(7, "tw")]);
+        busy.busy = true;
+        for number in ["+85221234560", "+85328123456", "0223456706", "+81312305550", "+13125550143", "+6621234567"] {
+            let body = json!({"number": number, "task": "訂明天晚上 7 點 4 位", "serial": "pixel-errand-yue", "sub_id": 7, "abroad_ok": true});
+            let e = create(&rig.env(vec![busy.clone()]), &body).await.unwrap();
+            let s = build_script(&rig.env(vec![busy.clone()]), &e, "tw").await;
+            assert!(!s.contains("- Speak Cantonese"), "{number} {s}");
+            assert_eq!(rig.store.attach_call(&e.id, "").spoken(), None, "{number}");
+        }
+    }
+
     /// The model asking the owner again: the same question (in other words,
     /// any script) right after their answer and before the other side spoke
     /// gets that answer, once; another question, or one after the other side
@@ -6965,17 +7063,14 @@ mod tests {
         for (number, sim) in [("+99912345678", "us"), ("+99912345678", "tw"), ("12", "us"), ("", "jp")] {
             assert_eq!(speaks(number, Some(sim)), ScriptLang { lang: Lang::ZhTw, spoken: None }, "{number} {sim}");
         }
-        // Hong Kong and Macau: Cantonese, in Chinese characters, whatever the SIM.
-        for (number, sim, spoken) in [
-            ("+85221234560", "hk", "Cantonese (Hong Kong)"),
-            ("21234560", "hk", "Cantonese (Hong Kong)"),
-            ("+85221234560", "tw", "Cantonese (Hong Kong)"),
-            ("+85328123456", "mo", "Cantonese (Macau)"),
-        ] {
-            assert_eq!(speaks(number, Some(sim)), ScriptLang { lang: Lang::ZhTw, spoken: Some(spoken) }, "{number} {sim}");
+        // Hong Kong and Macau: the owner's Chinese, whatever the SIM; never
+        // Cantonese from the number alone (the call follows a shop into it).
+        for (number, sim) in [("+85221234560", "hk"), ("21234560", "hk"), ("+85221234560", "tw"), ("+85328123456", "mo"), ("+85328123456", "tw")] {
+            assert_eq!(speaks(number, Some(sim)), ScriptLang { lang: Lang::ZhTw, spoken: None }, "{number} {sim}");
         }
-        assert_eq!(script_lang("+85221234560", Some("hk"), Lang::ZhCn, "86", &none).lang, Lang::ZhCn);
-        assert_eq!(script_lang("+85221234560", Some("us"), Lang::En, "1", &none), ScriptLang { lang: Lang::ZhTw, spoken: Some("Cantonese (Hong Kong)") });
+        assert_eq!(script_lang("+85221234560", Some("hk"), Lang::ZhCn, "86", &none), ScriptLang { lang: Lang::ZhCn, spoken: None });
+        assert_eq!(script_lang("+85221234560", Some("us"), Lang::En, "1", &none).spoken, None);
+        // A script that speaks Cantonese (when the owner chose it), written in Chinese.
         let hk = errand_prompt_in(
             &Script {
                 owner: "王小明",
@@ -6995,6 +7090,43 @@ mod tests {
             Some("Cantonese (Hong Kong)"),
         );
         assert!(hk.contains("- Speak Cantonese (Hong Kong).") && !hk.contains("Speak Traditional Chinese"), "{hk}");
+        // Its examples would be Mandarin lines: directions in Cantonese instead,
+        // as for a language without examples; a script in Chinese keeps them.
+        let tw = errand_prompt_in(
+            &Script {
+                owner: "王小明",
+                lang: Lang::ZhTw,
+                owner_lang: Lang::ZhTw,
+                identity: "assistant",
+                owner_admits_ai: false,
+                name: "Harbor Kitchen",
+                number: "0223450143",
+                task: "訂明天晚上 7 點 4 位",
+                note: "",
+                answers: &[],
+                earlier: None,
+                local: "",
+            },
+            false,
+            None,
+        );
+        let owner = crate::prompts::owner_label(Lang::ZhTw, "王小明");
+        let mandarin = [
+            ZH_ERRANDS_INTRO_ASSISTANT.fill(&[("owner", &owner)]),
+            ZH_ERRANDS_CHECK_ASSISTANT.get().to_string(),
+            ZH_ERRANDS_EXAMPLE_QUESTION.get().to_string(),
+            ZH_ERRANDS_READBACK.get().to_string(),
+        ];
+        for line in &mandarin {
+            assert!(tw.contains(line.as_str()) && !hk.contains(line.as_str()), "{line}");
+        }
+        for direction in [
+            "Greet and introduce yourself naturally in Cantonese (Hong Kong)",
+            "say briefly in natural Cantonese (Hong Kong) (never in English) that you are asking",
+            "back in natural Cantonese (Hong Kong) as a yes/no question",
+        ] {
+            assert!(hk.contains(direction) && !tw.contains(direction), "{direction}\n{hk}");
+        }
         // The script then says so, in the language's own name.
         let p = errand_prompt(&Script {
             owner: "王小明",
@@ -7095,9 +7227,8 @@ mod tests {
         assert!(!s.contains("not sure what 王小明 would want"), "{s}");
         assert!(tool_declarations(false).to_string().contains("even when one choice looks close; never pick for them"));
         // It says it is asking only once the question has gone out, never before.
-        assert!(s.contains("Call ask_owner before you say anything about asking; only once it answers that the question has reached 王小明"), "{s}");
+        assert!(s.contains("Only once it answers that the question has reached 王小明"), "{s}");
         assert!(!s.contains("call ask_owner right after it"), "{s}");
-        assert!(tool_declarations(false).to_string().contains("Call it before you say anything about asking"));
         // Notes in English never change the language of the call.
         assert!(s.contains("they never change the language you speak"), "{s}");
         // Switching language takes a whole sentence, and only to a language they spoke.
@@ -7958,6 +8089,144 @@ mod tests {
         }
         let decl = tool_declarations(true).to_string();
         assert!(decl.contains("in the language you are speaking on the call") && !decl.contains("owner's language"), "{decl}");
+    }
+
+    /// The owner is asked silently: the call to ask_owner comes first in its
+    /// turn with nothing said before it (a model that spoke first said it was
+    /// asking before the question had gone out), and afterwards the AI says it
+    /// is asking, never that it is checking or confirming. In every language
+    /// of the call and in the tool's own description; the examples of what to
+    /// say in the call's language keep to it too.
+    #[test]
+    fn the_owner_is_asked_silently_before_anything_is_said_about_it() {
+        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).unwrap());
+        let calls = [
+            (Lang::ZhTw, None),
+            (Lang::ZhTw, Some("Cantonese")),
+            (Lang::Ja, None),
+            (Lang::Ko, None),
+            (Lang::Es, None),
+            (Lang::Pt, None),
+            (Lang::En, None),
+            (ext("ru"), None),
+            (ext("ar"), None),
+            (ext("th"), None),
+        ];
+        // Words that would say the AI is looking something up, in the
+        // languages that have an example of what to say.
+        let lookup: &[(Lang, &[&str])] = &[
+            (Lang::ZhTw, &["確認", "查"]),
+            (Lang::Ja, &["確認", "調べ"]),
+            (Lang::Ko, &["확인"]),
+            (Lang::Es, &["verific", "comprob", "confirm"]),
+            (Lang::Pt, &["verific", "confirm", "checar"]),
+            (Lang::En, &["check", "confirm", "look"]),
+        ];
+        for (lang, spoken) in calls {
+            let s = errand_prompt_in(
+                &Script { owner: "王小明", lang, owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "0312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" },
+                false,
+                spoken,
+            );
+            let rule = s.lines().find(|l| l.contains("call ask_owner with the question")).unwrap_or_else(|| panic!("{s}"));
+            let silent = rule.find("silently").unwrap_or_else(|| panic!("{lang:?}: {rule}"));
+            let reached = rule.find("the question has reached").unwrap_or_else(|| panic!("{lang:?}: {rule}"));
+            assert!(silent < reached, "{lang:?}: the silent call comes before anything is said: {rule}");
+            let before = &rule[silent..reached];
+            for w in ["say nothing", "ask", "check", "confirm", "question"] {
+                assert!(before.contains(w), "{lang:?}: nothing said before the call ({w}): {before}");
+            }
+            let after = &rule[reached..];
+            assert!(after.contains("that you are asking 王小明"), "{lang:?}: {after}");
+            let never = after.find("never that you are").unwrap_or_else(|| panic!("{lang:?}: {after}"));
+            assert!(["checking", "confirming", "verifying", "looking something up"].iter().all(|w| after[never..].contains(w)), "{lang:?}: {after}");
+            // An offer outside the room that is asked back waits for their answer; the silent call comes after it.
+            let readback = s.lines().find(|l| l.contains("Read every key detail back")).unwrap();
+            let offer = &readback[readback.find("outside the room").unwrap_or_else(|| panic!("{lang:?}: {readback}"))..];
+            let wait = offer.find("wait for their answer").unwrap_or_else(|| panic!("{lang:?}: {offer}"));
+            assert!(offer[wait..].contains("ask_owner") && offer[wait..].contains("silently"), "{lang:?}: {offer}");
+            if let Some((_, words)) = lookup.iter().find(|(l, _)| *l == lang && spoken.is_none()) {
+                let example = after.split("(for example \"").nth(1).and_then(|x| x.split("\")").next()).unwrap_or_else(|| panic!("{lang:?}: {after}"));
+                let low = example.to_lowercase();
+                assert!(!words.iter().any(|w| low.contains(w)), "{lang:?}: the example says it is asking, not checking: {example}");
+            }
+        }
+        let decl = tool_declarations(true).to_string();
+        let silent = decl.find("silently").unwrap_or_else(|| panic!("{decl}"));
+        let sent = decl.find("{\\\"sent\\\": true}").unwrap_or_else(|| panic!("{decl}"));
+        assert!(silent < sent && decl[silent..sent].contains("say nothing"), "{decl}");
+        assert!(decl[sent..].contains("never that you are checking or confirming"), "{decl}");
+    }
+
+    /// The AI made the other side wait without asking the owner (no question
+    /// out, no function called in that turn): reminded at once, at most twice a
+    /// call, in any language the wait words know; never while a question is
+    /// out, after a turn that called a function, or for words that make no one wait.
+    #[test]
+    fn waiting_without_a_question_out_is_caught_in_any_language() {
+        let waits = [
+            "王先生に聞いてみますので、少々お待ちください。",
+            "我問一下他，請稍等一下。",
+            "我问一下他，请稍等。",
+            "왕 선생님께 여쭤볼게요. 잠시만요.",
+            "Vou perguntar para o Sr. Wang. Um momento, por favor.",
+            "Se lo pregunto al Sr. Wang, un momento por favor.",
+            "Я уточню у господина Вана, одну минуту.",
+            "I'll ask Mr. Wang, one moment please.",
+            "Je demande à M. Wang, un instant s'il vous plaît.",
+            "Ich frage kurz bei Herrn Wang nach, einen Moment bitte.",
+            "سأسأل السيد وانغ، لحظة من فضلك.",
+            "ขอถามคุณหวังก่อนนะคะ รอสักครู่ค่ะ",
+        ];
+        for said in waits {
+            assert!(wait_without_asking(said, false, false, true, 0), "{said}");
+            assert!(!wait_without_asking(said, true, false, true, 0), "a question is out: {said}");
+            assert!(!wait_without_asking(said, false, true, true, 0), "a function was called in the turn: {said}");
+            assert!(!wait_without_asking(said, false, false, false, 0), "they are talking, the call is closing or a reply is asked for: {said}");
+            assert!(wait_without_asking(said, false, false, true, ASK_NOT_SENT_MAX - 1), "{said}");
+            assert!(!wait_without_asking(said, false, false, true, ASK_NOT_SENT_MAX), "at most {ASK_NOT_SENT_MAX} a call: {said}");
+        }
+        for said in [
+            "お待たせいたしました。7時半でお願いいたします。",
+            "明日の午後7時から4名で予約をお願いできますでしょうか。",
+            "내일 저녁 7시 반 홀 4인석으로 예약 부탁드려요.",
+            "Perfecto, nos quedamos con la mesa a las siete y media.",
+            "Здравствуйте, я звоню от имени господина Вана.",
+            "您好，我是王先生的助理，想訂明天晚上七點四位。",
+            "",
+        ] {
+            assert!(!wait_without_asking(said, false, false, true, 0), "{said}");
+        }
+        // Context only: it makes the AI say nothing of its own.
+        let note: Value = serde_json::from_str(&ask_not_sent_context()).unwrap();
+        let text = note["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap();
+        assert_eq!(note["clientContent"]["turnComplete"], json!(false), "{note}");
+        assert!(text.contains("ask_owner") && text.contains("silently") && text.contains("do not agree to, decide or confirm"), "{text}");
+        assert!(text.contains(&*CALL_LANGUAGE.get()), "{text}");
+    }
+
+    /// Whether a question was out while the AI spoke a turn goes by when the
+    /// owner's answer reached the model against the turn's first audio, not by
+    /// turn counts: an answer that came just before the last turn ended still
+    /// counts for a turn begun right after it (the model had begun it before it
+    /// heard), and one that came long before the turn does not.
+    #[test]
+    fn a_question_counts_as_out_until_its_answer_was_heard() {
+        use std::time::Duration;
+        let t0 = tokio::time::Instant::now();
+        let at = |ms: u64| Some(t0 + Duration::from_millis(ms));
+        assert!(question_out_in_turn(true, None, at(0)), "still waited for");
+        assert!(question_out_in_turn(true, at(0), None), "still waited for, no audio");
+        // The answer came while the turn was spoken, or just before it began.
+        assert!(question_out_in_turn(false, at(1_500), at(1_000)));
+        assert!(question_out_in_turn(false, at(1_000), at(1_000)));
+        assert!(question_out_in_turn(false, at(1_000), at(2_900)), "the turn began right after the answer went in");
+        // The answer went in well before the turn began: heard, so a wait in it is the AI's own.
+        assert!(!question_out_in_turn(false, at(1_000), at(1_000 + ANSWER_UNHEARD_BEFORE_TURN.as_millis() as u64 + 1)));
+        assert!(!question_out_in_turn(false, at(1_000), at(60_000)));
+        // No answer yet and nothing waited for; a turn without audio said nothing.
+        assert!(!question_out_in_turn(false, None, at(1_000)));
+        assert!(!question_out_in_turn(false, at(1_000), None));
     }
 
     /// Which questions are translated for the owner: those in another
