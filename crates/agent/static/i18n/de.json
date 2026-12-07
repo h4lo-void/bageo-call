@@ -91,6 +91,7 @@
     "d_live": "Der Anruf läuft noch. Zusammenfassung und Gespräch erscheinen nach dem Ende.",
     "d_nosummary": "Für diesen Anruf gibt es keine Zusammenfassung.",
     "d_src_fallback": "Der Zusammenfassungsdienst hat nicht geantwortet, deshalb ist das nur eine grobe Notiz.",
+    "d_src_quota": "Das Kontingent des Zusammenfassungsdienstes ist aufgebraucht. Die Zusammenfassung kommt automatisch, sobald es wieder da ist ({time}).",
     "d_src_nokey": "Es ist kein Zusammenfassungsdienst eingerichtet.",
     "d_cal": "Kalendervorschlag",
     "d_appt": "Termin",

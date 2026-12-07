@@ -91,6 +91,7 @@
     "d_live": "L'appel est toujours en cours. Le résumé et la conversation apparaîtront à la fin.",
     "d_nosummary": "Pas de résumé pour cet appel.",
     "d_src_fallback": "Le service de résumé n'a pas répondu : ceci n'est qu'une note sommaire.",
+    "d_src_quota": "Le service de résumé a épuisé son quota. Le résumé sera ajouté automatiquement à son retour ({time}).",
     "d_src_nokey": "Aucun service de résumé n'est configuré.",
     "d_cal": "Suggestion d'agenda",
     "d_appt": "Rendez-vous",

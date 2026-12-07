@@ -182,9 +182,14 @@ pub struct CallNotes {
     /// How the call ended (same hint the summary model gets).
     #[serde(default)]
     pub end_hint: String,
-    /// `model` (the summary service wrote it) | `fallback` | `no_key` | `ai_fail` | `none`.
+    /// `model` (the summary service wrote it) | `fallback` | `quota` (its
+    /// quota ran out: written again at `summary_retry_at`) | `no_key` |
+    /// `ai_fail` | `none`.
     #[serde(default)]
     pub source: String,
+    /// With `quota`: when the summary is tried again (RFC 3339, UTC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_retry_at: Option<String>,
     #[serde(default)]
     pub updated_at: String,
     /// A date the call fixed, as a calendar suggestion.

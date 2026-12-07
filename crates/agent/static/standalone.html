@@ -3538,6 +3538,7 @@ function renderDetail() {
     }
     const src = n && n.source;
     if (src === "fallback" || src === "no_key") sumNotes.append(h("p", { class: "note", text: t(src === "fallback" ? "d_src_fallback" : "d_src_nokey") }));
+    else if (src === "quota") sumNotes.append(h("p", { class: "note", text: t("d_src_quota", { time: fmtFull(n.summary_retry_at) }) }));
   } else if (isLive(c)) {
     sum.append(h("p", { class: "plain muted", text: t("d_live_phone") }));
   } else if (n === undefined || (n === null && endedRecently(c))) {

@@ -262,6 +262,23 @@ mod tests {
         assert!(no_meta.is_empty() && stale_meta.is_empty(), "console _meta.json: missing {no_meta:?} extra {stale_meta:?}");
     }
 
+    /// The note under a summary waiting for the quota: every language has its
+    /// own words with the time, and both pages show it.
+    #[test]
+    fn the_quota_note_is_in_every_language_and_on_both_pages() {
+        let en = parsed("en");
+        for code in codes() {
+            let s = parsed(code);
+            let v = s.get("d_src_quota").and_then(Value::as_str).unwrap_or_else(|| panic!("{code}: d_src_quota"));
+            assert_eq!(v.matches("{time}").count(), 1, "{code}: {v}");
+            assert!(code == "en" || Some(v) != en["d_src_quota"].as_str(), "{code}: left in English");
+            assert!(s.contains_key("d_src_fallback"), "{code}");
+        }
+        for page in [TEMPLATE, MOBILE_TEMPLATE] {
+            assert!(page.contains("src === \"quota\"") && page.contains("t(\"d_src_quota\", { time: fmtFull(n.summary_retry_at) })"));
+        }
+    }
+
     #[test]
     fn the_page_has_no_translations_of_its_own() {
         assert_eq!(TEMPLATE.matches(MARKER).count(), 1);

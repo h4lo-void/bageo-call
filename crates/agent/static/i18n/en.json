@@ -91,6 +91,7 @@
     "d_live": "The call is still going. The summary and the conversation appear after it ends.",
     "d_nosummary": "No summary for this call.",
     "d_src_fallback": "The summary service did not answer, so this is only a rough note.",
+    "d_src_quota": "The summary service ran out of quota. The summary will be added automatically once it is back ({time}).",
     "d_src_nokey": "No summary service is set up.",
     "d_cal": "Calendar suggestion",
     "d_appt": "Appointment",
