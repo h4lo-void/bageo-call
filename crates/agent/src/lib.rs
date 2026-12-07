@@ -39,6 +39,7 @@ mod backup_crypt;
 mod calendar;
 mod call_snap;
 mod callback;
+mod caller_tail;
 mod calls;
 mod calls_http;
 mod closing;
@@ -11244,7 +11245,35 @@ fn scam_at_end(
 /// Press-1 hangup: Gemini live STT (+ optional Whisper AI segment) → **summary** → notification.
 /// The notification body is the summary only (not raw fragment dump). Hangup already stopped Live.
 /// `snap`: the data the call read ([call_snap]); the summary keeps it to its end.
+/// The caller hung up right after speaking: their last words may still be on
+/// their way, and the Live session reads on a moment for them ([caller_tail]):
+/// the record waits for it (at most `caller_tail::RECORD_WAIT`), in the background.
 fn spawn_ai_talk_tg_summary(
+    state: &AppState,
+    record: &CallRecord,
+    live_transcript: Arc<std::sync::Mutex<String>>,
+    appointment_book: Option<Arc<appointments::CallAppointments>>,
+    snap: Arc<call_snap::CallSnap>,
+) {
+    if !caller_tail::pending(&live_transcript) {
+        ai_talk_tg_summary_now(state, record, live_transcript, appointment_book, snap);
+        return;
+    }
+    let state = state.clone();
+    let record = record.clone();
+    tokio::spawn(async move {
+        let waited = caller_tail::settled(&live_transcript, caller_tail::RECORD_WAIT).await;
+        info!(
+            "ai talk summary waited for the caller's last words serial={} call_id={} waited_ms={}",
+            record.serial,
+            record.id,
+            waited.as_millis()
+        );
+        ai_talk_tg_summary_now(&state, &record, live_transcript, appointment_book, snap);
+    });
+}
+
+fn ai_talk_tg_summary_now(
     state: &AppState,
     record: &CallRecord,
     live_transcript: Arc<std::sync::Mutex<String>>,
