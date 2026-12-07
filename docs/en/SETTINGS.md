@@ -45,7 +45,7 @@ The few things the AI needs before it can answer your phone.
 | Language of notifications and summaries | Same as the AI's language | The language you read your notifications and summaries in. The AI keeps speaking the *Language* above with callers. |
 | Languages for each SIM | none | Pick a main language and region for each SIM, plus up to two second languages with regions. |
 | AI calls: call as | Your assistant | Who the AI says it is on calls it makes for you: **Your assistant** or **You in person**. Each errand can pick its own. |
-| Live model | `gemini-4-live` | The Gemini Live model that talks on calls; you rarely need to change it. To go back to the older model, pick `gemini-3.8-live`; older models with "thinking" in the name (such as `gemini-3.8-live-extended-thinking`) answer more carefully and more slowly; see *Thinking level* under [Advanced](#advanced). |
+| Live model | `gemini-4-live` | The Gemini Live model that talks on calls; you rarely need to change it. `gemini-3.8-live` and `gemini-3.8-live-extended-thinking` are no longer offered: if either is saved or set, `gemini-4-live` is used instead. For another model you enter with "thinking" in its name, see *Thinking level* under [Advanced](#advanced). |
 
 Details for each:
 
