@@ -1,8 +1,8 @@
 # Bageo v2.5.3 (not released yet)
 
-- **The AI now talks on Gemini 4 Live in its fast mode.** Older settings switch over automatically; to go back, pick gemini-3.8-live in the settings.
-- **AI 改用 Gemini 4 Live 快速模式。** 舊設定自動換過去；要退回可在設定選 gemini-3.8-live。
-- **AI 改用 Gemini 4 Live 快速模式。** 旧设置自动换过去；要退回可在设置里选 gemini-3.8-live。
+- **The AI now talks on Gemini 4 Live in its fast mode, and Gemini 3.8 Live is no longer offered.** Settings that name a 3.8 model switch to 4 automatically. If the AI cannot start on a call, it tries 4 once more on the same call.
+- **AI 改用 Gemini 4 Live 快速模式，不再提供 Gemini 3.8 Live。** 設定裡是 3.8 的會自動換成 4。通話中 AI 連不上時，同一通電話會用 4 再試一次。
+- **AI 改用 Gemini 4 Live 快速模式，不再提供 Gemini 3.8 Live。** 设置里是 3.8 的会自动换成 4。通话中 AI 连不上时，同一通电话会用 4 再试一次。
 - **Texts are forwarded right away on more phones, and the console shows how each phone does it.** The SMS part of the phone module now finds where each brand and Android 10 to 16 hand over a text, and on Android 10 and 11 checks the phone's blocked numbers itself before the unlock. The System page lists each phone as "Right away (even when locked)", "Only after unlocking" or "Off", with the reason.
 - **更多手機能即時轉發簡訊，控制台也看得到每支手機怎麼轉。** 手機模組的簡訊功能會自己找出各廠牌、Android 10～16 收簡訊的地方；Android 10、11 解鎖前會自己查手機擋掉的號碼。「系統」頁每支手機會顯示「即時（鎖定也可）」「只在解鎖後」或「未啟用」，並寫出原因。
 - **更多手机能即时转发短信，控制台也看得到每部手机怎么转。** 手机模块的短信功能会自己找出各品牌、Android 10～16 收短信的地方；Android 10、11 解锁前会自己查手机拦截的号码。“系统”页每部手机会显示“即时（锁定也可以）”“只在解锁后”或“未启用”，并写出原因。

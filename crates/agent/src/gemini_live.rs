@@ -2334,9 +2334,12 @@ pub fn live_thinking_level(model: &str, level: &str) -> Option<&'static str> {
     })
 }
 
-/// While `gemini-3.8-live` is still served, a call that fails on `gemini-4-live`
-/// goes on with it ([`per_call_fallback_model`]).
-const LIVE38_FALLBACK_ON: bool = true;
+/// Whether `gemini-3.8-live` is still offered. Off: a call that fails on
+/// `gemini-4-live` tries it once more ([`per_call_fallback_model`]), and a 3.8
+/// model saved, sent to the settings or given in the environment runs on the
+/// default model (`settings_store`). On (the 3.8 days): that call goes on with
+/// `gemini-3.8-live`, and a 3.8 model set by hand is kept.
+pub const LIVE38_FALLBACK_ON: bool = false;
 
 /// The error says the model does not exist or is not served for Live (seen as
 /// a close before setup: "models/… is not found for API version v1beta, or is
@@ -2348,9 +2351,11 @@ pub fn model_gone(why: &str) -> bool {
 
 /// The model the same call tries again on after a failed session (None: the
 /// configured one, as before). Only that call: the setting is not changed.
+/// `gemini-4-live` without the 3.8 fallback names itself: the session opened
+/// when a pickup session failed goes on it too.
 pub fn per_call_fallback_model(configured: &str, why: &str) -> Option<&'static str> {
     match live_family(configured) {
-        LiveFamily::Live4 => LIVE38_FALLBACK_ON.then_some(LIVE38_MODEL),
+        LiveFamily::Live4 => Some(if LIVE38_FALLBACK_ON { LIVE38_MODEL } else { LIVE4_MODEL }),
         LiveFamily::Live38 => model_gone(why).then_some(LIVE4_MODEL),
         LiveFamily::Live38Thinking => Some(if model_gone(why) { LIVE4_MODEL } else { LIVE38_MODEL }),
         LiveFamily::Other => None,
@@ -17395,10 +17400,11 @@ mod tests {
 
     #[test]
     fn a_failed_call_goes_on_another_model_only_for_that_call() {
-        // 4 fails in any way: the call tries 3.8 (while it is served).
+        // 4 fails in any way: the call tries 3.8 while it is offered, else 4 once more.
+        let again = if LIVE38_FALLBACK_ON { LIVE38_MODEL } else { LIVE4_MODEL };
         for why in [GONE_4, QUOTA, BAD_KEY_1008, "gemini ws closed (none) before setup", "no_audio"] {
-            assert_eq!(per_call_fallback_model("gemini-4-live", why), Some(LIVE38_MODEL), "{why}");
-            assert_eq!(per_call_fallback_model("models/gemini-4-live", why), Some(LIVE38_MODEL), "{why}");
+            assert_eq!(per_call_fallback_model("gemini-4-live", why), Some(again), "{why}");
+            assert_eq!(per_call_fallback_model("models/gemini-4-live", why), Some(again), "{why}");
         }
         // 3.8 gone: 4; any other 3.8 failure: the same model again (as before).
         assert_eq!(per_call_fallback_model("gemini-3.8-live", GONE_38), Some(LIVE4_MODEL));

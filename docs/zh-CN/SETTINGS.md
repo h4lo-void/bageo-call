@@ -45,7 +45,7 @@ AI 要能替你接电话，先把这几项填好。
 | 通知和摘要的语言 | 与 AI 说话的语言相同 | 你收到的通知和摘要用这个语言，AI 跟来电者说话的语言不受影响。 |
 | 各 SIM 卡的语言 | 无 | 为每张 SIM 卡设置主要语言和地区，以及最多两个副语言和地区。 |
 | AI 代打默认身份 | 助理 | AI 替你打电话时默认用的身份：**助理**或**本人**。每次交办还可以另外选。 |
-| Live 模型 | `gemini-4-live` | 在电话上说话的 Gemini Live 模型，通常不用改。要切回旧版可选 `gemini-3.8-live`；名称里有“thinking”的旧模型（例如 `gemini-3.8-live-extended-thinking`）回答更谨慎、也更慢，见[高级](#高级)里的“思考程度”。 |
+| Live 模型 | `gemini-4-live` | 在电话上说话的 Gemini Live 模型，通常不用改。`gemini-3.8-live` 和 `gemini-3.8-live-extended-thinking` 已不再提供：保存过或改成这两个的，都会改用 `gemini-4-live`。自己填写名称里有“thinking”的其他模型，见[高级](#高级)里的“思考程度”。 |
 
 各项的细节：
 
