@@ -2495,7 +2495,7 @@ pub struct CallHooks {
 
 impl CallHooks {
     /// What the call's script speaks when it is not the language it is written
-    /// in (Cantonese, for a number in Hong Kong or Macau); None otherwise.
+    /// in (Cantonese, when the owner chose it); None otherwise.
     pub fn spoken(&self) -> Option<&'static str> {
         self.spoken
     }
@@ -3220,8 +3220,8 @@ pub fn errand_prompt_with(s: &Script, redial: bool) -> String {
 }
 
 /// [`errand_prompt_with`]; `spoken`: the name of the language to speak when it
-/// is not `s.lang`'s own (Cantonese for a shop in Hong Kong or Macau, Chinese
-/// as `s.lang` writes it).
+/// is not `s.lang`'s own (Cantonese when the owner chose it, Chinese as
+/// `s.lang` writes it).
 fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
     let owner = crate::prompts::owner_label(s.lang, s.owner);
     let language = spoken.unwrap_or(locale::phrases(s.lang).name_en);
@@ -3443,14 +3443,15 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ScriptLang {
     lang: Lang,
-    /// Said instead of `lang`'s name: Cantonese for a number in Hong Kong or
-    /// Macau (written as `lang`, Chinese).
+    /// Said instead of `lang`'s name when the call speaks another language
+    /// than the one its script is written in (Cantonese, written in Chinese).
+    /// Never from the number alone: a shop in Hong Kong or Macau gets the
+    /// owner's language and is followed into Cantonese when it speaks it.
     spoken: Option<&'static str>,
 }
 
 /// What an errand to `number` speaks, by the country of the number (read the
 /// way SIM `sim` reads it; none: as the owner's country code `home_code` does):
-/// - Hong Kong and Macau: Cantonese.
 /// - a country of one of the nine settings languages: the call's opening
 ///   ([`crate::gemini_live::call_lang_plan_for`], with the owner's SIM
 ///   languages `sims`), Chinese never switching between its two;
@@ -3470,12 +3471,6 @@ fn script_lang(number: &str, sim: Option<&str>, setting: Lang, home_code: &str, 
     let Some(country) = crate::phone_region::normalize(number, sim.or(home)).map(|n| n.country) else {
         return as_setting;
     };
-    let chinese = if setting.is_zh() { setting } else { Lang::ZhTw };
-    match country {
-        "hk" => return ScriptLang { lang: chinese, spoken: Some("Cantonese (Hong Kong)") },
-        "mo" => return ScriptLang { lang: chinese, spoken: Some("Cantonese (Macau)") },
-        _ => {}
-    }
     let local = crate::prompts::local_hello(country)
         .and_then(|h| Lang::parse_any(&h.code))
         .filter(|l| !matches!(l, Lang::Ext(_)) || crate::locales_store::stage(*l) >= crate::locales_store::Stage::Call);
@@ -6931,27 +6926,20 @@ mod tests {
     }
 
     /// What the script speaks when it is not the language it is written in
-    /// (Cantonese for Hong Kong and Macau) reaches the call's session through
-    /// its hooks, which then leaves out the note that answers Cantonese in
-    /// Mandarin; any other place, none (Chinese, Japanese, English, Thai).
+    /// reaches the call's session through its hooks. A number alone never
+    /// makes it Cantonese: a shop in Hong Kong or Macau is called in the
+    /// owner's language like any other (Chinese, Japanese, English, Thai).
     #[tokio::test]
-    async fn the_call_knows_its_script_speaks_cantonese() {
+    async fn a_number_alone_never_makes_the_call_speak_cantonese() {
         let rig = Rig::new();
         let mut busy = phone("pixel-errand-yue", &[(7, "tw")]);
         busy.busy = true;
-        for (number, want) in [
-            ("+85221234560", Some("Cantonese (Hong Kong)")),
-            ("+85328123456", Some("Cantonese (Macau)")),
-            ("0223456706", None),
-            ("+81312305550", None),
-            ("+13125550143", None),
-            ("+6621234567", None),
-        ] {
+        for number in ["+85221234560", "+85328123456", "0223456706", "+81312305550", "+13125550143", "+6621234567"] {
             let body = json!({"number": number, "task": "訂明天晚上 7 點 4 位", "serial": "pixel-errand-yue", "sub_id": 7, "abroad_ok": true});
             let e = create(&rig.env(vec![busy.clone()]), &body).await.unwrap();
             let s = build_script(&rig.env(vec![busy.clone()]), &e, "tw").await;
-            assert_eq!(s.contains("- Speak Cantonese ("), want.is_some(), "{number} {s}");
-            assert_eq!(rig.store.attach_call(&e.id, "").spoken(), want, "{number}");
+            assert!(!s.contains("- Speak Cantonese"), "{number} {s}");
+            assert_eq!(rig.store.attach_call(&e.id, "").spoken(), None, "{number}");
         }
     }
 
@@ -7023,17 +7011,14 @@ mod tests {
         for (number, sim) in [("+99912345678", "us"), ("+99912345678", "tw"), ("12", "us"), ("", "jp")] {
             assert_eq!(speaks(number, Some(sim)), ScriptLang { lang: Lang::ZhTw, spoken: None }, "{number} {sim}");
         }
-        // Hong Kong and Macau: Cantonese, in Chinese characters, whatever the SIM.
-        for (number, sim, spoken) in [
-            ("+85221234560", "hk", "Cantonese (Hong Kong)"),
-            ("21234560", "hk", "Cantonese (Hong Kong)"),
-            ("+85221234560", "tw", "Cantonese (Hong Kong)"),
-            ("+85328123456", "mo", "Cantonese (Macau)"),
-        ] {
-            assert_eq!(speaks(number, Some(sim)), ScriptLang { lang: Lang::ZhTw, spoken: Some(spoken) }, "{number} {sim}");
+        // Hong Kong and Macau: the owner's Chinese, whatever the SIM; never
+        // Cantonese from the number alone (the call follows a shop into it).
+        for (number, sim) in [("+85221234560", "hk"), ("21234560", "hk"), ("+85221234560", "tw"), ("+85328123456", "mo"), ("+85328123456", "tw")] {
+            assert_eq!(speaks(number, Some(sim)), ScriptLang { lang: Lang::ZhTw, spoken: None }, "{number} {sim}");
         }
-        assert_eq!(script_lang("+85221234560", Some("hk"), Lang::ZhCn, "86", &none).lang, Lang::ZhCn);
-        assert_eq!(script_lang("+85221234560", Some("us"), Lang::En, "1", &none), ScriptLang { lang: Lang::ZhTw, spoken: Some("Cantonese (Hong Kong)") });
+        assert_eq!(script_lang("+85221234560", Some("hk"), Lang::ZhCn, "86", &none), ScriptLang { lang: Lang::ZhCn, spoken: None });
+        assert_eq!(script_lang("+85221234560", Some("us"), Lang::En, "1", &none).spoken, None);
+        // A script that speaks Cantonese (when the owner chose it), written in Chinese.
         let hk = errand_prompt_in(
             &Script {
                 owner: "王小明",

@@ -178,9 +178,10 @@ pub fn resolve_with(sim: Option<&str>, home: Option<&str>, lang: Lang) -> Option
     }
 }
 
-/// Regions where callers may speak a Chinese dialect Gemini Live does not
-/// speak (Taiwanese / Hokkien, Hakka, Cantonese): the AI answers them in
-/// Mandarin ([crate::prompts::scope_to_region]).
+/// Regions where callers may speak a Chinese dialect (Taiwanese / Hokkien,
+/// Hakka, Cantonese): the AI answers Taiwanese and Hakka in Mandarin and
+/// follows a caller speaking whole sentences in Cantonese into it
+/// ([crate::prompts::scope_to_region]).
 pub fn chinese_dialects_heard(region: Region) -> bool {
     region.with(false, |d| d.chinese_dialects)
 }
@@ -300,9 +301,10 @@ pub fn delivery_key(region: Region, lang: Lang) -> Option<String> {
 /// of a call's prompt (`【你是誰】` / `[Who you are] `): tells the model where
 /// it is from and to use that place's speaking style and accent. Empty for the
 /// generic fallback region (`default`). Where callers may speak a Chinese
-/// dialect Gemini Live does not speak ([chinese_dialects_heard]), the Chinese
-/// sentence says in the same breath that the speaking is Mandarin: the local
-/// accent is wanted, the dialect is not, and the two must not pull apart.
+/// dialect ([chinese_dialects_heard]), the Chinese sentence says in the same
+/// breath that the speaking is Mandarin and no dialect is started on: the
+/// local accent is wanted, the dialect is not, and the two must not pull apart
+/// (a caller speaking Cantonese is still followed: [crate::prompts::dialect_note]).
 pub fn identity_line(region: Region, lang: Lang) -> String {
     if region.code() == "default" {
         return String::new();
@@ -335,7 +337,7 @@ fn identity_text(place: &str, multi: bool, dialects: bool, away: bool, lang: Lan
         let away = if away { ", not the wording of these instructions" } else { "" };
         return format!("You are from {place}; use the local speaking style and accent{away}. ");
     }
-    let mandarin = if dialects { "，講普通話、不講方言" } else { "" };
+    let mandarin = if dialects { "，講普通話、不主動講方言" } else { "" };
     let away = if away { "，說明的用字不是你的口音" } else { "" };
     let tw = if multi {
         format!("你是{place}當地人，請多用當地人說話方式跟腔調{mandarin}{away}。")

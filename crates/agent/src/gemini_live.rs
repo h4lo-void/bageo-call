@@ -3700,9 +3700,9 @@ fn call_system_prompt(
 /// off takes the note away. The calls the phone dials (an errand, a call-back)
 /// get the note on every call, as before. Unchanged when the note is there already.
 /// An errand whose script speaks a language other than the one it is written in
-/// (`spoken`: Cantonese in Hong Kong and Macau) keeps its script's language rule
-/// only: the note sends Cantonese to Mandarin and comes before every language
-/// rule above it: such calls were held in Mandarin at times.
+/// (`spoken`: Cantonese, when the owner chose it) keeps its script's language
+/// rule only: the note is about the opening language and Chinese dialects and
+/// comes before every language rule above it.
 fn session_prompt(prompt: &str, outbound: Outbound, spoken: Option<&str>) -> String {
     match outbound {
         Outbound::Incoming => prompt.to_string(),
@@ -15065,18 +15065,12 @@ mod tests {
         assert!(!session_prompt(&stall, Outbound::Incoming, None).contains("【對方講別的語言】"));
     }
 
-    /// An errand to Hong Kong or Macau speaks Cantonese: it keeps its script's
-    /// own language rule, without the note that answers Cantonese in Mandarin
-    /// over every language rule above it (in each language the note is written
-    /// in). Every other errand still gets the note.
+    /// An errand whose script speaks Cantonese (the owner chose it) keeps its
+    /// script's own language rule, without the note on the opening language
+    /// and Chinese dialects. Every other errand still gets the note.
     #[test]
-    fn an_errand_in_cantonese_gets_no_note_that_sends_it_to_mandarin() {
-        use crate::locale::Lang;
+    fn an_errand_in_cantonese_keeps_its_own_language_rule() {
         let script = "You are making a phone call for 王小明.\nFixed rules (they come before everything above):\n- Speak Cantonese (Hong Kong).";
-        for (lang, cantonese, mandarin) in [(Lang::ZhTw, "粵語", "普通話"), (Lang::ZhCn, "粤语", "普通话"), (Lang::En, "Cantonese", "Mandarin")] {
-            let note = crate::prompts::with_errand_language_note(script, lang);
-            assert!(note.starts_with(script) && note.contains(cantonese) && note.contains(mandarin), "{lang:?} {note}");
-        }
         for spoken in ["Cantonese (Hong Kong)", "Cantonese (Macau)"] {
             assert_eq!(session_prompt(script, Outbound::Errand, Some(spoken)), script);
         }
