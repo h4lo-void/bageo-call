@@ -3708,10 +3708,15 @@ fn call_system_prompt(
 /// setting `reply_in_caller_language` is on (`prompts::build`), so switching it
 /// off takes the note away. The calls the phone dials (an errand, a call-back)
 /// get the note on every call, as before. Unchanged when the note is there already.
-fn session_prompt(prompt: &str, outbound: Outbound) -> String {
+/// An errand whose script speaks a language other than the one it is written in
+/// (`spoken`: Cantonese, when the owner chose it) keeps its script's language
+/// rule only: the note is about the opening language and Chinese dialects and
+/// comes before every language rule above it.
+fn session_prompt(prompt: &str, outbound: Outbound, spoken: Option<&str>) -> String {
     match outbound {
         Outbound::Incoming => prompt.to_string(),
         Outbound::CallBack => crate::prompts::with_caller_language_note(prompt, crate::locale::current()),
+        Outbound::Errand if spoken.is_some() => prompt.to_string(),
         Outbound::Errand => crate::prompts::with_errand_language_note(prompt, crate::locale::current()),
     }
 }
@@ -7130,6 +7135,7 @@ pub async fn run_session(
     reply_metrics: Arc<crate::TrtcTalkMetrics>,
 ) -> Result<SessionEndReason> {
     let outbound = Outbound::of(callback, errand.is_some());
+    let errand_spoken = errand.as_ref().and_then(|h| h.spoken());
     let opening_lang = lang_plan.opening.filter(|_| persona);
     // The language the call's prompts are written in, and — a persona call that
     // came in — what they are scoped to: the SIM's region, decided before pickup
@@ -7155,7 +7161,7 @@ pub async fn run_session(
     let stall = stall.filter(|_| persona).map(|mut c| {
         // Stalling keeps the local rules and swaps the talk style for the
         // region's stalling snags.
-        let p = session_prompt(c.system_prompt.as_str(), outbound);
+        let p = session_prompt(c.system_prompt.as_str(), outbound, errand_spoken);
         c.system_prompt = match scope {
             Some(s) => crate::prompts::scope_to_region(&p, prompt_lang, crate::prompts::Scope { stall: true, style: None, ..s }),
             None => p,
@@ -7229,8 +7235,8 @@ pub async fn run_session(
     // region's identity line goes in front.
     let legacy_region = lang_plan.region.filter(|_| !persona && outbound == Outbound::Incoming);
     let base_prompt = match scope {
-        Some(_) => scoped(&session_prompt(system_prompt, outbound)),
-        None => crate::prompts::scope_plain(&session_prompt(system_prompt, outbound), prompt_lang, legacy_region),
+        Some(_) => scoped(&session_prompt(system_prompt, outbound, errand_spoken)),
+        None => crate::prompts::scope_plain(&session_prompt(system_prompt, outbound, errand_spoken), prompt_lang, legacy_region),
     };
     // An answered persona call: the AI may end it itself (end_call) and is told
     // how to pick up and close; never an errand or a call-back.
@@ -15110,16 +15116,16 @@ mod tests {
         let p = persona_system_prompt("", false, "", StallPrompt::Off);
         let s = crate::prompts::with_caller_language_note(&p, crate::locale::Lang::ZhTw);
         assert!(s.contains("【對方講別的語言】") && s.contains("問你能不能講某種語言"), "{s}");
-        assert_eq!(session_prompt(&s, Outbound::Incoming), s, "once");
+        assert_eq!(session_prompt(&s, Outbound::Incoming, None), s, "once");
         // The calls the phone dials still get it on every call.
-        assert_eq!(session_prompt(&p, Outbound::Errand), s);
-        assert_eq!(session_prompt(&s, Outbound::CallBack), s, "once");
+        assert_eq!(session_prompt(&p, Outbound::Errand, None), s);
+        assert_eq!(session_prompt(&s, Outbound::CallBack, None), s, "once");
         let base = default_persona_prompt();
         assert!(!base.contains("不要講英文") && base.contains("就直接改用他的語言"));
         assert!(base.contains(&*PERSONA_LANGUAGE_LINE.get()));
         assert!(legacy_persona_prompt().contains(&*PERSONA_LANGUAGE_LINE_LEGACY.get()));
         // A custom prompt keeps its words; the note goes before the fixed guard.
-        let c = session_prompt(&persona_system_prompt("你是我，只講中文。", false, "", StallPrompt::Off), Outbound::Errand);
+        let c = session_prompt(&persona_system_prompt("你是我，只講中文。", false, "", StallPrompt::Off), Outbound::Errand, None);
         assert!(c.starts_with("你是我，只講中文。") && c.contains("【對方講別的語言】"));
         assert!(c.ends_with(&persona_guard(StallPrompt::Off)));
         // Asked for personal details or a code: none given, none made up.
@@ -15133,11 +15139,28 @@ mod tests {
         // does not add one (it did on every call, so the switch could not be turned off).
         let off = persona_system_prompt("", false, "", StallPrompt::Off);
         assert!(!off.contains("【對方講別的語言】"));
-        assert_eq!(session_prompt(&off, Outbound::Incoming), off);
+        assert_eq!(session_prompt(&off, Outbound::Incoming, None), off);
         let custom = persona_system_prompt("你是我，只講中文。", false, "", StallPrompt::Off);
-        assert!(!session_prompt(&custom, Outbound::Incoming).contains("【對方講別的語言】"));
+        assert!(!session_prompt(&custom, Outbound::Incoming, None).contains("【對方講別的語言】"));
         let stall = persona_system_prompt("", false, "", StallPrompt::Full);
-        assert!(!session_prompt(&stall, Outbound::Incoming).contains("【對方講別的語言】"));
+        assert!(!session_prompt(&stall, Outbound::Incoming, None).contains("【對方講別的語言】"));
+    }
+
+    /// An errand whose script speaks Cantonese (the owner chose it) keeps its
+    /// script's own language rule, without the note on the opening language
+    /// and Chinese dialects. Every other errand still gets the note.
+    #[test]
+    fn an_errand_in_cantonese_keeps_its_own_language_rule() {
+        let script = "You are making a phone call for 王小明.\nFixed rules (they come before everything above):\n- Speak Cantonese (Hong Kong).";
+        for spoken in ["Cantonese (Hong Kong)", "Cantonese (Macau)"] {
+            assert_eq!(session_prompt(script, Outbound::Errand, Some(spoken)), script);
+        }
+        let other = session_prompt(script, Outbound::Errand, None);
+        assert_eq!(other, crate::prompts::with_errand_language_note(script, crate::locale::current()));
+        assert!(other.len() > script.len(), "{other}");
+        // A call-back and a call that came in are as before.
+        assert_eq!(session_prompt(script, Outbound::CallBack, Some("Cantonese (Hong Kong)")), session_prompt(script, Outbound::CallBack, None));
+        assert_eq!(session_prompt(script, Outbound::Incoming, Some("Cantonese (Macau)")), script);
     }
 
     #[test]
