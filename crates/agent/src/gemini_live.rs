@@ -8553,8 +8553,8 @@ pub async fn run_session(
                     // Hung up while the new socket was opening: the old one is still
                     // up, so leave by the common end and read the caller's last words.
                     info!("Gemini Live rotate aborted (hangup) serial={serial}");
+                    // Settled once, at the common end.
                     note_reply_cut(&mut heard_turn, &play_head, phone_sr, true);
-                    settle_reply_cut(&mut heard_turn, &transcript_out, serial, "call_end");
                     end_reason = resolve_cancel(goodbye_pending);
                     break;
                 }
