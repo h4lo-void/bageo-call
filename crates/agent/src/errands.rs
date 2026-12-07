@@ -110,6 +110,19 @@ crate::prompt_book::prompt_texts! {
     /// as the owner, it cannot decide just now.
     EN_ERRANDS_UNREACHED_ASSISTANT = "en/errands_unreached_assistant";
     EN_ERRANDS_UNREACHED_OWNER = "en/errands_unreached_owner";
+    /// What comes after the call, said to the other side: as the assistant,
+    /// what the owner will do; as the owner, what it will do itself ([by_identity]).
+    EN_ERRANDS_GET_BACK_ASSISTANT = "en/errands_get_back_assistant";
+    EN_ERRANDS_GET_BACK_OWNER = "en/errands_get_back_owner";
+    EN_ERRANDS_CONFIRM_BACK_ASSISTANT = "en/errands_confirm_back_assistant";
+    EN_ERRANDS_CONFIRM_BACK_OWNER = "en/errands_confirm_back_owner";
+    EN_ERRANDS_CONFIRM_CALL_BACK_ASSISTANT = "en/errands_confirm_call_back_assistant";
+    EN_ERRANDS_CONFIRM_CALL_BACK_OWNER = "en/errands_confirm_call_back_owner";
+    EN_ERRANDS_ASK_FIRST_ASSISTANT = "en/errands_ask_first_assistant";
+    EN_ERRANDS_ASK_FIRST_OWNER = "en/errands_ask_first_owner";
+    /// A call in another language than English: the question to the owner is
+    /// not written in English either, though the instructions are.
+    EN_ERRANDS_NOT_ENGLISH = "en/errands_not_english";
     /// The owner's name is in letters the call's language does not read
     /// ([crate::prompts::name_in_other_letters]): how to say it.
     EN_ERRANDS_SAY_NAME = "en/errands_say_name";
@@ -2817,7 +2830,7 @@ impl CallHooks {
             None if leaving => json!({
                 "answer": Value::Null,
                 "owner_available": false,
-                "instruction": EN_ERRANDS_ANSWER_LEAVING.fill(&[("owner", &owner), ("asked", &asked), ("call_language", &CALL_LANGUAGE)]),
+                "instruction": leaving_instruction(self.as_owner(), &owner, &asked),
             }),
             None => json!({
                 "answer": Value::Null,
@@ -2884,7 +2897,33 @@ fn unreachable_instruction(as_owner: bool, owner: &str, asked: &str) -> String {
     } else {
         EN_ERRANDS_UNREACHED_ASSISTANT.fill(&[("owner", &owner)])
     };
-    EN_ERRANDS_ANSWER_UNREACHABLE.fill(&[("owner", &owner), ("asked", &asked), ("unreached", &unreached), ("call_language", &CALL_LANGUAGE)])
+    let call_back = by_identity(as_owner, owner, &EN_ERRANDS_CONFIRM_CALL_BACK_ASSISTANT, &EN_ERRANDS_CONFIRM_CALL_BACK_OWNER);
+    EN_ERRANDS_ANSWER_UNREACHABLE.fill(&[
+        ("owner", &owner),
+        ("asked", &asked),
+        ("unreached", &unreached),
+        ("confirm_call_back", &call_back),
+        ("call_language", &CALL_LANGUAGE),
+    ])
+}
+
+/// The answer's instruction when the other side is ending the call before the
+/// owner has answered about `asked`.
+fn leaving_instruction(as_owner: bool, owner: &str, asked: &str) -> String {
+    let back = by_identity(as_owner, owner, &EN_ERRANDS_CONFIRM_BACK_ASSISTANT, &EN_ERRANDS_CONFIRM_BACK_OWNER);
+    EN_ERRANDS_ANSWER_LEAVING.fill(&[("owner", &owner), ("asked", &asked), ("confirm_back", &back), ("call_language", &CALL_LANGUAGE)])
+}
+
+/// What the AI tells the other side about what comes after the call: as the
+/// assistant what `owner` will do (`assistant`), as the owner (`as_owner`) what
+/// it will do itself (`mine`), never naming itself or saying it will ask or
+/// confirm with anyone.
+fn by_identity(as_owner: bool, owner: &str, assistant: &crate::prompt_book::Text, mine: &crate::prompt_book::Text) -> String {
+    if as_owner {
+        mine.get().to_string()
+    } else {
+        assistant.fill(&[("owner", &owner)])
+    }
 }
 
 /// A question [`CallHooks::ask_send`] sent, its answer still to come
@@ -3034,9 +3073,11 @@ pub fn kick_client_content() -> String {
 pub fn still_asking_context(as_owner: bool) -> String {
     let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
     let (asking, _) = asking_lines(as_owner, &owner);
+    let get_back = by_identity(as_owner, &owner, &EN_ERRANDS_GET_BACK_ASSISTANT, &EN_ERRANDS_GET_BACK_OWNER);
+    let text = EN_ERRANDS_STILL_ASKING.fill(&[("owner", &owner), ("asking", &asking), ("get_back", &get_back), ("call_language", &CALL_LANGUAGE)]);
     serde_json::json!({
         "clientContent": {
-            "turns": [{ "role": "user", "parts": [{ "text": EN_ERRANDS_STILL_ASKING.fill(&[("owner", &owner), ("asking", &asking), ("call_language", &CALL_LANGUAGE)]) }] }],
+            "turns": [{ "role": "user", "parts": [{ "text": text }] }],
             "turnComplete": false
         }
     })
@@ -3395,11 +3436,12 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
     let example_question = example.map_or(String::new(), |ex| EN_ERRANDS_EXAMPLE_IN_CALL.fill(&[("example", &ex)]));
     // Named when the call is in another language: with the matter and the
     // owner's name in theirs, questions came out in it (Japanese, Russian calls).
-    let not_owner_language = if s.lang == s.owner_lang || (s.lang.is_zh() && s.owner_lang.is_zh()) {
-        String::new()
-    } else {
-        EN_ERRANDS_NOT_OWNER_LANGUAGE.fill(&[("owner_language", &owner_language), ("owner", &owner)])
-    };
+    // Not English either on a call in another language: with the instructions
+    // in English and no example, a Greek call wrote it in English.
+    let mut not_owner_language = if s.lang == Lang::En { String::new() } else { EN_ERRANDS_NOT_ENGLISH.get().to_string() };
+    if !(s.lang == s.owner_lang || s.owner_lang == Lang::En || (s.lang.is_zh() && s.owner_lang.is_zh())) {
+        not_owner_language.push_str(&EN_ERRANDS_NOT_OWNER_LANGUAGE.fill(&[("owner_language", &owner_language), ("owner", &owner)]));
+    }
     // A read-back is a question with the time said in full: a real call took
     // a fast 「四點半可以」 (transcribed 「字點看可以」) for four o'clock and
     // closed with 「好的，四點可以過去拿，謝謝您！」 — no question, no check.
@@ -3449,10 +3491,12 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
     } else {
         String::new()
     };
+    let get_back = by_identity(!assistant, &owner, &EN_ERRANDS_GET_BACK_ASSISTANT, &EN_ERRANDS_GET_BACK_OWNER);
+    let ask_first = by_identity(!assistant, &owner, &EN_ERRANDS_ASK_FIRST_ASSISTANT, &EN_ERRANDS_ASK_FIRST_OWNER);
     let voicemail = if redial {
         EN_ERRANDS_ERRAND_PROMPT_WITH_5.get().to_string()
     } else {
-        EN_ERRANDS_VOICEMAIL_MESSAGE.fill(&[("owner", &owner)])
+        EN_ERRANDS_VOICEMAIL_MESSAGE.fill(&[("owner", &owner), ("get_back", &get_back)])
     };
     let block = crate::preflight::prompt_block(s.task, s.answers, s.lang);
     let local = if s.local.trim().is_empty() { String::new() } else { format!("\n{}", s.local.trim()) };
@@ -3507,6 +3551,8 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         ("check", &check),
         ("asking", &asking),
         ("asking_short", &asking_short),
+        ("get_back", &get_back),
+        ("ask_first", &ask_first),
         ("owner_language", &owner_language),
         ("example_question", &example_question),
         ("not_owner_language", &not_owner_language),
@@ -8100,25 +8146,35 @@ mod tests {
         // as the one not to write in (a Japanese and a Russian call wrote the
         // question in the owner's Chinese, the language of the matter).
         let not_theirs = format!(", not in {}, even where 王小明's own words above are in it; ", locale::phrases(Lang::ZhTw).name_en);
+        // Not English either on a call in another language (a Greek call wrote it in English).
+        let not_english = EN_ERRANDS_NOT_ENGLISH.get().to_string();
+        assert_eq!(not_english, ", not in English, even though these instructions are");
         let ja = script(Lang::Ja);
-        let line = format!("Write the question and the choices in the language you are speaking with them (for example \"{}\"){not_theirs}", JA_ERRANDS_EXAMPLE_QUESTION.get());
+        let line = format!("Write the question and the choices in the language you are speaking with them (for example \"{}\"){not_english}{not_theirs}", JA_ERRANDS_EXAMPLE_QUESTION.get());
         assert!(ja.contains(&line) && ja.contains("gets them translated."), "{ja}");
         assert!(!ja.contains(&*ZH_ERRANDS_EXAMPLE_QUESTION.get()) && !ja.contains("{example"), "{ja}");
-        for lang in [Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt, Lang::En] {
-            assert!(script(lang).contains(&not_theirs), "{lang:?}");
+        for lang in [Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+            assert!(script(lang).contains(&format!("{not_english}{not_theirs}")), "{lang:?}");
         }
+        let en = script(Lang::En);
+        assert!(en.contains(&format!("\"){not_theirs}")) && !en.contains(&not_english), "{en}");
         for code in ["ru", "ar", "th", "el", "hi"] {
             let p = script(Lang::Ext(crate::locale::Ext::from_code(code).unwrap()));
-            assert!(p.contains(&format!("Write the question and the choices in the language you are speaking with them{not_theirs}")) && p.contains("gets them translated."), "{code}: {p}");
+            assert!(p.contains(&format!("Write the question and the choices in the language you are speaking with them{not_english}{not_theirs}")) && p.contains("gets them translated."), "{code}: {p}");
             assert!(!p.contains(&*EN_ERRANDS_EXAMPLE_QUESTION.get()) && !p.contains("{example"), "{code}");
         }
-        // Same language as the owner's (Chinese either way): nothing to name.
+        // Same language as the owner's (Chinese either way): only English is named.
         for lang in [Lang::ZhTw, Lang::ZhCn] {
             let p = script(lang);
-            assert!(p.contains("Write the question and the choices in the language you are speaking with them (for example \"") && !p.contains(", not in "), "{lang:?}: {p}");
+            assert!(p.contains("Write the question and the choices in the language you are speaking with them (for example \"") && p.contains(&format!("\"){not_english}; ")) && !p.contains(&not_theirs), "{lang:?}: {p}");
         }
+        // An English call for an English-reading owner names nothing; a Greek call for one names English only.
+        let for_en = |lang: Lang| errand_prompt(&Script { owner: "Sam", lang, owner_lang: Lang::En, identity: "assistant", owner_admits_ai: false, name: "", number: "+15550100", task: "Book a table", note: "", answers: &[], earlier: None, local: "" });
+        assert!(!for_en(Lang::En).contains(", not in "), "{}", for_en(Lang::En));
+        let el = for_en(Lang::Ext(crate::locale::Ext::from_code("el").unwrap()));
+        assert!(el.contains(&format!("with them{not_english}; ")) && !el.contains("even where Sam"), "{el}");
         let decl = tool_declarations(true, false).to_string();
-        assert!(decl.contains("in the language you are speaking on the call, even when the matter and the owner's name are written in another") && !decl.contains("owner's language"), "{decl}");
+        assert!(decl.contains("in the language you are speaking on the call, even when the matter and the owner's name are written in another, and even though these instructions are in English") && !decl.contains("owner's language"), "{decl}");
     }
 
     /// The owner chooses among what the other side offered: each of their
@@ -8135,6 +8191,13 @@ mod tests {
         let options = decl[0]["functionDeclarations"][0]["parameters"]["properties"]["options"]["description"].as_str().unwrap();
         assert!(options.contains("one for each of them as they offered it (up to four): none left out, merged or turned into yes or no"), "{options}");
         assert!(options.contains("in the language you are speaking on the call"), "{options}");
+        // 「個室かカウンター席」 came out as one choice.
+        assert!(options.contains("choices they name together in one phrase (\"A or B\") are separate options"), "{options}");
+        // A Greek call opened in Japanese saying it could not make calls: it placed the
+        // call, it is connected, and it opens in the language the script names.
+        let el = errand_prompt(&Script { owner: "王小明", lang: Lang::Ext(crate::locale::Ext::from_code("el").unwrap()), owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "+302101234560", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" });
+        assert!(el.contains("- You placed this call and it goes through. When a person answers, greet them in one short sentence in Greek"), "{el}");
+        assert!(kick_client_content().contains("You placed this call and it is connected") && kick_client_content().contains("greet them in the language your instructions name"));
         // Once it has gone out, the one sentence that it is asking is all: not the question, its choices or their offer.
         let s = errand_prompt(&Script { owner: "王小明", lang: Lang::Ja, owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "0312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" });
         assert!(s.contains("that sentence is all you say then: not the question or its choices (they are for 王小明), nor what they just offered back to them. Then wait quietly"), "{s}");
@@ -8314,6 +8377,32 @@ mod tests {
         assert!(mine.contains("Tell them you cannot decide it just now, ask them") && !mine.contains("could not be reached"), "{mine}");
         let theirs = unreachable_instruction(false, "王小明", "7點半可以嗎？");
         assert!(theirs.contains("Tell them 王小明 could not be reached just now, ask them"), "{theirs}");
+        // Nothing it is told to say names the owner as someone who will confirm,
+        // call back or be asked: the whole script (closing, voicemail, a deposit,
+        // what the matter does not settle) and every answer and reminder.
+        let bad = ["王小明 will", "ask 王小明 first", "王小明 could not be reached", "you are asking"];
+        for lang in [Lang::ZhTw, Lang::Ja, Lang::Es, Lang::En, Lang::Ext(crate::locale::Ext::from_code("el").unwrap())] {
+            let mine = script(lang, "owner");
+            assert!(!bad.iter().any(|b| mine.contains(b)), "{lang:?}: {mine}");
+            assert!(mine.contains("note the choices still open, say you will get back to them and close the call"), "{lang:?}: {mine}");
+            assert!(mine.contains("If they ask for one, say you cannot agree to that right now."), "{lang:?}: {mine}");
+            assert!(mine.contains("note what they want and say you will get back to them, or ask 王小明 with ask_owner"), "{lang:?}: {mine}");
+            assert!(mine.contains("what it is about, that you will get back to them), then say goodbye"), "{lang:?}: {mine}");
+            let theirs = script(lang, "assistant");
+            assert!(theirs.contains("note the choices still open, say 王小明 will get back to them and close the call"), "{lang:?}: {theirs}");
+            assert!(theirs.contains("If they ask for one, say you have to ask 王小明 first."), "{lang:?}: {theirs}");
+            assert!(theirs.contains("what it is about, that 王小明 will get back to them), then say goodbye"), "{lang:?}: {theirs}");
+        }
+        let q = "7點半可以嗎？";
+        for mine in [leaving_instruction(true, "王小明", q), unreachable_instruction(true, "王小明", q)] {
+            assert!(!bad.iter().any(|b| mine.contains(b)) && !mine.contains("confirm and"), "{mine}");
+            assert!(mine.contains("you will think it over and"), "{mine}");
+        }
+        assert!(leaving_instruction(false, "王小明", q).contains("say in one sentence that 王小明 will confirm and get back to them"));
+        assert!(unreachable_instruction(false, "王小明", q).contains("say 王小明 will confirm and call them back"));
+        let mine = still_asking_context(true);
+        assert!(mine.contains("say you will get back to them and close the call") && !mine.contains("you are asking"), "{mine}");
+        assert!(still_asking_context(false).contains(" will get back to them and close the call"));
     }
 
     /// An owner's name in letters the call's language does not read comes with
@@ -10000,7 +10089,8 @@ mod locked_texts {
         let (owner, asked) = ("Alex", "Is 7:30 fine?");
         for instruction in [
             EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
-            EN_ERRANDS_ANSWER_LEAVING.fill(&[("owner", &owner), ("asked", &asked), ("call_language", &CALL_LANGUAGE)]),
+            leaving_instruction(false, owner, asked),
+            leaving_instruction(true, owner, asked),
             unreachable_instruction(false, owner, asked),
             unreachable_instruction(true, owner, asked),
         ] {
