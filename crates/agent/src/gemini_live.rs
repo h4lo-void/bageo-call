@@ -7762,6 +7762,10 @@ pub async fn run_session(
         audio_chunks_out = prebuf_chunks;
     }
     let mut last_caller_voice_at: Option<tokio::time::Instant> = None;
+    // The call's record waits for this session when the caller hangs up right
+    // after speaking ([`crate::caller_tail`]).
+    let words_tail = transcript_out.as_ref().map(crate::caller_tail::of);
+    let words_tail_open = words_tail.as_ref().map(|t| t.open());
     let mut last_activity_at = session_start;
     let mut caller_had_voice = false;
     let mut goodbye_pending = false;
@@ -12251,6 +12255,9 @@ pub async fn run_session(
                         }
                         if is_voice {
                             last_caller_voice_at = Some(tokio::time::Instant::now());
+                            if let Some(t) = &words_tail {
+                                t.voice();
+                            }
                             last_activity_at = tokio::time::Instant::now();
                             idle_nudges = 0;
                             stall_nudge_chunks = None;
@@ -12511,9 +12518,26 @@ pub async fn run_session(
         note_reply_cut(&mut heard_turn, &play_head, phone_sr, true);
     }
     settle_reply_cut(&mut heard_turn, &transcript_out, serial, "session_end");
+    // The caller hung up right after speaking (or while): their last words'
+    // speech-to-text is still on its way. Read on a moment for it (nothing is
+    // played or answered) before the socket closes; a quiet caller's hangup
+    // closes at once.
+    let hung_up = cancel.load(Ordering::Relaxed) || end_reason == SessionEndReason::Cancelled;
+    if hung_up && !ws_dead && crate::caller_tail::recent(last_caller_voice_at, activity_open) {
+        let t0 = tokio::time::Instant::now();
+        let ended = end_caller_audio(&mut sink, &mut uplink_buf, server_vad, activity_open).await;
+        let got = read_last_words(&mut stream, &transcript_out, crate::caller_tail::WAIT, crate::caller_tail::QUIET).await;
+        info!(
+            "Gemini Live read on for the caller's last words after hangup serial={serial} pieces={} why={} turn_end_sent={ended} waited_ms={}",
+            got.pieces,
+            got.why,
+            t0.elapsed().as_millis()
+        );
+    }
     // Immediate close on hangup — stops Gemini Live token burn.
     let _ = sink.send(WsMessage::Close(None)).await;
     let _ = sink.close().await;
+    drop(words_tail_open);
     if urgent_ctl.is_none() && !urgent_transfer_fired {
         if let Some(ut) = stall.as_ref().and_then(|c| c.urgent_transfer.as_ref()) {
             if is_urgent_whitelist_turn(&in_tx_window) {
@@ -12726,6 +12750,102 @@ fn append_transcriptions_ordered(
         }
     }
     ai_at
+}
+
+/// The line is gone: the caller's audio still held goes to Gemini, then the end
+/// of their turn (server VAD: the end of the audio stream; local VAD: the end
+/// of their open activity), so the speech-to-text of their last words comes
+/// without waiting for silence that never will. True when the end went.
+async fn end_caller_audio<S>(sink: &mut S, held: &mut Vec<u8>, server_vad: bool, activity_open: bool) -> bool
+where
+    S: futures_util::Sink<WsMessage> + Unpin,
+    S::Error: std::fmt::Display,
+{
+    if !server_vad && !activity_open {
+        return false;
+    }
+    let deadline = tokio::time::Instant::now() + LAST_WORDS_SEND_TIMEOUT;
+    if !held.is_empty() {
+        let msg = json!({
+            "realtimeInput": {
+                "audio": {
+                    "data": B64.encode(std::mem::take(held)),
+                    "mimeType": "audio/pcm;rate=16000"
+                }
+            }
+        });
+        if send_text_before_deadline(sink, msg.to_string(), deadline, "gemini last words audio send").await.is_err() {
+            return false;
+        }
+    }
+    let end = if server_vad {
+        json!({ "realtimeInput": { "audioStreamEnd": true } })
+    } else {
+        json!({ "realtimeInput": { "activityEnd": {} } })
+    };
+    send_text_before_deadline(sink, end.to_string(), deadline, "gemini last words end send").await.is_ok()
+}
+
+/// How long sending the caller's last audio and the end of their turn may take.
+const LAST_WORDS_SEND_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// What reading on for the caller's last words found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LastWords {
+    /// Pieces of their words written into the transcript.
+    pieces: usize,
+    /// Why the reading stopped: `quiet` (their words came, then no more),
+    /// `turn_complete`, `cap` (`wait` was up) or `closed`.
+    why: &'static str,
+}
+
+/// Reads the socket on (at most `wait`) after the line went, for the
+/// speech-to-text of the caller's last words: only those are written into the
+/// transcript. The model's audio, words and function calls are let go — nobody
+/// hears them, and nothing is sent back. Ends early once their words came and
+/// `quiet` passed with no more, or the turn completed after them.
+async fn read_last_words<S, E>(
+    stream: &mut S,
+    transcript_out: &Option<Arc<std::sync::Mutex<String>>>,
+    wait: Duration,
+    quiet: Duration,
+) -> LastWords
+where
+    S: futures_util::Stream<Item = Result<WsMessage, E>> + Unpin,
+{
+    let cap = tokio::time::Instant::now() + wait;
+    let mut until = cap;
+    let mut pieces = 0;
+    loop {
+        let msg = match tokio::time::timeout_at(until, stream.next()).await {
+            Err(_) => return LastWords { pieces, why: if until < cap { "quiet" } else { "cap" } },
+            Ok(Some(Ok(m))) => m,
+            Ok(_) => return LastWords { pieces, why: "closed" },
+        };
+        if matches!(msg, WsMessage::Close(_)) {
+            return LastWords { pieces, why: "closed" };
+        }
+        let Some(v) = text_from_ws(msg).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+            continue;
+        };
+        if v.get("error").is_some() {
+            return LastWords { pieces, why: "closed" };
+        }
+        for path in ["/serverContent/inputTranscription/text", "/inputTranscription/text"] {
+            let Some(text) = v.pointer(path).and_then(Value::as_str) else {
+                continue;
+            };
+            if spaced_snippet(text).is_none() {
+                continue;
+            }
+            append_transcriptions(&json!({ "serverContent": { "inputTranscription": { "text": text } } }), transcript_out);
+            pieces += 1;
+            until = (tokio::time::Instant::now() + quiet).min(cap);
+        }
+        if pieces > 0 && v.pointer("/serverContent/turnComplete").and_then(Value::as_bool) == Some(true) {
+            return LastWords { pieces, why: "turn_complete" };
+        }
+    }
 }
 
 #[cfg(test)]
@@ -15030,6 +15150,168 @@ mod tests {
         ) -> Poll<Result<(), Self::Error>> {
             Poll::Ready(Ok(()))
         }
+    }
+
+    type TestStream = Pin<Box<dyn futures_util::Stream<Item = Result<WsMessage, std::io::Error>> + Send>>;
+
+    /// A Live socket whose messages come in after the given pauses (ms each,
+    /// from the one before), then stays open with nothing more.
+    fn late_socket(items: Vec<(u64, Value)>) -> TestStream {
+        let (tx, rx) = mpsc::unbounded_channel::<Result<WsMessage, std::io::Error>>();
+        tokio::spawn(async move {
+            for (ms, v) in items {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                if tx.send(Ok(WsMessage::Text(v.to_string().into()))).is_err() {
+                    return;
+                }
+            }
+            tx.closed().await;
+        });
+        Box::pin(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|m| (m, rx)) }))
+    }
+
+    fn caller_said(text: &str) -> Value {
+        json!({ "serverContent": { "inputTranscription": { "text": text } } })
+    }
+
+    /// The model answering the caller's last words after the line went: audio
+    /// and words nobody hears.
+    fn unheard_reply(text: &str) -> Value {
+        json!({ "serverContent": {
+            "modelTurn": { "parts": [{ "inlineData": { "mimeType": "audio/pcm;rate=24000", "data": "AAAAAA==" } }] },
+            "outputTranscription": { "text": text }
+        } })
+    }
+
+    /// Goodbyes said right before hanging up, in several scripts: the AI's
+    /// closing, then the caller's farewell in two pieces.
+    const LAST_WORDS: [(&str, &str, [&str; 2]); 5] = [
+        ("zh-TW", "好好好，我知道了，謝謝你喔，那就先這樣囉。", ["好，就這樣。", "好，謝謝，好，拜拜。"]),
+        ("en", "Alright, thanks for calling. Have a nice day.", ["Okay, thanks", " a lot. Bye!"]),
+        ("ja", "承知しました。お電話ありがとうございました。", ["はい、ありがとう", "ございました。失礼します。"]),
+        ("ar", "حسناً، شكراً لاتصالك. يوماً سعيداً.", ["حسناً، شكراً", " جزيلاً. مع السلامة."]),
+        ("th", "ได้ค่ะ ขอบคุณที่โทรมานะคะ", ["โอเคครับ ขอบคุณ", "มากครับ บ๊ายบาย"]),
+    ];
+
+    /// The caller's goodbye whose speech-to-text comes in after they hung up
+    /// (300 ms or 1 s later) still ends the transcript; the model's answer to
+    /// it, never played, is not written. Every script; the reading stops soon
+    /// after their words, not at the cap.
+    #[tokio::test]
+    async fn the_callers_last_words_after_hangup_reach_the_transcript() {
+        let runs = LAST_WORDS.iter().flat_map(|&(lang, ai, said)| {
+            [300u64, 1000].into_iter().map(move |late| async move {
+                let words = Arc::new(std::sync::Mutex::new(String::new()));
+                let t = Some(words.clone());
+                append_transcriptions(&json!({ "serverContent": { "outputTranscription": { "text": ai } } }), &t);
+                let mut socket = late_socket(vec![
+                    (late, caller_said(said[0])),
+                    (60, caller_said(said[1])),
+                    (40, unheard_reply("NOT HEARD")),
+                ]);
+                let t0 = tokio::time::Instant::now();
+                let got = read_last_words(&mut socket, &t, crate::caller_tail::WAIT, crate::caller_tail::QUIET).await;
+                let took = t0.elapsed();
+                let raw = words.lock().unwrap().clone();
+                assert_eq!(got.pieces, 2, "{lang} late={late}");
+                if late < 1000 {
+                    assert_eq!(got.why, "quiet", "{lang} late={late}");
+                    assert!(took < crate::caller_tail::WAIT, "{lang} late={late} took={took:?}");
+                }
+                assert!(!raw.contains("NOT HEARD"), "{lang}: the reply nobody heard is not written: {raw}");
+                let lines: Vec<&str> = raw.lines().collect();
+                assert_eq!(lines.len(), 3, "{lang} late={late}: {raw}");
+                for (line, piece) in lines[1..].iter().zip(said) {
+                    assert_eq!(line.strip_prefix("對方：").map(str::trim), Some(piece.trim()), "{lang} late={late}: {raw}");
+                }
+                // The record's dialogue: the AI's closing, then the caller's goodbye as its last line.
+                let runs: Vec<bool> = dialogue_runs(raw.trim()).iter().map(|r| r.caller).collect();
+                assert_eq!(runs, vec![false, true], "{lang} late={late}: {raw}");
+            })
+        });
+        futures_util::future::join_all(runs).await;
+    }
+
+    /// Words that come in only after the cap are given up on: the reading
+    /// stops at the cap and nothing is written; a socket that sends nothing
+    /// holds it no longer either.
+    #[tokio::test]
+    async fn the_callers_last_words_are_not_waited_for_past_the_cap() {
+        let runs = LAST_WORDS.iter().map(|&(lang, _, said)| async move {
+            let words = Arc::new(std::sync::Mutex::new(String::new()));
+            let t = Some(words.clone());
+            let mut socket = late_socket(vec![(2000, caller_said(said[0]))]);
+            let t0 = tokio::time::Instant::now();
+            let got = read_last_words(&mut socket, &t, crate::caller_tail::WAIT, crate::caller_tail::QUIET).await;
+            let took = t0.elapsed();
+            assert_eq!(got, LastWords { pieces: 0, why: "cap" }, "{lang}");
+            assert!(took >= crate::caller_tail::WAIT && took < crate::caller_tail::WAIT + Duration::from_millis(400), "{lang} {took:?}");
+            assert!(words.lock().unwrap().is_empty(), "{lang}");
+        });
+        futures_util::future::join_all(runs).await;
+        let mut silent = late_socket(Vec::new());
+        let t0 = tokio::time::Instant::now();
+        let got = read_last_words(&mut silent, &None, Duration::from_millis(200), crate::caller_tail::QUIET).await;
+        assert_eq!(got.why, "cap");
+        assert!(t0.elapsed() < Duration::from_millis(600));
+    }
+
+    /// The turn completing after the caller's words ends the reading at once;
+    /// one that completes before any of their words came does not. A closed
+    /// socket ends it.
+    #[tokio::test]
+    async fn the_turn_completing_after_the_callers_words_ends_the_reading() {
+        let done = json!({ "serverContent": { "turnComplete": true } });
+        let (_, _, said) = LAST_WORDS[2];
+        let words = Arc::new(std::sync::Mutex::new(String::new()));
+        let t = Some(words.clone());
+        let mut socket = late_socket(vec![(10, done.clone()), (100, caller_said(said[0])), (20, done.clone())]);
+        let got = read_last_words(&mut socket, &t, crate::caller_tail::WAIT, Duration::from_secs(5)).await;
+        assert_eq!(got, LastWords { pieces: 1, why: "turn_complete" });
+        assert!(words.lock().unwrap().contains(said[0]));
+
+        let (tx, rx) = mpsc::unbounded_channel::<Result<WsMessage, std::io::Error>>();
+        tx.send(Ok(WsMessage::Text(caller_said(LAST_WORDS[3].2[0]).to_string().into()))).unwrap();
+        tx.send(Ok(WsMessage::Close(None))).unwrap();
+        let mut closing: TestStream = Box::pin(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|m| (m, rx)) }));
+        let got = read_last_words(&mut closing, &None, crate::caller_tail::WAIT, crate::caller_tail::QUIET).await;
+        assert_eq!(got, LastWords { pieces: 1, why: "closed" });
+    }
+
+    /// Hung up mid-word or just after: the audio still held goes, then the end
+    /// of the caller's turn. Local VAD with no turn open sends nothing; a quiet
+    /// caller is not waited for at all.
+    #[tokio::test]
+    async fn the_end_of_the_callers_turn_goes_when_the_line_does() {
+        let sent_texts = |sent: Vec<WsMessage>| -> Vec<Value> {
+            sent.into_iter().filter_map(text_from_ws).filter_map(|t| serde_json::from_str(&t).ok()).collect()
+        };
+        let mut sent: Vec<WsMessage> = Vec::new();
+        let mut held = vec![1u8, 0, 2, 0];
+        assert!(end_caller_audio(&mut sent, &mut held, true, false).await);
+        let v = sent_texts(sent);
+        assert!(held.is_empty());
+        assert_eq!(v.len(), 2);
+        assert!(v[0].pointer("/realtimeInput/audio/data").is_some());
+        assert_eq!(v[1].pointer("/realtimeInput/audioStreamEnd"), Some(&json!(true)));
+
+        let mut sent: Vec<WsMessage> = Vec::new();
+        assert!(end_caller_audio(&mut sent, &mut Vec::new(), false, true).await);
+        let v = sent_texts(sent);
+        assert_eq!(v.len(), 1);
+        assert!(v[0].pointer("/realtimeInput/activityEnd").is_some());
+
+        let mut sent: Vec<WsMessage> = Vec::new();
+        let mut held = vec![1u8, 0];
+        assert!(!end_caller_audio(&mut sent, &mut held, false, false).await);
+        assert!(sent.is_empty());
+
+        let long_ago = tokio::time::Instant::now().checked_sub(crate::caller_tail::RECENT + Duration::from_millis(100));
+        assert!(long_ago.is_some());
+        assert!(!crate::caller_tail::recent(long_ago, false), "quiet for longer than RECENT: closed at once");
+        assert!(!crate::caller_tail::recent(None, false), "never spoke");
+        assert!(crate::caller_tail::recent(Some(tokio::time::Instant::now()), false), "just spoke");
+        assert!(crate::caller_tail::recent(long_ago, true), "still speaking");
     }
 
     #[test]
