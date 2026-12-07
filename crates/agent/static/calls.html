@@ -308,8 +308,9 @@ pre.block.prose{font:inherit;font-size:.9rem}
 .more{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 0}
 
 /* detail */
-.detail{position:sticky;top:calc(var(--top-h) + 20px);max-height:calc(100vh - var(--top-h) - 40px);overflow:auto;overscroll-behavior:contain}
-.d-head{position:sticky;top:0;z-index:2;background:var(--surface);display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--line);border-radius:var(--radius) var(--radius) 0 0;flex-wrap:wrap}
+/* No scroll bar of its own: the page scrolls (on phones the call opens over the page and scrolls by itself) */
+.detail{scroll-margin-top:calc(var(--top-h) + 12px)}
+.d-head{position:sticky;top:var(--top-h);z-index:2;background:var(--surface);display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--line);border-radius:var(--radius) var(--radius) 0 0;flex-wrap:wrap}
 .d-head h2{font-size:1.12rem;font-weight:650;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .d-head .back{display:none}
 .d-sec{padding:16px 18px;border-bottom:1px solid var(--line)}
@@ -367,17 +368,14 @@ audio{width:100%;height:40px;margin-top:10px;display:block}
 /* A line said in another language: its translation under it, in the bubble */
 .msg .bub .tr{display:block;margin-top:4px;font-size:.85em;color:var(--muted)}
 .msg .bub .unheard{color:var(--muted)}
-/* Following the recording: the conversation scrolls by itself, the line being said is marked, a line plays from where it starts */
+/* Following the recording: the line being said is marked and kept in sight, a click on a line plays from where it starts */
 .chat-wrap{position:relative}
-.chat.timed{max-height:min(62vh,640px);overflow-y:auto;overscroll-behavior:contain;padding:2px 4px 14px}
+.chat.timed{padding:2px 4px 14px}
 .msg.seek .bub{cursor:pointer}
 .msg.seek:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:12px}
 .msg.now .bub{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent)}
 .msg .who2 .at{font-variant-numeric:tabular-nums}
-.msg .line-play{display:inline-grid;place-items:center;inline-size:26px;block-size:26px;margin-inline-start:6px;padding:0;border:1px solid var(--line-strong);border-radius:50%;background:var(--surface);color:var(--accent);font-size:.62rem;line-height:1;cursor:pointer;vertical-align:middle}
-.msg .line-play:hover{background:var(--accent-soft)}
-.msg .line-play:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.follow-now{position:absolute;inset-block-end:10px;inset-inline:0;margin-inline:auto;width:max-content;box-shadow:0 2px 8px rgba(24,25,28,.18)}
+.follow-now{position:sticky;inset-block-end:16px;z-index:3;display:flex;margin:8px auto 0;width:max-content;box-shadow:0 2px 8px rgba(24,25,28,.18)}
 .msg .bub,.msg .bub .tr,#view-sms .b .bub,#view-sms .th .name,#view-sms .th .prev span,#view-sms .convo-head .who,.call .who,.call .gist,.d-head h2,.ct-row .who,.ct-row .gist,.sum .plain,.er-sum,.er-task,.er-head .who{unicode-bidi:plaintext}
 .d-sec>h3.h3row{display:flex;align-items:center;gap:8px;justify-content:space-between}
 .h3row .btn{text-transform:none;letter-spacing:0;margin-block:-4px;margin-inline:auto 0}
@@ -655,8 +653,8 @@ dialog .terms li+li{margin-top:8px}
 /* ---------- responsive ---------- */
 @media (max-width:1000px){
   .calls-grid.has-detail{grid-template-columns:minmax(0,1fr)}
-  .detail{position:fixed;inset:0;z-index:60;max-height:none;border-radius:0;border:0;top:0}
-  .d-head{border-radius:0;padding-inline-start:12px}
+  .detail{position:fixed;inset:0;z-index:60;overflow:auto;overscroll-behavior:contain;border-radius:0;border:0;top:0}
+  .d-head{top:0;border-radius:0;padding-inline-start:12px}
   .d-head .back{display:inline-flex}
   .d-head .closex{display:none}
   body.detail-open{overflow:hidden}
@@ -3242,7 +3240,7 @@ let showTr = store.get("pca.show_tr") !== "0";
 const endedRecently = (c) => !!c.ended_at && Date.now() - new Date(c.ended_at).getTime() < 3 * 60 * 1000;
 
 async function openCallById(id) {
-  if (detail.id === id && detail.call) { showDetail(); return; }
+  if (detail.id === id && detail.call) { showDetail(); revealDetail(); return; }
   const known = calls.find((c) => c.id === id) || live.calls.find((c) => c.id === id);
   detail.id = id;
   detail.call = known || null;
@@ -3251,8 +3249,9 @@ async function openCallById(id) {
   detail.scamNames = null;
   detail.track = "";
   detail.contact = undefined;
-  if (known) { renderDetail(); showDetail(); }
+  if (known) { renderDetail(); showDetail(); revealDetail(); }
   await loadDetail(id);
+  if (!known && detail.id === id) revealDetail();
 }
 async function loadDetail(id) {
   clearTimeout(detail.pollTimer);
@@ -3292,6 +3291,12 @@ function showDetail() {
   $("callsGrid").classList.add("has-detail");
   document.body.classList.add("detail-open");
   document.querySelectorAll(".call").forEach((b) => b.classList.toggle("sel", b.dataset.id === detail.id));
+}
+// Opened from far down the list: the call sits next to the list's top, so the
+// page goes up to it.
+function revealDetail() {
+  const el = $("detail");
+  if (!el.hidden && getComputedStyle(el).position !== "fixed" && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start" });
 }
 function closeDetail() {
   clearTimeout(detail.pollTimer);
@@ -3444,11 +3449,10 @@ function dialogueText(turns, withTr) {
 }
 
 // Following the recording: while it plays, the bubble being said is marked and
-// kept in view, until the owner scrolls the conversation ("Back to current
-// line" brings it back). A click, tap or Enter on a bubble moves the player to
-// where it starts (playing on if it was playing, else waiting there); its ▶
-// button moves there and plays. The whole call, the caller and the AI tracks
-// share one timeline.
+// kept in sight by scrolling the page, until the owner scrolls it ("Back to
+// current line" brings it back). A click, tap or Enter on a bubble plays from
+// where it starts. The whole call, the caller and the AI tracks share one
+// timeline.
 // `armed`: the owner moved the player, so a line is marked at 0:00 too;
 // `pending`: where it goes once the recording has loaded.
 const follow = { id: "", on: true, cur: -1, rows: [], armed: false, pending: null };
@@ -3460,19 +3464,16 @@ function clockAt(ms) {
   const ss = String(s % 60).padStart(2, "0");
   return hh ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
 }
-// A bubble with a start: shows it after the speaker with a ▶ button, and
-// moves the player there.
+// A bubble with a start: shows it after the speaker, and plays from there.
 function followRow(el, turn) {
   if (turn.at == null) return el;
   el.classList.add("seek");
   el.tabIndex = 0;
-  el.title = t("d_line_seek");
+  el.title = t("d_line_play");
   el.dataset.at = String(turn.at);
-  const label = t("d_line_play");
   el.querySelector(".who2").append(
     " · ",
-    h("bdi", { class: "at", dir: "ltr", text: clockAt(turn.at) }),
-    h("button", { type: "button", class: "line-play", title: label, attr: { "aria-label": label } }, h("span", { "aria-hidden": "true", text: "\u25b6\ufe0e" })));
+    h("bdi", { class: "at", dir: "ltr", text: clockAt(turn.at) }));
   follow.rows.push({ el, at: turn.at });
   return el;
 }
@@ -3497,18 +3498,18 @@ function followTick(scroll) {
   if (scroll && moved && cur >= 0 && follow.on) followScroll(rows[cur].el);
   $("btnFollowNow").hidden = follow.on || cur < 0;
 }
-// Scroll the conversation (not the page) so `el` sits a third of the way down.
+// Bring `el` into sight when it has left it: the page scrolls (on phones, the
+// call's own sheet), and a line already on screen leaves everything in place.
 function followScroll(el) {
-  const box = $("dDialogue");
-  if (box.scrollHeight <= box.clientHeight) return;
-  const b = box.getBoundingClientRect();
   const r = el.getBoundingClientRect();
-  const top = box.scrollTop + r.top - b.top - Math.max(0, (b.height - r.height) / 3);
-  box.scrollTo({ top: Math.max(0, top), behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+  // Below the call's header, which stays at the top while it scrolls.
+  const top = $("detail").querySelector(".d-head").getBoundingClientRect().bottom;
+  if (r.top >= top && r.bottom <= innerHeight) return;
+  el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
 }
+// The owner scrolled while it plays: stop following.
 function followStop() {
-  const box = $("dDialogue");
-  if (!follow.rows.length || !follow.on || box.scrollHeight <= box.clientHeight) return;
+  if (!follow.rows.length || !follow.on || $("detail").hidden || $("dAudio").paused) return;
   follow.on = false;
   followTick(false);
 }
@@ -3536,24 +3537,23 @@ function followSeek(at, play) {
 }
 $("dAudio").addEventListener("timeupdate", () => followTick(true));
 $("dAudio").addEventListener("seeked", () => followTick(true));
-for (const ev of ["wheel", "touchmove"]) $("dDialogue").addEventListener(ev, followStop, { passive: true });
-// Its scroll bar.
-$("dDialogue").addEventListener("pointerdown", (e) => { if (e.target === e.currentTarget) followStop(); });
+for (const ev of ["wheel", "touchmove"]) addEventListener(ev, followStop, { passive: true });
+document.addEventListener("keydown", (e) => {
+  if (!["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) return;
+  if (e.target.closest && e.target.closest("input,textarea,select,audio,[contenteditable]")) return;
+  followStop();
+});
 $("dDialogue").addEventListener("keydown", (e) => {
-  // The ▶ button answers Enter and Space itself (a click).
-  if (e.target.closest(".line-play")) return;
   const row = e.target.closest(".msg.seek");
   if (row && (e.key === "Enter" || e.key === " ")) {
     e.preventDefault();
-    followSeek(Number(row.dataset.at), false);
-  } else if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(e.key)) followStop();
+    followSeek(Number(row.dataset.at), true);
+  }
 });
 $("dDialogue").addEventListener("click", (e) => {
   const row = e.target.closest(".msg.seek");
-  if (!row) return;
-  if (e.target.closest(".line-play")) followSeek(Number(row.dataset.at), true);
-  // Selecting words to copy moves nothing.
-  else if (!String(getSelection() || "")) followSeek(Number(row.dataset.at), false);
+  // Selecting words to copy plays nothing.
+  if (row && !String(getSelection() || "")) followSeek(Number(row.dataset.at), true);
 });
 $("btnFollowNow").addEventListener("click", () => {
   follow.on = true;
@@ -3642,7 +3642,6 @@ function renderDetail() {
   const sameCall = follow.id === c.id;
   if (!sameCall) Object.assign(follow, { id: c.id, on: true, cur: -1, armed: false, pending: null });
   follow.rows = [];
-  const kept = sameCall ? $("dDialogue").scrollTop : 0;
   const chat = clear($("dDialogue"));
   for (const turn of turns) {
     const cls = turn.who === "ai" ? " ai" : turn.who === "carrier" ? " sys" : "";
@@ -3654,7 +3653,6 @@ function renderDetail() {
         turn.tr && showTr ? h("span", { class: "tr", text: turn.tr }) : null)), turn));
   }
   chat.classList.toggle("timed", follow.rows.length > 0);
-  chat.scrollTop = kept;
   followTick(false);
 
   // How it ended: who hung up, then what happened on the call, labelled apart so
