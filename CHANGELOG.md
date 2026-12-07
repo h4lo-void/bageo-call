@@ -9,6 +9,9 @@
 - **Seven languages without a native Gemini Live voice are gone, interface included.** Haitian Creole, Konkani, Latin, Luxembourgish, Maithili, Malagasy and Norwegian Nynorsk are no longer used on calls, and their console and phone app translations are removed (the phone app now has 72 languages, the console 63 more to download). Javanese stays: it has native voices. If your language, a SIM language or a second language was one of the seven, it switches to a listed language of the same place on update: French, Hindi, Italian, German or Norwegian Bokmål.
 - **沒有 Gemini Live 原生聲音的 7 種語言下架了，介面也一併拿掉。** 海地克里奧爾語、孔卡尼語、拉丁語、盧森堡語、邁蒂利語、馬達加斯加語、新挪威語不再用於通話，控制台和手機 App 的介面翻譯也一併移除（手機 App 現為 72 種語言，控制台另可下載 63 種）。爪哇語有原生聲音，保留。原本把介面語言、SIM 語言或第二語言設成這 7 種的，更新後會自動改成同地區有列的語言：法文、印地文、義大利文、德文或挪威文。
 - **没有 Gemini Live 原生声音的 7 种语言下架了，界面也一并去掉。** 海地克里奥尔语、孔卡尼语、拉丁语、卢森堡语、迈蒂利语、马达加斯加语、新挪威语不再用于通话，控制台和手机应用的界面翻译也一并移除（手机应用现为 72 种语言，控制台另可下载 63 种）。爪哇语有原生声音，保留。原本把界面语言、SIM 卡语言或第二语言设成这 7 种的，更新后会自动改成同地区有列出的语言：法语、印地语、意大利语、德语或挪威语。
+- **The voice menu lists about ten voices for your language and region.** A voice that speaks Cantonese, Egyptian Arabic, Javanese or Swiss German says so; "Show all voices…" lists the rest, and the voice you use now stays.
+- **聲音選單只列跟你的語言、地區相配的約 10 個聲音。** 會講粵語、埃及阿拉伯語、爪哇語、瑞士德語的聲音會標明；選「顯示全部聲音…」看其他聲音，現在用的聲音會保留。
+- **声音菜单只列跟你的语言、地区相配的约 10 个声音。** 会说粤语、埃及阿拉伯语、爪哇语、瑞士德语的声音会标明；选“显示全部声音…”看其他声音，现在用的声音会保留。
 
 # Bageo v2.5.2
 

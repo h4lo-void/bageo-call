@@ -119,6 +119,7 @@ mod voice_preview;
 mod voice_packs;
 mod extras;
 mod voice_lines;
+mod region_voices;
 mod zh_convert;
 mod zh_tw;
 

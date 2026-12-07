@@ -1795,9 +1795,10 @@ fn zh_text(lang: Lang, tw: String) -> String {
 
 /// The note on Chinese dialects for a region where callers may speak one
 /// ([crate::country_profile::chinese_dialects_heard]), in `lang`; empty
-/// elsewhere. Gemini Live's Chinese is Mandarin only: the AI understands what it
-/// can and answers in Mandarin, never in the dialect. Only for a prompt without
-/// the note on other languages, which says it too.
+/// elsewhere: the AI understands Taiwanese and Hakka as it can and answers in
+/// Mandarin, never in the dialect; a caller speaking whole sentences in
+/// Cantonese is followed into it. Only for a prompt without the note on other
+/// languages, which says it too.
 pub fn dialect_note(region: Region, lang: Lang) -> String {
     if !crate::country_profile::chinese_dialects_heard(region) {
         String::new()
@@ -2087,7 +2088,7 @@ mod tests {
         let en = en_held.auto_language_note.as_str();
         assert!(en.contains("[Caller speaks another language]") && en.contains("a hello or stray word is no switch"), "{en}");
         assert!(en.contains("never switch on your own or mix languages"), "{en}");
-        assert!(en.contains("local, hidden or foreign number") && en.contains("Switch only on a system note or when asked for a language"), "{en}");
+        assert!(en.contains("when asked for a language (any number)") && en.contains("Switch only on a system note or when asked for a language"), "{en}");
         assert!(en.contains("a bank checking a card charge"), "{en}");
         // An opening in another language keeps to it; the owner's language, said
         // clearly, takes the call back. Every language names its own.
@@ -3539,13 +3540,29 @@ mod tests {
     }
 
     #[test]
-    fn chinese_dialects_are_answered_in_mandarin() {
+    fn chinese_dialects_are_answered_in_mandarin_and_cantonese_is_followed() {
         let tw = dialect_note(r("tw"), Lang::ZhTw);
-        assert!(tw.contains("台語、客語、粵語") && tw.contains("用普通話自然回") && tw.contains("不要學講方言"), "{tw}");
+        assert!(tw.contains("台語、客語這類方言") && tw.contains("用普通話自然回") && tw.contains("不要學講方言"), "{tw}");
+        assert!(tw.contains("對方整句講粵語，就跟著改講粵語"), "{tw}");
         let cn = dialect_note(r("cn"), Lang::ZhCn);
-        assert!(cn.contains("普通话") && cn.contains("方言"), "{cn}");
+        assert!(cn.contains("普通话") && cn.contains("方言") && cn.contains("粤语"), "{cn}");
         let hk = dialect_note(r("hk-mo"), Lang::En);
-        assert!(hk.contains("answer in Mandarin, never in the dialect"), "{hk}");
+        assert!(hk.contains("Hokkien or Hakka") && hk.contains("answer in Mandarin, never in the dialect"), "{hk}");
+        assert!(hk.contains("Cantonese in whole sentences: follow it"), "{hk}");
+        // Away from Taiwan, Taiwanese is named the way the place names it; Cantonese is still followed.
+        let mut c = ctx(Lang::ZhTw, false, StallPrompt::Off);
+        c.auto_language = false;
+        let away = scope_to_region(&build(&c), Lang::ZhTw, Scope { region: Some(r("hk-mo")), carrier_note: false, ..Default::default() });
+        assert!(away.contains("閩南語（福建話）、客語這類方言") && away.contains("對方整句講粵語，就跟著改講粵語"), "{away}");
+        // The note on other languages: Taiwanese and Hakka in Mandarin, Cantonese followed, in each of its languages.
+        let note_zh = pack(Lang::ZhTw).auto_language_note.clone();
+        assert!(note_zh.contains("台語、客語這類方言不算別的語言，照用普通話回") && note_zh.contains("粵語算別的語言"), "{note_zh}");
+        let note_cn = pack(Lang::ZhCn).auto_language_note.clone();
+        assert!(note_cn.contains("粤语算别的语言") || note_cn.contains("粤语"), "{note_cn}");
+        for lang in [Lang::En, Lang::Ja, Lang::Es, Lang::De] {
+            let note = pack(lang).auto_language_note.clone();
+            assert!(note.contains("Hokkien/Hakka→Mandarin; Cantonese in whole sentences→follow."), "{lang:?} {note}");
+        }
         assert!(!dialect_note(r("my"), Lang::En).is_empty());
         for r in [r("us"), r("jp"), r("de"), r("ch"), r("pt"), r("ca")] {
             assert_eq!(dialect_note(r, Lang::En), "", "{r:?}");
@@ -3588,7 +3605,7 @@ mod tests {
         c.auto_language = true;
         let with_note = scope_to_region(&build(&c), Lang::ZhTw, Scope { region: Some(r("tw")), carrier_note: false, ..Default::default() });
         assert!(!with_note.contains(&*ZH_FOLLOW_LANGUAGE.get()) && with_note.contains("【對方講別的語言】"));
-        assert!(with_note.contains("台語、客語、粵語這類方言不算別的語言，照用普通話回"));
+        assert!(with_note.contains("台語、客語這類方言不算別的語言，照用普通話回") && with_note.contains("對方整句講粵語，就跟著改講粵語"));
     }
 
     /// The SIM's region sets how the call opens and the local ways, never the
@@ -3610,7 +3627,7 @@ mod tests {
         }
         let us_held = pack(Lang::En);
         let us = us_held.auto_language_note.as_str();
-        assert!(us.contains("when asked for a language") && us.contains("local, hidden or foreign number"), "{us}");
+        assert!(us.contains("when asked for a language (any number)"), "{us}");
         let tw_held = pack(Lang::ZhTw);
         let tw = tw_held.auto_language_note.as_str();
         assert!(tw.contains("請你改講") && tw.contains("不管本地號碼、隱藏號碼或國外號碼"), "{tw}");
@@ -3957,7 +3974,7 @@ mod tests {
         );
         // Taiwan hears Taiwanese and Hakka: the accent is wanted, the dialect is not,
         // and the sentence says both at once.
-        assert!(tw.starts_with("【你是誰】你是台灣人，請多用台灣人說話方式跟腔調，講普通話、不講方言。你就是Alex本人"), "{tw}");
+        assert!(tw.starts_with("【你是誰】你是台灣人，請多用台灣人說話方式跟腔調，講普通話、不主動講方言。你就是Alex本人"), "{tw}");
         assert!(tw.contains("別跟對方說「沒辦法查／不清楚行程」") && tw.contains("我晚點看一下再跟你說"), "{tw}");
         let cn = scope_to_region(
             &build(&ctx(Lang::ZhCn, false, StallPrompt::Off)),
@@ -3966,7 +3983,7 @@ mod tests {
         );
         assert!(cn.starts_with("【你是谁】你是中国大陆人，请多用中国大陆人说话方式跟腔调"), "{cn}");
         assert_eq!(
-            cn.contains("说话方式跟腔调，讲普通话、不讲方言。你就是Alex本人"),
+            cn.contains("说话方式跟腔调，讲普通话、不主动讲方言。你就是Alex本人"),
             crate::country_profile::chinese_dialects_heard(r("cn")),
             "{cn}"
         );
@@ -3976,21 +3993,21 @@ mod tests {
             Lang::ZhTw,
             Scope { region: Some(r("hk-mo")), owner: "Alex", ..Default::default() },
         );
-        assert!(hk.contains("說話方式跟腔調，講普通話、不講方言，說明的用字不是你的口音。你就是Alex本人"), "{hk}");
+        assert!(hk.contains("說話方式跟腔調，講普通話、不主動講方言，說明的用字不是你的口音。你就是Alex本人"), "{hk}");
         // A place without such dialects keeps the plain sentence, in every language.
         let jp = scope_to_region(
             &build(&ctx(Lang::ZhTw, false, StallPrompt::Off)),
             Lang::ZhTw,
             Scope { region: Some(r("jp")), owner: "Alex", ..Default::default() },
         );
-        assert!(jp.contains("說話方式跟腔調，說明的用字不是你的口音。你就是Alex本人") && !jp.contains("不講方言"), "{jp}");
+        assert!(jp.contains("說話方式跟腔調，說明的用字不是你的口音。你就是Alex本人") && !jp.contains("講方言"), "{jp}");
         for (lang, region) in [(Lang::Ja, "jp"), (Lang::Ko, "kr"), (Lang::Es, "mx"), (Lang::Fr, "fr"), (Lang::De, "de"), (Lang::Pt, "br"), (Lang::En, "hk-mo")] {
             let p = scope_to_region(
                 &build(&ctx(lang, false, StallPrompt::Off)),
                 lang,
                 Scope { region: Some(r(region)), owner: "Alex", ..Default::default() },
             );
-            assert!(p.contains("use the local speaking style and accent") && !p.contains("不講方言"), "{lang:?} {region}: {p}");
+            assert!(p.contains("use the local speaking style and accent") && !p.contains("講方言"), "{lang:?} {region}: {p}");
             // The wording of the prompts is no accent only outside their home place.
             assert_eq!(p.contains("not the wording of these instructions"), region == "hk-mo", "{lang:?} {region}");
         }

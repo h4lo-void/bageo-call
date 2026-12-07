@@ -33,7 +33,7 @@ The few things the AI needs before it can answer your phone.
 | Your name | empty | How callers refer to you. Fills `{owner}` wherever a prompt uses it. |
 | Answer style | AI assistant | **AI assistant**: says it is an AI answering for you and takes a message. **As me**: answers as you, without agreeing to anything on your behalf. |
 | Gemini API key | empty | Your key from Google AI Studio; the AI voice needs it. Stored on your computer only. |
-| Voice | Charon | One of Gemini's built-in voices. **Preview** plays three sample lines in the language chosen above. |
+| Voice | Charon | The menu lists about ten Gemini voices for your *Language* and *Region*; a voice that speaks a dialect says so (Cantonese, Egyptian Arabic, Javanese, Swiss German). **Show all voices…** lists the rest, and a voice you picked before stays. **Preview** plays three sample lines in the language chosen above. |
 | AI answers calls | on | Master switch. Off: calls are picked up and ended at once, with nothing said. To answer a phone yourself, switch it to a [normal phone](PHONE.md#normal-phone-mode) instead. |
 
 *Language* can be English, 繁體中文 (Taiwan), 简体中文, 日本語, 한국어, Español, Français, Deutsch or Português.
@@ -68,7 +68,7 @@ Details for each:
 | Forward to your phone: Your own phone number | empty | The number the phone calls when something is urgent; it also appears in the notification (`whitelist_forward_number`). |
 | Forward to your phone: Who can be forwarded | Whitelist | Whose calls are put through: **Whitelist** (`transfer_whitelist`), **Other contacts** (`transfer_contacts`) and **Numbers not in your contacts** (`transfer_others`, hidden numbers too). People on the Blacklist or the Stall list never are. |
 
-With *Answer hidden numbers* off, the "not available" announcement uses your *Language* and the *Announcement voice*, like Blacklist calls. It comes recorded with Bageo, so no Gemini key is needed.
+With *Answer hidden numbers* off, the "not available" announcement uses your *Language* and the *Announcement voice*, like Blacklist calls. For Bageo's original 30 voices it comes recorded, so no Gemini key is needed; any other voice makes it once with your Gemini key.
 
 *Background sound* can be Office, Home, Street, Hospital, Ambulance passing, Typhoon, Thunderstorm, Construction site, Metro / subway, Night market, Firecrackers / festival or Driving. **Voice + background** and **Background only** play a sample.
 
@@ -173,7 +173,7 @@ The Blacklist is one of the lists on the **Contacts** tab, with **Contacts, Whit
 | Setting | Default | What it does |
 |---|---|---|
 | When someone on the Blacklist calls | Hang up while it rings | On the **Blacklist** tab of **Contacts**, saved as soon as you pick it: hang up while it rings, or answer, play "not available" and hang up. |
-| Announcement voice | Same as the AI's voice | Under **Settings → Blocked-call announcement**: the voice of that announcement; hidden numbers hear it too. Every voice comes recorded in every language, so it costs no Gemini quota; **Preview the announcement** plays it. |
+| Announcement voice | Same as the AI's voice | Under **Settings → Blocked-call announcement**: the voice of that announcement; hidden numbers hear it too. Bageo's original 30 voices come recorded in every language, so they cost no Gemini quota; any other voice is made once with Gemini. **Preview the announcement** plays it. |
 
 Write numbers the way they show up in the call list; `+…` forms match too once your country calling code is known ([`COUNTRY_CODE`](#country-calling-code)).
 
