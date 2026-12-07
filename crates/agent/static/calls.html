@@ -4837,28 +4837,86 @@ function fillLanguageSelects(keepMain, keepNotif) {
     sel.append(h("option", { value: "__more__", text: t("ex_more") }));
   });
 }
+// ----- voice menus: the voices for the region first (region_voices), the rest on request
+const VOICE_TAG_KEYS = { yue: "voice_tag_yue", "ar-EG": "voice_tag_ar_eg", jv: "voice_tag_jv", "de-CH": "voice_tag_gsw" };
+function voiceMenu(sel, saved, withSame) {
+  const legacy = Array.isArray(S.voices) ? S.voices : [];
+  const rv = S.region_voices || {};
+  const male = new Set(Array.isArray(rv.male) ? rv.male : []);
+  const marks = rv.dialects || {};
+  const old = (name) => legacy.find((v) => v.name === name);
+  const isMale = (name) => { const v = old(name); return v ? !!v.male : male.has(name); };
+  // Gemini ids are Latin: kept whole inside right-to-left text.
+  const label = (name) => {
+    const v = old(name);
+    if (v) return `${v.name} · ${String(v.character || "").split(",").map((w) => tCode("vc_", w)).join(t("list_sep"))}`;
+    const mark = VOICE_TAG_KEYS[marks[name]];
+    return `\u2068${name}\u2069` + (mark ? ` · ${t(mark)}` : "");
+  };
+  const known = (name) => !!old(name) || (rv.groups || []).some((g) => (g.voices || []).includes(name)) || (rv.general || []).includes(name);
+  const shown = new Set();
+  const group = (title, names) => {
+    const list = names.filter((n) => n && !shown.has(n));
+    list.forEach((n) => shown.add(n));
+    if (list.length) sel.append(h("optgroup", { label: title }, list.map((n) => h("option", { value: n, text: label(n) }))));
+  };
+  const byGender = (title, names) => {
+    group(title ? `${title} · ${t("v_male")}` : t("v_male"), names.filter(isMale));
+    group(title ? `${title} · ${t("v_female")}` : t("v_female"), names.filter((n) => !isMale(n)));
+  };
+  const cc = homeCountryNow();
+  const countries = rv.countries || {};
+  // An older Bageo sends no lists: every voice, as before.
+  const here = (cc && countries[cc]) || rv.general || legacy.map((v) => v.name);
+  if (withSame) sel.append(h("option", { value: "", text: t("rv_same") }));
+  else if (!saved) sel.append(h("option", { value: "", text: "–" }));
+  // A voice picked before that the region's list does not have stays on top.
+  for (const cur of [saved, sel.dataset.prev]) {
+    if (!cur || shown.has(cur) || here.includes(cur)) continue;
+    shown.add(cur);
+    sel.append(h("option", { value: cur, text: known(cur) ? label(cur) : `${cur} (${t("v_custom")})` }));
+  }
+  byGender("", here);
+  if (!rv.countries) return;
+  if (sel.dataset.all !== "1") {
+    sel.append(h("option", { value: "__all__", text: t("voice_show_all") }));
+    return;
+  }
+  for (const g of rv.groups || []) {
+    const cs = g.countries || [];
+    const title = g.dialect ? t(VOICE_TAG_KEYS[g.tag] || "") : cs.length === 1 ? (countryName(cs[0]) || g.tag) : (voiceTagName(g.tag) || g.tag);
+    byGender(title, g.voices || []);
+  }
+  byGender(t("voice_group_general"), [...(rv.general || []), ...legacy.map((v) => v.name)]);
+}
+function voiceTagName(tag) {
+  try { return new Intl.DisplayNames([loc()], { type: "language" }).of(tag) || ""; } catch (_) { return ""; }
+}
+function buildVoiceMenus() {
+  if (!S) return;
+  fillSelect($("f-gemini_voice_name"), (sel) => voiceMenu(sel, String(S.gemini_voice_name || ""), false));
+  // Blocked-number announcement: "" = the AI's voice.
+  fillSelect($("f-reject_voice_name"), (sel) => voiceMenu(sel, String(S.reject_voice_name || ""), true));
+}
+// "Show all voices…" opens the full list and keeps the voice that was picked.
+for (const id of ["f-gemini_voice_name", "f-reject_voice_name"]) {
+  const sel = $(id);
+  sel.addEventListener("change", (e) => {
+    if (sel.value !== "__all__") { sel.dataset.prev = sel.value; return; }
+    e.stopImmediatePropagation();
+    sel.dataset.all = "1";
+    const keep = sel.dataset.prev != null ? sel.dataset.prev : String(S[sel.dataset.k] || "");
+    clear(sel);
+    voiceMenu(sel, String(S[sel.dataset.k] || ""), id === "f-reject_voice_name");
+    sel.value = keep;
+    // The "input" event before this one counted the menu item as a change.
+    updateDirty();
+    try { if (sel.showPicker) sel.showPicker(); } catch (_) {}
+  });
+}
 function buildMenus() {
   fillLanguageSelects();
-  fillSelect($("f-gemini_voice_name"), (sel) => {
-    const voices = Array.isArray(S.voices) ? S.voices : [];
-    const label = (v) => `${v.name} · ${String(v.character || "").split(",").map((w) => tCode("vc_", w)).join(t("list_sep"))}`;
-    const group = (key, list) => { if (list.length) sel.append(h("optgroup", { label: t(key) }, list.map((v) => h("option", { value: v.name, text: label(v) })))); };
-    group("v_male", voices.filter((v) => v.male));
-    group("v_female", voices.filter((v) => !v.male));
-    const cur = String(S.gemini_voice_name || "");
-    if (!voices.some((v) => v.name === cur)) sel.prepend(h("option", { value: cur, text: cur ? `${cur} (${t("v_custom")})` : "–" }));
-  });
-  // Blocked-number announcement: "" = the AI's voice.
-  fillSelect($("f-reject_voice_name"), (sel) => {
-    const voices = Array.isArray(S.voices) ? S.voices : [];
-    const label = (v) => `${v.name} · ${String(v.character || "").split(",").map((w) => tCode("vc_", w)).join(t("list_sep"))}`;
-    const group = (key, list) => { if (list.length) sel.append(h("optgroup", { label: t(key) }, list.map((v) => h("option", { value: v.name, text: label(v) })))); };
-    sel.append(h("option", { value: "", text: t("rv_same") }));
-    group("v_male", voices.filter((v) => v.male));
-    group("v_female", voices.filter((v) => !v.male));
-    const cur = String(S.reject_voice_name || "");
-    if (cur && !voices.some((v) => v.name === cur)) sel.append(h("option", { value: cur, text: `${cur} (${t("v_custom")})` }));
-  });
+  buildVoiceMenus();
   buildAmbMenu();
   fillSelect($("chanKind"), (sel) => {
     sel.append(h("option", { value: "", text: t("n_pick") }));
@@ -5504,6 +5562,7 @@ function updateDirty() {
 function populate() {
   if (!S) return;
   applySmsTab();
+  for (const id of ["f-gemini_voice_name", "f-reject_voice_name"]) { delete $(id).dataset.prev; delete $(id).dataset.all; }
   buildMenus();
   for (const el of fieldEls()) {
     const k = el.dataset.k, v = S[k];
@@ -7145,6 +7204,7 @@ function renderHomeCountry() {
       tsRender(true);
       offerPackOnPick(curCallLang(), homeCountryNow());
       vpRender();
+      buildVoiceMenus();
     } });
   }
   const cur = $("f-home_country").value;
@@ -7168,6 +7228,8 @@ function renderHomeCountry() {
   }).sort((a, b) => a.rank - b.rank);
   hcCombo.setOptions([{ value: "", label: t("hc_auto"), search: [] }, ...rows]);
   hcCombo.setValue(cur);
+  // The voice menus follow the language and the region.
+  buildVoiceMenus();
 }
 
 // ----- "About you": where parcels go, as the country does it, and phrase chips
