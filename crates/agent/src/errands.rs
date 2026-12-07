@@ -223,7 +223,8 @@ pub const SAY_MAX_CHARS: usize = 300;
 const NAME_MAX_CHARS: usize = 80;
 const NOTE_MAX_CHARS: usize = 200;
 const QUESTION_MAX_CHARS: usize = 200;
-const OPTION_MAX_CHARS: usize = 60;
+/// Longest choice kept, in letters as written ([clip_words]).
+const OPTION_MAX_CHARS: usize = 80;
 const OPTIONS_MAX: usize = 4;
 const RESULT_OPTIONS_MAX: usize = 8;
 /// Most key details of a result kept as not confirmed by the other side.
@@ -717,6 +718,52 @@ fn clean_text(s: &str) -> String {
 fn clip(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
+
+/// A choice (to the owner, of a result) as one line, cut by [clip_words] to
+/// [OPTION_MAX_CHARS].
+fn choice_text(s: &str) -> String {
+    clip_words(&one_line(s, usize::MAX), OPTION_MAX_CHARS)
+}
+
+/// `s` with at most `max` letters as written (grapheme clusters: never between
+/// a letter and its vowel signs, tone marks or accents). A longer one ends at
+/// the last space or punctuation within the limit, so no word is cut in half
+/// (a Greek choice came out as 「…στις 7 το απόγ」); in writing without spaces
+/// (Chinese, Japanese, Thai…), or when such a break would drop more than half,
+/// after the last whole letter that fits. No mark is added for the cut.
+fn clip_words(s: &str, max: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let g: Vec<&str> = s.graphemes(true).collect();
+    if g.len() <= max {
+        return s.to_string();
+    }
+    // Where the text may end: before a space or an opening mark, after a
+    // closing or separating mark that takes no space after it (「、」「。」);
+    // ASCII ones end a text at the space after them ("7:30", "don't" stay whole).
+    let brk = (max / 2..=max).rev().find_map(|i| {
+        let c = g[i].chars().next()?;
+        if c.is_whitespace() || OPENING.contains(c) {
+            Some(i)
+        } else if i < max && CLOSING.contains(c) {
+            Some(i + 1)
+        } else {
+            None
+        }
+    });
+    let trimmed = |end: usize| g[..end].concat().trim_end_matches(|c: char| c.is_whitespace() || TRAILING.contains(c)).to_string();
+    match brk.map(&trimmed) {
+        Some(t) if !t.is_empty() => t,
+        _ => trimmed(max),
+    }
+}
+
+/// Marks a cut text may end right after, with no space after them (ASCII ones
+/// end it only at the space that follows).
+const CLOSING: &str = "、，。；：！？）」』】〉》・·،؛۔।॥…»”";
+/// Marks a cut text ends before.
+const OPENING: &str = "（「『【〈《«“‘¿¡([{";
+/// Separators left dangling at the end of a cut text.
+const TRAILING: &str = ",;:-–—、，；：·・";
 
 /// A name or note for the script: one line, without the brackets and braces the
 /// script marks its parts with.
@@ -2083,7 +2130,7 @@ impl ErrandStore {
                     .get(k + 1)
                     .cloned()
                     .flatten()
-                    .map(|t| one_line(&t, OPTION_MAX_CHARS))
+                    .map(|t| choice_text(&t))
                     .filter(|t| !t.is_empty())
                     .unwrap_or_else(|| o.clone())
             })
@@ -2672,7 +2719,7 @@ impl CallHooks {
             .map(|a| {
                 a.iter()
                     .filter_map(Value::as_str)
-                    .map(|o| one_line(o, OPTION_MAX_CHARS))
+                    .map(choice_text)
                     .filter(|o| !o.is_empty())
                     .take(OPTIONS_MAX)
                     .collect()
@@ -3527,7 +3574,7 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
                 b.push_str(&EN_ERRANDS_EARLIER_HOW_IT_ENDED.fill(&[("how", &prompt_safe(&how, 400))]));
             }
             if !e.options.is_empty() {
-                let opts: Vec<String> = e.options.iter().map(|o| prompt_safe(o, OPTION_MAX_CHARS)).collect();
+                let opts: Vec<String> = e.options.iter().map(|o| clip_words(&prompt_safe(o, usize::MAX), OPTION_MAX_CHARS)).collect();
                 b.push_str(&EN_ERRANDS_EARLIER_OFFERED.fill(&[("options", &opts.join("; "))]));
             }
             if !e.dialogue.trim().is_empty() {
@@ -3815,7 +3862,7 @@ pub fn parse_result(reply: &str) -> Option<Outcome> {
         .map(|a| {
             a.iter()
                 .filter_map(Value::as_str)
-                .map(|o| one_line(o, OPTION_MAX_CHARS))
+                .map(choice_text)
                 .filter(|o| !o.is_empty())
                 .take(RESULT_OPTIONS_MAX)
                 .collect()
@@ -3836,13 +3883,13 @@ pub fn parse_result(reply: &str) -> Option<Outcome> {
         Some(Value::Array(a)) => a
             .iter()
             .filter_map(Value::as_str)
-            .map(|o| one_line(o, OPTION_MAX_CHARS))
+            .map(choice_text)
             .filter(|o| !o.is_empty())
             .take(RESULT_UNCONFIRMED_MAX)
             .collect(),
         // A list of one sometimes comes back as a plain string: a warning dropped
         // silently is worse than one shown as it came.
-        Some(Value::String(s)) => Some(one_line(s, OPTION_MAX_CHARS)).filter(|o| !o.is_empty()).into_iter().collect(),
+        Some(Value::String(s)) => Some(choice_text(s)).filter(|o| !o.is_empty()).into_iter().collect(),
         _ => Vec::new(),
     };
     Some(Outcome {
@@ -8213,6 +8260,45 @@ mod tests {
         assert!(s.contains("that sentence is all you say then: not the question or its choices (they are for 王小明), nor what they just offered back to them. Then wait quietly"), "{s}");
         let decl = tool_declarations(true, false).to_string();
         assert!(decl.contains("nor what the other side offered back to them: that one sentence only"), "{decl}");
+    }
+
+    /// A long choice ends between words at a space or a mark, never inside a
+    /// word or a letter (a Greek one came out as 「…στις 7 το απόγ」); in
+    /// writing without spaces at a mark or after the last whole letter.
+    #[test]
+    fn long_choices_are_cut_between_words_or_letters() {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        for (s, max, want) in [
+            ("Private room at seven with minimum spend", 20, "Private room at"),
+            ("Table at 7:30 in the hall for four people", 12, "Table at"),
+            ("Mesa en la barra (sin consumo mínimo)", 18, "Mesa en la barra"),
+            ("Ιδιωτικό δωμάτιο με ελάχιστη κατανάλωση", 20, "Ιδιωτικό δωμάτιο με"),
+            ("Отдельный кабинет с минимальным заказом", 20, "Отдельный кабинет с"),
+            ("غرفة خاصة بحد أدنى للإنفاق الساعة السابعة", 12, "غرفة خاصة"),
+            ("निजी कमरा न्यूनतम खर्च के साथ सात बजे", 7, "निजी कमरा"),
+            ("7시 룸 최소 이용 금액이 있는 개인실", 10, "7시 룸 최소 이용"),
+            ("明天晚上七點，有最低消費的包廂座位", 10, "明天晚上七點"),
+            ("明天晚上七點有最低消費的包廂座位可以使用嗎", 10, "明天晚上七點有最低消"),
+            ("7時からカウンター席、または最低料金のある個室", 12, "7時からカウンター席"),
+            ("Donaudampfschifffahrtsgesellschaft", 10, "Donaudampf"),
+            ("Bar seating at 7", 16, "Bar seating at 7"),
+            ("Bar seating", 80, "Bar seating"),
+        ] {
+            assert_eq!(clip_words(s, max), want, "{s}");
+        }
+        // Thai has no spaces and vowel and tone marks of its own: whole letters only.
+        let th = "ห้องส่วนตัวตอนหนึ่งทุ่มมีค่าใช้จ่ายขั้นต่ำ";
+        let cut = clip_words(th, 8);
+        assert_eq!(cut, th.graphemes(true).take(8).collect::<String>());
+        assert_eq!(cut.graphemes(true).count(), 8);
+        // Accents written as separate marks stay with their letter.
+        let decomposed = "Cafe\u{301} au lait avec cre\u{300}me et sucre\u{301}";
+        assert_eq!(clip_words(decomposed, 4), "Cafe\u{301}");
+        // A choice as it comes in: one line, at most OPTION_MAX_CHARS letters, cut between words.
+        let el = "Ιδιωτικό δωμάτιο με ελάχιστη κατανάλωση αύριο στις επτά το απόγευμα για τέσσερα άτομα στη σάλα";
+        let c = choice_text(el);
+        assert!(c.graphemes(true).count() <= OPTION_MAX_CHARS && el.starts_with(&c) && el[c.len()..].starts_with(' '), "{c}");
+        assert_eq!(choice_text("  Mesa\n a las\t7:30  "), "Mesa a las 7:30");
     }
 
     /// A turn that read out the question written for the owner is told from
