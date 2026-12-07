@@ -1869,6 +1869,10 @@ pub struct CallLangPlan {
     /// ([`crate::prompts::local_hello`]: a SIM of Italy, a number from Thailand):
     /// persona mode opens that way instead of in the setting's language.
     pub local_hello: Option<crate::prompts::LocalHello>,
+    /// The spoken variety of where the caller is, in the language the call
+    /// opens in ([`crate::prompts::Dialect`]): the number's country, else the
+    /// SIM's, else the call's region.
+    pub dialect: Option<crate::prompts::Dialect>,
 }
 
 /// Two plans set a session up the same way (a ring prewarm serves the call it
@@ -1885,6 +1889,7 @@ impl PartialEq for CallLangPlan {
             && self.caller_other_stt == other.caller_other_stt
             && self.region == other.region
             && self.local_hello == other.local_hello
+            && self.dialect == other.dialect
             && self.hk_alert == other.hk_alert
             && ((self.opening.is_none() && self.local_hello.is_none()) || self.sim_local == other.sim_local)
     }
@@ -2069,6 +2074,19 @@ pub fn call_lang_plan_for(
         .as_ref()
         .filter(|n| country_lang(n.country).is_none())
         .and_then(|n| other_lang_stt_of_country(n.country));
+    // The spoken variety of where the caller is (the number's country, else the
+    // SIM's, else the call's region) in the language the call opens in.
+    let open_code = match (opening, local_hello.as_ref()) {
+        (Some(l), _) => l.code(),
+        (None, Some(h)) => h.code.as_str(),
+        (None, None) => prompt_lang.unwrap_or(lang).code(),
+    };
+    let dialect = number
+        .as_ref()
+        .map(|n| n.country)
+        .or(sim)
+        .or_else(|| region.as_ref().map(|r| r.code()))
+        .and_then(|place| crate::prompts::Dialect::of(place, open_code));
     CallLangPlan {
         opening,
         caller_stt,
@@ -2081,6 +2099,7 @@ pub fn call_lang_plan_for(
         sim_country: sim.map(str::to_string),
         region,
         local_hello,
+        dialect,
     }
 }
 
@@ -3789,6 +3808,8 @@ struct PromptLog {
     sim: String,
     lang: &'static str,
     region: String,
+    /// The spoken variety it carries ([`crate::prompts::Dialect`]).
+    dialect: Option<crate::prompts::Dialect>,
     /// Characters of its persona text (the owner's own or the built-in one).
     user_chars: usize,
 }
@@ -3804,17 +3825,19 @@ impl PromptLog {
             sim: plan.sim_country.as_deref().map_or_else(|| "-".to_string(), str::to_ascii_uppercase),
             lang: lang.code(),
             region: region.map_or_else(|| "-".to_string(), |r| r.code().to_string()),
+            dialect: plan.dialect,
             user_chars,
         }
     }
 
     fn log(&self, chars: usize, rotate: bool) {
         info!(
-            "persona_prompt chars={chars} user_chars={} sim_country={} lang={} region={} rotate={}",
+            "persona_prompt chars={chars} user_chars={} sim_country={} lang={} region={} dialect={:?} rotate={}",
             self.user_chars,
             self.sim,
             self.lang,
             self.region,
+            self.dialect,
             u8::from(rotate)
         );
     }
@@ -7134,6 +7157,7 @@ pub async fn run_session(
         style: active.talk_style.map(|level| crate::prompts::StyleSel { level, assistant: active.assistant }),
         stall: false,
         owner: active.owner.as_str(),
+        dialect: lang_plan.dialect,
     });
     let scoped = |p: &str| -> String {
         match scope {
@@ -18993,6 +19017,51 @@ mod local_hello_opening {
         let cn = crate::prompts::kick_open_local(Lang::ZhCn, true, &it, false);
         // The pack names languages in Traditional Chinese; Simplified is converted.
         assert!(cn.contains(&crate::zh_convert::to_cn(&it.name_tw)) && !cn.contains("義") && !cn.contains('{'), "{cn}");
+    }
+
+    /// Egypt opens in Egyptian Arabic; German-speaking Switzerland and Indonesia
+    /// open as before and follow a caller into Swiss German or Javanese: by
+    /// where the caller is (the number, else the SIM) and the language the
+    /// call opens in. Nowhere else, and not in another language there.
+    #[test]
+    fn the_spoken_variety_goes_by_where_the_caller_is_and_the_opening() {
+        use crate::prompts::Dialect;
+        let none = BTreeMap::new();
+        let dialect = |caller: &str, sim: Option<&str>, lang: Lang, langs: &BTreeMap<String, String>| {
+            call_lang_plan(caller, sim, lang, "886", langs).dialect
+        };
+        // (caller, SIM, setting) → the variety
+        let cases: [(&str, Option<&str>, Lang, Option<Dialect>); 16] = [
+            ("+20212345678", Some("tw"), Lang::ZhTw, Some(Dialect::Egyptian)),
+            ("+20212345678", Some("us"), Lang::En, Some(Dialect::Egyptian)),
+            ("0212345678", Some("eg"), Lang::ZhTw, Some(Dialect::Egyptian)),
+            ("", Some("eg"), Lang::En, Some(Dialect::Egyptian)),
+            ("+41441234567", Some("tw"), Lang::ZhTw, Some(Dialect::SwissGerman)),
+            ("0441234567", Some("ch"), Lang::En, Some(Dialect::SwissGerman)),
+            ("+62812345678", Some("tw"), Lang::ZhTw, Some(Dialect::Javanese)),
+            ("0812345678", Some("id"), Lang::ZhTw, Some(Dialect::Javanese)),
+            ("", Some("id"), Lang::En, Some(Dialect::Javanese)),
+            // Sudan shares Egypt's region; Saudi Arabia, Germany, Austria, Malaysia are other places.
+            ("+249912345678", Some("tw"), Lang::ZhTw, None),
+            ("+966512345678", Some("eg"), Lang::ZhTw, None),
+            ("+4930123456", Some("ch"), Lang::ZhTw, None),
+            ("+43123456789", Some("tw"), Lang::ZhTw, None),
+            ("+60123456789", Some("id"), Lang::ZhTw, None),
+            // A call that opens in another language there.
+            ("+886912345678", Some("eg"), Lang::ZhTw, None),
+            ("+886912345678", Some("ch"), Lang::ZhTw, None),
+        ];
+        for (caller, sim, lang, want) in cases {
+            assert_eq!(dialect(caller, sim, lang, &none), want, "{caller} sim={sim:?} {lang:?}");
+        }
+        // The owner set French for the Swiss SIM: no Swiss German.
+        let ch_fr: BTreeMap<String, String> = [("ch".to_string(), "fr".to_string())].into_iter().collect();
+        assert_eq!(dialect("0441234567", Some("ch"), Lang::ZhTw, &ch_fr), None);
+        // Two plans that differ only in it do not serve the same call.
+        let eg = call_lang_plan("+20212345678", Some("tw"), Lang::ZhTw, "886", &none);
+        let mut plain = eg.clone();
+        plain.dialect = None;
+        assert_ne!(eg, plain);
     }
 }
 

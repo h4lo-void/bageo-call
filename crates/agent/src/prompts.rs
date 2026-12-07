@@ -301,6 +301,13 @@ crate::prompt_book::prompt_texts! {
     ZH_FOLLOW_LANGUAGE = "zh-TW/follow_language";
     ZH_DIALECT_NOTE = "zh-TW/dialect_note";
     EN_DIALECT_NOTE = "en/dialect_note";
+    /// The directions on a spoken variety ([dialect_direction]).
+    ZH_DIALECT_EGYPTIAN = "zh-TW/dialect_egyptian";
+    EN_DIALECT_EGYPTIAN = "en/dialect_egyptian";
+    ZH_DIALECT_SWISS_GERMAN = "zh-TW/dialect_swiss_german";
+    EN_DIALECT_SWISS_GERMAN = "en/dialect_swiss_german";
+    ZH_DIALECT_JAVANESE = "zh-TW/dialect_javanese";
+    EN_DIALECT_JAVANESE = "en/dialect_javanese";
     /// A call in another region than the one a language's prompts are written
     /// for ([crate::country_profile::is_home]): lines, one per line, in pairs — a home place's sentence,
     /// then the one said in its place ([Pack::away_swaps]).
@@ -1825,6 +1832,49 @@ pub struct Scope<'a> {
     pub stall: bool,
     /// The owner's name ({owner} in the talk style), cleaned by [owner_label].
     pub owner: &'a str,
+    /// The spoken variety of where the call is, in the call's language ([Dialect]).
+    pub dialect: Option<Dialect>,
+}
+
+/// A spoken variety Gemini Live speaks besides its language's standard one,
+/// for a call held in that language where the variety is spoken. Egyptian
+/// Arabic: Egypt opens in it. Swiss German and Javanese: the call opens in
+/// Standard German or Indonesian as before, and follows a caller who speaks
+/// the variety in whole sentences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialect {
+    Egyptian,
+    SwissGerman,
+    Javanese,
+}
+
+impl Dialect {
+    /// The variety for a call in `country` (ISO 3166 alpha-2, any case) held
+    /// in `lang` (a language code: `ar`, `de`, `id-ID`…); None anywhere else.
+    pub fn of(country: &str, lang: &str) -> Option<Dialect> {
+        let lang = lang.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
+        match (country.trim().to_ascii_lowercase().as_str(), lang.as_str()) {
+            ("eg", "ar") => Some(Dialect::Egyptian),
+            ("ch", "de") => Some(Dialect::SwissGerman),
+            ("id", "id") => Some(Dialect::Javanese),
+            _ => None,
+        }
+    }
+}
+
+/// The direction on `dialect` in the instruction language of `lang`'s
+/// prompts, led by a line break: where the call is and which way to go, no line to say.
+pub fn dialect_direction(dialect: Dialect, lang: Lang) -> String {
+    let (zh, en) = match dialect {
+        Dialect::Egyptian => (&ZH_DIALECT_EGYPTIAN, &EN_DIALECT_EGYPTIAN),
+        Dialect::SwissGerman => (&ZH_DIALECT_SWISS_GERMAN, &EN_DIALECT_SWISS_GERMAN),
+        Dialect::Javanese => (&ZH_DIALECT_JAVANESE, &EN_DIALECT_JAVANESE),
+    };
+    if zh_ins(lang) {
+        zh_text(lang, zh.get().to_string())
+    } else {
+        en.get().to_string()
+    }
 }
 
 /// One cell of the talk-style slider.
@@ -1891,8 +1941,9 @@ fn prepend_identity(prompt: &str, lang: Lang, region: Region) -> String {
 ///
 /// Then, with the built-in prompt (scope.style), the region's local ways and
 /// the talk-style cell. The stalling prompt (scope.stall) gets the dialect note,
-/// the local scams and the stalling snags only. All of it before the injection
-/// guard, so the owner's notes and the hard lines come last.
+/// the local scams and the stalling snags only. A spoken variety's direction
+/// ([Scope::dialect]) goes with the dialect note, in both. All of it before the
+/// injection guard, so the owner's notes and the hard lines come last.
 pub fn scope_to_region(prompt: &str, lang: Lang, scope: Scope<'_>) -> String {
     if prompt.trim().is_empty() {
         return prompt.to_string();
@@ -1914,8 +1965,9 @@ pub fn scope_to_region(prompt: &str, lang: Lang, scope: Scope<'_>) -> String {
     if lang.is_zh() && follow_note {
         out = out.replacen(zh_text(lang, ZH_FOLLOW_LANGUAGE.get().to_string()).as_str(), "", 1);
     }
+    let dialect = scope.dialect.map(|d| dialect_direction(d, lang)).unwrap_or_default();
     let Some(region) = scope.region else {
-        return out;
+        return insert_before_guard(&out, lang, &dialect);
     };
     // Another place than the one these prompts are written for (Malaysia with
     // Taiwan's Chinese, Canada with France's French): the home place's sentences
@@ -1929,6 +1981,7 @@ pub fn scope_to_region(prompt: &str, lang: Lang, scope: Scope<'_>) -> String {
         || out.contains(about_parcel_label(lang).as_str());
     let dialects = if follow_note { String::new() } else { dialect_note(region, lang) };
     let dialects = if away { away_text(&dialects, lang) } else { dialects };
+    let dialects = format!("{dialects}{dialect}");
     if scope.stall {
         let block = format!("{dialects}{}", crate::country_profile::stall_block(region, lang));
         return insert_before_guard(&out, lang, &block);
@@ -2726,6 +2779,12 @@ mod tests {
         (Lang::Pt, true, StallPrompt::Full, true, "a0caaa3edec8e1fd40831623724183773cf12c8a09814f64a0c4b6a9d86eb610"),
     ];
 
+    /// The stalling blocks' sentence on hands-on requests, as it was added.
+    const STALL_HANDS_ON: [&str; 2] = [
+        "對方要你動手做什麼事時，你很想配合，卻總是差一點做不成；絕不說「請稍等」或「我查一下」。",
+        "\nWhen the caller asks you to do something hands-on, you want to go along but keep not quite managing it; never say \"please wait\" or \"let me check\".",
+    ];
+
     /// With the setting at its default the prompts are main's to the byte, in
     /// all nine languages, built-in prompt and own: answering as the owner on
     /// a normal and a stalled call (the stalled one still never admits being an
@@ -2741,8 +2800,15 @@ mod tests {
                 c.custom = "You are me. Keep it short.";
             }
             let case = format!("{lang:?} assistant={assistant} {stall:?} own={own}");
-            // Main's bytes besides the off-topic rule (new since): taken out, the prompt is main's.
-            let sha = |c: &Ctx| format!("{:x}", Sha256::digest(build(c).replacen(pack(c.lang).off_topic_guard.as_str(), "", 1).as_bytes()));
+            // Main's bytes besides the off-topic rule and stalling's way with
+            // hands-on requests (new since): taken out, the prompt is main's.
+            let sha = |c: &Ctx| {
+                let mut p = build(c).replacen(pack(c.lang).off_topic_guard.as_str(), "", 1);
+                for s in STALL_HANDS_ON {
+                    p = p.replacen(s, "", 1).replacen(&to_cn(s), "", 1);
+                }
+                format!("{:x}", Sha256::digest(p.as_bytes()))
+            };
             if *assistant && *stall == StallPrompt::Full {
                 assert_ne!(&sha(&c), digest, "{case}: the assistant's stalled call says it is an AI now");
                 continue;
@@ -3322,6 +3388,7 @@ mod tests {
                                 stall: stall == StallPrompt::Full,
                                 owner: name,
                                 carrier_note: true,
+                                dialect: None,
                             };
                             let grew = scope_to_region(&admit, lang, scope).chars().count() - scope_to_region(&stay, lang, scope).chars().count();
                             if grew > most.0 {
@@ -3538,6 +3605,65 @@ mod tests {
         assert_eq!(scoped_carrier_note(Lang::ZhTw), "");
     }
 
+    /// A spoken variety's direction goes into the call's prompt and the
+    /// stalling one once, before the injection guard, in the prompt's
+    /// instruction language: where the caller is and which way to go, no line
+    /// to say. The call's prompt stays within the budget with it.
+    #[test]
+    fn a_spoken_variety_gets_one_direction_within_the_budget() {
+        let ext = |c: &str| Lang::Ext(crate::locale::Ext::from_code(c).unwrap());
+        let aliases = vec!["Mr. Wang".to_string()];
+        for (d, code, own) in [(Dialect::Egyptian, "eg", ext("ar")), (Dialect::SwissGerman, "ch", Lang::De), (Dialect::Javanese, "id", ext("id"))] {
+            for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, own] {
+                let note = dialect_direction(d, lang);
+                assert!(note.starts_with('\n') && !note.contains(['{', '}']), "{d:?} {lang:?}: {note}");
+                assert!(!note.contains(['「', '」', '"', '“', '”']), "{d:?} {lang:?}: a line to say: {note}");
+                if lang == Lang::ZhCn {
+                    assert_eq!(note, to_cn(&dialect_direction(d, Lang::ZhTw)));
+                }
+                let me = crate::locale::Active { owner: "Wang".into(), lang, ..Default::default() };
+                let stub = crate::appointments::prompt_stub(crate::appointments::Reply::Sms, &me);
+                for stall in [StallPrompt::Off, StallPrompt::ListenFirst, StallPrompt::Full] {
+                    let c = Ctx {
+                        lang,
+                        assistant: false,
+                        owner_admits_ai: false,
+                        owner: "Wang",
+                        aliases: &aliases,
+                        custom: "",
+                        status: "in a meeting until 3",
+                        stall,
+                        knowledge: "",
+                        about: None,
+                        carrier_note: false,
+                        auto_language: true,
+                    };
+                    let full = stall == StallPrompt::Full;
+                    let scope = Scope { region: Some(r(code)), stall: full, owner: "Wang", dialect: Some(d), ..Default::default() };
+                    let built = build(&c);
+                    let with = scope_to_region(&built, lang, scope);
+                    let without = scope_to_region(&built, lang, Scope { dialect: None, ..scope });
+                    assert_eq!(with.matches(note.trim()).count(), 1, "{d:?} {lang:?} {stall:?}");
+                    assert_eq!(with.chars().count(), without.chars().count() + note.chars().count(), "{d:?} {lang:?} {stall:?}");
+                    let guard = pack(lang).injection_guard.trim().to_string();
+                    assert!(with.find(note.trim()) < with.rfind(&guard), "{d:?} {lang:?} {stall:?}");
+                    if !full {
+                        let rest = format!("{with}{stub}").chars().count() - persona_chars(lang, false, "Wang", "");
+                        assert!(rest <= CALL_PROMPT_BUDGET, "{d:?} {lang:?} {stall:?}: {rest} characters besides the persona");
+                    }
+                }
+            }
+        }
+        // Without a region the direction still goes in; without a variety, none.
+        let built = build(&ctx(Lang::En, false, StallPrompt::Off));
+        let bare = scope_to_region(&built, Lang::En, Scope { dialect: Some(Dialect::Javanese), ..Default::default() });
+        assert!(bare.contains(EN_DIALECT_JAVANESE.get().trim()), "{bare}");
+        let id = scope_to_region(&built, Lang::En, Scope { region: Some(r("id")), ..Default::default() });
+        for d in [&EN_DIALECT_EGYPTIAN, &EN_DIALECT_SWISS_GERMAN, &EN_DIALECT_JAVANESE] {
+            assert!(!id.contains(d.get().trim()), "{id}");
+        }
+    }
+
     #[test]
     fn chinese_dialects_are_answered_in_mandarin() {
         let tw = dialect_note(r("tw"), Lang::ZhTw);
@@ -3562,6 +3688,9 @@ mod tests {
             let p = scope_to_region(&build(&c), lang, Scope { region: Some(region), carrier_note: false, ..Default::default() });
             assert!(p.contains("【方言】") || p.contains("[Dialects]"), "{lang:?} {region:?}");
         }
+        assert_eq!(Dialect::of("CH", "de-CH"), Some(Dialect::SwissGerman));
+        assert_eq!(Dialect::of("ch", "fr"), None);
+        assert_eq!(Dialect::of("tw", "zh-TW"), None);
         // Taiwan's parcel rule comes from the region block once (the generic
         // built-in prompt has no parcel rule of its own); an owner prompt that
         // already mentions 管理室 suppresses the duplicate from the region block.
@@ -4136,6 +4265,7 @@ mod tests {
                                     style: style.map(|level| StyleSel { level, assistant }),
                                     stall: stall == StallPrompt::Full,
                                     owner: "Alex",
+                                    dialect: None,
                                 };
                                 let now = scope_to_region(&built, lang, scope);
                                 assert_eq!(now, scope_as_before(&built, lang, scope), "{lang:?} assistant={assistant} {stall:?} {scope:?}");

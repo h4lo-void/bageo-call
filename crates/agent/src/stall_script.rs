@@ -915,6 +915,26 @@ mod tests {
 
     const STALL_ADDITION_BUDGET: usize = 3_100;
 
+    /// Whatever the kind of call and language, the stalling prompt keeps its
+    /// one character's way with hands-on requests: wanting to go along and
+    /// never quite managing, without asking them to wait.
+    #[test]
+    fn asked_to_act_the_staller_wants_to_but_never_quite_manages() {
+        for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Es] {
+            let c = crate::prompts::Ctx { lang, auto_language: false, ..english_stall_ctx() };
+            let full = crate::prompts::build(&c);
+            let (mark, no_wait) = if lang.is_zh() { ("差一點做不成", "請稍等") } else { ("never quite manage", "never ask them to wait") };
+            let script = |s: &str| if lang == Lang::ZhCn { crate::zh_convert::to_cn(s) } else { s.to_string() };
+            let (mark, no_wait) = (script(mark), script(no_wait));
+            for typology in ["investment_group_scam", "fake_official", "fake_debt_collection", "general_promotion"] {
+                let (slim, found) = slim_stall_prompt(&full, typology);
+                assert!(found.is_some(), "{lang:?} {typology}");
+                let at = slim.find(&mark).unwrap_or_else(|| panic!("{lang:?} {typology}: {slim}"));
+                assert!(slim[at..].contains(&no_wait), "{lang:?} {typology}");
+            }
+        }
+    }
+
     /// A stalled call in another place than the one its Chinese prompts are
     /// written for (Singapore, Malaysia, Hong Kong) comes with the stalling
     /// block's place words swapped: the block is still found and the call's
