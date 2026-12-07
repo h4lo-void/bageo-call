@@ -308,6 +308,11 @@ crate::prompt_book::prompt_texts! {
     EN_DIALECT_SWISS_GERMAN = "en/dialect_swiss_german";
     ZH_DIALECT_JAVANESE = "zh-TW/dialect_javanese";
     EN_DIALECT_JAVANESE = "en/dialect_javanese";
+    /// After a mid-call note's language ([call_language_note_in]).
+    ZH_DIALECT_FOLLOW_JAVANESE = "zh-TW/dialect_follow_javanese";
+    EN_DIALECT_FOLLOW_JAVANESE = "en/dialect_follow_javanese";
+    ZH_DIALECT_FOLLOW_SWISS_GERMAN = "zh-TW/dialect_follow_swiss_german";
+    EN_DIALECT_FOLLOW_SWISS_GERMAN = "en/dialect_follow_swiss_german";
     /// A call in another region than the one a language's prompts are written
     /// for ([crate::country_profile::is_home]): lines, one per line, in pairs — a home place's sentence,
     /// then the one said in its place ([Pack::away_swaps]).
@@ -1038,6 +1043,24 @@ pub fn call_language_note(pack_lang: Lang, call: Lang) -> String {
     } else {
         let l = crate::urgency::language_name(call);
         EN_CALL_LANGUAGE_NOTE.fill(&[("caller_language", &l)])
+    }
+}
+
+/// [`call_language_note`] with, on a call held in the language a spoken
+/// variety goes with ([Dialect]), the way into it: Indonesian, and Javanese
+/// once the caller speaks it in whole sentences; Standard German, and Swiss
+/// German when that comes naturally. Every other call: the note as it is.
+pub fn call_language_note_in(pack_lang: Lang, call: Lang, dialect: Option<Dialect>) -> String {
+    let note = call_language_note(pack_lang, call);
+    let follow = match dialect {
+        Some(Dialect::Javanese) if call.code() == "id" => (&ZH_DIALECT_FOLLOW_JAVANESE, &EN_DIALECT_FOLLOW_JAVANESE),
+        Some(Dialect::SwissGerman) if call == Lang::De => (&ZH_DIALECT_FOLLOW_SWISS_GERMAN, &EN_DIALECT_FOLLOW_SWISS_GERMAN),
+        _ => return note,
+    };
+    if zh_ins(pack_lang) {
+        format!("{note}{}", zh_text(pack_lang, follow.0.get().to_string()))
+    } else {
+        format!("{note}{}", follow.1.get())
     }
 }
 
@@ -3661,6 +3684,20 @@ mod tests {
         let id = scope_to_region(&built, Lang::En, Scope { region: Some(r("id")), ..Default::default() });
         for d in [&EN_DIALECT_EGYPTIAN, &EN_DIALECT_SWISS_GERMAN, &EN_DIALECT_JAVANESE] {
             assert!(!id.contains(d.get().trim()), "{id}");
+        }
+        // A mid-call note names the call's language and leaves the way into the variety open.
+        let ind = ext("id");
+        for pack_lang in [Lang::En, Lang::Ja, ind, Lang::ZhTw, Lang::ZhCn] {
+            let plain = call_language_note(pack_lang, ind);
+            let jv = call_language_note_in(pack_lang, ind, Some(Dialect::Javanese));
+            assert!(jv.starts_with(&plain) && jv.len() > plain.len() && !jv.contains(['{', '}', '「', '"']), "{pack_lang:?}: {jv}");
+            assert!(jv.contains("Javanese") || jv.contains("爪哇语") || jv.contains("爪哇語"), "{pack_lang:?}: {jv}");
+            let de = call_language_note_in(pack_lang, Lang::De, Some(Dialect::SwissGerman));
+            assert!(de.contains("Swiss German") || de.contains("瑞士德语") || de.contains("瑞士德語"), "{pack_lang:?}: {de}");
+            // Another language, or Egypt (its prompt says it already): the note as it is.
+            assert_eq!(call_language_note_in(pack_lang, Lang::De, Some(Dialect::Javanese)), call_language_note(pack_lang, Lang::De));
+            let ar = ext("ar");
+            assert_eq!(call_language_note_in(pack_lang, ar, Some(Dialect::Egyptian)), call_language_note(pack_lang, ar));
         }
     }
 

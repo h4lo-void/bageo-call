@@ -189,6 +189,8 @@
       "",
       "[Javanese] Open in Indonesian; a caller speaking Javanese in whole sentences: switch to Javanese, no system note needed."
     ],
+    "dialect_follow_javanese": " (The one exception: once the caller speaks whole sentences in Javanese, answer in Javanese.)",
+    "dialect_follow_swiss_german": " (The one exception: if the caller speaks whole sentences in Swiss German, you may follow when it comes naturally.)",
     "region_away_swaps": [
       "[Hello again and again] Answer \"{p_im_here}\", not just \"{p_hello}\".",
       "[Hello again and again] Say in one full line, the local way, that you are here and hear them."
