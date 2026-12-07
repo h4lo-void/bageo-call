@@ -327,6 +327,12 @@ pub fn identity_line(region: Region, lang: Lang) -> String {
     }
 }
 
+/// What the Chinese [identity_line] of a place where callers may speak a
+/// Chinese dialect says about speaking Mandarin (Traditional; the Simplified
+/// line is converted). A call in Cantonese leaves it out
+/// ([crate::prompts::with_cantonese]).
+pub(crate) const MANDARIN_CLAUSE: &str = "，講普通話、不主動講方言";
+
 /// [identity_line] for a place's name: in Chinese, `multi` names several
 /// places (「…當地人」), `dialects` adds that the speaking is Mandarin. `away`:
 /// the place is not the one `lang`'s prompts are written for ([is_home]), so
@@ -337,7 +343,7 @@ fn identity_text(place: &str, multi: bool, dialects: bool, away: bool, lang: Lan
         let away = if away { ", not the wording of these instructions" } else { "" };
         return format!("You are from {place}; use the local speaking style and accent{away}. ");
     }
-    let mandarin = if dialects { "，講普通話、不主動講方言" } else { "" };
+    let mandarin = if dialects { MANDARIN_CLAUSE } else { "" };
     let away = if away { "，說明的用字不是你的口音" } else { "" };
     let tw = if multi {
         format!("你是{place}當地人，請多用當地人說話方式跟腔調{mandarin}{away}。")

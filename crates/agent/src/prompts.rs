@@ -212,6 +212,15 @@ crate::prompt_book::prompt_texts! {
     ZH_KNOWLEDGE_BLOCK = "zh-TW/knowledge_block";
     ZH_AUTO_LANGUAGE_NOTE = "zh-TW/auto_language_note";
     ZH_AUTO_LANGUAGE_DIALECT = "zh-TW/auto_language_dialect";
+    /// A call the owner chose Cantonese for ([with_cantonese]): spoken in it,
+    /// whatever the lines before say about Mandarin. Only directions, no lines.
+    ZH_CANTONESE_CALL_NOTE = "zh-TW/cantonese_call_note";
+    EN_CANTONESE_CALL_NOTE = "en/cantonese_call_note";
+    /// Cantonese's name and a hello in it, for the opening of such a call
+    /// ([cantonese_hello]).
+    ZH_CANTONESE_NAME = "zh-TW/cantonese_name";
+    ZH_CANTONESE_HELLO = "zh-TW/cantonese_hello";
+    ZH_CANTONESE_HELLO_AGAIN = "zh-TW/cantonese_hello_again";
     ZH_INJECTION_GUARD = "zh-TW/injection_guard";
     ZH_OFF_TOPIC_GUARD = "zh-TW/off_topic_guard";
     ZH_SALES_LISTEN_CUSTOM_PREFIX = "zh-TW/sales_listen_custom_prefix";
@@ -1008,6 +1017,39 @@ pub fn with_errand_language_note(prompt: &str, lang: Lang) -> String {
     match prompt.rfind(p.injection_guard.as_str()) {
         Some(i) => format!("{}{note}{}", &prompt[..i], &prompt[i..]),
         None => format!("{prompt}{note}"),
+    }
+}
+
+/// A call's prompt in `lang` for a call the owner chose Cantonese for
+/// ([crate::gemini_live::CallLangPlan::cantonese]): the region's line no longer
+/// says to speak Mandarin, and the note to speak Cantonese goes before the
+/// injection guard, after every language rule. Unchanged when it is there
+/// already or the prompt is empty.
+pub fn with_cantonese(prompt: &str, lang: Lang) -> String {
+    let note = match lang {
+        Lang::ZhTw => ZH_CANTONESE_CALL_NOTE.get().to_string(),
+        Lang::ZhCn => to_cn(&ZH_CANTONESE_CALL_NOTE.get()),
+        _ => EN_CANTONESE_CALL_NOTE.get().to_string(),
+    };
+    if prompt.trim().is_empty() || prompt.contains(note.trim()) {
+        return prompt.to_string();
+    }
+    let mandarin = crate::country_profile::MANDARIN_CLAUSE;
+    let out = prompt.replace(mandarin, "").replace(&to_cn(mandarin), "");
+    insert_before_guard(&out, lang, &note)
+}
+
+/// Cantonese as a way of answering: its name for the opening instruction
+/// ([kick_open_local]) and a hello in it.
+pub fn cantonese_hello() -> LocalHello {
+    let name = ZH_CANTONESE_NAME.get().to_string();
+    LocalHello {
+        code: crate::gemini_live::CANTONESE_STT.to_string(),
+        name_cn: to_cn(&name),
+        name_tw: name,
+        name_en: crate::errands::CANTONESE.to_string(),
+        hello: ZH_CANTONESE_HELLO.get().to_string(),
+        hello_again: ZH_CANTONESE_HELLO_AGAIN.get().to_string(),
     }
 }
 
