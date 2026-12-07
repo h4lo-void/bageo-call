@@ -8531,6 +8531,7 @@ pub async fn run_session(
                     next_setup
                 };
                 let next_prompt_chars = setup_system_prompt(next_setup).chars().count();
+                let mut rotate_aborted = false;
                 let opened = {
                     let rotate_fut = open_live_with_history(&url, next_setup, &history, serial);
                     tokio::pin!(rotate_fut);
@@ -8538,12 +8539,8 @@ pub async fn run_session(
                     tokio::pin!(deadline);
                     loop {
                         if cancel.load(Ordering::Relaxed) {
-                            info!("Gemini Live rotate aborted (hangup) serial={serial}");
-                            note_reply_cut(&mut heard_turn, &play_head, phone_sr, true);
-                            settle_reply_cut(&mut heard_turn, &transcript_out, serial, "call_end");
-                            let _ = sink.send(WsMessage::Close(None)).await;
-                            let _ = sink.close().await;
-                            return Ok(resolve_cancel(goodbye_pending));
+                            rotate_aborted = true;
+                            break Err(anyhow::anyhow!("gemini rotate aborted (hangup)"));
                         }
                         tokio::select! {
                             r = &mut rotate_fut => break r,
@@ -8552,6 +8549,15 @@ pub async fn run_session(
                         }
                     }
                 };
+                if rotate_aborted {
+                    // Hung up while the new socket was opening: the old one is still
+                    // up, so leave by the common end and read the caller's last words.
+                    info!("Gemini Live rotate aborted (hangup) serial={serial}");
+                    note_reply_cut(&mut heard_turn, &play_head, phone_sr, true);
+                    settle_reply_cut(&mut heard_turn, &transcript_out, serial, "call_end");
+                    end_reason = resolve_cancel(goodbye_pending);
+                    break;
+                }
                 match opened {
                     Ok((new_sink, new_stream)) => {
                         rotations = n;
@@ -12122,6 +12128,10 @@ pub async fn run_session(
                                 if frame_voice {
                                     last_caller_voice_at = Some(now);
                                     last_activity_at = now;
+                                    // Held words count too: they reach Gemini once the hold ends.
+                                    if let Some(t) = &words_tail {
+                                        t.voice();
+                                    }
                                 }
                                 if let Some((held, run_ms)) =
                                     overlap_hold.push(&pcm16, frame_voice, frame_ms, now)
@@ -12169,6 +12179,9 @@ pub async fn run_session(
                                         OverlapEnd::Answer { held, voiced_ms: said_ms, open } => {
                                             uplink_buf.extend_from_slice(&held);
                                             caller_had_voice = true;
+                                            if let Some(t) = &words_tail {
+                                                t.voice();
+                                            }
                                             if persona && goodbye_pending {
                                                 voice_since_arm_ms =
                                                     voice_since_arm_ms.saturating_add(said_ms);
