@@ -1609,6 +1609,16 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
     // the AI's questions during an errand call go there too.
     let remote = control::Controller::new(calls_state.clone());
     errand_store.set_question_hook(remote.question_hook());
+    // The AI asks them in the language of the call; the summary's service
+    // translates them for the owner (the settings as they are at the time).
+    {
+        let (http, settings_store, base) = (http.clone(), settings_store.clone(), calls_state.settings.clone());
+        let translate: errands::Translator = Arc::new(move |texts: Vec<String>, owner: locale::Lang| -> errands::Translation {
+            let (http, eff) = (http.clone(), settings_store.snapshot().effective(&base));
+            Box::pin(async move { summary::translate_texts(&http, &eff, &texts, owner).await })
+        });
+        errand_store.set_translator(translate);
+    }
     // Telegram: every bot that serves a chat is long-polled
     // (control::telegram). The to-do card buttons of the environment's bot
     // come here and are handled as before. No spam-blocklist dependency.

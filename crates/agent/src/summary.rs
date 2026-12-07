@@ -1315,6 +1315,50 @@ pub async fn translate_dialogue(http: &Client, settings: &Settings, dialogue: &s
     Vec::new()
 }
 
+/// Short texts (an errand's question to the owner and its choices) translated
+/// into `owner` in one request to the summary's service, as
+/// [`translate_dialogue`] does lines. One entry per text (`None`: left as
+/// written — empty, or the model gave it back unchanged). None when there is
+/// nothing to translate, no service is set or none answered usably.
+pub async fn translate_texts(http: &Client, settings: &Settings, texts: &[String], owner: Lang) -> Option<Vec<Option<String>>> {
+    let asked: Vec<(usize, String)> = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (i, t.trim().chars().take(TRANSLATE_MAX_CHARS).collect::<String>()))
+        .filter(|(_, t)| !t.is_empty() && !t.contains('\n'))
+        .collect();
+    if asked.is_empty() {
+        return None;
+    }
+    let endpoint = summary_endpoint(settings)?;
+    let system = {
+        let active = locale::active();
+        translate_system_prompt(owner, &active.owner, &active.owner_aliases)
+    };
+    let user = translate_request(&asked);
+    let chars: usize = asked.iter().map(|(_, t)| t.chars().count()).sum();
+    let max_tokens = translate_max_tokens(&endpoint, chars);
+    for model in &endpoint.models {
+        match chat_at(http, &endpoint, model, &system, &user, max_tokens).await {
+            Ok(reply) => match parse_translations(&reply, &asked) {
+                Some(found) => {
+                    info!("texts translated model={model} texts={} asked={}", found.len(), asked.len());
+                    let mut out: Vec<Option<String>> = vec![None; texts.len()];
+                    for (i, t) in found {
+                        if let Some(slot) = out.get_mut(i) {
+                            *slot = Some(locale::fix_names(&locale::for_owner_in(owner, &t)));
+                        }
+                    }
+                    return Some(out);
+                }
+                None => warn!("text translation unreadable model={model} reply_chars={}", reply.chars().count()),
+            },
+            Err(e) => warn!("text translation failed model={model}: {e:#}"),
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
