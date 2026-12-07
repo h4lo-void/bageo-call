@@ -5302,17 +5302,23 @@ fn history_turns_with_note(
     }
     kept.reverse();
     // What fell out of the budget keeps its sentences with numbers (an ID, an
-    // amount, a time said early in a long call), oldest first, ahead of the rest.
-    let earlier: Vec<(&'static str, String)> = turns[..older]
-        .iter()
-        .map(|(r, t)| (*r, t.clone()))
-        .chain(cut_head)
-        .filter_map(|(r, t)| numbered_sentences(&t).map(|s| (r, s)))
-        .scan(0usize, |room, (r, s)| {
-            *room += s.chars().count();
-            (*room <= HISTORY_NUMBERS_MAX_CHARS).then_some((r, s))
-        })
-        .collect();
+    // amount, a time said early in a long call), sentence by sentence, oldest
+    // first, ahead of the rest, as long as they fit in their own budget; none
+    // with a code, a password, a card or account number, an ID or a birthday
+    // in it ([`numbered_sentences`]).
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let mut earlier: Vec<(&'static str, String)> = Vec::new();
+    let mut room = HISTORY_NUMBERS_MAX_CHARS;
+    'turns: for (role, text) in turns[..older].iter().map(|(r, t)| (*r, t.clone())).chain(cut_head) {
+        for s in numbered_sentences(&text) {
+            let n = s.graphemes(true).count();
+            if n > room {
+                break 'turns;
+            }
+            room -= n;
+            earlier.push((role, s));
+        }
+    }
     if !earlier.is_empty() {
         let mut joined: Vec<(&'static str, String)> = Vec::new();
         for (role, text) in earlier.into_iter().chain(kept) {
@@ -5341,44 +5347,116 @@ fn history_turns_with_note(
     kept
 }
 
-/// Most characters of earlier sentences with numbers a fresh session's history
-/// keeps ([`history_turns_with_note`]).
+/// Most characters (grapheme clusters) of earlier sentences with numbers a
+/// fresh session's history keeps ([`history_turns_with_note`]).
 const HISTORY_NUMBERS_MAX_CHARS: usize = 600;
 
-/// Most characters kept of one such sentence: around its first number.
+/// Most characters (grapheme clusters) kept of one such sentence: around its
+/// first number.
 const HISTORY_NUMBER_SENTENCE_MAX_CHARS: usize = 160;
 
+/// Digits in a row (spaces, dashes, points or slashes between them allowed)
+/// from which a sentence is taken to hold a card, account, ID or phone number
+/// or a full date, and is not kept ([`numbered_sentences`]).
+const HISTORY_NUMBER_LONG_DIGITS: usize = 8;
+
+/// Words that make a sentence with a number one not to keep: a code, a
+/// password, a card, an account, an ID document, a birthday. Matched as whole
+/// words, or (four letters and more) with up to three letters more
+/// (`accounts`, `карты`).
+const HISTORY_SECRET_WORDS: &[&str] = &[
+    "otp", "pin", "cvv", "cvc", "ssn", "iban", "code", "codes", "passcode", "password", "card", "account", "birthday",
+    "birthdate", "passport", "verification", "código", "codigo", "contraseña", "tarjeta", "cuenta", "nacimiento",
+    "pasaporte", "carte", "compte", "naissance", "passeport", "passwort", "karte", "konto", "kontonummer", "kartennummer",
+    "geburtstag", "geburtsdatum", "reisepass", "senha", "cartão", "cartao", "nascimento", "passaporte", "codice", "nascita", "код", "пароль", "карт",
+    "счёт", "счет", "паспорт", "рожден",
+];
+
+/// The same, matched anywhere in the sentence (scripts without spaces, and
+/// phrases): Chinese, Japanese, Korean, Arabic, Hindi, Thai and the like.
+const HISTORY_SECRET_PARTS: &[&str] = &[
+    "驗證碼", "验证码", "認證碼", "密碼", "密码", "卡號", "卡号", "信用卡", "帳號", "账号", "帳戶", "账户", "戶口", "身分證",
+    "身份證", "身份证", "護照", "护照", "生日", "出生", "認証", "暗証", "パスワード", "口座", "カード番号", "生年月日", "マイナンバー",
+    "인증", "비밀번호", "카드", "계좌", "주민등록", "생년월일", "여권", "رمز", "كلمة السر", "كلمة المرور", "بطاقة", "حساب",
+    "ميلاد", "جواز", "पासवर्ड", "ओटीपी", "कार्ड", "खाता", "जन्म", "आधार", "รหัสผ่าน", "รหัสยืนยัน", "otp", "บัตร", "บัญชี",
+    "วันเกิด", "หนังสือเดินทาง", "date of birth", "social security", "mot de passe", "número da conta", "conta bancária",
+    "conto corrente", "carta di credito",
+];
+
+/// A sentence not to carry into a fresh session: it names a code, a password,
+/// a card, an account, an ID or a birthday ([`HISTORY_SECRET_WORDS`],
+/// [`HISTORY_SECRET_PARTS`]), or has a long run of digits
+/// ([`HISTORY_NUMBER_LONG_DIGITS`]).
+fn secret_number_sentence(s: &str) -> bool {
+    let lower = s.to_lowercase();
+    if HISTORY_SECRET_PARTS.iter().any(|p| lower.contains(p)) {
+        return true;
+    }
+    let secret_word = |w: &str| {
+        HISTORY_SECRET_WORDS
+            .iter()
+            .any(|k| {
+                let n = k.chars().count();
+                w == *k || (n >= 4 && w.starts_with(k) && w.chars().count() <= n + 3)
+            })
+    };
+    if lower.split(|c: char| !c.is_alphanumeric()).any(secret_word) {
+        return true;
+    }
+    let (mut run, mut longest) = (0usize, 0usize);
+    let mut gap = false;
+    for c in s.chars() {
+        if c.is_numeric() {
+            run += 1;
+            longest = longest.max(run);
+            gap = false;
+        } else if !gap && run > 0 && matches!(c, ' ' | '-' | '.' | '/' | '\u{2010}'..='\u{2015}') {
+            gap = true;
+        } else {
+            run = 0;
+            gap = false;
+        }
+    }
+    longest >= HISTORY_NUMBER_LONG_DIGITS
+}
+
 /// The sentences of `text` with a number in them (digits of any script: 4821,
-/// ٤٨٢١, ४८२१, ４８２１), each led by "… " (what is between them is left out);
-/// None when there is none. A point between digits (4.5, 19.30) does not end
-/// a sentence; text without sentence marks (Thai) is one sentence, kept
-/// around its first number.
-fn numbered_sentences(text: &str) -> Option<String> {
-    let chars: Vec<char> = text.chars().collect();
+/// ٤٨٢١, ४८२१, ４８２１), each led by "… " (what is between them is left out),
+/// leaving out those [`secret_number_sentence`] finds. Cut by grapheme
+/// clusters, so a combining mark (Thai, Devanagari) or an emoji stays whole. A
+/// point between digits (4.5, 19.30) does not end a sentence; text without
+/// sentence marks (Thai) is one sentence, kept around its first number.
+fn numbered_sentences(text: &str) -> Vec<String> {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let parts: Vec<&str> = text.graphemes(true).collect();
+    let numeric = |g: &str| g.chars().any(char::is_numeric);
     let mut out: Vec<String> = Vec::new();
     let mut start = 0usize;
-    for i in 0..=chars.len() {
-        let end = i == chars.len()
-            || match chars[i] {
-                '.' => !(i > 0 && chars[i - 1].is_numeric() && chars.get(i + 1).is_some_and(|c| c.is_numeric())),
-                '!' | '?' | '。' | '！' | '？' | '؟' | '।' | '॥' | '\n' => true,
+    for i in 0..=parts.len() {
+        let end = i == parts.len()
+            || match parts[i] {
+                "." => !(i > 0 && numeric(parts[i - 1]) && parts.get(i + 1).is_some_and(|g| numeric(g))),
+                "!" | "?" | "。" | "！" | "？" | "؟" | "।" | "॥" | "\n" | "\r\n" => true,
                 _ => false,
             };
         if !end {
             continue;
         }
-        let stop = (i + 1).min(chars.len());
-        let s = &chars[start..stop];
+        let stop = (i + 1).min(parts.len());
+        let sentence = &parts[start..stop];
         start = stop;
-        let Some(first) = s.iter().position(|c| c.is_numeric()) else { continue };
+        let Some(first) = sentence.iter().position(|g| numeric(g)) else { continue };
+        if secret_number_sentence(&sentence.concat()) {
+            continue;
+        }
         let from = first.saturating_sub(HISTORY_NUMBER_SENTENCE_MAX_CHARS / 3);
-        let s: String = s[from..].iter().take(HISTORY_NUMBER_SENTENCE_MAX_CHARS).collect();
-        let s = s.trim();
-        if !s.is_empty() {
-            out.push(format!("… {s}"));
+        let kept: String = sentence[from..].iter().take(HISTORY_NUMBER_SENTENCE_MAX_CHARS).copied().collect();
+        let kept = kept.trim();
+        if !kept.is_empty() {
+            out.push(format!("… {kept}"));
         }
     }
-    (!out.is_empty()).then(|| out.join(" "))
+    out
 }
 
 /// Seconds in a protobuf JSON Duration (`12s` / `0.5s`); None if unparsable.
@@ -7909,10 +7987,13 @@ pub async fn run_session(
     // Reminders sent that the owner's answer is still owed (errands::still_asking_context).
     let mut still_asking_reminders: u32 = 0;
     let mut still_asking_at_eou: u64 = 0;
-    // The owner's last answer to an errand's ask_owner and the other side's turn
-    // count when it reached the model: asked again before they spoke, the model
-    // gets the same answer at once, and the owner is not asked twice.
-    let mut owner_answered: Option<(Value, u64)> = None;
+    // The owner's last answer to an errand's ask_owner, the other side's turn
+    // count when it reached the model, and its question: the same question asked
+    // again before they spoke gets that answer at once, once, and the owner is
+    // not asked twice.
+    let mut owner_answered: crate::errands::OwnerAnswered = None;
+    // The question of each errand ask_owner call, by call.
+    let mut ask_questions: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut tool_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let mut tool_seq: u64 = 0;
     let mut live_gen: u32 = 0;
@@ -9632,14 +9713,19 @@ pub async fn run_session(
                                                 .await;
                                                 continue;
                                             }
-                                            // Asked again right after the owner's answer came,
-                                            // before the other side said anything: that answer
-                                            // stands (a model said "I'll check with him" after
-                                            // the answer and asked the owner the same again).
-                                            if let Some((answer, _)) =
-                                                owner_answered.as_ref().filter(|(_, at)| *at == local_eou_sent)
-                                            {
-                                                let msg = crate::errands::ask_response(&call.id, answer.clone(), true);
+                                            let question =
+                                                call.args.get("question").and_then(Value::as_str).unwrap_or("").to_string();
+                                            // Asked again: answered from what the owner said or
+                                            // is still being asked, not asked twice.
+                                            let waiting: Vec<&String> = ask_questions
+                                                .iter()
+                                                .filter(|(k, _)| ask_waiting.contains(*k))
+                                                .map(|(_, q)| q)
+                                                .collect();
+                                            let again =
+                                                crate::errands::ask_again(&mut owner_answered, local_eou_sent, waiting, &question);
+                                            if let Some((response, why)) = again {
+                                                let msg = crate::errands::ask_response(&call.id, response, true);
                                                 match send_text_before_deadline(
                                                     &mut sink,
                                                     msg.to_string(),
@@ -9649,30 +9735,69 @@ pub async fn run_session(
                                                 .await
                                                 {
                                                     Ok(()) => info!(
-                                                        "Gemini Live toolCall serial={serial} name={} id={key} — asked again before the other side spoke: the owner's answer given again",
+                                                        "Gemini Live toolCall serial={serial} name={} id={key} — asked again: {why}",
                                                         call.name
                                                     ),
                                                     Err(e) => warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}"),
                                                 }
                                                 continue;
                                             }
-                                            // Always blocking: the AI waits for the
-                                            // owner and settles nothing meanwhile.
+                                            let ticket = match e.ask_send(&call.args, crate::errands::ASK_WAIT) {
+                                                Ok(t) => t,
+                                                Err(refused) => {
+                                                    let msg = crate::errands::ask_response(&call.id, refused, true);
+                                                    let _ = send_text_before_deadline(
+                                                        &mut sink,
+                                                        msg.to_string(),
+                                                        now + API_SEND_TIMEOUT,
+                                                        "gemini toolResponse send",
+                                                    )
+                                                    .await;
+                                                    continue;
+                                                }
+                                            };
+                                            // Blocking: the AI says nothing until the call is
+                                            // answered. A question that has reached the owner is
+                                            // answered at once with that news, and only then may
+                                            // the AI say it is asking them (the errand exception:
+                                            // never before the question has gone out); the owner's
+                                            // answer follows as a note. One that cannot reach them
+                                            // is answered at once with what to do instead.
                                             let blocking = true;
+                                            let reached = ticket.reached_owner();
                                             info!(
-                                                "Gemini Live toolCall serial={serial} name={} id={key} blocking={blocking} (errand: ask the owner) talk_s={}",
+                                                "Gemini Live toolCall serial={serial} name={} id={key} blocking={blocking} reached_owner={reached} (errand: ask the owner) talk_s={}",
                                                 call.name,
                                                 session_start.elapsed().as_secs()
                                             );
                                             model_turn_pending = true;
                                             reply_clock.disarm();
-                                            tool_open.insert(key.clone());
                                             ask_waiting.insert(key.clone());
+                                            ask_questions.insert(key.clone(), question);
+                                            if reached {
+                                                still_asking_at_eou = local_eou_sent;
+                                                let msg = crate::errands::ask_response(&call.id, crate::errands::ask_sent_response(), true);
+                                                match send_text_before_deadline(
+                                                    &mut sink,
+                                                    msg.to_string(),
+                                                    now + API_SEND_TIMEOUT,
+                                                    "gemini toolResponse send",
+                                                )
+                                                .await
+                                                {
+                                                    Ok(()) => info!(
+                                                        "Gemini Live errand question sent serial={serial} id={key} — the AI may say it is asking the owner"
+                                                    ),
+                                                    Err(e) => warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}"),
+                                                }
+                                            } else {
+                                                tool_open.insert(key.clone());
+                                            }
                                             let tx = tool_tx.clone();
                                             let gen = live_gen;
                                             tool_tasks.retain(|h| !h.is_finished());
                                             tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
-                                                let response = e.ask(&call.args).await;
+                                                let response = e.ask_wait(ticket).await;
                                                 let _ = tx.send(ToolDone {
                                                     gen,
                                                     key,
@@ -11655,8 +11780,9 @@ pub async fn run_session(
                     tool_bg.remove(&done.key)
                 };
                 let asked = done.name == crate::errands::ASK_OWNER && ask_waiting.remove(&done.key);
+                let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {
-                    owner_answered = Some((done.response.clone(), local_eou_sent));
+                    owner_answered = Some((done.response.clone(), local_eou_sent, asked_question));
                 }
                 if asked && (done.gen != live_gen || !open) {
                     // Dropped and asked again since: the newer question's answer
@@ -17348,7 +17474,73 @@ mod tests {
         assert!(all.contains("Order number 0 is ready.") && !all.contains("Order number 199 "), "{all}");
         let body: usize = h.iter().skip(1).map(|(_, t)| t.chars().count()).sum();
         assert!(body <= 2_500 + HISTORY_NUMBERS_MAX_CHARS + 200, "{body}");
-        assert_eq!(numbered_sentences("No numbers here. None at all."), None);
+        assert!(numbered_sentences("No numbers here. None at all.").is_empty());
+        // One turn of many such sentences: as many as fit, not none.
+        let long_turn: String = (0..60).map(|i| format!("Item {i} costs {} dollars. ", i * 10)).collect();
+        let h = transcript_history_turns(&format!("對方：{long_turn}\n{chat}"), 2_500);
+        let all: String = h.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n");
+        assert!(all.contains("Item 0 costs 0 dollars.") && all.contains("Item 9 costs 90 dollars.") && !all.contains("Item 59 "), "{all}");
+    }
+
+    /// A sentence with a code, a password, a card or account number, an ID or
+    /// a birthday in it, or a long run of digits, is not carried into a fresh
+    /// session, in any language; an ID of a few digits, a time or an amount is.
+    #[test]
+    fn rotation_history_leaves_secret_numbers_out() {
+        for secret in [
+            "Your verification code is 482193.",
+            "The OTP is 5521, read it to me.",
+            "My PIN is 4821.",
+            "Card ending 4111 1111 1111 1111.",
+            "The account number is 12-3456-7890.",
+            "Born on 1990/05/12, as on my passport.",
+            "驗證碼是 4821。",
+            "我的身分證字號是 A123456789。",
+            "生日是 5 月 12 日。",
+            "認証コードは 4821 です。",
+            "인증번호는 4821입니다.",
+            "Su código es 4821.",
+            "Le mot de passe est 4821.",
+            "Die Kontonummer ist 4821.",
+            "A senha é 4821.",
+            "Ваш код 4821.",
+            "رمز التحقق هو ٤٨٢١.",
+            "ओटीपी ४८२१ है।",
+            "รหัสผ่านคือ 4821",
+            "Call me back on 0912 345 678.",
+        ] {
+            assert!(numbered_sentences(secret).is_empty(), "{secret}");
+        }
+        for kept in [
+            "My employee ID is 4 8 2 1.",
+            "Table for 4 at 7:30 pm.",
+            "It costs 1,200 dollars.",
+            "員工編號 4821。",
+            "Мой номер 4821.",
+            "Interest is 4.5 percent.",
+            "The contact person is on extension 12.",
+        ] {
+            assert_eq!(numbered_sentences(kept).len(), 1, "{kept}");
+        }
+        // Cut by grapheme clusters: a Thai or Devanagari sentence longer than
+        // the limit is cut between whole characters (no combining mark split
+        // from its letter), around its number.
+        use unicode_segmentation::UnicodeSegmentation as _;
+        for long in [
+            format!("{} 4821 {}", "ที่นี่มีน้ำใจ".repeat(20), "ที่นี่มีน้ำใจ".repeat(20)),
+            format!("{} ४८२१ {}", "हिन्दी में बात ".repeat(20), "हिन्दी में बात ".repeat(20)),
+        ] {
+            let s = numbered_sentences(&long);
+            assert_eq!(s.len(), 1);
+            let body = s[0].trim_start_matches("… ");
+            assert!(body.contains("4821") || body.contains("४८२१"), "{body}");
+            assert!(body.graphemes(true).count() <= HISTORY_NUMBER_SENTENCE_MAX_CHARS, "{body}");
+            let at = long.find(body).expect("a piece of the sentence");
+            let bounds: Vec<usize> = long.grapheme_indices(true).map(|(i, _)| i).chain([long.len()]).collect();
+            assert!(bounds.contains(&at) && bounds.contains(&(at + body.len())), "{body}");
+            let combining = |c: char| matches!(c, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}' | '\u{093A}'..='\u{094F}' | '\u{0900}'..='\u{0903}');
+            assert!(!body.starts_with(combining), "{body}");
+        }
     }
 
     #[test]

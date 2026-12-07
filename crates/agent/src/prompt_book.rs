@@ -55,7 +55,7 @@ pub const FORMAT: u64 = rules::BOOK_FORMAT;
 /// The version of the built-in texts (YYYYMMDDNN). A download is used only
 /// when it is newer. Raise it whenever a file in data/prompts changes (the
 /// test `the_builtin_texts_match_their_version` says so).
-pub const BUILTIN_VERSION: u64 = 2026120703;
+pub const BUILTIN_VERSION: u64 = 2026120704;
 
 /// One text of the book, by name (`<language>/<key>`). Reads as text
 /// ([Text::get]) and writes itself in `format!`.
@@ -666,7 +666,7 @@ mod tests {
     }
 
     /// The SHA-256 of the built-in texts when BUILTIN_VERSION was last raised.
-    const BUILTIN_DIGEST: &str = "3b0970adeba1a3f265eba27a8f063a6645f4a1958b75fd118a0330952d3c9cc8";
+    const BUILTIN_DIGEST: &str = "6f3184f9ad63192ff65542d954a725d6d7eb43eba0988ca3c8eff4d290b2ad5a";
 
     /// A download is used only when it is newer than the built-in texts, so a
     /// change to them must come with a new version. The digest is of the texts

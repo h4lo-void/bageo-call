@@ -9719,7 +9719,8 @@ function erResult(e) {
   return sec;
 }
 function erAsked(e) {
-  const list = Array.isArray(e.questions) ? e.questions : [];
+  // A question the AI asked again before an answer came is shown once, as the newer one.
+  const list = (Array.isArray(e.questions) ? e.questions : []).filter((q) => q.answered_by !== "superseded");
   if (!list.length) return null;
   const sec = h("div", { class: "er-sec" }, h("h3", { text: t("er_asked") }));
   for (const q of list) {

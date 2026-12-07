@@ -233,7 +233,8 @@ pub struct Question {
     /// What the owner answered (None: no answer).
     pub answer: Option<String>,
     /// `owner` (answered on the web console), `timeout` (they watched but did
-    /// not answer in time) or `absent` (nobody was watching); None while it waits.
+    /// not answer in time), `absent` (nobody was watching) or [`SUPERSEDED`]
+    /// (the AI asked again before an answer came); None while it waits.
     pub answered_by: Option<String>,
     pub asked_at: String,
 }
@@ -2504,13 +2505,23 @@ impl CallHooks {
     }
 
     pub async fn ask_within(&self, args: &Value, wait: Duration) -> Value {
-        let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
+        match self.ask_send(args, wait) {
+            Ok(ticket) => self.ask_wait(ticket).await,
+            Err(refused) => refused,
+        }
+    }
+
+    /// The first half of `ask_owner`: the question goes to the owner (the web
+    /// console, and their phone when it takes questions) and is kept on the
+    /// errand. `Err`: the answer to give at once (no question, too many).
+    /// Whether it reached the owner: [`AskTicket::reached_owner`].
+    pub fn ask_send(&self, args: &Value, wait: Duration) -> Result<AskTicket, Value> {
         let question = one_line(args.get("question").and_then(Value::as_str).unwrap_or(""), QUESTION_MAX_CHARS);
         if question.is_empty() {
-            return json!({"error": EN_ERRANDS_ASK_WITHIN.get()});
+            return Err(json!({"error": EN_ERRANDS_ASK_WITHIN.get()}));
         }
         if self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= ASKS_PER_CALL_MAX {
-            return json!({"error": "unavailable"});
+            return Err(json!({"error": "unavailable"}));
         }
         let options: Vec<String> = args
             .get("options")
@@ -2578,12 +2589,22 @@ impl CallHooks {
             })
         });
         self.store.persist_later();
+        Ok(AskTicket { qid, question, rx, wait })
+    }
+
+    /// The second half of `ask_owner`: the owner's answer to `ticket`, or what
+    /// to do without one.
+    pub async fn ask_wait(&self, ticket: AskTicket) -> Value {
+        let AskTicket { qid, question, rx, wait } = ticket;
+        let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
+        // Superseded: the model asked again; the newer question is the one the
+        // owner answers, so this one is no "not answered" for the result.
         let (answer, by, leaving, superseded) = match rx {
             None => (None, "absent", false, false),
             Some(rx) => match tokio::time::timeout(wait, rx).await {
                 Ok(Ok(Reply::Owner(a))) => (Some(a), "owner", false, false),
                 Ok(Ok(Reply::Leaving)) => (None, "absent", true, false),
-                Ok(Ok(Reply::Superseded)) => (None, "absent", false, true),
+                Ok(Ok(Reply::Superseded)) => (None, SUPERSEDED, false, true),
                 _ => (None, "timeout", false, false),
             },
         };
@@ -2635,10 +2656,89 @@ impl CallHooks {
     }
 }
 
+/// A question [`CallHooks::ask_send`] sent, its answer still to come
+/// ([`CallHooks::ask_wait`]).
+pub struct AskTicket {
+    qid: String,
+    question: String,
+    rx: Option<oneshot::Receiver<Reply>>,
+    wait: Duration,
+}
+
+impl AskTicket {
+    /// The owner can answer it: they are watching the call, or it went to
+    /// their phone. Otherwise the answer says at once that they cannot.
+    pub fn reached_owner(&self) -> bool {
+        self.rx.is_some()
+    }
+}
+
+/// `answered_by` of a question the model asked again before it was answered:
+/// the newer one stands for it, so it is no unanswered question.
+pub const SUPERSEDED: &str = "superseded";
+
+/// The first answer to an `ask_owner` call whose question has reached the
+/// owner: only now may the AI say it is asking them. The owner's answer comes
+/// later, as a note ([`late_answer_client_content`]). Only the news, no
+/// instruction: what to do with it is in the script and the tool's
+/// description (with an English instruction here the model read its question
+/// to the owner out, or answered the other side in English).
+pub fn ask_sent_response() -> Value {
+    json!({ "sent": true })
+}
+
+/// The owner's last answer in a call: its response, the other side's turn
+/// count when it reached the model, and the question it answered.
+pub type OwnerAnswered = Option<(Value, u64, String)>;
+
+/// Two questions to the owner ask the same: their letters and digits (any
+/// script, case aside) share most of their pairs of neighbours (Dice ≥ 0.6),
+/// or are equal when either is under two of them.
+pub fn same_question(a: &str, b: &str) -> bool {
+    let norm = |s: &str| -> Vec<char> { s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
+    let (a, b) = (norm(a), norm(b));
+    if a.len() < 2 || b.len() < 2 {
+        return !a.is_empty() && a == b;
+    }
+    let pairs = |v: &[char]| -> Vec<(char, char)> { v.windows(2).map(|w| (w[0], w[1])).collect() };
+    let (pa, mut pb) = (pairs(&a), pairs(&b));
+    let total = pa.len() + pb.len();
+    let mut common = 0usize;
+    for p in pa {
+        if let Some(i) = pb.iter().position(|q| *q == p) {
+            pb.swap_remove(i);
+            common += 1;
+        }
+    }
+    common * 2 * 10 >= total * 6
+}
+
+/// An `ask_owner` call for `question` that needs no new question to the
+/// owner, and its answer: the same question right after the owner answered it
+/// and before the other side said anything (`eou`: their turn count now) gets
+/// that answer, once (`answered` is cleared); the same question as one still
+/// with the owner (`waiting`) gets "sent" again. None: ask the owner.
+pub fn ask_again<'a>(
+    answered: &mut OwnerAnswered,
+    eou: u64,
+    waiting: impl IntoIterator<Item = &'a String>,
+    question: &str,
+) -> Option<(Value, &'static str)> {
+    if let Some((answer, _, _)) = answered.take_if(|(_, at, asked)| *at == eou && same_question(asked, question)) {
+        return Some((answer, "the owner's answer given again"));
+    }
+    waiting
+        .into_iter()
+        .any(|q| same_question(q, question))
+        .then(|| (ask_sent_response(), "still with the owner"))
+}
+
 /// The `ask_owner` declaration for an errand's Live session. Blocking: the AI
-/// says nothing more until the answer is there, so it cannot settle the matter
-/// meanwhile (with `NON_BLOCKING` it went on and booked what it had asked
-/// about). `explicit_blocking`: says `"behavior": "BLOCKING"` (models whose
+/// says nothing more until the call is answered — at once with
+/// [`ask_sent_response`] once the question has reached the owner (only then
+/// may it say it is asking), the owner's answer following as a note (with
+/// `NON_BLOCKING` it went on and booked what it had asked about).
+/// `explicit_blocking`: says `"behavior": "BLOCKING"` (models whose
 /// default is `NON_BLOCKING`, [`crate::gemini_live::LiveFamily::explicit_blocking`]).
 pub fn tool_declarations(explicit_blocking: bool) -> Value {
     let mut decl = json!([{
@@ -2939,8 +3039,15 @@ pub fn errand_prompt(s: &Script) -> String {
 /// [`errand_prompt`]; with `redial` ("Redial until answered") the AI leaves no
 /// message on voicemail: the call is hung up and dialed again later.
 pub fn errand_prompt_with(s: &Script, redial: bool) -> String {
+    errand_prompt_in(s, redial, None)
+}
+
+/// [`errand_prompt_with`]; `spoken`: the name of the language to speak when it
+/// is not `s.lang`'s own (Cantonese for a shop in Hong Kong or Macau, Chinese
+/// as `s.lang` writes it).
+fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
     let owner = crate::prompts::owner_label(s.lang, s.owner);
-    let language = locale::phrases(s.lang).name_en;
+    let language = spoken.unwrap_or(locale::phrases(s.lang).name_en);
     let owner_language = locale::phrases(s.owner_lang).name_en;
     let assistant = s.identity != "owner";
     let who = if assistant {
@@ -2970,10 +3077,10 @@ pub fn errand_prompt_with(s: &Script, redial: bool) -> String {
         (Lang::En, true) => EN_ERRANDS_CHECK_ASSISTANT.fill(&[("owner", &owner)]),
         (Lang::En, false) => EN_ERRANDS_CHECK_OWNER.get().to_string(),
         (Lang::Ext(_), true) => format!(
-            "say briefly in natural {language} (never in English) that you will ask {owner} right now, then call `ask_owner`"
+            "say briefly in natural {language} (never in English) that you are asking {owner}"
         ),
         (Lang::Ext(_), false) => format!(
-            "say briefly in natural {language} (never in English) to give you a second while you check, then call `ask_owner`"
+            "say briefly in natural {language} (never in English) to give you a second while you check"
         ),
     };
     let example_question = match s.owner_lang {
@@ -3097,8 +3204,8 @@ pub fn errand_prompt_with(s: &Script, redial: bool) -> String {
 
 /// The script of `e`'s next call from a SIM of country `sim`.
 async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
-    let plan = crate::gemini_live::call_lang_plan_for(&e.number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages);
-    let lang = script_lang(&plan, env.rt.lang());
+    let speaks = script_lang(&e.number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages);
+    let lang = speaks.lang;
     let note = if e.contact_id.is_empty() {
         String::new()
     } else {
@@ -3113,7 +3220,7 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
     if e.redial && !e.scheduled_at.is_empty() {
         local = format!("{local}\n{}", EN_ERRANDS_OPENING_TIME.get()).trim().to_string();
     }
-    errand_prompt_with(
+    errand_prompt_in(
         &Script {
         owner: &env.rt.owner_name,
         lang,
@@ -3129,21 +3236,55 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
         local: &local,
         },
         e.redial,
+        speaks.spoken,
     )
 }
 
-/// The language an errand's script speaks: the call's opening language, else
-/// the language of the place it calls when the AI speaks it but has no setting
-/// for it (a shop in Russia, Egypt or Italy: [`crate::gemini_live::CallLangPlan::local_hello`],
-/// as the call's session holds it), else the setting's. With the setting's
-/// Chinese the AI greeted shops there in Chinese.
-fn script_lang(plan: &crate::gemini_live::CallLangPlan, setting: Lang) -> Lang {
-    let local = plan
-        .local_hello
-        .as_ref()
+/// The language an errand's script speaks ([`script_lang`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScriptLang {
+    lang: Lang,
+    /// Said instead of `lang`'s name: Cantonese for a number in Hong Kong or
+    /// Macau (written as `lang`, Chinese).
+    spoken: Option<&'static str>,
+}
+
+/// What an errand to `number` speaks, by the country of the number (read the
+/// way SIM `sim` reads it; none: as the owner's country code `home_code` does):
+/// - Hong Kong and Macau: Cantonese.
+/// - a country of one of the nine settings languages: the call's opening
+///   ([`crate::gemini_live::call_lang_plan_for`], with the owner's SIM
+///   languages `sims`), Chinese never switching between its two;
+/// - a country whose language the AI speaks without a setting for it (Russia,
+///   Egypt, Italy, Thailand): that language, as the call's session holds it
+///   ([`crate::prompts::local_hello`]), with or without a SIM;
+/// - a number of no known country, or of one with no language the AI has
+///   data for: the setting's, not the SIM's country's.
+///
+/// Where a country has more than one language (Switzerland, Belgium, Canada,
+/// India, Singapore) it is its main one; the call follows the other side into
+/// another language on a clear sentence of theirs.
+fn script_lang(number: &str, sim: Option<&str>, setting: Lang, home_code: &str, sims: &std::collections::BTreeMap<String, crate::settings_store::SimLang>) -> ScriptLang {
+    let as_setting = ScriptLang { lang: setting, spoken: None };
+    let home = crate::phone_region::country_of_code(home_code);
+    let sim = sim.map(str::trim).filter(|s| !s.is_empty());
+    let Some(country) = crate::phone_region::normalize(number, sim.or(home)).map(|n| n.country) else {
+        return as_setting;
+    };
+    let chinese = if setting.is_zh() { setting } else { Lang::ZhTw };
+    match country {
+        "hk" => return ScriptLang { lang: chinese, spoken: Some("Cantonese (Hong Kong)") },
+        "mo" => return ScriptLang { lang: chinese, spoken: Some("Cantonese (Macau)") },
+        _ => {}
+    }
+    let local = crate::prompts::local_hello(country)
         .and_then(|h| Lang::parse_any(&h.code))
         .filter(|l| !matches!(l, Lang::Ext(_)) || crate::locales_store::stage(*l) >= crate::locales_store::Stage::Call);
-    plan.opening.or(local).unwrap_or(setting)
+    if locale::country_lang(country).is_none() && local.is_none() {
+        return as_setting;
+    }
+    let plan = crate::gemini_live::call_lang_plan_for(number, sim, setting, home_code, sims);
+    ScriptLang { lang: plan.opening.or(local).unwrap_or(setting), spoken: None }
 }
 
 /// What businesses where `e`'s number is usually ask, for its script: its
@@ -3196,7 +3337,7 @@ fn result_input(e: &Errand, dialogue: &str, home: &str) -> String {
     }
     if !e.questions.is_empty() {
         s.push_str(&EN_ERRANDS_RESULT_INPUT_1.get());
-        for q in &e.questions {
+        for q in e.questions.iter().filter(|q| q.answered_by.as_deref() != Some(SUPERSEDED)) {
             let a = match &q.answer {
                 Some(a) if q.answered_by.as_deref() == Some("owner") => a.clone(),
                 _ => "(NOT ANSWERED by the owner)".to_string(),
@@ -3230,7 +3371,7 @@ fn result_input(e: &Errand, dialogue: &str, home: &str) -> String {
 fn unanswered(e: &Errand) -> Vec<String> {
     e.questions
         .iter()
-        .filter(|q| q.answered_by.as_deref() != Some("owner"))
+        .filter(|q| !matches!(q.answered_by.as_deref(), Some("owner" | SUPERSEDED)))
         .map(|q| one_line(&q.text, QUESTION_MAX_CHARS))
         .filter(|t| !t.is_empty())
         .collect()
@@ -6590,6 +6731,38 @@ mod tests {
         assert_eq!(create(&rig.env(vec![busy]), &json!({"number": "abc", "task": "x"})).await.map(|e| e.id), Err("bad_number"));
     }
 
+    /// The model asking the owner again: the same question (in other words,
+    /// any script) right after their answer and before the other side spoke
+    /// gets that answer, once; another question, or one after the other side
+    /// spoke, goes to the owner; one still with the owner is "sent" again.
+    #[test]
+    fn a_question_asked_again_is_answered_from_what_the_owner_said_once() {
+        assert!(same_question("店家表示七點客滿，請問要選七點半大廳、七點包廂，還是七點吧檯？", "店家說七點客滿，請問要選七點半大廳、七點包廂還是七點吧檯"));
+        assert!(same_question("Would Mr. Wang take 7:30 in the main room?", "would mr wang take 7:30 in the main room"));
+        assert!(same_question("هل يقبل السيد وانغ الساعة 7:30؟", "هل يقبل السيد وانغ الساعة 7:30"));
+        assert!(same_question("Подойдёт ли господину Вану 19:30?", "подойдёт ли господину вану 19:30"));
+        assert!(!same_question("要坐吧台嗎？", "那 8 點可以嗎？"));
+        assert!(!same_question("Is 7:30 fine?", "Is a deposit of 300 fine?"));
+        assert!(!same_question("", ""));
+        let none: Vec<String> = Vec::new();
+        let answer = json!({"answer": "7點半可以", "owner_available": true});
+        let q = "七點客滿，七點半可以嗎？".to_string();
+        let mut answered: OwnerAnswered = Some((answer.clone(), 3, q.clone()));
+        // Another question: to the owner, and the answer is kept for its own.
+        assert!(ask_again(&mut answered, 3, &none, "要付訂金三百元嗎？").is_none());
+        assert!(answered.is_some());
+        // The other side spoke since: to the owner.
+        assert!(ask_again(&mut answered, 4, &none, &q).is_none());
+        // The same, before they spoke: that answer, once.
+        assert_eq!(ask_again(&mut answered, 3, &none, &q).map(|(v, _)| v), Some(answer));
+        assert!(answered.is_none() && ask_again(&mut answered, 3, &none, &q).is_none());
+        // Still with the owner: "sent" again, no new question.
+        let waiting = vec![q.clone()];
+        let (v, _) = ask_again(&mut answered, 3, &waiting, "七點客滿，七點半可以嗎").unwrap();
+        assert_eq!(v["sent"], true);
+        assert!(ask_again(&mut answered, 3, &waiting, "要付訂金三百元嗎？").is_none());
+    }
+
     /// A shop in a country whose language the AI speaks but has no setting for
     /// (Russia, Egypt, Italy, Thailand) is called in that language, from the
     /// shop's own country's SIM or from home; the nine settings languages and
@@ -6598,9 +6771,8 @@ mod tests {
     fn an_errand_speaks_the_language_of_the_place_it_calls() {
         let none = std::collections::BTreeMap::new();
         let ext = |c: &str| Lang::Ext(crate::locale::Ext::from_code(c).unwrap());
-        let lang_of = |number: &str, sim: &str| {
-            script_lang(&crate::gemini_live::call_lang_plan_for(number, Some(sim), Lang::ZhTw, "886", &none), Lang::ZhTw)
-        };
+        let speaks = |number: &str, sim: Option<&str>| script_lang(number, sim, Lang::ZhTw, "886", &none);
+        let lang_of = |number: &str, sim: &str| speaks(number, Some(sim)).lang;
         for (number, sim, want) in [
             ("+74951234560", "ru", ext("ru")),
             ("+74951234560", "tw", ext("ru")),
@@ -6615,7 +6787,48 @@ mod tests {
             ("0223450143", "tw", Lang::ZhTw),
         ] {
             assert_eq!(lang_of(number, sim), want, "{number} {sim}");
+            assert_eq!(speaks(number, Some(sim)).spoken, None, "{number} {sim}");
         }
+        // The SIM not known: the number's country all the same.
+        for (number, want) in [("+74951234560", ext("ru")), ("+20225550143", ext("ar")), ("+34912345560", Lang::Es), ("+81312305550", Lang::Ja)] {
+            assert_eq!(speaks(number, None).lang, want, "{number}");
+            assert_eq!(speaks(number, Some("")).lang, want, "{number}");
+        }
+        // No known country (or one the AI has no language for): the setting's,
+        // not the SIM's country's (an English SIM's number would make it English).
+        for (number, sim) in [("+99912345678", "us"), ("+99912345678", "tw"), ("12", "us"), ("", "jp")] {
+            assert_eq!(speaks(number, Some(sim)), ScriptLang { lang: Lang::ZhTw, spoken: None }, "{number} {sim}");
+        }
+        // Hong Kong and Macau: Cantonese, in Chinese characters, whatever the SIM.
+        for (number, sim, spoken) in [
+            ("+85221234560", "hk", "Cantonese (Hong Kong)"),
+            ("21234560", "hk", "Cantonese (Hong Kong)"),
+            ("+85221234560", "tw", "Cantonese (Hong Kong)"),
+            ("+85328123456", "mo", "Cantonese (Macau)"),
+        ] {
+            assert_eq!(speaks(number, Some(sim)), ScriptLang { lang: Lang::ZhTw, spoken: Some(spoken) }, "{number} {sim}");
+        }
+        assert_eq!(script_lang("+85221234560", Some("hk"), Lang::ZhCn, "86", &none).lang, Lang::ZhCn);
+        assert_eq!(script_lang("+85221234560", Some("us"), Lang::En, "1", &none), ScriptLang { lang: Lang::ZhTw, spoken: Some("Cantonese (Hong Kong)") });
+        let hk = errand_prompt_in(
+            &Script {
+                owner: "王小明",
+                lang: Lang::ZhTw,
+                owner_lang: Lang::ZhTw,
+                identity: "assistant",
+                owner_admits_ai: false,
+                name: "Harbor Kitchen",
+                number: "+85221234560",
+                task: "訂明天晚上 7 點 4 位",
+                note: "",
+                answers: &[],
+                earlier: None,
+                local: "",
+            },
+            false,
+            Some("Cantonese (Hong Kong)"),
+        );
+        assert!(hk.contains("- Speak Cantonese (Hong Kong).") && !hk.contains("Speak Traditional Chinese"), "{hk}");
         // The script then says so, in the language's own name.
         let p = errand_prompt(&Script {
             owner: "王小明",
@@ -6715,6 +6928,10 @@ mod tests {
         assert!(s.contains("anything outside the room it leaves. Then call ask_owner") && s.contains("never pick one of them yourself"), "{s}");
         assert!(!s.contains("not sure what 王小明 would want"), "{s}");
         assert!(tool_declarations(false).to_string().contains("even when one choice looks close; never pick for them"));
+        // It says it is asking only once the question has gone out, never before.
+        assert!(s.contains("Call ask_owner before you say anything about asking; only once it answers that the question has reached 王小明"), "{s}");
+        assert!(!s.contains("call ask_owner right after it"), "{s}");
+        assert!(tool_declarations(false).to_string().contains("Call it before you say anything about asking"));
         // Notes in English never change the language of the call.
         assert!(s.contains("they never change the language you speak"), "{s}");
         // Switching language takes a whole sentence, and only to a language they spoke.
@@ -6818,6 +7035,24 @@ mod tests {
         settle_unanswered(&mut r, &ok, &w);
         assert_eq!((r.outcome.as_str(), r.follow_up.as_str()), ("done", ""));
         assert!(!result_input(&ok, "", "tw").contains("not the owner's consent"));
+        // Asked again before an answer, and the newer question answered: the
+        // older one is no unanswered question, in the result or its input.
+        let mut again = ok.clone();
+        again.questions[0].answered_by = Some(SUPERSEDED.into());
+        again.questions[0].answer = None;
+        let mut q2 = ok.questions[0].clone();
+        q2.id = "q2".into();
+        again.questions.push(q2);
+        let mut r = Outcome { outcome: "done".into(), ..Default::default() };
+        settle_unanswered(&mut r, &again, &w);
+        assert_eq!((r.outcome.as_str(), r.follow_up.as_str()), ("done", ""));
+        let input = result_input(&again, "", "tw");
+        assert!(!input.contains("NOT ANSWERED") && !input.contains("not the owner's consent") && input.matches(" -> 7點半可以").count() == 1, "{input}");
+        // …but the newer one unanswered still counts.
+        again.questions[1].answered_by = Some("timeout".into());
+        let mut r = Outcome { outcome: "done".into(), ..Default::default() };
+        settle_unanswered(&mut r, &again, &w);
+        assert_eq!(r.outcome, "need_owner");
         let mut r = Outcome { outcome: "not_done".into(), ..Default::default() };
         settle_unanswered(&mut r, &e, &w);
         assert_eq!(r.outcome, "not_done");
@@ -7304,6 +7539,31 @@ mod tests {
         assert_eq!((retried.status.as_str(), retried.attempts), (DIALING, 2));
     }
 
+    /// A question is first sent, then waited for: whether it reached the owner
+    /// is known before any answer (only then may the AI say it is asking), and
+    /// a refused one says so at once.
+    #[tokio::test]
+    async fn a_question_is_sent_before_it_is_waited_for() {
+        let rig = Rig::new();
+        let hooks = rig.on_call("e-send-1");
+        assert!(hooks.ask_send(&json!({"question": "  "}), Duration::from_secs(5)).is_err());
+        // Nobody watching and no phone to ask: not reached; the answer says the owner cannot answer.
+        let t = hooks.ask_send(&json!({"question": "7點半可以嗎？"}), Duration::from_secs(5)).unwrap();
+        assert!(!t.reached_owner());
+        let r = hooks.ask_wait(t).await;
+        assert_eq!(r["owner_available"], false);
+        // Watching: reached at once, and the answer comes when they give it.
+        rig.store.live_view("e-send-1", 0).unwrap();
+        let t = hooks.ask_send(&json!({"question": "要坐吧台嗎？"}), Duration::from_secs(5)).unwrap();
+        assert!(t.reached_owner());
+        assert_eq!(rig.store.live_view("e-send-1", 0).unwrap()["question"]["id"], "q2");
+        let h = hooks.clone();
+        let waiting = tokio::spawn(async move { h.ask_wait(t).await });
+        assert_eq!(say(&rig.store, "e-send-1", "不要", Some("q2")), Ok(()));
+        assert_eq!(waiting.await.unwrap()["answer"], "不要");
+        assert_eq!(ask_sent_response(), json!({"sent": true}));
+    }
+
     #[tokio::test]
     async fn p1_11_overlapping_ask_within_wakes_prior_question_cleanly() {
         let rig = Rig::new();
@@ -7342,7 +7602,7 @@ mod tests {
         let q2_res = second.await.unwrap();
         assert_eq!((q2_res["owner_available"].as_bool(), q2_res["answer"].as_str()), (Some(true), Some("可以")));
         let saved = rig.store.get("e-p111-overlap").unwrap();
-        assert_eq!(saved.questions[0].answered_by.as_deref(), Some("absent"));
+        assert_eq!(saved.questions[0].answered_by.as_deref(), Some(SUPERSEDED));
         assert_eq!(saved.questions[1].answered_by.as_deref(), Some("owner"));
     }
 
