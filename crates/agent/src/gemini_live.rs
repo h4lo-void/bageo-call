@@ -16332,6 +16332,13 @@ mod tests {
             let want = bodies(sim);
             let ui_bodies = bodies(ui);
             assert_ne!(want, ui_bodies, "{sim:?} reminders still match the {ui:?} interface pack");
+            // Some packs share a text (Korean keeps the English voice-menu line), so a
+            // reminder is checked against Traditional Chinese, the interface in tests:
+            // one that ignores its language reads that pack, and no SIM language here does.
+            let zh_bodies = bodies(Lang::ZhTw);
+            for (i, (w, z)) in want.iter().zip(&zh_bodies).enumerate() {
+                assert_ne!(w, z, "{sim:?} reminder {i} reads the Traditional Chinese pack");
+            }
             let noted = text_of(&in_call_language(want[0].clone(), Some(sim), None, sim));
             let note = crate::prompts::call_language_note_in(sim, sim, None);
             assert!(noted.contains(note.trim()), "{sim:?} note is not the prompt pack's: {noted}");
@@ -16345,7 +16352,7 @@ mod tests {
             assert!(hist[0].1.contains(hist_note.trim()), "{sim:?} history: {}", hist[0].1);
             let ui_hist = crate::prompts::pack(ui).history_note.clone();
             if hist_note.trim() != ui_hist.trim() {
-                assert!(!hist[0].1.contains(ui_hist.trim()), "{sim:?} history still uses {ui:?}");
+                assert!(hist.iter().all(|(_, t)| !t.contains(ui_hist.trim())), "{sim:?} history still uses {ui:?}: {hist:?}");
             }
         }
         // Outbound reminders keep the setting's words. The note after them is English.
