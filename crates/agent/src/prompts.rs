@@ -4897,3 +4897,122 @@ mod tests {
         }
     }
 }
+
+/// Call-language notes for a language of each writing system. The note names
+/// that language; a spoken variety adds its follow sentence only for Javanese
+/// on an Indonesian call and Swiss German on a German call.
+#[cfg(test)]
+mod lang_matrix {
+    use super::{call_language_note_in, language_drift_note, language_switch_note, Dialect};
+    use crate::locale::Lang;
+
+    fn ext(code: &str) -> Lang {
+        Lang::Ext(crate::locale::Ext::from_code(code).unwrap())
+    }
+
+    fn filled(note: &str, label: &str) {
+        assert!(!note.contains('{') && !note.is_empty(), "{note}");
+        assert!(note.contains(label), "{label} missing from {note}");
+    }
+
+    #[test]
+    fn notes_name_each_scripts_language() {
+        // Simplified notes start from the Traditional label and only convert
+        // characters, so they say 日文 / 韩文 / 英文, not 日语 / 韩语 / 英语.
+        let core = [
+            (Lang::ZhTw, "Chinese", "中文", "中文"),
+            (Lang::ZhCn, "Chinese", "中文", "中文"),
+            (Lang::Ja, "Japanese", "日文", "日文"),
+            (Lang::Ko, "Korean", "韓文", "韩文"),
+            (Lang::En, "English", "英文", "英文"),
+            (Lang::Es, "Spanish", "西班牙文", "西班牙文"),
+            (Lang::Fr, "French", "法文", "法文"),
+            (Lang::De, "German", "德文", "德文"),
+            (Lang::Pt, "Portuguese", "葡萄牙文", "葡萄牙文"),
+        ];
+        for (call, en, tw, cn) in core {
+            filled(&call_language_note_in(Lang::En, call, None), en);
+            filled(&language_switch_note(Lang::En, Some(call)), en);
+            filled(&language_drift_note(Lang::En, call), en);
+            filled(&call_language_note_in(Lang::ZhTw, call, None), tw);
+            filled(&language_switch_note(Lang::ZhTw, Some(call)), tw);
+            filled(&language_drift_note(Lang::ZhTw, call), tw);
+            let cn_note = call_language_note_in(Lang::ZhCn, call, None);
+            filled(&cn_note, cn);
+            assert!(!cn_note.contains('這') && !cn_note.contains('講'), "{cn_note}");
+            filled(&language_switch_note(Lang::ZhCn, Some(call)), cn);
+            filled(&language_drift_note(Lang::ZhCn, call), cn);
+        }
+        // Languages written in the other scripts. Chinese notes use the pack's name.
+        for (code, en) in [
+            ("it", "Italian"),
+            ("id", "Indonesian"),
+            ("vi", "Vietnamese"),
+            ("ru", "Russian"),
+            ("el", "Greek"),
+            ("ar", "Arabic"),
+            ("he", "Hebrew"),
+            ("hi", "Hindi"),
+            ("th", "Thai"),
+        ] {
+            let call = ext(code);
+            filled(&call_language_note_in(Lang::En, call, None), en);
+            filled(&language_switch_note(Lang::En, Some(call)), en);
+            filled(&language_drift_note(Lang::En, call), en);
+            let table = crate::locales_store::current();
+            let e = crate::locale::Ext::from_code(code).unwrap();
+            let zh = table.zh_name(e, false).unwrap();
+            assert!(!zh.is_empty(), "{code}");
+            // The note takes the Traditional name and converts characters. That is
+            // not always the store's own Simplified name.
+            let cn = crate::zh_convert::to_cn(zh);
+            filled(&call_language_note_in(Lang::ZhTw, call, None), zh);
+            filled(&call_language_note_in(Lang::ZhCn, call, None), &cn);
+            filled(&language_switch_note(Lang::ZhTw, Some(call)), zh);
+            filled(&language_drift_note(Lang::ZhCn, call), &cn);
+            // Right-to-left languages are still named in the instruction's own script.
+            if matches!(code, "ar" | "he") {
+                assert!(call.rtl());
+                assert!(call_language_note_in(Lang::En, call, None).is_ascii() || call_language_note_in(Lang::En, call, None).contains(en));
+            }
+        }
+        // A language without a setting: the other-language note, no placeholder.
+        let other = language_switch_note(Lang::En, None);
+        assert_eq!(
+            other,
+            "[System note — not said by the caller] The caller is now speaking another language. From your next line on, speak the language they are speaking, whole sentences, until another system note says otherwise."
+        );
+        let zh_other = language_switch_note(Lang::ZhTw, None);
+        assert!(zh_other.contains("別的語言") && !zh_other.contains('{'), "{zh_other}");
+        let cn_other = language_switch_note(Lang::ZhCn, None);
+        assert!(cn_other.contains("别的语言") && !cn_other.contains('別'), "{cn_other}");
+    }
+
+    #[test]
+    fn a_spoken_variety_adds_its_follow_sentence_only_where_main_does() {
+        let id = ext("id");
+        let ar = ext("ar");
+        let plain_id = call_language_note_in(Lang::En, id, None);
+        let java = call_language_note_in(Lang::En, id, Some(Dialect::Javanese));
+        assert!(java.starts_with(&plain_id) && java.contains("Javanese") && java.len() > plain_id.len(), "{java}");
+        let zh_java = call_language_note_in(Lang::ZhTw, id, Some(Dialect::Javanese));
+        assert!(zh_java.contains("爪哇語"), "{zh_java}");
+        let cn_java = call_language_note_in(Lang::ZhCn, id, Some(Dialect::Javanese));
+        assert!(cn_java.contains("爪哇语") && !cn_java.contains("爪哇語"), "{cn_java}");
+        // Not on a call held in another language.
+        assert_eq!(call_language_note_in(Lang::En, Lang::En, Some(Dialect::Javanese)), call_language_note_in(Lang::En, Lang::En, None));
+
+        let plain_de = call_language_note_in(Lang::En, Lang::De, None);
+        let swiss = call_language_note_in(Lang::En, Lang::De, Some(Dialect::SwissGerman));
+        assert!(swiss.starts_with(&plain_de) && swiss.contains("Swiss German"), "{swiss}");
+        assert!(call_language_note_in(Lang::ZhTw, Lang::De, Some(Dialect::SwissGerman)).contains("瑞士德語"));
+        assert_eq!(
+            call_language_note_in(Lang::En, Lang::En, Some(Dialect::SwissGerman)),
+            call_language_note_in(Lang::En, Lang::En, None)
+        );
+
+        // Egyptian Arabic is the opening, not a follow sentence.
+        assert_eq!(call_language_note_in(Lang::En, ar, Some(Dialect::Egyptian)), call_language_note_in(Lang::En, ar, None));
+        assert_eq!(call_language_note_in(Lang::ZhTw, ar, Some(Dialect::Egyptian)), call_language_note_in(Lang::ZhTw, ar, None));
+    }
+}

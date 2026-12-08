@@ -10415,3 +10415,46 @@ mod locked_texts {
         }
     }
 }
+
+/// What an errand's script speaks for a number from a country of each writing
+/// system. Locks main: Chinese does not switch variant; India opens in English.
+#[cfg(test)]
+mod lang_matrix {
+    use super::{script_lang_chosen, CANTONESE};
+    use crate::gemini_live::Cantonese;
+    use crate::locale::Lang;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn each_scripts_country_picks_that_languages_script() {
+        let sims = BTreeMap::new();
+        let none = Cantonese::default();
+        // (number, language code the script is written in)
+        let cases = [
+            ("0912000099", "zh-TW"),       // Han, traditional
+            ("+8613800000099", "zh-TW"),   // Han, simplified: Chinese does not switch
+            ("+81300001111", "ja"),        // kana
+            ("+82200001111", "ko"),        // hangul
+            ("+12025550199", "en"),        // Latin, English
+            ("+34915550199", "es"),        // Latin, Spanish
+            ("+33100000099", "fr"),        // Latin, French
+            ("+493000000099", "de"),       // Latin, German
+            ("+351210000099", "pt"),       // Latin, Portuguese
+            ("+390612340099", "it"),       // Latin, Italian
+            ("+6281200000099", "id"),      // Latin, Indonesian
+            ("+84910000099", "vi"),        // Latin, Vietnamese
+            ("+74950000099", "ru"),        // Cyrillic
+            ("+302100000099", "el"),       // Greek
+            ("+20212345099", "ar"),        // Arabic
+            ("+972500000099", "he"),       // Hebrew
+            ("+919800000099", "en"),       // Devanagari country; the pack opens in English
+            ("+6620000099", "th"),         // Thai
+        ];
+        for (number, code) in cases {
+            let got = script_lang_chosen(number, Some("tw"), Lang::ZhTw, "886", &sims, &none);
+            assert_eq!(got.lang.code(), code, "{number}");
+            assert_eq!(got.spoken, None, "{number}");
+            assert_ne!(got.spoken, Some(CANTONESE), "{number}");
+        }
+    }
+}
