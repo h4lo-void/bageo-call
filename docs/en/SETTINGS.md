@@ -68,7 +68,7 @@ Details for each:
 | Forward to your phone: Your own phone number | empty | The number the phone calls when something is urgent; it also appears in the notification (`whitelist_forward_number`). |
 | Forward to your phone: Who can be forwarded | Whitelist | Whose calls are put through: **Whitelist** (`transfer_whitelist`), **Other contacts** (`transfer_contacts`) and **Numbers not in your contacts** (`transfer_others`, hidden numbers too). People on the Blacklist or the Stall list never are. |
 
-With *Answer hidden numbers* off, the "not available" announcement uses your *Language* and the *Announcement voice*, like Blacklist calls. For Bageo's original 30 voices it comes recorded, so no Gemini key is needed; any other voice makes it once with your Gemini key.
+With *Answer hidden numbers* off, the "not available" announcement uses your *Language* and the *Announcement voice*, like Blacklist calls. English recordings of Bageo's original 30 voices come with the program, so those need no Gemini key. A clip already on this computer plays at once. *Preview the announcement* plays what is there; if it isn't, press *Make a preview* (your Gemini key, once, then kept). Your own sentence is made with that key when you save it.
 
 *Background sound* can be Office, Home, Street, Hospital, Ambulance passing, Typhoon, Thunderstorm, Construction site, Metro / subway, Night market, Firecrackers / festival or Driving. **Voice + background** and **Background only** play a sample.
 
@@ -173,7 +173,7 @@ The Blacklist is one of the lists on the **Contacts** tab, with **Contacts, Whit
 | Setting | Default | What it does |
 |---|---|---|
 | When someone on the Blacklist calls | Hang up while it rings | On the **Blacklist** tab of **Contacts**, saved as soon as you pick it: hang up while it rings, or answer, play "not available" and hang up. |
-| Announcement voice | Same as the AI's voice | Under **Settings → Blocked-call announcement**: the voice of that announcement; hidden numbers hear it too. Bageo's original 30 voices come recorded in every language, so they cost no Gemini quota; any other voice is made once with Gemini. **Preview the announcement** plays it. |
+| Announcement voice | Same as the AI's voice | Under **Settings → Blocked-call announcement**: the voice of that announcement; hidden numbers hear it too. English recordings of the 30 voices come with Bageo and use no quota. A clip already on this computer plays at once; otherwise press **Make a preview**. |
 
 Write numbers the way they show up in the call list; `+…` forms match too once your country calling code is known ([`COUNTRY_CODE`](#country-calling-code)).
 
@@ -372,7 +372,7 @@ Before anything is restored, the console shows when the backup was made, which v
 
 - *Bageo*: shows your version. *Check for a new Bageo* opens the download page when a newer Bageo exists.
 - *Local data*: *Check for data updates* downloads newer regional data, scam tables, translations and the wording the AI is told ([Prompts](PROMPTS.md#writing-or-editing-it-yourself)). The next call uses it; *Restore the built-in version* goes back.
-- *Voice downloads*: the voices on this computer (*No voices downloaded yet* when there are none). Delete one here, or *Import a file* when you have no internet.
+- Voices are not downloaded on this page. English samples come with Bageo, and a preview already on this computer plays at once. In *Basics*, *Preview* offers *Make a preview* when there isn't one yet: that uses your Gemini key once and keeps the result.
 - *Other languages*: press *Manage languages* to download or delete the 63 extra language packs. Calls work in all of them without a download; a pack adds the console or notifications in that language.
 
 Every download must be signed by the official bageo-packs release. If the signature is missing or wrong, Bageo refuses the update and keeps what it has.

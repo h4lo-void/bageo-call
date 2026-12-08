@@ -72,7 +72,7 @@ database and no other service to install.
    <http://bageo.local/> (on this computer <http://localhost:8787/> works too).
    The first time, Windows asks whether to allow Bageo on the network: choose
    *Private networks*. Bageo never downloads anything in the background: the
-   first time you open the console it suggests one language or voice pack, and
+   first time you open the console it may suggest one language pack, and
    nothing downloads until you click. *Check for updates* looks for a new
    Bageo or new data only when you click it.
 5. The USB link needs `adb` (Google's Android platform-tools). If it is
@@ -177,9 +177,10 @@ Open *Settings* in the web console.
 4. **Gemini API key**: paste it and save. Summaries use the same key by
    default, so there is nothing else to set up.
 5. **Voice**: press **Preview** next to the list to hear the voice say a few
-   lines in your language. The English samples ship with the program; for
-   another language the console offers its voice pack to download, and until
-   then the first preview is made with Gemini.
+   lines in your language. The English samples ship with the program and play
+   at once. A preview already on this computer plays at once too. If there
+   isn't one yet, **Preview** shows **Make a preview**: it uses your Gemini
+   key once and keeps the result. Bageo does not download voice packs.
 6. **Region**: the AI follows this region's way of speaking and everyday
    habits (`home_country`). Leave it empty and Bageo goes by the SIM card.
 
