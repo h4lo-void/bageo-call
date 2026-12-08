@@ -3340,7 +3340,7 @@ async fn handle_control_idle_ws(
                         forget_ai_fail(&serial);
                         forget_call_live_model(&serial);
                         let caller = extract_caller_id_from_msg(&parsed).unwrap_or_default();
-                        note_call_sim(&serial, &parsed);
+                        note_call_sim_in(Some(&state), &serial, &parsed);
                         // A new call on this phone: a blocked call still waiting for its
                         // hello (declined, or its incoming_cancel lost) is over.
                         if let Some(old) = state.reject_pending.take(&serial) {
@@ -3946,7 +3946,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                 } else if let Some(c) = extract_caller_id_from_msg(&parsed) {
                                     caller_id = c;
                                 }
-                                note_call_sim(&serial, &parsed);
+                                note_call_sim_in(Some(&state), &serial, &parsed);
                                 if let Some(sr) = parsed.get("sample_rate").and_then(|v| v.as_u64()) {
                                     sample_rate = sr as u32;
                                     vad = EnergyVad::new(
@@ -5545,10 +5545,33 @@ fn is_incoming_sim_msg(parsed: &Value) -> bool {
 }
 
 fn note_call_sim_country(serial: &str, parsed: &Value) {
+    note_call_sim_country_in(None, serial, parsed);
+}
+
+/// [`note_call_sim_country`] with the running settings, so a SIM that arrives
+/// after start-up refreshes the country the call helpers read.
+fn note_call_sim_country_in(state: Option<&AppState>, serial: &str, parsed: &Value) {
+    let before = phone_region::seen_sims();
     let sim = sim_country_from_msg(parsed);
     let key = canonical_device_serial(serial);
     if let Some(iso) = sim.as_deref() {
         phone_region::note_sim(&key, iso);
+    }
+    // A new country in the set is the only change `effective_country_code` can
+    // see. Re-apply so `locale::country_code` (set only from `apply_globals`)
+    // is not left on the country from before this SIM.
+    if phone_region::seen_sims() != before {
+        if let Some(state) = state {
+            state.settings_store.snapshot().apply_globals();
+        }
+        // Unit tests apply a local `RuntimeSettings` and then report a SIM
+        // through this function. They have no `AppState`; recompute the country
+        // from the language and home country already applied. Production always
+        // passes `state`, so an explicit country code keeps its priority.
+        #[cfg(test)]
+        if state.is_none() && crate::locale::applied() {
+            refresh_locale_country_from_active();
+        }
     }
     let mut m = call_sim_countries().lock().unwrap_or_else(|e| e.into_inner());
     match sim {
@@ -5560,6 +5583,21 @@ fn note_call_sim_country(serial: &str, parsed: &Value) {
         }
         None => {}
     }
+}
+
+/// Country calling code for the language and home country last applied, now
+/// that [`phone_region::seen_sims`] has changed. Does not touch the summary
+/// service or phone names (those belong to a full [`RuntimeSettings::apply_globals`]).
+#[cfg(test)]
+fn refresh_locale_country_from_active() {
+    let active = crate::locale::active();
+    let mut rt = settings_store::RuntimeSettings::from_base(&Settings::from_env());
+    rt.language = active.lang.code().to_string();
+    rt.home_country = active.home_country.clone().unwrap_or_default();
+    rt.country_code.clear();
+    let mut next = active;
+    next.country_code = rt.effective_country_code();
+    crate::locale::set_active(next);
 }
 
 fn call_sim_country(serial: &str) -> Option<String> {
@@ -5677,7 +5715,11 @@ pub(crate) fn call_sim_sub_id(serial: &str) -> Option<i64> {
 
 /// The SIM fields of an `incoming` / `hello` (country and subscription id).
 fn note_call_sim(serial: &str, parsed: &Value) {
-    note_call_sim_country(serial, parsed);
+    note_call_sim_in(None, serial, parsed);
+}
+
+fn note_call_sim_in(state: Option<&AppState>, serial: &str, parsed: &Value) {
+    note_call_sim_country_in(state, serial, parsed);
     note_call_sim_sub_id(serial, parsed);
     // Kept for errands: which SIM of this phone is of which country.
     errands::note_call_sim(
@@ -14114,7 +14156,59 @@ mod unknown_caller_tests {
         assert!(reject_listed_on_line(&rt, "+81312345678", serial));
         note_call_sim_country(serial, &json!({"type":"incoming"}));
     }
+
+    /// A phone that reports its SIM only after start-up: the country the call
+    /// helpers read (`locale::country_code`) must catch up to the one settings
+    /// compute live (`effective_country_code`). Traditional Chinese stays 886.
+    #[test]
+    fn country_code_follows_a_late_sim() {
+        let _one = super::SIM_COUNTRY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved_locale = crate::locale::swap_active(None);
+        let saved_provider = crate::summary::provider();
+        let saved_labels = crate::notify::swap_device_labels(None);
+        let saved_sims = crate::phone_region::snapshot_sims();
+        let phone = "p6-late-sim";
+        let langs = ["en", "ja", "es", "ar", "he", "zh-TW"];
+        let sims = ["us", "jp", "mx", "eg", "il"];
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            for lang in langs {
+                for sim in sims {
+                    let mut rt = crate::settings_store::RuntimeSettings::from_base(
+                        &crate::config::Settings::from_env(),
+                    );
+                    rt.language = lang.to_string();
+                    rt.home_country.clear();
+                    rt.country_code.clear();
+                    rt.apply_globals();
+                    note_call_sim_country(phone, &json!({"type":"incoming","sim_country": sim}));
+                    let locale_cc = crate::locale::country_code();
+                    let effective = rt.effective_country_code();
+                    assert_eq!(
+                        locale_cc, effective,
+                        "language {lang} late SIM {sim}: locale country {locale_cc} != effective {effective}"
+                    );
+                    if lang == "zh-TW" {
+                        assert_eq!(locale_cc, "886", "zh-TW stays on 886 whatever SIM is reported");
+                    } else if crate::phone_region::seen_sims() == [sim.to_string()] {
+                        let want = crate::phone_region::calling_code(sim).unwrap_or("");
+                        assert_eq!(locale_cc, want, "language {lang} late SIM {sim}");
+                    }
+                }
+            }
+        }));
+        crate::phone_region::restore_sims(saved_sims);
+        note_call_sim_country(phone, &json!({"type":"incoming"}));
+        let _ = crate::locale::swap_active(saved_locale);
+        crate::summary::set_provider(saved_provider);
+        let _ = crate::notify::swap_device_labels(saved_labels);
+        result.unwrap_or_else(|e| std::panic::resume_unwind(e));
+    }
 }
+
+/// Serialises the late-SIM country test. The country and the SIM map are
+/// process-wide; the test puts both back before it returns.
+#[cfg(test)]
+static SIM_COUNTRY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod retention_health_tests {

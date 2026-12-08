@@ -1639,6 +1639,17 @@ pub fn set_device_labels(labels: &std::collections::BTreeMap<String, String>) {
         Some(labels.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
 }
 
+/// Swap the owner's phone names. Tests put back what they found.
+#[cfg(test)]
+pub(crate) fn swap_device_labels(
+    next: Option<std::collections::HashMap<String, String>>,
+) -> Option<std::collections::HashMap<String, String>> {
+    std::mem::replace(
+        &mut *DEVICE_OVERRIDES.lock().unwrap_or_else(|e| e.into_inner()),
+        next,
+    )
+}
+
 fn device_override(serial: &str) -> Option<String> {
     DEVICE_OVERRIDES
         .lock()
