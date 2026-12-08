@@ -6302,6 +6302,10 @@ where
     S: futures_util::Sink<WsMessage> + Unpin,
     S::Error: std::fmt::Display,
 {
+    #[cfg(test)]
+    if replay_tests::send_fails(label) {
+        bail!("{label}: replay send failure");
+    }
     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
     if remaining.is_zero() {
         bail!("{label} absolute deadline elapsed before send");
@@ -8394,6 +8398,14 @@ pub async fn run_session(
         // An errand: the owner cancelled it, the carrier's recording answered,
         // or a voice menu never brought a person on.
         if let Some(e) = &errand {
+            #[cfg(test)]
+            if replay_tests::errand_cancel_forced() {
+                // No public setter for the owner's cancel flag.
+                end_reason = SessionEndReason::Goodbye;
+                signal_force_hangup(&mut hangup_signaled);
+                info!("Errand call cancelled by the owner serial={serial} — hang up");
+                break;
+            }
             if e.cancel_requested() {
                 end_reason = SessionEndReason::Goodbye;
                 signal_force_hangup(&mut hangup_signaled);
