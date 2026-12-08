@@ -1284,7 +1284,7 @@ pub struct Ctx<'a> {
 /// admit it, and stay where they are.
 pub(crate) fn stall_keep_owner_line(prompt: &str) -> Option<Cow<'static, str>> {
     let line = EN_AI_IDENTITY_STALL.get();
-    prompt.contains(line.as_str()).then_some(line)
+    prompt.contains(line.as_ref()).then_some(line)
 }
 
 /// The owner's name in prompts; the language's stand-in when none is set.

@@ -884,7 +884,7 @@ impl ContactStore {
         Arc::new(Self::open_with(path, Box::new(home_region)))
     }
 
-    fn open_with(path: PathBuf, region: RegionFn) -> Self {
+    pub(crate) fn open_with(path: PathBuf, region: RegionFn) -> Self {
         let (contacts, blocked) = load_file(&path);
         let book = Book::new(contacts, region().as_deref());
         Self { path, book: RwLock::new(book), writing: tokio::sync::Mutex::new(()), region, blocked }
