@@ -758,9 +758,9 @@ async fn replay_e10_end_call_is_answered_at_once() {
     assert!(!force);
 }
 
-/// A persona call with appointments, opened, then one function call; the
-/// session's answer to it.
-async fn answer_to(name: &str, args: Value, o: Opts) -> Value {
+/// A persona call, opened, then one function call: the session's answer to it,
+/// and what it sent on that connection by 300 ms after the answer.
+async fn answer_to(name: &str, args: Value, o: Opts) -> (Value, Vec<String>) {
     let fake = Fake::start(vec![vec![
         Step::Await("setup", 1),
         Step::Send(setup_complete()),
@@ -773,18 +773,18 @@ async fn answer_to(name: &str, args: Value, o: Opts) -> Value {
     .await;
     let call = Call::start(o);
     assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "{name} is answered");
+    tokio::time::sleep(Duration::from_millis(300)).await;
     let (r, force) = call.hang_up().await;
     report(name, &fake, &r, force);
-    assert_eq!(fake.kinds(0), kinds(&["setup", "clientContent", "toolResponse"]));
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
     let resp = fake.of(0, "toolResponse").remove(0);
-    eprintln!("REPLAY e10 {name} toolResponse={resp}");
+    eprintln!("REPLAY e10 {name} toolResponse={resp} after={:?}", fake.of(0, "clientContent").get(1));
     let list = resp.pointer("/toolResponse/functionResponses").and_then(Value::as_array).expect("functionResponses");
     assert_eq!(list.len(), 1);
     assert_eq!(list[0]["id"], "call-1");
     assert_eq!(list[0]["name"], name);
-    list[0].clone()
+    (list[0].clone(), fake.kinds(0))
 }
 
 /// E10: check_availability (blocking): answered on its task, no scheduling.
@@ -792,12 +792,15 @@ async fn answer_to(name: &str, args: Value, o: Opts) -> Value {
 async fn replay_e10_check_availability_answer() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
-    let f = answer_to(
+    // No `start`: refused with bad_start (the answer shell is what is locked).
+    let (f, sent) = answer_to(
         "check_availability",
         json!({ "date": "2030-01-15" }),
         Opts { persona: true, appointments: Some(appt_session()), ..Opts::default() },
     )
     .await;
+    assert_eq!(sent, kinds(&["setup", "clientContent", "toolResponse"]));
+    assert_eq!(f["response"]["error"], "bad_start", "{f}");
     assert!(f.get("scheduling").is_none(), "{f}");
 }
 
@@ -806,13 +809,18 @@ async fn replay_e10_check_availability_answer() {
 async fn replay_e10_propose_appointment_answer() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
-    let f = answer_to(
+    let (f, sent) = answer_to(
         crate::appointments::PROPOSE,
         json!({ "start": "2030-01-15T10:00:00", "minutes": 30, "title": "Haircut", "caller_name": "Alex" }),
         Opts { persona: true, appointments: Some(appt_session()), ..Opts::default() },
     )
     .await;
-    assert!(f.get("scheduling").is_some(), "{f}");
+    // A time years ahead: refused (start_too_far); after the answer goes a
+    // context note (turnComplete false) with the appointment part again.
+    assert_eq!(sent, kinds(&["setup", "clientContent", "toolResponse", "clientContent"]));
+    assert_eq!(f["response"]["error"], "start_too_far", "{f}");
+    assert_eq!(f["scheduling"], "WHEN_IDLE", "{f}");
+    assert!(f["response"].get("status").is_none(), "{f}");
 }
 
 /// E10: ask_owner on an errand (blocking): no scheduling on its answer.
@@ -821,13 +829,17 @@ async fn replay_e10_ask_owner_answer() {
     let _one = ONE_AT_A_TIME.lock().await;
     let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
     let store = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
-    let f = answer_to(
+    // No chat takes the question here: answered at once that the owner cannot answer.
+    let (f, sent) = answer_to(
         crate::errands::ASK_OWNER,
         json!({ "question": "Is 7 pm fine?", "options": ["yes", "no"] }),
         Opts { persona: true, errand: Some(store.attach_call("replay-errand", "")), ..Opts::default() },
     )
     .await;
     let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(sent, kinds(&["setup", "clientContent", "toolResponse"]));
+    assert_eq!(f["response"]["owner_available"], false, "{f}");
+    assert!(f["response"]["answer"].is_null(), "{f}");
     assert!(f.get("scheduling").is_none(), "{f}");
 }
 
