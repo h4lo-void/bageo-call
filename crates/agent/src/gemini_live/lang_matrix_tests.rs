@@ -19,22 +19,24 @@ fn plan(number: &str, sim: Option<&str>, lang: Lang, home_code: &str) -> CallLan
     call_lang_plan_chosen(number, sim, lang, home_code, &BTreeMap::new(), &Cantonese::default())
 }
 
-/// Puts `locale::active().home_country` back when dropped, including on a failed assertion.
-struct HomeGuard(crate::locale::Active);
+/// Gives this test thread the default settings with `home_country` set, and puts
+/// back what the thread had when dropped, including on a failed assertion. Only
+/// this thread sees it, so tests that save settings in parallel cannot change it.
+struct HomeGuard(Option<crate::locale::Active>);
 
 impl HomeGuard {
     fn set(country: Option<&str>) -> Self {
-        let prev = crate::locale::active();
-        let mut next = prev.clone();
-        next.home_country = country.map(str::to_string);
-        crate::locale::set_active(next);
-        Self(prev)
+        let next = crate::locale::Active {
+            home_country: country.map(str::to_string),
+            ..Default::default()
+        };
+        Self(crate::locale::set_thread_active(Some(next)))
     }
 }
 
 impl Drop for HomeGuard {
     fn drop(&mut self) {
-        crate::locale::set_active(self.0.clone());
+        crate::locale::set_thread_active(self.0.take());
     }
 }
 
