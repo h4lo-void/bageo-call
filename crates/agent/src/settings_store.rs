@@ -159,6 +159,11 @@ pub struct RuntimeSettings {
     /// Voice of the blocked-number announcement; empty = the AI's voice.
     #[serde(default)]
     pub reject_voice_name: String,
+    /// The owner's own words for the blocked-number announcement, one for every
+    /// SIM ([crate::voice_preview::clean_reject_text]); empty = the language's
+    /// own sentence.
+    #[serde(default)]
+    pub reject_text: String,
     /// What a blocked number gets: `decline` (default) = the phone refuses the
     /// ringing call, nothing is played; `announce` = picked up, the "cannot be
     /// reached" announcement, hung up. A phone app that cannot decline announces.
@@ -327,10 +332,6 @@ pub struct RuntimeSettings {
     /// `name`, `callback`, `reason`, `urgency`. All four by default.
     #[serde(default = "crate::prompts::default_about_asks")]
     pub about_message_asks: Vec<String>,
-    /// Voice packs (`ja`, `es-latam`…) the owner answered "Not now" to on the
-    /// console's download card: not offered again ([crate::voice_packs::clean_dismissed]).
-    #[serde(default)]
-    pub dismissed_pack_prompts: Vec<String>,
     /// OpenAI-compatible chat endpoint for the post-call summary when
     /// `summary_provider` is `custom`, e.g. `https://api.openai.com/v1`.
     /// Empty = Gemini with the Live API key, else OpenRouter.
@@ -1568,6 +1569,7 @@ impl RuntimeSettings {
             ),
             reject_numbers_moved: false,
             reject_voice_name: env_or("REJECT_VOICE_NAME", ""),
+            reject_text: String::new(),
             reject_mode: sanitize_reject_mode(&env_or("REJECT_MODE", "decline")),
             persona_stall_spam: env_bool("PERSONA_STALL_SPAM", true),
             scam_review_without_keywords: env_bool("SCAM_REVIEW_WITHOUT_KEYWORDS", true),
@@ -1613,7 +1615,6 @@ impl RuntimeSettings {
             about_parcel: String::new(),
             about_extra: String::new(),
             about_message_asks: crate::prompts::default_about_asks(),
-            dismissed_pack_prompts: Vec::new(),
             summary_api_base: base.summary_api_base.clone(),
             summary_model: env_or("SUMMARY_MODEL", ""),
             summary_provider: sanitize_summary_provider(&env_or("SUMMARY_PROVIDER", "auto")),
@@ -2065,6 +2066,7 @@ impl RuntimeSettings {
             reject_numbers,
             reject_numbers_moved,
             reject_voice_name,
+            reject_text,
             reject_mode,
             ivr_goodbye_text,
             ivr_vm_intro_text,
@@ -2106,7 +2108,6 @@ impl RuntimeSettings {
             about_parcel,
             about_extra,
             about_message_asks,
-            dismissed_pack_prompts,
             home_country,
             home_speak,
             summary_api_base,
@@ -2263,7 +2264,7 @@ impl RuntimeSettings {
         self.about_parcel = crate::prompts::clean_about_text(&self.about_parcel, crate::prompts::ABOUT_PARCEL_MAX);
         self.about_extra = crate::prompts::clean_about_text(&self.about_extra, crate::prompts::ABOUT_EXTRA_MAX);
         self.about_message_asks = crate::prompts::clean_about_asks(&self.about_message_asks);
-        self.dismissed_pack_prompts = crate::voice_packs::clean_dismissed(&self.dismissed_pack_prompts);
+        self.reject_text = crate::voice_preview::clean_reject_text(&self.reject_text);
         self.errand_identity = sanitize_errand_identity(&self.errand_identity);
         if let Some(v) = &ov.backup_schedule {
             self.backup_schedule = v.clone();
@@ -2560,6 +2561,8 @@ struct Overrides {
     #[serde(skip_serializing_if = "Option::is_none")]
     reject_voice_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    reject_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reject_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     vm_max_ms: Option<u32>,
@@ -2716,8 +2719,6 @@ struct Overrides {
     about_extra: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     about_message_asks: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    dismissed_pack_prompts: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     summary_api_base: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3927,8 +3928,8 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     if let Some(v) = strs("about_message_asks") {
         ov.about_message_asks = Some(crate::prompts::clean_about_asks(&v));
     }
-    if let Some(v) = strs("dismissed_pack_prompts") {
-        ov.dismissed_pack_prompts = Some(crate::voice_packs::clean_dismissed(&v));
+    if let Some(v) = patch.get("reject_text").and_then(|v| v.as_str()) {
+        ov.reject_text = Some(crate::voice_preview::clean_reject_text(v));
     }
     p_string(patch, "summary_api_base", &mut ov.summary_api_base);
     p_string(patch, "summary_model", &mut ov.summary_model);
@@ -5294,6 +5295,59 @@ mod tests {
         assert_eq!(shown["gemini_voice_name"], "Puck");
         assert_eq!(shown["region_voices"]["countries"]["hk"][0], "yue-hk-advisor-1");
         assert!(shown["region_voices"]["general"].as_array().is_some_and(|g| g.len() == 10));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Settings saved by a Bageo that had voice packs (the packs the owner
+    /// said "Not now" to) load as before; the list is not read and goes at the
+    /// next save. The owner's own announcement words are kept cleaned, saved,
+    /// and go into a settings backup.
+    #[test]
+    fn old_voice_pack_settings_load_and_the_own_announcement_words_are_kept() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-reject-text-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let saved = json!({
+            "owner_name": "Lee",
+            "reject_voice_name": "Kore",
+            "dismissed_pack_prompts": ["ja", "es-latam", "__first_pack_prompt__", "lang-it"],
+        });
+        std::fs::write(dir.join("config").join("settings.json"), saved.to_string()).unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        let rt = store.snapshot();
+        assert_eq!((rt.owner_name.as_str(), rt.reject_voice_name.as_str(), rt.reject_text.as_str()), ("Lee", "Kore", ""));
+        assert!(store.masked_json().get("dismissed_pack_prompts").is_none());
+        // An older console that still sends the list: nothing breaks, nothing is kept.
+        store.apply_patch(&json!({"dismissed_pack_prompts": ["ja"]})).unwrap();
+        let file = std::fs::read_to_string(dir.join("config").join("settings.json")).unwrap();
+        assert!(!file.contains("dismissed_pack_prompts"), "{file}");
+        // The owner's words: hidden characters out, spaces squeezed, at most 200 letters as written.
+        for (sent, kept) in [
+            ("  請勿再來電，\n謝謝。 ", "請勿再來電， 謝謝。"),
+            ("\u{202B}الرجاء عدم الاتصال\u{202C}", "الرجاء عدم الاتصال"),
+            ("Bitte nicht mehr anrufen 👋", "Bitte nicht mehr anrufen 👋"),
+            ("Пожалуйста, не звоните.\u{200B}", "Пожалуйста, не звоните."),
+            (" \u{200E} \n ", ""),
+        ] {
+            let rt = store.apply_patch(&json!({"reject_text": sent})).unwrap();
+            assert_eq!(rt.reject_text, kept, "{sent:?}");
+            assert_eq!(SettingsStore::load(base.clone()).snapshot().reject_text, kept, "{sent:?}");
+        }
+        let rt = store.apply_patch(&json!({"reject_text": "ที่".repeat(260)})).unwrap();
+        assert_eq!(rt.reject_text, "ที่".repeat(crate::voice_preview::REJECT_TEXT_MAX));
+        // A settings backup carries it, and so does the page.
+        store.apply_patch(&json!({"reject_text": "請勿再來電，謝謝。"})).unwrap();
+        let backup: Value = serde_json::from_slice(&store.overrides_json()).unwrap();
+        assert_eq!(backup["reject_text"], "請勿再來電，謝謝。");
+        assert_eq!(store.masked_json()["reject_text"], "請勿再來電，謝謝。");
+        let other = std::env::temp_dir().join(format!("bageo-call-reject-text-to-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&other).unwrap();
+        let mut to = Settings::from_env();
+        to.calls_data_dir = other.to_string_lossy().to_string();
+        let restored = SettingsStore::load(to).replace_from_backup(&backup.to_string(), true, false, false).unwrap();
+        assert_eq!(restored.reject_text, "請勿再來電，謝謝。");
+        let _ = std::fs::remove_dir_all(&other);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

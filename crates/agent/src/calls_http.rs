@@ -1493,17 +1493,33 @@ pub struct PreviewQuery {
     pub ambience: Option<String>,
     /// 1 low / 2 medium / 3 high. Empty = the saved setting.
     pub level: Option<u32>,
-    /// Make the voice's lines again instead of using the cached ones.
-    pub regen: Option<bool>,
-    /// `reject`: the blocked-number announcement in `voice` (made once, then cached).
+    /// The owner pressed the button that makes what is not there yet, with
+    /// their own Gemini key. Without it nothing is asked of Gemini.
+    pub make: Option<bool>,
+    /// `reject`: the blocked-number announcement in `voice`.
     pub clip: Option<String>,
+    /// The announcement's own words as typed (saved or not); absent = the
+    /// saved setting, empty = the language's own sentence.
+    pub text: Option<String>,
     /// Language of the lines (`ja`, `zh-TW`, …). Empty = the saved setting.
     pub lang: Option<String>,
 }
 
+/// Nothing to play yet: the settings page shows the button that makes it.
+fn not_made() -> Response {
+    api_error(StatusCode::CONFLICT, "not_made", "this preview is not made yet")
+}
+
+/// Making needs the owner's Gemini key.
+fn no_key() -> Response {
+    api_error(StatusCode::BAD_REQUEST, "no_key", "the Gemini key is not set")
+}
+
 /// Preview for the settings page: a few phone lines in `voice` with `ambience` at
-/// `level` under them, as a caller hears it (form values, saved or not). A
-/// voice's first preview runs a short Gemini Live session; later ones are cached.
+/// `level` under them, as a caller hears it (form values, saved or not). What
+/// was made before or came with the program plays at once; anything else is
+/// [not_made] until the owner asks for it (`make`), then made once with their
+/// Gemini key and kept.
 async fn preview(
     State(state): State<CallsState>,
     headers: HeaderMap,
@@ -1512,6 +1528,11 @@ async fn preview(
     if !token_ok(&state.settings, &headers, &TokenQuery { token: q.token.clone() }) {
         return unauthorized();
     }
+    preview_answer(&state, &headers, q).await
+}
+
+/// [preview] once the request is let in.
+async fn preview_answer(state: &CallsState, headers: &HeaderMap, q: PreviewQuery) -> Response {
     let rt = state.settings_store.snapshot();
     let pick = |v: &Option<String>, saved: &str| {
         let v = v.as_deref().unwrap_or("").trim();
@@ -1532,19 +1553,42 @@ async fn preview(
     if voice != "none" && !crate::voice_preview::valid_voice(&voice) {
         return api_error(StatusCode::BAD_REQUEST, "unknown_voice", format!("unknown voice {voice}"));
     }
+    let make = q.make.unwrap_or(false);
+    let key_missing = rt.gemini_api_key.trim().is_empty();
     if is_reject && voice != "none" {
         // What a blocked caller hears: the line alone, no room under it.
         let sr = state.settings.sample_rate.max(8000);
-        if let Err(e) = state
-            .previews
-            .ensure_reject_clip(&rt.gemini_api_key, &rt.gemini_live_model, &rt.gemini_thinking_level, &voice, lang, sr)
-            .await
-        {
-            tracing::warn!("reject announcement preview failed voice={voice}: {e:#}");
-            return api_error(StatusCode::BAD_GATEWAY, "preview_failed", format!("{e:#}"));
-        }
-        let Some(pcm) = state.previews.cached_reject_clip(&rt.gemini_live_model, &voice, lang, sr) else {
-            return api_error(StatusCode::BAD_GATEWAY, "preview_failed", "the announcement could not be made");
+        let text = crate::voice_preview::clean_reject_text(q.text.as_deref().unwrap_or(&rt.reject_text));
+        let model = rt.gemini_live_model.as_str();
+        let have = |p: &crate::voice_preview::VoicePreviews| {
+            if text.is_empty() {
+                p.own_reject_clip(model, &voice, lang, sr)
+            } else {
+                p.own_words_clip(model, &voice, &text)
+            }
+        };
+        let pcm = match have(&state.previews) {
+            Some(pcm) => pcm,
+            None if !make => return not_made(),
+            None if key_missing => return no_key(),
+            None => {
+                let made = if text.is_empty() {
+                    state.previews.ensure_reject_clip(&rt.gemini_api_key, model, &rt.gemini_thinking_level, &voice, lang, sr).await
+                } else {
+                    state
+                        .previews
+                        .ensure_own_words_clip(&rt.gemini_api_key, model, &rt.gemini_thinking_level, &voice, lang, &text, sr, true)
+                        .await
+                };
+                if let Err(e) = made {
+                    tracing::warn!("reject announcement preview failed voice={voice}: {e:#}");
+                    return api_error(StatusCode::BAD_GATEWAY, "preview_failed", format!("{e:#}"));
+                }
+                let Some(pcm) = have(&state.previews) else {
+                    return api_error(StatusCode::BAD_GATEWAY, "preview_failed", "the announcement could not be made");
+                };
+                pcm
+            }
         };
         let mut padded = vec![0u8; (sr as usize / 2) * 2];
         padded.extend_from_slice(&pcm);
@@ -1557,18 +1601,16 @@ async fn preview(
     let sr = state.settings.sample_rate.max(8000);
     let lines = if voice == "none" {
         Vec::new()
+    } else if let Some(lines) = state.previews.disk_lines(&rt.gemini_live_model, &voice, lang, sr) {
+        lines
+    } else if !make {
+        return not_made();
+    } else if key_missing {
+        return no_key();
     } else {
         match state
             .previews
-            .lines(
-                &rt.gemini_api_key,
-                &rt.gemini_live_model,
-                &rt.gemini_thinking_level,
-                &voice,
-                lang,
-                sr,
-                q.regen.unwrap_or(false),
-            )
+            .make_lines(&rt.gemini_api_key, &rt.gemini_live_model, &rt.gemini_thinking_level, &voice, lang, sr)
             .await
         {
             Ok(lines) => lines,
@@ -1802,6 +1844,7 @@ async fn settings_put(
                 "reject_numbers",
                 "answer_unknown_callers",
                 "reject_voice_name",
+                "reject_text",
                 "gemini_voice_name",
                 "gemini_live_model",
                 "gemini_api_key",
@@ -4918,6 +4961,69 @@ pub(crate) mod tests {
         String::from_utf8_lossy(&b).into_owned()
     }
 
+    fn preview_query(voice: &str, clip: Option<&str>, text: Option<&str>, make: bool) -> PreviewQuery {
+        PreviewQuery {
+            token: None,
+            voice: Some(voice.into()),
+            ambience: Some("off".into()),
+            level: None,
+            make: make.then_some(true),
+            clip: clip.map(str::to_string),
+            text: text.map(str::to_string),
+            lang: None,
+        }
+    }
+
+    /// A preview that is not on disk is never made on its own: the page gets
+    /// "not made" (and shows the button) without anything asked of Gemini,
+    /// even with a key set; with no key the button's request is turned away.
+    /// What is on disk plays at once.
+    #[tokio::test]
+    async fn a_preview_not_made_yet_waits_for_the_button_and_never_goes_online_by_itself() {
+        let root = std::env::temp_dir().join(format!("bageo-preview-button-{}", uuid::Uuid::new_v4()));
+        let state = quick_state(&root);
+        let code = |r: &Response| r.status();
+        for (voice, clip, text) in [
+            ("Kore", None, None),
+            ("en-gb-csagent-6", None, None),
+            ("Kore", Some("reject"), None),
+            ("Kore", Some("reject"), Some("請勿再來電，謝謝。")),
+            ("Charon", Some("reject"), Some("الرجاء عدم الاتصال مرة أخرى.")),
+        ] {
+            // No key: nothing made, the button's request says the key is missing.
+            let r = preview_answer(&state, &HeaderMap::new(), preview_query(voice, clip, text, false)).await;
+            assert_eq!(code(&r), StatusCode::CONFLICT, "{voice} {clip:?}");
+            assert!(body_text(r).await.contains("not_made"));
+            let r = preview_answer(&state, &HeaderMap::new(), preview_query(voice, clip, text, true)).await;
+            assert_eq!(code(&r), StatusCode::BAD_REQUEST, "{voice} {clip:?}");
+            assert!(body_text(r).await.contains("no_key"));
+        }
+        // A key set: still nothing asked of Gemini without the button (a
+        // request would fail on this fake key, not say "not made").
+        state.settings_store.apply_patch(&json!({"gemini_api_key": "test-fake-key-not-real"})).unwrap();
+        for clip in [None, Some("reject")] {
+            let r = preview_answer(&state, &HeaderMap::new(), preview_query("Kore", clip, None, false)).await;
+            assert_eq!(code(&r), StatusCode::CONFLICT, "{clip:?}");
+        }
+        assert!(!root.join("voice_preview").exists(), "nothing written");
+        // On disk (a sample that came with the program): played at once, button or not.
+        let tone: Vec<u8> = (0..8_000i32).flat_map(|i| (((i % 40) - 20) as i16 * 500).to_le_bytes()).collect();
+        let lang = state.settings_store.snapshot().lang();
+        let bundled = root.join("voices").join(lang.code());
+        std::fs::create_dir_all(&bundled).unwrap();
+        for part in ["0", "1", "2", "reject"] {
+            std::fs::write(bundled.join(format!("Kore_{part}.wav")), crate::adpcm::encode_wav(&tone, state.settings.sample_rate.max(8000))).unwrap();
+        }
+        for clip in [None, Some("reject")] {
+            let r = preview_answer(&state, &HeaderMap::new(), preview_query("Kore", clip, None, false)).await;
+            assert_eq!(code(&r), StatusCode::OK, "{clip:?}");
+        }
+        // The owner's own words are their own recording: the language's sample does not stand in for it.
+        let r = preview_answer(&state, &HeaderMap::new(), preview_query("Kore", Some("reject"), Some("Bitte nicht mehr anrufen."), false)).await;
+        assert_eq!(code(&r), StatusCode::CONFLICT);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The page's style sheet is one block closed once: no CSS text shows on the page, and the
     /// button's rules are inside it.
     #[tokio::test]
@@ -7490,7 +7596,6 @@ pub fn router(state: CallsState) -> Router {
         .merge(crate::errands::router())
         .merge(crate::backup::router())
         .merge(crate::pack_update::router())
-        .merge(crate::voice_packs::router())
         .merge(crate::ambience_user::router())
         .merge(crate::extras::router())
         .with_state(state)

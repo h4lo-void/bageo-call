@@ -20,8 +20,8 @@
 //!   key list adds, less the ones [REVOKED_KEYS] or a key list revoke. No
 //!   signature, a wrong one, or no key at all: the whole check fails, nothing
 //!   else is downloaded, and what is in use stays. The plain `<index>.sig`
-//!   older Bageo versions read is not used. This holds for the data pack's,
-//!   the extra languages' and the voice packs' indexes. Files already on
+//!   older Bageo versions read is not used. This holds for the data pack's
+//!   and the extra languages' indexes. Files already on
 //!   disk are read at start-up as before, without a check over the network.
 //! - An index past its expiry is not used ("stale": try again later or
 //!   update Bageo). One whose release number is lower than the highest this
@@ -56,7 +56,7 @@
 //! - "Restore the built-in version" deletes the download (and the files Bageo
 //!   2.4 downloaded); it fails when the download cannot be deleted.
 //!
-//! The voice packs ([crate::voice_packs]) come from the same releases through
+//! The extra languages ([crate::extras]) come from the same releases through
 //! the same pieces: [Source], [open], [fetch_index], [download_checked] and
 //! [Staged].
 
@@ -850,31 +850,26 @@ async fn check_now_from(src: Source, packs: PathBuf) -> Outcome {
     task.await.unwrap_or(Outcome::Offline)
 }
 
-/// Goes back to the built-in data and voice list: "restored", "busy" while a
-/// check runs, or "io" when a downloaded file cannot be deleted (that one
-/// stays in use).
+/// Goes back to the built-in data: "restored", "busy" while a check runs, or
+/// "io" when a downloaded file cannot be deleted (that one stays in use).
 pub(crate) fn restore() -> &'static str {
     let Some(_running) = Running::take() else { return Outcome::Busy.code() };
-    restore_all(&update_pack::packs_dir(), &crate::voice_packs::voices_root())
+    restore_all(&update_pack::packs_dir())
 }
 
 /// The built-in data (the data pack download and the files Bageo 2.4
-/// downloaded deleted, the language packs kept), and the voice list and
-/// extras list Bageo came with.
-pub(crate) fn restore_all(packs: &Path, voices: &Path) -> &'static str {
+/// downloaded deleted, the language packs kept), and the extras list Bageo
+/// came with.
+pub(crate) fn restore_all(packs: &Path) -> &'static str {
     if let Err(e) = update_pack::restore(packs) {
         tracing::warn!("data pack: cannot delete a downloaded file ({e})");
-        return Outcome::Io.code();
-    }
-    if let Err(e) = crate::voice_packs::restore_builtin_index(voices) {
-        tracing::warn!("voice list: cannot delete the downloaded one ({e}); still in use");
         return Outcome::Io.code();
     }
     if let Err(e) = crate::extras::restore_builtin_index(&crate::extras::extras_root()) {
         tracing::warn!("extras list: cannot delete the downloaded one ({e}); still in use");
         return Outcome::Io.code();
     }
-    tracing::info!("data pack, voice list and extras list: back to the built-in ones");
+    tracing::info!("data pack and extras list: back to the built-in ones");
     "restored"
 }
 
@@ -916,8 +911,6 @@ fn status_json() -> Value {
             "builtin": crate::prompt_book::builtin_in_use(),
             "texts": crate::prompt_book::changed_texts(),
         },
-        // A downloaded voice list is kept: "Restore" puts the built-in one back too.
-        "voice_list_kept": crate::voice_packs::kept_index(&crate::voice_packs::voices_root()),
         "extras_index_kept": crate::extras::kept_index(&crate::extras::extras_root()),
         "running": running(|r| r.load(Ordering::SeqCst)),
         "last_check": LAST.lock().unwrap_or_else(|e| e.into_inner()).clone(),
@@ -1048,6 +1041,9 @@ pub(crate) mod tests {
     use std::sync::{Arc, OnceLock};
 
     use bageo_packs::signing::{add_key_signature, key_statement_json, new_seed, public_key_of, sign_index, sign_index_v2, Seed, Stamp};
+
+    /// The voice list the releases still carry for older versions.
+    pub(crate) const OLD_VOICE_INDEX: &str = "bageo-voices-index.json";
 
     /// A signing key the tests make for themselves.
     pub(crate) struct TestKey {
@@ -1310,7 +1306,7 @@ pub(crate) mod tests {
         assert_eq!(run(&s.source(), &d.0).await, Outcome::UpToDate);
         assert_eq!(s.asked(&format!("{TAGGED}{VPK}")), 1);
         // Back to the built-in data.
-        assert_eq!(restore_all(&packs, &d.0.join("voices")), "restored");
+        assert_eq!(restore_all(&packs), "restored");
         assert_eq!(update_pack::versions_in_use(), v0());
         assert!(packs_store::builtin_in_use() && locales_store::builtin_in_use() && crate::scam_db::builtin_in_use());
         assert!(!packs.join(VPK).exists());
@@ -1708,15 +1704,15 @@ pub(crate) mod tests {
         // The pack cannot be deleted (a folder is in its place).
         std::fs::remove_file(packs.join(VPK)).unwrap();
         std::fs::create_dir(packs.join(VPK)).unwrap();
-        assert_eq!(restore_all(&packs, &d.0.join("voices")), "io");
+        assert_eq!(restore_all(&packs), "io");
         assert_eq!(update_pack::versions_in_use(), nv(), "still the pack");
         std::fs::remove_dir(packs.join(VPK)).unwrap();
-        assert_eq!(restore_all(&packs, &d.0.join("voices")), "restored");
+        assert_eq!(restore_all(&packs), "restored");
         assert_eq!(update_pack::versions_in_use(), v0());
         let left: Vec<String> = std::fs::read_dir(&packs).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(left, ["extras"], "only the language packs stay");
         assert!(extras.join("lang-it.json.gz").exists());
-        assert_eq!(restore_all(&packs, &d.0.join("voices")), "restored", "nothing to delete is fine");
+        assert_eq!(restore_all(&packs), "restored", "nothing to delete is fine");
     }
 
     /// An upgrade from 2.4 with its downloads on disk (newer than this
@@ -1740,7 +1736,7 @@ pub(crate) mod tests {
         let s = release_of(next_pack(), nv());
         assert_eq!(run(&s.source(), &d.0).await, Outcome::Updated(nv().packs));
         assert_eq!(update_pack::load_from(&packs).map(|u| u.versions), Some(nv()));
-        assert_eq!(restore_all(&packs, &d.0.join("voices")), "restored");
+        assert_eq!(restore_all(&packs), "restored");
         assert!(update_pack::LEGACY_FILES.iter().all(|f| !packs.join(f).exists()));
     }
 
@@ -2117,8 +2113,9 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_signature_of_another_index_is_refused() {
         let (index, body) = good_update();
-        // The same bytes signed as the voice or the extras index.
-        for other in [crate::voice_packs::INDEX_NAME, crate::extras::INDEX_NAME] {
+        // The same bytes signed as another index of the releases (the voice
+        // list older versions read, the extras index).
+        for other in [OLD_VOICE_INDEX, crate::extras::INDEX_NAME] {
             let sig = test_key().sign(other, &index);
             let s = release_with_sig(index.clone(), body.clone(), move || Reply::Body(sig.clone()));
             refused(&s.source(), &s, other).await;
@@ -2237,7 +2234,7 @@ pub(crate) mod tests {
         assert_eq!(run(&src(&s), &d.0).await, Outcome::Updated(nv().packs));
         assert_eq!(crate::update_trust::load(&trust).unwrap().seen(INDEX_NAME), seq_on(0));
         // Back to the built-in data: the number stays.
-        assert_eq!(restore_all(&d.0.join("packs"), &d.0.join("voices")), "restored");
+        assert_eq!(restore_all(&d.0.join("packs")), "restored");
         assert_eq!(crate::update_trust::load(&trust).unwrap().seen(INDEX_NAME), seq_on(0));
         // Yesterday's release played back now: refused, though signed and valid.
         let s = release_full(index.clone(), body.clone(), at(seq_on(-1)), None);
@@ -2255,7 +2252,7 @@ pub(crate) mod tests {
         assert_eq!(run(&src(&s), &d.0).await, Outcome::UpToDate);
         assert_eq!(crate::update_trust::load(&trust).unwrap().seen(INDEX_NAME), seq_on(1));
         // Other indexes keep numbers of their own.
-        assert_eq!(crate::update_trust::load(&trust).unwrap().seen(crate::voice_packs::INDEX_NAME), 0);
+        assert_eq!(crate::update_trust::load(&trust).unwrap().seen(OLD_VOICE_INDEX), 0);
     }
 
     /// The emergency: the index key leaked. A key list signed with both
