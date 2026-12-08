@@ -1,246 +1,124 @@
-# Troubleshooting & FAQ
+# Troubleshooting
 
-Your AI phone assistant rang out, hung up in silence, or an appointment text
-never left? Find the message or symptom you see in the tables below: each row
-says why it happens and how to fix it. The FAQ at the end answers the common
-questions about iPhones, root, cost and keeping your real phone number usable.
+Start with *Is everything ready?* on the *System* page. It says which piece is missing. The card at the top of the phone app says whether it is connected, and whether it is a normal phone or the AI is answering.
 
-## Look here first
+To see what Bageo is doing: on Windows, `start.cmd -Console`. On Linux, `./start.sh --console`. The Windows and macOS installers do not open that window in ordinary use. The icon is **Bageo Status**. For more, set `RUST_LOG=agent=debug` in `.env` and start again. To see what was said on a call, also set `LOG_CALL_TEXT=1`, and turn it off when you are done looking. *System → About* has the version. Finer detail is under *Technical details (for troubleshooting)*.
 
-1. Open the **System** page of the web console. Its checklist names the piece
-   that is missing.
-2. Watch Bageo's terminal window on the computer: it shows what it is doing on
-   every call. (The Windows and macOS installers run Bageo in the background
-   with **Bageo Status** and no terminal window; run `start.cmd -Console` on
-   Windows or `./start.sh --console` on Linux to see it.) For more detail, set
-   `RUST_LOG=agent=debug` in `.env` and restart. The log shows only how many
-   characters were said on a call; to see the words, set `LOG_CALL_TEXT=1` too,
-   and turn it off when done.
-3. On the phone, open the Bageo app. The card at the top says whether it is
-   connected and which mode it is in.
-4. After an upgrade, open *System → About*: the version is followed by the
-   build (a short commit code) in brackets, and `/health` shows it too as
-   `build`. Use it to confirm which build is running.
+## Bageo will not start
 
-## Bageo does not start
-
-| You see | Why | Fix |
-|---|---|---|
-| `cannot listen on 0.0.0.0:8787` or `127.0.0.1:8787 … is another copy running?` | Another copy of Bageo, or another program, already uses the port. | Close it, or set `AGENT_PORT=8790` in `.env`. |
-| `The agent program was not found.` | You cloned the source and Rust is not installed, so there is nothing to run. | Install [Rust](https://rustup.rs) and run the start script again, or install Bageo from the Windows installer or macOS `.dmg` on GitHub Releases. |
-| Windows: "running scripts is disabled on this system" | PowerShell blocks `.ps1` files by default. | Click the **Bageo** shortcut, or start `start.cmd` in the install folder instead of `start.ps1`; it launches PowerShell with the right option. |
-| macOS: "cannot be opened because the developer cannot be verified" | The app is not notarised by Apple. | In Finder, right-click Bageo → *Open*, or press *Open Anyway* in *System Settings → Privacy & Security*. |
-| The console asks for a password | A console password or `CALLS_UI_TOKEN` is set. | Type the password (the browser remembers it), or open `http://…:8787/?token=<your password>`. |
+| What you see | How to fix it |
+|---|---|
+| `cannot listen on 0.0.0.0:8787` or `127.0.0.1:8787` | That port is already taken. Close the other Bageo, or set `AGENT_PORT=8790` in `.env`. |
+| The program cannot be found | You started from source without [Rust](https://rustup.rs) installed. Install it and run again, or install from [Releases](https://github.com/h4lo-void/bageo-call/releases) instead. |
+| Windows: script execution is disabled | Open the Bageo shortcut, or run `start.cmd`. Do not run `start.ps1` directly. |
+| macOS: the developer cannot be verified | Release files are not notarised by Apple. In Finder, right-click Bageo and choose Open. |
+| The console asks for a password | Enter the password you set. If you have not set one yet, set it first on the computer that runs Bageo. |
 
 ## The phone does not show up
 
-*System → Phones* shows how far the connection got. Phones on Wi-Fi instead
-of USB: see [Phone setup](PHONE.md#wi-fi).
+If you use Wi-Fi rather than USB, see [Phone setup → Wi-Fi](PHONE.md#wi-fi).
 
-| You see | Why | Fix |
-|---|---|---|
-| adb not found | Android platform-tools are missing. | Click the **Bageo Status** icon and press **Download**, let the start script download them (about 7 MB, from Google), install them yourself, or set `ADB_BIN`. |
-| No phone listed | The cable or port only charges, USB debugging is off, or Windows lacks the driver. | Try another cable and port, switch on USB debugging, and on Windows install Google's USB driver if needed. |
-| `unauthorized` | The phone does not trust this computer yet. | Unlock the phone and accept "Allow USB debugging?". No prompt? Developer options → *Revoke USB debugging authorisations*, then replug. |
-| App not installed | The root module is not installed or not active. | See [Phone setup](PHONE.md). |
-| Plugged in and linked, but not connected to Bageo | The app's service is not running, or it cannot reach the Bageo program. | Open the Bageo app, read the card at the top, check that every setup step is OK, and tap **Advanced → Test connection**. Bageo also retries starting the service every 90 seconds. |
-| Connects and drops, again and again | Two different `adb` versions on the computer (Android Studio, a phone-mirroring tool, …) keep restarting each other. | Set `ADB_BIN` to one of them and close the other tool. |
+| What you see | How to fix it |
+|---|---|
+| adb cannot be found | Click the Bageo Status icon and press *Download*, or install Android platform-tools yourself. |
+| No phone is listed | Try a cable that carries data, and turn on USB debugging. On Windows, install the phone's USB driver if it needs one. |
+| `unauthorized`, or *Waiting for permission: unlock the phone and accept the “Allow USB debugging?” prompt.* | Unlock the phone and tap Allow on "Allow USB debugging?". If the prompt does not appear: Developer options → Revoke USB debugging authorisations, then plug the cable in again. |
+| *The Bageo app is not installed on this phone.* | The root module is not installed, or the phone has not been restarted. See [Phone setup](PHONE.md). |
+| Plugged in, but not connected to Bageo | Open the Bageo app, check that the setup steps are done, then tap *Advanced → Test connection*. |
+| It connects, drops, and repeats | Two copies of `adb` on the computer are restarting each other. In `.env`, set `ADB_BIN` to the full path of one of them, and close the other tool. |
 
-## Calls are not answered, or sound wrong
+## The call is not answered, or the sound is wrong
 
-| Symptom | Why | Fix |
-|---|---|---|
-| The phone rings on and on | The phone is in [normal phone mode](PHONE.md#normal-phone-mode) (the app card says *Normal phone*), the app's service is not running, or the phone has no connection to Bageo. Without one within 12 seconds the app does not answer at all, so the call rings until your carrier counts it as missed or sends it to voicemail. | Check *System → Phones* and the app card; switch the phone back to AI answering. |
-| Picked up, then a "not available" message (or nothing) and the call ends | The AI could not start: no Gemini key, a wrong key, Gemini's quota or spending cap used up, an unknown model name, no internet, or *AI answers calls* is off. The caller hears the "not available" message when it is recorded. The notification says why when Gemini said so ("Gemini quota used up or spending cap reached" or "The Gemini key is not valid"); the terminal shows Gemini's error. | Check the quota in Google AI Studio or enter a valid key, fix the model, check the internet connection, switch *AI answers calls* on. |
-| The caller hears nothing, yet the transcript has AI lines | The phone cannot play into the call (unsupported phone, or the app is not a privileged app). | See the table in [`android/README.md`](../../android/README.md#troubleshooting). |
-| The AI never reacts; the transcript has no caller lines | The phone delivers no call audio to the app. | Also a phone-support question: see [Which phones](PHONE.md#which-phones). |
-| The AI answers itself or talks over the caller | The phone's recording contains the AI's own voice, and the per-call echo check did not catch it. | Switch off *Let the caller interrupt*. |
-| The AI hangs up before the caller is done | Its prompt lets it say goodbye too early. | See the ending rule in [Writing the prompt](PROMPTS.md#writing-or-editing-it-yourself). |
-| The call never ends | The caller stays on the line without a goodbye Bageo recognises. | It ends at *Longest normal call*; shorten that if it happens often. |
-| A silent call ends after about half a minute | Intended: a pocket dial or a robot that only listens should not hold the line. | Nothing to fix; the timings are in the table below. |
-| On a call from abroad the AI starts late, or talks over a recorded warning | Carriers in Taiwan and South Korea play a warning on calls from abroad (7.5 s at most). A Hong Kong SIM showing `+852` waits up to 13 s (until 1.5 s of quiet) and also recognizes the new pre-paid SIM alert. | There is no setting for the wait. Keep the phone app [up to date](PHONE.md#updating). |
-| A second caller says your line was busy | One call at a time, by design. A call that rings during a call is declined at once. | It is listed in the calls, and you get a "Missed while on another call" notification. |
-| The first words come late | The AI only connects after pick-up. | Switch on *Get the AI ready while the phone rings* and keep *Ring before answering* at 3 s or more. |
-| It answers in the wrong language | *Language* sets the opening line, and *Languages for each SIM* the opening on another country's SIM. | Check both, and make sure your prompt does not tie the AI to one language (for example "always answer in English"). |
+| What happens | How to fix it |
+|---|---|
+| The phone keeps ringing and nobody answers | It is a normal phone now, or the phone is not connected to Bageo. Under *System → Phones*, switch it back so the AI answers. |
+| It answers, you hear the refusal line, then it hangs up | When the AI cannot start, the built-in line plays, not the line you wrote. The cause is no key, an invalid key, the allowance used up, no network, or *AI answers calls* being off. Check the allowance in Google AI Studio, or replace the key with a valid one, and turn *AI answers calls* on. |
+| *Live model* still shows the old 3.8 name | You do not need to change it. `gemini-3.8-live` and `gemini-3.8-live-extended-thinking` are no longer offered. A saved name is changed to `gemini-4-live` automatically. |
+| The other person hears nothing, but the transcript has the AI's lines | This phone cannot play sound into the call. See [Which phones work](PHONE.md#which-phones-work). |
+| The transcript has none of the other person's lines | The same cause: the phone is not handing the call audio over. See the row above. |
+| The AI talks to itself | Under *Settings → Advanced → How it answers*, turn off *Let the caller interrupt*. |
+| The first line is slow | Under *Settings → Advanced → How it answers*, turn on *Get the AI ready while the phone rings*, and keep *Ring before answering* at 3 seconds or more. |
+| It answers in the wrong language | Check *Language* and *Languages for each SIM*. How to choose Cantonese is in the [feature overview](FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation). Do not write "always answer in Chinese" in the prompt. |
+| Someone else calls during a call, and they say you are busy | Only one call is answered at a time. The second is refused. The notification is *Came in during another call, turned away as busy*. |
 
-Opened in the right language, then switched? That is intended: when the AI is
-sure the caller switched languages—one clear full sentence in the call's own
-languages, or two in a row (or an explicit request) for another language—it
-follows. A quick hello or a few short words do not switch it. This is on by
-default; turn it off with *Reply in the caller's language* under *Settings → How
-it answers* (it still switches among the call's own languages).
+If the other person switches to another supported language mid-call, the AI following them is on purpose. If you do not want that, turn off *Reply in the caller's language*.
 
-When the line goes quiet, Bageo follows fixed timings (no setting):
+When the line goes quiet, Bageo follows fixed times (nothing to set):
 
 | Situation | What happens |
 |---|---|
-| The caller never says a word | The AI wraps up 25 seconds after its first words (about 27 seconds after pick-up) and hangs up. |
-| The line goes quiet mid-call | After 15 seconds the AI asks "Are you still there?" (twice at most) and ends the call 25 seconds later. |
-| The caller asked the AI to hold on | It asks after 45 seconds and ends after 90. |
-| A recorded voice menu answers | The AI does not reply to it; Bageo hangs up after 4 seconds of quiet line. |
+| The other person never speaks | It wraps up and hangs up after about 25 seconds. |
+| The call goes quiet part way through | After 15 seconds it asks if they are still there, twice at most. Another 25 seconds of quiet ends the call. |
+| The other person said "wait a moment" | It asks only after 45 seconds, and ends only after 90. |
+| The answer is a voice menu | The AI does not respond. If the menu stops and the line is quiet for 4 seconds, it hangs up. At the latest, 20 seconds after the menu is recognised. |
+
+## Previews and the blocked-call announcement
+
+How to pick a voice, and how to preview it, is in the [feature overview](FEATURES.md#voices).
+
+| What happens | How to fix it |
+|---|---|
+| *Preview* makes no sound | If one is ready, it plays at once, with no network. If it is not, press *Make a preview*. That uses your Gemini key once. Fill in the key and press *Save changes* first. If it cannot be made, check the key and try again. Once made, it is kept. |
+| Your own refusal line is not played | That line is used only for the blacklist and for refusing a hidden number. If it is empty, could not be made, or there is no key, the built-in line is used. When the AI cannot answer, the built-in line plays too. If it was not made, press *Try again*. |
+| You want to change the line played on a refusal | Type one line under *What the announcement says*, 200 characters at most. Leave it empty and the built-in line is used, shared by every SIM. |
+| The voice you want is not in the menu | The menu lists only a few recommended for the place. Use the search box for other voices. There is no pack to download. |
 
 ## Sales and scam calls
 
-When a caller pitches a loan or claims to be "the bank's risk desk", Bageo can
-keep them busy. The AI turns into a slow, curious listener who keeps asking how
-it all works (*Keep them talking*).
+With *Keep them talking* on, a sales or scam call is stalled. If the wrong person was stalled: press *It was not* on that call, or save them as a contact. Contacts, the whitelist, and numbers marked *It was not* are not stalled.
 
-If that catches the wrong caller, or a blocked number still gets through, see
-the table:
-
-| Symptom | Why | Fix |
-|---|---|---|
-| A prefix such as `080*` blocks nothing | A `*` pattern needs at least three digits before the star, not counting leading zeros (`0800*`), so one short line cannot block a whole region or every caller. | Lengthen the prefix. Write numbers the way the call list shows them; `+…` forms match only when your country code is known. |
-| A real call was treated as sales or scam | The check starts from keywords, which honest callers sometimes use too, and a low-cost model takes a second look. The terminal names the words: `stall engaged … hits=[…]`. | On the call's page press *It was not* under *Sales / scam check*: the number is treated like a saved contact from then on. You can also switch off *Keep them talking*. |
-| A friend or family member was kept talking | They are not saved as a contact. | Save them under *Contacts*. |
-
-Calls from a saved contact, a Whitelist number or a number you marked *It was
-not* are never checked for sales or scam and never kept talking, whatever they
-say. The price: if a scammer fakes a contact's number, the AI will not play
-along, but it still gives out no codes or personal details and agrees to no
-transfer.
+Before the `*`, apart from a leading 0, there must be at least 3 digits, for example `0800*`. A shorter one does not block.
 
 ## Appointments and texts
 
-| You see | Why | Fix |
-|---|---|---|
-| *To do*: "The text didn't go out: the phone is not connected" (`offline`) | The phone that took the call is not connected now. | Press **Send the text again** once it is, or pick another connected phone there. |
-| "the phone app is too old" (`old_app`) | Sending texts needs module 1.0. | Update that phone ([Phone setup](PHONE.md#updating)). |
-| "no mobile signal" (`no_service`), "airplane mode" (`radio_off`), "the carrier did not take the text" (`generic_failure`) | The carrier did not accept the text: no signal, airplane mode, SIM balance used up or line suspended, or the carrier refused it. | Fix that on the phone, then **Send the text again**. |
-| "the phone did not respond" (`timeout`), "the phone app may not send texts" (`no_permission`), "the phone app ran into an error" (`exception`) | The app on the phone could not send. | Open the Bageo app, check its setup steps, then **Send the text again**. |
-| "the number or the text was not accepted" (`bad_request`) | The phone refused the number or the message. | Check the caller's number. |
-| No text option for a caller | Landlines, toll-free numbers, short codes, hidden numbers and numbers from abroad take no texts. | *Default reply* then uses an AI call-back, or tells nobody when a call-back is not allowed either ([Settings](SETTINGS.md#summary--calendar)). |
-| The AI call-back said nothing | It waits for the callee to pick up and speak. Nobody within 70 seconds counts as `no_answer`. | *To do* shows how far it got. |
-| A Telegram card still has buttons after you decided on the web | The buttons are removed a few seconds after the decision. | Nothing to do; pressing an old card only answers "This appointment has already been handled". |
+| What you see | How to fix it |
+|---|---|
+| The text did not go out: the phone is not connected | Wait until the phone connects, then press *Send the text again*. |
+| The phone app is too old | Update the module on that phone. See [Phone setup](PHONE.md). |
+| The phone has no signal, is in airplane mode, or the carrier did not accept it | Sort that out on the phone, then press *Send the text again*. |
+| A landline, a toll-free number or a hidden number has no *Text* | Those numbers cannot receive a text. You can have the AI call back instead, or choose not to tell them. See [Summary & calendar](SETTINGS.md#summary--calendar). |
 
 ## AI errands
 
-An AI errand is a call the AI places for you from the *Errands* page, for
-example "book a table for four on Friday at 7 pm, outdoor if possible". When
-one does not go out, or comes back undecided, the page tells you why:
-
-| The console says | Why | Fix |
-|---|---|---|
-| "This phone hasn't taken a call yet…" (`sim_unknown`) | Current phone apps report active SIMs automatically when connecting, so this happens with older apps or if Android has not reported the SIM yet. That way an errand never dials from another country's SIM. | Update the phone module, or call that phone once from any phone and try again. |
-| "No phone has a SIM that can call this country's numbers." (`no_sim_for_country`) | Errands prefer a SIM of the number's country, and without a picked SIM will not dial across countries. A number without `+` counts as one of your country. | Write numbers abroad with `+` and the country code, or pick the SIM you want to dial from. |
-| "This is an international call" window (`sim_other_country`; if the window does not open: "This SIM is from a different country than the number.") | Errands pick a same-country SIM first; if the call will go out from a SIM of another country (for a `+` number), Bageo asks first because your carrier may charge for an international call. | "Call anyway" dials it on that SIM; Cancel does not call. |
-| "The AI can't call this number" (`not_allowed`) | Emergency numbers, short codes (7 digits or fewer) and premium-rate numbers are never dialed. Neither are numbers written with an international prefix (`00…`, `011…`) instead of `+`. | Use the `+` form, or call it yourself. |
-| "No AI phone is available right now" (`no_phone`) | No phone is connected, or every phone is in normal phone mode. | Switch one back on *System → Phones*. |
-| The errand stays *Queued* | The phone is on a call, or an earlier call to the same number (an errand or an appointment call-back) is still running. | Wait: it dials by itself when free. It gives up after 10 minutes (`phone_busy`), or after 25 minutes behind the same number (`number_busy`). |
-| "The phone dialed from another SIM … hung up at once" (`wrong_sim`) | The SIM Bageo knew was removed or swapped. | Call that phone once so its SIMs are learned again, then **Call again**. |
-| "A voice menu that needs key presses" (`keypad_menu`) | The AI cannot press keys, and waits up to 90 seconds for a person. | Call such numbers yourself, or find a direct number. |
-| "Carrier message: …" (`carrier_message`) | The carrier answered with a recording (number not in service, phone off). | Check the number. |
-| The AI's question never showed up | Questions show only while you watch that errand (its live view open within the last 6 seconds), and the AI waits 40 seconds. Otherwise it notes the other side's options and ends politely. | The result is *Your decision needed*, with the options to pick from for a call back. |
-| *Your decision* although the AI booked something | The AI settled a question you did not answer. | Check the details; if it does not suit you, **Call again** with what to change. |
+| What the console shows | How to fix it |
+|---|---|
+| *No phone has a SIM that can call this country's numbers.* | Write a number abroad as `+` plus the country code, or pick the number to dial from. A number with no `+` is treated as a home number. |
+| *This is an international call* | This SIM and the number are not in the same country. Continue only if you mean to call. Cancel and it does not call. |
+| *The AI can't call this number (emergency, special or premium-rate number).* | Emergency numbers, short codes and premium-rate numbers are not dialed. Call it yourself. |
+| *No AI phone is available right now (none connected, or all in normal phone mode).* | The phone is not connected, or they are all normal phones. Under *System → Phones*, switch one back so the AI answers. |
+| The question the AI asked does not appear on the screen | You see it only while that errand is open, and it waits 40 seconds. If it was not answered, the result is *Your decision needed*, with the options. |
 
 ## Notifications
 
-| Symptom | Why | Fix |
-|---|---|---|
-| *Send test* shows an error | The text is the service's own answer, usually a wrong token, chat ID or URL. | Follow the steps for that service in [Notifications](NOTIFICATIONS.md). |
-| Test works, but no message after calls | *Send notifications* is off, or the channel is disabled. | Switch both on. |
-| No summary, only the caller's first words | There is no summary service. | Set the Gemini key (used by default), or your own service under *Summary & calendar*. The terminal shows the reason if the service refused. |
-| Links in notifications do not open | *Address in notifications* (*Settings → Notifications*) is not reachable from your phone, or Bageo listens only on this computer (`AGENT_HOST=127.0.0.1`). | See [Using the console from other devices](SETTINGS.md#using-the-console-from-other-devices). |
-| The calendar link opens the wrong calendar | The first press of **Add to calendar** asks which calendar to use and remembers it. | Press **Pick another calendar** next to it. Apple Calendar and `.ics` links need *Address in notifications*. |
-| The SMS forwarder stops reading texts after the phone restarted | Android keeps the SMS inbox locked (Direct Boot) until the phone is unlocked once with its PIN. | Unlock it once; the forwarder catches up by itself. |
+| What happens | How to fix it |
+|---|---|
+| *Send test* shows an error | That text is the notification service's reply. Check the token, chat ID or URL against [Notifications](NOTIFICATIONS.md). |
+| The test works, but nothing arrives after a call | Turn on *Send notifications*, and check that the channel has not been turned off. |
+| There is no summary, only the first few lines the other person said | There is no summary service. Set a Gemini key (that is the default), or under *Summary & calendar* use another service. |
+| A link in a notification does not open | See [Using the console from other devices](SETTINGS.md#using-the-console-from-other-devices). |
 
-With the optional SMS hook, new texts are forwarded even before the unlock. See
-the [SMS forwarder](../../tools/sms_forward/README.md#troubleshooting).
+## Common questions
 
-## FAQ
+**`bageo.local` will not open?** The device has to be on the same Wi-Fi as Bageo. Opening it from another device needs a console password set first. On Windows, allow the firewall on private networks. If port 80 is taken, open `http://bageo.local:8787/` instead. *System → About* shows the addresses that work now. Some older phones cannot open `.local`. Use the IP address shown there.
 
-**`bageo.local` does not open?**
-Check, in this order:
+**Can an iPhone, or an Android phone that is not rooted, be used?** No.
 
-- The phone or computer is on the same Wi-Fi as the computer running Bageo (a guest network usually is not).
-- From another device, a console password is needed however Bageo was started (installer, start script, Docker or `AGENT_HOST`); until one is set on the computer running Bageo you only see "Set a password first".
-- A link in a notification works only once; pressed again it says "Already done". Do it in the console instead.
-- On Windows, answer the "Allow access" prompt with *Private networks*. If you chose otherwise, open *Windows Security → Firewall & network protection → Allow an app through firewall* and tick *Private* for Bageo's `agent.exe`.
-- On a VPN that sends all traffic through the tunnel, turn the VPN off and try again, or see [Using the console from other devices](SETTINGS.md#using-the-console-from-other-devices).
-- Opening it by your own domain, a reverse proxy or a VPN name shows "This address can't open the console": enter that address under *Address in notifications*.
-- When another program holds port 80, use `http://bageo.local:8787/`; *System → About* shows the address that works.
-- Some older Android phones cannot open `.local` addresses: use the IP address or the QR code under *System → About*.
+**Can a phone that is not in the guide be used?** Other rooted Android phones can be tried. We have not tested every one. After you install, call it from another phone, talk to the AI for a stretch, and look at the result in the console and the app. See [Which phones work](PHONE.md#which-phones-work).
 
-**Does it work on an iPhone, or on Android without root?**
-No. Android lets only privileged system apps record a call and play sound into
-it, and iOS does not allow it at all.
+**Can I still use this phone myself?** You can switch it to a [normal phone](PHONE.md#normal-phone-mode) for a while, then switch it back. If you want the SIM to stay in your main phone, see the [README FAQ](../../README.md#faq).
 
-**Will it work on my Android phone that is not a Pixel?**
-Other rooted Android phones are supported, but we have not tested them, so test
-yours: call it from another phone and talk to the AI for about 20 seconds.
-Bageo adjusts by itself and shows the result. Samsung phones with Exynos chips
-mostly do not work. See [Which phones](PHONE.md#which-phones).
+**What does it cost?** For the program itself, see the [license in the README](../../README.md#license--legal-disclaimer). Calls use your Gemini key. The allowance and the bill are set by Google. See [Getting started](GETTING_STARTED.md#1-what-you-need). On top of that, the phone line and the electricity.
 
-**Can I keep using the phone normally?**
-For a while, yes: switch it to [normal phone mode](PHONE.md#normal-phone-mode)
-in the app or the web console, and back when you are done.
+**Can it run without Google, fully offline?** No. Calls go through Gemini Live. See the [roadmap](ROADMAP.md).
 
-For every day, use a spare phone, in one of two ways:
+**Can it place calls or send texts?** Yes. An AI errand handles something for you. After you decide an appointment, a text or an AI call-back can tell the other person. Texts you receive can be answered on the *SMS* page.
 
-- Move the SIM to the spare phone.
-- Forward unanswered calls from your main number to the spare phone's number.
-  Your main phone rings first and the AI takes what you miss.
+**Where are the recordings?** In the calls folder on this computer. They are deleted automatically after *Days to keep records*. See the [settings reference](SETTINGS.md).
 
-Calls you dial yourself on the AI phone are never muted or taken over.
-
-**What does it cost?**
-Bageo is free for personal and open-source use under `AGPL-3.0-only`
-(closed-source commercial use requires a
-[Commercial License](../../COMMERCIAL_LICENSE.md)). What you pay for:
-
-- Gemini Live audio: Google bills it by use, for incoming calls, AI call-backs
-  and AI errands alike.
-- The summary: a small text request to Gemini's lowest-cost model.
-- A phone plan that receives calls (and sends the texts and places the calls
-  the AI makes for you), and electricity.
-
-Voice previews and the blocked-number announcement come prerecorded and cost
-nothing.
-
-**Can it run without Google, fully offline?**
-Not in the supported mode: the natural, low-delay voice is Gemini Live. The
-summary can use a local model (Ollama), see
-[Settings](SETTINGS.md#summary--calendar). A local voice pipeline is on the
-[roadmap](ROADMAP.md).
-
-**Can it place calls or send text messages?**
-Yes. **AI errands**: you write on the *Errands* page what to get done, and the
-AI calls, handles it, asks you when unsure and reports back. **AI call-backs**
-give a caller your answer to an appointment, and so do **texts**, sent from the
-SIM the call came in on.
-
-The optional [SMS forwarder](../../tools/sms_forward/README.md) passes texts
-the phone receives on to your notifications and to the console's **SMS** page,
-where you can also reply directly.
-
-**Can it transfer a live call to my own phone?**
-Yes, with *Forward to your phone* under *Settings → How it answers*. Pick
-whether to **send calls straight to your phone** (via your carrier's
-forward-when-busy) or have the **AI answer and reach you if urgent** (sending
-an instant alert, and optionally turning on **When it's urgent, call me and
-join us (trial)** so this phone calls you and merges a 3-way call), and tick
-**Who can be forwarded** (*Whitelist*, *Other contacts*, or *Numbers not in your
-contacts*).
-
-**Several phones, several numbers?**
-Yes: plug several phones into the same computer. They share the settings.
-
-**Where are my recordings, and how do I delete them?**
-In `data/calls/<date>/`. They are deleted after *Days to keep records*
-(*Settings → Advanced*, default 15 days); delete the folder to remove everything at once.
-
-**Is the caller told it is an AI?**
-With the *AI assistant* style, in the first sentence, and again whenever asked,
-also while keeping a sales or scam caller talking. With *As me*, it speaks as
-you without saying it is an AI; with *Say it's you even when asked if it's AI*
-off, it says so when asked in earnest. Whether *As me* is allowed where you live is yours to
-check: see [Privacy, safety and the law](PRIVACY_AND_LEGAL.md).
+**Will the other person know this is an AI?** *AI assistant* says so in the first line, and admits it if asked. *As me* speaks as you. See [Privacy, security and the law](PRIVACY_AND_LEGAL.md).
 
 ## Reporting a problem
 
-Open an issue with your system (Windows, macOS or Linux), phone model and
-Android version, the Bageo version (bottom of the *System* page), what you did,
-what you expected, and the relevant lines of Bageo's terminal output.
-Remove phone numbers and keys first, and never post `settings.json`.
+Open an issue, and include: the system, the phone model and Android version, the Bageo version (the bottom of the *System* page), what you did, what you expected, and the relevant lines from the terminal. Take out phone numbers and keys first. Do not paste `settings.json`.
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
