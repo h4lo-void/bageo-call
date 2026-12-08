@@ -7535,11 +7535,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "voice_show_all": {
-    "where": "last item of the voice menu (Settings, Voice); the menu first lists the voices for the owner's region, this item lists every voice. English: Show all voices…",
-    "who": "the owner",
-    "placeholders": []
-  },
   "voice_tag_ar_eg": {
     "where": "mark after a voice in the voice menu: the voice speaks Egyptian Arabic (the dialect of Egypt). Name of the language variety only. English: Egyptian Arabic",
     "who": "the owner",
@@ -7560,68 +7555,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "vp_ask": {
-    "where": "the voice downloads section. English: Download the {name} voices? ({size})",
-    "who": "the owner",
-    "placeholders": [
-      "{name}",
-      "{size}"
-    ]
-  },
-  "vp_ask_h": {
-    "where": "the voice downloads section. English: Downloaded straight from GitHub to this computer, never through us.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "vp_delete": {
     "where": "the voice downloads section. English: Delete",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_get": {
-    "where": "the voice downloads section. English: Download",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_get_voice": {
-    "where": "the voice downloads section. English: Download {name} voices ({size})",
-    "who": "the owner",
-    "placeholders": [
-      "{name}",
-      "{size}"
-    ]
-  },
-  "vp_h": {
-    "where": "the voice downloads section. English: No internet? Import a voice file you downloaded from GitHub.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_import": {
-    "where": "the voice downloads section. English: Import a file",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_importing": {
-    "where": "the voice downloads section. English: Importing…",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_name": {
-    "where": "the voice downloads section. English: {lang} ({region})",
-    "who": "the owner",
-    "placeholders": [
-      "{lang}",
-      "{region}"
-    ],
-    "same_ok": true
-  },
-  "vp_none": {
-    "where": "the voice downloads section. English: No voices downloaded yet",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_not_now": {
-    "where": "the voice downloads section. English: Not now",
     "who": "the owner",
     "placeholders": []
   },
@@ -7667,16 +7602,6 @@
   },
   "vp_r_update_bageo": {
     "where": "the voice downloads section. English: Update Bageo first.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_title": {
-    "where": "the voice downloads section. English: Voice downloads",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_working": {
-    "where": "the voice downloads section. English: Downloading…",
     "who": "the owner",
     "placeholders": []
   },
@@ -8018,6 +7943,66 @@
   },
   "ph_sms_r_stale": {
     "where": "reason under Off: the SMS forwarder on the computer has not reported for 15 minutes. English: The SMS forwarder on the computer isn't running.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "voice_search": {
+    "where": "the last item of the two voice menus in the console (the AI's voice and the announcement voice); opens a search for voices the menu does not list. English: Search other voices…",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vs_title": {
+    "where": "the title of the console's voice search box. English: Find another voice",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vs_hint": {
+    "where": "the help line under the title of the console's voice search box. English: The menu shows only the voices suggested for your region. Type here to find any other.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vs_ph": {
+    "where": "the placeholder of the search field in the console's voice search box. English: Voice name, language or place",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vs_none": {
+    "where": "shown in the console's voice search box when nothing matches what was typed. English: No voice matches.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "pv_make": {
+    "where": "a button in the console next to a voice preview that is not made yet; makes it once with the owner's Gemini key. English: Make a preview",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "pv_make_h": {
+    "where": "the line next to the “Make a preview” button (pv_make) in the console; names that button. English: No preview yet. “Make a preview” uses your Gemini key once; after that it plays right away.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "pv_make_nokey": {
+    "where": "shown in the console instead of making a preview while no Gemini key is saved; names the “Save changes” button. English: Add your Gemini key and press “Save changes” first to make a preview.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "pv_making": {
+    "where": "status in the console while a voice preview or announcement is being made. English: Making it, this takes a few seconds…",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_reject_text": {
+    "where": "label of a text field in the console's announcement settings: the owner's own words for the announcement turned-away callers hear. English: What the announcement says",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_reject_text_h": {
+    "where": "help under the announcement text field (f_reject_text) in the console. English: Leave empty for the built-in sentence. All SIMs share it; a change is recorded again with your Gemini key.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_reject_text_ph": {
+    "where": "placeholder (an example) in the announcement text field (f_reject_text) in the console. English: For example: No sales calls, please. Thank you.",
     "who": "the owner",
     "placeholders": []
   }

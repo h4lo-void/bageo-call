@@ -1593,7 +1593,7 @@ async fn preview_answer(state: &CallsState, headers: &HeaderMap, q: PreviewQuery
         let mut padded = vec![0u8; (sr as usize / 2) * 2];
         padded.extend_from_slice(&pcm);
         padded.resize(padded.len() + (sr as usize / 2) * 2, 0);
-        return ranged_response(&headers, bytes::Bytes::from(crate::calls::wav_from_pcm(&padded, sr, 1)));
+        return ranged_response(headers, bytes::Bytes::from(crate::calls::wav_from_pcm(&padded, sr, 1)));
     }
     if kind != "off" && !crate::ambience::valid_kind(&kind) {
         return api_error(StatusCode::BAD_REQUEST, "unknown_background", format!("unknown background sound {kind}"));
@@ -1639,7 +1639,7 @@ async fn preview_answer(state: &CallsState, headers: &HeaderMap, q: PreviewQuery
     })
     .await
     .unwrap_or_default();
-    ranged_response(&headers, bytes::Bytes::from(wav))
+    ranged_response(headers, bytes::Bytes::from(wav))
 }
 
 /// Masked runtime settings (secrets show `*_set` flags, never raw values).
