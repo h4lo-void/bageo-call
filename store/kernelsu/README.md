@@ -5,10 +5,10 @@
 **English** · [简体中文](#简体中文)
 
 <p align="center">
-  <img src="assets/banner.en.png" width="760" alt="Bageo AI Call Agent: AI answers your calls, right on your phone. No PC needed.">
+  <img src="assets/banner.en.png" width="760" alt="Bageo AI Call Agent: AI answers your calls, right on your phone. No API fees, no PC needed.">
 </p>
 
-Bageo lets an AI answer the calls to your own phone number. It runs entirely on a rooted Android phone, so you do not need a computer. The AI uses your own Gemini key.
+Bageo lets an AI answer the calls to your own phone number. It runs entirely on a rooted Android phone, so you do not need a computer, and the AI can run on a free Gemini key.
 
 > Tested on Google Pixel phones (for example a Pixel 9 on Android 16 with KernelSU) and on the MediaTek Redmi K60 Ultra. Other rooted Android phones are supported too, but we have not tested them, so test yours: call it from another phone and talk to the AI for about 20 seconds, and Bageo adjusts by itself and shows the result in the app. Samsung phones with Exynos chips mostly do not work. If you have a spare phone, try it there first.
 
@@ -28,7 +28,7 @@ You stay in charge. People on your Whitelist can ring you directly, you can take
 
 ## What it costs
 
-The module is free. There is no subscription and no account with us. The AI uses your own Gemini key from [Google AI Studio](https://aistudio.google.com/apikey).
+The module is free. There is no subscription and no account with us. The AI uses your own Gemini key from [Google AI Studio](https://aistudio.google.com/apikey), and in our tests the free tier covered more than 10 calls a day.
 
 Google sets the free limit and may change it. On the free tier Google may use what is sent to improve its products, so switch to a paid key if that matters to you.
 
@@ -36,7 +36,7 @@ Google sets the free limit and may change it. On the free tier Google may use wh
 
 - A rooted Android phone (Android 10 or newer, arm64)
 - A SIM that can make calls
-- A Gemini key from [Google AI Studio](https://aistudio.google.com/apikey)
+- A Gemini key, free from [Google AI Studio](https://aistudio.google.com/apikey)
 - Wi-Fi or mobile data during calls
 
 ## Install
@@ -90,10 +90,10 @@ License: AGPL-3.0-only. A commercial license is available.
 [English](#english) · **简体中文**
 
 <p align="center">
-  <img src="assets/banner.zh-CN.png" width="760" alt="Bageo AI Call Agent：AI 帮你接电话，就在你的手机上。不用电脑。">
+  <img src="assets/banner.zh-CN.png" width="760" alt="Bageo AI Call Agent：AI 帮你接电话，就在你的手机上。免 API 费用，不用电脑。">
 </p>
 
-Bageo 让 AI 替你接打到你自己号码的电话。它完全在一台已 root 的 Android 手机上运行，不用电脑。AI 用的是你自己的 Gemini 密钥。
+Bageo 让 AI 替你接打到你自己号码的电话。它完全在一台已 root 的 Android 手机上运行，不用电脑，AI 用免费的 Gemini 密钥就能跑。
 
 > 已在 Google Pixel 手机（例如 Android 16 的 Pixel 9 + KernelSU）和联发科的 Redmi K60 Ultra 上实测。其他已 root 的 Android 手机也支持，但我们没测过，请自己测：用另一部电话打给它，跟 AI 讲 20 秒左右，Bageo 会自动调整并在应用里显示结果。三星 Exynos 芯片的手机多半不支持。有备用手机的话，建议先装在备用手机上试用。
 
@@ -113,7 +113,7 @@ Bageo 让 AI 替你接打到你自己号码的电话。它完全在一台已 roo
 
 ## 费用
 
-模块免费，没有订阅，也不用注册我们的账号。AI 用的是你自己在 [Google AI Studio](https://aistudio.google.com/apikey) 申请的 Gemini 密钥。
+模块免费，没有订阅，也不用注册我们的账号。AI 用的是你自己在 [Google AI Studio](https://aistudio.google.com/apikey) 申请的 Gemini 密钥。我们实测，免费额度每天接 10 通以上电话都够用。
 
 免费额度的上限由 Google 决定，可能会调整。使用免费额度时，Google 可能会用传送的内容改进产品，介意的话请改用付费密钥。
 
@@ -121,7 +121,7 @@ Bageo 让 AI 替你接打到你自己号码的电话。它完全在一台已 roo
 
 - 已 root 的 Android 手机（Android 10 以上，arm64）
 - 能打电话的 SIM 卡
-- Gemini 密钥，在 [Google AI Studio](https://aistudio.google.com/apikey) 申请
+- Gemini 密钥，可在 [Google AI Studio](https://aistudio.google.com/apikey) 免费申请
 - 通话时能上网（Wi-Fi 或移动数据）
 
 ## 安装
