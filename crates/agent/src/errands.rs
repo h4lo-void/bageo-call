@@ -3848,6 +3848,24 @@ fn unanswered(e: &Errand) -> Vec<String> {
         .collect()
 }
 
+#[cfg(test)]
+/// The questions a result treats as never answered ([`unanswered`]). Replay tests
+/// lock that a question the model asked again is left out.
+pub(crate) fn unanswered_questions(e: &Errand) -> Vec<String> {
+    unanswered(e)
+}
+
+#[cfg(test)]
+/// Opening the store marks an in-progress errand failed. A replay that needs it
+/// on the call sets it back.
+impl ErrandStore {
+    pub(crate) fn replay_on_call(&self, id: &str) {
+        self.update(id, |e| {
+            e.status = ON_CALL.to_string();
+        });
+    }
+}
+
 /// A result that says "done" although the owner never answered a question
 /// the AI asked: what the AI settled there is not the owner's say. It is
 /// "your decision", the owner told to confirm it or call back.

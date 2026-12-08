@@ -10033,6 +10033,8 @@ pub async fn run_session(
                                             tool_tasks.retain(|h| !h.is_finished());
                                             tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
                                                 let response = e.ask_wait(ticket).await;
+                                                #[cfg(test)]
+                                                replay_tests::hold_tool_answer().await;
                                                 let _ = tx.send(ToolDone {
                                                     gen,
                                                     key,
@@ -10096,6 +10098,8 @@ pub async fn run_session(
                                         tool_tasks.retain(|h| !h.is_finished());
                                         tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
                                             let response = a.run_tool(&call).await;
+                                            #[cfg(test)]
+                                            replay_tests::hold_tool_answer().await;
                                             let _ = tx.send(ToolDone {
                                                 gen,
                                                 key,
