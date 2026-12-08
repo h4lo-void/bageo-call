@@ -1495,6 +1495,7 @@ pub struct PreviewQuery {
     pub level: Option<u32>,
     /// The owner pressed the button that makes what is not there yet, with
     /// their own Gemini key. Without it nothing is asked of Gemini.
+    #[serde(default, deserialize_with = "query_flag")]
     pub make: Option<bool>,
     /// `reject`: the blocked-number announcement in `voice`.
     pub clip: Option<String>,
@@ -1503,6 +1504,18 @@ pub struct PreviewQuery {
     pub text: Option<String>,
     /// Language of the lines (`ja`, `zh-TW`, …). Empty = the saved setting.
     pub lang: Option<String>,
+}
+
+/// A yes/no in a query string: `true`/`1` (pages cached before the console
+/// sent `true` sent `1`), `false`/`0`; empty is left unsaid.
+fn query_flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    let raw = Option::<String>::deserialize(d)?;
+    match raw.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(s) if s.eq_ignore_ascii_case("true") || s == "1" => Ok(Some(true)),
+        Some(s) if s.eq_ignore_ascii_case("false") || s == "0" => Ok(Some(false)),
+        Some(s) => Err(serde::de::Error::custom(format!("{s} is not true, false, 1 or 0"))),
+    }
 }
 
 /// Nothing to play yet: the settings page shows the button that makes it.
@@ -5021,6 +5034,91 @@ pub(crate) mod tests {
         // The owner's own words are their own recording: the language's sample does not stand in for it.
         let r = preview_answer(&state, &HeaderMap::new(), preview_query("Kore", Some("reject"), Some("Bitte nicht mehr anrufen."), false)).await;
         assert_eq!(code(&r), StatusCode::CONFLICT);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The settings page's preview requests through the whole router, the
+    /// query string read as a browser sends it: the button's `make` is
+    /// understood as both consoles write it (and as pages cached before wrote
+    /// it), the owner's words travel in `text` in any script, and without the
+    /// button nothing is made.
+    #[tokio::test]
+    async fn the_pages_preview_requests_are_read_as_the_page_sends_them() {
+        for page in [include_str!("../static/calls.html"), include_str!("../static/standalone.html")] {
+            assert!(page.contains(r#"make: "true""#) && !page.contains(r#"make: "1""#));
+        }
+        let root = std::env::temp_dir().join(format!("bageo-preview-router-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let ask = |pairs: &[(&str, &str)]| client.get(format!("{base}/api/preview")).query(pairs).send();
+        let asks: [&[(&str, &str)]; 5] = [
+            &[("clip", "reject"), ("voice", "Kore"), ("lang", "ja"), ("ambience", "off")],
+            &[("clip", "reject"), ("voice", "Kore"), ("lang", "zh-TW"), ("ambience", "off"), ("text", "請勿再來電，謝謝。")],
+            &[("clip", "reject"), ("voice", "Charon"), ("lang", "ar"), ("ambience", "off"), ("text", "الرجاء عدم الاتصال مرة أخرى.")],
+            &[("clip", "reject"), ("voice", "Kore"), ("lang", "th"), ("ambience", "off"), ("text", "กรุณาอย่าโทรมาอีก & ขอบคุณ")],
+            &[("voice", "Kore"), ("lang", "de"), ("ambience", "off"), ("level", "2")],
+        ];
+        for q in asks {
+            let r = ask(q).await.unwrap();
+            assert_eq!(r.status(), StatusCode::CONFLICT, "{q:?}");
+            assert!(r.text().await.unwrap().contains("not_made"), "{q:?}");
+            for no in ["0", "false", ""] {
+                let r = ask(&[q, &[("make", no)][..]].concat()).await.unwrap();
+                assert_eq!(r.status(), StatusCode::CONFLICT, "{q:?} make={no}");
+            }
+            // Read as the button: no key saved, so the key is asked for (not a query string error).
+            for yes in ["true", "1", "TRUE"] {
+                let r = ask(&[q, &[("make", yes)][..]].concat()).await.unwrap();
+                assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{q:?} make={yes}");
+                let body = r.text().await.unwrap();
+                assert!(body.contains("no_key"), "{q:?} make={yes}: {body}");
+            }
+        }
+        assert!(!root.join("voice_preview").exists(), "nothing made");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The announcement's own words as the page saves them (a text box's
+    /// string in the settings JSON): kept cleaned, read back the same way,
+    /// and the preview without `text` uses the saved words.
+    #[tokio::test]
+    async fn the_announcements_own_words_are_saved_and_read_through_the_router() {
+        let root = std::env::temp_dir().join(format!("bageo-reject-text-router-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        for (sent, kept) in [
+            ("  請勿再來電，\n謝謝。 ", "請勿再來電， 謝謝。"),
+            ("\u{202B}الرجاء عدم الاتصال\u{202C}", "الرجاء عدم الاتصال"),
+            ("Bitte nicht mehr anrufen 👋", "Bitte nicht mehr anrufen 👋"),
+            ("कृपया दोबारा कॉल न करें।", "कृपया दोबारा कॉल न करें।"),
+            ("", ""),
+        ] {
+            let r = client
+                .put(format!("{base}/api/settings"))
+                .header("content-type", "application/json")
+                .body(json!({ "reject_text": sent }).to_string())
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), StatusCode::OK, "{sent:?}");
+            let saved: Value = r.json().await.unwrap();
+            assert_eq!(saved["settings"]["reject_text"], kept, "{sent:?}");
+            let read: Value = client.get(format!("{base}/api/settings")).send().await.unwrap().json().await.unwrap();
+            assert_eq!(read["settings"]["reject_text"], kept, "{sent:?}");
+        }
+        state.settings_store.apply_patch(&json!({"reject_text": "Bitte nicht mehr anrufen."})).unwrap();
+        let r = client
+            .get(format!("{base}/api/preview"))
+            .query(&[("clip", "reject"), ("voice", "Kore"), ("ambience", "off"), ("make", "true")])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert!(r.text().await.unwrap().contains("no_key"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

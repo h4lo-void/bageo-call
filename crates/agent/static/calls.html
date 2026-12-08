@@ -7263,7 +7263,7 @@ const pvSeq = new WeakMap();
 function pvOfferMake(params, statusEl, audioEl, what, buttons) {
   const hasKey = !!(S && S.gemini_api_key_set);
   const btn = h("button", { type: "button", class: "btn sm primary", text: t("pv_make"), disabled: !hasKey,
-    onclick: () => playPreview({ ...params, make: "1" }, statusEl, audioEl, what, buttons) });
+    onclick: () => playPreview({ ...params, make: "true" }, statusEl, audioEl, what, buttons) });
   statusEl.className = "pv-status" + (hasKey ? "" : " err");
   statusEl.title = "";
   clear(statusEl).append(btn, " ", t(hasKey ? "pv_make_h" : "pv_make_nokey"));
