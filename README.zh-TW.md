@@ -20,7 +20,7 @@ Bageo 用你自己的門號接電話，也可以替你打電話。自架、開�
 - **接電話。** 響一下再接，用你選的身分講話。對方說再見才掛。
 - **擋推銷和詐騙。** 「陪他聊、拖時間」開著時，AI 會一直問、不給資料、不答應任何事。
 - **AI 代打。** 寫清楚要辦的事，它替你打。拿不準會在畫面上問你，不會自己答應。
-- **照對方的語言回。** 只用語音模型官方支援的語言。對方換語言，確定了才跟著換。
+- **照對方的語言回。** 只用語音模型官方支援的語言。有幾種、粵語怎麼選，見[功能總覽](docs/zh-TW/FEATURES.md#九種語言雙卡逐字稿附翻譯)。
 
 每一項怎麼設：[功能總覽](docs/zh-TW/FEATURES.md)。
 
@@ -47,7 +47,7 @@ Bageo 用你自己的門號接電話，也可以替你打電話。自架、開�
 
 1. 安裝並打開 Bageo。Windows 點「Bageo」捷徑。macOS 把 Bageo 拖進「應用程式」再打開。Linux 解壓縮後執行 `./start.sh`。控制台在 <http://localhost:8787/>；設好密碼後，同一個 Wi-Fi 也能用 <http://bageo.local/>。
 2. 在「設定 → 基本設定」填 Gemini API 金鑰、你的名字和語言。金鑰到 [Google AI Studio](https://aistudio.google.com/apikey) 申請。額度說明見[開始使用](docs/zh-TW/GETTING_STARTED.md#1-需要準備什麼)。
-3. 選聲音。選單只列當地推薦的幾個，其他用搜尋框找。試聽有現成的就直接播；沒有就按按鈕，用你的金鑰製作一次，之後留著用。沒有「下載語音包」。
+3. 選聲音、按「試聽」。怎麼選、沒有現成句子時怎麼做，見[功能總覽](docs/zh-TW/FEATURES.md#聲音)。
 4. 在手機安裝上面的模組，重新開機，打開 Bageo App，把設定步驟做完，再接上 USB。
 5. 用另一支手機撥這支的號碼。
 
@@ -61,6 +61,8 @@ Bageo 用你自己的門號接電話，也可以替你打電話。自架、開�
 | **法律** | [隱私、安全與法律](docs/zh-TW/PRIVACY_AND_LEGAL.md) · [法律免責聲明](LEGAL.md) · [商業授權](COMMERCIAL_LICENSE.md) · [授權說明](LICENSING.md) |
 
 ## 常見問題
+
+**SIM 可以留在主力手機嗎？** 可以。把沒接到的來電轉到備用機的號碼：主力手機先響，沒接的才交給 AI。這時 AI 代打和回電顯示的是備用機的號碼。這是電信的來電轉接，不是控制台裡的開關。
 
 **一定要 root 嗎？iPhone 可以用嗎？** 一定要。Android 只允許有特權的系統 App 把聲音送進通話。iPhone 不行。能用的型號見[支援哪些手機](docs/zh-TW/PHONE.md#支援哪些手機)。
 
@@ -84,6 +86,6 @@ Bageo 用你自己的門號接電話，也可以替你打電話。自架、開�
 - 社群使用：[AGPL-3.0-only](LICENSE)。修改版若供他人經網路或電話線路使用，須公開對應的原始碼。
 - 不想依 AGPL 開源：見 [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md)。
 
-軟體按現狀提供，不附擔保。作者不代管任何服務，也不會把你的通話傳回作者。使用前請讀 [LEGAL.md](LEGAL.md)。第三方授權見 [NOTICE.md](NOTICE.md)。讀取資料包用的 [cretula](https://github.com/cretula/cretula) 是同一作者的另一個專案，授權分開，不屬於 Bageo。本專案與 Google LLC 無關。
+軟體按現狀提供，不附擔保。作者不代管任何服務，也不會把你的通話傳回作者。使用前請讀 [LEGAL.md](LEGAL.md)。第三方授權見 [NOTICE.md](NOTICE.md)。讀取資料包用的 [cretula](https://github.com/cretula/cretula) 是同一作者的另一個專案，授權分開，不屬於 Bageo。本專案與 Google LLC 無關；Pixel、Android 與 Gemini 為 Google LLC 之商標。
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
