@@ -786,7 +786,7 @@ impl Book {
     fn target_of(&self, seq: u64, replaces: bool, start: &str, end: &str, title: &str, unconfirmed: bool) -> Target {
         let same = |s: &Slot| s.appt.start == start && s.appt.end == end;
         // Not the same clock time: that one is handled below, as before.
-        if unconfirmed && !self.slots.iter().any(|s| same(s)) {
+        if unconfirmed && !self.slots.iter().any(same) {
             let same_matter =
                 |s: &Slot| s.appt.time_unconfirmed && same_unconfirmed_matter(&s.appt.title, title);
             // A later unconfirmed proposal of this matter already stands.
@@ -6206,7 +6206,11 @@ mod tests {
     #[tokio::test]
     async fn an_unconfirmed_time_is_sent_back_once_and_no_more_than_twice_a_call() {
         // Separate appointments (replaces_previous false): each one is counted.
-        let raw = |start: String| ToolCall { id: "u".into(), name: PROPOSE.into(), args: json!({"start": start, "title": "看房", "replaces_previous": false}), seq: 0, after: 0 };
+        // Titles differ by time so a same-matter reschedule is not this case.
+        let raw = |start: String| {
+            let title = format!("看房 {start}");
+            ToolCall { id: "u".into(), name: PROPOSE.into(), args: json!({"start": start, "title": title, "replaces_previous": false}), seq: 0, after: 0 }
+        };
         let s = session(Mode::Confirm);
         // The same time again without the flag is kept: the model may have asked and left it out.
         assert_eq!(s.run_tool(&raw(later(2, 10))).await["error"], "confirm_first");
@@ -6516,7 +6520,7 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].start.as_str(), got[0].title.as_str()), (second.as_str(), "看房"));
         let s = strict_session(Mode::Confirm);
-        let marked = format!("معاينة\u{200F}");
+        let marked = "معاينة\u{200F}".to_string();
         let rtl_later = later(3, 18);
         assert_eq!(s.run_tool(&spaced("a", later(1, 17), &marked)).await["error"], "confirm_first");
         assert_eq!(s.run_tool(&spaced("b", rtl_later.clone(), "معاينة")).await["error"], "confirm_first");
