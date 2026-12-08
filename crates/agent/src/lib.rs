@@ -5575,7 +5575,7 @@ fn note_call_sim_country_in(store: &SettingsStore, serial: &str, parsed: &Value)
     // is not left on the country from before this SIM. Home country, then a
     // saved country code, keep the priority `effective_country_code` already has.
     if phone_region::seen_sims() != before {
-        store.snapshot().apply_globals();
+        store.apply_current_globals();
     }
 }
 
