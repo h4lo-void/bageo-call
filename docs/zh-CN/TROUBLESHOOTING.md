@@ -107,7 +107,7 @@
 
 **这部手机还能自己用吗？** 可以暂时改成[普通手机](PHONE.md#普通手机模式)，用完再改回来。SIM 想留在主力手机，见 [README](../../README.zh-CN.md#常见问题)。
 
-**要花多少钱？** 程序本身见 [README 的授权](../../README.zh-CN.md#许可证与法律责任声明)。通话用你的 Gemini 密钥，额度与计费由 Google 决定，见[开始使用](GETTING_STARTED.md#1-需要准备什么)。另外是号码费和电费。
+**要花多少钱？** 程序本身见 [README 的授权](../../README.zh-CN.md#许可)。通话用你的 Gemini 密钥，额度与计费由 Google 决定，见[开始使用](GETTING_STARTED.md#1-需要准备什么)。另外是号码费和电费。
 
 **可以不用 Google、完全离线吗？** 不行。通话走 Gemini Live。见[路线图](ROADMAP.md)。
 
