@@ -3371,6 +3371,16 @@ fn set_active_ui_password(pw: &str) {
         .unwrap_or_else(|e| e.into_inner()) = pw.trim().to_string();
 }
 
+/// Swap the process-wide console password. Tests put back what they found.
+/// [`SettingsStore::load`] and [`SettingsStore::apply_patch`] write this slot.
+#[cfg(test)]
+pub(crate) fn swap_ui_password(next: String) -> String {
+    std::mem::replace(
+        &mut *ACTIVE_UI_PASSWORD.write().unwrap_or_else(|e| e.into_inner()),
+        next,
+    )
+}
+
 pub(crate) const SECRET_FIELDS: [&str; 15] = [
     "notify_gateway_url",
     "openrouter_api_key",
