@@ -39,7 +39,7 @@
    - **macOS：** 打開 `.dmg`，把 Bageo 拖進「應用程式」，再打開。資料在 `~/Library/Application Support/Bageo`。若說無法驗證開發者：在 Finder 對 Bageo 按右鍵 →「打開」。
    - **Linux：** 解壓縮後執行 `./start.sh`。
 3. Windows 和 macOS 的圖示會留在系統匣或選單列。在圖示選單按「結束 Bageo」才會停。見[在系統匣或選單列看狀態](#在系統匣或選單列看狀態)。
-4. 第一次要設控制台密碼。從別的裝置打開之前，先在跑 Bageo 的這台電腦上設好。設好後，這台電腦用 <http://localhost:8787/>，同一個 Wi-Fi 用 <http://bageo.local/>。Windows 若問防火牆，選「私人網路」。
+4. 第一次要設控制台密碼。從別的裝置打開之前，先在跑 Bageo 的這台電腦上設好。用圖示以外的方式啟動時，還要輸入設定碼，在資料夾的 `console-setup-code.txt`（啟動記錄會寫出資料夾位置）。設好後，這台電腦用 <http://localhost:8787/>，同一個 Wi-Fi 用 <http://bageo.local/>。Windows 若問防火牆，選「私人網路」。從舊版升級、又有用[簡訊轉發](../../tools/sms_forward/README.md)的，要把這組密碼填進 `AGENT_TOKEN`，否則轉發會停。
 5. USB 連線需要 `adb`。沒裝的話，點圖示後按「下載」。
 
 想看啟動時的文字：Windows 用 `start.cmd -Console`，Linux 用 `./start.sh --console`。那個視窗要留著，關掉 Bageo 就停了。
@@ -61,14 +61,14 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-`.env` 里一定要設 `CALLS_UI_TOKEN`（控制台密碼）和 `DEVICE_TOKEN`（手機連線用）。不想自己建置：把 `docker-compose.yml` 的 `build: .` 刪掉，`image` 改成 `bageo/bageo-call:latest`（或 `ghcr.io/h4lo-void/bageo-call:latest`），再執行 `docker compose up -d`。支援 amd64 和 arm64。
+`.env` 裡一定要設 `CALLS_UI_TOKEN`（控制台密碼）和 `DEVICE_TOKEN`（手機連線用）。不想自己建置：把 `docker-compose.yml` 的 `build: .` 刪掉，`image` 改成 `bageo/bageo-call:latest`（或 `ghcr.io/h4lo-void/bageo-call:latest`），再執行 `docker compose up -d`。支援 amd64 和 arm64。
 
 控制台在 `http://<主機>:8787/`。手機不插 USB：
 
 1. 控制台打開「系統」，在「用 IP 位址配對手機」按「產生配對碼」。
 2. 手機的 Bageo App 點「用 IP 位址連線」，輸入主機 IP（例如 `192.168.1.20`）和配對碼。配對碼 10 分鐘內有效。
 
-手機和主機要在同一個網路。手動填未加密的 `ws://…?token=` 會被拒絕。通知裡的連結要能開，請在 `.env` 設 `PUBLIC_URL`（例如 `http://192.168.1.20:8787`）。容器裡不能用 `bageo.local`。其餘見[設定參考](SETTINGS.md#網路與存取)。
+手機和主機要在同一個網路。手動填未加密的 `ws://…?token=` 會被拒絕。通知裡的連結要能開，請在 `.env` 設 `PUBLIC_URL`（例如 `http://192.168.1.20:8787`）。容器裡不能用 `bageo.local`。其餘見[設定參考](SETTINGS.md#紀錄網路與密碼)。
 
 ### 手機獨立版
 
@@ -92,18 +92,11 @@ docker compose up -d --build
 2. **你的名字**：來電的人怎麼稱呼你，例如「小安」。
 3. **接聽身分**：「AI 助理」會表明自己是你的 AI 助理。「本人」以你的身分講話，不會替你答應任何事。選「本人」前先讀[隱私、安全與法律](PRIVACY_AND_LEGAL.md)。
 4. **Gemini API 金鑰**：貼上並儲存。
-5. **Live 模型**：預設 `gemini-4-live`，通常不用改。以前存過的 `gemini-3.8-live` 和 `gemini-3.8-live-extended-thinking` 會自動改成 `gemini-4-live`。
-6. **地區**：AI 照當地的說話方式和生活習慣接電話。留「依門號自動判斷」就依手機門號。語言選繁體中文時，地區清單最後有「香港／澳門（粵語）」。語言怎麼選見[功能總覽](FEATURES.md#九種語言雙卡逐字稿附翻譯)。
+5. **地區**：AI 照當地的說話方式和生活習慣接電話。留「依門號自動判斷」就依手機門號。語言選繁體中文時，地區清單最後有「香港／澳門（粵語）」。語言有幾種、粵語怎麼選，見[功能總覽](FEATURES.md#九種語言雙卡逐字稿附翻譯)。
 
-### 聲音
+「Live 模型」在「設定 → 進階 → 接聽方式」，通常不用改。舊名稱會自動改掉，見[疑難排解](TROUBLESHOOTING.md)。聲音怎麼選、怎麼試聽，見[功能總覽](FEATURES.md#聲音)。
 
-沒有「下載語音包」。
-
-- 選單只列當地推薦的幾個。其他用搜尋框找。
-- 按「試聽」：已經有的句子直接播。還沒有的，按按鈕用你的 Gemini 金鑰製作一次，之後留著用。
-- 「拒接語音」可以自己輸入一句話。留空就用內建那句，所有 SIM 共用。
-
-「更多選項」裡還有「其他人怎麼叫你」和「通知和摘要的語言」。儲存後，「系統」頁的「都準備好了嗎？」會列出還缺什麼。
+「關於你」裡有「其他人怎麼叫你」。「設定 → 進階 → 基本設定」裡有「通知和摘要的語言」。儲存後，「系統」頁的「都準備好了嗎？」會列出還缺什麼。
 
 ## 4. 準備手機
 
