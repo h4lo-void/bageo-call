@@ -771,6 +771,10 @@ async fn replay_e05_no_first_audio_kicks_once_more_then_fails() {
     fast_clock();
     let (r, force) = call.end().await;
     let took = t0.elapsed();
+    // The session can finish before the peer reads the retry it wrote.
+    // Let the socket reader catch up on real time before checking the wire.
+    tokio::time::resume();
+    assert!(wait_until(|| fake.count(0, "clientContent") == 2).await, "the peer received both openings");
     report("e05", &fake, &r, force);
     let ccs = fake.of(0, "clientContent");
     assert_eq!(fake.kinds(0), kinds(&["setup", "clientContent", "clientContent"]));
