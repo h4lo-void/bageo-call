@@ -7918,12 +7918,11 @@ struct GeminiSessionCore {
 /// Which system instruction the three-way in [`start_gemini_session_core`] picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SystemKind {
-    /// `force_stall && persona &&` no errand: the stall prompt.
-    /// A call-back's script, already in `system`, is discarded.
+    /// `force_stall && persona &&` no errand and not a call-back: the stall prompt.
     Stall,
-    /// `persona &&` no errand: [`contacts::with_caller`] on `system`.
+    /// `persona &&` no errand and not a call-back: [`contacts::with_caller`] on `system`.
     WithCaller,
-    /// An errand, or not a persona call: `system` unchanged.
+    /// A call-back, an errand, or not a persona call: `system` unchanged.
     AsGiven,
 }
 
@@ -7936,11 +7935,10 @@ struct SystemPick {
 
 /// Which system instruction a session starts with.
 ///
-/// Moved unchanged from [`start_gemini_session_core`]. A call-back's script is
-/// already `system` (substituted before this choice); whether the call is a
-/// call-back is not an input. `errand` is `errand.is_some()` at the call site.
-/// A force-stall number on a persona call that is not an errand still takes
-/// the stall prompt, call-back included.
+/// A call-back's script is already `system` (substituted before this choice).
+/// `is_callback` is the call site's flag (`callback_cfg.is_some()`): a call-back
+/// keeps that script, and does not take the stall prompt or [`contacts::with_caller`].
+/// `errand` is `errand.is_some()` at the call site. Answering and errands are unchanged.
 #[allow(clippy::too_many_arguments)]
 fn session_system(
     rt: &RuntimeSettings,
@@ -7948,17 +7946,18 @@ fn session_system(
     force_stall: bool,
     persona: bool,
     errand: bool,
+    is_callback: bool,
     system: &str,
     prompt_lang: Option<locale::Lang>,
     caller_id: &str,
     urgent: Option<(urgent_call::TransferWho, bool)>,
 ) -> SystemPick {
-    if force_stall && persona && !errand {
+    if force_stall && persona && !errand && !is_callback {
         SystemPick {
             kind: SystemKind::Stall,
             system: rt.persona_stall_system_prompt_in(prompt_lang),
         }
-    } else if persona && !errand {
+    } else if persona && !errand && !is_callback {
         let sim = call_sim_country(serial).or_else(|| phone_region::last_sim(&canonical_device_serial(serial)));
         let lang = prompt_lang.unwrap_or_else(|| rt.lang());
         SystemPick {
@@ -8219,6 +8218,7 @@ fn start_gemini_session_core(
             force_stall,
             persona,
             errand.is_some(),
+            is_callback,
             &system,
             cfg.lang.prompt_lang,
             &cfg.caller_id,
@@ -17282,12 +17282,12 @@ mod session_system_matrix {
         }
     }
 
-    /// Current three-way, written as the table rather than by calling the function.
+    /// Call-backs and errands keep the script. Answering still takes the stall
+    /// prompt on a force-stall number, otherwise the contact paragraph path.
     fn expect_kind(call: Call, axis: Axis) -> super::SystemKind {
-        if call == Call::Errand {
+        if call != Call::Answer {
             super::SystemKind::AsGiven
         } else if axis == Axis::ForceStall {
-            // Call-backs are not excluded. Locked as the current behaviour.
             super::SystemKind::Stall
         } else {
             super::SystemKind::WithCaller
@@ -17312,6 +17312,7 @@ mod session_system_matrix {
             axis.force_stall(),
             true,
             call == Call::Errand,
+            matches!(call, Call::ApptCb | Call::VmCb),
             &system,
             lang,
             CALLER,
@@ -17426,23 +17427,129 @@ mod session_system_matrix {
         }
         // Not a matrix axis: persona off never takes the stall prompt.
         let rt = &self_rt;
-        let kept = super::session_system(rt, SERIAL, true, false, false, APPT_SCRIPT, None, CALLER, None);
+        let kept = super::session_system(rt, SERIAL, true, false, false, false, APPT_SCRIPT, None, CALLER, None);
         assert_eq!(kept.kind, super::SystemKind::AsGiven);
         assert_eq!(kept.system, APPT_SCRIPT);
     }
 
-    /// CURRENT-BUG: a call-back to a force-stall number is given the stall
-    /// prompt. The three-way does not look at whether the call is a call-back.
+    /// A call-back to a force-stall number keeps the call-back script: no stall
+    /// section and no contact section. Four cells: appointment / voicemail
+    /// call-back × self / assistant.
     #[test]
-    fn callback_plus_force_stall_takes_the_stall_prompt_current_bug() {
+    fn callback_to_a_force_stall_number_keeps_the_script() {
         for assistant in [false, true] {
             let rt = settings(assistant);
             for call in [Call::ApptCb, Call::VmCb] {
                 let picked = pick(&rt, call, Axis::ForceStall);
                 let cell = cell_name(call, assistant, Axis::ForceStall);
-                assert_eq!(picked.kind, super::SystemKind::Stall, "{cell}: CURRENT-BUG");
-                assert!(!picked.system.contains(call.script().unwrap()), "{cell}: CURRENT-BUG script kept");
-                assert!(picked.system.contains(STALL_ZH), "{cell}: CURRENT-BUG stall prompt missing");
+                let script = call.script().unwrap();
+                assert_eq!(picked.kind, super::SystemKind::AsGiven, "{cell}");
+                assert_eq!(picked.system, script, "{cell}");
+                assert_missing(&cell, &picked.system, STALL_ZH);
+                assert_missing(&cell, &picked.system, STALL_EN);
+                assert_missing(&cell, &picked.system, CONTACT_ZH);
+                assert_missing(&cell, &picked.system, CONTACT_EN);
+                let answer = pick(&rt, Call::Answer, Axis::ForceStall);
+                assert_eq!(answer.kind, super::SystemKind::Stall, "{cell}: answering unchanged");
+                assert_ne!(picked.system, answer.system, "{cell}: call-back took the stall prompt");
+            }
+        }
+    }
+
+    /// Setting language changes the stall prompt, not a call-back script.
+    /// Chinese and English drafts stay byte for byte under zh-TW, English,
+    /// Japanese and Spanish, including when the prompt language differs.
+    #[test]
+    fn callback_script_is_kept_in_each_setting_language() {
+        const SCRIPT_ZH: &str = "CALLBACK-ZH 你在替主人回電。對方出聲後，一次把要回的話說完。";
+        const SCRIPT_EN: &str = "CALLBACK-EN You are calling back for the owner. Once they speak, give the answer in one go.";
+        let langs = [
+            ("zh-TW", locale::Lang::ZhTw),
+            ("en", locale::Lang::En),
+            ("ja", locale::Lang::Ja),
+            ("es", locale::Lang::Es),
+        ];
+        for assistant in [false, true] {
+            let mut rt = settings(assistant);
+            for (code, lang) in langs {
+                rt.language = code.into();
+                for prompt_lang in [None, Some(lang), Some(locale::Lang::En), Some(locale::Lang::Ja)] {
+                    for script in [SCRIPT_ZH, SCRIPT_EN] {
+                        let cell = format!("{code}|{prompt_lang:?}|assistant={assistant}");
+                        let picked = super::session_system(
+                            &rt,
+                            SERIAL,
+                            true,
+                            true,
+                            false,
+                            true,
+                            script,
+                            prompt_lang,
+                            CALLER,
+                            Some((urgent_call::TransferWho::Whitelist, true)),
+                        );
+                        assert_eq!(picked.kind, super::SystemKind::AsGiven, "{cell}");
+                        assert_eq!(picked.system, script, "{cell}");
+                        let stall = rt.persona_stall_system_prompt_in(prompt_lang);
+                        assert_ne!(stall, script, "{cell}: stall prompt collided with the script");
+                        assert!(!picked.system.contains(CONTACT_ZH) && !picked.system.contains(CONTACT_EN), "{cell}");
+                    }
+                }
+                let answer = super::session_system(&rt, SERIAL, true, true, false, false, "answer", None, CALLER, None);
+                assert_eq!(answer.kind, super::SystemKind::Stall, "{code}: answering still takes the stall prompt");
+                assert_eq!(answer.system, rt.persona_stall_system_prompt_in(None), "{code}");
+            }
+        }
+        let zh = settings(false);
+        let mut en = settings(false);
+        en.language = "en".into();
+        assert_ne!(zh.persona_stall_system_prompt_in(None), en.persona_stall_system_prompt_in(None));
+        assert!(zh.persona_stall_system_prompt_in(None).contains(STALL_ZH));
+        assert!(en.persona_stall_system_prompt_in(None).contains(STALL_EN));
+    }
+
+    /// A saved contact's paragraph is added only inside [`contacts::with_caller`].
+    /// The contact store is a process-wide `OnceLock` (`contacts::install`, set
+    /// once) and cannot be installed here without racing other tests, so this
+    /// proves the condition: a call-back returns the script unchanged, and
+    /// therefore cannot carry that paragraph, whatever the store holds.
+    #[test]
+    fn callback_skips_the_contact_paragraph() {
+        const NAMES: [&str; 10] = ["王小明", "山田太郎", "김민준", "José Núñez", "Ελένη", "Иван", "محمد", "דוד", "प्रिया", "สมชาย"];
+        let script = "CALLBACK-SCRIPT 你在替主人回電。Once they speak, give the answer in one go.";
+        for assistant in [false, true] {
+            let rt = settings(assistant);
+            for (code, lang) in [("zh-TW", locale::Lang::ZhTw), ("en", locale::Lang::En), ("ja", locale::Lang::Ja), ("es", locale::Lang::Es)] {
+                let mut rt = rt.clone();
+                rt.language = code.into();
+                for name in NAMES {
+                    let block = contacts::caller_block(lang, assistant, OWNER, name, "note");
+                    assert!(block.contains(name), "{code} {name}: paragraph missing the name");
+                    let marker = if lang == locale::Lang::ZhTw { CONTACT_ZH } else { CONTACT_EN };
+                    assert!(block.contains(marker), "{code} {name}: paragraph missing {marker}");
+                    assert!(!script.contains(name), "script must not already contain {name}");
+                }
+                let picked = super::session_system(
+                    &rt,
+                    SERIAL,
+                    true,
+                    true,
+                    false,
+                    true,
+                    script,
+                    Some(lang),
+                    CALLER,
+                    Some((urgent_call::TransferWho::Contact, true)),
+                );
+                assert_eq!(picked.kind, super::SystemKind::AsGiven, "{code}");
+                assert_eq!(picked.system, script, "{code}");
+                for name in NAMES {
+                    assert!(!picked.system.contains(name), "{code}: call-back prompt contains {name}");
+                }
+                assert_missing(code, &picked.system, CONTACT_ZH);
+                assert_missing(code, &picked.system, CONTACT_EN);
+                let answer = super::session_system(&rt, SERIAL, false, true, false, false, "answer-prompt", Some(lang), CALLER, None);
+                assert_eq!(answer.kind, super::SystemKind::WithCaller, "{code}: answering still takes the contact path");
             }
         }
     }
