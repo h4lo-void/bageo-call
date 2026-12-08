@@ -1446,6 +1446,10 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
             <label for="f-reject_text" data-i18n="f_reject_text"></label>
             <textarea id="f-reject_text" data-k="reject_text" data-t="text" rows="2" dir="auto" data-i18n-ph="f_reject_text_ph"></textarea>
             <div class="help"><span data-i18n="f_reject_text_h"></span> <span class="muted" id="rejectTextCount" dir="ltr"></span></div>
+            <div class="pv" id="rejectWordsBox" hidden>
+              <span class="pv-status" id="rejectWordsStatus" role="status"></span>
+              <button type="button" class="btn sm ghost" id="rejectWordsRetry" data-i18n="retry" hidden></button>
+            </div>
           </div>
         </div>
       </div>
@@ -5048,7 +5052,12 @@ async function savePatch(patch, quietToast) {
         const d = await api("/settings", jsonBody("PUT", send));
         inFlight = null;
         setServerSettings(d.settings || S);
+        if ("reject_text" in send && $("f-reject_text").value.trim() === send.reject_text) {
+          $("f-reject_text").value = serverS.reject_text;
+          rejectTextCount();
+        }
         if (Object.keys(pendingPatch).length) applyOptimisticPatch(pendingPatch);
+        refreshRejectWords();
         const srv = matchLang(S.notify_language || S.language);
         if (srv) store.set("pca.srvlang", srv);
         flashSavedBadge();
@@ -6262,6 +6271,7 @@ async function playPreview(params, statusEl, audioEl, what, buttons) {
     statusEl.textContent = t("pv_failed", { msg: e.message });
   } finally {
     if (pvSeq.get(audioEl) === seq) buttons.forEach((b) => { b.disabled = false; });
+    if (params.clip === "reject" && params.make) refreshRejectWords();
   }
 }
 const selText = (sel) => (sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : sel.value);
@@ -6403,8 +6413,52 @@ function rejectTextCount() {
   const el = $("rejectTextCount");
   el.textContent = s ? `${n} / ${REJECT_TEXT_MAX}` : "";
   el.classList.toggle("err", n > REJECT_TEXT_MAX);
+  renderRejectWords();
 }
 $("f-reject_text").addEventListener("input", rejectTextCount);
+
+// The status belongs to the saved wording, even while a new draft is being edited.
+const rejectWordsMessages = {
+  ready: "reject_words_ready",
+  making: "reject_words_making",
+  failed: "reject_words_failed",
+  no_key: "reject_words_no_key",
+};
+let rejectWordsState = "";
+let rejectWordsRequest = 0;
+let rejectWordsTimer = 0;
+function renderRejectWords() {
+  const key = rejectWordsMessages[rejectWordsState];
+  const message = key ? t(key) : "";
+  const status = $("rejectWordsStatus");
+  $("rejectWordsBox").hidden = !message;
+  if (status.textContent !== message) status.textContent = message;
+  $("rejectWordsRetry").hidden = rejectWordsState !== "failed" ||
+    $("f-reject_text").value.trim() !== (S?.reject_text || "");
+}
+async function refreshRejectWords(retry = false) {
+  const request = ++rejectWordsRequest;
+  clearTimeout(rejectWordsTimer);
+  if (retry) rejectWordsState = "making";
+  if (!S?.reject_text) rejectWordsState = "";
+  renderRejectWords();
+  if (!S?.reject_text) return;
+  try {
+    const d = await api("/reject-words", retry ? jsonBody("POST", {}) : undefined);
+    if (request !== rejectWordsRequest) return;
+    rejectWordsState = d.status;
+    renderRejectWords();
+  } catch (e) {
+    if (request !== rejectWordsRequest || e.status === 401) return;
+    if (retry) {
+      rejectWordsState = "failed";
+      renderRejectWords();
+      toast(t("err_network"), true);
+    }
+  }
+  if (rejectWordsState === "making") rejectWordsTimer = setTimeout(refreshRejectWords, 1500);
+}
+$("rejectWordsRetry").addEventListener("click", () => refreshRejectWords(true));
 
 // Populate & Wire Settings Form
 let promptDraft = { assistant: "", persona: "" };
@@ -6669,6 +6723,7 @@ function populate() {
     chansFromSettings();
     renderChannels();
     rejectTextCount();
+    refreshRejectWords();
     for (const sec of ["gemini_api_key", "summary_api_key", "backup_password"]) refreshSecret(sec);
     promptDraft = { assistant: String(S.gemini_assistant_prompt || ""), persona: String(S.gemini_persona_prompt || "") };
     promptStyleShown = pickedStyle();
@@ -6703,6 +6758,7 @@ function relabelSettings() {
   bkRender();
   pkRender();
   lpRender();
+  renderRejectWords();
   syncDynamicSettingsUi();
   renderSetMenuSummaries();
 }

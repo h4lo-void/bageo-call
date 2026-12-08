@@ -1570,7 +1570,12 @@ html[data-embed="android"] .brand .word{display:none}
           </div>
           <div class="field" style="max-width:36rem"><label for="f-reject_text" data-i18n="f_reject_text"></label>
             <textarea id="f-reject_text" data-k="reject_text" data-t="text" rows="2" dir="auto" data-i18n-ph="f_reject_text_ph"></textarea>
-            <div class="help"><span data-i18n="f_reject_text_h"></span> <span class="muted" id="rejectTextCount" dir="ltr"></span></div></div>
+            <div class="help"><span data-i18n="f_reject_text_h"></span> <span class="muted" id="rejectTextCount" dir="ltr"></span></div>
+            <div class="pv" id="rejectWordsBox" hidden>
+              <span class="pv-status" id="rejectWordsStatus" role="status"></span>
+              <button type="button" class="btn sm ghost" id="rejectWordsRetry" data-i18n="retry" hidden></button>
+            </div>
+          </div>
         </div></div>
 
         <!-- Notifications -->
@@ -5654,6 +5659,7 @@ function populate() {
   wlModeHelp();
   updateDirty();
   rejectTextCount();
+  refreshRejectWords();
   renderSetup();
   renderNote();
   renderErrandForm();
@@ -5683,6 +5689,7 @@ function relabelSettings(skipRows) {
   renderHomeCountry();
   pkRender();
   lpRender();
+  renderRejectWords();
   renderAboutHints();
   tsRender(false);
   updateDirty();
@@ -7499,6 +7506,7 @@ async function playPreview(params, statusEl, audioEl, what, buttons) {
     statusEl.title = e.detail && e.detail !== e.message ? e.detail : "";
   } finally {
     if (pvSeq.get(audioEl) === seq) buttons.forEach((b) => { b.disabled = false; });
+    if (params.clip === "reject" && params.make) refreshRejectWords();
   }
 }
 const selText = (sel) => (sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : sel.value);
@@ -7630,8 +7638,52 @@ function rejectTextCount() {
   const el = $("rejectTextCount");
   el.textContent = s ? `${n} / ${REJECT_TEXT_MAX}` : "";
   el.classList.toggle("err", n > REJECT_TEXT_MAX);
+  renderRejectWords();
 }
 $("f-reject_text").addEventListener("input", rejectTextCount);
+
+// The status belongs to the saved wording, even while a new draft is being edited.
+const rejectWordsMessages = {
+  ready: "reject_words_ready",
+  making: "reject_words_making",
+  failed: "reject_words_failed",
+  no_key: "reject_words_no_key",
+};
+let rejectWordsState = "";
+let rejectWordsRequest = 0;
+let rejectWordsTimer = 0;
+function renderRejectWords() {
+  const key = rejectWordsMessages[rejectWordsState];
+  const message = key ? t(key) : "";
+  const status = $("rejectWordsStatus");
+  $("rejectWordsBox").hidden = !message;
+  if (status.textContent !== message) status.textContent = message;
+  $("rejectWordsRetry").hidden = rejectWordsState !== "failed" ||
+    $("f-reject_text").value.trim() !== (S?.reject_text || "");
+}
+async function refreshRejectWords(retry = false) {
+  const request = ++rejectWordsRequest;
+  clearTimeout(rejectWordsTimer);
+  if (retry) rejectWordsState = "making";
+  if (!S?.reject_text) rejectWordsState = "";
+  renderRejectWords();
+  if (!S?.reject_text) return;
+  try {
+    const d = await api("/reject-words", retry ? jsonBody("POST", {}) : undefined);
+    if (request !== rejectWordsRequest) return;
+    rejectWordsState = d.status;
+    renderRejectWords();
+  } catch (e) {
+    if (request !== rejectWordsRequest || e.status === 401) return;
+    if (retry) {
+      rejectWordsState = "failed";
+      renderRejectWords();
+      toast(t("err_network"), true);
+    }
+  }
+  if (rejectWordsState === "making") rejectWordsTimer = setTimeout(refreshRejectWords, 1500);
+}
+$("rejectWordsRetry").addEventListener("click", () => refreshRejectWords(true));
 
 // ----- pieces of the Calls view that depend on settings
 const enabledChannels = () => (S && Array.isArray(S.notify_channels) ? S.notify_channels.filter((c) => c.enabled !== false).length : 0);

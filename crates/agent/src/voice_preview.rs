@@ -12,8 +12,9 @@
 //! owner's own words ([clean_reject_text]) once they are recorded and checked;
 //! until then, or when they cannot be recorded, the language's own sentence.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result};
 use tracing::{info, warn};
@@ -213,6 +214,24 @@ pub struct VoicePreviews {
     bundled: PathBuf,
     /// One Live session at a time.
     gen_lock: tokio::sync::Mutex<()>,
+    own_words_jobs: Arc<Mutex<HashMap<PathBuf, usize>>>,
+}
+
+struct OwnWordsJob {
+    jobs: Arc<Mutex<HashMap<PathBuf, usize>>>,
+    path: PathBuf,
+}
+
+impl Drop for OwnWordsJob {
+    fn drop(&mut self) {
+        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = jobs.get_mut(&self.path) {
+            *count -= 1;
+            if *count == 0 {
+                jobs.remove(&self.path);
+            }
+        }
+    }
 }
 
 /// Longest model folder name (a file name stays within every file system's limit).
@@ -274,6 +293,7 @@ impl VoicePreviews {
             dir,
             bundled,
             gen_lock: tokio::sync::Mutex::new(()),
+            own_words_jobs: Arc::default(),
         }
     }
 
@@ -394,6 +414,79 @@ impl VoicePreviews {
         self.own_words_path(model, voice, text.trim()).with_extension("failed").exists()
     }
 
+    fn track_own_words(&self, path: PathBuf, only_if_idle: bool) -> Option<OwnWordsJob> {
+        let mut jobs = self.own_words_jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let count = jobs.entry(path.clone()).or_default();
+        if only_if_idle && *count > 0 {
+            return None;
+        }
+        *count += 1;
+        Some(OwnWordsJob { jobs: self.own_words_jobs.clone(), path })
+    }
+
+    /// Recording state for the saved text, voice and model. No network or audio reads.
+    pub(crate) fn reject_words_status(&self, rt: &crate::settings_store::RuntimeSettings) -> &'static str {
+        let text = rt.reject_text.trim();
+        if text.is_empty() {
+            return "empty";
+        }
+        let path = self.own_words_path(&rt.gemini_live_model, reject_voice(rt), text);
+        if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() >= 3_200) {
+            return "ready";
+        }
+        if self.own_words_jobs.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&path) {
+            return "making";
+        }
+        if rt.gemini_api_key.trim().is_empty() {
+            return "no_key";
+        }
+        "failed"
+    }
+
+    /// Register before returning to the console so its first read sees the queued job.
+    pub(crate) fn queue_reject_words(
+        self: &Arc<Self>,
+        rt: Arc<crate::settings_store::RuntimeSettings>,
+        sample_rate: u32,
+        again: bool,
+    ) -> bool {
+        if self.reject_words_status(&rt) != "failed" {
+            return false;
+        }
+        let voice = reject_voice(&rt);
+        if !again && self.own_words_failed(&rt.gemini_live_model, voice, &rt.reject_text) {
+            return false;
+        }
+        let path = self.own_words_path(&rt.gemini_live_model, voice, rt.reject_text.trim());
+        let Some(job) = self.track_own_words(path, true) else {
+            return false;
+        };
+        let previews = self.clone();
+        tokio::spawn(async move {
+            let _job = job;
+            if !again {
+                prepare_default_reject_clip(&previews, &rt, sample_rate).await;
+            }
+            let voice = reject_voice(&rt);
+            if let Err(e) = previews
+                .ensure_own_words_clip(
+                    &rt.gemini_api_key,
+                    &rt.gemini_live_model,
+                    &rt.gemini_thinking_level,
+                    voice,
+                    rt.lang(),
+                    &rt.reject_text,
+                    sample_rate,
+                    again,
+                )
+                .await
+            {
+                warn!("own reject words not made voice={voice}: {e:#}");
+            }
+        });
+        true
+    }
+
     /// What a blocked caller hears, and its words: the owner's own words once
     /// they are recorded in this voice and model, else [Self::cached_reject_clip]
     /// with the language's own sentence ([reject_announce_text]). Reads the
@@ -435,9 +528,13 @@ impl VoicePreviews {
         if !again && failed.exists() {
             anyhow::bail!("these words did not record right before; the language's own sentence is used");
         }
+        let _job = self.track_own_words(path.clone(), false);
         let _one = self.gen_lock.lock().await;
         if self.own_words_clip(model, voice, text).is_some() {
             return Ok(false);
+        }
+        if !again && failed.exists() {
+            anyhow::bail!("these words did not record right before; the language's own sentence is used");
         }
         let system = EN_REJECT_OWN_WORDS_SYSTEM.get();
         let code_in = official_stt(lang);
@@ -579,20 +676,13 @@ pub fn reject_voice(rt: &crate::settings_store::RuntimeSettings) -> &str {
     }
 }
 
-/// Have the announcement ready for the current voice, language and model while it
-/// can be needed: someone is on the Blacklist (or blocked numbers wait to be
-/// moved there), or hidden numbers are not answered (bundled: no Gemini call;
-/// else one, the first time only). The language's own sentence first, so a
-/// call always has it; then the owner's own words when there are some
-/// ([VoicePreviews::ensure_own_words_clip]). `true` = nothing left to do (words
-/// that did not record right count as done: calls use the language's sentence).
-pub async fn prepare_reject_clip(
+/// Have the built-in sentence ready when the current settings may play it.
+pub(crate) async fn prepare_default_reject_clip(
     previews: &VoicePreviews,
     rt: &crate::settings_store::RuntimeSettings,
     sample_rate: u32,
 ) -> bool {
-    let needed = crate::contacts::blacklist_len() > 0 || !rt.pending_rejects().is_empty() || !rt.answer_unknown_callers;
-    if !needed || rt.gemini_api_key.trim().is_empty() {
+    if !reject_clip_needed(rt) || rt.gemini_api_key.trim().is_empty() {
         return true;
     }
     let voice = reject_voice(rt);
@@ -610,10 +700,28 @@ pub async fn prepare_reject_clip(
         warn!("reject announcement not made voice={voice}: {e:#}");
         return false;
     }
+    true
+}
+
+fn reject_clip_needed(rt: &crate::settings_store::RuntimeSettings) -> bool {
+    crate::contacts::blacklist_len() > 0 || !rt.pending_rejects().is_empty() || !rt.answer_unknown_callers
+}
+
+/// Prepare the fallback first, then the owner's own words when needed for calls.
+/// `true` means the preflight can stop trying for this configuration.
+pub async fn prepare_reject_clip(
+    previews: &VoicePreviews,
+    rt: &crate::settings_store::RuntimeSettings,
+    sample_rate: u32,
+) -> bool {
+    if !prepare_default_reject_clip(previews, rt, sample_rate).await {
+        return false;
+    }
     let text = rt.reject_text.trim();
-    if text.is_empty() {
+    if text.is_empty() || rt.gemini_api_key.trim().is_empty() || !reject_clip_needed(rt) {
         return true;
     }
+    let voice = reject_voice(rt);
     match previews
         .ensure_own_words_clip(&rt.gemini_api_key, &rt.gemini_live_model, &rt.gemini_thinking_level, voice, rt.lang(), text, sample_rate, false)
         .await
@@ -1814,6 +1922,48 @@ mod tests {
         rt.reject_voice_name = voice.into();
         rt.reject_text = text.into();
         rt
+    }
+
+    #[tokio::test]
+    async fn saved_words_track_their_own_job_and_an_explicit_retry_can_pass_the_failure_mark() {
+        let dir = std::env::temp_dir().join(format!("reject-words-status-{}", uuid::Uuid::new_v4()));
+        let p = Arc::new(VoicePreviews::new(dir.join("cache"), dir.join("bundled")));
+        let generation = p.gen_lock.lock().await;
+        for text in ["請勿再來電。", "الرجاء عدم الاتصال.", "กรุณาอย่าโทรมาอีก", "Будь ласка, не телефонуйте."] {
+            let mut rt = reject_settings("", "Kore");
+            rt.gemini_api_key.clear();
+            assert_eq!(p.reject_words_status(&rt), "empty");
+            rt.reject_text = text.into();
+            assert_eq!(p.reject_words_status(&rt), "no_key");
+            assert!(!p.queue_reject_words(Arc::new(rt.clone()), 16_000, true));
+
+            // Hold the generation lock and supply cached PCM before releasing it,
+            // so the retry can be tested without contacting Gemini.
+            rt.gemini_api_key = "test-key".into();
+            let rt = Arc::new(rt);
+            let path = p.own_words_path(&rt.gemini_live_model, "Kore", text);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path.with_extension("failed"), b"").unwrap();
+            assert_eq!(p.reject_words_status(&rt), "failed");
+            assert!(!p.queue_reject_words(rt.clone(), 16_000, false));
+            assert!(p.queue_reject_words(rt.clone(), 16_000, true));
+            assert_eq!(p.reject_words_status(&rt), "making");
+            assert!(!p.queue_reject_words(rt.clone(), 16_000, true));
+            let mut other = (*rt).clone();
+            other.reject_voice_name = "Charon".into();
+            assert_eq!(p.reject_words_status(&other), "failed");
+            std::fs::write(path, vec![0u8; 3_200]).unwrap();
+            assert_eq!(p.reject_words_status(&rt), "ready");
+        }
+        drop(generation);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while !p.own_words_jobs.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

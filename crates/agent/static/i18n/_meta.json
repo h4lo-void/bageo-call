@@ -8005,5 +8005,53 @@
     "where": "placeholder (an example) in the announcement text field (f_reject_text) in the console. English: For example: No sales calls, please. Thank you.",
     "who": "the owner",
     "placeholders": []
+  },
+  "lp_ask": {
+    "where": "Heading of the prompt to download an extra language pack.",
+    "who": "the owner",
+    "placeholders": [
+      "name",
+      "size"
+    ]
+  },
+  "lp_not_now": {
+    "where": "Dismisses the extra language pack offer.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "lp_installed": {
+    "where": "Confirmation after downloading an extra language pack.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "lp_removed": {
+    "where": "Confirmation after deleting an extra language pack.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "lp_failed": {
+    "where": "Shown when a language pack could not be downloaded or deleted.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "reject_words_ready": {
+    "where": "Under the saved rejection wording, after its voice recording is ready.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "reject_words_making": {
+    "where": "Under the saved rejection wording, while its voice recording is being made.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "reject_words_failed": {
+    "where": "Under the saved rejection wording, when its recording could not be made and the default is used.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "reject_words_no_key": {
+    "where": "Under the saved rejection wording, when a Gemini key is needed to make the recording.",
+    "who": "the owner",
+    "placeholders": []
   }
 }

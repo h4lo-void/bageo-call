@@ -1655,6 +1655,26 @@ async fn preview_answer(state: &CallsState, headers: &HeaderMap, q: PreviewQuery
     ranged_response(headers, bytes::Bytes::from(wav))
 }
 
+/// Read the saved announcement's recording state. Only a POST starts a retry.
+async fn reject_words_status(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    method: axum::http::Method,
+) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    let rt = state.settings_store.snapshot();
+    if method == axum::http::Method::POST {
+        if !is_json_request(&headers) {
+            return api_error(StatusCode::BAD_REQUEST, "bad_request", "Content-Type must be application/json");
+        }
+        state.previews.queue_reject_words(rt.clone(), state.settings.sample_rate, true);
+    }
+    Json(json!({ "status": state.previews.reject_words_status(&rt) })).into_response()
+}
+
 /// Masked runtime settings (secrets show `*_set` flags, never raw values).
 async fn settings_get(
     State(state): State<CallsState>,
@@ -1861,6 +1881,7 @@ async fn settings_put(
                 "gemini_voice_name",
                 "gemini_live_model",
                 "gemini_api_key",
+                "gemini_api_key_clear",
                 "language",
                 // The owner's country sets the announcement's accent (voice_preview::reject_region).
                 "home_country",
@@ -1870,9 +1891,11 @@ async fn settings_put(
             {
                 let previews = state.previews.clone();
                 let sr = state.settings.sample_rate;
-                tokio::spawn(async move {
-                    crate::voice_preview::prepare_reject_clip(&previews, &rt, sr).await;
-                });
+                if !previews.queue_reject_words(rt.clone(), sr, false) {
+                    tokio::spawn(async move {
+                        crate::voice_preview::prepare_default_reject_clip(&previews, &rt, sr).await;
+                    });
+                }
             }
             // Blacklist deny removed: always push empty so phones clear cached reject lists.
             if patch.get("spam_blocklist").is_some()
@@ -5088,6 +5111,20 @@ pub(crate) mod tests {
         let root = std::env::temp_dir().join(format!("bageo-reject-text-router-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&root).unwrap();
         let state = quick_state(&root);
+        // The settings route publishes process-wide locale defaults. Test with the
+        // same locale as the rest of the suite while varying the announcement text.
+        let original = crate::locale::active();
+        let provider = crate::summary::provider();
+        state
+            .settings_store
+            .apply_patch(&json!({
+                "language": original.lang.code(),
+                "notify_language": original.notify_lang.code(),
+                "answer_style": if original.assistant { "assistant" } else { "persona" },
+                "country_code": original.country_code.as_str(),
+                "summary_provider": provider.as_str(),
+            }))
+            .unwrap();
         let base = spawn_router(state.clone()).await;
         let client = reqwest::Client::new();
         for (sent, kept) in [
@@ -5104,11 +5141,30 @@ pub(crate) mod tests {
                 .send()
                 .await
                 .unwrap();
+            crate::locale::set_active(original.clone());
+            crate::summary::set_provider(provider);
             assert_eq!(r.status(), StatusCode::OK, "{sent:?}");
             let saved: Value = r.json().await.unwrap();
             assert_eq!(saved["settings"]["reject_text"], kept, "{sent:?}");
             let read: Value = client.get(format!("{base}/api/settings")).send().await.unwrap().json().await.unwrap();
             assert_eq!(read["settings"]["reject_text"], kept, "{sent:?}");
+            let status = client.get(format!("{base}/api/reject-words")).send().await.unwrap();
+            assert_eq!(status.status(), StatusCode::OK);
+            let status: Value = status.json().await.unwrap();
+            let expected = if kept.is_empty() { "empty" } else { "no_key" };
+            assert_eq!(status["status"], expected);
+            let retry_url = format!("{base}/api/reject-words");
+            let cross_site = client.post(&retry_url).send().await.unwrap();
+            assert_eq!(cross_site.status(), StatusCode::BAD_REQUEST);
+            let retry = client
+                .post(&retry_url)
+                .header("content-type", "application/json")
+                .body("{}")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(retry.status(), StatusCode::OK);
+            assert_eq!(retry.json::<Value>().await.unwrap()["status"], expected);
         }
         state.settings_store.apply_patch(&json!({"reject_text": "Bitte nicht mehr anrufen."})).unwrap();
         let r = client
@@ -7671,6 +7727,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/audio/{id}/vm", get(audio_vm))
         .route("/api/audio/{id}/remote", get(audio_remote))
         .route("/api/settings", get(settings_get).put(settings_put))
+        .route("/api/reject-words", get(reject_words_status).post(reject_words_status))
         .route("/api/packs/regions", get(packs_regions))
         .route("/api/preview", get(preview))
         .route("/api/notify/test", post(notify_test))
