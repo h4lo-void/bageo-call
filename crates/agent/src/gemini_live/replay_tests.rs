@@ -3043,7 +3043,7 @@ async fn replay_still_asking_both_paths_share_the_cap() {
         assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") >= i).await, "store turn {i}");
         // Let that model turn finish before the next of the store's, so the
         // turns are not merged into one.
-        assert!(wait_until(|| fake.sent() >= 5 + i * 3).await, "model turn {i} delivered");
+        assert!(wait_until(|| fake.sent() >= 5 + (i as u64) * 3).await, "model turn {i} delivered");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     tokio::time::sleep(Duration::from_millis(400)).await;
