@@ -17274,6 +17274,12 @@ mod tests {
         let local_unknown = call_lang_plan_chosen("2025550143", None, Lang::ZhTw, "1", &none, &choice);
         assert_eq!(local_known.opening, Some(Lang::En)); // 刻意保留
         assert_eq!((local_unknown.opening, local_unknown.local_hello), (None, None)); // 刻意保留
+        // The Taiwan local example: a Taiwan owner on the setting language, with or
+        // without the SIM, opens the same way.
+        let tw_known = call_lang_plan_chosen("0912345678", Some("tw"), Lang::ZhTw, "886", &none, &choice);
+        let tw_unknown = call_lang_plan_chosen("0912345678", None, Lang::ZhTw, "886", &none, &choice);
+        assert_eq!((tw_unknown.opening, tw_unknown.local_hello.is_none()), (None, true));
+        assert_eq!(tw_unknown.opening, tw_known.opening);
         let plus_known = call_lang_plan_chosen("+12025550143", Some("us"), Lang::ZhTw, "1", &none, &choice);
         let plus_unknown = call_lang_plan_chosen("+12025550143", None, Lang::ZhTw, "1", &none, &choice);
         assert_eq!(plus_known.opening, Some(Lang::En)); // 刻意保留
