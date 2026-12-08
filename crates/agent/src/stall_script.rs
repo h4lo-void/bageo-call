@@ -242,7 +242,19 @@ pub fn slim_stall_prompt(prompt: &str, typology: &str) -> (String, Option<Lang>)
             continue;
         };
         if !lang.is_zh() {
-            return (prompt.replacen(block, &compact_block(lang, family), 1), Some(lang));
+            let mut replacement = compact_block(lang, family);
+            // The short block has no line on being an AI. The owner's
+            // don't-admit line otherwise sits only in the trailing guard, in
+            // English, and a German, Spanish or Hindi call answered the
+            // question. The line itself is unchanged; it is repeated next to
+            // these instructions. Stall delay, a change of tack and the
+            // goodbye stay as written.
+            if let Some(line) = crate::prompts::stall_keep_owner_line(prompt) {
+                replacement.push('\n');
+                replacement.push_str(line.as_ref());
+                replacement.push('\n');
+            }
+            return (prompt.replacen(block, &replacement, 1), Some(lang));
         }
         let Some(script) = script(family, lang) else {
             return (prompt.to_string(), Some(lang));
@@ -971,6 +983,63 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Answering as the owner with `persona_stay_owner` on, a non-Chinese stall
+    /// session still carries the don't-admit line next to the short block, not
+    /// only in the trailing guard. The short block's own words (how to keep
+    /// them talking, how to change tack, the goodbye) are not rewritten. The
+    /// assistant, and the owner with the setting off, still admit when asked.
+    #[test]
+    fn stall_owner_keeps_identity_non_zh() {
+        // Questions the line has to cover, in the call's language. The line
+        // does not quote them: it says to brush the question off.
+        let _asks = [
+            "Are you a robot?",
+            "¿Eres una máquina?",
+            "Bist du ein Bot?",
+            "क्या आप रोबोट हैं?",
+            "Вы робот?",
+            "هل أنت روبوت؟",
+            "Tu es un robot ?",
+            "ロボットですか？",
+        ];
+        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).unwrap());
+        for lang in [Lang::En, Lang::Ja, Lang::Es, Lang::De, Lang::Fr, Lang::Ko, Lang::Pt, ext("hi"), ext("ru"), ext("ar")] {
+            let stay = crate::prompts::Ctx {
+                lang,
+                assistant: false,
+                owner_admits_ai: false,
+                ..english_stall_ctx()
+            };
+            let full = crate::prompts::build(&stay);
+            let line = crate::prompts::stall_keep_owner_line(&full).unwrap_or_else(|| panic!("{lang:?}: no don't-admit line"));
+            assert!(line.contains("without admitting it"), "{lang:?}");
+            let (slim, _) = slim_stall_prompt(&full, "investment_group_scam");
+            let at = slim.find(line.as_ref()).unwrap_or_else(|| panic!("{lang:?}: line missing"));
+            let guard = crate::prompts::pack(lang).guard(false, crate::gemini_live::StallPrompt::Full).replace("{owner}", "Sam");
+            let guard_at = slim.rfind(guard.trim()).unwrap_or_else(|| panic!("{lang:?}: guard missing\n{slim}"));
+            assert!(at < guard_at, "{lang:?}: the line is only in the trailing guard");
+            // The short block's stalling words are untouched.
+            assert!(slim.contains("never about them: no name, staff number, extension, case number"), "{lang:?}");
+            assert!(slim.contains("When they want to leave, keep them on a fresh detail"), "{lang:?}");
+            assert!(slim.contains("goodbye only when told"), "{lang:?}");
+            // Assistant: asked, admits. Owner with the setting off: admits. Neither gains the don't-admit line beside the block.
+            for (assistant, admits_ai) in [(true, false), (false, true)] {
+                let c = crate::prompts::Ctx { lang, assistant, owner_admits_ai: admits_ai, ..english_stall_ctx() };
+                let built = crate::prompts::build(&c);
+                assert!(crate::prompts::stall_keep_owner_line(&built).is_none(), "{lang:?} assistant={assistant} admits={admits_ai}");
+                let (slim, _) = slim_stall_prompt(&built, "fake_official");
+                assert!(slim.contains("an AI") || slim.contains("AI"), "{lang:?} assistant={assistant} admits={admits_ai}");
+                assert!(!slim.contains("without admitting it"), "{lang:?} assistant={assistant} admits={admits_ai}");
+            }
+        }
+        // Chinese keeps its own block and its own line; the English line is not inserted.
+        let zh = crate::prompts::build(&crate::prompts::Ctx { lang: Lang::ZhTw, ..english_stall_ctx() });
+        let (slim, found) = slim_stall_prompt(&zh, "investment_group_scam");
+        assert_eq!(found, Some(Lang::ZhTw));
+        assert!(!slim.contains("without admitting it"), "{slim}");
+        assert!(slim.contains("不承認是 AI"), "{slim}");
     }
 
     fn english_stall_ctx() -> crate::prompts::Ctx<'static> {
