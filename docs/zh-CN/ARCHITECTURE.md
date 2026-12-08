@@ -53,7 +53,7 @@ flowchart LR
 | `scenario.rs`、`stall_review.rs`、`scam_db.rs` | 来电情境、拖延前的复审、诈骗词库。 |
 | `appointments.rs`、`tasks.rs` | 日程预约、待处理事项、同意之后的短信或 AI 回电。 |
 | `errands.rs`、`callback.rs` | AI 代打、`ask_owner`、把拨号和短信送到正确的手机。 |
-| `contacts.rs` | 通信录。号码怎么写都能比对。 |
+| `contacts.rs` | 通讯录。号码怎么写都能比对。 |
 | `summary.rs` | 通话后的摘要和翻译。默认走 Gemini，也可改成 OpenAI 兼容的服务。 |
 | `notify.rs` | 32 种通知服务。 |
 | `mcp.rs` | `POST /mcp`，以及 `POST /calls/api/control/inbound`。 |
