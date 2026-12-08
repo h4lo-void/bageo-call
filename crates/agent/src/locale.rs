@@ -357,13 +357,6 @@ pub fn set_active(a: Active) {
     *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = Some(a);
 }
 
-/// Whether [`set_active`] has run. Unset in unit tests that have not applied
-/// settings (those keep the Traditional Chinese default without writing it).
-#[cfg(test)]
-pub(crate) fn applied() -> bool {
-    ACTIVE.read().unwrap_or_else(|e| e.into_inner()).is_some()
-}
-
 /// Swap the process-wide settings slot. Tests put back what they found.
 #[cfg(test)]
 pub(crate) fn swap_active(next: Option<Active>) -> Option<Active> {
