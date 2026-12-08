@@ -11,8 +11,10 @@
 
 use super::*;
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex as StdMutex;
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 /// Where [`ws_url`] connects in tests; `None` = the real endpoint.
@@ -74,6 +76,48 @@ fn sends_tried(part: &str) -> Vec<String> {
 /// next timer. Only once the fake server has nothing more to say.
 fn fast_clock() {
     tokio::time::pause();
+}
+
+/// A function answer waits here until [`release_tools`]. One replay at a time.
+/// The task that answers a tool is not the session's thread, so this is not
+/// thread-local.
+static HOLD_TOOLS: AtomicBool = AtomicBool::new(false);
+static TOOL_RELEASE: Notify = Notify::const_new();
+
+/// [`run_session`] awaits this after a function has its answer, before the
+/// session is told. No-op unless a test is holding tools open.
+pub(super) async fn hold_tool_answer() {
+    let wait = TOOL_RELEASE.notified();
+    if !HOLD_TOOLS.load(Ordering::Acquire) {
+        return;
+    }
+    wait.await;
+}
+
+fn hold_tools() {
+    HOLD_TOOLS.store(true, Ordering::Release);
+}
+
+fn release_tools() {
+    HOLD_TOOLS.store(false, Ordering::Release);
+    TOOL_RELEASE.notify_waiters();
+}
+
+/// `GEMINI_TEST_ROTATE_AFTER_SECS` for this test, cleared on drop.
+struct RotateAfter(u64);
+
+impl RotateAfter {
+    fn secs(n: u64) -> Self {
+        std::env::set_var("GEMINI_TEST_ROTATE_AFTER_SECS", n.to_string());
+        RotateAfter(n)
+    }
+}
+
+impl Drop for RotateAfter {
+    fn drop(&mut self) {
+        std::env::remove_var("GEMINI_TEST_ROTATE_AFTER_SECS");
+        let _ = self.0;
+    }
 }
 
 /// One replay at a time: [`TEST_WS_BASE`] and the refused-declaration flags
@@ -279,6 +323,7 @@ impl Drop for Fake {
         *TEST_WS_BASE.lock().unwrap() = None;
         fail_sends(&[]);
         clear_ws_end();
+        release_tools();
     }
 }
 
@@ -332,6 +377,8 @@ struct Opts {
     /// Bytes left queued on the play head, so a pause-triggered switch cannot
     /// fire until a test drops them. The session's own player never drains it.
     hold_queue: bool,
+    /// The call's transcript, when a test wants rotation history.
+    transcript: Option<Arc<StdMutex<String>>>,
 }
 
 impl Default for Opts {
@@ -345,6 +392,7 @@ impl Default for Opts {
             errand: None,
             stall: None,
             hold_queue: false,
+            transcript: None,
         }
     }
 }
@@ -398,7 +446,7 @@ impl Call {
                     },
                     cancel,
                     "replay-serial",
-                    None,
+                    o.transcript,
                     audio_open,
                     audio_opened_at,
                     setup_ready,
@@ -2258,6 +2306,618 @@ async fn replay_e10_ask_owner_reaches_the_owner() {
     assert_eq!(f["response"]["sent"], true, "{f}");
     assert!(f.get("scheduling").is_none(), "{f}");
     assert_eq!(fake.kinds(0), kinds(&["setup", "clientContent", "toolResponse"]));
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+// ------------------------------------------------------------ E13–E19 and the two doubts
+
+/// Voice frames only: the caller's turn stays open (no trailing silence).
+fn caller_talking(ms: u32) -> Vec<Vec<u8>> {
+    let frame = || -> Vec<u8> {
+        let mut pcm = Vec::with_capacity(640);
+        for i in 0..320 {
+            let s = ((i as f32 * 220.0 * std::f32::consts::TAU / 16_000.0).sin() * 6000.0) as i16;
+            pcm.extend_from_slice(&s.to_le_bytes());
+        }
+        pcm
+    };
+    (0..(ms / 20).max(1)).map(|_| frame()).collect()
+}
+
+fn cc_text(v: &Value) -> String {
+    v.pointer("/clientContent/turns")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.pointer("/parts/0/text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// An errand the store kept. `watch`: its questions reach the owner.
+/// Opening the store marks an in-progress errand failed, so it is set back on the call.
+fn saved_errand(id: &str, watch: bool) -> (std::path::PathBuf, Arc<crate::errands::ErrandStore>) {
+    let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&root).unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    let body = format!(r#"{{"errands":[{{"id":"{id}","status":"queued","created_at":"{now}"}}]}}"#);
+    std::fs::write(root.join("errands.json"), &body).unwrap();
+    let store = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
+    store.replay_on_call(id);
+    if watch {
+        store.set_question_hook(Arc::new(|_: &crate::errands::OwnerQuestion| true));
+    }
+    (root, store)
+}
+
+/// Past the minimum talk, the caller has just spoken (so the long quiet is not
+/// already due), then end_call. The test speaks once the opening audio is out
+/// and nine seconds have passed.
+fn end_call_after_caller() -> Vec<Step> {
+    let mut s = opened();
+    s.push(Step::Pause(9_000));
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(tool_call("call-1", crate::end_call::NAME, json!({ "reason": "caller_done" }))));
+    s.push(Step::Await("toolResponse", 1));
+    s
+}
+
+async fn accept_end_call(fake: &Fake, call: &Call) {
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening audio");
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    call.say(caller_turn(400));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "end_call is answered");
+}
+
+/// E13 ①: a recognized backchannel after end_call is accepted does not cancel.
+/// The line still closes (Goodbye, hangup asked).
+#[tokio::test]
+async fn replay_e13_backchannel_after_end_call_does_not_cancel() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = end_call_after_caller();
+    s.push(Step::Send(in_text("okay")));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    accept_end_call(&fake, &call).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!call.task.is_finished(), "not already closed by the long quiet");
+    let t0 = tokio::time::Instant::now();
+    call.say(caller_turn(400));
+    let (r, force) = call.end_within(Duration::from_secs(20)).await;
+    let took = t0.elapsed();
+    report("e13_backchannel", &fake, &r, force);
+    eprintln!("REPLAY e13_backchannel took={took:?}");
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
+    // The nothing-new path, not the long quiet that closes an unrecognized turn.
+    assert!(took < crate::end_call::QUIET_CLOSE, "closed as nothing new, not the long quiet: {took:?}");
+}
+
+/// E13 ②: voice after end_call, and no transcript of it yet. Cancelled: the
+/// call is still up after the long quiet that would otherwise close it.
+#[tokio::test]
+async fn replay_e13_voice_without_a_transcript_cancels_end_call() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![end_call_after_caller()]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    accept_end_call(&fake, &call).await;
+    call.say(caller_turn(400));
+    tokio::time::sleep(crate::end_call::QUIET_CLOSE + Duration::from_secs(2)).await;
+    assert!(!call.task.is_finished(), "voice with no transcript cancels the close");
+    let (r, force) = call.hang_up().await;
+    report("e13_voice_no_text", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E13 ③: a real new question after end_call. Cancelled; the call goes on.
+#[tokio::test]
+async fn replay_e13_a_new_question_cancels_end_call() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = end_call_after_caller();
+    s.push(Step::Send(in_text("What time do you open tomorrow?")));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    accept_end_call(&fake, &call).await;
+    call.say(caller_turn(400));
+    tokio::time::sleep(crate::end_call::QUIET_CLOSE + Duration::from_secs(2)).await;
+    assert!(!call.task.is_finished(), "a new question cancels the close");
+    let (r, force) = call.hang_up().await;
+    report("e13_new_question", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// The stall session, after the force-start switch at the first pause.
+fn stall_then(rest: Vec<Step>) -> Vec<Vec<Step>> {
+    let mut second = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1)];
+    second.extend(rest);
+    vec![opened(), second]
+}
+
+/// E14: stalling drops a farewell. While the reply is still generating the keep
+/// waits; at the turn's end it is sent, and the call is not closed.
+#[tokio::test]
+async fn replay_e14_stall_drops_a_farewell_and_keeps() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(stall_then(vec![
+        Step::Send(model_audio(400)),
+        Step::Send(out_text("再見")),
+        Step::Pause(300),
+        Step::Send(turn_complete()),
+        Step::Await("clientContent", 2),
+    ]))
+    .await;
+    let call = Call::start(Opts { persona: true, stall: Some(stall_cfg(None, true)), ..Opts::default() });
+    assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "setup") == 1).await, "stalling session");
+    assert!(wait_until(|| sends_tried("stall keep").iter().any(|s| s == "gemini persona stall keep send")).await, "the keep goes at the turn's end");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!call.task.is_finished(), "a stall farewell does not end the call");
+    let tried = sends_tried("stall keep");
+    let (r, force) = call.hang_up().await;
+    report("e14_keep", &fake, &r, force);
+    eprintln!("REPLAY e14_keep tried={tried:?}");
+    assert_eq!(tried, kinds(&["gemini persona stall keep send"]));
+    assert!(sent_prompt(&fake.of(1, "setup").remove(0)).contains("REPLAY-STALL"));
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E14: the same reply twice. A stall cue goes out; the call goes on.
+#[tokio::test]
+async fn replay_e14_stall_cue_after_a_repeated_reply() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let line = "Let me tell you more about that offer.";
+    // Audio on each turn: a text-only turn just after the switch is a re-kick,
+    // and that skips the cue.
+    let fake = Fake::start(stall_then(vec![
+        Step::Send(model_audio(200)),
+        Step::Send(out_text(line)),
+        Step::Send(turn_complete()),
+        Step::Pause(200),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text(line)),
+        Step::Send(turn_complete()),
+    ]))
+    .await;
+    let call = Call::start(Opts { persona: true, stall: Some(stall_cfg(None, true)), ..Opts::default() });
+    assert!(wait_until(|| sends_tried("stall cue").iter().any(|s| s == "gemini persona stall cue send")).await, "a cue after the repeated reply");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!call.task.is_finished(), "a stall cue does not end the call");
+    let (r, force) = call.hang_up().await;
+    report("e14_cue", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E14: stalling switches method. The new session's model is the stall model's.
+#[tokio::test]
+async fn replay_e14_stall_switches_to_its_model() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(stall_then(vec![])).await;
+    let mut stall = stall_cfg(None, true);
+    stall.model = "replay-stall-model".into();
+    let call = Call::start(Opts { persona: true, stall: Some(stall), ..Opts::default() });
+    assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "setup") == 1).await, "switched");
+    let second = fake.of(1, "setup").remove(0);
+    let (r, force) = call.hang_up().await;
+    report("e14_model", &fake, &r, force);
+    let model = second.pointer("/setup/model").and_then(Value::as_str).unwrap_or("");
+    eprintln!("REPLAY e14_model model={model}");
+    assert!(model.contains("replay-stall-model"), "{model}");
+    assert!(second.pointer("/setup/tools").is_none(), "the stall session declares no tools");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E14: an urgent matter still fires its alert while the call is being stalled.
+#[tokio::test]
+async fn replay_e14_urgent_alert_still_fires_while_stalling() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let hit = Arc::new(AtomicBool::new(false));
+    let hit2 = hit.clone();
+    let mut stall = stall_cfg(None, true);
+    stall.urgent_transfer = Some(UrgentTransferFn(Arc::new(move |_| {
+        hit2.store(true, Ordering::Relaxed);
+    })));
+    let fake = Fake::start(stall_then(vec![
+        Step::Send(in_text("It's an emergency, please get him on the phone.")),
+        Step::Send(out_text("One moment.")),
+    ]))
+    .await;
+    let call = Call::start(Opts { persona: true, stall: Some(stall), ..Opts::default() });
+    assert!(wait_until(|| hit.load(Ordering::Relaxed)).await, "the urgent alert fires while stalling");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!call.task.is_finished(), "the alert does not end the call");
+    let (r, force) = call.hang_up().await;
+    report("e14_urgent", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E15: `GEMINI_TEST_ROTATE_AFTER_SECS` rotates at a pause, and the fresh
+/// session's history carries the in-progress note.
+#[tokio::test]
+async fn replay_e15_test_rotate_carries_the_history_note() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let _rotate = RotateAfter::secs(1);
+    let transcript = Arc::new(StdMutex::new(String::new()));
+    let mut first = opened();
+    first.push(Step::Send(in_text("Hello, what are your hours?")));
+    first.push(Step::Send(out_text("We open at nine.")));
+    let fake = Fake::start(vec![first, vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1)]]).await;
+    let call = Call::start(Opts { persona: true, transcript: Some(transcript), ..Opts::default() });
+    assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "clientContent") == 1).await, "rotated");
+    let gap = fake.connected_after(1);
+    let history = cc_text(&fake.of(1, "clientContent").remove(0));
+    let (r, force) = call.hang_up().await;
+    report("e15_history", &fake, &r, force);
+    eprintln!("REPLAY e15_history gap={gap:?} history={history}");
+    assert!(gap < Duration::from_secs(8), "the test rotate, not the 8 minute one: {gap:?}");
+    let note = crate::prompts::current().history_note.clone();
+    assert!(history.contains(note.trim()), "the history note is in the fresh session: {history}");
+    assert!(history.contains("hours") || history.contains("nine"), "the call so far is in the history: {history}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E15: a normal rotation waits until a blocking tool has been answered.
+#[tokio::test]
+async fn replay_e15_rotation_waits_for_an_open_tool() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let _rotate = RotateAfter::secs(1);
+    hold_tools();
+    let mut first = opened();
+    first.push(Step::Send(tool_call("c1", "check_availability", json!({ "date": "2030-01-15" }))));
+    // The answer leaves a reply owed, so the pause rotation waits for that turn too.
+    first.push(Step::Await("toolResponse", 1));
+    first.push(Step::Send(model_audio(200)));
+    first.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![first, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let call = Call::start(Opts { persona: true, appointments: Some(appt_session()), ..Opts::default() });
+    assert!(wait_until(|| fake.count(0, "setup") == 1).await);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(fake.connections(), 1, "an open tool holds the rotation");
+    release_tools();
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the tool is answered on the old session");
+    assert!(wait_until(|| fake.connections() == 2).await, "then the rotation goes");
+    let (r, force) = call.hang_up().await;
+    report("e15_wait_tool", &fake, &r, force);
+    assert_eq!(fake.count(0, "toolResponse"), 1);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E16: goAway at a pause rotates at once (the lead is the forced deadline).
+#[tokio::test]
+async fn replay_e16_go_away_rotates_at_a_pause() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut first = opened();
+    first.push(Step::Pause(200));
+    first.push(Step::Send(go_away("5s")));
+    let fake = Fake::start(vec![first, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    let t0 = tokio::time::Instant::now();
+    assert!(wait_until(|| fake.connections() == 2).await, "goAway rotates");
+    let took = t0.elapsed();
+    let (r, force) = call.hang_up().await;
+    report("e16_go_away", &fake, &r, force);
+    eprintln!("REPLAY e16_go_away took={took:?}");
+    assert!(took < Duration::from_secs(3), "at a pause it does not wait out the lead: {took:?}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E16: a forced goAway does not wait for an open tool. Its late answer is dropped.
+#[tokio::test]
+async fn replay_e16_forced_rotation_drops_a_late_tool_answer() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    hold_tools();
+    let mut first = opened();
+    first.push(Step::Send(tool_call("c1", "check_availability", json!({ "date": "2030-01-15" }))));
+    first.push(Step::Pause(200));
+    first.push(Step::Send(go_away("1s")));
+    let fake = Fake::start(vec![first, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let call = Call::start(Opts { persona: true, appointments: Some(appt_session()), ..Opts::default() });
+    assert!(wait_until(|| fake.connections() == 2).await, "forced while the tool is open");
+    assert_eq!(fake.count(0, "toolResponse"), 0, "the answer had not gone out");
+    release_tools();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let (r, force) = call.hang_up().await;
+    report("e16_late_tool", &fake, &r, force);
+    assert_eq!(fake.count(0, "toolResponse"), 0, "the late answer is not sent on the old session");
+    assert_eq!(fake.count(1, "toolResponse"), 0, "nor on the new one");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E16: a kept proposal the model already spoke is SILENT. After that turn
+/// ends, a goAway rotation does not ask for another reply.
+#[tokio::test]
+async fn replay_e16_silent_answer_does_not_owe_a_reply() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let start = "2026-12-15T10:00:00";
+    let mut first = opened();
+    first.push(Step::Await("realtimeInput.activityEnd", 1));
+    first.push(Step::Send(model_audio(400)));
+    first.push(Step::Send(tool_call("p1", crate::appointments::PROPOSE, json!({ "start": start, "title": "Haircut" }))));
+    first.push(Step::Await("toolResponse", 1));
+    first.push(Step::Send(turn_complete()));
+    first.push(Step::Send(model_audio(400)));
+    first.push(Step::Send(tool_call(
+        "p2",
+        crate::appointments::PROPOSE,
+        json!({ "start": start, "title": "Haircut", "confirmed_by_caller": true }),
+    )));
+    first.push(Step::Await("toolResponse", 2));
+    first.push(Step::Send(turn_complete()));
+    first.push(Step::Pause(200));
+    first.push(Step::Send(go_away("1s")));
+    let fake = Fake::start(vec![first, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let call = Call::start(Opts { persona: true, appointments: Some(appt_session()), ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await, "both proposals are answered");
+    assert!(
+        wait_until(|| sends_tried("rotate").iter().any(|s| s.contains("history"))).await,
+        "rotated after the silent answer tried={:?}",
+        sends_tried("rotate")
+    );
+    let answers = fake.of(0, "toolResponse");
+    let first_sched = answers[0]["toolResponse"]["functionResponses"][0]["scheduling"].clone();
+    let second_sched = answers[1]["toolResponse"]["functionResponses"][0]["scheduling"].clone();
+    let tried = sends_tried("rotate");
+    let (r, force) = call.hang_up().await;
+    report("e16_silent", &fake, &r, force);
+    eprintln!("REPLAY e16_silent first={first_sched} second={second_sched} tried={tried:?}");
+    assert_eq!(first_sched, "WHEN_IDLE");
+    assert_eq!(second_sched, "SILENT");
+    assert!(!tried.iter().any(|s| s.contains("reply kick")), "a finished silent answer owes no reply: {tried:?}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E17: ask_owner that reaches the owner is answered at once (sent). The owner's
+/// answer on the same session goes out as a note, not a second toolResponse.
+#[tokio::test]
+async fn replay_e17_owner_answer_on_the_same_session_is_a_note() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = saved_errand("replay-errand", true);
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+        Step::Send(tool_call("q1", crate::errands::ASK_OWNER, json!({ "question": "Is Tuesday fine?" }))),
+        Step::Await("toolResponse", 1),
+        Step::Await("clientContent", 2),
+    ]])
+    .await;
+    let call = Call::start(errand_opts(&store, "replay-errand"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the sent notice");
+    let sent = fake.of(0, "toolResponse").remove(0);
+    assert_eq!(sent["toolResponse"]["functionResponses"][0]["response"]["sent"], true);
+    assert!(crate::errands::say(&store, "replay-errand", "Tuesday works", Some("q1")).is_ok());
+    assert!(wait_until(|| fake.count(0, "clientContent") >= 2).await, "the answer goes as a note");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let note = cc_text(&fake.of(0, "clientContent")[1]);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("e17_same", &fake, &r, force);
+    eprintln!("REPLAY e17_same note={note} kinds={:?}", fake.kinds(0));
+    assert!(note.contains("Tuesday works"), "{note}");
+    assert_eq!(fake.count(0, "toolResponse"), 1, "the owner's answer is not a second toolResponse");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E17: the owner answers after a rotation. The note goes on the new session.
+#[tokio::test]
+async fn replay_e17_owner_answer_after_rotation_is_a_note() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = saved_errand("replay-errand", true);
+    let mut first = opened();
+    first.push(Step::Send(tool_call("q1", crate::errands::ASK_OWNER, json!({ "question": "Is Tuesday fine?" }))));
+    first.push(Step::Pause(600));
+    first.push(Step::Send(go_away("1s")));
+    let fake = Fake::start(vec![
+        first,
+        vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1)],
+    ])
+    .await;
+    let call = Call::start(errand_opts(&store, "replay-errand"));
+    assert!(
+        wait_until(|| fake.connections() == 2).await,
+        "rotated before the answer finished={} kinds={:?}",
+        call.task.is_finished(),
+        fake.kinds(0)
+    );
+    assert!(wait_until(|| fake.count(1, "setup") == 1).await, "the new session sent setup");
+    assert!(crate::errands::say(&store, "replay-errand", "Tuesday works", Some("q1")).is_ok());
+    assert!(
+        wait_until(|| fake.of(1, "clientContent").iter().any(|v| cc_text(v).contains("Tuesday works"))).await,
+        "the note is on the new session"
+    );
+    let note = fake.of(1, "clientContent").into_iter().map(|v| cc_text(&v)).find(|t| t.contains("Tuesday works")).unwrap_or_default();
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("e17_rotated", &fake, &r, force);
+    eprintln!("REPLAY e17_rotated note={note}");
+    assert!(note.contains("Tuesday works"), "{note}");
+    assert_eq!(fake.count(1, "toolResponse"), 0);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E18: nobody is watching (no hook, so the answer channel is none). The
+/// question is recorded as absent and the call goes on. No late note.
+#[tokio::test]
+async fn replay_e18_ask_owner_nobody_watching_is_unreachable() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = saved_errand("replay-errand", false);
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+        Step::Send(tool_call("q1", crate::errands::ASK_OWNER, json!({ "question": "Is Tuesday fine?" }))),
+        Step::Await("toolResponse", 1),
+    ]])
+    .await;
+    let call = Call::start(errand_opts(&store, "replay-errand"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "answered at once");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let resp = fake.of(0, "toolResponse").remove(0);
+    let saved = store.get("replay-errand").unwrap();
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("e18_absent", &fake, &r, force);
+    let f = &resp["toolResponse"]["functionResponses"][0];
+    eprintln!("REPLAY e18_absent resp={f} by={:?}", saved.questions.iter().map(|q| q.answered_by.clone()).collect::<Vec<_>>());
+    assert_eq!(f["response"]["owner_available"], false, "{f}");
+    assert!(f["response"]["answer"].is_null(), "{f}");
+    assert!(f["response"]["instruction"].as_str().is_some_and(|s| !s.is_empty()), "{f}");
+    assert!(f["response"].get("superseded").is_none(), "{f}");
+    assert_eq!(saved.questions.iter().filter(|q| q.text.contains("Tuesday")).map(|q| q.answered_by.as_deref()).collect::<Vec<_>>(), vec![Some("absent")]);
+    assert_eq!(fake.count(0, "clientContent"), 1, "no late note");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E19: a second question supersedes the first (left out of the unanswered
+/// list). The second, not yet answered, is on that list; once the owner answers
+/// it, it leaves the list too. No note for the superseded question.
+#[tokio::test]
+async fn replay_e19_a_later_question_supersedes_the_first() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = saved_errand("replay-errand", true);
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+        Step::Send(tool_call("a1", crate::errands::ASK_OWNER, json!({ "question": "Can the table seat six people?" }))),
+        Step::Await("toolResponse", 1),
+        Step::Send(tool_call("a2", crate::errands::ASK_OWNER, json!({ "question": "Do you deliver parcels to the station?" }))),
+        Step::Await("toolResponse", 2),
+    ]])
+    .await;
+    let call = Call::start(errand_opts(&store, "replay-errand"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await, "both sent notices");
+    assert!(
+        wait_until(|| {
+            store.get("replay-errand").is_some_and(|e| e.questions.iter().any(|q| q.answered_by.as_deref() == Some(crate::errands::SUPERSEDED)))
+        })
+        .await,
+        "the first is recorded superseded"
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let before = store.get("replay-errand").unwrap();
+    let open = crate::errands::unanswered_questions(&before);
+    eprintln!("REPLAY e19 before={open:?} kinds={:?}", fake.kinds(0));
+    assert!(open.iter().all(|t| !t.contains("table")), "superseded is excluded: {open:?}");
+    assert!(open.iter().any(|t| t.contains("station")), "the later question is unanswered: {open:?}");
+    assert_eq!(fake.count(0, "clientContent"), 1, "no note for the superseded question");
+    assert!(crate::errands::say(&store, "replay-errand", "Yes we deliver", Some("q2")).is_ok());
+    assert!(wait_until(|| fake.count(0, "clientContent") >= 2).await, "the later answer is a note");
+    let after = store.get("replay-errand").unwrap();
+    let open = crate::errands::unanswered_questions(&after);
+    let note = cc_text(&fake.of(0, "clientContent")[1]);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("e19_superseded", &fake, &r, force);
+    eprintln!("REPLAY e19 after={open:?} note={note}");
+    assert!(open.iter().all(|t| !t.contains("table") && !t.contains("station")), "{open:?}");
+    assert!(note.contains("Yes we deliver"), "{note}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Doubt N-a6: a rotation while the caller is still talking drops the stall
+/// keep that the cut farewell owed. The new session reopens the turn and is
+/// not told to hold them.
+#[tokio::test]
+async fn replay_q_rotation_while_the_caller_talks_drops_the_keep() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![
+        opened(),
+        vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Await("clientContent", 1),
+            Step::Await("realtimeInput.activityStart", 1),
+            Step::Send(model_audio(400)),
+            Step::Send(out_text("再見")),
+            Step::Send(go_away("1s")),
+        ],
+        vec![Step::Await("setup", 1), Step::Send(setup_complete())],
+    ])
+    .await;
+    let call = Call::start(Opts { persona: true, stall: Some(stall_cfg(None, true)), ..Opts::default() });
+    assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "setup") == 1).await, "stalling session");
+    call.say(caller_talking(2_000));
+    assert!(wait_until(|| fake.connections() == 3).await, "rotated while the caller was talking");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let tried = sends_tried("stall keep");
+    let started = sends_tried("activityStart");
+    let (r, force) = call.hang_up().await;
+    report("q_keep_dropped", &fake, &r, force);
+    eprintln!("REPLAY q_keep_dropped keep={tried:?} activity={started:?}");
+    assert!(started.iter().any(|s| s.contains("activityStart")), "the open turn was reopened: {started:?}");
+    assert!(tried.iter().all(|s| s.starts_with('!')), "the owed keep was not sent: {tried:?}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Doubt N-b8: a toolResponse that fails to send still leaves a reply owed.
+/// The next forced rotation asks the new session for that reply.
+#[tokio::test]
+async fn replay_q_failed_tool_response_still_owes_a_reply() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    fail_sends(&[("gemini toolResponse send", 1)]);
+    let mut first = opened();
+    first.push(Step::Send(tool_call("c1", "check_availability", json!({ "date": "2030-01-15" }))));
+    first.push(Step::Pause(1_000));
+    first.push(Step::Send(go_away("1s")));
+    let fake = Fake::start(vec![first, vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1)]]).await;
+    let call = Call::start(Opts { persona: true, appointments: Some(appt_session()), ..Opts::default() });
+    assert!(
+        wait_until(|| sends_tried("rotate").iter().any(|s| s.contains("history") || s.contains("reply kick"))).await,
+        "rotated after the failed send finished={} conns={} tried_tool={:?} tried_rotate={:?}",
+        call.task.is_finished(),
+        fake.connections(),
+        sends_tried("tool"),
+        sends_tried("rotate")
+    );
+    let tried = (sends_tried("toolResponse"), sends_tried("rotate"));
+    let (r, force) = call.hang_up().await;
+    report("q_tool_send", &fake, &r, force);
+    eprintln!("REPLAY q_tool_send tried={tried:?}");
+    assert!(tried.0.iter().any(|s| s == "!gemini toolResponse send"), "the send failed: {:?}", tried.0);
+    assert!(tried.1.iter().any(|s| s == "gemini rotate reply kick send"), "a reply was still owed: {:?}", tried.1);
+    assert_eq!(fake.count(0, "toolResponse"), 0);
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }
