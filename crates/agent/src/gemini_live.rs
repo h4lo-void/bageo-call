@@ -8398,14 +8398,6 @@ pub async fn run_session(
         // An errand: the owner cancelled it, the carrier's recording answered,
         // or a voice menu never brought a person on.
         if let Some(e) = &errand {
-            #[cfg(test)]
-            if replay_tests::errand_cancel_forced() {
-                // No public setter for the owner's cancel flag.
-                end_reason = SessionEndReason::Goodbye;
-                signal_force_hangup(&mut hangup_signaled);
-                info!("Errand call cancelled by the owner serial={serial} — hang up");
-                break;
-            }
             if e.cancel_requested() {
                 end_reason = SessionEndReason::Goodbye;
                 signal_force_hangup(&mut hangup_signaled);
@@ -12039,6 +12031,8 @@ pub async fn run_session(
                         }
                     }
                     Some(Err(e)) => {
+                        #[cfg(test)]
+                        replay_tests::note_ws_end("error");
                         warn!("Gemini Live ws error serial={serial} err={e}");
                         if persona && !goodbye_pending && may_rotate(rotations, session_start.elapsed()) {
                             ws_dead = true;
@@ -12051,6 +12045,8 @@ pub async fn run_session(
                         break;
                     }
                     None => {
+                        #[cfg(test)]
+                        replay_tests::note_ws_end("eof");
                         info!("Gemini Live ws stream end serial={serial}");
                         if persona && !goodbye_pending && may_rotate(rotations, session_start.elapsed()) {
                             ws_dead = true;
