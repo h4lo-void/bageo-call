@@ -1541,6 +1541,7 @@
     "ph_sms_r_no_root": "O computador não tem acesso root a este celular; os SMS saem da caixa de entrada depois do desbloqueio.",
     "ph_sms_r_inbox": "Não dá para ler a caixa de entrada do celular, então nenhum SMS é encaminhado.",
     "ph_sms_r_receive_off": "“Receber SMS” está desativado.",
-    "ph_sms_r_stale": "O encaminhamento de SMS no computador não está rodando."
+    "ph_sms_r_stale": "O encaminhamento de SMS no computador não está rodando.",
+    "sl_region_yue": "Hong Kong / Macau (cantonês)"
   }
 }

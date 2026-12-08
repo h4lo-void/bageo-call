@@ -142,6 +142,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "end_call_declaration_1",
                 "end_call_declaration_2",
                 "place_habits_call_block_1",
+                "place_habits_call_block_1_owner",
                 "place_habits_call_block_2",
                 "place_habits_call_block_3",
                 "knowledge_block",

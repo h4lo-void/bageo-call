@@ -6707,6 +6707,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "sl_region_yue": {
+    "where": "the last choice of the region menus when the language is Traditional Chinese (Settings, \"Region\" next to the language, and \"Languages for each SIM\"): calls in Hong Kong or Macau that speak Cantonese; the plain Hong Kong and Macau choices speak Mandarin. Place names, then the language in brackets. English: Hong Kong / Macau (Cantonese)",
+    "who": "the owner",
+    "placeholders": []
+  },
   "sl_region_none": {
     "where": "the first choice of a second language's region menu (Settings, \"Languages for each SIM\"): no region picked. English: Not set",
     "who": "the owner",

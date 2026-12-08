@@ -212,6 +212,15 @@ crate::prompt_book::prompt_texts! {
     ZH_KNOWLEDGE_BLOCK = "zh-TW/knowledge_block";
     ZH_AUTO_LANGUAGE_NOTE = "zh-TW/auto_language_note";
     ZH_AUTO_LANGUAGE_DIALECT = "zh-TW/auto_language_dialect";
+    /// A call the owner chose Cantonese for ([with_cantonese]): spoken in it,
+    /// whatever the lines before say about Mandarin. Only directions, no lines.
+    ZH_CANTONESE_CALL_NOTE = "zh-TW/cantonese_call_note";
+    EN_CANTONESE_CALL_NOTE = "en/cantonese_call_note";
+    /// Cantonese's name and a hello in it, for the opening of such a call
+    /// ([cantonese_hello]).
+    ZH_CANTONESE_NAME = "zh-TW/cantonese_name";
+    ZH_CANTONESE_HELLO = "zh-TW/cantonese_hello";
+    ZH_CANTONESE_HELLO_AGAIN = "zh-TW/cantonese_hello_again";
     ZH_INJECTION_GUARD = "zh-TW/injection_guard";
     ZH_OFF_TOPIC_GUARD = "zh-TW/off_topic_guard";
     ZH_SALES_LISTEN_CUSTOM_PREFIX = "zh-TW/sales_listen_custom_prefix";
@@ -1023,6 +1032,39 @@ pub fn with_errand_language_note(prompt: &str, lang: Lang) -> String {
     }
 }
 
+/// A call's prompt in `lang` for a call the owner chose Cantonese for
+/// ([crate::gemini_live::CallLangPlan::cantonese]): the region's line no longer
+/// says to speak Mandarin, and the note to speak Cantonese goes before the
+/// injection guard, after every language rule. Unchanged when it is there
+/// already or the prompt is empty.
+pub fn with_cantonese(prompt: &str, lang: Lang) -> String {
+    let note = match lang {
+        Lang::ZhTw => ZH_CANTONESE_CALL_NOTE.get().to_string(),
+        Lang::ZhCn => to_cn(&ZH_CANTONESE_CALL_NOTE.get()),
+        _ => EN_CANTONESE_CALL_NOTE.get().to_string(),
+    };
+    if prompt.trim().is_empty() || prompt.contains(note.trim()) {
+        return prompt.to_string();
+    }
+    let mandarin = crate::country_profile::MANDARIN_CLAUSE;
+    let out = prompt.replace(mandarin, "").replace(&to_cn(mandarin), "");
+    insert_before_guard(&out, lang, &note)
+}
+
+/// Cantonese as a way of answering: its name for the opening instruction
+/// ([kick_open_local]) and a hello in it.
+pub fn cantonese_hello() -> LocalHello {
+    let name = ZH_CANTONESE_NAME.get().to_string();
+    LocalHello {
+        code: crate::gemini_live::CANTONESE_STT.to_string(),
+        name_cn: to_cn(&name),
+        name_tw: name,
+        name_en: crate::errands::CANTONESE.to_string(),
+        hello: ZH_CANTONESE_HELLO.get().to_string(),
+        hello_again: ZH_CANTONESE_HELLO_AGAIN.get().to_string(),
+    }
+}
+
 /// What Chinese instructions call `lang` in a call-language note: any Chinese is 中文.
 fn zh_call_label(lang: Lang) -> Cow<'static, str> {
     if lang.is_zh() {
@@ -1181,6 +1223,51 @@ fn prompt_name(name: &str) -> String {
         .take(40)
         .collect();
     n.trim().to_string()
+}
+
+/// `name` is written only in letters a speaker of `lang` does not read
+/// (「王先生」 on a Spanish or Greek call, 「김민수」 on a French one): left to
+/// itself the model read such a name out in Chinese, or put a local name in its
+/// place. Latin letters count as read in every language, Chinese characters in
+/// Japanese too, and a letter of a script not told apart here as read.
+pub fn name_in_other_letters(lang: Lang, name: &str) -> bool {
+    use bageo_packs::data::Script;
+    let call = match lang {
+        Lang::ZhTw | Lang::ZhCn => Script::Han,
+        Lang::Ja => Script::Japanese,
+        Lang::Ko => Script::Hangul,
+        Lang::Ext(e) => e.script(),
+        Lang::En | Lang::Es | Lang::Fr | Lang::De | Lang::Pt => Script::Latin,
+    };
+    let mut other = false;
+    for c in name.chars().filter(|c| c.is_alphabetic()) {
+        let Some(s) = letter_script(c) else {
+            return false;
+        };
+        if s == call || s == Script::Latin || (s == Script::Han && call == Script::Japanese) {
+            return false;
+        }
+        other = true;
+    }
+    other
+}
+
+/// The script of a letter, for the scripts names are most often written in.
+fn letter_script(c: char) -> Option<bageo_packs::data::Script> {
+    use bageo_packs::data::Script;
+    Some(match c as u32 {
+        0x41..=0x5A | 0x61..=0x7A | 0xC0..=0x24F | 0x1E00..=0x1EFF => Script::Latin,
+        0x3005..=0x3007 | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF => Script::Han,
+        0x3040..=0x30FF | 0x31F0..=0x31FF => Script::Japanese,
+        0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF => Script::Hangul,
+        0x0370..=0x03FF | 0x1F00..=0x1FFF => Script::Greek,
+        0x0400..=0x052F => Script::Cyrillic,
+        0x0590..=0x05FF => Script::Hebrew,
+        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF => Script::Arabic,
+        0x0900..=0x097F => Script::Devanagari,
+        0x0E00..=0x0E7F => Script::Thai,
+        _ => return None,
+    })
 }
 
 /// Most other names of the owner kept (setting `owner_aliases`).
@@ -2951,6 +3038,56 @@ mod tests {
         let mut c = ctx(Lang::En, true, StallPrompt::Off);
         c.custom = "You answer for {owner}.";
         assert!(build(&c).starts_with("You answer for Alex."));
+    }
+
+    /// A name is "in other letters" when none of its letters is one the call's
+    /// language reads, in any script: Chinese characters on a Spanish, Greek,
+    /// Korean, Arabic or Thai call, hangul on a French one, Cyrillic on a
+    /// Spanish one. Latin letters are read everywhere, Chinese characters in
+    /// Japanese too; a script not told apart counts as read.
+    #[test]
+    fn a_name_in_letters_the_call_does_not_read_is_told_apart() {
+        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).unwrap());
+        for (lang, name) in [
+            (Lang::Es, "王先生"),
+            (ext("el"), "王先生"),
+            (ext("ru"), "王先生"),
+            (Lang::Ko, "王先生"),
+            (Lang::En, "王小明"),
+            (ext("ar"), "王先生"),
+            (ext("he"), "王先生"),
+            (ext("hi"), "王先生"),
+            (ext("th"), "王先生"),
+            (Lang::Fr, "김민수"),
+            (Lang::De, "さくら"),
+            (Lang::Es, "Иван"),
+            (Lang::En, "Γιώργος"),
+            (Lang::Pt, "دانا"),
+            (Lang::Es, "佐々木様"),
+        ] {
+            assert!(name_in_other_letters(lang, name), "{lang:?} {name}");
+        }
+        for (lang, name) in [
+            (Lang::ZhTw, "王先生"),
+            (Lang::ZhCn, "王先生"),
+            (Lang::Ja, "王先生"),
+            (Lang::Ja, "さくら"),
+            (Lang::Ko, "김민수"),
+            (ext("ru"), "Иван"),
+            (ext("uk"), "Іван"),
+            (ext("el"), "Γιώργος"),
+            (ext("fa"), "دانا"),
+            (Lang::Es, "Alex"),
+            (ext("ru"), "Alex"),
+            (Lang::ZhTw, "Alex"),
+            (ext("th"), "José"),
+            (Lang::Es, "王 Wang"),
+            (Lang::Es, "ქეთი"),
+            (Lang::Es, ""),
+            (Lang::Es, "123"),
+        ] {
+            assert!(!name_in_other_letters(lang, name), "{lang:?} {name}");
+        }
     }
 
     #[test]

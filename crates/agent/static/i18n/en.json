@@ -1541,6 +1541,7 @@
     "ph_sms_r_no_root": "The computer has no root access on this phone, so texts go out from the inbox after unlocking.",
     "ph_sms_r_inbox": "The phone's inbox can't be read, so no texts are forwarded.",
     "ph_sms_r_receive_off": "“Receive texts from the phone” is off.",
-    "ph_sms_r_stale": "The SMS forwarder on the computer isn't running."
+    "ph_sms_r_stale": "The SMS forwarder on the computer isn't running.",
+    "sl_region_yue": "Hong Kong / Macau (Cantonese)"
   }
 }

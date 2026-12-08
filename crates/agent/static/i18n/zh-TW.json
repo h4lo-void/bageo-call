@@ -1541,6 +1541,7 @@
     "ph_sms_r_no_root": "電腦拿不到這支手機的 root 權限，解鎖後才從收件匣轉。",
     "ph_sms_r_inbox": "讀不到手機的收件匣，簡訊不會轉。",
     "ph_sms_r_receive_off": "「接收簡訊」已關閉。",
-    "ph_sms_r_stale": "電腦上的簡訊轉發程式沒有在執行。"
+    "ph_sms_r_stale": "電腦上的簡訊轉發程式沒有在執行。",
+    "sl_region_yue": "香港／澳門（粵語）"
   }
 }

@@ -291,6 +291,12 @@ pub struct RuntimeSettings {
     /// country_code. Empty = worked out from the phone's SIMs and the language.
     #[serde(default)]
     pub home_country: String,
+    /// `yue`: the owner picked "Hong Kong / Macau (Cantonese)" as the region
+    /// of the setting `language` Traditional Chinese (`home_country` is then `hk` or `mo`):
+    /// a call on a SIM without a language of its own speaks Cantonese
+    /// ([crate::gemini_live::cantonese_chosen]). Empty = no.
+    #[serde(default)]
+    pub home_speak: String,
     /// How the AI talks on a call, 1 (casual, like with a friend) to 5 (crisp
     /// business register); 3 = everyday. Only with the built-in prompt: an
     /// owner's own prompt replaces it ([crate::locale::Active::talk_style]).
@@ -848,6 +854,25 @@ fn sanitize_notify_language(s: &str) -> String {
         .unwrap_or_default()
 }
 
+/// What a region picked as "Hong Kong / Macau (Cantonese)" stores to say the
+/// call speaks Cantonese (`speak` of `sim_languages`, setting `home_speak`).
+pub const SPEAK_CANTONESE: &str = "yue";
+
+/// `speak` / `home_speak` as stored: [`SPEAK_CANTONESE`], else empty.
+fn sanitize_speak(s: &str) -> String {
+    if s.trim().eq_ignore_ascii_case(SPEAK_CANTONESE) {
+        SPEAK_CANTONESE.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// The country a Cantonese region keeps: Macau when that is the one given,
+/// else Hong Kong.
+fn cantonese_region(region: &str) -> String {
+    if region == "mo" { "mo" } else { "hk" }.to_string()
+}
+
 /// Most SIM countries kept in `sim_languages`.
 const SIM_LANGUAGES_MAX: usize = 50;
 
@@ -861,6 +886,8 @@ pub const SIM_MORE_MAX: usize = 2;
 /// nothing more (`"zh-TW"`, the only form older versions know), else as
 /// `{"lang": "zh-TW", "region": "tw", "more": [{"lang": "en", "region": "us"}]}`;
 /// both forms are read (a settings file, a backup, a change from the console).
+/// "Hong Kong / Macau (Cantonese)" is the main language `zh-TW` with region `hk`
+/// or `mo` and `"speak": "yue"`; older versions read it as plain Hong Kong.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SimLang {
     /// Language code; empty = the SIM country's language.
@@ -869,6 +896,9 @@ pub struct SimLang {
     /// empty = the SIM's own.
     pub region: String,
     pub more: Vec<SimLangMore>,
+    /// [`SPEAK_CANTONESE`]: calls on this SIM speak Cantonese; empty = the main
+    /// language as it is (Chinese is Mandarin).
+    pub speak: String,
 }
 
 /// A second language of a SIM ([`SimLang`]).
@@ -897,6 +927,11 @@ impl SimLang {
         (!self.region.is_empty()).then_some(self.region.as_str())
     }
 
+    /// The owner picked "Hong Kong / Macau (Cantonese)" for this SIM.
+    pub fn speaks_cantonese(&self) -> bool {
+        self.speak == SPEAK_CANTONESE
+    }
+
     /// Every language it names: the main one (when set), then the second ones.
     pub fn codes(&self) -> impl Iterator<Item = &str> {
         self.lang().into_iter().chain(self.more.iter().map(|m| m.lang.as_str()))
@@ -921,6 +956,7 @@ impl SimLang {
                             .collect()
                     })
                     .unwrap_or_default(),
+                speak: text(o, "speak"),
             },
             _ => Self::default(),
         }
@@ -941,7 +977,12 @@ impl SimLang {
                 break;
             }
         }
-        let s = Self { lang: sanitize_notify_language(&self.lang), region: sanitize_sim_region(&self.region), more };
+        let lang = sanitize_notify_language(&self.lang);
+        // Cantonese goes with Traditional Chinese (the only menu that offers
+        // it), in Hong Kong or Macau.
+        let speak = if lang == "zh-TW" { sanitize_speak(&self.speak) } else { String::new() };
+        let region = if speak.is_empty() { sanitize_sim_region(&self.region) } else { cantonese_region(&self.region.trim().to_ascii_lowercase()) };
+        let s = Self { lang, region, more, speak };
         (!s.lang.is_empty() || !s.region.is_empty() || !s.more.is_empty()).then_some(s)
     }
 }
@@ -949,7 +990,7 @@ impl SimLang {
 impl Serialize for SimLang {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        if self.region.is_empty() && self.more.is_empty() {
+        if self.region.is_empty() && self.more.is_empty() && self.speak.is_empty() {
             return s.serialize_str(&self.lang);
         }
         let mut m = s.serialize_map(None)?;
@@ -959,6 +1000,9 @@ impl Serialize for SimLang {
         }
         if !self.more.is_empty() {
             m.serialize_entry("more", &self.more)?;
+        }
+        if !self.speak.is_empty() {
+            m.serialize_entry("speak", &self.speak)?;
         }
         m.end()
     }
@@ -1560,6 +1604,7 @@ impl RuntimeSettings {
             reply_in_caller_language: env_bool("REPLY_IN_CALLER_LANGUAGE", default_reply_in_caller_language()),
             country_code: digits_only(&env_or("COUNTRY_CODE", "")),
             home_country: sanitize_home_country(&env_or("HOME_COUNTRY", "")),
+            home_speak: String::new(),
             talk_style_level: clamp_talk_style(env_parse("TALK_STYLE_LEVEL", u64::from(TALK_STYLE_DEFAULT))),
             about_callers: String::new(),
             about_work: String::new(),
@@ -1782,6 +1827,15 @@ impl RuntimeSettings {
             name_fixes: crate::locale::parse_name_fixes(&self.name_corrections),
             home_country: Some(self.home_country.clone()).filter(|c| !c.is_empty()),
             talk_style: self.uses_builtin_prompt().then_some(self.talk_style_level.clamp(1, 5)),
+        }
+    }
+
+    /// What else than a SIM's own row makes a call speak Cantonese: the voice
+    /// and the region of the setting `language` ([crate::gemini_live::cantonese_chosen]).
+    pub fn cantonese_choice(&self) -> crate::gemini_live::Cantonese {
+        crate::gemini_live::Cantonese {
+            voice: self.gemini_voice_name.trim().to_string(),
+            home: self.home_speak == SPEAK_CANTONESE,
         }
     }
 
@@ -2054,6 +2108,7 @@ impl RuntimeSettings {
             about_message_asks,
             dismissed_pack_prompts,
             home_country,
+            home_speak,
             summary_api_base,
             summary_model,
             summary_provider,
@@ -2086,6 +2141,25 @@ impl RuntimeSettings {
                     warn!("settings: {name} is not a model name; it is left out");
                     unsaved
                 });
+            }
+        }
+        // 3.8 no longer offered: a 3.8 model from the environment (a saved one
+        // is moved by migrate_live_models) runs on the default model.
+        if live38_dropped() {
+            static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let live = is_legacy_live(&self.gemini_live_model);
+            let stall = is_legacy_live(&self.gemini_stall_model);
+            if live {
+                self.gemini_live_model = crate::gemini_live::LIVE4_MODEL.to_string();
+            }
+            if stall {
+                self.gemini_stall_model.clear();
+            }
+            if (live || stall) && !TOLD.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                warn!(
+                    "settings: gemini-3.8-live is no longer offered; the 3.8 model of the environment runs on {}",
+                    crate::gemini_live::LIVE4_MODEL
+                );
             }
         }
         macro_rules! set_copy {
@@ -2170,6 +2244,9 @@ impl RuntimeSettings {
         self.standalone_whitelist_action = sanitize_standalone_whitelist_action(&self.standalone_whitelist_action);
         self.country_code = digits_only(&self.country_code);
         self.home_country = sanitize_home_country(&self.home_country);
+        // Cantonese as the language's region: Traditional Chinese, Hong Kong or Macau.
+        let yue_home = matches!(self.home_country.as_str(), "hk" | "mo") && self.language.trim().eq_ignore_ascii_case("zh-TW");
+        self.home_speak = if yue_home { sanitize_speak(&self.home_speak) } else { String::new() };
         self.talk_style_level = clamp_talk_style(u64::from(self.talk_style_level));
         self.public_url = sanitize_public_url(&self.public_url);
         self.mdns_name = crate::mdns::parse_name_setting(&self.mdns_name);
@@ -2622,6 +2699,8 @@ struct Overrides {
     #[serde(skip_serializing_if = "Option::is_none")]
     home_country: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    home_speak: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     talk_style_level: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     about_callers: Option<String>,
@@ -2754,10 +2833,18 @@ pub fn bad_model_field(patch: &Value) -> Option<&'static str> {
 }
 
 /// A Live model name of the days before `gemini-4-live` was the default:
-/// `gemini-3.8-live` or its thinking model (spaces, `models/` and case do not count).
+/// `gemini-3.8-live` or its thinking model (spaces, control characters,
+/// `models/` and case do not count).
 fn is_legacy_live(m: &str) -> bool {
     use crate::gemini_live::{live_family, LiveFamily};
-    !m.trim().is_empty() && matches!(live_family(m), LiveFamily::Live38 | LiveFamily::Live38Thinking)
+    let m = clean_model_name(m).unwrap_or_default();
+    !m.is_empty() && matches!(live_family(&m), LiveFamily::Live38 | LiveFamily::Live38Thinking)
+}
+
+/// `gemini-3.8-live` is no longer offered ([`crate::gemini_live::LIVE38_FALLBACK_ON`]):
+/// a 3.8 model is moved to the default even when it was set by hand.
+fn live38_dropped() -> bool {
+    !crate::gemini_live::LIVE38_FALLBACK_ON
 }
 
 /// `gemini_live_model` saved for the default model: nothing, unless the model
@@ -2777,18 +2864,21 @@ fn stall_model_default_slot(base_stall: &str) -> Option<String> {
 /// `gemini-3.8-live`, its thinking model or an empty name becomes the default
 /// model, and a saved stall model of those days the call's own model. Other
 /// model names and the thinking level stay; settings marked [`LIVE_MODEL_GEN`]
-/// (moved before, or set by hand since) are left alone. `base_live` /
-/// `base_stall`: the values with nothing saved. True when it changed something.
+/// (moved before, or set by hand since) are left alone, except a 3.8 model once
+/// 3.8 is no longer offered ([`live38_dropped`]). `base_live` / `base_stall`:
+/// the values with nothing saved. True when it changed something.
 fn migrate_live_models(ov: &mut Overrides, base_live: &str, base_stall: &str) -> bool {
-    if ov.live_model_gen.is_some_and(|g| g >= LIVE_MODEL_GEN) {
+    let marked = ov.live_model_gen.is_some_and(|g| g >= LIVE_MODEL_GEN);
+    if marked && !live38_dropped() {
         return false;
     }
+    let why = if marked { "(gemini-3.8-live is no longer offered)" } else { "once" };
     let mut changed = false;
     if let Some(m) = ov.gemini_live_model.clone() {
-        if m.trim().is_empty() || is_legacy_live(&m) {
+        if (!marked && m.trim().is_empty()) || is_legacy_live(&m) {
             ov.gemini_live_model = live_model_default_slot(base_live);
             info!(
-                "settings: Live model {} -> default ({}) once",
+                "settings: Live model {} -> default ({}) {why}",
                 if m.trim().is_empty() { "(empty)" } else { m.trim() },
                 crate::gemini_live::LIVE4_MODEL
             );
@@ -2798,19 +2888,21 @@ fn migrate_live_models(ov: &mut Overrides, base_live: &str, base_stall: &str) ->
     if let Some(m) = ov.gemini_stall_model.clone() {
         if is_legacy_live(&m) {
             ov.gemini_stall_model = stall_model_default_slot(base_stall);
-            info!("settings: stall model {} -> the call's model once", m.trim());
+            info!("settings: stall model {} -> the call's model {why}", m.trim());
             changed = true;
         }
     }
     if changed {
-        ov.live_model_gen = Some(LIVE_MODEL_GEN);
+        ov.live_model_gen = Some(ov.live_model_gen.map_or(LIVE_MODEL_GEN, |g| g.max(LIVE_MODEL_GEN)));
     }
     changed
 }
 
 /// A Live model set by hand (`patch`) is kept from then on (marked
 /// [`LIVE_MODEL_GEN`]); the default is saved as nothing (`base_live` /
-/// `base_stall` as in [`migrate_live_models`]).
+/// `base_stall` as in [`migrate_live_models`]). A 3.8 model asked for once 3.8
+/// is no longer offered ([`live38_dropped`]) is taken as the default: the
+/// change goes through, on `gemini-4-live`.
 fn mark_live_models_set(ov: &mut Overrides, patch: &Value, base_live: &str, base_stall: &str) {
     use crate::gemini_live::{live_family, LiveFamily};
     let live = patch.get("gemini_live_model").is_some_and(Value::is_string);
@@ -2819,6 +2911,20 @@ fn mark_live_models_set(ov: &mut Overrides, patch: &Value, base_live: &str, base
         return;
     }
     ov.live_model_gen = Some(ov.live_model_gen.map_or(LIVE_MODEL_GEN, |g| g.max(LIVE_MODEL_GEN)));
+    if live38_dropped() {
+        let asked = |m: &Option<String>| m.as_deref().and_then(clean_model_name).filter(|m| is_legacy_live(m));
+        if let Some(m) = asked(&ov.gemini_live_model).filter(|_| live) {
+            info!(
+                "settings: Live model {m} asked -> default ({}): gemini-3.8-live is no longer offered",
+                crate::gemini_live::LIVE4_MODEL
+            );
+            ov.gemini_live_model = live_model_default_slot(base_live);
+        }
+        if let Some(m) = asked(&ov.gemini_stall_model).filter(|_| stall) {
+            info!("settings: stall model {m} asked -> the call's model: gemini-3.8-live is no longer offered");
+            ov.gemini_stall_model = stall_model_default_slot(base_stall);
+        }
+    }
     if live
         && live_family(base_live) == LiveFamily::Live4
         && ov.gemini_live_model.as_deref().is_some_and(|m| live_family(m) == LiveFamily::Live4)
@@ -3786,6 +3892,9 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     }
     if let Some(v) = patch.get("home_country").and_then(|v| v.as_str()) {
         ov.home_country = Some(sanitize_home_country(v));
+    }
+    if let Some(v) = patch.get("home_speak").and_then(|v| v.as_str()) {
+        ov.home_speak = Some(sanitize_speak(v));
     }
     if let Some(v) = patch.get("talk_style_level").and_then(|v| v.as_u64()) {
         ov.talk_style_level = Some(clamp_talk_style(v));
@@ -5242,6 +5351,74 @@ mod tests {
     /// older versions read), as an object otherwise; both forms read from a
     /// settings file, a change from the console and a backup.
     #[test]
+    fn a_cantonese_region_is_kept_with_chinese_in_hong_kong_or_macau() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-sim-yue-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        // Settings of an older version: Hong Kong and Macau as they were stay Mandarin.
+        std::fs::write(
+            dir.join("config").join("settings.json"),
+            r#"{"sim_languages": {"hk": {"lang": "zh-TW", "region": "hk"}, "mo": "zh-TW"}, "home_country": "hk"}"#,
+        )
+        .unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        let rt = store.snapshot();
+        assert!(rt.sim_languages.values().all(|s| !s.speaks_cantonese()));
+        assert_eq!(rt.home_speak, "");
+        assert!(!rt.cantonese_choice().home);
+        let sent = json!({ "sim_languages": {
+            "hk": {"lang": "zh-TW", "region": "hk", "speak": "yue"},
+            "mo": {"lang": "zh-TW", "region": "mo", "speak": " YUE "},
+            "tw": {"lang": "zh-TW", "region": "tw", "speak": "yue"},
+            "cn": {"lang": "zh-CN", "speak": "yue"},
+            "jp": {"lang": "ja", "region": "jp", "speak": "yue"},
+            "us": {"lang": "en", "speak": "cmn"},
+            "my": {"lang": "", "region": "my", "speak": "yue"}
+        }, "language": "zh-TW", "home_country": "mo", "home_speak": "yue" });
+        let rt = store.apply_patch(&sent).unwrap();
+        let get = |k: &str| rt.sim_languages.get(k).cloned().unwrap_or_default();
+        for (k, region) in [("hk", "hk"), ("mo", "mo"), ("tw", "hk")] {
+            assert!(get(k).speaks_cantonese(), "{k}");
+            assert_eq!(get(k).region, region, "{k}");
+        }
+        // Only with Traditional Chinese (the only menu that offers it): Simplified
+        // Chinese and another language keep their row without it.
+        assert_eq!(get("cn"), SimLang::main("zh-CN"));
+        assert_eq!(get("jp"), SimLang { lang: "ja".into(), region: "jp".into(), ..Default::default() });
+        assert_eq!(get("us"), SimLang::main("en"));
+        assert_eq!(get("my"), SimLang { region: "my".into(), ..Default::default() });
+        assert_eq!((rt.home_country.as_str(), rt.home_speak.as_str()), ("mo", "yue"));
+        assert!(rt.cantonese_choice().home);
+        let shown = store.masked_json();
+        assert_eq!(shown["sim_languages"]["hk"], json!({"lang": "zh-TW", "region": "hk", "speak": "yue"}));
+        assert_eq!(shown["sim_languages"]["us"], json!("en"));
+        assert_eq!(shown["home_speak"], json!("yue"));
+        // Kept over a restart; an older version reading it sees Hong Kong in Chinese.
+        let back = SettingsStore::load(base.clone()).snapshot();
+        assert_eq!(back.sim_languages, rt.sim_languages);
+        assert_eq!(back.home_speak, "yue");
+        let old = SimLang::from_value(&json!({"lang": "zh-TW", "region": "hk", "speak": "yue"}));
+        assert_eq!((old.lang.as_str(), old.region.as_str()), ("zh-TW", "hk"));
+        // Another language or region for the setting language: no Cantonese; an
+        // unknown value neither.
+        for lang in ["zh-CN", "en", "ja"] {
+            let rt = store.apply_patch(&json!({ "language": lang })).unwrap();
+            assert_eq!(rt.home_speak, "", "{lang}");
+            assert!(!rt.cantonese_choice().home, "{lang}");
+            store.apply_patch(&json!({ "language": "zh-TW", "home_speak": "yue" })).unwrap();
+        }
+        let rt = store.apply_patch(&json!({ "home_country": "tw" })).unwrap();
+        assert_eq!(rt.home_speak, "");
+        let rt = store.apply_patch(&json!({ "home_country": "hk", "home_speak": "zh" })).unwrap();
+        assert_eq!(rt.home_speak, "");
+        let rt = store.apply_patch(&json!({ "sim_languages": {"hk": {"lang": "zh-TW", "region": "hk"}} })).unwrap();
+        assert!(!rt.sim_languages["hk"].speaks_cantonese());
+        assert_eq!(store.masked_json()["sim_languages"]["hk"], json!({"lang": "zh-TW", "region": "hk"}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn sim_languages_keep_a_main_and_two_second_languages_with_regions() {
         let dir = std::env::temp_dir().join(format!("bageo-call-sim-more-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
@@ -5269,7 +5446,7 @@ mod tests {
         let more = |pairs: &[(&str, &str)]| -> Vec<SimLangMore> {
             pairs.iter().map(|(l, r)| SimLangMore { lang: l.to_string(), region: r.to_string() }).collect()
         };
-        let sim = |lang: &str, region: &str, m: &[(&str, &str)]| SimLang { lang: lang.into(), region: region.into(), more: more(m) };
+        let sim = |lang: &str, region: &str, m: &[(&str, &str)]| SimLang { lang: lang.into(), region: region.into(), more: more(m), ..Default::default() };
         let want: std::collections::BTreeMap<String, SimLang> = [
             ("de", sim("", "", &[("th", "th"), ("vi", "")])),
             ("fr", SimLang::main("fr")),
@@ -6716,9 +6893,33 @@ mod live_model_migration_tests {
         json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_MODEL, "owner_name": "Wang"})
     }
 
+    /// What a 3.8 model set by hand runs on: itself while 3.8 is offered, else
+    /// the default model (calls) or the call's model (stalling).
+    fn by_hand(m: &'static str) -> &'static str {
+        if live38_dropped() {
+            LIVE4_MODEL
+        } else {
+            m
+        }
+    }
+
+    fn by_hand_stall(m: &'static str) -> &'static str {
+        if live38_dropped() {
+            ""
+        } else {
+            m
+        }
+    }
+
     #[test]
     fn only_the_two_38_names_are_legacy() {
-        for m in [LIVE38_MODEL, LIVE38_THINKING_MODEL, "models/gemini-3.8-live", " Gemini-3.8-Live-Extended-Thinking "] {
+        for m in [
+            LIVE38_MODEL,
+            LIVE38_THINKING_MODEL,
+            "models/gemini-3.8-live",
+            " Gemini-3.8-Live-Extended-Thinking ",
+            "gemini-3.8-\u{1b}live\n",
+        ] {
             assert!(is_legacy_live(m), "{m}");
         }
         for m in [LIVE4_MODEL, "models/gemini-4-live", CUSTOM, "gemini-3.8-live-x", "", "  "] {
@@ -6809,15 +7010,16 @@ mod live_model_migration_tests {
         let rt = store
             .apply_patch(&json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_MODEL}))
             .unwrap();
-        assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE38_MODEL, LIVE38_MODEL));
+        let want = (by_hand(LIVE38_MODEL), by_hand_stall(LIVE38_MODEL));
+        assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), want);
         drop(store);
         let store = d.load();
         let again = store.snapshot();
-        assert_eq!((again.gemini_live_model.as_str(), again.gemini_stall_model.as_str()), (LIVE38_MODEL, LIVE38_MODEL));
+        assert_eq!((again.gemini_live_model.as_str(), again.gemini_stall_model.as_str()), want);
         assert_eq!(d.saved()["live_model_gen"], json!(LIVE_MODEL_GEN));
         // Another setting saved later leaves the models as they are.
         store.apply_patch(&json!({"owner_name": "Lee"})).unwrap();
-        assert_eq!(d.load().snapshot().gemini_live_model, LIVE38_MODEL);
+        assert_eq!(d.load().snapshot().gemini_live_model, by_hand(LIVE38_MODEL));
         // Back to the default by hand: saved as nothing.
         let rt = store
             .apply_patch(&json!({"gemini_live_model": " gemini-4-live ", "gemini_stall_model": " "}))
@@ -6841,8 +7043,86 @@ mod live_model_migration_tests {
         store.apply_patch(&json!({"gemini_live_model": LIVE38_MODEL})).unwrap();
         drop(store);
         let rt = d.load().snapshot();
-        assert_eq!(rt.gemini_live_model, LIVE38_MODEL);
+        assert_eq!(rt.gemini_live_model, by_hand(LIVE38_MODEL));
         assert_eq!(rt.gemini_stall_model, "");
+    }
+
+    #[test]
+    fn once_38_is_no_longer_offered_a_38_kept_by_hand_moves_to_4_at_start() {
+        if !env_free() || !live38_dropped() {
+            return;
+        }
+        let d = Dir::new();
+        d.write(&json!({
+            "gemini_live_model": " models/gemini-3.8-live ",
+            "gemini_stall_model": LIVE38_THINKING_MODEL,
+            "gemini_thinking_level": "medium",
+            "live_model_gen": LIVE_MODEL_GEN,
+            "owner_name": "Wang"
+        }));
+        let rt = d.load().snapshot();
+        assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""));
+        assert_eq!(live_thinking_level(&rt.gemini_live_model, &rt.gemini_thinking_level), None);
+        let saved = d.saved();
+        assert!(saved.get("gemini_live_model").is_none() && saved.get("gemini_stall_model").is_none(), "{saved}");
+        assert_eq!(saved["live_model_gen"], json!(LIVE_MODEL_GEN));
+        assert_eq!((saved["owner_name"].as_str(), saved["gemini_thinking_level"].as_str()), (Some("Wang"), Some("medium")));
+        // Written once: the next start leaves the file as it is.
+        let before = d.text();
+        assert_eq!(d.load().snapshot().gemini_live_model, LIVE4_MODEL);
+        assert_eq!(d.text(), before);
+        // Another model chosen by hand is still kept.
+        d.write(&json!({"gemini_live_model": CUSTOM, "gemini_stall_model": CUSTOM, "live_model_gen": LIVE_MODEL_GEN}));
+        let before = d.text();
+        let rt = d.load().snapshot();
+        assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (CUSTOM, CUSTOM));
+        assert_eq!(d.text(), before);
+    }
+
+    #[test]
+    fn once_38_is_no_longer_offered_a_38_sent_to_the_settings_runs_on_4() {
+        if !env_free() || !live38_dropped() {
+            return;
+        }
+        let d = Dir::new();
+        let store = d.load();
+        // Taken, not refused: the rest of the change is saved with it.
+        let rt = store
+            .apply_patch(&json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_THINKING_MODEL, "owner_name": "Lee"}))
+            .unwrap();
+        assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""));
+        assert_eq!(rt.owner_name, "Lee");
+        let saved = d.saved();
+        assert!(saved.get("gemini_live_model").is_none() && saved.get("gemini_stall_model").is_none(), "{saved}");
+        assert_eq!(saved["owner_name"], "Lee");
+        for m in [LIVE38_THINKING_MODEL, "models/Gemini-3.8-Live", " gemini-3.8-live "] {
+            let rt = store.apply_patch(&json!({ "gemini_live_model": m })).unwrap();
+            assert_eq!(rt.gemini_live_model, LIVE4_MODEL, "{m}");
+            assert!(d.saved().get("gemini_live_model").is_none(), "{m}");
+        }
+        // After a restart too.
+        drop(store);
+        assert_eq!(d.load().snapshot().gemini_live_model, LIVE4_MODEL);
+        // A name only close to 3.8 is another model, kept as it is.
+        let rt = d.load().apply_patch(&json!({"gemini_live_model": "gemini-3.8-live-x"})).unwrap();
+        assert_eq!(rt.gemini_live_model, "gemini-3.8-live-x");
+    }
+
+    #[test]
+    fn once_38_is_no_longer_offered_a_38_from_the_environment_runs_on_4() {
+        if !live38_dropped() {
+            return;
+        }
+        let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+        rt.gemini_live_model = LIVE38_MODEL.to_string();
+        rt.gemini_stall_model = LIVE38_THINKING_MODEL.to_string();
+        rt.apply(&Overrides::default());
+        assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""));
+        let mut other = RuntimeSettings::from_base(&Settings::from_env());
+        other.gemini_live_model = CUSTOM.to_string();
+        other.gemini_stall_model = CUSTOM.to_string();
+        other.apply(&Overrides::default());
+        assert_eq!((other.gemini_live_model.as_str(), other.gemini_stall_model.as_str()), (CUSTOM, CUSTOM));
     }
 
     #[test]
@@ -6894,17 +7174,17 @@ mod live_model_migration_tests {
         let saved = d.saved();
         assert!(saved.get("gemini_live_model").is_none() && saved.get("gemini_stall_model").is_none(), "{saved}");
         assert_eq!(saved["live_model_gen"], json!(LIVE_MODEL_GEN));
-        // A backup of a 3.8 chosen by hand keeps it.
+        // A backup of a 3.8 chosen by hand keeps it while 3.8 is offered.
         let chosen = json!({"gemini_live_model": LIVE38_MODEL, "live_model_gen": LIVE_MODEL_GEN}).to_string();
         let rt = store.replace_from_backup(&chosen, true, false, false).unwrap();
-        assert_eq!(rt.gemini_live_model, LIVE38_MODEL);
+        assert_eq!(rt.gemini_live_model, by_hand(LIVE38_MODEL));
         // Putting back the copy taken before a restore reads it the same way.
         let rt = store.replace_from_text(&old).unwrap();
         assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""));
         // Restoring only the keys leaves the models here alone.
-        store.apply_patch(&json!({"gemini_live_model": LIVE38_MODEL})).unwrap();
+        store.apply_patch(&json!({"gemini_live_model": CUSTOM})).unwrap();
         let rt = store.replace_from_backup(&old, false, true, false).unwrap();
-        assert_eq!(rt.gemini_live_model, LIVE38_MODEL);
+        assert_eq!(rt.gemini_live_model, CUSTOM);
     }
 
     #[test]
@@ -6923,12 +7203,13 @@ mod live_model_migration_tests {
         let mut empty = read_overrides(r#"{"gemini_live_model": ""}"#).unwrap().0;
         assert!(migrate_live_models(&mut empty, LIVE38_MODEL, ""));
         assert_eq!(empty.gemini_live_model.as_deref(), Some(LIVE4_MODEL));
-        // Marked: never moved again.
+        // Marked: never moved again while 3.8 is offered.
         let mut marked = read_overrides(&json!({"gemini_live_model": LIVE38_MODEL, "live_model_gen": LIVE_MODEL_GEN}).to_string())
             .unwrap()
             .0;
-        assert!(!migrate_live_models(&mut marked, LIVE4_MODEL, ""));
-        assert_eq!(marked.gemini_live_model.as_deref(), Some(LIVE38_MODEL));
+        assert_eq!(migrate_live_models(&mut marked, LIVE4_MODEL, ""), live38_dropped());
+        let want = if live38_dropped() { None } else { Some(LIVE38_MODEL) };
+        assert_eq!(marked.gemini_live_model.as_deref(), want);
         // The default set by hand while the environment names 3.8 is kept, not cleared.
         let patch = json!({"gemini_live_model": LIVE4_MODEL, "gemini_stall_model": ""});
         let mut set = Overrides::default();
@@ -6940,13 +7221,15 @@ mod live_model_migration_tests {
     }
 
     #[test]
-    fn a_later_versions_mark_is_never_moved_or_lowered() {
+    fn a_later_versions_mark_is_never_lowered() {
         let mut newer = read_overrides(&json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_MODEL, "live_model_gen": 5}).to_string())
             .unwrap()
             .0;
-        assert!(!migrate_live_models(&mut newer, LIVE4_MODEL, ""));
-        assert_eq!(newer.gemini_live_model.as_deref(), Some(LIVE38_MODEL));
-        assert_eq!(newer.gemini_stall_model.as_deref(), Some(LIVE38_MODEL));
+        // Moved only when 3.8 is no longer offered; the mark stays as it was.
+        assert_eq!(migrate_live_models(&mut newer, LIVE4_MODEL, ""), live38_dropped());
+        let want = if live38_dropped() { None } else { Some(LIVE38_MODEL) };
+        assert_eq!(newer.gemini_live_model.as_deref(), want);
+        assert_eq!(newer.gemini_stall_model.as_deref(), want);
         assert_eq!(newer.live_model_gen, Some(5));
         let patch = json!({"gemini_stall_model": ""});
         patch_overrides(&mut newer, &patch);
@@ -7025,8 +7308,10 @@ mod live_model_migration_tests {
         assert_eq!(d.text(), before, "nothing of a refused change is saved");
         assert_eq!(store.snapshot().owner_name, "Lee");
         // Control characters are dropped from a name that is kept.
+        let rt = store.apply_patch(&json!({"gemini_live_model": "gemini-\u{1b}2.5-flash\n"})).unwrap();
+        assert_eq!(rt.gemini_live_model, "gemini-2.5-flash");
         let rt = store.apply_patch(&json!({"gemini_live_model": "gemini-3.8-\u{1b}live\n"})).unwrap();
-        assert_eq!(rt.gemini_live_model, LIVE38_MODEL);
+        assert_eq!(rt.gemini_live_model, by_hand(LIVE38_MODEL));
         // One written into the file by hand is left out: the default is used.
         let f = Dir::new();
         f.write(&json!({"gemini_live_model": "../../x", "gemini_stall_model": "a/..", "live_model_gen": LIVE_MODEL_GEN}));

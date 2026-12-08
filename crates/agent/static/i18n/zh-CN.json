@@ -1541,6 +1541,7 @@
     "ph_sms_r_no_root": "电脑拿不到这部手机的 root 权限，解锁后才从收件箱转。",
     "ph_sms_r_inbox": "读不到手机的收件箱，短信不会转。",
     "ph_sms_r_receive_off": "「接收短信」已关闭。",
-    "ph_sms_r_stale": "电脑上的短信转发程序没有在运行。"
+    "ph_sms_r_stale": "电脑上的短信转发程序没有在运行。",
+    "sl_region_yue": "香港／澳门（粤语）"
   }
 }

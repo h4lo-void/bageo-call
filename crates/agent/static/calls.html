@@ -633,21 +633,10 @@ dialog .terms li+li{margin-top:8px}
 .er-hist p{margin-top:4px;white-space:pre-wrap;color:var(--muted)}
 .er-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .er-acts .er-del{margin-inline-start:auto}
-.ct-item{display:flex;gap:8px;align-items:center}
-.ct-item>.ct-row{flex:1 1 auto;min-width:0}
-.ct-call{flex:0 0 auto}
-/* Every contact card the same width, with or without an "Ask AI to call" button beside it */
-#ctList{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px}
-#ctList>*{grid-column:1/-1}
-#ctList>.ct-row{grid-column:1}
-#ctList>.ct-item{display:contents}
-#ctList>.ct-item>.ct-row{grid-column:1;min-width:0}
-#ctList>.ct-item>.ct-call{grid-column:2;align-self:center}
 @media (max-width:720px){
   .er-head{grid-template-columns:minmax(0,1fr);gap:6px}
   .er-side{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 10px}
   .er-lines{max-height:260px}
-  .ct-call{padding:5px 10px}
 }
 
 /* ---------- responsive ---------- */
@@ -719,7 +708,6 @@ dialog form{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflo
   .filters select{flex:1 1 auto;min-height:44px}
   .snav a{min-height:40px}
   .ct-row .who{white-space:normal;overflow-wrap:anywhere}
-  .ct-call{min-height:40px}
   .btn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .btn-grid>.btn{width:100%;min-width:0;white-space:normal}
   .btn-grid>:nth-last-child(1 of :not([hidden])):nth-child(odd of :not([hidden])){grid-column:1/-1}
@@ -1248,6 +1236,7 @@ html[data-embed="android"] .brand .word{display:none}
               <div class="help" id="langPartial" data-i18n="lang_partial" hidden></div></div>
             <div class="field" id="homeCountryField"><label for="hcBoxIn" data-i18n="f_home_country"></label>
               <input type="hidden" id="f-home_country" data-k="home_country" data-t="text" />
+              <input type="hidden" id="f-home_speak" data-k="home_speak" data-t="text" />
               <div class="cb" id="hcBox"></div>
               <div class="help" data-i18n="f_home_country_h"></div></div>
           </div>
@@ -1855,7 +1844,7 @@ html[data-embed="android"] .brand .word{display:none}
         </div></div>
       </form>
     </div>
-    <datalist id="modelList"><option value="gemini-4-live"></option><option value="gemini-3.8-live"></option><option value="gemini-3.8-live-extended-thinking"></option></datalist>
+    <datalist id="modelList"><option value="gemini-4-live"></option></datalist>
     <div class="savebar" id="saveBar" role="region" data-i18n-aria="save_region">
       <span class="grow" id="saveBarText"></span>
       <button type="button" class="btn sm plain" id="btnDiscard" data-i18n="discard"></button>
@@ -4314,11 +4303,7 @@ function contactRow(c) {
       h("div", { class: "nums", text: (c.phones || []).join(" · ") }),
       c.note ? h("div", { class: "gist", text: c.note }) : null),
     h("span", { class: "tag src", text: tCode("ct_src_", c.source || "manual") }));
-  // "Ask AI to call": this contact under "Who to call" on the Errands view.
-  const phones = (c.phones || []).filter(Boolean);
-  if (!phones.length || c.kind === "blacklist") return row;
-  return h("div", { class: "ct-item" }, row,
-    h("button", { type: "button", class: "btn sm ct-call", title: t("er_ct_call"), "aria-label": t("er_ct_call") + " · " + c.name, onclick: () => errandFromContact(c), text: t("er_ct_call") }));
+  return row;
 }
 function renderContacts() {
   const box = clear($("ctList"));
@@ -4867,7 +4852,10 @@ function voiceMenu(sel, saved, withSame) {
   const cc = homeCountryNow();
   const countries = rv.countries || {};
   // An older Bageo sends no lists: every voice, as before.
-  const here = (cc && countries[cc]) || rv.general || legacy.map((v) => v.name);
+  let here = (cc && countries[cc]) || rv.general || legacy.map((v) => v.name);
+  // "Hong Kong / Macau (Cantonese)" picked somewhere: the Cantonese voices too.
+  const yueGroup = slYueChosen() && (rv.groups || []).find((g) => g.dialect && g.tag === "yue");
+  if (yueGroup) here = [...new Set([...here, ...(yueGroup.voices || [])])];
   if (withSame) sel.append(h("option", { value: "", text: t("rv_same") }));
   else if (!saved) sel.append(h("option", { value: "", text: "–" }));
   // A voice picked before that the region's list does not have stays on top.
@@ -4972,9 +4960,25 @@ function countryName(cc) {
 // with their regions. Saved as {country: "lang"} when there is nothing more (what
 // older versions read), else {country: {lang, region, more: [{lang, region}]}}.
 const SIM_MORE_MAX = 2;
+// "Hong Kong / Macau (Cantonese)": a region of Traditional Chinese that speaks
+// Cantonese. Saved as the SIM's country (Macau stays Macau, else Hong Kong)
+// with speak "yue"; Hong Kong and Macau themselves are Mandarin.
+const SL_YUE = "yue";
+const slYueLang = (l) => l === "zh-TW";
+const slRegionCode = (v, cc) => (v === SL_YUE ? (String(cc || "").toLowerCase() === "mo" ? "mo" : "hk") : v);
+const slYueOption = () => {
+  const name = t("sl_region_yue");
+  return { value: SL_YUE, label: `\u2068${name}\u2069`, searchLabel: `\u2068${name}\u2069`, rank: 9999, search: [name, "yue", "Cantonese", "粵語", "粤语", "廣東話", "Hong Kong", "Macau", "香港", "澳門"] };
+};
+// A SIM's row or the region of the language speaks Cantonese (SL_YUE).
+function slYueChosen() {
+  return ($("f-home_speak") && $("f-home_speak").value === "yue")
+    || Array.from(document.querySelectorAll("#simLangRows .sl-region")).some((el) => el.value === "yue");
+}
 function simPickRegion(langCode, simCountry, region) {
   const l = String(langCode || "").trim();
   if (!l) return "";
+  if (region === SL_YUE) return slYueLang(l) ? SL_YUE : simPickRegion(l, simCountry, "");
   const r = String(region || "").toLowerCase();
   const allowed = typeof countriesForLang === "function" ? countriesForLang(l) : [];
   if (r && (!allowed.length || allowed.includes(r))) return r;
@@ -4992,7 +4996,8 @@ const simLangNorm = (v) => Object.entries(v && typeof v === "object" && !Array.i
       return { lang: ml, region: simPickRegion(ml, cc, m && m.region) };
     })
     .filter((m) => m.lang);
-  return { country: cc, lang: mainLang, region: simPickRegion(mainLang, cc, o.region), more };
+  const yue = o.speak === SL_YUE && slYueLang(mainLang);
+  return { country: cc, lang: mainLang, region: yue ? SL_YUE : simPickRegion(mainLang, cc, o.region), more };
 });
 function simLangObj(rows) {
   const out = {};
@@ -5002,11 +5007,13 @@ function simLangObj(rows) {
       const mr = simPickRegion(m.lang, e.country, m.region);
       return mr ? { lang: m.lang, region: mr } : { lang: m.lang };
     });
-    const region = simPickRegion(e.lang, e.country, e.region);
+    const picked = simPickRegion(e.lang, e.country, e.region);
+    const yue = picked === SL_YUE;
+    const region = slRegionCode(picked, e.country);
     if (!e.lang && !more.length) continue;
-    const keepReg = region && region !== e.country ? region : "";
+    const keepReg = region && (yue || region !== e.country) ? region : "";
     out[e.country] = !keepReg && !more.length ? e.lang
-      : Object.assign({ lang: e.lang || "" }, keepReg ? { region: keepReg } : {}, more.length ? { more } : {});
+      : Object.assign({ lang: e.lang || "" }, keepReg ? { region: keepReg } : {}, more.length ? { more } : {}, yue ? { speak: SL_YUE } : {});
   }
   return Object.fromEntries(Object.keys(out).sort().map((k) => [k, out[k]]));
 }
@@ -5039,7 +5046,9 @@ function simRegionOptions(callLang, cur, simCountry) {
   const allowed = countriesForLang(l);
   const list = allowed.length ? allowed.slice() : (Array.isArray(S && S.countries) ? S.countries.slice() : []);
   if (!allowed.length && cur && !list.includes(cur)) list.push(cur);
-  return simCountryOptionRows(list, simCountry ? [simCountry] : []).sort((a, b) => a.rank - b.rank);
+  const rows = simCountryOptionRows(list, simCountry ? [simCountry] : []).sort((a, b) => a.rank - b.rank);
+  // Traditional Chinese: "Hong Kong / Macau (Cantonese)" last.
+  return slYueLang(l) ? [...rows, slYueOption()] : rows;
 }
 const simCombos = [];
 function simComboSync(c) {
@@ -5093,7 +5102,7 @@ function simSyncRowPacks(row) {
   const box = row && row.querySelector(".sl-pack");
   if (!box || typeof missingPackFor !== "function") return;
   const cc = (row.querySelector(".sl-cc") && row.querySelector(".sl-cc").value) || "";
-  const pairs = [[simLangPicked(row.querySelector(".sl-main")), (row.querySelector(".sl-region") && row.querySelector(".sl-region").value) || cc]];
+  const pairs = [[simLangPicked(row.querySelector(".sl-main")), slRegionCode((row.querySelector(".sl-region") && row.querySelector(".sl-region").value) || cc, cc)]];
   const ml = row.querySelectorAll(".sl-more-lang"), mr = row.querySelectorAll(".sl-more-region");
   ml.forEach((s, i) => pairs.push([simLangPicked(s), (mr[i] && mr[i].value) || cc]));
   const seen = new Set();
@@ -5197,13 +5206,16 @@ function simLangRow(e) {
     rgCombo.want = l ? simPickRegion(l, cc.value, rg.value) : "";
     simComboSync(rgCombo);
     simSyncRowPacks(row);
-    if (l && typeof offerPackOnPick === "function") offerPackOnPick(l, rg.value || cc.value);
+    if (l && typeof offerPackOnPick === "function") offerPackOnPick(l, slRegionCode(rg.value, cc.value) || cc.value);
+    buildVoiceMenus();
     updateDirty();
   });
   rg.addEventListener("change", () => {
     const l = simLangPicked(lg);
     simSyncRowPacks(row);
-    if (l && typeof offerPackOnPick === "function") offerPackOnPick(l, rg.value || cc.value);
+    if (l && typeof offerPackOnPick === "function") offerPackOnPick(l, slRegionCode(rg.value, cc.value) || cc.value);
+    // Cantonese voices join the voice menu.
+    buildVoiceMenus();
     updateDirty();
   });
   cc.addEventListener("change", () => {
@@ -5228,6 +5240,7 @@ function renderSimLangRows(list) {
   }
   if (!rows.length) box.append(h("p", { class: "muted sl-empty", text: t("sl_empty") }));
   for (const e of rows) box.append(simLangRow(e));
+  buildVoiceMenus();
 }
 const simLangPicked = (sel) => (sel && sel.value !== "__more__" ? sel.value : "");
 const simLangRowsNow = () => Array.from(document.querySelectorAll("#simLangRows .slrow")).map((r) => {
@@ -5259,6 +5272,8 @@ $("simLangRows").addEventListener("click", (e) => {
   if (!del) return;
   del.closest(".slrow").remove();
   if (!$("simLangRows").querySelector(".slrow")) renderSimLangRows([]);
+  // A Cantonese row gone: its voices leave the voice menu.
+  buildVoiceMenus();
   updateDirty();
 });
 
@@ -6590,7 +6605,7 @@ function vpName(p, inLang) {
 // Regions this console is used in: the home country, the phones' SIMs, the browser's languages.
 function vpRegions() {
   const out = [];
-  const simRegs = Array.from(document.querySelectorAll("#simLangRows .sl-region, #simLangRows .sl-more-region")).map((el) => el.value).filter(Boolean);
+  const simRegs = Array.from(document.querySelectorAll("#simLangRows .sl-region, #simLangRows .sl-more-region")).map((el) => slRegionCode(el.value, "")).filter(Boolean);
   for (const c of [$("f-home_country").value, ...simRegs, ...connectedCountries(), ...browserCountries()]) {
     const r = regionOfCountry(String(c || "").toLowerCase());
     if (r && !out.includes(r.code)) out.push(r.code);
@@ -6684,7 +6699,7 @@ function vpOffer() {
     vpFirstOffer = pickedMain;
     return vpFirstOffer;
   }
-  const simPairs = simLangRowsNow().flatMap((e) => [[e.lang, e.region || e.country], ...e.more.map((m) => [m.lang, m.region || e.country])]).filter(([l]) => l);
+  const simPairs = simLangRowsNow().flatMap((e) => [[e.lang, slRegionCode(e.region, e.country) || e.country], ...e.more.map((m) => [m.lang, m.region || e.country])]).filter(([l]) => l);
   for (const [sl, sr] of simPairs) {
     const sp = missingPackFor(sl, sr);
     if (sp && !dismissed.includes(sp.id)) {
@@ -7202,7 +7217,10 @@ let hcCombo = null;
 function renderHomeCountry() {
   if (!hcCombo) {
     hcCombo = makeCombo($("hcBox"), { onPick: (v) => {
-      $("f-home_country").value = v;
+      // "Hong Kong / Macau (Cantonese)": the place stays Macau when it was, else Hong Kong.
+      const yue = v === SL_YUE;
+      $("f-home_country").value = yue ? slRegionCode(v, $("f-home_country").value) : v;
+      $("f-home_speak").value = yue ? SL_YUE : "";
       updateDirty();
       renderAboutHints();
       tsRender(true);
@@ -7230,8 +7248,11 @@ function renderHomeCountry() {
       search: [here, own, en, intlEn, cc, DIAL[cc] ? "+" + DIAL[cc] : "",
         ...(r && r.name ? [r.name.en, r.name.zh, r.name.native] : []), ...(COUNTRY_ALIASES[cc] || "").split("|")] };
   }).sort((a, b) => a.rank - b.rank);
-  hcCombo.setOptions([{ value: "", label: t("hc_auto"), search: [] }, ...rows]);
-  hcCombo.setValue(cur);
+  // Traditional Chinese: "Hong Kong / Macau (Cantonese)" last.
+  const yueOn = slYueLang(curCallLang());
+  if (!yueOn) $("f-home_speak").value = "";
+  hcCombo.setOptions([{ value: "", label: t("hc_auto"), search: [] }, ...rows, ...(yueOn ? [slYueOption()] : [])]);
+  hcCombo.setValue($("f-home_speak").value === SL_YUE ? SL_YUE : cur);
   // The voice menus follow the language and the region.
   buildVoiceMenus();
 }
@@ -9215,15 +9236,6 @@ function erChoose(c, number) {
   erHideSugg();
   erRenderPick();
   erFormErr("");
-}
-// Contacts → "Ask AI to call": this contact here, the cursor in "What to take care of".
-function errandFromContact(c) {
-  const phones = (c.phones || []).filter(Boolean);
-  if (!phones.length) return;
-  erChoose(c, phones[0]);
-  history.pushState(null, "", location.pathname + location.search + "#errands");
-  route();
-  $("erTask").focus();
 }
 $("erTo").addEventListener("input", () => {
   if (erPick) { erPick = null; erRenderPick(); }
