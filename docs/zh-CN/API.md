@@ -752,9 +752,9 @@ Content-Type: application/json
 
 | 方法与路径 | 内容 |
 |---|---|
-| `GET /calls/api/packs/update` | 当前使用的数据：`{version, date, builtin, regions, locales: {version, date, builtin, languages}, prompts: {version, date, builtin, texts}, voice_list_kept, running, last_check}`。`prompts.texts` 是当前跟内置不同的提示词段数。`last_check` 另有 `pack_result`、`locales_result`、`prompts_result` 和 `prompts_version`。 |
+| `GET /calls/api/packs/update` | 当前使用的数据：`{version, date, builtin, regions, locales: {version, date, builtin, languages}, prompts: {version, date, builtin, texts}, extras_index_kept, running, last_check}`。`prompts.texts` 是当前跟内置不同的提示词段数。`last_check` 另有 `pack_result`、`locales_result`、`prompts_result` 和 `prompts_version`。 |
 | `POST /calls/api/packs/update` | Body `{}`。马上检查有没有新版，有就安装：字段同 `GET`，另加 `result`（任一个文件更新了就是 `updated`）。 |
-| `POST /calls/api/packs/restore` | Body `{}`。删掉下载的数据、翻译和提示词，以及下载的语音列表（`voice_list_kept`）和扩展包列表（`extras_index_kept`），改回 Bageo 内置的版本：字段同上，`result` 是 `restored`（正在检查时是 `busy`；有文件删不掉时是 `io`，删不掉的那个继续使用）。 |
+| `POST /calls/api/packs/restore` | Body `{}`。删掉下载的数据、翻译和提示词，以及下载的扩展包列表（`extras_index_kept`），改回 Bageo 内置的版本：字段同上，`result` 是 `restored`（正在检查时是 `busy`；有文件删不掉时是 `io`，删不掉的那个继续使用）。 |
 | `GET /calls/api/packs/regions` | 当前使用的当地数据里的地区列表，给控制台的国家菜单用（不含机密，也不联网）：`{version, regions: [{code, countries, name: {en, native, zh}, lang, other_langs, status, delivery: {en, zh}}], bubbles}`。 |
 | `POST /calls/api/packs/bageo-check` | Body `{}`。问 GitHub 最新的 Bageo 是哪一版，什么都不安装：`{ok, result, current, latest, url}`；`result` 是 `update_available`、`up_to_date` 或 `offline`（这时没有 `latest`）。`url` 是下载页。就是控制台“Bageo”下面的“检查 Bageo 新版”。 |
 | `GET /calls/api/extras` | 全部 63 种扩展语言与各自是否已下载：`{ok, version, running, langs}`。 |
