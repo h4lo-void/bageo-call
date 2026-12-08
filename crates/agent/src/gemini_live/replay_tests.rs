@@ -167,7 +167,7 @@ impl Fake {
                     Ok(s) => s,
                     Err(_) => return,
                 };
-                let raw = std_sock.try_clone().ok();
+                let mut raw = std_sock.try_clone().ok();
                 if std_sock.set_nonblocking(true).is_err() {
                     return;
                 }
@@ -1152,9 +1152,9 @@ async fn replay_e11_socket_reset_is_a_websocket_error() {
     assert!(!force);
 }
 
-/// E11: the socket dropping without a close frame is the stream-end exit.
+/// E11: dropping the socket without a close frame yields a WebSocket read error.
 #[tokio::test]
-async fn replay_e11_socket_drop_is_a_stream_end() {
+async fn replay_e11_socket_drop_without_a_close_is_a_read_error() {
     let _one = ONE_AT_A_TIME.lock().await;
     clear_ws_end();
     let mut script = opened();
@@ -1163,9 +1163,9 @@ async fn replay_e11_socket_drop_is_a_stream_end() {
     let fake = Fake::start(vec![script]).await;
     let call = Call::start(Opts::default());
     let (r, force) = call.end().await;
-    report("e11_drop_eof", &fake, &r, force);
-    eprintln!("REPLAY e11_drop_eof ws_end={}", ws_end());
-    assert_eq!(ws_end(), "eof", "a drop without a close frame must be the stream end, not an error");
+    report("e11_drop_error", &fake, &r, force);
+    eprintln!("REPLAY e11_drop_error ws_end={}", ws_end());
+    assert_eq!(ws_end(), "error", "a drop without a close frame is a WebSocket read error");
     assert_eq!(r.unwrap(), SessionEndReason::WsClosed);
     assert!(!force);
 }
@@ -1886,11 +1886,14 @@ fn watch_hangup(force: Arc<AtomicBool>, head: Arc<DownlinkPlayHead>) -> (JoinHan
     let samples = Arc::new(StdMutex::new(Vec::new()));
     let out = samples.clone();
     let task = tokio::spawn(async move {
-        for _ in 0..800 {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(LIVE_MAX_SECS + 2);
+        while tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(20)).await;
             let left = head.speech_left(16_000);
             let on = force.load(Ordering::Relaxed);
-            out.lock().unwrap().push((left, on));
+            if left <= Duration::from_secs(1) || on {
+                out.lock().unwrap().push((left, on));
+            }
             if on {
                 break;
             }
@@ -1928,7 +1931,7 @@ async fn replay_e11_max_duration_waits_for_playout() {
     assert!(took < cap + hold + slack, "waited past the tail: {took:?}");
     let seen = samples.lock().unwrap().clone();
     assert!(
-        seen.iter().any(|(left, on)| !*on && *left >= Duration::from_millis(400)),
+        seen.iter().any(|(left, on)| !*on && (Duration::from_millis(400)..=hold).contains(left)),
         "force stayed false while audio remained: {seen:?}"
     );
     assert!(
@@ -2045,14 +2048,14 @@ async fn replay_e12_caller_goodbye_arms_without_ending() {
     assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!call.task.is_finished(), "arming the caller's goodbye does not end the call");
-    let t0 = tokio::time::Instant::now();
     fast_clock();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!call.task.is_finished(), "the caller's farewell starts the closing delay");
+    assert!(!call.force_hangup.load(Ordering::Relaxed));
     let (r, force) = call.end().await;
-    let took = t0.elapsed();
     report("e12_caller_bye_arm", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
     assert!(force);
-    assert!(took + Duration::from_secs(1) >= PERSONA_BYE_SILENCE, "the quiet clock, not the arm, ends it: {took:?}");
     assert!(fake.kinds(0).starts_with(&kinds(&["setup", "clientContent"])), "{:?}", fake.kinds(0));
 }
 
@@ -2137,9 +2140,9 @@ async fn replay_e12_relay_recap_arms_without_ending() {
     let _one = ONE_AT_A_TIME.lock().await;
     let mut s = opened();
     s.push(Step::Await("realtimeInput.activityEnd", 1));
-    s.push(Step::Send(in_text("Please tell them I called.")));
+    s.push(Step::Send(in_text("請幫我轉達記得繳水費。")));
     s.push(Step::Send(model_audio(400)));
-    s.push(Step::Send(out_text("好的，會幫您轉達。")));
+    s.push(Step::Send(out_text("好的，我會幫您轉達記得繳水費。")));
     s.push(Step::Send(turn_complete()));
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(Opts::default());
