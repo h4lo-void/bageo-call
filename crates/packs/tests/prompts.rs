@@ -135,6 +135,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "errands_ai_disclosure",
                 "errands_ai_disclosure_owner",
                 "appointments_callback_prompt_in",
+                "appointments_callback_contact",
                 "kick_open_assistant",
                 "kick_open_assistant_in",
                 "contacts_caller_block_self",

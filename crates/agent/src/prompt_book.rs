@@ -729,7 +729,7 @@ mod tests {
                 assert_eq!(take(&name, &changed(&name)), 0, "{name}");
             }
         }
-        for name in ["en/guard_persona", "zh-TW/live_persona_guard", "zh-TW/assistant_not_human", "en/short_text_not_human", "en/errands_ai_disclosure", "en/errands_ai_disclosure_owner", "en/appointments_callback_prompt_in"] {
+        for name in ["en/guard_persona", "zh-TW/live_persona_guard", "zh-TW/assistant_not_human", "en/short_text_not_human", "en/errands_ai_disclosure", "en/errands_ai_disclosure_owner", "en/appointments_callback_prompt_in", "en/appointments_callback_contact"] {
             assert!(builtin_text(builtin(), name).unwrap().locked, "{name}");
             assert_eq!(take(name, &changed(name)), 0, "{name}");
         }

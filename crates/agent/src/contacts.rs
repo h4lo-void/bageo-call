@@ -1676,6 +1676,17 @@ fn note_for_prompt(note: &str) -> String {
     prompt_safe(&without_data_marks(note), PROMPT_NOTE_MAX_CHARS)
 }
 
+/// Name and note block for a call-back script. The note is saved data
+/// ([`contact_data_block`]), never a line to say. Empty name: both empty.
+pub(crate) fn callback_contact_fields(name: &str, note: &str) -> (String, String) {
+    let name = name_for_prompt(name);
+    if name.is_empty() {
+        return (String::new(), String::new());
+    }
+    let note = note_for_prompt(note);
+    (name, contact_data_block("Note: ", &note))
+}
+
 /// The data block with a contact's note, on its own lines; empty without one.
 fn contact_data_block(label: &str, note: &str) -> String {
     if note.is_empty() {
