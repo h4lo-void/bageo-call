@@ -360,6 +360,8 @@ audio{width:100%;height:42px;margin-top:10px;display:block}
 .slrow .sl-cap{font-size:.8rem;color:var(--muted)}
 .slrow .sl-acts{display:flex;gap:6px;align-items:center;flex:0 0 auto}
 .slrow .sl-del{flex:0 0 auto}
+.slrow .sl-pack{margin-top:2px;padding:8px 10px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--accent) 8%,var(--surface2));border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line))}
+.slrow .sl-pack[hidden]{display:none}
 .chan{border:1px solid var(--line);border-radius:var(--radius-sm);padding:13px 14px;background:var(--surface)}
 .chan.offc{opacity:.72}
 .chan-head{display:flex;gap:8px;align-items:center}
@@ -775,6 +777,13 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
     <button type="button" class="btn sm" id="netRetry" data-i18n="retry"></button>
   </div>
 
+  <div class="banner info" id="lpCard" hidden role="status">
+    <span class="grow"><b id="lpCardAsk"></b> <span id="lpCardHelp"></span></span>
+    <span class="banner-acts">
+      <button type="button" class="btn sm primary" id="lpCardGet" data-i18n="ex_download"></button>
+      <button type="button" class="btn sm ghost" id="lpCardLater" data-i18n="lp_not_now"></button>
+    </span>
+  </div>
 
   <!-- ======================= TAB 1: CALLS ======================= -->
   <section id="view-calls" data-view="calls">
@@ -1770,6 +1779,17 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
     <div class="ex-list" id="vsList"></div>
     <div class="dlg-btns">
       <button type="button" class="btn" id="vsClose" data-i18n="close"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="lpDlg" aria-labelledby="lpDlgAsk">
+  <form method="dialog">
+    <h2 id="lpDlgAsk"></h2>
+    <p id="lpDlgHelp"></p>
+    <div class="dlg-btns">
+      <button type="button" class="btn" id="lpDlgLater" data-i18n="lp_not_now"></button>
+      <button type="button" class="btn primary" id="lpDlgGet" data-i18n="ex_download"></button>
     </div>
   </form>
 </dialog>
@@ -5547,7 +5567,8 @@ function renderHomeCountry() {
       queueFieldAutoSave($("f-home_country"), true);
       renderAboutHints();
       tsRender(true);
-      refreshSimCombos();
+      offerPackOnPick(curCallLang());
+      lpRender();
       buildVoiceMenus();
     } });
   }
@@ -5954,6 +5975,27 @@ function simLangSel(cls, label, value, emptyKey) {
   return lg;
 }
 const simField = (label, el) => h("div", { class: "sl-f" }, h("span", { class: "sl-cap", text: label }), el);
+// The language packs a row's languages still need, offered under the row.
+function simSyncRowPacks(row) {
+  const box = row && row.querySelector(".sl-pack");
+  if (!box) return;
+  const langs = [simLangPicked(row.querySelector(".sl-main")), ...Array.from(row.querySelectorAll(".sl-more-lang")).map(simLangPicked)];
+  const offers = [];
+  for (const l of langs) {
+    const p = l ? exFirstPackFor(l) : null;
+    if (p && !offers.some((o) => o.id === p.id)) offers.push(p);
+  }
+  clear(box);
+  box.hidden = !offers.length;
+  for (const p of offers) {
+    const btn = h("button", { type: "button", class: "btn xs primary", text: t("ex_download"), onclick: () => lpDownload(p, btn) });
+    box.append(h("span", { class: "pv-status", text: t("lp_ask", { name: lpName(p, lang), size: packSize(p.bytes) }) }), btn);
+  }
+}
+function simSyncAllRows() {
+  refreshSimCombos();
+  document.querySelectorAll("#simLangRows .slrow").forEach(simSyncRowPacks);
+}
 function simLangRow(e) {
   const cc = h("select", { class: "sl-cc", "aria-label": t("sl_country") });
   const lg = simLangSel("sl-main", t("sl_lang"), e.lang, "sl_lang_sim");
@@ -5966,8 +6008,9 @@ function simLangRow(e) {
   const moresBox = h("div", { class: "sl-mores" });
   const addMoreBtn = h("button", { type: "button", class: "btn xs ghost sl-add-more" });
   const delBtn = h("button", { type: "button", class: "btn xs ghost sl-del", text: t("ct_delete") });
+  const packBox = h("div", { class: "pv sl-pack", hidden: true });
   const top = h("div", { class: "sl-top" }, ccField, lgField, rgField, h("div", { class: "sl-acts" }, addMoreBtn, delBtn));
-  const row = h("div", { class: "slrow" }, top, moresBox);
+  const row = h("div", { class: "slrow" }, top, moresBox, packBox);
   simCombo(cc, (cur) => simAllCountryOptions(cur), e.country);
   langCombo(lg, false, "cb-sl");
   const rgCombo = simCombo(rg, (cur) => simRegionOptions(simLangPicked(lg), cur, cc.value), initReg);
@@ -6004,6 +6047,8 @@ function simLangRow(e) {
       mrField.hidden = !l;
       mrCombo.want = l ? simPickRegion(l, cc.value, mr.value) : "";
       simComboSync(mrCombo);
+      simSyncRowPacks(row);
+      if (l) offerPackOnPick(l);
       queueFieldAutoSave($("simLangRows"), true);
     });
     mr.addEventListener("change", () => {
@@ -6012,6 +6057,7 @@ function simLangRow(e) {
     rmBtn.addEventListener("click", () => {
       mRow.remove();
       syncMoreLabels();
+      simSyncRowPacks(row);
       queueFieldAutoSave($("simLangRows"), true);
     });
     syncMoreLabels();
@@ -6028,6 +6074,8 @@ function simLangRow(e) {
     rgField.hidden = !l;
     rgCombo.want = l ? simPickRegion(l, cc.value, rg.value) : "";
     simComboSync(rgCombo);
+    simSyncRowPacks(row);
+    if (l) offerPackOnPick(l);
     // Cantonese voices join the voice menu.
     buildVoiceMenus();
     queueFieldAutoSave($("simLangRows"), true);
@@ -6045,6 +6093,7 @@ function simLangRow(e) {
     }
     queueFieldAutoSave($("simLangRows"), true);
   });
+  simSyncRowPacks(row);
   return row;
 }
 function renderSimLangRows(list) {
@@ -6653,7 +6702,7 @@ function relabelSettings() {
   renderAboutHints();
   bkRender();
   pkRender();
-  refreshSimCombos();
+  lpRender();
   syncDynamicSettingsUi();
   renderSetMenuSummaries();
 }
@@ -6738,7 +6787,11 @@ $("f-language").addEventListener("change", () => {
   renderHomeCountry();
   renderAboutHints();
   tsRender(true);
-  refreshSimCombos();
+  offerPackOnPick($("f-language").value);
+  lpRender();
+});
+$("f-notify_language").addEventListener("change", () => {
+  if ($("f-notify_language").value) offerPackOnPick($("f-notify_language").value);
 });
 $("btnPromptCopyIn").addEventListener("click", async () => {
   const ta = $("f-gemini_persona_prompt");
@@ -7179,12 +7232,141 @@ const packSize = (b) => {
   return n > 0 && n < 5e5 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
 };
 
+// ----- the card that offers the language pack of a language picked here
+// A language pack's name in a language: "Italiano", "Italian".
+function lpName(p, inLang) {
+  let ln = "";
+  try { ln = new Intl.DisplayNames([LANG_INTL[inLang] || inLang], { type: "language" }).of(LANG_INTL[p.lang] || p.lang) || ""; } catch (_) { ln = ""; }
+  if (!ln || ln === p.lang) ln = (inLang === "en" ? LANG_EN[p.lang] : LANG_NAMES[p.lang]) || p.native || p.en || p.lang;
+  return ln;
+}
+// The first automatic offer and language packs already answered "Not now" or installed.
+const FIRST_PACK_PROMPT = "__first_pack_prompt__";
+let lpFirstOffer = null;
+let lpManualOffer = null;
+let lpDlgShownFor = "";
+let lpBusy = false;
+async function markFirstPackPrompt(extraId) {
+  const list = [...new Set([...(S.dismissed_pack_prompts || []), FIRST_PACK_PROMPT, extraId])];
+  S.dismissed_pack_prompts = list;
+  try {
+    const d = await api("/settings", jsonBody("PUT", { dismissed_pack_prompts: list }));
+    if (d.settings) S.dismissed_pack_prompts = d.settings.dismissed_pack_prompts;
+  } catch (_) {}
+}
+// The language pack a language needs here; null when it has none or it is here already.
+function exFirstPackFor(raw) {
+  if (!exInfo || !Array.isArray(exInfo.langs)) return null;
+  const low = String(raw || "").trim().toLowerCase();
+  const base = low.split(/[-_]/)[0];
+  const norm = base === "iw" ? "he" : base === "in" ? "id" : base === "ji" ? "yi" : base === "no" ? "nb" : base === "tl" ? "fil" : base;
+  const row = exInfo.langs.find((r) => r.code === low || r.code === norm);
+  if (!row || row.downloaded) return null;
+  return { id: "lang-" + row.code, lang: row.code, bytes: row.bytes || 40000, native: row.native, en: row.en };
+}
+// A language just picked: its pack is offered even if "Not now" was answered before.
+function offerPackOnPick(langCode) {
+  const p = exFirstPackFor(langCode);
+  if (!p) return;
+  lpManualOffer = p;
+  lpDlgShownFor = "";
+  lpRender();
+}
+function lpOffer() {
+  if (!S || !exInfo) return null;
+  if (lpManualOffer) {
+    const still = exFirstPackFor(lpManualOffer.lang);
+    if (still) { lpFirstOffer = still; return still; }
+    lpManualOffer = null;
+  }
+  const dismissed = S.dismissed_pack_prompts || [];
+  const pickedLang = ($("f-language") && $("f-language").value) || S.language || lang;
+  const pickedMain = exFirstPackFor(pickedLang);
+  if (pickedMain && !dismissed.includes(pickedMain.id)) { lpFirstOffer = pickedMain; return pickedMain; }
+  const simCodes = simLangRowsNow().flatMap((e) => [e.lang, ...e.more.map((m) => m.lang)]).filter(Boolean);
+  const sp = simCodes.map(exFirstPackFor).find((p) => p && !dismissed.includes(p.id));
+  if (sp) { lpFirstOffer = sp; return sp; }
+  if (dismissed.includes(FIRST_PACK_PROMPT)) { lpFirstOffer = null; return null; }
+  const rawLangs = [pickedLang, S.language, S.notify_language, ...simCodes, ...(navigator.languages || [navigator.language])].filter(Boolean);
+  lpFirstOffer = rawLangs.map(exFirstPackFor).find((p) => p && !dismissed.includes(p.id)) || null;
+  return lpFirstOffer;
+}
+function lpRender() {
+  const offer = lpOffer();
+  $("lpCard").hidden = !offer;
+  if (offer) {
+    const askText = t("lp_ask", { name: lpName(offer, lang), size: packSize(offer.bytes) });
+    const helpText = t("pk_h");
+    $("lpCardAsk").textContent = askText;
+    $("lpCardHelp").textContent = helpText;
+    const dlg = $("lpDlg");
+    if (typeof dlg.showModal === "function" && !lpBusy && !$("exLangDlg").open && lpDlgShownFor !== offer.id && !($("pwSetupDlg") && $("pwSetupDlg").open)) {
+      lpDlgShownFor = offer.id;
+      $("lpDlgAsk").textContent = askText;
+      $("lpDlgHelp").textContent = helpText;
+      applyI18n(dlg);
+      if (!dlg.open) { try { dlg.showModal(); } catch (_) {} }
+    }
+  } else if ($("lpDlg").open) {
+    $("lpDlg").close();
+  }
+  simSyncAllRows();
+  lpButtons().forEach((b) => { b.disabled = lpBusy; });
+}
+const lpButtons = () => [$("lpCardGet"), $("lpCardLater"), $("lpDlgGet"), $("lpDlgLater"), ...document.querySelectorAll("#simLangRows .sl-pack button")];
+async function lpDownload(offer, btn) {
+  if (!offer || lpBusy || exBusy) return;
+  lpBusy = true;
+  if (lpManualOffer && lpManualOffer.id === offer.id) lpManualOffer = null;
+  if (lpFirstOffer && lpFirstOffer.id === offer.id) lpFirstOffer = null;
+  if ($("lpDlg").open) $("lpDlg").close();
+  lpButtons().forEach((b) => { b.disabled = true; });
+  if (btn) btn.textContent = t("ex_downloading");
+  try {
+    const d = await api("/extras/download", jsonBody("POST", { lang: offer.lang }));
+    exInfo = d;
+    if (d.result === "installed") {
+      await markFirstPackPrompt(offer.id);
+      await exSyncMenus();
+      tsArtReset();
+      toast(t("lp_installed"));
+    } else {
+      toast(exErrText(d.result), true);
+    }
+  } catch (e) {
+    if (e.status !== 401) toast(e.message || t("err_network"), true);
+  } finally {
+    lpBusy = false;
+    if (btn) btn.textContent = t("ex_download");
+    lpRender();
+    if (btn && btn.isConnected) btn.focus();
+  }
+}
+function lpAccept(btn) {
+  return lpDownload(lpFirstOffer || lpManualOffer, btn);
+}
+// "Not now": that pack is not offered again on its own.
+async function lpDismissOffer() {
+  const id = lpFirstOffer?.id;
+  if (!id || lpBusy) return;
+  lpFirstOffer = null;
+  lpManualOffer = null;
+  $("lpCard").hidden = true;
+  if ($("lpDlg").open) $("lpDlg").close();
+  await markFirstPackPrompt(id);
+  lpRender();
+}
+$("lpCardGet").addEventListener("click", () => lpAccept($("lpCardGet")));
+$("lpDlgGet").addEventListener("click", () => lpAccept(null));
+$("lpCardLater").addEventListener("click", lpDismissOffer);
+$("lpDlgLater").addEventListener("click", lpDismissOffer);
+
 // Extra Languages Modal
 function exErrText(res) {
   if (res === "in_use") return t("ex_r_in_use");
   if (res === "restart") return t("pk_r_restart");
-  const k = "vp_r_" + res;
-  return I18N.en[k] != null ? t(k) : t("vp_r_bad_pack");
+  const k = "pk_r_" + res;
+  return I18N.en[k] != null ? t(k) : t("lp_failed");
 }
 async function exSyncMenus() {
   try {
@@ -7254,7 +7436,7 @@ async function exRun(code, act) {
       delete exFailed[code];
       await exSyncMenus();
       tsArtReset();
-      toast(t(d.result === "installed" ? "vp_r_installed" : "vp_r_removed"));
+      toast(t(d.result === "installed" ? "lp_installed" : "lp_removed"));
     } else {
       if (act === "get") exFailed[code] = true;
       $("exLangErr").textContent = exErrText(d.result); $("exLangErr").hidden = false;
@@ -7262,9 +7444,9 @@ async function exRun(code, act) {
   } catch (e) {
     if (act === "get") exFailed[code] = true;
     $("exLangErr").textContent = e.message; $("exLangErr").hidden = false;
-  } finally { exBusy = ""; exBusyAct = ""; exRender(); }
+  } finally { exBusy = ""; exBusyAct = ""; exRender(); lpRender(); }
 }
-async function exLoadQuiet() { try { exInfo = await api("/extras"); refreshSimCombos(); } catch (_) {} }
+async function exLoadQuiet() { try { exInfo = await api("/extras"); lpRender(); } catch (_) {} }
 function exOpen(sel) {
   exTargetSel = sel || null;
   const d = $("exLangDlg");
@@ -7274,11 +7456,12 @@ function exOpen(sel) {
   $("exLangErr").hidden = true;
   d.showModal();
   if (exInfo) exRender();
-  api("/extras").then((res) => { exInfo = res; exRender(); }).catch(() => {});
+  api("/extras").then((res) => { exInfo = res; exRender(); lpRender(); }).catch(() => {});
 }
 $("btnExManage").addEventListener("click", () => exOpen(null));
 $("exLangSearch").addEventListener("input", exRender);
 $("exLangClose").addEventListener("click", () => $("exLangDlg").close());
+$("exLangDlg").addEventListener("close", lpRender);
 
 // ---------------------------------------------------------------- Timers & Android Predictive Back
 const visible = () => document.visibilityState === "visible";
