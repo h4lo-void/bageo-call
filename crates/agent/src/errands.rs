@@ -1857,6 +1857,9 @@ struct Live {
     asks: u32,
     /// What its script speaks when not its written language ([`ScriptLang::spoken`]).
     spoken: Option<&'static str>,
+    /// The language the script is written in ([`ScriptLang::lang`]), so mid-call
+    /// notes name the owner the same way the script does.
+    script_lang: Option<Lang>,
 }
 
 fn ends_sentence(s: &str) -> bool {
@@ -2493,11 +2496,11 @@ impl ErrandStore {
     /// script); `record_id` is its call record. The hooks for its Live session.
     pub fn attach_call(self: &Arc<Self>, id: &str, record_id: &str) -> Arc<CallHooks> {
         let (tx, rx) = mpsc::unbounded_channel();
-        let spoken = {
+        let (spoken, script_lang) = {
             let mut all = self.live();
             let l = all.entry(id.to_string()).or_default();
             l.say = Some(tx);
-            l.spoken
+            (l.spoken, l.script_lang)
         };
         if !record_id.is_empty() {
             self.update(id, |e| e.record_id = record_id.to_string());
@@ -2509,6 +2512,7 @@ impl ErrandStore {
             says: Mutex::new(Some(rx)),
             asked: std::sync::atomic::AtomicU32::new(0),
             spoken,
+            script_lang,
         })
     }
 
@@ -2584,6 +2588,8 @@ pub struct CallHooks {
     asked: std::sync::atomic::AtomicU32,
     /// What the call's script speaks when not its written language ([`ScriptLang::spoken`]).
     spoken: Option<&'static str>,
+    /// The language the script is written in ([`Live::script_lang`]).
+    script_lang: Option<Lang>,
 }
 
 impl CallHooks {
@@ -2591,6 +2597,12 @@ impl CallHooks {
     /// in (Cantonese, when the owner chose it); None otherwise.
     pub fn spoken(&self) -> Option<&'static str> {
         self.spoken
+    }
+
+    /// The language the script is written in. The setting's when the call was
+    /// attached before a script was built.
+    pub fn script_lang(&self) -> Lang {
+        self.script_lang.unwrap_or_else(locale::current)
     }
 
     /// What the owner types on the web console during the call (taken once).
@@ -2849,7 +2861,7 @@ impl CallHooks {
     /// to do without one.
     pub async fn ask_wait(&self, ticket: AskTicket) -> Value {
         let AskTicket { qid, question, rx, wait } = ticket;
-        let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
+        let owner = crate::prompts::owner_label(self.script_lang(), &locale::active().owner);
         // Superseded: the model asked again; the newer question is the one the
         // owner answers, so this one is no "not answered" for the result.
         let (answer, by, leaving, superseded) = match rx {
@@ -3148,8 +3160,8 @@ pub fn kick_client_content() -> String {
 /// the AI's turns that follow the other side's words while the answer is still
 /// owed ([`owner_answer_owed`]): a model told only once, turns ago, has claimed
 /// the owner's yes. `as_owner`: the AI speaks as the owner ([`asking_lines`]).
-pub fn still_asking_context(as_owner: bool) -> String {
-    let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
+pub fn still_asking_context(as_owner: bool, lang: Lang) -> String {
+    let owner = crate::prompts::owner_label(lang, &locale::active().owner);
     let (asking, _) = asking_lines(as_owner, &owner);
     let get_back = by_identity(as_owner, &owner, &EN_ERRANDS_GET_BACK_ASSISTANT, &EN_ERRANDS_GET_BACK_OWNER);
     let text = EN_ERRANDS_STILL_ASKING.fill(&[("owner", &owner), ("asking", &asking), ("get_back", &get_back), ("call_language", &CALL_LANGUAGE)]);
@@ -3202,8 +3214,8 @@ pub fn wait_without_asking(said: &str, question_out: bool, tool_in_turn: bool, l
 /// [`still_asking_context`]): read with the other side's next words, before
 /// the AI answers them. A forced reply here was spoken first ("still
 /// checking, one moment") and called ask_owner only after.
-pub fn ask_not_sent_context() -> String {
-    let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
+pub fn ask_not_sent_context(lang: Lang) -> String {
+    let owner = crate::prompts::owner_label(lang, &locale::active().owner);
     serde_json::json!({
         "clientContent": {
             "turns": [{ "role": "user", "parts": [{ "text": EN_ERRANDS_ASK_NOT_SENT.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]) }] }],
@@ -3244,8 +3256,8 @@ pub fn wrap_up_client_content() -> String {
 }
 
 /// What the owner typed on the web console during the call.
-pub fn owner_says_client_content(text: &str) -> String {
-    let owner = crate::prompts::owner_label(locale::current(), &locale::active().owner);
+pub fn owner_says_client_content(text: &str, lang: Lang) -> String {
+    let owner = crate::prompts::owner_label(lang, &locale::active().owner);
     let text = one_line(text, SAY_MAX_CHARS).replace(['«', '»'], "\"");
     crate::prompts::client_turn(&EN_ERRANDS_OWNER_SAYS.fill(&[("owner", &owner), ("text", &text), ("call_language", &CALL_LANGUAGE)]))
 }
@@ -3663,8 +3675,13 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
 /// The script of `e`'s next call from a SIM of country `sim`.
 async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
     let speaks = script_lang_chosen(&e.number, Some(sim), env.rt.lang(), &env.rt.effective_country_code(), &env.rt.sim_languages, &env.rt.cantonese_choice());
-    // For its call's session ([`CallHooks::spoken`]).
-    env.store.live().entry(e.id.clone()).or_default().spoken = speaks.spoken;
+    // For its call's session ([`CallHooks::spoken`], [`CallHooks::script_lang`]).
+    {
+        let mut live = env.store.live();
+        let l = live.entry(e.id.clone()).or_default();
+        l.spoken = speaks.spoken;
+        l.script_lang = Some(speaks.lang);
+    }
     let lang = speaks.lang;
     let note = if e.contact_id.is_empty() {
         String::new()
@@ -6989,7 +7006,7 @@ mod tests {
         assert_eq!(say(&rig.store, "e-say", &"字".repeat(SAY_MAX_CHARS + 1), None), Err("text_too_long"));
         assert_eq!(say(&rig.store, "e-say", "跟他說名字留王先生", None), Ok(()));
         assert_eq!(says.try_recv().unwrap(), "跟他說名字留王先生");
-        let turn = owner_says_client_content("跟他說名字留王先生");
+        let turn = owner_says_client_content("跟他說名字留王先生", crate::locale::current());
         assert!(turn.contains("clientContent") && turn.contains("跟他說名字留王先生") && turn.contains("web console"), "{turn}");
         let lines = rig.store.live_view("e-say", 0).unwrap()["lines"].clone();
         assert!(lines.as_array().unwrap().iter().any(|l| l["who"] == "owner"));
@@ -7701,13 +7718,13 @@ mod tests {
         settle_unanswered(&mut r, &e, &w);
         assert_eq!(r.outcome, "not_done");
         // The model dropped its call: told it still waits, then the answer as a note.
-        assert!(still_asking_context(false).contains("Do not agree to, decide or confirm"));
-        assert!(still_asking_context(false).contains(&*CALL_LANGUAGE.get()) && wrap_up_client_content().contains(&*CALL_LANGUAGE.get()));
+        assert!(still_asking_context(false, crate::locale::current()).contains("Do not agree to, decide or confirm"));
+        assert!(still_asking_context(false, crate::locale::current()).contains(&*CALL_LANGUAGE.get()) && wrap_up_client_content().contains(&*CALL_LANGUAGE.get()));
         // Said once that it is asking: a short word or a pause gets nothing more.
-        assert!(still_asking_context(false).contains("needs nothing more from you: do not say it again"));
+        assert!(still_asking_context(false, crate::locale::current()).contains("needs nothing more from you: do not say it again"));
         // …and after each of its turns while the answer is owed, as context that
         // asks for no reply.
-        let ctx: Value = serde_json::from_str(&still_asking_context(false)).unwrap();
+        let ctx: Value = serde_json::from_str(&still_asking_context(false, crate::locale::current())).unwrap();
         assert_eq!(ctx["clientContent"]["turnComplete"], false);
         assert!(ctx["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap().contains("Do not agree to, decide or confirm"));
         let open: std::collections::HashSet<String> = ["q-open".to_string()].into_iter().collect();
@@ -8692,9 +8709,9 @@ mod tests {
         assert!(!mine.contains("you are asking"), "{mine}");
         let theirs = tool_declarations(true, false).to_string();
         assert!(theirs.contains("that you are asking the person you call for (not the question itself") && theirs.contains("do not say you are asking any more"), "{theirs}");
-        let mine = still_asking_context(true);
+        let mine = still_asking_context(true, crate::locale::current());
         assert!(mine.contains("answer once, briefly, that you need a moment to think it over.") && !mine.contains("you are asking"), "{mine}");
-        assert!(still_asking_context(false).contains("answer once, briefly, that you are asking "));
+        assert!(still_asking_context(false, crate::locale::current()).contains("answer once, briefly, that you are asking "));
         let mine = unreachable_instruction(true, "王小明", "7點半可以嗎？");
         assert!(mine.contains("Tell them you cannot decide it just now, ask them") && !mine.contains("could not be reached"), "{mine}");
         let theirs = unreachable_instruction(false, "王小明", "7點半可以嗎？");
@@ -8739,9 +8756,9 @@ mod tests {
         let local = local_ways(&e, "tw");
         assert!(local.contains("say you will provide them yourself later") && !local.contains("person you call for"), "{local}");
         assert!(local_ways(&Errand { identity: "assistant".into(), ..e }, "tw").contains("say the person you call for will provide them"));
-        let mine = still_asking_context(true);
+        let mine = still_asking_context(true, crate::locale::current());
         assert!(mine.contains("say you will get back to them and close the call") && !mine.contains("you are asking"), "{mine}");
-        assert!(still_asking_context(false).contains(" will get back to them and close the call"));
+        assert!(still_asking_context(false, crate::locale::current()).contains(" will get back to them and close the call"));
     }
 
     /// An owner's name in letters the call's language does not read comes with
@@ -8773,6 +8790,74 @@ mod tests {
         for (lang, owner) in [(Lang::ZhTw, "王先生"), (Lang::ZhCn, "王先生"), (Lang::Ja, "王先生"), (Lang::Ko, "김민수"), (Lang::Es, "Alex"), (ext("el"), "Alex"), (ext("ru"), "Иван")] {
             assert!(!script(lang, owner, "assistant").contains("is written in letters"), "{lang:?} {owner}");
         }
+    }
+
+    /// Puts the running language and owner name back, including on a failed assertion.
+    struct ActiveGuard(crate::locale::Active);
+
+    impl Drop for ActiveGuard {
+        fn drop(&mut self) {
+            crate::locale::set_active(self.0.clone());
+        }
+    }
+
+    /// Mid-call errand notes name the owner the way the script does
+    /// ([`crate::prompts::owner_label`] of the script language), not with the
+    /// interface language's fallback. A Chinese name stays the name, as in the
+    /// script; the note around it adds no Chinese of its own.
+    #[test]
+    fn errand_notes_owner_label_in_script_lang() {
+        let prev = crate::locale::active();
+        let _guard = ActiveGuard(prev);
+        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).unwrap());
+        let langs = [Lang::Ja, Lang::Ko, ext("ru"), ext("ar")];
+        let notes = |lang: Lang| -> Vec<String> {
+            vec![
+                still_asking_context(false, lang),
+                still_asking_context(true, lang),
+                ask_not_sent_context(lang),
+                owner_says_client_content("7:30 is fine", lang),
+            ]
+        };
+        // No owner name: the interface fallback is Chinese, the script's is not.
+        let mut bare = crate::locale::active();
+        bare.lang = Lang::ZhTw;
+        bare.owner.clear();
+        crate::locale::set_active(bare);
+        let ui = crate::prompts::owner_label(Lang::ZhTw, "");
+        for lang in langs {
+            let want = crate::prompts::owner_label(lang, "");
+            assert_ne!(want, ui, "{lang:?} still uses the interface fallback");
+            for note in notes(lang) {
+                assert!(note.contains(&want), "{lang:?} missing {want}: {note}");
+                assert!(!note.contains(&ui), "{lang:?} still says {ui}: {note}");
+            }
+        }
+        // The owner's own name, as the script names them. The English note adds
+        // no Chinese of its own around that name.
+        let mut named = crate::locale::active();
+        named.lang = Lang::ZhTw;
+        named.owner = "王小明".into();
+        crate::locale::set_active(named);
+        for lang in langs {
+            assert_eq!(crate::prompts::owner_label(lang, "王小明"), "王小明");
+            for note in notes(lang) {
+                assert!(note.contains("王小明"), "{lang:?}: {note}");
+                assert!(!note.contains("機主") && !note.contains("机主"), "{lang:?}: {note}");
+                let rest = note.replace("王小明", "");
+                assert!(
+                    !rest.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+                    "{lang:?} note adds Chinese around the name: {rest}"
+                );
+            }
+        }
+        // The call keeps the script language build_script stored, including for
+        // the answer instruction (ask_wait), which reads it the same way.
+        let rig = Rig::new();
+        rig.store.live().entry("e-lang".into()).or_default().script_lang = Some(Lang::Ja);
+        let hooks = rig.store.attach_call("e-lang", "");
+        assert_eq!(hooks.script_lang(), Lang::Ja);
+        assert_eq!(hooks.spoken(), None);
     }
 
     /// The AI made the other side wait without asking the owner (no question
@@ -8815,7 +8900,7 @@ mod tests {
             assert!(!wait_without_asking(said, false, false, true, 0), "{said}");
         }
         // Context only: it makes the AI say nothing of its own.
-        let note: Value = serde_json::from_str(&ask_not_sent_context()).unwrap();
+        let note: Value = serde_json::from_str(&ask_not_sent_context(crate::locale::current())).unwrap();
         let text = note["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap();
         assert_eq!(note["clientContent"]["turnComplete"], json!(false), "{note}");
         assert!(text.contains("ask_owner") && text.contains("silently") && text.contains("do not agree to, decide or confirm"), "{text}");
@@ -10421,10 +10506,10 @@ mod locked_texts {
             }
         }
         out.push(kick_client_content());
-        out.push(still_asking_context(false));
-        out.push(still_asking_context(true));
+        out.push(still_asking_context(false, crate::locale::current()));
+        out.push(still_asking_context(true, crate::locale::current()));
         out.push(wrap_up_client_content());
-        out.push(owner_says_client_content("7:30 is fine"));
+        out.push(owner_says_client_content("7:30 is fine", crate::locale::current()));
         let (owner, asked) = ("Alex", "Is 7:30 fine?");
         for instruction in [
             EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),

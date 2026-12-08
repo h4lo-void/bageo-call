@@ -7389,6 +7389,7 @@ pub async fn run_session(
     let outbound = Outbound::of(callback, errand.is_some());
     let errand_as_owner = errand.as_ref().is_some_and(|e| e.as_owner());
     let errand_spoken = errand.as_ref().and_then(|h| h.spoken());
+    let errand_lang = errand.as_ref().map(|h| h.script_lang()).unwrap_or_else(crate::locale::current);
     // The owner chose Cantonese: an errand's script says so itself; a call that
     // came in and a call-back get the note ([`with_cantonese_note`]).
     let cantonese = lang_plan.cantonese || errand_spoken.is_some();
@@ -10212,7 +10213,7 @@ pub async fn run_session(
                                             still_asking_at_eou = local_eou_sent;
                                             if let Err(e) = send_text_before_deadline(
                                                 &mut sink,
-                                                crate::errands::still_asking_context(errand_as_owner),
+                                                crate::errands::still_asking_context(errand_as_owner, errand_lang),
                                                 tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                 "gemini errand still-asking note send",
                                             )
@@ -11366,7 +11367,7 @@ pub async fn run_session(
                                         still_asking_at_eou = local_eou_sent;
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            crate::errands::still_asking_context(errand_as_owner),
+                                            crate::errands::still_asking_context(errand_as_owner, errand_lang),
                                             tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                             "gemini errand still-asking reminder send",
                                         )
@@ -11918,7 +11919,7 @@ pub async fn run_session(
                                         ask_not_sent_notes += 1;
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            crate::errands::ask_not_sent_context(),
+                                            crate::errands::ask_not_sent_context(errand_lang),
                                             tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                                             "gemini errand ask-not-sent note send",
                                         )
@@ -12299,7 +12300,7 @@ pub async fn run_session(
                         repeat_guard.clear();
                         match send_text_before_deadline(
                             &mut sink,
-                            crate::errands::owner_says_client_content(&text),
+                            crate::errands::owner_says_client_content(&text, errand_lang),
                             now + KICK_SEND_TIMEOUT,
                             "gemini errand owner note send",
                         )
