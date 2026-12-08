@@ -79,8 +79,7 @@ flowchart LR
 | `usb_bridge.rs` | 为每部 USB 手机维持 `adb reverse`，并启动应用的通话服务。 |
 | `mdns.rs` | 在局域网响应 `bageo.local`（multicast DNS），不知道电脑 IP 也能打开控制台。 |
 | `log_text.rs` | 遮罩来电号码，且默认不把通话内容写进日志（除非设 `LOG_CALL_TEXT=1`）。 |
-| `adpcm.rs`、`voice_preview.rs`、`ambience.rs` | 预录语音文件（IMA ADPCM；源码 1,080 个，安装包只带英文 120 个）、声音试听与“无法接通”语音、12 种背景音。 |
-| `voice_packs.rs` | 其他语言与地区的语音包：选了才下载（没网络时可导入文件），存在文件夹里。 |
+| `adpcm.rs`、`voice_preview.rs`、`ambience.rs` | 预录语音文件（IMA ADPCM；源码 1,080 个，安装包只带英文 120 个）、声音试听与“无法接通”语音（按“制作试听”或保存自定义拒接句时，用你自己的 Gemini 密钥制作）、12 种背景音。 |
 
 ## 一通来电的完整过程
 

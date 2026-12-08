@@ -3,16 +3,22 @@
 
 //! Preview on the settings page: a few phone lines in a Gemini voice with the
 //! chosen background sound under them — what a caller hears. A voice's lines come from
-//! what was made here before, else a downloaded voice pack for the region, else
-//! one for the language or the samples that come with the program (recorded with
-//! `agent make-voice-samples`; see [crate::voice_packs]), else from one short
-//! Live session the first time, kept on disk after that.
+//! what was made here before, else the samples that come with the program (recorded
+//! with `agent make-voice-samples`). When there are none, nothing is asked of
+//! Gemini until the owner presses the button that makes them ([VoicePreviews::make_lines],
+//! with their own Gemini key); they are kept on disk after that.
+//!
+//! The blocked-number announcement says the language's own sentence, or the
+//! owner's own words ([clean_reject_text]) once they are recorded and checked;
+//! until then, or when they cannot be recorded, the language's own sentence.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result};
 use tracing::{info, warn};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::ambience::AmbienceMixer;
 use crate::locale::Lang;
@@ -20,7 +26,129 @@ use crate::locale::Lang;
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
 crate::prompt_book::prompt_texts! {
     EN_VOICE_PREVIEW_REGION_SYSTEM = "en/voice_preview_region_system";
+    EN_REJECT_OWN_WORDS_SYSTEM = "en/reject_own_words_system";
 }
+
+/// The owner's own announcement: at most this many letters as written.
+pub const REJECT_TEXT_MAX: usize = 200;
+
+/// Invisible characters that only steer how text is shown (direction marks
+/// and overrides, zero-width spaces, byte-order marks) or are not characters
+/// at all. Joiners (U+200C, U+200D) stay: Persian, the Indic scripts and emoji
+/// are written with them.
+fn hidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}'
+                | '\u{200B}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{FDD0}'..='\u{FDEF}'
+                | '\u{FFFE}'
+                | '\u{FFFF}'
+        )
+}
+
+/// The setting `reject_text` as kept: hidden characters ([hidden_char]) gone,
+/// spaces of any kind (line breaks too) squeezed to one, at most
+/// [REJECT_TEXT_MAX] letters as written (a letter keeps its marks, an emoji
+/// its joiners). Only spaces = empty: the language's own sentence is said.
+pub fn clean_reject_text(raw: &str) -> String {
+    let kept: String = raw.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !hidden_char(*c)).collect();
+    let joined = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    joined.graphemes(true).take(REJECT_TEXT_MAX).collect::<String>().trim().to_string()
+}
+
+/// A short tag of the owner's words for file names: the same words, the same file.
+fn text_tag(text: &str) -> String {
+    use sha2::Digest as _;
+    let d = sha2::Sha256::digest(text.as_bytes());
+    d.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The owner's words in pieces Gemini says one turn each: whole sentences
+/// together while a piece stays short ([PIECE_MAX_S] at the slowest reading,
+/// [reading_time]); a longer sentence is cut at a comma, then at a space,
+/// then between letters as written — never inside a letter and its marks.
+fn speaking_pieces(text: &str) -> Vec<String> {
+    let slow = |s: &str| reading_time(s).1;
+    let fits = |s: &str| slow(s) <= PIECE_MAX_S;
+    // Each kind of cut, from the best: sentence ends, then commas, then spaces.
+    fn cut_after(s: &str, at: fn(&str) -> bool) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        for g in s.graphemes(true) {
+            cur.push_str(g);
+            if at(g) {
+                out.push(std::mem::take(&mut cur));
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+        out
+    }
+    fn sentence_end(g: &str) -> bool {
+        g.starts_with(['.', '!', '?', '。', '！', '？', '؟', '।', '۔', '።', '။', '…', '‼'])
+    }
+    fn comma(g: &str) -> bool {
+        g.starts_with([',', '，', '、', '،', ';', '；', ':', '：'])
+    }
+    fn space(g: &str) -> bool {
+        g == " "
+    }
+    // Pieces that fit, joined back while they still fit together.
+    fn pack(parts: Vec<String>, fits: &dyn Fn(&str) -> bool) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for p in parts {
+            match out.last_mut() {
+                Some(last) if fits(&format!("{last}{p}")) => last.push_str(&p),
+                _ => out.push(p),
+            }
+        }
+        out
+    }
+    fn split(s: &str, fits: &dyn Fn(&str) -> bool, level: usize) -> Vec<String> {
+        if fits(s) {
+            return vec![s.to_string()];
+        }
+        let parts = match level {
+            0 => cut_after(s, sentence_end),
+            1 => cut_after(s, comma),
+            2 => cut_after(s, space),
+            _ => {
+                // Letters as written, as many as fit.
+                let mut out = Vec::new();
+                let mut cur = String::new();
+                for g in s.graphemes(true) {
+                    if !cur.is_empty() && !fits(&format!("{cur}{g}")) {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                    cur.push_str(g);
+                }
+                if !cur.is_empty() {
+                    out.push(cur);
+                }
+                return out;
+            }
+        };
+        let parts: Vec<String> = parts.iter().flat_map(|p| split(p, fits, level + 1)).collect();
+        pack(parts, fits)
+    }
+    split(text.trim(), &fits, 0).into_iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()
+}
+
+/// The slowest reading of one piece of the owner's words: Gemini says a piece
+/// in one turn, which has to end within the preview's time for a line.
+const PIECE_MAX_S: f32 = 11.0;
+/// Silence between the pieces of the owner's words.
+const PIECE_GAP_MS: usize = 250;
 
 /// Gemini Live prebuilt voices: (name, character, male). Male voices first;
 /// the settings page translates the character words.
@@ -84,11 +212,51 @@ pub struct VoicePreviews {
     /// Samples that come with the program: `<lang>/<Voice>_<0|1|2|reject>.wav`
     /// (IMA ADPCM, see [`make_bundle`]). Used before anything is asked of Gemini.
     bundled: PathBuf,
-    /// Downloaded voice packs, `<lang>[-<region>]/<Voice>_<part>.wav`
-    /// ([crate::voice_packs]); looked at before the bundled samples.
-    packs: Option<PathBuf>,
     /// One Live session at a time.
     gen_lock: tokio::sync::Mutex<()>,
+    own_words_jobs: Arc<Mutex<HashMap<PathBuf, usize>>>,
+    /// Paths whose latest attempt in this process finished without a recording.
+    own_words_unmade: Mutex<HashSet<PathBuf>>,
+}
+
+struct OwnWordsJob {
+    jobs: Arc<Mutex<HashMap<PathBuf, usize>>>,
+    path: PathBuf,
+}
+
+impl Drop for OwnWordsJob {
+    fn drop(&mut self) {
+        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = jobs.get_mut(&self.path) {
+            *count -= 1;
+            if *count == 0 {
+                jobs.remove(&self.path);
+            }
+        }
+    }
+}
+
+/// A recording long enough to play. Shorter, or missing, is not ready.
+fn recording_ready(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() >= 3_200)
+}
+
+/// Set once an attempt has started. Drop marks a finish with no recording, so
+/// the status line can say it failed without calling "not tried yet" a failure.
+struct UnmadeOnDrop<'a> {
+    previews: &'a VoicePreviews,
+    path: PathBuf,
+    ok: bool,
+}
+
+impl Drop for UnmadeOnDrop<'_> {
+    fn drop(&mut self) {
+        if self.ok || recording_ready(&self.path) {
+            self.previews.clear_own_words_unmade(&self.path);
+        } else {
+            self.previews.note_own_words_unmade(&self.path);
+        }
+    }
 }
 
 /// Longest model folder name (a file name stays within every file system's limit).
@@ -149,20 +317,10 @@ impl VoicePreviews {
         Self {
             dir,
             bundled,
-            packs: None,
             gen_lock: tokio::sync::Mutex::new(()),
+            own_words_jobs: Arc::default(),
+            own_words_unmade: Mutex::default(),
         }
-    }
-
-    /// Also read the voice packs downloaded into `dir`.
-    pub fn with_packs(mut self, dir: PathBuf) -> Self {
-        self.packs = Some(dir);
-        self
-    }
-
-    /// Where the previews made with Gemini are kept (`<model>/<lang>/<Voice>_<part>.pcm`).
-    pub(crate) fn cache_dir(&self) -> &Path {
-        &self.dir
     }
 
     fn paths(&self, model: &str, voice: &str, lang: Lang) -> Vec<PathBuf> {
@@ -174,25 +332,15 @@ impl VoicePreviews {
             .collect()
     }
 
-    /// A recorded sample (`part` = line number or `reject`) as s16le, when there is
-    /// one recorded at `sample_rate`: from the pack of the language's region
-    /// ([crate::voice_packs::region_for]), the language's pack or the bundled ones.
+    /// A sample that comes with the program (`part` = line number or `reject`)
+    /// as s16le, when there is one recorded at `sample_rate` (a language that
+    /// reads English: English's).
     fn bundled_clip(&self, lang: Lang, voice: &str, part: &str, sample_rate: u32) -> Option<Vec<u8>> {
-        self.clip_in(lang, crate::voice_packs::region_for(lang).as_deref(), voice, part, sample_rate)
-    }
-
-    /// [Self::bundled_clip] for `region`: the region's pack, then the language's
-    /// pack, then the bundled samples (a language that reads English: English's);
-    /// the first that has the clip.
-    pub(crate) fn clip_in(&self, lang: Lang, region: Option<&str>, voice: &str, part: &str, sample_rate: u32) -> Option<Vec<u8>> {
         let name = format!("{}_{part}.wav", file_voice(voice));
-        let mut dirs = self.packs.as_deref().map(|p| crate::voice_packs::pack_dirs(p, lang.code(), region)).unwrap_or_default();
         // A language with words of its own never plays English's samples as its own.
-        dirs.push(self.bundled.join((if own_words(lang) { lang } else { lang.base() }).code()));
-        dirs.into_iter().find_map(|d| {
-            let (rate, pcm) = crate::adpcm::decode_wav(&std::fs::read(d.join(&name)).ok()?).ok()?;
-            (rate == sample_rate && pcm.len() >= 3_200).then_some(pcm)
-        })
+        let dir = self.bundled.join((if own_words(lang) { lang } else { lang.base() }).code());
+        let (rate, pcm) = crate::adpcm::decode_wav(&std::fs::read(dir.join(name)).ok()?).ok()?;
+        (rate == sample_rate && pcm.len() >= 3_200).then_some(pcm)
     }
 
     fn bundled_lines(&self, lang: Lang, voice: &str, sample_rate: u32) -> Option<Vec<Vec<u8>>> {
@@ -206,11 +354,10 @@ impl VoicePreviews {
         read_lines(&self.paths(model, voice, lang)).or_else(|| self.bundled_lines(lang, voice, sample_rate))
     }
 
-    /// The voice's lines in `lang` (s16le at `sample_rate`): made here before, else
-    /// a voice pack or the bundled ones, else a fresh Live session (`regen` forces
-    /// one). `voice` must be [`valid_voice`].
-    #[allow(clippy::too_many_arguments)]
-    pub async fn lines(
+    /// Make the voice's lines in `lang` (s16le at `sample_rate`) with the owner's
+    /// Gemini key and keep them: only when the owner asks for it (the settings
+    /// page's button), never on its own. `voice` must be [`valid_voice`].
+    pub async fn make_lines(
         &self,
         api_key: &str,
         model: &str,
@@ -218,21 +365,13 @@ impl VoicePreviews {
         voice: &str,
         lang: Lang,
         sample_rate: u32,
-        regen: bool,
     ) -> Result<Vec<Vec<u8>>> {
         anyhow::ensure!(valid_voice(voice), "unknown voice {voice}");
         let paths = self.paths(model, voice, lang);
-        if !regen {
-            if let Some(lines) = self.disk_lines(model, voice, lang, sample_rate) {
-                return Ok(lines);
-            }
-        }
         let _one = self.gen_lock.lock().await;
-        if !regen {
-            // Made by another request while this one waited.
-            if let Some(lines) = read_lines(&paths) {
-                return Ok(lines);
-            }
+        // Made by another request while this one waited.
+        if let Some(lines) = read_lines(&paths) {
+            return Ok(lines);
         }
         let t0 = std::time::Instant::now();
         // A session per line, all at once: ~3 s instead of ~10 s one after another.
@@ -266,28 +405,242 @@ impl VoicePreviews {
     }
 
     /// The announcement as `lang` itself says it in the owner's region: made here
-    /// before, else a voice pack's or the bundled one. In a region `lang`'s
-    /// prompts are not written for ([reject_region]), only one made there or
-    /// that region's voice pack counts: the language's own carries its home accent.
-    fn own_reject_clip(&self, model: &str, voice: &str, lang: Lang, sample_rate: u32) -> Option<Vec<u8>> {
+    /// before, else the bundled one. In a region `lang`'s prompts are not
+    /// written for ([reject_region]), only one made there counts: the
+    /// language's own carries its home accent.
+    pub(crate) fn own_reject_clip(&self, model: &str, voice: &str, lang: Lang, sample_rate: u32) -> Option<Vec<u8>> {
         let region = reject_region(lang);
         let made = std::fs::read(self.reject_path(model, voice, lang, region)).ok().filter(|b| b.len() >= 3_200);
         match region {
             None => made.or_else(|| self.bundled_clip(lang, voice, "reject", sample_rate)),
-            Some(r) => made.or_else(|| self.region_pack_clip(lang, r.code(), voice, "reject", sample_rate)),
+            Some(_) => made,
         }
     }
 
-    /// A clip of the voice pack of `lang` in `region` only.
-    fn region_pack_clip(&self, lang: Lang, region: &str, voice: &str, part: &str, sample_rate: u32) -> Option<Vec<u8>> {
-        let dir = crate::voice_packs::pack_dirs(self.packs.as_deref()?, lang.code(), Some(region)).into_iter().next()?;
-        let name = format!("{}_{part}.wav", file_voice(voice));
-        let (rate, pcm) = crate::adpcm::decode_wav(&std::fs::read(dir.join(name)).ok()?).ok()?;
-        (rate == sample_rate && pcm.len() >= 3_200).then_some(pcm)
+    /// Where the owner's own words are kept in `voice`: one file per wording,
+    /// whatever the language (the same words are said the same way).
+    fn own_words_path(&self, model: &str, voice: &str, text: &str) -> PathBuf {
+        self.dir
+            .join(model_dir(model))
+            .join("own-words")
+            .join(format!("{}_reject_{}.pcm", file_voice(voice), text_tag(text)))
+    }
+
+    /// The owner's own words in `voice`, when they are recorded.
+    pub fn own_words_clip(&self, model: &str, voice: &str, text: &str) -> Option<Vec<u8>> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        std::fs::read(self.own_words_path(model, voice, text)).ok().filter(|b| b.len() >= 3_200)
+    }
+
+    /// These words strayed twice in this voice ([Self::ensure_own_words_clip]).
+    pub fn own_words_failed(&self, model: &str, voice: &str, text: &str) -> bool {
+        self.own_words_path(model, voice, text.trim()).with_extension("failed").exists()
+    }
+
+    fn note_own_words_unmade(&self, path: &Path) {
+        self.own_words_unmade.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf());
+    }
+
+    fn clear_own_words_unmade(&self, path: &Path) {
+        self.own_words_unmade.lock().unwrap_or_else(|e| e.into_inner()).remove(path);
+    }
+
+    /// A real failure: the stray-twice mark, or an attempt in this process that finished with no file.
+    fn own_words_attempt_failed(&self, path: &Path) -> bool {
+        path.with_extension("failed").exists() || self.own_words_unmade.lock().unwrap_or_else(|e| e.into_inner()).contains(path)
+    }
+
+    fn track_own_words(&self, path: PathBuf, only_if_idle: bool) -> Option<OwnWordsJob> {
+        let mut jobs = self.own_words_jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let count = jobs.entry(path.clone()).or_default();
+        if only_if_idle && *count > 0 {
+            return None;
+        }
+        *count += 1;
+        Some(OwnWordsJob { jobs: self.own_words_jobs.clone(), path })
+    }
+
+    /// Recording state for the saved text, voice and model. No network or audio reads.
+    /// `not_made` is saved words and a key that have not been tried: not a failure.
+    /// `failed` is a `.failed` mark, or an attempt in this process that finished with no file.
+    pub(crate) fn reject_words_status(&self, rt: &crate::settings_store::RuntimeSettings) -> &'static str {
+        let text = rt.reject_text.trim();
+        if text.is_empty() {
+            return "empty";
+        }
+        let path = self.own_words_path(&rt.gemini_live_model, reject_voice(rt), text);
+        if recording_ready(&path) {
+            return "ready";
+        }
+        if self.own_words_jobs.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&path) {
+            return "making";
+        }
+        if rt.gemini_api_key.trim().is_empty() {
+            return "no_key";
+        }
+        if self.own_words_attempt_failed(&path) {
+            return "failed";
+        }
+        "not_made"
+    }
+
+    /// Queue a make when there are words, a key, no recording and no job running.
+    /// A `.failed` mark is not tried again unless `again` (the owner asked).
+    /// The status word is not the queue condition.
+    /// Register before returning to the console so its first read sees the queued job.
+    pub(crate) fn queue_reject_words(
+        self: &Arc<Self>,
+        rt: Arc<crate::settings_store::RuntimeSettings>,
+        sample_rate: u32,
+        again: bool,
+    ) -> bool {
+        let text = rt.reject_text.trim();
+        if text.is_empty() || rt.gemini_api_key.trim().is_empty() {
+            return false;
+        }
+        let voice = reject_voice(&rt);
+        let path = self.own_words_path(&rt.gemini_live_model, voice, text);
+        let busy = self.own_words_jobs.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&path);
+        if recording_ready(&path) || busy {
+            return false;
+        }
+        if !again && path.with_extension("failed").exists() {
+            return false;
+        }
+        let Some(job) = self.track_own_words(path.clone(), true) else {
+            return false;
+        };
+        self.clear_own_words_unmade(&path);
+        let previews = self.clone();
+        tokio::spawn(async move {
+            let _job = job;
+            if !again {
+                prepare_default_reject_clip(&previews, &rt, sample_rate).await;
+            }
+            let voice = reject_voice(&rt);
+            if let Err(e) = previews
+                .ensure_own_words_clip(
+                    &rt.gemini_api_key,
+                    &rt.gemini_live_model,
+                    &rt.gemini_thinking_level,
+                    voice,
+                    rt.lang(),
+                    &rt.reject_text,
+                    sample_rate,
+                    again,
+                )
+                .await
+            {
+                warn!("own reject words not made voice={voice}: {e:#}");
+            }
+        });
+        true
+    }
+
+    /// What a blocked caller hears, and its words: the owner's own words once
+    /// they are recorded in this voice and model, else [Self::cached_reject_clip]
+    /// with the language's own sentence ([reject_announce_text]). Reads the
+    /// disk only — never Gemini.
+    pub fn reject_clip_for(&self, rt: &crate::settings_store::RuntimeSettings, sample_rate: u32) -> Option<(Vec<u8>, String)> {
+        let voice = reject_voice(rt);
+        if let Some(pcm) = self.own_words_clip(&rt.gemini_live_model, voice, &rt.reject_text) {
+            return Some((pcm, rt.reject_text.trim().to_string()));
+        }
+        self.cached_reject_clip(&rt.gemini_live_model, voice, rt.lang(), sample_rate).map(|pcm| (pcm, reject_announce_text()))
+    }
+
+    /// Record the owner's own words once and keep them (`Ok(false)`: they were
+    /// there already). Gemini is asked to say them word for word; each piece
+    /// ([speaking_pieces]) is checked against Gemini's own transcript the way
+    /// the samples are ([recording_fits]) and made once more when it strays.
+    /// Straying twice leaves a mark: the settings do not try these words again
+    /// on their own (`again` = the owner asked, it is tried anyway), and calls
+    /// go on with the language's own sentence.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn ensure_own_words_clip(
+        &self,
+        api_key: &str,
+        model: &str,
+        thinking_level: &str,
+        voice: &str,
+        lang: Lang,
+        text: &str,
+        sample_rate: u32,
+        again: bool,
+    ) -> Result<bool> {
+        let text = text.trim();
+        anyhow::ensure!(!text.is_empty(), "no words of the owner's own");
+        if self.own_words_clip(model, voice, text).is_some() {
+            return Ok(false);
+        }
+        let path = self.own_words_path(model, voice, text);
+        let failed = path.with_extension("failed");
+        if !again && failed.exists() {
+            anyhow::bail!("these words did not record right before; the language's own sentence is used");
+        }
+        let _job = self.track_own_words(path.clone(), false);
+        let _one = self.gen_lock.lock().await;
+        if self.own_words_clip(model, voice, text).is_some() {
+            return Ok(false);
+        }
+        if !again && failed.exists() {
+            anyhow::bail!("these words did not record right before; the language's own sentence is used");
+        }
+        let mut mark = UnmadeOnDrop { previews: self, path: path.clone(), ok: false };
+        let system = EN_REJECT_OWN_WORDS_SYSTEM.get();
+        let code_in = official_stt(lang);
+        let gap = vec![0u8; sample_rate as usize * PIECE_GAP_MS / 1000 * 2];
+        let t0 = std::time::Instant::now();
+        let mut pcm: Vec<u8> = Vec::new();
+        for (i, piece) in speaking_pieces(text).iter().enumerate() {
+            let mut strayed = String::new();
+            let mut got = None;
+            for _ in 0..2 {
+                let (clip, heard) = crate::gemini_live::speak_lines_coded(lang, &system, api_key, model, thinking_level, file_voice(voice), &[piece.as_str()], sample_rate, Some(code_in))
+                    .await?
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default();
+                match recording_fits(piece, &clip, &heard, sample_rate, PIECE_MAX_S + 4.0) {
+                    Ok(()) => {
+                        got = Some(clip);
+                        break;
+                    }
+                    Err(e) => strayed = format!("{e:#}"),
+                }
+            }
+            let Some(clip) = got else {
+                if let Some(dir) = failed.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(&failed, b"");
+                anyhow::bail!("the owner's words did not record right: {strayed}");
+            };
+            if i > 0 {
+                pcm.extend_from_slice(&gap);
+            }
+            pcm.extend_from_slice(&clip[..clip.len() & !1]);
+        }
+        anyhow::ensure!(pcm.len() >= 3_200, "Gemini did not speak the owner's words");
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        write_atomic(&path, &pcm)?;
+        let _ = std::fs::remove_file(&failed);
+        mark.ok = true;
+        info!(
+            "own reject words made voice={voice} model={model} took_ms={} audio_ms={}",
+            t0.elapsed().as_millis(),
+            pcm.len() * 1000 / (sample_rate as usize * 2).max(1)
+        );
+        Ok(true)
     }
 
     /// The blocked-number announcement in `voice` and `lang`: [Self::own_reject_clip],
-    /// else, in a region of its own, the language's (made here, a pack's or the
+    /// else, in a region of its own, the language's (made here or the
     /// bundled one) until the region's is made; else, for one of the nine
     /// languages, the bundled English one, better than silence. A language
     /// beyond the nine with words of its own never plays another language's: it
@@ -378,21 +731,17 @@ pub fn reject_voice(rt: &crate::settings_store::RuntimeSettings) -> &str {
     }
 }
 
-/// Have the announcement ready for the current voice, language and model while it
-/// can be needed: someone is on the Blacklist (or blocked numbers wait to be
-/// moved there), or hidden numbers are not answered (bundled: no Gemini call;
-/// else one, the first time only). `true` = nothing left to do.
-pub async fn prepare_reject_clip(
+/// Have the built-in sentence ready when the current settings may play it.
+pub(crate) async fn prepare_default_reject_clip(
     previews: &VoicePreviews,
     rt: &crate::settings_store::RuntimeSettings,
     sample_rate: u32,
 ) -> bool {
-    let needed = crate::contacts::blacklist_len() > 0 || !rt.pending_rejects().is_empty() || !rt.answer_unknown_callers;
-    if !needed || rt.gemini_api_key.trim().is_empty() {
+    if !reject_clip_needed(rt) || rt.gemini_api_key.trim().is_empty() {
         return true;
     }
     let voice = reject_voice(rt);
-    match previews
+    if let Err(e) = previews
         .ensure_reject_clip(
             &rt.gemini_api_key,
             &rt.gemini_live_model,
@@ -403,15 +752,95 @@ pub async fn prepare_reject_clip(
         )
         .await
     {
+        warn!("reject announcement not made voice={voice}: {e:#}");
+        return false;
+    }
+    true
+}
+
+fn reject_clip_needed(rt: &crate::settings_store::RuntimeSettings) -> bool {
+    crate::contacts::blacklist_len() > 0 || !rt.pending_rejects().is_empty() || !rt.answer_unknown_callers
+}
+
+/// Prepare the fallback first, then the owner's own words when needed for calls.
+/// `true` means the preflight can stop trying for this configuration.
+pub async fn prepare_reject_clip(
+    previews: &VoicePreviews,
+    rt: &crate::settings_store::RuntimeSettings,
+    sample_rate: u32,
+) -> bool {
+    if !prepare_default_reject_clip(previews, rt, sample_rate).await {
+        return false;
+    }
+    let text = rt.reject_text.trim();
+    if text.is_empty() || rt.gemini_api_key.trim().is_empty() || !reject_clip_needed(rt) {
+        return true;
+    }
+    let voice = reject_voice(rt);
+    match previews
+        .ensure_own_words_clip(&rt.gemini_api_key, &rt.gemini_live_model, &rt.gemini_thinking_level, voice, rt.lang(), text, sample_rate, false)
+        .await
+    {
         Ok(_) => true,
         Err(e) => {
-            warn!("reject announcement not made voice={voice}: {e:#}");
-            false
+            warn!("own reject words not made voice={voice}: {e:#}");
+            // Words that strayed twice are not tried again on their own.
+            previews.own_words_failed(&rt.gemini_live_model, voice, text)
         }
     }
 }
 
-/// The owner's region ([crate::voice_packs::region_for]) when `lang`'s prompts
+/// Start-up: the voice packs an earlier Bageo downloaded into `root`
+/// (`<data>/voices/<id>/`, their list and what an unfinished download left)
+/// are no longer read, and they are only samples that can be made again: they
+/// go. Never the samples that come with the program (`bundled`), even when the
+/// two folders are set to the same place. Returns how many entries went.
+pub fn remove_downloaded_packs(root: &Path, bundled: &Path) -> usize {
+    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    };
+    if !root.is_dir() || same(root, bundled) || bundled.starts_with(root) {
+        return 0;
+    }
+    let Ok(dir) = std::fs::read_dir(root) else { return 0 };
+    let mut gone = 0;
+    for e in dir.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let pack_folder = name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && name.len() <= 40;
+        let leftover = [".incoming-", ".unpack-", ".old-", ".gone-"].iter().any(|p| name.starts_with(p));
+        let list = name == "bageo-voices-index.json";
+        if !(pack_folder || leftover || list) {
+            continue;
+        }
+        let path = e.path();
+        let is_dir = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
+        let done = if is_dir { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        match done {
+            Ok(()) => gone += 1,
+            Err(err) => warn!("old voice pack {name}: not removed ({err}); tried again at the next start"),
+        }
+    }
+    // The folder itself, when nothing else is in it.
+    let _ = std::fs::remove_dir(root);
+    if gone > 0 {
+        info!("old voice packs removed: {gone} (previews are made with the owner's key when asked)");
+    }
+    gone
+}
+
+/// The words a blocked caller hears with these settings ([VoicePreviews::reject_clip_for]).
+pub fn reject_spoken_text(previews: &VoicePreviews, rt: &crate::settings_store::RuntimeSettings) -> String {
+    if previews.own_words_clip(&rt.gemini_live_model, reject_voice(rt), &rt.reject_text).is_some() {
+        rt.reject_text.trim().to_string()
+    } else {
+        reject_announce_text()
+    }
+}
+
+/// The owner's region when `lang`'s prompts
 /// are not written for it ([crate::country_profile::is_home]): its announcement
 /// is made with that region's accent and kept apart. None in the home place.
 fn reject_region(lang: Lang) -> Option<crate::country_profile::Region> {
@@ -431,7 +860,7 @@ fn reject_region(lang: Lang) -> Option<crate::country_profile::Region> {
 /// `VOICE_SAMPLE_REGION` (comma list of region codes, e.g. `tw,us`) records the
 /// lines of those regions instead ([crate::voice_lines]), told the region's local
 /// ways of talking and the middle talk style ([region_system]), into
-/// `dir/<lang>-<region>/` — what `agent pack-voices` zips. Without it nothing changes.
+/// `dir/<lang>-<region>/`. Without it nothing changes.
 pub async fn make_bundle(out: &Path) -> Result<()> {
     use futures_util::StreamExt;
     let ring = KeyRing::from_env();
@@ -759,7 +1188,7 @@ async fn make_voice(out: &Path, key: &str, model: &str, lang: Lang, region: Opti
             let lines = crate::voice_lines::for_region(code).with_context(|| format!("no lines for the region {code}"))?;
             let r = crate::country_profile::Region::of_code(code).with_context(|| format!("{code} is not a region of the data pack"))?;
             (
-                out.join(crate::voice_packs::folder_id(lang.code(), Some(code))),
+                out.join(crate::voice_lines::folder_id(lang.code(), code)),
                 lines.preview.clone(),
                 region_system(&pack.preview_system, r, lang),
                 crate::prompts::scope_plain(&pack.announce_system, lang, Some(r)),
@@ -785,19 +1214,27 @@ async fn make_voice(out: &Path, key: &str, model: &str, lang: Lang, region: Opti
             .next()
             .unwrap_or_default();
         let secs = pcm.len() as f32 / (sr as f32 * 2.0);
-        // Gemini often sends no transcript; then the length is the check (anything
-        // added makes it longer). Too short = cut off, with or without one.
-        let (shortest, longest) = reading_time(line);
-        anyhow::ensure!(secs >= shortest, "{part}: only {secs:.1} s for {line:?}");
-        if heard.trim().is_empty() {
-            anyhow::ensure!(secs <= longest, "{part}: no transcript and {secs:.1} s for {line:?}");
-        } else {
-            anyhow::ensure!(says_the_line(line, &heard), "{part}: asked for {line:?}, Gemini said {heard:?}");
-        }
-        anyhow::ensure!((0.4..=14.0).contains(&secs), "{part}: {secs:.1} s for {line:?}");
+        recording_fits(line, &pcm, &heard, sr, 14.0).with_context(|| part.clone())?;
         write_atomic(&path, &crate::adpcm::encode_wav(&pcm, sr))?;
         info!("voice sample {}/{voice}_{part} {secs:.1}s heard={heard:?}", dir.file_name().and_then(|n| n.to_str()).unwrap_or(""));
     }
+    Ok(())
+}
+
+/// A recording (s16le at `sr`) of `line` with Gemini's transcript `heard`
+/// says the line: not cut off, and the transcript matches ([says_the_line]);
+/// Gemini often sends no transcript, then the length is the check (anything
+/// added makes it longer). At most `max_secs` long.
+fn recording_fits(line: &str, pcm: &[u8], heard: &str, sr: u32, max_secs: f32) -> Result<()> {
+    let secs = pcm.len() as f32 / (sr as f32 * 2.0);
+    let (shortest, longest) = reading_time(line);
+    anyhow::ensure!(secs >= shortest, "only {secs:.1} s for {line:?}");
+    if heard.trim().is_empty() {
+        anyhow::ensure!(secs <= longest, "no transcript and {secs:.1} s for {line:?}");
+    } else {
+        anyhow::ensure!(says_the_line(line, heard), "asked for {line:?}, Gemini said {heard:?}");
+    }
+    anyhow::ensure!((0.4..=max_secs).contains(&secs), "{secs:.1} s for {line:?}");
     Ok(())
 }
 
@@ -1204,10 +1641,10 @@ mod tests {
     }
 
     #[test]
-    fn samples_are_looked_for_in_the_cache_region_pack_language_pack_then_bundled() {
+    fn samples_are_what_was_made_here_then_the_bundled_ones_never_an_old_pack() {
         let dir = std::env::temp_dir().join(format!("vp-order-{}", uuid::Uuid::new_v4()));
-        let (packs, bundled) = (dir.join("packs"), dir.join("bundled"));
-        let p = VoicePreviews::new(dir.join("cache"), bundled.clone()).with_packs(packs.clone());
+        let (packs, bundled) = (dir.join("voices"), dir.join("bundled"));
+        let p = VoicePreviews::new(dir.join("cache"), bundled.clone());
         let tone = |n: i32| -> Vec<u8> { (0..n).flat_map(|i| (((i % 40) - 20) as i16 * 500).to_le_bytes()).collect() };
         // Each place holds recordings of its own length, so the test can tell where one came from.
         let put = |d: &Path, n: i32| -> usize {
@@ -1218,32 +1655,50 @@ mod tests {
             }
             crate::adpcm::decode_wav(&wav).unwrap().1.len()
         };
-        let len = |lang: Lang, region: &str| p.clip_in(lang, Some(region), "Kore", "1", 16_000).map(|c| c.len());
+        let model = "gemini-3.8-live";
         for (lang, region) in [(Lang::ZhTw, "tw"), (Lang::En, "us"), (Lang::Ja, "jp"), (Lang::Es, "latam")] {
-            // Nothing recorded: the preview is made by Gemini.
-            assert_eq!(len(lang, region), None, "{lang:?}");
+            // What an earlier Bageo downloaded is not read.
+            put(&packs.join(lang.code().to_ascii_lowercase()), 5_000);
+            put(&packs.join(format!("{}-{region}", lang.code()).to_ascii_lowercase()), 6_000);
+            assert!(p.disk_lines(model, "Kore", lang, 16_000).is_none(), "{lang:?}");
+            assert!(p.own_reject_clip(model, "Kore", lang, 16_000).is_none(), "{lang:?}");
             let b = put(&bundled.join(lang.code()), 4_000);
-            assert_eq!(len(lang, region), Some(b), "{lang:?} bundled");
-            // Pack folders are lowercase (voice_packs::Entry::id).
-            let l = put(&packs.join(lang.code().to_ascii_lowercase()), 5_000);
-            assert_eq!(len(lang, region), Some(l), "{lang:?} language pack");
-            let r = put(&packs.join(format!("{}-{region}", lang.code()).to_ascii_lowercase()), 6_000);
-            assert_eq!(len(lang, region), Some(r), "{lang:?} region pack");
-            // Another region's pack is not this region's.
-            assert_eq!(len(lang, "zz"), Some(l), "{lang:?} other region");
-            assert!(b != l && l != r);
+            assert_eq!(p.disk_lines(model, "Kore", lang, 16_000).unwrap()[1].len(), b, "{lang:?} bundled");
         }
         // Made here before comes first.
         let made = vec![1u8; 9_000];
-        for path in p.paths("gemini-3.8-live", "Kore", Lang::Ja) {
+        for path in p.paths(model, "Kore", Lang::Ja) {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, &made).unwrap();
         }
-        assert_eq!(p.disk_lines("gemini-3.8-live", "Kore", Lang::Ja, 16_000).unwrap()[0].len(), 9_000);
-        // Without a packs folder (older installs, tests): the bundled samples, as before.
-        let plain = VoicePreviews::new(dir.join("cache2"), bundled.clone());
-        let bundled_len = crate::adpcm::decode_wav(&std::fs::read(bundled.join("ja").join("Kore_1.wav")).unwrap()).unwrap().1.len();
-        assert_eq!(plain.clip_in(Lang::Ja, Some("jp"), "Kore", "1", 16_000).map(|c| c.len()), Some(bundled_len));
+        assert_eq!(p.disk_lines(model, "Kore", Lang::Ja, 16_000).unwrap()[0].len(), 9_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_voice_packs_go_at_start_up_and_the_bundled_samples_stay() {
+        let dir = std::env::temp_dir().join(format!("vp-oldpacks-{}", uuid::Uuid::new_v4()));
+        let (packs, bundled) = (dir.join("voices"), dir.join("assets").join("voices"));
+        for d in [packs.join("zh-tw-tw"), packs.join("ja"), packs.join(".unpack-1-x"), bundled.join("en")] {
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("Kore_0.wav"), b"x").unwrap();
+        }
+        std::fs::write(packs.join("bageo-voices-index.json"), b"{}").unwrap();
+        std::fs::write(packs.join(".incoming-1-x.zip"), b"x").unwrap();
+        // Something that is not a pack stays, and so does the folder then.
+        std::fs::write(packs.join("README.txt"), b"x").unwrap();
+        assert_eq!(remove_downloaded_packs(&packs, &bundled), 5);
+        assert_eq!(std::fs::read_dir(&packs).unwrap().count(), 1);
+        assert!(bundled.join("en").join("Kore_0.wav").is_file());
+        std::fs::remove_file(packs.join("README.txt")).unwrap();
+        assert_eq!(remove_downloaded_packs(&packs, &bundled), 0);
+        assert!(!packs.exists(), "an empty folder goes too");
+        // Nothing there: nothing to do.
+        assert_eq!(remove_downloaded_packs(&packs, &bundled), 0);
+        // The data folder set to the program's own samples: never touched.
+        assert_eq!(remove_downloaded_packs(&bundled, &bundled), 0);
+        assert_eq!(remove_downloaded_packs(&dir.join("assets"), &bundled), 0);
+        assert!(bundled.join("en").join("Kore_0.wav").is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1451,6 +1906,200 @@ mod tests {
         // Cut off: the announcement cannot be said in 0.7 s.
         assert!(reading_time("此號碼目前無法接通，請稍後再撥。").0 > 1.5);
         assert!(reading_time("Hello?").0 <= 0.5);
+    }
+
+    #[test]
+    fn own_words_are_cleaned_and_cut_between_letters_as_written_in_every_script() {
+        assert_eq!(clean_reject_text("\u{202E}Hello\u{200F}  world\n\t"), "Hello world");
+        assert_eq!(clean_reject_text("  \u{200B}\u{200E}\u{2066}\n\r\t "), "");
+        assert_eq!(clean_reject_text("a\u{0}b\u{7}c\u{1b}"), "abc");
+        // Words of every script stay as they are.
+        for s in [
+            "此號碼目前不接受推銷電話，謝謝。",
+            "おかけになった電話は、現在おつなぎできません。",
+            "지금은 전화를 받을 수 없습니다.",
+            "Абонент временно недоступен.",
+            "Ο συνδρομητής δεν είναι διαθέσιμος.",
+            "الرقم المطلوب غير متاح حاليًا.",
+            "המספר אינו זמין כרגע.",
+            "نمی‌توانم الان جواب بدهم.",
+            "यह नंबर अभी उपलब्ध नहीं है।",
+            "หมายเลขที่ท่านเรียกไม่สามารถติดต่อได้ในขณะนี้",
+            "Lo siento, no acepto llamadas comerciales. 👋",
+            "Bitte nicht mehr anrufen 👨‍👩‍👧",
+        ] {
+            assert_eq!(clean_reject_text(s), s);
+        }
+        // The Persian joiner and the emoji joiners are kept.
+        assert!(clean_reject_text("نمی‌توانم").contains('\u{200C}'));
+        assert!(clean_reject_text("👨‍👩‍👧").contains('\u{200D}'));
+        // At most 200 letters as written, never a letter cut from its marks.
+        for one in ["字", "a", "e\u{0301}", "कि", "ที่", "👨‍👩‍👧", "🇹🇼", "ب"] {
+            let kept = clean_reject_text(&one.repeat(REJECT_TEXT_MAX + 30));
+            assert_eq!(kept, one.repeat(REJECT_TEXT_MAX), "{one}");
+            assert_eq!(kept.graphemes(true).count(), REJECT_TEXT_MAX, "{one}");
+        }
+        // The same words, the same file; other words, another one.
+        assert_eq!(text_tag("謝謝"), text_tag("謝謝"));
+        assert_ne!(text_tag("謝謝"), text_tag("谢谢"));
+        assert_eq!(text_tag("x").len(), 16);
+    }
+
+    #[test]
+    fn own_words_are_said_in_short_pieces_cut_where_a_reader_would_pause() {
+        let fits = |p: &str| reading_time(p).1 <= PIECE_MAX_S;
+        assert_eq!(speaking_pieces("Please do not call again."), ["Please do not call again."]);
+        assert_eq!(speaking_pieces("請勿再來電，謝謝。"), ["請勿再來電，謝謝。"]);
+        let long_zh = "您好，這裡不接受推銷或貸款電話。如果您有重要的事情，請改用簡訊留言，我會盡快回覆您。謝謝您的體諒，祝您有美好的一天。";
+        let long_ja = "ただいま電話に出ることができませんご用件のある方はメッセージを残していただければ折り返しご連絡いたしますのでよろしくお願いいたします";
+        let long_th = "ขออภัย ขณะนี้ไม่สะดวกรับสาย กรุณาส่งข้อความไว้ แล้วจะติดต่อกลับโดยเร็วที่สุด ขอบคุณที่โทรมา ขอให้มีวันที่ดี";
+        let long_ar = "عذرًا، لا يمكنني الرد على المكالمات التسويقية. إذا كان الأمر مهمًا، أرسل رسالة نصية وسأعاود الاتصال بك في أقرب وقت ممكن. شكرًا لتفهمك؟ مع أطيب التمنيات.";
+        let long_hi = "माफ़ कीजिए, मैं अभी फ़ोन नहीं उठा सकता। कृपया संदेश छोड़ दीजिए, मैं जल्दी ही आपको वापस फ़ोन करूँगा। धन्यवाद, आपका दिन शुभ हो।";
+        let long_emoji = "Bitte nicht mehr anrufen 👨‍👩‍👧 ".repeat(8);
+        for text in [long_zh, long_ja, long_th, long_ar, long_hi, long_emoji.as_str()] {
+            let pieces = speaking_pieces(text);
+            assert!(pieces.len() > 1, "{text}");
+            for p in &pieces {
+                assert!(fits(p), "{p}");
+                assert!(!p.starts_with(['\u{200D}', '\u{0301}', '\u{093F}', '\u{0E35}']), "{p}");
+            }
+            // Nothing is lost or added but the spaces between pieces.
+            let squeeze = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+            assert_eq!(squeeze(&pieces.concat()), squeeze(text), "{text}");
+        }
+        // A sentence end is where Chinese is cut first.
+        assert!(speaking_pieces(long_zh)[0].ends_with('。'), "{:?}", speaking_pieces(long_zh));
+    }
+
+    fn reject_settings(text: &str, voice: &str) -> crate::settings_store::RuntimeSettings {
+        let mut rt = crate::settings_store::RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.gemini_live_model = "gemini-3.8-live".into();
+        rt.reject_voice_name = voice.into();
+        rt.reject_text = text.into();
+        rt
+    }
+
+    #[tokio::test]
+    async fn saved_words_track_their_own_job_and_an_explicit_retry_can_pass_the_failure_mark() {
+        let dir = std::env::temp_dir().join(format!("reject-words-status-{}", uuid::Uuid::new_v4()));
+        let p = Arc::new(VoicePreviews::new(dir.join("cache"), dir.join("bundled")));
+        let generation = p.gen_lock.lock().await;
+        for text in ["請勿再來電。", "الرجاء عدم الاتصال.", "กรุณาอย่าโทรมาอีก", "Будь ласка, не телефонуйте."] {
+            let mut rt = reject_settings("", "Kore");
+            rt.gemini_api_key.clear();
+            assert_eq!(p.reject_words_status(&rt), "empty");
+            rt.reject_text = text.into();
+            assert_eq!(p.reject_words_status(&rt), "no_key");
+            assert!(!p.queue_reject_words(Arc::new(rt.clone()), 16_000, true));
+
+            // Hold the generation lock and supply cached PCM before releasing it,
+            // so the retry can be tested without contacting Gemini.
+            rt.gemini_api_key = "test-key".into();
+            let rt = Arc::new(rt);
+            let path = p.own_words_path(&rt.gemini_live_model, "Kore", text);
+            assert_eq!(p.reject_words_status(&rt), "not_made", "{text}");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path.with_extension("failed"), b"").unwrap();
+            assert_eq!(p.reject_words_status(&rt), "failed");
+            assert!(!p.queue_reject_words(rt.clone(), 16_000, false));
+            assert!(p.queue_reject_words(rt.clone(), 16_000, true));
+            assert_eq!(p.reject_words_status(&rt), "making");
+            assert!(!p.queue_reject_words(rt.clone(), 16_000, true));
+            let mut other = (*rt).clone();
+            other.reject_voice_name = "Charon".into();
+            assert_eq!(p.reject_words_status(&other), "not_made", "{text}");
+            std::fs::write(path, vec![0u8; 3_200]).unwrap();
+            assert_eq!(p.reject_words_status(&rt), "ready");
+        }
+        drop(generation);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while !p.own_words_jobs.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn own_words_are_played_once_recorded_and_the_languages_sentence_until_then() {
+        let dir = std::env::temp_dir().join(format!("vp-own-words-{}", uuid::Uuid::new_v4()));
+        let bundled = dir.join("bundled");
+        let p = VoicePreviews::new(dir.join("cache"), bundled.clone());
+        let english = bundle_english(&bundled, 6_000);
+        let sr = 16_000;
+        // No words of the owner's own: exactly what was played before.
+        let rt = reject_settings("", "Kore");
+        let (pcm, words) = p.reject_clip_for(&rt, sr).unwrap();
+        assert_eq!(Some(pcm), p.cached_reject_clip(&rt.gemini_live_model, "Kore", rt.lang(), sr));
+        assert_eq!(words, reject_announce_text());
+        assert_eq!(reject_spoken_text(&p, &rt), reject_announce_text());
+        for text in ["請勿再來電，謝謝。", "Bitte rufen Sie nicht mehr an.", "الرجاء عدم الاتصال مرة أخرى.", "หยุดโทรมาได้แล้ว ขอบคุณ"] {
+            // Words not recorded yet: the language's own sentence, never silence.
+            let rt = reject_settings(text, "Kore");
+            let (pcm, words) = p.reject_clip_for(&rt, sr).unwrap();
+            assert_eq!(pcm.len(), english, "{text}");
+            assert_eq!(words, reject_announce_text(), "{text}");
+            // Recorded: the owner's words, for every SIM and language.
+            let own = p.own_words_path(&rt.gemini_live_model, "Kore", text);
+            assert!(own.starts_with(dir.join("cache")));
+            std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+            std::fs::write(&own, vec![9u8; 7_000]).unwrap();
+            for lang in ["zh-TW", "en", "ja", "ar"] {
+                let mut rt = rt.clone();
+                rt.language = lang.into();
+                let (pcm, words) = p.reject_clip_for(&rt, sr).unwrap();
+                assert_eq!((pcm.len(), words.as_str()), (7_000, text), "{text} {lang}");
+            }
+            assert_eq!(reject_spoken_text(&p, &rt), text);
+            // Nothing left to make: no Gemini session is started (there is no key).
+            assert!(!p.ensure_own_words_clip("", &rt.gemini_live_model, "", "Kore", rt.lang(), text, sr, false).await.unwrap());
+            // Another voice or model needs them made again; until then the
+            // language's sentence (Charon has no recording of it here: none).
+            let mut other_model = reject_settings(text, "Kore");
+            other_model.gemini_live_model = "gemini-4-live".into();
+            assert_eq!(p.reject_clip_for(&other_model, sr).map(|c| (c.0.len(), c.1)), Some((english, reject_announce_text())), "{text}");
+            assert!(p.reject_clip_for(&reject_settings(text, "Charon"), sr).is_none(), "{text}");
+            // Changed words, the same.
+            let changed = reject_settings(&format!("{text} 2"), "Kore");
+            assert_eq!(p.reject_clip_for(&changed, sr).map(|c| c.1), Some(reject_announce_text()));
+        }
+        // Words that did not record right are not tried again on their own:
+        // calls keep the language's sentence.
+        let text = "Nicht mehr anrufen, bitte.";
+        let rt = reject_settings(text, "Kore");
+        let failed = p.own_words_path(&rt.gemini_live_model, "Kore", text).with_extension("failed");
+        std::fs::create_dir_all(failed.parent().unwrap()).unwrap();
+        std::fs::write(&failed, b"").unwrap();
+        assert!(p.own_words_failed(&rt.gemini_live_model, "Kore", text));
+        let e = p.ensure_own_words_clip("", &rt.gemini_live_model, "", "Kore", rt.lang(), text, sr, false).await.unwrap_err();
+        assert!(format!("{e:#}").contains("did not record right before"), "{e:#}");
+        assert_eq!(p.reject_clip_for(&rt, sr).map(|c| (c.0.len(), c.1)), Some((english, reject_announce_text())));
+        // The owner asks again: it is tried (here it stops at the missing key, before any recording).
+        let e = p.ensure_own_words_clip("", &rt.gemini_live_model, "", "Kore", rt.lang(), text, sr, true).await.unwrap_err();
+        assert!(format!("{e:#}").contains("key"), "{e:#}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_recording_is_held_to_its_line_in_many_languages() {
+        let sr = 16_000u32;
+        let secs = |s: f32| vec![0u8; (sr as f32 * s) as usize * 2];
+        for (line, heard) in [
+            ("請勿再來電，謝謝。", "请勿再来电，谢谢"),
+            ("Bitte rufen Sie nicht mehr an.", "Bitte rufen Sie nicht mehr an"),
+            ("Пожалуйста, больше не звоните.", "пожалуйста больше не звоните"),
+            ("الرجاء عدم الاتصال مرة أخرى.", "الرجاء عدم الاتصال مرة أخرى"),
+            ("कृपया दोबारा फ़ोन न करें।", "कृपया दोबारा फ़ोन न करें"),
+        ] {
+            let (shortest, _) = reading_time(line);
+            assert!(recording_fits(line, &secs(shortest + 1.0), heard, sr, 15.0).is_ok(), "{line}");
+            // Translated or answered instead of read: refused.
+            assert!(recording_fits(line, &secs(shortest + 1.0), "Sure, how can I help you with that today?", sr, 15.0).is_err(), "{line}");
+            // Cut off: refused.
+            assert!(recording_fits(line, &secs(0.2), heard, sr, 15.0).is_err(), "{line}");
+        }
     }
 
     #[test]

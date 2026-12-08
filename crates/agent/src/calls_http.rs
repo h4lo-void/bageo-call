@@ -1493,17 +1493,46 @@ pub struct PreviewQuery {
     pub ambience: Option<String>,
     /// 1 low / 2 medium / 3 high. Empty = the saved setting.
     pub level: Option<u32>,
-    /// Make the voice's lines again instead of using the cached ones.
-    pub regen: Option<bool>,
-    /// `reject`: the blocked-number announcement in `voice` (made once, then cached).
+    /// The owner pressed the button that makes what is not there yet, with
+    /// their own Gemini key. Without it nothing is asked of Gemini.
+    #[serde(default, deserialize_with = "query_flag")]
+    pub make: Option<bool>,
+    /// `reject`: the blocked-number announcement in `voice`.
     pub clip: Option<String>,
+    /// The announcement's own words as typed (saved or not); absent = the
+    /// saved setting, empty = the language's own sentence.
+    pub text: Option<String>,
     /// Language of the lines (`ja`, `zh-TW`, …). Empty = the saved setting.
     pub lang: Option<String>,
 }
 
+/// A yes/no in a query string: `true`/`1` (pages cached before the console
+/// sent `true` sent `1`), `false`/`0`; empty is left unsaid.
+fn query_flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    let raw = Option::<String>::deserialize(d)?;
+    match raw.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(s) if s.eq_ignore_ascii_case("true") || s == "1" => Ok(Some(true)),
+        Some(s) if s.eq_ignore_ascii_case("false") || s == "0" => Ok(Some(false)),
+        Some(s) => Err(serde::de::Error::custom(format!("{s} is not true, false, 1 or 0"))),
+    }
+}
+
+/// Nothing to play yet: the settings page shows the button that makes it.
+fn not_made() -> Response {
+    api_error(StatusCode::CONFLICT, "not_made", "this preview is not made yet")
+}
+
+/// Making needs the owner's Gemini key.
+fn no_key() -> Response {
+    api_error(StatusCode::BAD_REQUEST, "no_key", "the Gemini key is not set")
+}
+
 /// Preview for the settings page: a few phone lines in `voice` with `ambience` at
-/// `level` under them, as a caller hears it (form values, saved or not). A
-/// voice's first preview runs a short Gemini Live session; later ones are cached.
+/// `level` under them, as a caller hears it (form values, saved or not). What
+/// was made before or came with the program plays at once; anything else is
+/// [not_made] until the owner asks for it (`make`), then made once with their
+/// Gemini key and kept.
 async fn preview(
     State(state): State<CallsState>,
     headers: HeaderMap,
@@ -1512,6 +1541,11 @@ async fn preview(
     if !token_ok(&state.settings, &headers, &TokenQuery { token: q.token.clone() }) {
         return unauthorized();
     }
+    preview_answer(&state, &headers, q).await
+}
+
+/// [preview] once the request is let in.
+async fn preview_answer(state: &CallsState, headers: &HeaderMap, q: PreviewQuery) -> Response {
     let rt = state.settings_store.snapshot();
     let pick = |v: &Option<String>, saved: &str| {
         let v = v.as_deref().unwrap_or("").trim();
@@ -1532,24 +1566,47 @@ async fn preview(
     if voice != "none" && !crate::voice_preview::valid_voice(&voice) {
         return api_error(StatusCode::BAD_REQUEST, "unknown_voice", format!("unknown voice {voice}"));
     }
+    let make = q.make.unwrap_or(false);
+    let key_missing = rt.gemini_api_key.trim().is_empty();
     if is_reject && voice != "none" {
         // What a blocked caller hears: the line alone, no room under it.
         let sr = state.settings.sample_rate.max(8000);
-        if let Err(e) = state
-            .previews
-            .ensure_reject_clip(&rt.gemini_api_key, &rt.gemini_live_model, &rt.gemini_thinking_level, &voice, lang, sr)
-            .await
-        {
-            tracing::warn!("reject announcement preview failed voice={voice}: {e:#}");
-            return api_error(StatusCode::BAD_GATEWAY, "preview_failed", format!("{e:#}"));
-        }
-        let Some(pcm) = state.previews.cached_reject_clip(&rt.gemini_live_model, &voice, lang, sr) else {
-            return api_error(StatusCode::BAD_GATEWAY, "preview_failed", "the announcement could not be made");
+        let text = crate::voice_preview::clean_reject_text(q.text.as_deref().unwrap_or(&rt.reject_text));
+        let model = rt.gemini_live_model.as_str();
+        let have = |p: &crate::voice_preview::VoicePreviews| {
+            if text.is_empty() {
+                p.own_reject_clip(model, &voice, lang, sr)
+            } else {
+                p.own_words_clip(model, &voice, &text)
+            }
+        };
+        let pcm = match have(&state.previews) {
+            Some(pcm) => pcm,
+            None if !make => return not_made(),
+            None if key_missing => return no_key(),
+            None => {
+                let made = if text.is_empty() {
+                    state.previews.ensure_reject_clip(&rt.gemini_api_key, model, &rt.gemini_thinking_level, &voice, lang, sr).await
+                } else {
+                    state
+                        .previews
+                        .ensure_own_words_clip(&rt.gemini_api_key, model, &rt.gemini_thinking_level, &voice, lang, &text, sr, true)
+                        .await
+                };
+                if let Err(e) = made {
+                    tracing::warn!("reject announcement preview failed voice={voice}: {e:#}");
+                    return api_error(StatusCode::BAD_GATEWAY, "preview_failed", format!("{e:#}"));
+                }
+                let Some(pcm) = have(&state.previews) else {
+                    return api_error(StatusCode::BAD_GATEWAY, "preview_failed", "the announcement could not be made");
+                };
+                pcm
+            }
         };
         let mut padded = vec![0u8; (sr as usize / 2) * 2];
         padded.extend_from_slice(&pcm);
         padded.resize(padded.len() + (sr as usize / 2) * 2, 0);
-        return ranged_response(&headers, bytes::Bytes::from(crate::calls::wav_from_pcm(&padded, sr, 1)));
+        return ranged_response(headers, bytes::Bytes::from(crate::calls::wav_from_pcm(&padded, sr, 1)));
     }
     if kind != "off" && !crate::ambience::valid_kind(&kind) {
         return api_error(StatusCode::BAD_REQUEST, "unknown_background", format!("unknown background sound {kind}"));
@@ -1557,18 +1614,16 @@ async fn preview(
     let sr = state.settings.sample_rate.max(8000);
     let lines = if voice == "none" {
         Vec::new()
+    } else if let Some(lines) = state.previews.disk_lines(&rt.gemini_live_model, &voice, lang, sr) {
+        lines
+    } else if !make {
+        return not_made();
+    } else if key_missing {
+        return no_key();
     } else {
         match state
             .previews
-            .lines(
-                &rt.gemini_api_key,
-                &rt.gemini_live_model,
-                &rt.gemini_thinking_level,
-                &voice,
-                lang,
-                sr,
-                q.regen.unwrap_or(false),
-            )
+            .make_lines(&rt.gemini_api_key, &rt.gemini_live_model, &rt.gemini_thinking_level, &voice, lang, sr)
             .await
         {
             Ok(lines) => lines,
@@ -1597,7 +1652,27 @@ async fn preview(
     })
     .await
     .unwrap_or_default();
-    ranged_response(&headers, bytes::Bytes::from(wav))
+    ranged_response(headers, bytes::Bytes::from(wav))
+}
+
+/// Read the saved announcement's recording state. Only a POST starts a retry.
+async fn reject_words_status(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    method: axum::http::Method,
+) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    let rt = state.settings_store.snapshot();
+    if method == axum::http::Method::POST {
+        if !is_json_request(&headers) {
+            return api_error(StatusCode::BAD_REQUEST, "bad_request", "Content-Type must be application/json");
+        }
+        state.previews.queue_reject_words(rt.clone(), state.settings.sample_rate, true);
+    }
+    Json(json!({ "status": state.previews.reject_words_status(&rt) })).into_response()
 }
 
 /// Masked runtime settings (secrets show `*_set` flags, never raw values).
@@ -1802,9 +1877,11 @@ async fn settings_put(
                 "reject_numbers",
                 "answer_unknown_callers",
                 "reject_voice_name",
+                "reject_text",
                 "gemini_voice_name",
                 "gemini_live_model",
                 "gemini_api_key",
+                "gemini_api_key_clear",
                 "language",
                 // The owner's country sets the announcement's accent (voice_preview::reject_region).
                 "home_country",
@@ -1814,9 +1891,11 @@ async fn settings_put(
             {
                 let previews = state.previews.clone();
                 let sr = state.settings.sample_rate;
-                tokio::spawn(async move {
-                    crate::voice_preview::prepare_reject_clip(&previews, &rt, sr).await;
-                });
+                if !previews.queue_reject_words(rt.clone(), sr, false) {
+                    tokio::spawn(async move {
+                        crate::voice_preview::prepare_default_reject_clip(&previews, &rt, sr).await;
+                    });
+                }
             }
             // Blacklist deny removed: always push empty so phones clear cached reject lists.
             if patch.get("spam_blocklist").is_some()
@@ -4918,6 +4997,221 @@ pub(crate) mod tests {
         String::from_utf8_lossy(&b).into_owned()
     }
 
+    fn preview_query(voice: &str, clip: Option<&str>, text: Option<&str>, make: bool) -> PreviewQuery {
+        PreviewQuery {
+            token: None,
+            voice: Some(voice.into()),
+            ambience: Some("off".into()),
+            level: None,
+            make: make.then_some(true),
+            clip: clip.map(str::to_string),
+            text: text.map(str::to_string),
+            lang: None,
+        }
+    }
+
+    /// A preview that is not on disk is never made on its own: the page gets
+    /// "not made" (and shows the button) without anything asked of Gemini,
+    /// even with a key set; with no key the button's request is turned away.
+    /// What is on disk plays at once.
+    #[tokio::test]
+    async fn a_preview_not_made_yet_waits_for_the_button_and_never_goes_online_by_itself() {
+        let root = std::env::temp_dir().join(format!("bageo-preview-button-{}", uuid::Uuid::new_v4()));
+        let state = quick_state(&root);
+        let code = |r: &Response| r.status();
+        for (voice, clip, text) in [
+            ("Kore", None, None),
+            ("en-gb-csagent-6", None, None),
+            ("Kore", Some("reject"), None),
+            ("Kore", Some("reject"), Some("請勿再來電，謝謝。")),
+            ("Charon", Some("reject"), Some("الرجاء عدم الاتصال مرة أخرى.")),
+        ] {
+            // No key: nothing made, the button's request says the key is missing.
+            let r = preview_answer(&state, &HeaderMap::new(), preview_query(voice, clip, text, false)).await;
+            assert_eq!(code(&r), StatusCode::CONFLICT, "{voice} {clip:?}");
+            assert!(body_text(r).await.contains("not_made"));
+            let r = preview_answer(&state, &HeaderMap::new(), preview_query(voice, clip, text, true)).await;
+            assert_eq!(code(&r), StatusCode::BAD_REQUEST, "{voice} {clip:?}");
+            assert!(body_text(r).await.contains("no_key"));
+        }
+        // A key set: still nothing asked of Gemini without the button (a
+        // request would fail on this fake key, not say "not made").
+        state.settings_store.apply_patch(&json!({"gemini_api_key": "test-fake-key-not-real"})).unwrap();
+        for clip in [None, Some("reject")] {
+            let r = preview_answer(&state, &HeaderMap::new(), preview_query("Kore", clip, None, false)).await;
+            assert_eq!(code(&r), StatusCode::CONFLICT, "{clip:?}");
+        }
+        assert!(!root.join("voice_preview").exists(), "nothing written");
+        // On disk (a sample that came with the program): played at once, button or not.
+        let tone: Vec<u8> = (0..8_000i32).flat_map(|i| (((i % 40) - 20) as i16 * 500).to_le_bytes()).collect();
+        let lang = state.settings_store.snapshot().lang();
+        let bundled = root.join("voices").join(lang.code());
+        std::fs::create_dir_all(&bundled).unwrap();
+        for part in ["0", "1", "2", "reject"] {
+            std::fs::write(bundled.join(format!("Kore_{part}.wav")), crate::adpcm::encode_wav(&tone, state.settings.sample_rate.max(8000))).unwrap();
+        }
+        for clip in [None, Some("reject")] {
+            let r = preview_answer(&state, &HeaderMap::new(), preview_query("Kore", clip, None, false)).await;
+            assert_eq!(code(&r), StatusCode::OK, "{clip:?}");
+        }
+        // The owner's own words are their own recording: the language's sample does not stand in for it.
+        let r = preview_answer(&state, &HeaderMap::new(), preview_query("Kore", Some("reject"), Some("Bitte nicht mehr anrufen."), false)).await;
+        assert_eq!(code(&r), StatusCode::CONFLICT);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The settings page's preview requests through the whole router, the
+    /// query string read as a browser sends it: the button's `make` is
+    /// understood as both consoles write it (and as pages cached before wrote
+    /// it), the owner's words travel in `text` in any script, and without the
+    /// button nothing is made.
+    #[tokio::test]
+    async fn the_pages_preview_requests_are_read_as_the_page_sends_them() {
+        for page in [include_str!("../static/calls.html"), include_str!("../static/standalone.html")] {
+            assert!(page.contains(r#"make: "true""#) && !page.contains(r#"make: "1""#));
+        }
+        let root = std::env::temp_dir().join(format!("bageo-preview-router-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        let ask = |pairs: &[(&str, &str)]| client.get(format!("{base}/api/preview")).query(pairs).send();
+        let asks: [&[(&str, &str)]; 5] = [
+            &[("clip", "reject"), ("voice", "Kore"), ("lang", "ja"), ("ambience", "off")],
+            &[("clip", "reject"), ("voice", "Kore"), ("lang", "zh-TW"), ("ambience", "off"), ("text", "請勿再來電，謝謝。")],
+            &[("clip", "reject"), ("voice", "Charon"), ("lang", "ar"), ("ambience", "off"), ("text", "الرجاء عدم الاتصال مرة أخرى.")],
+            &[("clip", "reject"), ("voice", "Kore"), ("lang", "th"), ("ambience", "off"), ("text", "กรุณาอย่าโทรมาอีก & ขอบคุณ")],
+            &[("voice", "Kore"), ("lang", "de"), ("ambience", "off"), ("level", "2")],
+        ];
+        for q in asks {
+            let r = ask(q).await.unwrap();
+            assert_eq!(r.status(), StatusCode::CONFLICT, "{q:?}");
+            assert!(r.text().await.unwrap().contains("not_made"), "{q:?}");
+            for no in ["0", "false", ""] {
+                let r = ask(&[q, &[("make", no)][..]].concat()).await.unwrap();
+                assert_eq!(r.status(), StatusCode::CONFLICT, "{q:?} make={no}");
+            }
+            // Read as the button: no key saved, so the key is asked for (not a query string error).
+            for yes in ["true", "1", "TRUE"] {
+                let r = ask(&[q, &[("make", yes)][..]].concat()).await.unwrap();
+                assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{q:?} make={yes}");
+                let body = r.text().await.unwrap();
+                assert!(body.contains("no_key"), "{q:?} make={yes}: {body}");
+            }
+        }
+        assert!(!root.join("voice_preview").exists(), "nothing made");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The announcement's own words as the page saves them (a text box's
+    /// string in the settings JSON): kept cleaned, read back the same way,
+    /// and the preview without `text` uses the saved words.
+    #[tokio::test]
+    async fn the_announcements_own_words_are_saved_and_read_through_the_router() {
+        let root = std::env::temp_dir().join(format!("bageo-reject-text-router-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        // The settings route publishes process-wide locale defaults. Test with the
+        // same locale as the rest of the suite while varying the announcement text.
+        let original = crate::locale::active();
+        let provider = crate::summary::provider();
+        state
+            .settings_store
+            .apply_patch(&json!({
+                "language": original.lang.code(),
+                "notify_language": original.notify_lang.code(),
+                "answer_style": if original.assistant { "assistant" } else { "persona" },
+                "country_code": original.country_code.as_str(),
+                "summary_provider": provider.as_str(),
+            }))
+            .unwrap();
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        for (sent, kept) in [
+            ("  請勿再來電，\n謝謝。 ", "請勿再來電， 謝謝。"),
+            ("\u{202B}الرجاء عدم الاتصال\u{202C}", "الرجاء عدم الاتصال"),
+            ("Bitte nicht mehr anrufen 👋", "Bitte nicht mehr anrufen 👋"),
+            ("कृपया दोबारा कॉल न करें।", "कृपया दोबारा कॉल न करें।"),
+            ("", ""),
+        ] {
+            let r = client
+                .put(format!("{base}/api/settings"))
+                .header("content-type", "application/json")
+                .body(json!({ "reject_text": sent }).to_string())
+                .send()
+                .await
+                .unwrap();
+            crate::locale::set_active(original.clone());
+            crate::summary::set_provider(provider);
+            assert_eq!(r.status(), StatusCode::OK, "{sent:?}");
+            let saved: Value = r.json().await.unwrap();
+            assert_eq!(saved["settings"]["reject_text"], kept, "{sent:?}");
+            let read: Value = client.get(format!("{base}/api/settings")).send().await.unwrap().json().await.unwrap();
+            assert_eq!(read["settings"]["reject_text"], kept, "{sent:?}");
+            let status = client.get(format!("{base}/api/reject-words")).send().await.unwrap();
+            assert_eq!(status.status(), StatusCode::OK);
+            let status: Value = status.json().await.unwrap();
+            let expected = if kept.is_empty() { "empty" } else { "no_key" };
+            assert_eq!(status["status"], expected);
+            let retry_url = format!("{base}/api/reject-words");
+            let cross_site = client.post(&retry_url).send().await.unwrap();
+            assert_eq!(cross_site.status(), StatusCode::BAD_REQUEST);
+            let retry = client
+                .post(&retry_url)
+                .header("content-type", "application/json")
+                .body("{}")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(retry.status(), StatusCode::OK);
+            assert_eq!(retry.json::<Value>().await.unwrap()["status"], expected);
+        }
+        state.settings_store.apply_patch(&json!({"reject_text": "Bitte nicht mehr anrufen."})).unwrap();
+        let r = client
+            .get(format!("{base}/api/preview"))
+            .query(&[("clip", "reject"), ("voice", "Kore"), ("ambience", "off"), ("make", "true")])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert!(r.text().await.unwrap().contains("no_key"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A sentence and a key saved before this version, with no recording and no
+    /// failure mark, is not reported as a failure: nothing has been tried.
+    #[tokio::test]
+    async fn saved_words_with_a_key_and_no_recording_are_not_reported_as_failed() {
+        let root = std::env::temp_dir().join(format!("bageo-reject-untried-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        for text in [
+            "請勿再來電，謝謝。",
+            "الرجاء عدم الاتصال مرة أخرى.",
+            "กรุณาอย่าโทรมาอีก",
+            "Bitte nicht mehr anrufen.",
+            "कृपया दोबारा कॉल न करें।",
+            "👋 請勿再來電",
+        ] {
+            state
+                .settings_store
+                .apply_patch(&json!({
+                    "reject_text": text,
+                    "gemini_api_key": "test-fake-key-not-real",
+                }))
+                .unwrap();
+            let status = client.get(format!("{base}/api/reject-words")).send().await.unwrap();
+            assert_eq!(status.status(), StatusCode::OK, "{text}");
+            let body: Value = status.json().await.unwrap();
+            assert_ne!(body["status"], "failed", "{text}");
+            assert_eq!(body["status"], "not_made", "{text}");
+        }
+        assert!(!root.join("voice_preview").exists(), "a read must not make a recording");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The page's style sheet is one block closed once: no CSS text shows on the page, and the
     /// button's rules are inside it.
     #[tokio::test]
@@ -7467,6 +7761,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/audio/{id}/vm", get(audio_vm))
         .route("/api/audio/{id}/remote", get(audio_remote))
         .route("/api/settings", get(settings_get).put(settings_put))
+        .route("/api/reject-words", get(reject_words_status).post(reject_words_status))
         .route("/api/packs/regions", get(packs_regions))
         .route("/api/preview", get(preview))
         .route("/api/notify/test", post(notify_test))
@@ -7490,7 +7785,6 @@ pub fn router(state: CallsState) -> Router {
         .merge(crate::errands::router())
         .merge(crate::backup::router())
         .merge(crate::pack_update::router())
-        .merge(crate::voice_packs::router())
         .merge(crate::ambience_user::router())
         .merge(crate::extras::router())
         .with_state(state)

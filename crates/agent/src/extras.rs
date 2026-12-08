@@ -901,7 +901,7 @@ mod tests {
             ("no signature", None),
             ("too large", Some(vec![b'0'; 4096])),
             ("another key", Some(TestKey::fresh().sign(INDEX_NAME, &index))),
-            ("the voice index's", Some(test_key().sign(crate::voice_packs::INDEX_NAME, &index))),
+            ("the voice index's", Some(test_key().sign(crate::pack_update::tests::OLD_VOICE_INDEX, &index))),
             ("one byte changed", Some(test_key().sign(INDEX_NAME, &index[..index.len() - 1]))),
         ];
         for (what, sig) in cases {

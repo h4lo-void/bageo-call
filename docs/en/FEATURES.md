@@ -64,13 +64,13 @@ have asked you on the console first.
   passing, typhoon, thunderstorm, construction site, metro, night market,
   firecrackers, driving. Pick *Background sound* and *Background volume* in
   **How it answers**.
-- **30 voices, previewed for free.** The installers and the Docker image carry
-  only the English voices (120 recorded clips, IMA ADPCM, a quarter of the size
-  of plain WAV), so those previews and the "number not available" announcement
-  use no API quota. Voices of other languages and of the 74 regions download
-  when you pick them (**Settings → Updates → Voice downloads**); an
-  update keeps the voices you already have. Until a voice is downloaded, its
-  first preview is made with Gemini.
+- **30 voices.** The installers and the Docker image carry only the English
+  voices (120 recorded clips, IMA ADPCM, a quarter of the size of plain WAV),
+  so those previews and the "number not available" announcement use no API
+  quota. Bageo does not download voice packs. A preview already on this
+  computer (one that came with Bageo, or one made here before) plays at once.
+  Anything else waits until you press **Make a preview**: that uses your
+  Gemini key once and keeps the result.
 - **Only what you wrote down.** *Notes the AI may answer from* (in **About you**)
   holds facts such as where parcels go or your office hours; the *Status note* (in
   **About you** too) holds one line about right now ("expecting a delivery this

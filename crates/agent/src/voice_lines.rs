@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! The lines a voice pack of a region is recorded with: three preview lines
-//! (what the AI says in the settings preview, with the caller's gaps between)
-//! and the blocked-number announcement, in the way people of that region talk
-//! on the phone. A region without lines here has no pack of its own: its language's
+//! The lines `agent make-voice-samples` records for a region when
+//! `VOICE_SAMPLE_REGION` asks for one: three preview lines (what the AI says
+//! in the settings preview, with the caller's gaps between) and the
+//! blocked-number announcement, in the way people of that region talk on the
+//! phone. A region without lines here has none of its own: its language's
 //! common lines ([crate::locale::phrases]) are used.
 //!
-//! The data is `data/voices/lines.json`, next to the voice index: the lines
-//! and the recordings change together (a changed line means a new pack), and
-//! neither is part of the prompt data pack, whose size is capped for every call.
-//! No names, numbers or companies: a line is something anybody says.
+//! The data is `data/voices/lines.json`: not part of the prompt data pack,
+//! whose size is capped for every call. No names, numbers or companies: a line
+//! is something anybody says.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -66,6 +66,12 @@ pub(crate) fn for_region(code: &str) -> Option<&'static RegionLines> {
 /// Every region that has lines, by code.
 pub(crate) fn codes() -> Vec<&'static str> {
     file().regions.keys().map(String::as_str).collect()
+}
+
+/// `<lang>-<region>` in lowercase: the folder a region's recordings go in.
+/// Lowercase: "zh-TW" and "zh" in region "tw" are one folder where case does not count.
+pub(crate) fn folder_id(lang: &str, region: &str) -> String {
+    format!("{lang}-{region}").to_ascii_lowercase()
 }
 
 #[cfg(test)]
@@ -125,13 +131,13 @@ mod tests {
     }
 
     #[test]
-    fn regions_of_one_language_have_packs_of_their_own() {
+    fn regions_of_one_language_have_folders_of_their_own() {
         use std::collections::HashSet;
         let mut ids = HashSet::new();
         for code in codes() {
             let lang = for_region(code).and_then(|r| r.lang()).unwrap();
-            let id = crate::voice_packs::folder_id(lang.code(), Some(code));
-            assert!(crate::voice_packs::valid_id(&id), "{id}");
+            let id = folder_id(lang.code(), code);
+            assert!(id.len() <= 40 && id.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'), "{id}");
             assert!(ids.insert(id.clone()), "{id} is made twice");
         }
         for id in ["es-mx", "es-es", "en-us", "en-gb-ie", "pt-br", "zh-cn-cn", "zh-tw-tw"] {
