@@ -68,7 +68,7 @@ The console is at `http://<host>:8787/`. The phone is not plugged in over USB:
 1. In the console, open *System*. Under *Pair a phone by IP address*, press *Get a pairing code*.
 2. In the Bageo app on the phone, tap *Connect by IP address*, and enter the host IP (for example `192.168.1.20`) and the pairing code. The code is good for 10 minutes.
 
-The phone and the host must be on the same network. Filling in an unencrypted `ws://…?token=` by hand is refused. For links in notifications to open, set `PUBLIC_URL` in `.env` (for example `http://192.168.1.20:8787`). `bageo.local` does not work inside the container. The rest is in the [settings reference](SETTINGS.md#network-and-access).
+The phone and the host must be on the same network. Filling in an unencrypted `ws://…?token=` by hand is refused. For links in notifications to open, set `PUBLIC_URL` in `.env` (for example `http://192.168.1.20:8787`). `bageo.local` does not work inside the container. The rest is in the [settings reference](SETTINGS.md#records-network-and-password).
 
 ### Phone-only edition
 

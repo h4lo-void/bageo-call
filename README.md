@@ -20,7 +20,7 @@ Bageo answers calls on your own number, and can place calls for you. Self-hosted
 - **Answers calls.** It lets the phone ring once, then picks up in the answer style you chose. It hangs up when the other person says goodbye.
 - **Screens sales and scam calls.** With "Keep them talking" on, the AI keeps asking, gives nothing out, and agrees to nothing.
 - **Places calls for you.** Write down what needs doing, and it makes the call. If it is not sure, it asks you on screen. It does not agree on its own.
-- **Answers in the caller's language.** Only languages the voice model officially supports. For how many, and how to choose Cantonese, see [Features](docs/en/FEATURES.md#nine-languages-dual-sim-translated-transcripts).
+- **Answers in the caller's language.** Only languages the voice model officially supports. For how many, and how to choose Cantonese, see [Features](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 How to set up each one: [Features](docs/en/FEATURES.md).
 
@@ -47,7 +47,7 @@ If the phone is already rooted, these five steps go from the download to the fir
 
 1. Install Bageo and open it. On Windows, click the "Bageo" shortcut. On macOS, drag Bageo into Applications, then open it. On Linux, unpack it and run `./start.sh`. The console is at <http://localhost:8787/>. After you set a password, the same Wi-Fi can also open <http://bageo.local/>.
 2. Under "Settings → Basics", fill in "Gemini API key", "Your name" and "Language". Get a key at [Google AI Studio](https://aistudio.google.com/apikey). For the quota, see [Getting started](docs/en/GETTING_STARTED.md#1-what-you-need).
-3. Pick a voice. The menu lists only a few local suggestions. Use the search box for the rest. If a preview is ready, press "Preview". If not, press "Make a preview". See [Features](docs/en/FEATURES.md#answers-your-calls-like-a-person).
+3. Pick a voice. The menu lists only a few local suggestions. Use the search box for the rest. If a preview is ready, press "Preview". If not, press "Make a preview". See [Features](docs/en/FEATURES.md#voices).
 4. Install the module above on the phone, reboot, open the Bageo app, finish the setup steps, then connect USB.
 5. Call this number from another phone.
 
@@ -64,13 +64,13 @@ If the phone is already rooted, these five steps go from the download to the fir
 
 **Can the SIM stay in my main phone?** Yes. Forward unanswered calls to the spare phone's number. Your main phone rings first, and only calls you miss go to the AI. Calls the AI places for you, and callbacks, then show the spare phone's number. That is your carrier's call forwarding, not a switch in the console.
 
-**Do I have to root it? Will an iPhone work?** You have to. Android only lets a privileged system app send sound into a call. An iPhone will not. For phones that work, see [Which phones](docs/en/PHONE.md#which-phones).
+**Do I have to root it? Will an iPhone work?** You have to. Android only lets a privileged system app send sound into a call. An iPhone will not. For phones that work, see [Which phones](docs/en/PHONE.md#which-phones-work).
 
 **Can it run offline, without Google?** No. Calls go through Gemini Live. You need a network and a key. See the [Roadmap](docs/en/ROADMAP.md).
 
 **Is it legal to let an AI answer the phone?** It depends on where you are, and where the other person is. "AI assistant" says it is an AI as soon as it speaks. "As me" speaks as you. Read [Privacy, safety and the law](docs/en/PRIVACY_AND_LEGAL.md) first.
 
-More questions: [Troubleshooting](docs/en/TROUBLESHOOTING.md#faq).
+More questions: [Troubleshooting](docs/en/TROUBLESHOOTING.md#common-questions).
 
 ## Use it responsibly
 

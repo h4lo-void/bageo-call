@@ -20,7 +20,7 @@ Bageo décroche les appels de votre propre numéro, et peut aussi appeler à vot
 - **Il décroche.** Il laisse sonner une fois, puis répond dans le style de réponse que vous avez choisi. Il raccroche quand l’autre personne dit au revoir.
 - **Il arrête le démarchage et les arnaques.** Avec « Les faire parler » activé, l’IA continue de poser des questions, ne donne aucune information et n’accepte rien.
 - **Il appelle à votre place.** Écrivez clairement ce qu’il faut faire, et il passe l’appel. S’il n’est pas sûr, il vous demande à l’écran. Il n’accepte rien tout seul.
-- **Il répond dans la langue de l’appelant.** Uniquement les langues prises en charge officiellement par le modèle vocal. Combien il y en a, et comment choisir le cantonais : [Fonctions](docs/en/FEATURES.md#nine-languages-dual-sim-translated-transcripts).
+- **Il répond dans la langue de l’appelant.** Uniquement les langues prises en charge officiellement par le modèle vocal. Combien il y en a, et comment choisir le cantonais : [Fonctions](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 Comment régler chaque point : [Fonctions](docs/en/FEATURES.md).
 
@@ -47,7 +47,7 @@ Si le téléphone est déjà rooté, ces cinq étapes vont du téléchargement a
 
 1. Installez Bageo et ouvrez-le. Sous Windows, cliquez sur le raccourci « Bageo ». Sous macOS, glissez Bageo dans Applications, puis ouvrez-le. Sous Linux, décompressez et lancez `./start.sh`. La console est sur <http://localhost:8787/>. Une fois le mot de passe défini, le même Wi-Fi peut aussi ouvrir <http://bageo.local/>.
 2. Dans « Réglages → L'essentiel », remplissez « Clé API Gemini », « Votre nom » et « Langue ». La clé se demande sur [Google AI Studio](https://aistudio.google.com/apikey). Pour le quota, voir [Pour commencer](docs/en/GETTING_STARTED.md#1-what-you-need).
-3. Choisissez une voix. Le menu n’en liste que quelques-unes, conseillées pour votre région. Les autres se trouvent dans le champ de recherche. S’il y a déjà un aperçu, appuyez sur « Écouter ». Sinon, appuyez sur « Créer un aperçu ». Voir [Fonctions](docs/en/FEATURES.md#answers-your-calls-like-a-person).
+3. Choisissez une voix. Le menu n’en liste que quelques-unes, conseillées pour votre région. Les autres se trouvent dans le champ de recherche. S’il y a déjà un aperçu, appuyez sur « Écouter ». Sinon, appuyez sur « Créer un aperçu ». Voir [Fonctions](docs/en/FEATURES.md#voices).
 4. Installez le module ci-dessus sur le téléphone, redémarrez, ouvrez l’app Bageo, finissez les étapes de réglage, puis branchez l’USB.
 5. Appelez ce numéro depuis un autre téléphone.
 
@@ -64,13 +64,13 @@ Si le téléphone est déjà rooté, ces cinq étapes vont du téléchargement a
 
 **La SIM peut-elle rester dans le téléphone principal ?** Oui. Renvoyez les appels sans réponse vers le numéro du téléphone de secours. Le téléphone principal sonne d’abord, et seuls les appels manqués passent à l’IA. Les appels que l’IA passe pour vous, et les rappels, affichent alors le numéro du téléphone de secours. C’est le renvoi d’appel de votre opérateur, pas un interrupteur de la console.
 
-**Faut-il rooter ? Un iPhone convient-il ?** Il le faut. Android ne laisse qu’une application système privilégiée envoyer du son dans un appel. Un iPhone ne convient pas. Les modèles utilisables : [Quels téléphones](docs/en/PHONE.md#which-phones).
+**Faut-il rooter ? Un iPhone convient-il ?** Il le faut. Android ne laisse qu’une application système privilégiée envoyer du son dans un appel. Un iPhone ne convient pas. Les modèles utilisables : [Quels téléphones](docs/en/PHONE.md#which-phones-work).
 
 **Peut-il marcher hors ligne, sans Google ?** Non. Les appels passent par Gemini Live. Il faut un réseau et une clé. Voir la [Feuille de route](docs/en/ROADMAP.md).
 
 **Est-il légal de laisser une IA décrocher ?** Cela dépend de l’endroit où vous êtes, et de celui où est l’autre personne. « Assistant IA » dit que c’est une IA dès qu’il parle. « À ma place » parle comme vous. Lisez d’abord [Confidentialité, sécurité et droit](docs/en/PRIVACY_AND_LEGAL.md).
 
-D’autres questions : [Dépannage](docs/en/TROUBLESHOOTING.md#faq).
+D’autres questions : [Dépannage](docs/en/TROUBLESHOOTING.md#common-questions).
 
 ## À utiliser de façon responsable
 

@@ -87,7 +87,7 @@ sequenceDiagram
     A->>A: recording, summary, to-dos, notification
 ```
 
-1. **Waiting.** Each phone keeps one control WebSocket. Over USB that is `adb reverse` to `8765`. Wi-Fi is in the [API](API.md#the-phones-side-websocket).
+1. **Waiting.** Each phone keeps one control WebSocket. Over USB that is `adb reverse` to `8765`. Wi-Fi is in the [API](API.md#on-the-phone).
 2. **Ringing.** The app reports the number and the SIM. A blacklist number can be hung up while it is still ringing, or answered so a refusal line that was made earlier can play. Neither connects to Gemini. Other calls get `answer_plan`, and the phone rings a little before it answers. With *Get the AI ready while the phone rings* on, the Live connection and the opening line are prepared first.
 3. **Answered.** The media connection sends the other person's PCM. Some phones report the SIM only now. If that means the opening language has to change, the line that was prepared is dropped, and the right language is used.
 4. **The conversation.** The other person's audio goes to `gemini-4-live`. The AI's audio, mixed with the background sound, goes back to the phone. Hang-up, the blacklist and the sales review are not left to the model. Once a call is confirmed as sales or a scam, and *Keep them talking* is on, the connection is replaced with one that carries the stall prompt. On a Taiwan or Korea SIM, a call from abroad waits up to 7.5 seconds for the carrier's recorded notice. On a Hong Kong SIM, a call that shows `+852` waits up to 13 seconds, or 1.5 seconds of quiet.
@@ -179,7 +179,7 @@ Region illustrations are built in (`bageo-art.json.gz`). The console's nine lang
 ## Design choices
 
 - **Speech to speech.** The same model listens and speaks. It is not speech-to-text, a language model, and text-to-speech chained together.
-- **Your SIM, your phone.** No SIP, and no cloud phone line. The phone protocol is in the [API](API.md#the-phones-side-websocket).
+- **Your SIM, your phone.** No SIP, and no cloud phone line. The phone protocol is in the [API](API.md#on-the-phone).
 - **A risky path stays cautious.** Words that count as a scam no matter who says them still stall the call if the second look cannot answer. A phone whose SIM is unknown does not take errands. An appointment always waits for you to decide.
 
 ## Older paths still in the code

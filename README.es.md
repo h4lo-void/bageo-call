@@ -20,7 +20,7 @@ Bageo contesta las llamadas de tu propio número y también puede llamar por ti.
 - **Contesta llamadas.** Deja que suene una vez y descuelga con el estilo de respuesta que elegiste. Cuelga cuando la otra persona se despide.
 - **Para ventas y estafas.** Con «Entretenerlos» activado, la IA sigue preguntando, no da datos y no acepta nada.
 - **Llama por ti.** Escribe con claridad lo que hay que hacer y llama ella. Si no está segura, te pregunta en pantalla. No acepta por su cuenta.
-- **Responde en el idioma de quien llama.** Solo idiomas que el modelo de voz admite de forma oficial. Cuántos hay y cómo elegir cantonés: [Funciones](docs/en/FEATURES.md#nine-languages-dual-sim-translated-transcripts).
+- **Responde en el idioma de quien llama.** Solo idiomas que el modelo de voz admite de forma oficial. Cuántos hay y cómo elegir cantonés: [Funciones](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 Cómo se configura cada cosa: [Funciones](docs/en/FEATURES.md).
 
@@ -47,7 +47,7 @@ Si el teléfono ya tiene root, estos cinco pasos van de la descarga a la primera
 
 1. Instala Bageo y ábrelo. En Windows, haz clic en el acceso directo «Bageo». En macOS, arrastra Bageo a Aplicaciones y ábrelo. En Linux, descomprímelo y ejecuta `./start.sh`. La consola está en <http://localhost:8787/>. Cuando pongas una contraseña, la misma Wi-Fi también puede usar <http://bageo.local/>.
 2. En «Ajustes → Lo básico», rellena «Clave de API de Gemini», «Tu nombre» e «Idioma». La clave se pide en [Google AI Studio](https://aistudio.google.com/apikey). La cuota está en [Primeros pasos](docs/en/GETTING_STARTED.md#1-what-you-need).
-3. Elige una voz. El menú solo lista unas pocas recomendadas para tu zona. El resto se busca en el cuadro de búsqueda. Si ya hay una muestra, pulsa «Probar». Si no, pulsa «Crear muestra». Mira [Funciones](docs/en/FEATURES.md#answers-your-calls-like-a-person).
+3. Elige una voz. El menú solo lista unas pocas recomendadas para tu zona. El resto se busca en el cuadro de búsqueda. Si ya hay una muestra, pulsa «Probar». Si no, pulsa «Crear muestra». Mira [Funciones](docs/en/FEATURES.md#voices).
 4. Instala el módulo de arriba en el teléfono, reinicia, abre la app Bageo, termina los pasos de configuración y conecta el USB.
 5. Llama a este número desde otro teléfono.
 
@@ -64,13 +64,13 @@ Si el teléfono ya tiene root, estos cinco pasos van de la descarga a la primera
 
 **¿La SIM puede quedarse en el teléfono principal?** Sí. Desvía las llamadas que no contestes al número del teléfono de reserva. El principal suena primero y solo las que no atiendes pasan a la IA. Las llamadas que la IA hace por ti, y las devoluciones, muestran entonces el número del teléfono de reserva. Eso es el desvío de tu operadora, no un interruptor de la consola.
 
-**¿Hace falta root? ¿Sirve un iPhone?** Hace falta. Android solo deja que una app de sistema con privilegios meta el sonido en la llamada. Un iPhone no sirve. Los modelos que funcionan están en [Qué teléfonos](docs/en/PHONE.md#which-phones).
+**¿Hace falta root? ¿Sirve un iPhone?** Hace falta. Android solo deja que una app de sistema con privilegios meta el sonido en la llamada. Un iPhone no sirve. Los modelos que funcionan están en [Qué teléfonos](docs/en/PHONE.md#which-phones-work).
 
 **¿Puede funcionar sin conexión y sin Google?** No. Las llamadas pasan por Gemini Live. Hacen falta red y una clave. Mira la [Hoja de ruta](docs/en/ROADMAP.md).
 
 **¿Es legal dejar que una IA conteste el teléfono?** Depende de dónde estés tú y dónde esté la otra persona. «Asistente de IA» dice que es una IA en cuanto habla. «Como yo» habla como tú. Lee antes [Privacidad, seguridad y la ley](docs/en/PRIVACY_AND_LEGAL.md).
 
-Más preguntas: [Solución de problemas](docs/en/TROUBLESHOOTING.md#faq).
+Más preguntas: [Solución de problemas](docs/en/TROUBLESHOOTING.md#common-questions).
 
 ## Úsalo con responsabilidad
 

@@ -20,7 +20,7 @@ Bageo는 내 번호로 온 전화를 받고, 대신 걸어 주기도 합니다. 
 - **전화를 받습니다.** 한 번 울린 다음 받고, 고른 응답 방식으로 말합니다. 상대가 작별 인사를 해야 끊습니다.
 - **영업과 사기를 막습니다.** 「통화 길게 끌기」가 켜져 있으면 AI는 계속 묻고, 정보를 주지 않고, 아무것도 승낙하지 않습니다.
 - **대신 걸어 줍니다.** 부탁할 일을 적어 두면 대신 겁니다. 확신이 없으면 화면에서 묻고, 혼자 승낙하지 않습니다.
-- **상대의 언어로 답합니다.** 음성 모델이 공식적으로 지원하는 언어만 씁니다. 몇 가지인지, 광둥어는 어떻게 고르는지는 [기능 안내](docs/en/FEATURES.md#nine-languages-dual-sim-translated-transcripts)를 보세요.
+- **상대의 언어로 답합니다.** 음성 모델이 공식적으로 지원하는 언어만 씁니다. 몇 가지인지, 광둥어는 어떻게 고르는지는 [기능 안내](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation)를 보세요.
 
 항목마다 어떻게 켜는지는 [기능 안내](docs/en/FEATURES.md)에 있습니다.
 
@@ -47,7 +47,7 @@ Bageo는 내 번호로 온 전화를 받고, 대신 걸어 주기도 합니다. 
 
 1. Bageo를 설치하고 엽니다. Windows에서는 「Bageo」 바로 가기를 누릅니다. macOS에서는 Bageo를 「응용 프로그램」으로 끌어다 놓은 다음 엽니다. Linux에서는 푼 다음 `./start.sh`를 실행합니다. 콘솔은 <http://localhost:8787/> 입니다. 비밀번호를 정하면 같은 Wi-Fi에서 <http://bageo.local/> 로도 열 수 있습니다.
 2. 「설정 → 기본 설정」에 「Gemini API 키」, 「내 이름」, 「언어」를 넣습니다. 키는 [Google AI Studio](https://aistudio.google.com/apikey)에서 신청합니다. 사용 한도는 [시작하기](docs/en/GETTING_STARTED.md#1-what-you-need)를 보세요.
-3. 목소리를 고릅니다. 메뉴에는 그 지역에서 권하는 몇 개만 나옵니다. 나머지는 검색창에서 찾습니다. 미리 듣기가 있으면 「미리 듣기」, 없으면 「미리 듣기 만들기」를 누릅니다. [기능 안내](docs/en/FEATURES.md#answers-your-calls-like-a-person)를 보세요.
+3. 목소리를 고릅니다. 메뉴에는 그 지역에서 권하는 몇 개만 나옵니다. 나머지는 검색창에서 찾습니다. 미리 듣기가 있으면 「미리 듣기」, 없으면 「미리 듣기 만들기」를 누릅니다. [기능 안내](docs/en/FEATURES.md#voices)를 보세요.
 4. 위의 모듈을 휴대폰에 설치하고, 다시 켜고, Bageo 앱을 열어 설정을 마친 다음 USB로 연결합니다.
 5. 다른 휴대폰으로 이 번호에 겁니다.
 
@@ -64,13 +64,13 @@ Bageo는 내 번호로 온 전화를 받고, 대신 걸어 주기도 합니다. 
 
 **SIM을 평소 쓰는 휴대폰에 그대로 둘 수 있나요?** 됩니다. 받지 못한 전화를 예비 휴대폰 번호로 돌려 주세요. 평소 쓰는 휴대폰이 먼저 울리고, 받지 못한 전화만 AI에게 갑니다. 이때 AI가 대신 거는 전화와 다시 거는 전화에는 예비 휴대폰 번호가 표시됩니다. 이것은 통신사의 착신 전환이지, 콘솔 안의 스위치가 아닙니다.
 
-**꼭 root해야 하나요? iPhone도 되나요?** 꼭 해야 합니다. Android는 특권이 있는 시스템 앱만 통화 안으로 소리를 넣을 수 있습니다. iPhone은 안 됩니다. 되는 기종은 [지원하는 휴대폰](docs/en/PHONE.md#which-phones)을 보세요.
+**꼭 root해야 하나요? iPhone도 되나요?** 꼭 해야 합니다. Android는 특권이 있는 시스템 앱만 통화 안으로 소리를 넣을 수 있습니다. iPhone은 안 됩니다. 되는 기종은 [지원하는 휴대폰](docs/en/PHONE.md#which-phones-work)을 보세요.
 
 **오프라인으로, Google 없이 쓸 수 있나요?** 안 됩니다. 통화는 Gemini Live를 지나고, 인터넷과 키가 필요합니다. [로드맵](docs/en/ROADMAP.md)을 보세요.
 
 **AI가 전화를 받게 해도 되나요?** 나와 상대가 어디에 있는지에 따라 다릅니다. 「AI 비서」는 말을 시작하자마자 AI라고 밝힙니다. 「본인」은 나로서 말합니다. 먼저 [개인정보, 안전, 법률](docs/en/PRIVACY_AND_LEGAL.md)을 읽으세요.
 
-더 많은 질문: [문제 해결](docs/en/TROUBLESHOOTING.md#faq).
+더 많은 질문: [문제 해결](docs/en/TROUBLESHOOTING.md#common-questions).
 
 ## 책임 있게 사용하기
 

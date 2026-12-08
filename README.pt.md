@@ -20,7 +20,7 @@ O Bageo atende as ligações do seu próprio número e também pode ligar por vo
 - **Atende ligações.** Deixa tocar uma vez e atende no estilo de atendimento que você escolheu. Desliga quando a outra pessoa se despede.
 - **Segura vendas e golpes.** Com “Manter a pessoa falando” ligado, a IA continua perguntando, não passa dados e não aceita nada.
 - **Liga por você.** Escreva com clareza o que precisa ser feito, e ele liga. Se não tiver certeza, pergunta na tela. Não aceita sozinho.
-- **Responde no idioma de quem liga.** Só idiomas que o modelo de voz aceita oficialmente. Quantos são e como escolher cantonês: [Funções](docs/en/FEATURES.md#nine-languages-dual-sim-translated-transcripts).
+- **Responde no idioma de quem liga.** Só idiomas que o modelo de voz aceita oficialmente. Quantos são e como escolher cantonês: [Funções](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 Como configurar cada item: [Funções](docs/en/FEATURES.md).
 
@@ -47,7 +47,7 @@ Se o celular já tem root, estes cinco passos vão do download à primeira liga�
 
 1. Instale o Bageo e abra. No Windows, clique no atalho “Bageo”. No macOS, arraste o Bageo para Aplicativos e abra. No Linux, descompacte e execute `./start.sh`. O console fica em <http://localhost:8787/>. Depois de definir uma senha, o mesmo Wi-Fi também abre <http://bageo.local/>.
 2. Em “Configurações → O básico”, preencha “Chave de API do Gemini”, “Seu nome” e “Idioma”. A chave se pede em [Google AI Studio](https://aistudio.google.com/apikey). A cota está em [Começar](docs/en/GETTING_STARTED.md#1-what-you-need).
-3. Escolha uma voz. O menu só lista algumas recomendadas para a sua região. O resto se acha na caixa de pesquisa. Se já houver uma prévia, toque em “Ouvir”. Se não houver, toque em “Criar prévia”. Veja [Funções](docs/en/FEATURES.md#answers-your-calls-like-a-person).
+3. Escolha uma voz. O menu só lista algumas recomendadas para a sua região. O resto se acha na caixa de pesquisa. Se já houver uma prévia, toque em “Ouvir”. Se não houver, toque em “Criar prévia”. Veja [Funções](docs/en/FEATURES.md#voices).
 4. Instale o módulo acima no celular, reinicie, abra o app Bageo, termine os passos de configuração e conecte o USB.
 5. Ligue para este número de outro celular.
 
@@ -64,13 +64,13 @@ Se o celular já tem root, estes cinco passos vão do download à primeira liga�
 
 **O SIM pode ficar no celular principal?** Pode. Encaminhe as ligações não atendidas para o número do celular reserva. O principal toca primeiro, e só as que você não atende vão para a IA. As ligações que a IA faz por você, e as retornadas, mostram então o número do celular reserva. Isso é o encaminhamento da operadora, não um interruptor do console.
 
-**Precisa de root? Um iPhone serve?** Precisa. O Android só deixa um app de sistema com privilégio colocar som dentro da ligação. Um iPhone não serve. Os modelos que funcionam estão em [Quais celulares](docs/en/PHONE.md#which-phones).
+**Precisa de root? Um iPhone serve?** Precisa. O Android só deixa um app de sistema com privilégio colocar som dentro da ligação. Um iPhone não serve. Os modelos que funcionam estão em [Quais celulares](docs/en/PHONE.md#which-phones-work).
 
 **Dá para usar offline, sem o Google?** Não. As ligações passam pelo Gemini Live. É preciso rede e uma chave. Veja o [Roteiro](docs/en/ROADMAP.md).
 
 **É legal deixar uma IA atender o telefone?** Depende de onde você está e de onde a outra pessoa está. “Assistente de IA” diz que é uma IA assim que começa a falar. “Como se fosse eu” fala como você. Leia antes [Privacidade, segurança e a lei](docs/en/PRIVACY_AND_LEGAL.md).
 
-Mais perguntas: [Solução de problemas](docs/en/TROUBLESHOOTING.md#faq).
+Mais perguntas: [Solução de problemas](docs/en/TROUBLESHOOTING.md#common-questions).
 
 ## Use com responsabilidade
 

@@ -20,7 +20,7 @@ Bageo nimmt Anrufe auf deiner eigenen Nummer an und kann auch für dich anrufen.
 - **Anrufe annehmen.** Es lässt einmal klingeln und geht dann in der Art der Annahme ran, die du gewählt hast. Es legt auf, wenn die andere Person sich verabschiedet.
 - **Werben und Betrug abfangen.** Ist „Anrufer hinhalten“ an, fragt die KI weiter, gibt nichts heraus und sagt zu nichts zu.
 - **Für dich anrufen.** Schreib auf, was erledigt werden soll, dann ruft es an. Wenn es unsicher ist, fragt es dich auf dem Bildschirm. Es sagt nicht von sich aus zu.
-- **In der Sprache der anrufenden Person antworten.** Nur Sprachen, die das Sprachmodell offiziell unterstützt. Wie viele es sind und wie du Kantonesisch wählst: [Funktionen](docs/en/FEATURES.md#nine-languages-dual-sim-translated-transcripts).
+- **In der Sprache der anrufenden Person antworten.** Nur Sprachen, die das Sprachmodell offiziell unterstützt. Wie viele es sind und wie du Kantonesisch wählst: [Funktionen](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 Wie du jedes davon einstellst: [Funktionen](docs/en/FEATURES.md).
 
@@ -47,7 +47,7 @@ Wenn das Telefon schon gerootet ist, führen diese fünf Schritte vom Download z
 
 1. Installiere Bageo und öffne es. Unter Windows klickst du auf die Verknüpfung „Bageo“. Unter macOS ziehst du Bageo in Programme und öffnest es. Unter Linux entpackst du es und startest `./start.sh`. Die Konsole ist unter <http://localhost:8787/>. Nachdem du ein Passwort gesetzt hast, geht im selben WLAN auch <http://bageo.local/>.
 2. Unter „Einstellungen → Grundlagen“ füllst du „Gemini-API-Schlüssel“, „Dein Name“ und „Sprache“ aus. Den Schlüssel beantragst du bei [Google AI Studio](https://aistudio.google.com/apikey). Zum Kontingent siehe [Erste Schritte](docs/en/GETTING_STARTED.md#1-what-you-need).
-3. Wähle eine Stimme. Das Menü listet nur ein paar örtliche Vorschläge. Den Rest findest du über das Suchfeld. Wenn eine Hörprobe schon da ist, drücke „Anhören“. Wenn nicht, drücke „Hörprobe erstellen“. Siehe [Funktionen](docs/en/FEATURES.md#answers-your-calls-like-a-person).
+3. Wähle eine Stimme. Das Menü listet nur ein paar örtliche Vorschläge. Den Rest findest du über das Suchfeld. Wenn eine Hörprobe schon da ist, drücke „Anhören“. Wenn nicht, drücke „Hörprobe erstellen“. Siehe [Funktionen](docs/en/FEATURES.md#voices).
 4. Installiere das Modul oben auf dem Telefon, starte neu, öffne die Bageo-App, mach die Einrichtung fertig und schließe USB an.
 5. Ruf diese Nummer von einem anderen Telefon an.
 
@@ -64,13 +64,13 @@ Wenn das Telefon schon gerootet ist, führen diese fünf Schritte vom Download z
 
 **Kann die SIM im Haupttelefon bleiben?** Ja. Leite unbeantwortete Anrufe an die Nummer des Ersatztelefons weiter. Dein Haupttelefon klingelt zuerst, und nur verpasste Anrufe gehen an die KI. Anrufe, die die KI für dich führt, und Rückrufe zeigen dann die Nummer des Ersatztelefons. Das ist die Anrufweiterschaltung deines Anbieters, kein Schalter in der Konsole.
 
-**Muss ich rooten? Geht ein iPhone?** Du musst. Android lässt nur eine privilegierte System-App Ton in ein Gespräch schicken. Ein iPhone geht nicht. Welche Modelle gehen: [Welche Telefone](docs/en/PHONE.md#which-phones).
+**Muss ich rooten? Geht ein iPhone?** Du musst. Android lässt nur eine privilegierte System-App Ton in ein Gespräch schicken. Ein iPhone geht nicht. Welche Modelle gehen: [Welche Telefone](docs/en/PHONE.md#which-phones-work).
 
 **Geht es offline, ohne Google?** Nein. Anrufe laufen über Gemini Live. Du brauchst Netz und einen Schlüssel. Siehe den [Fahrplan](docs/en/ROADMAP.md).
 
 **Ist es erlaubt, eine KI ans Telefon gehen zu lassen?** Das hängt davon ab, wo du bist und wo die andere Person ist. „KI-Assistent“ sagt gleich zu Beginn, dass es eine KI ist. „Als ich selbst“ spricht als du. Lies zuerst [Datenschutz, Sicherheit und Recht](docs/en/PRIVACY_AND_LEGAL.md).
 
-Weitere Fragen: [Fehlerbehebung](docs/en/TROUBLESHOOTING.md#faq).
+Weitere Fragen: [Fehlerbehebung](docs/en/TROUBLESHOOTING.md#common-questions).
 
 ## Verantwortungsvoll nutzen
 

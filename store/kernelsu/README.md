@@ -30,6 +30,8 @@ You stay in charge. People on your Whitelist can ring you directly, you can take
 
 The module is free. There is no subscription and no account with us. The AI uses your own Gemini key from [Google AI Studio](https://aistudio.google.com/apikey).
 
+Google sets the free limit and may change it. On the free tier Google may use what is sent to improve its products, so switch to a paid key if that matters to you.
+
 ## What you need
 
 - A rooted Android phone (Android 10 or newer, arm64)
@@ -112,6 +114,8 @@ Bageo 让 AI 替你接打到你自己号码的电话。它完全在一台已 roo
 ## 费用
 
 模块免费，没有订阅，也不用注册我们的账号。AI 用的是你自己在 [Google AI Studio](https://aistudio.google.com/apikey) 申请的 Gemini 密钥。
+
+免费额度的上限由 Google 决定，可能会调整。使用免费额度时，Google 可能会用传送的内容改进产品，介意的话请改用付费密钥。
 
 ## 需要什么
 

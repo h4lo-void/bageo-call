@@ -107,7 +107,7 @@ Before the `*`, apart from a leading 0, there must be at least 3 digits, for exa
 
 **Can I still use this phone myself?** You can switch it to a [normal phone](PHONE.md#normal-phone-mode) for a while, then switch it back. If you want the SIM to stay in your main phone, see the [README FAQ](../../README.md#faq).
 
-**What does it cost?** For the program itself, see the [license in the README](../../README.md#license--legal-disclaimer). Calls use your Gemini key. The allowance and the bill are set by Google. See [Getting started](GETTING_STARTED.md#1-what-you-need). On top of that, the phone line and the electricity.
+**What does it cost?** For the program itself, see the [license in the README](../../README.md#license). Calls use your Gemini key. The allowance and the bill are set by Google. See [Getting started](GETTING_STARTED.md#1-what-you-need). On top of that, the phone line and the electricity.
 
 **Can it run without Google, fully offline?** No. Calls go through Gemini Live. See the [roadmap](ROADMAP.md).
 
