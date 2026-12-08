@@ -2463,6 +2463,13 @@ impl ErrandStore {
         self.live().get(id).is_some_and(|l| l.cancel)
     }
 
+    /// Tests set the same live flag the cancel route sets, so a session already
+    /// on the call takes the production `cancel_requested` branch.
+    #[cfg(test)]
+    pub fn test_request_cancel(&self, id: &str) {
+        self.live().entry(id.to_string()).or_default().cancel = true;
+    }
+
     /// Errand `id` still wants its call: there, not over, not cancelled.
     pub fn call_allowed(&self, id: &str) -> bool {
         self.get(id).is_some_and(|e| !e.is_final()) && !self.cancel_requested(id)
