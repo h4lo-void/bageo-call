@@ -47,7 +47,7 @@ Bageo 用你自己的門號接電話，也可以替你打電話。自架、開�
 
 1. 安裝並打開 Bageo。Windows 點「Bageo」捷徑。macOS 把 Bageo 拖進「應用程式」再打開。Linux 解壓縮後執行 `./start.sh`。控制台在 <http://localhost:8787/>；設好密碼後，同一個 Wi-Fi 也能用 <http://bageo.local/>。
 2. 在「設定 → 基本設定」填 Gemini API 金鑰、你的名字和語言。金鑰到 [Google AI Studio](https://aistudio.google.com/apikey) 申請。額度說明見[開始使用](docs/zh-TW/GETTING_STARTED.md#1-需要準備什麼)。
-3. 選聲音、按「試聽」。怎麼選、沒有現成句子時怎麼做，見[功能總覽](docs/zh-TW/FEATURES.md#聲音)。
+3. 選聲音。選單只列幾個當地推薦的，其他用搜尋框找。有現成的按「試聽」；還沒有的按「製作試聽」。見[功能總覽](docs/zh-TW/FEATURES.md#聲音)。
 4. 在手機安裝上面的模組，重新開機，打開 Bageo App，把設定步驟做完，再接上 USB。
 5. 用另一支手機撥這支的號碼。
 

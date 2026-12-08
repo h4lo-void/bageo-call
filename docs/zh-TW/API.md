@@ -43,11 +43,11 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 
 | HTTP | 什麼時候 | 常見的 `code` |
 |---|---|---|
-| 400 | 不是 JSON、沒帶 `Content-Type: application/json`、欄位不對 | `bad_request`、`invalid_id`、`missing_field`、代打的代碼 |
+| 400 | 不是 JSON、沒帶 `Content-Type: application/json`、欄位不對 | `bad_request`、`invalid_id`、`missing_field`、`no_key`、`unknown_voice`、`unknown_background`、代打的代碼 |
 | 401 | 沒帶密碼或密碼錯 | `unauthorized`。內容是 `{"error":"unauthorized","code":"unauthorized","hint":"pass ?token= or Authorization: Bearer"}` |
 | 403 | 還沒設密碼、只有 cookie、設定碼錯 | `set_password`、`need_password`、`current_password`、`wrong_setup_code` |
-| 404 | 找不到這筆 | `not_found`、`task_not_found`、`contact_not_found`、`no_audio`、`no_calendar` |
-| 409 | 跟現況衝突 | `contact_exists`、`call_in_progress`、`sms_not_retryable`、`device_online` |
+| 404 | 找不到這筆 | `not_found`、`task_not_found`、`contact_not_found`、`no_audio`、`no_calendar`、`background_missing` |
+| 409 | 跟現況衝突 | `contact_exists`、`call_in_progress`、`sms_not_retryable`、`device_online`、`not_made` |
 | 413、415 | 匯入太大或不認得 | `file_too_large`、`too_many_rows`、`unsupported_file` |
 | 500 | 寫不進自己的檔 | `save_failed`、`contacts_save_failed`、`import_failed` |
 | 502 | 通知或 Gemini 失敗 | `auth_failed`、`network_error`、`ai_failed`、`preview_failed` |
@@ -120,11 +120,17 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 
 ## 語音
 
-試聽有現成的就直接播。沒有就按按鈕，用你自己的 Gemini 金鑰做一次，之後留著用。拒接語音可以自己輸入一句文字。留空就用內建那句，所有 SIM 共用。聲音選單只列當地推薦的幾個，其他用搜尋框找。
+聲音選單只列當地推薦的幾個，其他用搜尋框找。沒有整包可下載。以前下載過的，啟動時會清掉。控制台的其他語言仍可下載，跟聲音無關。
+
+試聽有現成的就直接播，不連網。還沒有的，查詢要帶 `make=true`（也收 `make=1`）才會用你的 Gemini 金鑰做一次，之後留著用。沒帶 `make`，或帶 `false`、`0`，就不連 Gemini。
+
+自訂拒接句只用於黑名單和拒接未顯示號碼，所有 SIM 共用。設定欄 `reject_text` 留空表示用內建那句；存檔時會清掉看不見的字，最多 200 個字。留空、做不成或沒有金鑰，用內建那句。AI 接不了時也播內建那句，不用你寫的那句。
 
 | 方法 | 路徑 | 做什麼 |
 |---|---|---|
-| GET | `/calls/api/preview` | 試聽，回一段音檔。查詢可帶 `voice`（或 `none` 只聽背景）、`ambience`、`level`（1 低、2 中、3 高）、`lang`、`clip=reject`（拒接語音）。沒帶就用已存的設定。再做一次用 `regen=true`。不認得的聲音回 `unknown_voice`，不認得的背景回 `unknown_background`，做不出來回 `preview_failed`。 |
+| GET | `/calls/api/preview` | 試聽，回一段音檔。查詢可帶 `voice`（或 `none` 只聽背景）、`ambience`、`level`（1 低、2 中、3 高）、`lang`、`clip=reject`（拒接語音）、`text`（`clip=reject` 時這次要念的字；沒帶用已存的，空的用內建那句）、`make`（`true` 或 `1` 才製作）。沒帶的其他欄用已存的設定。還沒做過回 409 `not_made`。沒有金鑰回 400 `no_key`。不認得的聲音回 400 `unknown_voice`，不認得的背景回 400 `unknown_background`，背景檔沒載入回 404 `background_missing`，做不出來回 502 `preview_failed`。 |
+| GET | `/calls/api/reject-words` | 查已存的自訂拒接句做好了沒有。只看本機，不連網，也不會開始製作。 |
+| POST | `/calls/api/reject-words` | 再試一次做已存的自訂拒接句。要帶 `Content-Type: application/json`，否則 400 `bad_request`。GET 不會開始製作。 |
 
 選了粵語聲音，或地區選「香港／澳門（粵語）」，通話才優先講粵語。埃及阿拉伯語、爪哇語、瑞士德語的聲音會標在選單上，用法見 [架構](ARCHITECTURE.md#語言)。
 
@@ -299,7 +305,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | POST | `/calls/api/ambience/upload` | 上傳一段背景音。格式不對回 `amb_format`。 |
 | POST | `/calls/api/ambience/delete` | 刪除你上傳的。 |
 
-試聽用 [語音](#語音) 的 `preview`，`ambience` 填種類或 `user-<id>`，`voice=none` 只聽背景。
+試聽用 [語音](#語音) 的 `preview`，`ambience` 填種類或 `user-<id>`，`voice=none` 只聽背景。有現成的直接播；要新做才帶 `make=true`。
 
 ## 手機這一端
 
