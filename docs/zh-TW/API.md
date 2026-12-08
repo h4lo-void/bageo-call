@@ -129,8 +129,8 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | 方法 | 路徑 | 做什麼 |
 |---|---|---|
 | GET | `/calls/api/preview` | 試聽，回一段音檔。查詢可帶 `voice`（或 `none` 只聽背景）、`ambience`、`level`（1 低、2 中、3 高）、`lang`、`clip=reject`（拒接語音）、`text`（`clip=reject` 時這次要念的字；沒帶用已存的，空的用內建那句）、`make`（`true` 或 `1` 才製作）。沒帶的其他欄用已存的設定。還沒做過回 409 `not_made`。沒有金鑰回 400 `no_key`。不認得的聲音回 400 `unknown_voice`，不認得的背景回 400 `unknown_background`，背景檔沒載入回 404 `background_missing`，做不出來回 502 `preview_failed`。 |
-| GET | `/calls/api/reject-words` | 查已存的自訂拒接句做好了沒有。只看本機，不連網，也不會開始製作。 |
-| POST | `/calls/api/reject-words` | 再試一次做已存的自訂拒接句。要帶 `Content-Type: application/json`，否則 400 `bad_request`。GET 不會開始製作。 |
+| GET | `/calls/api/reject-words` | 查已存的自訂拒接句。只看本機，不連網，也不會開始製作。回應的 `status` 是 `empty`（沒寫）、`not_made`（尚未製作）、`making`（製作中）、`ready`（已做好）、`failed`（製作失敗）或 `no_key`（缺少金鑰）。 |
+| POST | `/calls/api/reject-words` | 要求製作已存的自訂拒接句。要帶 `Content-Type: application/json`，否則 400 `bad_request`。有文字和金鑰，且目前既沒有成品也沒有在製作，才會排入。回應格式和 GET 相同。 |
 
 選了粵語聲音，或地區選「香港／澳門（粵語）」，通話才優先講粵語。埃及阿拉伯語、爪哇語、瑞士德語的聲音會標在選單上，用法見 [架構](ARCHITECTURE.md#語言)。
 
@@ -178,7 +178,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | POST | `/calls/api/phone-pairing/code` | 產生 6 位數配對碼。 |
 | GET | `/calls/api/phone-pairing/code` | 這組碼還有沒有用。 |
 
-手機自己來配對（不用控制台密碼）走這三條。主程式上有，Wi-Fi 入口埠（`PHONE_WIFI_PORT`，預設 `8788`）上也有：
+手機自己來配對（不用控制台密碼）走這三條。控制台入口埠和 Wi-Fi 入口埠（`PHONE_WIFI_PORT`，預設 `8788`）都能用：
 
 | 方法 | 路徑 | 做什麼 |
 |---|---|---|
