@@ -1807,21 +1807,32 @@ fn is_foreign_number(caller_id: &str, home: &str) -> bool {
             .is_some_and(|rest| rest.len() >= 6 && !rest.starts_with(home))
 }
 
+/// Country of a `+` number that is not the owner's, when the phone did not
+/// report its SIM. Local numbers, hidden numbers and a `00` prefix are not:
+/// those stay on the setting. `home_code` is the owner's calling code (digits).
+fn no_sim_foreign_country(caller_id: &str, home_code: &str) -> Option<&'static str> {
+    if !caller_id.trim().starts_with('+') {
+        return None;
+    }
+    let home_iso = crate::phone_region::country_of_code(home_code)?;
+    let number = crate::phone_region::normalize(caller_id, Some(home_iso))?;
+    (number.country != home_iso).then_some(number.country)
+}
+
 /// The opening language of a call whose SIM is unknown (phone app older than
-/// 0.2.5), when it is not the setting's: a caller from abroad (`+…`, not the
-/// owner's country code `home` — see [`is_intl_caller`]) whose country's main
-/// language is one the AI speaks ([`crate::locale::calling_code_lang`]). Local,
-/// hidden and other countries' numbers: `None` (the setting `language`); so are
-/// Traditional and Simplified Chinese for each other (both answer 「喂？」).
+/// 0.2.5), when it is not the setting's: a `+` number whose country is not the
+/// owner's ([`no_sim_foreign_country`]) and whose language the AI speaks
+/// ([`crate::locale::country_lang`]). A country that only answers its own way
+/// is not a language here ([`call_lang_plan_chosen`] sets `local_hello`).
+/// Local, hidden and `00` numbers: `None`. Traditional and Simplified Chinese
+/// do not switch for each other (both answer 「喂？」).
 fn opening_lang_for(
     caller_id: &str,
     home: &str,
     lang: crate::locale::Lang,
 ) -> Option<crate::locale::Lang> {
-    if !is_foreign_number(caller_id, home) {
-        return None;
-    }
-    crate::locale::calling_code_lang(caller_id).filter(|l| *l != lang && !(l.is_zh() && lang.is_zh()))
+    let country = no_sim_foreign_country(caller_id, home)?;
+    crate::locale::country_lang(country).filter(|l| *l != lang && !(l.is_zh() && lang.is_zh()))
 }
 
 /// How a call's languages are set up ([`call_lang_plan`]): the opening line and
@@ -1916,7 +1927,9 @@ impl Eq for CallLangPlan {}
 /// the SIM's main language (`sim_languages`), else the
 /// language of the SIM's country (a Japanese SIM opens in Japanese), else
 /// `language`. Chinese never switches between its two variants. SIM unknown: a
-/// `+…` number of another country code than `home_code` ([`opening_lang_for`]).
+/// `+` number of another country than the owner's ([`opening_lang_for`], then
+/// the country's own way of answering). A local number, a hidden one and a
+/// `00` prefix stay on the setting.
 ///
 /// Speech-to-text: a number of the owner's own country (or one whose country
 /// speaks the setting's language) keeps the setting's language and English as
@@ -2071,6 +2084,12 @@ pub fn call_lang_plan_chosen(
                 None => None,
             }
         }
+        // SIM unknown: a + number of another country, with no language of the
+        // AI's, opens the local way — the same as when the SIM is the owner's
+        // country. Local, hidden and `00` numbers do not.
+        None if opening.is_none() => no_sim_foreign_country(caller_id, home_code)
+            .filter(|c| country_lang(c).is_none())
+            .and_then(crate::prompts::local_hello),
         _ => None,
     };
     // Cantonese takes the place of Chinese only: of a call that would be held in
@@ -17152,10 +17171,133 @@ mod tests {
         assert_eq!(opening_lang_for("+447700900123", "44", Lang::En), None);
         assert_eq!(opening_lang_for("+12025550143", "44", Lang::En), None);
         assert_eq!(opening_lang_for("+886912345678", "44", Lang::En), Some(Lang::ZhTw));
-        // A US SIM: all of +1 is local.
-        assert_eq!(opening_lang_for("+18765551234", "1", Lang::Es), None);
+        // +1 is not one country. The owner's own number stays on the setting;
+        // Jamaica shares the code and speaks English, so a non-English setting
+        // opens in English.
+        assert_eq!(opening_lang_for("+12025550143", "1", Lang::Es), None);
+        assert_eq!(opening_lang_for("+18765551234", "1", Lang::Es), Some(Lang::En));
         // No country code set: nothing counts as abroad.
         assert_eq!(opening_lang_for("+81312345678", "", Lang::En), None);
+    }
+
+    /// No SIM, against the SIM being the owner's own country. Equal only for a
+    /// `+` number of another country, and only when the owner's country language
+    /// is the setting (or both are Chinese). The two differences kept on purpose
+    /// are asserted on their own and marked 刻意保留.
+    #[test]
+    fn no_sim_opening_matches_home_sim() {
+        use crate::locale::Lang;
+        let none = std::collections::BTreeMap::new();
+        let choice = Cantonese::default();
+        // Each writing system, plus the +1 countries a shared code used to hide.
+        // Saudi Arabia's opening is whatever the pack returns, not assumed.
+        let numbers = [
+            "+17875550100",
+            "+18095550100",
+            "+18765551234",
+            "+12025550143",
+            "+59321234567",
+            "+33123456789",
+            "+4930123456",
+            "+81312345678",
+            "+82212345678",
+            "+5511912345678",
+            "+66212345678",
+            "+390612345678",
+            "+842812345678",
+            "+74951234567",
+            "+20225550100",
+            "+966112345678",
+            "+50937123456",
+            "+4232345099",
+            "+886223456789",
+            "+8613800138000",
+            "0912345678",
+            "00 81 3 1234 5678",
+            "",
+        ];
+        // Owner's calling code, that code's main country, and a setting in that
+        // country's language (Chinese does not switch variant).
+        let homes = [
+            ("886", "tw", Lang::ZhTw),
+            ("1", "us", Lang::En),
+            ("44", "gb", Lang::En),
+            ("81", "jp", Lang::Ja),
+            ("34", "es", Lang::Es),
+            ("49", "de", Lang::De),
+        ];
+        for (code, iso, lang) in homes {
+            for n in numbers {
+                let parsed = crate::phone_region::normalize(n, Some(iso));
+                if n.trim().starts_with('+') {
+                    assert!(parsed.is_some(), "{n} did not parse");
+                }
+                let foreign = n.trim().starts_with('+') && parsed.is_some_and(|num| num.country != iso);
+                if !foreign {
+                    continue;
+                }
+                let unknown = call_lang_plan_chosen(n, None, lang, code, &none, &choice);
+                let home_sim = call_lang_plan_chosen(n, Some(iso), lang, code, &none, &choice);
+                assert_eq!(unknown.opening, home_sim.opening, "opening {n} home={iso} {lang:?}");
+                assert_eq!(unknown.local_hello, home_sim.local_hello, "hello {n} home={iso} {lang:?}");
+            }
+        }
+        // Not vacuous: the two paths agree on these, and they are not all None.
+        let open = |n: &str| call_lang_plan_chosen(n, None, Lang::ZhTw, "886", &none, &choice);
+        assert_eq!(open("+17875550100").opening, Some(Lang::Es));
+        assert_eq!(open("+18095550100").opening, Some(Lang::Es));
+        assert_eq!(open("+18765551234").opening, Some(Lang::En));
+        assert_eq!(open("+59321234567").opening, Some(Lang::Es));
+        assert_eq!(open("+50937123456").opening, Some(Lang::Fr));
+        assert_eq!(open("+4232345099").opening, Some(Lang::De));
+        assert_eq!(open("+81312345678").opening, Some(Lang::Ja));
+        assert_eq!(open("+82212345678").opening, Some(Lang::Ko));
+        assert_eq!(open("+33123456789").opening, Some(Lang::Fr));
+        assert_eq!(open("+66212345678").local_hello.as_ref().map(|h| h.code.as_str()), Some("th"));
+        assert_eq!(open("+390612345678").local_hello.as_ref().map(|h| h.hello.as_str()), Some("Pronto?"));
+        assert_eq!(open("+842812345678").local_hello.as_ref().map(|h| h.hello.as_str()), Some("A lô?"));
+        assert_eq!(open("+74951234567").local_hello.as_ref().map(|h| h.hello.as_str()), Some("Алло?"));
+        assert_eq!(open("+20225550100").opening, None);
+        assert!(open("+20225550100").local_hello.is_some());
+        let sa = open("+966112345678");
+        assert_eq!(sa.opening, None);
+        assert!(sa.local_hello.is_some(), "Saudi Arabia opens the pack's way, not a setting language");
+        // A non-English owner: Jamaica's shared +1 code opens in English.
+        assert_eq!(
+            call_lang_plan_chosen("+18765551234", None, Lang::Es, "1", &none, &choice).opening,
+            Some(Lang::En)
+        );
+        // 刻意保留: a local or hidden number uses the SIM country's language when
+        // the SIM is known, and stays on the setting when it is not. A + number
+        // of the owner's own country is local too.
+        let local_known = call_lang_plan_chosen("2025550143", Some("us"), Lang::ZhTw, "1", &none, &choice);
+        let local_unknown = call_lang_plan_chosen("2025550143", None, Lang::ZhTw, "1", &none, &choice);
+        assert_eq!(local_known.opening, Some(Lang::En)); // 刻意保留
+        assert_eq!((local_unknown.opening, local_unknown.local_hello), (None, None)); // 刻意保留
+        let plus_known = call_lang_plan_chosen("+12025550143", Some("us"), Lang::ZhTw, "1", &none, &choice);
+        let plus_unknown = call_lang_plan_chosen("+12025550143", None, Lang::ZhTw, "1", &none, &choice);
+        assert_eq!(plus_known.opening, Some(Lang::En)); // 刻意保留
+        assert_eq!(plus_unknown.opening, None); // 刻意保留
+        let hidden_known = call_lang_plan_chosen("", Some("us"), Lang::ZhTw, "1", &none, &choice);
+        let hidden_unknown = call_lang_plan_chosen("", None, Lang::ZhTw, "1", &none, &choice);
+        assert_eq!(hidden_known.opening, Some(Lang::En)); // 刻意保留
+        assert_eq!(hidden_unknown.opening, None); // 刻意保留
+        // 刻意保留: a foreign number in neither table falls back to the SIM
+        // country's language when the SIM is known, and stays on the setting
+        // when it is not. Malaysia keeps Chinese callers, so it has no opening
+        // language and no local way of answering.
+        let my = "+60123456789";
+        let my_known = call_lang_plan_chosen(my, Some("us"), Lang::ZhTw, "1", &none, &choice);
+        let my_unknown = call_lang_plan_chosen(my, None, Lang::ZhTw, "1", &none, &choice);
+        assert_eq!(my_known.opening, Some(Lang::En)); // 刻意保留
+        assert_eq!((my_unknown.opening, my_unknown.local_hello.is_none()), (None, true)); // 刻意保留
+        // 刻意保留: a 00 prefix is not a + number. No SIM stays on the setting;
+        // a known home SIM still reads the country after 00.
+        let prefixed = "00 81 3 1234 5678";
+        let pref_unknown = call_lang_plan_chosen(prefixed, None, Lang::ZhTw, "886", &none, &choice);
+        let pref_known = call_lang_plan_chosen(prefixed, Some("tw"), Lang::ZhTw, "886", &none, &choice);
+        assert_eq!((pref_unknown.opening, pref_unknown.local_hello), (None, None)); // 刻意保留
+        assert_eq!(pref_known.opening, Some(Lang::Ja)); // 刻意保留
     }
 
     #[test]
@@ -17261,8 +17403,8 @@ mod tests {
                 plan(Some(Lang::En), usual_tw())
             );
         }
-        // SIM unknown (phone app older than 0.2.5): abroad = +… of another code than
-        // the owner's, as before; national digits are the owner's country's.
+        // SIM unknown (phone app older than 0.2.5): a + number of another country
+        // opens in that country's language; national digits stay on the setting.
         assert_eq!(
             call_lang_plan("+12025550143", None, Lang::ZhTw, "886", &us_en),
             plan(Some(Lang::En), None)
@@ -19491,8 +19633,15 @@ mod local_hello_opening {
         assert_eq!(hello_of("+81312345678", "jp", &none), None);
         assert_eq!(hello_of("0912345678", "tw", &none), None);
         assert_eq!(hello_of("+60123456789", "my", &none), None);
-        // Unknown SIM: no guess.
-        assert_eq!(call_lang_plan("+390612345678", None, Lang::ZhTw, "886", &none).local_hello, None);
+        // Unknown SIM: a + number from Italy opens the Italian way, the same as
+        // when the SIM is the owner's country.
+        assert_eq!(
+            call_lang_plan("+390612345678", None, Lang::ZhTw, "886", &none)
+                .local_hello
+                .as_ref()
+                .map(|h| h.hello.as_str()),
+            Some("Pronto?")
+        );
     }
 
     #[test]
