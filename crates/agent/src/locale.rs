@@ -357,12 +357,6 @@ pub fn set_active(a: Active) {
     *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = Some(a);
 }
 
-/// Swap the process-wide settings slot. Tests put back what they found.
-#[cfg(test)]
-pub(crate) fn swap_active(next: Option<Active>) -> Option<Active> {
-    std::mem::replace(&mut *ACTIVE.write().unwrap_or_else(|e| e.into_inner()), next)
-}
-
 pub fn active() -> Active {
     ACTIVE
         .read()

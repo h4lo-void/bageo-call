@@ -475,18 +475,6 @@ pub fn seen_sims() -> Vec<String> {
     v
 }
 
-/// The phone → SIM map, so a test can put back what other tests have reported.
-#[cfg(test)]
-pub(crate) fn snapshot_sims() -> BTreeMap<String, String> {
-    last_sims().lock().unwrap_or_else(|e| e.into_inner()).clone()
-}
-
-/// Put back a map from [`snapshot_sims`].
-#[cfg(test)]
-pub(crate) fn restore_sims(map: BTreeMap<String, String>) {
-    *last_sims().lock().unwrap_or_else(|e| e.into_inner()) = map;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

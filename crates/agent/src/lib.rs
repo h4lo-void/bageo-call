@@ -5693,6 +5693,7 @@ pub(crate) fn call_sim_sub_id(serial: &str) -> Option<i64> {
 }
 
 /// The SIM fields of an `incoming` / `hello` (country and subscription id).
+#[cfg(test)]
 fn note_call_sim(serial: &str, parsed: &Value) {
     note_call_sim_country(serial, parsed);
     note_call_sim_sub_id(serial, parsed);
@@ -14174,108 +14175,97 @@ mod unknown_caller_tests {
     /// stays 886. A saved country code, then a home country, keep their priority.
     #[test]
     fn country_code_follows_a_late_sim() {
-        let _one = super::SIM_COUNTRY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let saved_locale = crate::locale::swap_active(None);
-        let saved_provider = crate::summary::provider();
-        let saved_labels = crate::notify::swap_device_labels(None);
-        let saved_sims = crate::phone_region::snapshot_sims();
-        let saved_pw = crate::settings_store::swap_ui_password(String::new());
-        let saved_link = crate::calendar::link_secret();
-        let root = std::env::temp_dir().join(format!(
-            "bageo-late-sim-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let phone = "p6-late-sim";
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        const CHILD_ROOT: &str = "BAGEO_LATE_SIM_TEST_ROOT";
+        let Some(root) = std::env::var_os(CHILD_ROOT) else {
+            let root = std::env::temp_dir().join(format!("bageo-late-sim-{}", uuid::Uuid::new_v4().simple()));
             std::fs::create_dir_all(&root).expect("temp settings dir");
-            // This test owns the SIM set, then puts back what it found.
-            crate::phone_region::restore_sims(Default::default());
-            let store = isolated_settings(&root);
-            let langs = ["en", "ja", "es", "ar", "he", "zh-TW"];
-            let sims = ["us", "jp", "mx", "eg", "il"];
-            for lang in langs {
-                for sim in sims {
-                    store
-                        .apply_patch(&json!({
-                            "language": lang,
-                            "home_country": "",
-                            "country_code": "",
-                        }))
-                        .expect("settings");
-                    // What start-up already did. A later SIM must go through
-                    // the call entry, not a second calculation.
-                    store.snapshot().apply_globals();
-                    note_call_sim_in(
-                        &store,
-                        phone,
-                        &json!({"type": "incoming", "sim_country": sim}),
-                    );
-                    let locale_cc = crate::locale::country_code();
-                    let effective = store.snapshot().effective_country_code();
-                    assert_eq!(
-                        locale_cc, effective,
-                        "language {lang} late SIM {sim}: locale country {locale_cc} != effective {effective}"
-                    );
-                    if lang == "zh-TW" {
-                        assert_eq!(locale_cc, "886", "zh-TW stays on 886 whatever SIM is reported");
-                    } else if crate::phone_region::seen_sims() == [sim.to_string()] {
-                        let want = crate::phone_region::calling_code(sim).unwrap_or("");
-                        assert_eq!(locale_cc, want, "language {lang} late SIM {sim}");
-                    }
+            let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", "unknown_caller_tests::country_code_follows_a_late_sim", "--nocapture"])
+                .env(CHILD_ROOT, &root)
+                .output();
+            let _ = std::fs::remove_dir_all(&root);
+            let result = result.expect("run the late-SIM test in an isolated process");
+            assert!(
+                result.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr),
+            );
+            return;
+        };
+        let root = std::path::PathBuf::from(root);
+        let phone = "p6-late-sim";
+        let store = isolated_settings(&root);
+        let langs = ["en", "ja", "es", "ar", "he", "zh-TW"];
+        let sims = ["us", "jp", "mx", "eg", "il"];
+        for lang in langs {
+            for sim in sims {
+                store
+                    .apply_patch(&json!({
+                        "language": lang,
+                        "home_country": "",
+                        "country_code": "",
+                    }))
+                    .expect("settings");
+                // What start-up already did. A later SIM must go through
+                // the call entry, not a second calculation.
+                store.snapshot().apply_globals();
+                note_call_sim_in(
+                    &store,
+                    phone,
+                    &json!({"type": "incoming", "sim_country": sim}),
+                );
+                let locale_cc = crate::locale::country_code();
+                let effective = store.snapshot().effective_country_code();
+                assert_eq!(
+                    locale_cc, effective,
+                    "language {lang} late SIM {sim}: locale country {locale_cc} != effective {effective}"
+                );
+                if lang == "zh-TW" {
+                    assert_eq!(locale_cc, "886", "zh-TW stays on 886 whatever SIM is reported");
+                } else if crate::phone_region::seen_sims() == [sim.to_string()] {
+                    let want = crate::phone_region::calling_code(sim).unwrap_or("");
+                    assert_eq!(locale_cc, want, "language {lang} late SIM {sim}");
                 }
             }
-            // A saved country code beats a later SIM. Patching does not refresh;
-            // the next new country must, and must keep the code.
-            store
-                .apply_patch(&json!({
-                    "language": "en",
-                    "home_country": "",
-                    "country_code": "44",
-                }))
-                .expect("country code");
-            note_call_sim_in(
-                &store,
-                phone,
-                &json!({"type": "incoming", "sim_country": "jp"}),
-            );
-            assert_eq!(
-                crate::locale::country_code(),
-                "44",
-                "saved country code beats the SIM"
-            );
-            assert_eq!(store.snapshot().effective_country_code(), "44");
-            // Home country beats the saved code and the SIM.
-            store
-                .apply_patch(&json!({ "home_country": "de" }))
-                .expect("home country");
-            note_call_sim_in(
-                &store,
-                phone,
-                &json!({"type": "incoming", "sim_country": "mx"}),
-            );
-            assert_eq!(
-                crate::locale::country_code(),
-                "49",
-                "home country beats the saved code and the SIM"
-            );
-            assert_eq!(store.snapshot().effective_country_code(), "49");
-        }));
-        crate::phone_region::restore_sims(saved_sims);
-        note_call_sim_country(phone, &json!({"type": "incoming"}));
-        let _ = crate::locale::swap_active(saved_locale);
-        crate::summary::set_provider(saved_provider);
-        let _ = crate::notify::swap_device_labels(saved_labels);
-        let _ = crate::settings_store::swap_ui_password(saved_pw);
-        crate::calendar::set_link_secret(&saved_link);
-        let _ = std::fs::remove_dir_all(&root);
-        result.unwrap_or_else(|e| std::panic::resume_unwind(e));
+        }
+        // A saved country code beats a later SIM. Patching does not refresh;
+        // the next new country must, and must keep the code.
+        store
+            .apply_patch(&json!({
+                "language": "en",
+                "home_country": "",
+                "country_code": "44",
+            }))
+            .expect("country code");
+        note_call_sim_in(
+            &store,
+            phone,
+            &json!({"type": "incoming", "sim_country": "jp"}),
+        );
+        assert_eq!(
+            crate::locale::country_code(),
+            "44",
+            "saved country code beats the SIM"
+        );
+        assert_eq!(store.snapshot().effective_country_code(), "44");
+        // Home country beats the saved code and the SIM.
+        store
+            .apply_patch(&json!({ "home_country": "de" }))
+            .expect("home country");
+        note_call_sim_in(
+            &store,
+            phone,
+            &json!({"type": "incoming", "sim_country": "mx"}),
+        );
+        assert_eq!(
+            crate::locale::country_code(),
+            "49",
+            "home country beats the saved code and the SIM"
+        );
+        assert_eq!(store.snapshot().effective_country_code(), "49");
     }
 }
-
-/// Serialises the late-SIM country test. The country and the SIM map are
-/// process-wide; the test puts both back before it returns.
-#[cfg(test)]
-static SIM_COUNTRY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod retention_health_tests {
