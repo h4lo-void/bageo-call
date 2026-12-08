@@ -229,18 +229,16 @@ fn slim_block(block: &str, script: &str) -> Option<String> {
 /// General: the Chinese block unchanged, the short one with general moves.
 pub fn slim_stall_prompt(prompt: &str, typology: &str) -> (String, Option<Lang>) {
     let family = Family::of(typology);
-    for lang in crate::locale::ALL {
+    let try_lang = |lang: Lang| -> Option<(String, Option<Lang>)> {
         let own_held = crate::prompts::pack(lang);
         let own = own_held.stall_block.as_str();
         if own.trim().is_empty() {
-            continue;
+            return None;
         }
         // In another place than the one the language's prompts are written for,
         // the block came with that place's words swapped ([crate::prompts::scope_to_region]).
         let away = crate::prompts::away_text(own, lang);
-        let Some(block) = [own, away.as_str()].into_iter().find(|b| prompt.contains(*b)) else {
-            continue;
-        };
+        let block = [own, away.as_str()].into_iter().find(|b| prompt.contains(*b))?;
         if !lang.is_zh() {
             let mut replacement = compact_block(lang, family);
             // The short block has no line on being an AI. The owner's
@@ -254,15 +252,27 @@ pub fn slim_stall_prompt(prompt: &str, typology: &str) -> (String, Option<Lang>)
                 replacement.push_str(line.as_ref());
                 replacement.push('\n');
             }
-            return (prompt.replacen(block, &replacement, 1), Some(lang));
+            return Some((prompt.replacen(block, &replacement, 1), Some(lang)));
         }
         let Some(script) = script(family, lang) else {
-            return (prompt.to_string(), Some(lang));
+            return Some((prompt.to_string(), Some(lang)));
         };
-        return match slim_block(block, &script) {
+        Some(match slim_block(block, &script) {
             Some(slim) => (prompt.replacen(block, &slim, 1), Some(lang)),
             None => (format!("{prompt}\n{script}"), Some(lang)),
-        };
+        })
+    };
+    for lang in crate::locale::ALL {
+        if let Some(done) = try_lang(lang) {
+            return done;
+        }
+    }
+    // An extension language fills the English block with its own phrases, so
+    // the nine-language walk does not see it and the line stays in the guard.
+    for ext in crate::locale::Ext::all() {
+        if let Some(done) = try_lang(Lang::Ext(ext)) {
+            return done;
+        }
     }
     (prompt.to_string(), None)
 }
