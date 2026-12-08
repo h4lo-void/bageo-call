@@ -2954,7 +2954,7 @@ impl CallHooks {
     /// to do without one.
     pub async fn ask_wait(&self, ticket: AskTicket) -> Value {
         let AskTicket { qid, question, rx, wait } = ticket;
-        let owner = crate::prompts::owner_label(self.script_lang(), &locale::active().owner);
+        let owner = owner_in_ask_instruction();
         // Superseded: the model asked again; the newer question is the one the
         // owner answers, so this one is no "not answered" for the result.
         let (answer, by, leaving, superseded) = match rx {
@@ -3058,6 +3058,20 @@ pub fn question_read_out(said: &str, question: &str) -> bool {
         }
     }
     common * 10 >= asked.len() * 6
+}
+
+/// The name in an English `ask_owner` instruction. The owner's name when one
+/// is set; otherwise a wording that does not depend on the notification
+/// language. An empty name used to come out as the Chinese stand-in inside
+/// the English note.
+fn owner_in_ask_instruction() -> String {
+    ask_instruction_owner(&locale::active().owner)
+}
+
+fn ask_instruction_owner(raw: &str) -> String {
+    let name: String = raw.chars().filter(|c| !c.is_control() && *c != '{' && *c != '}').take(40).collect();
+    let name = name.trim().to_string();
+    if name.is_empty() { "the person you call for".to_string() } else { name }
 }
 
 /// What the AI tells the other side once a question has reached the owner,
@@ -9317,6 +9331,16 @@ mod tests {
     /// owner unreachable) carry the mark in every call language those notes
     /// are sent for, including Japanese, Russian, Cantonese and Arabic. Short
     /// commands that were read aloud ("stay quiet", "silence") are not in them.
+    #[test]
+    fn ask_owner_instruction_does_not_use_a_language_stand_in() {
+        assert_eq!(ask_instruction_owner(""), "the person you call for");
+        assert_eq!(ask_instruction_owner("   "), "the person you call for");
+        assert!(!ask_instruction_owner("").contains('機') && !ask_instruction_owner("{owner}").contains("機主"));
+        assert_eq!(ask_instruction_owner("山田太郎"), "山田太郎");
+        assert_eq!(ask_instruction_owner("محمد"), "محمد");
+        assert_eq!(ask_instruction_owner("דוד"), "דוד");
+    }
+
     #[test]
     fn errand_wait_notes_are_marked() {
         const MARK: &str = "[System note, not said by the other person]";
