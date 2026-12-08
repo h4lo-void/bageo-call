@@ -7915,6 +7915,64 @@ struct GeminiSessionCore {
     urgent_call: Option<Arc<urgent_call::CallCtl>>,
 }
 
+/// Which system instruction the three-way in [`start_gemini_session_core`] picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SystemKind {
+    /// `force_stall && persona &&` no errand: the stall prompt.
+    /// A call-back's script, already in `system`, is discarded.
+    Stall,
+    /// `persona &&` no errand: [`contacts::with_caller`] on `system`.
+    WithCaller,
+    /// An errand, or not a persona call: `system` unchanged.
+    AsGiven,
+}
+
+/// The instruction and which arm of the three-way produced it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SystemPick {
+    kind: SystemKind,
+    system: String,
+}
+
+/// Which system instruction a session starts with.
+///
+/// Moved unchanged from [`start_gemini_session_core`]. A call-back's script is
+/// already `system` (substituted before this choice); whether the call is a
+/// call-back is not an input. `errand` is `errand.is_some()` at the call site.
+/// A force-stall number on a persona call that is not an errand still takes
+/// the stall prompt, call-back included.
+#[allow(clippy::too_many_arguments)]
+fn session_system(
+    rt: &RuntimeSettings,
+    serial: &str,
+    force_stall: bool,
+    persona: bool,
+    errand: bool,
+    system: &str,
+    prompt_lang: Option<locale::Lang>,
+    caller_id: &str,
+    urgent: Option<(urgent_call::TransferWho, bool)>,
+) -> SystemPick {
+    if force_stall && persona && !errand {
+        SystemPick {
+            kind: SystemKind::Stall,
+            system: rt.persona_stall_system_prompt_in(prompt_lang),
+        }
+    } else if persona && !errand {
+        let sim = call_sim_country(serial).or_else(|| phone_region::last_sim(&canonical_device_serial(serial)));
+        let lang = prompt_lang.unwrap_or_else(|| rt.lang());
+        SystemPick {
+            kind: SystemKind::WithCaller,
+            system: contacts::with_caller(system, rt, caller_id, sim.as_deref(), lang, urgent),
+        }
+    } else {
+        SystemPick {
+            kind: SystemKind::AsGiven,
+            system: system.to_string(),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn start_gemini_session_core(
     serial: &str,
@@ -8155,15 +8213,18 @@ fn start_gemini_session_core(
         // The SIM as the ring prewarm reads it (the last one the phone reported while
         // the call rings), so the contact is the one its plan checks at pickup.
         // An errand's script names whom it calls itself.
-        let system = if force_stall && persona && errand.is_none() {
-            rt.persona_stall_system_prompt_in(cfg.lang.prompt_lang)
-        } else if persona && errand.is_none() {
-            let sim = call_sim_country(&serial).or_else(|| phone_region::last_sim(&canonical_device_serial(&serial)));
-            let lang = cfg.lang.prompt_lang.unwrap_or_else(|| rt.lang());
-            contacts::with_caller(&system, rt, &cfg.caller_id, sim.as_deref(), lang, urgent_prompt)
-        } else {
-            system
-        };
+        let system = session_system(
+            rt,
+            &serial,
+            force_stall,
+            persona,
+            errand.is_some(),
+            &system,
+            cfg.lang.prompt_lang,
+            &cfg.caller_id,
+            urgent_prompt,
+        )
+        .system;
         let force_hangup = force_hangup.clone();
         let delivered_bytes = delivered_bytes.clone();
         let play_head = play_head.clone();
@@ -17080,5 +17141,309 @@ pub(crate) mod health_access_tests {
         }
         assert_eq!(last, 429, "held back after {} wrong passwords", lan::MAX_TRIES);
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// Combination table for [`session_system`]: which instruction the three-way
+/// picks, and which sections that string has. Tool arrays, the appointment
+/// stub, the Cantonese note and a saved-contact paragraph are applied later
+/// (or need the process-wide contact store) and are not forced here.
+#[cfg(test)]
+mod session_system_matrix {
+    use super::*;
+
+    const OWNER: &str = "Alex";
+    const CALLER: &str = "matrix-no-such-caller";
+    const SERIAL: &str = "matrix-t1";
+    const APPT_SCRIPT: &str = "APPT-CALLBACK-SCRIPT";
+    const VM_SCRIPT: &str = "VM-CALLBACK-SCRIPT";
+    const ERRAND_SCRIPT: &str = "ERRAND-SCRIPT";
+
+    const STALL_ZH: &str = "【推銷、保險、貸款、投資、詐騙、催繳／討債、惡意騷擾：陪他繞";
+    const STALL_EN: &str = "[Sales, insurance, loans, investment, scams, debt collection, malicious harassment — keep them talking so they cannot hang up]";
+    const URGENT_ZH: &str = "【對方有急事】";
+    const URGENT_EN: &str = "[Something urgent]";
+    const CONTACT_ZH: &str = "【誰打來的】";
+    const CONTACT_EN: &str = "[Who is calling]";
+    const APPT_MARK: &str = "[Appointments]";
+    const YUE_ZH: &str = "【這通講粵語】";
+    const YUE_EN: &str = "[This call is in Cantonese]";
+    const LANG_ZH: &str = "【對方講別的語言】";
+    const LANG_EN: &str = "[Caller speaks another language]";
+    const HOLD_SELF_ZH: &str = "你等一下，先不要掛";
+    const HOLD_ASSIST_ZH: &str = "我現在幫你打給Alex";
+    const HOLD_SELF_EN: &str = "hold on a moment, don't hang up";
+    const HOLD_ASSIST_EN: &str = "I'm calling Alex for you now";
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Call {
+        Answer,
+        ApptCb,
+        VmCb,
+        Errand,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Axis {
+        Plain,
+        Cantonese,
+        SimLang,
+        ForceStall,
+        Urgent,
+        ApptOn,
+        ApptOff,
+    }
+
+    impl Call {
+        fn label(self) -> &'static str {
+            match self {
+                Call::Answer => "answer",
+                Call::ApptCb => "appt-callback",
+                Call::VmCb => "vm-callback",
+                Call::Errand => "errand",
+            }
+        }
+
+        fn script(self) -> Option<&'static str> {
+            match self {
+                Call::Answer => None,
+                Call::ApptCb => Some(APPT_SCRIPT),
+                Call::VmCb => Some(VM_SCRIPT),
+                Call::Errand => Some(ERRAND_SCRIPT),
+            }
+        }
+    }
+
+    impl Axis {
+        fn label(self) -> &'static str {
+            match self {
+                Axis::Plain => "plain",
+                Axis::Cantonese => "cantonese",
+                Axis::SimLang => "sim-lang",
+                Axis::ForceStall => "force-stall",
+                Axis::Urgent => "urgent",
+                Axis::ApptOn => "appt-on",
+                Axis::ApptOff => "appt-off",
+            }
+        }
+
+        fn prompt_lang(self) -> Option<locale::Lang> {
+            match self {
+                Axis::SimLang => Some(locale::Lang::En),
+                _ => None,
+            }
+        }
+
+        fn force_stall(self) -> bool {
+            self == Axis::ForceStall
+        }
+
+        fn urgent(self) -> Option<(urgent_call::TransferWho, bool)> {
+            match self {
+                Axis::Urgent => Some((urgent_call::TransferWho::Whitelist, true)),
+                _ => None,
+            }
+        }
+    }
+
+    fn settings(assistant: bool) -> RuntimeSettings {
+        let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+        rt.language = "zh-TW".into();
+        rt.answer_style = if assistant { "assistant".into() } else { "persona".into() };
+        rt.gemini_persona_mode = true;
+        rt.persona_stay_owner = true;
+        rt.persona_stall_spam = false;
+        rt.reply_in_caller_language = true;
+        rt.owner_name = OWNER.into();
+        rt.owner_aliases.clear();
+        rt.gemini_persona_prompt.clear();
+        rt.gemini_assistant_prompt.clear();
+        rt.gemini_system_prompt.clear();
+        rt.knowledge_notes.clear();
+        rt.contact_knowledge_notes.clear();
+        rt.owner_status_enabled = false;
+        rt.owner_status_text.clear();
+        rt.about_callers.clear();
+        rt.about_work.clear();
+        rt.about_say.clear();
+        rt.about_avoid.clear();
+        rt.about_parcel.clear();
+        rt.about_extra.clear();
+        rt.about_message_asks.clear();
+        rt.knowledge_contacts_only = false;
+        rt.home_speak.clear();
+        rt
+    }
+
+    fn input_system(rt: &RuntimeSettings, call: Call, lang: Option<locale::Lang>) -> String {
+        match call.script() {
+            Some(script) => script.to_string(),
+            None => rt.gemini_system_prompt_for_call_in(lang),
+        }
+    }
+
+    /// Current three-way, written as the table rather than by calling the function.
+    fn expect_kind(call: Call, axis: Axis) -> super::SystemKind {
+        if call == Call::Errand {
+            super::SystemKind::AsGiven
+        } else if axis == Axis::ForceStall {
+            // Call-backs are not excluded. Locked as the current behaviour.
+            super::SystemKind::Stall
+        } else {
+            super::SystemKind::WithCaller
+        }
+    }
+
+    fn cell_name(call: Call, assistant: bool, axis: Axis) -> String {
+        format!(
+            "{}|{}|{}",
+            call.label(),
+            if assistant { "assistant" } else { "self" },
+            axis.label()
+        )
+    }
+
+    fn pick(rt: &RuntimeSettings, call: Call, axis: Axis) -> super::SystemPick {
+        let lang = axis.prompt_lang();
+        let system = input_system(rt, call, lang);
+        super::session_system(
+            rt,
+            SERIAL,
+            axis.force_stall(),
+            true,
+            call == Call::Errand,
+            &system,
+            lang,
+            CALLER,
+            axis.urgent(),
+        )
+    }
+
+    fn assert_has(cell: &str, text: &str, marker: &str) {
+        assert!(text.contains(marker), "{cell}: missing {marker:?}");
+    }
+
+    fn assert_missing(cell: &str, text: &str, marker: &str) {
+        assert!(!text.contains(marker), "{cell}: unexpected {marker:?}");
+    }
+
+    fn assert_same(cell: &str, got: &str, expect: &str) {
+        if got == expect {
+            return;
+        }
+        let at = got.chars().zip(expect.chars()).position(|(a, b)| a != b).unwrap_or(0);
+        panic!(
+            "{cell}: text differs at char {at} (got {} chars, expect {} chars)",
+            got.chars().count(),
+            expect.chars().count()
+        );
+    }
+
+    fn section_checks(cell: &str, call: Call, axis: Axis, kind: super::SystemKind, text: &str, assistant: bool) {
+        let en = axis == Axis::SimLang;
+        let stall = if en { STALL_EN } else { STALL_ZH };
+        let other_stall = if en { STALL_ZH } else { STALL_EN };
+        let urgent = if en { URGENT_EN } else { URGENT_ZH };
+        let contact = if en { CONTACT_EN } else { CONTACT_ZH };
+        let yue = if en { YUE_EN } else { YUE_ZH };
+        let lang_note = if en { LANG_EN } else { LANG_ZH };
+        assert_missing(cell, text, APPT_MARK);
+        assert_missing(cell, text, yue);
+        assert_missing(cell, text, contact);
+        assert_missing(cell, text, other_stall);
+        match kind {
+            super::SystemKind::Stall => {
+                assert_has(cell, text, stall);
+                assert_has(cell, text, lang_note);
+                assert_missing(cell, text, urgent);
+                if let Some(script) = call.script() {
+                    assert_missing(cell, text, script);
+                }
+            }
+            super::SystemKind::WithCaller => {
+                assert_missing(cell, text, stall);
+                if axis == Axis::Urgent {
+                    assert_has(cell, text, urgent);
+                    let (hold, other) = match (en, assistant) {
+                        (false, false) => (HOLD_SELF_ZH, HOLD_ASSIST_ZH),
+                        (false, true) => (HOLD_ASSIST_ZH, HOLD_SELF_ZH),
+                        (true, false) => (HOLD_SELF_EN, HOLD_ASSIST_EN),
+                        (true, true) => (HOLD_ASSIST_EN, HOLD_SELF_EN),
+                    };
+                    assert_has(cell, text, hold);
+                    assert_missing(cell, text, other);
+                } else {
+                    assert_missing(cell, text, urgent);
+                }
+                match call {
+                    Call::Answer => assert_has(cell, text, lang_note),
+                    Call::ApptCb | Call::VmCb | Call::Errand => assert_missing(cell, text, lang_note),
+                }
+            }
+            super::SystemKind::AsGiven => {
+                assert_missing(cell, text, stall);
+                assert_missing(cell, text, urgent);
+                assert_missing(cell, text, lang_note);
+            }
+        }
+    }
+
+    #[test]
+    fn session_system_matrix_locks_the_current_sections() {
+        let self_rt = settings(false);
+        let asst_rt = settings(true);
+        for assistant in [false, true] {
+            let rt = if assistant { &asst_rt } else { &self_rt };
+            let other = if assistant { &self_rt } else { &asst_rt };
+            for call in [Call::Answer, Call::ApptCb, Call::VmCb, Call::Errand] {
+                for axis in [Axis::Plain, Axis::Cantonese, Axis::SimLang, Axis::ForceStall, Axis::Urgent, Axis::ApptOn, Axis::ApptOff] {
+                    let cell = cell_name(call, assistant, axis);
+                    let lang = axis.prompt_lang();
+                    let input = input_system(rt, call, lang);
+                    let picked = pick(rt, call, axis);
+                    let kind = expect_kind(call, axis);
+                    assert_eq!(picked.kind, kind, "{cell}");
+                    section_checks(&cell, call, axis, kind, &picked.system, assistant);
+                    match kind {
+                        super::SystemKind::Stall => {
+                            assert_same(&cell, &picked.system, &rt.persona_stall_system_prompt_in(lang));
+                            assert_ne!(picked.system, other.persona_stall_system_prompt_in(lang), "{cell}: role ignored");
+                        }
+                        super::SystemKind::WithCaller if axis == Axis::Urgent => {
+                            let spoken = lang.unwrap_or_else(|| rt.lang());
+                            let block = contacts::urgent_block(spoken, assistant, OWNER, urgent_call::TransferWho::Whitelist, true);
+                            let expect = contacts::with_caller_block(&input, spoken, &block);
+                            assert_same(&cell, &picked.system, &expect);
+                        }
+                        super::SystemKind::WithCaller | super::SystemKind::AsGiven => assert_same(&cell, &picked.system, &input),
+                    }
+                    // Cantonese and appointment on/off are not inputs here.
+                    if matches!(axis, Axis::Cantonese | Axis::ApptOn | Axis::ApptOff) {
+                        assert_same(&format!("{cell}: same as plain"), &picked.system, &pick(rt, call, Axis::Plain).system);
+                    }
+                }
+            }
+        }
+        // Not a matrix axis: persona off never takes the stall prompt.
+        let rt = &self_rt;
+        let kept = super::session_system(rt, SERIAL, true, false, false, APPT_SCRIPT, None, CALLER, None);
+        assert_eq!(kept.kind, super::SystemKind::AsGiven);
+        assert_eq!(kept.system, APPT_SCRIPT);
+    }
+
+    /// CURRENT-BUG: a call-back to a force-stall number is given the stall
+    /// prompt. The three-way does not look at whether the call is a call-back.
+    #[test]
+    fn callback_plus_force_stall_takes_the_stall_prompt_current_bug() {
+        for assistant in [false, true] {
+            let rt = settings(assistant);
+            for call in [Call::ApptCb, Call::VmCb] {
+                let picked = pick(&rt, call, Axis::ForceStall);
+                let cell = cell_name(call, assistant, Axis::ForceStall);
+                assert_eq!(picked.kind, super::SystemKind::Stall, "{cell}: CURRENT-BUG");
+                assert!(!picked.system.contains(call.script().unwrap()), "{cell}: CURRENT-BUG script kept");
+                assert!(picked.system.contains(STALL_ZH), "{cell}: CURRENT-BUG stall prompt missing");
+            }
+        }
     }
 }
