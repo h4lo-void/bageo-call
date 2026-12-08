@@ -110,7 +110,7 @@ jobs:
           mkdir -p "dist/$dir"
           cp "${{ matrix.bin_dir }}/${{ matrix.exe }}" "dist/$dir/"
           cp -R docs LICENSES "dist/$dir/"
-          # Only English (US) voices are bundled; the others are downloaded when needed.
+          # Only English (US) voices are bundled; the others are made with the owner's own Gemini key when asked.
           sh scripts/bundle-assets.sh copy assets "dist/$dir/assets"
           cp README*.md CHANGELOG.md LICENSE LICENSING.md COMMERCIAL_LICENSE.md CLA.md LEGAL.md AUDIT_REPORT.md NOTICE.md SECURITY.md .env.example "dist/$dir/"
           if [ "${{ runner.os }}" = "Windows" ]; then
