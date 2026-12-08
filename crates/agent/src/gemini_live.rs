@@ -7094,6 +7094,10 @@ fn push_tx_window(window: &mut String, piece: &str, cap: usize) {
 }
 
 fn ws_url(api_key: &str) -> String {
+    #[cfg(test)]
+    if let Some(base) = replay_tests::TEST_WS_BASE.lock().ok().and_then(|b| b.clone()) {
+        return format!("{base}?key={}", urlencoding_key(api_key.trim()));
+    }
     format!("{WS_BASE}?key={}", urlencoding_key(api_key.trim()))
 }
 
@@ -13138,6 +13142,9 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod replay_tests;
 
 #[cfg(test)]
 mod tests {
