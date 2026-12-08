@@ -10525,7 +10525,7 @@ mod locked_texts {
         for lang in locale::ALL {
             let p = crate::prompts::pack(lang);
             out.push([&p.kick_idle, &p.kick_stall_idle, &p.kick_repeat, &p.kick_cold, &p.kick_ivr].map(|s| s.as_str()).concat());
-            out.push(crate::prompts::call_language_note(lang, Lang::Ja));
+            out.push(crate::prompts::call_language_note(lang, Lang::Ja, false));
             out.push(crate::prompts::other_call_language_note(lang));
             // A switch-over: the line that resumes the reply and the note before the history.
             out.push([&p.kick_resume, &p.history_note].map(|s| s.as_str()).concat());

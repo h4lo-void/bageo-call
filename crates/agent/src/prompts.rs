@@ -1074,16 +1074,56 @@ fn zh_call_label(lang: Lang) -> Cow<'static, str> {
     }
 }
 
+/// The name a note puts in `{caller_language}`. Cantonese only when this call
+/// has decided to speak it and the note is about Chinese: a later switch to
+/// Japanese stays Japanese. Chinese instructions use [`ZH_CANTONESE_NAME`];
+/// every other instruction language uses [`crate::errands::CANTONESE`].
+fn note_language_name(pack_lang: Lang, call: Lang, cantonese: bool) -> Cow<'static, str> {
+    if cantonese && call.is_zh() {
+        if zh_ins(pack_lang) {
+            ZH_CANTONESE_NAME.get()
+        } else {
+            Cow::Borrowed(crate::errands::CANTONESE)
+        }
+    } else if zh_ins(pack_lang) {
+        zh_call_label(call)
+    } else {
+        Cow::Borrowed(crate::urgency::language_name(call))
+    }
+}
+
+/// Room to follow Cantonese on a call still held in Chinese, the way
+/// [`call_language_note_in`] leaves room for Javanese and Swiss German.
+/// Empty once the call has decided to speak Cantonese (the name already says
+/// so) or the note is not about Chinese. Built from the existing name, not a
+/// new prompt key. No directional mark is inserted.
+fn cantonese_follow(pack_lang: Lang, call: Lang, cantonese: bool) -> String {
+    if cantonese || !call.is_zh() {
+        return String::new();
+    }
+    if zh_ins(pack_lang) {
+        let name = ZH_CANTONESE_NAME.get();
+        zh_text(
+            pack_lang,
+            format!("（唯一例外：來電者整句講{name}，就改用{name}回。）"),
+        )
+    } else {
+        let name = crate::errands::CANTONESE;
+        format!(" (The one exception: once the caller speaks whole sentences in {name}, answer in {name}.)")
+    }
+}
+
 /// Goes after a mid-call instruction or note in the instructions of
 /// `pack_lang`: names the language the call is held in (`crate::lang_lock`),
 /// so the model takes it neither from the instruction's language nor from a
-/// stray foreign word of the caller's.
-pub fn call_language_note(pack_lang: Lang, call: Lang) -> String {
+/// stray foreign word of the caller's. `cantonese`: this call has decided to
+/// speak Cantonese ([`crate::gemini_live::cantonese_chosen`]); the name
+/// changes only while `call` is Chinese.
+pub fn call_language_note(pack_lang: Lang, call: Lang, cantonese: bool) -> String {
+    let l = note_language_name(pack_lang, call, cantonese);
     if zh_ins(pack_lang) {
-        let l = zh_call_label(call);
         zh_text(pack_lang, ZH_CALL_LANGUAGE_NOTE.fill(&[("caller_language", &l)]))
     } else {
-        let l = crate::urgency::language_name(call);
         EN_CALL_LANGUAGE_NOTE.fill(&[("caller_language", &l)])
     }
 }
@@ -1091,19 +1131,23 @@ pub fn call_language_note(pack_lang: Lang, call: Lang) -> String {
 /// [`call_language_note`] with, on a call held in the language a spoken
 /// variety goes with ([Dialect]), the way into it: Indonesian, and Javanese
 /// once the caller speaks it in whole sentences; Standard German, and Swiss
-/// German when that comes naturally. Every other call: the note as it is.
-pub fn call_language_note_in(pack_lang: Lang, call: Lang, dialect: Option<Dialect>) -> String {
-    let note = call_language_note(pack_lang, call);
+/// German when that comes naturally. A call still held in Chinese, that has
+/// not decided to speak Cantonese, keeps the same kind of room for a caller
+/// who speaks Cantonese in whole sentences, so the note does not pull the
+/// model back to Mandarin. Every other call: the note as it is.
+pub fn call_language_note_in(pack_lang: Lang, call: Lang, dialect: Option<Dialect>, cantonese: bool) -> String {
+    let note = call_language_note(pack_lang, call, cantonese);
     let follow = match dialect {
-        Some(Dialect::Javanese) if call.code() == "id" => (&ZH_DIALECT_FOLLOW_JAVANESE, &EN_DIALECT_FOLLOW_JAVANESE),
-        Some(Dialect::SwissGerman) if call == Lang::De => (&ZH_DIALECT_FOLLOW_SWISS_GERMAN, &EN_DIALECT_FOLLOW_SWISS_GERMAN),
-        _ => return note,
+        Some(Dialect::Javanese) if call.code() == "id" => Some((&ZH_DIALECT_FOLLOW_JAVANESE, &EN_DIALECT_FOLLOW_JAVANESE)),
+        Some(Dialect::SwissGerman) if call == Lang::De => Some((&ZH_DIALECT_FOLLOW_SWISS_GERMAN, &EN_DIALECT_FOLLOW_SWISS_GERMAN)),
+        _ => None,
     };
-    if zh_ins(pack_lang) {
-        format!("{note}{}", zh_text(pack_lang, follow.0.get().to_string()))
-    } else {
-        format!("{note}{}", follow.1.get())
-    }
+    let note = match follow {
+        Some(follow) if zh_ins(pack_lang) => format!("{note}{}", zh_text(pack_lang, follow.0.get().to_string())),
+        Some(follow) => format!("{note}{}", follow.1.get()),
+        None => note,
+    };
+    format!("{note}{}", cantonese_follow(pack_lang, call, cantonese))
 }
 
 /// Companion to [`call_language_note`] when the call is in an unlisted language
@@ -1120,19 +1164,23 @@ pub fn other_call_language_note(pack_lang: Lang) -> String {
 /// Told to the model, in the pause after its turn, when the call's language
 /// changed (`crate::lang_lock::CallLanguage::caller_turn`): the model switches
 /// only on this. `call`: the new language (`None`: one without a setting). A
-/// direction only; it asks for no reply.
-pub fn language_switch_note(pack_lang: Lang, call: Option<Lang>) -> String {
-    match call {
+/// direction only; it asks for no reply. `cantonese`: see [`call_language_note`].
+pub fn language_switch_note(pack_lang: Lang, call: Option<Lang>, cantonese: bool) -> String {
+    let note = match call {
         Some(call) if zh_ins(pack_lang) => {
-            let l = zh_call_label(call);
+            let l = note_language_name(pack_lang, call, cantonese);
             zh_text(pack_lang, ZH_LANGUAGE_SWITCH_NOTE.fill(&[("caller_language", &l)]))
         }
         Some(call) => {
-            let l = crate::urgency::language_name(call);
+            let l = note_language_name(pack_lang, call, cantonese);
             EN_LANGUAGE_SWITCH_NOTE.fill(&[("caller_language", &l)])
         }
         None if zh_ins(pack_lang) => zh_text(pack_lang, ZH_LANGUAGE_SWITCH_OTHER_NOTE.get().to_string()),
         None => EN_LANGUAGE_SWITCH_OTHER_NOTE.get().to_string(),
+    };
+    match call {
+        Some(call) => format!("{note}{}", cantonese_follow(pack_lang, call, cantonese)),
+        None => note,
     }
 }
 
@@ -1151,17 +1199,15 @@ pub fn has_caller_language_note(prompt: &str) -> bool {
 /// Told to the model, in the pause after its turn, when that turn came out in
 /// another language than the call's although the caller did not switch
 /// (`crate::lang_lock::CallLanguage::ai_turn`). A direction only; it asks for no reply.
-pub fn language_drift_note(pack_lang: Lang, call: Lang) -> String {
-    if zh_ins(pack_lang) {
-        let l = zh_call_label(call);
-        zh_text(
-            pack_lang,
-            ZH_LANGUAGE_DRIFT_NOTE.fill(&[("caller_language", &l)]),
-        )
+/// `cantonese`: see [`call_language_note`].
+pub fn language_drift_note(pack_lang: Lang, call: Lang, cantonese: bool) -> String {
+    let l = note_language_name(pack_lang, call, cantonese);
+    let note = if zh_ins(pack_lang) {
+        zh_text(pack_lang, ZH_LANGUAGE_DRIFT_NOTE.fill(&[("caller_language", &l)]))
     } else {
-        let l = crate::urgency::language_name(call);
         EN_LANGUAGE_DRIFT_NOTE.fill(&[("caller_language", &l)])
-    }
+    };
+    format!("{note}{}", cantonese_follow(pack_lang, call, cantonese))
 }
 
 /// Told to the model, in the pause after its turn, when that turn asked the
@@ -2263,10 +2309,10 @@ mod tests {
         let k = kick_open(Lang::ZhTw, false, Some(Lang::Ko));
         assert!(k.contains("對方整句清楚地講中文，就改用中文") && !k.contains("講什麼語言"), "{k}");
         // The model is told of a switch.
-        assert!(language_switch_note(Lang::ZhTw, Some(Lang::En)).contains("對方現在改講英文"));
-        assert!(language_switch_note(Lang::ZhCn, Some(Lang::En)).contains("对方现在改讲英文"));
-        assert!(language_switch_note(Lang::De, Some(Lang::Es)).contains("now speaking Spanish"));
-        assert!(language_switch_note(Lang::En, None).contains("another language"));
+        assert!(language_switch_note(Lang::ZhTw, Some(Lang::En), false).contains("對方現在改講英文"));
+        assert!(language_switch_note(Lang::ZhCn, Some(Lang::En), false).contains("对方现在改讲英文"));
+        assert!(language_switch_note(Lang::De, Some(Lang::Es), false).contains("now speaking Spanish"));
+        assert!(language_switch_note(Lang::En, None, false).contains("another language"));
         assert!(has_caller_language_note(&format!("x{}", pack(Lang::Ko).auto_language_note)));
         assert!(!has_caller_language_note("x"));
     }
@@ -3826,16 +3872,16 @@ mod tests {
         // A mid-call note names the call's language and leaves the way into the variety open.
         let ind = ext("id");
         for pack_lang in [Lang::En, Lang::Ja, ind, Lang::ZhTw, Lang::ZhCn] {
-            let plain = call_language_note(pack_lang, ind);
-            let jv = call_language_note_in(pack_lang, ind, Some(Dialect::Javanese));
+            let plain = call_language_note(pack_lang, ind, false);
+            let jv = call_language_note_in(pack_lang, ind, Some(Dialect::Javanese), false);
             assert!(jv.starts_with(&plain) && jv.len() > plain.len() && !jv.contains(['{', '}', '「', '"']), "{pack_lang:?}: {jv}");
             assert!(jv.contains("Javanese") || jv.contains("爪哇语") || jv.contains("爪哇語"), "{pack_lang:?}: {jv}");
-            let de = call_language_note_in(pack_lang, Lang::De, Some(Dialect::SwissGerman));
+            let de = call_language_note_in(pack_lang, Lang::De, Some(Dialect::SwissGerman), false);
             assert!(de.contains("Swiss German") || de.contains("瑞士德语") || de.contains("瑞士德語"), "{pack_lang:?}: {de}");
             // Another language, or Egypt (its prompt says it already): the note as it is.
-            assert_eq!(call_language_note_in(pack_lang, Lang::De, Some(Dialect::Javanese)), call_language_note(pack_lang, Lang::De));
+            assert_eq!(call_language_note_in(pack_lang, Lang::De, Some(Dialect::Javanese), false), call_language_note(pack_lang, Lang::De, false));
             let ar = ext("ar");
-            assert_eq!(call_language_note_in(pack_lang, ar, Some(Dialect::Egyptian)), call_language_note(pack_lang, ar));
+            assert_eq!(call_language_note_in(pack_lang, ar, Some(Dialect::Egyptian), false), call_language_note(pack_lang, ar, false));
         }
     }
 
@@ -4900,10 +4946,11 @@ mod tests {
 
 /// Call-language notes for a language of each writing system. The note names
 /// that language; a spoken variety adds its follow sentence only for Javanese
-/// on an Indonesian call and Swiss German on a German call.
+/// on an Indonesian call and Swiss German on a German call. A call still held
+/// in Chinese also keeps a follow sentence for Cantonese.
 #[cfg(test)]
 mod lang_matrix {
-    use super::{call_language_note_in, language_drift_note, language_switch_note, Dialect};
+    use super::{call_language_note, call_language_note_in, language_drift_note, language_switch_note, Dialect};
     use crate::locale::Lang;
 
     fn ext(code: &str) -> Lang {
@@ -4931,17 +4978,17 @@ mod lang_matrix {
             (Lang::Pt, "Portuguese", "葡萄牙文", "葡萄牙文"),
         ];
         for (call, en, tw, cn) in core {
-            filled(&call_language_note_in(Lang::En, call, None), en);
-            filled(&language_switch_note(Lang::En, Some(call)), en);
-            filled(&language_drift_note(Lang::En, call), en);
-            filled(&call_language_note_in(Lang::ZhTw, call, None), tw);
-            filled(&language_switch_note(Lang::ZhTw, Some(call)), tw);
-            filled(&language_drift_note(Lang::ZhTw, call), tw);
-            let cn_note = call_language_note_in(Lang::ZhCn, call, None);
+            filled(&call_language_note_in(Lang::En, call, None, false), en);
+            filled(&language_switch_note(Lang::En, Some(call), false), en);
+            filled(&language_drift_note(Lang::En, call, false), en);
+            filled(&call_language_note_in(Lang::ZhTw, call, None, false), tw);
+            filled(&language_switch_note(Lang::ZhTw, Some(call), false), tw);
+            filled(&language_drift_note(Lang::ZhTw, call, false), tw);
+            let cn_note = call_language_note_in(Lang::ZhCn, call, None, false);
             filled(&cn_note, cn);
             assert!(!cn_note.contains('這') && !cn_note.contains('講'), "{cn_note}");
-            filled(&language_switch_note(Lang::ZhCn, Some(call)), cn);
-            filled(&language_drift_note(Lang::ZhCn, call), cn);
+            filled(&language_switch_note(Lang::ZhCn, Some(call), false), cn);
+            filled(&language_drift_note(Lang::ZhCn, call, false), cn);
         }
         // Languages written in the other scripts. Chinese notes use the pack's name.
         for (code, en) in [
@@ -4956,9 +5003,9 @@ mod lang_matrix {
             ("th", "Thai"),
         ] {
             let call = ext(code);
-            filled(&call_language_note_in(Lang::En, call, None), en);
-            filled(&language_switch_note(Lang::En, Some(call)), en);
-            filled(&language_drift_note(Lang::En, call), en);
+            filled(&call_language_note_in(Lang::En, call, None, false), en);
+            filled(&language_switch_note(Lang::En, Some(call), false), en);
+            filled(&language_drift_note(Lang::En, call, false), en);
             let table = crate::locales_store::current();
             let e = crate::locale::Ext::from_code(code).unwrap();
             let zh = table.zh_name(e, false).unwrap();
@@ -4966,25 +5013,25 @@ mod lang_matrix {
             // The note takes the Traditional name and converts characters. That is
             // not always the store's own Simplified name.
             let cn = crate::zh_convert::to_cn(zh);
-            filled(&call_language_note_in(Lang::ZhTw, call, None), zh);
-            filled(&call_language_note_in(Lang::ZhCn, call, None), &cn);
-            filled(&language_switch_note(Lang::ZhTw, Some(call)), zh);
-            filled(&language_drift_note(Lang::ZhCn, call), &cn);
+            filled(&call_language_note_in(Lang::ZhTw, call, None, false), zh);
+            filled(&call_language_note_in(Lang::ZhCn, call, None, false), &cn);
+            filled(&language_switch_note(Lang::ZhTw, Some(call), false), zh);
+            filled(&language_drift_note(Lang::ZhCn, call, false), &cn);
             // Right-to-left languages are still named in the instruction's own script.
             if matches!(code, "ar" | "he") {
                 assert!(call.rtl());
-                assert!(call_language_note_in(Lang::En, call, None).is_ascii() || call_language_note_in(Lang::En, call, None).contains(en));
+                assert!(call_language_note_in(Lang::En, call, None, false).is_ascii() || call_language_note_in(Lang::En, call, None, false).contains(en));
             }
         }
         // A language without a setting: the other-language note, no placeholder.
-        let other = language_switch_note(Lang::En, None);
+        let other = language_switch_note(Lang::En, None, false);
         assert_eq!(
             other,
             "[System note — not said by the caller] The caller is now speaking another language. From your next line on, speak the language they are speaking, whole sentences, until another system note says otherwise."
         );
-        let zh_other = language_switch_note(Lang::ZhTw, None);
+        let zh_other = language_switch_note(Lang::ZhTw, None, false);
         assert!(zh_other.contains("別的語言") && !zh_other.contains('{'), "{zh_other}");
-        let cn_other = language_switch_note(Lang::ZhCn, None);
+        let cn_other = language_switch_note(Lang::ZhCn, None, false);
         assert!(cn_other.contains("别的语言") && !cn_other.contains('別'), "{cn_other}");
     }
 
@@ -4992,27 +5039,143 @@ mod lang_matrix {
     fn a_spoken_variety_adds_its_follow_sentence_only_where_main_does() {
         let id = ext("id");
         let ar = ext("ar");
-        let plain_id = call_language_note_in(Lang::En, id, None);
-        let java = call_language_note_in(Lang::En, id, Some(Dialect::Javanese));
+        let plain_id = call_language_note_in(Lang::En, id, None, false);
+        let java = call_language_note_in(Lang::En, id, Some(Dialect::Javanese), false);
         assert!(java.starts_with(&plain_id) && java.contains("Javanese") && java.len() > plain_id.len(), "{java}");
-        let zh_java = call_language_note_in(Lang::ZhTw, id, Some(Dialect::Javanese));
+        let zh_java = call_language_note_in(Lang::ZhTw, id, Some(Dialect::Javanese), false);
         assert!(zh_java.contains("爪哇語"), "{zh_java}");
-        let cn_java = call_language_note_in(Lang::ZhCn, id, Some(Dialect::Javanese));
+        let cn_java = call_language_note_in(Lang::ZhCn, id, Some(Dialect::Javanese), false);
         assert!(cn_java.contains("爪哇语") && !cn_java.contains("爪哇語"), "{cn_java}");
         // Not on a call held in another language.
-        assert_eq!(call_language_note_in(Lang::En, Lang::En, Some(Dialect::Javanese)), call_language_note_in(Lang::En, Lang::En, None));
+        assert_eq!(call_language_note_in(Lang::En, Lang::En, Some(Dialect::Javanese), false), call_language_note_in(Lang::En, Lang::En, None, false));
 
-        let plain_de = call_language_note_in(Lang::En, Lang::De, None);
-        let swiss = call_language_note_in(Lang::En, Lang::De, Some(Dialect::SwissGerman));
+        let plain_de = call_language_note_in(Lang::En, Lang::De, None, false);
+        let swiss = call_language_note_in(Lang::En, Lang::De, Some(Dialect::SwissGerman), false);
         assert!(swiss.starts_with(&plain_de) && swiss.contains("Swiss German"), "{swiss}");
-        assert!(call_language_note_in(Lang::ZhTw, Lang::De, Some(Dialect::SwissGerman)).contains("瑞士德語"));
+        assert!(call_language_note_in(Lang::ZhTw, Lang::De, Some(Dialect::SwissGerman), false).contains("瑞士德語"));
         assert_eq!(
-            call_language_note_in(Lang::En, Lang::En, Some(Dialect::SwissGerman)),
-            call_language_note_in(Lang::En, Lang::En, None)
+            call_language_note_in(Lang::En, Lang::En, Some(Dialect::SwissGerman), false),
+            call_language_note_in(Lang::En, Lang::En, None, false)
         );
 
         // Egyptian Arabic is the opening, not a follow sentence.
-        assert_eq!(call_language_note_in(Lang::En, ar, Some(Dialect::Egyptian)), call_language_note_in(Lang::En, ar, None));
-        assert_eq!(call_language_note_in(Lang::ZhTw, ar, Some(Dialect::Egyptian)), call_language_note_in(Lang::ZhTw, ar, None));
+        assert_eq!(call_language_note_in(Lang::En, ar, Some(Dialect::Egyptian), false), call_language_note_in(Lang::En, ar, None, false));
+        assert_eq!(call_language_note_in(Lang::ZhTw, ar, Some(Dialect::Egyptian), false), call_language_note_in(Lang::ZhTw, ar, None, false));
+    }
+
+    /// Cantonese calls name Cantonese. A Mandarin opening that is following a
+    /// Cantonese caller keeps the Chinese label and a follow sentence, so the
+    /// note does not tell the model to speak Mandarin only.
+    #[test]
+    fn cantonese_notes_say_cantonese() {
+        let yue_tw = "粵語（香港）";
+        let yue_cn = super::to_cn(yue_tw);
+        assert!(yue_cn.contains('粤') && !yue_cn.contains('粵'), "{yue_cn}");
+        let yue_en = "Cantonese (Hong Kong)";
+        let bidi = ['\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'];
+        let no_bidi = |s: &str| s.chars().all(|c| !bidi.contains(&c));
+
+        // Cantonese voice × interface. Non-Chinese packs share English instructions.
+        for (pack, want, gone) in [
+            (Lang::ZhTw, yue_tw, "中文"),
+            (Lang::ZhCn, yue_cn.as_str(), "粵"),
+            (Lang::En, yue_en, "Chinese"),
+            (Lang::Ja, yue_en, "Chinese"),
+        ] {
+            for note in [
+                call_language_note(pack, Lang::ZhTw, true),
+                call_language_note_in(pack, Lang::ZhCn, None, true),
+                language_switch_note(pack, Some(Lang::ZhTw), true),
+                language_drift_note(pack, Lang::ZhCn, true),
+            ] {
+                assert!(note.contains(want), "{pack:?}: {note}");
+                assert!(!note.contains(gone), "{pack:?} still names Mandarin: {note}");
+                assert!(!note.contains("請講中文"), "{note}");
+                assert!(no_bidi(&note), "{pack:?}: {note}");
+                assert!(!note.contains('{'), "{note}");
+            }
+        }
+        // Other writing systems, including right-to-left: the instruction stays
+        // in its own script and names Cantonese in Latin letters. No mark is inserted.
+        for pack in [Lang::Ko, Lang::Es, Lang::De, ext("ru"), ext("el"), ext("ar"), ext("he"), ext("hi"), ext("th")] {
+            let note = call_language_note_in(pack, Lang::ZhTw, None, true);
+            assert!(note.contains(yue_en), "{pack:?}: {note}");
+            assert!(!note.contains("Chinese"), "{pack:?}: {note}");
+            assert!(no_bidi(&note), "{pack:?}: {note}");
+            if matches!(pack, Lang::Ext(e) if e.code() == "ar" || e.code() == "he") {
+                assert!(pack.rtl());
+                assert!(note.is_ascii(), "{pack:?}: {note}");
+            }
+        }
+
+        // Cantonese opening, then the caller switches to Japanese: name Japanese, not Cantonese.
+        let ja_said = "すみません、日本語でお願いします";
+        assert!(ja_said.contains('日'));
+        for (pack, want) in [(Lang::ZhTw, "日文"), (Lang::ZhCn, "日文"), (Lang::En, "Japanese"), (Lang::Ja, "Japanese")] {
+            for note in [
+                language_switch_note(pack, Some(Lang::Ja), true),
+                language_drift_note(pack, Lang::Ja, true),
+                call_language_note(pack, Lang::Ja, true),
+            ] {
+                assert!(note.contains(want), "{pack:?} {ja_said}: {note}");
+                assert!(!note.contains(yue_tw) && !note.contains(yue_en), "{pack:?}: {note}");
+            }
+        }
+
+        // Mandarin opening, caller speaks Cantonese: do not write 「請講中文」, and
+        // leave room to follow, the way Javanese and Swiss German do.
+        let heard = ["唔該你講廣東話", "我哋聽日先至得閒"];
+        for said in heard {
+            assert!(said.contains("唔該") || said.contains("得閒"), "{said}");
+            let still_cn = super::to_cn("對方講中文");
+            for (pack, still, room) in [
+                (Lang::ZhTw, "對方講中文".to_string(), yue_tw.to_string()),
+                (Lang::ZhCn, still_cn, yue_cn.clone()),
+                (Lang::En, "speaking Chinese".to_string(), yue_en.to_string()),
+                (Lang::Ja, "speaking Chinese".to_string(), yue_en.to_string()),
+            ] {
+                for note in [
+                    call_language_note_in(pack, Lang::ZhTw, None, false),
+                    language_switch_note(pack, Some(Lang::ZhCn), false),
+                    language_drift_note(pack, Lang::ZhTw, false),
+                ] {
+                    assert!(note.contains(still.as_str()), "{pack:?} {said}: {note}");
+                    assert!(note.contains(room.as_str()), "{pack:?} {said}: {note}");
+                    assert!(note.contains("唯一例外") || note.contains("The one exception"), "{pack:?} {said}: {note}");
+                    assert!(!note.contains("請講中文"), "{pack:?} {said}: {note}");
+                    assert!(no_bidi(&note), "{note}");
+                }
+            }
+        }
+        // A Mandarin call, and speech that is not recognized as Cantonese, still says 中文.
+        let mandarin_said = "你好，包裹放在管理室可以嗎";
+        assert!(!mandarin_said.contains("唔該") && !mandarin_said.contains("得閒"));
+        let plain = call_language_note(Lang::ZhTw, Lang::ZhTw, false);
+        assert!(plain.contains("對方講中文") && !plain.contains(yue_tw), "{plain}");
+        let followed = call_language_note_in(Lang::ZhTw, Lang::ZhTw, None, false);
+        assert!(followed.contains("對方講中文") && followed.contains(yue_tw), "{followed}");
+        assert!(language_drift_note(Lang::En, Lang::ZhTw, false).contains("speaking Chinese"));
+        assert!(language_switch_note(Lang::ZhCn, Some(Lang::En), false).contains("英文"));
+        assert!(!language_switch_note(Lang::ZhCn, Some(Lang::En), false).contains("粤语"));
+
+        // English interface names it Cantonese (Hong Kong), including the urgent-call line.
+        let urgent = crate::urgent_call::with_caller_language(
+            r#"{"clientContent":{"turns":[{"parts":[{"text":"Tell them."}]}]}}"#,
+            Some(Lang::ZhTw),
+            true,
+        );
+        assert!(urgent.contains(yue_en) && !urgent.contains("speaking Chinese"), "{urgent}");
+        let urgent_zh = crate::urgent_call::with_caller_language(
+            r#"{"clientContent":{"turns":[{"parts":[{"text":"Tell them."}]}]}}"#,
+            Some(Lang::ZhTw),
+            false,
+        );
+        assert!(urgent_zh.contains("speaking Chinese") && !urgent_zh.contains(yue_en), "{urgent_zh}");
+        let urgent_ja = crate::urgent_call::with_caller_language(
+            r#"{"clientContent":{"turns":[{"parts":[{"text":"Tell them."}]}]}}"#,
+            Some(Lang::Ja),
+            true,
+        );
+        assert!(urgent_ja.contains("speaking Japanese") && !urgent_ja.contains(yue_en), "{urgent_ja}");
     }
 }

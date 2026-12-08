@@ -1492,7 +1492,7 @@ mod close_latin_languages {
         // Clearly English: a drift, named for the call's language.
         let d = c.ai_turn("Okay, you can leave the package at the front desk, thank you so much.", true).expect("drift");
         assert_eq!((d.ai, d.call), (Lang::En, ext("it")));
-        let note = crate::prompts::language_drift_note(ext("it"), ext("it"));
+        let note = crate::prompts::language_drift_note(ext("it"), ext("it"), false);
         assert!(note.contains("Italian"), "{note}");
         let mut c = CallLanguage::new(ext("ar"), ext("ar"));
         c.caller_turn(AR_SAID);

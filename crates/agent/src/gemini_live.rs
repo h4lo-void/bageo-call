@@ -5241,10 +5241,11 @@ fn in_spoken_language(
     spoken: Option<crate::lang_lock::Spoken>,
     dialect: Option<crate::prompts::Dialect>,
     pack_lang: crate::locale::Lang,
+    cantonese: bool,
 ) -> String {
     match spoken {
         None => payload,
-        Some(crate::lang_lock::Spoken::Lang(call)) => in_call_language(payload, Some(call), dialect, pack_lang),
+        Some(crate::lang_lock::Spoken::Lang(call)) => in_call_language(payload, Some(call), dialect, pack_lang, cantonese),
         Some(crate::lang_lock::Spoken::Other) => append_language_note(
             payload,
             &crate::prompts::other_call_language_note(pack_lang),
@@ -5287,13 +5288,14 @@ fn in_call_language(
     call: Option<crate::locale::Lang>,
     dialect: Option<crate::prompts::Dialect>,
     pack_lang: crate::locale::Lang,
+    cantonese: bool,
 ) -> String {
     let Some(call) = call else {
         return payload;
     };
     append_language_note(
         payload,
-        &crate::prompts::call_language_note_in(pack_lang, call, dialect),
+        &crate::prompts::call_language_note_in(pack_lang, call, dialect, cantonese),
     )
 }
 
@@ -5498,7 +5500,7 @@ pub(crate) fn localize_dialogue(dialogue: &str, lang: crate::locale::Lang) -> St
 /// The call so far as alternating Live turns (`對方：` → user, `接聽：` → model),
 /// newest `max_chars` only, led by a note that the call is already in progress.
 fn transcript_history_turns(transcript: &str, max_chars: usize) -> Vec<(&'static str, String)> {
-    history_turns_with_note(transcript, max_chars, false, None, None, crate::locale::current())
+    history_turns_with_note(transcript, max_chars, false, None, None, crate::locale::current(), false)
 }
 
 /// [`transcript_history_turns`]; `stall`: the call was just judged sales / scam —
@@ -5513,6 +5515,7 @@ fn history_turns_with_note(
     call: Option<crate::locale::Lang>,
     dialect: Option<crate::prompts::Dialect>,
     pack_lang: crate::locale::Lang,
+    cantonese: bool,
 ) -> Vec<(&'static str, String)> {
     let transcript = merge_dialogue_fragments(transcript);
     let mut turns: Vec<(&'static str, String)> = Vec::new();
@@ -5593,7 +5596,7 @@ fn history_turns_with_note(
     let p = crate::prompts::pack(pack_lang);
     let note = if stall { &p.history_note_stall } else { &p.history_note };
     let note = match call {
-        Some(l) => format!("{note}{}", crate::prompts::call_language_note_in(pack_lang, l, dialect).trim_start()),
+        Some(l) => format!("{note}{}", crate::prompts::call_language_note_in(pack_lang, l, dialect, cantonese).trim_start()),
         None => note.clone(),
     };
     // Kept apart from the caller's first line by a space (Latin notes run into it otherwise).
@@ -7406,7 +7409,7 @@ pub async fn run_session(
     let kick_lang = kick_body_lang(outbound, prompt_lang);
     let note_lang = note_pack_lang(outbound, prompt_lang);
     let in_spoken_language =
-        move |payload: String, spoken: Option<crate::lang_lock::Spoken>| in_spoken_language(payload, spoken, call_dialect, note_lang);
+        move |payload: String, spoken: Option<crate::lang_lock::Spoken>| in_spoken_language(payload, spoken, call_dialect, note_lang, cantonese);
     // The talk style and the local ways: built-in prompt only (Active::talk_style).
     let active = crate::locale::active();
     let scope = (persona && outbound == Outbound::Incoming).then(|| crate::prompts::Scope {
@@ -8470,7 +8473,7 @@ pub async fn run_session(
                     "Whitelist urgent call: line for the AI serial={serial} caller_language={}",
                     spoken.map_or("unknown", |l| l.code())
                 );
-                let turn = crate::urgent_call::with_caller_language(&turn, spoken);
+                let turn = crate::urgent_call::with_caller_language(&turn, spoken, cantonese);
                 match send_text_before_deadline(
                     &mut sink,
                     turn,
@@ -8815,7 +8818,7 @@ pub async fn run_session(
                 let history = transcript_out
                     .as_ref()
                     .and_then(|b| b.lock().ok().map(|g| g.clone()))
-                    .map(|t| history_turns_with_note(&t, LIVE_HISTORY_MAX_CHARS, stall_on, call_language.lang(), lang_plan.dialect.filter(|_| errand.is_none()), prompt_lang))
+                    .map(|t| history_turns_with_note(&t, LIVE_HISTORY_MAX_CHARS, stall_on, call_language.lang(), lang_plan.dialect.filter(|_| errand.is_none()), prompt_lang, cantonese))
                     .unwrap_or_default();
                 // Appointments: the new session gets the current time.
                 let fresh_setup;
@@ -11817,7 +11820,7 @@ pub async fn run_session(
                                             crate::lang_lock::Spoken::Lang(l) => Some(l),
                                             crate::lang_lock::Spoken::Other => None,
                                         };
-                                        let note = crate::prompts::language_switch_note(prompt_lang, to_lang);
+                                        let note = crate::prompts::language_switch_note(prompt_lang, to_lang, cantonese);
                                         match send_text_before_deadline(
                                             &mut sink,
                                             crate::stall_script::client_note(&note),
@@ -11844,7 +11847,7 @@ pub async fn run_session(
                                         // The caller's words that came in after this turn began
                                         // (their speech-to-text lags) count as what it answers.
                                         if let Some(d) = call_language.ai_turn_after(&turn_out_text, &caller_recent, can_tell) {
-                                            let note = crate::prompts::language_drift_note(prompt_lang, d.call);
+                                            let note = crate::prompts::language_drift_note(prompt_lang, d.call, cantonese);
                                             match send_text_before_deadline(
                                                 &mut sink,
                                                 crate::stall_script::client_note(&note),
@@ -16255,7 +16258,7 @@ mod tests {
         assert!(first.contains(&*PERSONA_END_DEFAULT.get()) && !first.contains(&*PERSONA_STALL_HEAD.get()));
         // The rotated stall session's history says so too.
         let tx = "接聽：喂？\n對方：下週三之前能簽這份附件嗎？\n接聽：下週三我會把附件簽好。";
-        let history = history_turns_with_note(tx, 2_500, true, None, None, crate::locale::current());
+        let history = history_turns_with_note(tx, 2_500, true, None, None, crate::locale::current(), false);
         assert!(history[0].1.contains("陪他繞"));
         assert!(history[0].1.contains("不得認債或答應付款、金額、日期、簽名或寄送方式"));
         assert_eq!(history.last().unwrap().1, "下週三我會把附件簽好。");
@@ -16276,14 +16279,14 @@ mod tests {
         ];
         for w in warnings {
             let tx = format!("接聽：Hello?\n對方：{w}\n接聽：Hello?\n對方：Hi, I am calling about your parcel");
-            let turns = history_turns_with_note(&tx, 2_500, false, None, None, crate::locale::current());
+            let turns = history_turns_with_note(&tx, 2_500, false, None, None, crate::locale::current(), false);
             // The note, the AI's two lines, the caller's own sentence: no turn for the warning.
             assert_eq!(turns.len(), 3, "{w}: {turns:?}");
             assert!(turns.iter().all(|(_, t)| !t.contains(w)), "{w}: {turns:?}");
             assert!(turns.last().unwrap().1.contains("calling about your parcel"), "{w}: {turns:?}");
             // Even when the caller speaks right after the warning with no AI line between them.
             let back_to_back = format!("對方：{w}\n對方：Hi, I am calling about your parcel");
-            let turns = history_turns_with_note(&back_to_back, 2_500, false, None, None, crate::locale::current());
+            let turns = history_turns_with_note(&back_to_back, 2_500, false, None, None, crate::locale::current(), false);
             assert_eq!(turns.len(), 1, "{w}: {turns:?}");
             assert!(!turns[0].1.contains(w) && turns[0].1.contains("calling about your parcel"), "{w}: {turns:?}");
         }
@@ -16339,15 +16342,15 @@ mod tests {
             for (i, (w, z)) in want.iter().zip(&zh_bodies).enumerate() {
                 assert_ne!(w, z, "{sim:?} reminder {i} reads the Traditional Chinese pack");
             }
-            let noted = text_of(&in_call_language(want[0].clone(), Some(sim), None, sim));
-            let note = crate::prompts::call_language_note_in(sim, sim, None);
+            let noted = text_of(&in_call_language(want[0].clone(), Some(sim), None, sim, false));
+            let note = crate::prompts::call_language_note_in(sim, sim, None, false);
             assert!(noted.contains(note.trim()), "{sim:?} note is not the prompt pack's: {noted}");
-            let ui_note = crate::prompts::call_language_note_in(ui, sim, None);
+            let ui_note = crate::prompts::call_language_note_in(ui, sim, None, false);
             if note.trim() != ui_note.trim() {
                 assert!(!noted.contains(ui_note.trim()), "{sim:?} note still uses the {ui:?} pack");
             }
             let tx = "對方：Hello, I need to know if you are at home right now.";
-            let hist = history_turns_with_note(tx, 2_500, false, Some(sim), None, sim);
+            let hist = history_turns_with_note(tx, 2_500, false, Some(sim), None, sim, false);
             let hist_note = crate::prompts::pack(sim).history_note.clone();
             assert!(hist[0].1.contains(hist_note.trim()), "{sim:?} history: {}", hist[0].1);
             let ui_hist = crate::prompts::pack(ui).history_note.clone();
@@ -16365,7 +16368,7 @@ mod tests {
             None,
             note_pack_lang(Outbound::Errand, Lang::Ja),
         ));
-        let en_note = crate::prompts::call_language_note_in(Lang::En, Lang::Ja, None);
+        let en_note = crate::prompts::call_language_note_in(Lang::En, Lang::Ja, None, false);
         assert!(outbound_note.contains(en_note.trim()), "{outbound_note}");
         let script = "You are making a phone call for Alex. Speak Japanese.";
         let errand = session_prompt(script, Outbound::Errand, None);
@@ -16397,7 +16400,7 @@ mod tests {
         let bidi = ['\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'];
         for said in ["שלום, אני מחכה לחבילה", "مرحبا، أين الطرد؟", "สวัสดีค่ะ ฝากพัสดุไว้ที่นิติ"] {
             let tx = format!("對方：{said}");
-            let hist = history_turns_with_note(&tx, 2_500, false, Some(Lang::En), None, Lang::ZhTw);
+            let hist = history_turns_with_note(&tx, 2_500, false, Some(Lang::En), None, Lang::ZhTw, false);
             let joined = hist.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>().join("\n");
             assert!(joined.contains(said), "caller text split or reordered: {joined}");
             assert!(joined.chars().all(|c| !bidi.contains(&c)), "a directional mark was inserted: {joined}");
@@ -16429,52 +16432,53 @@ mod tests {
         ];
         for k in &kicks {
             let ui = crate::locale::current();
-            let t = text_of(&in_call_language(k.clone(), call.lang(), None, ui));
-            assert!(t.ends_with("（這通電話對方講中文，這句也用中文說，不要換成別的語言。）"), "{t}");
+            let t = text_of(&in_call_language(k.clone(), call.lang(), None, ui, false));
+            assert!(t.contains("（這通電話對方講中文，這句也用中文說，不要換成別的語言。）"), "{t}");
+            assert!(t.ends_with("（唯一例外：來電者整句講粵語（香港），就改用粵語（香港）回。）"), "{t}");
             assert!(!t.contains("日文"), "{t}");
             // Once only.
-            let twice = in_call_language(in_call_language(k.clone(), call.lang(), None, ui), call.lang(), None, ui);
+            let twice = in_call_language(in_call_language(k.clone(), call.lang(), None, ui, false), call.lang(), None, ui, false);
             assert_eq!(text_of(&twice).matches("這通電話對方講").count(), 1);
             // A language without a setting: in_call_language keeps it unchanged (for
             // callers expecting None), while in_spoken_language adds the generic note.
-            assert_eq!(in_call_language(k.clone(), None, None, ui), *k);
-            let other_t = text_of(&in_spoken_language(k.clone(), Some(crate::lang_lock::Spoken::Other), None, ui));
+            assert_eq!(in_call_language(k.clone(), None, None, ui, false), *k);
+            let other_t = text_of(&in_spoken_language(k.clone(), Some(crate::lang_lock::Spoken::Other), None, ui, false));
             assert!(other_t.contains("對方正在講的語言"), "{other_t}");
-            assert_eq!(in_spoken_language(k.clone(), None, None, ui), *k);
+            assert_eq!(in_spoken_language(k.clone(), None, None, ui, false), *k);
         }
         // The caller really switched to English (two whole turns): English from then on.
         call.caller_turn("Sorry, can you speak English? I don't understand.");
         call.caller_turn("I need to know if you are at home right now.");
-        let t = text_of(&in_call_language(persona_idle_nudge_client_content(), call.lang(), None, crate::locale::current()));
+        let t = text_of(&in_call_language(persona_idle_nudge_client_content(), call.lang(), None, crate::locale::current(), false));
         assert!(t.ends_with("（這通電話對方講英文，這句也用英文說，不要換成別的語言。）"), "{t}");
         // A note that asks for no reply stays one.
         let ui = crate::locale::current();
-        let note: Value = serde_json::from_str(&in_call_language(crate::stall_script::client_note("x"), call.lang(), None, ui)).unwrap();
+        let note: Value = serde_json::from_str(&in_call_language(crate::stall_script::client_note("x"), call.lang(), None, ui, false)).unwrap();
         assert_eq!(note["clientContent"]["turnComplete"], json!(false));
         // The rotated session's history names it too. No SIM language here: the
         // note stays in the interface language (the SIM cell is notes_follow_prompt_lang).
         let tx = "接聽：喂？\n對方：Hello, I need to know if you are at home right now.";
-        assert!(history_turns_with_note(tx, 2_500, false, call.lang(), None, ui)[0].1.contains("這通電話對方講英文"));
+        assert!(history_turns_with_note(tx, 2_500, false, call.lang(), None, ui, false)[0].1.contains("這通電話對方講英文"));
         // Indonesia and German-speaking Switzerland: the note leaves the way into
         // Javanese or Swiss German open; another language's call gets nothing more.
         use crate::prompts::Dialect;
         let id = Lang::Ext(crate::locale::Ext::from_code("id").unwrap());
         let nudge = persona_idle_nudge_client_content();
-        let jv = text_of(&in_call_language(nudge.clone(), Some(id), Some(Dialect::Javanese), ui));
+        let jv = text_of(&in_call_language(nudge.clone(), Some(id), Some(Dialect::Javanese), ui, false));
         assert!(jv.contains("這通電話對方講") && jv.ends_with("就改用爪哇語回。）"), "{jv}");
-        let twice = in_call_language(in_call_language(nudge.clone(), Some(id), Some(Dialect::Javanese), ui), Some(id), Some(Dialect::Javanese), ui);
+        let twice = in_call_language(in_call_language(nudge.clone(), Some(id), Some(Dialect::Javanese), ui, false), Some(id), Some(Dialect::Javanese), ui, false);
         assert_eq!(text_of(&twice).matches("唯一例外").count(), 1);
-        let ch = text_of(&in_call_language(nudge.clone(), Some(Lang::De), Some(Dialect::SwissGerman), ui));
+        let ch = text_of(&in_call_language(nudge.clone(), Some(Lang::De), Some(Dialect::SwissGerman), ui, false));
         assert!(ch.contains("德") && ch.contains("瑞士德語"), "{ch}");
-        assert_eq!(in_call_language(nudge.clone(), Some(Lang::De), Some(Dialect::Javanese), ui), in_call_language(nudge.clone(), Some(Lang::De), None, ui));
-        assert_eq!(in_call_language(nudge.clone(), Some(id), Some(Dialect::Egyptian), ui), in_call_language(nudge.clone(), Some(id), None, ui));
+        assert_eq!(in_call_language(nudge.clone(), Some(Lang::De), Some(Dialect::Javanese), ui, false), in_call_language(nudge.clone(), Some(Lang::De), None, ui, false));
+        assert_eq!(in_call_language(nudge.clone(), Some(id), Some(Dialect::Egyptian), ui, false), in_call_language(nudge.clone(), Some(id), None, ui, false));
         let tx = "接聽：Halo?\n對方：Kula badhe ngaturaken paket kangge Pak Wang, menapa wonten griya?";
-        assert!(history_turns_with_note(tx, 2_500, false, Some(id), Some(Dialect::Javanese), ui)[0].1.contains("爪哇語"));
-        assert!(text_of(&in_spoken_language(nudge.clone(), Some(crate::lang_lock::Spoken::Lang(id)), Some(Dialect::Javanese), ui)).contains("爪哇語"));
+        assert!(history_turns_with_note(tx, 2_500, false, Some(id), Some(Dialect::Javanese), ui, false)[0].1.contains("爪哇語"));
+        assert!(text_of(&in_spoken_language(nudge.clone(), Some(crate::lang_lock::Spoken::Lang(id)), Some(Dialect::Javanese), ui, false)).contains("爪哇語"));
         // The drift reminder names the call's language and asks for no reply.
-        let drift = crate::prompts::language_drift_note(Lang::ZhTw, Lang::ZhTw);
+        let drift = crate::prompts::language_drift_note(Lang::ZhTw, Lang::ZhTw, false);
         assert!(drift.contains("對方講的是中文") && drift.contains("一直用中文回"), "{drift}");
-        let en = crate::prompts::language_drift_note(Lang::En, Lang::Ja);
+        let en = crate::prompts::language_drift_note(Lang::En, Lang::Ja, false);
         assert!(en.contains("speaking Japanese") && en.contains("Answer in Japanese"), "{en}");
     }
 
