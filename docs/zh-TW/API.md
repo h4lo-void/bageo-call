@@ -86,7 +86,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 |---|---|---|
 | GET | `/calls/api/list` | 通話清單。可篩 `status`、`serial`、`caller`、`q`、`has_voicemail`、`has_transcript`，分頁用 `limit`、`offset`。不帶 `limit` 就是整份。回 `{ok, calls, total, limit, offset, tasks_by_call, contacts_by_number}`。 |
 | GET | `/calls/api/stats` | `{ok, stats: {total, today, voicemails, blocked}}`。 |
-| GET | `/calls/api/live` | `{ok, count, calls, control_idle_clients, control_idle_serials, normal_mode_serials}`。 |
+| GET | `/calls/api/live` | `{ok, count, calls, contacts_by_number, control_idle_clients, control_idle_serials, normal_mode_serials}`。`contacts_by_number` 是來電者為聯絡人時的名字。 |
 | GET | `/calls/api/call/{id}` | `{ok, call, notes, contact, calendar_link, calendar_links, scam_names}`。沒有這筆回 `not_found`。 |
 | DELETE | `/calls/api/call/{id}` | 刪除已結束的一筆。還在進行回 409 `call_in_progress`。回 `{ok, id, tasks_deleted}`。 |
 | POST | `/calls/api/calls/clear` | 清空已結束的紀錄。回 `{ok, deleted, tasks_deleted}`。 |
@@ -164,7 +164,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 |---|---|---|
 | GET | `/calls/api/devices` | 連上的手機。`mode` 是 `ai`（AI 接聽）或 `normal`（一般手機）。 |
 | DELETE | `/calls/api/devices/{serial}` | 移除離線的舊手機。還在線上或通話中會拒絕。 |
-| POST | `/calls/api/devices/{serial}/mode` | Body 必須是 `{"mode":"ai"}` 或 `{"mode":"normal"}`。回 `{ok, mode, error_code}`。`error_code`：`bad_request`、`invalid_mode`、`offline`、`unsupported`、`in_call`、`timeout`。 |
+| POST | `/calls/api/devices/{serial}/mode` | Body 必須是 `{"mode":"ai"}` 或 `{"mode":"normal"}`。回 `{ok, mode, error_code}`。常見的 `error_code`：`bad_request`、`invalid_mode`、`offline`、`unsupported`、`in_call`、`busy`、`no_root`、`timeout`；手機自己回報的失敗（例如 `save_failed`、`dialer_failed`）也會原樣出現在這裡。 |
 | POST | `/calls/api/devices/{serial}/audio-problem` | Body 要是 JSON（可以是 `{}`）。成功 `{ok, audio_fit:"problem"}`。409 `offline` 或 `unsupported`。 |
 | POST | `/calls/api/devices/{serial}/audio-heard` | 標聲音已恢復。 |
 | PUT | `/calls/api/devices/{serial}/sim-number` | 手動填這張 SIM 的門號。 |
@@ -224,13 +224,13 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 |---|---|---|
 | GET | `/calls/api/errands` | 代打清單。保留最新 500 筆。還沒結束的（含指定時間）最多 50 筆。 |
 | POST | `/calls/api/errands` | 新增一筆。見上表。 |
-| POST | `/calls/api/errands/preflight` | 撥出前檢查還缺什麼。不撥號。 |
+| POST | `/calls/api/errands/preflight` | 撥出前檢查還缺什麼。不撥號。Body `{task, lang, number}`，`task` 必填（`no_task`、`task_too_long`），`lang` 不帶就用通知的語言，`number` 用來判斷當地習慣。回 `{ok, kind, type, missing, optional, note, remind}`，`missing` 與 `optional` 每項是 `{key, question}`。 |
 | GET | `/calls/api/errands/lines` | 可以選的手機與 SIM。 |
 | DELETE | `/calls/api/errands/{id}` | 刪除紀錄。 |
 | POST | `/calls/api/errands/{id}/cancel` | 取消還沒打完的。 |
-| POST | `/calls/api/errands/{id}/schedule` | 改撥出時間。 |
+| POST | `/calls/api/errands/{id}/schedule` | 改撥出時間。Body `{scheduled_at}`，可另帶 `serial`、`sub_id` 換手機與 SIM、`abroad_ok`。不是排定時間的代打回 `not_scheduled`。 |
 | POST | `/calls/api/errands/{id}/retry` | 再打一次。 |
-| GET | `/calls/api/errands/{id}/live` | 通話中的即時內容。 |
+| GET | `/calls/api/errands/{id}/live` | 通話中的即時內容。`?after=` 帶上次拿到的最後一句的序號，只回之後的。回 `{status, lines, question, watching}`。 |
 | POST | `/calls/api/errands/{id}/say` | Body `{"text"}`，最多 300 字。由 AI 用自己的話轉述。 |
 
 `call_code` 常見值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手機忙，最多等 10 分鐘）、`number_busy`（同一個號碼前面還有一通，最多等 25 分鐘）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`。
@@ -243,7 +243,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 
 | 方法 | 路徑 | 做什麼 |
 |---|---|---|
-| GET、POST | `/calls/api/contacts` | 清單，或新增。POST 要有名字或號碼。重複回 409 `contact_exists`。 |
+| GET、POST | `/calls/api/contacts` | 清單，或新增。POST 的 body 是 `{name, phones, note, kind}`，要有名字或號碼；`kind` 留空是一般聯絡人。重複回 409 `contact_exists`。 |
 | PUT、DELETE | `/calls/api/contacts/{id}` | 修改或刪除。找不到 `contact_not_found`。 |
 | POST | `/calls/api/contacts/block` | 把這個號碼放進黑名單。 |
 | POST | `/calls/api/contacts/batch` | 一次改多筆。 |
@@ -254,7 +254,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 
 ## 備份與還原
 
-十二條路由對應控制台的「備份與還原」。檔案只留在你的電腦。每個會改資料的 `POST` 要 `Content-Type: application/json`，`import` 除外（body 是檔案，帶 `X-Filename`）。
+十二條路由對應控制台的「備份與還原」。檔案只留在你的電腦。排程、資料夾、保留幾份、備哪些項目、要不要加密，是設定裡的 `backup_schedule`、`backup_dir`、`backup_keep`、`backup_items`、`backup_encrypt`、`backup_password`，用 `PUT /calls/api/settings` 改。每個會改資料的 `POST` 要 `Content-Type: application/json`，`import` 除外（body 是檔案，帶 `X-Filename`）。
 
 | 方法 | 路徑 | 做什麼 |
 |---|---|---|

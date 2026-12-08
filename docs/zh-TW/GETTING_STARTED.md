@@ -17,7 +17,7 @@
 |---|---|
 | **一支備用 Android 手機** | 已用 Magisk 或 KernelSU root，插著能接電話的 SIM 卡。能用的型號見[支援哪些手機](PHONE.md#支援哪些手機)。這裡不教 root。解鎖 bootloader 會清空手機。 |
 | **一台電腦，或改用手機獨立版** | Windows、macOS 或 Linux，要接電話的時段開著。不想開電腦：安裝 `bageo-phone-standalone-<版本>.zip`，見下面[手機獨立版](#手機獨立版)。 |
-| **一把 Gemini API 金鑰** | 到 <https://aistudio.google.com/apikey> 建立並複製。通話、摘要、聯絡人裡的圖片辨識都用這把。免費額度由 Google 決定，可能會變；超過額度或改用付費方案時，由 Google 計費。想設上限，到 Google 帳戶裡設預算。 |
+| **一把 Gemini API 金鑰** | 到 <https://aistudio.google.com/apikey> 建立並複製。通話、摘要、聯絡人裡的圖片辨識都用這把。免費額度由 Google 決定，可能會變；超過額度或改用付費方案時，由 Google 計費。Bageo 自己沒有花費上限的設定；想設上限，到 Google 帳戶裡設預算。 |
 
 ## 2. 安裝並啟動 Bageo
 
