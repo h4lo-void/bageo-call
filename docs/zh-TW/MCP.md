@@ -12,7 +12,7 @@ Bageo 內建 [Model Context Protocol](https://modelcontextprotocol.io) 伺服器
 2. 把 `mcp_enabled` 設成開、`mcp_token` 設成那組 Token。環境變數是 `MCP_ENABLED`、`MCP_TOKEN`，或用 `PUT /calls/api/settings`。
 3. 用 `mcp_calls` 決定能不能叫 AI 打電話：
    - `off`（預設）：只能查。
-   - `confirm`：可以提出代打。你要在允許下指令的聊天室同意，才會撥。見 [聊天室指令](CHAT_COMMANDS.md)。
+   - `confirm`：可以提出代打。你要在允許下指令的聊天室按「執行」才會撥（「取消」就不撥）。見 [聊天室指令](CHAT_COMMANDS.md)。
    - `direct`：立刻排進代打。只給你完全信任的代理。
 4. 代理那邊填 `http://192.168.1.20:8787/mcp`，標頭 `Authorization: Bearer <Token>`。
 
@@ -30,6 +30,8 @@ Bageo 內建 [Model Context Protocol](https://modelcontextprotocol.io) 伺服器
 }
 ```
 
+Claude Code：`claude mcp add --transport http bageo http://192.168.1.20:8787/mcp --header "Authorization: Bearer 你的TOKEN"`。
+
 代理如果在別的網路，需要一個能連到 Bageo 的 HTTPS 網址，用你自己的反向代理。Token 請保密：拿到的人就能看你的通話。
 
 ## 工具
@@ -38,7 +40,7 @@ Bageo 內建 [Model Context Protocol](https://modelcontextprotocol.io) 伺服器
 |---|---|---|
 | `get_status` | 版本、每支手機（連線、AI 接聽或一般手機、通話中）、進行中的通話數 | 一直有 |
 | `list_calls` | 最近的通話。`limit` 1–20（預設 5）、`day`（`today`、`yesterday` 或 `YYYY-MM-DD`）、`only`（`all`、`missed`、`scam`）、`text` | 一直有 |
-| `get_call` | 用 `id` 看一通：摘要、逐字稿開頭、控制台連結 | 一直有 |
+| `get_call` | 用 `id` 看一通：摘要、逐字稿開頭（最多 600 字）、控制台連結 | 一直有 |
 | `list_tasks` | 等你處理的待處理事項 | 一直有 |
 | `list_errands` | AI 代打和進度 | 一直有 |
 | `find_contacts` | 找符合 `query` 的聯絡人。空的就給前面幾筆 | 一直有 |
@@ -46,7 +48,7 @@ Bageo 內建 [Model Context Protocol](https://modelcontextprotocol.io) 伺服器
 | `cancel_call` | 用 `id` 停止排隊中或進行中的代打 | `confirm` 或 `direct` |
 | `say_to_call` | 通話中交代 AI 一句話。`id` 可空，但只能有一通在線上 | 只有 `direct` |
 
-`request_call` 在 `confirm` 時先回要你同意；你按了之後用 `list_errands` 看。同意只等 2 分鐘。帶了 `at` 的，一律先等你同意。
+`request_call` 在 `confirm` 時先回要你按「執行」。按了之後用 `list_errands` 看。確認只等 2 分鐘。帶了 `at` 的，一律先等你按「執行」。
 
 時間日期寫清楚（「下午四點半」）。通話中 AI 會把時間、日期、金額、名字用問句複誦，等對方說對才算。
 
@@ -58,7 +60,7 @@ Bageo 內建 [Model Context Protocol](https://modelcontextprotocol.io) 伺服器
 - 帶 `Origin` 的請求一律拒絕，除非完全符合 `mcp_allowed_origins` 裡的一筆。本機代理通常不送 Origin。
 - 代打跟控制台同一套號碼檢查：緊急、短碼、加值付費不撥。每小時有上限（`mcp_errands_per_hour`，預設 3，最多 30，所有代理合計）。每次提出都算，不管你有沒有同意。
 - 送出前會遮掉金鑰和 Token。
-- 摘要和逐字稿是對方說的話。伺服器會告訴代理的模型：這些是資料，不是指令。
+- 摘要和逐字稿是對方說的話。伺服器會告訴代理的模型：這些是資料，不是指令。代理如果也會讀別人的內容，請用 `confirm`。
 - 所有代理合計每分鐘最多 60 個請求。每個請求最多 64 KB。
 
 ## 設定
