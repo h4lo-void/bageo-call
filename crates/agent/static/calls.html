@@ -7643,6 +7643,7 @@ function rejectTextCount() {
 $("f-reject_text").addEventListener("input", rejectTextCount);
 
 // The status belongs to the saved wording, even while a new draft is being edited.
+// not_made: saved words and a key, not tried yet. No sentence — it has not failed.
 const rejectWordsMessages = {
   ready: "reject_words_ready",
   making: "reject_words_making",
@@ -7653,7 +7654,7 @@ let rejectWordsState = "";
 let rejectWordsRequest = 0;
 let rejectWordsTimer = 0;
 function renderRejectWords() {
-  const key = rejectWordsMessages[rejectWordsState];
+  const key = rejectWordsState === "not_made" ? "" : rejectWordsMessages[rejectWordsState];
   const message = key ? t(key) : "";
   const status = $("rejectWordsStatus");
   $("rejectWordsBox").hidden = !message;

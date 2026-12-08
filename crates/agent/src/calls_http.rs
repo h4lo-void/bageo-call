@@ -5178,6 +5178,40 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A sentence and a key saved before this version, with no recording and no
+    /// failure mark, is not reported as a failure: nothing has been tried.
+    #[tokio::test]
+    async fn saved_words_with_a_key_and_no_recording_are_not_reported_as_failed() {
+        let root = std::env::temp_dir().join(format!("bageo-reject-untried-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let state = quick_state(&root);
+        let base = spawn_router(state.clone()).await;
+        let client = reqwest::Client::new();
+        for text in [
+            "請勿再來電，謝謝。",
+            "الرجاء عدم الاتصال مرة أخرى.",
+            "กรุณาอย่าโทรมาอีก",
+            "Bitte nicht mehr anrufen.",
+            "कृपया दोबारा कॉल न करें।",
+            "👋 請勿再來電",
+        ] {
+            state
+                .settings_store
+                .apply_patch(&json!({
+                    "reject_text": text,
+                    "gemini_api_key": "test-fake-key-not-real",
+                }))
+                .unwrap();
+            let status = client.get(format!("{base}/api/reject-words")).send().await.unwrap();
+            assert_eq!(status.status(), StatusCode::OK, "{text}");
+            let body: Value = status.json().await.unwrap();
+            assert_ne!(body["status"], "failed", "{text}");
+            assert_eq!(body["status"], "not_made", "{text}");
+        }
+        assert!(!root.join("voice_preview").exists(), "a read must not make a recording");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The page's style sheet is one block closed once: no CSS text shows on the page, and the
     /// button's rules are inside it.
     #[tokio::test]

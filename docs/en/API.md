@@ -169,7 +169,6 @@ Bageo never answers preflights. This covers:
 - `POST /calls/api/errands`, `…/{id}/cancel`, `…/{id}/retry`, `…/{id}/say`;
 - `POST /calls/api/backup/run`, `…/export`, `…/file-ticket`, `…/restore`, `…/delete`, `…/unlock`, `…/apply`, `…/discard`, `…/open-folder` (`POST /calls/api/backup/import` needs an `X-Filename` header instead).
 - `POST /calls/api/packs/update` and `POST /calls/api/packs/restore`.
-- `POST /calls/api/voices/download` and `POST /calls/api/voices/delete` (`POST /calls/api/voices/import` takes the zip as `application/zip` instead);
 - `POST /calls/api/extras/download` and `POST /calls/api/extras/delete`.
 
 Where a route allows an empty body, it counts as `{}`. This is the second line
@@ -404,20 +403,25 @@ setting:
 | `voice` | A voice name, or `none` for the background alone. |
 | `ambience` | `off` or a background kind. |
 | `level` | 1–3. |
-| `regen=true` | Generate again instead of using the stored sample. |
+| `make` | `true` or `1`: you pressed *Make a preview*. Bageo makes what is not on disk, with your own Gemini key, and keeps it. `false`, `0`, empty or omitted: nothing is asked of Gemini. |
 | `clip=reject` | The blocked-number announcement in that voice. |
+| `text` | The announcement's own words, as typed. Omitted: the saved sentence. Empty: the language's own sentence. |
 | `lang` | `ja`, `zh-TW`, … |
 
 All 30 built-in voices are recorded in all 9 languages, both the preview and
 the announcement (1,080 clips in `assets/voices/` in the source). The
-installers and the Docker image carry only the English clips. A recorded clip
-needs no Gemini session; only `regen=true` or a voice without a recording
-opens one.
-Languages and regions whose recordings do not come with Bageo can be added as
-voice packs ([Voice downloads](#voice-downloads)).
+installers and the Docker image carry only the English clips. A clip already
+on disk plays at once and does not open a Gemini session. Anything else waits
+until you press *Make a preview* (`make=true`, also `make=1`).
 
-Errors: 400 `unknown_voice` / `unknown_background`, 404 `background_missing`
-(the sound file is not loaded), 502 `preview_failed`.
+A saved custom announcement is made with your own Gemini key when you save it,
+not from a download. There is no voice-pack download
+([Voice downloads](#voice-downloads)).
+
+Errors: 400 `unknown_voice` / `unknown_background` / `no_key` (the button was
+pressed and no Gemini key is saved), 404 `background_missing`
+(the sound file is not loaded), 409 `not_made` (not on disk, and the button
+was not pressed), 502 `preview_failed`.
 
 ## Appointments and tasks
 
@@ -868,24 +872,9 @@ Details:
 
 ## Voice downloads
 
-Four routes list, download, delete and import voice packs: the recorded preview lines and blocked-number announcement of a language, or of a language in one region. They are the same as *Voice downloads* on the *Updates* page in the console settings, and as the card the console shows when it uses a language whose voices are not on this computer. Bageo connects only when `POST …/voices/download` is called, straight to the latest release of `h4lo-void/bageo-packs` on GitHub. Without a pack nothing breaks: the first preview in that language is made by Gemini, as before. The routes follow the console's password rule; `download` and `delete` also the `Content-Type: application/json` rule above.
+Bageo does not download voice packs. There is no route to list, download, delete or import them, and nothing is fetched from GitHub for a voice.
 
-| Method and path | What |
-|---|---|
-| `GET /calls/api/voices` | `{version, packs, downloaded, dismissed, running}`: `packs` can be downloaded (`{id, lang, region, bytes, downloaded, bundled}`), `downloaded` are on this computer (`{id, lang, region, bytes}`), `dismissed` is the setting `dismissed_pack_prompts`. The lists are empty while no pack is published. |
-| `POST /calls/api/voices/download` | Body `{"id": "ja"}` or `{"id": "es-latam"}`. Downloads and installs that pack: the same fields, plus `result`. |
-| `POST /calls/api/voices/delete` | Body `{"id": "ja"}`. Deletes a downloaded pack: `result` `removed`, `not_listed` when there is none, `io` when it cannot be deleted (nothing changes then). |
-| `POST /calls/api/voices/import` | The zip itself as the body, with `Content-Type: application/zip`. For a computer without internet: the file must have the size and SHA-256 of a pack in the list, else `not_listed`. |
-
-Details:
-
-- `id` is `<language>` or `<language>-<region>` (`zh-tw-tw`, `es-latam`), with the region codes of the local data. Bageo answers with it in lowercase and takes it in any case; Windows device names (`con`, `nul`, `com1`…) are never a language or region.
-- `result`: `installed` (previews and the announcement use it from now on), `removed`, `not_listed`, `offline` (try again later), `bad_pack` (refused; nothing changed), `update_bageo`, `stale` (the list on GitHub has expired: try again later or update Bageo), `io` or `busy` (another download, import or deletion is running).
-- A pack is `voices-<id>.zip` holding only `<Voice>_<0|1|2|reject>.wav` for each voice its entry lists (120 files for all 30 voices). The list is `bageo-voices-index.json` in the same release: `{format, version, voices: [{lang, region?, file, bytes, sha256, voices}]}`. Bageo ships with its own copy and keeps a newer one it downloads.
-- What Bageo checks: the same addresses, redirects, https and signature rules as *Local data* (the list's signature is `bageo-voices-index.json.sig2`); the list at most 256 KiB, a pack at most 16 MiB with the size and SHA-256 the list gives. The zip is opened with the backup's zip reader: exactly the files the list promises, by exact name, each at most 512 KiB, none packed like a zip bomb, each a WAV Bageo plays, a preview line at most 13 s and an announcement at most 16 s. The files are unpacked into a temporary folder and renamed to `voices/<id>/` in the data folder in one step; a pack being replaced is put back when the new one cannot take its place (also at the next start after a crash), and anything else left unfinished is deleted then. The list is kept only once a pack from it is installed.
-- Installing a pack forgets the previews Gemini made for its language and voices, so the recordings are played from then on. Deleting a pack leaves those previews alone.
-- Where a preview comes from: what was made on this computer before, then the region's pack, then the language's pack or the samples that came with Bageo (`assets/voices/<language>`, also when an older install left them), then Gemini. The region is the home country's, else the language's own country.
-- The setting `dismissed_pack_prompts` (`PUT /calls/api/settings`) lists the packs the owner answered *Not now* to; the card does not offer them again.
+A preview already on disk (one that came with Bageo, or one made on this computer before) plays at once. Anything else waits until you press *Make a preview*. That button asks Gemini once, with your own Gemini key, and keeps the result. A custom blocked-number announcement is made the same way, with your own key, when you save it. See [Voice and sound previews](#voice-and-sound-previews).
 
 ## Phones and health
 

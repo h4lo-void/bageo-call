@@ -36,18 +36,19 @@ Details for some rows:
 - **Voice previews and the "not available" announcement**: 30 voices × 9
   languages, each as a preview and as the announcement, 1,080 clips in
   `assets/voices/` in the source; the installers and the Docker image carry
-  only the English ones. Only a preview asked for with `regen=true` through the
-  [API](API.md), or a voice without a recording, opens a Gemini session.
-  Voice packs for other languages and regions are downloaded only when you
-  press Download, and only from GitHub. GitHub sees your IP address and which
-  language you download ([API](API.md#voice-downloads)).
+  only the English ones. A clip already on disk plays without Gemini. A preview
+  is made only when you press *Make a preview*, with your own Gemini key
+  (`make=true`, also `make=1`, through the [API](API.md)). A custom
+  announcement is made with that same key when you save it. Bageo does not
+  download voice packs ([API](API.md#voice-downloads)).
 - **Extra languages and regional artwork**: the Android app has all 72
   languages built in. The console has nine built in and can download 63 more.
-  The installers carry only the English voices; other voices download when you
-  pick them. Extra console/notification language packs (with the artwork of the
-  regions that speak them), local data updates (the prompt texts file
-  `bageo-prompts.json.gz` comes down with them), voice packs and Bageo release
-  checks never connect to the internet automatically; they connect to GitHub
+  The installers carry only the English voices; other voices are not downloaded.
+  They are made with your own Gemini key when you press *Make a preview*. Extra
+  console/notification language packs (with the artwork of the regions that
+  speak them), local data updates (the prompt texts file
+  `bageo-prompts.json.gz` comes down with them) and Bageo release checks never
+  connect to the internet automatically; they connect to GitHub
   (`h4lo-void/bageo-packs` and `h4lo-void/bageo-call`,
   [API](API.md#local-data)) only when you manually click Download or Check for
   updates.

@@ -12,7 +12,7 @@
 //! owner's own words ([clean_reject_text]) once they are recorded and checked;
 //! until then, or when they cannot be recorded, the language's own sentence.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -215,6 +215,8 @@ pub struct VoicePreviews {
     /// One Live session at a time.
     gen_lock: tokio::sync::Mutex<()>,
     own_words_jobs: Arc<Mutex<HashMap<PathBuf, usize>>>,
+    /// Paths whose latest attempt in this process finished without a recording.
+    own_words_unmade: Mutex<HashSet<PathBuf>>,
 }
 
 struct OwnWordsJob {
@@ -230,6 +232,29 @@ impl Drop for OwnWordsJob {
             if *count == 0 {
                 jobs.remove(&self.path);
             }
+        }
+    }
+}
+
+/// A recording long enough to play. Shorter, or missing, is not ready.
+fn recording_ready(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() >= 3_200)
+}
+
+/// Set once an attempt has started. Drop marks a finish with no recording, so
+/// the status line can say it failed without calling "not tried yet" a failure.
+struct UnmadeOnDrop<'a> {
+    previews: &'a VoicePreviews,
+    path: PathBuf,
+    ok: bool,
+}
+
+impl Drop for UnmadeOnDrop<'_> {
+    fn drop(&mut self) {
+        if self.ok || recording_ready(&self.path) {
+            self.previews.clear_own_words_unmade(&self.path);
+        } else {
+            self.previews.note_own_words_unmade(&self.path);
         }
     }
 }
@@ -294,6 +319,7 @@ impl VoicePreviews {
             bundled,
             gen_lock: tokio::sync::Mutex::new(()),
             own_words_jobs: Arc::default(),
+            own_words_unmade: Mutex::default(),
         }
     }
 
@@ -414,6 +440,19 @@ impl VoicePreviews {
         self.own_words_path(model, voice, text.trim()).with_extension("failed").exists()
     }
 
+    fn note_own_words_unmade(&self, path: &Path) {
+        self.own_words_unmade.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf());
+    }
+
+    fn clear_own_words_unmade(&self, path: &Path) {
+        self.own_words_unmade.lock().unwrap_or_else(|e| e.into_inner()).remove(path);
+    }
+
+    /// A real failure: the stray-twice mark, or an attempt in this process that finished with no file.
+    fn own_words_attempt_failed(&self, path: &Path) -> bool {
+        path.with_extension("failed").exists() || self.own_words_unmade.lock().unwrap_or_else(|e| e.into_inner()).contains(path)
+    }
+
     fn track_own_words(&self, path: PathBuf, only_if_idle: bool) -> Option<OwnWordsJob> {
         let mut jobs = self.own_words_jobs.lock().unwrap_or_else(|e| e.into_inner());
         let count = jobs.entry(path.clone()).or_default();
@@ -425,13 +464,15 @@ impl VoicePreviews {
     }
 
     /// Recording state for the saved text, voice and model. No network or audio reads.
+    /// `not_made` is saved words and a key that have not been tried: not a failure.
+    /// `failed` is a `.failed` mark, or an attempt in this process that finished with no file.
     pub(crate) fn reject_words_status(&self, rt: &crate::settings_store::RuntimeSettings) -> &'static str {
         let text = rt.reject_text.trim();
         if text.is_empty() {
             return "empty";
         }
         let path = self.own_words_path(&rt.gemini_live_model, reject_voice(rt), text);
-        if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() >= 3_200) {
+        if recording_ready(&path) {
             return "ready";
         }
         if self.own_words_jobs.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&path) {
@@ -440,9 +481,15 @@ impl VoicePreviews {
         if rt.gemini_api_key.trim().is_empty() {
             return "no_key";
         }
-        "failed"
+        if self.own_words_attempt_failed(&path) {
+            return "failed";
+        }
+        "not_made"
     }
 
+    /// Queue a make when there are words, a key, no recording and no job running.
+    /// A `.failed` mark is not tried again unless `again` (the owner asked).
+    /// The status word is not the queue condition.
     /// Register before returning to the console so its first read sees the queued job.
     pub(crate) fn queue_reject_words(
         self: &Arc<Self>,
@@ -450,17 +497,23 @@ impl VoicePreviews {
         sample_rate: u32,
         again: bool,
     ) -> bool {
-        if self.reject_words_status(&rt) != "failed" {
+        let text = rt.reject_text.trim();
+        if text.is_empty() || rt.gemini_api_key.trim().is_empty() {
             return false;
         }
         let voice = reject_voice(&rt);
-        if !again && self.own_words_failed(&rt.gemini_live_model, voice, &rt.reject_text) {
+        let path = self.own_words_path(&rt.gemini_live_model, voice, text);
+        let busy = self.own_words_jobs.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&path);
+        if recording_ready(&path) || busy {
             return false;
         }
-        let path = self.own_words_path(&rt.gemini_live_model, voice, rt.reject_text.trim());
-        let Some(job) = self.track_own_words(path, true) else {
+        if !again && path.with_extension("failed").exists() {
+            return false;
+        }
+        let Some(job) = self.track_own_words(path.clone(), true) else {
             return false;
         };
+        self.clear_own_words_unmade(&path);
         let previews = self.clone();
         tokio::spawn(async move {
             let _job = job;
@@ -536,6 +589,7 @@ impl VoicePreviews {
         if !again && failed.exists() {
             anyhow::bail!("these words did not record right before; the language's own sentence is used");
         }
+        let mut mark = UnmadeOnDrop { previews: self, path: path.clone(), ok: false };
         let system = EN_REJECT_OWN_WORDS_SYSTEM.get();
         let code_in = official_stt(lang);
         let gap = vec![0u8; sample_rate as usize * PIECE_GAP_MS / 1000 * 2];
@@ -576,6 +630,7 @@ impl VoicePreviews {
         }
         write_atomic(&path, &pcm)?;
         let _ = std::fs::remove_file(&failed);
+        mark.ok = true;
         info!(
             "own reject words made voice={voice} model={model} took_ms={} audio_ms={}",
             t0.elapsed().as_millis(),
@@ -1942,6 +1997,7 @@ mod tests {
             rt.gemini_api_key = "test-key".into();
             let rt = Arc::new(rt);
             let path = p.own_words_path(&rt.gemini_live_model, "Kore", text);
+            assert_eq!(p.reject_words_status(&rt), "not_made", "{text}");
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path.with_extension("failed"), b"").unwrap();
             assert_eq!(p.reject_words_status(&rt), "failed");
@@ -1951,7 +2007,7 @@ mod tests {
             assert!(!p.queue_reject_words(rt.clone(), 16_000, true));
             let mut other = (*rt).clone();
             other.reject_voice_name = "Charon".into();
-            assert_eq!(p.reject_words_status(&other), "failed");
+            assert_eq!(p.reject_words_status(&other), "not_made", "{text}");
             std::fs::write(path, vec![0u8; 3_200]).unwrap();
             assert_eq!(p.reject_words_status(&rt), "ready");
         }
