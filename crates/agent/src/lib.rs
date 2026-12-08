@@ -11656,9 +11656,10 @@ fn ai_talk_tg_summary_now(
         }
         let ai_failed_line_held = locale::notify_words();
         let ai_failed_line = ai_failed_line_held.s_ai_failed.as_str();
-        if ai_failed && !body.contains("AI 沒接上") && !body.contains(&ai_failed_line) {
+        let ai_failed_prefix = ai_failed_line_held.s_ai_fail_prefix.as_str();
+        if ai_failed && !summary_already_says_ai_failed(&body, ai_failed_line, ai_failed_prefix) {
             // The summary model usually writes it (prompt rule); make sure the owner sees it.
-            body.insert_str(0, &format!("{}\n", locale::notify_words().s_ai_fail_prefix));
+            body.insert_str(0, &format!("{ai_failed_prefix}\n"));
         }
         if ai_failed && note_source != "ai_fail" {
             // The summary of what was said does not name the cause: add it.
@@ -12250,6 +12251,14 @@ fn caller_side_text(dialogue: &str, caller_track: &str) -> String {
     } else {
         lines.join("\n")
     }
+}
+
+/// The summary already says the AI did not connect, in that language's own
+/// words: the full line, its first clause, or the prefix put above a summary.
+/// Not a hardcoded phrase of one language.
+fn summary_already_says_ai_failed(body: &str, failed: &str, prefix: &str) -> bool {
+    let mark = failed.split([',', '，', ';', '；']).next().unwrap_or(failed).trim();
+    (!mark.is_empty() && body.contains(mark)) || (!prefix.is_empty() && body.contains(prefix))
 }
 
 /// Why the AI failed and what to do about it, in `lang`: only when the error said
@@ -15125,6 +15134,25 @@ mod ai_fail_announce_tests {
         keep_prewarm_cold_cfg("pixel-cold-c", cfg("gemini-3.8-live"));
         forget_call_live_model("pixel-cold-c");
         assert!(take_prewarm_cold_cfg("pixel-cold-c").is_none());
+    }
+
+    #[test]
+    #[test]
+    fn an_ai_failed_summary_is_recognized_in_the_languages_own_words() {
+        for l in CORE {
+            let w = locale::words(l);
+            let failed = w.s_ai_failed.as_str();
+            let prefix = w.s_ai_fail_prefix.as_str();
+            let mark = failed.split([',', '，', ';', '；']).next().unwrap_or(failed).trim();
+            assert!(summary_already_says_ai_failed(failed, failed, prefix), "{l:?}");
+            assert!(summary_already_says_ai_failed(mark, failed, prefix), "{l:?} {mark}");
+            assert!(summary_already_says_ai_failed(prefix, failed, prefix), "{l:?}");
+            assert!(!summary_already_says_ai_failed("the caller asked about a parcel", failed, prefix), "{l:?}");
+            // A Chinese phrase does not count as the line of another language.
+            if !l.is_zh() {
+                assert!(!summary_already_says_ai_failed("AI 沒接上", failed, prefix), "{l:?}");
+            }
+        }
     }
 
     #[test]
