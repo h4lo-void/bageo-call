@@ -20480,3 +20480,4 @@ mod words_pack {
         assert_eq!(crate::core_pack::export::render(&alone), file, "the file is the exporter's output");
     }
 }
+#[cfg(test)] mod lang_matrix_tests;

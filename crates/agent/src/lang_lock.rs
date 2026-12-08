@@ -2231,3 +2231,104 @@ mod follow_first_sentence {
         assert_eq!(c.ai_turn(ES_REPLY, true), None);
     }
 }
+
+/// Everyday phone lines in each writing system. Two clear turns outside the
+/// call's base languages move the call; a line of the call's own language does
+/// not. Expected values lock what main reads now.
+#[cfg(test)]
+mod script_matrix {
+    use super::{CallLanguage, Spoken};
+    use crate::locale::Lang;
+
+    fn ext(code: &str) -> Lang {
+        Lang::Ext(crate::locale::Ext::from_code(code).unwrap())
+    }
+
+    fn twice(opening: Lang, said: &str) -> (Option<Spoken>, Option<Spoken>, Option<Lang>) {
+        let mut c = CallLanguage::new(opening, opening);
+        let first = c.caller_turn(said);
+        let second = c.caller_turn(said);
+        (first, second, c.lang())
+    }
+
+    #[test]
+    fn each_scripts_line_locks_the_language_main_reads() {
+        let zh = "你好，我是快遞，你的包裹要放在哪裡？";
+        let zh_emoji = "你好，包裹📦要放在一樓管理室，等一下來拿。";
+        let cn = "你好，我是快递，你的包裹要放在哪里？";
+        let ja = "すみません、宅配便です。今ご自宅にいらっしゃいますか？";
+        let ko = "택배 기사입니다. 집에 계시면 문 앞에 놓아 드릴까요？";
+        let en = "I have a package for your office, are you at home right now?";
+        let en_emoji = "I have a package 📦 for your office, are you at home right now?";
+        let es = "Buenos días, le llamo de la empresa de mensajería por un paquete que tengo para usted";
+        let fr = "Bonjour, je vous appelle de la société de livraison à propos d'un colis pour vous";
+        let de = "Guten Tag, ich habe ein Paket für Sie, sind Sie gerade zu Hause?";
+        let pt = "Olá, não estou em casa, pode deixar a encomenda com o porteiro, obrigado";
+        let it = "Ciao, sono il corriere, ho un pacco per lei, è in casa adesso?";
+        let id = "Halo, saya kurir paket, apakah anda ada di rumah sekarang?";
+        let vi = "Xin chào, tôi là nhân viên giao hàng, anh có ở nhà không ạ?";
+        // Decomposed tones (combining marks), not precomposed letters.
+        let vi_marks = "Xin chao\u{0300}, toi giup anh giao hang\u{0323} cho nguoi\u{031B}, co\u{0309} o nha khong a\u{0323}?";
+        let ru = "Алло, это курьер, вы сейчас дома? У меня посылка для вас.";
+        let el = "Γεια σας, είμαι ο διανομέας και έχω ένα δέμα, είστε στο σπίτι τώρα;";
+        let ar = "مرحبا، أنا مندوب التوصيل، هل أنت في البيت الآن؟";
+        let ar_emoji = "مرحبا، أنا مندوب 📦 التوصيل، هل أنت في البيت الآن؟";
+        let he = "שלום, אני השליח, האם אתה בבית עכשיו?";
+        let hi = "नमस्ते, मैं डिलीवरी वाला हूँ, क्या कोई घर पर है?";
+        let th = "สวัสดีครับผมเป็นคนส่งของมีพัสดุมาส่งอยู่หน้าบ้านครับ";
+        let th_emoji = "สวัสดีครับ📦ผมเป็นคนส่งของมีพัสดุมาส่งอยู่หน้าบ้านครับ";
+
+        // (opening, line, language after two turns; None = a language without a setting)
+        let outside: &[(&str, Lang, &str, Option<Lang>)] = &[
+            ("han-trad", Lang::En, zh, Some(Lang::ZhTw)),
+            ("han-trad-emoji", Lang::En, zh_emoji, Some(Lang::ZhTw)),
+            // Simplified on a non-Chinese call is held as the call's Chinese variant, Traditional.
+            ("han-simp", Lang::En, cn, Some(Lang::ZhTw)),
+            ("kana", Lang::En, ja, Some(Lang::Ja)),
+            ("hangul", Lang::En, ko, Some(Lang::Ko)),
+            ("latin-en", Lang::ZhTw, en, Some(Lang::En)),
+            ("latin-en-emoji", Lang::ZhTw, en_emoji, Some(Lang::En)),
+            ("latin-es", Lang::En, es, Some(Lang::Es)),
+            ("latin-fr", Lang::En, fr, Some(Lang::Fr)),
+            ("latin-de", Lang::En, de, Some(Lang::De)),
+            ("latin-pt", Lang::En, pt, Some(Lang::Pt)),
+            ("latin-it", Lang::En, it, Some(ext("it"))),
+            ("latin-id", Lang::En, id, Some(ext("id"))),
+            ("latin-vi", Lang::En, vi, Some(ext("vi"))),
+            ("latin-vi-marks", Lang::En, vi_marks, Some(ext("vi"))),
+            ("cyrillic-ru", Lang::En, ru, Some(ext("ru"))),
+            // Greek and Hebrew letters are not told apart: a language without a setting.
+            ("greek", Lang::En, el, None),
+            ("arabic", Lang::En, ar, Some(ext("ar"))),
+            ("arabic-emoji", Lang::En, ar_emoji, Some(ext("ar"))),
+            ("hebrew", Lang::En, he, None),
+            ("devanagari-hi", Lang::En, hi, Some(ext("hi"))),
+            ("thai", Lang::En, th, Some(ext("th"))),
+            ("thai-emoji", Lang::En, th_emoji, Some(ext("th"))),
+        ];
+        for (name, opening, said, want) in outside {
+            let (first, second, lang) = twice(*opening, said);
+            let want_spoken = match want {
+                Some(l) => Some(Spoken::Lang(*l)),
+                None => Some(Spoken::Other),
+            };
+            assert_eq!(first, None, "{name} moved on the first line: {said}");
+            assert_eq!(second, want_spoken, "{name}: {said}");
+            assert_eq!(lang, *want, "{name}");
+            assert!(!said.chars().any(|c| c.is_ascii_digit()), "{name}");
+        }
+
+        // A line of the call's own language, including simplified on a Traditional call, moves nothing.
+        for (name, opening, said) in [("han-trad-home", Lang::ZhTw, zh), ("han-simp-on-trad", Lang::ZhTw, cn), ("latin-en-home", Lang::En, en)] {
+            let (first, second, lang) = twice(opening, said);
+            assert_eq!((first, second, lang), (None, None, Some(opening)), "{name}");
+        }
+        // Emoji in the middle does not change the reading of the line without it.
+        let (a1, a2, al) = twice(Lang::En, zh);
+        let (b1, b2, bl) = twice(Lang::En, zh_emoji);
+        assert_eq!((a1, a2, al), (b1, b2, bl));
+        let (a1, a2, al) = twice(Lang::ZhTw, en);
+        let (b1, b2, bl) = twice(Lang::ZhTw, en_emoji);
+        assert_eq!((a1, a2, al), (b1, b2, bl));
+    }
+}
