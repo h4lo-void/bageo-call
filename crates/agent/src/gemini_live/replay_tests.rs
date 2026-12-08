@@ -25,17 +25,22 @@ thread_local! {
     /// Sends to fail, by label, and every label tried with whether it was let
     /// through. Per thread: a replay's session runs on its test's thread.
     static SENDS: RefCell<(SendPlan, SendLog)> = const { RefCell::new((Vec::new(), Vec::new())) };
-    /// The owner cancelled an errand. The live flag has no public setter.
-    static ERRAND_CANCEL: Cell<bool> = const { Cell::new(false) };
+    /// Which stream end the session took: `"error"` or `"eof"`. Empty until one.
+    static WS_END: Cell<&'static str> = const { Cell::new("") };
 }
 
-/// [`run_session`] asks on an errand: true = the owner cancelled it.
-pub(super) fn errand_cancel_forced() -> bool {
-    ERRAND_CANCEL.with(|c| c.get())
+/// The live read loop notes which end it took, so a replay can tell a socket
+/// error from a stream end. Same outcome either way; the note is the difference.
+pub(super) fn note_ws_end(kind: &'static str) {
+    WS_END.with(|c| c.set(kind));
 }
 
-fn force_errand_cancel(on: bool) {
-    ERRAND_CANCEL.with(|c| c.set(on));
+fn ws_end() -> &'static str {
+    WS_END.with(|c| c.get())
+}
+
+fn clear_ws_end() {
+    WS_END.with(|c| c.set(""));
 }
 
 /// [`send_text_before_deadline`] asks before each send: true = fail this one.
@@ -94,6 +99,8 @@ enum Step {
     Close,
     /// The socket goes away without a close frame.
     Drop,
+    /// TCP reset: the client's read is a websocket error, not a clean end.
+    Reset,
 }
 
 fn kind_of(v: &Value) -> String {
@@ -128,6 +135,8 @@ struct Fake {
     got: Arc<StdMutex<Vec<Got>>>,
     accepted: Arc<AtomicU64>,
     accepted_at: Arc<StdMutex<Vec<tokio::time::Instant>>>,
+    /// Server messages actually written, so a test can wait until a goAway left.
+    sent: Arc<AtomicU64>,
     conns: Arc<StdMutex<Vec<JoinHandle<()>>>>,
     server: JoinHandle<()>,
 }
@@ -141,8 +150,9 @@ impl Fake {
         let got: Arc<StdMutex<Vec<Got>>> = Arc::default();
         let accepted = Arc::new(AtomicU64::new(0));
         let accepted_at: Arc<StdMutex<Vec<tokio::time::Instant>>> = Arc::default();
+        let sent = Arc::new(AtomicU64::new(0));
         let conns: Arc<StdMutex<Vec<JoinHandle<()>>>> = Arc::default();
-        let (g, a, at, cs) = (got.clone(), accepted.clone(), accepted_at.clone(), conns.clone());
+        let (g, a, at, sent_c, cs) = (got.clone(), accepted.clone(), accepted_at.clone(), sent.clone(), conns.clone());
         let server = tokio::spawn(async move {
             let total = scripts.len();
             let mut listener = Some(listener);
@@ -153,10 +163,20 @@ impl Fake {
                 if conn + 1 < total {
                     listener = Some(l);
                 }
+                let std_sock = match sock.into_std() {
+                    Ok(s) => s,
+                    Err(_) => return,
+                };
+                let raw = std_sock.try_clone().ok();
+                if std_sock.set_nonblocking(true).is_err() {
+                    return;
+                }
+                let Ok(sock) = tokio::net::TcpStream::from_std(std_sock) else { return };
                 let Ok(ws) = tokio_tungstenite::accept_async(sock).await else { return };
                 at.lock().unwrap().push(tokio::time::Instant::now());
                 a.fetch_add(1, Ordering::Relaxed);
                 let g = g.clone();
+                let sent_c = sent_c.clone();
                 // Each connection on its own: the session opens the next one (a
                 // rotation) while the last is still up.
                 cs.lock().unwrap().push(tokio::spawn(async move {
@@ -178,7 +198,9 @@ impl Fake {
                     for step in script {
                         match step {
                             Step::Send(v) => {
-                                let _ = tx.send(WsMessage::Text(v.to_string().into())).await;
+                                if tx.send(WsMessage::Text(v.to_string().into())).await.is_ok() {
+                                    sent_c.fetch_add(1, Ordering::Relaxed);
+                                }
                             }
                             Step::Await(kind, n) => {
                                 wait_until(|| count(&g, conn, kind) >= n).await;
@@ -188,6 +210,17 @@ impl Fake {
                                 let _ = tx.send(WsMessage::Close(None)).await;
                             }
                             Step::Drop => {
+                                dropped = true;
+                                break;
+                            }
+                            Step::Reset => {
+                                // A reserved opcode, so the client's read is a protocol
+                                // error rather than a clean end of the stream.
+                                if let Some(raw) = raw.as_mut() {
+                                    let _ = std::io::Write::write_all(raw, &[0x83, 0x01, 0x00]);
+                                    let _ = raw.shutdown(std::net::Shutdown::Both);
+                                }
+                                drop(raw);
                                 dropped = true;
                                 break;
                             }
@@ -203,7 +236,7 @@ impl Fake {
                 }));
             }
         });
-        Fake { got, accepted, accepted_at, conns, server }
+        Fake { got, accepted, accepted_at, sent, conns, server }
     }
 
     fn got(&self) -> Vec<Got> {
@@ -226,6 +259,10 @@ impl Fake {
         self.accepted.load(Ordering::Relaxed)
     }
 
+    fn sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
     /// Time between the first connection and connection `n`.
     fn connected_after(&self, n: usize) -> Duration {
         let at = self.accepted_at.lock().unwrap();
@@ -241,7 +278,7 @@ impl Drop for Fake {
         }
         *TEST_WS_BASE.lock().unwrap() = None;
         fail_sends(&[]);
-        force_errand_cancel(false);
+        clear_ws_end();
     }
 }
 
@@ -292,11 +329,23 @@ struct Opts {
     appointments: Option<crate::appointments::ApptSession>,
     errand: Option<Arc<crate::errands::CallHooks>>,
     stall: Option<StallCfg>,
+    /// Bytes left queued on the play head, so a pause-triggered switch cannot
+    /// fire until a test drops them. The session's own player never drains it.
+    hold_queue: bool,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { persona: false, audio_open: true, callback: false, opened_ago: None, appointments: None, errand: None, stall: None }
+        Opts {
+            persona: false,
+            audio_open: true,
+            callback: false,
+            opened_ago: None,
+            appointments: None,
+            errand: None,
+            stall: None,
+            hold_queue: false,
+        }
     }
 }
 
@@ -325,6 +374,11 @@ impl Call {
         let delivered = Arc::new(AtomicU64::new(0));
         let downlink = Arc::new(AtomicU64::new(0));
         let play_head = DownlinkPlayHead::new();
+        if o.hold_queue {
+            // Above one frame, so `drained_for` stays false and a rotation waits
+            // for its deadline instead of the first quiet moment.
+            play_head.enqueue(64_000);
+        }
         let task = {
             let (cancel, audio_open, audio_opened_at, setup_ready, force_hangup) =
                 (cancel.clone(), audio_open.clone(), audio_opened_at.clone(), setup_ready.clone(), force_hangup.clone());
@@ -422,18 +476,47 @@ fn sent_prompt(setup: &Value) -> String {
 }
 
 /// The declared functions in order, each with its `behavior` when it has one.
+/// None declared: empty. Declared: exactly one tool group — the same names in
+/// the same order split across groups used to match a flattened list.
 fn declared(setup: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    for tool in setup.pointer("/setup/tools").and_then(Value::as_array).into_iter().flatten() {
-        for f in tool.get("functionDeclarations").and_then(Value::as_array).into_iter().flatten() {
+    let Some(tools) = setup.pointer("/setup/tools").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    assert_eq!(tools.len(), 1, "one tool group, not one group per function: {setup}");
+    tools[0]
+        .get("functionDeclarations")
+        .and_then(Value::as_array)
+        .expect("functionDeclarations")
+        .iter()
+        .map(|f| {
             let name = f.get("name").and_then(Value::as_str).unwrap_or("?");
             match f.get("behavior").and_then(Value::as_str) {
-                Some(b) => out.push(format!("{name}:{b}")),
-                None => out.push(name.to_string()),
+                Some(b) => format!("{name}:{b}"),
+                None => name.to_string(),
             }
-        }
+        })
+        .collect()
+}
+
+/// `ask_owner` as one declaration: name, the question it requires, and the
+/// option list. Not compared with the generator that builds the setup.
+fn assert_ask_owner(setup: &Value) {
+    let tools = setup.pointer("/setup/tools").and_then(Value::as_array).expect("tools");
+    assert_eq!(tools.len(), 1, "{setup}");
+    let decls = tools[0].get("functionDeclarations").and_then(Value::as_array).expect("functionDeclarations");
+    assert_eq!(decls.len(), 1, "{decls:?}");
+    let f = &decls[0];
+    assert_eq!(f["name"], "ask_owner", "{f}");
+    assert_eq!(f["parameters"]["type"], "OBJECT", "{f}");
+    assert_eq!(f["parameters"]["required"], json!(["question"]), "{f}");
+    assert_eq!(f["parameters"]["properties"]["question"]["type"], "STRING", "{f}");
+    assert_eq!(f["parameters"]["properties"]["options"]["type"], "ARRAY", "{f}");
+    assert_eq!(f["parameters"]["properties"]["options"]["items"]["type"], "STRING", "{f}");
+    if live_family(DEFAULT_MODEL).explicit_blocking() {
+        assert_eq!(f["behavior"], "BLOCKING", "{f}");
+    } else {
+        assert!(f.get("behavior").is_none(), "{f}");
     }
-    out
 }
 
 /// An opening: one finished user turn of one text part (its wording is picked
@@ -587,6 +670,10 @@ async fn replay_e04_cold_opening_is_sent_after_setup() {
     let (r, force) = call.hang_up().await;
     report("e04", &fake, &r, force);
     assert_eq!(fake.kinds(0), kinds(&["setup", "clientContent"]));
+    let setup = &fake.of(0, "setup")[0];
+    let prompt = sent_prompt(setup);
+    assert!(prompt.starts_with(SYS), "the system prompt goes out as given: {prompt:?}");
+    assert_opening_turn(&fake.of(0, "clientContent")[0]);
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }
@@ -632,15 +719,41 @@ async fn replay_e05_no_first_audio_kicks_once_more_then_fails() {
     let t0 = tokio::time::Instant::now();
     let call = Call::start(Opts::default());
     assert!(wait_until(|| fake.count(0, "clientContent") == 1).await);
+    // The script is done. The retry and the timeout are the session's own timers.
+    fast_clock();
     let (r, force) = call.end().await;
     let took = t0.elapsed();
     report("e05", &fake, &r, force);
     let ccs = fake.of(0, "clientContent");
     assert_eq!(fake.kinds(0), kinds(&["setup", "clientContent", "clientContent"]));
+    assert_opening_turn(&ccs[0]);
+    assert_opening_turn(&ccs[1]);
     assert_eq!(ccs[0], ccs[1], "the retry is the same opening");
     let e = format!("{:#}", r.unwrap_err());
     assert!(e.starts_with("gemini first delivered audio timeout after retry"), "{e}");
     assert!(took >= FIRST_DELIVERY_TIMEOUT, "fails at the window's end: {took:?}");
+    assert!(!force);
+}
+
+/// E05: the retry itself fails to send. The session returns that send error,
+/// does not put a second opening on the wire, and does not ask for a hangup.
+#[tokio::test]
+async fn replay_e05_retry_kick_send_failure_returns_that_error() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    fail_sends(&[("gemini first-delivery retry kick send", 1)]);
+    let fake = Fake::start(vec![vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let call = Call::start(Opts::default());
+    assert!(wait_until(|| fake.count(0, "clientContent") == 1).await);
+    fast_clock();
+    let (r, force) = call.end().await;
+    report("e05_send_fail", &fake, &r, force);
+    let tried = sends_tried("kick");
+    eprintln!("REPLAY e05_send_fail tried={tried:?}");
+    assert_eq!(fake.count(0, "clientContent"), 1, "the failed retry never leaves");
+    assert_opening_turn(&fake.of(0, "clientContent")[0]);
+    assert!(tried.iter().any(|s| s == "!gemini first-delivery retry kick send"), "{tried:?}");
+    let e = format!("{:#}", r.unwrap_err());
+    assert!(e.contains("gemini first-delivery retry kick send: replay send failure"), "{e}");
     assert!(!force);
 }
 
@@ -787,10 +900,22 @@ async fn setup_for(o: Opts) -> Value {
     fake.of(0, "setup").remove(0)
 }
 
+/// Reserved fictional NANP number, not a dialable mobile. `for_call` keeps it
+/// as the caller id and does not check the shape.
+const FIXTURE_CALLER: &str = "555-0100";
+
 fn appt_session() -> crate::appointments::ApptSession {
     let mut rt = crate::settings_store::RuntimeSettings::from_base(&crate::config::Settings::from_env());
     rt.appointment_mode = "confirm".into();
-    crate::appointments::ApptSession::for_call(&rt, "0912345678").unwrap()
+    crate::appointments::ApptSession::for_call(&rt, FIXTURE_CALLER).expect("fixture caller is accepted")
+}
+
+/// Local `YYYY-MM-DDTHH:MM:SS` this many days from now, 15:00. A fixed calendar
+/// date goes stale: a start more than 30 minutes ago is refused, and one more
+/// than 400 days ahead is too far.
+fn local_stamp(days: i64) -> String {
+    let day = chrono::Local::now().date_naive() + chrono::Duration::days(days);
+    day.and_hms_opt(15, 0, 0).expect("15:00").format("%Y-%m-%dT%H:%M:%S").to_string()
 }
 
 /// E09: which functions each kind of session declares, in what order.
@@ -821,8 +946,7 @@ async fn replay_e09_declared_functions_by_kind_of_call() {
     );
     assert!(plain.pointer("/setup/tools").is_none());
     assert!(callback.pointer("/setup/tools").is_none());
-    let fam = live_family(DEFAULT_MODEL);
-    assert_eq!(errand.pointer("/setup/tools").unwrap(), &crate::errands::tool_declarations(fam.explicit_blocking(), false));
+    assert_ask_owner(&errand);
 }
 
 // ------------------------------------------------------------ E10 function answers
@@ -917,11 +1041,11 @@ async fn replay_e10_propose_appointment_answer() {
     reset_refused_flags();
     let (f, sent) = answer_to(
         crate::appointments::PROPOSE,
-        json!({ "start": "2030-01-15T10:00:00", "minutes": 30, "title": "Haircut", "caller_name": "Alex" }),
+        json!({ "start": local_stamp(410), "minutes": 30, "title": "Haircut", "caller_name": "Alex" }),
         Opts { persona: true, appointments: Some(appt_session()), ..Opts::default() },
     )
     .await;
-    // A time years ahead: refused (start_too_far); after the answer goes a
+    // More than 400 days ahead: refused (start_too_far); after the answer goes a
     // context note (turnComplete false) with the appointment part again.
     assert_eq!(sent, kinds(&["setup", "clientContent", "toolResponse", "clientContent"]));
     assert_eq!(f["response"]["error"], "start_too_far", "{f}");
@@ -1006,6 +1130,42 @@ async fn replay_e11_socket_drop_mid_call_is_ws_closed() {
     let (r, force) = call.end().await;
     report("e11_drop", &fake, &r, force);
     assert_eq!(fake.kinds(0), kinds(&["setup", "clientContent"]));
+    assert_eq!(r.unwrap(), SessionEndReason::WsClosed);
+    assert!(!force);
+}
+
+/// E11: a TCP reset is the websocket-error exit, not a clean stream end.
+#[tokio::test]
+async fn replay_e11_socket_reset_is_a_websocket_error() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    clear_ws_end();
+    let mut script = opened();
+    script.push(Step::Pause(200));
+    script.push(Step::Reset);
+    let fake = Fake::start(vec![script]).await;
+    let call = Call::start(Opts::default());
+    let (r, force) = call.end().await;
+    report("e11_reset", &fake, &r, force);
+    eprintln!("REPLAY e11_reset ws_end={}", ws_end());
+    assert_eq!(ws_end(), "error", "a reset must be the error branch, not eof");
+    assert_eq!(r.unwrap(), SessionEndReason::WsClosed);
+    assert!(!force);
+}
+
+/// E11: the socket dropping without a close frame is the stream-end exit.
+#[tokio::test]
+async fn replay_e11_socket_drop_is_a_stream_end() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    clear_ws_end();
+    let mut script = opened();
+    script.push(Step::Pause(200));
+    script.push(Step::Drop);
+    let fake = Fake::start(vec![script]).await;
+    let call = Call::start(Opts::default());
+    let (r, force) = call.end().await;
+    report("e11_drop_eof", &fake, &r, force);
+    eprintln!("REPLAY e11_drop_eof ws_end={}", ws_end());
+    assert_eq!(ws_end(), "eof", "a drop without a close frame must be the stream end, not an error");
     assert_eq!(r.unwrap(), SessionEndReason::WsClosed);
     assert!(!force);
 }
@@ -1195,6 +1355,7 @@ async fn replay_e11_ai_goodbye_then_quiet_hangs_up() {
     let fake = Fake::start(vec![ai_says_bye(vec![])]).await;
     let call = call_until_ai_bye(&fake).await;
     let t0 = tokio::time::Instant::now();
+    fast_clock();
     let (r, force) = call.end().await;
     let took = t0.elapsed();
     report("e11_goodbye_clock", &fake, &r, force);
@@ -1267,6 +1428,7 @@ async fn replay_e12_goodbye_followed_by_a_question_keeps_the_call() {
     s.push(Step::Send(turn_complete()));
     let fake = Fake::start(vec![s]).await;
     let call = call_until_ai_bye(&fake).await;
+    fast_clock();
     tokio::time::sleep(PERSONA_BYE_SILENCE + Duration::from_secs(2)).await;
     assert!(!call.task.is_finished(), "the call goes on");
     let (r, force) = call.hang_up().await;
@@ -1386,12 +1548,11 @@ async fn replay_e02_warm_rekick_send_failure_only_warns() {
 
 // ------------------------------------------------------------ doubts found in review
 
-/// Doubt (9809–9824 with 8547–8553): a goAway would be ignored once a stall
-/// switch is already due (`rotate_due` is set only while it is still empty).
-/// What `main` does first: force-start stalling switches at the first pause,
-/// before that goAway can arrive. Locked as that, not as the ignore branch.
+/// Doubt: force-start stalling switches at the first pause, before a later
+/// goAway is on the wire. This does not reach the "rotate_due already set, so
+/// a shorter goAway is ignored" branch; that one is the test below.
 #[tokio::test]
-async fn replay_q2_go_away_after_a_stall_switch_is_due_is_ignored() {
+async fn replay_q2_stall_switches_at_the_first_pause_before_go_away() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     let fake = Fake::start(vec![
@@ -1406,15 +1567,64 @@ async fn replay_q2_go_away_after_a_stall_switch_is_due_is_ignored() {
     ])
     .await;
     let call = Call::start(Opts { persona: true, stall: Some(stall_cfg(None, true)), ..Opts::default() });
-    // Talking from the first moment: no quiet pause to switch at, so only the
-    // 8 s already scheduled can switch. A goAway of 3 s would be sooner if taken.
+    // The opening leaves a pause before this audio is read, so the switch fires
+    // then. The goAway is still 400ms away.
     call.say(caller_turn(12_000));
     assert!(wait_until(|| fake.connections() == 2).await, "the switch happens");
     let gap = fake.connected_after(1);
+    let sent_at_switch = fake.sent();
     let (r, force) = call.hang_up().await;
     report("q2_go_away", &fake, &r, force);
-    eprintln!("REPLAY q2_go_away switch_after={gap:?}");
-    assert!(gap < Duration::from_secs(2), "switched at the first pause, not after the goAway: {gap:?}");
+    eprintln!("REPLAY q2_first_pause switch_after={gap:?} sent={sent_at_switch}");
+    assert!(gap < Duration::from_millis(400), "switched before the goAway was sent: {gap:?}");
+    assert_eq!(sent_at_switch, 1, "setupComplete only; the goAway at 400ms had not gone out");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Doubt: a stall switch is already due, the line stays busy, and a shorter
+/// goAway arrives. The switch still waits for the original deadline.
+#[tokio::test]
+async fn replay_q2_shorter_go_away_does_not_pull_an_existing_switch_forward() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![
+        vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Await("clientContent", 1),
+            Step::Send(model_audio(200)),
+            Step::Send(turn_complete()),
+            Step::Pause(100),
+            Step::Send(go_away("3s")),
+        ],
+        vec![Step::Await("setup", 1), Step::Send(setup_complete())],
+    ])
+    .await;
+    let call = Call::start(Opts {
+        persona: true,
+        stall: Some(stall_cfg(None, true)),
+        hold_queue: true,
+        ..Opts::default()
+    });
+    // setupComplete, audio, turnComplete, goAway.
+    assert!(wait_until(|| fake.sent() >= 4).await, "the goAway was written");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(fake.connections(), 1, "still busy, so the first pause cannot switch");
+    let t0 = tokio::time::Instant::now();
+    fast_clock();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(fake.connections(), 1, "a 3s goAway must not pull the 8s switch forward");
+    assert!(wait_until(|| fake.connections() == 2).await, "the original deadline still switches");
+    let gap = t0.elapsed();
+    let due = Duration::from_secs(STALL_PROMPT_SWITCH_FORCE_SECS);
+    eprintln!("REPLAY q2_go_away_ignored switch_after={gap:?} due={due:?}");
+    // Setup already used some of the 8s before the clock was paused. Still far
+    // past a 3s goAway's 1s lead, and not past the original deadline.
+    assert!(gap >= Duration::from_secs(6), "switched on the goAway lead, not the 8s deadline: {gap:?}");
+    assert!(gap < due + Duration::from_secs(2), "switched later than the original deadline: {gap:?}");
+    let (r, force) = call.hang_up().await;
+    report("q2_go_away_ignored", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }
@@ -1502,8 +1712,8 @@ fn errand_heard(text: &str) -> Vec<Step> {
     vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1), Step::Send(in_text(text))]
 }
 
-/// E11 (8394): the owner cancels an errand under way. Goodbye, hangup asked,
-/// playout not waited (the break does not call `let_the_phone_finish`).
+/// E11: the owner cancels an errand under way, through the live cancel flag.
+/// Goodbye, hangup asked, and the phone's remaining tail is not waited out.
 #[tokio::test]
 async fn replay_e11_errand_cancelled_by_owner_is_goodbye() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -1513,15 +1723,17 @@ async fn replay_e11_errand_cancelled_by_owner_is_goodbye() {
     let fake = Fake::start(vec![opened()]).await;
     let call = Call::start(errand_opts(&store, "replay-errand"));
     assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    let tail = Duration::from_secs(5);
+    call.play_head.set_speech_tail(tokio::time::Instant::now() + tail);
     let t0 = tokio::time::Instant::now();
-    force_errand_cancel(true);
+    store.test_request_cancel("replay-errand");
     let (r, force) = call.end().await;
     let took = t0.elapsed();
     let _ = std::fs::remove_dir_all(&root);
     report("e11_errand_cancel", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
     assert!(force);
-    assert!(took < Duration::from_secs(2), "no playout wait: {took:?}");
+    assert!(took < tail, "did not wait out the tail: {took:?}");
 }
 
 /// E11 (8401): the carrier's recording, before the AI spoke. IvrHangup, hangup
@@ -1534,11 +1746,16 @@ async fn replay_e11_errand_carrier_recording_is_ivr_hangup() {
     let store = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
     let fake = Fake::start(vec![errand_heard("The number you have dialed is not in service.")]).await;
     let call = Call::start(errand_opts(&store, "replay-errand"));
+    let tail = Duration::from_secs(5);
+    call.play_head.set_speech_tail(tokio::time::Instant::now() + tail);
+    let t0 = tokio::time::Instant::now();
     let (r, force) = call.end().await;
+    let took = t0.elapsed();
     let _ = std::fs::remove_dir_all(&root);
     report("e11_errand_carrier", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::IvrHangup);
     assert!(force);
+    assert!(took < tail, "did not wait out the tail: {took:?}");
 }
 
 /// E11 (8408): voicemail on a redial-until-answered errand, before the AI spoke.
@@ -1663,6 +1880,25 @@ async fn replay_e11_end_call_accepted_hangs_up() {
     assert!(took < Duration::from_secs(20), "ended once the call was accepted: {took:?}");
 }
 
+/// Samples `(speech left, force_hangup)` until the hangup flag comes up, so a
+/// wait can be told from a hangup that ignores the tail.
+fn watch_hangup(force: Arc<AtomicBool>, head: Arc<DownlinkPlayHead>) -> (JoinHandle<()>, Arc<StdMutex<Vec<(Duration, bool)>>>) {
+    let samples = Arc::new(StdMutex::new(Vec::new()));
+    let out = samples.clone();
+    let task = tokio::spawn(async move {
+        for _ in 0..800 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let left = head.speech_left(16_000);
+            let on = force.load(Ordering::Relaxed);
+            out.lock().unwrap().push((left, on));
+            if on {
+                break;
+            }
+        }
+    });
+    (task, samples)
+}
+
 /// E11 (9444, paused clock): the wall-clock cap. The caller has spoken (so the
 /// no-voice end does not win) and the phone still holds audio (so the idle end
 /// does not). MaxDuration, hangup asked, and it waits for that hold.
@@ -1677,14 +1913,28 @@ async fn replay_e11_max_duration_waits_for_playout() {
     fast_clock();
     let hold = Duration::from_millis(800);
     call.play_head.set_speech_tail(tokio::time::Instant::now() + Duration::from_secs(LIVE_MAX_SECS) + hold);
+    let (sampler, samples) = watch_hangup(call.force_hangup.clone(), call.play_head.clone());
     let t0 = tokio::time::Instant::now();
     let (r, force) = call.end_within(Duration::from_secs(LIVE_MAX_SECS) + Duration::from_secs(10)).await;
     let took = t0.elapsed();
+    let _ = sampler.await;
     report("e11_max_duration", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::MaxDuration);
     assert!(force);
     let cap = Duration::from_secs(LIVE_MAX_SECS);
-    assert!(took + Duration::from_secs(2) >= cap + hold && took < cap + HANGUP_PLAYOUT_MAX + Duration::from_secs(2), "{took:?}");
+    // Tighter than the tail: hanging up at the cap, with the wait removed, fails.
+    let slack = Duration::from_millis(200);
+    assert!(took + slack >= cap + hold, "hung up before the tail finished: {took:?}");
+    assert!(took < cap + hold + slack, "waited past the tail: {took:?}");
+    let seen = samples.lock().unwrap().clone();
+    assert!(
+        seen.iter().any(|(left, on)| !*on && *left >= Duration::from_millis(400)),
+        "force stayed false while audio remained: {seen:?}"
+    );
+    assert!(
+        seen.iter().any(|(left, on)| *on && *left < Duration::from_millis(400)),
+        "force only after the tail drained: {seen:?}"
+    );
 }
 
 /// E11 (12710): a realtime-audio send fails. The break only stops that drain;
@@ -1737,6 +1987,7 @@ async fn replay_e12_ai_closing_arms_without_ending() {
     let call = call_until_ai_bye(&fake).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!call.task.is_finished(), "arming the closing does not end the call");
+    fast_clock();
     let (r, force) = call.end().await;
     report("e12_arm", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
@@ -1752,19 +2003,158 @@ async fn replay_e12_caller_takes_back_a_goodbye() {
     let mut s = opened();
     s.push(Step::Await("realtimeInput.activityEnd", 1));
     s.push(Step::Send(in_text("goodbye")));
-    s.push(Step::Pause(400));
+    s.push(Step::Pause(800));
     s.push(Step::Send(in_text("What time do you open tomorrow?")));
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(Opts { persona: true, ..Opts::default() });
     assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
     call.say(caller_turn(600));
     assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await);
+    // The withdrawing words are still 800ms away. Still up here is not proof of
+    // the arm; the caller-goodbye control is. This only shows the call had not
+    // already ended before those words.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!call.task.is_finished(), "still up before the withdrawing words");
+    assert!(wait_until(|| fake.sent() >= 5).await, "the withdrawing words were sent");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    fast_clock();
     tokio::time::sleep(PERSONA_BYE_SILENCE + Duration::from_secs(2)).await;
     assert!(!call.task.is_finished(), "the goodbye was taken back");
     let (r, force) = call.hang_up().await;
     report("e12_withdraw_bye", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
+    let order = fake.kinds(0);
+    assert!(order.starts_with(&kinds(&["setup", "clientContent"])), "opening before the later audio: {order:?}");
+}
+
+/// E12: the caller says goodbye and nothing more. Still up a moment later (the
+/// arm does not break); the quiet clock then ends it. The control for the
+/// take-back above: the same entry, without the later words.
+#[tokio::test]
+async fn replay_e12_caller_goodbye_arms_without_ending() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("goodbye")));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!call.task.is_finished(), "arming the caller's goodbye does not end the call");
+    let t0 = tokio::time::Instant::now();
+    fast_clock();
+    let (r, force) = call.end().await;
+    let took = t0.elapsed();
+    report("e12_caller_bye_arm", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
+    assert!(took + Duration::from_secs(1) >= PERSONA_BYE_SILENCE, "the quiet clock, not the arm, ends it: {took:?}");
+    assert!(fake.kinds(0).starts_with(&kinds(&["setup", "clientContent"])), "{:?}", fake.kinds(0));
+}
+
+/// E12: goodbye is armed, the caller keeps talking with no new transcript, and
+/// the model's next line is not a closing. The closing is dropped and the call
+/// goes on. The armed control is the AI-closing test above.
+#[tokio::test]
+async fn replay_e12_reply_after_the_closing_keeps_the_call() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("I wanted to ask about your opening hours.")));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(out_text("Okay, goodbye!")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Await("realtimeInput.activityEnd", 2));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(out_text("We are open until six.")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    let opening = call.downlink.load(Ordering::Relaxed);
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await);
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > opening).await, "the goodbye plays");
+    call.say(caller_turn(800));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 2).await, "the caller kept talking");
+    assert!(wait_until(|| fake.sent() >= 10).await, "the later reply was sent");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    fast_clock();
+    tokio::time::sleep(PERSONA_BYE_SILENCE + Duration::from_secs(2)).await;
+    assert!(!call.task.is_finished(), "a non-closing reply drops the armed goodbye");
+    let (r, force) = call.hang_up().await;
+    report("e12_reply_keeps", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+    let order = fake.kinds(0);
+    assert!(order.starts_with(&kinds(&["setup", "clientContent"])), "{order:?}");
+}
+
+/// E12: an armed goodbye is cleared when scam-only words start stalling. The
+/// call switches to the stall prompt and does not hang up on the old goodbye.
+#[tokio::test]
+async fn replay_e12_stall_engage_clears_an_armed_goodbye() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("I wanted to ask about your opening hours.")));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(out_text("Okay, goodbye!")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(200));
+    s.push(Step::Send(in_text("Please read me the verification code we just sent you.")));
+    let fake = Fake::start(vec![s, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let mut stall = stall_cfg(None, false);
+    stall.play_along = true;
+    let call = Call::start(Opts { persona: true, stall: Some(stall), ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "setup") == 1).await, "stalling switched");
+    fast_clock();
+    tokio::time::sleep(PERSONA_BYE_SILENCE + Duration::from_secs(2)).await;
+    assert!(!call.task.is_finished(), "the armed goodbye was cleared");
+    let second = fake.of(1, "setup").remove(0);
+    let (r, force) = call.hang_up().await;
+    report("e12_stall_clears_bye", &fake, &r, force);
+    assert!(second.pointer("/setup/tools").is_none(), "{second}");
+    assert!(sent_prompt(&second).contains("REPLAY-STALL"), "{}", sent_prompt(&second));
+    assert!(fake.kinds(0).starts_with(&kinds(&["setup", "clientContent"])), "{:?}", fake.kinds(0));
+    assert_eq!(fake.kinds(1).first().map(String::as_str), Some("setup"));
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E12: not a persona call. A complete relay recap arms a goodbye and does not
+/// break; the play clock is what ends it.
+#[tokio::test]
+async fn replay_e12_relay_recap_arms_without_ending() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Please tell them I called.")));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(out_text("好的，會幫您轉達。")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts::default());
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    let opening = call.downlink.load(Ordering::Relaxed);
+    call.say(caller_turn(600));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > opening).await, "the recap plays");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!call.task.is_finished(), "arming the recap does not end the call");
+    fast_clock();
+    let (r, force) = call.end_within(Duration::from_secs(5)).await;
+    report("e12_relay_arm", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
+    assert!(fake.kinds(0).starts_with(&kinds(&["setup", "clientContent"])), "{:?}", fake.kinds(0));
 }
 
 // ------------------------------------------------------------ E10 the rest
@@ -1774,7 +2164,7 @@ async fn replay_e12_caller_takes_back_a_goodbye() {
 async fn replay_e10_propose_appointment_kept_is_silent() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
-    let start = "2026-12-15T10:00:00";
+    let start = local_stamp(2);
     let mut s = opened();
     s.push(Step::Await("realtimeInput.activityEnd", 1));
     // The call has to land while that reply's audio is still this turn: a
@@ -1799,13 +2189,25 @@ async fn replay_e10_propose_appointment_kept_is_silent() {
     let answers = fake.of(0, "toolResponse");
     let (r, force) = call.hang_up().await;
     report("e10_propose_silent", &fake, &r, force);
-    let first = &answers[0]["toolResponse"]["functionResponses"][0];
-    let second = &answers[1]["toolResponse"]["functionResponses"][0];
+    let first_list = answers[0].pointer("/toolResponse/functionResponses").and_then(Value::as_array).expect("functionResponses");
+    let second_list = answers[1].pointer("/toolResponse/functionResponses").and_then(Value::as_array).expect("functionResponses");
+    assert_eq!(first_list.len(), 1);
+    assert_eq!(second_list.len(), 1);
+    let first = &first_list[0];
+    let second = &second_list[0];
     eprintln!("REPLAY e10_propose_silent first={first} second={second}");
+    assert_eq!(first["id"], "p1", "{first}");
+    assert_eq!(first["name"], crate::appointments::PROPOSE, "{first}");
     assert_eq!(first["response"]["error"], "confirm_first", "{first}");
     assert_eq!(first["scheduling"], "WHEN_IDLE");
+    assert_eq!(second["id"], "p2", "{second}");
+    assert_eq!(second["name"], crate::appointments::PROPOSE, "{second}");
     assert_eq!(second["response"]["status"], "pending_owner_confirmation", "{second}");
     assert_eq!(second["scheduling"], "SILENT", "{second}");
+    let order = fake.kinds(0);
+    let p1 = order.iter().position(|k| k == "toolResponse").expect("first answer");
+    let p2 = order.iter().rposition(|k| k == "toolResponse").expect("second answer");
+    assert!(p1 < p2, "confirm_first before the kept proposal: {order:?}");
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }
@@ -1844,10 +2246,15 @@ async fn replay_e10_ask_owner_reaches_the_owner() {
     let _ = std::fs::remove_dir_all(&root);
     report("e10_ask_sent", &fake, &r, force);
     eprintln!("REPLAY e10_ask_sent hook={asked:?} resp={resp}");
-    let f = &resp["toolResponse"]["functionResponses"][0];
+    let list = resp.pointer("/toolResponse/functionResponses").and_then(Value::as_array).expect("functionResponses");
+    assert_eq!(list.len(), 1);
+    let f = &list[0];
+    assert_eq!(f["id"], "q1", "{f}");
+    assert_eq!(f["name"], crate::errands::ASK_OWNER, "{f}");
     assert!(asked.contains("7 pm"), "{asked}");
     assert_eq!(f["response"]["sent"], true, "{f}");
     assert!(f.get("scheduling").is_none(), "{f}");
+    assert_eq!(fake.kinds(0), kinds(&["setup", "clientContent", "toolResponse"]));
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }
