@@ -268,15 +268,14 @@ Telegram、Discord、Slack、Matrix 的管道可以勾選**允許在這個聊天
 
 Windows 第一次會跳出「允許存取」的視窗，請選「私人網路」。按錯了，到「Windows 安全性」→「防火牆與網路保護」→「允許應用程式通過防火牆」，把 Bageo（`agent.exe`）勾上「私人」。其他裝置還是打不開時，見[疑難排解](TROUBLESHOOTING.md)。
 
-要把控制台對整個區網開放（例如手機也改連 `AGENT_PORT`），啟動前設定：
+一般從別台裝置開控制台，不用設 `AGENT_HOST`。只有要讓 Bageo 明確在所有網路介面上等連線時（Docker，或沒有螢幕的主機）才在啟動前設定：
 
 ```ini
 AGENT_HOST=0.0.0.0
 CALLS_UI_TOKEN=choose-a-long-random-string
-DEVICE_TOKEN=another-long-random-string
 ```
 
-設了 `AGENT_HOST`（包括 Docker）時，同樣要先設好控制台密碼；沒有螢幕的主機請用 `CALLS_UI_TOKEN` 設。`AGENT_HOST` 也可以填這台電腦的區網位址（例如 `192.168.1.20`），這時兩組密碼都要設好。
+設了 `AGENT_HOST`（包括 Docker）時，同樣要先設好控制台密碼；沒有螢幕的主機請用 `CALLS_UI_TOKEN` 設。`AGENT_HOST` 也可以填這台電腦的區網位址（例如 `192.168.1.20`）。這樣設之後，手機不再走另外的配對埠，改連控制台的埠；不插 USB 的手機用配對碼連，或另外設 `DEVICE_TOKEN`。
 
 這條連線是不加密的 HTTP，在信任的家用網路裡沒問題，不適合開放的網際網路。要從外面連進來，請用 VPN，或有 HTTPS 的反向代理，不要直接做連接埠轉發。用反向代理時，先設好控制台密碼，再把外部網址填進「通知」的「通知裡的網址」。
 
