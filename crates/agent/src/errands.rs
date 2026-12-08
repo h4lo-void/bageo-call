@@ -1592,6 +1592,10 @@ struct Words {
     number_busy: &'static str,
     /// AI answering is off or has no Gemini key: nothing dialed.
     no_ai: &'static str,
+    /// Which SIM to dial with is not known.
+    sim_unknown: &'static str,
+    /// No SIM can call that number's country.
+    no_sim_for_country: &'static str,
     dialing: &'static str,
     picked_up: &'static str,
     /// `{}` = the question.
@@ -1603,10 +1607,10 @@ struct Words {
 }
 
 /// [`Words`] from its parts: the title, the outcomes, the six labels, the
-/// eleven reasons and the seven live lines.
-fn words_of(title: &'static str, outcomes: [&'static str; 7], labels: [&'static str; 6], reasons: [&'static str; 11], live: [&'static str; 7]) -> Words {
+/// thirteen reasons and the seven live lines.
+fn words_of(title: &'static str, outcomes: [&'static str; 7], labels: [&'static str; 6], reasons: [&'static str; 13], live: [&'static str; 7]) -> Words {
     let [details, next, decide, when, unconfirmed, not_confirmed] = labels;
-    let [no_phone, send_failed, failed, phone_busy, restarted, keypad, carrier, no_result, wrong_sim, number_busy, no_ai] = reasons;
+    let [no_phone, send_failed, failed, phone_busy, restarted, keypad, carrier, no_result, wrong_sim, number_busy, no_ai, sim_unknown, no_sim_for_country] = reasons;
     let [dialing, picked_up, asking, ended, queued, same_number, cancelled] = live;
     Words {
         title,
@@ -1628,6 +1632,8 @@ fn words_of(title: &'static str, outcomes: [&'static str; 7], labels: [&'static 
         wrong_sim,
         number_busy,
         no_ai,
+        sim_unknown,
+        no_sim_for_country,
         dialing,
         picked_up,
         asking,
@@ -1644,63 +1650,63 @@ fn words(lang: Lang) -> Words {
             "AI 代打",
             ["辦好了", "辦好一部分", "沒辦成", "要你決定", "對方沒接", "進了語音信箱，已留言", "沒打通"],
             ["細節", "接下來", "要你決定", "約定時間", "AI 在你沒回答的問題上先做了決定（{}），請確認；不行要打回去改", "未經對方確認"],
-            ["沒有可以撥號的手機連線", "撥號指令送不到手機", "電話撥不出去", "手機一直在通話中，排隊超過 10 分鐘沒撥出去", "agent 重新啟動，這通沒打完", "需要按鍵的語音選單", "電信語音：{}", "結果沒有自動整理出來，請看逐字稿", "手機用了別張 SIM 卡撥出（可能換過卡），已立刻掛斷；先打給這支手機一通讓系統重新認卡再試", "打給同一個號碼的前一通電話太久沒結束，排隊超過 25 分鐘沒撥出去", "沒有撥出：「由 AI 接聽來電」沒開，或沒有 Gemini API 金鑰；先到設定補上再試"],
+            ["沒有可以撥號的手機連線", "撥號指令送不到手機", "電話撥不出去", "手機一直在通話中，排隊超過 10 分鐘沒撥出去", "agent 重新啟動，這通沒打完", "需要按鍵的語音選單", "電信語音：{}", "結果沒有自動整理出來，請看逐字稿", "手機用了別張 SIM 卡撥出（可能換過卡），已立刻掛斷；先打給這支手機一通讓系統重新認卡再試", "打給同一個號碼的前一通電話太久沒結束，排隊超過 25 分鐘沒撥出去", "沒有撥出：「由 AI 接聽來電」沒開，或沒有 Gemini API 金鑰；先到設定補上再試", "不知道該用哪張 SIM 撥", "沒有能打這個國家的 SIM"],
             ["撥號中", "對方接起", "AI 在問你：{}", "通話結束", "等手機空出來再撥", "等打給同一個號碼的前一通電話結束再撥", "已取消"],
         ),
         Lang::ZhCn => words_of(
             "AI 代打",
             ["办好了", "办好一部分", "没办成", "要你决定", "对方没接", "进了语音信箱，已留言", "没打通"],
             ["细节", "接下来", "要你决定", "约定时间", "AI 在你没回答的问题上先做了决定（{}），请确认；不行要打回去改", "未经对方确认"],
-            ["没有可以拨号的手机连线", "拨号指令送不到手机", "电话拨不出去", "手机一直在通话中，排队超过 10 分钟没拨出去", "agent 重新启动，这通没打完", "需要按键的语音菜单", "电信语音：{}", "结果没有自动整理出来，请看逐字稿", "手机用了别的 SIM 卡拨出（可能换过卡），已立刻挂断；先打给这部手机一通让系统重新识别卡再试", "拨给同一个号码的前一通电话太久没结束，排队超过 25 分钟没拨出去", "没有拨出：“由 AI 接听来电”没开，或没有 Gemini API 密钥；先到设置补上再试"],
+            ["没有可以拨号的手机连线", "拨号指令送不到手机", "电话拨不出去", "手机一直在通话中，排队超过 10 分钟没拨出去", "agent 重新启动，这通没打完", "需要按键的语音菜单", "电信语音：{}", "结果没有自动整理出来，请看逐字稿", "手机用了别的 SIM 卡拨出（可能换过卡），已立刻挂断；先打给这部手机一通让系统重新识别卡再试", "拨给同一个号码的前一通电话太久没结束，排队超过 25 分钟没拨出去", "没有拨出：“由 AI 接听来电”没开，或没有 Gemini API 密钥；先到设置补上再试", "不知道该用哪张 SIM 拨", "没有能打这个国家的 SIM"],
             ["拨号中", "对方接起", "AI 在问你：{}", "通话结束", "等手机空出来再拨", "等拨给同一个号码的前一通电话结束再拨", "已取消"],
         ),
         Lang::En | Lang::Ext(_) => words_of(
             "AI errand call",
             ["Done", "Partly done", "Not done", "Your decision", "No answer", "Voicemail: message left", "Didn't get through"],
             ["Details", "Next", "Your decision", "Agreed time", "The AI settled something you didn't answer ({}); check it, and call back to change it if it doesn't suit", "Not confirmed by the other side"],
-            ["No phone connected that can dial", "The dial request didn't reach the phone", "The call couldn't be placed", "The phone stayed busy; waited over 10 minutes without dialing", "The agent restarted; this call didn't finish", "A voice menu that needs key presses", "Carrier message: {}", "No result was written; see the transcript", "The phone dialed from another SIM (maybe it was swapped); the call was hung up at once. Call that phone once so its SIMs are learned again, then try again", "The earlier call to this number went on too long; waited over 25 minutes without dialing", "Not dialed: “AI answers calls” is off or there is no Gemini API key; set it in Settings and try again"],
+            ["No phone connected that can dial", "The dial request didn't reach the phone", "The call couldn't be placed", "The phone stayed busy; waited over 10 minutes without dialing", "The agent restarted; this call didn't finish", "A voice menu that needs key presses", "Carrier message: {}", "No result was written; see the transcript", "The phone dialed from another SIM (maybe it was swapped); the call was hung up at once. Call that phone once so its SIMs are learned again, then try again", "The earlier call to this number went on too long; waited over 25 minutes without dialing", "Not dialed: “AI answers calls” is off or there is no Gemini API key; set it in Settings and try again", "Don't know which SIM to dial with", "No SIM that can call this country"],
             ["Dialing", "They picked up", "The AI is asking you: {}", "Call ended", "Waiting for the phone to be free", "Waiting for the earlier call to this number to end", "Cancelled"],
         ),
         Lang::Ja => words_of(
             "AI 代理電話",
             ["完了", "一部完了", "できませんでした", "ご判断ください", "応答なし", "留守電にメッセージを残しました", "つながりませんでした"],
             ["詳細", "次にすること", "ご判断ください", "約束の日時", "あなたが答えていない件（{}）を AI が先に決めました。確認して、だめなら電話して変更してください", "相手の確認なし"],
-            ["発信できるスマホが接続されていません", "発信の指示がスマホに届きませんでした", "発信できませんでした", "スマホが通話中のまま、10 分以上待っても発信できませんでした", "エージェントが再起動したため、この通話は完了していません", "ボタン操作が必要な音声ガイダンス", "通信会社のアナウンス：{}", "結果を自動でまとめられませんでした。文字起こしをご覧ください", "スマホが別の SIM で発信したため（SIM を入れ替えた可能性）、すぐに切りました。このスマホに一度電話をかけて SIM を覚え直させてから、もう一度お試しください", "同じ番号への前の通話が長引き、25 分以上待っても発信できませんでした", "発信していません：「AI が電話に出る」がオフか、Gemini API キーがありません。設定で直してからお試しください"],
+            ["発信できるスマホが接続されていません", "発信の指示がスマホに届きませんでした", "発信できませんでした", "スマホが通話中のまま、10 分以上待っても発信できませんでした", "エージェントが再起動したため、この通話は完了していません", "ボタン操作が必要な音声ガイダンス", "通信会社のアナウンス：{}", "結果を自動でまとめられませんでした。文字起こしをご覧ください", "スマホが別の SIM で発信したため（SIM を入れ替えた可能性）、すぐに切りました。このスマホに一度電話をかけて SIM を覚え直させてから、もう一度お試しください", "同じ番号への前の通話が長引き、25 分以上待っても発信できませんでした", "発信していません：「AI が電話に出る」がオフか、Gemini API キーがありません。設定で直してからお試しください", "どの SIM でかけるかわかりません", "この国にかけられる SIM がありません"],
             ["発信中", "相手が出ました", "AI からの質問：{}", "通話終了", "スマホが空くのを待っています", "同じ番号への前の通話が終わるのを待っています", "キャンセルしました"],
         ),
         Lang::Ko => words_of(
             "AI 대리 전화",
             ["완료", "일부 완료", "처리 못 함", "결정이 필요해요", "받지 않음", "음성사서함에 메시지 남김", "연결 안 됨"],
             ["세부 내용", "다음 할 일", "결정이 필요해요", "약속 시간", "답하지 않은 질문({})을 AI가 먼저 정했습니다. 확인하고, 안 되면 다시 전화해서 바꾸세요", "상대방 확인 안 됨"],
-            ["전화를 걸 수 있는 휴대폰이 연결되어 있지 않습니다", "발신 요청이 휴대폰에 전달되지 않았습니다", "전화를 걸 수 없었습니다", "휴대폰이 계속 통화 중이라 10분 넘게 기다렸지만 걸지 못했습니다", "에이전트가 다시 시작되어 이 통화를 마치지 못했습니다", "버튼을 눌러야 하는 음성 안내", "통신사 안내: {}", "결과를 자동으로 정리하지 못했습니다. 녹취록을 확인하세요", "휴대폰이 다른 SIM으로 발신해서(SIM을 바꿨을 수 있음) 바로 끊었습니다. 이 휴대폰으로 한 번 전화해 SIM을 다시 알게 한 뒤 다시 시도하세요", "같은 번호로 건 앞 통화가 너무 길어져 25분 넘게 기다렸지만 걸지 못했습니다", "전화를 걸지 않았습니다: “AI가 전화 받기”가 꺼져 있거나 Gemini API 키가 없습니다. 설정에서 고친 뒤 다시 시도하세요"],
+            ["전화를 걸 수 있는 휴대폰이 연결되어 있지 않습니다", "발신 요청이 휴대폰에 전달되지 않았습니다", "전화를 걸 수 없었습니다", "휴대폰이 계속 통화 중이라 10분 넘게 기다렸지만 걸지 못했습니다", "에이전트가 다시 시작되어 이 통화를 마치지 못했습니다", "버튼을 눌러야 하는 음성 안내", "통신사 안내: {}", "결과를 자동으로 정리하지 못했습니다. 녹취록을 확인하세요", "휴대폰이 다른 SIM으로 발신해서(SIM을 바꿨을 수 있음) 바로 끊었습니다. 이 휴대폰으로 한 번 전화해 SIM을 다시 알게 한 뒤 다시 시도하세요", "같은 번호로 건 앞 통화가 너무 길어져 25분 넘게 기다렸지만 걸지 못했습니다", "전화를 걸지 않았습니다: “AI가 전화 받기”가 꺼져 있거나 Gemini API 키가 없습니다. 설정에서 고친 뒤 다시 시도하세요", "어느 SIM으로 걸지 모릅니다", "이 나라에 걸 수 있는 SIM이 없습니다"],
             ["거는 중", "상대방이 받음", "AI의 질문: {}", "통화 종료", "휴대폰이 비기를 기다리는 중", "같은 번호로 건 앞 통화가 끝나기를 기다리는 중", "취소됨"],
         ),
         Lang::Es => words_of(
             "Llamada de la IA por ti",
             ["Hecho", "Hecho en parte", "No se pudo", "Decides tú", "No contestaron", "Buzón de voz: mensaje dejado", "No se pudo comunicar"],
             ["Detalles", "Siguiente paso", "Decides tú", "Hora acordada", "La IA decidió algo que no respondiste ({}); revísalo y, si no te va, llama para cambiarlo", "Sin confirmar por la otra parte"],
-            ["No hay ningún teléfono conectado que pueda llamar", "La orden de llamar no llegó al teléfono", "No se pudo hacer la llamada", "El teléfono siguió ocupado; más de 10 minutos esperando sin llamar", "El agente se reinició; esta llamada no terminó", "Un menú de voz que pide pulsar teclas", "Mensaje de la operadora: {}", "No se escribió el resultado; mira la transcripción", "El teléfono llamó desde otra SIM (quizá se cambió) y se colgó enseguida; llama una vez a ese teléfono para que vuelva a conocer sus SIM y vuelve a intentarlo", "La llamada anterior a este número se alargó; más de 25 minutos esperando sin llamar", "No se llamó: «La IA contesta las llamadas» está desactivada o falta la clave de API de Gemini; corrígelo en Ajustes y vuelve a intentarlo"],
+            ["No hay ningún teléfono conectado que pueda llamar", "La orden de llamar no llegó al teléfono", "No se pudo hacer la llamada", "El teléfono siguió ocupado; más de 10 minutos esperando sin llamar", "El agente se reinició; esta llamada no terminó", "Un menú de voz que pide pulsar teclas", "Mensaje de la operadora: {}", "No se escribió el resultado; mira la transcripción", "El teléfono llamó desde otra SIM (quizá se cambió) y se colgó enseguida; llama una vez a ese teléfono para que vuelva a conocer sus SIM y vuelve a intentarlo", "La llamada anterior a este número se alargó; más de 25 minutos esperando sin llamar", "No se llamó: «La IA contesta las llamadas» está desactivada o falta la clave de API de Gemini; corrígelo en Ajustes y vuelve a intentarlo", "No se sabe con qué SIM llamar", "No hay ninguna SIM que pueda llamar a este país"],
             ["Llamando", "Contestaron", "La IA te pregunta: {}", "Llamada terminada", "Esperando a que el teléfono quede libre", "Esperando a que termine la llamada anterior a este número", "Cancelada"],
         ),
         Lang::Fr => words_of(
             "Appel de l'IA pour toi",
             ["Fait", "Fait en partie", "Pas fait", "À toi de décider", "Pas de réponse", "Messagerie : message laissé", "Appel non abouti"],
             ["Détails", "Prochaine étape", "À toi de décider", "Heure convenue", "L'IA a tranché une question à laquelle tu n'as pas répondu ({}) ; vérifie et rappelle pour changer si ça ne va pas", "Non confirmé par l'interlocuteur"],
-            ["Aucun téléphone connecté ne peut appeler", "La demande d'appel n'est pas arrivée au téléphone", "L'appel n'a pas pu être passé", "Le téléphone est resté occupé ; plus de 10 minutes d'attente sans appel", "L'agent a redémarré ; cet appel n'est pas allé au bout", "Un menu vocal qui demande d'appuyer sur des touches", "Message de l'opérateur : {}", "Le résultat n'a pas été rédigé ; vois la transcription", "Le téléphone a appelé avec une autre SIM (peut-être changée) ; l'appel a été coupé aussitôt. Appelle ce téléphone une fois pour qu'il réapprenne ses SIM, puis réessaie", "L'appel précédent vers ce numéro a trop duré ; plus de 25 minutes d'attente sans appel", "Pas d'appel : « L'IA répond aux appels » est désactivé ou il manque la clé API Gemini ; corrige-le dans les Réglages et réessaie"],
+            ["Aucun téléphone connecté ne peut appeler", "La demande d'appel n'est pas arrivée au téléphone", "L'appel n'a pas pu être passé", "Le téléphone est resté occupé ; plus de 10 minutes d'attente sans appel", "L'agent a redémarré ; cet appel n'est pas allé au bout", "Un menu vocal qui demande d'appuyer sur des touches", "Message de l'opérateur : {}", "Le résultat n'a pas été rédigé ; vois la transcription", "Le téléphone a appelé avec une autre SIM (peut-être changée) ; l'appel a été coupé aussitôt. Appelle ce téléphone une fois pour qu'il réapprenne ses SIM, puis réessaie", "L'appel précédent vers ce numéro a trop duré ; plus de 25 minutes d'attente sans appel", "Pas d'appel : « L'IA répond aux appels » est désactivé ou il manque la clé API Gemini ; corrige-le dans les Réglages et réessaie", "On ne sait pas quelle SIM utiliser pour appeler", "Aucune SIM ne peut appeler ce pays"],
             ["Appel en cours", "Ils ont décroché", "L'IA te demande : {}", "Appel terminé", "En attente que le téléphone se libère", "En attente de la fin de l'appel précédent vers ce numéro", "Annulé"],
         ),
         Lang::De => words_of(
             "KI-Anruf für dich",
             ["Erledigt", "Teilweise erledigt", "Nicht erledigt", "Du entscheidest", "Niemand ging ran", "Mailbox: Nachricht hinterlassen", "Kam nicht durch"],
             ["Details", "Nächster Schritt", "Du entscheidest", "Vereinbarte Zeit", "Die KI hat etwas entschieden, worauf du nicht geantwortet hast ({}); prüf es und ruf zurück, um es zu ändern, falls es nicht passt", "Nicht vom Gegenüber bestätigt"],
-            ["Kein verbundenes Telefon kann anrufen", "Der Wählauftrag kam nicht beim Telefon an", "Der Anruf konnte nicht aufgebaut werden", "Das Telefon war ständig besetzt; über 10 Minuten gewartet, ohne zu wählen", "Der Agent wurde neu gestartet; dieser Anruf wurde nicht beendet", "Ein Sprachmenü, das Tastendruck verlangt", "Ansage des Netzbetreibers: {}", "Kein Ergebnis erstellt; siehe Transkript", "Das Telefon hat mit einer anderen SIM gewählt (vielleicht getauscht); der Anruf wurde sofort beendet. Ruf das Telefon einmal an, damit seine SIMs neu gelernt werden, und versuch es dann noch einmal", "Der vorige Anruf an diese Nummer dauerte zu lange; über 25 Minuten gewartet, ohne zu wählen", "Nicht gewählt: „KI nimmt Anrufe an“ ist aus oder der Gemini-API-Schlüssel fehlt; richte es in den Einstellungen ein und versuch es erneut"],
+            ["Kein verbundenes Telefon kann anrufen", "Der Wählauftrag kam nicht beim Telefon an", "Der Anruf konnte nicht aufgebaut werden", "Das Telefon war ständig besetzt; über 10 Minuten gewartet, ohne zu wählen", "Der Agent wurde neu gestartet; dieser Anruf wurde nicht beendet", "Ein Sprachmenü, das Tastendruck verlangt", "Ansage des Netzbetreibers: {}", "Kein Ergebnis erstellt; siehe Transkript", "Das Telefon hat mit einer anderen SIM gewählt (vielleicht getauscht); der Anruf wurde sofort beendet. Ruf das Telefon einmal an, damit seine SIMs neu gelernt werden, und versuch es dann noch einmal", "Der vorige Anruf an diese Nummer dauerte zu lange; über 25 Minuten gewartet, ohne zu wählen", "Nicht gewählt: „KI nimmt Anrufe an“ ist aus oder der Gemini-API-Schlüssel fehlt; richte es in den Einstellungen ein und versuch es erneut", "Unklar, mit welcher SIM gewählt werden soll", "Keine SIM kann dieses Land anrufen"],
             ["Wählt", "Abgenommen", "Die KI fragt dich: {}", "Anruf beendet", "Wartet, bis das Telefon frei ist", "Wartet auf das Ende des vorigen Anrufs an diese Nummer", "Abgebrochen"],
         ),
         Lang::Pt => words_of(
             "Ligação da IA por você",
             ["Feito", "Feito em parte", "Não deu certo", "Você decide", "Ninguém atendeu", "Caixa postal: recado deixado", "Não completou"],
             ["Detalhes", "Próximo passo", "Você decide", "Horário combinado", "A IA decidiu algo que você não respondeu ({}); confira e, se não servir, ligue de volta para mudar", "Não confirmado pela outra parte"],
-            ["Nenhum celular conectado pode ligar", "O pedido de ligação não chegou ao celular", "Não foi possível fazer a ligação", "O celular ficou ocupado; mais de 10 minutos esperando sem ligar", "O agente reiniciou; esta ligação não terminou", "Um menu de voz que pede para apertar teclas", "Mensagem da operadora: {}", "O resultado não foi escrito; veja a transcrição", "O celular ligou de outro chip (talvez trocado); a ligação foi encerrada na hora. Ligue uma vez para esse celular para ele reconhecer os chips de novo e tente outra vez", "A ligação anterior para este número demorou demais; mais de 25 minutos esperando sem ligar", "Não ligou: “A IA atende as chamadas” está desligado ou falta a chave de API do Gemini; ajuste em Configurações e tente de novo"],
+            ["Nenhum celular conectado pode ligar", "O pedido de ligação não chegou ao celular", "Não foi possível fazer a ligação", "O celular ficou ocupado; mais de 10 minutos esperando sem ligar", "O agente reiniciou; esta ligação não terminou", "Um menu de voz que pede para apertar teclas", "Mensagem da operadora: {}", "O resultado não foi escrito; veja a transcrição", "O celular ligou de outro chip (talvez trocado); a ligação foi encerrada na hora. Ligue uma vez para esse celular para ele reconhecer os chips de novo e tente outra vez", "A ligação anterior para este número demorou demais; mais de 25 minutos esperando sem ligar", "Não ligou: “A IA atende as chamadas” está desligado ou falta a chave de API do Gemini; ajuste em Configurações e tente de novo", "Não se sabe qual chip usar para ligar", "Nenhum chip pode ligar para este país"],
             ["Ligando", "Atenderam", "A IA pergunta: {}", "Ligação encerrada", "Esperando o celular ficar livre", "Esperando terminar a ligação anterior para este número", "Cancelada"],
         ),
     }
@@ -1786,6 +1792,8 @@ fn code_reason(w: &Words, code: &str) -> &'static str {
         "wrong_sim" => w.wrong_sim,
         "number_busy" => w.number_busy,
         "no_ai" => w.no_ai,
+        "sim_unknown" => w.sim_unknown,
+        "no_sim_for_country" => w.no_sim_for_country,
         "missed" => plan::words(locale::notify_lang()).missed,
         _ => w.failed,
     }
@@ -5366,7 +5374,7 @@ async fn redial_due(env: &Env<'_>, home: &str) -> Vec<String> {
             continue;
         }
         if e.grab_over(now) {
-            let why = if matches!(e.call_code.as_str(), "phone_busy" | "no_phone" | "sim_unknown") { code_reason(&w, &e.call_code) } else { w.outcomes[4] };
+            let why = if matches!(e.call_code.as_str(), "phone_busy" | "no_phone" | "sim_unknown" | "no_sim_for_country") { code_reason(&w, &e.call_code) } else { w.outcomes[4] };
             warn!(errand = e.id.as_str(), code = e.call_code.as_str(), "errand: its window is over");
             let result = Outcome { outcome: "no_answer".into(), summary: why.into(), ..Default::default() };
             if let Some(result) = last_try(env.store, &e.id, result, "no_answer", true).await {
@@ -10318,6 +10326,66 @@ mod tests {
         assert_eq!(over.status, NO_ANSWER);
         assert!(over.result.unwrap().details.contains(code_reason(&words(locale::notify_lang()), "phone_busy")));
         assert_eq!(notices(&e.id), 1);
+    }
+
+    /// Giving up names the SIM problem in the notice, not the generic failure:
+    /// an unknown SIM, and no SIM that can call that country, each in its own words.
+    #[tokio::test]
+    async fn giveup_reason_explains_sim() {
+        let phrases = |lang: Lang| match lang {
+            Lang::ZhTw => ("不知道該用哪張 SIM 撥", "沒有能打這個國家的 SIM"),
+            Lang::ZhCn => ("不知道该用哪张 SIM 拨", "没有能打这个国家的 SIM"),
+            Lang::En | Lang::Ext(_) => ("Don't know which SIM to dial with", "No SIM that can call this country"),
+            Lang::Ja => ("どの SIM でかけるかわかりません", "この国にかけられる SIM がありません"),
+            Lang::Ko => ("어느 SIM으로 걸지 모릅니다", "이 나라에 걸 수 있는 SIM이 없습니다"),
+            Lang::Es => ("No se sabe con qué SIM llamar", "No hay ninguna SIM que pueda llamar a este país"),
+            Lang::Fr => ("On ne sait pas quelle SIM utiliser pour appeler", "Aucune SIM ne peut appeler ce pays"),
+            Lang::De => ("Unklar, mit welcher SIM gewählt werden soll", "Keine SIM kann dieses Land anrufen"),
+            Lang::Pt => ("Não se sabe qual chip usar para ligar", "Nenhum chip pode ligar para este país"),
+        };
+        let lang = locale::notify_lang();
+        let (unknown, country) = phrases(lang);
+        let ago = |s: i64| stamp_of(chrono::Utc::now() - chrono::Duration::seconds(s));
+        let mut got = Vec::new();
+        let mut want = Vec::new();
+        for (code, own) in [("sim_unknown", unknown), ("no_sim_for_country", country)] {
+            let rig = Rig::new();
+            let id = format!("e-giveup-{code}");
+            rig.store.insert(Errand {
+                id: id.clone(),
+                number: "0223456789".into(),
+                task: "訂位".into(),
+                status: QUEUED.into(),
+                call_code: code.into(),
+                attempts: 2,
+                redial: true,
+                grab_min: 5,
+                redial_at: ago(1),
+                grab_since: ago(5 * 60 + 1),
+                phone_asked: "pixel-giveup".into(),
+                ..Default::default()
+            });
+            assert!(redial_due(&rig.env(vec![]), "tw").await.is_empty(), "{code}");
+            let over = rig.store.get(&id).expect(code);
+            assert_eq!(over.status, NO_ANSWER, "{code}");
+            let details = over.result.as_ref().map(|r| r.details.clone()).unwrap_or_default();
+            let body = notice_body(lang, &over, &rig.eff);
+            assert_eq!(notices(&id), 1, "{code}");
+            got.push(format!("{code}={details}|notice={}", body.contains(own) && !body.contains(words(lang).failed)));
+            want.push(format!("{code}={own}|notice=true"));
+        }
+        assert_eq!(got, want);
+        for lang in locale::ALL {
+            let w = words(lang);
+            let (unknown, country) = phrases(lang);
+            assert_eq!(code_reason(&w, "sim_unknown"), unknown, "{lang:?}");
+            assert_eq!(code_reason(&w, "no_sim_for_country"), country, "{lang:?}");
+            assert_ne!(unknown, w.failed, "{lang:?}");
+            assert_ne!(country, w.failed, "{lang:?}");
+            assert_ne!(unknown, country, "{lang:?}");
+            assert_ne!(unknown, w.outcomes[4], "{lang:?}");
+            assert_ne!(country, w.outcomes[4], "{lang:?}");
+        }
     }
 
     /// Several scheduled at the same moment all go out from one look of the
