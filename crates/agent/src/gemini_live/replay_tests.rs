@@ -1928,9 +1928,11 @@ async fn replay_e11_end_call_accepted_hangs_up() {
     assert!(took < Duration::from_secs(20), "ended once the call was accepted: {took:?}");
 }
 
+type HangupSamples = Arc<StdMutex<Vec<(Duration, bool)>>>;
+
 /// Samples `(speech left, force_hangup)` until the hangup flag comes up, so a
 /// wait can be told from a hangup that ignores the tail.
-fn watch_hangup(force: Arc<AtomicBool>, head: Arc<DownlinkPlayHead>) -> (JoinHandle<()>, Arc<StdMutex<Vec<(Duration, bool)>>>) {
+fn watch_hangup(force: Arc<AtomicBool>, head: Arc<DownlinkPlayHead>) -> (JoinHandle<()>, HangupSamples) {
     let samples = Arc::new(StdMutex::new(Vec::new()));
     let out = samples.clone();
     let task = tokio::spawn(async move {
