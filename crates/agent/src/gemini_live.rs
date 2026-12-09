@@ -16367,6 +16367,7 @@ mod tests {
             Some(crate::lang_lock::Spoken::Lang(Lang::Ja)),
             None,
             note_pack_lang(Outbound::Errand, Lang::Ja),
+            false,
         ));
         let en_note = crate::prompts::call_language_note_in(Lang::En, Lang::Ja, None, false);
         assert!(outbound_note.contains(en_note.trim()), "{outbound_note}");
