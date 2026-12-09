@@ -2995,6 +2995,50 @@ fn opened_then_ask(id: &str, question: &str) -> Vec<Step> {
     s
 }
 
+/// The websocket keeps processing turns while general notification delivery
+/// is pending. Only a successful send unblocks the tool with `sent`.
+#[tokio::test]
+async fn replay_errand_notification_ack_then_console_answer() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("replay-notify", false);
+    let (sends, mut sent) = mpsc::unbounded_channel();
+    store.set_question_notifier(Arc::new(move |_, delivery| {
+        let (allow, permit) = tokio::sync::oneshot::channel();
+        sends.send(allow).unwrap();
+        Box::pin(async move {
+            permit.await.unwrap();
+            delivery.send(()).unwrap();
+        })
+    }));
+    let mut script = opened();
+    script.push(Step::Send(ask_owner("ask-1", "¿Prefieres dentro o fuera?")));
+    script.push(Step::Send(in_text("Tenemos sitio fuera. La terraza está abierta toda la noche y ahora mismo tenemos mesas libres.")));
+    script.push(Step::Await("toolResponse", 1));
+    let fake = Fake::start(vec![script]).await;
+    let call = Call::start(errand_opts(&store, "replay-notify"));
+    let allow = tokio::time::timeout(Duration::from_secs(2), sent.recv()).await.unwrap().unwrap();
+    assert!(
+        wait_until(|| {
+            store.live_view("replay-notify", 0).is_some_and(|v| v["lines"].to_string().contains("Tenemos sitio fuera."))
+        }).await,
+        "captions keep arriving during delivery"
+    );
+    assert_eq!(fake.count(0, "toolResponse"), 0);
+    allow.send(()).unwrap();
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    let resp = &fake.of(0, "toolResponse")[0]["toolResponse"]["functionResponses"][0];
+    assert_eq!(resp["response"], json!({"sent": true}));
+    assert!(crate::errands::say(&store, "replay-notify", "Fuera", Some("q1")).is_ok());
+    assert!(wait_until(|| fake.count(0, "clientContent") >= 2).await);
+    let note = cc_text(&fake.of(0, "clientContent")[1]);
+    assert!(note.contains("Fuera"), "{note}");
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
 /// A question already with the owner, and the store only says it will wait:
 /// no still-asking note after the AI's turn. On the branch before this fix
 /// that turn sent one.

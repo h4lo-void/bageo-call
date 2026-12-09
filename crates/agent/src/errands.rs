@@ -234,8 +234,11 @@ const RESULT_UNCONFIRMED_MAX: usize = 8;
 const LIVE_LINES_MAX: usize = 400;
 /// Someone read an errand's live view this recently: the owner is watching.
 const WATCH_WINDOW: Duration = Duration::from_secs(6);
-/// How long the AI waits for the owner's answer while they watch.
+/// How long the AI waits for the owner's answer once the question reaches them.
 pub const ASK_WAIT: Duration = Duration::from_secs(40);
+/// Give notification channels three seconds to accept the question before the
+/// AI falls back to arranging a callback. Audio and hangup handling keep running.
+const ASK_NOTIFY_WAIT: Duration = Duration::from_secs(3);
 /// How long the translation of a question to the owner may take; later (or
 /// none), the owner reads it as the AI wrote it.
 const TRANSLATE_WAIT: Duration = Duration::from_secs(10);
@@ -297,6 +300,9 @@ pub struct Question {
     /// not answer in time), `absent` (nobody was watching) or [`SUPERSEDED`]
     /// (the AI asked again before an answer came); None while it waits.
     pub answered_by: Option<String>,
+    /// A notification fallback ended with the decision still outstanding.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    callback_needed: bool,
     pub asked_at: String,
 }
 
@@ -1823,6 +1829,8 @@ struct Pending {
     untranslated: bool,
     asked_at: String,
     expires_at: String,
+    /// Whether to update the command chats when a translation comes back.
+    update_chats: bool,
     answer: Option<oneshot::Sender<Reply>>,
 }
 
@@ -1993,6 +2001,7 @@ pub struct ErrandStore {
     pub sims: Arc<SimBook>,
     /// Where the AI's questions to the owner also go ([ErrandStore::set_question_hook]).
     question_hook: Mutex<Option<QuestionHook>>,
+    question_notifier: Mutex<Option<QuestionNotifier>>,
     /// Translates the AI's questions for the owner ([ErrandStore::set_translator]).
     translator: Mutex<Option<Translator>>,
     /// Wakes the timer of scheduled errands and next tries ([ErrandStore::next_due]).
@@ -2039,6 +2048,7 @@ impl ErrandStore {
             writing: tokio::sync::Mutex::new(()),
             sims,
             question_hook: Mutex::new(None),
+            question_notifier: Mutex::new(None),
             translator: Mutex::new(None),
             wake: tokio::sync::Notify::new(),
         });
@@ -2113,6 +2123,15 @@ impl ErrandStore {
         self.question_hook.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Sends questions through general notifications when no live route took them.
+    pub fn set_question_notifier(&self, notify: QuestionNotifier) {
+        *self.question_notifier.lock().unwrap_or_else(|e| e.into_inner()) = Some(notify);
+    }
+
+    fn question_notifier(&self) -> Option<QuestionNotifier> {
+        self.question_notifier.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// What translates the AI's questions into the language the owner reads:
     /// the summary's service. Set once at start-up; without one the owner
     /// reads them as the AI wrote them.
@@ -2164,16 +2183,16 @@ impl ErrandStore {
                     .unwrap_or_else(|| o.clone())
             })
             .collect();
-        let waiting = {
+        let (waiting, update_chats) = {
             let mut all = self.live();
             match all.get_mut(id).and_then(|l| l.pending.as_mut()).filter(|p| p.id == qid) {
                 Some(p) => {
                     p.text = text.clone();
                     p.options = options.clone();
                     p.original = original.clone();
-                    true
+                    (true, p.update_chats)
                 }
-                None => false,
+                None => (false, false),
             }
         };
         self.update(id, |e| {
@@ -2185,7 +2204,7 @@ impl ErrandStore {
             }
         });
         self.persist_later();
-        let resent = waiting
+        let resent = update_chats
             && !left.is_zero()
             && self.question_hook().is_some_and(|h| {
                 h(&OwnerQuestion {
@@ -2214,7 +2233,7 @@ impl ErrandStore {
                 Some(p) => {
                     let fresh = !p.untranslated;
                     p.untranslated = true;
-                    fresh && p.answer.is_some()
+                    p.update_chats && fresh && p.answer.is_some()
                 }
                 None => false,
             }
@@ -2644,6 +2663,10 @@ pub struct OwnerQuestion {
 /// answer there, so the AI waits for the answer as when they watch the console.
 pub type QuestionHook = Arc<dyn Fn(&OwnerQuestion) -> bool + Send + Sync>;
 
+/// Reports the first successful send while the other channels can finish.
+pub type QuestionNotification = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+pub type QuestionNotifier = Arc<dyn Fn(OwnerQuestion, oneshot::Sender<()>) -> QuestionNotification + Send + Sync>;
+
 /// Translates texts into a language: one entry per text (`None`: left as it
 /// is), or None when nothing came back ([ErrandStore::set_translator]).
 pub type Translator = Arc<dyn Fn(Vec<String>, Lang) -> Translation + Send + Sync>;
@@ -2804,8 +2827,8 @@ impl CallHooks {
     }
 
     /// The first half of `ask_owner`: the question goes to the owner (the web
-    /// console, and their phone when it takes questions) and is kept on the
-    /// errand. `Err`: the answer to give at once (no question, too many).
+    /// console, a command chat, or a background notification) and is kept on
+    /// the errand. `Err`: the answer to give at once (no question, too many).
     /// Whether it reached the owner: [`AskTicket::reached_owner`].
     pub fn ask_send(&self, args: &Value, wait: Duration) -> Result<AskTicket, Value> {
         let question = one_line(args.get("question").and_then(Value::as_str).unwrap_or(""), QUESTION_MAX_CHARS);
@@ -2844,7 +2867,7 @@ impl CallHooks {
         // Read before the live lock: elsewhere the list lock is taken before it.
         let who = self.store.get(&self.errand_id).map(|e| e.who().to_string()).unwrap_or_default();
         let hook = self.store.question_hook();
-        let (qid, rx) = {
+        let (owner_question, rx, notify) = {
             let mut all = self.store.live();
             let l = all.entry(self.errand_id.clone()).or_default();
             if let Some(mut prev) = l.pending.take() {
@@ -2855,37 +2878,40 @@ impl CallHooks {
             l.asks += 1;
             let qid = format!("q{}", l.asks);
             l.line("system", &locale::fill(w.asking, &question));
-            let pushed = hook.is_some_and(|h| {
-                h(&OwnerQuestion {
-                    errand_id: self.errand_id.clone(),
-                    question_id: qid.clone(),
-                    who: who.clone(),
-                    text: question.clone(),
-                    options: options.clone(),
-                    original: String::new(),
-                    untranslated: no_translator,
-                    wait,
-                })
-            });
-            let rx = if l.watching() || pushed {
+            let owner_question = OwnerQuestion {
+                errand_id: self.errand_id.clone(),
+                question_id: qid.clone(),
+                who: who.clone(),
+                text: question.clone(),
+                options: options.clone(),
+                original: String::new(),
+                untranslated: no_translator,
+                wait,
+            };
+            let pushed = hook.is_some_and(|h| h(&owner_question));
+            let reached = l.watching() || pushed;
+            let notify = if reached { None } else { self.store.question_notifier() };
+            let rx = if reached || notify.is_some() {
                 let (tx, rx) = oneshot::channel();
-                let expires = chrono::Local::now() + chrono::Duration::from_std(wait).unwrap_or_else(|_| chrono::Duration::seconds(40));
+                let wait = if reached { wait } else { wait.saturating_add(ASK_NOTIFY_WAIT) };
                 l.pending = Some(Pending {
-                    id: qid.clone(),
+                    id: qid,
                     text: question.clone(),
                     options: options.clone(),
                     original: String::new(),
                     untranslated: no_translator,
                     asked_at: asked_at.clone(),
-                    expires_at: expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+                    expires_at: question_expiry(wait),
+                    update_chats: reached,
                     answer: Some(tx),
                 });
                 Some(rx)
             } else {
                 None
             };
-            (qid, rx)
+            (owner_question, rx, notify)
         };
+        let qid = owner_question.question_id.clone();
         self.store.update(&self.errand_id, |e| {
             e.questions.push(Question {
                 id: qid.clone(),
@@ -2902,7 +2928,18 @@ impl CallHooks {
         if translate {
             self.translate_later(&qid, &who, &question, &options, owner_lang, wait);
         }
-        Ok(AskTicket { qid, question, rx, wait })
+        let delivery = notify.map(|notify| {
+            let (sent, delivery) = oneshot::channel();
+            tokio::spawn(async move {
+                let id = owner_question.errand_id.clone();
+                let qid = owner_question.question_id.clone();
+                if tokio::time::timeout(ASK_NOTIFY_WAIT, notify(owner_question, sent)).await.is_err() {
+                    info!(errand = id.as_str(), question = qid.as_str(), "errand question notification window ended");
+                }
+            });
+            delivery
+        });
+        Ok(AskTicket { qid, question, rx, wait, delivery })
     }
 
     /// The question `qid` (with its choices) translated into `owner` on a task
@@ -2938,21 +2975,48 @@ impl CallHooks {
         });
     }
 
-    /// The second half of `ask_owner`: the owner's answer to `ticket`, or what
-    /// to do without one.
+    #[cfg(test)]
     pub async fn ask_wait(&self, ticket: AskTicket) -> Value {
-        let AskTicket { qid, question, rx, wait } = ticket;
+        self.ask_wait_with_delivery(ticket, || {}).await
+    }
+
+    /// Wait for the answer. Report background delivery to the call as soon as
+    /// a notification channel took the question.
+    pub async fn ask_wait_with_delivery(&self, ticket: AskTicket, on_delivery: impl FnOnce()) -> Value {
+        let AskTicket { qid, question, rx, wait, delivery } = ticket;
         let owner = owner_in_ask_instruction();
-        // Superseded: the model asked again; the newer question is the one the
-        // owner answers, so this one is no "not answered" for the result.
-        let (answer, by, leaving, superseded) = match rx {
-            None => (None, "absent", false, false),
-            Some(rx) => match tokio::time::timeout(wait, rx).await {
-                Ok(Ok(Reply::Owner(a))) => (Some(a), "owner", false, false),
-                Ok(Ok(Reply::Leaving)) => (None, "absent", true, false),
-                Ok(Ok(Reply::Superseded)) => (None, SUPERSEDED, false, true),
-                _ => (None, "timeout", false, false),
+        let used_notification = delivery.is_some();
+        let mut reached = rx.is_some() && !used_notification;
+        let reply = match (rx, delivery) {
+            (Some(mut rx), Some(delivery)) => tokio::select! {
+                biased;
+                reply = &mut rx => reply.ok(),
+                sent = delivery => {
+                    reached = sent.is_ok();
+                    info!(errand = self.errand_id.as_str(), question = qid.as_str(), delivered = reached, "errand question notification result");
+                    if reached {
+                        {
+                            let mut all = self.store.live();
+                            if let Some(p) = all.get_mut(&self.errand_id).and_then(|l| l.pending.as_mut()).filter(|p| p.id == qid) {
+                                p.expires_at = question_expiry(wait);
+                            }
+                        }
+                        on_delivery();
+                        tokio::time::timeout(wait, rx).await.ok().and_then(Result::ok)
+                    } else {
+                        None
+                    }
+                }
             },
+            (Some(rx), None) => tokio::time::timeout(wait, rx).await.ok().and_then(Result::ok),
+            (None, _) => None,
+        };
+        // Superseded: the newer question stands in for the old one in the result.
+        let (answer, by, leaving, superseded) = match reply {
+            Some(Reply::Owner(a)) => (Some(a), "owner", false, false),
+            Some(Reply::Leaving) => (None, "absent", true, false),
+            Some(Reply::Superseded) => (None, SUPERSEDED, false, true),
+            None => (None, if reached { "timeout" } else { "absent" }, false, false),
         };
         {
             let mut all = self.store.live();
@@ -2966,6 +3030,7 @@ impl CallHooks {
             if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == qid) {
                 q.answer = answer.clone();
                 q.answered_by = Some(by.to_string());
+                q.callback_needed = used_notification && matches!(by, "absent" | "timeout") && !leaving;
             }
         });
         self.store.persist_later();
@@ -3117,14 +3182,19 @@ pub struct AskTicket {
     question: String,
     rx: Option<oneshot::Receiver<Reply>>,
     wait: Duration,
+    delivery: Option<oneshot::Receiver<()>>,
 }
 
 impl AskTicket {
-    /// The owner can answer it: they are watching the call, or it went to
-    /// their phone. Otherwise the answer says at once that they cannot.
+    /// The question already reached a live route without waiting on a send.
     pub fn reached_owner(&self) -> bool {
-        self.rx.is_some()
+        self.rx.is_some() && self.delivery.is_none()
     }
+}
+
+fn question_expiry(wait: Duration) -> String {
+    let expires = chrono::Local::now() + chrono::Duration::from_std(wait).unwrap_or_else(|_| chrono::Duration::seconds(40));
+    expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
 }
 
 /// `answered_by` of a question the model asked again before it was answered:
@@ -4133,17 +4203,24 @@ impl ErrandStore {
     }
 }
 
-/// A result that says "done" although the owner never answered a question
-/// the AI asked: what the AI settled there is not the owner's say. It is
-/// "your decision", the owner told to confirm it or call back.
+/// Keep outstanding decisions in the result, including a callback prompted
+/// by a failed or unanswered notification even if no summary was available.
 fn settle_unanswered(r: &mut Outcome, e: &Errand, w: &Words) {
     let open = unanswered(e);
-    if open.is_empty() || r.outcome != "done" {
+    let callbacks = e.questions.iter().filter(|q| q.callback_needed);
+    if open.is_empty() || (r.outcome != "done" && callbacks.clone().next().is_none()) {
         return;
     }
-    r.outcome = "need_owner".to_string();
-    let line = locale::fill(w.unconfirmed, &open.join(" / "));
-    r.follow_up = if r.follow_up.trim().is_empty() { line } else { format!("{line}\n{}", r.follow_up.trim()) };
+    if r.outcome != "need_owner" {
+        r.outcome = "need_owner".to_string();
+        let line = locale::fill(w.unconfirmed, &open.join(" / "));
+        r.follow_up = if r.follow_up.trim().is_empty() { line } else { format!("{line}\n{}", r.follow_up.trim()) };
+    }
+    for option in callbacks.flat_map(|q| &q.options) {
+        if !r.options.contains(option) {
+            r.options.push(option.clone());
+        }
+    }
 }
 
 /// A local time as RFC 3339 with its offset (`2026-11-15T19:30:00+08:00`).
@@ -4585,6 +4662,15 @@ fn errands_url(settings: &Settings) -> String {
     }
     let base = base.strip_suffix("/calls").unwrap_or(base);
     format!("{base}/calls/#errands")
+}
+
+/// A link to the specific card, using the configured address for notifications.
+pub(crate) fn errand_question_url(settings: &Settings, id: &str) -> String {
+    if settings.public_url.trim().is_empty() || !id_safe(id) {
+        return String::new();
+    }
+    let page = errands_url(settings);
+    if page.is_empty() { String::new() } else { format!("{page}/{id}") }
 }
 
 /// The notification about an errand's end, in `lang`.
@@ -8541,6 +8627,121 @@ mod tests {
         assert_eq!(say(&rig.store, "e-send-1", "不要", Some("q2")), Ok(()));
         assert_eq!(waiting.await.unwrap()["answer"], "不要");
         assert_eq!(ask_sent_response(), json!({"sent": true}));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_notification_delivers_each_question_until_the_console_answers() {
+        let rig = Rig::new();
+        let id = "e-notify";
+        let hooks = rig.on_call(id);
+        rig.store.set_question_hook(Arc::new(|_| false));
+        let (notifications, mut published) = mpsc::unbounded_channel();
+        rig.store.set_question_notifier(Arc::new(move |q, sent| {
+            notifications.send(q).unwrap();
+            Box::pin(async move { sent.send(()).unwrap(); })
+        }));
+
+        for index in 1..=2 {
+            let question = json!({"question": "Which table works?", "options": ["Inside", "Outside"]});
+            let ticket = hooks.ask_send(&question, ASK_WAIT).unwrap();
+            assert!(!ticket.reached_owner());
+            let (delivered, ack) = oneshot::channel();
+            let h = hooks.clone();
+            let waiting = tokio::spawn(async move {
+                h.ask_wait_with_delivery(ticket, || { delivered.send(()).unwrap(); }).await
+            });
+            let notice = published.recv().await.unwrap();
+            assert_eq!(notice.question_id, format!("q{index}"));
+            assert_eq!(notice.errand_id, id);
+            assert_eq!(notice.text, "Which table works?");
+            assert_eq!(notice.options, ["Inside", "Outside"]);
+            ack.await.unwrap();
+            assert!(!waiting.is_finished());
+            // The first answer arrives before anyone opens the console's live
+            // view. Merely answering by id does not register a watcher.
+            assert_eq!(say(&rig.store, id, "Outside", Some(&notice.question_id)), Ok(()));
+            assert_eq!(waiting.await.unwrap()["answer"], "Outside");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn all_failed_notifications_are_absent_without_waiting_for_the_owner() {
+        let rig = Rig::new();
+        let hooks = rig.on_call("e-notify");
+        rig.store.set_question_notifier(Arc::new(|_, _| Box::pin(async {})));
+        let start = tokio::time::Instant::now();
+        let args = json!({"question": "どちらの席がいいですか？", "options": ["屋内", "テラス"]});
+        let t = hooks.ask_send(&args, ASK_WAIT).unwrap();
+        let answer = hooks.ask_wait_with_delivery(t, || panic!("no delivery")).await;
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        let e = rig.store.get("e-notify").unwrap();
+        assert_eq!(e.questions[0].answered_by.as_deref(), Some("absent"));
+        assert_eq!(answer["instruction"], unreachable_instruction(false, &owner_in_ask_instruction(), "どちらの席がいいですか？"));
+        assert!(!hooks.question_open());
+        let mut result = fallback_result("");
+        settle_unanswered(&mut result, &e, &words(locale::notify_lang()));
+        assert_eq!(result.outcome, "need_owner");
+        assert_eq!(result.options, ["屋内", "テラス"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_notification_channel_that_hangs_only_gets_the_send_window() {
+        let rig = Rig::new();
+        let hooks = rig.on_call("e-notify");
+        rig.store.set_question_notifier(Arc::new(|_, sent| Box::pin(async move {
+            std::future::pending::<()>().await;
+            drop(sent);
+        })));
+        let start = tokio::time::Instant::now();
+        let ticket = hooks.ask_send(&json!({"question": "Draußen oder drinnen?"}), ASK_WAIT).unwrap();
+        let response = hooks.ask_wait_with_delivery(ticket, || panic!("no delivery")).await;
+        assert_eq!(start.elapsed(), ASK_NOTIFY_WAIT);
+        assert_eq!(response["owner_available"], false);
+        assert_eq!(rig.store.get("e-notify").unwrap().questions[0].answered_by.as_deref(), Some("absent"));
+    }
+
+    #[tokio::test]
+    async fn a_watcher_or_a_command_chat_uses_no_general_notification() {
+        let rig = Rig::new();
+        rig.store.set_question_notifier(Arc::new(|_, _| panic!("already reached the owner")));
+        let args = json!({"question": "¿Prefieres dentro?"});
+        let watched = rig.on_call("e-watching");
+        rig.store.live_view("e-watching", 0).unwrap();
+        let ticket = watched.ask_send(&args, ASK_WAIT).unwrap();
+        assert!(ticket.reached_owner());
+        assert_eq!(say(&rig.store, "e-watching", "Sí", Some("q1")), Ok(()));
+        assert_eq!(watched.ask_wait(ticket).await["answer"], "Sí");
+
+        let chat = rig.on_call("e-chat");
+        rig.store.set_question_hook(Arc::new(|_| true));
+        let ticket = chat.ask_send(&args, ASK_WAIT).unwrap();
+        assert!(ticket.reached_owner());
+        assert_eq!(say(&rig.store, "e-chat", "Sí", Some("q1")), Ok(()));
+        assert_eq!(chat.ask_wait(ticket).await["answer"], "Sí");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_delivered_notification_without_an_answer_times_out_and_keeps_choices() {
+        let rig = Rig::new();
+        let hooks = rig.on_call("e-notify");
+        rig.store.set_question_notifier(Arc::new(|_, sent| Box::pin(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            sent.send(()).unwrap();
+        })));
+        let start = tokio::time::Instant::now();
+        let args = json!({"question": "أي طاولة تفضّل؟", "options": ["داخل", "خارج"]});
+        let ticket = hooks.ask_send(&args, ASK_WAIT).unwrap();
+        let answer = hooks.ask_wait_with_delivery(ticket, || {
+            assert_eq!(start.elapsed(), Duration::from_secs(1));
+        }).await;
+        assert_eq!(start.elapsed(), ASK_WAIT + Duration::from_secs(1));
+        let e = rig.store.get("e-notify").unwrap();
+        assert_eq!(e.questions[0].answered_by.as_deref(), Some("timeout"));
+        assert_eq!(answer["instruction"], unreachable_instruction(false, &owner_in_ask_instruction(), "أي طاولة تفضّل؟"));
+        let mut result = fallback_result("");
+        settle_unanswered(&mut result, &e, &words(locale::notify_lang()));
+        assert_eq!(result.outcome, "need_owner");
+        assert_eq!(result.options, ["داخل", "خارج"]);
     }
 
     /// A question asked in the language of the call (Japanese; Korean for an

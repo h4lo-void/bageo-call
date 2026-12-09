@@ -4066,6 +4066,11 @@ impl RepeatGuard {
     }
 }
 
+enum ToolEvent {
+    Done(ToolDone),
+    AskDelivered { gen: u32, key: String, id: String },
+}
+
 /// A function call's answer, back from its task.
 struct ToolDone {
     /// Live socket generation it was asked on (a rotation drops older ones).
@@ -6104,13 +6109,14 @@ pub async fn run_session(
     // Appointments: function calls being answered (each on its own task so the
     // audio loop never waits), the Live socket generation they belong to, and
     // when the last answer went up (see tool_turn_quiet).
-    let (tool_tx, mut tool_rx) = mpsc::unbounded_channel::<ToolDone>();
+    let (tool_tx, mut tool_rx) = mpsc::unbounded_channel::<ToolEvent>();
     let mut tool_open: std::collections::HashSet<String> = std::collections::HashSet::new();
     // Non-blocking calls being answered (the model goes on talking meanwhile).
     let mut tool_bg: std::collections::HashSet<String> = std::collections::HashSet::new();
     // An errand's ask_owner calls whose answer has not come yet (still waited for
     // when the model dropped the call: the answer then goes as a note).
     let mut ask_waiting: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut ask_not_delivered: std::collections::HashSet<String> = std::collections::HashSet::new();
     // ask_owner calls the model dropped. A question that reached the owner is
     // not in tool_open, so this is the only mark that a reminder is owed.
     let mut ask_cancelled: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -7946,15 +7952,18 @@ pub async fn run_session(
                                                 }
                                             } else {
                                                 tool_open.insert(key.clone());
+                                                ask_not_delivered.insert(key.clone());
                                             }
                                             let tx = tool_tx.clone();
                                             let gen = live_gen;
                                             tool_tasks.retain(|h| !h.is_finished());
                                             tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
-                                                let response = e.ask_wait(ticket).await;
+                                                let response = e.ask_wait_with_delivery(ticket, || {
+                                                    let _ = tx.send(ToolEvent::AskDelivered { gen, key: key.clone(), id: call.id.clone() });
+                                                }).await;
                                                 #[cfg(test)]
                                                 replay_tests::hold_tool_answer().await;
-                                                let _ = tx.send(ToolDone {
+                                                let _ = tx.send(ToolEvent::Done(ToolDone {
                                                     gen,
                                                     key,
                                                     id: call.id,
@@ -7962,7 +7971,7 @@ pub async fn run_session(
                                                     response,
                                                     blocking,
                                                     after_speech: None,
-                                                });
+                                                }));
                                             }));
                                             continue;
                                         }
@@ -8019,7 +8028,7 @@ pub async fn run_session(
                                             let response = a.run_tool(&call).await;
                                             #[cfg(test)]
                                             replay_tests::hold_tool_answer().await;
-                                            let _ = tx.send(ToolDone {
+                                            let _ = tx.send(ToolEvent::Done(ToolDone {
                                                 gen,
                                                 key,
                                                 id: call.id,
@@ -8027,7 +8036,7 @@ pub async fn run_session(
                                                 response,
                                                 blocking,
                                                 after_speech,
-                                            });
+                                            }));
                                         }));
                                     }
                                 }
@@ -8047,7 +8056,7 @@ pub async fn run_session(
                                     // speak again.
                                     if ask_waiting.contains(&id) {
                                         ask_cancelled.insert(id.clone());
-                                        if crate::errands::still_asking_room(still_asking_reminders) {
+                                        if !ask_not_delivered.contains(&id) && crate::errands::still_asking_room(still_asking_reminders) {
                                             match send_text_before_deadline(
                                                 &mut sink,
                                                 crate::errands::still_asking_context(errand_as_owner, errand_lang),
@@ -9213,10 +9222,11 @@ pub async fn run_session(
                                     // "I'll wait". Once per turn of the other side's.
                                     // This note and the one at cancellation share the
                                     // count, and only a send that lands uses one.
-                                    let chased = !ask_waiting.is_empty() && crate::errands::store_chased(&store_turn_text);
+                                    let delivered = ask_waiting.iter().filter(|key| !ask_not_delivered.contains(*key));
+                                    let chased = delivered.clone().next().is_some() && crate::errands::store_chased(&store_turn_text);
                                     store_turn_text.clear();
                                     if crate::errands::still_asking_after_turn(
-                                        crate::errands::owner_answer_owed(ask_waiting.iter(), &ask_cancelled) || chased,
+                                        crate::errands::owner_answer_owed(delivered, &ask_cancelled) || chased,
                                         local_eou_sent > still_asking_at_eou,
                                         tool_quiet,
                                         still_asking_reminders,
@@ -10020,8 +10030,30 @@ pub async fn run_session(
                     }
                 }
             }
-            done = tool_rx.recv() => {
-                let Some(done) = done else { continue };
+            event = tool_rx.recv() => {
+                let done = match event {
+                    Some(ToolEvent::Done(done)) => done,
+                    Some(ToolEvent::AskDelivered { gen, key, id }) => {
+                        // A notification reached the owner. If the model still
+                        // holds this call, unblock it just like a live question.
+                        ask_not_delivered.remove(&key);
+                        if gen == live_gen && tool_open.remove(&key) {
+                            still_asking_at_eou = local_eou_sent;
+                            let msg = crate::errands::ask_response(&id, crate::errands::ask_sent_response(), true);
+                            match send_text_before_deadline(
+                                &mut sink,
+                                msg.to_string(),
+                                tokio::time::Instant::now() + API_SEND_TIMEOUT,
+                                "gemini toolResponse send",
+                            ).await {
+                                Ok(()) => info!(id = key.as_str(), "Gemini Live accepted errand notification status"),
+                                Err(_) => warn!(id = key.as_str(), "Gemini Live errand notification status send failed"),
+                            }
+                        }
+                        continue;
+                    }
+                    None => continue,
+                };
                 let open = if done.blocking {
                     tool_open.remove(&done.key)
                 } else {
@@ -10030,6 +10062,7 @@ pub async fn run_session(
                 let asked = done.name == crate::errands::ASK_OWNER && ask_waiting.remove(&done.key);
                 if asked {
                     ask_cancelled.remove(&done.key);
+                    ask_not_delivered.remove(&done.key);
                 }
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {

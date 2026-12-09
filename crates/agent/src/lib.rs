@@ -1630,6 +1630,13 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
     // the AI's questions during an errand call go there too.
     let remote = control::Controller::new(calls_state.clone());
     errand_store.set_question_hook(remote.question_hook());
+    {
+        let (http, settings_store, base) = (http.clone(), settings_store.clone(), calls_state.settings.clone());
+        errand_store.set_question_notifier(Arc::new(move |question, sent| {
+            let (http, eff) = (http.clone(), settings_store.snapshot().effective(&base));
+            Box::pin(async move { notify::notify_errand_question(&http, &eff, &question, sent).await })
+        }));
+    }
     // The AI asks them in the language of the call; the summary's service
     // translates them for the owner (the settings as they are at the time).
     {
