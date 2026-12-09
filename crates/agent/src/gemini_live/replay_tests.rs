@@ -3967,13 +3967,13 @@ async fn replay_l2_schedule_invite_injects_scenario_and_appointment_note() {
         wait_until(|| sends_tried("scenario / appointment").iter().any(|l| l == "gemini persona scenario / appointment note send")).await,
         "ScheduleInvite scenario + appointment note sent"
     );
-    let note_texts: Vec<String> = fake.of(0, "clientContent").iter().map(cc_text).collect();
+    assert!(
+        wait_until(|| fake.of(0, "clientContent").iter().map(cc_text).any(|t| t.contains("propose_appointment"))).await,
+        "appointment prompt note must be bundled with ScheduleInvite cue: {:?}",
+        fake.of(0, "clientContent").iter().map(cc_text).collect::<Vec<_>>()
+    );
     let (r, force) = call.hang_up().await;
     report("l2_schedule_invite", &fake, &r, force);
-    assert!(
-        note_texts.iter().any(|t| t.contains("propose_appointment")),
-        "appointment prompt note must be bundled with ScheduleInvite cue: {note_texts:?}"
-    );
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }
