@@ -541,65 +541,6 @@ pub fn country_code() -> String {
         .collect()
 }
 
-/// Main language of a country, by calling code, for the countries whose
-/// language the AI speaks: a call from there opens in it when the phone app
-/// does not say which SIM took the call (see `gemini_live::call_lang_plan`).
-const CALLING_CODE_LANGS: &[(&str, Lang)] = &[
-    // US / Canada, UK, Australia, New Zealand, Ireland
-    ("1", Lang::En),
-    ("44", Lang::En),
-    ("61", Lang::En),
-    ("64", Lang::En),
-    ("353", Lang::En),
-    // Singapore
-    ("65", Lang::En),
-    ("81", Lang::Ja),
-    ("82", Lang::Ko),
-    // Spain, Mexico, Argentina, Colombia, Chile, Peru, Venezuela
-    ("34", Lang::Es),
-    ("52", Lang::Es),
-    ("54", Lang::Es),
-    ("57", Lang::Es),
-    ("56", Lang::Es),
-    ("51", Lang::Es),
-    ("58", Lang::Es),
-    // France, Belgium
-    ("33", Lang::Fr),
-    ("32", Lang::Fr),
-    // Germany, Austria, Switzerland
-    ("49", Lang::De),
-    ("43", Lang::De),
-    ("41", Lang::De),
-    // Brazil, Portugal
-    ("55", Lang::Pt),
-    ("351", Lang::Pt),
-    ("86", Lang::ZhCn),
-    // Taiwan, Hong Kong, Macau
-    ("886", Lang::ZhTw),
-    ("852", Lang::ZhTw),
-    ("853", Lang::ZhTw),
-];
-
-/// The language of the country an international number (`+…`) belongs to,
-/// when it is one the AI speaks. Unknown country or no `+`: `None`.
-pub fn calling_code_lang(number: &str) -> Option<Lang> {
-    let n: String = number
-        .chars()
-        .filter(|c| c.is_ascii_digit() || *c == '+')
-        .collect();
-    longest_code_match(n.strip_prefix('+')?, CALLING_CODE_LANGS)
-}
-
-/// The entry with the longest calling code that starts `digits`: a `+1xxx`
-/// entry wins over `+1`, and `+351` / `+353` never fall back to a shorter code.
-fn longest_code_match(digits: &str, table: &[(&str, Lang)]) -> Option<Lang> {
-    table
-        .iter()
-        .filter(|&&(code, _)| !code.is_empty() && digits.starts_with(code))
-        .max_by_key(|&&(code, _)| code.len())
-        .map(|&(_, lang)| lang)
-}
-
 /// Main language of a country (ISO 3166 alpha-2), for the countries whose
 /// language the AI speaks: what a caller from there most likely speaks (see
 /// `gemini_live::call_lang_plan`). Other countries are left out, so their
@@ -2281,45 +2222,47 @@ mod tests {
         for &(iso, _) in COUNTRY_LANGS {
             assert!(crate::phone_region::calling_code(iso).is_some(), "{iso}");
         }
-        // The calling-code table (phone app that does not report its SIM) agrees
-        // for each code's main country.
-        for &(code, lang) in CALLING_CODE_LANGS {
-            let iso = crate::phone_region::country_of_code(code).expect(code);
-            assert_eq!(country_lang(iso), Some(lang), "{code} {iso}");
-        }
     }
 
     #[test]
     fn calling_codes_name_the_callers_language() {
-        assert_eq!(calling_code_lang("+1 202-555-0143"), Some(Lang::En));
-        assert_eq!(calling_code_lang("+447700900123"), Some(Lang::En));
-        assert_eq!(calling_code_lang("+353871234567"), Some(Lang::En));
-        assert_eq!(calling_code_lang("+65 9123 4567"), Some(Lang::En));
-        assert_eq!(calling_code_lang("+351912345678"), Some(Lang::Pt));
-        assert_eq!(calling_code_lang("+5511912345678"), Some(Lang::Pt));
-        assert_eq!(calling_code_lang("+5215512345678"), Some(Lang::Es));
-        assert_eq!(calling_code_lang("+3225123456"), Some(Lang::Fr));
-        assert_eq!(calling_code_lang("+41441234567"), Some(Lang::De));
-        assert_eq!(calling_code_lang("+81312345678"), Some(Lang::Ja));
-        assert_eq!(calling_code_lang("+821012345678"), Some(Lang::Ko));
-        assert_eq!(calling_code_lang("+8613800138000"), Some(Lang::ZhCn));
-        assert_eq!(calling_code_lang("+886912345678"), Some(Lang::ZhTw));
-        assert_eq!(calling_code_lang("+85291234567"), Some(Lang::ZhTw));
-        assert_eq!(calling_code_lang("+85361234567"), Some(Lang::ZhTw));
-        // Not one of the languages (Vietnam, Luxembourg), or no country code.
-        assert_eq!(calling_code_lang("+84912345678"), None);
-        assert_eq!(calling_code_lang("+352621123456"), None);
-        assert_eq!(calling_code_lang("0912345678"), None);
-        assert_eq!(calling_code_lang(""), None);
-        // The longest code that starts the number wins.
-        let table = [("1", Lang::En), ("1787", Lang::Es), ("35", Lang::De), ("351", Lang::Pt)];
-        assert_eq!(longest_code_match("17875551234", &table), Some(Lang::Es));
-        assert_eq!(longest_code_match("12025550143", &table), Some(Lang::En));
-        assert_eq!(longest_code_match("351912345678", &table), Some(Lang::Pt));
-        assert_eq!(longest_code_match("353871234567", &table), Some(Lang::De));
-        for (code, _) in CALLING_CODE_LANGS {
-            assert!(!code.is_empty() && code.chars().all(|c| c.is_ascii_digit()), "{code}");
-        }
+        // The old calling-code table, stated on the plan a call with no SIM uses.
+        // Chinese does not switch variant, so those numbers are read with English.
+        let opening = |number: &str, lang: Lang, home: &str| {
+            crate::gemini_live::call_lang_plan_chosen(
+                number,
+                None,
+                lang,
+                home,
+                &std::collections::BTreeMap::new(),
+                &crate::gemini_live::Cantonese::default(),
+            )
+            .opening
+        };
+        assert_eq!(opening("+1 202-555-0143", Lang::ZhTw, "886"), Some(Lang::En));
+        assert_eq!(opening("+447700900123", Lang::ZhTw, "886"), Some(Lang::En));
+        assert_eq!(opening("+353871234567", Lang::ZhTw, "886"), Some(Lang::En));
+        assert_eq!(opening("+65 9123 4567", Lang::ZhTw, "886"), Some(Lang::En));
+        assert_eq!(opening("+351912345678", Lang::ZhTw, "886"), Some(Lang::Pt));
+        assert_eq!(opening("+5511912345678", Lang::ZhTw, "886"), Some(Lang::Pt));
+        assert_eq!(opening("+5215512345678", Lang::ZhTw, "886"), Some(Lang::Es));
+        assert_eq!(opening("+3225123456", Lang::ZhTw, "886"), Some(Lang::Fr));
+        assert_eq!(opening("+41441234567", Lang::ZhTw, "886"), Some(Lang::De));
+        assert_eq!(opening("+81312345678", Lang::ZhTw, "886"), Some(Lang::Ja));
+        assert_eq!(opening("+821012345678", Lang::ZhTw, "886"), Some(Lang::Ko));
+        assert_eq!(opening("+8613800138000", Lang::En, "1"), Some(Lang::ZhCn));
+        assert_eq!(opening("+886912345678", Lang::En, "1"), Some(Lang::ZhTw));
+        assert_eq!(opening("+85291234567", Lang::En, "1"), Some(Lang::ZhTw));
+        assert_eq!(opening("+85361234567", Lang::En, "1"), Some(Lang::ZhTw));
+        // Not a setting language (Vietnam opens the local way; Luxembourg is
+        // none of the nine), or no country code. A shared +1 code is the
+        // country, not the code: Puerto Rico is Spanish, a US number is English.
+        assert_eq!(opening("+84912345678", Lang::ZhTw, "886"), None);
+        assert_eq!(opening("+352621123456", Lang::ZhTw, "886"), None);
+        assert_eq!(opening("0912345678", Lang::ZhTw, "886"), None);
+        assert_eq!(opening("", Lang::ZhTw, "886"), None);
+        assert_eq!(opening("+17875551234", Lang::En, "1"), Some(Lang::Es));
+        assert_eq!(opening("+12025550143", Lang::ZhTw, "886"), Some(Lang::En));
     }
 
     #[test]
