@@ -153,6 +153,7 @@ enum Step {
     Send(Value),
     /// Wait until this connection has received `n` messages of this kind.
     Await(&'static str, usize),
+    AwaitSignal(tokio::sync::oneshot::Receiver<()>),
     Pause(u64),
     /// A close frame.
     Close,
@@ -263,6 +264,9 @@ impl Fake {
                             }
                             Step::Await(kind, n) => {
                                 wait_until(|| count(&g, conn, kind) >= n).await;
+                            }
+                            Step::AwaitSignal(signal) => {
+                                let _ = signal.await;
                             }
                             Step::Pause(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
                             Step::Close => {
@@ -2995,6 +2999,22 @@ fn opened_then_ask(id: &str, question: &str) -> Vec<Step> {
     s
 }
 
+type NotificationPermit = (String, tokio::sync::oneshot::Sender<bool>);
+
+fn gate_errand_notifications(store: &crate::errands::ErrandStore) -> mpsc::UnboundedReceiver<NotificationPermit> {
+    let (sends, sent) = mpsc::unbounded_channel();
+    store.set_question_notifier(Arc::new(move |q, delivery| {
+        let (allow, permit) = tokio::sync::oneshot::channel();
+        sends.send((q.question_id, allow)).unwrap();
+        Box::pin(async move {
+            if matches!(permit.await, Ok(true)) {
+                let _ = delivery.send(());
+            }
+        })
+    }));
+    sent
+}
+
 /// The websocket keeps processing turns while general notification delivery
 /// is pending. Only a successful send unblocks the tool with `sent`.
 #[tokio::test]
@@ -3002,22 +3022,14 @@ async fn replay_errand_notification_ack_then_console_answer() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     let (root, store) = reach_errand("replay-notify", false);
-    let (sends, mut sent) = mpsc::unbounded_channel();
-    store.set_question_notifier(Arc::new(move |_, delivery| {
-        let (allow, permit) = tokio::sync::oneshot::channel();
-        sends.send(allow).unwrap();
-        Box::pin(async move {
-            permit.await.unwrap();
-            delivery.send(()).unwrap();
-        })
-    }));
+    let mut sent = gate_errand_notifications(&store);
     let mut script = opened();
     script.push(Step::Send(ask_owner("ask-1", "¿Prefieres dentro o fuera?")));
     script.push(Step::Send(in_text("Tenemos sitio fuera. La terraza está abierta toda la noche y ahora mismo tenemos mesas libres.")));
     script.push(Step::Await("toolResponse", 1));
     let fake = Fake::start(vec![script]).await;
     let call = Call::start(errand_opts(&store, "replay-notify"));
-    let allow = tokio::time::timeout(Duration::from_secs(2), sent.recv()).await.unwrap().unwrap();
+    let (_, allow) = tokio::time::timeout(WAIT, sent.recv()).await.unwrap().unwrap();
     assert!(
         wait_until(|| {
             store.live_view("replay-notify", 0).is_some_and(|v| v["lines"].to_string().contains("Tenemos sitio fuera."))
@@ -3025,7 +3037,7 @@ async fn replay_errand_notification_ack_then_console_answer() {
         "captions keep arriving during delivery"
     );
     assert_eq!(fake.count(0, "toolResponse"), 0);
-    allow.send(()).unwrap();
+    allow.send(true).unwrap();
     assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
     let resp = &fake.of(0, "toolResponse")[0]["toolResponse"]["functionResponses"][0];
     assert_eq!(resp["response"], json!({"sent": true}));
@@ -3035,6 +3047,98 @@ async fn replay_errand_notification_ack_then_console_answer() {
     assert!(note.contains("Fuera"), "{note}");
     let (r, force) = call.hang_up().await;
     let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(fake.count(0, "toolResponse"), 1, "the owner answer was only a note");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+#[tokio::test]
+async fn replay_errand_notification_delivered_after_tool_cancellation() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("replay-notify", false);
+    let mut sent = gate_errand_notifications(&store);
+    let mut script = opened();
+    script.push(Step::Send(ask_owner("ask-1", "Is the terrace free?")));
+    script.push(Step::Send(tool_cancel("ask-1")));
+    script.push(Step::Send(in_text("The terrace is open all evening, and right now we have several tables available outside.")));
+    let fake = Fake::start(vec![script]).await;
+    let call = Call::start(errand_opts(&store, "replay-notify"));
+    let (_, allow) = tokio::time::timeout(WAIT, sent.recv()).await.unwrap().unwrap();
+    assert!(
+        wait_until(|| store.live_view("replay-notify", 0).is_some_and(|v| v["lines"].to_string().contains("The terrace is open"))).await,
+        "the session handled the tool cancellation before the next caption"
+    );
+    assert_eq!(still_asking_notes(&fake, 0), 0, "delivery is still pending");
+    allow.send(true).unwrap();
+    assert!(wait_until(|| still_asking_notes(&fake, 0) == 1).await, "delivery is noted even though the tool was cancelled");
+    assert!(crate::errands::say(&store, "replay-notify", "The terrace", Some("q1")).is_ok());
+    assert!(wait_until(|| fake.of(0, "clientContent").iter().any(|v| cc_text(v).contains("The terrace"))).await);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(still_asking_notes(&fake, 0), 1);
+    assert_eq!(fake.count(0, "toolResponse"), 0);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+#[tokio::test]
+async fn replay_errand_notification_same_question_before_delivery() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("replay-notify", false);
+    let mut sent = gate_errand_notifications(&store);
+    let mut script = opened();
+    let (repeat, ready) = tokio::sync::oneshot::channel();
+    script.push(Step::Send(ask_owner("ask-1", "¿Podemos esperar?")));
+    script.push(Step::AwaitSignal(ready));
+    script.push(Step::Send(ask_owner("ask-2", "¿Podemos esperar?")));
+    let fake = Fake::start(vec![script]).await;
+    let call = Call::start(errand_opts(&store, "replay-notify"));
+    let (first, mut old_permit) = tokio::time::timeout(WAIT, sent.recv()).await.unwrap().unwrap();
+    assert_eq!(first, "q1");
+    repeat.send(()).unwrap();
+    let (second, allow) = tokio::time::timeout(WAIT, sent.recv()).await.unwrap().unwrap();
+    assert_eq!(second, "q2");
+    tokio::time::timeout(Duration::from_secs(1), old_permit.closed()).await.expect("the second question cancels the first send");
+    allow.send(false).unwrap();
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await);
+    let responses = fake.of(0, "toolResponse");
+    for v in &responses {
+        assert!(v["toolResponse"]["functionResponses"][0]["response"].get("sent").is_none(), "{v}");
+    }
+    assert!(responses.iter().any(|v| {
+        let r = &v["toolResponse"]["functionResponses"][0];
+        r["id"] == "ask-2" && r["response"]["owner_available"] == false && r["response"]["instruction"].is_string()
+    }));
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+#[tokio::test]
+async fn replay_errand_notification_final_answer_when_sent_response_fails() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    fail_sends(&[("gemini toolResponse send", 1)]);
+    let (root, store) = reach_errand("replay-notify", false);
+    let mut sent = gate_errand_notifications(&store);
+    let fake = Fake::start(vec![opened_then_ask("ask-1", "Puis-je réserver la terrasse ?")]).await;
+    let call = Call::start(errand_opts(&store, "replay-notify"));
+    let (_, allow) = tokio::time::timeout(WAIT, sent.recv()).await.unwrap().unwrap();
+    allow.send(true).unwrap();
+    assert!(wait_until(|| sends_tried("gemini toolResponse send").iter().any(|s| s.starts_with('!'))).await);
+    assert_eq!(fake.count(0, "toolResponse"), 0);
+    assert!(crate::errands::say(&store, "replay-notify", "Oui", Some("q1")).is_ok());
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the final reply completes the tool call");
+    let r = &fake.of(0, "toolResponse")[0]["toolResponse"]["functionResponses"][0];
+    assert_eq!(r["id"], "ask-1");
+    assert_eq!(r["response"]["answer"], "Oui");
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(fake.count(0, "toolResponse"), 1);
+    assert_eq!(fake.count(0, "clientContent"), 1, "only the initial kick is a note");
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }

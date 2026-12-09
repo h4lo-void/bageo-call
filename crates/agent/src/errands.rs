@@ -1832,6 +1832,8 @@ struct Pending {
     /// Whether to update the command chats when a translation comes back.
     update_chats: bool,
     answer: Option<oneshot::Sender<Reply>>,
+    /// Dropping this sender cancels any notification that is still in flight.
+    cancel_notification: Option<oneshot::Sender<()>>,
 }
 
 /// What ends a question waiting for the owner before its time is up.
@@ -2802,6 +2804,7 @@ impl CallHooks {
         if let Some(l) = all.get_mut(&self.errand_id) {
             if let Some(p) = l.pending.as_mut() {
                 p.answer = None;
+                p.cancel_notification = None;
             }
             l.close();
         }
@@ -2812,10 +2815,12 @@ impl CallHooks {
     /// goodbye too. True when one was waiting.
     pub fn close_question(&self) -> bool {
         let mut all = self.store.live();
-        let Some(tx) = all.get_mut(&self.errand_id).and_then(|l| l.pending.as_mut()).and_then(|p| p.answer.take()) else {
+        let Some(p) = all.get_mut(&self.errand_id).and_then(|l| l.pending.as_mut()) else {
             return false;
         };
-        tx.send(Reply::Leaving).is_ok()
+        let closed = p.answer.take().is_some_and(|tx| tx.send(Reply::Leaving).is_ok());
+        p.cancel_notification = None;
+        closed
     }
 
     #[cfg(test)]
@@ -2867,7 +2872,7 @@ impl CallHooks {
         // Read before the live lock: elsewhere the list lock is taken before it.
         let who = self.store.get(&self.errand_id).map(|e| e.who().to_string()).unwrap_or_default();
         let hook = self.store.question_hook();
-        let (owner_question, rx, notify) = {
+        let (owner_question, rx, notification) = {
             let mut all = self.store.live();
             let l = all.entry(self.errand_id.clone()).or_default();
             if let Some(mut prev) = l.pending.take() {
@@ -2891,7 +2896,14 @@ impl CallHooks {
             let pushed = hook.is_some_and(|h| h(&owner_question));
             let reached = l.watching() || pushed;
             let notify = if reached { None } else { self.store.question_notifier() };
-            let rx = if reached || notify.is_some() {
+            let (cancel_notification, notification) = match notify {
+                Some(notify) => {
+                    let (cancel, cancelled) = oneshot::channel();
+                    (Some(cancel), Some((notify, cancelled)))
+                }
+                None => (None, None),
+            };
+            let rx = if reached || notification.is_some() {
                 let (tx, rx) = oneshot::channel();
                 let wait = if reached { wait } else { wait.saturating_add(ASK_NOTIFY_WAIT) };
                 l.pending = Some(Pending {
@@ -2904,12 +2916,13 @@ impl CallHooks {
                     expires_at: question_expiry(wait),
                     update_chats: reached,
                     answer: Some(tx),
+                    cancel_notification,
                 });
                 Some(rx)
             } else {
                 None
             };
-            (owner_question, rx, notify)
+            (owner_question, rx, notification)
         };
         let qid = owner_question.question_id.clone();
         self.store.update(&self.errand_id, |e| {
@@ -2928,13 +2941,20 @@ impl CallHooks {
         if translate {
             self.translate_later(&qid, &who, &question, &options, owner_lang, wait);
         }
-        let delivery = notify.map(|notify| {
+        let delivery = notification.map(|(notify, cancelled)| {
             let (sent, delivery) = oneshot::channel();
             tokio::spawn(async move {
                 let id = owner_question.errand_id.clone();
                 let qid = owner_question.question_id.clone();
-                if tokio::time::timeout(ASK_NOTIFY_WAIT, notify(owner_question, sent)).await.is_err() {
-                    info!(errand = id.as_str(), question = qid.as_str(), "errand question notification window ended");
+                let send = tokio::time::timeout(ASK_NOTIFY_WAIT, async { notify(owner_question, sent).await });
+                tokio::select! {
+                    biased;
+                    _ = cancelled => {}
+                    result = send => {
+                        if result.is_err() {
+                            info!(errand = id.as_str(), question = qid.as_str(), "errand question notification window ended");
+                        }
+                    }
                 }
             });
             delivery
@@ -3004,7 +3024,9 @@ impl CallHooks {
                         on_delivery();
                         tokio::time::timeout(wait, rx).await.ok().and_then(Result::ok)
                     } else {
-                        None
+                        // Closing the question stops the send after publishing
+                        // its reply, which may have arrived during the select.
+                        rx.try_recv().ok()
                     }
                 }
             },
@@ -8661,6 +8683,57 @@ mod tests {
             // view. Merely answering by id does not register a watcher.
             assert_eq!(say(&rig.store, id, "Outside", Some(&notice.question_id)), Ok(()));
             assert_eq!(waiting.await.unwrap()["answer"], "Outside");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_obsolete_question_stops_its_in_flight_notification() {
+        for reason in ["superseded", "leaving", "answered"] {
+            let rig = Rig::new();
+            let id = "e-notify";
+            let hooks = rig.on_call(id);
+            let (notifications, mut started) = mpsc::unbounded_channel();
+            rig.store.set_question_notifier(Arc::new(move |q, sent| {
+                let (permit, proceed) = oneshot::channel::<()>();
+                notifications.send((q.question_id, permit)).unwrap();
+                Box::pin(async move {
+                    if proceed.await.is_ok() {
+                        let _ = sent.send(());
+                    }
+                })
+            }));
+
+            let ticket = hooks.ask_send(&json!({"question": "Which table works?"}), ASK_WAIT).unwrap();
+            let (qid, mut permit) = started.recv().await.unwrap();
+            let start = tokio::time::Instant::now();
+            let replacement = match reason {
+                "superseded" => Some(hooks.ask_send(&json!({"question": "Which time works?"}), ASK_WAIT).unwrap()),
+                "leaving" => {
+                    assert!(hooks.close_question());
+                    None
+                }
+                _ => {
+                    assert_eq!(say(&rig.store, id, "Inside", Some(&qid)), Ok(()));
+                    None
+                }
+            };
+            permit.closed().await;
+            assert_eq!(start.elapsed(), Duration::ZERO, "{reason} should stop the send before its deadline");
+            let r = hooks.ask_wait_with_delivery(ticket, || panic!("obsolete question was delivered")).await;
+            let saved = rig.store.get(id).unwrap();
+            match reason {
+                "superseded" => assert_eq!(r["superseded"], true),
+                "leaving" => {
+                    assert_eq!(saved.questions[0].answered_by.as_deref(), Some("absent"));
+                    assert!(!saved.questions[0].callback_needed);
+                    assert!(r["instruction"].as_str().unwrap().contains("say goodbye"));
+                }
+                _ => assert_eq!(r["answer"], "Inside"),
+            }
+            if let Some(replacement) = replacement {
+                assert!(hooks.close_question());
+                hooks.ask_wait(replacement).await;
+            }
         }
     }
 

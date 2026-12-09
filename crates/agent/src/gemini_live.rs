@@ -4071,6 +4071,28 @@ enum ToolEvent {
     AskDelivered { gen: u32, key: String, id: String },
 }
 
+async fn send_still_asking_note(sink: &mut LiveSink, as_owner: bool, lang: crate::locale::Lang, sent: &mut u32) -> bool {
+    if !crate::errands::still_asking_room(*sent) {
+        return false;
+    }
+    match send_text_before_deadline(
+        sink,
+        crate::errands::still_asking_context(as_owner, lang),
+        tokio::time::Instant::now() + API_SEND_TIMEOUT,
+        "gemini errand still-asking note send",
+    ).await {
+        Ok(()) => {
+            *sent += 1;
+            info!(count = *sent, "Gemini Live errand still-asking note sent");
+            true
+        }
+        Err(_) => {
+            warn!("Gemini Live errand still-asking note send failed");
+            false
+        }
+    }
+}
+
 /// A function call's answer, back from its task.
 struct ToolDone {
     /// Live socket generation it was asked on (a rotation drops older ones).
@@ -7874,11 +7896,9 @@ pub async fn run_session(
                                                 call.args.get("question").and_then(Value::as_str).unwrap_or("").to_string();
                                             // Asked again: answered from what the owner said or
                                             // is still being asked, not asked twice.
-                                            let waiting: Vec<&String> = ask_questions
-                                                .iter()
-                                                .filter(|(k, _)| ask_waiting.contains(*k))
-                                                .map(|(_, q)| q)
-                                                .collect();
+                                            let waiting = ask_questions.iter()
+                                                .filter(|(k, _)| ask_waiting.contains(*k) && !ask_not_delivered.contains(*k))
+                                                .map(|(_, q)| q);
                                             let again =
                                                 crate::errands::ask_again(&mut owner_answered, local_eou_sent, waiting, &question);
                                             if let Some((response, why)) = again {
@@ -7948,7 +7968,10 @@ pub async fn run_session(
                                                     Ok(()) => info!(
                                                         "Gemini Live errand question sent serial={serial} id={key} — the AI may say it is asking the owner"
                                                     ),
-                                                    Err(e) => warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}"),
+                                                    Err(e) => {
+                                                        tool_open.insert(key.clone());
+                                                        warn!("Gemini Live toolResponse send failed serial={serial}: {e:#}");
+                                                    }
                                                 }
                                             } else {
                                                 tool_open.insert(key.clone());
@@ -8056,26 +8079,10 @@ pub async fn run_session(
                                     // speak again.
                                     if ask_waiting.contains(&id) {
                                         ask_cancelled.insert(id.clone());
-                                        if !ask_not_delivered.contains(&id) && crate::errands::still_asking_room(still_asking_reminders) {
-                                            match send_text_before_deadline(
-                                                &mut sink,
-                                                crate::errands::still_asking_context(errand_as_owner, errand_lang),
-                                                tokio::time::Instant::now() + API_SEND_TIMEOUT,
-                                                "gemini errand still-asking note send",
-                                            )
-                                            .await
-                                            {
-                                                Ok(()) => {
-                                                    still_asking_reminders += 1;
-                                                    still_asking_at_eou = local_eou_sent;
-                                                    info!(
-                                                        "Gemini Live errand still-asking note serial={serial} n={still_asking_reminders}"
-                                                    );
-                                                }
-                                                Err(e) => warn!(
-                                                    "Gemini Live errand still-asking note failed serial={serial}: {e:#}"
-                                                ),
-                                            }
+                                        if !ask_not_delivered.contains(&id)
+                                            && send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &mut still_asking_reminders).await
+                                        {
+                                            still_asking_at_eou = local_eou_sent;
                                         }
                                     }
                                 }
@@ -10034,11 +10041,15 @@ pub async fn run_session(
                 let done = match event {
                     Some(ToolEvent::Done(done)) => done,
                     Some(ToolEvent::AskDelivered { gen, key, id }) => {
-                        // A notification reached the owner. If the model still
-                        // holds this call, unblock it just like a live question.
                         ask_not_delivered.remove(&key);
-                        if gen == live_gen && tool_open.remove(&key) {
-                            still_asking_at_eou = local_eou_sent;
+                        if gen != live_gen || !ask_waiting.contains(&key) {
+                            continue;
+                        }
+                        if ask_cancelled.contains(&key) {
+                            if send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &mut still_asking_reminders).await {
+                                still_asking_at_eou = local_eou_sent;
+                            }
+                        } else if tool_open.contains(&key) {
                             let msg = crate::errands::ask_response(&id, crate::errands::ask_sent_response(), true);
                             match send_text_before_deadline(
                                 &mut sink,
@@ -10046,7 +10057,12 @@ pub async fn run_session(
                                 tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                 "gemini toolResponse send",
                             ).await {
-                                Ok(()) => info!(id = key.as_str(), "Gemini Live accepted errand notification status"),
+                                Ok(()) => {
+                                    tool_open.remove(&key);
+                                    still_asking_at_eou = local_eou_sent;
+                                    info!(id = key.as_str(), "Gemini Live accepted errand notification status");
+                                }
+                                // The final answer still owes this tool a response.
                                 Err(_) => warn!(id = key.as_str(), "Gemini Live errand notification status send failed"),
                             }
                         }
