@@ -2434,126 +2434,17 @@ pub fn expects_carrier_intl_prompt(
 /// international-call warning?
 pub type IntlPromptCheck = Box<dyn Fn() -> bool + Send + Sync>;
 
-pub const LIVE4_MODEL: &str = "gemini-4-live";
-pub const LIVE38_MODEL: &str = "gemini-3.8-live";
-pub const LIVE38_THINKING_MODEL: &str = "gemini-3.8-live-extended-thinking";
-
-/// The Live models Bageo knows by name; any other name is `Other`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LiveFamily {
-    Live4,
-    Live38,
-    Live38Thinking,
-    Other,
-}
-
-/// Which Live model a model setting names: spaces, a `models/` prefix and case
-/// do not count; only the three full names above are known. Empty = the
-/// default model.
-pub fn live_family(model: &str) -> LiveFamily {
-    let m = model.trim().to_ascii_lowercase();
-    let m = m.strip_prefix("models/").unwrap_or(&m).trim();
-    match if m.is_empty() { DEFAULT_MODEL } else { m } {
-        LIVE4_MODEL => LiveFamily::Live4,
-        LIVE38_MODEL => LiveFamily::Live38,
-        LIVE38_THINKING_MODEL => LiveFamily::Live38Thinking,
-        _ => LiveFamily::Other,
-    }
-}
-
-impl LiveFamily {
-    /// The functions whose answer the model waits for say `"behavior": "BLOCKING"`
-    /// (both models list `NON_BLOCKING` as their default). The thinking model takes
-    /// `NON_BLOCKING` only, and other models are left as they were.
-    pub fn explicit_blocking(self) -> bool {
-        matches!(self, LiveFamily::Live4 | LiveFamily::Live38)
-    }
-
-    /// Its slot in the per-model refusal flags.
-    fn idx(self) -> usize {
-        match self {
-            LiveFamily::Live4 => 0,
-            LiveFamily::Live38 => 1,
-            LiveFamily::Live38Thinking => 2,
-            LiveFamily::Other => 3,
-        }
-    }
-}
-
-/// `generationConfig.thinkingConfig.thinkingLevel` for Live models that refuse a
-/// setup without it (`gemini-3.8-live-extended-thinking`: "Thinking level must be
-/// specified for this model"; it refuses `minimal`). `gemini-3.8-live` refuses
-/// the field; `gemini-4-live` never gets it, whatever level is stored: it runs
-/// in its fast mode on calls. Other models: those named "thinking" get it.
-pub fn live_thinking_level(model: &str, level: &str) -> Option<&'static str> {
-    match live_family(model) {
-        LiveFamily::Live4 | LiveFamily::Live38 => return None,
-        LiveFamily::Live38Thinking => {}
-        LiveFamily::Other => {
-            if !model.to_ascii_lowercase().contains("thinking") {
-                return None;
-            }
-        }
-    }
-    Some(match level.trim().to_ascii_lowercase().as_str() {
-        "medium" => "medium",
-        "high" => "high",
-        _ => "low",
-    })
-}
-
-/// Whether `gemini-3.8-live` is still offered. Off: a call that fails on
-/// `gemini-4-live` tries it once more ([`per_call_fallback_model`]), and a 3.8
-/// model saved, sent to the settings or given in the environment runs on the
-/// default model (`settings_store`). On (the 3.8 days): that call goes on with
-/// `gemini-3.8-live`, and a 3.8 model set by hand is kept.
-pub const LIVE38_FALLBACK_ON: bool = false;
-
-/// The error says the model does not exist or is not served for Live (seen as
-/// a close before setup: "models/… is not found for API version v1beta, or is
-/// not supported for bidiGenerateContent"). A key, quota or network error never is.
-pub fn model_gone(why: &str) -> bool {
-    let w = why.to_ascii_lowercase();
-    w.contains("is not found for api version") || w.contains("not supported for bidigeneratecontent")
-}
-
-/// The model the same call tries again on after a failed session (None: the
-/// configured one, as before). Only that call: the setting is not changed.
-/// `gemini-4-live` without the 3.8 fallback names itself: the session opened
-/// when a pickup session failed goes on it too.
-pub fn per_call_fallback_model(configured: &str, why: &str) -> Option<&'static str> {
-    match live_family(configured) {
-        LiveFamily::Live4 => Some(if LIVE38_FALLBACK_ON { LIVE38_MODEL } else { LIVE4_MODEL }),
-        LiveFamily::Live38 => model_gone(why).then_some(LIVE4_MODEL),
-        LiveFamily::Live38Thinking => Some(if model_gone(why) { LIVE4_MODEL } else { LIVE38_MODEL }),
-        LiveFamily::Other => None,
-    }
-}
-
-/// What a per-call fallback is logged as (never the error's own text).
-pub fn per_call_fallback_kind(why: &str, no_audio: bool) -> &'static str {
-    if model_gone(why) {
-        "model_gone"
-    } else if crate::voice_preview::ai_fail_kind(why) == crate::voice_preview::AiFailKind::Quota {
-        "quota"
-    } else if no_audio {
-        "no_audio"
-    } else {
-        "setup"
-    }
-}
-
-static LIVE_MODEL_EFFECTIVE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-fn note_live_model_effective(model_path: &str) {
-    let m = model_path.trim().trim_start_matches("models/").to_string();
-    *LIVE_MODEL_EFFECTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
-}
-
-/// The model of the last call session that got its setupComplete.
-pub fn live_model_effective() -> Option<String> {
-    LIVE_MODEL_EFFECTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
-}
+mod model;
+pub use model::{
+    live_family, live_model_effective, live_thinking_level, model_gone, per_call_fallback_kind, per_call_fallback_model, LiveFamily,
+    LIVE4_MODEL,
+};
+use model::{
+    note_declaration_refused, note_live_model_effective, setup_retry_without_declarations, tool_answer_owes_reply, END_CALL_REFUSED,
+    NON_BLOCKING_REFUSED,
+};
+#[cfg(test)]
+use model::non_blocking_refused;
 
 /// Output transcript carrying the model's own instructions instead of what it
 /// said (seen with the extended-thinking model: narrator rules and the whole
@@ -3843,50 +3734,6 @@ fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, expli
 fn with_errand_tools(setup: &mut Value, explicit_blocking: bool, as_owner: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
         s.insert("tools".into(), crate::errands::tool_declarations(explicit_blocking, as_owner));
-    }
-}
-
-/// Set (per model, [`LiveFamily`]) once a setup with a `NON_BLOCKING` function
-/// was refused for that reason: later calls on that model declare
-/// propose_appointment blocking (its answer stays silent).
-static NON_BLOCKING_REFUSED: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
-
-/// Set (per model) once a setup declaring end_call was refused for its function
-/// declaration: later calls on that model go without it (the closing words
-/// still end them).
-static END_CALL_REFUSED: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
-
-/// The setup failure names the function declaration (not a network hiccup):
-/// stop asking for `NON_BLOCKING` until the agent restarts. Asked only once
-/// [`model_gone`] has said no.
-fn non_blocking_refused(why: &str) -> bool {
-    let w = why.to_ascii_lowercase();
-    ["behavior", "non_blocking", "function_declarations", "functiondeclarations", "invalid argument", "invalid json", "unknown name"]
-        .iter()
-        .any(|k| w.contains(k))
-}
-
-/// A function answer after which the model owes a reply (the reply clock waits
-/// for it): a blocking one, unless it went `SILENT`.
-fn tool_answer_owes_reply(blocking: bool, silent: bool) -> bool {
-    blocking && !silent
-}
-
-/// A setup failure worth sending again on the same model without the declarations:
-/// one that names them ([`non_blocking_refused`]). A gone model, a reached limit, a
-/// key that does not work or a dropped line go straight to the caller, which may
-/// try the call on another model ([`per_call_fallback_model`]).
-fn setup_retry_without_declarations(why: &str) -> bool {
-    !model_gone(why)
-        && non_blocking_refused(why)
-        && crate::voice_preview::ai_fail_kind(why) == crate::voice_preview::AiFailKind::Other
-}
-
-/// A setup refused for a function declaration sets that model's flag only
-/// ([`NON_BLOCKING_REFUSED`], [`END_CALL_REFUSED`]); a gone model sets none.
-fn note_declaration_refused(flags: &[AtomicBool; 4], fam: LiveFamily, why: &str) {
-    if !model_gone(why) && non_blocking_refused(why) {
-        flags[fam.idx()].store(true, Ordering::Relaxed);
     }
 }
 
@@ -18407,6 +18254,8 @@ mod tests {
         }
         // A model Bageo does not know by name: named "thinking", it gets one.
         assert_eq!(live_thinking_level("some-live-thinking-preview", "medium"), Some("medium"));
+        assert_eq!(live_thinking_level("other-thinking", "medium"), Some("medium"));
+        assert_eq!(live_thinking_level("other-thinking", " HIGH "), Some("high"));
     }
 
     #[test]
@@ -18414,22 +18263,29 @@ mod tests {
         for m in ["gemini-4-live", "models/gemini-4-live", " Gemini-4-Live ", "MODELS/gemini-4-live"] {
             assert_eq!(live_family(m), LiveFamily::Live4, "{m:?}");
         }
-        assert_eq!(live_family("gemini-3.8-live"), LiveFamily::Live38);
-        assert_eq!(live_family("models/gemini-3.8-live"), LiveFamily::Live38);
-        assert_eq!(live_family("gemini-3.8-live-extended-thinking"), LiveFamily::Live38Thinking);
-        assert_eq!(live_family(" models/Gemini-3.8-Live-Extended-Thinking "), LiveFamily::Live38Thinking);
-        for m in ["gemini-2.5-flash-native-audio-preview-12-2025", "gemini-4-live-x", "gemini-4", "live"] {
+        for m in [
+            "gemini-2.5-flash-native-audio-preview-12-2025",
+            "gemini-2.5-flash-native-audio-preview-09-2025",
+            "gemini-4-live-x",
+            "gemini-4",
+            "live",
+            "gemini-3.8-live",
+            "models/gemini-3.8-live",
+            "gemini-3.8-live-extended-thinking",
+            " models/Gemini-3.8-Live-Extended-Thinking ",
+            "other-thinking",
+            "\u{3000}gemini-3.8-live\u{0001}",
+        ] {
             assert_eq!(live_family(m), LiveFamily::Other, "{m:?}");
         }
         // Empty = the default model.
         assert_eq!(live_family(""), live_family(DEFAULT_MODEL));
         assert_eq!(live_family("  "), live_family(DEFAULT_MODEL));
-        // BLOCKING is written for 4 and 3.8 only.
-        assert!(LiveFamily::Live4.explicit_blocking() && LiveFamily::Live38.explicit_blocking());
-        assert!(!LiveFamily::Live38Thinking.explicit_blocking() && !LiveFamily::Other.explicit_blocking());
-        let idx: std::collections::BTreeSet<usize> =
-            [LiveFamily::Live4, LiveFamily::Live38, LiveFamily::Live38Thinking, LiveFamily::Other].iter().map(|f| f.idx()).collect();
-        assert_eq!(idx.len(), 4);
+        // BLOCKING is written for 4 only.
+        assert!(LiveFamily::Live4.explicit_blocking());
+        assert!(!LiveFamily::Other.explicit_blocking());
+        let idx: std::collections::BTreeSet<usize> = [LiveFamily::Live4, LiveFamily::Other].iter().map(|f| f.idx()).collect();
+        assert_eq!(idx.len(), 2);
         assert!(idx.iter().all(|&i| i < NON_BLOCKING_REFUSED.len() && i < END_CALL_REFUSED.len()));
     }
 
@@ -18465,21 +18321,15 @@ mod tests {
 
     #[test]
     fn a_failed_call_goes_on_another_model_only_for_that_call() {
-        // 4 fails in any way: the call tries 3.8 while it is offered, else 4 once more.
-        let again = if LIVE38_FALLBACK_ON { LIVE38_MODEL } else { LIVE4_MODEL };
+        // 4 fails in any way: the call tries 4 once more.
         for why in [GONE_4, QUOTA, BAD_KEY_1008, "gemini ws closed (none) before setup", "no_audio"] {
-            assert_eq!(per_call_fallback_model("gemini-4-live", why), Some(again), "{why}");
-            assert_eq!(per_call_fallback_model("models/gemini-4-live", why), Some(again), "{why}");
+            assert_eq!(per_call_fallback_model("gemini-4-live", why), Some(LIVE4_MODEL), "{why}");
+            assert_eq!(per_call_fallback_model("models/gemini-4-live", why), Some(LIVE4_MODEL), "{why}");
         }
-        // 3.8 gone: 4; any other 3.8 failure: the same model again (as before).
-        assert_eq!(per_call_fallback_model("gemini-3.8-live", GONE_38), Some(LIVE4_MODEL));
-        assert_eq!(per_call_fallback_model("gemini-3.8-live", QUOTA), None);
-        assert_eq!(per_call_fallback_model("gemini-3.8-live", "no_audio"), None);
-        // The thinking model: gone → 4, else 3.8 (it took the stall model before).
-        assert_eq!(per_call_fallback_model(LIVE38_THINKING_MODEL, GONE_38), Some(LIVE4_MODEL));
-        assert_eq!(per_call_fallback_model(LIVE38_THINKING_MODEL, "no_audio"), Some(LIVE38_MODEL));
         // Another model: left to the old rule.
-        assert_eq!(per_call_fallback_model("gemini-2.5-flash-native-audio-preview-12-2025", GONE_4), None);
+        assert_eq!(per_call_fallback_model("gemini-2.5-flash-native-audio-preview-09-2025", GONE_4), None);
+        assert_eq!(per_call_fallback_model("other-thinking", "no_audio"), None);
+        assert_eq!(per_call_fallback_model("gemini-3.8-live", GONE_38), None);
         // Empty: the default model's rule.
         assert_eq!(per_call_fallback_model("", GONE_38), per_call_fallback_model(DEFAULT_MODEL, GONE_38));
         // Logged by kind only.
@@ -18611,21 +18461,21 @@ mod tests {
 
     #[test]
     fn a_refusal_on_one_model_leaves_the_other_models_alone() {
-        let flags: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
+        let flags: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
         let set = |f: LiveFamily| flags[f.idx()].load(Ordering::Relaxed);
         let refused = "gemini setup error: NON_BLOCKING is not supported for this model";
         note_declaration_refused(&flags, LiveFamily::Live4, refused);
         assert!(set(LiveFamily::Live4));
-        assert!(!set(LiveFamily::Live38) && !set(LiveFamily::Live38Thinking) && !set(LiveFamily::Other));
-        let flags: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
+        assert!(!set(LiveFamily::Other));
+        let flags: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
         let set = |f: LiveFamily| flags[f.idx()].load(Ordering::Relaxed);
-        note_declaration_refused(&flags, LiveFamily::Live38, refused);
-        assert!(set(LiveFamily::Live38) && !set(LiveFamily::Live4));
+        note_declaration_refused(&flags, LiveFamily::Other, refused);
+        assert!(set(LiveFamily::Other) && !set(LiveFamily::Live4));
         // A gone model, a bad key or a dropped line sets nothing.
-        let flags: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
+        let flags: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
         let gone_with_generic_words = format!("{GONE_4} invalid argument");
         for why in [GONE_4, GONE_38, gone_with_generic_words.as_str(), BAD_KEY_1008, "gemini ws closed (none) before setup"] {
-            for fam in [LiveFamily::Live4, LiveFamily::Live38, LiveFamily::Live38Thinking, LiveFamily::Other] {
+            for fam in [LiveFamily::Live4, LiveFamily::Other] {
                 note_declaration_refused(&flags, fam, why);
             }
         }
@@ -18634,15 +18484,15 @@ mod tests {
 
     #[test]
     fn stall_session_switches_model_and_thinking() {
-        let think = "gemini-3.8-live-extended-thinking";
+        let think = "other-thinking";
         let setup = json!({"setup": {
             "model": format!("models/{think}"),
             "generationConfig": {"responseModalities": ["AUDIO"], "thinkingConfig": {"thinkingLevel": "low"}},
             "systemInstruction": {"parts": [{"text": "一般"}]}
         }});
-        // Sales / scam goes on with gemini-3.8-live (refuses thinkingConfig).
-        let s = stall_session_setup(&setup, "拖延", "gemini-3.8-live", "low");
-        assert_eq!(s.pointer("/setup/model").unwrap(), "models/gemini-3.8-live");
+        // A non-thinking stall model drops thinkingConfig.
+        let s = stall_session_setup(&setup, "拖延", LIVE4_MODEL, "low");
+        assert_eq!(s.pointer("/setup/model").unwrap(), &json!(format!("models/{LIVE4_MODEL}")));
         assert!(s.pointer("/setup/generationConfig/thinkingConfig").is_none());
         assert_eq!(s.pointer("/setup/generationConfig/responseModalities/0").unwrap(), "AUDIO");
         assert_eq!(s.pointer("/setup/systemInstruction/parts/0/text").unwrap(), "拖延");
@@ -18651,11 +18501,11 @@ mod tests {
         assert_eq!(s.pointer("/setup/model").unwrap(), &json!(format!("models/{think}")));
         assert_eq!(s.pointer("/setup/generationConfig/thinkingConfig/thinkingLevel").unwrap(), "low");
         // A thinking stall model gets its level; plain → thinking adds it.
-        let plain = stall_session_setup(&setup, "", "models/gemini-3.8-live", "high");
+        let plain = stall_session_setup(&setup, "", &format!("models/{LIVE4_MODEL}"), "high");
         let s = stall_session_setup(&plain, "拖延", think, "high");
         assert_eq!(s.pointer("/setup/generationConfig/thinkingConfig/thinkingLevel").unwrap(), "high");
         // Same prompt and model: nothing to switch.
-        let same = stall_session_setup(&plain, "", "gemini-3.8-live", "low");
+        let same = stall_session_setup(&plain, "", LIVE4_MODEL, "low");
         assert_eq!(same, plain);
     }
 

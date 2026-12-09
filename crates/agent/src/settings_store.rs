@@ -2155,22 +2155,20 @@ impl RuntimeSettings {
         }
         // 3.8 no longer offered: a 3.8 model from the environment (a saved one
         // is moved by migrate_live_models) runs on the default model.
-        if live38_dropped() {
-            static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            let live = is_legacy_live(&self.gemini_live_model);
-            let stall = is_legacy_live(&self.gemini_stall_model);
-            if live {
-                self.gemini_live_model = crate::gemini_live::LIVE4_MODEL.to_string();
-            }
-            if stall {
-                self.gemini_stall_model.clear();
-            }
-            if (live || stall) && !TOLD.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                warn!(
-                    "settings: gemini-3.8-live is no longer offered; the 3.8 model of the environment runs on {}",
-                    crate::gemini_live::LIVE4_MODEL
-                );
-            }
+        static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let live = is_legacy_live(&self.gemini_live_model);
+        let stall = is_legacy_live(&self.gemini_stall_model);
+        if live {
+            self.gemini_live_model = crate::gemini_live::LIVE4_MODEL.to_string();
+        }
+        if stall {
+            self.gemini_stall_model.clear();
+        }
+        if (live || stall) && !TOLD.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            warn!(
+                "settings: gemini-3.8-live is no longer offered; the 3.8 model of the environment runs on {}",
+                crate::gemini_live::LIVE4_MODEL
+            );
         }
         macro_rules! set_copy {
             ($($f:ident),+ $(,)?) => {$(
@@ -2844,19 +2842,21 @@ pub fn bad_model_field(patch: &Value) -> Option<&'static str> {
         .find(|k| patch.get(*k).and_then(Value::as_str).is_some_and(|v| clean_model_name(v).is_none()))
 }
 
-/// A Live model name of the days before `gemini-4-live` was the default:
-/// `gemini-3.8-live` or its thinking model (spaces, control characters,
-/// `models/` and case do not count).
-fn is_legacy_live(m: &str) -> bool {
-    use crate::gemini_live::{live_family, LiveFamily};
-    let m = clean_model_name(m).unwrap_or_default();
-    !m.is_empty() && matches!(live_family(&m), LiveFamily::Live38 | LiveFamily::Live38Thinking)
-}
+/// `gemini-3.8-live` and its thinking model, the names from before
+/// `gemini-4-live` was the default.
+const LEGACY_LIVE_MODELS: [&str; 2] = ["gemini-3.8-live", "gemini-3.8-live-extended-thinking"];
 
-/// `gemini-3.8-live` is no longer offered ([`crate::gemini_live::LIVE38_FALLBACK_ON`]):
-/// a 3.8 model is moved to the default even when it was set by hand.
-fn live38_dropped() -> bool {
-    !crate::gemini_live::LIVE38_FALLBACK_ON
+/// A Live model name of the days before `gemini-4-live` was the default:
+/// one of [`LEGACY_LIVE_MODELS`] (spaces, control characters, `models/` and
+/// case do not count).
+fn is_legacy_live(m: &str) -> bool {
+    let m = clean_model_name(m).unwrap_or_default();
+    if m.is_empty() {
+        return false;
+    }
+    let m = m.to_ascii_lowercase();
+    let m = m.strip_prefix("models/").unwrap_or(&m);
+    LEGACY_LIVE_MODELS.contains(&m)
 }
 
 /// `gemini_live_model` saved for the default model: nothing, unless the model
@@ -2876,14 +2876,11 @@ fn stall_model_default_slot(base_stall: &str) -> Option<String> {
 /// `gemini-3.8-live`, its thinking model or an empty name becomes the default
 /// model, and a saved stall model of those days the call's own model. Other
 /// model names and the thinking level stay; settings marked [`LIVE_MODEL_GEN`]
-/// (moved before, or set by hand since) are left alone, except a 3.8 model once
-/// 3.8 is no longer offered ([`live38_dropped`]). `base_live` / `base_stall`:
-/// the values with nothing saved. True when it changed something.
+/// (moved before, or set by hand since) are left alone, except a 3.8 model,
+/// which is moved even then. `base_live` / `base_stall`: the values with
+/// nothing saved. True when it changed something.
 fn migrate_live_models(ov: &mut Overrides, base_live: &str, base_stall: &str) -> bool {
     let marked = ov.live_model_gen.is_some_and(|g| g >= LIVE_MODEL_GEN);
-    if marked && !live38_dropped() {
-        return false;
-    }
     let why = if marked { "(gemini-3.8-live is no longer offered)" } else { "once" };
     let mut changed = false;
     if let Some(m) = ov.gemini_live_model.clone() {
@@ -2912,9 +2909,8 @@ fn migrate_live_models(ov: &mut Overrides, base_live: &str, base_stall: &str) ->
 
 /// A Live model set by hand (`patch`) is kept from then on (marked
 /// [`LIVE_MODEL_GEN`]); the default is saved as nothing (`base_live` /
-/// `base_stall` as in [`migrate_live_models`]). A 3.8 model asked for once 3.8
-/// is no longer offered ([`live38_dropped`]) is taken as the default: the
-/// change goes through, on `gemini-4-live`.
+/// `base_stall` as in [`migrate_live_models`]). A 3.8 model asked for is taken
+/// as the default: the change goes through, on `gemini-4-live`.
 fn mark_live_models_set(ov: &mut Overrides, patch: &Value, base_live: &str, base_stall: &str) {
     use crate::gemini_live::{live_family, LiveFamily};
     let live = patch.get("gemini_live_model").is_some_and(Value::is_string);
@@ -2923,19 +2919,17 @@ fn mark_live_models_set(ov: &mut Overrides, patch: &Value, base_live: &str, base
         return;
     }
     ov.live_model_gen = Some(ov.live_model_gen.map_or(LIVE_MODEL_GEN, |g| g.max(LIVE_MODEL_GEN)));
-    if live38_dropped() {
-        let asked = |m: &Option<String>| m.as_deref().and_then(clean_model_name).filter(|m| is_legacy_live(m));
-        if let Some(m) = asked(&ov.gemini_live_model).filter(|_| live) {
-            info!(
-                "settings: Live model {m} asked -> default ({}): gemini-3.8-live is no longer offered",
-                crate::gemini_live::LIVE4_MODEL
-            );
-            ov.gemini_live_model = live_model_default_slot(base_live);
-        }
-        if let Some(m) = asked(&ov.gemini_stall_model).filter(|_| stall) {
-            info!("settings: stall model {m} asked -> the call's model: gemini-3.8-live is no longer offered");
-            ov.gemini_stall_model = stall_model_default_slot(base_stall);
-        }
+    let asked = |m: &Option<String>| m.as_deref().and_then(clean_model_name).filter(|m| is_legacy_live(m));
+    if let Some(m) = asked(&ov.gemini_live_model).filter(|_| live) {
+        info!(
+            "settings: Live model {m} asked -> default ({}): gemini-3.8-live is no longer offered",
+            crate::gemini_live::LIVE4_MODEL
+        );
+        ov.gemini_live_model = live_model_default_slot(base_live);
+    }
+    if let Some(m) = asked(&ov.gemini_stall_model).filter(|_| stall) {
+        info!("settings: stall model {m} asked -> the call's model: gemini-3.8-live is no longer offered");
+        ov.gemini_stall_model = stall_model_default_slot(base_stall);
     }
     if live
         && live_family(base_live) == LiveFamily::Live4
@@ -6935,7 +6929,7 @@ mod backup_items_tests {
 #[cfg(test)]
 mod live_model_migration_tests {
     use super::*;
-    use crate::gemini_live::{live_thinking_level, LIVE38_MODEL, LIVE38_THINKING_MODEL, LIVE4_MODEL};
+    use crate::gemini_live::{live_thinking_level, LIVE4_MODEL};
 
     const CUSTOM: &str = "gemini-2.5-flash-native-audio-preview-12-2025";
 
@@ -6979,40 +6973,46 @@ mod live_model_migration_tests {
     }
 
     fn legacy() -> Value {
-        json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_MODEL, "owner_name": "Wang"})
+        json!({"gemini_live_model": LEGACY_LIVE_MODELS[0], "gemini_stall_model": LEGACY_LIVE_MODELS[0], "owner_name": "Wang"})
     }
 
-    /// What a 3.8 model set by hand runs on: itself while 3.8 is offered, else
-    /// the default model (calls) or the call's model (stalling).
-    fn by_hand(m: &'static str) -> &'static str {
-        if live38_dropped() {
-            LIVE4_MODEL
-        } else {
-            m
-        }
+    /// A 3.8 model set by hand runs on the default model (calls) or the call's
+    /// model (stalling).
+    fn by_hand(_m: &'static str) -> &'static str {
+        LIVE4_MODEL
     }
 
-    fn by_hand_stall(m: &'static str) -> &'static str {
-        if live38_dropped() {
-            ""
-        } else {
-            m
-        }
+    fn by_hand_stall(_m: &'static str) -> &'static str {
+        ""
     }
 
     #[test]
     fn only_the_two_38_names_are_legacy() {
         for m in [
-            LIVE38_MODEL,
-            LIVE38_THINKING_MODEL,
+            LEGACY_LIVE_MODELS[0],
+            LEGACY_LIVE_MODELS[1],
+            "gemini-3.8-live",
+            " models/Gemini-3.8-Live-Extended-Thinking ",
             "models/gemini-3.8-live",
             " Gemini-3.8-Live-Extended-Thinking ",
             "gemini-3.8-\u{1b}live\n",
+            "\u{3000}gemini-3.8-live\u{0001}",
+            "models/Gemini-3.8-Live\u{3000}",
         ] {
-            assert!(is_legacy_live(m), "{m}");
+            assert!(is_legacy_live(m), "{m:?}");
         }
-        for m in [LIVE4_MODEL, "models/gemini-4-live", CUSTOM, "gemini-3.8-live-x", "", "  "] {
-            assert!(!is_legacy_live(m), "{m}");
+        for m in [
+            LIVE4_MODEL,
+            "gemini-4-live",
+            "models/gemini-4-live",
+            "other-thinking",
+            "gemini-2.5-flash-native-audio-preview-09-2025",
+            CUSTOM,
+            "gemini-3.8-live-x",
+            "",
+            "  ",
+        ] {
+            assert!(!is_legacy_live(m), "{m:?}");
         }
     }
 
@@ -7081,7 +7081,7 @@ mod live_model_migration_tests {
         assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (CUSTOM, CUSTOM));
         assert_eq!(d.text(), before);
         // Another model for calls, a 3.8 one for stalling: only the stall model moves.
-        let mut ov = read_overrides(&json!({"gemini_live_model": CUSTOM, "gemini_stall_model": LIVE38_MODEL}).to_string()).unwrap().0;
+        let mut ov = read_overrides(&json!({"gemini_live_model": CUSTOM, "gemini_stall_model": LEGACY_LIVE_MODELS[0]}).to_string()).unwrap().0;
         assert!(migrate_live_models(&mut ov, LIVE4_MODEL, ""));
         assert_eq!(ov.gemini_live_model.as_deref(), Some(CUSTOM));
         assert_eq!(ov.gemini_stall_model, None);
@@ -7097,9 +7097,9 @@ mod live_model_migration_tests {
         let store = d.load();
         assert_eq!(store.snapshot().gemini_live_model, LIVE4_MODEL);
         let rt = store
-            .apply_patch(&json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_MODEL}))
+            .apply_patch(&json!({"gemini_live_model": LEGACY_LIVE_MODELS[0], "gemini_stall_model": LEGACY_LIVE_MODELS[0]}))
             .unwrap();
-        let want = (by_hand(LIVE38_MODEL), by_hand_stall(LIVE38_MODEL));
+        let want = (by_hand(LEGACY_LIVE_MODELS[0]), by_hand_stall(LEGACY_LIVE_MODELS[0]));
         assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), want);
         drop(store);
         let store = d.load();
@@ -7108,7 +7108,7 @@ mod live_model_migration_tests {
         assert_eq!(d.saved()["live_model_gen"], json!(LIVE_MODEL_GEN));
         // Another setting saved later leaves the models as they are.
         store.apply_patch(&json!({"owner_name": "Lee"})).unwrap();
-        assert_eq!(d.load().snapshot().gemini_live_model, by_hand(LIVE38_MODEL));
+        assert_eq!(d.load().snapshot().gemini_live_model, by_hand(LEGACY_LIVE_MODELS[0]));
         // Back to the default by hand: saved as nothing.
         let rt = store
             .apply_patch(&json!({"gemini_live_model": " gemini-4-live ", "gemini_stall_model": " "}))
@@ -7116,7 +7116,7 @@ mod live_model_migration_tests {
         assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""));
         let saved = d.saved();
         assert!(saved.get("gemini_live_model").is_none() && saved.get("gemini_stall_model").is_none(), "{saved}");
-        store.apply_patch(&json!({"gemini_live_model": LIVE38_THINKING_MODEL})).unwrap();
+        store.apply_patch(&json!({"gemini_live_model": LEGACY_LIVE_MODELS[1]})).unwrap();
         let rt = store.apply_patch(&json!({"gemini_live_model": ""})).unwrap();
         assert_eq!(rt.gemini_live_model, LIVE4_MODEL);
         assert!(d.saved().get("gemini_live_model").is_none());
@@ -7129,22 +7129,22 @@ mod live_model_migration_tests {
         }
         let d = Dir::new();
         let store = d.load();
-        store.apply_patch(&json!({"gemini_live_model": LIVE38_MODEL})).unwrap();
+        store.apply_patch(&json!({"gemini_live_model": LEGACY_LIVE_MODELS[0]})).unwrap();
         drop(store);
         let rt = d.load().snapshot();
-        assert_eq!(rt.gemini_live_model, by_hand(LIVE38_MODEL));
+        assert_eq!(rt.gemini_live_model, by_hand(LEGACY_LIVE_MODELS[0]));
         assert_eq!(rt.gemini_stall_model, "");
     }
 
     #[test]
     fn once_38_is_no_longer_offered_a_38_kept_by_hand_moves_to_4_at_start() {
-        if !env_free() || !live38_dropped() {
+        if !env_free() {
             return;
         }
         let d = Dir::new();
         d.write(&json!({
             "gemini_live_model": " models/gemini-3.8-live ",
-            "gemini_stall_model": LIVE38_THINKING_MODEL,
+            "gemini_stall_model": LEGACY_LIVE_MODELS[1],
             "gemini_thinking_level": "medium",
             "live_model_gen": LIVE_MODEL_GEN,
             "owner_name": "Wang"
@@ -7170,21 +7170,21 @@ mod live_model_migration_tests {
 
     #[test]
     fn once_38_is_no_longer_offered_a_38_sent_to_the_settings_runs_on_4() {
-        if !env_free() || !live38_dropped() {
+        if !env_free() {
             return;
         }
         let d = Dir::new();
         let store = d.load();
         // Taken, not refused: the rest of the change is saved with it.
         let rt = store
-            .apply_patch(&json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_THINKING_MODEL, "owner_name": "Lee"}))
+            .apply_patch(&json!({"gemini_live_model": LEGACY_LIVE_MODELS[0], "gemini_stall_model": LEGACY_LIVE_MODELS[1], "owner_name": "Lee"}))
             .unwrap();
         assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""));
         assert_eq!(rt.owner_name, "Lee");
         let saved = d.saved();
         assert!(saved.get("gemini_live_model").is_none() && saved.get("gemini_stall_model").is_none(), "{saved}");
         assert_eq!(saved["owner_name"], "Lee");
-        for m in [LIVE38_THINKING_MODEL, "models/Gemini-3.8-Live", " gemini-3.8-live "] {
+        for m in [LEGACY_LIVE_MODELS[1], "models/Gemini-3.8-Live", " gemini-3.8-live "] {
             let rt = store.apply_patch(&json!({ "gemini_live_model": m })).unwrap();
             assert_eq!(rt.gemini_live_model, LIVE4_MODEL, "{m}");
             assert!(d.saved().get("gemini_live_model").is_none(), "{m}");
@@ -7199,12 +7199,9 @@ mod live_model_migration_tests {
 
     #[test]
     fn once_38_is_no_longer_offered_a_38_from_the_environment_runs_on_4() {
-        if !live38_dropped() {
-            return;
-        }
         let mut rt = RuntimeSettings::from_base(&Settings::from_env());
-        rt.gemini_live_model = LIVE38_MODEL.to_string();
-        rt.gemini_stall_model = LIVE38_THINKING_MODEL.to_string();
+        rt.gemini_live_model = LEGACY_LIVE_MODELS[0].to_string();
+        rt.gemini_stall_model = LEGACY_LIVE_MODELS[1].to_string();
         rt.apply(&Overrides::default());
         assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""));
         let mut other = RuntimeSettings::from_base(&Settings::from_env());
@@ -7240,7 +7237,7 @@ mod live_model_migration_tests {
         std::fs::create_dir_all(&blocker).unwrap();
         let rt = d.load().snapshot();
         assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""));
-        assert_eq!(d.saved()["gemini_live_model"], LIVE38_MODEL, "not saved");
+        assert_eq!(d.saved()["gemini_live_model"], LEGACY_LIVE_MODELS[0], "not saved");
         // Saved at the next start that can write.
         std::fs::remove_dir_all(&blocker).unwrap();
         assert_eq!(d.load().snapshot().gemini_live_model, LIVE4_MODEL);
@@ -7256,7 +7253,7 @@ mod live_model_migration_tests {
         let store = d.load();
         store.apply_patch(&json!({"owner_name": "Wang", "gemini_live_model": ""})).unwrap();
         assert_eq!(d.saved()["live_model_gen"], json!(LIVE_MODEL_GEN));
-        let old = json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_MODEL, "owner_name": "Lee"}).to_string();
+        let old = json!({"gemini_live_model": LEGACY_LIVE_MODELS[0], "gemini_stall_model": LEGACY_LIVE_MODELS[0], "owner_name": "Lee"}).to_string();
         let rt = store.replace_from_backup(&old, true, false, false).unwrap();
         assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""));
         assert_eq!(rt.owner_name, "Lee");
@@ -7264,9 +7261,9 @@ mod live_model_migration_tests {
         assert!(saved.get("gemini_live_model").is_none() && saved.get("gemini_stall_model").is_none(), "{saved}");
         assert_eq!(saved["live_model_gen"], json!(LIVE_MODEL_GEN));
         // A backup of a 3.8 chosen by hand keeps it while 3.8 is offered.
-        let chosen = json!({"gemini_live_model": LIVE38_MODEL, "live_model_gen": LIVE_MODEL_GEN}).to_string();
+        let chosen = json!({"gemini_live_model": LEGACY_LIVE_MODELS[0], "live_model_gen": LIVE_MODEL_GEN}).to_string();
         let rt = store.replace_from_backup(&chosen, true, false, false).unwrap();
-        assert_eq!(rt.gemini_live_model, by_hand(LIVE38_MODEL));
+        assert_eq!(rt.gemini_live_model, by_hand(LEGACY_LIVE_MODELS[0]));
         // Putting back the copy taken before a restore reads it the same way.
         let rt = store.replace_from_text(&old).unwrap();
         assert_eq!((rt.gemini_live_model.as_str(), rt.gemini_stall_model.as_str()), (LIVE4_MODEL, ""));
@@ -7278,32 +7275,31 @@ mod live_model_migration_tests {
 
     #[test]
     fn with_a_model_in_the_environment_the_move_saves_4() {
-        let mut ov = read_overrides(&json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_THINKING_MODEL}).to_string())
+        let mut ov = read_overrides(&json!({"gemini_live_model": LEGACY_LIVE_MODELS[0], "gemini_stall_model": LEGACY_LIVE_MODELS[1]}).to_string())
             .unwrap()
             .0;
-        assert!(migrate_live_models(&mut ov, LIVE38_MODEL, LIVE38_MODEL));
+        assert!(migrate_live_models(&mut ov, LEGACY_LIVE_MODELS[0], LEGACY_LIVE_MODELS[0]));
         assert_eq!(ov.gemini_live_model.as_deref(), Some(LIVE4_MODEL), "not the environment's 3.8 again");
         assert_eq!(ov.gemini_stall_model.as_deref(), Some(""));
         assert_eq!(ov.live_model_gen, Some(LIVE_MODEL_GEN));
         // Only the environment: used as it is.
         let mut env_only = Overrides::default();
-        assert!(!migrate_live_models(&mut env_only, LIVE38_MODEL, LIVE38_MODEL));
+        assert!(!migrate_live_models(&mut env_only, LEGACY_LIVE_MODELS[0], LEGACY_LIVE_MODELS[0]));
         assert!(env_only.gemini_live_model.is_none() && env_only.gemini_stall_model.is_none() && env_only.live_model_gen.is_none());
         let mut empty = read_overrides(r#"{"gemini_live_model": ""}"#).unwrap().0;
-        assert!(migrate_live_models(&mut empty, LIVE38_MODEL, ""));
+        assert!(migrate_live_models(&mut empty, LEGACY_LIVE_MODELS[0], ""));
         assert_eq!(empty.gemini_live_model.as_deref(), Some(LIVE4_MODEL));
         // Marked: never moved again while 3.8 is offered.
-        let mut marked = read_overrides(&json!({"gemini_live_model": LIVE38_MODEL, "live_model_gen": LIVE_MODEL_GEN}).to_string())
+        let mut marked = read_overrides(&json!({"gemini_live_model": LEGACY_LIVE_MODELS[0], "live_model_gen": LIVE_MODEL_GEN}).to_string())
             .unwrap()
             .0;
-        assert_eq!(migrate_live_models(&mut marked, LIVE4_MODEL, ""), live38_dropped());
-        let want = if live38_dropped() { None } else { Some(LIVE38_MODEL) };
-        assert_eq!(marked.gemini_live_model.as_deref(), want);
+        assert!(migrate_live_models(&mut marked, LIVE4_MODEL, ""));
+        assert_eq!(marked.gemini_live_model.as_deref(), None);
         // The default set by hand while the environment names 3.8 is kept, not cleared.
         let patch = json!({"gemini_live_model": LIVE4_MODEL, "gemini_stall_model": ""});
         let mut set = Overrides::default();
         patch_overrides(&mut set, &patch);
-        mark_live_models_set(&mut set, &patch, LIVE38_MODEL, LIVE38_MODEL);
+        mark_live_models_set(&mut set, &patch, LEGACY_LIVE_MODELS[0], LEGACY_LIVE_MODELS[0]);
         assert_eq!(set.gemini_live_model.as_deref(), Some(LIVE4_MODEL));
         assert_eq!(set.gemini_stall_model.as_deref(), Some(""));
         assert_eq!(set.live_model_gen, Some(LIVE_MODEL_GEN));
@@ -7311,14 +7307,13 @@ mod live_model_migration_tests {
 
     #[test]
     fn a_later_versions_mark_is_never_lowered() {
-        let mut newer = read_overrides(&json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_MODEL, "live_model_gen": 5}).to_string())
+        let mut newer = read_overrides(&json!({"gemini_live_model": LEGACY_LIVE_MODELS[0], "gemini_stall_model": LEGACY_LIVE_MODELS[0], "live_model_gen": 5}).to_string())
             .unwrap()
             .0;
         // Moved only when 3.8 is no longer offered; the mark stays as it was.
-        assert_eq!(migrate_live_models(&mut newer, LIVE4_MODEL, ""), live38_dropped());
-        let want = if live38_dropped() { None } else { Some(LIVE38_MODEL) };
-        assert_eq!(newer.gemini_live_model.as_deref(), want);
-        assert_eq!(newer.gemini_stall_model.as_deref(), want);
+        assert!(migrate_live_models(&mut newer, LIVE4_MODEL, ""));
+        assert_eq!(newer.gemini_live_model.as_deref(), None);
+        assert_eq!(newer.gemini_stall_model.as_deref(), None);
         assert_eq!(newer.live_model_gen, Some(5));
         let patch = json!({"gemini_stall_model": ""});
         patch_overrides(&mut newer, &patch);
@@ -7335,7 +7330,7 @@ mod live_model_migration_tests {
         let elsewhere = d.0.join("elsewhere").join("settings.json");
         let key = crate::secret_seal::load_or_create_key(&elsewhere, true).unwrap().unwrap();
         let sealed = crate::secret_seal::seal_str(&key, "gemini_api_key", "fake-gemini-secret").unwrap();
-        d.write(&json!({"gemini_live_model": LIVE38_MODEL, "gemini_stall_model": LIVE38_MODEL, "gemini_api_key": sealed}));
+        d.write(&json!({"gemini_live_model": LEGACY_LIVE_MODELS[0], "gemini_stall_model": LEGACY_LIVE_MODELS[0], "gemini_api_key": sealed}));
         let before = d.text();
         // No key here (.settings.key lost, BAGEO_MASTER_KEY not given).
         let rt = d.load().snapshot();
@@ -7400,7 +7395,7 @@ mod live_model_migration_tests {
         let rt = store.apply_patch(&json!({"gemini_live_model": "gemini-\u{1b}2.5-flash\n"})).unwrap();
         assert_eq!(rt.gemini_live_model, "gemini-2.5-flash");
         let rt = store.apply_patch(&json!({"gemini_live_model": "gemini-3.8-\u{1b}live\n"})).unwrap();
-        assert_eq!(rt.gemini_live_model, by_hand(LIVE38_MODEL));
+        assert_eq!(rt.gemini_live_model, by_hand(LEGACY_LIVE_MODELS[0]));
         // One written into the file by hand is left out: the default is used.
         let f = Dir::new();
         f.write(&json!({"gemini_live_model": "../../x", "gemini_stall_model": "a/..", "live_model_gen": LIVE_MODEL_GEN}));
