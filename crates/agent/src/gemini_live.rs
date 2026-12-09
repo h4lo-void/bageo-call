@@ -2440,9 +2440,11 @@ pub use model::{
     LIVE4_MODEL,
 };
 use model::{
-    non_blocking_refused, note_declaration_refused, note_live_model_effective, setup_retry_without_declarations, tool_answer_owes_reply,
-    END_CALL_REFUSED, NON_BLOCKING_REFUSED,
+    note_declaration_refused, note_live_model_effective, setup_retry_without_declarations, tool_answer_owes_reply, END_CALL_REFUSED,
+    NON_BLOCKING_REFUSED,
 };
+#[cfg(test)]
+use model::non_blocking_refused;
 
 /// Output transcript carrying the model's own instructions instead of what it
 /// said (seen with the extended-thinking model: narrator rules and the whole
