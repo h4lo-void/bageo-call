@@ -13221,6 +13221,85 @@ where
 #[cfg(test)]
 mod replay_tests;
 
+/// Locks the opening text for an answer, a call-back and an errand.
+/// Expected strings are written here, not read back from the prompt book.
+#[cfg(test)]
+mod kick_golden_tests {
+    use super::*;
+    use crate::locale::Lang;
+
+    const ZH_TW_ANSWER: &str = "【系統指令·不是對方說的話】電話剛接起來。像平常接電話一樣只說一句很短的開頭，例如「喂？」或「喂，你好。」，說完就停，等對方開口。不要自我介紹，不要問有什麼事，不要說再見。";
+    const ZH_CN_ANSWER: &str = "【系统指令·不是对方说的话】电话刚接起来。像平常接电话一样只说一句很短的开头，例如“喂？”或“喂，你好。”，说完就停，等对方开口。不要自我介绍，不要问有什么事，不要说再见。";
+    const CALLBACK: &str = "[System note, not said by the other person] They have picked up and spoken (their words did not reach you). Start the call now as your instructions say: who is calling and why, the answer, then one goodbye — all of it, once.";
+    const ERRAND: &str = "[System note, not said by the other person] You placed this call and it is connected: someone has picked up and spoken. If it is a person, start as your instructions say: greet them in the language your instructions name, say who is calling and why. If it is a recording, a voice menu or music, stay silent.";
+
+    fn en_answer(hello: &str) -> String {
+        format!(
+            "[System instruction — not something the caller said] The call has just been picked up. Say one very short opening the way people answer the phone, such as \"{hello}\", then stop and wait for the caller. Do not introduce yourself, do not ask what the call is about, do not say goodbye."
+        )
+    }
+
+    fn zh_local(lang: &str, hello: &str, again: &str) -> String {
+        format!(
+            "【系統指令·不是對方說的話】電話剛接起來：開場這一句改用{lang}，不照【接起來】寫的開頭。像平常接電話一樣只說一句很短的開頭，例如「{hello}」，說完就停，等對方開口。對方只回喂或聽起來不確定，就用{lang}再說一次，例如「{again}」。之後就用{lang}講；對方整句清楚地講中文，就改用中文；其他語言要等系統提示說對方換了、或對方請你改講才換，只回一兩個字、打招呼或聽不清楚都不算。不要自我介紹，不要問有什麼事，不要說再見。"
+        )
+    }
+
+    fn turn_text(payload: &str) -> String {
+        let v: Value = serde_json::from_str(payload).unwrap();
+        v.pointer("/clientContent/turns/0/parts/0/text")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string()
+    }
+
+    fn answer(lang: Lang) -> String {
+        persona_kick_text(lang, false, None, None, false, None, lang)
+    }
+
+    #[test]
+    fn kick_golden() {
+        let answers = [
+            (Lang::ZhTw, ZH_TW_ANSWER.to_string()),
+            (Lang::ZhCn, ZH_CN_ANSWER.to_string()),
+            (Lang::En, en_answer("Hello?")),
+            (Lang::Ja, en_answer("もしもし？")),
+            (Lang::Ko, en_answer("여보세요?")),
+            (Lang::Es, en_answer("¿Sí? ¿Diga?")),
+            (Lang::Fr, en_answer("Allô ?")),
+            (Lang::De, en_answer("Hallo?")),
+            (Lang::Pt, en_answer("Alô?")),
+        ];
+        for (lang, expect) in answers {
+            assert_eq!(answer(lang), expect, "{lang:?} answer");
+            assert_eq!(turn_text(&callback_kick_client_content()), CALLBACK, "{lang:?} callback");
+            assert_eq!(turn_text(&crate::errands::kick_client_content()), ERRAND, "{lang:?} errand");
+        }
+        let local = [
+            ("it", "義大利文", "Pronto?", "Pronto, mi sente?"),
+            ("th", "泰文", "ฮัลโหล", "ฮัลโหล ได้ยินไหม"),
+            ("vn", "越南文", "A lô?", "A lô, nghe rõ không?"),
+        ];
+        for (country, name, hello, again) in local {
+            let h = crate::prompts::local_hello(country).unwrap_or_else(|| panic!("no local hello {country}"));
+            assert_eq!((h.name_tw.as_str(), h.hello.as_str(), h.hello_again.as_str()), (name, hello, again), "{country}");
+            let got = persona_kick_text(Lang::ZhTw, false, None, Some(&h), false, None, Lang::ZhTw);
+            assert_eq!(got, zh_local(name, hello, again), "{country} answer");
+            assert_eq!(turn_text(&callback_kick_client_content()), CALLBACK, "{country} callback");
+            assert_eq!(turn_text(&crate::errands::kick_client_content()), ERRAND, "{country} errand");
+        }
+        let yue = crate::prompts::cantonese_hello();
+        assert_eq!(
+            (yue.name_tw.as_str(), yue.hello.as_str(), yue.hello_again.as_str()),
+            ("粵語（香港）", "喂，你好", "喂？聽唔聽到？")
+        );
+        let got = persona_kick_text(Lang::ZhTw, false, None, Some(&yue), false, None, Lang::ZhTw);
+        assert_eq!(got, zh_local("粵語（香港）", "喂，你好", "喂？聽唔聽到？"), "cantonese answer");
+        assert_eq!(turn_text(&callback_kick_client_content()), CALLBACK, "cantonese callback");
+        assert_eq!(turn_text(&crate::errands::kick_client_content()), ERRAND, "cantonese errand");
+    }
+}
+
 /// Locks Live tool setup and tool answers. System text is the fixed `"sys"`;
 /// expected JSON is written here, not stored as a prompt file.
 #[cfg(test)]
