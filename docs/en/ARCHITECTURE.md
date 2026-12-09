@@ -88,8 +88,7 @@ flowchart LR
 | `usb_bridge.rs` | Keeps `adb reverse` up for every USB phone and starts the app's call service. |
 | `mdns.rs` | Answers `bageo.local` on the local network (multicast DNS), so the console opens without knowing the computer's IP. |
 | `log_text.rs` | Masks caller numbers and omits spoken words from logs unless `LOG_CALL_TEXT=1` is set. |
-| `adpcm.rs`, `voice_preview.rs`, `ambience.rs` | The recorded voice clips (IMA ADPCM; 1,080 in the source, the 120 English ones in the installers), voice previews and the "not available" announcement, the 12 background sounds. |
-| `voice_packs.rs` | Voice packs for other languages and regions: downloaded when you pick one (or imported from a file) and kept in the data folder. |
+| `adpcm.rs`, `voice_preview.rs`, `ambience.rs` | The recorded voice clips (IMA ADPCM; 1,080 in the source, the 120 English ones in the installers), voice previews and the "not available" announcement (made with your own Gemini key when you press *Make a preview*, or when you save a custom announcement), the 12 background sounds. |
 
 ## An incoming call, step by step
 

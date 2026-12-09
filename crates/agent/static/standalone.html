@@ -777,11 +777,11 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
     <button type="button" class="btn sm" id="netRetry" data-i18n="retry"></button>
   </div>
 
-  <div class="banner info" id="vpCard" hidden role="status">
-    <span class="grow"><b id="vpCardAsk"></b> <span id="vpCardHelp"></span><span class="help" id="vpCardEn" style="display:block"></span></span>
+  <div class="banner info" id="lpCard" hidden role="status">
+    <span class="grow"><b id="lpCardAsk"></b> <span id="lpCardHelp"></span></span>
     <span class="banner-acts">
-      <button type="button" class="btn sm primary" id="vpCardGet" data-i18n="vp_get"></button>
-      <button type="button" class="btn sm ghost" id="vpCardLater" data-i18n="vp_not_now"></button>
+      <button type="button" class="btn sm primary" id="lpCardGet" data-i18n="ex_download"></button>
+      <button type="button" class="btn sm ghost" id="lpCardLater" data-i18n="lp_not_now"></button>
     </span>
   </div>
 
@@ -1209,10 +1209,6 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
             </div>
             <div class="help" data-i18n="f_voice_h"></div>
           </div>
-          <div class="pv" id="vpVoiceBox" hidden>
-            <button type="button" class="btn sm primary" id="btnVpVoice"></button>
-            <span class="pv-status" id="vpVoiceStatus" aria-live="polite"></span>
-          </div>
           <div class="pv" id="pvVoiceBox" hidden>
             <span class="pv-status" id="pvVoiceStatus" aria-live="polite"></span>
             <audio id="pvVoiceAudio" controls preload="none" hidden></audio>
@@ -1299,10 +1295,6 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
               <input type="range" class="ts-range" id="f-talk_style_level" data-k="talk_style_level" data-t="int" min="1" max="5" step="1" aria-describedby="tsBubbleDesc" />
               <div class="ts-ends" aria-hidden="true"><span data-i18n="ts_casual"></span><span data-i18n="ts_formal"></span></div>
               <div class="help" id="tsCustomNote" data-i18n="ts_custom" hidden></div>
-              <div class="pv" id="tsVpBox" hidden>
-                <button type="button" class="btn sm primary" id="btnTsVpVoice"></button>
-                <span class="pv-status" id="tsVpStatus" aria-live="polite"></span>
-              </div>
             </div>
           </div>
         </div>
@@ -1449,6 +1441,15 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
             <div class="help" data-i18n="f_reject_voice_h"></div>
             <div class="pv"><span class="pv-status" id="pvRejectStatus" aria-live="polite"></span></div>
             <audio id="pvRejectAudio" controls preload="none" hidden></audio>
+          </div>
+          <div class="field">
+            <label for="f-reject_text" data-i18n="f_reject_text"></label>
+            <textarea id="f-reject_text" data-k="reject_text" data-t="text" rows="2" dir="auto" data-i18n-ph="f_reject_text_ph"></textarea>
+            <div class="help"><span data-i18n="f_reject_text_h"></span> <span class="muted" id="rejectTextCount" dir="ltr"></span></div>
+            <div class="pv" id="rejectWordsBox" hidden>
+              <span class="pv-status" id="rejectWordsStatus" role="status"></span>
+              <button type="button" class="btn sm ghost" id="rejectWordsRetry" data-i18n="retry" hidden></button>
+            </div>
           </div>
         </div>
       </div>
@@ -1630,17 +1631,6 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
           </div>
           <div class="help" data-i18n="pk_h"></div>
 
-          <div id="vpField" hidden>
-            <div class="hr"></div>
-            <div class="lbl" data-i18n="vp_title"></div>
-            <div id="vpRows"></div>
-            <div class="pv">
-              <button type="button" class="btn sm" id="btnVpImport" data-i18n="vp_import"></button>
-              <input type="file" id="vpFile" accept=".zip,application/zip" hidden />
-              <span class="pv-status" id="vpStatus" aria-live="polite"></span>
-            </div>
-          </div>
-
           <div class="hr"></div>
           <div class="lbl" data-i18n="ex_title"></div>
           <div class="help" data-i18n="ex_desc"></div>
@@ -1783,14 +1773,27 @@ input[type=text],input[type=search],input[type=password],input[type=url],input[t
   </form>
 </dialog>
 
-<dialog id="vpDlg" aria-labelledby="vpDlgAsk">
+<dialog id="vsDlg" aria-labelledby="vsTitle">
   <form method="dialog">
-    <h2 id="vpDlgAsk"></h2>
-    <p id="vpDlgHelp"></p>
-    <p class="help" id="vpDlgEn" hidden></p>
+    <h2 id="vsTitle" data-i18n="vs_title"></h2>
+    <p class="help" style="margin-top:4px" data-i18n="vs_hint"></p>
+    <div class="field" style="margin-top:8px">
+      <input type="search" id="vsSearch" dir="auto" data-i18n-ph="vs_ph" data-i18n-aria="vs_ph" autocomplete="off" />
+    </div>
+    <div class="ex-list" id="vsList"></div>
     <div class="dlg-btns">
-      <button type="button" class="btn" id="vpDlgLater" data-i18n="vp_not_now"></button>
-      <button type="button" class="btn primary" id="vpDlgGet" data-i18n="vp_get"></button>
+      <button type="button" class="btn" id="vsClose" data-i18n="close"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="lpDlg" aria-labelledby="lpDlgAsk">
+  <form method="dialog">
+    <h2 id="lpDlgAsk"></h2>
+    <p id="lpDlgHelp"></p>
+    <div class="dlg-btns">
+      <button type="button" class="btn" id="lpDlgLater" data-i18n="lp_not_now"></button>
+      <button type="button" class="btn primary" id="lpDlgGet" data-i18n="ex_download"></button>
     </div>
   </form>
 </dialog>
@@ -2052,10 +2055,6 @@ function t(key, vars) {
   let s = (I18N[lang] && I18N[lang][key]);
   if (s == null) s = I18N.en[key];
   if (s == null) return key;
-  return vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s;
-}
-function tIn(l, key, vars) {
-  let s = (I18N[l] && I18N[l][key]) ?? I18N.en[key] ?? key;
   return vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s;
 }
 function tCode(prefix, code) {
@@ -2615,7 +2614,7 @@ function showTab(name, sub) {
     $("setMenu").hidden = !S || !!settingsSub;
     $("setForm").hidden = !S || !settingsSub;
     document.querySelectorAll("#setForm .spage").forEach((sp) => { sp.hidden = sp.dataset.sp !== settingsSub; });
-    if (settingsSub === "data") { bkLoad(); pkLoad(); vpLoad(); }
+    if (settingsSub === "data") { bkLoad(); pkLoad(); }
     if (settingsSub === "adv") { loadHealth(); renderAdvPermsAndSims(); }
   }
 
@@ -5053,7 +5052,12 @@ async function savePatch(patch, quietToast) {
         const d = await api("/settings", jsonBody("PUT", send));
         inFlight = null;
         setServerSettings(d.settings || S);
+        if ("reject_text" in send && $("f-reject_text").value.trim() === send.reject_text) {
+          $("f-reject_text").value = serverS.reject_text;
+          rejectTextCount();
+        }
         if (Object.keys(pendingPatch).length) applyOptimisticPatch(pendingPatch);
+        refreshRejectWords();
         const srv = matchLang(S.notify_language || S.language);
         if (srv) store.set("pca.srvlang", srv);
         flashSavedBadge();
@@ -5572,8 +5576,8 @@ function renderHomeCountry() {
       queueFieldAutoSave($("f-home_country"), true);
       renderAboutHints();
       tsRender(true);
-      if (typeof offerPackOnPick === "function") offerPackOnPick(curCallLang(), homeCountryNow());
-      vpRender();
+      offerPackOnPick(curCallLang());
+      lpRender();
       buildVoiceMenus();
     } });
   }
@@ -5776,7 +5780,7 @@ async function loadPackRegions() {
   renderHomeCountry();
   renderAboutHints();
   tsRender(false);
-  vpRender();
+  refreshSimCombos();
 }
 
 // About You Chips
@@ -5980,26 +5984,21 @@ function simLangSel(cls, label, value, emptyKey) {
   return lg;
 }
 const simField = (label, el) => h("div", { class: "sl-f" }, h("span", { class: "sl-cap", text: label }), el);
+// The language packs a row's languages still need, offered under the row.
 function simSyncRowPacks(row) {
   const box = row && row.querySelector(".sl-pack");
-  if (!box || typeof missingPackFor !== "function") return;
-  const cc = (row.querySelector(".sl-cc") && row.querySelector(".sl-cc").value) || "";
-  const pairs = [[simLangPicked(row.querySelector(".sl-main")), slRegionCode((row.querySelector(".sl-region") && row.querySelector(".sl-region").value) || cc, cc)]];
-  const ml = row.querySelectorAll(".sl-more-lang"), mr = row.querySelectorAll(".sl-more-region");
-  ml.forEach((s, i) => pairs.push([simLangPicked(s), (mr[i] && mr[i].value) || cc]));
-  const seen = new Set();
+  if (!box) return;
+  const langs = [simLangPicked(row.querySelector(".sl-main")), ...Array.from(row.querySelectorAll(".sl-more-lang")).map(simLangPicked)];
   const offers = [];
-  for (const [l, r] of pairs) {
-    if (!l) continue;
-    const p = missingPackFor(l, r);
-    if (p && !seen.has(p.id)) { seen.add(p.id); offers.push(p); }
+  for (const l of langs) {
+    const p = l ? exFirstPackFor(l) : null;
+    if (p && !offers.some((o) => o.id === p.id)) offers.push(p);
   }
   clear(box);
   box.hidden = !offers.length;
   for (const p of offers) {
-    const ask = t("vp_ask", { name: vpName(p, lang), size: vpSize(p.bytes) });
-    const btn = h("button", { type: "button", class: "btn xs primary", text: t("vp_get"), onclick: () => vpDownloadOffer(p) });
-    box.append(h("span", { class: "pv-status", text: ask }), btn);
+    const btn = h("button", { type: "button", class: "btn xs primary", text: t("ex_download"), onclick: () => lpDownload(p, btn) });
+    box.append(h("span", { class: "pv-status", text: t("lp_ask", { name: lpName(p, lang), size: packSize(p.bytes) }) }), btn);
   }
 }
 function simSyncAllRows() {
@@ -6058,13 +6057,10 @@ function simLangRow(e) {
       mrCombo.want = l ? simPickRegion(l, cc.value, mr.value) : "";
       simComboSync(mrCombo);
       simSyncRowPacks(row);
-      if (l && typeof offerPackOnPick === "function") offerPackOnPick(l, mr.value || cc.value);
+      if (l) offerPackOnPick(l);
       queueFieldAutoSave($("simLangRows"), true);
     });
     mr.addEventListener("change", () => {
-      const l = simLangPicked(ml);
-      simSyncRowPacks(row);
-      if (l && typeof offerPackOnPick === "function") offerPackOnPick(l, mr.value || cc.value);
       queueFieldAutoSave($("simLangRows"), true);
     });
     rmBtn.addEventListener("click", () => {
@@ -6088,15 +6084,12 @@ function simLangRow(e) {
     rgCombo.want = l ? simPickRegion(l, cc.value, rg.value) : "";
     simComboSync(rgCombo);
     simSyncRowPacks(row);
-    if (l && typeof offerPackOnPick === "function") offerPackOnPick(l, slRegionCode(rg.value, cc.value) || cc.value);
+    if (l) offerPackOnPick(l);
     // Cantonese voices join the voice menu.
     buildVoiceMenus();
     queueFieldAutoSave($("simLangRows"), true);
   });
   rg.addEventListener("change", () => {
-    const l = simLangPicked(lg);
-    simSyncRowPacks(row);
-    if (l && typeof offerPackOnPick === "function") offerPackOnPick(l, slRegionCode(rg.value, cc.value) || cc.value);
     // Cantonese voices join the voice menu.
     buildVoiceMenus();
     queueFieldAutoSave($("simLangRows"), true);
@@ -6107,7 +6100,6 @@ function simLangRow(e) {
       rgCombo.want = simPickRegion(l, cc.value, rg.value);
       simComboSync(rgCombo);
     }
-    simSyncRowPacks(row);
     queueFieldAutoSave($("simLangRows"), true);
   });
   simSyncRowPacks(row);
@@ -6237,15 +6229,34 @@ $("btnChanAdd").addEventListener("click", () => {
 
 // Previews (Voice, Ambience, Reject)
 const pvSeq = new WeakMap();
+// Nothing is made on its own: a preview that is not there yet shows a button
+// that makes it once with the owner's saved Gemini key (none saved: the button
+// cannot be pressed and says why).
+function pvOfferMake(params, statusEl, audioEl, what, buttons) {
+  const hasKey = !!(S && S.gemini_api_key_set);
+  const btn = h("button", { type: "button", class: "btn xs primary", text: t("pv_make"), disabled: !hasKey,
+    onclick: () => playPreview({ ...params, make: "true" }, statusEl, audioEl, what, buttons) });
+  statusEl.className = "pv-status" + (hasKey ? "" : " err");
+  clear(statusEl).append(btn, " ", t(hasKey ? "pv_make_h" : "pv_make_nokey"));
+}
 async function playPreview(params, statusEl, audioEl, what, buttons) {
   const seq = (pvSeq.get(audioEl) || 0) + 1;
   pvSeq.set(audioEl, seq);
   buttons.forEach((b) => { b.disabled = true; });
   statusEl.className = "pv-status";
-  clear(statusEl).append(h("span", { class: "spin", style: "vertical-align:-3px;margin-inline-end:8px" }), t("pv_preparing"));
+  clear(statusEl).append(h("span", { class: "spin", style: "vertical-align:-3px;margin-inline-end:8px" }), t(params.make ? "pv_making" : "pv_preparing"));
   try {
     const res = await request(`${apiBase}/preview?${new URLSearchParams(params)}`);
-    if (!res.ok) { const d = (await res.json().catch(() => null)) || {}; throw new ApiError(apiErrorText(d, res.status), res.status); }
+    if (!res.ok) {
+      const d = (await res.json().catch(() => null)) || {};
+      if (pvSeq.get(audioEl) !== seq) return;
+      if (d.error === "not_made" || d.error === "no_key") {
+        audioEl.hidden = true;
+        pvOfferMake(params, statusEl, audioEl, what, buttons);
+        return;
+      }
+      throw new ApiError(apiErrorText(d, res.status), res.status);
+    }
     const blob = await res.blob();
     if (pvSeq.get(audioEl) !== seq) return;
     if (audioEl.dataset.url) URL.revokeObjectURL(audioEl.dataset.url);
@@ -6260,6 +6271,7 @@ async function playPreview(params, statusEl, audioEl, what, buttons) {
     statusEl.textContent = t("pv_failed", { msg: e.message });
   } finally {
     if (pvSeq.get(audioEl) === seq) buttons.forEach((b) => { b.disabled = false; });
+    if (params.clip === "reject" && params.make) refreshRejectWords();
   }
 }
 const selText = (sel) => (sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : sel.value);
@@ -6391,8 +6403,63 @@ $("ambName").addEventListener("keydown", (e) => {
 });
 $("btnPvReject").addEventListener("click", () => {
   const voice = $("f-reject_voice_name").value || $("f-gemini_voice_name").value;
-  playPreview({ clip: "reject", voice, lang: pvLang() }, $("pvRejectStatus"), $("pvRejectAudio"), voice, [$("btnPvReject")]);
+  playPreview({ clip: "reject", voice, lang: pvLang(), text: $("f-reject_text").value }, $("pvRejectStatus"), $("pvRejectAudio"), voice, [$("btnPvReject")]);
 });
+// The announcement's own words: letters as written (a letter with its marks, an emoji, count once).
+const REJECT_TEXT_MAX = 200;
+function rejectTextCount() {
+  const s = $("f-reject_text").value.trim();
+  const n = typeof Intl === "object" && Intl.Segmenter ? Array.from(new Intl.Segmenter().segment(s)).length : Array.from(s).length;
+  const el = $("rejectTextCount");
+  el.textContent = s ? `${n} / ${REJECT_TEXT_MAX}` : "";
+  el.classList.toggle("err", n > REJECT_TEXT_MAX);
+  renderRejectWords();
+}
+$("f-reject_text").addEventListener("input", rejectTextCount);
+
+// The status belongs to the saved wording, even while a new draft is being edited.
+// not_made: saved words and a key, not tried yet. No sentence — it has not failed.
+const rejectWordsMessages = {
+  ready: "reject_words_ready",
+  making: "reject_words_making",
+  failed: "reject_words_failed",
+  no_key: "reject_words_no_key",
+};
+let rejectWordsState = "";
+let rejectWordsRequest = 0;
+let rejectWordsTimer = 0;
+function renderRejectWords() {
+  const key = rejectWordsState === "not_made" ? "" : rejectWordsMessages[rejectWordsState];
+  const message = key ? t(key) : "";
+  const status = $("rejectWordsStatus");
+  $("rejectWordsBox").hidden = !message;
+  if (status.textContent !== message) status.textContent = message;
+  $("rejectWordsRetry").hidden = rejectWordsState !== "failed" ||
+    $("f-reject_text").value.trim() !== (S?.reject_text || "");
+}
+async function refreshRejectWords(retry = false) {
+  const request = ++rejectWordsRequest;
+  clearTimeout(rejectWordsTimer);
+  if (retry) rejectWordsState = "making";
+  if (!S?.reject_text) rejectWordsState = "";
+  renderRejectWords();
+  if (!S?.reject_text) return;
+  try {
+    const d = await api("/reject-words", retry ? jsonBody("POST", {}) : undefined);
+    if (request !== rejectWordsRequest) return;
+    rejectWordsState = d.status;
+    renderRejectWords();
+  } catch (e) {
+    if (request !== rejectWordsRequest || e.status === 401) return;
+    if (retry) {
+      rejectWordsState = "failed";
+      renderRejectWords();
+      toast(t("err_network"), true);
+    }
+  }
+  if (rejectWordsState === "making") rejectWordsTimer = setTimeout(refreshRejectWords, 1500);
+}
+$("rejectWordsRetry").addEventListener("click", () => refreshRejectWords(true));
 
 // Populate & Wire Settings Form
 let promptDraft = { assistant: "", persona: "" };
@@ -6469,17 +6536,8 @@ function voiceMenu(sel, saved, withSame) {
   const tagName = (tag) => (VOICE_TAG_KEYS[tag] ? t(VOICE_TAG_KEYS[tag]) : tag);
   byGender("", here.filter((n) => !marks[n]));
   for (const tag of new Set(here.map((n) => marks[n]).filter(Boolean))) group(tagName(tag), here.filter((n) => marks[n] === tag));
-  if (!rv.countries) return;
-  if (sel.dataset.all !== "1") {
-    sel.append(h("option", { value: "__all__", text: t("voice_show_all") }));
-    return;
-  }
-  for (const g of rv.groups || []) {
-    const cs = g.countries || [];
-    if (g.dialect) { group(tagName(g.tag), g.voices || []); continue; }
-    byGender(cs.length === 1 ? (countryName(cs[0]) || g.tag) : (voiceTagName(g.tag) || g.tag), (g.voices || []).filter((n) => !marks[n]));
-  }
-  byGender(t("voice_group_general"), [...(rv.general || []), ...legacy.map((v) => v.name)]);
+  // Every other voice is found by searching, never listed here.
+  if (rv.countries) sel.append(h("option", { value: "__search__", text: t("voice_search") }));
 }
 function voiceTagName(tag) {
   try { return new Intl.DisplayNames([loc()], { type: "language" }).of(tag) || ""; } catch (_) { return ""; }
@@ -6489,19 +6547,85 @@ function buildVoiceMenus() {
   fillSelect($("f-gemini_voice_name"), (sel) => voiceMenu(sel, String(S.gemini_voice_name || ""), false));
   fillSelect($("f-reject_voice_name"), (sel) => voiceMenu(sel, String(S.reject_voice_name || ""), true));
 }
-// "Show all voices…" opens the full list and keeps the voice that was picked (nothing is saved).
+// ----- voice search: any voice of the lists, found by its name, language or place
+let vsTarget = null;
+// Every voice once: { name, sub, keys } (keys: what a search matches).
+function vsVoices() {
+  const rv = (S && S.region_voices) || {};
+  const legacy = Array.isArray(S && S.voices) ? S.voices : [];
+  const male = new Set(Array.isArray(rv.male) ? rv.male : []);
+  const marks = rv.dialects || {};
+  const langs = rv.languages || {};
+  const out = new Map();
+  const add = (name, places, tag) => {
+    if (!name) return;
+    const v = out.get(name) || { name, places: [], tags: [] };
+    for (const p of places) if (p && !v.places.includes(p)) v.places.push(p);
+    if (tag && !v.tags.includes(tag)) v.tags.push(tag);
+    out.set(name, v);
+  };
+  for (const g of rv.groups || []) for (const n of g.voices || []) add(n, (g.countries || []).map((c) => countryName(c) || c.toUpperCase()), g.tag);
+  for (const n of rv.general || []) add(n, [], "");
+  for (const v of legacy) add(v.name, [], "");
+  return Array.from(out.values()).map((v) => {
+    const old = legacy.find((x) => x.name === v.name);
+    const isMale = old ? !!old.male : male.has(v.name);
+    const lng = langs[v.name] || v.tags[0] || "";
+    const lname = lng ? (voiceTagName(lng) || lng) : "";
+    const mark = VOICE_TAG_KEYS[marks[v.name]] ? t(VOICE_TAG_KEYS[marks[v.name]]) : "";
+    const words = old ? String(old.character || "").split(",").map((w) => tCode("vc_", w.trim())) : [];
+    const sub = [t(isMale ? "v_male" : "v_female"), mark || lname, ...words, ...v.places.slice(0, 3)].filter(Boolean).join(" · ");
+    let en = "";
+    try { en = lng ? (new Intl.DisplayNames(["en"], { type: "language" }).of(lng) || "") : ""; } catch (_) { en = ""; }
+    const keys = [v.name, lname, en, lng, mark, ...words, ...v.places, ...v.tags].filter(Boolean).map(foldText);
+    return { name: v.name, sub, keys };
+  });
+}
+function vsRender() {
+  const list = clear($("vsList"));
+  const q = foldText($("vsSearch").value);
+  // Nothing typed: nothing listed (the menu already shows the suggested ones).
+  if (!q) return;
+  const hits = vsVoices().filter((v) => v.keys.some((k) => k.includes(q)));
+  if (!hits.length) { list.append(h("p", { class: "muted", style: "padding:14px;text-align:center", text: t("vs_none") })); return; }
+  for (const v of hits.slice(0, 60)) {
+    list.append(h("div", { class: "ex-row" },
+      h("div", { class: "grow" }, h("b", { dir: "ltr", text: v.name }), h("small", { dir: "auto", text: v.sub })),
+      h("div", { class: "ex-acts" }, h("button", { type: "button", class: "btn xs primary", text: t("ex_use"), onclick: () => vsUse(v.name) }))));
+  }
+}
+function vsOpen(sel) {
+  vsTarget = sel;
+  const d = $("vsDlg");
+  if (!d || typeof d.showModal !== "function") return;
+  applyI18n(d);
+  $("vsSearch").value = "";
+  vsRender();
+  d.showModal();
+  $("vsSearch").focus();
+}
+// The voice found goes into the menu (kept there as the one picked) and counts as a change.
+function vsUse(name) {
+  const sel = vsTarget;
+  if ($("vsDlg").open) $("vsDlg").close();
+  if (!sel) return;
+  sel.dataset.prev = name;
+  fillSelect(sel, (s) => voiceMenu(s, String(S[sel.dataset.k] || ""), sel.id === "f-reject_voice_name"));
+  sel.value = name;
+  sel.dispatchEvent(new Event("input", { bubbles: true }));
+  sel.dispatchEvent(new Event("change", { bubbles: true }));
+}
+$("vsSearch").addEventListener("input", vsRender);
+$("vsClose").addEventListener("click", () => $("vsDlg").close());
+// "Search other voices…" opens the search and keeps the voice that was picked (nothing is saved).
 for (const id of ["f-gemini_voice_name", "f-reject_voice_name"]) {
   const sel = $(id);
   sel.addEventListener("change", (e) => {
-    if (sel.value !== "__all__") { sel.dataset.prev = sel.value; return; }
+    if (sel.value !== "__search__") { sel.dataset.prev = sel.value; return; }
     e.stopImmediatePropagation();
     e.stopPropagation();
-    sel.dataset.all = "1";
-    const keep = sel.dataset.prev != null ? sel.dataset.prev : String(S[sel.dataset.k] || "");
-    clear(sel);
-    voiceMenu(sel, String(S[sel.dataset.k] || ""), id === "f-reject_voice_name");
-    sel.value = keep;
-    try { if (sel.showPicker) sel.showPicker(); } catch (_) {}
+    sel.value = sel.dataset.prev != null ? sel.dataset.prev : String(S[sel.dataset.k] || "");
+    vsOpen(sel);
   });
 }
 function buildMenus() {
@@ -6577,7 +6701,7 @@ function populate() {
   if (!S) return;
   populating = true;
   try {
-    for (const id of ["f-gemini_voice_name", "f-reject_voice_name"]) { delete $(id).dataset.prev; delete $(id).dataset.all; }
+    for (const id of ["f-gemini_voice_name", "f-reject_voice_name"]) delete $(id).dataset.prev;
     buildMenus();
     for (const el of fieldEls()) {
       const k = el.dataset.k, v = S[k];
@@ -6599,6 +6723,8 @@ function populate() {
     }
     chansFromSettings();
     renderChannels();
+    rejectTextCount();
+    refreshRejectWords();
     for (const sec of ["gemini_api_key", "summary_api_key", "backup_password"]) refreshSecret(sec);
     promptDraft = { assistant: String(S.gemini_assistant_prompt || ""), persona: String(S.gemini_persona_prompt || "") };
     promptStyleShown = pickedStyle();
@@ -6632,7 +6758,8 @@ function relabelSettings() {
   renderAboutHints();
   bkRender();
   pkRender();
-  vpRender();
+  lpRender();
+  renderRejectWords();
   syncDynamicSettingsUi();
   renderSetMenuSummaries();
 }
@@ -6656,7 +6783,7 @@ async function loadSettings() {
     const srv = matchLang(S.notify_language || S.language);
     if (srv) store.set("pca.srvlang", srv);
     if (!qs.get("lang") && !store.get("pca.lang") && srv && srv !== lang) await chooseLang(srv, true);
-    if (!exAutoOnce) { exAutoOnce = true; exLoadQuiet(); vpLoad(); }
+    if (!exAutoOnce) { exAutoOnce = true; exLoadQuiet(); }
   } catch (e) {
     if (S) return;
     $("setLoading").hidden = true;
@@ -6717,8 +6844,11 @@ $("f-language").addEventListener("change", () => {
   renderHomeCountry();
   renderAboutHints();
   tsRender(true);
-  offerPackOnPick($("f-language").value, homeCountryNow());
-  vpRender();
+  offerPackOnPick($("f-language").value);
+  lpRender();
+});
+$("f-notify_language").addEventListener("change", () => {
+  if ($("f-notify_language").value) offerPackOnPick($("f-notify_language").value);
 });
 $("btnPromptCopyIn").addEventListener("click", async () => {
   const ta = $("f-gemini_persona_prompt");
@@ -7150,51 +7280,38 @@ $("btnBgCheck").addEventListener("click", async () => {
   finally { $("btnBgCheck").disabled = false; }
 });
 
-// Voice Packs & Extra Languages
-let vpInfo = null, vpMsg = "", vpFirstOffer = null, vpDlgShownFor = "";
+// Extra Languages
 let exInfo = null, exBusy = "", exBusyAct = "", exTargetSel = null, exAutoOnce = false;
 const exFailed = {};
-const vpSize = (b) => {
+// A download's size as people read it ("40 KB", "3 MB").
+const packSize = (b) => {
   const n = Number(b) || 0;
   return n > 0 && n < 5e5 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
 };
-const FIRST_PACK_PROMPT = "__first_pack_prompt__";
 
-function vpName(p, inLang) {
-  const lc = LANG_INTL[inLang] || inLang;
+// ----- the card that offers the language pack of a language picked here
+// A language pack's name in a language: "Italiano", "Italian".
+function lpName(p, inLang) {
   let ln = "";
-  try { ln = new Intl.DisplayNames([lc], { type: "language" }).of(LANG_INTL[p.lang] || p.lang) || ""; } catch (_) {}
+  try { ln = new Intl.DisplayNames([LANG_INTL[inLang] || inLang], { type: "language" }).of(LANG_INTL[p.lang] || p.lang) || ""; } catch (_) { ln = ""; }
   if (!ln || ln === p.lang) ln = (inLang === "en" ? LANG_EN[p.lang] : LANG_NAMES[p.lang]) || p.native || p.en || p.lang;
-  if (!p.region) return ln;
-  const reg = (packRegions || []).find((r) => r.code === p.region);
-  const oneCc = reg && Array.isArray(reg.countries) && reg.countries.length === 1 ? reg.countries[0] : (/^[a-z]{2}$/i.test(p.region) ? p.region : "");
-  let rn = oneCc ? countryName(oneCc) : "";
-  if (!rn && reg && reg.name && typeof reg.name === "object") {
-    rn = reg.name[inLang] || (String(inLang).startsWith("zh") ? reg.name.zh : "") || reg.name.en || reg.name.native || "";
-  }
-  return tIn(inLang, "vp_name", { lang: ln, region: rn || String(p.region).toUpperCase() });
+  return ln;
 }
-function vpIsBundled(p) {
-  return !!(p && (p.bundled || (p.lang === "en" && (!p.region || p.region === "us" || p.region === "default"))));
+// The first automatic offer and language packs already answered "Not now" or installed.
+const FIRST_PACK_PROMPT = "__first_pack_prompt__";
+let lpFirstOffer = null;
+let lpManualOffer = null;
+let lpDlgShownFor = "";
+let lpBusy = false;
+async function markFirstPackPrompt(extraId) {
+  const list = [...new Set([...(S.dismissed_pack_prompts || []), FIRST_PACK_PROMPT, extraId])];
+  S.dismissed_pack_prompts = list;
+  try {
+    const d = await api("/settings", jsonBody("PUT", { dismissed_pack_prompts: list }));
+    if (d.settings) S.dismissed_pack_prompts = d.settings.dismissed_pack_prompts;
+  } catch (_) {}
 }
-const VP_LANG_HOME = { en: "us", es: "latam", "zh-TW": "tw", "zh-CN": "cn", zh: "tw", fr: "fr", de: "de", pt: "br", nl: "nl", ru: "ru", ar: "eg" };
-function vpPackFor(l, preferCountry) {
-  const raw = String(l || "").trim();
-  if (!raw) return null;
-  const code = matchLang(raw) || raw;
-  const low = code.toLowerCase();
-  const base = low.split(/[-_]/)[0];
-  const norm = base === "iw" ? "he" : base === "in" ? "id" : base === "ji" ? "yi" : base === "no" ? "nb" : base === "tl" ? "fil" : base;
-  const packs = ((vpInfo && vpInfo.packs) || []).filter((p) => p.lang === code || p.lang === low || p.lang === norm);
-  if (!packs.length) return null;
-  const prefReg = preferCountry ? regionOfCountry(String(preferCountry).toLowerCase()) : null;
-  const prefCode = prefReg ? prefReg.code : String(preferCountry || "").toLowerCase();
-  const def = VP_LANG_HOME[code] || VP_LANG_HOME[norm];
-  const match = (prefCode && packs.find((p) => p.region === prefCode)) || packs.find((p) => !p.region)
-    || (def && packs.find((p) => p.region === def)) || packs[0];
-  return match && !match.downloaded && !vpIsBundled(match) ? match : null;
-}
-let vpManualOffer = null;
+// The language pack a language needs here; null when it has none or it is here already.
 function exFirstPackFor(raw) {
   if (!exInfo || !Array.isArray(exInfo.langs)) return null;
   const low = String(raw || "").trim().toLowerCase();
@@ -7202,177 +7319,111 @@ function exFirstPackFor(raw) {
   const norm = base === "iw" ? "he" : base === "in" ? "id" : base === "ji" ? "yi" : base === "no" ? "nb" : base === "tl" ? "fil" : base;
   const row = exInfo.langs.find((r) => r.code === low || r.code === norm);
   if (!row || row.downloaded) return null;
-  return { kind: "ext_lang", id: "lang-" + row.code, lang: row.code, region: null, bytes: row.bytes || 40000, native: row.native, en: row.en };
+  return { id: "lang-" + row.code, lang: row.code, bytes: row.bytes || 40000, native: row.native, en: row.en };
 }
-function missingPackFor(langCode, preferCountry) {
-  if (!langCode) return null;
-  const ext = exFirstPackFor(langCode);
-  const vp = vpPackFor(langCode, preferCountry);
-  if (ext) {
-    ext.preferCountry = preferCountry || "";
-    if (vp) ext.bytes = (ext.bytes || 40000) + (vp.bytes || 0);
-    return ext;
-  }
-  return vp;
-}
-function offerPackOnPick(langCode, preferCountry) {
-  const p = missingPackFor(langCode, preferCountry);
+// A language just picked: its pack is offered even if "Not now" was answered before.
+function offerPackOnPick(langCode) {
+  const p = exFirstPackFor(langCode);
   if (!p) return;
-  vpManualOffer = p;
-  vpDlgShownFor = "";
-  vpRender();
+  lpManualOffer = p;
+  lpDlgShownFor = "";
+  lpRender();
 }
-$("f-notify_language").addEventListener("change", () => {
-  if ($("f-notify_language").value) offerPackOnPick($("f-notify_language").value, homeCountryNow());
-});
-async function markFirstPackPrompt(extraId) {
-  const list = [...((S && S.dismissed_pack_prompts) || [])];
-  if (!list.includes(FIRST_PACK_PROMPT)) list.push(FIRST_PACK_PROMPT);
-  if (extraId && !list.includes(extraId)) list.push(extraId);
-  if (S) S.dismissed_pack_prompts = list;
-  await savePatch({ dismissed_pack_prompts: list }, true);
-}
-function vpOffer() {
-  if (!S || !vpInfo || !exInfo) return null;
-  if (vpManualOffer) {
-    const stillMissing = missingPackFor(vpManualOffer.lang, vpManualOffer.preferCountry || vpManualOffer.region);
-    if (stillMissing) { vpFirstOffer = stillMissing; return vpFirstOffer; }
-    vpManualOffer = null;
+function lpOffer() {
+  if (!S || !exInfo) return null;
+  if (lpManualOffer) {
+    const still = exFirstPackFor(lpManualOffer.lang);
+    if (still) { lpFirstOffer = still; return still; }
+    lpManualOffer = null;
   }
   const dismissed = S.dismissed_pack_prompts || [];
   const pickedLang = ($("f-language") && $("f-language").value) || S.language || lang;
-  const pickedVoice = missingPackFor(pickedLang, homeCountryNow());
-  if (pickedVoice && !dismissed.includes(pickedVoice.id)) { vpFirstOffer = pickedVoice; return vpFirstOffer; }
-  const simPairs = simLangRowsNow().flatMap((e) => [[e.lang, slRegionCode(e.region, e.country) || e.country], ...e.more.map((m) => [m.lang, m.region || e.country])]).filter(([l]) => l);
-  for (const [sl, sr] of simPairs) {
-    const sp = missingPackFor(sl, sr);
-    if (sp && !dismissed.includes(sp.id)) { vpFirstOffer = sp; return vpFirstOffer; }
-  }
-  if (dismissed.includes(FIRST_PACK_PROMPT)) { vpFirstOffer = null; return null; }
-  const voiceOffer = [pickedLang, lang, S.language].map((l) => missingPackFor(l, homeCountryNow())).find((p) => p && !dismissed.includes(p.id));
-  vpFirstOffer = voiceOffer || null;
-  return vpFirstOffer;
+  const pickedMain = exFirstPackFor(pickedLang);
+  if (pickedMain && !dismissed.includes(pickedMain.id)) { lpFirstOffer = pickedMain; return pickedMain; }
+  const simCodes = simLangRowsNow().flatMap((e) => [e.lang, ...e.more.map((m) => m.lang)]).filter(Boolean);
+  const sp = simCodes.map(exFirstPackFor).find((p) => p && !dismissed.includes(p.id));
+  if (sp) { lpFirstOffer = sp; return sp; }
+  if (dismissed.includes(FIRST_PACK_PROMPT)) { lpFirstOffer = null; return null; }
+  const rawLangs = [pickedLang, S.language, S.notify_language, ...simCodes, ...(navigator.languages || [navigator.language])].filter(Boolean);
+  lpFirstOffer = rawLangs.map(exFirstPackFor).find((p) => p && !dismissed.includes(p.id)) || null;
+  return lpFirstOffer;
 }
-function vpRender() {
-  const has = !!vpInfo && (((vpInfo.packs || []).length > 0) || ((vpInfo.downloaded || []).length > 0));
-  if ($("vpField")) $("vpField").hidden = !has;
-  const rows = clear($("vpRows"));
-  for (const d of (vpInfo && vpInfo.downloaded) || []) {
-    const del = h("button", { type: "button", class: "btn xs ghost", text: t("vp_delete"), onclick: () => vpRun("/voices/delete", jsonBody("POST", { id: d.id }), "") });
-    rows.append(h("div", { class: "pv" }, h("span", { class: "pv-status", text: `${vpName(d, lang)} · ${vpSize(d.bytes)}` }), del));
-  }
-  if (has && !rows.children.length) rows.textContent = t("vp_none");
-  const working = vpMsg ? t(vpMsg) : "";
-  $("vpStatus").textContent = $("vpVoiceStatus").textContent = $("tsVpStatus").textContent = working;
-  const offer = vpOffer();
-  $("vpCard").hidden = !offer;
+function lpRender() {
+  const offer = lpOffer();
+  $("lpCard").hidden = !offer;
   if (offer) {
-    // On the phone the owner reads it: ask in the app's language, and say
-    // nothing about "this computer".
-    const askText = t("vp_ask", { name: vpName(offer, lang), size: vpSize(offer.bytes) });
+    const askText = t("lp_ask", { name: lpName(offer, lang), size: packSize(offer.bytes) });
     const helpText = t("pk_h");
-    $("vpCardAsk").textContent = askText;
-    $("vpCardHelp").textContent = helpText;
-    $("vpCardEn").hidden = true;
-    $("vpCardEn").textContent = "";
-    $("vpCard").dataset.id = offer.id;
-    const dlg = $("vpDlg");
-    if (dlg && typeof dlg.showModal === "function" && vpDlgShownFor !== offer.id && !($("pwSetupDlg") && $("pwSetupDlg").open)) {
-      vpDlgShownFor = offer.id;
-      $("vpDlgAsk").textContent = askText;
-      $("vpDlgHelp").textContent = helpText;
-      $("vpDlgEn").hidden = true;
-      $("vpDlgEn").textContent = "";
+    $("lpCardAsk").textContent = askText;
+    $("lpCardHelp").textContent = helpText;
+    const dlg = $("lpDlg");
+    if (typeof dlg.showModal === "function" && !lpBusy && !$("exLangDlg").open && lpDlgShownFor !== offer.id && !($("pwSetupDlg") && $("pwSetupDlg").open)) {
+      lpDlgShownFor = offer.id;
+      $("lpDlgAsk").textContent = askText;
+      $("lpDlgHelp").textContent = helpText;
       applyI18n(dlg);
       if (!dlg.open) { try { dlg.showModal(); } catch (_) {} }
     }
-  } else if ($("vpDlg") && $("vpDlg").open) {
-    $("vpDlg").close();
+  } else if ($("lpDlg").open) {
+    $("lpDlg").close();
   }
-  const pick = missingPackFor(pvLang() || lang, homeCountryNow());
-  $("vpVoiceBox").hidden = $("tsVpBox").hidden = !pick;
-  if (pick) {
-    const lbl = t("vp_get_voice", { name: vpName(pick, lang), size: vpSize(pick.bytes) });
-    $("btnVpVoice").textContent = $("btnTsVpVoice").textContent = lbl;
-    $("btnVpVoice").dataset.id = $("btnTsVpVoice").dataset.id = pick.id;
-    $("btnVpVoice")._offer = $("btnTsVpVoice")._offer = pick;
-  }
-  if (typeof simSyncAllRows === "function") simSyncAllRows();
+  simSyncAllRows();
+  lpButtons().forEach((b) => { b.disabled = lpBusy; });
 }
-async function vpLoad() { try { vpInfo = await api("/voices"); } catch (_) { vpInfo = null; } vpRender(); }
-async function vpRun(path, opts, working) {
-  vpMsg = working; vpRender();
+const lpButtons = () => [$("lpCardGet"), $("lpCardLater"), $("lpDlgGet"), $("lpDlgLater"), ...document.querySelectorAll("#simLangRows .sl-pack button")];
+async function lpDownload(offer, btn) {
+  if (!offer || lpBusy || exBusy) return;
+  lpBusy = true;
+  if (lpManualOffer && lpManualOffer.id === offer.id) lpManualOffer = null;
+  if (lpFirstOffer && lpFirstOffer.id === offer.id) lpFirstOffer = null;
+  if ($("lpDlg").open) $("lpDlg").close();
+  lpButtons().forEach((b) => { b.disabled = true; });
+  if (btn) btn.textContent = t("ex_downloading");
   try {
-    const d = await api(path, opts);
-    vpInfo = d;
-    const key = "vp_r_" + d.result;
-    toast(t(I18N.en[key] != null ? key : "vp_r_bad_pack"), !(d.result === "installed" || d.result === "removed"));
-  } catch (e) { if (e.status !== 401) toast(e.message, true); }
-  finally { vpMsg = ""; vpRender(); }
-}
-const vpDownload = (id) => vpRun("/voices/download", jsonBody("POST", { id }), "vp_working");
-async function vpDownloadOffer(offer) {
-  if (!offer) return;
-  const id = offer.id;
-  if (vpManualOffer && vpManualOffer.id === id) vpManualOffer = null;
-  if (vpFirstOffer && vpFirstOffer.id === id) vpFirstOffer = null;
-  if ($("vpDlg") && $("vpDlg").open) $("vpDlg").close();
-  if (offer.kind === "ext_lang") {
-    vpMsg = "vp_working"; vpRender();
-    try {
-      const d = await api("/extras/download", jsonBody("POST", { lang: offer.lang }));
-      exInfo = d;
-      if (d.result === "installed") {
-        await markFirstPackPrompt(offer.id);
-        await exSyncMenus();
-        tsArtReset();
-        const vp = vpPackFor(offer.lang, offer.preferCountry);
-        if (vp) {
-          const vd = await api("/voices/download", jsonBody("POST", { id: vp.id }));
-          vpInfo = vd;
-          await markFirstPackPrompt(vp.id);
-        }
-        toast(t("vp_r_installed"));
-      } else {
-        toast(exErrText(d.result), true);
-      }
-    } catch (e) { if (e.status !== 401) toast(e.message || t("err_network"), true); }
-    finally { vpMsg = ""; vpRender(); }
-    return;
+    const d = await api("/extras/download", jsonBody("POST", { lang: offer.lang }));
+    exInfo = d;
+    if (d.result === "installed") {
+      await markFirstPackPrompt(offer.id);
+      await exSyncMenus();
+      tsArtReset();
+      toast(t("lp_installed"));
+    } else {
+      toast(exErrText(d.result), true);
+    }
+  } catch (e) {
+    if (e.status !== 401) toast(e.message || t("err_network"), true);
+  } finally {
+    lpBusy = false;
+    if (btn) btn.textContent = t("ex_download");
+    lpRender();
+    if (btn && btn.isConnected) btn.focus();
   }
-  await vpDownload(id);
-  await markFirstPackPrompt(id);
 }
-$("vpCardGet").addEventListener("click", async () => {
-  const offer = vpFirstOffer || vpManualOffer || { id: $("vpCard").dataset.id };
-  await vpDownloadOffer(offer);
-});
-$("vpCardLater").addEventListener("click", async () => {
-  const id = (vpFirstOffer && vpFirstOffer.id) || (vpManualOffer && vpManualOffer.id) || $("vpCard").dataset.id;
-  vpFirstOffer = null;
-  vpManualOffer = null;
-  $("vpCard").hidden = true;
-  if ($("vpDlg") && $("vpDlg").open) $("vpDlg").close();
+function lpAccept(btn) {
+  return lpDownload(lpFirstOffer || lpManualOffer, btn);
+}
+// "Not now": that pack is not offered again on its own.
+async function lpDismissOffer() {
+  const id = lpFirstOffer?.id;
+  if (!id || lpBusy) return;
+  lpFirstOffer = null;
+  lpManualOffer = null;
+  $("lpCard").hidden = true;
+  if ($("lpDlg").open) $("lpDlg").close();
   await markFirstPackPrompt(id);
-  vpRender();
-});
-$("vpDlgGet").addEventListener("click", () => $("vpCardGet").click());
-$("vpDlgLater").addEventListener("click", () => $("vpCardLater").click());
-$("btnVpVoice").addEventListener("click", () => vpDownloadOffer($("btnVpVoice")._offer || { id: $("btnVpVoice").dataset.id }));
-$("btnTsVpVoice").addEventListener("click", () => vpDownloadOffer($("btnTsVpVoice")._offer || { id: $("btnTsVpVoice").dataset.id }));
-$("btnVpImport").addEventListener("click", () => $("vpFile").click());
-$("vpFile").addEventListener("change", () => {
-  const file = $("vpFile").files[0];
-  $("vpFile").value = "";
-  if (file) vpRun("/voices/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: file }, "vp_importing");
-});
+  lpRender();
+}
+$("lpCardGet").addEventListener("click", () => lpAccept($("lpCardGet")));
+$("lpDlgGet").addEventListener("click", () => lpAccept(null));
+$("lpCardLater").addEventListener("click", lpDismissOffer);
+$("lpDlgLater").addEventListener("click", lpDismissOffer);
 
 // Extra Languages Modal
 function exErrText(res) {
   if (res === "in_use") return t("ex_r_in_use");
   if (res === "restart") return t("pk_r_restart");
-  const k = "vp_r_" + res;
-  return I18N.en[k] != null ? t(k) : t("vp_r_bad_pack");
+  const k = "pk_r_" + res;
+  return I18N.en[k] != null ? t(k) : t("lp_failed");
 }
 async function exSyncMenus() {
   try {
@@ -7429,7 +7480,7 @@ function exRender() {
       acts.append(h("button", { type: "button", class: "btn xs ghost", disabled: !!exBusy || inUse, text: t("vp_delete"), onclick: () => exRun(r.code, "del") }));
     }
     list.append(h("div", { class: "ex-row" },
-      h("div", { class: "grow" }, h("b", { text: title }), h("small", { text: [lvlText, r.bytes > 0 ? vpSize(r.bytes) : ""].filter(Boolean).join(" · ") })),
+      h("div", { class: "grow" }, h("b", { text: title }), h("small", { text: [lvlText, r.bytes > 0 ? packSize(r.bytes) : ""].filter(Boolean).join(" · ") })),
       acts));
   }
 }
@@ -7442,7 +7493,7 @@ async function exRun(code, act) {
       delete exFailed[code];
       await exSyncMenus();
       tsArtReset();
-      toast(t(d.result === "installed" ? "vp_r_installed" : "vp_r_removed"));
+      toast(t(d.result === "installed" ? "lp_installed" : "lp_removed"));
     } else {
       if (act === "get") exFailed[code] = true;
       $("exLangErr").textContent = exErrText(d.result); $("exLangErr").hidden = false;
@@ -7450,9 +7501,9 @@ async function exRun(code, act) {
   } catch (e) {
     if (act === "get") exFailed[code] = true;
     $("exLangErr").textContent = e.message; $("exLangErr").hidden = false;
-  } finally { exBusy = ""; exBusyAct = ""; exRender(); }
+  } finally { exBusy = ""; exBusyAct = ""; exRender(); lpRender(); }
 }
-async function exLoadQuiet() { try { exInfo = await api("/extras"); vpRender(); } catch (_) {} }
+async function exLoadQuiet() { try { exInfo = await api("/extras"); lpRender(); } catch (_) {} }
 function exOpen(sel) {
   exTargetSel = sel || null;
   const d = $("exLangDlg");
@@ -7462,11 +7513,12 @@ function exOpen(sel) {
   $("exLangErr").hidden = true;
   d.showModal();
   if (exInfo) exRender();
-  api("/extras").then((res) => { exInfo = res; exRender(); }).catch(() => {});
+  api("/extras").then((res) => { exInfo = res; exRender(); lpRender(); }).catch(() => {});
 }
 $("btnExManage").addEventListener("click", () => exOpen(null));
 $("exLangSearch").addEventListener("input", exRender);
 $("exLangClose").addEventListener("click", () => $("exLangDlg").close());
+$("exLangDlg").addEventListener("close", lpRender);
 
 // ---------------------------------------------------------------- Timers & Android Predictive Back
 const visible = () => document.visibilityState === "visible";

@@ -430,6 +430,7 @@
     "place_habits_call_block_2": "Check through ask_owner before you agree to",
     "place_habits_call_block_3": "You may settle these yourself only where the matter allows it, else ask_owner",
     "voice_preview_region_system": "This only shapes your tone, pace and politeness; the line itself stays word for word.",
+    "reject_own_words_system": "You are a telephone system announcement. Each time the user gives you a line, say exactly that line, word for word, in the language it is written in, clearly and evenly, the way a phone company's recorded message sounds. Do not translate it, do not answer it, do not change or add a word, then stop.",
     "prompts_call_language_note": " (The caller is speaking {caller_language} on this call: say it in {caller_language}, without switching to another language.)",
     "prompts_other_call_language_note": " (Say this in the language the caller is speaking.)",
     "prompts_language_drift_note": "[System note — not said by the caller] The caller is speaking {caller_language}, but your last line came out in another language. Answer in {caller_language} from now on; change only when a system note says the caller has switched.",

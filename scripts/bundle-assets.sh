@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 # SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 # Which voice samples ship inside the installers and the Docker image.
-# Only English (US) is bundled; the other voices are downloaded when they are
-# first needed (crates/agent/src/voice_packs.rs). The Windows installer, the
+# Only English (US) is bundled; previews of the other voices are made with the
+# owner's own Gemini key when asked (crates/agent/src/voice_preview.rs). The Windows installer, the
 # macOS app and the Docker image all use this one script.
 #
 #   bundle-assets.sh copy <assets folder> <destination>   copy it, keeping only the voices below

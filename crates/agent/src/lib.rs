@@ -116,7 +116,6 @@ mod usb_bridge;
 mod used_links;
 mod vad;
 mod voice_preview;
-mod voice_packs;
 mod extras;
 mod voice_lines;
 mod region_voices;
@@ -1108,13 +1107,6 @@ pub async fn cli_main() -> Result<()> {
         let out = args.get(2).map(PathBuf::from).unwrap_or_else(|| config::assets_dir().join("voices"));
         return voice_preview::make_bundle(&out).await;
     }
-    // `agent pack-voices <samples dir> <out dir>`: zip the recorded regions into release files and exit.
-    if args.get(1).map(String::as_str) == Some("pack-voices") {
-        let (Some(samples), Some(out)) = (args.get(2), args.get(3)) else {
-            anyhow::bail!("usage: agent pack-voices <samples dir> <out dir>");
-        };
-        return voice_packs::make_packs(std::path::Path::new(samples), std::path::Path::new(out));
-    }
 
     let (state, calls_state, remote) = bootstrap_runtime().await?;
     let settings = state.settings.clone();
@@ -1357,8 +1349,10 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
     // The prompt texts: an installed download is checked and used from the
     // first call, and one a crash left unfinished is cleared.
     prompt_book::load_at_start();
-    // Voice packs and on-demand extras: what an unfinished download or removal left goes.
-    voice_packs::clear_unfinished(&voice_packs::voices_root());
+    // Voice packs an earlier version downloaded are no longer read: they go
+    // (previews are made with the owner's key when asked). On-demand extras:
+    // what an unfinished download or removal left goes.
+    voice_preview::remove_downloaded_packs(&packs_store::data_dir().join("voices"), &config::assets_dir().join("voices"));
     extras::clear_unfinished(&extras::extras_root());
     // Calls the owner has the AI make (errands), and the SIMs each phone has
     // reported (an errand dials from a SIM of the number's country).
@@ -1425,7 +1419,7 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
         previews: Arc::new(voice_preview::VoicePreviews::new(
             calls.root().join("voice_preview"),
             config::assets_dir().join("voices"),
-        ).with_packs(voice_packs::voices_root())),
+        )),
         ambience: Arc::new(ambience::AmbienceLibrary::load(
             &std::env::var("AMBIENCE_DIR")
                 .ok()
@@ -6112,13 +6106,10 @@ async fn start_unknown_caller_reject(
             ("ivr_reject_unknown_wav", pcm.as_ref().clone(), spoken)
         } else {
             let rt = state.settings_store.snapshot();
-            let voice = voice_preview::reject_voice(&rt).to_string();
-            // Made earlier, else the recording that comes with the program (no key needed).
-            match state
-                .previews
-                .cached_reject_clip(&rt.gemini_live_model, &voice, rt.lang(), state.settings.sample_rate)
-            {
-                Some(pcm) => ("reject_unknown_announce", pcm, announce),
+            // The owner's own words once recorded, else the language's sentence:
+            // made earlier, else the recording that comes with the program (no key needed).
+            match state.previews.reject_clip_for(&rt, state.settings.sample_rate) {
+                Some((pcm, words)) => ("reject_unknown_announce", pcm, words),
                 None => {
                     // No recording for this voice and not made yet: have it for the next one.
                     let st = state.clone();
@@ -6220,20 +6211,16 @@ async fn start_reject_list_announce(
         }
         let rt = state.settings_store.snapshot();
         let voice = voice_preview::reject_voice(&rt).to_string();
-        match state
-            .previews
-            .cached_reject_clip(&rt.gemini_live_model, &voice, rt.lang(), state.settings.sample_rate)
-        {
-            Some(pcm) => {
+        match state.previews.reject_clip_for(&rt, state.settings.sample_rate) {
+            Some((pcm, words)) => {
                 info!(
-                    "拒接號碼 serial={serial} caller={} → 「{}」 voice={voice} audio_ms={} (no AI)",
+                    "拒接號碼 serial={serial} caller={} → 「{words}」 voice={voice} audio_ms={} (no AI)",
                     urgent_call::masked(&caller),
-                    voice_preview::reject_announce_text(),
                     pcm.len() * 1000 / (state.settings.sample_rate as usize * 2).max(1)
                 );
                 let _ = send_json(
                     &sink,
-                    json!({"type":"reply_text","text": voice_preview::reject_announce_text(), "source": "reject_list"}),
+                    json!({"type":"reply_text","text": words, "source": "reject_list"}),
                 )
                 .await;
                 let _ = send_tts_pcm(&sink, &state, &pcm, &active_call, "reject_list", None).await;
@@ -6528,7 +6515,7 @@ fn save_reject_list_notes(state: &AppState, record: &CallRecord) {
     // The record is the owner's; the announcement quoted is what the caller heard.
     let lang = locale::notify_lang();
     let p = locale::words(lang);
-    let announce = voice_preview::reject_announce_text();
+    let announce = voice_preview::reject_spoken_text(&state.previews, &rt);
     let summary = if declined {
         let reason = reason
             .map(|r| format!("\n{}{}{r}", p.n_reason, p.sep))

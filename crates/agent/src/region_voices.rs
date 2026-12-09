@@ -4,8 +4,9 @@
 //! The voices the settings page offers for a region: about ten for each main
 //! country (voices of its own accent first), the general ten elsewhere, and the
 //! voices of a dialect Gemini speaks natively (Cantonese, Egyptian Arabic,
-//! Javanese, Swiss German) where people speak it, marked as such. The other
-//! voices stay one click away; a saved voice that no list has keeps working.
+//! Javanese, Swiss German) where people speak it, marked as such. The menu
+//! shows only those; any other voice is found with the menu's search (by
+//! name, language or place); a saved voice that no list has keeps working.
 //!
 //! The data is `data/voices/regions.json`, next to the voice lines. The thirty
 //! voices of [crate::voice_preview::VOICES] are written as there (`Charon`), so
@@ -142,7 +143,7 @@ pub(crate) fn for_country(cc: &str) -> Vec<&'static str> {
 
 /// What the settings page builds the voice menus from: the list of every
 /// country that has one of its own (any other gets `general`), every list by
-/// accent or dialect (for "Show all voices"), each dialect voice's dialect,
+/// accent or dialect (for the voice search), each dialect voice's dialect,
 /// each voice's language and the male voices.
 pub(crate) fn settings_json() -> Value {
     let f = file();
