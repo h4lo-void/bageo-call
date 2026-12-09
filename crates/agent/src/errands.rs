@@ -45,7 +45,7 @@ use crate::calls::CallStore;
 use crate::calls_http::{CallsState, PhoneDevices, PhoneMode};
 use crate::config::Settings;
 use crate::errand_plan as plan;
-use bageo_packs::data::Script;
+use bageo_packs::data::Script as Writing;
 
 use crate::locale::{self, Lang};
 use crate::settings_store::RuntimeSettings;
@@ -3072,7 +3072,7 @@ fn already_in_call_language(text: &str, call: Lang) -> bool {
         return true;
     }
     let script = call_script(call);
-    if matches!(script, Script::Latin | Script::Han | Script::Japanese | Script::Hangul) {
+    if matches!(script, Writing::Latin | Writing::Han | Writing::Japanese | Writing::Hangul) {
         return false;
     }
     if !mostly_script(text, script) {
@@ -3086,48 +3086,48 @@ fn already_in_call_language(text: &str, call: Lang) -> bool {
     true
 }
 
-fn call_script(call: Lang) -> Script {
+fn call_script(call: Lang) -> Writing {
     match call {
-        Lang::ZhTw | Lang::ZhCn => Script::Han,
-        Lang::Ja => Script::Japanese,
-        Lang::Ko => Script::Hangul,
-        Lang::En | Lang::Es | Lang::Fr | Lang::De | Lang::Pt => Script::Latin,
+        Lang::ZhTw | Lang::ZhCn => Writing::Han,
+        Lang::Ja => Writing::Japanese,
+        Lang::Ko => Writing::Hangul,
+        Lang::En | Lang::Es | Lang::Fr | Lang::De | Lang::Pt => Writing::Latin,
         Lang::Ext(e) => e.script(),
     }
 }
 
 /// A letter of `script`. Combining marks in the same block count, so a vowel
 /// sign or accent is not read as another script. Not used to cut a string.
-fn in_script(c: char, script: Script) -> bool {
+fn in_script(c: char, script: Writing) -> bool {
     let u = c as u32;
     match script {
-        Script::Arabic => matches!(u, 0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF),
-        Script::Cyrillic => matches!(u, 0x0400..=0x04FF | 0x0500..=0x052F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F),
-        Script::Thai => (0x0E00..=0x0E7F).contains(&u),
-        Script::Lao => (0x0E80..=0x0EFF).contains(&u),
-        Script::Myanmar => (0x1000..=0x109F).contains(&u),
-        Script::Devanagari => (0x0900..=0x097F).contains(&u),
-        Script::Bengali => (0x0980..=0x09FF).contains(&u),
-        Script::Gurmukhi => (0x0A00..=0x0A7F).contains(&u),
-        Script::Gujarati => (0x0A80..=0x0AFF).contains(&u),
-        Script::Odia => (0x0B00..=0x0B7F).contains(&u),
-        Script::Tamil => (0x0B80..=0x0BFF).contains(&u),
-        Script::Telugu => (0x0C00..=0x0C7F).contains(&u),
-        Script::Kannada => (0x0C80..=0x0CFF).contains(&u),
-        Script::Malayalam => (0x0D00..=0x0D7F).contains(&u),
-        Script::Sinhala => (0x0D80..=0x0DFF).contains(&u),
-        Script::Hebrew => (0x0590..=0x05FF).contains(&u),
-        Script::Greek => matches!(u, 0x0370..=0x03FF | 0x1F00..=0x1FFF),
-        Script::Armenian => (0x0530..=0x058F).contains(&u),
-        Script::Georgian => matches!(u, 0x10A0..=0x10FF | 0x2D00..=0x2D2F),
-        Script::Ethiopic => matches!(u, 0x1200..=0x137F | 0x1380..=0x139F | 0x2D80..=0x2DDF),
-        Script::Han | Script::Japanese | Script::Hangul | Script::Latin => false,
+        Writing::Arabic => matches!(u, 0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF),
+        Writing::Cyrillic => matches!(u, 0x0400..=0x04FF | 0x0500..=0x052F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F),
+        Writing::Thai => (0x0E00..=0x0E7F).contains(&u),
+        Writing::Lao => (0x0E80..=0x0EFF).contains(&u),
+        Writing::Myanmar => (0x1000..=0x109F).contains(&u),
+        Writing::Devanagari => (0x0900..=0x097F).contains(&u),
+        Writing::Bengali => (0x0980..=0x09FF).contains(&u),
+        Writing::Gurmukhi => (0x0A00..=0x0A7F).contains(&u),
+        Writing::Gujarati => (0x0A80..=0x0AFF).contains(&u),
+        Writing::Odia => (0x0B00..=0x0B7F).contains(&u),
+        Writing::Tamil => (0x0B80..=0x0BFF).contains(&u),
+        Writing::Telugu => (0x0C00..=0x0C7F).contains(&u),
+        Writing::Kannada => (0x0C80..=0x0CFF).contains(&u),
+        Writing::Malayalam => (0x0D00..=0x0D7F).contains(&u),
+        Writing::Sinhala => (0x0D80..=0x0DFF).contains(&u),
+        Writing::Hebrew => (0x0590..=0x05FF).contains(&u),
+        Writing::Greek => matches!(u, 0x0370..=0x03FF | 0x1F00..=0x1FFF),
+        Writing::Armenian => (0x0530..=0x058F).contains(&u),
+        Writing::Georgian => matches!(u, 0x10A0..=0x10FF | 0x2D00..=0x2D2F),
+        Writing::Ethiopic => matches!(u, 0x1200..=0x137F | 0x1380..=0x139F | 0x2D80..=0x2DDF),
+        Writing::Han | Writing::Japanese | Writing::Hangul | Writing::Latin => false,
     }
 }
 
 /// Most of `text` is written in `script` (five letters or more, and more than
 /// any other letters). Digits, punctuation and emoji are not letters.
-fn mostly_script(text: &str, script: Script) -> bool {
+fn mostly_script(text: &str, script: Writing) -> bool {
     let mut own = 0usize;
     let mut other = 0usize;
     for c in text.chars() {
@@ -3166,7 +3166,7 @@ fn wait_translation(translate: Translator, asked: Vec<String>, call: Lang) -> Op
             }
         }
     };
-    let Some(handle) = tokio::runtime::Handle::try_current() else {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
         info!(lang = call.code(), "errand typed reply left as typed: the translation failed");
         return None;
     };
