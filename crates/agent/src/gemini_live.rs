@@ -615,7 +615,9 @@ pub async fn speak_lines_coded(
             "systemInstruction": { "parts": [{ "text": system }] }
         }
     });
-    tools::set_thinking(&mut setup, live_thinking_level(model, thinking_level));
+    if let Some(level) = live_thinking_level(model, thinking_level) {
+        tools::set_thinking(&mut setup, Some(level));
+    }
     if let Some(code) = transcribe_in {
         if let Some(s) = setup.pointer_mut("/setup").and_then(|x| x.as_object_mut()) {
             s.insert(
@@ -7489,7 +7491,9 @@ pub async fn run_session(
                 "realtimeInputConfig": realtime_input_config(server_vad)
             }
         });
-        tools::set_thinking(&mut setup, thinking);
+        if let Some(level) = thinking {
+            tools::set_thinking(&mut setup, Some(level));
+        }
         with_appointment_tools(&mut setup, appt.is_some(), non_blocking, explicit_blocking);
         if end_call {
             crate::end_call::add_to_setup(&mut setup, non_blocking, explicit_blocking);
@@ -13685,59 +13689,116 @@ mod setup_tools_golden_tests {
         assert_eq!(bare_out.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
     }
 
-    fn assert_release(appt: Option<&crate::appointments::ApptSession>, nb: bool, eb: bool, end_call: bool) {
-        let now = chrono::Local::now();
-        let setup = json!({
-            "setup": {
-                "model": "models/other-thinking",
-                "generationConfig": {
-                    "responseModalities": ["AUDIO"],
-                    "thinkingConfig": { "thinkingLevel": "low" }
-                },
-                "systemInstruction": { "parts": [{ "text": "sys" }] },
-                "tools": [{ "functionDeclarations": [{ "name": "ask_owner" }] }]
+    /// end_call is appended to the appointment declarations `with_appointment_tools`
+    /// already produced. Those objects stay byte-for-byte, including when the
+    /// end_call flags differ from the appointment flags.
+    fn assert_end_call_appended_onto_appointment_tools() {
+        for appt_nb in [false, true] {
+            for appt_eb in [false, true] {
+                for end_nb in [false, true] {
+                    for end_eb in [false, true] {
+                        let mut setup = json!({ "setup": { "systemInstruction": { "parts": [{ "text": "sys" }] } } });
+                        with_appointment_tools(&mut setup, true, appt_nb, appt_eb);
+                        let before = setup.pointer("/setup/tools").expect("appointment tools").clone();
+                        crate::end_call::add_to_setup(&mut setup, end_nb, end_eb);
+                        let after = setup.pointer("/setup/tools").expect("tools");
+                        let before_fns = before[0]["functionDeclarations"].as_array().expect("before");
+                        let after_fns = after[0]["functionDeclarations"].as_array().expect("after");
+                        assert_eq!(after_fns.len(), before_fns.len() + 1);
+                        assert_eq!(&after_fns[..before_fns.len()], before_fns.as_slice());
+                        assert_eq!(after_fns.last().expect("end_call"), &crate::end_call::declaration(end_nb, end_eb));
+                        assert_eq!(setup.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+                    }
+                }
             }
-        });
-        assert_eq!(release_rotation(false, &setup, "sys", appt, now, false, nb, eb), (None, false));
-        assert_eq!(release_rotation(false, &setup, "sys", None, now, true, nb, eb), (None, false));
-        let (back, need) = release_rotation(true, &setup, "sys", None, now, false, nb, eb);
+        }
+    }
+
+    /// Stall, release and the refusal retry, each from the official function,
+    /// on the setup this combination already built. persona, VAD and Cantonese
+    /// are independent arguments.
+    #[allow(clippy::too_many_arguments)]
+    fn stall_release_retry(
+        setup: &Value,
+        persona: bool,
+        kind: Kind,
+        appointments: bool,
+        end_call: bool,
+        nb: bool,
+        eb: bool,
+        vad: bool,
+        yue: bool,
+        appt: Option<&crate::appointments::ApptSession>,
+    ) {
+        let codes = if yue { json!(["yue-HK", "en-US"]) } else { json!(["en-US"]) };
+        assert_eq!(setup.pointer("/setup/inputAudioTranscription/languageCodes"), Some(&codes));
+        assert_eq!(setup.pointer("/setup/outputAudioTranscription/languageCodes"), Some(&codes));
+        assert_eq!(setup.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+        let stall_model = if persona { "other-thinking" } else { LIVE4_MODEL };
+        let stalled = stall_session_setup(setup, "sys", stall_model, "high");
+        assert!(stalled.pointer("/setup/tools").is_none());
+        assert_eq!(stalled.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+        assert_eq!(stalled.pointer("/setup/inputAudioTranscription/languageCodes"), Some(&codes));
+        if persona {
+            assert_eq!(stalled.pointer("/setup/model"), Some(&json!("models/other-thinking")));
+            assert_eq!(
+                stalled.pointer("/setup/generationConfig/thinkingConfig/thinkingLevel"),
+                Some(&json!("high"))
+            );
+        } else {
+            assert_eq!(stalled.pointer("/setup/model"), Some(&json!(format!("models/{LIVE4_MODEL}"))));
+            assert!(stalled.pointer("/setup/generationConfig/thinkingConfig").is_none());
+        }
+        if vad {
+            assert_eq!(
+                stalled.pointer("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs"),
+                Some(&json!(950))
+            );
+        } else {
+            assert!(
+                stalled
+                    .pointer("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs")
+                    .is_none()
+            );
+        }
+        let now = chrono::Local::now();
+        assert_eq!(release_rotation(false, setup, "sys", appt, now, false, nb, eb), (None, false));
+        let (back, need) = release_rotation(true, setup, "sys", appt, now, false, nb, eb);
         assert!(need);
         let back = back.expect("rotate back");
-        let mut expect = setup.clone();
-        expect["setup"]["systemInstruction"] = json!({ "parts": [{ "text": "sys" }] });
-        expect["setup"].as_object_mut().expect("setup").remove("tools");
-        assert_eq!(back, expect);
-        let mut with_end = back.clone();
+        assert_eq!(back.pointer("/setup/generationConfig"), setup.pointer("/setup/generationConfig"));
+        assert_eq!(back.pointer("/setup/realtimeInputConfig"), setup.pointer("/setup/realtimeInputConfig"));
+        assert_eq!(back.pointer("/setup/model"), setup.pointer("/setup/model"));
+        assert_eq!(back.pointer("/setup/inputAudioTranscription"), setup.pointer("/setup/inputAudioTranscription"));
+        assert_eq!(back.pointer("/setup/tools"), expected_tools(appointments, false, None, nb, eb).as_ref());
+        let mut restored = back;
         if end_call {
-            crate::end_call::add_to_setup(&mut with_end, nb, eb);
+            crate::end_call::add_to_setup(&mut restored, nb, eb);
         }
-        assert_eq!(with_end.pointer("/setup/tools"), expected_tools(false, end_call, None, nb, eb).as_ref());
-        assert_eq!(
-            with_end.pointer("/setup/generationConfig/thinkingConfig/thinkingLevel"),
-            Some(&json!("low"))
-        );
-        if let Some(appt) = appt {
-            for full in [false, true] {
-                let (back, need) = release_rotation(true, &setup, "sys", Some(appt), now, full, nb, eb);
-                assert!(need);
-                let back = back.expect("rotate back with appointments");
-                assert_eq!(back.pointer("/setup/model"), Some(&json!("models/other-thinking")));
-                assert_eq!(
-                    back.pointer("/setup/generationConfig/thinkingConfig/thinkingLevel"),
-                    Some(&json!("low"))
-                );
-                assert_eq!(back.pointer("/setup/tools"), expected_tools(true, false, None, nb, eb).as_ref());
-                assert_eq!(pairs(&back), expect_pairs(true, false, None, nb, eb));
-                let text = back.pointer("/setup/systemInstruction/parts/0/text").and_then(Value::as_str).unwrap_or("");
-                let prefix = if full { "sys\n\n[Appointments" } else { "sys\n[Appointments" };
-                assert!(text.starts_with(prefix), "appointment note keeps the fixed system prefix");
-                let mut restored = back;
-                if end_call {
-                    crate::end_call::add_to_setup(&mut restored, nb, eb);
-                }
-                assert_eq!(restored.pointer("/setup/tools"), expected_tools(true, end_call, None, nb, eb).as_ref());
-                assert_eq!(pairs(&restored), expect_pairs(true, end_call, None, nb, eb));
+        assert_eq!(restored.pointer("/setup/tools"), expected_tools(appointments, end_call, None, nb, eb).as_ref());
+        if appointments {
+            let (full, need) = release_rotation(true, setup, "sys", appt, now, true, nb, eb);
+            assert!(need);
+            let full = full.expect("full note");
+            let text = full.pointer("/setup/systemInstruction/parts/0/text").and_then(Value::as_str).unwrap_or("");
+            assert!(text.starts_with("sys\n\n[Appointments"), "appointment note keeps the fixed system prefix");
+        }
+        for (step_nb, step_end) in retry_steps(nb, end_call) {
+            let mut retried = setup.clone();
+            if let Some(obj) = retried.pointer_mut("/setup").and_then(Value::as_object_mut) {
+                obj.remove("tools");
             }
+            with_appointment_tools(&mut retried, appointments, step_nb, eb);
+            if step_end {
+                crate::end_call::add_to_setup(&mut retried, step_nb, eb);
+            }
+            if let Some(owner) = kind.errand() {
+                with_errand_tools(&mut retried, eb, owner);
+            }
+            assert_eq!(pairs(&retried), expect_pairs(appointments, step_end, kind.errand(), step_nb, eb));
+            assert_eq!(retried.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+            assert_eq!(retried.pointer("/setup/realtimeInputConfig"), setup.pointer("/setup/realtimeInputConfig"));
+            assert_eq!(retried.pointer("/setup/inputAudioTranscription/languageCodes"), Some(&codes));
         }
     }
 
@@ -13746,32 +13807,9 @@ mod setup_tools_golden_tests {
         assert_response_shells();
         assert_literal_retries();
         assert_add_to_setup_edges();
+        assert_end_call_appended_onto_appointment_tools();
         assert_stall_literals();
         let kinds = [Kind::Incoming, Kind::Callback, Kind::ErrandAssistant, Kind::ErrandOwner];
-        for kind in kinds {
-            for appt in [false, true] {
-                for end_call in [false, true] {
-                    for nb in [false, true] {
-                        for eb in [false, true] {
-                            for vad in [false, true] {
-                                for yue in [false, true] {
-                                    assert_assembled(appt, end_call, kind.errand(), nb, eb, vad, yue);
-                                    for (step_nb, step_end) in retry_steps(nb, end_call) {
-                                        let mut setup = base(vad, yue);
-                                        apply(&mut setup, appt, step_end, kind.errand(), step_nb, eb);
-                                        assert_eq!(
-                                            pairs(&setup),
-                                            expect_pairs(appt, step_end, kind.errand(), step_nb, eb)
-                                        );
-                                        assert_eq!(setup.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
         let appt = {
             let mut rt = crate::settings_store::RuntimeSettings::from_base(&crate::config::Settings::from_env());
             rt.appointment_mode = "confirm".into();
@@ -13780,16 +13818,60 @@ mod setup_tools_golden_tests {
         for persona in [false, true] {
             for kind in kinds {
                 for appointments in [false, true] {
+                    for end_call in [false, true] {
+                        for nb in [false, true] {
+                            for eb in [false, true] {
+                                for vad in [false, true] {
+                                    for yue in [false, true] {
+                                        assert_assembled(appointments, end_call, kind.errand(), nb, eb, vad, yue);
+                                        let mut setup = base(vad, yue);
+                                        apply(&mut setup, appointments, end_call, kind.errand(), nb, eb);
+                                        stall_release_retry(
+                                            &setup,
+                                            persona,
+                                            kind,
+                                            appointments,
+                                            end_call,
+                                            nb,
+                                            eb,
+                                            vad,
+                                            yue,
+                                            if appointments { Some(&appt) } else { None },
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for persona in [false, true] {
+            for kind in kinds {
+                for appointments in [false, true] {
                     for eb in [false, true] {
                         for nb_refused in [false, true] {
                             for ec_refused in [false, true] {
-                                let end_call = persona && kind.incoming() && !ec_refused;
-                                let nb = (appointments || end_call) && !nb_refused;
-                                for (step_nb, step_end) in retry_steps(nb, end_call) {
-                                    assert_assembled(appointments, step_end, kind.errand(), step_nb, eb, persona, eb);
+                                for vad in [false, true] {
+                                    for yue in [false, true] {
+                                        let end_call = persona && kind.incoming() && !ec_refused;
+                                        let nb = (appointments || end_call) && !nb_refused;
+                                        let mut setup = base(vad, yue);
+                                        apply(&mut setup, appointments, end_call, kind.errand(), nb, eb);
+                                        stall_release_retry(
+                                            &setup,
+                                            persona,
+                                            kind,
+                                            appointments,
+                                            end_call,
+                                            nb,
+                                            eb,
+                                            vad,
+                                            yue,
+                                            if appointments { Some(&appt) } else { None },
+                                        );
+                                    }
                                 }
-                                let session = if appointments { Some(&appt) } else { None };
-                                assert_release(session, nb, eb, end_call);
                             }
                         }
                     }
