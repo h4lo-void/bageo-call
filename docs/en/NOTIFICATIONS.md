@@ -1,441 +1,306 @@
-# Notifications: call summaries on Telegram, LINE, Discord, email and 28 more
+# Notifications: call summaries to Telegram, LINE, Discord, email, and 28 more
 
-Your AI phone assistant answers the call. A few seconds after it hangs up, you
-get a short summary on your phone: who called, what they wanted, what the AI
-said and what you should do.
+A few seconds after the AI hangs up, your phone gets a summary: who called, what they wanted, what the AI said, and what you need to handle.
 
-Bageo also tells you:
+Bageo also notifies you about an incoming call, a blocked-number call, a call that arrived during another call, an AI call-back, an AI errand, and more. The full list is under [Messages you get](#messages-you-get).
 
-- when a call comes in.
-- when a blocked number or a second caller was turned away.
-- when an AI call-back or AI errand has finished.
+Thirty-two services are supported, from Telegram, LINE, Teams, and Signal to WeCom, ntfy, Home Assistant, email, and your own webhook.
 
-It sends to 32 services, from Telegram, LINE, Teams and Signal to WeCom, ntfy,
-Home Assistant, email and your own webhook.
+**Set up in a minute:**
 
-**Set it up in one minute:**
+1. Open Settings → Notifications.
+2. Under Channels, pick a service and press Add channel.
+3. Fill in the fields. What each service needs is under [Services](#services).
+4. Press Send test and check that it arrived.
+5. Press Save changes.
 
-1. Open *Settings → Notifications*.
-2. Under *Channels*, choose a service and press **Add channel**.
-3. Fill in its fields. What each one needs is under [Services](#services).
-4. Press **Send test** and check that it arrives.
-5. Press **Save changes**.
+**A few things to know first:**
 
-**Good to know:**
-
-- Add as many channels as you like. **Every message goes to every enabled
-  channel.**
-- Give each channel a *Name* (for example "Family group"). To pause one, switch
-  off *Enabled* instead of deleting it.
-- Addresses and tokens are stored in `data/calls/config/settings.json` on your
-  computer. The web console only shows a hint after that; leave a field empty
-  when editing to keep what is stored.
-- With *Send notifications* at the top switched off, call messages and Telegram
-  appointment cards stop. Your channels stay.
-- Messages that scripts send through the API (see
-  [below](#sending-your-own-messages)), such as forwarded texts, still go out.
-- Messages are written in the *Language of notifications and summaries*
-  (default: *Same as the AI's language*), whatever language the call was in.
-- Long messages are cut to fit each service (for example 1,000 characters on
-  Pushover, 1,900 on Discord and WeCom).
-
-> **How well tested:** Telegram is the most used route. The other services are
-> built from their public documentation and covered by unit tests, but have
-> seen little use with live accounts. If one fails, **Send test** shows the
-> service's answer; please report it.
-
-> The services added after 1.0 (Microsoft Teams, Google Chat, Rocket.Chat,
-> Zulip, Webex, Nextcloud Talk, Synology Chat, Signal, Pushbullet, PushPlus,
-> PushDeer, WxPusher, Chanify, SMTP email, Home Assistant and IFTTT) have not
-> been tried with live accounts at all yet.
+- You can add several channels (at most 30). Every message goes to every channel that is on.
+- Each channel can have a name (for example "Family group"). To pause one, turn off Enabled. You do not have to delete it.
+- After a URL or a token is saved, the console shows only a hint, not the full value. Leave the field empty while editing and the old value stays. Changing only the URL does not send the old token to the new URL; type it again.
+- Turn off Send notifications at the top and call-related notices stop. The channels are not deleted.
+- A message sent through the API ([Send your own message](#send-your-own-message)), such as a forwarded text, is not affected by Send notifications.
+- Messages are written in Language of notifications and summaries. That is separate from the language the AI speaks to callers.
+- A message that is too long is cut to that service's limit.
+- When a channel fails, Send test shows that service's reply.
 
 ## What a message looks like
 
-A call summary from a caller saved in your contacts:
+A call summary from a contact:
 
 ```text
 Call summary · Jay
-Number: 0912345678
+Number: 555-0100
 Phone: Pixel 8
 Time: Nov 12, 18:02
 
 Caller: Jay (friend)
-About: lunch tomorrow at noon?
-AI said: sounded keen, did not fix the time
-To do: call Jay back to confirm
-Calendar: Lunch with Jay (11/13 12:00)
+About: Lunch tomorrow?
+AI said: Said it sounded good, and didn't set a time
+To do: Call Jay back to confirm
+Calendar: Lunch with Jay (Nov 13, 12:00)
 https://calendar.google.com/calendar/render?action=TEMPLATE&…
-Transcript / recording: http://192.0.2.10:8787/calls/#call=…
+Transcript / recording: http://192.168.1.20:8787/calls/#call=…
 ```
 
-- **The title** gets the contact's name when the caller is in *Contacts*.
-- **The calendar lines** appear only when the call fixed a date and *Suggest
-  calendar events* is on ([Settings reference](SETTINGS.md#summary--calendar)).
-- **The calendar link** opens the calendar you chose the first time you pressed
-  **Add to calendar** (`calendar_app`). Until you choose, there is no link:
-  open the call's page (the last line) and press **Add to calendar** to pick
-  one. See [Add to calendar](#appointments) below.
-- **The last line** links to the call's page. It appears only when Bageo has an
-  address other devices can open: *Address in notifications* (under *Settings →
-  Notifications*), or the automatic one when the console is open to your network
-  (not inside Docker). See [Using the console from other
-  devices](SETTINGS.md#using-the-console-from-other-devices).
+- Title: when the caller is in Contacts, their name is added after it.
+- The calendar lines appear only when a date was agreed on the call and Suggest calendar events is on ([Settings](SETTINGS.md#summary--calendar)). The link opens the calendar you last picked with Add to calendar. If you have never picked one, no link is attached.
+- The last line opens this call in the console. It appears only when Bageo has an address other devices can open: Address in notifications under Settings → Notifications, or the address filled in automatically when the console is open on the local network (Docker does not fill one in). See [Using the console from other devices](SETTINGS.md#using-the-console-from-other-devices).
+- When the AI did not connect, the summary says whether the quota ran out or the key is not valid, and what to do next.
 
 ## Messages you get
 
-You can receive these messages:
-
 | Title | When | Webhook `event` |
 |---|---|---|
-| Incoming call | A call was picked up. | `incoming` |
-| Outgoing call | Bageo placed a call itself: an AI errand, an appointment call-back or a to-do call-back. An errand set to redial until answered tells you on its first try only. | `outgoing` |
-| Blocked number called | A blocked number called. The message says whether it was declined while it rang or answered with the announcement, and your reason for blocking it. | `blocked` |
-| Call summary | A few seconds after a call ended: who, what about, what the AI said, what you should do, and the links. | `summary` |
-| Missed while on another call | A second call rang during a call and the phone declined it (the caller heard busy). Call back if you know the number. | `call_waiting` |
-| Repeated calls from one number | One number called again and again within a minute. You get one message saying how many more calls came, instead of one each. | `repeat_calls` |
-| AI call-back: <number> | The AI called a caller back with your answer to an appointment. The message gives how it went (answered, nobody answered, could not be placed, or the number cannot be called back) and the call's summary. | `ai_callback` |
-| AI errand call: <name or number> | An AI errand you started has ended. The message has the result, details, your decision when one is needed, the next step, the time agreed and a link to the *Errands* page. | `ai_errand` |
-| New phone: test the call audio / Call audio test result / Call audio problem | A new phone needs a test call; the result of that test; the audio turned bad later. See [First use on a new phone](PHONE.md#first-use-on-a-new-phone-test-the-call-audio). | `audio_fit` |
-| Appointment to confirm | A caller set a time with the AI. Telegram receives a card with buttons; every other channel receives signed one-tap **Accept / Decline** buttons or links (see [Appointments](#appointments)). | `appointment_pending` / `summary` |
-| Call forwarded to your phone | Someone ticked under *Who can be forwarded* called while *Transfer* is *Don't answer: send to your phone*. The phone declined the call so your carrier forwards it to you, and you get an instant alert. | `whitelist_direct_transfer` |
-| Urgent call alert | Someone ticked under *Who can be forwarded* called, the AI answered and the caller said it was urgent; you are alerted at once. With *AI answers, puts you through if urgent* and your number filled in, the phone also calls you. | `whitelist_urgent_transfer` |
-| Test notification | You pressed **Send test**. | `test` |
-| Chat command reply | Reply to a command sent to `POST /calls/api/control/inbound` with `"reply": true`. | `control_reply` |
-| New SMS | A text message passed on by the optional [SMS forwarder](../../tools/sms_forward/README.md). | `event` |
-| Automatic backup failed | A scheduled backup failed to write or check. | `event` |
+| Incoming call | The call was picked up. | `incoming` |
+| Outgoing call | Bageo placed a call itself: an AI errand or an appointment call-back. | `outgoing` |
+| Blocked number called | A number on the Blacklist called. The message says whether it was declined while it rang or answered and an announcement was played, and the reason. | `blocked` |
+| Call summary | A few seconds after the call ended: who, what it was about, what the AI said, what you should handle, and the links. | `summary` |
+| Missed while on another call | A second call came in during a call and the phone declined it (the caller heard busy). | `call_waiting` |
+| Repeated calls from one number | The same number kept calling within a minute. You get one message saying how many more calls came, not one for each. | `repeat_calls` |
+| AI call-back | The AI called the caller to tell them the appointment result. The message has the result and that call's summary. | `ai_callback` |
+| AI errand call | An AI errand you gave it has ended, or could not start. | `ai_errand` |
+| New phone: test the call audio, Call audio test result, Call audio problem | A new phone needs a test call, the result of that test, or the audio later got worse. See [First use on a new phone](PHONE.md#first-use-on-a-new-phone-test-the-call-audio). | `audio_fit` |
+| Appointment to confirm | The caller set a time with the AI. See [Appointments](#appointments). | `appointment_pending` |
+| Call Forwarded to Your Phone | Someone who can be forwarded called, and Transfer is Don't answer: send to your phone. | `whitelist_direct_transfer` |
+| Urgent Call Alert | Someone who can be forwarded called, the AI answered first, and the caller said it was urgent. | `whitelist_urgent_transfer` |
+| Voicemail | A voicemail was saved. | `voicemail` |
+| Test notification | You pressed Send test. | `test` |
+| New SMS | A text passed on by the optional [SMS forwarder](../../tools/sms_forward/README.md). | `event` |
+| Bageo couldn't finish the automatic backup | A scheduled backup failed. | `event` |
 
-A number that keeps calling does not flood you. For each number, Bageo sends at most two *Incoming call*, *Blocked number called* or *Missed while on another call* messages a minute, and a minute later one *Repeated calls from one number* message tells you how many more came. Urgent call alerts, appointments, call summaries, AI errands and call-backs, voicemail, outgoing calls and SMS are never held back.
+One number calling again and again does not flood you. For each number, within a minute, Incoming call, Blocked number called, and Missed while on another call are each sent at most twice. After that, one Repeated calls from one number tells you how many more came. Other messages are not affected.
 
-A call-waiting message:
+A call that arrived during another call:
+
 ```text
-Missed while on another call: 0912345678 (Pixel 9)
+Missed while on another call: 555-0100 (Pixel 9)
 Time: Nov 14, 18:02
 ```
 
-An errand's result, for example a restaurant booking the AI made for you:
+## Questions during an AI errand
 
-```text
-AI errand call: Din Tai Fung
-Number: 0223456789
-Phone: Pixel 9
-Time: Nov 14, 18:05
+When an AI errand hits something only you can decide, it asks you first and waits at most 40 seconds. The question appears in only these two places. It is not sent to ordinary notification channels:
 
-Done: Table for 4 booked tomorrow 7:30 pm under Wang
-Details: They hold the table for 15 minutes.
-Agreed time: Nov 15, 19:30 Dinner at Din Tai Fung
-http://bageo.local/calls/#errands
-```
+- A chat with Take commands from this chat on (see [Chat commands](CHAT_COMMANDS.md)). If there are choices, each one is a button.
+- The console: the question box on the Errands page, and only while you have that errand open.
 
-If the AI agreed to something on a question you did not answer in time, the
-result reads *Your decision*, with a line asking you to check it and call back
-to change it.
+Whichever side answers first counts. If there is no chat to send it to, and you are not watching that errand, the AI does not wait it out. It notes what is still undecided, wraps up, and tells you the result in an AI errand call notice.
 
 ## Appointments
 
-With *Appointments* on ([Settings reference](SETTINGS.md#summary--calendar)),
-a call where the caller set a time with the AI gets one line under the summary,
-in place of the calendar lines, on every channel:
+With Appointments on ([Settings](SETTINGS.md#summary--calendar)), a call where the other person set a time with the AI gets an extra line under the summary. Every channel receives it:
 
 ```text
-Appointment to confirm: Sat, Nov 14, 3:00 PM–4:00 PM House viewing — confirm in the web console: http://bageo.local/calls/#call=…
+Appointment to confirm: Sat, Nov 14, 3:00 PM–4:00 PM house viewing — confirm in the web console: http://192.168.1.20:8787/calls/#call=…
 ```
 
-**Decide in the web console:**
+**Decide on the web:**
 
-1. Open the *Calls* page and find *To do* at the top, or open the call's
-   details.
-2. Pick how the caller hears your answer: **Text**, **AI call-back** or **Don't
-   tell them**.
-3. Press **Accept** or **Decline**.
+1. Open the Calls page, find To do at the top, or open that call's details.
+2. Choose how to tell them: Text, AI call-back, or Don't tell them.
+3. Press Accept or Decline.
 
-- The link in a notification opens the call. Without an address other devices
-  can open (*Address in notifications*), the line ends with "confirm in the web
-  console" instead.
-- With no channel set up nothing is sent, and the appointment simply waits in
-  the console.
-- Bageo never writes anything into a calendar by itself.
+- When no address is open to other devices, this line says "confirm in the web console" instead.
+- With no notification channel set at all, nothing is pushed. The appointment still waits for you on the web.
+- Channels other than Telegram attach two one-tap links or buttons, Accept and Decline. Those links work for 7 days. After that, decide on the web.
 
-**Decide in Telegram with one tap:** when a Telegram bot is given through
-`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`
-([below](#set-through-the-environment-instead)) and *Send notifications* is on,
-a waiting appointment also comes as a card.
-
-A Telegram channel added in the web console gets the reminder line above, but
-not the card.
+**Decide in one tap on Telegram.** When a Telegram bot is set with the environment variables `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` ([Set them with environment variables](#set-them-with-environment-variables)), an appointment waiting for you also arrives as a card with buttons:
 
 ```text
 Appointment to confirm
 
-Number: 0912345678
+Number: 555-0100
 Time: Sat, Nov 14, 3:00 PM–4:00 PM
-What: House viewing
-Name: Mr Chen
+What: house viewing
+Name: Mr. Lee
 Phone: Pixel 8
 Text to caller: sent when you tap Accept or Decline
-Confirm on the web: http://bageo.local/calls/#call=…
+Confirm on the web: http://192.168.1.20:8787/calls/#call=…
 [Accept] [Decline]
 ```
 
-The *Text to caller* line follows *Default reply* for this number. It can also
-read:
+The Text to caller line follows this number's appointment reply. It may instead be:
 
-- "Reply: the AI calls them back once you tap Accept or Decline" (a landline,
-  or texts turned off).
-- "won't be sent ("Text the caller" is off in Settings)".
-- "can't text this number, so call them back yourself".
-- "hidden number: the caller can't be told".
+- `Text to caller: won't be sent ("Text the caller" is off in Settings)`
+- `Text to caller: can't text this number, so call them back yourself`
+- `Reply: the AI calls them back once you tap Accept or Decline`
 
-A tap uses *Default reply*; to choose another way, decide in the web console.
+The card uses the default reply. To use another, decide on the web. After you tap, the bot replies with the result, for example "Appointment accepted", "Appointment declined", or "Text sent to 555-0100". When the text did not go out, it says why (for example "the phone is not connected"), and that appointment on the web shows Send the text again.
 
-After a tap the bot answers with what happened:
+**Only the first decision counts**, whether you make it on the web, on the card, or through the [API](API.md#appointments-and-tasks). Deciding again gets "This appointment has already been handled".
 
-```text
-Appointment accepted
-Sat, Nov 14, 3:00 PM–4:00 PM House viewing
-Text sent to 0912345678
-Add it to your calendar: https://calendar.google.com/calendar/render?action=TEMPLATE&…
-```
+**Add it to a calendar.** The links in the bot's reply, in the notice, and on the web open the calendar you picked: Google Calendar, Outlook.com, Microsoft 365, and Yahoo Calendar open a filled-in new-event form; Apple Calendar or `.ics` is an `.ics` file. The key on an `.ics` link can open only that file. It is not your console password. Bageo does not connect to any calendar account, and it does not write the event itself.
 
-Other answers:
+**AI call-back.** The call-back that tells them the result uses the language of that call: it waits until they pick up and speak, says who is calling, says your answer once, then says goodbye. If it cannot be placed, you are notified too.
 
-- "Appointment declined"
-- "The AI is calling 0912345678 back"
-- "Text not sent: the phone is not connected", "the phone app is too old to
-  send texts" or "error code no_service"
-
-When a text did not go out, the appointment in the console gets **Send the text
-again**, from the same phone or another connected one.
-
-**Add to calendar works with any calendar.** The link in the bot's answer, in
-notifications and in the console opens the calendar you picked the first time
-you pressed **Add to calendar** (setting `calendar_app`):
-
-- Google Calendar, Outlook.com, Microsoft 365 or Yahoo Calendar: the filled-in
-  "new event" form.
-- Apple Calendar or plain `.ics`: the event's `.ics` file at *Address in
-  notifications*.
-
-Until you pick one, the bot's answer links the call's page in the console
-instead (no console address, no link). There, **Add to calendar** asks which
-calendar and remembers it.
-
-The `.ics` link carries a key (an HMAC) that opens only this one file, never
-your console password, so it is safe to tap from a chat. Without a console
-address there is no `.ics` link.
-
-Bageo connects to no calendar account.
-
-**Only the first decision counts**, wherever it is made (console, card or
-[API](API.md#appointments-and-tasks)). A second one, even at the same moment,
-gets "This appointment has already been handled".
-
-When you decide in the console or through the API, the card's buttons are
-removed and the bot posts the same answer in the chat. A card that arrives
-after you decided comes without buttons. If Telegram cannot be reached, the
-decision still stands.
-
-The AI call-back speaks the call's language. It waits for the callee to pick up
-and speak, says who is calling and your answer once, and says goodbye.
-
-Its notification is "AI call-back: <number>". A call-back that could not be
-placed is reported too.
-
-Sales and scam calls never leave an appointment. A bank's fraud desk or the
-police calling about fraud does not count as one.
-
-When a call turns out to be a sales or scam call only afterwards (its summary
-marks it "Sales call" or "Suspected scam"), the appointment is dropped, no card
-is sent, and the summary says so:
-
-```text
-Judged a sales call, so the appointment booked during the call was canceled: Sat, Nov 14, 3:00 PM–4:00 PM House viewing
-```
+**A sales or scam call does not keep an appointment.** If the call is judged to be one of those only after it ends, the appointment is dropped, no card is sent, and the summary says "Judged a sales call, so the appointment booked during the call was canceled".
 
 ## Services
 
-Pick the app you already check every day:
+Pick an app you already look at every day:
 
-| Service | You need | Popular with |
+| Service | You need | Often used for |
 |---|---|---|
-| [Telegram](#telegram) | bot token, chat ID | anyone; best for appointments |
-| [Discord](#discord) | webhook URL, or bot token and channel ID | Discord servers |
-| [Slack / Mattermost](#slack--mattermost) | incoming webhook URL, or bot token and channel ID | work chats |
-| [Microsoft Teams](#microsoft-teams) | workflow webhook URL | Microsoft 365 workplaces |
-| [Google Chat](#google-chat) | webhook URL | Google Workspace |
-| [Rocket.Chat](#rocketchat) | webhook URL | self-hosted team chat |
-| [Zulip](#zulip) | server URL, bot email and API key, channel | open-source team chat |
-| [Webex](#webex) | bot access token, room ID or email | Cisco Webex |
-| [Nextcloud Talk](#nextcloud-talk) | server URL, user and app password, conversation token | Nextcloud self-hosters |
-| [Synology Chat](#synology-chat) | webhook URL | Synology NAS owners |
-| [LINE](#line) | channel access token, user or group ID | Taiwan, Japan, Thailand |
-| [Signal](#signal) | your own signal-cli-rest-api, sender number, recipients | Signal users |
-| [ntfy](#ntfy) | topic | self-hosters, Android push |
-| [Gotify](#gotify) | server URL, app token | self-hosters |
-| [Bark (iOS)](#bark-ios) | device key | iPhone push |
-| [Pushover](#pushover) | API token, user key | iOS and Android push |
-| [Pushbullet](#pushbullet) | access token | Android and desktop push |
-| [WeCom group bot](#wecom-group-bot) | webhook URL | 企业微信 |
-| [DingTalk bot](#dingtalk-bot) | webhook URL, signing secret | 钉钉 |
-| [Feishu / Lark bot](#feishu--lark-bot) | webhook URL | 飞书 / Lark |
-| [ServerChan](#serverchan) | SendKey | WeChat push (Server酱) |
-| [PushPlus](#pushplus) | token | WeChat push (推送加) |
-| [PushDeer](#pushdeer) | PushKey | iOS and Android push, self-hostable |
-| [WxPusher](#wxpusher) | SPT, or appToken and UIDs | WeChat push |
-| [Chanify](#chanify) | token | iOS and Android push, self-hostable |
-| [Matrix](#matrix) | homeserver URL, access token, room ID | Element and other Matrix apps |
-| [Email (Gmail)](#email-gmail) | Gmail address, app password | email |
-| [Email (SMTP)](#email-smtp) | SMTP URL, password | any other mail provider |
-| [Home Assistant](#home-assistant) | server URL, access token, notify service | smart homes, the Companion app |
-| [IFTTT Webhooks](#ifttt-webhooks) | Webhooks key, event name | IFTTT applets |
-| [Apprise API](#apprise-api) | notify URL | 100+ more services |
-| [Webhook (JSON)](#webhook-json) | URL | n8n, Zapier, Make, Home Assistant, your code |
+| [Telegram](#telegram) | Bot token, Chat ID | General use; the appointment card exists only here |
+| [Discord](#discord) | Webhook URL, or Bot token and Channel ID | A Discord server |
+| [Slack / Mattermost](#slack--mattermost) | Incoming webhook URL, or Bot token and Channel ID | A work group |
+| [Microsoft Teams](#microsoft-teams) | Workflow webhook URL | A company on Microsoft 365 |
+| [Google Chat](#google-chat) | Webhook URL | Google Workspace |
+| [Rocket.Chat](#rocketchat) | Webhook URL | Self-hosted team chat |
+| [Zulip](#zulip) | Server URL, bot email and API key, channel | Open-source team chat |
+| [Webex](#webex) | Bot access token, Room ID or email | Cisco Webex |
+| [Nextcloud Talk](#nextcloud-talk) | Server URL, user and app password, conversation token | A self-hosted Nextcloud |
+| [Synology Chat](#synology-chat) | Webhook URL | A Synology NAS |
+| [LINE](#line) | Channel access token, User or group ID | Taiwan, Japan, Thailand |
+| [Signal](#signal) | Your own signal-cli-rest-api, sender number, recipients | Signal |
+| [ntfy](#ntfy) | Topic | Self-hosted, Android push |
+| [Gotify](#gotify) | Server URL, App token | Self-hosted |
+| [Bark (iOS)](#bark-ios) | Device key | iPhone push |
+| [Pushover](#pushover) | API token, User key | iOS and Android push |
+| [Pushbullet](#pushbullet) | Access token | Android and desktop push |
+| [WeCom group bot](#wecom-group-bot) | Webhook URL | WeCom |
+| [DingTalk bot](#dingtalk-bot) | Webhook URL, signing secret | DingTalk |
+| [Feishu / Lark bot](#feishu--lark-bot) | Webhook URL | Feishu, Lark |
+| [ServerChan](#serverchan) | SendKey | Push to WeChat |
+| [PushPlus](#pushplus) | Token | Push to WeChat (PushPlus) |
+| [PushDeer](#pushdeer) | PushKey | iOS and Android push, can be self-hosted |
+| [WxPusher](#wxpusher) | SPT, or appToken plus UID | Push to WeChat |
+| [Chanify](#chanify) | Token | iOS and Android push, can be self-hosted |
+| [Matrix](#matrix) | Homeserver URL, Access token, Room ID | Element and other Matrix apps |
+| [Email (Gmail)](#email-gmail) | Gmail address, App password | Email |
+| [Email (SMTP)](#email-smtp) | SMTP URL, password | Any other mail service |
+| [Home Assistant](#home-assistant) | Server URL, access token, notify service | A smart home, the Companion app |
+| [IFTTT Webhooks](#ifttt-webhooks) | Webhooks key, Event name | An IFTTT applet |
+| [Apprise API](#apprise-api) | Notify URL | On to a hundred more services |
+| [Webhook (JSON)](#webhook-json) | URL | n8n, Zapier, Make, Home Assistant, your own program |
 
 ### Telegram
 
-1. In Telegram, talk to **@BotFather** and send `/newbot`, then pick a name.
-2. You get a **bot token** like `123456789:AA…`. This is the *Bot token*.
-3. Open a chat with your new bot and press **Start** (a bot cannot message you
-   first).
-4. Talk to **@userinfobot**. It replies with your numeric ID, which is the
-   *Chat ID*.
-5. To send to a group, add your bot to the group and use the group's ID (a
-   negative number, e.g. `-1001234567890`).
+1. In Telegram, talk to **@BotFather**, send `/newbot`, and pick a name.
+2. You get a **bot token**. That is Bot token.
+3. Open the chat with the new bot and press **Start** (a bot cannot message you first).
+4. Talk to **@userinfobot**. It replies with your numeric ID. That is Chat ID.
+5. To send to a group, add the bot to the group and use the group ID (a negative number).
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Bot token | the token from @BotFather |
-| Chat ID | your numeric ID or the group ID |
+| Bot token | The token from @BotFather |
+| Chat ID | Your numeric ID, or the group ID |
 
-For the appointment card with buttons, give the same bot through
-`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` as well; you will not get each
-message twice.
+To get the appointment card with buttons, also set the same bot with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. The same message is not delivered twice.
 
-To check calls, have the AI call someone or work through *To do* from this
-chat, see [Chat commands](CHAT_COMMANDS.md). Turn on *Take commands from this
-chat* for the channel first.
+To look up calls, start an AI errand, or handle To do from this chat, see [Chat commands](CHAT_COMMANDS.md). Turn on Take commands from this chat on this channel first.
 
 ### Discord
 
-1. Open the channel's settings → *Integrations → Webhooks*.
-2. Press *New Webhook*.
-3. Copy the webhook URL into *Webhook URL*.
+1. Open the channel settings → Integrations → Webhooks.
+2. Press New Webhook.
+3. Copy the webhook URL into Webhook URL.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Webhook URL | `https://discord.com/api/webhooks/…` |
 
-Instead of a webhook you can fill in a bot token and a channel ID: one of the two is enough for notifications. With the bot, Bageo can also write to you in a private message: put your own user ID in *Channel ID*. To take commands, fill in the bot token and the channel ID. The steps are in [Chat commands](CHAT_COMMANDS.md#discord).
+You can leave the webhook empty and fill in Bot token and Channel ID instead. A bot can also send you a direct message: put your own user ID in Channel ID. Chat commands need Bot token and Channel ID. The steps are in [Chat commands](CHAT_COMMANDS.md#discord).
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Bot token | the bot's token |
-| Channel ID | the ID of the channel, or your own user ID for private messages |
+| Bot token | The bot's token |
+| Channel ID | The channel's ID, or your own user ID for a direct message |
 
 ### Slack / Mattermost
 
 **Slack:**
 
 1. Create an app at <https://api.slack.com/apps>.
-2. Turn on *Incoming Webhooks*.
-3. Press *Add New Webhook to Workspace*.
+2. Turn on Incoming Webhooks.
+3. Press Add New Webhook to Workspace.
 4. Copy the URL.
 
-**Mattermost:** go to *Integrations → Incoming Webhooks*.
+**Mattermost:** go to Integrations → Incoming Webhooks.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Incoming webhook URL | `https://hooks.slack.com/services/…` |
 
-Instead of a webhook you can fill in a bot token and a channel ID: one of the two is enough for notifications. To take commands in a Slack channel (Slack only, not Mattermost), fill in all three fields below. The steps are in [Chat commands](CHAT_COMMANDS.md#slack).
+You can leave the webhook empty and fill in Bot token and Channel ID instead. To give commands in a Slack channel (Slack only; Mattermost cannot), fill in all three fields below. The steps are in [Chat commands](CHAT_COMMANDS.md#slack).
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Bot token | the token that starts with `xoxb-` |
-| App-level token (for chat commands) | the token that starts with `xapp-` |
-| Channel ID | the ID of the channel |
+| Bot token | A token that starts with `xoxb-` |
+| App-level token (for chat commands) | A token that starts with `xapp-` |
+| Channel ID | The channel's ID |
 
 ### Microsoft Teams
 
-The old Office 365 connectors (the `webhook.office.com` addresses) are retired.
-This uses a **Workflows** webhook, which posts an Adaptive Card.
+The old Office 365 connector (a URL starting with `webhook.office.com`) is retired. This uses a **Workflows** webhook.
 
-1. In Teams, open the channel's **…** menu → *Workflows*.
-2. Choose *Post to a channel when a webhook request is received*, pick the
-   team and channel, and finish.
-3. Copy the URL it shows (it carries a signature, so keep it as private as a
-   password).
+1. In Teams, open the channel's "…" menu → Workflows.
+2. Pick "Post to a channel when a webhook request is received", choose the team and channel, and finish the setup.
+3. Copy the URL it shows (it includes a signature; keep it like a password).
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Workflow webhook URL | the URL from step 3 |
-
-Each line of the message becomes its own line on the card; the first one is
-bold.
+| Workflow webhook URL | The URL from step 3 |
 
 ### Google Chat
 
-Needs a Google Workspace account; personal Google accounts cannot add webhooks.
+A Google Workspace account is required. A personal Google account cannot add a webhook.
 
-1. Open the space and click its name.
-2. Choose *Apps & integrations → Webhooks → Add webhook*.
+1. Open the space and click the space name.
+2. Choose Apps & integrations → Webhooks → Add webhook.
 3. Copy the URL.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Webhook URL | `https://chat.googleapis.com/v1/spaces/…/messages?key=…&token=…` |
 
 ### Rocket.Chat
 
-1. Go to *Administration → Workspace → Integrations → New → Incoming*.
-2. Turn it on, then choose the channel and the user it posts as.
-3. Save, and copy the *Webhook URL*.
+1. Go to Administration → Workspace → Integrations → New → Incoming.
+2. Enable it, and pick the channel and which user posts.
+3. Save, and copy the Webhook URL.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Webhook URL | `https://chat.example.org/hooks/…/…` |
 
 ### Zulip
 
-1. Under *Personal settings → Bots*, choose *Add a new bot* (the *Incoming
-   webhook* type is enough).
-2. Subscribe the bot to the channel.
-3. Find its email and API key on the bot's card.
+1. Go to Personal settings → Bots → Add a new bot (Incoming webhook is enough).
+2. Have it subscribe to the channel you want to post in.
+3. On the bot's card, find its email and API key.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Server URL | your organization, e.g. `https://example.zulipchat.com` |
-| Bot email:API key | the two joined by a colon: `calls-bot@example.zulipchat.com:abc123…` |
-| Channel > topic, or email | `calls > phone`; a channel alone (`calls`) posts to the topic "Bageo"; one or more emails, separated by commas, send a direct message |
-
-Messages are cut at 2,400 characters to stay inside Zulip's 10,000-byte limit.
+| Server URL | Your organization, for example `https://example.zulipchat.com` |
+| Bot email:API key | The two joined by a colon: `calls-bot@example.zulipchat.com:abc123…` |
+| Channel > topic, or email | `calls > phone`. A channel alone (`calls`) posts to the topic "Bageo". One or more emails, separated by commas, send a direct message |
 
 ### Webex
 
 1. Create a bot at <https://developer.webex.com/my-apps>.
-2. Copy its **bot access token** (it is shown once).
+2. Copy its **Bot access token** (shown only once).
 3. Add the bot to a space.
-4. Sign in on developer.webex.com and run *List Rooms* with the bot's token to
-   find the room ID.
-5. To message one person, enter their email instead.
+4. Sign in at developer.webex.com, run List Rooms with the bot's token, and find the room ID.
+5. To send to a person, enter their email instead.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Bot access token | the bot's token |
+| Bot access token | The bot's token |
 | Room ID or email | `Y2lzY29zcGFyazovL3Vz…` or `someone@example.com` |
-
-Messages are cut at 1,800 characters (Webex takes at most 7,439 bytes).
 
 ### Nextcloud Talk
 
-Posts as a Nextcloud user; a separate user just for Bageo keeps things tidy.
+Messages are sent as a Nextcloud user. A user used only for Bageo is the clearest.
 
-1. Create an **app password** for that user under *Personal settings → Security
-   → Devices & sessions*.
-2. Add the user to the conversation.
-3. Use the last part of the conversation's link as the conversation token
-   (`https://cloud.example.org/call/abc123xy` → `abc123xy`).
+1. Under Personal settings → Security → Devices & sessions, create an **app password** for that user.
+2. Add that user to the conversation.
+3. The conversation token is the last part of the conversation link (`https://cloud.example.org/call/abc123xy` → `abc123xy`).
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Server URL | `https://cloud.example.org` |
 | User:app password | `bageo:xxxxx-xxxxx-xxxxx-xxxxx-xxxxx` |
@@ -443,338 +308,292 @@ Posts as a Nextcloud user; a separate user just for Bageo keeps things tidy.
 
 ### Synology Chat
 
-1. In Synology Chat, click your profile picture → *Integration → Incoming
-   Webhooks → Create*.
-2. Pick the channel and save.
+1. In Synology Chat, click the avatar → Integration → Incoming Webhooks → Create.
+2. Pick a channel and save.
 3. Copy the webhook URL.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Webhook URL | `https://nas.example.org:5001/webapi/entry.cgi?api=SYNO.Chat.External&method=incoming&version=2&token=…` |
 
-Bageo checks HTTPS certificates. If your NAS still has its self-signed
-certificate, use the `http://` address on port 5000 inside your own network.
+Bageo checks the HTTPS certificate. If the NAS still uses a certificate it signed itself, use the `http://` address on port 5000 while you are on your own network.
 
 ### LINE
 
-LINE Notify was shut down in 2025; this uses the **Messaging API**.
+LINE Notify has shut down. This uses the **Messaging API**.
 
-1. At <https://developers.line.biz/console/> create a provider and a
-   *Messaging API* channel (this creates a LINE Official Account).
-2. On the channel's *Messaging API* tab issue a **channel access token
-   (long-lived)**.
-3. Add the official account as a friend in your LINE app (QR code on the same
-   tab).
-4. Your **user ID** (`U…`, 33 characters) is on the channel's *Basic settings*
-   tab under *Your user ID*.
-5. To send to a group, invite the account to the group and use the group ID
-   (`C…`), which you get from a webhook event.
+1. At <https://developers.line.biz/console/>, create a provider and a Messaging API channel (that also creates a LINE Official Account).
+2. On that channel's Messaging API tab, issue a **channel access token (long-lived)**.
+3. In the LINE app, add that Official Account as a friend (the same tab has a QR code).
+4. Your **user ID** (`U…`) is Your user ID on the Basic settings tab.
+5. To send to a group, invite the Official Account into the group and use the group ID (`C…`). The group ID comes from a webhook event.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Channel access token | the long-lived token |
+| Channel access token | That long-lived token |
 | User or group ID | `U…` or `C…` |
 
-The free plan of an official account includes a limited number of push
-messages per month.
+The free plan of an Official Account can send only a limited number of pushes each month.
 
 ### Signal
 
 Signal has no bot API, so this goes through a server you run yourself.
 
-1. Run a
-   [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api)
-   server (a Docker container).
-2. Link it as a second device of your own Signal account, or register it with a
-   separate number.
+1. Run your own [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) (a Docker container).
+2. Link it as a second device on your own Signal account, or register it with another number.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| API server URL | where the container listens, e.g. `http://signal-api:8080` |
-| Sender number | the number signal-cli uses, in international format (`+15550100`) |
-| Recipients | numbers (`+15550101`) or group IDs (`group.…`), separated by commas |
-
-Messages are cut at 2,000 characters.
+| API server URL | The container's address, for example `http://signal-api:8080` |
+| Sender number | The number signal-cli uses, in international form (`+15550100`) |
+| Recipients | A number (`+15550101`) or a group ID (`group.…`), separated by commas |
 
 ### ntfy
 
 1. Install the ntfy app.
-2. Subscribe to a topic with a **hard-to-guess name**.
+2. Subscribe to a topic name that is **hard to guess**.
 
-On the public server, anyone who knows the name can read the messages.
+On a public server, anyone who knows the name can read the messages.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Server | empty for `https://ntfy.sh`, or your own server's address |
-| Topic | the topic name |
-| Access token (optional) | only for protected topics on your own server (`tk_…`) |
+| Server | Leave empty for `https://ntfy.sh`, or enter your own server |
+| Topic | The topic name |
+| Access token (optional) | Only for a protected topic on a server you run (`tk_…`) |
 
 ### Gotify
 
-1. In Gotify, go to *Apps → Create application*.
+1. In Gotify, open Apps → Create application.
 2. Copy its token.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Server URL | your Gotify server, e.g. `https://gotify.example.org` |
-| App token | the application token |
+| Server URL | Your Gotify server, for example `https://gotify.example.org` |
+| App token | That application's token |
 
 ### Bark (iOS)
 
-1. Open the Bark app on your iPhone.
-2. Copy the device key from the sample URL, which looks like
-   `https://api.day.app/<device key>/…`.
+1. Open the Bark app on the iPhone.
+2. Copy the device key from the sample URL. It looks like `https://api.day.app/<device key>/…`.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Server | empty for `https://api.day.app`, or your own bark-server |
-| Device key | the key from the app |
+| Server | Leave empty for `https://api.day.app`, or enter your own bark-server |
+| Device key | The key in the app |
 
 ### Pushover
 
 1. Create an application at <https://pushover.net/apps/build>.
 2. Copy its API token.
-3. Copy your user key from the Pushover dashboard.
+3. Copy your user key from the Pushover home page.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| API token | the application's token |
-| User key | your user key from the Pushover dashboard |
+| API token | That application's token |
+| User key | Your user key on the Pushover home page |
 
 ### Pushbullet
 
-1. Go to pushbullet.com → *Settings → Account → Create Access Token*.
-2. Copy the access token.
+1. Go to pushbullet.com → Settings → Account → Create Access Token.
+2. Copy the access token it creates.
 
-Free accounts have a monthly push limit.
-
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Access token | `o.…` |
-| Device ID or email (optional) | empty = all your devices; a device ID (`iden`) for one device; an email for another Pushbullet user |
+| Device ID or email (optional) | Empty = all of your devices. A device ID (`iden`) pushes only to that one. An email pushes to another Pushbullet user |
 
 ### WeCom group bot
 
-1. In the 企业微信 group, choose *Add group robot*.
-2. Copy the webhook address.
+1. In the group, add a group bot.
+2. Copy the webhook URL.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Webhook URL | `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…` |
 
 ### DingTalk bot
 
-1. Open the 钉钉 group settings → *Bots* → *Custom*.
-2. Choose **Sign** as the security setting.
+1. Open the group settings → Bots → Custom.
+2. For security, choose Sign.
 3. Copy both the webhook and the secret (`SEC…`).
 
-A bot secured by keywords instead needs one of its keywords in every message;
-signing is simpler.
+If you use a keyword as the security setting instead, every message must contain one of those keywords. Sign is simpler.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Webhook URL | `https://oapi.dingtalk.com/robot/send?access_token=…` |
-| Signing secret (optional) | the `SEC…` value; empty if the bot has none |
+| Signing secret (optional) | The `SEC…` value. Leave empty if the bot has none |
 
 ### Feishu / Lark bot
 
-1. Open the 飞书 group → *Settings → Bots → Add bot → Custom bot*.
-2. Copy the webhook address (`open.feishu.cn` or `open.larksuite.com`).
+1. Open the group → Settings → Group bots → Add bot → Custom bot.
+2. Copy the webhook URL (`open.feishu.cn` or `open.larksuite.com`).
 
-Do not turn on signature verification; Bageo does not support it. A custom
-keyword or an IP allow-list is fine.
+Do not turn on signature check. Bageo does not support it. A custom keyword or an IP allowlist is fine.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Webhook URL | `https://open.feishu.cn/open-apis/bot/v2/hook/…` |
 
 ### ServerChan
 
-Copy your SendKey from the ServerChan (Server酱) website.
+Copy your SendKey from the ServerChan site.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| SendKey | `SCT…` for Turbo, `sctp…` for ServerChan³ |
+| SendKey | Turbo is `SCT…`. ServerChan³ is `sctp…` |
 
 ### PushPlus
 
-1. Log in at <https://www.pushplus.plus> with WeChat.
+1. Sign in at <https://www.pushplus.plus> with WeChat.
 2. Copy your **token**.
 
-Messages arrive through the PushPlus WeChat official account.
-
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Token | your token |
-| Group code (optional) | a group's code to send to that group; empty = only you |
+| Token | Your token |
+| Group code (optional) | A group code sends to that group. Empty sends only to you |
 
 ### PushDeer
 
 1. Install PushDeer and sign in.
-2. Add a **key** under *Keys*.
-3. Copy it.
+2. Under Key, add a **Key**.
+3. Copy that key.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Server | empty for `https://api2.pushdeer.com`, or your own PushDeer server |
+| Server | Leave empty for `https://api2.pushdeer.com`, or enter your own PushDeer server |
 | PushKey | `PDU…` |
 
 ### WxPusher
 
-Two ways, both on <https://wxpusher.zjiekou.com>.
+Two ways, both at <https://wxpusher.zjiekou.com>.
 
 **Simple push:**
 
-1. Follow the QR code in WeChat.
-2. Get your simple push token (`SPT_…`).
-3. Leave *UIDs or topic IDs* empty.
+1. Scan the QR code with WeChat and follow.
+2. Get your SPT (`SPT_…`).
+3. Leave the recipient empty.
 
-**Application:**
+**An application:**
 
-1. Create an application to get its **appToken** (`AT_…`).
-2. Scan its QR code in WeChat; everyone who scans it gets a user ID (`UID_…`).
-3. For topics, use their numeric IDs.
+1. Create an application and get the **appToken** (`AT_…`).
+2. Scan its QR code with WeChat. Each person who scans gets a user ID (`UID_…`).
+3. To send to a topic, use the topic's numeric ID.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | appToken (AT_…) or SPT | `SPT_…` or `AT_…` |
-| UIDs or topic IDs | only with an appToken: `UID_…` values and topic numbers, separated by commas |
-
-WeChat shows the first 20 characters of the title as the summary.
+| UIDs or topic IDs | Only for an appToken: `UID_…` and topic numbers, separated by commas |
 
 ### Chanify
 
 1. In the Chanify app, create a **token** for a sender.
-2. Copy it.
+2. Copy that token.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Server | empty for `https://api.chanify.net`, or your own Chanify node |
-| Token | the token from the app |
+| Server | Leave empty for `https://api.chanify.net`, or enter your own Chanify node |
+| Token | The token from the app |
 
 ### Matrix
 
 1. Create a bot account.
-2. Invite it to a room and join the room with it.
-3. Find the room ID under *Room settings → Advanced* (`!abc…:example.org`). The room's address (`#name:example.org`) works too.
+2. Invite it to the room, and have it join.
+3. Under Room settings → Advanced, find the room ID (`!abc…:example.org`). A room alias (`#name:example.org`) works too.
 
-The room must be unencrypted: Bageo cannot read encrypted rooms, and the test in the settings tells you when a room is encrypted. Create a new room with encryption turned off.
+The room must be unencrypted: Bageo cannot read an encrypted room. Create a new room with encryption off.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Homeserver URL | `https://matrix.example.org` |
-| Access token | the bot account's access token |
+| Access token | The bot account's access token |
 | Room ID | `!…:example.org` or `#name:example.org` |
 
-The same channel can also take commands. See [Chat commands](CHAT_COMMANDS.md#matrix).
+The same channel can take commands. See [Chat commands](CHAT_COMMANDS.md#matrix).
 
 ### Email (Gmail)
 
-Sends through Gmail's SMTP server. The sender name is "Bageo". It needs an
-**app password**:
+Sent through Gmail's SMTP server. The sender name is "Bageo". Prepare an **app password** first:
 
-1. Turn on 2-step verification in your Google account.
-2. Go to *Security → 2-Step Verification → App passwords* and create one.
+1. Turn on 2-Step Verification on the Google account.
+2. Under Security → 2-Step Verification → App passwords, create one.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Gmail address | the sending account |
-| App password | the 16-character app password |
-| Send to (empty = yourself) | the recipient |
+| Gmail address | The account that sends |
+| App password | The 16-character app password |
+| Send to (empty = yourself) | The recipient |
 
 ### Email (SMTP)
 
-Any mail server that offers TLS: iCloud, Yahoo, Fastmail, QQ Mail, 163, your
-company's or your own. The server and login go into one field:
+Any mail server that supports TLS works: iCloud, Yahoo, Fastmail, QQ Mail, 163, a company server, or one you run. The server and the login go in one field:
 
 ```text
-smtp://you@example.com@smtp.example.com:587     STARTTLS (most providers)
-smtps://you@example.com@smtp.example.com:465    TLS from the start
+smtp://you@example.com@smtp.example.com:587     STARTTLS (most mail services)
+smtps://you@example.com@smtp.example.com:465    TLS from the first byte
 ```
 
-- The part before the last `@` is the login, which is also the sender address.
-- `%40` works for the login's own `@`.
-- Port 465 always means TLS from the start.
-- Without a port, 587 is used (465 with `smtps://`).
-- The sender name is "Bageo".
+- Everything before the last `@` is the login, and also the sender address.
+- The `@` inside the login can be written as `%40`.
+- Port 465 is always TLS from the first byte. With no port, 587 is used (`smtps://` uses 465).
+- The server must accept `AUTH LOGIN`. A connection without TLS is not supported.
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| SMTP URL (smtp://login@host:port) | as above |
-| Password | the account's password, or the app password / authorization code your provider asks for (iCloud, Yahoo, Fastmail, QQ Mail and 163 do) |
-| Send to (empty = the login) | the recipient |
+| SMTP URL (smtp://login@host:port) | As above |
+| Password | The account password, or the app password or authorization code the mail service requires |
+| Send to (empty = the login) | The recipient |
 
-Limits:
-
-- The login must be an email address.
-- The server must accept `AUTH LOGIN`.
-- Its certificate must come from a public certificate authority (self-signed
-  certificates are refused).
-- Connections without TLS are not supported.
-
-For Gmail, the [Gmail](#email-gmail) channel needs fewer fields.
+For Gmail, the [Gmail](#email-gmail) channel has fewer fields to fill in.
 
 ### Home Assistant
 
-Sends through a Home Assistant **notify** action, for example to the Companion
-app on your phone.
+Sent through Home Assistant's **notify** action, for example to the Companion app on a phone.
 
-1. In Home Assistant: your profile → *Security* → *Long-lived access tokens* →
-   *Create token*.
-2. Find the service under *Developer tools → Actions*: search for `notify.`
-   (the Companion app adds `notify.mobile_app_<phone name>`).
+1. In Home Assistant: Profile → Security → Long-lived access tokens → Create token.
+2. Under Developer tools → Actions, find the service: search `notify.` (the Companion app adds `notify.mobile_app_<phone name>`).
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Server URL | empty for `http://homeassistant.local:8123`, or your address |
-| Long-lived access token | the token from step 1 |
-| Notify service | `mobile_app_pixel_9`, with or without `notify.` |
-
-Messages are cut at 1,000 characters because phone notifications carry only
-about 4 KB.
+| Server URL | Leave empty for `http://homeassistant.local:8123`, or enter your address |
+| Long-lived access token | The token from step 1 |
+| Notify service | `mobile_app_pixel_9`. A leading `notify.` is optional |
 
 ### IFTTT Webhooks
 
-1. At <https://ifttt.com/maker_webhooks> connect Webhooks; *Documentation*
-   shows your **key**.
-2. Create an applet: *If* Webhooks → *Receive a web request* with an event name
-   such as `bageo_call`, *Then* whatever you like.
+1. Connect Webhooks at <https://ifttt.com/maker_webhooks>. Documentation shows your **key**.
+2. Create an applet: *If* Webhooks → Receive a web request, with an event name such as `bageo_call`, *Then* whatever you want done.
 
-In the applet, `{{Value1}}` is the title, `{{Value2}}` the message and
-`{{Value3}}` the event (`summary`, `incoming`, …).
+In the applet, `{{Value1}}` is the title, `{{Value2}}` is the body, and `{{Value3}}` is the event (`summary`, `incoming`, and so on).
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
-| Webhooks key | the key from step 1 |
+| Webhooks key | The key from step 1 |
 | Event name | `bageo_call` |
-
-IFTTT may ask for a paid plan for applets that use Webhooks.
 
 ### Apprise API
 
-If you already run [Apprise API](https://github.com/caronc/apprise-api), it
-reaches a hundred more services:
+If you already run [Apprise API](https://github.com/caronc/apprise-api), it can reach a hundred more services:
 
-| Field | Value |
+| Field | What to enter |
 |---|---|
 | Notify URL (…/notify/KEY) | `http://apprise.local:8000/notify/<your config key>` |
-| Tag (optional) | a tag to send to |
+| Tag (optional) | The tag to send to |
 
 ### Webhook (JSON)
 
-For n8n, Zapier, Make, Home Assistant, Node-RED or your own code. Bageo `POST`s
-JSON to your URL.
+For n8n, Zapier, Make, Home Assistant, Node-RED, or your own program. Bageo `POST`s JSON to your URL.
 
-With a *Bearer token (optional)* set, it adds `Authorization: Bearer <token>`.
+When Bearer token (optional) is filled in, it adds `Authorization: Bearer <token>`. This is the body when the language is English:
 
 ```json
 {
   "event": "summary",
-  "title": "Call summary 0912345678",
-  "body": "Call summary\nNumber: 0912345678\n…",
+  "title": "Call summary 555-0100",
+  "body": "Call summary\nNumber: 555-0100\n…",
   "text": "(same as body)",
   "data": {
-    "caller_id": "0912345678",
+    "caller_id": "555-0100",
     "device": "Pixel 8",
     "time": "Nov 12, 18:02",
     "summary": "Caller: Jay (friend)\nAbout: …",
@@ -783,54 +602,51 @@ With a *Bearer token (optional)* set, it adds `Authorization: Bearer <token>`.
 }
 ```
 
+A message with a link or buttons also includes `link` and `actions`.
+
 | `event` | When | `data` |
 |---|---|---|
-| `incoming` | a call was picked up | `caller_id`, `device`, `time` |
-| `outgoing` | Bageo's own call started ringing | `caller_id` (the number called), `device`, `time` |
-| `blocked` | a blocked number called | `caller_id`, `device`, `time`, `reason`, `declined` (`true`: refused while it rang; `false`: answered with the announcement) |
-| `summary` | a few seconds after a call ended | `caller_id`, `device`, `time`, `summary`, `contact` (the contact's name, or empty) |
-| `call_waiting` | a second call rang during a call and was declined | `caller_id`, `device`, `time`, `sim_country` |
-| `repeat_calls` | one number kept calling and the extra notifications were held back | `caller_id`, `count`, `kind` (`incoming`, `blocked` or `call_waiting`) |
-| `ai_callback` | the AI's call-back for an appointment ended, or could not be placed | `caller_id`, `device`, `time`, `summary` |
-| `ai_errand` | an AI errand ended, or never got going | `number`, `device`, `time`, `summary` |
-| `audio_fit` | a phone's call audio needs a test, has a test result, or turned bad | `device`, `time`, `audio_fit` (`untested`, `ok`, `adjusted`, `problem` or `unsupported`) |
-| `appointment_pending` | a caller booked an appointment waiting for your decision | `task_id`, `caller_id`, `device`, `title`, `start_at`, `accept_url`, `decline_url` |
-| `whitelist_direct_transfer` | a call was declined so your carrier forwards it to your phone | `caller_id`, `device`, `time`, `forward_to`, `contact` |
-| `whitelist_urgent_transfer` | the caller said it was urgent and you were alerted at once | `caller_id`, `device`, `time`, `forward_to`, `reason`, `contact` |
-| `voicemail` | a voicemail was saved (older menu mode) | `caller_id`, `device`, `time`, `seconds` |
-| `event` | a message sent through the API (`/calls/api/notify/send`) | `null` |
-| `test` | **Send test** | `{}` |
+| `incoming` | The call was picked up | `caller_id`, `device`, `time` |
+| `outgoing` | A call Bageo placed itself starts ringing | `caller_id` (the number dialed), `device`, `time` |
+| `blocked` | A number on the Blacklist called | `caller_id`, `device`, `time`, `reason`, `declined` (`true`: declined while it rang; `false`: answered and an announcement was played) |
+| `summary` | A few seconds after the call ended | `caller_id`, `device`, `time`, `summary`, `contact` (an empty string when they are not a contact) |
+| `call_waiting` | A second call during a call was declined | `caller_id`, `device`, `time`, `sim_country` |
+| `repeat_calls` | The same number kept calling, and the extra notices were folded into one | `caller_id`, `count`, `kind` (`incoming`, `blocked`, or `call_waiting`) |
+| `ai_callback` | An appointment's AI call-back ended, or could not be placed | `caller_id`, `device`, `time`, `summary` |
+| `ai_errand` | An AI errand ended, or could not start | `number`, `device`, `time`, `summary` |
+| `audio_fit` | The phone's call audio needs a test, has a result, or got worse | `device`, `time`, `audio_fit` (`untested`, `ok`, `adjusted`, `problem`, or `unsupported`) |
+| `appointment_pending` | The caller set a time with the AI, and it is waiting for you | `task_id`, `caller_id`, `confirm_url`, `ignore_url` |
+| `whitelist_direct_transfer` | The phone does not answer; the carrier forwards the call to your phone | `{}` |
+| `whitelist_urgent_transfer` | The caller said it was urgent, and you were alerted at once | `{}` |
+| `voicemail` | A voicemail was saved | `caller_id`, `device`, `time`, `seconds` |
+| `event` | A message sent through the API | `null` |
+| `test` | Send test | `{}` |
 
-A `2xx` answer counts as delivered. For everything else about a call
-(transcript, recordings), fetch it from the [API](API.md) with the call's ID.
+A `2xx` response counts as delivered. For the rest of a call (the transcript, the recording), fetch it from the [API](API.md) with the call's ID.
 
-## Sending your own messages
+## Send your own message
 
-Scripts on your network can use the same channels, for example a garage door
-sensor:
+A script on your network can use the same channels, for example a garage-door sensor:
 
 ```text
 POST /calls/api/notify/send        {"title": "Garage", "body": "Door left open"}
 ```
 
-- It needs your console password like every API call (see [API](API.md)).
-- `body` is required; `title` defaults to "Bageo".
-- The answer is `{"ok": true}` when at least one channel took the message.
-- These messages go out even with *Send notifications* off.
+- Like the other API calls, it needs the console password (see [API](API.md)).
+- `body` is required. With no `title`, the title is "Bageo".
+- When at least one channel accepts it, the response is `{"ok": true}`.
+- These messages are still sent when Send notifications is off.
 
-The optional [SMS forwarder](../../tools/sms_forward/README.md) uses this route
-to pass on the phone's text messages.
+The optional [SMS forwarder](../../tools/sms_forward/README.md) forwards texts the phone receives this way.
 
-## Set through the environment instead
+## Set them with environment variables
 
-For containers and scripted set-ups, three routes can be given at start-up
-instead of in the web console. They are used in addition to the console's
-channels:
+For a container or a scripted setup: three notification paths can be set at startup, without opening the console. They are used together with the console's channels:
 
-| Variables | Route |
+| Environment variable | Path |
 |---|---|
-| `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` | a Telegram bot; also the one that sends appointment cards. Not sent twice when the same bot and chat are also a console channel. |
-| `NOTIFY_WEBHOOK_URL` | the [JSON webhook](#webhook-json) above, without a token |
-| `NOTIFY_GATEWAY_URL` + `NOTIFY_GATEWAY_TAG` | an Apprise API base address; messages go to `<URL>/notify/<tag>`, tag `normal` when empty |
+| `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` | A Telegram bot. The appointment card is sent by this one too. When the console already has the same bot and chat, it is not sent twice. |
+| `NOTIFY_WEBHOOK_URL` | The [JSON webhook](#webhook-json) above, with no token |
+| `NOTIFY_GATEWAY_URL` + `NOTIFY_GATEWAY_TAG` | The base URL of an Apprise API. Messages go to `<URL>/notify/<tag>`. An empty tag is `normal` |
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->

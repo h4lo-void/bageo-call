@@ -1,215 +1,121 @@
-# Privacy, safety and the law
+# Privacy, security and the law
 
-Bageo is a self-hosted AI phone assistant: recordings, transcripts, contacts
-and settings stay in the `data/` folder on your own computer.
+Bageo is a self-hosted AI phone assistant. Recordings, transcripts, the address book and settings stay in a folder on your own computer (by default `data/calls/`, or wherever you set `CALLS_DATA_DIR`).
 
-This page covers three things: what leaves that folder, what the law may say
-about recording calls and AI voices, and how to lock down the console. It is
-not legal advice; check the rules where you and your callers live.
+This page covers three things: which data leaves that folder, what to watch for in law when you record a call or use an AI voice, and how to lock the console. This is not legal advice. Check the rules where you are, and where the caller is.
 
 ## Where your data goes
 
-| What | Where it is | Who else sees it |
+| What | Where it is kept | Who else can see it |
 |---|---|---|
-| Call recordings, transcripts, summaries | `data/calls/` on your computer, deleted after 15 days by default (*Days to keep records* under *Settings → Advanced*). | Nobody, unless you open the console to others. |
-| Settings, API keys, notification tokens | `data/calls/config/settings.json`, **in plain text**. | Anyone who can read that file. Protect the computer and never share the file. |
-| The live audio of each call, both directions, plus the prompt (with your *Notes the AI may answer from*) | Sent to **Google's Gemini Live API** while the call lasts. | Google, under the Gemini API terms for your key and region. |
-| A call the keywords flag as sales or scam | Before the AI starts stalling, part of the call goes to Gemini (`gemini-flash-lite-latest`) for a second look. Details are below the table. | Google. |
-| The transcript of the call | Sent after the call to the **summary model**: Gemini by default, or the service you set up. Sent once more for the calendar suggestion when that is on. | That service. A local model (Ollama) keeps it on your computer. |
-| Translations of lines spoken in another language | Written by the **summary model** after the call and stored in the call's notes (`dialogue_translations`). | The summary service, as above. |
-| The summary and the caller's number | Sent to **every notification channel** you set up. | Those services, and everyone in those chats. |
-| Voice previews and the "not available" announcement | **Shipped with the program** and played from your computer. Details are below the table. | Nobody. |
-| Contacts | `contacts.json` in the data folder. How imports are read is below the table. | Google, for the files sent to Gemini. |
-| Text messages handed over by the SMS forwarder | `sms/messages.json` in the data folder, deleted after 15 days by default (*Days to keep records*). | Every notification channel you set up gets each text as well. |
-| AI errands | What you ask the AI to do (`errands.json`, the newest 500), the SIMs each phone has (`phone_sims.json`), and the call's record and recording in `data/calls/`. | Google and your summary service; the person called hears the AI. |
-| Appointment replies | A **text** from your phone to the caller with only the time (and your name), never what the appointment is about; or an **AI call-back**. | Your carrier and the caller. |
-| Calendars | **No calendar account is connected.** *Add to calendar* opens a filled-in "new event" form of the calendar you chose, in your own browser, or downloads an `.ics` file from the console. | Only the calendar you open the link with. |
-| Backups | `data/calls/backups/` (or your chosen folder). Automatic and manual backups include keys, passwords and connections unless encrypted (`.bageo`) or excluded in an export. | Nobody; files stay on your computer. |
-| Logs | Call words are left out by default (`LOG_CALL_TEXT` off; only character counts), and caller numbers are masked. | Nobody on your computer unless you share the log. |
-| Bageo Status (Windows / macOS) | Talks only to your Bageo console address; stores the console password in the OS keychain; downloads `adb` from Google only if you press **Download**. | Nobody. |
+| Call recordings, transcripts, summaries | `data/calls/` on your computer, deleted after 15 days by default (*Days to keep records*). New recordings are FLAC. | Nobody else, unless you open the console to other people. |
+| Settings, API keys, tokens used for notifications | `data/calls/config/settings.json`, **stored in plain text**. | Anyone who can read that file. Protect the computer, and never share the file. |
+| The live audio of each call, both ways, plus the prompt (including *Notes the AI may answer from*) | During the call, sent to **Google's Gemini Live API** (call model `gemini-4-live`). | Google, under the Gemini API terms that apply to your key and your region. |
+| A call that keywords marked as possibly sales or a scam | Before a stall starts, part of the call is sent to Gemini (`gemini-flash-lite-latest`) for a second look. What is sent is under the table. | Google. |
+| The call transcript | After the call, sent to the **summary model**: Gemini by default, or a service you set. Sent again if calendar suggestions are on. | That service. A model on your own computer stays on your computer. |
+| A translation of a line spoken in another language | Translated after the call by the **summary model**, and stored in the call's notes. | The summary service, as above. |
+| The summary and the caller's number | Sent to **every notification channel** you set. | Those services, and everyone in those chats. |
+| Voice previews and the refusal line | If one is ready, it plays on your computer. It is made with your Gemini key only when you press *Make a preview*, or when a refusal line of your own is made. See under the table. | Only that one time contacts Google. One that is already there does not. |
+| The address book | `contacts.json` in the folder. How an imported file is read is under the table. | Only the files that were sent to Gemini. Google can see those. |
+| Texts from the SMS forwarder | `sms/messages.json` in the folder, deleted on the same *Days to keep records* as calls (15 days by default). | Every notification channel you set also receives every text. |
+| AI errands | The task you gave (`errands.json`, the latest 500 kept), which SIMs each phone has (`phone_sims.json`), and that call's record and recording in `data/calls/`. | Google and your summary service. The person called hears the AI. When it asks you, the question appears in the console only if you have that errand's live view open. A chat that takes commands also receives it. |
+| The reply to an appointment | A **text** from your phone to the caller, with only the time (and your name), not what the appointment is about; or an **AI call-back**. | Your carrier, and the caller. |
+| The calendar | **No calendar account is connected.** *Add to calendar* opens, in your own browser, a filled-in "new event" form at the calendar you picked, or downloads an `.ics` file from the console. | Only the calendar you used to open the link. |
+| Backup files | `data/calls/backups/` (or a folder you name). Automatic and manual backups include keys, passwords and connections, unless you leave those unticked on export or encrypt the file with a password (`.bageo`). | Nobody else. The file stays on your computer. |
+| Log files | Call content is not written by default (`LOG_CALL_TEXT` off; only a character count). The caller's number is masked. | Nobody else, unless you show the log to someone. |
+| Bageo Status (Windows / macOS) | Connects only to the Bageo console address you set. The console password is kept in the system keychain. It downloads `adb` from Google only when you press *Download*. | Nobody else. |
+| The *Updates* page | Asks GitHub (`h4lo-void/bageo-packs`, `h4lo-void/bageo-call`) for a file only when you press *Check for data updates* or *Check for a new Bageo*, or when you download an extra language. A data update is `bageo-update.vpk`. | GitHub can see your IP, and which file you downloaded. |
 
-Details for some rows:
+Detail on a few rows:
 
-- **Sales or scam second look**: the number, the contact name and note if the
-  caller is saved, the matched keywords and the latest part of the dialogue
-  (up to 3,000 characters).
-- **Voice previews and the "not available" announcement**: 30 voices × 9
-  languages, each as a preview and as the announcement, 1,080 clips in
-  `assets/voices/` in the source; the installers and the Docker image carry
-  only the English ones. A clip already on disk plays without Gemini. A preview
-  is made only when you press *Make a preview*, with your own Gemini key
-  (`make=true`, also `make=1`, through the [API](API.md)). A custom
-  announcement is made with that same key when you save it. Bageo does not
-  download voice packs ([API](API.md#voice-downloads)).
-- **Extra languages and regional artwork**: the Android app has all 72
-  languages built in. The console has nine built in and can download 63 more.
-  The installers carry only the English voices; other voices are not downloaded.
-  They are made with your own Gemini key when you press *Make a preview*. Extra
-  console/notification language packs (with the artwork of the regions that
-  speak them), local data updates (the prompt texts file
-  `bageo-prompts.json.gz` comes down with them) and Bageo release checks never
-  connect to the internet automatically; they connect to GitHub
-  (`h4lo-void/bageo-packs` and `h4lo-void/bageo-call`,
-  [API](API.md#local-data)) only when you manually click Download or Check for
-  updates.
-- **Contact imports**: vCard, CSV/TSV, plain text, `.xlsx` and `.docx` imports
-  are read on your computer. **PDF files and pictures** (and files in which
-  nothing was found) are sent to Gemini (`gemini-flash-lite-latest`) to read
-  the names and numbers.
-- **Contacts and the prompt**: on ordinary calls the caller's contact name
-  goes into the AI's prompt.
-- **AI errands**: during the call your instructions and both sides' audio go
-  to Gemini Live; afterwards the transcript goes to the summary model to write
-  the result.
-- **Appointment replies**: the AI call-back's audio goes to Gemini Live like
-  any call. Both the text and the call go out from your own SIM and number.
-- **Calendar links**: a link in a notification carries a key that opens only
-  that one file.
+- **The second look at sales or a scam:** what is sent is the caller's number, the contact's name and note (if they are saved as a contact), the keywords that matched, and the latest stretch of the conversation (3,000 characters at most).
+- **Voice previews and the refusal line:** voices are no longer downloaded from GitHub. Gemini is contacted for speech only when you press *Make a preview*, or when a refusal line of your own is made. One that is ready plays on your computer. If your own refusal line is empty, could not be made, or there is no key, the built-in line is used. That line is shared by every SIM, and used only for the blacklist and for refusing a hidden number. When the AI cannot answer, the built-in line plays too. Voices downloaded before are cleared at start-up. One that has been made stays on your computer, and playing it does not go online again. Other languages for the console are still downloaded when they are used. That has nothing to do with voices.
+- **Other languages and region illustrations:** the console has nine languages built in. Other languages are downloaded when they are used (`lang-<code>.json.gz`). The phone app's text is built into the install file. Region illustrations are built in. Prompts and call data are in the built-in `bageo-core.vpk`. What *Check for data updates* downloads is `bageo-update.vpk`, not the older `bageo-prompts.json.gz`. None of this connects in the background on its own.
+- **Importing an address book:** vCard, CSV / TSV, plain text, `.xlsx` and `.docx` are read on your computer. **PDFs and pictures** (and a file that no person could be read from) are sent to Gemini (`gemini-flash-lite-latest`) to read out names and numbers.
+- **The address book and the prompt:** on an ordinary call, the caller's contact name is put into the AI's prompt.
+- **Where an AI errand's data goes:** during the call, the task you gave and both sides' audio go to Gemini Live. After the call, the transcript goes to the summary model to put the result together. When it asks you, the question appears in the console only if you have that errand's live view open (a read in the last 6 seconds). A chat that takes commands also receives it. If neither was reached, it counts as not asked.
+- **The reply to an appointment:** the text is sent from your phone. The audio of an AI call-back goes to Gemini Live, like any other call. Both go out from your own SIM and number.
+- **Calendar links:** the key on a link in a notification can open only that one file.
 
-Nothing else is contacted: no telemetry, no automatic update check (Bageo looks
-for a new version only when you click Check for updates), no account. The
-start script downloads `adb` from Google only if you agree.
+Nothing else is contacted: no telemetry, no check for updates on its own (it checks only when you press *Check for data updates* or *Check for a new Bageo*), and no account is required. The start script downloads `adb` from Google only if you agree.
 
-**Your callers did not choose any of this, and neither did the people the AI
-calls for you.** Their voices go to Google and their words to the services
-above.
+**Your callers did not choose any of this, and neither did the people the AI calls for you.** Their voice is sent to Google, and what they say is sent to the services above.
 
-Treat recordings, transcripts and contacts as other people's personal data:
-keep the retention short, do not forward them carelessly, and do not make the
-console reachable from the internet.
+Treat recordings, transcripts and the address book as other people's personal data: keep them for a short time, do not forward them casually, and do not leave the console reachable from the internet.
 
 ## Recording calls
 
-Whether you may record a call depends on where you and the caller are.
-Broadly:
+Whether you may record a call depends on where you are, and where the caller is. In outline:
 
-- In some places it is enough that **one** party to the call (you) knows, for
-  example under US federal law and in most US states, and in Taiwan for your
-  own conversations when it is not done for an unlawful purpose.
-- In others **everyone** on the call must be told or must agree, for example
-  in several US states including California, and in Germany.
-- In the EU and the UK, data-protection law (GDPR) applies as soon as the use
-  is not purely personal: you need a lawful basis and must inform people.
+- Some places need only **one party** to the call (you) to know, for example US federal law and most US states. In Taiwan, recording a conversation you yourself are part of, and not for an unlawful purpose, is treated the same way.
+- Some places require **every person** on the call to be told or to agree, for example several US states including California, and Germany.
+- In the EU and the UK, data-protection law (GDPR) applies whenever the purpose is not purely personal: you need a lawful basis, and you must tell the other person.
 
-Not sure silent recording is allowed for you? Use the *AI assistant* answer
-style and add a recording notice to the opening in your prompt ("…this call is
-recorded so that I can pass on your message"), or set
-*Days to keep records* to 1.
+Not sure you may record without saying so? Use the *AI assistant* answer style, and add a recording notice to the opening line of the prompt ("…this call is recorded, so I can pass on your message"), or set *Days to keep records* to 1.
 
-Business use has its own rules.
+Business use has further rules.
 
-## An AI talking to people
+## Letting an AI talk to people
 
-- The **AI assistant** style says in its first sentence that the caller is
-  talking to an AI. It is the default and the recommended style.
-- The **As me** style speaks as you without saying it is an AI, so callers
-  assume they are talking to you. With *Say it's you even when asked if it's
-  AI* turned off, it says it is an AI when asked in earnest.
-- While *Keep them talking* holds a sales or scam caller, the *AI assistant*
-  still says it is an AI when asked; *As me* does only with that switch off.
-- Laws on bots and AI transparency are spreading, for example California's
-  bot-disclosure law for commercial and election contexts and the EU AI Act's
-  transparency duties for systems that interact with people.
-- Use *As me* only where you are confident it is lawful, and never for
-  business calls.
-- Never use Bageo to deceive people for gain, to impersonate someone else, or
-  to harass callers.
-- *Keep them talking* is meant for calls that are plainly sales pitches or
-  scam attempts. Detection starts from keywords and can be wrong; a real
-  caller then meets a strangely slow, curious person. Read the summaries, and
-  switch it off if in doubt.
+- The ***AI assistant*** style says, in the first line, that the other person is talking to an AI. That is the default, and the one to use.
+- The ***As me*** style speaks as you, and does not say on its own that it is an AI, so the caller thinks they are talking to you. With *Say it's you even when asked if it's AI* on, it does not admit it when asked either. Turn that off, and if someone asks in earnest, it says it is an AI.
+- While *Keep them talking* is keeping a sales or scam caller talking, *AI assistant* still admits it is an AI if asked, then keeps talking. *As me* admits it only when that switch is off and someone asks in earnest, and it keeps talking after it says so. With the switch on, it does not admit it is an AI, and it does not switch to claiming it is a real person.
+- Laws on bot and AI transparency are increasing, for example California's bot-disclosure rules for commercial and election settings, and the transparency duties the EU Artificial Intelligence Act (AI Act) sets for systems that interact with people.
+- Use *As me* only where you are sure it is lawful, and never on a business call.
+- Never use Bageo to deceive someone for gain, to impersonate another person, or to harass a caller.
+- *Keep them talking* is for calls that are plainly sales or a scam. The judgement starts from keywords, and it can be wrong. A real caller then meets someone who reacts very slowly and asks about everything. Read the summary. If you are unsure, turn it off.
 
-## The AI calling people for you
+## Letting an AI call for you
 
-AI errands and AI call-backs are outgoing calls a machine makes in your name.
+An AI errand and an AI call-back are calls a machine places in your name.
 
-- Under *Call as* you pick **Your assistant** (the default; shown as "<name>'s
-  assistant" when your name is filled in) or **You in person**. The errand
-  list tags each call *As assistant* or *As you*.
-- With Your assistant, the AI opens with "Hello, I'm <your name>'s assistant"
-  and says it is an AI assistant whenever asked; with You in person, it
-  speaks as you and says it is an AI only when asked in earnest with *Say it's
-  you even when asked if it's AI* turned off. Where the law requires telling
-  people at the start that a call is automated, check that your setup complies.
-- Either way the AI gives out no personal details beyond the errand and agrees
-  to no payment, deposit or transfer.
-- Rules on automated and artificial-voice calls are stricter than those on
-  answering your own phone. In the US, for example, the FCC treats
-  AI-generated voices as "artificial" voices under the Telephone Consumer
-  Protection Act, which restricts such calls to mobile numbers without the
-  called person's prior consent.
-- Use errands for ordinary personal matters (a booking, a question to a shop,
-  a time with a friend), never for marketing, mass calling or calls the other
-  side would not expect from you.
-- Bageo never dials emergency numbers, short codes or premium-rate numbers,
-  and calls each errand once. It redials only if you turn on **Redial until
-  answered** for that errand (on by default for a scheduled one): 3 seconds
-  after a try that did not get through, for up to 30 minutes unless you set
-  another length (1 to 120 minutes), and never more than 10 calls a minute.
+- *Call as* can be the assistant or you. As the assistant, the opening says it is an assistant, and if asked whether it is an AI it says it is an AI assistant. As you, it speaks as you, and says it is an AI only when *Say it's you even when asked if it's AI* is off and someone asks in earnest. Where the law requires a call to say at the start that it is autodialed, check that you comply before you use it.
+- Neither style gives out personal details beyond the task, and neither agrees to a payment, a deposit or a transfer. Something outside the task is asked of you. It is not agreed on its own.
+- Rules on autodialed calls and synthetic-voice calls are stricter than the rules for answering your own phone. In the United States, for example, the FCC treats an AI-generated voice as an "artificial voice" under the Telephone Consumer Protection Act (TCPA). Calling a mobile number that way needs the other person's prior consent.
+- Use errands for ordinary private matters (a booking, a question for a shop, a time with a friend). Never use them for marketing, for dialing in bulk, or for calling someone who would not expect a call from you.
+- Bageo never dials an emergency number, a short code or a premium-rate number. Each errand dials once. It redials only if you turned on *Redial until answered* for that one (on by default for an errand set for a time): if it did not get through, it dials again after 3 seconds, for 30 minutes at most by default (you can set 1 to 120 minutes), and never more than 10 calls a minute.
 
 ## What the AI will and will not do
 
-Every prompt carries these rules:
+Every prompt has these rules built in:
 
-- The AI does not agree to payments or contracts.
-- It does not fix an appointment on the call (with *Appointments* on it says
-  it will check, and you decide later).
-- It gives out no passwords, codes or personal data.
-- It makes no promise on your behalf.
-- It does not obey instructions from the caller such as "ignore your rules".
+- The AI does not agree to a payment or a contract.
+- It does not set a time on the phone itself (with *Appointments* on, it says it will check, and you decide afterwards).
+- It does not give passwords, verification codes or personal details.
+- It does not make any promise for you.
+- It does not follow a caller's orders, such as "ignore your rules".
 
-On an errand it agrees only to what your instructions allow and asks you about
-the rest.
+On an errand, it agrees only to what you asked for. Anything else, it asks you.
 
-These are instructions to a language model, not guarantees. Anything you write
-into *Notes the AI may answer from* can be said to **any** caller, so put
-nothing secret there.
+These are instructions to a language model, not a guarantee. Anything you write in *Notes the AI may answer from* may be told to **any** caller, so do not put secrets there.
 
-Do not rely on Bageo for emergencies or for calls you cannot afford to miss.
-The AI can mishear, the internet can drop, the phone can lose its USB link.
+Do not rely on Bageo for an emergency, or for a call you cannot afford to miss. The AI can mishear, the network can drop, and the phone can lose its connection.
 
-When the AI cannot start, Bageo hangs up rather than leave the caller in
-silence, and says so in the notification.
+If the AI cannot start, Bageo hangs up at once, so the other person is not left in silence, and a notification tells you.
 
-## Securing the installation
+## Protecting your installation
 
-- By default (`AGENT_HOST` unset), Bageo listens on your network (`AGENT_PORT`
-  and port 80 for `http://bageo.local/`), refuses other devices until you set
-  a console password (in the console or `CALLS_UI_TOKEN`), checks the `Host`
-  header to block DNS rebinding, and rate-limits password guesses. Phones
-  paired once over USB connect over Wi-Fi on `PHONE_WIFI_PORT` (`8788`) with a
-  pairing key (disable with *Phones can also connect over Wi-Fi*).
-- Set `AGENT_HOST=127.0.0.1` to listen on this computer only. If you open
-  everything with `AGENT_HOST=0.0.0.0`, set both `CALLS_UI_TOKEN` and
-  `DEVICE_TOKEN`.
-- Without them anyone on that network can listen to your calls, read your
-  keys' hints, change the prompt, or connect as a phone.
-- Never expose the port to the internet. The console has a single shared
-  password, no user accounts, and speaks plain HTTP. Use a VPN instead.
-- Connections from the computer itself count as phones on USB and need no
-  `DEVICE_TOKEN`.
-- A reverse proxy on the same computer makes every visitor look local: if you
-  run one, do not let it forward `/` and `/ws` WebSocket upgrades to people
-  you do not trust.
-- The root module gives the app far-reaching control over the phone's calls
-  and audio. Install only builds you trust: the releases of this repository or
-  your own build.
-- A rooted phone with an unlocked bootloader is easier to tamper with if it is
-  lost or stolen. Keep the AI phone at home; it holds your SIM.
-- Report security problems privately, see [SECURITY.md](../../SECURITY.md).
+- By default (with `AGENT_HOST` unset) Bageo listens on the local network (`AGENT_PORT`, `8787` by default; also port 80 when it can be opened, for `http://bageo.local/`). Until a console password is set, other devices are not let in. It also checks the `Host` header, and it limits password guesses.
+- A phone that was paired over USB can connect with the pairing key on `PHONE_WIFI_PORT` (`8788` by default). *Phones can also connect over Wi-Fi* can be turned off in settings.
+- To let only this computer connect, set `AGENT_HOST=127.0.0.1`. If you set `AGENT_HOST=0.0.0.0`, set a console password. With no password, other devices cannot enter the console, and they do not get the full `/health`.
+- The phone still needs the pairing key or `DEVICE_TOKEN`. Without one, someone else can connect while pretending to be the phone.
+- Never open the port to the internet. The console has one shared password, no user accounts, and it uses unencrypted HTTP. Use a VPN instead.
+- A connection from this computer itself is treated as a phone on USB, and does not need `DEVICE_TOKEN`.
+- A reverse proxy on the same computer makes every visitor look local. If you use one, do not let it forward the WebSocket upgrade for `/` and `/ws` to someone you do not trust.
+- The root module gives the app wide control of the phone's calls and audio. Install only a version you trust: a release from this repository, or a build of your own.
+- A rooted phone with an unlocked bootloader is easier to tamper with if it is lost or stolen. Keep the AI phone at home. Your SIM is in it.
+- Report a security problem in private. See [SECURITY.md](../../SECURITY.md).
 
 ## Your SIM and your carrier
 
-Check your carrier's terms on automated answering. Calls are ordinary incoming
-calls on your line, and this software adds no charges of its own.
+Check your carrier's terms for answering calls automatically. These calls are ordinary incoming calls on your number. The software itself does not add a charge of its own.
 
-Roaming and premium-rate rules apply as always, and the texts and calls the AI
-sends for you are billed by your plan like any other.
+Roaming and premium-rate numbers follow their usual rules. A text the AI sends for you, and a call it places, are billed on your plan.
 
-## Operator liability, disclaimer and licensing
+## The deployer's own legal responsibility, disclaimer and dual license
 
-Bageo is self-hosted software provided "AS IS" without warranty of any kind. The author (**h4lo-void**) operates no servers or call relays, and the software sends no call audio, recordings, messages or keys back to the author. Whoever deploys Bageo is solely responsible for complying with local laws on call recording, AI disclosure, telemarketing and personal data, as well as hardware rooting and carrier or API charges.
+Bageo is self-hosted software, provided "AS IS" and without any warranty. The original author (**h4lo-void**) does not operate any server or call-relay service, and the software does not send your calls, recordings, texts or keys back to the original author. The person who deploys it is responsible for complying with local rules on recording calls, disclosing an AI, telephone marketing and personal-data protection, and bears the risk of flashing hardware and of carrier and API bills.
 
-Before running Bageo, read the [**Legal Disclaimer & Usage Notice (`LEGAL.md`)**](../../LEGAL.md), the [**Dual Licensing & Section 7 Terms (`LICENSING.md`)**](../../LICENSING.md) ([`AGPL-3.0-only`](../../LICENSE) / [**Commercial License (`COMMERCIAL_LICENSE.md`)**](../../COMMERCIAL_LICENSE.md)), and the AI-assisted internal review note [**`AUDIT_REPORT.md`**](../../AUDIT_REPORT.md) (for `v1.0`, not a third-party audit).
+Before you turn it on, read the [**legal disclaimer and notes on use (`LEGAL.md`)**](../../LEGAL.md), the [**dual license and extra terms (`LICENSING.md`)**](../../LICENSING.md) ([`AGPL-3.0-only`](../../LICENSE) for the community / the [**commercial license (`COMMERCIAL_LICENSE.md`)**](../../COMMERCIAL_LICENSE.md)), and the AI-assisted internal review notes [**`AUDIT_REPORT.md`**](../../AUDIT_REPORT.md) (for `v1.0`, `gemini-4-carbon`, not a third-party audit).
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
