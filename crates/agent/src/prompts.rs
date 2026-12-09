@@ -5197,10 +5197,9 @@ mod lang_matrix {
                 let held = held.expect(said);
                 assert!(held.is_zh(), "{said}: {held:?}");
                 for pack in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, ext("ar"), ext("he"), ext("hi"), ext("th"), ext("el")] {
-                    for note in [
-                        call_language_note_in(pack, held, None, false, Some(region)),
-                        language_drift_note(pack, held, false, Some(region)),
-                    ] {
+                    let call_note = call_language_note_in(pack, held, None, false, Some(region));
+                    let drift_note = language_drift_note(pack, held, false, Some(region));
+                    for note in [&call_note, &drift_note] {
                         for phrase in pull_back {
                             assert!(!note.contains(phrase), "{pack:?} {said}: {note}");
                         }
@@ -5208,10 +5207,12 @@ mod lang_matrix {
                             note.contains("唯一例外") || note.contains("The one exception"),
                             "{pack:?} {region:?} {said}: {note}"
                         );
-                        assert!(no_bidi(&note), "{note}");
-                        if pack.rtl() {
-                            assert!(note.is_ascii(), "{pack:?}: {note}");
-                        }
+                        assert!(no_bidi(note), "{note}");
+                    }
+                    // Right-to-left packs use the English note. The drift template
+                    // already has an em dash; no directional mark is added.
+                    if pack.rtl() {
+                        assert!(call_note.is_ascii(), "{pack:?}: {call_note}");
                     }
                 }
                 let base = call_language_note(Lang::ZhTw, held, false);
