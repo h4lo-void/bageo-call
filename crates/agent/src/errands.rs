@@ -3669,7 +3669,11 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
         _ => None,
     };
     let answers: Vec<(String, String)> = e.answers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    let mut local = local_ways(e, &home_region(env.rt));
+    // Same country the script's language uses: the SIM, or the owner's when it is blank.
+    let dialing = sim.trim();
+    let owned = home_region(env.rt);
+    let habits = if dialing.is_empty() { owned.as_str() } else { dialing };
+    let mut local = local_ways(e, habits);
     if e.redial && !e.scheduled_at.is_empty() {
         local = format!("{local}\n{}", EN_ERRANDS_OPENING_TIME.get()).trim().to_string();
     }
@@ -7217,6 +7221,56 @@ mod tests {
             let s = build_script(&rig.env(vec![busy.clone()]), &e, "tw").await;
             assert!(!s.contains("- Speak Cantonese"), "{number} {s}");
             assert_eq!(rig.store.attach_call(&e.id, "").spoken(), None, "{number}");
+        }
+    }
+
+    /// Shop habits follow the SIM the call dials from, the same way the script's
+    /// language does: a number without a country code is that SIM's country, a
+    /// blank SIM (nothing after trim) is the owner's, and a number that already
+    /// names its country keeps it. The matter is written in several scripts so
+    /// the country is not read off the task's letters.
+    #[tokio::test]
+    async fn habits_follow_the_dialing_sim() {
+        let rig = Rig::new();
+        assert_eq!(home_region(&rig.rt), "tw");
+        let task = "予約したい 예약하고 싶어요 Reservar mesa Записаться حجز طاولة จองโต๊ะ बुकिंग";
+        // sim as build_script receives it, number, country the habits must name.
+        let cases = [
+            ("jp", "01111111111111", "jp"),
+            ("us", "3125550143", "us"),
+            ("de", "01111111111111", "de"),
+            ("fr", "01111111111111", "fr"),
+            ("tw", "0111111111111", "tw"),
+            ("", "0111111111111", "tw"),
+            ("   ", "0111111111111", "tw"),
+            ("jp", "+886111111111111", "tw"),
+        ];
+        for (i, (sim, number, iso)) in cases.into_iter().enumerate() {
+            let read_as = {
+                let trimmed = sim.trim();
+                if trimmed.is_empty() { home_region(&rig.rt) } else { trimmed.to_string() }
+            };
+            let region = crate::place_habits::builtin_for_number(number, &read_as)
+                .unwrap_or_else(|| panic!("no region for {number} read as {read_as}"));
+            assert!(
+                region.countries.iter().any(|c| c.eq_ignore_ascii_case(iso)),
+                "{number} read as {read_as} is {} not {iso}",
+                region.region
+            );
+            let e = Errand {
+                id: format!("habits-{i}"),
+                number: number.into(),
+                task: task.to_string(),
+                place_type: "restaurant".into(),
+                identity: "assistant".into(),
+                ..Default::default()
+            };
+            let s = build_script(&rig.env(vec![]), &e, sim).await;
+            let want = format!("The other side is in {}", region.region_name);
+            assert!(s.contains(want.as_str()), "sim={sim:?} number={number} want {want}\n{s}");
+            for phrase in ["予約したい", "예약하고 싶어요", "Reservar mesa", "Записаться", "حجز طاولة", "จองโต๊ะ", "बुकिंग"] {
+                assert!(s.contains(phrase), "sim={sim:?} missing {phrase}");
+            }
         }
     }
 
