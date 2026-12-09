@@ -221,7 +221,7 @@ impl CallLanguage {
                     }
                 }
                 if let Some(l) = r.lang {
-                    return Some(Spoken::Lang(l));
+                    return Some(Spoken::Lang(self.as_region_language(l)));
                 }
             }
             return Some(Spoken::Other);
@@ -231,6 +231,26 @@ impl CallLanguage {
             return None;
         }
         Some(Spoken::Lang(self.same_variant(r.lang)))
+    }
+
+    /// A language the reader named, as this call holds it. Malay and Indonesian
+    /// share most words, and the reader has only an Indonesian list, so a Malay
+    /// sentence comes back as Indonesian. A call whose base includes Malay and
+    /// not Indonesian (a Malaysia number or SIM) holds that sentence in Malay.
+    /// An Indonesia call keeps Indonesian.
+    fn as_region_language(&self, heard: Lang) -> Lang {
+        let (Some(ms), Some(id)) = (
+            crate::locale::Ext::from_code("ms").map(Lang::Ext),
+            crate::locale::Ext::from_code("id").map(Lang::Ext),
+        ) else {
+            return heard;
+        };
+        let malay_call = self.base.contains(&Spoken::Lang(ms)) && !self.base.contains(&Spoken::Lang(id));
+        if heard == id && malay_call && crate::locales_store::stage(ms) >= crate::locales_store::Stage::Call {
+            ms
+        } else {
+            heard
+        }
     }
 
     /// A finished turn of the caller's. Returns the call's new language when it
@@ -2395,11 +2415,11 @@ mod first_content_turn {
                 "Buenos días, le llamo de la empresa de mensajería por un paquete que tengo para usted",
                 Spoken::Lang(Lang::Es),
             ),
-            ("Buongiorno, sono il corriere, ho un pacco per lei, posso lasciarlo in portineria?", Spoken::Lang(ext("it"))),
+            ("Buongiorno, sono il corriere, ho un pacco per lei.", Spoken::Lang(ext("it"))),
             ("สวัสดีค่ะ มีพัสดุมาส่งค่ะ อยู่บ้านไหมคะ", Spoken::Lang(ext("th"))),
             ("مرحبا، أنا من شركة التوصيل، عندي طرد لك اليوم", Spoken::Lang(ext("ar"))),
             ("Привет, это курьер, у меня посылка для вас.", Spoken::Lang(ext("ru"))),
-            ("नमस्ते, मैं डिलीवरी वाला हूँ, क्या कोई घर पर है?", Spoken::Lang(ext("hi"))),
+            ("नमस्ते, मैं कूरियर से बोल रहा हूँ, आपका पार्सल आया है।", Spoken::Lang(ext("hi"))),
             ("Γεια σας, είμαι ο κούριερ, έχω ένα δέμα.", Spoken::Other),
             ("שלום, אני השליח, יש לי חבילה בשבילך.", Spoken::Other),
         ];
@@ -2416,12 +2436,24 @@ mod first_content_turn {
             c.caller_turn("Hi, this is Mike from FedEx, I have a package for you."),
             Some(Spoken::Lang(Lang::En))
         );
-        // Malay: a whole sentence leaves Chinese. The reader may call it Malay or Indonesian.
-        let ms = "Selamat pagi, saya dari kurier, ada bungkusan untuk encik.";
-        let mut c = zh();
-        let got = c.caller_turn(ms);
-        assert!(got.is_some(), "{ms}");
-        assert_ne!(c.spoken(), Spoken::Lang(Lang::ZhTw), "{ms}");
+        // Malay and Indonesian share most words; the reader has only an Indonesian
+        // list. A Malaysia call (Malay is a base language, Indonesian is not) holds
+        // the sentence in Malay. An Indonesia call may hold the same sentence in Indonesian.
+        let ms_said = "Selamat pagi, saya dari kurier, ada bungkusan untuk encik.";
+        let ms = ext("ms");
+        let id = ext("id");
+        let none = std::collections::BTreeMap::new();
+        let my = crate::gemini_live::call_lang_plan("0123456789", Some("my"), Lang::ZhTw, "60", &none);
+        assert!(my.base_langs.contains(&ms), "Malaysia base: {:?}", my.base_langs);
+        let mut c = CallLanguage::new(Lang::ZhTw, Lang::ZhTw).with_base(my.base_langs.iter().copied(), false);
+        assert_eq!(c.caller_turn(ms_said), Some(Spoken::Lang(ms)), "{ms_said}");
+        assert_eq!(c.spoken(), Spoken::Lang(ms), "{ms_said}");
+        let ind = crate::gemini_live::call_lang_plan("0812345678", Some("id"), Lang::ZhTw, "62", &none);
+        assert!(ind.base_langs.contains(&id), "Indonesia base: {:?}", ind.base_langs);
+        let mut c = CallLanguage::new(Lang::ZhTw, Lang::ZhTw).with_base(ind.base_langs.iter().copied(), false);
+        let got = c.caller_turn(ms_said);
+        assert_eq!(c.spoken(), Spoken::Lang(id), "{ms_said} got={got:?}");
+        assert!(got.is_none() || got == Some(Spoken::Lang(id)), "{ms_said} {got:?}");
         // The setting off: the first whole sentence does not leave the base.
         let mut c = zh().following_others(false);
         assert_eq!(c.caller_turn("Hi, this is Mike from FedEx, I have a package for you."), None);
