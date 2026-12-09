@@ -401,10 +401,11 @@ pub struct Appointment {
     /// the number the caller rang.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sim_sub_id: Option<i64>,
-    /// The language the AI and the caller spoke on the call (`zh-TW`, `en`…,
-    /// [`crate::gemini_live::dialogue_lang`]): the AI's call-back with the
-    /// owner's answer speaks it. Empty: not known (nothing was said, or a record
-    /// from before it was kept) — the call-back goes by the setting.
+    /// The language the caller spoke (`zh-TW`, `en`, `ar`…,
+    /// [`note_callback_language`]): the AI's call-back with the owner's answer
+    /// speaks it. Empty: not known (nothing was said, or a record from before
+    /// it was kept) — the call-back goes by the setting. `other`: a language
+    /// the AI has no setting for.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub call_lang: String,
     /// The other appointments the same call agreed to, each with a task of its
@@ -552,10 +553,14 @@ impl Appointment {
     }
 
     /// The language the call-back speaks ([`Self::call_lang`]), if known.
+    /// A language outside the nine ([`Lang::parse_any`]) is kept: [`Lang::parse`]
+    /// would read its code as English.
     pub fn spoken_lang(&self) -> Option<Lang> {
-        Some(self.call_lang.trim())
-            .filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case(OTHER_CALL_LANG))
-            .map(Lang::parse)
+        let c = self.call_lang.trim();
+        if c.is_empty() || c.eq_ignore_ascii_case(OTHER_CALL_LANG) {
+            return None;
+        }
+        Lang::parse_any(c)
     }
 
     /// The call was held in a language the AI does not have a setting for (Thai,
@@ -2413,6 +2418,24 @@ pub fn callback_lang(appt: &Appointment) -> Lang {
     }
 }
 
+/// Keep the language the caller spoke on `dialogue` (`對方：` lines), for the
+/// AI's call-back. When their language is not known, the language the call was
+/// held in, as before ([`crate::gemini_live::dialogue_lang`]: what the AI said,
+/// else what the caller said). Answering and errands do not call this.
+pub(crate) fn note_callback_language(appt: &mut Appointment, dialogue: &str, owner: Lang) {
+    match crate::gemini_live::callback_record_lang(dialogue, owner) {
+        crate::gemini_live::CallbackRecord::Lang(l) => appt.set_call_lang(l),
+        crate::gemini_live::CallbackRecord::Other => appt.set_other_call_lang(),
+        crate::gemini_live::CallbackRecord::Unknown => {
+            if let Some(spoken) = crate::gemini_live::dialogue_lang(dialogue, owner) {
+                appt.set_call_lang(spoken);
+            } else if crate::gemini_live::dialogue_in_other_language(dialogue, owner) {
+                appt.set_other_call_lang();
+            }
+        }
+    }
+}
+
 /// Ask a phone to place a call-back: `dialing`, or why it did not go out
 /// (`no_phone`, `send_failed`), and the owner's line.
 async fn dispatch_callback(control: &ControlRegistry, cb: &PendingCallback) -> (String, String) {
@@ -3817,6 +3840,9 @@ fn callback_script(active: &locale::Active, lang: Option<Lang>, appt: &Appointme
     let owner = crate::prompts::owner_label(lang, &active.owner);
     let contact = callback_contact_paragraph(found);
     let language = match lang_given {
+        // A language outside the nine is named by its own name. The core
+        // phrases' English name stays (Traditional Chinese, not "Chinese").
+        Some(l) if !l.is_core() => std::borrow::Cow::Borrowed(crate::urgency::language_name(l)),
         Some(l) => std::borrow::Cow::Borrowed(locale::phrases(l).name_en),
         None => EN_APPOINTMENTS_CALLBACK_LANGUAGE_UNKNOWN.get(),
     };

@@ -3223,6 +3223,55 @@ pub(crate) fn dialogue_lang(dialogue: &str, owner: crate::locale::Lang) -> Optio
     }
 }
 
+/// What the caller spoke, for an AI call-back only. Answering and errands do
+/// not read this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallbackRecord {
+    /// The caller spoke this language (a whole clear sentence, one language).
+    Lang(crate::locale::Lang),
+    /// The caller spoke a language the AI has no setting for.
+    Other,
+    /// The caller's lines do not tell a language.
+    Unknown,
+}
+
+/// The language the other party spoke, from their own lines (`對方：`), read
+/// the way the call reads a caller turn ([`crate::lang_lock::CallLanguage::heard_caller`]).
+/// The language they spoke the most lines in; a tie keeps the later one.
+/// [`CallbackRecord::Unknown`] when no line of theirs tells: the call-back then
+/// keeps the language the call was held in ([`dialogue_lang`]). A language this
+/// cannot read (Taiwanese, Hakka) is not one. Cantonese is not its own language
+/// here: a line in Chinese letters is Chinese, and the call-back is Cantonese
+/// only by the owner's choice, as any Chinese call-back is.
+pub(crate) fn callback_record_lang(dialogue: &str, owner: crate::locale::Lang) -> CallbackRecord {
+    use crate::lang_lock::{CallLanguage, Spoken};
+    use crate::locale::Lang;
+    let zh = if owner.is_zh() { owner } else { Lang::ZhTw };
+    let call = CallLanguage::new(zh, zh);
+    let mut counts: Vec<(Spoken, usize)> = Vec::new();
+    for line in dialogue.lines() {
+        let Some(text) = line.trim().strip_prefix("對方：") else {
+            continue;
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let Some(heard) = call.heard_caller(text) else {
+            continue;
+        };
+        match counts.iter_mut().find(|(s, _)| *s == heard) {
+            Some(t) => t.1 += 1,
+            None => counts.push((heard, 1)),
+        }
+    }
+    match counts.into_iter().max_by_key(|(_, n)| *n).map(|(s, _)| s) {
+        Some(Spoken::Lang(l)) => CallbackRecord::Lang(l),
+        Some(Spoken::Other) => CallbackRecord::Other,
+        None => CallbackRecord::Unknown,
+    }
+}
+
 enum DialogueVerdict {
     Lang(crate::locale::Lang),
     /// The deciding side spoke Latin letters of a language without a setting.
@@ -13908,6 +13957,83 @@ mod tests {
         assert_eq!(dialogue_lang("接聽：Hello?\n對方：Hola, quiero hacer una reserva para el domingo.", Lang::ZhTw), Some(Lang::Es));
         assert_eq!(dialogue_lang("接聽：喂？\n對方：喂？", Lang::ZhTw), None);
         assert_eq!(dialogue_lang("", Lang::ZhTw), None);
+    }
+
+    /// The call-back speaks the language the caller spoke, not the language the
+    /// AI answered in. Unknown caller language keeps the old reading. Cantonese
+    /// is not its own language: a Chinese line stays Chinese, and Cantonese
+    /// follows the owner's choice as before.
+    #[test]
+    fn callback_follows_caller_language() {
+        use crate::locale::Lang;
+        crate::locales_store::testing::use_builtin();
+        let ai = "接聽：好的，我幫您轉達給王先生，明天晚上可以再聯絡。";
+        let ext = |c: &str| Lang::Ext(crate::locale::Ext::from_code(c).unwrap());
+        let cases = [
+            ("Hi, this is Mike from FedEx, I have a package for you.", Lang::En, "English"),
+            ("すみません、宅配便です。今ご自宅にいらっしゃいますか？", Lang::Ja, "Japanese"),
+            ("مرحبا، أنا من شركة التوصيل، عندي طرد لك اليوم", ext("ar"), "Arabic"),
+            ("여보세요, 택배 왔는데 집에 계세요?", Lang::Ko, "Korean"),
+        ];
+        for (said, lang, name) in cases {
+            let d = format!("對方：{said}\n{ai}");
+            let mut a = crate::appointments::testing_appointment();
+            crate::appointments::note_callback_language(&mut a, &d, Lang::ZhTw);
+            assert_eq!(a.spoken_lang(), Some(lang), "{said}");
+            assert_eq!(crate::appointments::callback_lang(&a), lang, "{said}");
+            assert!(!a.other_language(), "{said}");
+            let script = crate::appointments::callback_prompt(&crate::locale::Active::default(), lang, &a, true);
+            assert!(script.contains(name), "{said}: {script}");
+            // The AI's Chinese line would have been the old call-back language.
+            assert_eq!(dialogue_lang(&d, Lang::ZhTw), Some(Lang::ZhTw), "{said}");
+            let plan = callback_lang_plan(lang, Lang::ZhTw);
+            assert_eq!(plan.opening, Some(lang), "{said}");
+            assert!(!plan.cantonese, "{said}");
+        }
+        // Arabic is written right to left: the call-back names it and hints its speech.
+        let ar = ext("ar");
+        let ar_plan = callback_lang_plan(ar, Lang::ZhTw);
+        let stt = ar_plan.caller_stt.expect("arabic speech-to-text");
+        assert!(stt.iter().any(|c| c.to_ascii_lowercase().starts_with("ar")), "{stt:?}");
+        assert!(ar.rtl());
+        // The caller only said hello: the old reading, the AI's Chinese.
+        let unknown = "對方：喂？\n接聽：好的，明天晚上七點可以，我幫您轉達給王先生。";
+        let mut a = crate::appointments::testing_appointment();
+        crate::appointments::note_callback_language(&mut a, unknown, Lang::ZhTw);
+        assert_eq!(a.call_lang, "zh-TW");
+        assert_eq!(crate::appointments::callback_lang(&a), Lang::ZhTw);
+        // Nothing either side said: still unset, the setting's language.
+        let mut quiet = crate::appointments::testing_appointment();
+        crate::appointments::note_callback_language(&mut quiet, "對方：喂？\n接聽：喂？", Lang::ZhTw);
+        assert!(quiet.call_lang.is_empty());
+        assert_eq!(crate::appointments::callback_lang(&quiet), crate::locale::current());
+        // Cantonese and Taiwanese are written in Chinese letters: Chinese, not a
+        // language of their own. Cantonese on the call-back is the owner's choice.
+        let yue = "對方：你好，我想約星期日晚黑食飯，你今晚得唔得閒？\n接聽：好的，我幫您轉達給王先生。";
+        let mut y = crate::appointments::testing_appointment();
+        crate::appointments::note_callback_language(&mut y, yue, Lang::ZhTw);
+        assert!(y.spoken_lang().is_some_and(|l| l.is_zh()), "{}", y.call_lang);
+        assert_ne!(y.call_lang, "yue");
+        let tw = "對方：你食飽未，我明仔載欲來揣你聊天。\n接聽：好的，我幫您轉達。";
+        let mut t = crate::appointments::testing_appointment();
+        crate::appointments::note_callback_language(&mut t, tw, Lang::ZhTw);
+        assert!(t.spoken_lang().is_some_and(|l| l.is_zh()), "{}", t.call_lang);
+        let mut rt = crate::settings_store::RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.language = "zh-TW".into();
+        rt.country_code = "886".into();
+        let spoken = y.spoken_lang().unwrap();
+        let plain = crate::callback_lang_plan(&rt, spoken, Some("tw"));
+        assert!(!plain.cantonese);
+        rt.gemini_voice_name = "yue-hk-advisor-1".into();
+        let chosen = crate::callback_lang_plan(&rt, spoken, Some("tw"));
+        assert!(chosen.cantonese);
+        assert_eq!(chosen.caller_stt.as_ref().map(|c| c[0]), Some(CANTONESE_STT));
+        // A language the reader cannot name stays the old other-language rule.
+        let he = "對方：שלום, אני השליח, יש לי חבילה בשבילך היום בערב.\n接聽：好的，我幫您轉達給王先生。";
+        let mut h = crate::appointments::testing_appointment();
+        crate::appointments::note_callback_language(&mut h, he, Lang::ZhTw);
+        assert_eq!(h.call_lang, "other");
+        assert!(h.other_language() && h.spoken_lang().is_none());
     }
 
     #[test]

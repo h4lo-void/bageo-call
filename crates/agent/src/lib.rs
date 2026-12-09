@@ -11534,15 +11534,12 @@ fn ai_talk_tg_summary_now(
             (whisper, remote_tx)
         };
         let live_full = live.clone();
-        // The language the call was held in: the AI's call-back with the owner's
-        // answer speaks it. One the AI has no setting for (Thai, Russian, Arabic,
-        // Hindi…): marked so, and the call-back speaks the callee's language.
+        // The language the AI's call-back speaks: the one the caller spoke, when
+        // that is known. When it is not, the language the call was held in, as
+        // before. One the AI has no setting for: marked so, and the call-back
+        // speaks the callee's language. Answering and errands are unchanged.
         if let Some(a) = appointment.as_mut() {
-            if let Some(spoken) = gemini_live::dialogue_lang(&live_full, locale::current()) {
-                a.set_call_lang(spoken);
-            } else if gemini_live::dialogue_in_other_language(&live_full, locale::current()) {
-                a.set_other_call_lang();
-            }
+            appointments::note_callback_language(a, &live_full, locale::current());
         }
         let live = clip_dialogue_for_summary(&live);
         // A number (or e-mail) the caller said to reach them on, from their own
