@@ -943,6 +943,7 @@
     "er_who_callee": "相手",
     "er_who_owner": "あなた",
     "er_q_title": "AI からの質問",
+    "er_q_raw": "未翻訳（お店の原文）",
     "er_q_left": "残り {n} 秒",
     "er_q_over": "時間切れ。AI が判断します",
     "er_q_ph": "または自分で答えを入力",

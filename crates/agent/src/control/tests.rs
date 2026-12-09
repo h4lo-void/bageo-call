@@ -632,6 +632,7 @@ fn every_language_has_a_menu_telegram_takes() {
         for t in [w.usage, w.live, w.started, w.cancelled, w.mode_done, w.mode_failed, w.confirm_how, w.too_many, w.not_found, w.no_contact, w.many_contacts, w.failed, w.question_how] {
             assert!(t.contains("{1}"), "{lang:?}: {t}");
         }
+        assert!(!w.untranslated.trim().is_empty() && !w.untranslated.contains('{'), "{lang:?}: {}", w.untranslated);
         assert!(w.ask_errand.contains("{2}") && w.question.contains("{2}"), "{lang:?}");
     }
 }
@@ -647,6 +648,7 @@ async fn the_ais_question_reaches_the_command_chat_and_a_late_press_is_too_late(
         text: "對方問七點還是八點？".into(),
         options: vec!["七點".into(), "八點".into()],
         original: String::new(),
+        untranslated: false,
         wait: Duration::from_secs(40),
     };
     let hook = c.question_hook();
@@ -665,6 +667,20 @@ async fn the_ais_question_reaches_the_command_chat_and_a_late_press_is_too_late(
     assert!(again.out.text.contains("對方問七點還是八點？") && again.out.text.contains("7時と8時、どちらがよろしいですか？") && again.out.text.contains("31"), "{}", again.out.text);
     assert!(!push.out.text.contains("7時と8時"), "{}", push.out.text);
     assert_eq!(again.out.buttons.iter().map(|b| b.data.as_str()).collect::<Vec<_>>(), ["q:e0123456789abcdef:q1:0", "q:e0123456789abcdef:q1:1"]);
+    // Not translated: the mark is its own first line, in the owner's language, not inside the question.
+    let marked = crate::errands::OwnerQuestion {
+        untranslated: true,
+        text: "個室は追加料金がかかりますが、よろしいですか？".into(),
+        original: String::new(),
+        options: vec![],
+        ..q.clone()
+    };
+    assert!(hook(&marked));
+    let raw = rx.try_recv().unwrap();
+    let mark = words(crate::locale::notify_lang()).untranslated;
+    assert_eq!(raw.out.text.lines().next(), Some(mark), "{}", raw.out.text);
+    assert!(raw.out.text.contains("個室は追加料金がかかりますが、よろしいですか？"), "{}", raw.out.text);
+    assert!(!push.out.text.contains(mark), "{}", push.out.text);
     // The errand is gone (or its question closed): the press says so.
     let late = c.handle(&press("q:e0123456789abcdef:q1:1")).await.unwrap();
     assert!(!late.text.is_empty());
@@ -800,6 +816,7 @@ async fn review_a_question_is_not_counted_as_sent_to_a_chat_no_bot_can_reach() {
         text: "七點還是八點？".into(),
         options: vec![],
         original: String::new(),
+        untranslated: false,
         wait: Duration::from_secs(40),
     };
     assert!(!(c.question_hook())(&q), "the AI would wait 40 s on the phone for an answer no chat can give");

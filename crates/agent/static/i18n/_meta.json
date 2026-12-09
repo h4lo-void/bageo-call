@@ -2789,6 +2789,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "er_q_raw": {
+    "where": "a label on the errand question card, and the first line of the chat push, when the question could not be translated. English: Not translated (their words)",
+    "who": "the owner",
+    "placeholders": []
+  },
   "er_q_title": {
     "where": "a label or sentence in the console. English: The AI is asking you",
     "who": "the owner",

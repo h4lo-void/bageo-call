@@ -943,6 +943,7 @@
     "er_who_callee": "Interlocutor",
     "er_who_owner": "Tú",
     "er_q_title": "La IA te pregunta",
+    "er_q_raw": "Sin traducir (palabras del local)",
     "er_q_left": "Quedan {n} s",
     "er_q_over": "Se acabó el tiempo, decide la IA",
     "er_q_ph": "O escribe tu propia respuesta",

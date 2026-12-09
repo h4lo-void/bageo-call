@@ -973,6 +973,7 @@
     "er_who_callee": "對方",
     "er_who_owner": "你",
     "er_q_title": "AI 在問你",
+    "er_q_raw": "未翻譯（店家原話）",
     "er_q_left": "還有 {n} 秒",
     "er_q_over": "時間到了，AI 會自己決定",
     "er_q_ph": "或自己打一句回答",
