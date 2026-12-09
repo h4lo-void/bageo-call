@@ -17266,3 +17266,521 @@ mod session_system_matrix {
         }
     }
 }
+
+/// Call start, run-to-end, and the voice-menu helpers, driven with a fake phone
+/// and fake session events. These run before the functions move, and again after.
+#[cfg(test)]
+mod call_flow_b_tests {
+    use super::*;
+    use callback::test_socket::{self, PhoneEnd};
+    use futures_util::StreamExt;
+    use serde_json::json;
+    use std::time::Duration;
+
+    fn serial(tag: &str) -> String {
+        format!("l3b-{tag}-{}", uuid::Uuid::new_v4().simple())
+    }
+
+    /// A test agent with secrets cleared, so a fallback path cannot call out.
+    fn agent(tag: &str) -> (AppState, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("bageo-l3b-{tag}-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = root.to_string_lossy().into_owned();
+        base.sample_rate = 16_000;
+        base.telegram_bot_token.clear();
+        base.telegram_chat_id.clear();
+        base.summary_api_key.clear();
+        base.summary_api_key_old_env = false;
+        base.openrouter_api_key.clear();
+        base.calls_ui_token.clear();
+        base.notify_gateway_url.clear();
+        base.notify_webhook_url.clear();
+        base.device_token.clear();
+        base.gemini_api_key = Default::default();
+        base.trtc_secret_key = Default::default();
+        base.trtc_secret_id = Default::default();
+        base.trtc_cloud_secret_key = Default::default();
+        base.trtc_llm_config = Default::default();
+        base.trtc_tts_config = Default::default();
+        let settings_store = SettingsStore::load(base.clone());
+        let _ = settings_store.apply_patch(&json!({
+            "language": "zh-TW",
+            "gemini_persona_mode": true,
+            "ivr_start_delay_ms": 0,
+            "ambience_kind": "off",
+            "answer_unknown_callers": false,
+        }));
+        let (mut state, made) = health_access_tests::make_test_app_state(tag);
+        state.settings = base;
+        state.settings_store = settings_store;
+        state.ivr_vm_intro_pcm = Some(Arc::new(vec![0u8; 4]));
+        let _ = std::fs::remove_dir_all(&made);
+        (state, root)
+    }
+
+    fn assistant(state: &AppState) {
+        state
+            .settings_store
+            .apply_patch(&json!({"gemini_persona_mode": false, "language": "zh-TW"}))
+            .unwrap();
+    }
+
+    async fn opened_call(state: &AppState, serial: &str, caller: &str) -> ActiveCallSlot {
+        let call = state.calls.start(serial, caller, 16_000, "active").await.expect("call record");
+        Arc::new(Mutex::new(Some(call)))
+    }
+
+    async fn current_guard() -> MediaCallGuard {
+        MediaCallGuard::inactive().next().await
+    }
+
+    async fn has(slot: &ActiveCallSlot, ev: &str) -> bool {
+        slot.lock().await.as_ref().is_some_and(|c| c.has_event(ev))
+    }
+
+    async fn hangup_reason(phone: &mut PhoneEnd, wait: Duration) -> Option<String> {
+        let until = tokio::time::Instant::now() + wait;
+        loop {
+            let left = until.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            match tokio::time::timeout(left, phone.next()).await {
+                Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(t)))) => {
+                    let v: Value = serde_json::from_str(t.as_str()).unwrap_or(Value::Null);
+                    if v["type"] == "hangup" {
+                        return v["reason"].as_str().map(|s| s.to_string());
+                    }
+                }
+                Ok(Some(Ok(_))) => continue,
+                _ => return None,
+            }
+        }
+    }
+
+    async fn phase_becomes(phase: &std::sync::Mutex<IvrPhase>, want: IvrPhase, wait: Duration) -> bool {
+        let until = tokio::time::Instant::now() + wait;
+        loop {
+            if *phase.lock().unwrap_or_else(|e| e.into_inner()) == want {
+                return true;
+            }
+            if tokio::time::Instant::now() >= until {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// A normal incoming number is greeted: the menu starts, then the AI is armed.
+    #[tokio::test]
+    async fn a_normal_call_is_greeted_and_arms_the_ai() {
+        let (state, root) = agent("greet");
+        let serial = serial("greet");
+        let caller = "0200001111";
+        let plan = plan_hello_routing(&serial, caller, false, false, || false);
+        assert_eq!(plan.route, CidRoute::Greet);
+        assert!(plan.allow_ring_prewarm);
+        let (sink, _phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, caller).await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        let arm = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(Notify::new());
+        let plays = Arc::new(AtomicU32::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        start_ivr_prompt(
+            &sink,
+            &state,
+            &serial,
+            &phase,
+            &busy,
+            &slot,
+            &arm,
+            &wake,
+            &plays,
+            &cancel,
+            false,
+            None,
+        )
+        .await;
+        // The greeting task may already have finished the settle; the stable result is the arm.
+        let until = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !arm.load(Ordering::Relaxed) && tokio::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(arm.load(Ordering::Relaxed), "a normal call arms the AI after the greeting settle");
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::WaitDtmf);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A hidden number is turned away: announcement path, then hangup. No AI.
+    #[tokio::test]
+    async fn a_hidden_number_is_turned_away() {
+        let (state, root) = agent("hidden");
+        let serial = serial("hidden");
+        for token in ["unknown", "PRIVATE", "hidden"] {
+            assert_eq!(
+                plan_hello_routing(&serial, token, false, false, || false).route,
+                CidRoute::Reject,
+                "{token}"
+            );
+        }
+        let (sink, mut phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, "unknown").await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut hold = None;
+        start_unknown_caller_reject(&sink, &state, &serial, &phase, &busy, &mut hold, &slot, &cancel).await;
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::Goodbye);
+        assert!(cancel.load(Ordering::Relaxed), "the greeting must not start");
+        let reason = hangup_reason(&mut phone, Duration::from_secs(5)).await;
+        assert_eq!(reason.as_deref(), Some("unknown_caller_reject"));
+        assert!(phase_becomes(&phase, IvrPhase::Done, Duration::from_secs(2)).await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A blocked number is announced and hung up, and the record says why.
+    #[tokio::test]
+    async fn a_blocked_number_is_announced_and_hung_up() {
+        let (state, root) = agent("blocked");
+        let serial = serial("blocked");
+        let caller = "0200002222";
+        assert_eq!(
+            plan_hello_routing(&serial, caller, true, false, || true).route,
+            CidRoute::RejectList
+        );
+        let (sink, mut phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, caller).await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut hold = None;
+        start_reject_list_announce(
+            &sink, &state, &serial, caller, &phase, &busy, &mut hold, &slot, &cancel,
+        )
+        .await;
+        assert!(has(&slot, "reject_list").await);
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::Goodbye);
+        let reason = hangup_reason(&mut phone, Duration::from_secs(5)).await;
+        assert_eq!(reason.as_deref(), Some("reject_list"));
+        assert!(phase_becomes(&phase, IvrPhase::Done, Duration::from_secs(2)).await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// AI entry does nothing for a call that already ended, or while the greeting plays.
+    #[tokio::test]
+    async fn ai_entry_skips_a_stale_call_and_a_greeting_still_playing() {
+        let (state, root) = agent("entry");
+        let serial = serial("entry");
+        let (sink, _phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, "0200003333").await;
+        let rt = state.settings_store.snapshot();
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        let mut hold_started = false;
+        let mut hold = None;
+        let transcript = Arc::new(std::sync::Mutex::new(String::new()));
+        let up = Arc::new(std::sync::Mutex::new(None));
+        let audio_open = Arc::new(AtomicBool::new(false));
+        let opened_at = Arc::new(std::sync::Mutex::new(None));
+        let setup = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicBool::new(false));
+        let mut prewarmed = false;
+        enter_gemini_or_voicemail(
+            &sink, &state, &serial, &phase, &busy, &mut hold_started, &mut hold, &slot, &rt, &transcript, &up,
+            16_000, false, &audio_open, &opened_at, &setup, &failed, &mut prewarmed, &MediaCallGuard::inactive(),
+        );
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::WaitDtmf);
+        assert!(!audio_open.load(Ordering::Relaxed));
+        *phase.lock().unwrap() = IvrPhase::PlayPrompt;
+        let guard = current_guard().await;
+        enter_gemini_or_voicemail(
+            &sink, &state, &serial, &phase, &busy, &mut hold_started, &mut hold, &slot, &rt, &transcript, &up,
+            16_000, false, &audio_open, &opened_at, &setup, &failed, &mut prewarmed, &guard,
+        );
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::PlayPrompt);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// No key: the call goes to voicemail instead of opening a model session.
+    #[tokio::test]
+    async fn ai_entry_without_a_key_goes_to_voicemail() {
+        let (state, root) = agent("nokey");
+        assistant(&state);
+        let serial = serial("nokey");
+        let (sink, _phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, "0200004444").await;
+        let rt = state.settings_store.snapshot();
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        let mut hold_started = false;
+        let mut hold = None;
+        let transcript = Arc::new(std::sync::Mutex::new(String::new()));
+        let up = Arc::new(std::sync::Mutex::new(None));
+        let audio_open = Arc::new(AtomicBool::new(false));
+        let opened_at = Arc::new(std::sync::Mutex::new(None));
+        let setup = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicBool::new(false));
+        let mut prewarmed = false;
+        let guard = current_guard().await;
+        enter_gemini_or_voicemail(
+            &sink, &state, &serial, &phase, &busy, &mut hold_started, &mut hold, &slot, &rt, &transcript, &up,
+            16_000, false, &audio_open, &opened_at, &setup, &failed, &mut prewarmed, &guard,
+        );
+        assert!(phase_becomes(&phase, IvrPhase::VoicemailIntro, Duration::from_secs(3)).await);
+        let until = tokio::time::Instant::now() + Duration::from_secs(3);
+        let mut saw = false;
+        while tokio::time::Instant::now() < until {
+            if has(&slot, "voicemail_intro").await {
+                saw = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(saw, "voicemail intro is recorded");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn ended_session(reason: anyhow::Result<gemini_live::SessionEndReason>) -> GeminiSessionCore {
+        let (_dl_tx, dl_rx) = tokio::sync::mpsc::unbounded_channel();
+        // Drop the sender so the player sees a closed line.
+        GeminiSessionCore {
+            session: tokio::spawn(async move { reason }),
+            dl_rx,
+            media_guard: Arc::new(std::sync::OnceLock::new()),
+            force_hangup: Arc::new(AtomicBool::new(false)),
+            delivered_bytes: Arc::new(AtomicU64::new(0)),
+            play_head: gemini_live::DownlinkPlayHead::new(),
+            stall_engaged: Arc::new(AtomicBool::new(false)),
+            stall_judgement: Default::default(),
+            barge_in: Arc::new(AtomicBool::new(false)),
+            appointments: None,
+            caller: Arc::new(std::sync::Mutex::new("0200005555".into())),
+            urgent_reason: Default::default(),
+            urgent_call: None,
+        }
+    }
+
+    fn ended_session_with_audio(reason: gemini_live::SessionEndReason) -> GeminiSessionCore {
+        let (dl_tx, dl_rx) = tokio::sync::mpsc::unbounded_channel();
+        dl_tx.send(vec![0u8; 1280]).unwrap();
+        drop(dl_tx);
+        let mut core = ended_session(Ok(reason));
+        core.dl_rx = dl_rx;
+        core
+    }
+
+    async fn run_end(
+        state: &AppState,
+        serial: &str,
+        slot: ActiveCallSlot,
+        core: GeminiSessionCore,
+        persona: bool,
+        fail_vm: Option<(Arc<std::sync::Mutex<IvrPhase>>, Arc<Mutex<()>>)>,
+    ) -> (WsSink, PhoneEnd) {
+        let (sink, phone) = test_socket::phone_socket().await;
+        let guard = current_guard().await;
+        run_gemini_session_to_end(
+            core,
+            sink.clone(),
+            state.clone(),
+            serial.to_string(),
+            slot,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::Mutex::new(None)),
+            Arc::new(std::sync::Mutex::new(String::new())),
+            None,
+            16_000,
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(std::sync::Mutex::new(None)),
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicBool::new(false)),
+            false,
+            fail_vm,
+            0,
+            guard,
+            persona,
+        )
+        .await;
+        (sink, phone)
+    }
+
+    /// A session that delivered audio and said goodbye hangs up. No voicemail.
+    #[tokio::test]
+    async fn a_finished_session_hangs_up() {
+        let (state, root) = agent("end-ok");
+        let serial = serial("end-ok");
+        let slot = opened_call(&state, &serial, "0200005555").await;
+        let core = ended_session_with_audio(gemini_live::SessionEndReason::Goodbye);
+        let (_sink, mut phone) = run_end(&state, &serial, slot.clone(), core, true, None).await;
+        let reason = hangup_reason(&mut phone, Duration::from_secs(8)).await;
+        assert_eq!(reason.as_deref(), Some("gemini_live_goodbye"));
+        assert!(!has(&slot, "voicemail_intro").await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The model fails after it had started talking: persona mode hangs up, and says so.
+    #[tokio::test]
+    async fn an_ai_failure_hangs_up_without_voicemail() {
+        let (state, root) = agent("end-fail");
+        let serial = serial("end-fail");
+        let slot = opened_call(&state, &serial, "0200006666").await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::LiveAi));
+        let busy = Arc::new(Mutex::new(()));
+        let core = ended_session(Err(anyhow::anyhow!("model unavailable")));
+        let (_sink, mut phone) = run_end(
+            &state,
+            &serial,
+            slot.clone(),
+            core,
+            true,
+            Some((phase.clone(), busy)),
+        )
+        .await;
+        let reason = hangup_reason(&mut phone, Duration::from_secs(8)).await;
+        assert_eq!(reason.as_deref(), Some("persona_ai_unavailable"));
+        assert!(has(&slot, "persona_ai_fail_hangup").await);
+        assert!(!has(&slot, "voicemail_intro").await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Assistant mode, model failed: the caller is handed to voicemail, not hung up at once.
+    #[tokio::test]
+    async fn an_ai_failure_in_assistant_mode_goes_to_voicemail() {
+        let (state, root) = agent("end-vm");
+        assistant(&state);
+        let serial = serial("end-vm");
+        let slot = opened_call(&state, &serial, "0200007777").await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::LiveAi));
+        let busy = Arc::new(Mutex::new(()));
+        let core = ended_session(Err(anyhow::anyhow!("model unavailable")));
+        let (_sink, mut phone) = run_end(
+            &state,
+            &serial,
+            slot.clone(),
+            core,
+            false,
+            Some((phase.clone(), busy)),
+        )
+        .await;
+        assert!(phase_becomes(&phase, IvrPhase::VoicemailIntro, Duration::from_secs(3)).await);
+        assert!(has(&slot, "voicemail_intro").await);
+        // The voicemail intro is still playing; a goodbye hangup must not have won.
+        let early = hangup_reason(&mut phone, Duration::from_millis(200)).await;
+        assert!(early.is_none(), "voicemail must not hang up at once: {early:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A voice menu (or a wait / a timeout that ends the same way) is recorded, then hung up.
+    #[tokio::test]
+    async fn a_voice_menu_end_is_recorded_then_hung_up() {
+        let (state, root) = agent("end-ivr");
+        let serial = serial("end-ivr");
+        let slot = opened_call(&state, &serial, "0200008888").await;
+        let core = ended_session_with_audio(gemini_live::SessionEndReason::IvrHangup);
+        let (_sink, mut phone) = run_end(&state, &serial, slot.clone(), core, true, None).await;
+        assert!(has(&slot, "ivr_hangup").await);
+        let reason = hangup_reason(&mut phone, Duration::from_secs(8)).await;
+        assert_eq!(reason.as_deref(), Some("gemini_live_ivr_hangup"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A fresh try does not start once the menu phase has moved on, or the call is stale.
+    #[tokio::test]
+    async fn a_fresh_retry_does_not_start_off_the_live_phase() {
+        let (state, root) = agent("retry");
+        let serial = serial("retry");
+        let (sink, _phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, "0200009999").await;
+        let cfg = GeminiRetryCfg {
+            api_key: String::new(),
+            model: "gemini-4-live".into(),
+            system: String::new(),
+            voice_name: String::new(),
+            caller_id: "0200009999".into(),
+            lang: gemini_live::CallLangPlan::default(),
+        };
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::Done));
+        let busy = Arc::new(Mutex::new(()));
+        let guard = current_guard().await;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let up = Arc::new(std::sync::Mutex::new(None));
+        let transcript = Arc::new(std::sync::Mutex::new(String::new()));
+        let audio_open = Arc::new(AtomicBool::new(false));
+        let opened_at = Arc::new(std::sync::Mutex::new(None));
+        let setup = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicBool::new(false));
+        assert!(!spawn_gemini_fresh_retry(
+            &sink, &state, &serial, &slot, &cancel, &up, &transcript, cfg.clone(), 16_000, &audio_open,
+            &opened_at, &setup, &failed, Some((phase, busy)), 0, &guard, true, "no audio", true, false,
+        ));
+        assert!(!spawn_gemini_fresh_retry(
+            &sink, &state, &serial, &slot, &cancel, &up, &transcript, cfg, 16_000, &audio_open, &opened_at,
+            &setup, &failed, None, 0, &MediaCallGuard::inactive(), true, "no audio", true, false,
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The AI may take the line only while the menu is waiting, not after it has ended.
+    #[test]
+    fn the_ai_claims_the_line_only_while_the_menu_waits() {
+        let phase = std::sync::Mutex::new(IvrPhase::WaitDtmf);
+        assert!(claim_live_ai(&phase));
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::LiveAi);
+        assert!(claim_live_ai(&phase), "already live still holds");
+        *phase.lock().unwrap() = IvrPhase::Done;
+        assert!(!claim_live_ai(&phase));
+        *phase.lock().unwrap() = IvrPhase::Goodbye;
+        assert!(!claim_live_ai(&phase));
+    }
+
+    /// Starting the AI segment keeps the number the hello reported.
+    #[tokio::test]
+    async fn the_ai_segment_keeps_the_callers_number() {
+        let (state, root) = agent("seg");
+        let serial = serial("seg");
+        let slot = opened_call(&state, &serial, "0300001111").await;
+        assert_eq!(start_ai_segment(&slot).await, "0300001111");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A menu that was detected, or that timed out, hangs up through the same stub.
+    #[tokio::test]
+    async fn a_menu_hangup_stub_sends_hangup_for_a_menu_and_a_timeout() {
+        let (state, root) = agent("stub");
+        let rt = state.settings_store.snapshot();
+        for reason in ["ivr_menu", "ivr_timeout"] {
+            let serial = serial(reason);
+            let (sink, mut phone) = test_socket::phone_socket().await;
+            let slot = opened_call(&state, &serial, "0300002222").await;
+            let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+            let busy = Arc::new(Mutex::new(()));
+            let mut hold = None;
+            start_ivr_stub_hangup(
+                &sink, &state, &serial, &phase, &busy, &mut hold, &slot, String::new(), reason, false, false, &rt,
+            );
+            assert_eq!(*phase.lock().unwrap(), IvrPhase::Goodbye);
+            let got = hangup_reason(&mut phone, Duration::from_secs(5)).await;
+            assert_eq!(got.as_deref(), Some(reason), "{reason}");
+            assert!(phase_becomes(&phase, IvrPhase::Done, Duration::from_secs(2)).await, "{reason}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// From the waiting menu, voicemail intro is the hand-off, not a second menu.
+    #[tokio::test]
+    async fn voicemail_intro_starts_from_the_waiting_menu() {
+        let (state, root) = agent("vmintro");
+        let serial = serial("vmintro");
+        let (sink, _phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, "0300003333").await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        start_voicemail_intro(&sink, &state, &serial, &phase, &busy, &slot);
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::VoicemailIntro);
+        assert!(phase_becomes(&phase, IvrPhase::VoicemailIntro, Duration::from_millis(50)).await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
