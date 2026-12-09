@@ -3226,7 +3226,7 @@ async fn replay_e24_reply_latency_pairs_server_vad_and_barge_in() {
         "each finished sentence pairs, including the one after the barge-in: {measured:?}"
     );
     assert!(
-        measured.iter().any(|(ms, end)| *end == "server" || *end == "local"),
+        measured.iter().any(|(_ms, end)| *end == "server" || *end == "local"),
         "a paired reply is measured, not dropped: {measured:?}"
     );
     assert!(
