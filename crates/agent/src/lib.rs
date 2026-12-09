@@ -165,7 +165,7 @@ use settings_store::{RuntimeSettings, SettingsStore};
 use tasks::{draft_from_voicemail, ReplyMethod, TaskIntent, TaskPatch, TaskStore};
 use tg_inbound::send_task_card;
 use vad::{EnergyVad, RemoteVoiceGate};
-use call_flow::urgent::{
+pub(crate) use call_flow::urgent::{
     finish_urgent_session_end, handle_urgent_call_failure_disposition, run_local_urgent_prompt, run_urgent_call,
     send_urgent_call_alert, settle_owner_mark, UrgentCallCoord, UrgentCallOutcome, UrgentEndAction,
     UrgentFailureDisposition, URGENT_END_MERGE_GRACE,
