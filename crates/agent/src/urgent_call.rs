@@ -374,11 +374,18 @@ pub fn repeats_a_line(ai_said: &str) -> bool {
 
 /// A turn for the model with the language it must say it in: the one the caller
 /// speaks on this call (`spoken`, from their words), whatever the language of the
-/// instruction; unknown: the caller's language all the same.
-pub fn with_caller_language(turn: &str, spoken: Option<Lang>) -> String {
+/// instruction; unknown: the caller's language all the same. `cantonese`: this
+/// call has decided to speak Cantonese; a Chinese `spoken` is named Cantonese
+/// ([`crate::errands::CANTONESE`]), not Chinese. [`crate::urgency::language_name`]
+/// is unchanged.
+pub fn with_caller_language(turn: &str, spoken: Option<Lang>, cantonese: bool) -> String {
     let note = match spoken {
         Some(l) => {
-            let name = crate::urgency::language_name(l);
+            let name = if cantonese && l.is_zh() {
+                crate::errands::CANTONESE
+            } else {
+                crate::urgency::language_name(l)
+            };
             format!(" [Language: the caller is speaking {name} on this call. Say it in {name}, whatever language this note is in.]")
         }
         None => EN_URGENT_CALL_WITH_CALLER_LANGUAGE.get().to_string(),
@@ -1537,18 +1544,18 @@ mod tests {
         let said = "Es gab einen Unfall, es ist dringend.";
         let spoken = crate::urgency::caller_language(said);
         assert_eq!(spoken, Some(Lang::De));
-        let t = with_caller_language(&callback_turn(Lang::ZhTw, false, "Sam"), spoken);
+        let t = with_caller_language(&callback_turn(Lang::ZhTw, false, "Sam"), spoken, false);
         let v: Value = serde_json::from_str(&t).unwrap();
         let text = v.pointer("/clientContent/turns/0/parts/0/text").and_then(|x| x.as_str()).unwrap();
         assert!(text.contains("Say it in German"), "{text}");
         assert!(text.contains("打給你"), "the instruction is kept: {text}");
         for (said, name) in [("This is his sister, it's an emergency.", "English"), ("C'est urgent, passez-le-moi.", "French"), ("Es una emergencia.", "Spanish")] {
-            let t = with_caller_language(&not_answered_turn(Lang::ZhCn, true, "Sam"), crate::urgency::caller_language(said));
+            let t = with_caller_language(&not_answered_turn(Lang::ZhCn, true, "Sam"), crate::urgency::caller_language(said), false);
             assert!(t.contains(&format!("Say it in {name}")), "{said}: {t}");
         }
-        let t = with_caller_language(&callback_turn(Lang::En, true, "Sam"), None);
+        let t = with_caller_language(&callback_turn(Lang::En, true, "Sam"), None, false);
         assert!(t.contains("language the caller is speaking on this call"), "{t}");
-        assert_eq!(with_caller_language("not json", Some(Lang::En)), "not json");
+        assert_eq!(with_caller_language("not json", Some(Lang::En), false), "not json");
     }
 
     fn who_rt(mode: &str, wl: bool, contacts: bool, others: bool) -> RuntimeSettings {

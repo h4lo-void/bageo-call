@@ -2802,9 +2802,9 @@ mod ext_tests {
                 }
             }
             let _ = crate::prompts::kick_open(Lang::ZhTw, false, Some(l));
-            let _ = crate::prompts::call_language_note(l, Lang::Ja);
-            let _ = crate::prompts::call_language_note(Lang::ZhTw, l);
-            let _ = crate::prompts::language_drift_note(Lang::De, l);
+            let _ = crate::prompts::call_language_note(l, Lang::Ja, false);
+            let _ = crate::prompts::call_language_note(Lang::ZhTw, l, false);
+            let _ = crate::prompts::language_drift_note(Lang::De, l, false, None);
             assert_eq!(crate::prompts::other_call_language_note(l), crate::prompts::other_call_language_note(en));
             assert_eq!(crate::prompts::owner_label(l, "Alex"), crate::prompts::owner_label(en, "Alex"));
             let aliases = vec!["Al".to_string()];
@@ -2823,7 +2823,7 @@ mod ext_tests {
             for alert in [crate::urgent_call::Alert::AiEnded, crate::urgent_call::Alert::StillOnHold] {
                 assert_eq!(crate::urgent_call::alert_line(alert, l), crate::urgent_call::alert_line(alert, en));
             }
-            assert_eq!(crate::urgent_call::with_caller_language("x", Some(l)), crate::urgent_call::with_caller_language("x", Some(en)));
+            assert_eq!(crate::urgent_call::with_caller_language("x", Some(l), false), crate::urgent_call::with_caller_language("x", Some(en), false));
             assert_eq!(crate::urgency::language_name(l), "English");
             assert!(crate::urgency::is_latin_lang(l));
             assert_eq!(crate::direct_transfer_words(l), crate::direct_transfer_words(en));
