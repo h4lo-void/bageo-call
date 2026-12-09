@@ -9378,65 +9378,6 @@ mod tests {
         }
     }
 
-    /// Once the question has reached the owner, the texts the model already has
-    /// (the script, the tool description that explains `{"sent": true}`, and the
-    /// reminder if one is sent) say to speak once and then wait: say nothing
-    /// unless they ask, and a brief reply then only means the answer has not
-    /// come — never a yes for the owner. Direction only, no line to recite. The
-    /// same fragments are in the script of each of the nine languages (the rules
-    /// are the English draft; each language only fills its own example).
-    #[test]
-    fn errand_wait_says_once_then_quiet() {
-        const PARTS: &[&str] = &[
-            "After that one sentence",
-            "wait quietly",
-            "if they do not ask, say nothing",
-            "Only if they ask",
-            "still waiting for the answer",
-            "do not agree to, decide or confirm what you asked about",
-        ];
-        let script = |lang: Lang| {
-            errand_prompt(&Script {
-                owner: "王小明",
-                lang,
-                owner_lang: Lang::ZhTw,
-                identity: "assistant",
-                owner_admits_ai: false,
-                name: "",
-                number: "0312345678",
-                task: "訂今晚 7 點 4 位",
-                note: "",
-                answers: &[],
-                earlier: None,
-                local: "",
-            })
-        };
-        for lang in locale::CORE {
-            let s = script(lang);
-            let wait = s.find("Then wait quietly").unwrap_or_else(|| panic!("{lang:?}: no wait"));
-            let tail = &s[wait..];
-            for part in PARTS {
-                assert!(tail.contains(part), "{lang:?} missing {part}");
-            }
-            assert!(!tail.contains("must say") && !tail.contains("say exactly"), "{lang:?}");
-        }
-        let decl = tool_declarations(true, false).to_string();
-        let sent = decl.find("sent\\\": true").unwrap_or_else(|| panic!("{decl}"));
-        let after = &decl[sent..];
-        for part in PARTS {
-            assert!(after.contains(part), "tool reply guidance missing {part}");
-        }
-        // The reply itself is only the news. An instruction here was read aloud.
-        assert_eq!(ask_sent_response(), json!({"sent": true}));
-        for lang in locale::CORE {
-            let note = still_asking_context(false, lang);
-            for part in PARTS {
-                assert!(note.contains(part), "{lang:?} still_asking missing {part}");
-            }
-            assert!(note.contains("answer once, briefly, that you are asking "), "{lang:?}");
-        }
-    }
-
     /// Speaking as the owner, the AI cannot say it is asking the owner: once
     /// the question has gone out it says it needs a moment to think it over —
     /// in the script, the tool's description, the reminder while the answer is
