@@ -5510,6 +5510,7 @@ fn transcript_history_turns(transcript: &str, max_chars: usize) -> Vec<(&'static
 /// The note is in the call's prompt language (`pack_lang`) and tells the model
 /// to go on in the language the caller speaks now (`prompts::Pack::history_note`),
 /// named when the call's language is known (`call`, [`crate::lang_lock`]).
+#[allow(clippy::too_many_arguments)]
 fn history_turns_with_note(
     transcript: &str,
     max_chars: usize,
