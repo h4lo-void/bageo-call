@@ -717,20 +717,6 @@ pub async fn speak_lines_coded(
     Ok(out)
 }
 
-/// Spoken opening styles rotated per call (kick picks one; do not recite as a script).
-static GREET_KICK_STYLES: [&crate::prompt_book::Text; 6] = [
-    &ZH_LIVE_GREET_KICK_STYLE_HI_NOTE,
-    &ZH_LIVE_GREET_KICK_STYLE_HELLO_LEAVE_MESSAGE,
-    &ZH_LIVE_GREET_KICK_STYLE_LISTENING,
-    &ZH_LIVE_GREET_KICK_STYLE_HALLO,
-    &ZH_LIVE_GREET_KICK_STYLE_STATE_REASON,
-    &ZH_LIVE_GREET_KICK_STYLE_AWAY,
-];
-
-fn greets_kick_style_index(seed: u128) -> usize {
-    (seed as usize) % GREET_KICK_STYLES.len()
-}
-
 pub const OWNER_STATUS_MAX_CHARS: usize = 400;
 pub const OWNER_STATUS_BEGIN: &str = "【目前狀態（必須先說）】";
 #[cfg(test)]
@@ -804,36 +790,6 @@ pub fn extract_owner_status(system: &str) -> String {
     sanitize_owner_status(body)
 }
 
-fn greets_kick_user_text(style_idx: usize) -> String {
-    greets_kick_user_text_for(style_idx, "")
-}
-
-fn greets_kick_user_text_for(style_idx: usize, owner_status: &str) -> String {
-    let sample = GREET_KICK_STYLES[style_idx % GREET_KICK_STYLES.len()].get();
-    let text = ZH_LIVE_GREET_KICK_OPEN.fill(&[("sample", &sample)]);
-    let status = sanitize_owner_status(owner_status);
-    if status.is_empty() {
-        return text;
-    }
-    ZH_LIVE_GREET_KICK_OPEN_WITH_STATUS.fill(&[("status", &status)])
-}
-
-fn status_retry_kick_client_content(owner_status: &str) -> String {
-    let status = sanitize_owner_status(owner_status);
-    json!({
-        "clientContent": {
-            "turns": [{
-                "role": "user",
-                "parts": [{
-                    "text": ZH_LIVE_STATUS_RETRY_KICK.fill(&[("status", &status)])
-                }]
-            }],
-            "turnComplete": true
-        }
-    })
-    .to_string()
-}
-
 /// True when output STT likely spoke the desk-status note (not a generic hello).
 pub fn output_covers_owner_status(text: &str, status: &str) -> bool {
     let status = sanitize_owner_status(status);
@@ -866,34 +822,6 @@ pub fn output_covers_owner_status(text: &str, status: &str) -> bool {
     }
     // 「外送桌」is 3 chars; require two hits so「如果是」alone is not enough.
     window_hits(3) >= 2
-}
-
-/// First-turn kick after call connects (warm pre-gen or cold post-unmute).
-fn greets_kick_client_content() -> String {
-    greets_kick_client_content_for("", None)
-}
-
-/// The older flow's opening (Traditional Chinese only); in a `region` its
-/// prompts are not written for, without Taiwan's own wording
-/// ([crate::prompts::away_wording]).
-fn greets_kick_client_content_for(owner_status: &str, region: Option<crate::country_profile::Region>) -> String {
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let text = greets_kick_user_text_for(greets_kick_style_index(seed), owner_status);
-    json!({
-        "clientContent": {
-            "turns": [{
-                "role": "user",
-                "parts": [{
-                    "text": crate::prompts::away_wording(&text, crate::locale::Lang::ZhTw, region)
-                }]
-            }],
-            "turnComplete": true
-        }
-    })
-    .to_string()
 }
 
 pub fn default_system_prompt() -> std::borrow::Cow<'static, str> {
@@ -2429,8 +2357,15 @@ pub fn expects_carrier_intl_prompt(
 /// international-call warning?
 pub type IntlPromptCheck = Box<dyn Fn() -> bool + Send + Sync>;
 
+mod kick;
 mod model;
 pub(crate) mod tools;
+use kick::{callback_kick_client_content, send_kick, status_retry_kick_client_content};
+#[cfg(test)]
+use kick::{
+    greets_kick_client_content, greets_kick_client_content_for, greets_kick_style_index, greets_kick_user_text,
+    greets_kick_user_text_for, opening_from_abroad, persona_kick_client_content, persona_kick_text, GREET_KICK_STYLES,
+};
 pub use model::{
     live_family, live_model_effective, live_thinking_level, model_gone, per_call_fallback_kind, per_call_fallback_model, LiveFamily,
     LIVE4_MODEL,
@@ -2578,70 +2513,6 @@ fn without_other_script(text: &str) -> Option<String> {
         return None;
     }
     Some(if lead { format!(" {kept}") } else { kept })
-}
-
-/// The opening instruction; `opening` = the call's opening language when it is
-/// not the setting's ([`call_lang_plan`]). `from_abroad`: the number is from
-/// another country than the SIM that took the call — only then does the
-/// instruction say so (a US number on a US SIM set to English is a local call).
-fn persona_kick_client_content(opening: Option<crate::locale::Lang>, from_abroad: bool) -> String {
-    persona_kick_with_local(opening, None, from_abroad, None, crate::locale::active().lang)
-}
-
-/// [persona_kick_client_content], or the local way of answering when the call has
-/// no opening language ([`CallLangPlan::local_hello`]). With no opening language
-/// the opening is in `prompt_lang`, the language of the call's prompt (a SIM's
-/// own, [`CallLangPlan::prompt_lang`]); answering as the owner, the way people
-/// of the call's `region` answer when the pack says how ([crate::prompts::kick_open_region]).
-fn persona_kick_with_local(
-    opening: Option<crate::locale::Lang>,
-    local: Option<&crate::prompts::LocalHello>,
-    from_abroad: bool,
-    region: Option<crate::country_profile::Region>,
-    prompt_lang: crate::locale::Lang,
-) -> String {
-    let active = crate::locale::active();
-    crate::prompts::client_turn(&persona_kick_text(active.lang, active.assistant, opening, local, from_abroad, region, prompt_lang))
-}
-
-/// [persona_kick_with_local]'s instruction for the setting's language `lang`
-/// and answer style.
-fn persona_kick_text(
-    lang: crate::locale::Lang,
-    assistant: bool,
-    opening: Option<crate::locale::Lang>,
-    local: Option<&crate::prompts::LocalHello>,
-    from_abroad: bool,
-    region: Option<crate::country_profile::Region>,
-    prompt_lang: crate::locale::Lang,
-) -> String {
-    let local_way = || region.filter(|_| !assistant).and_then(|r| crate::prompts::kick_open_region(prompt_lang, r));
-    match (opening, local) {
-        (None, Some(h)) => crate::prompts::kick_open_local(lang, assistant, h, from_abroad),
-        (None, None) => local_way().unwrap_or_else(|| crate::prompts::kick_open_call(prompt_lang, assistant, None, from_abroad)),
-        _ => crate::prompts::kick_open_call(lang, assistant, opening, from_abroad),
-    }
-}
-
-/// Whether the opening line calls the number foreign: only with an opening in
-/// another language than the setting's, and only for a number of another
-/// country than the SIM's ([`CallLangPlan::sim_local`]). SIM or number unknown:
-/// `carrier_warning` (the carrier's international-call warning is due).
-fn opening_from_abroad(
-    opening: Option<crate::locale::Lang>,
-    sim_local: Option<bool>,
-    carrier_warning: impl FnOnce() -> bool,
-) -> bool {
-    opening.is_some() && sim_local.map_or_else(carrier_warning, |local| !local)
-}
-
-/// The AI's own call-back (an appointment's answer): nothing is asked for while
-/// it rings (Gemini hears silence). Sent once the callee has picked up and
-/// spoken ([`CallbackFloor::pickup`]), and again if the model stays quiet.
-fn callback_kick_client_content() -> String {
-    crate::prompts::client_turn(
-        &EN_LIVE_CALLBACK_KICK_CLIENT_CONTENT.get(),
-    )
 }
 
 /// Told to the model when a reply of its was dropped unheard
@@ -7644,28 +7515,20 @@ pub async fn run_session(
     // An AI call-back (`callback`): the phone dialed, so the line rings first
     // and nobody is there to greet; the model speaks once the callee has
     // spoken, and no opening is asked for.
-    let greets_kick_text = if errand.is_some() {
-        crate::errands::kick_client_content()
-    } else if callback {
-        callback_kick_client_content()
-    } else if persona {
-        // Said to be from abroad only when the number is of another country than
-        // the SIM's (CallLangPlan::sim_local); a SIM's own language is no foreign
-        // call. SIM unknown: when the carrier's international-call warning is due
-        // (expects_carrier_intl_prompt).
-        let from_abroad = opening_from_abroad(opening_lang, lang_plan.sim_local, || intl_caller());
-        if lang_plan.cantonese {
-            // Opens in Cantonese, as a local way of answering does.
-            let yue = crate::prompts::cantonese_hello();
-            persona_kick_with_local(None, Some(&yue), from_abroad || lang_plan.sim_local == Some(false), None, prompt_lang)
-        } else {
-            let local = lang_plan.local_hello.as_ref().filter(|_| opening_lang.is_none());
-            let from_abroad = from_abroad || (local.is_some() && lang_plan.sim_local == Some(false));
-            persona_kick_with_local(opening_lang, local, from_abroad, scope_region, prompt_lang)
-        }
-    } else {
-        greets_kick_client_content_for(&owner_status, legacy_region)
-    };
+    let greets_kick_text = kick::choose_greets_kick(
+        errand.is_some(),
+        callback,
+        persona,
+        opening_lang,
+        lang_plan.sim_local,
+        lang_plan.cantonese,
+        lang_plan.local_hello.as_ref(),
+        || intl_caller(),
+        prompt_lang,
+        scope_region,
+        &owner_status,
+        legacy_region,
+    );
     info!(
         "Gemini Live greets kick ready serial={serial} persona={persona} owner_status_chars={} opening_lang={}",
         owner_status.chars().count(),
@@ -7716,7 +7579,7 @@ pub async fn run_session(
         let mut warm_turn_mark = warm_transcript_mark;
         let mut warm_turn_prebuf = 0usize;
         if !greets_kicked && setup_ready.load(Ordering::Relaxed) {
-            if send_text_before_deadline(
+            if send_kick(
                 &mut sink,
                 greets_kick_text.clone(),
                 tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
@@ -7752,7 +7615,7 @@ pub async fn run_session(
                                 );
                             }
                             if !greets_kicked {
-                                if send_text_before_deadline(
+                                if send_kick(
                                     &mut sink,
                                     greets_kick_text.clone(),
                                     tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
@@ -7827,7 +7690,7 @@ pub async fn run_session(
                                 let dropped = truncate_transcript(&transcript_out, warm_transcript_mark);
                                 if warm_rekicks < WARM_TEXT_ONLY_REKICKS {
                                     warm_rekicks += 1;
-                                    match send_text_before_deadline(
+                                    match send_kick(
                                         &mut sink,
                                         greets_kick_text.clone(),
                                         tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
@@ -7866,7 +7729,7 @@ pub async fn run_session(
                 Ok(None) => bail!("gemini ws closed (none) during warmhold"),
                 Err(_) => {
                     if !greets_kicked && setup_ready.load(Ordering::Relaxed) {
-                        if send_text_before_deadline(
+                        if send_kick(
                             &mut sink,
                             greets_kick_text.clone(),
                             tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
@@ -7938,7 +7801,7 @@ pub async fn run_session(
 
     // Cold path (or warm without kick yet): force first greets after audio is open.
     if !greets_kicked {
-        send_text_before_deadline(
+        send_kick(
             &mut sink,
             greets_kick_text.clone(),
             first_delivery_deadline,
@@ -9231,7 +9094,7 @@ pub async fn run_session(
         match fd_action {
             FirstDeliveryAction::Wait => {}
             FirstDeliveryAction::RetryKick => {
-                send_text_before_deadline(
+                send_kick(
                     &mut sink,
                     greets_kick_text.clone(),
                     first_delivery_deadline,
@@ -11927,7 +11790,7 @@ pub async fn run_session(
                                         );
                                     }
                                     out_tx_window.clear();
-                                    send_text_before_deadline(
+                                    send_kick(
                                         &mut sink,
                                         greets_kick_text.clone(),
                                         first_delivery_deadline,
