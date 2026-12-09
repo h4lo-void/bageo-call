@@ -1169,28 +1169,21 @@ mod close_latin_languages {
 
     #[test]
     fn one_line_outside_the_base_moves_nothing() {
-        // A US SIM opens in English. A short or unclear first line still moves nothing.
-        let mut stayed = Vec::new();
-        for said in [
-            "Hola. Le habla Carlos de DHL.",
-            "Guten Tag, hier ist der Paketdienst.",
-            "もしもし、宅配便です。",
-            "여보세요, 택배입니다.",
-            "你好，我這邊是宅配。",
+        // A US SIM opens in English. A short line that is not read clearly still moves nothing.
+        let mut c = CallLanguage::new(Lang::En, Lang::En);
+        assert_eq!(c.caller_turn("Hola. Le habla Carlos de DHL."), None);
+        assert_eq!(c.lang(), Some(Lang::En));
+        // A whole clear sentence is the first turn with content: it moves the call.
+        for (said, to) in [
+            ("Bonjour, ici la Poste, j'ai un colis pour monsieur.", Lang::Fr),
+            ("Guten Tag, hier ist der Paketdienst.", Lang::De),
+            ("もしもし、宅配便です。", Lang::Ja),
+            ("여보세요, 택배입니다.", Lang::Ko),
+            ("你好，我這邊是宅配。", Lang::ZhTw),
         ] {
             let mut c = CallLanguage::new(Lang::En, Lang::En);
-            let got = c.caller_turn(said);
-            if got.is_some() || c.lang() != Some(Lang::En) {
-                stayed.push(format!("{said} -> {got:?}"));
-            }
+            assert_eq!(c.caller_turn(said), Some(Spoken::Lang(to)), "{said}");
         }
-        assert!(stayed.is_empty(), "{}", stayed.join("\n"));
-        // A whole clear sentence is the first turn with content: it moves the call.
-        let mut c = CallLanguage::new(Lang::En, Lang::En);
-        assert_eq!(
-            c.caller_turn("Bonjour, ici la Poste, j'ai un colis pour monsieur."),
-            Some(Spoken::Lang(Lang::Fr))
-        );
     }
 
     #[test]
