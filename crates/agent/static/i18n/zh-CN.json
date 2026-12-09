@@ -943,6 +943,7 @@
     "er_who_callee": "对方",
     "er_who_owner": "你",
     "er_q_title": "AI 在问你",
+    "er_q_raw": "未翻译（店家原话）",
     "er_q_left": "还有 {n} 秒",
     "er_q_over": "时间到了，AI 会自己决定",
     "er_q_ph": "或自己输入一句回答",

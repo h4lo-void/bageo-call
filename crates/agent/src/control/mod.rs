@@ -1636,8 +1636,10 @@ impl Controller {
         let w = words(locale::notify_lang());
         // A translated question comes again, with the words the AI asked in under it.
         let asked = if q.original.trim().is_empty() { String::new() } else { format!("\n{}", q.original.trim()) };
+        // Its own line, in the owner's language, so a right-to-left question does not swallow the mark.
+        let mark = if q.untranslated { format!("{}\n", w.untranslated) } else { String::new() };
         let text = format!(
-            "{}{asked}\n\n{}",
+            "{mark}{}{asked}\n\n{}",
             words::fmt(w.question, &[&q.who, &q.text]),
             words::fmt(w.question_how, &[&q.wait.as_secs().to_string()])
         );
@@ -1817,6 +1819,7 @@ mod p1_11_tests {
                 text: "要坐窗邊嗎？".into(),
                 options: vec![],
                 original: String::new(),
+                untranslated: false,
                 wait: Duration::from_secs(5),
             }));
 
@@ -1859,6 +1862,7 @@ mod p1_11_tests {
                 text: "需要兒童椅嗎？".into(),
                 options: vec![],
                 original: String::new(),
+                untranslated: false,
                 wait: Duration::from_secs(5),
             }));
 

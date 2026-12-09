@@ -943,6 +943,7 @@
     "er_who_callee": "Interlocuteur",
     "er_who_owner": "Vous",
     "er_q_title": "L'IA vous demande",
+    "er_q_raw": "Non traduit (mots du commerce)",
     "er_q_left": "Encore {n} s",
     "er_q_over": "Temps écoulé, l'IA décide",
     "er_q_ph": "Ou tapez votre propre réponse",

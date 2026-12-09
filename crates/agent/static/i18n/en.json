@@ -943,6 +943,7 @@
     "er_who_callee": "Them",
     "er_who_owner": "You",
     "er_q_title": "The AI is asking you",
+    "er_q_raw": "Not translated (their words)",
     "er_q_left": "{n} s left",
     "er_q_over": "Time's up, the AI will decide",
     "er_q_ph": "Or type your own answer",

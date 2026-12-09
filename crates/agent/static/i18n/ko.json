@@ -943,6 +943,7 @@
     "er_who_callee": "상대",
     "er_who_owner": "나",
     "er_q_title": "AI의 질문",
+    "er_q_raw": "번역 안 됨 (가게 원문)",
     "er_q_left": "{n}초 남음",
     "er_q_over": "시간이 지나 AI가 결정합니다",
     "er_q_ph": "또는 직접 답을 입력",

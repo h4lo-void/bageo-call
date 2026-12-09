@@ -943,6 +943,7 @@
     "er_who_callee": "Gegenüber",
     "er_who_owner": "Du",
     "er_q_title": "Die KI fragt dich",
+    "er_q_raw": "Nicht übersetzt (Wortlaut des Ladens)",
     "er_q_left": "Noch {n} s",
     "er_q_over": "Zeit abgelaufen, die KI entscheidet",
     "er_q_ph": "Oder eigene Antwort eingeben",

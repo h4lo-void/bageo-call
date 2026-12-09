@@ -612,6 +612,7 @@ dialog .terms li+li{margin-top:8px}
 .er-q-h{display:flex;gap:6px;align-items:center;color:var(--warn);font-weight:600;font-size:.9rem}
 .er-q-left{color:var(--warn);font-weight:500;font-size:.85rem;font-variant-numeric:tabular-nums;white-space:nowrap}
 .er-q>b{display:block;margin-top:6px;font-size:1rem;white-space:pre-wrap}
+.er-q .er-q-raw{display:flex;margin-top:8px;white-space:normal;max-width:100%;unicode-bidi:isolate}
 .er-q .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .er-say{display:flex;gap:8px;margin-top:10px;align-items:stretch}
 .er-say input{flex:1 1 auto;min-width:0}
@@ -9635,8 +9636,8 @@ function erRenderQ(id, st) {
   const q = st.question;
   const box = st.els.q;
   if (!q || !q.id || q.id === st.answered) { box.hidden = true; clear(box); st.qShown = ""; st.els.qLeft = null; return; }
-  // The same question comes again once translated: shown anew, what the owner typed kept.
-  const shown = q.id + "\n" + String(q.text || "") + "\n" + (Array.isArray(q.options) ? q.options.join("\n") : "");
+  // The same question comes again once translated, or once marked untranslated: shown anew, what the owner typed kept.
+  const shown = q.id + "\n" + (q.untranslated ? "1" : "0") + "\n" + String(q.text || "") + "\n" + (Array.isArray(q.options) ? q.options.join("\n") : "");
   if (st.qShown === shown) { erTickQ(st); return; }
   const same = st.qShown.split("\n")[0] === q.id;
   const old = box.querySelector(".er-say input");
@@ -9649,9 +9650,10 @@ function erRenderQ(id, st) {
   const send = h("button", { type: "submit", class: "btn sm primary", text: t("er_send") });
   const opts = (Array.isArray(q.options) ? q.options : []).filter((o) => String(o || "").trim());
   const asked = String(q.original || "").trim();
-  box.append(
-    h("div", { class: "row" }, h("span", { class: "grow er-q-h", text: t("er_q_title") }), left),
-    h("b", { text: String(q.text || ""), dir: "auto" }));
+  box.append(h("div", { class: "row" }, h("span", { class: "grow er-q-h", text: t("er_q_title") }), left));
+  // Its own line, in the page's direction, so a right-to-left question does not swallow the mark.
+  if (q.untranslated) box.append(h("div", { class: "tag warn er-q-raw", text: t("er_q_raw") }));
+  box.append(h("b", { text: String(q.text || ""), dir: "auto" }));
   // The words the AI asked in, in the language of the call.
   if (asked && asked !== String(q.text || "").trim()) box.append(h("div", { class: "muted small", text: asked, dir: "auto" }));
   if (opts.length) box.append(h("div", { class: "btns" }, opts.map((o) => h("button", { type: "button", class: "btn sm", text: String(o), dir: "auto", onclick: (ev) => erAnswer(id, q.id, String(o), ev.currentTarget) }))));

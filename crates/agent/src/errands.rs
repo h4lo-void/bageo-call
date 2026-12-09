@@ -287,6 +287,10 @@ pub struct Question {
     /// `options` are their translation.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub original_options: Vec<String>,
+    /// The translation for the owner failed, timed out, or there was no
+    /// translation service: `text` is what was said on the call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untranslated: bool,
     /// What the owner answered (None: no answer).
     pub answer: Option<String>,
     /// `owner` (answered on the web console), `timeout` (they watched but did
@@ -1814,6 +1818,8 @@ struct Pending {
     options: Vec<String>,
     /// The question as the AI asked it, when `text` is its translation.
     original: String,
+    /// The translation for the owner failed: `text` is what was said on the call.
+    untranslated: bool,
     asked_at: String,
     expires_at: String,
     answer: Option<oneshot::Sender<Reply>>,
@@ -2188,11 +2194,56 @@ impl ErrandStore {
                     text,
                     options,
                     original,
+                    untranslated: false,
                     wait: left,
                 })
             });
         info!(errand = id, question = qid, waiting, resent, "errand question translated for the owner");
         true
+    }
+
+    /// Question `qid` stayed as the AI asked it: the translation failed, timed
+    /// out, or there was no service. The pending card and the record say so,
+    /// and the chats hear it once more — unless they were already told (no
+    /// service is known before the first push).
+    fn left_untranslated(self: &Arc<Self>, id: &str, qid: &str, who: &str, question: &str, options: &[String], left: Duration) {
+        let tell = {
+            let mut all = self.live();
+            match all.get_mut(id).and_then(|l| l.pending.as_mut()).filter(|p| p.id == qid) {
+                Some(p) => {
+                    let fresh = !p.untranslated;
+                    p.untranslated = true;
+                    fresh && p.answer.is_some()
+                }
+                None => false,
+            }
+        };
+        let mut changed = false;
+        self.update(id, |e| {
+            if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == qid) {
+                if !q.untranslated {
+                    q.untranslated = true;
+                    changed = true;
+                }
+            }
+        });
+        if changed {
+            self.persist_later();
+        }
+        if tell && !left.is_zero() {
+            if let Some(h) = self.question_hook() {
+                h(&OwnerQuestion {
+                    errand_id: id.to_string(),
+                    question_id: qid.to_string(),
+                    who: who.to_string(),
+                    text: question.to_string(),
+                    options: options.to_vec(),
+                    original: String::new(),
+                    untranslated: true,
+                    wait: left,
+                });
+            }
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<Errand> {
@@ -2473,7 +2524,7 @@ impl ErrandStore {
         l.tick();
         let lines: Vec<&LiveLine> = l.lines.iter().filter(|x| x.seq > after).collect();
         let question = l.pending.as_ref().map(|p| {
-            json!({"id": p.id, "text": p.text, "options": p.options, "original": p.original, "asked_at": p.asked_at, "expires_at": p.expires_at})
+            json!({"id": p.id, "text": p.text, "options": p.options, "original": p.original, "untranslated": p.untranslated, "asked_at": p.asked_at, "expires_at": p.expires_at})
         });
         Some(json!({"status": e.status, "lines": lines, "question": question, "watching": l.watching()}))
     }
@@ -2581,6 +2632,9 @@ pub struct OwnerQuestion {
     /// Empty when the question goes out as the AI asked it; else `text` and
     /// `options` are its translation, sent again, and this is the question as asked.
     pub original: String,
+    /// The translation failed, timed out, or there was no translation service:
+    /// `text` is what was said on the call.
+    pub untranslated: bool,
     /// How long the AI waits for the answer.
     pub wait: Duration,
 }
@@ -2782,6 +2836,8 @@ impl CallHooks {
         // and its translation for the owner follows ([`ErrandStore::translated`]).
         let owner_lang = locale::notify_lang();
         let translate = crate::summary::needs_translation(&question, owner_lang);
+        // Known before the question goes out: no service means the owner reads it as asked.
+        let no_translator = translate && self.store.translator().is_none();
         let (question, options) = if translate {
             (question, options)
         } else {
@@ -2811,6 +2867,7 @@ impl CallHooks {
                     text: question.clone(),
                     options: options.clone(),
                     original: String::new(),
+                    untranslated: no_translator,
                     wait,
                 })
             });
@@ -2822,6 +2879,7 @@ impl CallHooks {
                     text: question.clone(),
                     options: options.clone(),
                     original: String::new(),
+                    untranslated: no_translator,
                     asked_at: asked_at.clone(),
                     expires_at: expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
                     answer: Some(tx),
@@ -2840,6 +2898,7 @@ impl CallHooks {
                 answer: None,
                 answered_by: None,
                 asked_at: asked_at.clone(),
+                untranslated: no_translator,
                 ..Default::default()
             })
         });
@@ -2852,9 +2911,12 @@ impl CallHooks {
 
     /// The question `qid` (with its choices) translated into `owner` on a task
     /// of its own: the call never waits for it. None within [`TRANSLATE_WAIT`],
-    /// or no service: the owner reads it as asked.
+    /// the translation fails, or no service: the owner reads it as asked, and
+    /// the pending card and the chats are marked untranslated.
     fn translate_later(&self, qid: &str, who: &str, question: &str, options: &[String], owner: Lang, wait: Duration) {
         let Some(translate) = self.store.translator() else {
+            info!(errand = self.errand_id.as_str(), question = qid, "errand question left as asked: no translation service");
+            self.store.left_untranslated(&self.errand_id, qid, who, question, options, wait);
             return;
         };
         let store = self.store.clone();
@@ -2868,8 +2930,14 @@ impl CallHooks {
                         info!(errand = id.as_str(), question = qid.as_str(), "errand question left as asked: no translation of it came back");
                     }
                 }
-                Ok(None) => info!(errand = id.as_str(), question = qid.as_str(), "errand question left as asked: the translation failed"),
-                Err(_) => info!(errand = id.as_str(), question = qid.as_str(), "errand question left as asked: the translation took too long"),
+                Ok(None) => {
+                    info!(errand = id.as_str(), question = qid.as_str(), "errand question left as asked: the translation failed");
+                    store.left_untranslated(&id, &qid, &who, &asked[0], &asked[1..], wait.saturating_sub(started.elapsed()));
+                }
+                Err(_) => {
+                    info!(errand = id.as_str(), question = qid.as_str(), "errand question left as asked: the translation took too long");
+                    store.left_untranslated(&id, &qid, &who, &asked[0], &asked[1..], wait.saturating_sub(started.elapsed()));
+                }
             }
         });
     }
@@ -8631,6 +8699,117 @@ mod tests {
         assert_eq!(asked.lock().unwrap().len(), before);
         let saved = rig.store.get("e-tr-same").unwrap().questions[0].clone();
         assert_eq!((saved.text.as_str(), saved.original.as_str()), (tq, ""));
+    }
+
+    /// The owner is reading what was said on the call, and is told so, when the
+    /// translation fails, times out, or there is no translation service. The
+    /// words are kept whole: Japanese, Arabic (right to left), Cyrillic, Hangul,
+    /// Latin, Thai (no spaces), and an emoji.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn untranslated_question_is_marked() {
+        let owner = locale::notify_lang();
+        let samples = [
+            ("ja", "個室は追加料金がかかりますが、よろしいですか？"),
+            ("ar", "هل تريدون غرفة خاصة؟ هناك رسوم إضافية على ذلك."),
+            ("ru", "Отдельная комната стоит дополнительно, вас это устроит?"),
+            ("ko", "개인실은 추가 요금이 있는데, 괜찮으시겠어요?"),
+            ("es", "La sala privada tiene un cargo extra, ¿le parece bien?"),
+            ("th", "ห้องส่วนตัวมีค่าใช้จ่ายเพิ่มเติม ต้องการห้องนี้ไหมครับ"),
+            ("emoji", "個室は追加料金がかかりますが、よろしいですか？🙂"),
+        ];
+        let samples: Vec<_> = samples.into_iter().filter(|(_, q)| crate::summary::needs_translation(q, owner)).collect();
+        assert!(samples.len() >= 5, "{owner:?} left {:?}", samples.iter().map(|(n, _)| *n).collect::<Vec<_>>());
+
+        let failing: Translator = Arc::new(|_: Vec<String>, _: Lang| -> Translation { Box::pin(async { None }) });
+        let rig = Rig::new();
+        let pushed: Arc<Mutex<Vec<OwnerQuestion>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = pushed.clone();
+        rig.store.set_question_hook(Arc::new(move |q: &OwnerQuestion| {
+            log.lock().unwrap().push(q.clone());
+            true
+        }));
+        rig.store.set_translator(failing);
+        for (name, q) in &samples {
+            pushed.lock().unwrap().clear();
+            let id = format!("e-raw-fail-{name}");
+            let hooks = rig.on_call(&id);
+            hooks.ask_send(&json!({"question": q}), Duration::from_secs(40)).unwrap();
+            let mut marked = false;
+            for _ in 0..200 {
+                let v = rig.store.live_view(&id, 0).unwrap()["question"].clone();
+                if v["untranslated"] == true {
+                    assert_eq!(v["text"].as_str(), Some(*q), "{name}");
+                    assert_eq!(v["original"].as_str(), Some(""), "{name}");
+                    marked = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(marked, "{name}: not marked after a failed translation");
+            let saved = rig.store.get(&id).unwrap().questions[0].clone();
+            assert!(saved.untranslated && saved.text == *q && saved.original.is_empty(), "{name}: {saved:?}");
+            let pushes = pushed.lock().unwrap().clone();
+            assert!(!pushes.is_empty() && !pushes[0].untranslated, "{name}: the first push is before the failure: {pushes:?}");
+            assert!(pushes.iter().any(|p| p.untranslated && p.text == *q && p.original.is_empty()), "{name}: {pushes:?}");
+        }
+
+        // Timeout: longer than TRANSLATE_WAIT. The words stay as asked.
+        let slow: Translator = Arc::new(|_: Vec<String>, _: Lang| -> Translation {
+            Box::pin(async {
+                tokio::time::sleep(TRANSLATE_WAIT + Duration::from_secs(30)).await;
+                Some(vec![Some("WRONG".into())])
+            })
+        });
+        rig.store.set_translator(slow);
+        pushed.lock().unwrap().clear();
+        let q = samples[0].1;
+        let hooks = rig.on_call("e-raw-slow");
+        let started = std::time::Instant::now();
+        hooks.ask_send(&json!({"question": q}), Duration::from_secs(40)).unwrap();
+        let mut marked = false;
+        for _ in 0..400 {
+            if rig.store.live_view("e-raw-slow", 0).unwrap()["question"]["untranslated"] == true {
+                marked = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(marked, "a timed-out translation was not marked");
+        let took = started.elapsed();
+        assert!(took >= TRANSLATE_WAIT && took < TRANSLATE_WAIT + Duration::from_secs(15), "{took:?}");
+        assert_eq!(rig.store.live_view("e-raw-slow", 0).unwrap()["question"]["text"].as_str(), Some(q));
+        assert!(pushed.lock().unwrap().iter().any(|p| p.untranslated && p.text == q));
+
+        // No translation service: known before the first push, so that push already carries the mark.
+        let rig = Rig::new();
+        let pushed: Arc<Mutex<Vec<OwnerQuestion>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = pushed.clone();
+        rig.store.set_question_hook(Arc::new(move |q: &OwnerQuestion| {
+            log.lock().unwrap().push(q.clone());
+            true
+        }));
+        for (name, q) in samples.iter().take(2) {
+            pushed.lock().unwrap().clear();
+            let id = format!("e-raw-none-{name}");
+            let hooks = rig.on_call(&id);
+            hooks.ask_send(&json!({"question": q}), Duration::from_secs(40)).unwrap();
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            let v = rig.store.live_view(&id, 0).unwrap()["question"].clone();
+            assert_eq!((v["untranslated"].as_bool(), v["text"].as_str()), (Some(true), Some(*q)), "{name}: {v}");
+            let pushes = pushed.lock().unwrap().clone();
+            assert_eq!(pushes.len(), 1, "{name}: a second push would repeat the mark: {pushes:?}");
+            assert!(pushes[0].untranslated && pushes[0].text == *q, "{name}");
+            assert!(rig.store.get(&id).unwrap().questions[0].untranslated, "{name}");
+        }
+
+        // Already in the owner's language: not a failure, not marked.
+        let (_, _, tq, _) = call_language_question(owner);
+        assert!(!crate::summary::needs_translation(tq, owner), "{owner:?}");
+        let hooks = rig.on_call("e-raw-same");
+        hooks.ask_send(&json!({"question": tq}), Duration::from_secs(5)).unwrap();
+        let v = rig.store.live_view("e-raw-same", 0).unwrap()["question"].clone();
+        assert_ne!(v["untranslated"], true);
+        assert!(!rig.store.get("e-raw-same").unwrap().questions[0].untranslated);
     }
 
     /// An errand already on a call whose script is `lang`.
