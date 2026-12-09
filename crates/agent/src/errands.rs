@@ -7813,6 +7813,13 @@ mod tests {
         assert!(store_chased("when;"));
         assert!(!store_chased("I'll wait. ゆっくりで構いません。حاضر، سأنتظر."));
         assert!(!store_chased(""));
+        // A chase goes through the same gate: a quiet turn, silence since the
+        // last note, or a used-up count still sends nothing.
+        let chased = store_chased("Which time?");
+        assert!(still_asking_after_turn(chased, true, false, 0));
+        assert!(!still_asking_after_turn(chased, true, true, 0));
+        assert!(!still_asking_after_turn(chased, false, false, 0));
+        assert!(!still_asking_after_turn(chased, true, false, STILL_ASKING_REMINDERS_MAX));
     }
 
     /// The phone's next call after one hung up at its start (wrong SIM, or
