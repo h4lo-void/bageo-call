@@ -165,10 +165,9 @@ use settings_store::{RuntimeSettings, SettingsStore};
 use tasks::{draft_from_voicemail, ReplyMethod, TaskIntent, TaskPatch, TaskStore};
 use tg_inbound::send_task_card;
 use vad::{EnergyVad, RemoteVoiceGate};
-pub(crate) use call_flow::urgent::{
-    finish_urgent_session_end, handle_urgent_call_failure_disposition, run_local_urgent_prompt, run_urgent_call,
-    send_urgent_call_alert, settle_owner_mark, UrgentCallCoord, UrgentCallOutcome, UrgentEndAction,
-    UrgentFailureDisposition, URGENT_END_MERGE_GRACE,
+use call_flow::urgent::{
+    finish_urgent_session_end, run_local_urgent_prompt, run_urgent_call, send_urgent_call_alert, UrgentCallCoord,
+    UrgentEndAction, URGENT_END_MERGE_GRACE,
 };
 
 type ActiveCallSlot = Arc<Mutex<Option<ActiveCall>>>;
@@ -15094,6 +15093,7 @@ mod phone_link_ws_tests {
 
 #[cfg(test)]
 mod access_and_whitelist_tests {
+    use super::call_flow::urgent::settle_owner_mark;
     use super::*;
 
     /// The USB tunnel connects as before; without `DEVICE_TOKEN` set nothing
@@ -15519,6 +15519,9 @@ mod access_and_whitelist_tests {
 
 #[cfg(test)]
 mod audit_a_tests {
+    use super::call_flow::urgent::{
+        handle_urgent_call_failure_disposition, UrgentCallOutcome, UrgentFailureDisposition,
+    };
     use super::*;
 
     fn unique_tmp(name: &str) -> std::path::PathBuf {
