@@ -237,7 +237,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | POST | `/calls/api/errands/{id}/schedule` | 改撥出時間。Body `{scheduled_at}`，可另帶 `serial`、`sub_id` 換手機與 SIM、`abroad_ok`。不是排定時間的代打回 `not_scheduled`。 |
 | POST | `/calls/api/errands/{id}/retry` | 再打一次。 |
 | GET | `/calls/api/errands/{id}/live` | 通話中的即時內容。`?after=` 帶上次拿到的最後一句的序號，只回之後的。回 `{status, lines, question, watching}`。 |
-| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`，最多 300 字。由 AI 用自己的話轉述。 |
+| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`，最多 300 字。先翻成這通電話的語言，再由 AI 用自己的話轉述。翻不出來就照你打的。 |
 
 `call_code` 常見值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手機忙，最多等 10 分鐘）、`number_busy`（同一個號碼前面還有一通，最多等 25 分鐘）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`。
 

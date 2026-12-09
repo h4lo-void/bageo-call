@@ -133,7 +133,7 @@ The card uses the default reply. To use another, decide on the web. After you ta
 
 **Add it to a calendar.** The links in the bot's reply, in the notice, and on the web open the calendar you picked: Google Calendar, Outlook.com, Microsoft 365, and Yahoo Calendar open a filled-in new-event form; Apple Calendar or `.ics` is an `.ics` file. The key on an `.ics` link can open only that file. It is not your console password. Bageo does not connect to any calendar account, and it does not write the event itself.
 
-**AI call-back.** The call-back that tells them the result uses the language of that call: it waits until they pick up and speak, says who is calling, says your answer once, then says goodbye. If it cannot be placed, you are notified too.
+**AI call-back.** The call-back that tells them the result uses the language they spoke on that call. If that is not clear, it keeps the language of the call. Cantonese still follows your setting. It waits until they pick up and speak, says who is calling, says your answer once, then says goodbye. If it cannot be placed, you are notified too.
 
 **A sales or scam call does not keep an appointment.** If the call is judged to be one of those only after it ends, the appointment is dropped, no card is sent, and the summary says "Judged a sales call, so the appointment booked during the call was canceled".
 

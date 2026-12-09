@@ -35,9 +35,9 @@ Calls use only languages the voice model officially supports.
 - **Swiss German.** A Swiss-German area opens in standard German. If the caller speaks Swiss German, the AI follows. The voice is tagged *Swiss German*.
 - Languages with no official support, such as Taiwanese and Hakka, are not used to open or to answer. If the caller speaks one, the AI answers in the main language of that place.
 
-*Languages for each SIM* is under *Settings → Advanced → Basics*. A call to that SIM starts in the main language. A number from abroad is judged by its country code, and uses a second language when the place matches one.
+*Languages for each SIM* is under *Settings → Advanced → Basics*. A call to that SIM starts in the main language. A number from abroad is judged by its country code, and uses a second language when the place matches one. If the phone does not say which SIM took the call, a `+` number from another country still opens in that country's language, or in that country's own way of answering. A local number, a hidden number, or one that starts with `00` stays on your language setting.
 
-*Reply in the caller's language* is on by default. It follows only once it is sure the caller has switched to another supported language (a full sentence). One "hello" does not switch.
+*Reply in the caller's language* is on by default. The first clear sentence in another language switches it. The reply already being spoken stays in the original language; the next one switches. After that, it takes two sentences in a row. One "hello" does not switch.
 
 The transcript keeps the original words. To see a translation, press *Translate* at the top right of the conversation. Each line then has a rendering in your notification language underneath. If you do not press it, nothing is translated.
 
@@ -57,10 +57,10 @@ How it talks while stalling is in [Writing prompts](PROMPTS.md#sales-and-scam-ca
 
 Open *Errands*. Fill in *Who to call* and *What to take care of*, choose *Call as*, and press *Start the call*.
 
-- **Live captions.** During the call you can see what both sides are saying. You can also type a line for the AI at any time.
-- **It asks you during the call.** If the other person brings up something you did not cover, a question appears, and it waits 40 seconds at most. You can tap an option or type. If you are not looking, or the time runs out with no answer, the AI does not pick an answer itself. It notes the options they offered, says it will check with you, and wraps up.
+- **Live captions.** During the call you can see what both sides are saying. You can also type a line for the AI at any time. What you type is translated into this call's language first. If that fails, it is said as you typed it.
+- **It asks you during the call.** If the other person brings up something you did not cover, a question appears, and it waits 40 seconds at most. You can tap an option or type. Words you type are translated into this call's language first. A choice you tap is not. If that fails, the words go out as you typed them. If you are not looking, or the time runs out with no answer, the AI does not pick an answer itself. It notes the options they offered, says it will check with you, and wraps up.
 - **Your decision needed.** When the result is *Your decision needed*, pick one or write your own, then have the AI call again.
-- **The right number.** A number with no `+` is treated as a number in your country. For a number abroad, start with `+`. A phone in normal-phone mode cannot be used for an errand.
+- **The right number.** A number with no `+` is read in the country of the SIM this errand dials from. If that SIM is not known, it is your country. For a number abroad, start with `+`. A phone in normal-phone mode cannot be used for an errand.
 - **It does not dial at random.** Emergency numbers, short codes and high-rate numbers are not dialed.
 - **A look before it dials.** If something is still missing, it asks first, 3 questions at most. You can *Call with these details*, or *Skip, ask during the call*.
 - **Redial until answered.** With this on, a call that did not get through (no answer, busy, voicemail) is redialed after 3 seconds, and stops once someone answers. *Keep redialing for* is 30 minutes by default. You can set 1 to 120.
