@@ -15137,7 +15137,6 @@ mod ai_fail_announce_tests {
     }
 
     #[test]
-    #[test]
     fn an_ai_failed_summary_is_recognized_in_the_languages_own_words() {
         for l in CORE {
             let w = locale::words(l);
