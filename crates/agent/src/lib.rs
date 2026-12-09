@@ -11654,12 +11654,8 @@ fn ai_talk_tg_summary_now(
                 body = stall_fallback_summary(&live_full, secs, scam.as_ref());
             }
         }
-        let ai_failed_line_held = locale::notify_words();
-        let ai_failed_line = ai_failed_line_held.s_ai_failed.as_str();
-        let ai_failed_prefix = ai_failed_line_held.s_ai_fail_prefix.as_str();
-        if ai_failed && !summary_already_says_ai_failed(&body, ai_failed_line, ai_failed_prefix) {
-            // The summary model usually writes it (prompt rule); make sure the owner sees it.
-            body.insert_str(0, &format!("{ai_failed_prefix}\n"));
+        if ai_failed {
+            ensure_summary_says_ai_failed(&mut body, locale::notify_lang());
         }
         if ai_failed && note_source != "ai_fail" {
             // The summary of what was said does not name the cause: add it.
@@ -12250,6 +12246,18 @@ fn caller_side_text(dialogue: &str, caller_track: &str) -> String {
         caller_track.trim().to_string()
     } else {
         lines.join("\n")
+    }
+}
+
+/// The summary the owner reads when the AI did not connect. `body` is the one
+/// the assembly already wrote (the stand-in, or a model summary). The
+/// notification language's prefix goes above it only when that body does not
+/// already say so, in that language's own words.
+fn ensure_summary_says_ai_failed(body: &mut String, lang: locale::Lang) {
+    let held = locale::words(lang);
+    if !summary_already_says_ai_failed(body, &held.s_ai_failed, &held.s_ai_fail_prefix) {
+        let prefix = held.s_ai_fail_prefix.as_str();
+        body.insert_str(0, &format!("{prefix}\n"));
     }
 }
 
@@ -15134,6 +15142,40 @@ mod ai_fail_announce_tests {
         keep_prewarm_cold_cfg("pixel-cold-c", cfg("gemini-3.8-live"));
         forget_call_live_model("pixel-cold-c");
         assert!(take_prewarm_cold_cfg("pixel-cold-c").is_none());
+    }
+
+    /// The summary assembly, not only the helper: the stand-in it writes when
+    /// the AI never spoke is recognized in each of the nine notification
+    /// languages, so the prefix is not added again. A model summary that wrote
+    /// only the first clause is recognized too. English and Japanese do not
+    /// contain the old hardcoded Chinese substring.
+    #[test]
+    fn an_assembled_ai_failed_summary_is_recognized_in_every_notification_language() {
+        for l in CORE {
+            let w = locale::words(l);
+            let failed = w.s_ai_failed.as_str();
+            let prefix = w.s_ai_fail_prefix.as_str();
+            let stand_in = ai_fail_summary_body(l, 12.0, false, None);
+            let mut assembled = stand_in.clone();
+            ensure_summary_says_ai_failed(&mut assembled, l);
+            assert_eq!(assembled, stand_in, "{l:?}: the stand-in already says the AI did not connect");
+            assert!(summary_already_says_ai_failed(&assembled, failed, prefix), "{l:?}");
+            if l == Lang::En || l == Lang::Ja {
+                assert!(!stand_in.contains("AI 沒接上"), "{l:?}: {stand_in}");
+                assert!(!failed.contains("AI 沒接上"), "{l:?}");
+            }
+            let mark = failed.split([',', '，', ';', '；']).next().unwrap_or(failed).trim();
+            assert!(!mark.is_empty(), "{l:?}");
+            let mut clause = format!("Reply: {mark}");
+            ensure_summary_says_ai_failed(&mut clause, l);
+            assert!(!clause.starts_with(prefix), "{l:?}: the first clause was not recognized\n{clause}");
+            let mut plain = "the caller asked about a parcel".to_string();
+            ensure_summary_says_ai_failed(&mut plain, l);
+            assert!(plain.starts_with(&format!("{prefix}\n")), "{l:?}: {plain}");
+            if !l.is_zh() {
+                assert!(!plain.contains("AI 沒接上"), "{l:?}: {plain}");
+            }
+        }
     }
 
     #[test]

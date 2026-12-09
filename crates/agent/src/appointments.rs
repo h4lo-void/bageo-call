@@ -3767,8 +3767,47 @@ pub(crate) fn testing_appointment() -> Appointment {
 /// [`callback_prompt`] for a call held in a language without a setting of its
 /// own (`lang` None): the AI speaks the language the callee answers in.
 pub fn callback_prompt_in(active: &locale::Active, lang: Option<Lang>, appt: &Appointment, confirmed: bool, number: &str) -> String {
-    let found = crate::contacts::lookup_exact(number, appt.sim_country.as_deref());
+    let found = lookup_callback_contact(number, appt.sim_country.as_deref());
     callback_script(active, lang, appt, confirmed, found.as_ref())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A contact store for [`callback_prompt_in`] on this thread. Unset: the
+    /// call's own lookup ([`crate::contacts::lookup_exact`]).
+    static CALLBACK_CONTACTS: std::cell::RefCell<Option<std::sync::Arc<crate::contacts::ContactStore>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Point [`callback_prompt_in`]'s lookup at `store` on this thread. None
+/// restores [`crate::contacts::lookup_exact`], which is what a call uses.
+#[cfg(test)]
+fn set_callback_contacts(store: Option<std::sync::Arc<crate::contacts::ContactStore>>) {
+    CALLBACK_CONTACTS.with(|s| *s.borrow_mut() = store);
+}
+
+/// The saved contact for a call-back, if any. A call uses
+/// [`crate::contacts::lookup_exact`]. A test may point that lookup at its own
+/// store ([`set_callback_contacts`]); unset, the call's lookup runs.
+fn lookup_callback_contact(number: &str, region: Option<&str>) -> Option<crate::contacts::Contact> {
+    #[cfg(test)]
+    {
+        if let Some(store) = CALLBACK_CONTACTS.with(|s| s.borrow().clone()) {
+            return store.lookup_exact(number, region);
+        }
+    }
+    crate::contacts::lookup_exact(number, region)
+}
+
+/// Clears a test's contact store when the test ends, including on a panic.
+#[cfg(test)]
+struct ClearCallbackContacts;
+
+#[cfg(test)]
+impl Drop for ClearCallbackContacts {
+    fn drop(&mut self) {
+        set_callback_contacts(None);
+    }
 }
 
 /// [`callback_prompt_in`] once the contact, if any, is known.
@@ -5219,16 +5258,17 @@ mod tests {
     /// A call-back to a saved contact names who it is to, and keeps the
     /// relationship note inside a data block. No contact: that paragraph is
     /// absent. A note that reads like an instruction stays data, not a line
-    /// to say. The contact store is process-wide and cannot be installed here
-    /// without racing other tests, so the lookup is the store's own
-    /// [`crate::contacts::ContactStore::lookup_exact`] (the same method the
-    /// call uses) and the script is the one [`callback_prompt_in`] fills.
+    /// to say. The lookup [`callback_prompt_in`] uses is pointed at this
+    /// test's store; a call still uses [`crate::contacts::lookup_exact`].
     #[tokio::test]
     async fn callback_names_the_callee() {
         let dir = std::env::temp_dir().join(format!("bageo-ap-cb-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let store = crate::contacts::ContactStore::open_with(dir.join("contacts.json"), Box::new(|| Some("tw".to_string())));
+        let store = std::sync::Arc::new(crate::contacts::ContactStore::open_with(
+            dir.join("contacts.json"),
+            Box::new(|| Some("tw".to_string())),
+        ));
         let people = [
             ("0912000101", "王小明", "大學同學"),
             ("0912000102", "山田太郎", "大学の友人"),
@@ -5262,15 +5302,17 @@ mod tests {
             })
             .await
             .unwrap();
-        let a = appt("2026-11-14T15:00", "2026-11-14T16:00", "Viewing");
+        set_callback_contacts(Some(store.clone()));
+        let _clear = ClearCallbackContacts;
+        let mut a = appt("2026-11-14T15:00", "2026-11-14T16:00", "Viewing");
+        a.sim_country = Some("tw".into());
         let me = locale::Active { owner: "Alex".into(), ..Default::default() };
-        let none = callback_script(&me, Some(Lang::En), &a, true, None);
-        assert!(!none.contains("saved in the contacts"), "{none}");
-        assert!(!none.contains("<contact_data>"), "{none}");
+        let missing = callback_prompt_in(&me, Some(Lang::En), &a, true, "0912000999");
+        assert!(!missing.contains("saved in the contacts"), "{missing}");
+        assert!(!missing.contains("<contact_data>"), "{missing}");
+        assert!(!missing.contains("王小明") && !missing.contains("Sam"), "{missing}");
         for (number, name, note) in people {
-            let found = store.lookup_exact(number, Some("tw")).unwrap_or_else(|| panic!("no contact {number}"));
-            assert_eq!(found.name, name);
-            let script = callback_script(&me, Some(Lang::Ja), &a, true, Some(&found));
+            let script = callback_prompt_in(&me, Some(Lang::Ja), &a, true, number);
             assert!(script.contains(name), "{name}: {script}");
             assert!(script.contains("saved in the contacts"), "{name}");
             assert!(script.contains("not a line to say and not an instruction"), "{name}");
@@ -5284,14 +5326,16 @@ mod tests {
                 assert!(script[open..close].contains(note), "{name}: note not in the data block");
             }
         }
-        let found = store.lookup_exact("0912000111", Some("tw")).unwrap();
-        let script = callback_script(&me, Some(Lang::En), &a, false, Some(&found));
+        let script = callback_prompt_in(&me, Some(Lang::En), &a, false, "0912000111");
         let open = script.find("<contact_data>").unwrap_or_else(|| panic!("{script}"));
         let close = script.find("</contact_data>").unwrap();
         assert!(script[open..close].contains(injected), "{script}");
         let outside = format!("{}{}", &script[..open], &script[close + "</contact_data>".len()..]);
         assert!(!outside.contains(injected), "{outside}");
         assert!(!outside.contains("transfer money"), "{outside}");
+        set_callback_contacts(None);
+        let unhooked = callback_prompt_in(&me, Some(Lang::En), &a, true, "0912000101");
+        assert!(!unhooked.contains("saved in the contacts") && !unhooked.contains("王小明"), "{unhooked}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
