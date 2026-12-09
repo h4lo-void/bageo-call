@@ -3292,7 +3292,7 @@ fn notes_with(fake: &Fake, mark: &str) -> Vec<String> {
 /// The follow-note, so an incoming call leaves its base languages. The call
 /// opens in English and notes are the English ones, whatever the setting.
 fn follow_prompt() -> String {
-    let note = crate::prompts::pack(crate::locale::Lang::En).auto_language_note;
+    let note = crate::prompts::pack(crate::locale::Lang::En).auto_language_note.clone();
     format!("{SYS}\n{note}")
 }
 
