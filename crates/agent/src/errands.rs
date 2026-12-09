@@ -9057,21 +9057,21 @@ mod tests {
     }
 
     /// Asking the owner takes no branch by Live model: `ask_owner` is declared
-    /// BLOCKING where the model takes it (4 and 3.8; the 3.8 thinking model and
-    /// others as before, without `behavior`), and every answer to it — `sent`
+    /// BLOCKING where the model takes it (4; other names as before, without
+    /// `behavior`), and every answer to it — `sent`
     /// at once, or the answer when it cannot reach the owner — carries no
     /// `scheduling`, which the thinking model does not take: the same shape as
     /// before `sent` came, only sooner. The owner's answer then comes as a note.
     #[test]
     fn asking_the_owner_goes_the_same_way_on_every_live_model() {
-        use crate::gemini_live::{live_family, LiveFamily, LIVE38_MODEL, LIVE38_THINKING_MODEL, LIVE4_MODEL};
-        for model in [LIVE4_MODEL, LIVE38_MODEL, LIVE38_THINKING_MODEL, "gemini-2.5-flash-native-audio-preview-09-2025"] {
+        use crate::gemini_live::{live_family, LiveFamily, LIVE4_MODEL};
+        for model in [LIVE4_MODEL, "other-thinking", "other-thinking", "gemini-2.5-flash-native-audio-preview-09-2025"] {
             let fam = live_family(model);
             let decl = tool_declarations(fam.explicit_blocking(), false);
             let behavior = decl[0]["functionDeclarations"][0].get("behavior").cloned();
             match fam {
-                LiveFamily::Live4 | LiveFamily::Live38 => assert_eq!(behavior, Some(json!("BLOCKING")), "{model}"),
-                LiveFamily::Live38Thinking | LiveFamily::Other => assert_eq!(behavior, None, "{model}"),
+                LiveFamily::Live4 => assert_eq!(behavior, Some(json!("BLOCKING")), "{model}"),
+                LiveFamily::Other => assert_eq!(behavior, None, "{model}"),
             }
             for response in [ask_sent_response(), json!({"answer": null, "owner_available": false, "instruction": "x"})] {
                 let msg = ask_response("call-1", response.clone(), true);

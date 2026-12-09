@@ -15024,9 +15024,8 @@ mod ai_fail_announce_tests {
     #[test]
     fn a_failed_ring_prewarm_moves_only_that_call_to_another_model() {
         let gone = "gemini model unavailable: gemini ws closed before setup: Some(CloseFrame { code: Policy, reason: \"models/gemini-3.8-live is not found for API version v1beta, or is not supported for bidiGenerateContent.\" })";
-        // 4 fails while ringing: the pickup session goes on 3.8 while it is
-        // offered, else on 4 again.
-        let again = if gemini_live::LIVE38_FALLBACK_ON { "gemini-3.8-live" } else { "gemini-4-live" };
+        // 4 fails while ringing: the pickup session goes on 4 again.
+        let again = "gemini-4-live";
         forget_call_live_model("pixel-fallback-a"); // incoming
         note_prewarm_fallback("pixel-fallback-a", "gemini-4-live", "gemini ws closed (none) before setup");
         assert_eq!(call_live_model("pixel-fallback-a", "models/gemini-4-live"), again);
@@ -15034,9 +15033,9 @@ mod ai_fail_announce_tests {
         assert_eq!(call_live_model("pixel-fallback-b", "gemini-4-live"), "gemini-4-live");
         forget_call_live_model("pixel-fallback-a");
         assert_eq!(call_live_model("pixel-fallback-a", "gemini-4-live"), "gemini-4-live");
-        // 3.8 gone: 4. Any other 3.8 failure: no change.
+        // A retired 3.8 name is not a known model: no change, gone or not.
         note_prewarm_fallback("pixel-fallback-c", "gemini-3.8-live", gone);
-        assert_eq!(call_live_model("pixel-fallback-c", "gemini-3.8-live"), "gemini-4-live");
+        assert_eq!(call_live_model("pixel-fallback-c", "gemini-3.8-live"), "gemini-3.8-live");
         note_prewarm_fallback("pixel-fallback-d", "gemini-3.8-live", "429 Too Many Requests");
         assert_eq!(call_live_model("pixel-fallback-d", "gemini-3.8-live"), "gemini-3.8-live");
         // A model Bageo does not know by name: untouched.
@@ -15049,9 +15048,6 @@ mod ai_fail_announce_tests {
 
     #[test]
     fn without_the_38_fallback_a_failed_4_call_tries_4_once_more() {
-        if gemini_live::LIVE38_FALLBACK_ON {
-            return;
-        }
         let quota = "gemini setup error: {\"code\":429,\"message\":\"Resource has been exhausted (e.g. check quota).\",\"status\":\"RESOURCE_EXHAUSTED\"}";
         let gone = "gemini model unavailable: gemini ws closed before setup: Some(CloseFrame { code: Policy, reason: \"models/gemini-4-live is not found for API version v1beta, or is not supported for bidiGenerateContent.\" })";
         for why in [quota, gone, "gemini live ws connect timeout after 12s", "no_audio"] {
@@ -15073,9 +15069,8 @@ mod ai_fail_announce_tests {
     #[test]
     fn a_ring_prewarm_that_failed_before_pickup_is_not_tried_again() {
         let quota = "gemini setup error: {\"code\":429,\"message\":\"Resource has been exhausted (e.g. check quota).\",\"status\":\"RESOURCE_EXHAUSTED\"}";
-        // Failed while ringing: the kind goes with the call, pickup goes on 3.8
-        // while it is offered, else on 4.
-        let again = if gemini_live::LIVE38_FALLBACK_ON { "gemini-3.8-live" } else { "gemini-4-live" };
+        // Failed while ringing: the kind goes with the call, pickup goes on 4.
+        let again = "gemini-4-live";
         forget_ai_fail("pixel-ring-a");
         forget_call_live_model("pixel-ring-a");
         note_ended_ring_prewarm("pixel-ring-a", "gemini-4-live", &Err(anyhow::anyhow!(quota.to_string())));
