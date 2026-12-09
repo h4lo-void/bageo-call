@@ -1278,6 +1278,15 @@ pub struct Ctx<'a> {
     pub auto_language: bool,
 }
 
+/// The owner's stalling line that does not admit being an AI, when `prompt`
+/// already carries it (answering as the owner, `persona_stay_owner` on).
+/// None for the assistant, or when that setting is off: those lines say to
+/// admit it, and stay where they are.
+pub(crate) fn stall_keep_owner_line(prompt: &str) -> Option<Cow<'static, str>> {
+    let line = EN_AI_IDENTITY_STALL.get();
+    prompt.contains(line.as_ref()).then_some(line)
+}
+
 /// The owner's name in prompts; the language's stand-in when none is set.
 pub fn owner_label(lang: Lang, owner: &str) -> String {
     let o = prompt_name(owner);

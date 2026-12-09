@@ -225,32 +225,81 @@ fn slim_block(block: &str, script: &str) -> Option<String> {
 /// and its every-move / every-topic lists give way to the script of the call's
 /// kind; in every language but Chinese the whole block gives way to the short
 /// one ([EN_COMPACT_BLOCK]) and the script. Returns the prompt and the language
-/// its block is in (None: no known block in it, the prompt is unchanged).
+/// its block is in (None: no block of the nine, or an extension language whose
+/// own block is left as written).
 /// General: the Chinese block unchanged, the short one with general moves.
+/// An extension language does not take the short block. Its stall script stays
+/// as written. Only the owner who does not admit being an AI gains that one
+/// line, at the end.
 pub fn slim_stall_prompt(prompt: &str, typology: &str) -> (String, Option<Lang>) {
     let family = Family::of(typology);
+    let try_lang = |lang: Lang| -> Option<(String, Option<Lang>)> {
+        let own_held = crate::prompts::pack(lang);
+        let own = own_held.stall_block.as_str();
+        if own.trim().is_empty() {
+            return None;
+        }
+        // In another place than the one the language's prompts are written for,
+        // the block came with that place's words swapped ([crate::prompts::scope_to_region]).
+        let away = crate::prompts::away_text(own, lang);
+        let block = [own, away.as_str()].into_iter().find(|b| prompt.contains(*b))?;
+        if !lang.is_zh() {
+            let mut replacement = compact_block(lang, family);
+            // The short block has no line on being an AI. The owner's
+            // don't-admit line otherwise sits only in the trailing guard, in
+            // English, and a German or Spanish call answered the question.
+            // The line itself is unchanged; it is repeated next to these
+            // instructions. Stall delay, a change of tack and the goodbye
+            // stay as written. An extension language does not come through
+            // here: its own block is left as written.
+            if let Some(line) = crate::prompts::stall_keep_owner_line(prompt) {
+                replacement.push('\n');
+                replacement.push_str(line.as_ref());
+                replacement.push('\n');
+            }
+            return Some((prompt.replacen(block, &replacement, 1), Some(lang)));
+        }
+        let Some(script) = script(family, lang) else {
+            return Some((prompt.to_string(), Some(lang)));
+        };
+        Some(match slim_block(block, &script) {
+            Some(slim) => (prompt.replacen(block, &slim, 1), Some(lang)),
+            None => (format!("{prompt}\n{script}"), Some(lang)),
+        })
+    };
     for lang in crate::locale::ALL {
+        if let Some(done) = try_lang(lang) {
+            return done;
+        }
+    }
+    // An extension language fills the English block with its own phrases, so
+    // the nine-language walk does not see it. The short block is not applied:
+    // delay, a change of tack and the goodbye stay as written. The owner's
+    // don't-admit line, otherwise only in the trailing guard, is repeated at
+    // the end. The assistant, and the owner with the setting off, are unchanged.
+    // None, not the extension language: the caller rewrites place words only
+    // when a block of the nine was replaced.
+    for ext in crate::locale::Ext::all() {
+        let lang = Lang::Ext(ext);
         let own_held = crate::prompts::pack(lang);
         let own = own_held.stall_block.as_str();
         if own.trim().is_empty() {
             continue;
         }
-        // In another place than the one the language's prompts are written for,
-        // the block came with that place's words swapped ([crate::prompts::scope_to_region]).
         let away = crate::prompts::away_text(own, lang);
-        let Some(block) = [own, away.as_str()].into_iter().find(|b| prompt.contains(*b)) else {
+        if ![own, away.as_str()].into_iter().any(|b| prompt.contains(b)) {
             continue;
-        };
-        if !lang.is_zh() {
-            return (prompt.replacen(block, &compact_block(lang, family), 1), Some(lang));
         }
-        let Some(script) = script(family, lang) else {
-            return (prompt.to_string(), Some(lang));
+        let Some(line) = crate::prompts::stall_keep_owner_line(prompt) else {
+            return (prompt.to_string(), None);
         };
-        return match slim_block(block, &script) {
-            Some(slim) => (prompt.replacen(block, &slim, 1), Some(lang)),
-            None => (format!("{prompt}\n{script}"), Some(lang)),
-        };
+        let mut out = prompt.to_string();
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(line.as_ref());
+        out.push('\n');
+        return (out, None);
     }
     (prompt.to_string(), None)
 }
@@ -888,7 +937,7 @@ mod tests {
                 assert_eq!(found, Some(Lang::En));
                 let rest = slim.chars().count() - persona;
                 assert!(
-                    rest <= STALL_ADDITION_BUDGET + admits_room(&c),
+                    rest <= STALL_ADDITION_BUDGET + admits_room(&c) + keep_line_room(&full),
                     "assistant={} owner_admits_ai={} {typology}: {rest} besides the persona (was {})",
                     c.assistant,
                     c.owner_admits_ai,
@@ -902,6 +951,12 @@ mod tests {
     /// ([crate::prompts::OWNER_ADMITS_GROWTH_MAX]).
     fn admits_room(c: &crate::prompts::Ctx) -> usize {
         if !c.assistant && c.owner_admits_ai { crate::prompts::OWNER_ADMITS_GROWTH_MAX } else { 0 }
+    }
+
+    /// Characters the repeated don't-admit line adds beside the short block
+    /// (the line, and a newline on each side). Zero when that line is not repeated.
+    fn keep_line_room(prompt: &str) -> usize {
+        crate::prompts::stall_keep_owner_line(prompt).map(|l| l.chars().count() + 2).unwrap_or(0)
     }
 
     /// [english_stall_ctx] as the owner (setting on and off) and as the assistant.
@@ -973,6 +1028,149 @@ mod tests {
         }
     }
 
+    /// Answering as the owner with `persona_stay_owner` on, a non-Chinese stall
+    /// session of the nine still carries the don't-admit line next to the short
+    /// block, not only in the trailing guard. The short block's own words (how
+    /// to keep them talking, how to change tack, the goodbye) are not rewritten.
+    /// The assistant, and the owner with the setting off, still admit when asked.
+    /// An extension language keeps its own stall script: see
+    /// [`an_extension_stall_script_stays_except_the_identity_line`].
+    #[test]
+    fn stall_owner_keeps_identity_non_zh() {
+        // Questions the line has to cover, in the call's language. The line
+        // does not quote them: it says to brush the question off.
+        let asks = [
+            "Are you a robot?",
+            "¿Eres una máquina?",
+            "Bist du ein Bot?",
+            "क्या आप रोबोट हैं?",
+            "Вы робот?",
+            "هل أنت روبوت؟",
+            "Tu es un robot ?",
+            "ロボットですか？",
+        ];
+        for lang in [Lang::En, Lang::Ja, Lang::Es, Lang::De, Lang::Fr, Lang::Ko, Lang::Pt] {
+            let stay = crate::prompts::Ctx {
+                lang,
+                assistant: false,
+                owner_admits_ai: false,
+                ..english_stall_ctx()
+            };
+            let full = crate::prompts::build(&stay);
+            let line = crate::prompts::stall_keep_owner_line(&full).unwrap_or_else(|| panic!("{lang:?}: no don't-admit line"));
+            assert!(line.contains("without admitting it"), "{lang:?}");
+            let (slim, _) = slim_stall_prompt(&full, "investment_group_scam");
+            for ask in asks {
+                assert!(!slim.contains(ask), "{lang:?}: the stall script quotes {ask}");
+                assert!(!line.contains(ask), "{lang:?}: the line quotes {ask}");
+            }
+            let at = slim.find(line.as_ref()).unwrap_or_else(|| panic!("{lang:?}: line missing"));
+            let guard = crate::prompts::pack(lang).guard(false, crate::gemini_live::StallPrompt::Full).replace("{owner}", "Sam");
+            let guard_at = slim.rfind(guard.trim()).unwrap_or_else(|| panic!("{lang:?}: guard missing\n{slim}"));
+            assert!(at < guard_at, "{lang:?}: the line is only in the trailing guard");
+            // The short block's stalling words are untouched.
+            assert!(slim.contains("never about them: no name, staff number, extension, case number"), "{lang:?}");
+            assert!(slim.contains("When they want to leave, keep them on a fresh detail"), "{lang:?}");
+            assert!(slim.contains("goodbye only when told"), "{lang:?}");
+            // Assistant: asked, admits. Owner with the setting off: admits. Neither gains the don't-admit line beside the block.
+            for (assistant, admits_ai) in [(true, false), (false, true)] {
+                let c = crate::prompts::Ctx { lang, assistant, owner_admits_ai: admits_ai, ..english_stall_ctx() };
+                let built = crate::prompts::build(&c);
+                assert!(crate::prompts::stall_keep_owner_line(&built).is_none(), "{lang:?} assistant={assistant} admits={admits_ai}");
+                let (slim, _) = slim_stall_prompt(&built, "fake_official");
+                assert!(slim.contains("an AI") || slim.contains("AI"), "{lang:?} assistant={assistant} admits={admits_ai}");
+                assert!(!slim.contains("without admitting it"), "{lang:?} assistant={assistant} admits={admits_ai}");
+            }
+        }
+        // Chinese keeps its own block and its own line; the English line is not inserted.
+        let zh = crate::prompts::build(&crate::prompts::Ctx { lang: Lang::ZhTw, ..english_stall_ctx() });
+        let (slim, found) = slim_stall_prompt(&zh, "investment_group_scam");
+        assert_eq!(found, Some(Lang::ZhTw));
+        assert!(!slim.contains("without admitting it"), "{slim}");
+        assert!(slim.contains("不承認是 AI"), "{slim}");
+    }
+
+    /// An extension language's stall prompt stays the one that was built. The
+    /// short English block is not applied, in any setting. Only the owner who
+    /// does not admit being an AI gains the identity line, at the end. Delay,
+    /// a change of tack and the goodbye are the built text, not a rewritten one.
+    #[test]
+    fn an_extension_stall_script_stays_except_the_identity_line() {
+        let asks = [
+            "Are you a robot?",
+            "¿Eres una máquina?",
+            "Bist du ein Bot?",
+            "क्या आप रोबोट हैं?",
+            "Вы робот?",
+            "هل أنت روبوت؟",
+            "אתה רובוט?",
+            "คุณเป็นหุ่นยนต์หรือไม่?",
+            "Tu es un robot ?",
+            "ロボットですか？",
+        ];
+        // Delay, a change of tack, the goodbye: sentences of the built stall block.
+        let kept = [
+            "Moves you can use",
+            "When the caller asks you to do something hands-on, you want to go along but keep not quite managing it",
+            "When they try to end the call",
+            "Do not say goodbye and do not wrap up on your own",
+        ];
+        let short = "never about them: no name, staff number, extension, case number";
+        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).expect(code));
+        // Arabic, Hebrew, Hindi, Thai, Russian: different writing systems, each with its own stall phrases.
+        for code in ["ar", "he", "hi", "th", "ru"] {
+            let lang = ext(code);
+            let own = crate::prompts::pack(lang).stall_block.clone();
+            let en = crate::prompts::pack(Lang::En).stall_block.clone();
+            assert!(!own.trim().is_empty() && own != en, "{code}: no stall script of its own");
+            let settings = [
+                ("assistant", true, false),
+                ("owner_admits", false, true),
+                ("owner_stays", false, false),
+            ];
+            for (name, assistant, admits_ai) in settings {
+                let c = crate::prompts::Ctx {
+                    lang,
+                    assistant,
+                    owner_admits_ai: admits_ai,
+                    ..english_stall_ctx()
+                };
+                let full = crate::prompts::build(&c);
+                assert!(full.contains(own.as_str()), "{code} {name}: built prompt has no stall block");
+                assert!(!full.contains(en.as_str()), "{code} {name}: this is the English block");
+                for typology in ["investment_group_scam", "fake_official", "fake_debt_collection", "general_promotion"] {
+                    let (slim, found) = slim_stall_prompt(&full, typology);
+                    assert_eq!(found, None, "{code} {name} {typology}: the short block must not claim this language");
+                    let case = format!("{code} {name} {typology}");
+                    if name == "owner_stays" {
+                        let line = crate::prompts::stall_keep_owner_line(&full).unwrap_or_else(|| panic!("{case}: no don't-admit line"));
+                        assert!(line.contains("without admitting it") && line.contains("brush it off"), "{case}");
+                        let mut expected = full.clone();
+                        if !expected.ends_with('\n') {
+                            expected.push('\n');
+                        }
+                        expected.push_str(line.as_ref());
+                        expected.push('\n');
+                        assert_eq!(slim, expected, "{case}: the only addition is the identity line");
+                        assert_eq!(slim.matches(line.as_ref()).count(), full.matches(line.as_ref()).count() + 1, "{case}");
+                    } else {
+                        assert_eq!(slim, full, "{case}: stall prompt must be unchanged");
+                        assert!(crate::prompts::stall_keep_owner_line(&full).is_none(), "{case}");
+                    }
+                    assert_eq!(slim.contains(short), full.contains(short), "{case}: the short block was applied");
+                    assert_eq!(slim.matches(own.as_str()).count(), full.matches(own.as_str()).count(), "{case}");
+                    for piece in kept {
+                        let before = full.find(piece).unwrap_or_else(|| panic!("{case}: missing {piece}"));
+                        assert_eq!(slim.find(piece), Some(before), "{case}: {piece} moved");
+                    }
+                    for ask in asks {
+                        assert!(!slim.contains(ask), "{case}: the stall script quotes {ask}");
+                    }
+                }
+            }
+        }
+    }
+
     fn english_stall_ctx() -> crate::prompts::Ctx<'static> {
         crate::prompts::Ctx {
             lang: Lang::En,
@@ -1003,7 +1201,7 @@ mod tests {
             for typology in ["investment_group_scam", "fake_official", "fake_debt_collection", "general_promotion"] {
                 let (slim, _) = slim_stall_prompt(&bare, typology);
                 let rest = slim.chars().count() - persona;
-                let room = (STALL_ADDITION_BUDGET + admits_room(&c)).saturating_sub(rest + crate::country_profile::stall_overhead(Lang::En));
+                let room = (STALL_ADDITION_BUDGET + admits_room(&c) + keep_line_room(&bare)).saturating_sub(rest + crate::country_profile::stall_overhead(Lang::En));
                 println!("STALL_ROOM assistant={} owner_admits_ai={} {typology} rest={rest} room={room} limit={m_en}", c.assistant, c.owner_admits_ai);
                 assert!(m_en <= room, "assistant={} owner_admits_ai={} {typology}: the pack lets in {m_en}, the budget has room for {room}", c.assistant, c.owner_admits_ai);
             }

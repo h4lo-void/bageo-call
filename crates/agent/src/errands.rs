@@ -2954,7 +2954,7 @@ impl CallHooks {
     /// to do without one.
     pub async fn ask_wait(&self, ticket: AskTicket) -> Value {
         let AskTicket { qid, question, rx, wait } = ticket;
-        let owner = crate::prompts::owner_label(self.script_lang(), &locale::active().owner);
+        let owner = owner_in_ask_instruction();
         // Superseded: the model asked again; the newer question is the one the
         // owner answers, so this one is no "not answered" for the result.
         let (answer, by, leaving, superseded) = match rx {
@@ -3058,6 +3058,20 @@ pub fn question_read_out(said: &str, question: &str) -> bool {
         }
     }
     common * 10 >= asked.len() * 6
+}
+
+/// The name in an English `ask_owner` instruction. The owner's name when one
+/// is set; otherwise a wording that does not depend on the notification
+/// language. An empty name used to come out as the Chinese stand-in inside
+/// the English note.
+fn owner_in_ask_instruction() -> String {
+    ask_instruction_owner(&locale::active().owner)
+}
+
+fn ask_instruction_owner(raw: &str) -> String {
+    let name: String = raw.chars().filter(|c| !c.is_control() && *c != '{' && *c != '}').take(40).collect();
+    let name = name.trim().to_string();
+    if name.is_empty() { "the person you call for".to_string() } else { name }
 }
 
 /// What the AI tells the other side once a question has reached the owner,
@@ -7932,6 +7946,7 @@ mod tests {
         let answer = tokio::time::timeout(Duration::from_secs(1), asked).await.expect("answered at once").unwrap();
         assert_eq!(answer["owner_available"].as_bool(), Some(false));
         assert!(answer["instruction"].as_str().unwrap().contains("say goodbye"), "{answer}");
+        assert!(answer["instruction"].as_str().unwrap().starts_with("[System note, not said by the other person]"), "{answer}");
         assert_eq!(rig.store.get("e-ask-3").unwrap().questions[0].answered_by.as_deref(), Some("absent"));
         assert!(!hooks.close_question() && !hooks.question_open());
         // A "done" that settled the unanswered question is the owner's to confirm.
@@ -9308,6 +9323,59 @@ mod tests {
         let sent = decl.find("{\\\"sent\\\": true}").unwrap_or_else(|| panic!("{decl}"));
         assert!(silent < sent && decl[silent..sent].contains("say nothing"), "{decl}");
         assert!(decl[sent..].contains("never that you are checking or confirming"), "{decl}");
+    }
+
+    /// Notes sent while an errand waits on the owner are marked as system notes,
+    /// the same way an answered call marks one, so they are not read out. The
+    /// three that used to go unmarked (the answer, the other side leaving, the
+    /// owner unreachable) carry the mark in every call language those notes
+    /// are sent for, including Japanese, Russian, Cantonese and Arabic. Short
+    /// commands that were read aloud ("stay quiet", "silence") are not in them.
+    #[test]
+    fn ask_owner_instruction_does_not_use_a_language_stand_in() {
+        assert_eq!(ask_instruction_owner(""), "the person you call for");
+        assert_eq!(ask_instruction_owner("   "), "the person you call for");
+        assert!(!ask_instruction_owner("").contains('機') && !ask_instruction_owner("{owner}").contains("機主"));
+        assert_eq!(ask_instruction_owner("山田太郎"), "山田太郎");
+        assert_eq!(ask_instruction_owner("محمد"), "محمد");
+        assert_eq!(ask_instruction_owner("דוד"), "דוד");
+    }
+
+    #[test]
+    fn errand_wait_notes_are_marked() {
+        const MARK: &str = "[System note, not said by the other person]";
+        let spoken = ["ja", "ru", "yue", "ar", "en", "zh-TW"];
+        let asked = "7:30?";
+        for owner in ["Alex", "王小明", "山田太郎"] {
+            for as_owner in [false, true] {
+                let notes = [
+                    EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
+                    leaving_instruction(as_owner, owner, asked),
+                    unreachable_instruction(as_owner, owner, asked),
+                ];
+                for note in notes {
+                    assert!(note.starts_with(MARK), "{note}");
+                    assert!(note.contains(&*CALL_LANGUAGE.get()), "{note}");
+                    let low = note.to_lowercase();
+                    for banned in ["stay quiet", "keep quiet", "silence", "standing by", "保持安靜", "等待回應", "молчание"] {
+                        assert!(!low.contains(banned), "{banned} in {note}");
+                    }
+                    // The mark is the note itself, not a line for any of these calls.
+                    for lang in spoken {
+                        assert!(note.contains(MARK), "{lang}: {note}");
+                    }
+                }
+            }
+        }
+        for already in [
+            EN_ERRANDS_STILL_ASKING.get(),
+            EN_ERRANDS_ASK_NOT_SENT.get(),
+            EN_ERRANDS_LATE_ANSWER_NOTE.get(),
+            EN_ERRANDS_WRAP_UP.get(),
+            EN_ERRANDS_OWNER_SAYS.get(),
+        ] {
+            assert!(already.contains(MARK), "{already}");
+        }
     }
 
     /// Speaking as the owner, the AI cannot say it is asking the owner: once
