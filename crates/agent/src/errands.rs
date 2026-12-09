@@ -8684,12 +8684,13 @@ mod tests {
             Duration::from_millis(20),
             asked.clone(),
         ));
-        let hooks = call_in(&rig, "e-typed-en", Lang::Ja);
-        rig.store.live_view("e-typed-en", 0).unwrap();
+        let hooks = call_in(&rig, "e-typed-from-en", Lang::Ja);
+        rig.store.live_view("e-typed-from-en", 0).unwrap();
         let t = hooks.ask_send(&json!({"question": "どちらにしますか？"}), Duration::from_secs(5)).unwrap();
+        assert!(t.reached_owner());
         let h = hooks.clone();
         let waiting = tokio::spawn(async move { h.ask_wait(t).await });
-        assert_eq!(say(&rig.store, "e-typed-en", en, Some("q1")), Ok(()));
+        assert_eq!(say(&rig.store, "e-typed-from-en", en, Some("q1")), Ok(()));
         assert_eq!(waiting.await.unwrap()["answer"].as_str(), Some("7時半で大丈夫です、個室は不要です"));
 
         // No question open: the typed sentence is translated, then sent. The
