@@ -4,15 +4,20 @@
 //! The language a call is held in. Bageo decides it, not the model: the model
 //! keeps to it and is told when it changes ([crate::prompts::language_switch_note]).
 //! A call has base languages: the one it opened in, the language of its prompt,
-//! the main language of the SIM that took it and a local way of answering's
+//! the main language of the SIM that took it, a local way of answering's, and
+//! the languages people of the SIM's country or the number's country speak
 //! ([CallLanguage::with_base]). The call moves between them on one clear turn of
-//! the caller's ([crate::urgency::read_language]); into any other language only
-//! when it is certain the caller speaks it: two turns in a row of whole, clear
-//! sentences in it, or a plain request ("Can you speak English?",
-//! 「可以講中文嗎」, [asks_for_language]). One or two words (a "Sí", an "Oi",
-//! 「喂」), a greeting, a few foreign words, a name, a line not read clearly or
-//! the carrier's warning move nothing. With the setting `reply_in_caller_language`
-//! off a call keeps to its base languages ([CallLanguage::following_others]).
+//! the caller's ([crate::urgency::read_language]). The caller's first turn that
+//! has content, when it is one whole clear sentence in a single other language,
+//! moves the call there at once; after that, any other language only when it is
+//! certain the caller speaks it: two turns in a row of whole, clear sentences
+//! in it, or a plain request ("Can you speak English?", 「可以講中文嗎」,
+//! [asks_for_language]). One or two words (a "Sí", an "Oi", 「喂」), a greeting,
+//! a few foreign words, a name, a line not read clearly, a turn in two languages
+//! or the carrier's warning move nothing. A language Gemini Live does not
+//! support (Taiwanese, Hakka) is not a language this reads, so it is not
+//! switched to. With the setting `reply_in_caller_language` off a call keeps to
+//! its base languages ([CallLanguage::following_others]).
 //! Every mid-call instruction names the call's language
 //! ([crate::prompts::call_language_note]), and when the AI's turn comes out in
 //! another core language it is reminded, at most [DRIFT_NOTES_MAX] times a call,
@@ -85,6 +90,9 @@ pub struct CallLanguage {
     /// The caller has spoken the call's language clearly, or chosen it (a
     /// request, a line that moved the call): it is no longer the opening's guess.
     settled: bool,
+    /// A caller turn has passed the short-word and greeting filters. Only the
+    /// first such turn may move the call on one sentence outside the base.
+    content_seen: bool,
     /// Chinese is held in this variant (the prompt's when it is Chinese).
     zh: Lang,
     ai_turns: u32,
@@ -113,6 +121,7 @@ impl CallLanguage {
             turns: 0,
             asked: None,
             settled: false,
+            content_seen: false,
             zh,
             ai_turns: 0,
             drift_notes: 0,
@@ -227,6 +236,15 @@ impl CallLanguage {
     /// A finished turn of the caller's. Returns the call's new language when it
     /// changed. A plain request for a language takes the call there at once; a
     /// turn in two scripts is read part by part, in order.
+    ///
+    /// The first turn that has content (it passed the short-word and greeting
+    /// filters) moves the call at once when it is one whole clear sentence in a
+    /// single language, the call is still the opening's guess, and following
+    /// others is on. Five things do not: a later turn (two in a row, as before);
+    /// two languages in one turn ([script_parts]); a turn that is only the
+    /// carrier's warning (never passed here: [crate::gemini_live] keeps those
+    /// out); a greeting or a word or two; the setting `reply_in_caller_language`
+    /// off. A language this cannot read (Taiwanese, Hakka) is not switched to.
     pub fn caller_turn(&mut self, said: &str) -> Option<Spoken> {
         self.turns += 1;
         let before = self.now;
@@ -239,15 +257,19 @@ impl CallLanguage {
             return (self.now != before).then_some(self.now);
         }
         // One or two stray words (a "Sí", an "Oi", 「喂」) say nothing about the language.
+        // They are not the first turn with content.
         if words_or_letters(said) < SHORT_TURN_WORDS && said.chars().filter(|c| c.is_alphabetic()).count() < PART_MIN {
             return None;
         }
         // Nor do hellos (「여보세요」, 「もしもし」, "Hola, buenas"), even read clearly;
-        // one of another language than the pending one breaks the row.
+        // one of another language than the pending one breaks the row. A hello is
+        // not the first turn with content either.
         if greeting_only(said) {
             self.forget_pending_unless(said);
             return None;
         }
+        let first_content = !self.content_seen;
+        self.content_seen = true;
         // Whole clear sentences outside the base, in this turn: two different
         // languages in one turn are no evidence for either.
         let mut outside: Option<Spoken> = None;
@@ -260,9 +282,18 @@ impl CallLanguage {
                 }
             }
         }
+        // The opening is still a guess, this is the first turn with content, and
+        // it is one whole clear sentence: the call moves now. A base language
+        // already moved in [Self::caller_part]. Later turns keep the two-turn rule.
+        let switch_now = first_content && !self.settled && !mixed && self.follow_others && whole_sentence(said);
         match outside {
             _ if mixed => self.pending = None,
             Some(heard) if self.pending == Some(heard) && self.pending_turn < self.turns => {
+                self.now = heard;
+                self.pending = None;
+                self.settled = true;
+            }
+            Some(heard) if switch_now => {
                 self.now = heard;
                 self.pending = None;
                 self.settled = true;
@@ -395,16 +426,21 @@ impl CallLanguage {
         self.pending == Some(to) || self.late_pending(late) == Some(to)
     }
 
-    /// The language the caller's late words would leave pending, read by
-    /// [Self::caller_turn] itself on a copy of the call (the same rules: whole
-    /// clear sentences, no hellos or stray words, one language only); none
-    /// when they also speak the call's language there.
+    /// The language the caller's late words would move the call to, or leave
+    /// pending, read by [Self::caller_turn] itself on a copy of the call (the
+    /// same rules: a first whole clear sentence, then two in a row, no hellos
+    /// or stray words, one language only); none when they also speak the call's
+    /// language there.
     fn late_pending(&self, late: &str) -> Option<Spoken> {
         if late.trim().is_empty() {
             return None;
         }
         let mut after = self.clone();
+        let before = after.now;
         after.caller_turn(late);
+        if after.now != before {
+            return Some(after.now);
+        }
         after.pending.filter(|_| !after.settled)
     }
 }
@@ -1006,12 +1042,12 @@ mod tests {
     fn a_language_outside_the_base_needs_two_clear_turns() {
         // Without translations: the other languages read as languages without a setting.
         crate::locales_store::testing::use_empty();
-        // A US SIM opens in English; the caller speaks Chinese from the start.
+        // A hello is not content: the Chinese sentence after it is the first turn
+        // with content, and it moves the call.
         let mut c = CallLanguage::new(Lang::En, Lang::En);
         assert_eq!(c.caller_turn("喂？"), None);
-        assert_eq!(c.caller_turn("你好，我是快遞，你的包裹要放哪裡？"), None);
-        assert_eq!(c.lang(), Some(Lang::En));
-        assert_eq!(c.caller_turn("那我就幫你放在一樓管理室，等一下記得去拿喔。"), Some(Spoken::Lang(Lang::ZhTw)));
+        assert_eq!(c.caller_turn("你好，我是快遞，你的包裹要放哪裡？"), Some(Spoken::Lang(Lang::ZhTw)));
+        assert_eq!(c.caller_turn("那我就幫你放在一樓管理室，等一下記得去拿喔。"), None);
         // One English sentence: not yet.
         let mut c = zh_call();
         assert_eq!(c.caller_turn("你好，我是快遞，你的包裹要放哪裡？"), None);
@@ -1028,9 +1064,8 @@ mod tests {
         let mut c = zh_call();
         assert_eq!(c.caller_turn("你好，我是快递，你的包裹放哪里？"), None);
         assert_eq!(c.lang(), Some(Lang::ZhTw));
-        // A language without a setting: two turns too.
+        // A language without a setting: the first whole sentence moves the call.
         let mut c = zh_call();
-        assert_eq!(c.caller_turn("สวัสดีครับ ผมเป็นคนส่งของ"), None);
         assert_eq!(c.caller_turn("สวัสดีครับ ผมเป็นคนส่งของ"), Some(Spoken::Other));
         assert!(c.is_other() && c.lang().is_none());
     }
@@ -1097,7 +1132,6 @@ mod tests {
             "Aš esu namuose šiandien ir grįšiu vakare po darbo.",
         ] {
             let mut c = CallLanguage::new(Lang::En, Lang::En);
-            assert_eq!(c.caller_turn(s), None, "{s}");
             assert_eq!(c.caller_turn(s), Some(Spoken::Other), "{s}");
             assert_eq!(c.ai_turn("Sure, just leave it with the front desk, thank you.", true), None, "{s}");
         }
@@ -1110,7 +1144,6 @@ mod tests {
         ] {
             let mut c = CallLanguage::new(Lang::En, Lang::En);
             let want = Lang::Ext(crate::locale::Ext::from_code(code).unwrap());
-            assert_eq!(c.caller_turn(s), None, "{code}: {s}");
             assert_eq!(c.caller_turn(s), Some(Spoken::Lang(want)), "{code}: {s}");
         }
     }
@@ -1236,9 +1269,9 @@ mod close_latin_languages {
         for (code, turn1, turn2, ai_reply) in cases {
             for default in [Lang::En, Lang::Es, Lang::Fr, Lang::Pt, Lang::ZhTw] {
                 let mut call = CallLanguage::new(default, default);
-                assert_eq!(call.caller_turn(turn1), None, "{code} from {default:?} turn1 waits");
-                assert!(!call.is_other(), "{code} from {default:?}: not after one turn");
-                assert_eq!(call.caller_turn(turn1), Some(Spoken::Other), "{code} from {default:?} turn2");
+                assert_eq!(call.caller_turn(turn1), Some(Spoken::Other), "{code} from {default:?} turn1");
+                assert!(call.is_other(), "{code} from {default:?}: the first whole sentence");
+                assert_eq!(call.caller_turn(turn1), None, "{code} from {default:?} turn2 stays");
                 assert!(call.is_other(), "{code} from {default:?} should lock Other");
                 assert_eq!(call.lang(), None, "{code} must not lock as setting lang");
                 assert_eq!(call.caller_turn(turn2), None, "{code} from {default:?} turn3 should stay Other");
@@ -1285,9 +1318,9 @@ mod close_latin_languages {
         for (lang, t1, t2, ai) in scripts {
             let start = if lang == Lang::En { Lang::Es } else { Lang::En };
             let mut call = CallLanguage::new(start, start);
-            assert_eq!(call.caller_turn(t1), None, "{lang:?} turn1 waits");
-            assert_eq!(call.lang(), Some(start));
-            assert_eq!(call.caller_turn(t1), Some(Spoken::Lang(lang)), "{lang:?} turn2 switches");
+            assert_eq!(call.caller_turn(t1), Some(Spoken::Lang(lang)), "{lang:?} turn1");
+            assert_eq!(call.lang(), Some(lang));
+            assert_eq!(call.caller_turn(t1), None, "{lang:?} turn2 stays");
             assert_eq!(call.caller_turn(t2), None, "{lang:?} turn3 steady");
             assert_eq!(call.ai_turn(ai, true), None, "{lang:?} matching AI reply should not drift");
             // Two turns in another setting Latin language (not the opening's) switch cleanly.
@@ -1345,9 +1378,8 @@ mod close_latin_languages {
         crate::locales_store::testing::use_table();
         for (said, code) in [(IT_SAID, "it"), (TH_SAID, "th"), (AR_SAID, "ar")] {
             assert_eq!(crate::urgency::read_other(said).and_then(|r| r.lang), Some(ext(code)), "{said}");
-            // An English call: two clear turns move it.
+            // An English call: the first whole sentence moves it.
             let mut c = CallLanguage::new(Lang::En, Lang::En);
-            assert_eq!(c.caller_turn(said), None, "{said}");
             assert_eq!(c.caller_turn(said), Some(Spoken::Lang(ext(code))), "{said}");
             assert_eq!(c.lang(), Some(ext(code)));
         }
@@ -1356,7 +1388,6 @@ mod close_latin_languages {
         for said in [IT_SAID, TH_SAID, AR_SAID] {
             assert_eq!(crate::urgency::read_other(said).and_then(|r| r.lang), None, "{said}");
             let mut c = CallLanguage::new(Lang::En, Lang::En);
-            assert_eq!(c.caller_turn(said), None, "{said}");
             assert_eq!(c.caller_turn(said), Some(Spoken::Other), "{said}");
         }
     }
@@ -1545,8 +1576,8 @@ mod one_misheard_line {
         let (_, ja1, ja2) = LINES[1];
         let (_, es1, _) = LINES[3];
         let mut c = CallLanguage::new(Lang::En, Lang::ZhTw);
-        assert_eq!(c.caller_turn(ja1), None);
-        assert_eq!(c.caller_turn(ja2), Some(Spoken::Lang(Lang::Ja)));
+        assert_eq!(c.caller_turn(ja1), Some(Spoken::Lang(Lang::Ja)));
+        assert_eq!(c.caller_turn(ja2), None);
         let misread = "¿Cómo es lo de ustedes? ¿Qué es lo que va a hacer?";
         assert_eq!(c.caller_turn(misread), None);
         assert_eq!(c.lang(), Some(Lang::Ja));
@@ -1589,9 +1620,10 @@ mod one_misheard_line {
             let opening = if lang == Lang::En { Lang::Es } else { Lang::En };
             let mut c = CallLanguage::new(opening, opening).with_base([lang], false);
             assert_eq!(c.caller_turn(said), Some(Spoken::Lang(lang)), "{said}");
+            // Outside the base, the first turn with content moves it too.
             let mut c = CallLanguage::new(opening, opening);
-            assert_eq!(c.caller_turn(said), None, "{said}");
-            assert_eq!(c.caller_turn(two), Some(Spoken::Lang(lang)), "{two}");
+            assert_eq!(c.caller_turn(said), Some(Spoken::Lang(lang)), "{said}");
+            assert_eq!(c.caller_turn(two), None, "{two}");
         }
     }
 
@@ -1657,8 +1689,9 @@ mod one_misheard_line {
         for (said, to) in lines {
             let mut c = CallLanguage::new(Lang::En, Lang::ZhTw);
             c.caller_turn("Sí.");
-            assert_eq!(c.caller_turn(said), None, "{said}");
+            // A stray word is not content: the sentence after it is the first turn with content.
             assert_eq!(c.caller_turn(said), Some(Spoken::Lang(to)), "{said}");
+            assert_eq!(c.caller_turn(said), None, "{said}");
         }
     }
 
@@ -1755,13 +1788,13 @@ mod certain_switch {
             (IT_SAID, IT_SAID, Spoken::Lang(ext("it"))),
         ] {
             let mut c = tw_sim_us_number();
-            assert_eq!(c.caller_turn(one), None, "{one}");
-            assert_eq!(c.lang(), Some(Lang::En), "{one}");
-            assert_eq!(c.caller_turn(two), Some(to), "{two}");
-            // Only one, then the call's own language: nothing changes.
+            assert_eq!(c.caller_turn(one), Some(to), "{one}");
+            assert_eq!(c.caller_turn(two), None, "{two}");
+            // The first line moved it; English, a base language, takes it back, and
+            // one more line of the other language does not.
             let mut c = tw_sim_us_number();
-            assert_eq!(c.caller_turn(one), None, "{one}");
-            assert_eq!(c.caller_turn(EN_LINE), None, "{one}");
+            assert_eq!(c.caller_turn(one), Some(to), "{one}");
+            assert_eq!(c.caller_turn(EN_LINE), Some(Spoken::Lang(Lang::En)), "{one}");
             assert_eq!(c.caller_turn(two), None, "{two}");
             assert_eq!(c.lang(), Some(Lang::En), "{two}");
         }
@@ -2020,9 +2053,8 @@ mod certain_switch {
         crate::locales_store::testing::use_empty();
         let mut c = CallLanguage::new(Lang::ZhTw, Lang::ZhTw).with_base(std::iter::empty(), true);
         assert_eq!(c.caller_turn(IT_SAID), Some(Spoken::Other));
-        // Without it, two lines.
+        // Without it as a base language, the first whole sentence still moves the call.
         let mut c = CallLanguage::new(Lang::ZhTw, Lang::ZhTw);
-        assert_eq!(c.caller_turn(IT_SAID), None);
         assert_eq!(c.caller_turn(IT_SAID), Some(Spoken::Other));
     }
 }
@@ -2071,12 +2103,12 @@ mod follow_first_sentence {
     fn the_ai_answering_the_callers_first_whole_line_in_its_language_is_not_told() {
         crate::locales_store::testing::use_table();
         for (said, reply, _) in cases() {
-            // Their line was a whole turn: one line moves nothing, the AI may follow.
+            // Their first whole sentence moves the call, so the AI answering in it is not told.
             let mut c = tw_sim(true);
-            assert_eq!(c.caller_turn(said), None, "{said}");
-            assert_eq!(c.lang(), Some(Lang::ZhTw), "{said}");
+            assert!(c.caller_turn(said).is_some(), "{said}");
+            assert_ne!(c.spoken(), Spoken::Lang(Lang::ZhTw), "{said}");
             assert_eq!(c.ai_turn(reply, true), None, "{said} -> {reply}");
-            // Their line came in only after the AI began: the same.
+            // Their line came in only after the AI began: the same, the copy already moved.
             let mut c = tw_sim(true);
             assert_eq!(c.ai_turn_after(reply, said, true), None, "late {said} -> {reply}");
         }
@@ -2113,7 +2145,7 @@ mod follow_first_sentence {
                 [(LINES[1].1, JA_REPLY, Lang::Ja), (LINES[2].1, KO_REPLY, Lang::Ko), (LINES[3].1, ES_REPLY, Lang::Es)]
             {
                 let mut c = CallLanguage::new(ext(code), ext(code));
-                assert_eq!(c.caller_turn(said), None, "{code}: {said}");
+                assert_eq!(c.caller_turn(said), Some(Spoken::Lang(lang)), "{code}: {said}");
                 assert_eq!(c.ai_turn(reply, true), None, "{code}: {said} -> {reply}");
                 let mut c = CallLanguage::new(ext(code), ext(code)).following_others(false);
                 assert_eq!(c.caller_turn(said), None, "{code}: {said}");
@@ -2128,9 +2160,9 @@ mod follow_first_sentence {
         // An English call; the caller's first line is Spanish, the AI answers in Portuguese.
         let (_, es1, _) = LINES[3];
         let mut c = CallLanguage::new(Lang::En, Lang::En);
-        assert_eq!(c.caller_turn(es1), None);
+        assert_eq!(c.caller_turn(es1), Some(Spoken::Lang(Lang::Es)));
         let d = c.ai_turn(PT_REPLY, true).expect("drift");
-        assert_eq!((d.ai, d.call), (Lang::Pt, Lang::En));
+        assert_eq!((d.ai, d.call), (Lang::Pt, Lang::Es));
         // Spanish, theirs, is no drift.
         assert_eq!(c.ai_turn(ES_REPLY, true), None);
         // The same with their line late.
@@ -2140,7 +2172,7 @@ mod follow_first_sentence {
         let mut c = tw_sim(true);
         c.caller_turn(LINES[2].1);
         let d = c.ai_turn(JA_REPLY, true).expect("drift");
-        assert_eq!((d.ai, d.call), (Lang::Ja, Lang::ZhTw));
+        assert_eq!((d.ai, d.call), (Lang::Ja, Lang::Ko));
         // Two languages in one late turn tell neither.
         let mut c = tw_sim(true);
         let late = format!("{}{}", LINES[1].1, LINES[3].1);
@@ -2221,9 +2253,9 @@ mod follow_first_sentence {
         // The call settled in Japanese on its own: a Spanish line then is followed only after a second.
         let (_, es1, es2) = LINES[3];
         let mut c = tw_sim(true);
-        c.caller_turn(ja1);
+        assert_eq!(c.caller_turn(ja1), Some(Spoken::Lang(Lang::Ja)));
         assert_eq!(c.ai_turn(JA_REPLY, true), None);
-        assert_eq!(c.caller_turn(ja2), Some(Spoken::Lang(Lang::Ja)));
+        assert_eq!(c.caller_turn(ja2), None);
         assert_eq!(c.caller_turn(es1), None);
         let d = c.ai_turn(ES_REPLY, true).expect("drift");
         assert_eq!((d.ai, d.call), (Lang::Es, Lang::Ja));
@@ -2232,9 +2264,9 @@ mod follow_first_sentence {
     }
 }
 
-/// Everyday phone lines in each writing system. Two clear turns outside the
-/// call's base languages move the call; a line of the call's own language does
-/// not. Expected values lock what main reads now.
+/// Everyday phone lines in each writing system. The first whole clear line
+/// outside the call's base languages moves the call; a line of the call's own
+/// language does not. Expected values lock what main reads now.
 #[cfg(test)]
 mod script_matrix {
     use super::{CallLanguage, Spoken};
@@ -2312,8 +2344,8 @@ mod script_matrix {
                 Some(l) => Some(Spoken::Lang(*l)),
                 None => Some(Spoken::Other),
             };
-            assert_eq!(first, None, "{name} moved on the first line: {said}");
-            assert_eq!(second, want_spoken, "{name}: {said}");
+            assert_eq!(first, want_spoken, "{name} did not move on the first line: {said}");
+            assert_eq!(second, None, "{name}: {said}");
             assert_eq!(lang, *want, "{name}");
             assert!(!said.chars().any(|c| c.is_ascii_digit()), "{name}");
         }
@@ -2330,5 +2362,127 @@ mod script_matrix {
         let (a1, a2, al) = twice(Lang::ZhTw, en);
         let (b1, b2, bl) = twice(Lang::ZhTw, en_emoji);
         assert_eq!((a1, a2, al), (b1, b2, bl));
+    }
+}
+
+/// The caller's first turn with content, when it is one whole clear sentence,
+/// moves the call. A hello, a word or two, or two languages in one turn do not,
+/// and after that turn the two-turn rule is unchanged.
+#[cfg(test)]
+mod first_content_turn {
+    use super::one_misheard_line::LINES;
+    use super::*;
+
+    fn ext(code: &str) -> Lang {
+        Lang::Ext(crate::locale::Ext::from_code(code).unwrap())
+    }
+
+    /// A Taiwan call (Traditional Chinese). Short words and hellos are not content.
+    fn zh() -> CallLanguage {
+        CallLanguage::new(Lang::ZhTw, Lang::ZhTw)
+    }
+
+    #[test]
+    fn first_clear_turn_switches() {
+        crate::locales_store::testing::use_builtin();
+        // Latin, CJK, Devanagari, Thai, Arabic, Cyrillic, Greek, Hebrew.
+        let cases: &[(&str, Spoken)] = &[
+            ("Hi, this is Mike from FedEx, I have a package for you.", Spoken::Lang(Lang::En)),
+            ("すみません、宅配便です。今ご自宅にいらっしゃいますか？", Spoken::Lang(Lang::Ja)),
+            ("여보세요, 택배 왔는데 집에 계세요?", Spoken::Lang(Lang::Ko)),
+            (
+                "Buenos días, le llamo de la empresa de mensajería por un paquete que tengo para usted",
+                Spoken::Lang(Lang::Es),
+            ),
+            ("Buongiorno, sono il corriere, ho un pacco per lei, posso lasciarlo in portineria?", Spoken::Lang(ext("it"))),
+            ("สวัสดีค่ะ มีพัสดุมาส่งค่ะ อยู่บ้านไหมคะ", Spoken::Lang(ext("th"))),
+            ("مرحبا، أنا من شركة التوصيل، عندي طرد لك اليوم", Spoken::Lang(ext("ar"))),
+            ("Привет, это курьер, у меня посылка для вас.", Spoken::Lang(ext("ru"))),
+            ("नमस्ते, मैं डिलीवरी वाला हूँ, क्या कोई घर पर है?", Spoken::Lang(ext("hi"))),
+            ("Γεια σας, είμαι ο κούριερ, έχω ένα δέμα.", Spoken::Other),
+            ("שלום, אני השליח, יש לי חבילה בשבילך.", Spoken::Other),
+        ];
+        for (said, to) in cases {
+            let mut c = zh();
+            assert_eq!(c.caller_turn(said), Some(*to), "{said}");
+            assert_eq!(c.spoken(), *to, "{said}");
+        }
+        // A hello or a word or two is not that turn: the sentence after it still switches.
+        let mut c = zh();
+        assert_eq!(c.caller_turn("Hi."), None);
+        assert_eq!(c.caller_turn("喂？"), None);
+        assert_eq!(
+            c.caller_turn("Hi, this is Mike from FedEx, I have a package for you."),
+            Some(Spoken::Lang(Lang::En))
+        );
+        // Malay: a whole sentence leaves Chinese. The reader may call it Malay or Indonesian.
+        let ms = "Selamat pagi, saya dari kurier, ada bungkusan untuk encik.";
+        let mut c = zh();
+        let got = c.caller_turn(ms);
+        assert!(got.is_some(), "{ms}");
+        assert_ne!(c.spoken(), Spoken::Lang(Lang::ZhTw), "{ms}");
+        // The setting off: the first whole sentence does not leave the base.
+        let mut c = zh().following_others(false);
+        assert_eq!(c.caller_turn("Hi, this is Mike from FedEx, I have a package for you."), None);
+        assert_eq!(c.lang(), Some(Lang::ZhTw));
+    }
+
+    #[test]
+    fn first_turn_mixed_does_not() {
+        crate::locales_store::testing::use_builtin();
+        // Hellos and a word or two: nothing moves, and they are not the first turn with content.
+        for said in ["Hi.", "Hola, buenas", "喂？", "Sí.", "Oui."] {
+            let mut c = zh();
+            assert_eq!(c.caller_turn(said), None, "{said}");
+            assert_eq!(c.lang(), Some(Lang::ZhTw), "{said}");
+            assert_eq!(
+                c.caller_turn("Hi, this is Mike from FedEx, I have a package for you."),
+                Some(Spoken::Lang(Lang::En)),
+                "{said}"
+            );
+        }
+        // A Chinese sentence with one English noun stays Chinese.
+        let mut c = zh();
+        assert_eq!(c.caller_turn("好啦OK，那我等一下用LINE傳給你"), None);
+        assert_eq!(c.lang(), Some(Lang::ZhTw));
+        // Half and half: two languages in one turn move nothing, and that turn was content,
+        // so one later sentence is not enough.
+        let (_, ja1, _) = LINES[1];
+        let (_, es1, es2) = LINES[3];
+        let mixed = format!("{ja1}{es1}");
+        let mut c = zh();
+        assert_eq!(c.caller_turn(&mixed), None);
+        assert_eq!(c.lang(), Some(Lang::ZhTw));
+        assert_eq!(c.caller_turn(es1), None);
+        assert_eq!(c.caller_turn(es2), Some(Spoken::Lang(Lang::Es)));
+        // Chinese and English, each a whole sentence, in one turn.
+        let half = format!("你好，我是快遞，你的包裹要放哪裡？{}", "I have a package for your office, are you at home right now?");
+        let mut c = CallLanguage::new(Lang::En, Lang::Ja);
+        assert_eq!(c.caller_turn(&half), None);
+        assert_eq!(c.lang(), Some(Lang::En));
+    }
+
+    #[test]
+    fn second_turn_rule_unchanged() {
+        crate::locales_store::testing::use_builtin();
+        // They spoke the call's language first: one later sentence does not move it, two do.
+        let mut c = zh();
+        assert_eq!(c.caller_turn("你好，我是快遞，你的包裹要放哪裡？"), None);
+        let en = "I need to know if you are at home right now.";
+        assert_eq!(c.caller_turn(en), None);
+        assert_eq!(c.lang(), Some(Lang::ZhTw));
+        assert_eq!(c.caller_turn(en), Some(Spoken::Lang(Lang::En)));
+        // The first turn already moved the call: a later language still needs two.
+        let mut c = zh();
+        assert_eq!(
+            c.caller_turn("Hi, this is Mike from FedEx, I have a package for you."),
+            Some(Spoken::Lang(Lang::En))
+        );
+        let ja = "では、管理人室に預けておきますので、後で受け取ってください。";
+        assert_eq!(c.caller_turn(ja), None);
+        assert_eq!(c.lang(), Some(Lang::En));
+        assert_eq!(c.caller_turn(ja), Some(Spoken::Lang(Lang::Ja)));
+        // Back to a base language: one clear line, as before.
+        assert_eq!(c.caller_turn("你好，我是快遞，你的包裹要放哪裡？"), Some(Spoken::Lang(Lang::ZhTw)));
     }
 }
