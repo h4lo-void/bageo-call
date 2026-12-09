@@ -407,6 +407,10 @@ struct Opts {
     transcript: Option<Arc<StdMutex<String>>>,
     /// Gemini decides when the caller stopped. Default false: local activityEnd.
     server_vad: bool,
+    /// The call's languages. Default: the setting's language, no extra base.
+    lang_plan: CallLangPlan,
+    /// System prompt. Default [`SYS`]. A language test puts the follow-note in it.
+    system: Option<String>,
 }
 
 impl Default for Opts {
@@ -422,6 +426,8 @@ impl Default for Opts {
             hold_queue: false,
             transcript: None,
             server_vad: false,
+            lang_plan: CallLangPlan::default(),
+            system: None,
         }
     }
 }
@@ -461,11 +467,13 @@ impl Call {
                 (cancel.clone(), audio_open.clone(), audio_opened_at.clone(), setup_ready.clone(), force_hangup.clone());
             let (delivered_cb, downlink_cb) = (delivered.clone(), downlink.clone());
             let play_head = play_head.clone();
+            let system = o.system.clone().unwrap_or_else(|| SYS.to_string());
+            let lang_plan = o.lang_plan.clone();
             tokio::spawn(async move {
                 run_session(
                     "replay-key",
                     "",
-                    SYS,
+                    &system,
                     16_000,
                     up_rx,
                     // The media side: every byte handed over counts as delivered.
@@ -492,7 +500,7 @@ impl Call {
                     "",
                     Box::new(|| false),
                     o.appointments,
-                    CallLangPlan::default(),
+                    lang_plan,
                     o.callback,
                     o.errand,
                     0,
@@ -3234,5 +3242,352 @@ async fn replay_e24_reply_latency_pairs_server_vad_and_barge_in() {
         "a turn the local count saw is not the fixed 700 estimate: {measured:?}"
     );
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+// ------------------------------------------------------------ E23–E25
+// E20 (still-asking, cap 8) is already replay_still_asking_*. E21 and E22 are not this task.
+
+/// 20 ms frames of a sum of sines at 16 kHz. A ringing tone lives in 350–520 Hz;
+/// a voice does not.
+fn sine_frames(parts: &[(f64, f64)], ms: u32) -> Vec<Vec<u8>> {
+    let n = 16 * ms as usize;
+    let mut pcm = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let t = i as f64 / 16_000.0;
+        let s: f64 = parts.iter().map(|(hz, a)| a * (2.0 * std::f64::consts::PI * hz * t).sin()).sum();
+        pcm.extend_from_slice(&(s.clamp(-32_000.0, 32_000.0) as i16).to_le_bytes());
+    }
+    pcm.chunks(640).filter(|c| c.len() == 640).map(|c| c.to_vec()).collect()
+}
+
+fn silence_frames(ms: u32) -> Vec<Vec<u8>> {
+    (0..ms / 20).map(|_| vec![0u8; 640]).collect()
+}
+
+/// RMS of one uplink chunk the session forwarded. Silence is 0.
+fn uplink_rms(v: &Value) -> f64 {
+    use base64::Engine as _;
+    let data = v.pointer("/realtimeInput/audio/data").and_then(Value::as_str).unwrap_or("");
+    let Ok(pcm) = super::B64.decode(data) else {
+        return -1.0;
+    };
+    if pcm.len() < 2 {
+        return -1.0;
+    }
+    let mut sum = 0.0f64;
+    let mut n = 0.0f64;
+    for b in pcm.chunks_exact(2) {
+        let s = i16::from_le_bytes([b[0], b[1]]) as f64;
+        sum += s * s;
+        n += 1.0;
+    }
+    if n == 0.0 { -1.0 } else { (sum / n).sqrt() }
+}
+
+fn notes_with(fake: &Fake, mark: &str) -> Vec<String> {
+    fake.of(0, "clientContent").iter().map(cc_text).filter(|t| t.contains(mark)).collect()
+}
+
+/// The follow-note, so an incoming call leaves its base languages. The call
+/// opens in English and notes are the English ones, whatever the setting.
+fn follow_prompt() -> String {
+    let note = crate::prompts::pack(crate::locale::Lang::En).auto_language_note;
+    format!("{SYS}\n{note}")
+}
+
+fn en_plan(extra: &[crate::locale::Lang]) -> CallLangPlan {
+    CallLangPlan {
+        opening: Some(crate::locale::Lang::En),
+        prompt_lang: Some(crate::locale::Lang::En),
+        base_langs: extra.to_vec(),
+        ..CallLangPlan::default()
+    }
+}
+
+fn lang_opts(plan: CallLangPlan) -> Opts {
+    Opts { persona: true, system: Some(follow_prompt()), lang_plan: plan, ..Opts::default() }
+}
+
+/// One finished caller turn, then a short model reply, so the language check runs.
+fn said_then(script: &mut Vec<Step>, n: usize, text: &str) {
+    script.push(Step::Await("realtimeInput.activityEnd", n));
+    script.push(Step::Send(in_text(text)));
+    script.push(Step::Send(model_audio(200)));
+    script.push(Step::Send(turn_complete()));
+}
+
+const SWITCH_MARK: &str = "now speaking";
+const DRIFT_MARK: &str = "came out in another language";
+const JA_SENTENCE: &str = "すみません、宅配便です。今ご自宅にいらっしゃいますか？";
+const JA_AI: &str = "では、管理人室に預けておきますので、後で受け取ってください。";
+const ES_1: &str = "Hola, buenas tardes, le llamo de la empresa de mensajería por un paquete para el señor.";
+const ES_2: &str = "Si no está en casa, lo dejo en la portería y él lo recoge después.";
+const EN_SENTENCE: &str = "I need to know if you are at home right now.";
+
+/// E23: an appointment call-back says nothing while it rings. A ringing tone is
+/// not the callee: Gemini hears silence, the model's audio is held, and no cue
+/// goes out. After a voice and a pause, the cue goes out and the held reply plays.
+#[tokio::test]
+async fn replay_e23_ringing_holds_the_reply_until_the_callee_speaks() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("realtimeInput.audio", 8),
+        Step::Send(model_audio(400)),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(200)),
+    ]])
+    .await;
+    let call = Call::start(Opts { persona: true, callback: true, server_vad: true, ..Opts::default() });
+    assert!(wait_until(|| call.setup_ready.load(Ordering::Relaxed)).await, "setup");
+    let mut ring = sine_frames(&[(440.0, 9_000.0), (480.0, 9_000.0)], 1_000);
+    ring.extend(silence_frames(1_000));
+    call.say(ring);
+    assert!(wait_until(|| fake.sent() >= 2).await, "the model's ring-time audio was delivered");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let during = fake.of(0, "realtimeInput.audio");
+    let during_n = fake.count(0, "clientContent");
+    let held = call.downlink.load(Ordering::Relaxed);
+    assert!(!during.is_empty(), "ringing audio was forwarded");
+    assert!(during.iter().all(|v| uplink_rms(v) == 0.0), "a ringing tone reaches Gemini as silence");
+    assert_eq!(during_n, 0, "no cue while it rings");
+    assert_eq!(held, 0, "the model's audio is held while it rings");
+    call.say(caller_turn(400));
+    assert!(wait_until(|| fake.count(0, "clientContent") >= 1).await, "the cue goes out once the callee has spoken");
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "the held reply plays after the callee speaks");
+    let kick = cc_text(&fake.of(0, "clientContent")[0]);
+    let (r, force) = call.hang_up().await;
+    report("e23_ring", &fake, &r, force);
+    assert!(kick.contains("picked up and spoken"), "the cue is the pickup kick, not an opening: {kick}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E24: the first turn with content, one whole sentence in another language,
+/// switches at once. A hello before it is not that turn.
+#[tokio::test]
+async fn replay_e24_first_foreign_sentence_switches() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let mut s = opened();
+    said_then(&mut s, 1, "Hi.");
+    said_then(&mut s, 2, JA_SENTENCE);
+    s.push(Step::Pause(200));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(lang_opts(en_plan(&[])));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 6).await, "the hello turn was delivered");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(notes_with(&fake, SWITCH_MARK).is_empty(), "a hello does not switch: {:?}", notes_with(&fake, SWITCH_MARK));
+    call.say(caller_turn(600));
+    assert!(wait_until(|| !notes_with(&fake, SWITCH_MARK).is_empty()).await, "the first whole foreign sentence switches");
+    let notes = notes_with(&fake, SWITCH_MARK);
+    let (r, force) = call.hang_up().await;
+    report("e24_first_foreign", &fake, &r, force);
+    assert_eq!(notes.len(), 1, "one switch note: {notes:?}");
+    assert!(notes[0].contains("Japanese"), "switches to Japanese: {}", notes[0]);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E24: a base language switches on one sentence, including after the call has
+/// already settled in another language.
+#[tokio::test]
+async fn replay_e24_base_language_switches_on_one_sentence() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let mut s = opened();
+    said_then(&mut s, 1, EN_SENTENCE);
+    said_then(&mut s, 2, JA_SENTENCE);
+    s.push(Step::Pause(200));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(lang_opts(en_plan(&[crate::locale::Lang::Ja])));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 6).await, "the English turn was delivered");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(notes_with(&fake, SWITCH_MARK).is_empty(), "English is already the call's language");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| !notes_with(&fake, SWITCH_MARK).is_empty()).await, "one sentence of a base language switches");
+    let notes = notes_with(&fake, SWITCH_MARK);
+    let (r, force) = call.hang_up().await;
+    report("e24_base", &fake, &r, force);
+    assert_eq!(notes.len(), 1, "one sentence, one note: {notes:?}");
+    assert!(notes[0].contains("Japanese"), "the base language is Japanese: {}", notes[0]);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E24: after the first turn with content, a language outside the base waits
+/// for a second whole sentence.
+#[tokio::test]
+async fn replay_e24_later_foreign_sentence_waits_for_a_second() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let mut s = opened();
+    said_then(&mut s, 1, EN_SENTENCE);
+    said_then(&mut s, 2, ES_1);
+    said_then(&mut s, 3, ES_2);
+    s.push(Step::Pause(200));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(lang_opts(en_plan(&[])));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 6).await, "English delivered");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 9).await, "the first Spanish sentence was delivered");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(notes_with(&fake, SWITCH_MARK).is_empty(), "one later foreign sentence does not switch");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| !notes_with(&fake, SWITCH_MARK).is_empty()).await, "the second Spanish sentence switches");
+    let notes = notes_with(&fake, SWITCH_MARK);
+    let (r, force) = call.hang_up().await;
+    report("e24_second", &fake, &r, force);
+    assert_eq!(notes.len(), 1, "the second sentence, not the first: {notes:?}");
+    assert!(notes[0].contains("Spanish"), "switches to Spanish: {}", notes[0]);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E24: a drift reminder goes out at most three times, then stops.
+#[tokio::test]
+async fn replay_e24_drift_reminder_stops_at_three() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let mut s = opened();
+    for _ in 0..4 {
+        s.push(Step::Send(model_audio(200)));
+        s.push(Step::Send(out_text(JA_AI)));
+        s.push(Step::Send(turn_complete()));
+    }
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(lang_opts(en_plan(&[])));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    assert!(wait_until(|| fake.sent() >= 15).await, "four Japanese turns were delivered");
+    assert!(wait_until(|| notes_with(&fake, DRIFT_MARK).len() == 3).await, "three drift reminders");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let notes = notes_with(&fake, DRIFT_MARK);
+    let (r, force) = call.hang_up().await;
+    report("e24_drift", &fake, &r, force);
+    assert_eq!(notes.len(), 3, "a fourth turn does not remind: {notes:?}");
+    assert!(notes.iter().all(|n| n.contains("English")), "the call stayed English: {notes:?}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E25: not persona, the wall-clock cap is 120 seconds. The caller has spoken
+/// and the phone still holds audio, so the idle and no-voice ends do not win.
+#[tokio::test]
+async fn replay_e25_assistant_call_ends_at_120_seconds() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let fake = Fake::start(vec![opened()]).await;
+    let call = Call::start(Opts::default());
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(400));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await, "the caller spoke");
+    fast_clock();
+    let cap = Duration::from_secs(120);
+    let hold = Duration::from_millis(800);
+    call.play_head.set_speech_tail(tokio::time::Instant::now() + cap + hold);
+    let t0 = tokio::time::Instant::now();
+    let (r, force) = call.end_within(cap + Duration::from_secs(10)).await;
+    let took = t0.elapsed();
+    report("e25_120", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::MaxDuration);
+    assert!(force);
+    let slack = Duration::from_millis(200);
+    assert!(took + slack >= cap, "ended before 120s: {took:?}");
+    assert!(took < cap + hold + slack, "ended after the 120s cap: {took:?}");
+}
+
+/// E25: an errand ends at 600 seconds, not at the assistant's 120.
+#[tokio::test]
+async fn replay_e25_errand_ends_at_600_seconds() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
+    let store = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
+    let fake = Fake::start(vec![opened()]).await;
+    let call = Call::start(errand_opts(&store, "replay-e25"));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(400));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await, "the callee spoke");
+    fast_clock();
+    let cap = Duration::from_secs(600);
+    let hold = Duration::from_millis(800);
+    call.play_head.set_speech_tail(tokio::time::Instant::now() + cap + hold);
+    let t0 = tokio::time::Instant::now();
+    let (r, force) = call.end_within(cap + Duration::from_secs(10)).await;
+    let took = t0.elapsed();
+    let _ = std::fs::remove_dir_all(&root);
+    report("e25_600", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::MaxDuration);
+    assert!(force);
+    let slack = Duration::from_millis(200);
+    assert!(took + slack >= cap, "an errand ended before 600s: {took:?}");
+    assert!(took < cap + hold + slack, "an errand ran past 600s: {took:?}");
+}
+
+/// E25: while the phone dials the owner, the wall-clock cap does not end the call.
+#[tokio::test]
+async fn replay_e25_urgent_pause_skips_the_cap() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let ctl = Arc::new(crate::urgent_call::CallCtl::default());
+    let fake = Fake::start(vec![opened()]).await;
+    let call = Call::start(Opts { persona: true, stall: Some(stall_cfg(Some(ctl.clone()), false)), ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(400));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await, "the caller spoke");
+    ctl.pause();
+    fast_clock();
+    // Past the persona cap this harness passes (300s). A pause that did not
+    // skip the cap would have ended by now.
+    tokio::time::sleep(Duration::from_secs(320)).await;
+    assert!(!call.task.is_finished(), "a paused urgent call is not cut at the cap");
+    assert!(!call.force_hangup.load(Ordering::Relaxed), "hangup stays unasked while the phone dials");
+    let (r, force) = call.hang_up().await;
+    report("e25_pause", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E25: an urgent transfer keeps the line. The alert fires, the call does not
+/// hang up, and handing the owner in leaves without a hangup.
+#[tokio::test]
+async fn replay_e25_urgent_transfer_keeps_the_line() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let hit = Arc::new(AtomicBool::new(false));
+    let hit2 = hit.clone();
+    let ctl = Arc::new(crate::urgent_call::CallCtl::default());
+    let mut stall = stall_cfg(Some(ctl.clone()), false);
+    stall.urgent_transfer = Some(UrgentTransferFn(Arc::new(move |_| {
+        hit2.store(true, Ordering::Relaxed);
+    })));
+    let mut s = opened();
+    s.push(Step::Send(in_text("It's an emergency, please get him on the phone.")));
+    s.push(Step::Send(out_text("Please stay on the line.")));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, stall: Some(stall), ..Opts::default() });
+    assert!(wait_until(|| hit.load(Ordering::Relaxed)).await, "the transfer fires");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!call.task.is_finished(), "the transfer does not end the call");
+    assert!(!call.force_hangup.load(Ordering::Relaxed), "the transfer does not ask for a hangup");
+    ctl.hand_over();
+    let (r, force) = call.end().await;
+    report("e25_transfer", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Handed);
     assert!(!force);
 }
