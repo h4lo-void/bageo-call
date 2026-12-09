@@ -416,11 +416,19 @@ fn infer_voicemail_callback_lang(
     let tx = task.transcript.trim();
     if !tx.is_empty() {
         let dialogue = format!("對方：{tx}");
-        if crate::gemini_live::dialogue_in_other_language(&dialogue, rt.lang()) {
-            return None;
-        }
-        if let Some(l) = crate::gemini_live::dialogue_lang(&dialogue, rt.lang()) {
-            return Some(l);
+        // The language they left the message in. Unknown: the old reading, then
+        // the number's language below.
+        match crate::gemini_live::callback_record_lang(&dialogue, rt.lang()) {
+            crate::gemini_live::CallbackRecord::Lang(l) => return Some(l),
+            crate::gemini_live::CallbackRecord::Other => return None,
+            crate::gemini_live::CallbackRecord::Unknown => {
+                if crate::gemini_live::dialogue_in_other_language(&dialogue, rt.lang()) {
+                    return None;
+                }
+                if let Some(l) = crate::gemini_live::dialogue_lang(&dialogue, rt.lang()) {
+                    return Some(l);
+                }
+            }
         }
     }
     let sim = crate::phone_region::last_sim(serial.trim());
@@ -571,6 +579,7 @@ fn voicemail_callback_script(active: &locale::Active, lang: Option<Lang>, task: 
     let prompt_lang = lang.unwrap_or(Lang::En);
     let owner = crate::prompts::owner_label(prompt_lang, &active.owner);
     let language = match lang {
+        Some(l) if !l.is_core() => crate::urgency::language_name(l),
         Some(l) => locale::phrases(l).name_en,
         None => "the language they answer in",
     };
@@ -875,10 +884,18 @@ mod tests {
         en_task.transcript = "Hi, this is Alex, please call me back tomorrow morning.".into();
         assert_eq!(infer_voicemail_callback_lang(&rt, "0912345678", "s-vm", &en_task), Some(Lang::En));
 
+        crate::locales_store::testing::use_builtin();
         let mut th_task = phone_task("กรุณาโทรกลับด้วยครับ");
         th_task.transcript = "สวัสดีครับ กรุณาโทรกลับด้วยครับ".into();
-        assert_eq!(infer_voicemail_callback_lang(&rt, "+66812345678", "s-vm", &th_task), None);
-        let script = voicemail_callback_script(&locale::Active::default(), None, &th_task);
+        let thai = Lang::Ext(crate::locale::Ext::from_code("th").unwrap());
+        assert_eq!(infer_voicemail_callback_lang(&rt, "+66812345678", "s-vm", &th_task), Some(thai));
+        let script = voicemail_callback_script(&locale::Active::default(), Some(thai), &th_task);
+        assert!(script.contains("Thai"), "{script}");
+        // A language the reader cannot name (Hebrew) stays the old rule.
+        let mut he_task = phone_task("שלום");
+        he_task.transcript = "שלום, אני השליח, יש לי חבילה בשבילך היום בערב.".into();
+        assert_eq!(infer_voicemail_callback_lang(&rt, "+972501234567", "s-vm", &he_task), None);
+        let script = voicemail_callback_script(&locale::Active::default(), None, &he_task);
         assert!(script.contains("the language they answer in"), "{script}");
     }
 

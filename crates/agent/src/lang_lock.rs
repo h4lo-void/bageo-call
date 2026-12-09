@@ -327,6 +327,33 @@ impl CallLanguage {
         (self.now != before).then_some(self.now)
     }
 
+    /// The language `said` is clearly in, when it is one whole sentence in a
+    /// single language and not a greeting or a word or two. None when it does
+    /// not tell. Does not move the call: answering and errands still follow
+    /// [Self::caller_turn]. The same reading as that ([Self::clear]): a language
+    /// this cannot read (Taiwanese, Hakka, Cantonese as its own language) is
+    /// not one. A language the translations do not carry to the call stage is
+    /// [Spoken::Other].
+    pub fn heard_caller(&self, said: &str) -> Option<Spoken> {
+        if words_or_letters(said) < SHORT_TURN_WORDS && said.chars().filter(|c| c.is_alphabetic()).count() < PART_MIN {
+            return None;
+        }
+        if greeting_only(said) || !whole_sentence(said) {
+            return None;
+        }
+        let mut heard = None;
+        let mut mixed = false;
+        for part in script_parts(said) {
+            if let Some(h) = self.clear(part) {
+                match heard {
+                    Some(o) if o != h => mixed = true,
+                    _ => heard = Some(h),
+                }
+            }
+        }
+        if mixed { None } else { heard }
+    }
+
     /// One part of a caller turn. The call's language keeps it (and forgets a
     /// pending one); a base language takes the call at once; a whole clear
     /// sentence in another language is returned, to wait for a second turn.
