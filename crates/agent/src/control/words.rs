@@ -1013,7 +1013,7 @@ const FR: Words = Words {
     too_many: "Ce chat a déjà demandé {1} appels de l'IA dans l'heure, la limite. Réessaie plus tard ou passe par la console web.",
     question: "L'IA qui appelle {1} te demande :\n{2}",
     question_how: "Touche une réponse ou réponds à ce message dans les {1} secondes.",
-    untranslated: "Non traduit (mots du commerce)",
+    untranslated: "Non traduit (propos de l'interlocuteur)",
     closed: "Trop tard : cette question est close (l'IA a continué sans).",
     not_found: "Rien ne correspond à « {1} ». /calls, /tasks et /errands affichent les numéros à utiliser.",
     no_contact: "Aucun contact ni numéro ne correspond à « {1} ».",
