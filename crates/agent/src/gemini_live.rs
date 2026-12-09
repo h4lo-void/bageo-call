@@ -6808,10 +6808,9 @@ pub async fn run_session(
                             "Gemini Live rotate failed serial={serial} n={n} fails={rotate_fails} dead={ws_dead}: {e:#}"
                         );
                         if ws_dead {
-                            if goodbye_pending {
-                                end_reason = SessionEndReason::Goodbye;
-                                signal_force_hangup(&mut hangup_signaled);
-                            }
+                            // `ws_dead` is only set when `!goodbye_pending` and
+                            // immediately continues into this rotation block, so
+                            // `goodbye_pending` cannot be armed here.
                             break;
                         }
                         // Old socket still up: try again a bit later.
@@ -9990,24 +9989,20 @@ pub async fn run_session(
                             }
                         }
                     }
-                    Some(Err(e)) => {
-                        #[cfg(test)]
-                        replay_tests::note_ws_end("error");
-                        warn!("Gemini Live ws error serial={serial} err={e}");
-                        if persona && !goodbye_pending && may_rotate(rotations, session_start.elapsed()) {
-                            ws_dead = true;
-                            continue;
+                    ws_end @ (Some(Err(_)) | None) => {
+                        if let Some(Err(e)) = ws_end {
+                            #[cfg(test)]
+                            replay_tests::note_ws_end("error");
+                            warn!("Gemini Live ws error serial={serial} err={e}");
+                        } else {
+                            // Unreachable on tokio-tungstenite 0.26 client sockets
+                            // (a Close frame or read error always breaks or rotates
+                            // before the stream is polled again); folded here for
+                            // exhaustive matching on Option.
+                            #[cfg(test)]
+                            replay_tests::note_ws_end("eof");
+                            info!("Gemini Live ws stream end serial={serial}");
                         }
-                        if goodbye_pending {
-                            end_reason = SessionEndReason::Goodbye;
-                            signal_force_hangup(&mut hangup_signaled);
-                        }
-                        break;
-                    }
-                    None => {
-                        #[cfg(test)]
-                        replay_tests::note_ws_end("eof");
-                        info!("Gemini Live ws stream end serial={serial}");
                         if persona && !goodbye_pending && may_rotate(rotations, session_start.elapsed()) {
                             ws_dead = true;
                             continue;
