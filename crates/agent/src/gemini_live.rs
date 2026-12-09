@@ -20841,8 +20841,9 @@ mod call_language_tests {
         // (Malaysia has no language of the AI's), and Malay, English and Chinese
         // the region speaks are base languages. Japanese is not.
         let plan = call_lang_plan("+60123456789", Some("tw"), Lang::ZhTw, "886", &none);
+        // Opening stays the setting's: Malaysia has no language of the AI's and no local hello.
         assert_eq!(plan.opening, None, "{plan:?}");
-        assert!(plan.local_hello.is_some(), "{plan:?}");
+        assert!(plan.local_hello.is_none(), "{plan:?}");
         for l in [ext("ms"), Lang::En, Lang::ZhTw, Lang::ZhCn] {
             if speaks("my", l) {
                 assert!(plan.base_langs.contains(&l), "{l:?} in {:?}", plan.base_langs);
