@@ -5913,7 +5913,6 @@ pub async fn run_session(
     // Whether the last output / input snippet ended with a space ([`tx_carry`]).
     let (mut out_space_held, mut in_space_held) = (false, false);
     let mut end_reason = SessionEndReason::WsClosed;
-    let mut hangup_signaled = false;
     // Desk-status opening must finish before caller barge-in can skip it.
     let mut opening_turn_complete = owner_status.is_empty();
     let mut status_opening_retried = false;
@@ -6245,19 +6244,6 @@ pub async fn run_session(
     // Whitelist urgent call: while the phone dials the owner, or once the owner is
     // on, the session must not hang up the call.
     let urgent_ctl = stall.as_ref().and_then(|c| c.urgent_call.clone());
-    let signal_force_hangup = |hangup_signaled: &mut bool| {
-        if *hangup_signaled {
-            return;
-        }
-        if urgent_ctl.as_ref().is_some_and(|c| c.blocks_hangup()) {
-            info!("Whitelist urgent call in progress serial={serial} — hangup not signaled");
-            return;
-        }
-        if let Some(ref flag) = force_hangup {
-            flag.store(true, Ordering::Relaxed);
-            *hangup_signaled = true;
-        }
-    };
 
     // Preserve farewell hangup when cancel races mid-drain (WS glitch vs true cancel).
     let resolve_cancel = |goodbye_pending: bool| -> SessionEndReason {
@@ -6268,12 +6254,11 @@ pub async fn run_session(
         }
     };
 
-    loop {
+    let exit = loop {
         // Hangup / call_end sets cancel — leave ASAP (stop token burn).
         if cancel.load(Ordering::Relaxed) {
-            end_reason = resolve_cancel(goodbye_pending);
+            let reason = resolve_cancel(goodbye_pending);
             if goodbye_pending {
-                signal_force_hangup(&mut hangup_signaled);
                 info!(
                     "Gemini Live cancel during goodbye serial={serial} — keep Goodbye hangup path"
                 );
@@ -6282,7 +6267,11 @@ pub async fn run_session(
                     "Gemini Live cancel polled serial={serial} — closing WS now (stop API tokens)"
                 );
             }
-            break;
+            break SessionExit {
+                reason,
+                force_hangup: goodbye_pending,
+                wait_playout: false,
+            };
         }
 
         // Whitelist urgent call: the owner is on the call now (the AI leaves), the
@@ -6290,9 +6279,12 @@ pub async fn run_session(
         // and the AI tells the caller.
         if let Some(ctl) = urgent_ctl.as_ref() {
             if ctl.is_handed() {
-                end_reason = SessionEndReason::Handed;
                 info!("Whitelist urgent call merged serial={serial} — the AI leaves the call, no hangup");
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::Handed,
+                    force_hangup: false,
+                    wait_playout: false,
+                };
             }
             if let Some(turn) = ctl.take_say() {
                 model_turn_pending = true;
@@ -6326,24 +6318,30 @@ pub async fn run_session(
         // or a voice menu never brought a person on.
         if let Some(e) = &errand {
             if e.cancel_requested() {
-                end_reason = SessionEndReason::Goodbye;
-                signal_force_hangup(&mut hangup_signaled);
                 info!("Errand call cancelled by the owner serial={serial} — hang up");
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::Goodbye,
+                    force_hangup: true,
+                    wait_playout: false,
+                };
             }
             if let Some(said) = errand_carrier.take() {
                 e.note_carrier(&said);
-                end_reason = SessionEndReason::IvrHangup;
-                signal_force_hangup(&mut hangup_signaled);
                 info!("Errand call reached the carrier's recording serial={serial} — hang up");
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::IvrHangup,
+                    force_hangup: true,
+                    wait_playout: false,
+                };
             }
             if errand_voicemail {
                 e.note_voicemail();
-                end_reason = SessionEndReason::IvrHangup;
-                signal_force_hangup(&mut hangup_signaled);
                 info!("Errand call reached voicemail serial={serial} — hang up, dialed again later");
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::IvrHangup,
+                    force_hangup: true,
+                    wait_playout: false,
+                };
             }
             if let Some(t0) = errand_menu_since {
                 if audio_chunks_out > errand_menu_chunks {
@@ -6358,22 +6356,26 @@ pub async fn run_session(
                 } else if errand_queue {
                     if t0.elapsed() >= errand_queue_wait {
                         e.note_queue();
-                        end_reason = SessionEndReason::IvrHangup;
-                        signal_force_hangup(&mut hangup_signaled);
                         info!(
                             "Errand call: queue, no person within {}s serial={serial} — hang up",
                             errand_queue_wait.as_secs()
                         );
-                        break;
+                        break SessionExit {
+                            reason: SessionEndReason::IvrHangup,
+                            force_hangup: true,
+                            wait_playout: false,
+                        };
                     }
                 } else if t0.elapsed() >= crate::errands::MENU_WAIT {
-                    end_reason = SessionEndReason::IvrHangup;
-                    signal_force_hangup(&mut hangup_signaled);
                     info!(
                         "Errand call: voice menu, no person within {}s serial={serial} — hang up",
                         crate::errands::MENU_WAIT.as_secs()
                     );
-                    break;
+                    break SessionExit {
+                        reason: SessionEndReason::IvrHangup,
+                        force_hangup: true,
+                        wait_playout: false,
+                    };
                 }
             }
         }
@@ -6609,14 +6611,16 @@ pub async fn run_session(
             let quiet = (!activity_open)
                 .then(|| last_caller_voice_at.map_or(Duration::MAX, |t| now.saturating_duration_since(t)));
             if ivr_hangs_up(now.saturating_duration_since(t0), quiet) {
-                end_reason = SessionEndReason::IvrHangup;
-                signal_force_hangup(&mut hangup_signaled);
                 info!(
                     "Persona recording / voice menu serial={serial} event=ivr_hangup after_ms={} quiet_ms={} — hang up",
                     now.saturating_duration_since(t0).as_millis(),
                     quiet.map_or(0, |q| q.min(IVR_MAX).as_millis())
                 );
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::IvrHangup,
+                    force_hangup: true,
+                    wait_playout: false,
+                };
             }
         }
 
@@ -6696,8 +6700,11 @@ pub async fn run_session(
                     info!("Gemini Live rotate aborted (hangup) serial={serial}");
                     // Settled once, at the common end.
                     note_reply_cut(&mut heard_turn, &play_head, phone_sr, true);
-                    end_reason = resolve_cancel(goodbye_pending);
-                    break;
+                    break SessionExit {
+                        reason: resolve_cancel(goodbye_pending),
+                        force_hangup: false,
+                        wait_playout: false,
+                    };
                 }
                 match opened {
                     Ok((new_sink, new_stream)) => {
@@ -6811,7 +6818,11 @@ pub async fn run_session(
                             // `ws_dead` is only set when `!goodbye_pending` and
                             // immediately continues into this rotation block, so
                             // `goodbye_pending` cannot be armed here.
-                            break;
+                            break SessionExit {
+                                reason: end_reason,
+                                force_hangup: false,
+                                wait_playout: false,
+                            };
                         }
                         // Old socket still up: try again a bit later.
                         rotate_retry_at = Some(tokio::time::Instant::now() + rotate_retry_after(rotate_fails));
@@ -7076,13 +7087,15 @@ pub async fn run_session(
                     e.picked_up();
                 }
             } else if session_start.elapsed() >= CALLBACK_RING_MAX {
-                end_reason = SessionEndReason::CantCommunicate;
-                signal_force_hangup(&mut hangup_signaled);
                 info!(
                     "Gemini Live call-back serial={serial} — nobody spoke within {}s: no answer, hang up",
                     CALLBACK_RING_MAX.as_secs()
                 );
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::CantCommunicate,
+                    force_hangup: true,
+                    wait_playout: false,
+                };
             } else {
                 first_delivery_deadline = now + FIRST_DELIVERY_TIMEOUT;
             }
@@ -7272,15 +7285,17 @@ pub async fn run_session(
                 tail = Said(&tail)
             );
         } else if fire_wav {
-            end_reason = SessionEndReason::Goodbye;
             if persona {
                 closing_sm.hangup(if caller_end_signal || bye_from_caller { "caller_closed_timer" } else { "ai_bye_quiet_timer" });
             }
-            signal_force_hangup(&mut hangup_signaled);
             info!(
                 "Gemini Live goodbye play clock elapsed serial={serial} queued={} outbound={} — hangup after player drain"
             , play_head.queued(), play_head.is_outbound());
-            break;
+            break SessionExit {
+                reason: SessionEndReason::Goodbye,
+                force_hangup: true,
+                wait_playout: false,
+            };
         }
 
         if goodbye_pending != prev_goodbye_pending {
@@ -7345,21 +7360,21 @@ pub async fn run_session(
                     );
                 }
                 crate::end_call::Step::HangUp => {
-                    end_reason = SessionEndReason::Goodbye;
                     closing_sm.hangup("end_call");
-                    let waited = let_the_phone_finish(&play_head, phone_sr, &cancel).await;
-                    signal_force_hangup(&mut hangup_signaled);
                     info!(
-                        "end_call hangup serial={serial} reason={} talk_s={} after_ms={} ai_spoke={} caller_done={} — our last words played, line quiet {}ms (waited {}ms)",
+                        "end_call hangup serial={serial} reason={} talk_s={} after_ms={} ai_spoke={} caller_done={} — our last words played, line quiet {}ms",
                         p.reason,
                         session_start.elapsed().as_secs(),
                         view.since_accept.as_millis(),
                         view.ai_spoke,
                         view.caller_done,
-                        if view.quiet_for_close { crate::end_call::QUIET_CLOSE } else { crate::end_call::GRACE }.as_millis(),
-                        waited.as_millis()
+                        if view.quiet_for_close { crate::end_call::QUIET_CLOSE } else { crate::end_call::GRACE }.as_millis()
                     );
-                    break;
+                    break SessionExit {
+                        reason: SessionEndReason::Goodbye,
+                        force_hangup: true,
+                        wait_playout: true,
+                    };
                 }
             }
         }
@@ -7375,15 +7390,15 @@ pub async fn run_session(
         if session_start.elapsed() >= Duration::from_secs(max_secs)
             && !urgent_ctl.as_ref().is_some_and(|c| c.ai_quiet())
         {
-            end_reason = SessionEndReason::MaxDuration;
-            let waited = let_the_phone_finish(&play_head, phone_sr, &cancel).await;
-            signal_force_hangup(&mut hangup_signaled);
             info!(
-                "Gemini Live max duration {}s serial={serial} stall={stall_on} — end for goodbye (waited {}ms for the phone to play our last words)",
-                max_secs,
-                waited.as_millis()
+                "Gemini Live max duration {}s serial={serial} stall={stall_on} — end for goodbye",
+                max_secs
             );
-            break;
+            break SessionExit {
+                reason: SessionEndReason::MaxDuration,
+                force_hangup: true,
+                wait_playout: true,
+            };
         }
 
         // Persona: near the safety cap, tell the model to say it has other things
@@ -7461,15 +7476,15 @@ pub async fn run_session(
         // No caller speech long after first AI audio → cannot communicate.
         if let Some(t0) = first_downlink_at {
             if !caller_had_voice && t0.elapsed() >= Duration::from_secs(LIVE_NO_CALLER_VOICE_SECS) {
-                end_reason = SessionEndReason::CantCommunicate;
-                let waited = let_the_phone_finish(&play_head, phone_sr, &cancel).await;
-                signal_force_hangup(&mut hangup_signaled);
                 info!(
-                    "Gemini Live no caller voice {}s serial={serial} — end for goodbye (waited {}ms for playout)",
-                    LIVE_NO_CALLER_VOICE_SECS,
-                    waited.as_millis()
+                    "Gemini Live no caller voice {}s serial={serial} — end for goodbye",
+                    LIVE_NO_CALLER_VOICE_SECS
                 );
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::CantCommunicate,
+                    force_hangup: true,
+                    wait_playout: true,
+                };
             }
         }
         // An appointment's call-back: the answer has been given and nobody has
@@ -7483,14 +7498,16 @@ pub async fn run_session(
                 && play_head.drained_for(quiet, PLAYER_DRAIN_SLACK_BYTES)
                 && last_caller_voice_at.map_or(true, |t| t.elapsed() >= quiet)
             {
-                end_reason = SessionEndReason::Goodbye;
-                signal_force_hangup(&mut hangup_signaled);
                 info!(
                     "Gemini Live call-back serial={serial} — answer given, line quiet {}ms replies={}: hang up",
                     quiet.as_millis(),
                     cb_floor.replies
                 );
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::Goodbye,
+                    force_hangup: true,
+                    wait_playout: false,
+                };
             }
         }
         // The quiet-line clocks run from when the phone has played our last words:
@@ -7634,19 +7651,20 @@ pub async fn run_session(
             && !errand_asking
             && last_activity_at.elapsed() >= Duration::from_secs(idle_end_secs)
         {
-            end_reason = if caller_had_voice {
+            let reason = if caller_had_voice {
                 SessionEndReason::Goodbye
             } else {
                 SessionEndReason::CantCommunicate
             };
-            let waited = let_the_phone_finish(&play_head, phone_sr, &cancel).await;
-            signal_force_hangup(&mut hangup_signaled);
             info!(
-                "Gemini Live idle {idle_end_secs}s serial={serial} reason={} caller_hold={caller_hold} — end for goodbye (waited {}ms for playout)",
-                end_reason.as_str(),
-                waited.as_millis()
+                "Gemini Live idle {idle_end_secs}s serial={serial} reason={} caller_hold={caller_hold} — end for goodbye",
+                reason.as_str()
             );
-            break;
+            break SessionExit {
+                reason,
+                force_hangup: true,
+                wait_playout: true,
+            };
         }
 
         // Fast poll: hangup must cut Live billing within ~20ms, not wait on next audio frame.
@@ -7656,9 +7674,8 @@ pub async fn run_session(
             biased;
             _ = &mut cancel_tick => {
                 if cancel.load(Ordering::Relaxed) {
-                    end_reason = resolve_cancel(goodbye_pending);
+                    let reason = resolve_cancel(goodbye_pending);
                     if goodbye_pending {
-                        signal_force_hangup(&mut hangup_signaled);
                         info!(
                             "Gemini Live cancel tick during goodbye serial={serial} — keep Goodbye hangup path"
                         );
@@ -7667,20 +7684,26 @@ pub async fn run_session(
                             "Gemini Live cancel tick serial={serial} — closing WS now (stop API tokens)"
                         );
                     }
-                    break;
+                    break SessionExit {
+                        reason,
+                        force_hangup: goodbye_pending,
+                        wait_playout: false,
+                    };
                 }
             }
             msg = stream.next() => {
                 if cancel.load(Ordering::Relaxed) {
-                    end_reason = resolve_cancel(goodbye_pending);
-                    if goodbye_pending {
-                        signal_force_hangup(&mut hangup_signaled);
-                    } else {
+                    let reason = resolve_cancel(goodbye_pending);
+                    if !goodbye_pending {
                         info!(
                             "Gemini Live cancel mid-recv serial={serial} — closing WS now (stop API tokens)"
                         );
                     }
-                    break;
+                    break SessionExit {
+                        reason,
+                        force_hangup: goodbye_pending,
+                        wait_playout: false,
+                    };
                 }
                 match msg {
                     Some(Ok(msg)) => {
@@ -7693,14 +7716,20 @@ pub async fn run_session(
                                 ws_dead = true;
                                 continue;
                             }
-                            if end_reason == SessionEndReason::WsClosed && goodbye_pending {
-                                end_reason = SessionEndReason::Goodbye;
-                                signal_force_hangup(&mut hangup_signaled);
-                            }
+                            let (reason, force_hangup) =
+                                if end_reason == SessionEndReason::WsClosed && goodbye_pending {
+                                    (SessionEndReason::Goodbye, true)
+                                } else {
+                                    (end_reason, false)
+                                };
                             info!(
                                 "Gemini Live ws closed serial={serial} out={audio_chunks_out} in={audio_chunks_in} eou={local_eou_sent}"
                             );
-                            break;
+                            break SessionExit {
+                                reason,
+                                force_hangup,
+                                wait_playout: false,
+                            };
                         }
                         if let Some(t) = text_from_ws(msg) {
                             if let Ok(v) = serde_json::from_str::<Value>(&t) {
@@ -7754,15 +7783,17 @@ pub async fn run_session(
                                 }
                                 // Hangup wins over STT drain — unless farewell already armed.
                                 if cancel.load(Ordering::Relaxed) {
-                                    end_reason = resolve_cancel(goodbye_pending);
-                                    if goodbye_pending {
-                                        signal_force_hangup(&mut hangup_signaled);
-                                    } else {
+                                    let reason = resolve_cancel(goodbye_pending);
+                                    if !goodbye_pending {
                                         info!(
                                             "Gemini Live cancel after msg serial={serial} — closing WS now (stop API tokens)"
                                         );
                                     }
-                                    break;
+                                    break SessionExit {
+                                        reason,
+                                        force_hangup: goodbye_pending,
+                                        wait_playout: false,
+                                    };
                                 }
                                 // Appointments: the model calls a function and waits for
                                 // its answer (no audio meanwhile); each runs on its own task.
@@ -10007,11 +10038,16 @@ pub async fn run_session(
                             ws_dead = true;
                             continue;
                         }
-                        if goodbye_pending {
-                            end_reason = SessionEndReason::Goodbye;
-                            signal_force_hangup(&mut hangup_signaled);
-                        }
-                        break;
+                        let (reason, force_hangup) = if goodbye_pending {
+                            (SessionEndReason::Goodbye, true)
+                        } else {
+                            (end_reason, false)
+                        };
+                        break SessionExit {
+                            reason,
+                            force_hangup,
+                            wait_playout: false,
+                        };
                     }
                 }
             }
@@ -10303,15 +10339,17 @@ pub async fn run_session(
             }
             up = uplink_rx.recv() => {
                 if cancel.load(Ordering::Relaxed) {
-                    end_reason = resolve_cancel(goodbye_pending);
-                    if goodbye_pending {
-                        signal_force_hangup(&mut hangup_signaled);
-                    } else {
+                    let reason = resolve_cancel(goodbye_pending);
+                    if !goodbye_pending {
                         info!(
                             "Gemini Live cancel mid-uplink serial={serial} — closing WS now (stop API tokens)"
                         );
                     }
-                    break;
+                    break SessionExit {
+                        reason,
+                        force_hangup: goodbye_pending,
+                        wait_playout: false,
+                    };
                 }
                 match up {
                     Some(_) if urgent_ctl.as_ref().is_some_and(|c| c.ai_quiet()) => {
@@ -10766,28 +10804,146 @@ pub async fn run_session(
                     None => {
                         // Uplink sender dropped = hangup / session teardown.
                         info!("Gemini Live uplink closed serial={serial} — stopping WS");
-                        end_reason = SessionEndReason::Cancelled;
-                        break;
+                        break SessionExit {
+                            reason: SessionEndReason::Cancelled,
+                            force_hangup: false,
+                            wait_playout: false,
+                        };
                     }
                 }
             }
         }
+    };
+    finish_session(
+        exit,
+        SessionFinish {
+            serial,
+            play_head: &play_head,
+            phone_sr,
+            cancel: &cancel,
+            force_hangup: force_hangup.as_ref(),
+            urgent_ctl: urgent_ctl.as_ref(),
+            heard_turn: &mut heard_turn,
+            transcript_out: &transcript_out,
+            ws_dead,
+            last_caller_voice_at,
+            activity_open,
+            sink: &mut sink,
+            stream: &mut stream,
+            uplink_buf: &mut uplink_buf,
+            server_vad,
+            words_tail_open,
+            urgent_transfer_fired,
+            stall: stall.as_ref(),
+            in_tx_window: &in_tx_window,
+            errand: errand.as_ref(),
+            tool_tasks,
+            reply_clock: &reply_clock,
+            audio_chunks_out,
+            audio_chunks_in,
+            local_eou_sent,
+            uplink_frames,
+            gated_frames,
+            noise_floor: noise_floor.floor(),
+            stall_on,
+            stall_hits: &stall_hits,
+            own_matter,
+            idle_nudges,
+            rotations,
+            barge_in: &barge_in,
+            barge_ins,
+            backchannels,
+            usage_prompt_tokens,
+            usage_response_tokens,
+            session_start,
+        },
+    )
+    .await
+}
+
+/// How the live loop decided to end the session. Each exit site keeps its own
+/// decision in place and passes this into [`finish_session`].
+struct SessionExit {
+    reason: SessionEndReason,
+    force_hangup: bool,
+    wait_playout: bool,
+}
+
+struct SessionFinish<'a> {
+    serial: &'a str,
+    play_head: &'a DownlinkPlayHead,
+    phone_sr: u32,
+    cancel: &'a AtomicBool,
+    force_hangup: Option<&'a Arc<AtomicBool>>,
+    urgent_ctl: Option<&'a Arc<crate::urgent_call::CallCtl>>,
+    heard_turn: &'a mut crate::heard::TurnHeard,
+    transcript_out: &'a Option<Arc<std::sync::Mutex<String>>>,
+    ws_dead: bool,
+    last_caller_voice_at: Option<tokio::time::Instant>,
+    activity_open: bool,
+    sink: &'a mut LiveSink,
+    stream: &'a mut LiveStream,
+    uplink_buf: &'a mut Vec<u8>,
+    server_vad: bool,
+    words_tail_open: Option<crate::caller_tail::Open>,
+    urgent_transfer_fired: bool,
+    stall: Option<&'a StallCfg>,
+    in_tx_window: &'a str,
+    errand: Option<&'a Arc<crate::errands::CallHooks>>,
+    tool_tasks: Vec<tokio::task::JoinHandle<()>>,
+    reply_clock: &'a crate::reply_latency::ReplyClock,
+    audio_chunks_out: u64,
+    audio_chunks_in: u64,
+    local_eou_sent: u64,
+    uplink_frames: u64,
+    gated_frames: u64,
+    noise_floor: f32,
+    stall_on: bool,
+    stall_hits: &'a [String],
+    own_matter: bool,
+    idle_nudges: u32,
+    rotations: u32,
+    barge_in: &'a AtomicBool,
+    barge_ins: u32,
+    backchannels: u32,
+    usage_prompt_tokens: u64,
+    usage_response_tokens: u64,
+    session_start: tokio::time::Instant,
+}
+
+async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<SessionEndReason> {
+    let serial = ctx.serial;
+    if exit.wait_playout {
+        let waited = let_the_phone_finish(ctx.play_head, ctx.phone_sr, ctx.cancel).await;
+        info!(
+            "Gemini Live playout finished before hangup serial={serial} reason={} waited_ms={}",
+            exit.reason.as_str(),
+            waited.as_millis()
+        );
     }
+    if exit.force_hangup {
+        if ctx.urgent_ctl.is_some_and(|c| c.blocks_hangup()) {
+            info!("Whitelist urgent call in progress serial={serial} — hangup not signaled");
+        } else if let Some(flag) = ctx.force_hangup {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+    let end_reason = exit.reason;
     // The call is gone while the AI still spoke: the rest of its reply was never
     // heard. Done before anything else, so the record reads it cut.
     if end_reason == SessionEndReason::Cancelled {
-        note_reply_cut(&mut heard_turn, &play_head, phone_sr, true);
+        note_reply_cut(ctx.heard_turn, ctx.play_head, ctx.phone_sr, true);
     }
-    settle_reply_cut(&mut heard_turn, &transcript_out, serial, "session_end");
+    settle_reply_cut(ctx.heard_turn, ctx.transcript_out, serial, "session_end");
     // The caller hung up right after speaking (or while): their last words'
     // speech-to-text is still on its way. Read on a moment for it (nothing is
     // played or answered) before the socket closes; a quiet caller's hangup
     // closes at once.
-    let hung_up = cancel.load(Ordering::Relaxed) || end_reason == SessionEndReason::Cancelled;
-    if hung_up && !ws_dead && crate::caller_tail::recent(last_caller_voice_at, activity_open) {
+    let hung_up = ctx.cancel.load(Ordering::Relaxed) || end_reason == SessionEndReason::Cancelled;
+    if hung_up && !ctx.ws_dead && crate::caller_tail::recent(ctx.last_caller_voice_at, ctx.activity_open) {
         let t0 = tokio::time::Instant::now();
-        let ended = end_caller_audio(&mut sink, &mut uplink_buf, server_vad, activity_open).await;
-        let got = read_last_words(&mut stream, &transcript_out, crate::caller_tail::WAIT, crate::caller_tail::QUIET).await;
+        let ended = end_caller_audio(ctx.sink, ctx.uplink_buf, ctx.server_vad, ctx.activity_open).await;
+        let got = read_last_words(ctx.stream, ctx.transcript_out, crate::caller_tail::WAIT, crate::caller_tail::QUIET).await;
         info!(
             "Gemini Live read on for the caller's last words after hangup serial={serial} pieces={} why={} turn_end_sent={ended} waited_ms={}",
             got.pieces,
@@ -10796,26 +10952,27 @@ pub async fn run_session(
         );
     }
     // Immediate close on hangup — stops Gemini Live token burn.
-    let _ = sink.send(WsMessage::Close(None)).await;
-    let _ = sink.close().await;
-    drop(words_tail_open);
-    if urgent_ctl.is_none() && !urgent_transfer_fired {
-        if let Some(ut) = stall.as_ref().and_then(|c| c.urgent_transfer.as_ref()) {
-            if is_urgent_whitelist_turn(&in_tx_window) {
+    let _ = ctx.sink.send(WsMessage::Close(None)).await;
+    let _ = ctx.sink.close().await;
+    drop(ctx.words_tail_open);
+    if ctx.urgent_ctl.is_none() && !ctx.urgent_transfer_fired {
+        if let Some(ut) = ctx.stall.and_then(|c| c.urgent_transfer.as_ref()) {
+            if is_urgent_whitelist_turn(ctx.in_tx_window) {
                 info!(
                     "Whitelist caller reported an urgent matter before hangup serial={serial} text={in_tx_window} — triggering urgent transfer/alert",
-                    in_tx_window = Said(&in_tx_window)
+                    in_tx_window = Said(ctx.in_tx_window)
                 );
-                (ut.0)(&in_tx_window);
+                (ut.0)(ctx.in_tx_window);
             }
         }
     }
     // An errand's question still waiting for the owner is not answered now.
-    if let Some(e) = &errand {
+    if let Some(e) = ctx.errand {
         e.end_questions();
     }
     // A function call may still be writing to the calendar: let it finish (at
     // most TOOL_WAIT) so the end of the call sees the event it wrote.
+    let mut tool_tasks = ctx.tool_tasks;
     tool_tasks.retain(|h| !h.is_finished());
     if !tool_tasks.is_empty() {
         let n = tool_tasks.len();
@@ -10827,21 +10984,36 @@ pub async fn run_session(
         .is_ok();
         info!("Gemini Live waited for {n} function call(s) at session end serial={serial} finished={done}");
     }
-    let replies = reply_clock.summary();
+    let replies = ctx.reply_clock.summary();
     info!(
         "Gemini reply latency summary serial={serial} replies={} avg_ms={} median_ms={} max_ms={} unmeasured={}",
         replies.count,
         replies.avg_ms,
         replies.median_ms,
         replies.max_ms,
-        reply_clock.unmeasured()
+        ctx.reply_clock.unmeasured()
     );
     info!(
-        "Gemini Live session end serial={serial} reason={} out={audio_chunks_out} in={audio_chunks_in} eou={local_eou_sent} uplink_frames={uplink_frames} gated_frames={gated_frames} floor={:.0} stall={stall_on} stall_hits={stall_hits:?} own_matter={own_matter} idle_nudges={idle_nudges} rotations={rotations} server_vad={server_vad} barge_in={} barge_ins={barge_ins} backchannels={backchannels} tokens_in={usage_prompt_tokens} tokens_out={usage_response_tokens} talk_s={} (API closed)",
+        "Gemini Live session end serial={serial} reason={} out={} in={} eou={} uplink_frames={} gated_frames={} floor={:.0} stall={} stall_hits={:?} own_matter={} idle_nudges={} rotations={} server_vad={} barge_in={} barge_ins={} backchannels={} tokens_in={} tokens_out={} talk_s={} (API closed)",
         end_reason.as_str(),
-        noise_floor.floor(),
-        barge_in.load(Ordering::Relaxed),
-        session_start.elapsed().as_secs()
+        ctx.audio_chunks_out,
+        ctx.audio_chunks_in,
+        ctx.local_eou_sent,
+        ctx.uplink_frames,
+        ctx.gated_frames,
+        ctx.noise_floor,
+        ctx.stall_on,
+        ctx.stall_hits,
+        ctx.own_matter,
+        ctx.idle_nudges,
+        ctx.rotations,
+        ctx.server_vad,
+        ctx.barge_in.load(Ordering::Relaxed),
+        ctx.barge_ins,
+        ctx.backchannels,
+        ctx.usage_prompt_tokens,
+        ctx.usage_response_tokens,
+        ctx.session_start.elapsed().as_secs()
     );
     Ok(end_reason)
 }
