@@ -616,12 +616,7 @@ pub async fn speak_lines_coded(
         }
     });
     if let Some(level) = live_thinking_level(model, thinking_level) {
-        if let Some(gc) = setup
-            .pointer_mut("/setup/generationConfig")
-            .and_then(|x| x.as_object_mut())
-        {
-            gc.insert("thinkingConfig".into(), json!({ "thinkingLevel": level }));
-        }
+        tools::set_thinking(&mut setup, Some(level));
     }
     if let Some(code) = transcribe_in {
         if let Some(s) = setup.pointer_mut("/setup").and_then(|x| x.as_object_mut()) {
@@ -2435,6 +2430,7 @@ pub fn expects_carrier_intl_prompt(
 pub type IntlPromptCheck = Box<dyn Fn() -> bool + Send + Sync>;
 
 mod model;
+pub(crate) mod tools;
 pub use model::{
     live_family, live_model_effective, live_thinking_level, model_gone, per_call_fallback_kind, per_call_fallback_model, LiveFamily,
     LIVE4_MODEL,
@@ -3695,19 +3691,7 @@ fn stall_session_setup(setup: &Value, prompt: &str, model: &str, thinking_level:
     if let Some(m) = s.pointer_mut("/setup/model") {
         *m = json!(format!("models/{model}"));
     }
-    if let Some(gc) = s
-        .pointer_mut("/setup/generationConfig")
-        .and_then(|x| x.as_object_mut())
-    {
-        match live_thinking_level(model, thinking_level) {
-            Some(level) => {
-                gc.insert("thinkingConfig".into(), json!({ "thinkingLevel": level }));
-            }
-            None => {
-                gc.remove("thinkingConfig");
-            }
-        }
-    }
+    tools::set_thinking(&mut s, live_thinking_level(model, thinking_level));
     s
 }
 
@@ -3720,10 +3704,17 @@ const STALL_PROMPT_SWITCH_FORCE_SECS: u64 = 8;
 /// the blocking ones say so ([`LiveFamily::explicit_blocking`]).
 fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, explicit_blocking: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
-        if on {
-            s.insert("tools".into(), crate::appointments::tool_declarations(non_blocking, explicit_blocking));
-        } else {
-            s.remove("tools");
+        match tools::declare(
+            tools::ToolSet { appointments: on, end_call: false, errand_as_owner: None },
+            non_blocking,
+            explicit_blocking,
+        ) {
+            Some(v) => {
+                s.insert("tools".into(), v);
+            }
+            None => {
+                s.remove("tools");
+            }
         }
     }
 }
@@ -3733,7 +3724,13 @@ fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, expli
 /// speaks as the owner.
 fn with_errand_tools(setup: &mut Value, explicit_blocking: bool, as_owner: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
-        s.insert("tools".into(), crate::errands::tool_declarations(explicit_blocking, as_owner));
+        if let Some(v) = tools::declare(
+            tools::ToolSet { appointments: false, end_call: false, errand_as_owner: Some(as_owner) },
+            false,
+            explicit_blocking,
+        ) {
+            s.insert("tools".into(), v);
+        }
     }
 }
 
@@ -7495,12 +7492,7 @@ pub async fn run_session(
             }
         });
         if let Some(level) = thinking {
-            if let Some(gc) = setup
-                .pointer_mut("/setup/generationConfig")
-                .and_then(|x| x.as_object_mut())
-            {
-                gc.insert("thinkingConfig".into(), json!({ "thinkingLevel": level }));
-            }
+            tools::set_thinking(&mut setup, Some(level));
         }
         with_appointment_tools(&mut setup, appt.is_some(), non_blocking, explicit_blocking);
         if end_call {
@@ -13228,6 +13220,666 @@ where
 
 #[cfg(test)]
 mod replay_tests;
+
+/// Locks Live tool setup and tool answers. System text is the fixed `"sys"`;
+/// expected JSON is written here, not stored as a prompt file.
+#[cfg(test)]
+mod setup_tools_golden_tests {
+    use super::*;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Kind {
+        Incoming,
+        Callback,
+        ErrandAssistant,
+        ErrandOwner,
+    }
+
+    impl Kind {
+        fn errand(self) -> Option<bool> {
+            match self {
+                Kind::ErrandAssistant => Some(false),
+                Kind::ErrandOwner => Some(true),
+                Kind::Incoming | Kind::Callback => None,
+            }
+        }
+
+        fn incoming(self) -> bool {
+            matches!(self, Kind::Incoming)
+        }
+    }
+
+    fn shell(id: &str, name: &str, response: Value, scheduling: Option<&str>) -> Value {
+        let mut item = json!({ "id": id, "name": name, "response": response });
+        if let Some(s) = scheduling {
+            item["scheduling"] = json!(s);
+        }
+        json!({ "toolResponse": { "functionResponses": [item] } })
+    }
+
+    fn pair(name: &str, behavior: Option<&str>) -> (String, Option<String>) {
+        (name.to_string(), behavior.map(str::to_string))
+    }
+
+    fn pairs(setup: &Value) -> Vec<(String, Option<String>)> {
+        setup
+            .pointer("/setup/tools/0/functionDeclarations")
+            .and_then(Value::as_array)
+            .map(|fns| {
+                fns.iter()
+                    .map(|f| {
+                        (
+                            f["name"].as_str().unwrap_or("").to_string(),
+                            f.get("behavior").and_then(Value::as_str).map(str::to_string),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// What the session's tool assembly must declare. Errand replaces the rest.
+    /// Order is check_availability, propose_appointment, end_call.
+    fn expect_pairs(appts: bool, end_call: bool, errand: Option<bool>, nb: bool, eb: bool) -> Vec<(String, Option<String>)> {
+        let wait = |non_blocking: bool| {
+            if non_blocking {
+                Some("NON_BLOCKING")
+            } else if eb {
+                Some("BLOCKING")
+            } else {
+                None
+            }
+        };
+        if errand.is_some() {
+            return vec![pair("ask_owner", if eb { Some("BLOCKING") } else { None })];
+        }
+        let mut out = Vec::new();
+        if appts {
+            out.push(pair("check_availability", if eb { Some("BLOCKING") } else { None }));
+            out.push(pair("propose_appointment", wait(nb)));
+        }
+        if end_call {
+            out.push(pair("end_call", wait(nb)));
+        }
+        out
+    }
+
+    /// Tools value from the declaration functions, not from the setup assemblers.
+    fn expected_tools(appts: bool, end_call: bool, errand: Option<bool>, nb: bool, eb: bool) -> Option<Value> {
+        if let Some(as_owner) = errand {
+            return Some(crate::errands::tool_declarations(eb, as_owner));
+        }
+        if appts {
+            let mut tools = crate::appointments::tool_declarations(nb, eb);
+            if end_call {
+                tools[0]["functionDeclarations"]
+                    .as_array_mut()
+                    .expect("functionDeclarations")
+                    .push(crate::end_call::declaration(nb, eb));
+            }
+            return Some(tools);
+        }
+        if end_call {
+            return Some(json!([{ "functionDeclarations": [crate::end_call::declaration(nb, eb)] }]));
+        }
+        None
+    }
+
+    fn apply(setup: &mut Value, appts: bool, end_call: bool, errand: Option<bool>, nb: bool, eb: bool) {
+        with_appointment_tools(setup, appts, nb, eb);
+        if end_call {
+            crate::end_call::add_to_setup(setup, nb, eb);
+        }
+        if let Some(owner) = errand {
+            with_errand_tools(setup, eb, owner);
+        }
+    }
+
+    fn base(server_vad: bool, cantonese: bool) -> Value {
+        json!({
+            "setup": {
+                "model": "models/other-thinking",
+                "generationConfig": { "responseModalities": ["AUDIO"] },
+                "systemInstruction": { "parts": [{ "text": "sys" }] },
+                "inputAudioTranscription": with_cantonese_stt(json!({ "languageCodes": ["en-US"] }), cantonese),
+                "outputAudioTranscription": with_cantonese_stt(json!({ "languageCodes": ["en-US"] }), cantonese),
+                "realtimeInputConfig": realtime_input_config(server_vad)
+            }
+        })
+    }
+
+    fn assert_vad_stt(setup: &Value, server_vad: bool, cantonese: bool) {
+        let detection = if server_vad {
+            json!({ "disabled": false, "silenceDurationMs": 700 })
+        } else {
+            json!({ "disabled": true })
+        };
+        assert_eq!(
+            setup.pointer("/setup/realtimeInputConfig/automaticActivityDetection"),
+            Some(&detection)
+        );
+        assert_eq!(
+            setup.pointer("/setup/realtimeInputConfig/activityHandling"),
+            Some(&json!("START_OF_ACTIVITY_INTERRUPTS"))
+        );
+        assert_eq!(
+            setup.pointer("/setup/realtimeInputConfig/turnCoverage"),
+            Some(&json!("TURN_INCLUDES_ONLY_ACTIVITY"))
+        );
+        let codes = if cantonese {
+            json!(["yue-HK", "en-US"])
+        } else {
+            json!(["en-US"])
+        };
+        assert_eq!(setup.pointer("/setup/inputAudioTranscription/languageCodes"), Some(&codes));
+        assert_eq!(setup.pointer("/setup/outputAudioTranscription/languageCodes"), Some(&codes));
+        assert_eq!(setup.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+    }
+
+    fn assert_assembled(appts: bool, end_call: bool, errand: Option<bool>, nb: bool, eb: bool, vad: bool, yue: bool) {
+        let before = base(vad, yue);
+        assert_vad_stt(&before, vad, yue);
+        let mut setup = before.clone();
+        apply(&mut setup, appts, end_call, errand, nb, eb);
+        assert_eq!(setup.pointer("/setup/systemInstruction"), before.pointer("/setup/systemInstruction"));
+        assert_eq!(setup.pointer("/setup/generationConfig"), before.pointer("/setup/generationConfig"));
+        assert_eq!(setup.pointer("/setup/realtimeInputConfig"), before.pointer("/setup/realtimeInputConfig"));
+        assert_eq!(setup.pointer("/setup/inputAudioTranscription"), before.pointer("/setup/inputAudioTranscription"));
+        assert_eq!(setup.pointer("/setup/outputAudioTranscription"), before.pointer("/setup/outputAudioTranscription"));
+        assert_eq!(setup.pointer("/setup/model"), before.pointer("/setup/model"));
+        assert_eq!(setup.pointer("/setup/tools"), expected_tools(appts, end_call, errand, nb, eb).as_ref());
+        assert_eq!(pairs(&setup), expect_pairs(appts, end_call, errand, nb, eb));
+        let stalled = stall_session_setup(&setup, "sys", "other-thinking", "high");
+        assert!(stalled.pointer("/setup/tools").is_none());
+        assert_eq!(stalled.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+        assert_eq!(
+            stalled.pointer("/setup/generationConfig/thinkingConfig/thinkingLevel"),
+            Some(&json!("high"))
+        );
+        assert_eq!(stalled.pointer("/setup/model"), Some(&json!("models/other-thinking")));
+        if vad {
+            assert_eq!(
+                stalled.pointer("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs"),
+                Some(&json!(950))
+            );
+        } else {
+            assert!(
+                stalled
+                    .pointer("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs")
+                    .is_none()
+            );
+        }
+    }
+
+    fn retry_steps(mut nb: bool, end_call: bool) -> Vec<(bool, bool)> {
+        let mut steps = vec![(nb, end_call)];
+        if nb {
+            nb = false;
+            steps.push((nb, end_call));
+        }
+        if end_call {
+            steps.push((false, false));
+        }
+        steps
+    }
+
+    fn assert_response_shells() {
+        let ending = json!({ "status": "ending" });
+        for nb in [false, true] {
+            assert_eq!(
+                crate::end_call::response("fc-1", Ok(()), nb, true),
+                shell("fc-1", "end_call", ending.clone(), Some("SILENT"))
+            );
+        }
+        assert_eq!(
+            crate::end_call::response("fc-1", Ok(()), false, false),
+            shell("fc-1", "end_call", ending.clone(), None)
+        );
+        assert_eq!(
+            crate::end_call::response("fc-1", Ok(()), true, false),
+            shell("fc-1", "end_call", ending, Some("WHEN_IDLE"))
+        );
+        for refusal in [
+            crate::end_call::Refusal::Stalling,
+            crate::end_call::Refusal::TooEarly,
+            crate::end_call::Refusal::UnansweredQuestion,
+        ] {
+            for nb in [false, true] {
+                for spoke in [false, true] {
+                    let got = crate::end_call::response("fc-2", Err(refusal), nb, spoke);
+                    let item = &got["toolResponse"]["functionResponses"][0];
+                    assert_eq!(item["scheduling"], "WHEN_IDLE");
+                    assert_eq!(item["response"]["status"], "not_ended");
+                    assert_eq!(item["response"]["reason"], refusal.as_str());
+                    assert!(item["response"].get("scheduling").is_none());
+                    let response = item["response"].clone();
+                    assert_eq!(got, shell("fc-2", "end_call", response, Some("WHEN_IDLE")));
+                }
+            }
+        }
+        let free = json!({ "free": true });
+        for blocking in [false, true] {
+            for spoke in [false, true] {
+                assert_eq!(
+                    crate::appointments::tool_response("fc-1", crate::appointments::CHECK, free.clone(), blocking, spoke),
+                    shell("fc-1", "check_availability", free.clone(), None)
+                );
+            }
+        }
+        let kept = json!({ "status": "pending_owner_confirmation" });
+        let err = json!({ "error": "bad_weekday" });
+        for spoke in [false, true] {
+            for blocking in [false, true] {
+                assert_eq!(
+                    crate::appointments::tool_response("fc-2", crate::appointments::PROPOSE, err.clone(), blocking, spoke),
+                    shell("fc-2", "propose_appointment", err.clone(), Some("WHEN_IDLE"))
+                );
+            }
+        }
+        assert_eq!(
+            crate::appointments::tool_response("fc-2", crate::appointments::PROPOSE, kept.clone(), true, true),
+            shell("fc-2", "propose_appointment", kept.clone(), Some("SILENT"))
+        );
+        assert_eq!(
+            crate::appointments::tool_response("fc-2", crate::appointments::PROPOSE, kept.clone(), false, true),
+            shell("fc-2", "propose_appointment", kept.clone(), Some("SILENT"))
+        );
+        assert_eq!(
+            crate::appointments::tool_response("fc-2", crate::appointments::PROPOSE, kept.clone(), true, false),
+            shell("fc-2", "propose_appointment", kept.clone(), None)
+        );
+        assert_eq!(
+            crate::appointments::tool_response("fc-2", crate::appointments::PROPOSE, kept.clone(), false, false),
+            shell("fc-2", "propose_appointment", kept, Some("WHEN_IDLE"))
+        );
+        let sent = json!({ "sent": true });
+        assert_eq!(
+            crate::errands::ask_response("fc-3", sent.clone(), true),
+            shell("fc-3", "ask_owner", sent.clone(), None)
+        );
+        assert_eq!(
+            crate::errands::ask_response("fc-3", sent, false),
+            shell("fc-3", "ask_owner", json!({ "sent": true }), Some("WHEN_IDLE"))
+        );
+    }
+
+    fn assert_literal_retries() {
+        let explicit = [
+            (
+                true,
+                true,
+                vec![
+                    pair("check_availability", Some("BLOCKING")),
+                    pair("propose_appointment", Some("NON_BLOCKING")),
+                    pair("end_call", Some("NON_BLOCKING")),
+                ],
+            ),
+            (
+                false,
+                true,
+                vec![
+                    pair("check_availability", Some("BLOCKING")),
+                    pair("propose_appointment", Some("BLOCKING")),
+                    pair("end_call", Some("BLOCKING")),
+                ],
+            ),
+            (
+                false,
+                false,
+                vec![
+                    pair("check_availability", Some("BLOCKING")),
+                    pair("propose_appointment", Some("BLOCKING")),
+                ],
+            ),
+        ];
+        for (nb, end_call, expect) in explicit {
+            let mut setup = json!({ "setup": { "systemInstruction": { "parts": [{ "text": "sys" }] } } });
+            apply(&mut setup, true, end_call, None, nb, true);
+            assert_eq!(pairs(&setup), expect);
+            assert_eq!(setup.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+        }
+        let plain = [
+            (
+                true,
+                true,
+                vec![
+                    pair("check_availability", None),
+                    pair("propose_appointment", Some("NON_BLOCKING")),
+                    pair("end_call", Some("NON_BLOCKING")),
+                ],
+            ),
+            (
+                false,
+                true,
+                vec![
+                    pair("check_availability", None),
+                    pair("propose_appointment", None),
+                    pair("end_call", None),
+                ],
+            ),
+            (false, false, vec![pair("check_availability", None), pair("propose_appointment", None)]),
+        ];
+        for (nb, end_call, expect) in plain {
+            let mut setup = json!({ "setup": { "systemInstruction": { "parts": [{ "text": "sys" }] } } });
+            apply(&mut setup, true, end_call, None, nb, false);
+            assert_eq!(pairs(&setup), expect);
+        }
+        let mut only = json!({ "setup": { "systemInstruction": { "parts": [{ "text": "sys" }] } } });
+        apply(&mut only, false, true, None, true, true);
+        assert_eq!(pairs(&only), vec![pair("end_call", Some("NON_BLOCKING"))]);
+        apply(&mut only, false, true, None, false, true);
+        assert_eq!(pairs(&only), vec![pair("end_call", Some("BLOCKING"))]);
+        apply(&mut only, false, false, None, false, true);
+        assert!(only.pointer("/setup/tools").is_none());
+        for owner in [false, true] {
+            let mut errand = json!({ "setup": { "systemInstruction": { "parts": [{ "text": "sys" }] } } });
+            apply(&mut errand, true, true, Some(owner), true, false);
+            assert_eq!(pairs(&errand), vec![pair("ask_owner", None)]);
+            apply(&mut errand, false, false, Some(owner), false, true);
+            assert_eq!(pairs(&errand), vec![pair("ask_owner", Some("BLOCKING"))]);
+        }
+    }
+
+    fn assert_add_to_setup_edges() {
+        let mut twice = json!({ "setup": { "model": "m", "systemInstruction": { "parts": [{ "text": "sys" }] } } });
+        crate::end_call::add_to_setup(&mut twice, true, true);
+        crate::end_call::add_to_setup(&mut twice, false, true);
+        assert_eq!(pairs(&twice), vec![pair("end_call", Some("BLOCKING"))]);
+        let mut not_array = json!({ "setup": { "tools": "nope", "systemInstruction": { "parts": [{ "text": "sys" }] } } });
+        crate::end_call::add_to_setup(&mut not_array, false, false);
+        assert_eq!(pairs(&not_array), vec![pair("end_call", None)]);
+        let mut extra = json!({
+            "setup": {
+                "tools": [{ "other": 1 }],
+                "systemInstruction": { "parts": [{ "text": "sys" }] }
+            }
+        });
+        crate::end_call::add_to_setup(&mut extra, true, false);
+        assert_eq!(extra["setup"]["tools"].as_array().expect("tools").len(), 2);
+        assert_eq!(extra["setup"]["tools"][0]["other"], 1);
+        assert_eq!(extra["setup"]["tools"][1]["functionDeclarations"][0]["name"], "end_call");
+        assert_eq!(extra["setup"]["tools"][1]["functionDeclarations"][0]["behavior"], "NON_BLOCKING");
+        let mut ask = json!({
+            "setup": { "tools": [{ "functionDeclarations": [{ "name": "ask_owner" }] }] }
+        });
+        crate::end_call::add_to_setup(&mut ask, false, true);
+        assert_eq!(pairs(&ask), vec![pair("ask_owner", None), pair("end_call", Some("BLOCKING"))]);
+    }
+
+    fn assert_stall_literals() {
+        let with_tools = |vad: bool| {
+            json!({
+                "setup": {
+                    "model": "models/other-thinking",
+                    "generationConfig": {
+                        "responseModalities": ["AUDIO"],
+                        "thinkingConfig": { "thinkingLevel": "low" }
+                    },
+                    "systemInstruction": { "parts": [{ "text": "sys" }] },
+                    "tools": [{ "functionDeclarations": [{ "name": "end_call" }] }],
+                    "realtimeInputConfig": realtime_input_config(vad)
+                }
+            })
+        };
+        let kept = stall_session_setup(&with_tools(true), "", " ", "high");
+        assert!(kept.pointer("/setup/tools").is_none());
+        assert_eq!(kept.pointer("/setup/model"), Some(&json!("models/other-thinking")));
+        assert_eq!(kept.pointer("/setup/generationConfig/thinkingConfig/thinkingLevel"), Some(&json!("low")));
+        assert_eq!(kept.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+        assert_eq!(
+            kept.pointer("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs"),
+            Some(&json!(950))
+        );
+        let cleared = stall_session_setup(&with_tools(false), "sys", "gemini-4-live", "high");
+        assert_eq!(cleared.pointer("/setup/model"), Some(&json!("models/gemini-4-live")));
+        assert!(cleared.pointer("/setup/generationConfig/thinkingConfig").is_none());
+        assert!(cleared.pointer("/setup/tools").is_none());
+        assert_eq!(cleared.pointer("/setup/generationConfig/responseModalities/0"), Some(&json!("AUDIO")));
+        assert!(
+            cleared
+                .pointer("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs")
+                .is_none()
+        );
+        let high = stall_session_setup(&with_tools(true), "sys", "other-thinking", "high");
+        assert_eq!(high, json!({
+            "setup": {
+                "model": "models/other-thinking",
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "thinkingConfig": { "thinkingLevel": "high" }
+                },
+                "systemInstruction": { "parts": [{ "text": "sys" }] },
+                "realtimeInputConfig": {
+                    "automaticActivityDetection": { "disabled": false, "silenceDurationMs": 950 },
+                    "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
+                    "turnCoverage": "TURN_INCLUDES_ONLY_ACTIVITY"
+                }
+            }
+        }));
+        assert_eq!(
+            stall_session_setup(&with_tools(true), "sys", "other-thinking", "medium")
+                .pointer("/setup/generationConfig/thinkingConfig/thinkingLevel"),
+            Some(&json!("medium"))
+        );
+        assert_eq!(
+            stall_session_setup(&with_tools(true), "sys", "other-thinking", "LOW")
+                .pointer("/setup/generationConfig/thinkingConfig/thinkingLevel"),
+            Some(&json!("low"))
+        );
+        assert_eq!(
+            stall_session_setup(&with_tools(true), "sys", "models/gemini-4-live", "low")
+                .pointer("/setup/model"),
+            Some(&json!("models/gemini-4-live"))
+        );
+        assert!(
+            stall_session_setup(&with_tools(true), "sys", "other-plain", "high")
+                .pointer("/setup/generationConfig/thinkingConfig")
+                .is_none()
+        );
+        let bare = json!({
+            "setup": {
+                "model": "models/other-thinking",
+                "systemInstruction": { "parts": [{ "text": "sys" }] }
+            }
+        });
+        let bare_out = stall_session_setup(&bare, "sys", "other-thinking", "high");
+        assert!(bare_out.pointer("/setup/generationConfig").is_none());
+        assert_eq!(bare_out.pointer("/setup/model"), Some(&json!("models/other-thinking")));
+        assert!(bare_out.pointer("/setup/tools").is_none());
+        assert_eq!(bare_out.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+    }
+
+    /// end_call is appended to the appointment declarations `with_appointment_tools`
+    /// already produced. Those objects stay byte-for-byte, including when the
+    /// end_call flags differ from the appointment flags.
+    fn assert_end_call_appended_onto_appointment_tools() {
+        for appt_nb in [false, true] {
+            for appt_eb in [false, true] {
+                for end_nb in [false, true] {
+                    for end_eb in [false, true] {
+                        let mut setup = json!({ "setup": { "systemInstruction": { "parts": [{ "text": "sys" }] } } });
+                        with_appointment_tools(&mut setup, true, appt_nb, appt_eb);
+                        let before = setup.pointer("/setup/tools").expect("appointment tools").clone();
+                        crate::end_call::add_to_setup(&mut setup, end_nb, end_eb);
+                        let after = setup.pointer("/setup/tools").expect("tools");
+                        let before_fns = before[0]["functionDeclarations"].as_array().expect("before");
+                        let after_fns = after[0]["functionDeclarations"].as_array().expect("after");
+                        assert_eq!(after_fns.len(), before_fns.len() + 1);
+                        assert_eq!(&after_fns[..before_fns.len()], before_fns.as_slice());
+                        assert_eq!(after_fns.last().expect("end_call"), &crate::end_call::declaration(end_nb, end_eb));
+                        assert_eq!(setup.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stall, release and the refusal retry, each from the official function,
+    /// on the setup this combination already built. persona, VAD and Cantonese
+    /// are independent arguments.
+    #[allow(clippy::too_many_arguments)]
+    fn stall_release_retry(
+        setup: &Value,
+        persona: bool,
+        kind: Kind,
+        appointments: bool,
+        end_call: bool,
+        nb: bool,
+        eb: bool,
+        vad: bool,
+        yue: bool,
+        appt: Option<&crate::appointments::ApptSession>,
+    ) {
+        let codes = if yue { json!(["yue-HK", "en-US"]) } else { json!(["en-US"]) };
+        assert_eq!(setup.pointer("/setup/inputAudioTranscription/languageCodes"), Some(&codes));
+        assert_eq!(setup.pointer("/setup/outputAudioTranscription/languageCodes"), Some(&codes));
+        assert_eq!(setup.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+        let stall_model = if persona { "other-thinking" } else { LIVE4_MODEL };
+        let stalled = stall_session_setup(setup, "sys", stall_model, "high");
+        assert!(stalled.pointer("/setup/tools").is_none());
+        assert_eq!(stalled.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+        assert_eq!(stalled.pointer("/setup/inputAudioTranscription/languageCodes"), Some(&codes));
+        if persona {
+            assert_eq!(stalled.pointer("/setup/model"), Some(&json!("models/other-thinking")));
+            assert_eq!(
+                stalled.pointer("/setup/generationConfig/thinkingConfig/thinkingLevel"),
+                Some(&json!("high"))
+            );
+        } else {
+            assert_eq!(stalled.pointer("/setup/model"), Some(&json!(format!("models/{LIVE4_MODEL}"))));
+            assert!(stalled.pointer("/setup/generationConfig/thinkingConfig").is_none());
+        }
+        if vad {
+            assert_eq!(
+                stalled.pointer("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs"),
+                Some(&json!(950))
+            );
+        } else {
+            assert!(
+                stalled
+                    .pointer("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs")
+                    .is_none()
+            );
+        }
+        let now = chrono::Local::now();
+        assert_eq!(release_rotation(false, setup, "sys", appt, now, false, nb, eb), (None, false));
+        let (back, need) = release_rotation(true, setup, "sys", appt, now, false, nb, eb);
+        assert!(need);
+        let back = back.expect("rotate back");
+        assert_eq!(back.pointer("/setup/generationConfig"), setup.pointer("/setup/generationConfig"));
+        assert_eq!(back.pointer("/setup/realtimeInputConfig"), setup.pointer("/setup/realtimeInputConfig"));
+        assert_eq!(back.pointer("/setup/model"), setup.pointer("/setup/model"));
+        assert_eq!(back.pointer("/setup/inputAudioTranscription"), setup.pointer("/setup/inputAudioTranscription"));
+        assert_eq!(back.pointer("/setup/tools"), expected_tools(appointments, false, None, nb, eb).as_ref());
+        let mut restored = back;
+        if end_call {
+            crate::end_call::add_to_setup(&mut restored, nb, eb);
+        }
+        assert_eq!(restored.pointer("/setup/tools"), expected_tools(appointments, end_call, None, nb, eb).as_ref());
+        if appointments {
+            let (full, need) = release_rotation(true, setup, "sys", appt, now, true, nb, eb);
+            assert!(need);
+            let full = full.expect("full note");
+            let text = full.pointer("/setup/systemInstruction/parts/0/text").and_then(Value::as_str).unwrap_or("");
+            assert!(text.starts_with("sys\n\n[Appointments"), "appointment note keeps the fixed system prefix");
+        }
+        for (step_nb, step_end) in retry_steps(nb, end_call) {
+            let mut retried = setup.clone();
+            if let Some(obj) = retried.pointer_mut("/setup").and_then(Value::as_object_mut) {
+                obj.remove("tools");
+            }
+            with_appointment_tools(&mut retried, appointments, step_nb, eb);
+            if step_end {
+                crate::end_call::add_to_setup(&mut retried, step_nb, eb);
+            }
+            if let Some(owner) = kind.errand() {
+                with_errand_tools(&mut retried, eb, owner);
+            }
+            assert_eq!(pairs(&retried), expect_pairs(appointments, step_end, kind.errand(), step_nb, eb));
+            assert_eq!(retried.pointer("/setup/systemInstruction/parts/0/text"), Some(&json!("sys")));
+            assert_eq!(retried.pointer("/setup/realtimeInputConfig"), setup.pointer("/setup/realtimeInputConfig"));
+            assert_eq!(retried.pointer("/setup/inputAudioTranscription/languageCodes"), Some(&codes));
+        }
+    }
+
+    #[test]
+    fn setup_tools_golden() {
+        assert_response_shells();
+        assert_literal_retries();
+        assert_add_to_setup_edges();
+        assert_end_call_appended_onto_appointment_tools();
+        assert_stall_literals();
+        let kinds = [Kind::Incoming, Kind::Callback, Kind::ErrandAssistant, Kind::ErrandOwner];
+        let appt = {
+            let mut rt = crate::settings_store::RuntimeSettings::from_base(&crate::config::Settings::from_env());
+            rt.appointment_mode = "confirm".into();
+            crate::appointments::ApptSession::for_call(&rt, "555-0100").expect("fixture caller")
+        };
+        for persona in [false, true] {
+            for kind in kinds {
+                for appointments in [false, true] {
+                    for end_call in [false, true] {
+                        for nb in [false, true] {
+                            for eb in [false, true] {
+                                for vad in [false, true] {
+                                    for yue in [false, true] {
+                                        assert_assembled(appointments, end_call, kind.errand(), nb, eb, vad, yue);
+                                        let mut setup = base(vad, yue);
+                                        apply(&mut setup, appointments, end_call, kind.errand(), nb, eb);
+                                        stall_release_retry(
+                                            &setup,
+                                            persona,
+                                            kind,
+                                            appointments,
+                                            end_call,
+                                            nb,
+                                            eb,
+                                            vad,
+                                            yue,
+                                            if appointments { Some(&appt) } else { None },
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for persona in [false, true] {
+            for kind in kinds {
+                for appointments in [false, true] {
+                    for eb in [false, true] {
+                        for nb_refused in [false, true] {
+                            for ec_refused in [false, true] {
+                                for vad in [false, true] {
+                                    for yue in [false, true] {
+                                        let end_call = persona && kind.incoming() && !ec_refused;
+                                        let nb = (appointments || end_call) && !nb_refused;
+                                        let mut setup = base(vad, yue);
+                                        apply(&mut setup, appointments, end_call, kind.errand(), nb, eb);
+                                        stall_release_retry(
+                                            &setup,
+                                            persona,
+                                            kind,
+                                            appointments,
+                                            end_call,
+                                            nb,
+                                            eb,
+                                            vad,
+                                            yue,
+                                            if appointments { Some(&appt) } else { None },
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

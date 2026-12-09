@@ -1279,15 +1279,7 @@ pub fn answer_scheduling(name: &str, response: &Value, blocking: bool, spoke_fir
 /// anyway).
 pub fn tool_response(id: &str, name: &str, response: Value, blocking: bool, spoke_first: bool) -> Value {
     let scheduling = answer_scheduling(name, &response, blocking, spoke_first);
-    let mut item = json!({ "id": id, "name": name, "response": response });
-    if let Some(s) = scheduling {
-        item["scheduling"] = json!(s);
-    }
-    json!({
-        "toolResponse": {
-            "functionResponses": [item]
-        }
-    })
+    crate::gemini_live::tools::function_response(id, name, response, scheduling)
 }
 
 /// A [`PROPOSE`] answer the model is not to speak about again once it has said

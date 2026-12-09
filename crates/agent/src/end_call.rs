@@ -206,15 +206,7 @@ pub fn response(id: &str, verdict: Result<(), Refusal>, non_blocking: bool, spok
             "next": r.next()
         }),
     };
-    let mut item = json!({ "id": id, "name": NAME, "response": response });
-    if let Some(s) = scheduling {
-        item["scheduling"] = json!(s);
-    }
-    json!({
-        "toolResponse": {
-            "functionResponses": [item]
-        }
-    })
+    crate::gemini_live::tools::function_response(id, NAME, response, scheduling)
 }
 
 /// An accepted end_call waiting for our last words and the quiet after them.
