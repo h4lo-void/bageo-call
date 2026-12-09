@@ -589,7 +589,7 @@ dialog .terms li+li{margin-top:8px}
 .er-count{font-variant-numeric:tabular-nums;white-space:nowrap}
 .er-list-head{margin:6px 0 10px}
 .er-list-head h2{font-size:1.04rem;font-weight:650}
-.er-card{padding:15px 18px}
+.er-card{padding:15px 18px;scroll-margin-top:calc(var(--top-h) + 12px)}
 .er-card.er-live-card{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
 .er-card.er-flash{border-color:var(--accent)}
 .er-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center}
@@ -2735,6 +2735,7 @@ function applySmsTab() {
   }
 }
 function route() {
+  erJump = "";
   // A text conversation: everything after "sms/" is the number (it may hold a "/").
   const raw = location.hash.slice(1);
   if ((raw === "sms" || raw.startsWith("sms/")) && !smsOn()) { setHash("calls", true); return; }
@@ -2754,6 +2755,7 @@ function route() {
     return;
   }
   const [name, sub] = hash.split("/");
+  if (name === "errands" && /^[A-Za-z0-9_-]{1,64}$/.test(sub || "")) erJump = sub;
   showView(VIEWS.includes(name) ? name : "calls");
   if (view === "calls" && detail.id) closeDetail();
   if (view === "settings" && sub) jumpGroup(sub);
@@ -8700,6 +8702,7 @@ const ER_OC_TAG = { done: "ok", partial: "warn", not_done: "bad", need_owner: "w
 const er = { list: [], state: "idle", error: "", seq: 0, busy: new Set(), sending: false };
 const erCards = new Map();  // errand id → { sig, el }: a card is rebuilt only when it changed
 const erLive = new Map();   // errand id → its captions while the call is on
+let erJump = "";            // the card a notification linked to
 const erExpanded = new Set();
 const erFollow = new Map(); // errand id → the reply being written ("reply and call again")
 let erPick = null;          // the contact picked under "Who to call": { contact_id, name, phones, number }
@@ -9430,11 +9433,11 @@ $("erPreNo").addEventListener("click", () => {
   if (er.sending) return;
   erPreHide();
 });
-function erReveal(id) {
+function erReveal(id, block = "center") {
   const c = erCards.get(id);
   if (!c) return;
   c.el.classList.add("er-flash");
-  c.el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth", block: "center" });
+  c.el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth", block });
   setTimeout(() => c.el.classList.remove("er-flash"), 2500);
 }
 
@@ -9480,6 +9483,10 @@ function renderErrands() {
     prev = c.el;
   }
   for (const [id, c] of erCards) if (!keep.has(id)) { c.el.remove(); erCards.delete(id); }
+  if (view === "errands" && erCards.has(erJump)) {
+    erReveal(erJump, "start");
+    erJump = "";
+  }
   // A rebuilt card moved the captions: back to where the owner was (the end, unless scrolled up).
   for (const [id, st] of erLive) {
     const e = er.list.find((x) => x.id === id);

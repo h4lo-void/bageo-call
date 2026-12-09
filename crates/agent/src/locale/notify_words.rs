@@ -35,6 +35,11 @@ pub struct Words {
     pub n_incoming: String,
     pub n_outgoing: String,
     pub n_summary: String,
+    pub n_errand_ask_title: String,
+    pub n_errand_ask_to: String,
+    pub n_errand_ask_question: String,
+    pub n_errand_ask_options: String,
+    pub n_errand_ask_link: String,
     pub n_blocked: String,
     pub n_voicemail: String,
     pub n_number: String,
@@ -328,18 +333,19 @@ mod tests {
     /// `h_urgent_scam_words` came after them, then the six `s_ai_fail_` and
     /// `h_ai_fail_announced` texts on why the AI could not answer, and the eight
     /// `n_fit_` texts about a phone's call audio, then `s_quota_wait` and
-    /// `s_late_summary` for a summary that waits for the quota; change a value on purpose
-    /// and update the line here in the same commit.
+    /// `s_late_summary` for a summary that waits for the quota, and five
+    /// `n_errand_ask_` labels for questions during a call. Update the hashes
+    /// here when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "f96f7451f0d564e12aa74112f45c8ea06cfab3c5e9efb623291063180c7cb37d", 164),
-        ("zh-TW", "374052f0671096c91fad2b54c6dfc047932bd547433248510a7e8d406d3f219a", 164),
-        ("zh-CN", "8f4256e882d1b516142a90c14b9292fbfc5e117425a537a6352fe9acb009d304", 164),
-        ("ja", "26a01fec4f74a3f0bb28312193a430388e51962e3409c0c9f0f2fa80df4d10ae", 164),
-        ("ko", "7d136b8677b21798f5525b856bb43c66c5939762068037bc28c99b4a74c9842e", 164),
-        ("es", "801f9769c3c4956f34b47669b79d4da7553f930997a2840e9ab05e892b79797b", 164),
-        ("fr", "e51105f77e8e66c426e42272c6bde749b4c304c3ee20dd015d38dcfb4f76f9b1", 164),
-        ("de", "974d2e7fa49fc680d40b17ae6552555d0ffb9b06c28d45b2975fc6fa335c3213", 164),
-        ("pt", "c07538ad4d72b1c1115823766c700091e4a700094880bf5801f26760c0e07915", 164),
+        ("en", "35a00840a7278284aa11c6d2b21b365747045eef9765b4581ce6b90c0bf40359", 169),
+        ("zh-TW", "7e09af439ba201ab7a507271cdf61bfbcc22514c25d595da9da06964477a43a8", 169),
+        ("zh-CN", "b41ec03263ab4063e8854cb9955a8c1ec0b229e80ad34057de5afe97ba742f7f", 169),
+        ("ja", "e60687de3f6826911e36fe766567b2ae093171dbe1803329cee33d7ca69f903a", 169),
+        ("ko", "792ba960a5276dba6b7700007b0045654e151c6ee57e90bdd529a0c79103cf86", 169),
+        ("es", "a532f8772167553b202a3068c4189e04ceefc46a7164421c161b1f26426c47c0", 169),
+        ("fr", "3bc038ca0c853d40a41bb7decdfbefbd363f98cd4185e4acae74748e8b5e06fb", 169),
+        ("de", "f715b96042515c4b2aa24f0c067e1f8bf1eaa0356abd20528bb6705121e8168b", 169),
+        ("pt", "a3a77696d5b21c0bf6e9ba2b6188f507a1e9b716d93c6a9dcb09d0f1927a20d7", 169),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

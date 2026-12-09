@@ -20,11 +20,13 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Result};
 use base64::Engine;
 use chrono::Local;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use hmac::{Hmac, Mac};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::Sha256;
+use tokio::sync::oneshot;
 use tracing::{info, warn};
 
 use crate::config::Settings;
@@ -2400,6 +2402,44 @@ fn ai_callback_message(caller_id: &str, device: &str, when: &str, headline: &str
         )
 }
 
+/// Ask for a decision via the same channels as the post-call summary.
+pub(crate) async fn notify_errand_question(
+    http: &Client,
+    settings: &Settings,
+    question: &crate::errands::OwnerQuestion,
+    delivered: oneshot::Sender<()>,
+) {
+    if settings.call_notify {
+        let link = crate::errands::errand_question_url(settings, &question.errand_id);
+        let msg = errand_question_message(&locale::notify_words(), question, &link);
+        deliver_with_progress(http, settings, &msg, Some(delivered)).await;
+    }
+}
+
+fn errand_question_message(p: &locale::Words, question: &crate::errands::OwnerQuestion, link: &str) -> Message {
+    // Isolate mixed-direction values from the labels and from each other.
+    let isolated = |s: &str| format!("\u{2068}{s}\u{2069}");
+    let mut card = Card::new(&p.n_errand_ask_title)
+        .row(&p.n_errand_ask_to, &isolated(&question.who))
+        .row(&p.n_errand_ask_question, &isolated(&question.text));
+    if !question.options.is_empty() {
+        let choices = question.options.iter().map(|o| isolated(o)).collect::<Vec<_>>().join(" / ");
+        card = card.row(&p.n_errand_ask_options, &choices);
+    }
+    if !link.is_empty() {
+        card = card.row(&p.n_errand_ask_link, link);
+    }
+    Message {
+        event: "errand_question".to_string(),
+        title: p.n_errand_ask_title.clone(),
+        body: card.plain(),
+        html: None,
+        data: Value::Null,
+        link: None,
+        actions: Vec::new(),
+    }
+}
+
 /// About an errand the AI called for (`crate::errands`): what came of it, or
 /// why the call never got going. `headline`: "AI 代打：<name or number>" in
 /// the owner's language.
@@ -2559,6 +2599,15 @@ fn destinations(settings: &Settings) -> Vec<Channel> {
 
 /// Send to every destination at once; true when at least one took it.
 async fn deliver(http: &Client, settings: &Settings, msg: &Message) -> bool {
+    deliver_with_progress(http, settings, msg, None).await
+}
+
+async fn deliver_with_progress(
+    http: &Client,
+    settings: &Settings,
+    msg: &Message,
+    mut delivered: Option<oneshot::Sender<()>>,
+) -> bool {
     // Drop control characters; Chinese goes out in the owner's script
     // (Traditional when the owner reads zh-TW, see `locale::for_owner`).
     let msg = Message {
@@ -2571,24 +2620,30 @@ async fn deliver(http: &Client, settings: &Settings, msg: &Message) -> bool {
         ..msg.clone()
     };
     let channels = destinations(settings);
-    if channels.is_empty() {
-        return false;
-    }
-    let sends = channels.iter().map(|ch| {
-        let msg = &msg;
-        async move { (ch, send_channel(http, ch, msg).await) }
-    });
+    let mut sends = channels
+        .iter()
+        .map(|ch| {
+            let msg = &msg;
+            async move { (ch, send_channel(http, ch, msg).await) }
+        })
+        .collect::<FuturesUnordered<_>>();
+    let is_question = delivered.is_some();
     let mut any = false;
-    for (ch, result) in futures_util::future::join_all(sends).await {
-        match result {
-            Ok(()) => {
-                any = true;
-                info!("notify ok kind={} name={:?} event={}", ch.kind, ch.name, msg.event);
+    while let Some((ch, result)) = sends.next().await {
+        if result.is_ok() {
+            any = true;
+            if let Some(sent) = delivered.take() {
+                let _ = sent.send(());
             }
-            Err(e) => warn!(
-                "notify failed kind={} name={:?} event={}: {e:#}",
-                ch.kind, ch.name, msg.event
-            ),
+        }
+        if is_question {
+            // Channel names and provider errors may contain addresses or message text.
+            info!(kind = ch.kind.as_str(), delivered = result.is_ok(), "errand question notification channel result");
+        } else {
+            match result {
+                Ok(()) => info!("notify ok kind={} name={:?} event={}", ch.kind, ch.name, msg.event),
+                Err(e) => warn!("notify failed kind={} name={:?} event={}: {e:#}", ch.kind, ch.name, msg.event),
+            }
         }
     }
     any
@@ -2648,6 +2703,42 @@ mod tests {
         s.telegram_bot_token = "123:token".into();
         s.telegram_chat_id = "42".into();
         assert!(can_reach_owner(&s));
+    }
+
+    #[test]
+    fn errand_question_messages_keep_mixed_scripts_and_the_console_link() {
+        let mut settings = Settings::from_env();
+        settings.public_url = "https://app.example/calls/".into();
+        let link = crate::errands::errand_question_url(&settings, "e-test_1");
+        assert_eq!(link, "https://app.example/calls/#errands/e-test_1");
+        assert!(crate::errands::errand_question_url(&settings, "../other").is_empty());
+        settings.public_url.clear();
+        assert!(crate::errands::errand_question_url(&settings, "e-test_1").is_empty());
+
+        let mut q = crate::errands::OwnerQuestion {
+            errand_id: "e-test_1".into(),
+            question_id: "q1".into(),
+            who: "Chez Cafe\u{301} 👩🏽‍🍳".into(),
+            text: "איזו שעה؟ मंगलवार ठीक है? เวลาไหนดี".into(),
+            options: ["7時半", "보고", "داخل", "Къде / Πού", "ខ្មែរ", "ລາວ", "မြန်မာ"].map(String::from).to_vec(),
+            original: String::new(),
+            untranslated: false,
+            wait: crate::errands::ASK_WAIT,
+        };
+        for lang in locale::CORE {
+            let p = locale::words(lang);
+            let msg = errand_question_message(&p, &q, &link);
+            assert!(!msg.title.is_empty(), "{lang:?}");
+            for s in std::iter::once(&q.who).chain(std::iter::once(&q.text)).chain(&q.options) {
+                assert!(msg.body.contains(&format!("\u{2068}{s}\u{2069}")), "{lang:?}");
+            }
+            assert!(msg.body.ends_with(&link), "{lang:?}");
+        }
+        q.options.clear();
+        let p = locale::words(locale::Lang::En);
+        let msg = errand_question_message(&p, &q, "");
+        assert_eq!(msg.body.lines().count(), 3);
+        assert!(!msg.body.contains(&p.n_errand_ask_options) && !msg.body.contains(&p.n_errand_ask_link));
     }
 
     #[test]
