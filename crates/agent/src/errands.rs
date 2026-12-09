@@ -8636,7 +8636,7 @@ mod tests {
     /// typed. Covers the scripts the call may be in: Chinese, Japanese, Korean,
     /// Latin, Arabic and Hebrew (right to left), Cyrillic, Greek, Devanagari,
     /// Thai, and a few more that share none of those.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn typed_reply_goes_in_call_language() {
         let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).expect(code));
         let zh: &'static str = "七點半可以，不用包廂";
@@ -8739,7 +8739,7 @@ mod tests {
 
     /// The translation takes longer than [`TRANSLATE_WAIT`], or fails: the
     /// words go out as typed. The wait is the helper's, on both paths.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn typed_reply_falls_back_on_timeout() {
         let zh = "七點半可以，不用包廂";
         let ar = "السابعة والنصف مناسبة، ولا حاجة لغرفة خاصة";
