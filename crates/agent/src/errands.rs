@@ -3143,7 +3143,21 @@ fn mostly_script(text: &str, script: Writing) -> bool {
 /// What the translator gives back for `asked` into `call`, or None when it
 /// fails, returns nothing, or takes longer than [`TRANSLATE_WAIT`]. The reply
 /// itself is not logged.
+///
+/// Waiting blocks the caller for up to that limit. That is safe only on a
+/// multi-thread runtime: `block_in_place` panics on a current-thread one, and
+/// blocking its single worker would also stop the timer, so the wait could
+/// never finish. The call server is multi-thread. Anywhere else the words go
+/// out as typed, the same as a failed translation.
 fn wait_translation(translate: Translator, asked: Vec<String>, call: Lang) -> Option<String> {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        info!(lang = call.code(), "errand typed reply left as typed: the translation failed");
+        return None;
+    };
+    if handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
+        info!(lang = call.code(), "errand typed reply left as typed: this runtime cannot wait for a translation");
+        return None;
+    }
     let fut = async move {
         match tokio::time::timeout(TRANSLATE_WAIT, translate(asked, call)).await {
             Ok(Some(found)) => {
@@ -3165,10 +3179,6 @@ fn wait_translation(translate: Translator, asked: Vec<String>, call: Lang) -> Op
                 None
             }
         }
-    };
-    let Ok(handle) = tokio::runtime::Handle::try_current() else {
-        info!(lang = call.code(), "errand typed reply left as typed: the translation failed");
-        return None;
     };
     tokio::task::block_in_place(|| handle.block_on(fut))
 }
@@ -8812,6 +8822,36 @@ mod tests {
             assert_eq!(rig.store.get(&id).unwrap().questions[0].answer.as_deref(), Some(*seen), "{seen}");
             assert_eq!(asked.lock().unwrap().len(), before, "{seen} was sent to the translator");
         }
+    }
+
+    /// A current-thread runtime cannot wait for a translation (`block_in_place`
+    /// panics there, and blocking its one worker would stall the timer). The
+    /// words go out as typed, on both paths, and nothing panics. The default
+    /// `#[tokio::test]` is that runtime.
+    #[tokio::test]
+    async fn typed_reply_on_a_current_thread_runtime_is_left_as_typed() {
+        let zh = "七點半可以，不用包廂";
+        let rig = Rig::new();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        rig.store.set_translator(fake_translator(vec![(zh, "WRONG")], Duration::from_secs(30), asked.clone()));
+
+        let hooks = call_in(&rig, "e-ct-say", Lang::Ja);
+        let mut says = hooks.take_says().unwrap();
+        assert_eq!(say(&rig.store, "e-ct-say", zh, None), Ok(()));
+        assert_eq!(says.try_recv().unwrap(), zh);
+        assert!(asked.lock().unwrap().is_empty(), "a current-thread runtime must not start the wait");
+
+        let hooks = call_in(&rig, "e-ct-ask", Lang::Ja);
+        rig.store.live_view("e-ct-ask", 0).unwrap();
+        let t = hooks.ask_send(&json!({"question": "要包廂還是大廳？"}), Duration::from_secs(5)).unwrap();
+        assert!(t.reached_owner());
+        let h = hooks.clone();
+        let waiting = tokio::spawn(async move { h.ask_wait(t).await });
+        assert_eq!(say(&rig.store, "e-ct-ask", zh, Some("q1")), Ok(()));
+        let r = waiting.await.unwrap();
+        assert_eq!(r["answer"].as_str(), Some(zh), "{r}");
+        assert_eq!(rig.store.get("e-ct-ask").unwrap().questions[0].answer.as_deref(), Some(zh));
+        assert!(asked.lock().unwrap().is_empty(), "ask_wait must not start the wait either");
     }
 
     /// Asking the owner takes no branch by Live model: `ask_owner` is declared
