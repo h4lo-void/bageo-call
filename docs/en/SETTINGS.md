@@ -73,7 +73,7 @@ A few things the AI needs before it starts answering for you.
 | Ring before answering | 3 seconds | Rings a little before answering, like a person would. 0 to 8 seconds. 0 = at once. |
 | Longest normal call | 5 minutes | 3 to 30 minutes. Near the limit, the AI wraps up politely and hangs up. |
 | Answer hidden numbers | On | On: a call with no caller ID is handed to the AI like any other. Off: the blocked-call announcement is played, then the call ends. Your sentence is used only after it has been made; otherwise the built-in sentence is used. |
-| Reply in the caller's language | On | The AI switches only when the caller has clearly changed language, in a full sentence. A quick "hello", or words that are not clear, does not switch. |
+| Reply in the caller's language | On | The first clear sentence in another language switches it. The reply already being spoken stays in the original language; the next one switches. After that, it takes two sentences in a row. A quick "hello", or words that are not clear, does not switch. |
 | Background sound | Off | Adds a little room sound behind the AI's voice (Office, Home, Street, Hospital, and others). The volume can be Quiet, Medium, or Loud, and there is a preview beside it. |
 | Your own sounds | — | You can upload your own MP3, WAV, or FLAC, from 10 seconds to 10 minutes, within 20 MB, at most 10. Backups do not include these sounds. |
 

@@ -237,7 +237,7 @@ Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line
 | POST | `/calls/api/errands/{id}/schedule` | Changes the time to dial. Body `{scheduled_at}`. You can also send `serial` and `sub_id` to change the phone and SIM, and `abroad_ok`. An errand that is not scheduled returns `not_scheduled`. |
 | POST | `/calls/api/errands/{id}/retry` | Calls again. |
 | GET | `/calls/api/errands/{id}/live` | Live content during the call. `?after=` is the sequence number of the last line you already have; only later lines come back. Returns `{status, lines, question, watching}`. |
-| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`, at most 300 characters. The AI says it in its own words. |
+| POST | `/calls/api/errands/{id}/say` | Body `{"text"}`, at most 300 characters. It is translated into this call's language first. The AI then says it in its own words. If that fails, it goes out as typed. |
 
 Common `call_code` values: `dialing`, `queued`, `answered`, `no_answer`, `phone_busy` (the phone is busy; it waits at most 10 minutes), `number_busy` (an earlier call to the same number is still ahead; it waits at most 25 minutes), `wrong_sim`, `cancelled`, `redial_wait`, `scheduled`.
 

@@ -46,7 +46,7 @@ How Cantonese, Egyptian Arabic, Javanese and Swiss German are used is in [Archit
 
 Taiwanese and Hakka are not used to open or to answer. Whatever is understood is answered in Mandarin.
 
-If the other person switches to another supported language, the AI follows. One short word is not enough to switch.
+The first clear sentence in another language switches the call. The reply already being spoken stays in the original language; the next one switches. One short word is not enough to switch.
 
 ## What it must not do on a call
 
