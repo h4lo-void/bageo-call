@@ -8339,6 +8339,10 @@ pub async fn run_session(
     // The note at cancellation and the note after a later turn share this count.
     let mut still_asking_reminders: u32 = 0;
     let mut still_asking_at_eou: u64 = 0;
+    // The other side's words since the last model turn: a question mark here
+    // is a chase. Cleared at each turnComplete, so "I'll wait" does not inherit
+    // an earlier mark.
+    let mut store_turn_text = String::new();
     // The owner's last answer to an errand's ask_owner, the other side's turn
     // count when it reached the model, and its question: the same question asked
     // again before they spoke gets that answer at once, once, and the owner is
@@ -10264,9 +10268,7 @@ pub async fn run_session(
                                     // speak again.
                                     if ask_waiting.contains(&id) {
                                         ask_cancelled.insert(id.clone());
-                                        still_asking_at_eou = local_eou_sent;
                                         if crate::errands::still_asking_room(still_asking_reminders) {
-                                            still_asking_reminders += 1;
                                             match send_text_before_deadline(
                                                 &mut sink,
                                                 crate::errands::still_asking_context(errand_as_owner, errand_lang),
@@ -10275,9 +10277,13 @@ pub async fn run_session(
                                             )
                                             .await
                                             {
-                                                Ok(()) => info!(
-                                                    "Gemini Live errand still-asking note serial={serial} n={still_asking_reminders}"
-                                                ),
+                                                Ok(()) => {
+                                                    still_asking_reminders += 1;
+                                                    still_asking_at_eou = local_eou_sent;
+                                                    info!(
+                                                        "Gemini Live errand still-asking note serial={serial} n={still_asking_reminders}"
+                                                    );
+                                                }
                                                 Err(e) => warn!(
                                                     "Gemini Live errand still-asking note failed serial={serial}: {e:#}"
                                                 ),
@@ -10714,6 +10720,7 @@ pub async fn run_session(
                                         }
                                     };
                                     let s = if first_words.is_empty() { s } else { first_words.trim() };
+                                    store_turn_text.push_str(s);
                                     // The caller speaks a language the AI's own
                                     // speech-to-text has no hint for: its goodbye in
                                     // it would go unnoticed. Added at the next pause.
@@ -11415,23 +11422,21 @@ pub async fn run_session(
                                     last_turn_complete_at = Some(tokio::time::Instant::now());
                                     turns_done += 1;
                                     chunks_at_turn_start = audio_chunks_out;
-                                    // The model dropped an ask_owner call. After a later
-                                    // turn, remind it the answer has not come — not on a
+                                    // The model dropped an ask, or the other side chased
+                                    // (a question mark in this turn's words). Not on a
                                     // turn that was dropped, gated, or otherwise quiet
-                                    // (it said nothing), and not merely because the
-                                    // question reached the owner. "I'll wait" is not a
-                                    // chase; a real follow-up is not told apart from that
-                                    // across every script, so only a dropped call is
-                                    // reminded. Once per turn of the other side's. This
-                                    // note and the one at cancellation share the count.
+                                    // (tool_quiet already includes those), and not for
+                                    // "I'll wait". Once per turn of the other side's.
+                                    // This note and the one at cancellation share the
+                                    // count, and only a send that lands uses one.
+                                    let chased = !ask_waiting.is_empty() && crate::errands::store_chased(&store_turn_text);
+                                    store_turn_text.clear();
                                     if crate::errands::still_asking_after_turn(
-                                        crate::errands::owner_answer_owed(ask_waiting.iter(), &ask_cancelled),
+                                        crate::errands::owner_answer_owed(ask_waiting.iter(), &ask_cancelled) || chased,
                                         local_eou_sent > still_asking_at_eou,
                                         tool_quiet,
                                         still_asking_reminders,
                                     ) {
-                                        still_asking_reminders += 1;
-                                        still_asking_at_eou = local_eou_sent;
                                         match send_text_before_deadline(
                                             &mut sink,
                                             crate::errands::still_asking_context(errand_as_owner, errand_lang),
@@ -11440,10 +11445,16 @@ pub async fn run_session(
                                         )
                                         .await
                                         {
-                                            Ok(()) => info!(
-                                                "Gemini Live errand still-asking reminder serial={serial} n={still_asking_reminders}"
+                                            Ok(()) => {
+                                                still_asking_reminders += 1;
+                                                still_asking_at_eou = local_eou_sent;
+                                                info!(
+                                                    "Gemini Live errand still-asking reminder serial={serial} n={still_asking_reminders}"
+                                                );
+                                            }
+                                            Err(e) => warn!(
+                                                "Gemini Live errand still-asking reminder failed serial={serial}: {e:#}"
                                             ),
-                                            Err(e) => warn!("Gemini Live errand still-asking reminder failed serial={serial}: {e:#}"),
                                         }
                                     }
                                     let turn_ms = u64::from(pcm16_ms(downlink_pcm_bytes.saturating_sub(pcm_at_turn_start), phone_sr));

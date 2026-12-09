@@ -3229,15 +3229,21 @@ pub fn ask_not_sent_context(lang: Lang) -> String {
 /// The owner has been asked (`asked`: the `ask_owner` calls still without an
 /// answer) and the model dropped one of them (`cancelled`: ids from
 /// `toolCallCancellation`). A question that reached the owner and that the
-/// model has not dropped is not owed a reminder: the other side saying they
-/// will wait is not a chase. A real follow-up is not told apart from that
-/// across the scripts a call is transcribed in (a question mark is often
-/// missing; "wait" and a chase share words), so that path is not taken.
+/// model has not dropped is not owed a reminder on its own: the other side
+/// saying they will wait is not a chase. A chase is [`store_chased`].
 pub fn owner_answer_owed<'a>(
     asked: impl IntoIterator<Item = &'a String>,
     cancelled: &std::collections::HashSet<String>,
 ) -> bool {
     asked.into_iter().any(|id| cancelled.contains(id))
+}
+
+/// The other side chased this turn: their words contain a question mark.
+/// Conservative — `?` `？` `¿` `؟` `;` `՞` only. "I'll wait", and a question
+/// with none of these, is not a chase. `;` is in the set: Greek writes its
+/// question mark that way.
+pub fn store_chased(said: &str) -> bool {
+    said.chars().any(|c| matches!(c, '?' | '？' | '¿' | '؟' | ';' | '՞'))
 }
 
 /// How many times a call reminds the model that a dropped ask is still
@@ -3250,10 +3256,11 @@ pub fn still_asking_room(sent: u32) -> bool {
     sent < STILL_ASKING_REMINDERS_MAX
 }
 
-/// A still-asking note after a model turn. `owed`: [`owner_answer_owed`].
-/// `store_spoke`: the other side has spoken since the last note. `quiet`:
-/// the turn was dropped, gated, or otherwise said nothing (`dropped_turn`,
-/// `gated_turn`, or `tool_quiet`) — nothing goes out then.
+/// A still-asking note after a model turn. `owed`: the model dropped the ask
+/// ([`owner_answer_owed`]), or the other side chased ([`store_chased`]).
+/// `store_spoke`: they have spoken since the last note. `quiet`: the turn was
+/// dropped, gated, or otherwise said nothing (`dropped_turn`, `gated_turn`,
+/// or `tool_quiet`) — nothing goes out then.
 pub fn still_asking_after_turn(owed: bool, store_spoke: bool, quiet: bool, sent: u32) -> bool {
     owed && store_spoke && !quiet && still_asking_room(sent)
 }
@@ -7760,12 +7767,9 @@ mod tests {
         assert!(note.contains("clientContent") && note.contains("«7點半可以»") && note.contains("Pass it on.") && note.contains(&*CALL_LANGUAGE.get()), "{note}");
     }
 
-    /// A reminder is owed only after the model drops the ask. The other side
-    /// saying they will wait — I'll wait / ゆっくりで構いません / 천천히 확인해
-    /// 보세요 / De acuerdo, espero / Хорошо, подожду / حاضر، سأنتظر — is not a
-    /// chase, and a real follow-up is not told apart from that, so that path
-    /// is not taken. A dropped or quiet turn sends nothing. The note at
-    /// cancellation and the note after a later turn share one count.
+    /// A reminder is owed when the model drops the ask, or when this turn's
+    /// words are a chase (a question mark). "I'll wait" has none. A dropped or
+    /// quiet turn sends nothing. Both send paths share one count.
     #[test]
     fn still_asking_dropped_turn_sends_nothing_and_both_paths_share_the_cap() {
         let ids = |ss: &[&str]| ss.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -7800,6 +7804,15 @@ mod tests {
         assert!(quiet_skipped);
         assert_eq!(sent, STILL_ASKING_REMINDERS_MAX);
         assert!(!still_asking_room(sent));
+        // A chase is a question mark, in more than one script. Waiting is not.
+        assert!(store_chased("Which time?"));
+        assert!(store_chased("أي وقت؟"));
+        assert!(store_chased("¿A qué hora"));
+        assert!(store_chased("何時？"));
+        assert!(store_chased("՞"));
+        assert!(store_chased("when;"));
+        assert!(!store_chased("I'll wait. ゆっくりで構いません。حاضر، سأنتظر."));
+        assert!(!store_chased(""));
     }
 
     /// The phone's next call after one hung up at its start (wrong SIM, or
