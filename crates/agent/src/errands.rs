@@ -910,14 +910,7 @@ fn validate_normalized_number(n: &str, region: &str, code: &str) -> Result<Strin
     Ok(parsed.e164)
 }
 
-/// The owner's country (ISO 3166 alpha-2) from the country calling code
-/// setting; else the country of a connected phone's SIM, else the language's
-/// own (never Taiwan unless that is the language, [`RuntimeSettings::effective_country_code`]).
-pub fn home_region(rt: &RuntimeSettings) -> String {
-    crate::phone_region::country_of_code(&rt.effective_country_code())
-        .unwrap_or_else(|| rt.default_region())
-        .to_string()
-}
+pub use crate::phone_region::home_region;
 
 /// A connected phone as an errand sees it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -2802,12 +2795,7 @@ impl CallHooks {
         tx.send(Reply::Leaving).is_ok()
     }
 
-    /// `ask_owner`: the owner answers on the web console when they are watching
-    /// (at most [`ASK_WAIT`]); otherwise the AI is told to collect the options.
-    pub async fn ask(&self, args: &Value) -> Value {
-        self.ask_within(args, ASK_WAIT).await
-    }
-
+    #[cfg(test)]
     pub async fn ask_within(&self, args: &Value, wait: Duration) -> Value {
         match self.ask_send(args, wait) {
             Ok(ticket) => self.ask_wait(ticket).await,
@@ -4517,6 +4505,18 @@ pub async fn gated_call(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, gat
     appointments::end_gated_call(cb, id).await;
 }
 
+/// The busy-phone fields both waits write the same way: the code, and (when
+/// redialing) a cleared queue stamp and the next look. Callers keep their own
+/// status update, `aim`, `already`, and whether a non-redial wait clears
+/// `redial_at`.
+fn apply_phone_busy_fields(e: &mut Errand, retry_at: chrono::DateTime<chrono::Local>) {
+    e.call_code = "phone_busy".to_string();
+    if e.redial {
+        e.queued_at.clear();
+        e.redial_at = retry_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
+    }
+}
+
 /// What the outbound route reports about an errand's call (the end of a
 /// call-back in [`crate::appointments`]): `phone_busy` (the phone refused to
 /// dial: a call on it) waits for the phone again; `answered` / `no_answer` /
@@ -4536,11 +4536,8 @@ pub async fn outbound_over(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, 
             let retry_at = chrono::Local::now() + plan::span(plan::GRAB.phone_retry);
             let e = store.update_active(id, |e| {
                 e.status = QUEUED.to_string();
-                e.call_code = "phone_busy".to_string();
-                if e.redial {
-                    e.queued_at.clear();
-                    e.redial_at = retry_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
-                } else if e.queued_at.is_empty() {
+                apply_phone_busy_fields(e, retry_at);
+                if !e.redial && e.queued_at.is_empty() {
                     e.queued_at = now_stamp();
                 }
             });
@@ -4770,11 +4767,8 @@ async fn dial_sent(env: &Env<'_>, id: &str, pick: &Pick) -> (Option<Errand>, boo
             |e| {
                 already = e.call_code == "phone_busy";
                 aim(e);
-                e.call_code = "phone_busy".to_string();
-                if e.redial {
-                    e.queued_at.clear();
-                    e.redial_at = retry_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
-                } else {
+                apply_phone_busy_fields(e, retry_at);
+                if !e.redial {
                     e.redial_at.clear();
                     if e.queued_at.is_empty() {
                         e.queued_at = now_stamp();
