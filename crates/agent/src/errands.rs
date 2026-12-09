@@ -3153,13 +3153,14 @@ pub fn kick_client_content() -> String {
     )
 }
 
-/// The model dropped its `ask_owner` call (the other side spoke over the wait)
-/// while the owner may still answer: the AI still settles nothing about it.
-/// Context only (`turnComplete` false: it asks for no reply — a reply forced
-/// here said "I'm asking" again and again), when the call is dropped and after
-/// the AI's turns that follow the other side's words while the answer is still
-/// owed ([`owner_answer_owed`]): a model told only once, turns ago, has claimed
-/// the owner's yes. `as_owner`: the AI speaks as the owner ([`asking_lines`]).
+/// The model dropped its `ask_owner` call while the owner may still answer:
+/// the AI still settles nothing about it. Context only (`turnComplete` false:
+/// it asks for no reply — a reply forced here said "I'm asking" again and
+/// again). Sent when that call is cancelled, and after later turns while the
+/// dropped call is still unanswered ([`owner_answer_owed`]) — not because the
+/// question merely reached the owner, and not on a turn that was dropped or
+/// kept quiet. A model told only once, turns ago, has claimed the owner's yes.
+/// `as_owner`: the AI speaks as the owner ([`asking_lines`]).
 pub fn still_asking_context(as_owner: bool, lang: Lang) -> String {
     let owner = crate::prompts::owner_label(lang, &locale::active().owner);
     let (asking, _) = asking_lines(as_owner, &owner);
@@ -3226,15 +3227,43 @@ pub fn ask_not_sent_context(lang: Lang) -> String {
 }
 
 /// The owner has been asked (`asked`: the `ask_owner` calls still without an
-/// answer) and the model no longer waits for one of them (its call was
-/// cancelled: it is not in `open`, the calls the model still waits on).
-pub fn owner_answer_owed<'a>(asked: impl IntoIterator<Item = &'a String>, open: &std::collections::HashSet<String>) -> bool {
-    asked.into_iter().any(|k| !open.contains(k))
+/// answer) and the model dropped one of them (`cancelled`: ids from
+/// `toolCallCancellation`). A question that reached the owner and that the
+/// model has not dropped is not owed a reminder on its own: the other side
+/// saying they will wait is not a chase. A chase is [`store_chased`].
+pub fn owner_answer_owed<'a>(
+    asked: impl IntoIterator<Item = &'a String>,
+    cancelled: &std::collections::HashSet<String>,
+) -> bool {
+    asked.into_iter().any(|id| cancelled.contains(id))
 }
 
-/// How many times a call reminds the model that the owner's answer is still
-/// owed ([`still_asking_context`]).
+/// The other side chased this turn: their words contain a question mark.
+/// Conservative — `?` `？` `¿` `؟` `;` `՞` only. "I'll wait", and a question
+/// with none of these, is not a chase. `;` is in the set: Greek writes its
+/// question mark that way.
+pub fn store_chased(said: &str) -> bool {
+    said.chars().any(|c| matches!(c, '?' | '？' | '¿' | '؟' | ';' | '՞'))
+}
+
+/// How many times a call reminds the model that a dropped ask is still
+/// unanswered ([`still_asking_context`]). The note at cancellation and the
+/// note after a later turn share this count.
 pub const STILL_ASKING_REMINDERS_MAX: u32 = 8;
+
+/// Room left under [`STILL_ASKING_REMINDERS_MAX`]. Both send paths use it.
+pub fn still_asking_room(sent: u32) -> bool {
+    sent < STILL_ASKING_REMINDERS_MAX
+}
+
+/// A still-asking note after a model turn. `owed`: the model dropped the ask
+/// ([`owner_answer_owed`]), or the other side chased ([`store_chased`]).
+/// `store_spoke`: they have spoken since the last note. `quiet`: the turn was
+/// dropped, gated, or otherwise said nothing (`dropped_turn`, `gated_turn`,
+/// or `tool_quiet`) — nothing goes out then.
+pub fn still_asking_after_turn(owed: bool, store_spoke: bool, quiet: bool, sent: u32) -> bool {
+    owed && store_spoke && !quiet && still_asking_room(sent)
+}
 
 /// The answer to an `ask_owner` call the model no longer waits for (it was
 /// cancelled, or the session changed): `response` as a note.
@@ -7727,15 +7756,70 @@ mod tests {
         let ctx: Value = serde_json::from_str(&still_asking_context(false, crate::locale::current())).unwrap();
         assert_eq!(ctx["clientContent"]["turnComplete"], false);
         assert!(ctx["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap().contains("Do not agree to, decide or confirm"));
-        let open: std::collections::HashSet<String> = ["q-open".to_string()].into_iter().collect();
+        let cancelled: std::collections::HashSet<String> = ["q-dropped".to_string()].into_iter().collect();
         let asked = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<String>>();
-        // Still waited on by the model: no reminder; dropped: reminded; nothing asked: none.
-        assert!(!owner_answer_owed(asked(&["q-open"]).iter(), &open));
-        assert!(owner_answer_owed(asked(&["q-dropped"]).iter(), &open));
-        assert!(owner_answer_owed(asked(&["q-open", "q-dropped"]).iter(), &open));
-        assert!(!owner_answer_owed(asked(&[]).iter(), &open));
+        // Reached and not dropped: no reminder. Dropped: reminded. Nothing asked: none.
+        assert!(!owner_answer_owed(asked(&["q-open"]).iter(), &cancelled));
+        assert!(owner_answer_owed(asked(&["q-dropped"]).iter(), &cancelled));
+        assert!(owner_answer_owed(asked(&["q-open", "q-dropped"]).iter(), &cancelled));
+        assert!(!owner_answer_owed(asked(&[]).iter(), &cancelled));
         let note = late_answer_client_content(&json!({"answer": "7點半可以", "instruction": "Pass it on."}));
         assert!(note.contains("clientContent") && note.contains("«7點半可以»") && note.contains("Pass it on.") && note.contains(&*CALL_LANGUAGE.get()), "{note}");
+    }
+
+    /// A reminder is owed when the model drops the ask, or when this turn's
+    /// words are a chase (a question mark). "I'll wait" has none. A dropped or
+    /// quiet turn sends nothing. Both send paths share one count.
+    #[test]
+    fn still_asking_dropped_turn_sends_nothing_and_both_paths_share_the_cap() {
+        let ids = |ss: &[&str]| ss.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let cancelled: std::collections::HashSet<String> = ["q-dropped".into()].into_iter().collect();
+        let none = std::collections::HashSet::new();
+        // Reached, not dropped: the store waiting does not owe a note.
+        assert!(!owner_answer_owed(ids(&["q-reached"]).iter(), &none));
+        assert!(!owner_answer_owed(ids(&["q-reached"]).iter(), &cancelled));
+        assert!(owner_answer_owed(ids(&["q-dropped"]).iter(), &cancelled));
+        assert!(!still_asking_after_turn(false, true, false, 0));
+        // Dropped call, but this turn was dropped or kept quiet: no note.
+        assert!(!still_asking_after_turn(true, true, true, 0));
+        // Dropped call, they have not spoken since the last note: no note.
+        assert!(!still_asking_after_turn(true, false, false, 0));
+        // Dropped call, they spoke, the turn was heard: a note, until the cap.
+        assert!(still_asking_after_turn(true, true, false, 0));
+        assert!(!still_asking_after_turn(true, true, false, STILL_ASKING_REMINDERS_MAX));
+        // One call: cancellation uses one, later turns use the rest, a quiet
+        // turn in the middle uses none, and the total stops at the cap.
+        let mut sent = 0u32;
+        assert!(still_asking_room(sent));
+        sent += 1;
+        let mut quiet_skipped = false;
+        for i in 0..20 {
+            let quiet = i == 3;
+            if still_asking_after_turn(true, true, quiet, sent) {
+                sent += 1;
+            } else if quiet && sent < STILL_ASKING_REMINDERS_MAX {
+                quiet_skipped = true;
+            }
+        }
+        assert!(quiet_skipped);
+        assert_eq!(sent, STILL_ASKING_REMINDERS_MAX);
+        assert!(!still_asking_room(sent));
+        // A chase is a question mark, in more than one script. Waiting is not.
+        assert!(store_chased("Which time?"));
+        assert!(store_chased("أي وقت؟"));
+        assert!(store_chased("¿A qué hora"));
+        assert!(store_chased("何時？"));
+        assert!(store_chased("՞"));
+        assert!(store_chased("when;"));
+        assert!(!store_chased("I'll wait. ゆっくりで構いません。حاضر، سأنتظر."));
+        assert!(!store_chased(""));
+        // A chase goes through the same gate: a quiet turn, silence since the
+        // last note, or a used-up count still sends nothing.
+        let chased = store_chased("Which time?");
+        assert!(still_asking_after_turn(chased, true, false, 0));
+        assert!(!still_asking_after_turn(chased, true, true, 0));
+        assert!(!still_asking_after_turn(chased, false, false, 0));
+        assert!(!still_asking_after_turn(chased, true, false, STILL_ASKING_REMINDERS_MAX));
     }
 
     /// The phone's next call after one hung up at its start (wrong SIM, or

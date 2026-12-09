@@ -8332,9 +8332,17 @@ pub async fn run_session(
     // An errand's ask_owner calls whose answer has not come yet (still waited for
     // when the model dropped the call: the answer then goes as a note).
     let mut ask_waiting: std::collections::HashSet<String> = std::collections::HashSet::new();
-    // Reminders sent that the owner's answer is still owed (errands::still_asking_context).
+    // ask_owner calls the model dropped. A question that reached the owner is
+    // not in tool_open, so this is the only mark that a reminder is owed.
+    let mut ask_cancelled: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Reminders sent that a dropped ask is still unanswered (errands::still_asking_context).
+    // The note at cancellation and the note after a later turn share this count.
     let mut still_asking_reminders: u32 = 0;
     let mut still_asking_at_eou: u64 = 0;
+    // The other side's words since the last model turn: a question mark here
+    // is a chase. Cleared at each turnComplete, so "I'll wait" does not inherit
+    // an earlier mark.
+    let mut store_turn_text = String::new();
     // The owner's last answer to an errand's ask_owner, the other side's turn
     // count when it reached the model, and its question: the same question asked
     // again before they spoke gets that answer at once, once, and the owner is
@@ -10245,19 +10253,23 @@ pub async fn run_session(
                                     }
                                 }
                                 for id in crate::appointments::parse_tool_cancellation(&v) {
-                                    if tool_open.remove(&id) || tool_bg.remove(&id) {
+                                    let dropped_open = tool_open.remove(&id) || tool_bg.remove(&id);
+                                    if dropped_open {
                                         info!(
                                             "Gemini Live toolCallCancellation serial={serial} id={id} — its answer will not be sent"
                                         );
-                                        // An errand's question still waits for the owner:
-                                        // the AI is told so, as context that asks for no
-                                        // reply (it said it is asking already; the other
-                                        // side's words get their own answer), and gets the
-                                        // answer as a note. The next reminder waits for
-                                        // them to speak again.
-                                        if ask_waiting.contains(&id) {
-                                            still_asking_at_eou = local_eou_sent;
-                                            if let Err(e) = send_text_before_deadline(
+                                    }
+                                    // An errand's question still waits for the owner,
+                                    // including one that already reached them (that one
+                                    // is not in tool_open). The model dropped it: the AI
+                                    // is told so, as context that asks for no reply, and
+                                    // gets the answer as a note. Counted with the note
+                                    // after later turns. The next one waits for them to
+                                    // speak again.
+                                    if ask_waiting.contains(&id) {
+                                        ask_cancelled.insert(id.clone());
+                                        if crate::errands::still_asking_room(still_asking_reminders) {
+                                            match send_text_before_deadline(
                                                 &mut sink,
                                                 crate::errands::still_asking_context(errand_as_owner, errand_lang),
                                                 tokio::time::Instant::now() + API_SEND_TIMEOUT,
@@ -10265,7 +10277,16 @@ pub async fn run_session(
                                             )
                                             .await
                                             {
-                                                warn!("Gemini Live errand still-asking note failed serial={serial}: {e:#}");
+                                                Ok(()) => {
+                                                    still_asking_reminders += 1;
+                                                    still_asking_at_eou = local_eou_sent;
+                                                    info!(
+                                                        "Gemini Live errand still-asking note serial={serial} n={still_asking_reminders}"
+                                                    );
+                                                }
+                                                Err(e) => warn!(
+                                                    "Gemini Live errand still-asking note failed serial={serial}: {e:#}"
+                                                ),
                                             }
                                         }
                                     }
@@ -10699,6 +10720,7 @@ pub async fn run_session(
                                         }
                                     };
                                     let s = if first_words.is_empty() { s } else { first_words.trim() };
+                                    store_turn_text.push_str(s);
                                     // The caller speaks a language the AI's own
                                     // speech-to-text has no hint for: its goodbye in
                                     // it would go unnoticed. Added at the next pause.
@@ -11400,17 +11422,21 @@ pub async fn run_session(
                                     last_turn_complete_at = Some(tokio::time::Instant::now());
                                     turns_done += 1;
                                     chunks_at_turn_start = audio_chunks_out;
-                                    // An errand's question to the owner whose call the model
-                                    // dropped: after each of its turns it is reminded, as
-                                    // context, that the answer has not come (it must not
-                                    // claim the owner's yes).
-                                    // Once per turn of the other side's: they spoke since the last one.
-                                    if still_asking_reminders < crate::errands::STILL_ASKING_REMINDERS_MAX
-                                        && local_eou_sent > still_asking_at_eou
-                                        && crate::errands::owner_answer_owed(ask_waiting.iter(), &tool_open)
-                                    {
-                                        still_asking_reminders += 1;
-                                        still_asking_at_eou = local_eou_sent;
+                                    // The model dropped an ask, or the other side chased
+                                    // (a question mark in this turn's words). Not on a
+                                    // turn that was dropped, gated, or otherwise quiet
+                                    // (tool_quiet already includes those), and not for
+                                    // "I'll wait". Once per turn of the other side's.
+                                    // This note and the one at cancellation share the
+                                    // count, and only a send that lands uses one.
+                                    let chased = !ask_waiting.is_empty() && crate::errands::store_chased(&store_turn_text);
+                                    store_turn_text.clear();
+                                    if crate::errands::still_asking_after_turn(
+                                        crate::errands::owner_answer_owed(ask_waiting.iter(), &ask_cancelled) || chased,
+                                        local_eou_sent > still_asking_at_eou,
+                                        tool_quiet,
+                                        still_asking_reminders,
+                                    ) {
                                         match send_text_before_deadline(
                                             &mut sink,
                                             crate::errands::still_asking_context(errand_as_owner, errand_lang),
@@ -11419,10 +11445,16 @@ pub async fn run_session(
                                         )
                                         .await
                                         {
-                                            Ok(()) => info!(
-                                                "Gemini Live errand still-asking reminder serial={serial} n={still_asking_reminders}"
+                                            Ok(()) => {
+                                                still_asking_reminders += 1;
+                                                still_asking_at_eou = local_eou_sent;
+                                                info!(
+                                                    "Gemini Live errand still-asking reminder serial={serial} n={still_asking_reminders}"
+                                                );
+                                            }
+                                            Err(e) => warn!(
+                                                "Gemini Live errand still-asking reminder failed serial={serial}: {e:#}"
                                             ),
-                                            Err(e) => warn!("Gemini Live errand still-asking reminder failed serial={serial}: {e:#}"),
                                         }
                                     }
                                     let turn_ms = u64::from(pcm16_ms(downlink_pcm_bytes.saturating_sub(pcm_at_turn_start), phone_sr));
@@ -12212,6 +12244,9 @@ pub async fn run_session(
                     tool_bg.remove(&done.key)
                 };
                 let asked = done.name == crate::errands::ASK_OWNER && ask_waiting.remove(&done.key);
+                if asked {
+                    ask_cancelled.remove(&done.key);
+                }
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {
                     owner_answered = Some((done.response.clone(), local_eou_sent, asked_question));

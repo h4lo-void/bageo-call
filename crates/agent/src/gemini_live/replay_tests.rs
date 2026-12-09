@@ -358,6 +358,14 @@ fn tool_call(id: &str, name: &str, args: Value) -> Value {
     json!({ "toolCall": { "functionCalls": [{ "id": id, "name": name, "args": args }] } })
 }
 
+fn tool_cancel(id: &str) -> Value {
+    json!({ "toolCallCancellation": { "ids": [id] } })
+}
+
+fn ask_owner(id: &str, question: &str) -> Value {
+    tool_call(id, crate::errands::ASK_OWNER, json!({ "question": question, "options": ["yes", "no"] }))
+}
+
 fn server_error(code: u16, status: &str, message: &str) -> Value {
     json!({ "error": { "code": code, "status": status, "message": message } })
 }
@@ -2341,6 +2349,18 @@ fn cc_text(v: &Value) -> String {
         .join("\n")
 }
 
+/// The still-asking note, not the opening or a late answer.
+const STILL_ASKING_MARK: &str = "needs nothing more from you: do not say it again";
+
+fn still_asking_notes(fake: &Fake, conn: usize) -> usize {
+    fake.of(conn, "clientContent").iter().filter(|v| cc_text(v).contains(STILL_ASKING_MARK)).count()
+}
+
+/// The other side waiting, in several scripts. None of these is a chase, and
+/// the reminder does not read the words: a question mark is often missing,
+/// and "wait" and a follow-up share words, so that path is not taken.
+const STORE_WAITS: &str = "I'll wait. ゆっくりで構いません。천천히 확인해 보세요. De acuerdo, espero. Хорошо, подожду. حاضر، سأنتظر.";
+
 /// An errand the store kept. `watch`: its questions reach the owner.
 /// Opening the store marks an in-progress errand failed, so it is set back on the call.
 fn saved_errand(id: &str, watch: bool) -> (std::path::PathBuf, Arc<crate::errands::ErrandStore>) {
@@ -2924,6 +2944,223 @@ async fn replay_q_failed_tool_response_still_owes_a_reply() {
     assert!(tried.0.iter().any(|s| s == "!gemini toolResponse send"), "the send failed: {:?}", tried.0);
     assert!(tried.1.iter().any(|s| s == "gemini rotate reply kick send"), "a reply was still owed: {:?}", tried.1);
     assert_eq!(fake.count(0, "toolResponse"), 0);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+// ------------------------------------------------------------ still-asking reminders
+
+/// An errand whose questions reach the owner when `reach` says so.
+fn reach_errand(id: &str, reach: bool) -> (std::path::PathBuf, Arc<crate::errands::ErrandStore>) {
+    let (root, store) = saved_errand(id, false);
+    if reach {
+        store.set_question_hook(Arc::new(|_: &crate::errands::OwnerQuestion| true));
+    }
+    (root, store)
+}
+
+fn opened_then_ask(id: &str, question: &str) -> Vec<Step> {
+    let mut s = opened();
+    s.push(Step::Send(ask_owner(id, question)));
+    s.push(Step::Await("toolResponse", 1));
+    s
+}
+
+/// A question already with the owner, and the store only says it will wait:
+/// no still-asking note after the AI's turn. On the branch before this fix
+/// that turn sent one.
+#[tokio::test]
+async fn replay_still_asking_wait_does_not_remind() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("replay-wait", true);
+    let mut s = opened_then_ask("q1", "Is 7 pm fine?");
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text(STORE_WAITS)));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "replay-wait"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the sent notice goes out");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 7).await, "the turn after \"I'll wait\" was delivered");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let notes = still_asking_notes(&fake, 0);
+    let texts: Vec<String> = fake.of(0, "clientContent").iter().map(cc_text).collect();
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("still_asking_wait", &fake, &r, force);
+    assert_eq!(notes, 0, "a reached ask plus \"I'll wait\" must not remind: {texts:?}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// A question already with the owner, and the store asks again — a question
+/// mark, in two scripts. One note per chase. "I'll wait" is the other test.
+#[tokio::test]
+async fn replay_still_asking_chase_question_reminds_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("replay-chase", true);
+    let mut s = opened_then_ask("q1", "Is 7 pm fine?");
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Which time?")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Await("realtimeInput.activityEnd", 2));
+    s.push(Step::Send(in_text("أي وقت؟")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "replay-chase"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the sent notice goes out");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") >= 1).await, "store asked in English");
+    assert!(wait_until(|| fake.sent() >= 7).await, "the English chase turn was delivered");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(still_asking_notes(&fake, 0), 1, "an English question mark reminds once");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") >= 2).await, "store asked in Arabic");
+    assert!(wait_until(|| fake.sent() >= 10).await, "the Arabic chase turn was delivered");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let notes = still_asking_notes(&fake, 0);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("still_asking_chase", &fake, &r, force);
+    assert_eq!(notes, 2, "an Arabic question mark reminds once more, not again for the same turn");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// A chase note that fails to send does not use up the shared count: after
+/// one failure, eight later chases still land (the cap), not seven.
+#[tokio::test]
+async fn replay_still_asking_failed_send_does_not_count() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    fail_sends(&[("gemini errand still-asking reminder send", 1)]);
+    let (root, store) = reach_errand("replay-fail", true);
+    let mut s = opened_then_ask("q1", "Is 7 pm fine?");
+    for i in 1..=9 {
+        s.push(Step::Await("realtimeInput.activityEnd", i));
+        s.push(Step::Send(in_text(if i == 1 { "Which time?" } else { "أي وقت؟" })));
+        s.push(Step::Send(model_audio(200)));
+        s.push(Step::Send(turn_complete()));
+    }
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "replay-fail"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the sent notice goes out");
+    for i in 1..=9 {
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") >= i).await, "store turn {i}");
+        assert!(wait_until(|| fake.sent() >= 4 + (i as u64) * 3).await, "model turn {i} delivered");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let notes = still_asking_notes(&fake, 0);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("still_asking_fail", &fake, &r, force);
+    assert_eq!(notes, crate::errands::STILL_ASKING_REMINDERS_MAX as usize, "a failed send does not use a count");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// The model drops the ask (including one that already reached the owner,
+/// which is not in tool_open): one note, and no second without another turn.
+#[tokio::test]
+async fn replay_still_asking_cancel_reminds_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("replay-cancel", true);
+    let mut s = opened_then_ask("q1", "Is 7 pm fine?");
+    s.push(Step::Send(tool_cancel("q1")));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "replay-cancel"));
+    assert!(wait_until(|| still_asking_notes(&fake, 0) == 1).await, "the dropped ask is noted once");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let notes = still_asking_notes(&fake, 0);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("still_asking_cancel", &fake, &r, force);
+    assert_eq!(notes, 1, "cancellation sends one note, not a second");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Cancellation and the note after later turns share one count. Nine more
+/// turns of the store waiting do not push it past the cap.
+#[tokio::test]
+async fn replay_still_asking_both_paths_share_the_cap() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("replay-cap", true);
+    let mut s = opened_then_ask("q1", "Is 7 pm fine?");
+    s.push(Step::Send(tool_cancel("q1")));
+    for i in 1..=9 {
+        s.push(Step::Await("realtimeInput.activityEnd", i));
+        s.push(Step::Send(in_text(STORE_WAITS)));
+        s.push(Step::Send(model_audio(200)));
+        s.push(Step::Send(turn_complete()));
+    }
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "replay-cap"));
+    assert!(wait_until(|| still_asking_notes(&fake, 0) == 1).await, "cancellation notes once before the store speaks");
+    for i in 1..=9 {
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") >= i).await, "store turn {i}");
+        // Let that model turn finish before the next of the store's, so the
+        // turns are not merged into one.
+        assert!(wait_until(|| fake.sent() >= 5 + (i as u64) * 3).await, "model turn {i} delivered");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let notes = still_asking_notes(&fake, 0);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("still_asking_cap", &fake, &r, force);
+    assert_eq!(notes, crate::errands::STILL_ASKING_REMINDERS_MAX as usize, "both paths together stop at the cap");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// A later turn that said nothing (an open tool: `tool_quiet`, the same gate
+/// as `dropped_turn` and `gated_turn`) does not add a note, even though the
+/// model already dropped an ask and the store has spoken since.
+#[tokio::test]
+async fn replay_still_asking_quiet_turn_does_not_remind() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    hold_tools();
+    let (root, store) = reach_errand("replay-quiet", false);
+    let n = Arc::new(AtomicU64::new(0));
+    let n2 = n.clone();
+    store.set_question_hook(Arc::new(move |_: &crate::errands::OwnerQuestion| n2.fetch_add(1, Ordering::Relaxed) == 0));
+    let mut s = opened_then_ask("q1", "Is 7 pm fine?");
+    s.push(Step::Send(tool_cancel("q1")));
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text(STORE_WAITS)));
+    s.push(Step::Send(ask_owner("q2", "Window or aisle?")));
+    s.push(Step::Pause(300));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "replay-quiet"));
+    assert!(wait_until(|| still_asking_notes(&fake, 0) == 1).await, "cancellation notes once");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 9).await, "the quiet turn was delivered");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let notes = still_asking_notes(&fake, 0);
+    release_tools();
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("still_asking_quiet", &fake, &r, force);
+    assert_eq!(notes, 1, "a quiet turn after a dropped ask must not remind again");
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }
