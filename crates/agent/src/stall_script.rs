@@ -910,7 +910,7 @@ mod tests {
                 assert_eq!(found, Some(Lang::En));
                 let rest = slim.chars().count() - persona;
                 assert!(
-                    rest <= STALL_ADDITION_BUDGET + admits_room(&c),
+                    rest <= STALL_ADDITION_BUDGET + admits_room(&c) + keep_line_room(&full),
                     "assistant={} owner_admits_ai={} {typology}: {rest} besides the persona (was {})",
                     c.assistant,
                     c.owner_admits_ai,
@@ -924,6 +924,12 @@ mod tests {
     /// ([crate::prompts::OWNER_ADMITS_GROWTH_MAX]).
     fn admits_room(c: &crate::prompts::Ctx) -> usize {
         if !c.assistant && c.owner_admits_ai { crate::prompts::OWNER_ADMITS_GROWTH_MAX } else { 0 }
+    }
+
+    /// Characters the repeated don't-admit line adds beside the short block
+    /// (the line, and a newline on each side). Zero when that line is not repeated.
+    fn keep_line_room(prompt: &str) -> usize {
+        crate::prompts::stall_keep_owner_line(prompt).map(|l| l.chars().count() + 2).unwrap_or(0)
     }
 
     /// [english_stall_ctx] as the owner (setting on and off) and as the assistant.
@@ -1082,7 +1088,7 @@ mod tests {
             for typology in ["investment_group_scam", "fake_official", "fake_debt_collection", "general_promotion"] {
                 let (slim, _) = slim_stall_prompt(&bare, typology);
                 let rest = slim.chars().count() - persona;
-                let room = (STALL_ADDITION_BUDGET + admits_room(&c)).saturating_sub(rest + crate::country_profile::stall_overhead(Lang::En));
+                let room = (STALL_ADDITION_BUDGET + admits_room(&c) + keep_line_room(&bare)).saturating_sub(rest + crate::country_profile::stall_overhead(Lang::En));
                 println!("STALL_ROOM assistant={} owner_admits_ai={} {typology} rest={rest} room={room} limit={m_en}", c.assistant, c.owner_admits_ai);
                 assert!(m_en <= room, "assistant={} owner_admits_ai={} {typology}: the pack lets in {m_en}, the budget has room for {room}", c.assistant, c.owner_admits_ai);
             }
