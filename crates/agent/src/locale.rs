@@ -357,7 +357,25 @@ pub fn set_active(a: Active) {
     *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = Some(a);
 }
 
+// Tests run in parallel and some save settings, which replaces ACTIVE; a test
+// that needs its own values sets them for its thread only.
+#[cfg(test)]
+thread_local! {
+    static THREAD_ACTIVE: std::cell::RefCell<Option<Active>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests only: this thread reads `a` from [`active`] instead of the shared
+/// value (None = the shared value again). Returns what the thread had before.
+#[cfg(test)]
+pub(crate) fn set_thread_active(a: Option<Active>) -> Option<Active> {
+    THREAD_ACTIVE.with(|t| std::mem::replace(&mut *t.borrow_mut(), a))
+}
+
 pub fn active() -> Active {
+    #[cfg(test)]
+    if let Some(a) = THREAD_ACTIVE.with(|t| t.borrow().clone()) {
+        return a;
+    }
     ACTIVE
         .read()
         .unwrap_or_else(|e| e.into_inner())
