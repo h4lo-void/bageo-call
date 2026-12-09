@@ -2804,7 +2804,7 @@ mod ext_tests {
             let _ = crate::prompts::kick_open(Lang::ZhTw, false, Some(l));
             let _ = crate::prompts::call_language_note(l, Lang::Ja, false);
             let _ = crate::prompts::call_language_note(Lang::ZhTw, l, false);
-            let _ = crate::prompts::language_drift_note(Lang::De, l, false);
+            let _ = crate::prompts::language_drift_note(Lang::De, l, false, None);
             assert_eq!(crate::prompts::other_call_language_note(l), crate::prompts::other_call_language_note(en));
             assert_eq!(crate::prompts::owner_label(l, "Alex"), crate::prompts::owner_label(en, "Alex"));
             let aliases = vec!["Al".to_string()];
