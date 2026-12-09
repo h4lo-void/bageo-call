@@ -67,7 +67,7 @@ Slack 会把 `/` 开头的消息当成它自己的指令，所以要写成「`@�
 2. 用它登录 Element，复制令牌：「All settings → Help & About → Advanced → Access Token」。把它当密码保管。
 3. 用你自己的账号创建新聊天室，并关掉「Enable end-to-end encryption」。创建后就不能再关。
 4. 邀请机器人账号进聊天室，再用机器人账号加入。
-5. 在「Room settings → Advanced」找聊天室 ID（`!` 开头）。填聊天室别名（`#名稱:example.org`）也可以。
+5. 在「Room settings → Advanced」找聊天室 ID（`!` 开头）。填聊天室别名（`#名称:example.org`）也可以。
 6. 设置好 Matrix 通知渠道（[通知 → Matrix](NOTIFICATIONS.md#matrix)），填「Homeserver 地址」「访问令牌」和「房间 ID」。
 7. 可以下指令的人填你的 Matrix ID，例如 `@lee:example.org`（在 Element 的个人数据看得到）。只有你和机器人的聊天室可以留空。
 

@@ -102,7 +102,7 @@ docker compose up -d --build
 
 完整步骤与还原方式见[手机设置](PHONE.md)。
 
-1. 把 `bageo-phone-module-<版本>.zip` 装进 Magisk 或 KernelSU，重启。这是配电脑用的（模块 ID `pixelcallai_uplink`）。手机独立版是另一个档，两个只装一个。
+1. 把 `bageo-phone-module-<版本>.zip` 装进 Magisk 或 KernelSU，重启。这是配电脑用的（模块 ID `pixelcallai_uplink`）。手机独立版是另一个文件，两个只装一个。
 2. 打开 Bageo App，做完「设置步骤」：权限、默认电话应用、来电过滤、勿扰、电池优化。App 本身不需要 root。
 3. 打开 USB 调试，接上电脑，在「允许 USB 调试吗？」按允许。
 4. 「系统 → 手机」显示「待命中，可以接电话」就可以了。
@@ -141,7 +141,7 @@ Bageo 在跑，才接得到电话。手机请接着充电器。
 
 - **Windows / macOS：** 点图标，在「设置」打开「开机时自动启动」，并避免睡眠。
 - **Linux：** 用 systemd 用户服务运行 `start.sh --no-browser --yes`，并 `loginctl enable-linger`，没登录也会跑。
-- **Docker：** `docker-compose.yml` 的 `restart: unless-stopped` 会在重开机后把它带起来。
+- **Docker：** `docker-compose.yml` 的 `restart: unless-stopped` 会在重启后把它带起来。
 
 ### 在系统托盘或菜单栏看状态
 

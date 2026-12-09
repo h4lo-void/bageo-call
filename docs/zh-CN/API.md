@@ -49,7 +49,7 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | 404 | 找不到这笔 | `not_found`、`task_not_found`、`contact_not_found`、`no_audio`、`no_calendar`、`background_missing` |
 | 409 | 跟现况冲突 | `contact_exists`、`call_in_progress`、`sms_not_retryable`、`device_online`、`not_made` |
 | 413、415 | 导入太大或不认识 | `file_too_large`、`too_many_rows`、`unsupported_file` |
-| 500 | 写不进自己的档 | `save_failed`、`contacts_save_failed`、`import_failed` |
+| 500 | 写不进自己的文件 | `save_failed`、`contacts_save_failed`、`import_failed` |
 | 502 | 通知或 Gemini 失败 | `auth_failed`、`network_error`、`ai_failed`、`preview_failed` |
 
 ## 健康状态
@@ -67,7 +67,7 @@ curl -s -H "Authorization: Bearer 你的密码" \
 |---|---|---|
 | GET | `/calls/` | 控制台。 |
 | GET | `/calls/mobile`、`/calls/mobile/` | 手机版控制台。 |
-| GET | `/calls/i18n/{file}` | 切语言时才抓的文本档。内置九语以外的，用到才有。 |
+| GET | `/calls/i18n/{file}` | 切语言时才抓的文本文件。内置九语以外的，用到才有。 |
 | GET | `/calls/manifest.webmanifest`、`/icon-192.png`、`/icon-512.png`、`/apple-touch-icon.png`、`/favicon.ico` | 加到主画面用的图标与清单。 |
 | GET | `/` | 手机的 WebSocket 入口。浏览器开会转到 `/calls/`。 |
 | GET | `/index` | 转到控制台。 |
@@ -91,7 +91,7 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | DELETE | `/calls/api/call/{id}` | 删除已结束的一笔。还在进行回 409 `call_in_progress`。回 `{ok, id, tasks_deleted}`。 |
 | POST | `/calls/api/calls/clear` | 清空已结束的记录。回 `{ok, deleted, tasks_deleted}`。 |
 | GET | `/calls/api/export.csv` | 导出 CSV。查询参数同 `list`。 |
-| GET | `/calls/api/call/{id}/event.ics` | 这一笔的日历档。没有行程回 404 `no_calendar`。 |
+| GET | `/calls/api/call/{id}/event.ics` | 这一笔的日历文件。没有行程回 404 `no_calendar`。 |
 | POST | `/calls/api/call/{id}/scam-feedback` | Body `{"verdict":"scam"\|"sales"\|"safe"}`，可再带 `typology`。错的回 `invalid_verdict` 或 `invalid_typology`。 |
 | GET、POST | `/calls/api/call/{id}/translate` | 读或产生逐字稿翻译。 |
 | GET | `/calls/api/call/{id}/live` | 这一笔的即时内容。 |
@@ -203,7 +203,7 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | GET | `/calls/api/tasks` | `{ok, tasks}`，最新在前。每笔可有 `calendar_links`、`reply`（这位来电者能不能收短信、能不能回电）、`contact_name`。 |
 | POST | `/calls/api/tasks/{id}/confirm` | **同意**。Body 空的、`{}`，或 `{"reply":"sms"\|"call"\|"none"}`。回 `{ok, task, message}`。 |
 | POST | `/calls/api/tasks/{id}/ignore` | **不同意**。Body 和回应跟同意一样。 |
-| GET | `/calls/api/tasks/{id}/event.ics` | 下载这一笔的日历档。没有预约回 404 `no_calendar`。通知里的 `?k=` 只能开这一个档。 |
+| GET | `/calls/api/tasks/{id}/event.ics` | 下载这一笔的日历文件。没有预约回 404 `no_calendar`。通知里的 `?k=` 只能打开这一个文件。 |
 | POST | `/calls/api/appointments/{id}/retry-sms` | Body 空的、`{}`，或 `{"serial"}` 换一部手机。已送出或不能送回 409 `sms_not_retryable`。 |
 
 ## AI 代打
@@ -268,13 +268,13 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | POST | `/calls/api/backup/run` | 立刻备份一次。 |
 | POST | `/calls/api/backup/export` | 导出勾选的项目。含密钥时要带密码本身。 |
 | POST | `/calls/api/backup/file-ticket` | 换一个下载码。要带密码本身。网址里没有密码。 |
-| GET | `/calls/api/backup/download/{ticket}` | 用下载码取档。 |
+| GET | `/calls/api/backup/download/{ticket}` | 用下载码取文件。 |
 | POST | `/calls/api/backup/import` | 上传后先回预览：里面有哪些项目、会不会改通知去向。 |
-| POST | `/calls/api/backup/restore` | 还原已上传的档。 |
+| POST | `/calls/api/backup/restore` | 还原已上传的文件。 |
 | POST | `/calls/api/backup/apply` | 套用预览过的还原。 |
 | POST | `/calls/api/backup/discard` | 放弃这次预览。 |
 | POST | `/calls/api/backup/delete` | 删一份备份。 |
-| POST | `/calls/api/backup/unlock` | Body 带密码，打开加密档（`.bageo`）。 |
+| POST | `/calls/api/backup/unlock` | Body 带密码，打开加密文件（`.bageo`）。 |
 | POST | `/calls/api/backup/open-folder` | 在这台电脑上打开备份文件夹。 |
 
 没设控制台密码时，只能在运行 Bageo 的这台电脑上下载。
@@ -286,8 +286,8 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | 方法 | 路径 | 做什么 |
 |---|---|---|
 | GET | `/calls/api/packs/update` | 现在用的数据版本，和上次检查的结果。不连网。 |
-| POST | `/calls/api/packs/update` | 连去检查并安装较新的档。`result`：`updated`、`up_to_date`、`offline` 等。下一通电话才用。 |
-| POST | `/calls/api/packs/restore` | 「还原成内置版本」。会删掉已下载的更新档。 |
+| POST | `/calls/api/packs/update` | 连去检查并安装较新的文件。`result`：`updated`、`up_to_date`、`offline` 等。下一通电话才用。 |
+| POST | `/calls/api/packs/restore` | 「还原成内置版本」。会删掉已下载的更新文件。 |
 | POST | `/calls/api/packs/bageo-check` | 查有没有新版 Bageo。只查，不安装。对应按钮「检查 Bageo 新版」。 |
 | GET | `/calls/api/extras` | 可下载的额外语言。 |
 | POST | `/calls/api/extras/download` | 下载一种语言（`lang-<code>.json.gz`）。 |
