@@ -83,6 +83,9 @@ libc = "0.2"
 bageo-packs = { path = "../packs", features = ["builtin-prompts", "vpk"] }
 # An independent FLAC decoder: the recordings Bageo writes must read the same in it.
 claxon = "0.4"
+# The call replay tests (gemini_live/replay_tests.rs) run the session's long
+# timers on tokio's paused clock.
+tokio = { workspace = true, features = ["test-util"] }
 
 [build-dependencies]
 serde_json.workspace = true

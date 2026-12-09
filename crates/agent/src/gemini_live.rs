@@ -6302,6 +6302,10 @@ where
     S: futures_util::Sink<WsMessage> + Unpin,
     S::Error: std::fmt::Display,
 {
+    #[cfg(test)]
+    if replay_tests::send_fails(label) {
+        bail!("{label}: replay send failure");
+    }
     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
     if remaining.is_zero() {
         bail!("{label} absolute deadline elapsed before send");
@@ -7094,6 +7098,10 @@ fn push_tx_window(window: &mut String, piece: &str, cap: usize) {
 }
 
 fn ws_url(api_key: &str) -> String {
+    #[cfg(test)]
+    if let Some(base) = replay_tests::TEST_WS_BASE.lock().ok().and_then(|b| b.clone()) {
+        return format!("{base}?key={}", urlencoding_key(api_key.trim()));
+    }
     format!("{WS_BASE}?key={}", urlencoding_key(api_key.trim()))
 }
 
@@ -10017,6 +10025,8 @@ pub async fn run_session(
                                             tool_tasks.retain(|h| !h.is_finished());
                                             tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
                                                 let response = e.ask_wait(ticket).await;
+                                                #[cfg(test)]
+                                                replay_tests::hold_tool_answer().await;
                                                 let _ = tx.send(ToolDone {
                                                     gen,
                                                     key,
@@ -10080,6 +10090,8 @@ pub async fn run_session(
                                         tool_tasks.retain(|h| !h.is_finished());
                                         tool_tasks.push(crate::call_snap::spawn_in_scope(async move {
                                             let response = a.run_tool(&call).await;
+                                            #[cfg(test)]
+                                            replay_tests::hold_tool_answer().await;
                                             let _ = tx.send(ToolDone {
                                                 gen,
                                                 key,
@@ -12023,6 +12035,8 @@ pub async fn run_session(
                         }
                     }
                     Some(Err(e)) => {
+                        #[cfg(test)]
+                        replay_tests::note_ws_end("error");
                         warn!("Gemini Live ws error serial={serial} err={e}");
                         if persona && !goodbye_pending && may_rotate(rotations, session_start.elapsed()) {
                             ws_dead = true;
@@ -12035,6 +12049,8 @@ pub async fn run_session(
                         break;
                     }
                     None => {
+                        #[cfg(test)]
+                        replay_tests::note_ws_end("eof");
                         info!("Gemini Live ws stream end serial={serial}");
                         if persona && !goodbye_pending && may_rotate(rotations, session_start.elapsed()) {
                             ws_dead = true;
@@ -13138,6 +13154,9 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod replay_tests;
 
 #[cfg(test)]
 mod tests {

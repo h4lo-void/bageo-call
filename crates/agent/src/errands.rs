@@ -2463,6 +2463,13 @@ impl ErrandStore {
         self.live().get(id).is_some_and(|l| l.cancel)
     }
 
+    /// Tests set the same live flag the cancel route sets, so a session already
+    /// on the call takes the production `cancel_requested` branch.
+    #[cfg(test)]
+    pub fn test_request_cancel(&self, id: &str) {
+        self.live().entry(id.to_string()).or_default().cancel = true;
+    }
+
     /// Errand `id` still wants its call: there, not over, not cancelled.
     pub fn call_allowed(&self, id: &str) -> bool {
         self.get(id).is_some_and(|e| !e.is_final()) && !self.cancel_requested(id)
@@ -3850,6 +3857,24 @@ fn unanswered(e: &Errand) -> Vec<String> {
         .map(|q| one_line(&q.text, QUESTION_MAX_CHARS))
         .filter(|t| !t.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+/// The questions a result treats as never answered ([`unanswered`]). Replay tests
+/// lock that a question the model asked again is left out.
+pub(crate) fn unanswered_questions(e: &Errand) -> Vec<String> {
+    unanswered(e)
+}
+
+#[cfg(test)]
+/// Opening the store marks an in-progress errand failed. A replay that needs it
+/// on the call sets it back.
+impl ErrandStore {
+    pub(crate) fn replay_on_call(&self, id: &str) {
+        self.update(id, |e| {
+            e.status = ON_CALL.to_string();
+        });
+    }
 }
 
 /// A result that says "done" although the owner never answered a question
