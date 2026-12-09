@@ -783,6 +783,7 @@ mod model;
 pub(crate) mod tools;
 mod lang_plan;
 mod carrier;
+mod stall;
 use kick::{callback_kick_client_content, send_kick, status_retry_kick_client_content};
 #[cfg(test)]
 use kick::{
@@ -823,6 +824,17 @@ use carrier::{
     OLD_KR_PROMPTS, OLD_PROMPT_ABROAD, OLD_PROMPT_BEWARE, OLD_PROMPT_WORDS, OLD_TW_HIDDEN_MARKS, OLD_TW_HIDDEN_WORDS, OLD_TW_WORDS,
     PROMPT_REPLY_WAIT, PROMPT_TAIL_MAX,
 };
+pub(crate) use stall::{
+    caller_said_scam_words, caller_words_back_a_scam, dialogue_is_sales_for, dialogue_own_matter, looks_like_own_matter,
+    stall_keyword_hits,
+};
+#[cfg(test)]
+pub(crate) use stall::dialogue_is_sales;
+use stall::{
+    everyday_for_keywords, hits_point_to_sales, ordinary_call, sales_look_open, scenario_look_due, stall_engages, stall_score_add,
+};
+#[cfg(test)]
+use stall::{has_keyword, stall_keyword_weight};
 
 /// Output transcript carrying the model's own instructions instead of what it
 /// said (seen with the extended-thinking model: narrator rules and the whole
@@ -2249,69 +2261,6 @@ fn rotate_retry_after(fails: u32) -> Duration {
 /// Text history carried into the new session (most recent part of the call).
 const LIVE_HISTORY_MAX_CHARS: usize = 2_500;
 
-/// Distinct sales/scam keywords in a caller text, strongest first (post-call
-/// summary when the summary model is unavailable).
-pub(crate) fn stall_keyword_hits(caller_text: &str) -> Vec<String> {
-    let mut hits = Vec::new();
-    stall_score_add(caller_text, &mut hits);
-    hits.sort_by_key(|h| std::cmp::Reverse(stall_keyword_weight(h)));
-    hits
-}
-
-/// Add new distinct sales/scam keywords found in the caller's words (the scam
-/// database's lists of every language, [`crate::scam_db::keyword_hits`]);
-/// returns the score they add. `hits` accumulates across the whole call. A word
-/// inside a longer one that also hit counts once, as the longer one: 免費 and
-/// 試用 in 免費試用, "insurance" in "life insurance", 無料 in 無料体験.
-fn stall_score_add(caller_text: &str, hits: &mut Vec<String>) -> u32 {
-    let found: Vec<(String, u32)> = crate::scam_db::keyword_hits(caller_text)
-        .into_iter()
-        .map(|h| (h.text, h.weight))
-        .collect();
-    let longer = |kw: &str, k: &str| k.len() > kw.len() && k.contains(kw);
-    let mut add = 0;
-    for (kw, w) in &found {
-        if hits.contains(kw)
-            || found.iter().any(|(k, _)| longer(kw, k))
-            || hits.iter().any(|h| longer(kw, h))
-        {
-            continue;
-        }
-        hits.push(kw.clone());
-        add += w;
-    }
-    add
-}
-
-/// Chinese keywords match anywhere; Latin ones (`line`) only as whole words, so
-/// "streamline", "online" or "deadline" do not count as 加 LINE.
-#[cfg(test)]
-fn has_keyword(text: &str, kw: &str) -> bool {
-    crate::scam_db::han_contains(text, kw)
-}
-
-/// Weight of a sales / scam keyword (0: not one).
-fn stall_keyword_weight(kw: &str) -> u32 {
-    crate::scam_db::keyword(kw).map_or(0, |h| h.weight)
-}
-
-/// Enough distinct keywords (at least one a clear sales/scam word), or any
-/// scam-only demand (`hard: true`: OTP, ATM steps, safe account, screen sharing,
-/// marketplace escrow verification).
-fn stall_engages(score: u32, hits: &[String]) -> bool {
-    hits.iter().any(|h| crate::scam_db::is_hard(h))
-        || (score >= STALL_SCORE_THRESHOLD
-            && hits.iter().any(|h| stall_keyword_weight(h) >= STALL_STRONG_WEIGHT))
-}
-
-/// Caller follows up on the owner's own matter (a complaint, an investigation
-/// result, a repair; the scam database's phrases in every language): never
-/// sales / scam stalling — e.g. a bank calling back about a report made at a
-/// branch, where 信用卡／轉帳 would otherwise score as a pitch.
-pub(crate) fn looks_like_own_matter(caller_text: &str) -> bool {
-    crate::scam_db::own_matter(caller_text)
-}
-
 /// The caller's side of the merged dialogue (its 對方 lines).
 fn caller_lines(dialogue: &str) -> String {
     dialogue
@@ -2319,83 +2268,6 @@ fn caller_lines(dialogue: &str) -> String {
         .filter_map(|l| l.trim().strip_prefix("對方："))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// After the call: the caller was following up on the owner's own matter
-/// (never a pitch, whatever the summary says).
-pub(crate) fn dialogue_own_matter(dialogue: &str) -> bool {
-    looks_like_own_matter(&caller_lines(dialogue))
-}
-
-/// After the call: the caller's words (the merged dialogue's 對方 lines) score
-/// as a sales / scam call by the same rule as during the call. Catches a pitch
-/// the live check missed or judged too late to matter.
-#[cfg(test)]
-pub(crate) fn dialogue_is_sales(dialogue: &str) -> bool {
-    dialogue_is_sales_for(dialogue, false)
-}
-
-/// [`dialogue_is_sales`] for a number the owner marked sales / scam or not
-/// (`owner_flagged`). An everyday call (a courier, a notice, a card desk checking
-/// one purchase: [`ordinary_call`]) is not made one by keywords alone, unless
-/// they point to a sales pitch (not on a card desk's purchase check).
-pub(crate) fn dialogue_is_sales_for(dialogue: &str, owner_flagged: bool) -> bool {
-    let caller = caller_lines(dialogue);
-    if caller.trim().is_empty() || looks_like_own_matter(&caller) {
-        return false;
-    }
-    let mut hits = Vec::new();
-    let score = stall_score_add(&caller, &mut hits);
-    if !stall_engages(score, &hits) {
-        return false;
-    }
-    let hard = hits.iter().any(|h| crate::scam_db::is_hard(h));
-    everyday_for_keywords(None, &caller, &hits, hard, owner_flagged).is_none()
-}
-
-/// The keywords heard point to a sales pitch ([`crate::scam_db::typology_for_hits`]).
-fn hits_point_to_sales(hits: &[String]) -> bool {
-    crate::scam_db::typology_for_hits(hits)
-        .and_then(|t| crate::scam_db::typology(&t))
-        .is_some_and(|t| t.category == crate::scam_db::Category::Sales)
-}
-
-/// [`ordinary_call`] when the keywords alone decide (no look, or it keeps
-/// failing): no everyday call when they point to a sales pitch, unless it is a
-/// card desk checking one purchase (a card's name reads as a card sale).
-fn everyday_for_keywords(
-    known: Option<crate::scenario::Scenario>,
-    caller: &str,
-    hits: &[String],
-    hard_hit: bool,
-    owner_flagged: bool,
-) -> Option<crate::scenario::Scenario> {
-    let s = ordinary_call(known, caller, hard_hit, owner_flagged)?;
-    (s == crate::scenario::Scenario::BankVerify || !hits_point_to_sales(hits)).then_some(s)
-}
-
-/// The caller has said words only scammers say ([`crate::scam_db::has_hard_hit`]:
-/// a code, a transfer, a "safe account"…) anywhere in the call so far.
-/// `transcript`: the session's raw transcript; only the caller's (對方) lines
-/// count, the AI saying "I can't give you a code" does not. Keywords are no
-/// longer scored once stalling started, so this is how words said later count.
-pub(crate) fn caller_said_scam_words(transcript: &str) -> bool {
-    crate::scam_db::has_hard_hit(&caller_lines(&merge_dialogue_fragments(transcript)))
-}
-
-/// After the call: the caller's words in `transcript` (the session's raw
-/// transcript) back a sales / scam judgement — keywords that cross the line
-/// ([`stall_engages`]) or a word only scammers say. Not: the judgement rested on
-/// the look alone. A lone weak keyword does not count: the owner calling from
-/// another number says 「是我」 / "it's me" too.
-pub(crate) fn caller_words_back_a_scam(transcript: &str) -> bool {
-    let caller = caller_lines(&merge_dialogue_fragments(transcript));
-    if crate::scam_db::has_hard_hit(&caller) {
-        return true;
-    }
-    let mut hits = Vec::new();
-    let score = stall_score_add(&caller, &mut hits);
-    stall_engages(score, &hits)
 }
 
 /// Words only scammers say were heard in this call: among the keyword hits, as
@@ -2673,13 +2545,6 @@ struct StallFacts {
     sales_hits: bool,
 }
 
-/// Whether the call is still watched for sales / scam (keywords, the second
-/// look, blind looks). A trusted caller (saved contact, whitelisted or marked
-/// safe: [`crate::stall_review::CallerContext::trusted`]) never is.
-fn sales_look_open(has_stall: bool, stall_on: bool, stall_detected: bool, own_matter: bool, in_ivr: bool, trusted: bool) -> bool {
-    has_stall && !stall_on && !stall_detected && !own_matter && !in_ivr && !trusted
-}
-
 impl StallFacts {
     /// Something besides the look says sales / scam: the keywords (not on an
     /// everyday call), words only scammers say, or the owner's own mark on the number.
@@ -2719,36 +2584,12 @@ impl StallFacts {
     }
 }
 
-/// The call is an everyday one that keywords alone must not make sales / scam
-/// ([`crate::scenario::ordinary`]): `known`, what a look named; `caller`, all of
-/// the caller's side so far. Never after words only scammers say (`hard_hit`) or
-/// on a number the owner marked sales / scam.
-fn ordinary_call(
-    known: Option<crate::scenario::Scenario>,
-    caller: &str,
-    hard_hit: bool,
-    owner_flagged: bool,
-) -> Option<crate::scenario::Scenario> {
-    if hard_hit || owner_flagged || crate::scam_db::has_hard_hit(caller) {
-        return None;
-    }
-    crate::scenario::ordinary(known, caller)
-}
-
 /// The caller's side of the whole call so far (`transcript`: the session's raw transcript).
 fn caller_side(transcript: &Option<Arc<std::sync::Mutex<String>>>) -> String {
     transcript
         .as_ref()
         .and_then(|b| b.lock().ok().map(|g| caller_lines(&merge_dialogue_fragments(&g))))
         .unwrap_or_default()
-}
-
-/// A caller whose call is never looked at for sales / scam (trusted, or on the
-/// owner's own matter): one look a call only for what it is about, once they
-/// have said what they want ([`BLIND_FIRST_TURNS`] turns or [`BLIND_FIRST_UNITS`]),
-/// when nothing named it yet and looks without keywords are on (`setting_on`).
-fn scenario_look_due(asked: bool, named: bool, setting_on: bool, turns: u32, units: usize) -> bool {
-    setting_on && !asked && !named && (turns >= BLIND_FIRST_TURNS || units >= BLIND_FIRST_UNITS)
 }
 
 #[derive(Debug, Default)]
