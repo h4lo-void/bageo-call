@@ -3291,7 +3291,13 @@ impl Outbound {
 }
 
 fn persona_wrap_up_client_content() -> String {
-    crate::prompts::client_turn(&crate::prompts::current().kick_wrap_up)
+    persona_wrap_up_in(crate::locale::current())
+}
+
+/// [`persona_wrap_up_client_content`] written in `lang`: the call's prompt
+/// language on a call that came in, the setting's on a call the phone dials.
+fn persona_wrap_up_in(lang: crate::locale::Lang) -> String {
+    crate::prompts::client_turn(&crate::prompts::pack(lang).kick_wrap_up)
 }
 
 /// Persona has no fixed clock (the model decides when the call is over),
@@ -3839,11 +3845,35 @@ fn call_system_prompt(
     }
 }
 
+/// The language a mid-call reminder's own words are written in.
+/// A call that came in: the prompt's ([`CallLangPlan::prompt_lang`], else the
+/// setting). A call the phone dials: the setting's, as before — those reminders
+/// are followed by a language note, and rewriting their words in English is untested.
+fn kick_body_lang(outbound: Outbound, prompt_lang: crate::locale::Lang) -> crate::locale::Lang {
+    if outbound == Outbound::Incoming {
+        prompt_lang
+    } else {
+        crate::locale::current()
+    }
+}
+
+/// The language of the note after a mid-call instruction ([`in_spoken_language`]).
+/// A call that came in: the prompt's. A call the phone dials: English, the
+/// language its script is written in.
+fn note_pack_lang(outbound: Outbound, prompt_lang: crate::locale::Lang) -> crate::locale::Lang {
+    if outbound == Outbound::Incoming {
+        prompt_lang
+    } else {
+        crate::locale::Lang::En
+    }
+}
+
 /// The system prompt a Live session gets. A call that came in keeps its own
 /// prompt: it has the note to answer in the caller's language exactly when the
 /// setting `reply_in_caller_language` is on (`prompts::build`), so switching it
 /// off takes the note away. The calls the phone dials (an errand, a call-back)
-/// get the note on every call, as before. Unchanged when the note is there already.
+/// get the note on every call, in English (the language their script is written
+/// in), not the interface's. Unchanged when that note is there already.
 /// An errand whose script speaks a language other than the one it is written in
 /// (`spoken`: Cantonese, when the owner chose it) keeps its script's language
 /// rule only: the note is about the opening language and Chinese dialects and
@@ -3851,9 +3881,9 @@ fn call_system_prompt(
 fn session_prompt(prompt: &str, outbound: Outbound, spoken: Option<&str>) -> String {
     match outbound {
         Outbound::Incoming => prompt.to_string(),
-        Outbound::CallBack => crate::prompts::with_caller_language_note(prompt, crate::locale::current()),
+        Outbound::CallBack => crate::prompts::with_caller_language_note(prompt, crate::locale::Lang::En),
         Outbound::Errand if spoken.is_some() => prompt.to_string(),
-        Outbound::Errand => crate::prompts::with_errand_language_note(prompt, crate::locale::current()),
+        Outbound::Errand => crate::prompts::with_errand_language_note(prompt, crate::locale::Lang::En),
     }
 }
 
@@ -4266,14 +4296,22 @@ fn turn_ends_with_closing(text: &str) -> bool {
 }
 
 fn persona_stall_wrap_up_client_content() -> String {
-    crate::prompts::client_turn(&crate::prompts::current().kick_stall_wrap_up)
+    persona_stall_wrap_up_in(crate::locale::current())
+}
+
+fn persona_stall_wrap_up_in(lang: crate::locale::Lang) -> String {
+    crate::prompts::client_turn(&crate::prompts::pack(lang).kick_stall_wrap_up)
 }
 
 /// Sales / scam stalling: the caller is trying to leave and the model is told
 /// to hold them. `we_said_bye`: the model answered with a farewell of
 /// its own; otherwise it has not answered at all.
 fn persona_stall_keep_client_content(we_said_bye: bool) -> String {
-    let p = crate::prompts::current();
+    persona_stall_keep_in(we_said_bye, crate::locale::current())
+}
+
+fn persona_stall_keep_in(we_said_bye: bool, lang: crate::locale::Lang) -> String {
+    let p = crate::prompts::pack(lang);
     let lead = if we_said_bye {
         &p.kick_stall_keep_lead_bye
     } else {
@@ -4289,9 +4327,10 @@ fn persona_stall_keep_with_retain(
     we_said_bye: bool,
     engine: &mut Option<crate::stall_script::StallEngine>,
     serial: &str,
+    lang: crate::locale::Lang,
 ) -> String {
     let Some(e) = engine.as_mut() else {
-        return persona_stall_keep_client_content(we_said_bye);
+        return persona_stall_keep_in(we_said_bye, lang);
     };
     let cue = e.take_retain();
     info!(
@@ -4301,7 +4340,7 @@ fn persona_stall_keep_with_retain(
         e.typology(),
         cue.turn
     );
-    let p = crate::prompts::current();
+    let p = crate::prompts::pack(lang);
     let lead = if we_said_bye {
         &p.kick_stall_keep_lead_bye
     } else {
@@ -4341,7 +4380,11 @@ fn stall_keep_at_turn_end(farewell_cut: bool, turn_kept: bool, ends_on_closing: 
 }
 
 fn persona_resume_reply_client_content() -> String {
-    crate::prompts::client_turn(&crate::prompts::current().kick_resume)
+    persona_resume_in(crate::locale::current())
+}
+
+fn persona_resume_in(lang: crate::locale::Lang) -> String {
+    crate::prompts::client_turn(&crate::prompts::pack(lang).kick_resume)
 }
 
 /// Sales / scam: a second look ([`crate::stall_review`]) before the AI starts
@@ -5083,7 +5126,11 @@ fn ivr_hangs_up(since: Duration, line_quiet_for: Option<Duration>) -> bool {
 }
 
 fn persona_ivr_client_content() -> String {
-    crate::prompts::client_turn(&crate::prompts::current().kick_ivr)
+    persona_ivr_in(crate::locale::current())
+}
+
+fn persona_ivr_in(lang: crate::locale::Lang) -> String {
+    crate::prompts::client_turn(&crate::prompts::pack(lang).kick_ivr)
 }
 
 /// The first turn on a fresh (rotated) Live socket sometimes finishes with an
@@ -5115,19 +5162,35 @@ fn post_rotate_turn(
 }
 
 fn persona_repeat_line_client_content() -> String {
-    crate::prompts::client_turn(&crate::prompts::current().kick_repeat)
+    persona_repeat_in(crate::locale::current())
+}
+
+fn persona_repeat_in(lang: crate::locale::Lang) -> String {
+    crate::prompts::client_turn(&crate::prompts::pack(lang).kick_repeat)
 }
 
 fn persona_stall_idle_nudge_client_content() -> String {
-    crate::prompts::client_turn(&crate::prompts::current().kick_stall_idle)
+    persona_stall_idle_in(crate::locale::current())
+}
+
+fn persona_stall_idle_in(lang: crate::locale::Lang) -> String {
+    crate::prompts::client_turn(&crate::prompts::pack(lang).kick_stall_idle)
 }
 
 fn persona_idle_nudge_client_content() -> String {
-    crate::prompts::client_turn(&crate::prompts::current().kick_idle)
+    persona_idle_in(crate::locale::current())
+}
+
+fn persona_idle_in(lang: crate::locale::Lang) -> String {
+    crate::prompts::client_turn(&crate::prompts::pack(lang).kick_idle)
 }
 
 fn persona_stay_short_client_content() -> String {
-    crate::prompts::client_turn(&crate::prompts::current().kick_stay_short)
+    persona_stay_short_in(crate::locale::current())
+}
+
+fn persona_stay_short_in(lang: crate::locale::Lang) -> String {
+    crate::prompts::client_turn(&crate::prompts::pack(lang).kick_stay_short)
 }
 
 /// An AI turn that spoke for longer than this (ms) counts as a long one.
@@ -5166,20 +5229,25 @@ impl StayShort {
 }
 
 fn persona_cold_nudge_client_content() -> String {
-    crate::prompts::client_turn(&crate::prompts::current().kick_cold)
+    persona_cold_in(crate::locale::current())
+}
+
+fn persona_cold_in(lang: crate::locale::Lang) -> String {
+    crate::prompts::client_turn(&crate::prompts::pack(lang).kick_cold)
 }
 
 fn in_spoken_language(
     payload: String,
     spoken: Option<crate::lang_lock::Spoken>,
     dialect: Option<crate::prompts::Dialect>,
+    pack_lang: crate::locale::Lang,
 ) -> String {
     match spoken {
         None => payload,
-        Some(crate::lang_lock::Spoken::Lang(call)) => in_call_language(payload, Some(call), dialect),
+        Some(crate::lang_lock::Spoken::Lang(call)) => in_call_language(payload, Some(call), dialect, pack_lang),
         Some(crate::lang_lock::Spoken::Other) => append_language_note(
             payload,
-            &crate::prompts::other_call_language_note(crate::locale::current()),
+            &crate::prompts::other_call_language_note(pack_lang),
         ),
     }
 }
@@ -5218,13 +5286,14 @@ fn in_call_language(
     payload: String,
     call: Option<crate::locale::Lang>,
     dialect: Option<crate::prompts::Dialect>,
+    pack_lang: crate::locale::Lang,
 ) -> String {
     let Some(call) = call else {
         return payload;
     };
     append_language_note(
         payload,
-        &crate::prompts::call_language_note_in(crate::locale::current(), call, dialect),
+        &crate::prompts::call_language_note_in(pack_lang, call, dialect),
     )
 }
 
@@ -5429,20 +5498,21 @@ pub(crate) fn localize_dialogue(dialogue: &str, lang: crate::locale::Lang) -> St
 /// The call so far as alternating Live turns (`對方：` → user, `接聽：` → model),
 /// newest `max_chars` only, led by a note that the call is already in progress.
 fn transcript_history_turns(transcript: &str, max_chars: usize) -> Vec<(&'static str, String)> {
-    history_turns_with_note(transcript, max_chars, false, None, None)
+    history_turns_with_note(transcript, max_chars, false, None, None, crate::locale::current())
 }
 
 /// [`transcript_history_turns`]; `stall`: the call was just judged sales / scam —
 /// the note also says the replies so far ("I'll think about it", "I'll check later") are over.
-/// The note is in the agent's language and tells the model to go on in the
-/// language the caller speaks now (`prompts::Pack::history_note`), named when
-/// the call's language is known (`call`, [`crate::lang_lock`]).
+/// The note is in the call's prompt language (`pack_lang`) and tells the model
+/// to go on in the language the caller speaks now (`prompts::Pack::history_note`),
+/// named when the call's language is known (`call`, [`crate::lang_lock`]).
 fn history_turns_with_note(
     transcript: &str,
     max_chars: usize,
     stall: bool,
     call: Option<crate::locale::Lang>,
     dialect: Option<crate::prompts::Dialect>,
+    pack_lang: crate::locale::Lang,
 ) -> Vec<(&'static str, String)> {
     let transcript = merge_dialogue_fragments(transcript);
     let mut turns: Vec<(&'static str, String)> = Vec::new();
@@ -5520,10 +5590,10 @@ fn history_turns_with_note(
         }
         kept = joined;
     }
-    let p = crate::prompts::current();
+    let p = crate::prompts::pack(pack_lang);
     let note = if stall { &p.history_note_stall } else { &p.history_note };
     let note = match call {
-        Some(l) => format!("{note}{}", crate::prompts::call_language_note_in(crate::locale::current(), l, dialect).trim_start()),
+        Some(l) => format!("{note}{}", crate::prompts::call_language_note_in(pack_lang, l, dialect).trim_start()),
         None => note.clone(),
     };
     // Kept apart from the caller's first line by a space (Latin notes run into it otherwise).
@@ -7319,6 +7389,7 @@ pub async fn run_session(
     let outbound = Outbound::of(callback, errand.is_some());
     let errand_as_owner = errand.as_ref().is_some_and(|e| e.as_owner());
     let errand_spoken = errand.as_ref().and_then(|h| h.spoken());
+    let errand_lang = errand.as_ref().map(|h| h.script_lang()).unwrap_or_else(crate::locale::current);
     // The owner chose Cantonese: an errand's script says so itself; a call that
     // came in and a call-back get the note ([`with_cantonese_note`]).
     let cantonese = lang_plan.cantonese || errand_spoken.is_some();
@@ -7326,12 +7397,16 @@ pub async fn run_session(
     // Every mid-call note names the call's language, with its spoken variety's
     // way into it; an errand's notes stay as they are.
     let call_dialect = lang_plan.dialect.filter(|_| errand.is_none());
-    let in_spoken_language =
-        move |payload: String, spoken: Option<crate::lang_lock::Spoken>| in_spoken_language(payload, spoken, call_dialect);
     // The language the call's prompts are written in, and — a persona call that
     // came in — what they are scoped to: the SIM's region, decided before pickup
-    // (a table lookup; the ring prewarm has it too).
+    // (a table lookup; the ring prewarm has it too). Mid-call reminders on a
+    // call that came in are written in it; a call the phone dials keeps the
+    // setting's words and an English note, the language of its script.
     let prompt_lang = lang_plan.prompt_lang.unwrap_or_else(crate::locale::current);
+    let kick_lang = kick_body_lang(outbound, prompt_lang);
+    let note_lang = note_pack_lang(outbound, prompt_lang);
+    let in_spoken_language =
+        move |payload: String, spoken: Option<crate::lang_lock::Spoken>| in_spoken_language(payload, spoken, call_dialect, note_lang);
     // The talk style and the local ways: built-in prompt only (Active::talk_style).
     let active = crate::locale::active();
     let scope = (persona && outbound == Outbound::Incoming).then(|| crate::prompts::Scope {
@@ -8680,7 +8755,7 @@ pub async fn run_session(
                 play_head.set_generating(false);
                 match send_text_before_deadline(
                     &mut sink,
-                    persona_ivr_client_content(),
+                    persona_ivr_in(kick_lang),
                     now + KICK_SEND_TIMEOUT,
                     "gemini persona ivr send",
                 )
@@ -8740,7 +8815,7 @@ pub async fn run_session(
                 let history = transcript_out
                     .as_ref()
                     .and_then(|b| b.lock().ok().map(|g| g.clone()))
-                    .map(|t| history_turns_with_note(&t, LIVE_HISTORY_MAX_CHARS, stall_on, call_language.lang(), lang_plan.dialect.filter(|_| errand.is_none())))
+                    .map(|t| history_turns_with_note(&t, LIVE_HISTORY_MAX_CHARS, stall_on, call_language.lang(), lang_plan.dialect.filter(|_| errand.is_none()), prompt_lang))
                     .unwrap_or_default();
                 // Appointments: the new session gets the current time.
                 let fresh_setup;
@@ -8858,7 +8933,7 @@ pub async fn run_session(
                             stall_turn_kept = true;
                             match send_text_before_deadline(
                                 &mut sink,
-                                in_spoken_language(persona_stall_keep_with_retain(true, &mut stall_engine, serial), Some(call_language.spoken())),
+                                in_spoken_language(persona_stall_keep_with_retain(true, &mut stall_engine, serial, kick_lang), Some(call_language.spoken())),
                                 tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                                 "gemini rotate stall keep send",
                             )
@@ -8873,7 +8948,7 @@ pub async fn run_session(
                             // Forced switch while a reply was owed: ask for it on the new socket.
                             let _ = send_text_before_deadline(
                                 &mut sink,
-                                in_spoken_language(persona_resume_reply_client_content(), errand.is_none().then(|| call_language.spoken())),
+                                in_spoken_language(persona_resume_in(kick_lang), errand.is_none().then(|| call_language.spoken())),
                                 tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                                 "gemini rotate reply kick send",
                             )
@@ -9492,11 +9567,11 @@ pub async fn run_session(
                 wrap_up_sent = true;
                 repeat_guard.clear();
                 let nudge = if stall_on {
-                    in_spoken_language(persona_stall_wrap_up_client_content(), Some(call_language.spoken()))
+                    in_spoken_language(persona_stall_wrap_up_in(kick_lang), Some(call_language.spoken()))
                 } else if errand.is_some() {
                     crate::errands::wrap_up_client_content()
                 } else {
-                    in_spoken_language(persona_wrap_up_client_content(), Some(call_language.spoken()))
+                    in_spoken_language(persona_wrap_up_in(kick_lang), Some(call_language.spoken()))
                 };
                 model_turn_pending = true;
                 reply_clock.disarm();
@@ -9536,7 +9611,7 @@ pub async fn run_session(
                     stall_tx.clear();
                     match send_text_before_deadline(
                         &mut sink,
-                        in_spoken_language(persona_stall_keep_with_retain(false, &mut stall_engine, serial), Some(call_language.spoken())),
+                        in_spoken_language(persona_stall_keep_with_retain(false, &mut stall_engine, serial, kick_lang), Some(call_language.spoken())),
                         tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                         "gemini persona stall keep send",
                     )
@@ -9662,7 +9737,7 @@ pub async fn run_session(
             repeat_guard.clear();
             match send_text_before_deadline(
                 &mut sink,
-                in_spoken_language(persona_cold_nudge_client_content(), Some(call_language.spoken())),
+                in_spoken_language(persona_cold_in(kick_lang), Some(call_language.spoken())),
                 tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                 "gemini persona cold-gap nudge send",
             )
@@ -9699,9 +9774,9 @@ pub async fn run_session(
             let nudge = if stall_quiet {
                 stall_nudge_chunks = Some(audio_chunks_out);
                 stall_nudge_at = Some(tokio::time::Instant::now());
-                in_spoken_language(persona_stall_idle_nudge_client_content(), errand.is_none().then(|| call_language.spoken()))
+                in_spoken_language(persona_stall_idle_in(kick_lang), errand.is_none().then(|| call_language.spoken()))
             } else {
-                in_spoken_language(persona_idle_nudge_client_content(), errand.is_none().then(|| call_language.spoken()))
+                in_spoken_language(persona_idle_in(kick_lang), errand.is_none().then(|| call_language.spoken()))
             };
             match send_text_before_deadline(
                 &mut sink,
@@ -10138,7 +10213,7 @@ pub async fn run_session(
                                             still_asking_at_eou = local_eou_sent;
                                             if let Err(e) = send_text_before_deadline(
                                                 &mut sink,
-                                                crate::errands::still_asking_context(errand_as_owner),
+                                                crate::errands::still_asking_context(errand_as_owner, errand_lang),
                                                 tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                 "gemini errand still-asking note send",
                                             )
@@ -10462,7 +10537,7 @@ pub async fn run_session(
                                                     reply_clock.disarm();
                                                     if let Err(e) = send_text_before_deadline(
                                                         &mut sink,
-                                                        in_spoken_language(persona_stall_keep_with_retain(true, &mut stall_engine, serial), Some(call_language.spoken())),
+                                                        in_spoken_language(persona_stall_keep_with_retain(true, &mut stall_engine, serial, kick_lang), Some(call_language.spoken())),
                                                         tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                                                         "gemini persona stall keep send",
                                                     )
@@ -11292,7 +11367,7 @@ pub async fn run_session(
                                         still_asking_at_eou = local_eou_sent;
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            crate::errands::still_asking_context(errand_as_owner),
+                                            crate::errands::still_asking_context(errand_as_owner, errand_lang),
                                             tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                             "gemini errand still-asking reminder send",
                                         )
@@ -11322,7 +11397,7 @@ pub async fn run_session(
                                         repeat_guard.clear();
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            in_spoken_language(persona_stay_short_client_content(), Some(call_language.spoken())),
+                                            in_spoken_language(persona_stay_short_in(kick_lang), Some(call_language.spoken())),
                                             tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                                             "gemini stay-short nudge send",
                                         )
@@ -11345,7 +11420,7 @@ pub async fn run_session(
                                         // answer — ask for the reply again, as after a switch.
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            in_spoken_language(persona_resume_reply_client_content(), errand.is_none().then(|| call_language.spoken())),
+                                            in_spoken_language(persona_resume_in(kick_lang), errand.is_none().then(|| call_language.spoken())),
                                             tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                                             "gemini dropped-turn reply kick send",
                                         )
@@ -11486,7 +11561,7 @@ pub async fn run_session(
                                                     turn_out_text.chars().take(60).collect();
                                                 match send_text_before_deadline(
                                                     &mut sink,
-                                                    in_spoken_language(persona_repeat_line_client_content(), errand.is_none().then(|| call_language.spoken())),
+                                                    in_spoken_language(persona_repeat_in(kick_lang), errand.is_none().then(|| call_language.spoken())),
                                                     tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                                                     "gemini post-rotate re-kick send",
                                                 )
@@ -11594,7 +11669,7 @@ pub async fn run_session(
                                         stall_tx.clear();
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            in_spoken_language(persona_stall_keep_with_retain(true, &mut stall_engine, serial), Some(call_language.spoken())),
+                                            in_spoken_language(persona_stall_keep_with_retain(true, &mut stall_engine, serial, kick_lang), Some(call_language.spoken())),
                                             tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                                             "gemini persona stall keep send",
                                         )
@@ -11844,7 +11919,7 @@ pub async fn run_session(
                                         ask_not_sent_notes += 1;
                                         match send_text_before_deadline(
                                             &mut sink,
-                                            crate::errands::ask_not_sent_context(),
+                                            crate::errands::ask_not_sent_context(errand_lang),
                                             tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                                             "gemini errand ask-not-sent note send",
                                         )
@@ -12225,7 +12300,7 @@ pub async fn run_session(
                         repeat_guard.clear();
                         match send_text_before_deadline(
                             &mut sink,
-                            crate::errands::owner_says_client_content(&text),
+                            crate::errands::owner_says_client_content(&text, errand_lang),
                             now + KICK_SEND_TIMEOUT,
                             "gemini errand owner note send",
                         )
@@ -15346,17 +15421,24 @@ mod tests {
         let s = crate::prompts::with_caller_language_note(&p, crate::locale::Lang::ZhTw);
         assert!(s.contains("【對方講別的語言】") && s.contains("問你能不能講某種語言"), "{s}");
         assert_eq!(session_prompt(&s, Outbound::Incoming, None), s, "once");
-        // The calls the phone dials still get it on every call.
-        assert_eq!(session_prompt(&p, Outbound::Errand, None), s);
-        assert_eq!(session_prompt(&s, Outbound::CallBack, None), s, "once");
+        // The calls the phone dials still get the note on every call, in English
+        // (the language their script is written in), not the interface's Chinese.
+        let dialed = crate::prompts::with_errand_language_note(&p, crate::locale::Lang::En);
+        assert_eq!(session_prompt(&p, Outbound::Errand, None), dialed);
+        assert!(dialed.contains("[Caller speaks another language]") && !dialed.contains("【對方講別的語言】"), "{dialed}");
+        let back = crate::prompts::with_caller_language_note(&s, crate::locale::Lang::En);
+        assert_eq!(session_prompt(&s, Outbound::CallBack, None), back);
+        assert!(back.contains("[Caller speaks another language]"), "{back}");
         let base = default_persona_prompt();
         assert!(!base.contains("不要講英文") && base.contains("就直接改用他的語言"));
         assert!(base.contains(&*PERSONA_LANGUAGE_LINE.get()));
         assert!(legacy_persona_prompt().contains(&*PERSONA_LANGUAGE_LINE_LEGACY.get()));
-        // A custom prompt keeps its words; the note goes before the fixed guard.
+        // A custom prompt keeps its words. The note is the script's English, so it
+        // does not sit inside a Chinese guard (that guard is not the English one).
         let c = session_prompt(&persona_system_prompt("你是我，只講中文。", false, "", StallPrompt::Off), Outbound::Errand, None);
-        assert!(c.starts_with("你是我，只講中文。") && c.contains("【對方講別的語言】"));
-        assert!(c.ends_with(&persona_guard(StallPrompt::Off)));
+        assert!(c.starts_with("你是我，只講中文。") && c.contains("[Caller speaks another language]"));
+        assert!(!c.contains("【對方講別的語言】"));
+        assert!(c.contains(&persona_guard(StallPrompt::Off)));
         // Asked for personal details or a code: none given, none made up.
         assert!(c.contains("身分證字號") && c.contains("驗證碼") && c.contains("不要給、也不要編"));
         assert!(!c.contains("我這邊先幫他接"));
@@ -15385,7 +15467,7 @@ mod tests {
             assert_eq!(session_prompt(script, Outbound::Errand, Some(spoken)), script);
         }
         let other = session_prompt(script, Outbound::Errand, None);
-        assert_eq!(other, crate::prompts::with_errand_language_note(script, crate::locale::current()));
+        assert_eq!(other, crate::prompts::with_errand_language_note(script, crate::locale::Lang::En));
         assert!(other.len() > script.len(), "{other}");
         // A call-back and a call that came in are as before.
         assert_eq!(session_prompt(script, Outbound::CallBack, Some("Cantonese (Hong Kong)")), session_prompt(script, Outbound::CallBack, None));
@@ -16173,7 +16255,7 @@ mod tests {
         assert!(first.contains(&*PERSONA_END_DEFAULT.get()) && !first.contains(&*PERSONA_STALL_HEAD.get()));
         // The rotated stall session's history says so too.
         let tx = "接聽：喂？\n對方：下週三之前能簽這份附件嗎？\n接聽：下週三我會把附件簽好。";
-        let history = history_turns_with_note(tx, 2_500, true, None, None);
+        let history = history_turns_with_note(tx, 2_500, true, None, None, crate::locale::current());
         assert!(history[0].1.contains("陪他繞"));
         assert!(history[0].1.contains("不得認債或答應付款、金額、日期、簽名或寄送方式"));
         assert_eq!(history.last().unwrap().1, "下週三我會把附件簽好。");
@@ -16194,16 +16276,131 @@ mod tests {
         ];
         for w in warnings {
             let tx = format!("接聽：Hello?\n對方：{w}\n接聽：Hello?\n對方：Hi, I am calling about your parcel");
-            let turns = history_turns_with_note(&tx, 2_500, false, None, None);
+            let turns = history_turns_with_note(&tx, 2_500, false, None, None, crate::locale::current());
             // The note, the AI's two lines, the caller's own sentence: no turn for the warning.
             assert_eq!(turns.len(), 3, "{w}: {turns:?}");
             assert!(turns.iter().all(|(_, t)| !t.contains(w)), "{w}: {turns:?}");
             assert!(turns.last().unwrap().1.contains("calling about your parcel"), "{w}: {turns:?}");
             // Even when the caller speaks right after the warning with no AI line between them.
             let back_to_back = format!("對方：{w}\n對方：Hi, I am calling about your parcel");
-            let turns = history_turns_with_note(&back_to_back, 2_500, false, None, None);
+            let turns = history_turns_with_note(&back_to_back, 2_500, false, None, None, crate::locale::current());
             assert_eq!(turns.len(), 1, "{w}: {turns:?}");
             assert!(!turns[0].1.contains(w) && turns[0].1.contains("calling about your parcel"), "{w}: {turns:?}");
+        }
+    }
+
+    /// A call that came in with a SIM language of its own writes every mid-call
+    /// reminder, its language note and the rotation history in that language,
+    /// not the interface's. A call the phone dials keeps the setting's reminder
+    /// words and an English note (the language of its script).
+    #[test]
+    fn notes_follow_prompt_lang() {
+        use crate::locale::Lang;
+        let text_of = |payload: &str| -> String {
+            let v: Value = serde_json::from_str(payload).unwrap();
+            v.pointer("/clientContent/turns/0/parts/0/text").and_then(|t| t.as_str()).unwrap_or("").to_string()
+        };
+        let bodies = |lang: Lang| -> Vec<String> {
+            vec![
+                persona_wrap_up_in(lang),
+                persona_stall_wrap_up_in(lang),
+                persona_stall_keep_in(true, lang),
+                persona_stall_keep_in(false, lang),
+                persona_resume_in(lang),
+                persona_ivr_in(lang),
+                persona_repeat_in(lang),
+                persona_stall_idle_in(lang),
+                persona_idle_in(lang),
+                persona_stay_short_in(lang),
+                persona_cold_in(lang),
+            ]
+        };
+        // SIM language × interface language. The interface is what these used to follow.
+        let pairs = [
+            (Lang::Ja, Lang::ZhTw),
+            (Lang::Ko, Lang::En),
+            (Lang::Fr, Lang::ZhCn),
+            (Lang::De, Lang::Ja),
+            (Lang::Es, Lang::Ko),
+            (Lang::Pt, Lang::Fr),
+        ];
+        for (sim, ui) in pairs {
+            assert_eq!(kick_body_lang(Outbound::Incoming, sim), sim, "{sim:?}");
+            assert_eq!(note_pack_lang(Outbound::Incoming, sim), sim, "{sim:?}");
+            assert_eq!(note_pack_lang(Outbound::Errand, sim), Lang::En);
+            assert_eq!(note_pack_lang(Outbound::CallBack, sim), Lang::En);
+            let want = bodies(sim);
+            let ui_bodies = bodies(ui);
+            assert_ne!(want, ui_bodies, "{sim:?} reminders still match the {ui:?} interface pack");
+            // Some packs share a text (Korean keeps the English voice-menu line), so a
+            // reminder is checked against Traditional Chinese, the interface in tests:
+            // one that ignores its language reads that pack, and no SIM language here does.
+            let zh_bodies = bodies(Lang::ZhTw);
+            for (i, (w, z)) in want.iter().zip(&zh_bodies).enumerate() {
+                assert_ne!(w, z, "{sim:?} reminder {i} reads the Traditional Chinese pack");
+            }
+            let noted = text_of(&in_call_language(want[0].clone(), Some(sim), None, sim));
+            let note = crate::prompts::call_language_note_in(sim, sim, None);
+            assert!(noted.contains(note.trim()), "{sim:?} note is not the prompt pack's: {noted}");
+            let ui_note = crate::prompts::call_language_note_in(ui, sim, None);
+            if note.trim() != ui_note.trim() {
+                assert!(!noted.contains(ui_note.trim()), "{sim:?} note still uses the {ui:?} pack");
+            }
+            let tx = "對方：Hello, I need to know if you are at home right now.";
+            let hist = history_turns_with_note(tx, 2_500, false, Some(sim), None, sim);
+            let hist_note = crate::prompts::pack(sim).history_note.clone();
+            assert!(hist[0].1.contains(hist_note.trim()), "{sim:?} history: {}", hist[0].1);
+            let ui_hist = crate::prompts::pack(ui).history_note.clone();
+            if hist_note.trim() != ui_hist.trim() {
+                assert!(hist.iter().all(|(_, t)| !t.contains(ui_hist.trim())), "{sim:?} history still uses {ui:?}: {hist:?}");
+            }
+        }
+        // Outbound reminders keep the setting's words. The note after them is English.
+        let ui = crate::locale::current();
+        assert_eq!(kick_body_lang(Outbound::Errand, Lang::Ja), ui);
+        assert_eq!(kick_body_lang(Outbound::CallBack, Lang::Ko), ui);
+        let outbound_note = text_of(&in_spoken_language(
+            persona_idle_in(ui),
+            Some(crate::lang_lock::Spoken::Lang(Lang::Ja)),
+            None,
+            note_pack_lang(Outbound::Errand, Lang::Ja),
+        ));
+        let en_note = crate::prompts::call_language_note_in(Lang::En, Lang::Ja, None);
+        assert!(outbound_note.contains(en_note.trim()), "{outbound_note}");
+        let script = "You are making a phone call for Alex. Speak Japanese.";
+        let errand = session_prompt(script, Outbound::Errand, None);
+        assert!(errand.contains("[Caller speaks another language]"), "{errand}");
+        assert!(!errand.contains("【對方講別的語言】"), "{errand}");
+        assert_eq!(session_prompt(script, Outbound::CallBack, None), crate::prompts::with_caller_language_note(script, Lang::En));
+        // Extended languages. A pack exists only at Call stage; otherwise the
+        // English stand-in is what pack() already returns, and the reminder follows that.
+        let ext = |code: &str| Lang::Ext(crate::locale::Ext::from_code(code).unwrap());
+        for code in ["ar", "he", "hi", "th"] {
+            let lang = ext(code);
+            let stage = match lang {
+                Lang::Ext(e) => crate::locales_store::current().stage(e),
+                _ => crate::locales_store::Stage::None,
+            };
+            assert_eq!(kick_body_lang(Outbound::Incoming, lang), lang, "{code} stage={stage:?}");
+            let body = persona_wrap_up_in(lang);
+            assert_eq!(body, crate::prompts::client_turn(&crate::prompts::pack(lang).kick_wrap_up), "{code}");
+            if stage < crate::locales_store::Stage::Call {
+                assert_eq!(
+                    crate::prompts::pack(lang).kick_wrap_up,
+                    crate::prompts::pack(Lang::En).kick_wrap_up,
+                    "{code} below Call should use the English stand-in"
+                );
+            }
+        }
+        // Right-to-left: the note is concatenated, not rewritten, and no directional
+        // mark is inserted. Hebrew and Arabic caller text stays in order.
+        let bidi = ['\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'];
+        for said in ["שלום, אני מחכה לחבילה", "مرحبا، أين الطرد؟", "สวัสดีค่ะ ฝากพัสดุไว้ที่นิติ"] {
+            let tx = format!("對方：{said}");
+            let hist = history_turns_with_note(&tx, 2_500, false, Some(Lang::En), None, Lang::ZhTw);
+            let joined = hist.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>().join("\n");
+            assert!(joined.contains(said), "caller text split or reordered: {joined}");
+            assert!(joined.chars().all(|c| !bidi.contains(&c)), "a directional mark was inserted: {joined}");
         }
     }
 
@@ -16231,46 +16428,49 @@ mod tests {
             crate::stall_script::client_note("一個方向"),
         ];
         for k in &kicks {
-            let t = text_of(&in_call_language(k.clone(), call.lang(), None));
+            let ui = crate::locale::current();
+            let t = text_of(&in_call_language(k.clone(), call.lang(), None, ui));
             assert!(t.ends_with("（這通電話對方講中文，這句也用中文說，不要換成別的語言。）"), "{t}");
             assert!(!t.contains("日文"), "{t}");
             // Once only.
-            let twice = in_call_language(in_call_language(k.clone(), call.lang(), None), call.lang(), None);
+            let twice = in_call_language(in_call_language(k.clone(), call.lang(), None, ui), call.lang(), None, ui);
             assert_eq!(text_of(&twice).matches("這通電話對方講").count(), 1);
             // A language without a setting: in_call_language keeps it unchanged (for
             // callers expecting None), while in_spoken_language adds the generic note.
-            assert_eq!(in_call_language(k.clone(), None, None), *k);
-            let other_t = text_of(&in_spoken_language(k.clone(), Some(crate::lang_lock::Spoken::Other), None));
+            assert_eq!(in_call_language(k.clone(), None, None, ui), *k);
+            let other_t = text_of(&in_spoken_language(k.clone(), Some(crate::lang_lock::Spoken::Other), None, ui));
             assert!(other_t.contains("對方正在講的語言"), "{other_t}");
-            assert_eq!(in_spoken_language(k.clone(), None, None), *k);
+            assert_eq!(in_spoken_language(k.clone(), None, None, ui), *k);
         }
         // The caller really switched to English (two whole turns): English from then on.
         call.caller_turn("Sorry, can you speak English? I don't understand.");
         call.caller_turn("I need to know if you are at home right now.");
-        let t = text_of(&in_call_language(persona_idle_nudge_client_content(), call.lang(), None));
+        let t = text_of(&in_call_language(persona_idle_nudge_client_content(), call.lang(), None, crate::locale::current()));
         assert!(t.ends_with("（這通電話對方講英文，這句也用英文說，不要換成別的語言。）"), "{t}");
         // A note that asks for no reply stays one.
-        let note: Value = serde_json::from_str(&in_call_language(crate::stall_script::client_note("x"), call.lang(), None)).unwrap();
+        let ui = crate::locale::current();
+        let note: Value = serde_json::from_str(&in_call_language(crate::stall_script::client_note("x"), call.lang(), None, ui)).unwrap();
         assert_eq!(note["clientContent"]["turnComplete"], json!(false));
-        // The rotated session's history names it too.
+        // The rotated session's history names it too. No SIM language here: the
+        // note stays in the interface language (the SIM cell is notes_follow_prompt_lang).
         let tx = "接聽：喂？\n對方：Hello, I need to know if you are at home right now.";
-        assert!(history_turns_with_note(tx, 2_500, false, call.lang(), None)[0].1.contains("這通電話對方講英文"));
+        assert!(history_turns_with_note(tx, 2_500, false, call.lang(), None, ui)[0].1.contains("這通電話對方講英文"));
         // Indonesia and German-speaking Switzerland: the note leaves the way into
         // Javanese or Swiss German open; another language's call gets nothing more.
         use crate::prompts::Dialect;
         let id = Lang::Ext(crate::locale::Ext::from_code("id").unwrap());
         let nudge = persona_idle_nudge_client_content();
-        let jv = text_of(&in_call_language(nudge.clone(), Some(id), Some(Dialect::Javanese)));
+        let jv = text_of(&in_call_language(nudge.clone(), Some(id), Some(Dialect::Javanese), ui));
         assert!(jv.contains("這通電話對方講") && jv.ends_with("就改用爪哇語回。）"), "{jv}");
-        let twice = in_call_language(in_call_language(nudge.clone(), Some(id), Some(Dialect::Javanese)), Some(id), Some(Dialect::Javanese));
+        let twice = in_call_language(in_call_language(nudge.clone(), Some(id), Some(Dialect::Javanese), ui), Some(id), Some(Dialect::Javanese), ui);
         assert_eq!(text_of(&twice).matches("唯一例外").count(), 1);
-        let ch = text_of(&in_call_language(nudge.clone(), Some(Lang::De), Some(Dialect::SwissGerman)));
+        let ch = text_of(&in_call_language(nudge.clone(), Some(Lang::De), Some(Dialect::SwissGerman), ui));
         assert!(ch.contains("德") && ch.contains("瑞士德語"), "{ch}");
-        assert_eq!(in_call_language(nudge.clone(), Some(Lang::De), Some(Dialect::Javanese)), in_call_language(nudge.clone(), Some(Lang::De), None));
-        assert_eq!(in_call_language(nudge.clone(), Some(id), Some(Dialect::Egyptian)), in_call_language(nudge.clone(), Some(id), None));
+        assert_eq!(in_call_language(nudge.clone(), Some(Lang::De), Some(Dialect::Javanese), ui), in_call_language(nudge.clone(), Some(Lang::De), None, ui));
+        assert_eq!(in_call_language(nudge.clone(), Some(id), Some(Dialect::Egyptian), ui), in_call_language(nudge.clone(), Some(id), None, ui));
         let tx = "接聽：Halo?\n對方：Kula badhe ngaturaken paket kangge Pak Wang, menapa wonten griya?";
-        assert!(history_turns_with_note(tx, 2_500, false, Some(id), Some(Dialect::Javanese))[0].1.contains("爪哇語"));
-        assert!(text_of(&in_spoken_language(nudge.clone(), Some(crate::lang_lock::Spoken::Lang(id)), Some(Dialect::Javanese))).contains("爪哇語"));
+        assert!(history_turns_with_note(tx, 2_500, false, Some(id), Some(Dialect::Javanese), ui)[0].1.contains("爪哇語"));
+        assert!(text_of(&in_spoken_language(nudge.clone(), Some(crate::lang_lock::Spoken::Lang(id)), Some(Dialect::Javanese), ui)).contains("爪哇語"));
         // The drift reminder names the call's language and asks for no reply.
         let drift = crate::prompts::language_drift_note(Lang::ZhTw, Lang::ZhTw);
         assert!(drift.contains("對方講的是中文") && drift.contains("一直用中文回"), "{drift}");
