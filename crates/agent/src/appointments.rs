@@ -1326,8 +1326,8 @@ pub struct ApptSession {
     sms_on: bool,
     /// Setting `appointment_reply`.
     reply_setting: String,
-    /// The owner's country ([`home_region`]): how the caller ID reads until the
-    /// SIM that took the call is known.
+    /// The owner's country ([`crate::phone_region::home_region`]): how the
+    /// caller ID reads until the SIM that took the call is known.
     home: Option<String>,
     caller_id: String,
     /// This call's mark on the events it writes ([`Appointment::tag`]).
@@ -1350,7 +1350,7 @@ impl ApptSession {
     }
 
     fn new(rt: &RuntimeSettings, caller_id: &str, mode: Mode) -> Self {
-        let home = home_region(rt);
+        let home = Some(crate::phone_region::home_region(rt));
         let reply = default_reply(&rt.appointment_reply, reply_options(rt, caller_id, home.as_deref()));
         Self {
             mode,
@@ -1946,17 +1946,6 @@ pub fn sms_number(caller_id: &str) -> Option<String> {
     sms_number_on(caller_id, None)
 }
 
-/// The owner's country (ISO 3166 alpha-2) from the country calling code setting
-/// (`country_code`; else the country of a connected phone's SIM or of the
-/// language, [`RuntimeSettings::effective_country_code`]): how a caller ID
-/// without a country code reads when no SIM country is known, as everywhere
-/// else in the agent.
-fn home_region(rt: &RuntimeSettings) -> Option<String> {
-    crate::phone_region::country_of_code(&rt.effective_country_code())
-        .map(str::to_string)
-        .or_else(|| Some(rt.default_region().to_string()))
-}
-
 /// How a caller ID without a country code reads for this appointment: the SIM
 /// that took the call, else the SIM that phone (`serial`) reported last, else
 /// the owner's country.
@@ -1964,7 +1953,7 @@ fn caller_region(rt: &RuntimeSettings, appt: &Appointment, serial: &str) -> Opti
     appt.sim_country
         .clone()
         .or_else(|| crate::phone_region::last_sim(serial))
-        .or_else(|| home_region(rt))
+        .or_else(|| Some(crate::phone_region::home_region(rt)))
 }
 
 // Countries whose mobile numbers can be told from their landlines: national

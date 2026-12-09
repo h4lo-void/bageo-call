@@ -223,6 +223,16 @@ pub fn country_of_code(code: &str) -> Option<&'static str> {
         .map(|&(iso, _)| iso)
 }
 
+/// The owner's country (ISO 3166 alpha-2) from the country calling code
+/// setting; else the country of a connected phone's SIM, else the language's
+/// own (never Taiwan unless that is the language,
+/// [`crate::settings_store::RuntimeSettings::effective_country_code`]).
+pub fn home_region(rt: &crate::settings_store::RuntimeSettings) -> String {
+    country_of_code(&rt.effective_country_code())
+        .unwrap_or_else(|| rt.default_region())
+        .to_string()
+}
+
 /// The calling code that starts `digits` (calling codes are prefix-free, so
 /// there is at most one) and the digits after it.
 fn split_code(digits: &str) -> Option<(&'static str, &str)> {
