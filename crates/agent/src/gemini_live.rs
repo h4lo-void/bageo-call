@@ -1954,7 +1954,8 @@ pub fn call_lang_plan(
 /// region, and second languages with theirs. A number from abroad whose country
 /// is the region of one of the SIM's languages opens in that language, before
 /// its country's; the main language's region sets the call's local ways. The
-/// main and second languages, with the number's country's, are the call's base
+/// main and second languages, the number's country's, and the languages people
+/// of the SIM's country or the number's country speak, are the call's base
 /// languages ([`CallLangPlan::base_langs`]).
 pub fn call_lang_plan_for(
     caller_id: &str,
@@ -1997,6 +1998,34 @@ pub fn cantonese_chosen(sim_set: Option<&crate::settings_store::SimLang>, lang: 
         None => choice.home && lang == crate::locale::Lang::ZhTw,
     };
     by_region && !crate::region_voices::speaks_other_language(&choice.voice)
+}
+
+/// Languages people of `country` speak that Gemini Live supports and that the
+/// translations carry to the call stage ([`crate::country_profile::speaks`],
+/// [`crate::locales_store::stage`]). Chinese is checked in both variants (`cmn`
+/// parses as Traditional only). A language with no setting yet is left out.
+fn spoken_in(country: &str) -> Vec<crate::locale::Lang> {
+    use crate::locale::Lang;
+    let Some(region) = crate::country_profile::Region::of_country(country) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut add = |l: Lang| {
+        if out.contains(&l) {
+            return;
+        }
+        if crate::country_profile::speaks(region, l) && crate::locales_store::stage(l) >= crate::locales_store::Stage::Call {
+            out.push(l);
+        }
+    };
+    for code in bageo_packs::data::OFFICIAL_LANGS {
+        if let Some(l) = Lang::parse_any(code) {
+            add(l);
+        }
+    }
+    add(Lang::ZhTw);
+    add(Lang::ZhCn);
+    out
 }
 
 /// [`call_lang_plan_for`], and Cantonese when the owner chose it
@@ -2066,10 +2095,19 @@ pub fn call_lang_plan_chosen(
     };
     // The languages the call moves between on one clear sentence of the
     // caller's, besides its opening's and its prompt's: the SIM's main language
-    // (the owner's, else its country's) and second languages and the number's
-    // country's.
+    // (the owner's, else its country's) and second languages, the number's
+    // country's, and the languages people of either country speak when Gemini
+    // Live supports them and the translations reach the call stage (Malay on a
+    // Malaysian number, Hindi on an Indian SIM). The opening itself is unchanged.
     let mut base_langs: Vec<Lang> = sim_main.into_iter().chain(sim_more.iter().map(|(l, _)| *l)).collect();
     base_langs.extend(number.as_ref().and_then(|n| country_lang(n.country)));
+    for country in sim.iter().copied().chain(number.as_ref().map(|n| n.country)) {
+        for l in spoken_in(country) {
+            if !base_langs.contains(&l) {
+                base_langs.push(l);
+            }
+        }
+    }
     // A country whose language the AI has no setting for (Italy, Thailand…): its
     // way of answering, not the setting's language. A number from another country
     // than the SIM's counts first, as for an opening language; a local or hidden
@@ -20561,7 +20599,11 @@ mod call_language_tests {
         let on = crate::prompts::with_caller_language_note("x", Lang::ZhTw);
         let mut c = call_language_for(&plan, plan.opening, Lang::ZhTw, true, Outbound::Incoming, &on);
         assert!(c.follows_others());
-        assert_eq!(c.base(), &[Spoken::Lang(Lang::En), Spoken::Lang(Lang::ZhTw)]);
+        assert!(
+            c.base().contains(&Spoken::Lang(Lang::En)) && c.base().contains(&Spoken::Lang(Lang::ZhTw)),
+            "{:?}",
+            c.base()
+        );
         for said in ["Sí.", "Oi.", "Hallo", "das Frühstück", "Ja."] {
             assert_eq!(c.caller_turn(said), None, "{said}");
         }
@@ -20710,13 +20752,13 @@ mod call_language_tests {
             assert_eq!(c.caller_turn(line), Some(Spoken::Lang(sim_lang)), "{sim}: {line}");
         }
         // A language that is none of them (German on a Japanese SIM, an English
-        // owner, a Spanish number) still needs two clear sentences.
+        // owner, a Spanish number): the first turn with content moves the call.
         let plan = call_lang_plan("+34912345678", Some("jp"), Lang::En, "886", &none);
         let mut c = call_language_for(&plan, plan.opening, Lang::En, true, Outbound::Incoming, &follow_note());
         assert_eq!(c.lang(), Some(Lang::Es));
         let de = "Guten Tag, ich habe ein Paket für Sie, sind Sie heute zu Hause?";
-        assert_eq!(c.caller_turn(de), None);
         assert_eq!(c.caller_turn(de), Some(Spoken::Lang(Lang::De)));
+        assert_eq!(c.caller_turn(de), None);
     }
 
     /// A local number on an Indian SIM, a Traditional Chinese owner: the call
@@ -20782,6 +20824,62 @@ mod call_language_tests {
             assert_eq!(c.caller_turn(said), None, "{said}");
         }
         assert_eq!(c.lang(), Some(Lang::Fr));
+    }
+
+    /// Languages people of a multilingual country speak are base languages, so one
+    /// clear sentence moves the call. The opening itself is not changed.
+    #[test]
+    fn multilingual_region_base() {
+        crate::locales_store::testing::use_builtin();
+        let ext = |c: &str| Lang::Ext(crate::locale::Ext::from_code(c).unwrap());
+        let none = BTreeMap::new();
+        let speaks = |iso: &str, l: Lang| {
+            crate::country_profile::Region::of_country(iso).is_some_and(|r| crate::country_profile::speaks(r, l))
+                && crate::locales_store::stage(l) >= crate::locales_store::Stage::Call
+        };
+        // A Malaysian number on a Taiwan SIM: the opening stays the local way
+        // (Malaysia has no language of the AI's), and Malay, English and Chinese
+        // the region speaks are base languages. Japanese is not.
+        let plan = call_lang_plan("+60123456789", Some("tw"), Lang::ZhTw, "886", &none);
+        // Opening stays the setting's: Malaysia has no language of the AI's and no local hello.
+        assert_eq!(plan.opening, None, "{plan:?}");
+        assert!(plan.local_hello.is_none(), "{plan:?}");
+        for l in [ext("ms"), Lang::En, Lang::ZhTw, Lang::ZhCn] {
+            if speaks("my", l) {
+                assert!(plan.base_langs.contains(&l), "{l:?} in {:?}", plan.base_langs);
+            }
+        }
+        assert!(!plan.base_langs.contains(&Lang::Ja), "{:?}", plan.base_langs);
+        // An Indian SIM, a Traditional Chinese owner: still opens the English way.
+        // Hindi and English, when the region speaks them, are base languages.
+        let plan = call_lang_plan("+911125550100", Some("in"), Lang::ZhTw, "886", &none);
+        assert_eq!(plan.opening, None);
+        assert_eq!(plan.local_hello.as_ref().map(|h| h.code.as_str()), Some("en"));
+        for l in [ext("hi"), Lang::En] {
+            if speaks("in", l) {
+                assert!(plan.base_langs.contains(&l), "{l:?} in {:?}", plan.base_langs);
+            }
+        }
+        assert!(!plan.base_langs.contains(&Lang::Ja), "{:?}", plan.base_langs);
+        // A Malaysia SIM held in Chinese: English, a language of the region, takes
+        // the call on one sentence even after the caller has spoken Chinese.
+        use crate::settings_store::SimLang;
+        let my = [(
+            "my".to_string(),
+            SimLang { lang: "zh-TW".into(), region: "my".into(), ..Default::default() },
+        )]
+        .into_iter()
+        .collect();
+        let plan = super::call_lang_plan_for("0123456789", Some("my"), Lang::ZhTw, "60", &my);
+        assert!(plan.opening.is_none() || plan.opening == Some(Lang::ZhTw), "{plan:?}");
+        assert!(plan.base_langs.contains(&Lang::En), "{:?}", plan.base_langs);
+        let mut c = call_language_for(&plan, plan.opening, Lang::ZhTw, true, Outbound::Incoming, &follow_note());
+        assert_eq!(c.caller_turn("你好，我是快遞，你的包裹要放哪裡？"), None);
+        assert_eq!(c.caller_turn("I need to know if you are at home right now."), Some(Spoken::Lang(Lang::En)));
+        // A US number on a Taiwan SIM still opens in English.
+        let tw = langs(&[("tw", "zh-TW")]);
+        let plan = call_lang_plan("+12025550143", Some("tw"), Lang::ZhTw, "886", &tw);
+        assert_eq!(plan.opening, Some(Lang::En));
     }
 }
 
