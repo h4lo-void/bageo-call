@@ -615,14 +615,7 @@ pub async fn speak_lines_coded(
             "systemInstruction": { "parts": [{ "text": system }] }
         }
     });
-    if let Some(level) = live_thinking_level(model, thinking_level) {
-        if let Some(gc) = setup
-            .pointer_mut("/setup/generationConfig")
-            .and_then(|x| x.as_object_mut())
-        {
-            gc.insert("thinkingConfig".into(), json!({ "thinkingLevel": level }));
-        }
-    }
+    tools::set_thinking(&mut setup, live_thinking_level(model, thinking_level));
     if let Some(code) = transcribe_in {
         if let Some(s) = setup.pointer_mut("/setup").and_then(|x| x.as_object_mut()) {
             s.insert(
@@ -2435,6 +2428,7 @@ pub fn expects_carrier_intl_prompt(
 pub type IntlPromptCheck = Box<dyn Fn() -> bool + Send + Sync>;
 
 mod model;
+pub(crate) mod tools;
 pub use model::{
     live_family, live_model_effective, live_thinking_level, model_gone, per_call_fallback_kind, per_call_fallback_model, LiveFamily,
     LIVE4_MODEL,
@@ -3695,19 +3689,7 @@ fn stall_session_setup(setup: &Value, prompt: &str, model: &str, thinking_level:
     if let Some(m) = s.pointer_mut("/setup/model") {
         *m = json!(format!("models/{model}"));
     }
-    if let Some(gc) = s
-        .pointer_mut("/setup/generationConfig")
-        .and_then(|x| x.as_object_mut())
-    {
-        match live_thinking_level(model, thinking_level) {
-            Some(level) => {
-                gc.insert("thinkingConfig".into(), json!({ "thinkingLevel": level }));
-            }
-            None => {
-                gc.remove("thinkingConfig");
-            }
-        }
-    }
+    tools::set_thinking(&mut s, live_thinking_level(model, thinking_level));
     s
 }
 
@@ -3720,10 +3702,17 @@ const STALL_PROMPT_SWITCH_FORCE_SECS: u64 = 8;
 /// the blocking ones say so ([`LiveFamily::explicit_blocking`]).
 fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, explicit_blocking: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
-        if on {
-            s.insert("tools".into(), crate::appointments::tool_declarations(non_blocking, explicit_blocking));
-        } else {
-            s.remove("tools");
+        match tools::declare(
+            tools::ToolSet { appointments: on, end_call: false, errand_as_owner: None },
+            non_blocking,
+            explicit_blocking,
+        ) {
+            Some(v) => {
+                s.insert("tools".into(), v);
+            }
+            None => {
+                s.remove("tools");
+            }
         }
     }
 }
@@ -3733,7 +3722,13 @@ fn with_appointment_tools(setup: &mut Value, on: bool, non_blocking: bool, expli
 /// speaks as the owner.
 fn with_errand_tools(setup: &mut Value, explicit_blocking: bool, as_owner: bool) {
     if let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) {
-        s.insert("tools".into(), crate::errands::tool_declarations(explicit_blocking, as_owner));
+        if let Some(v) = tools::declare(
+            tools::ToolSet { appointments: false, end_call: false, errand_as_owner: Some(as_owner) },
+            false,
+            explicit_blocking,
+        ) {
+            s.insert("tools".into(), v);
+        }
     }
 }
 
@@ -7494,14 +7489,7 @@ pub async fn run_session(
                 "realtimeInputConfig": realtime_input_config(server_vad)
             }
         });
-        if let Some(level) = thinking {
-            if let Some(gc) = setup
-                .pointer_mut("/setup/generationConfig")
-                .and_then(|x| x.as_object_mut())
-            {
-                gc.insert("thinkingConfig".into(), json!({ "thinkingLevel": level }));
-            }
-        }
+        tools::set_thinking(&mut setup, thinking);
         with_appointment_tools(&mut setup, appt.is_some(), non_blocking, explicit_blocking);
         if end_call {
             crate::end_call::add_to_setup(&mut setup, non_blocking, explicit_blocking);

@@ -3352,15 +3352,8 @@ pub fn tool_declarations(explicit_blocking: bool, as_owner: bool) -> Value {
 /// has finished what it is saying (`WHEN_IDLE`: a field of the function
 /// response itself, beside `response`; inside it the API ignores it).
 pub fn ask_response(id: &str, response: Value, blocking: bool) -> Value {
-    let mut item = json!({ "id": id, "name": ASK_OWNER, "response": response });
-    if !blocking {
-        item["scheduling"] = json!("WHEN_IDLE");
-    }
-    json!({
-        "toolResponse": {
-            "functionResponses": [item]
-        }
-    })
+    let scheduling = if blocking { None } else { Some("WHEN_IDLE") };
+    crate::gemini_live::tools::function_response(id, ASK_OWNER, response, scheduling)
 }
 
 /// The other side picked up and spoke, and the AI has not started.

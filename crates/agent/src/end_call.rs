@@ -99,6 +99,65 @@ pub fn add_to_setup(setup: &mut Value, non_blocking: bool, explicit_blocking: bo
     let Some(s) = setup.get_mut("setup").and_then(|x| x.as_object_mut()) else {
         return;
     };
+    if let Some(appointments) = appointments_in_standard_tools(s.get("tools")) {
+        if let Some(tools) = crate::gemini_live::tools::declare(
+            crate::gemini_live::tools::ToolSet {
+                appointments,
+                end_call: true,
+                errand_as_owner: None,
+            },
+            non_blocking,
+            explicit_blocking,
+        ) {
+            s.insert("tools".into(), tools);
+        }
+        return;
+    }
+    append_end_call(s, non_blocking, explicit_blocking);
+}
+
+/// `Some` when [`crate::gemini_live::tools::declare`] reproduces this tools
+/// value with end_call added. The bool is whether the appointment pair is
+/// already there. `None`: a shape declare would not reproduce (an extra key,
+/// another function), left to the previous append.
+fn appointments_in_standard_tools(tools: Option<&Value>) -> Option<bool> {
+    let Some(tools) = tools else {
+        return Some(false);
+    };
+    if !tools.is_array() {
+        return Some(false);
+    }
+    let list = tools.as_array()?;
+    if list.is_empty() {
+        return Some(false);
+    }
+    if list.len() != 1 || !standard_tool_object(&list[0]) {
+        return None;
+    }
+    let names: Vec<&str> = list[0]
+        .get("functionDeclarations")
+        .and_then(Value::as_array)
+        .map(|fns| fns.iter().filter_map(|f| f.get("name").and_then(Value::as_str)).collect())
+        .unwrap_or_default();
+    if names.iter().any(|n| !matches!(*n, "check_availability" | "propose_appointment" | NAME)) {
+        return None;
+    }
+    let check = names.contains(&"check_availability");
+    let propose = names.contains(&"propose_appointment");
+    if check != propose {
+        return None;
+    }
+    Some(check)
+}
+
+fn standard_tool_object(tool: &Value) -> bool {
+    match tool.as_object() {
+        Some(obj) => obj.len() == 1 && obj.get("functionDeclarations").is_some_and(Value::is_array),
+        None => false,
+    }
+}
+
+fn append_end_call(s: &mut serde_json::Map<String, Value>, non_blocking: bool, explicit_blocking: bool) {
     let tools = s.entry("tools").or_insert_with(|| json!([]));
     if !tools.is_array() {
         *tools = json!([]);
@@ -206,15 +265,7 @@ pub fn response(id: &str, verdict: Result<(), Refusal>, non_blocking: bool, spok
             "next": r.next()
         }),
     };
-    let mut item = json!({ "id": id, "name": NAME, "response": response });
-    if let Some(s) = scheduling {
-        item["scheduling"] = json!(s);
-    }
-    json!({
-        "toolResponse": {
-            "functionResponses": [item]
-        }
-    })
+    crate::gemini_live::tools::function_response(id, NAME, response, scheduling)
 }
 
 /// An accepted end_call waiting for our last words and the quiet after them.
