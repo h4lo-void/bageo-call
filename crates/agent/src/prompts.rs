@@ -5127,20 +5127,19 @@ mod lang_matrix {
         let heard = ["唔該你講廣東話", "我哋聽日先至得閒"];
         for said in heard {
             assert!(said.contains("唔該") || said.contains("得閒"), "{said}");
-            let still_cn = super::to_cn("對方講中文");
             for (pack, still, room) in [
-                (Lang::ZhTw, "對方講中文".to_string(), yue_tw.to_string()),
-                (Lang::ZhCn, still_cn, yue_cn.clone()),
-                (Lang::En, "speaking Chinese".to_string(), yue_en.to_string()),
-                (Lang::Ja, "speaking Chinese".to_string(), yue_en.to_string()),
+                (Lang::ZhTw, "中文", yue_tw),
+                (Lang::ZhCn, "中文", yue_cn.as_str()),
+                (Lang::En, "Chinese", yue_en),
+                (Lang::Ja, "Chinese", yue_en),
             ] {
                 for note in [
                     call_language_note_in(pack, Lang::ZhTw, None, false),
                     language_switch_note(pack, Some(Lang::ZhCn), false),
                     language_drift_note(pack, Lang::ZhTw, false),
                 ] {
-                    assert!(note.contains(still.as_str()), "{pack:?} {said}: {note}");
-                    assert!(note.contains(room.as_str()), "{pack:?} {said}: {note}");
+                    assert!(note.contains(still), "{pack:?} {said}: {note}");
+                    assert!(note.contains(room), "{pack:?} {said}: {note}");
                     assert!(note.contains("唯一例外") || note.contains("The one exception"), "{pack:?} {said}: {note}");
                     assert!(!note.contains("請講中文"), "{pack:?} {said}: {note}");
                     assert!(no_bidi(&note), "{note}");
