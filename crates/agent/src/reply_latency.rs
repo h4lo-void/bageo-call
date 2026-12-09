@@ -59,23 +59,26 @@ pub fn timing_after_local_end(silence_ms: u32, decided_to_audio_ms: u64) -> Repl
 }
 
 /// The first audio arrived while the local turn was still open, so the server
-/// VAD ended the turn: the caller stopped `silence_ms` ago (the local count) and
-/// the server waited `window_ms` of that before deciding; the rest is the model.
-/// `None` when the local silence is shorter than the server's window: the two
-/// disagree about when the caller stopped (see [`estimate_after_server_end`]).
+/// VAD ended the turn. `silence_ms` is how long ago the local VAD last heard the
+/// caller: that is the wait they actually had, not the configured window.
+/// Gemini 4 often answers inside the window, so a shorter count is still a
+/// measurement (the whole of it is the wait; the model's own time is not
+/// separable). The split at `window_ms` is used only once the count reaches it.
+/// `None` when the local count is zero: nothing was observed
+/// (see [`estimate_after_server_end`]).
 pub fn timing_after_server_end(silence_ms: u32, window_ms: u32) -> Option<ReplyTiming> {
-    if silence_ms < window_ms {
+    if silence_ms == 0 {
         return None;
     }
     let reply_ms = u64::from(silence_ms);
-    let wait_ms = u64::from(window_ms);
+    let wait_ms = u64::from(window_ms).min(reply_ms);
     Some(ReplyTiming { reply_ms, wait_ms, model_ms: reply_ms - wait_ms })
 }
 
-/// The server VAD ended the turn but the local VAD heard the caller less than the
-/// window ago, so the local count cannot say when the caller stopped. The server
-/// needed a full window of silence to decide: the caller waited at least that long
-/// (a lower bound; the model's own time is not known).
+/// The server VAD ended the turn and the local count saw no silence, so there
+/// is no observation to measure from. The server's window is then only a lower
+/// bound (the model's own time is not known). A non-zero local count is not
+/// this case: it is measured by [`timing_after_server_end`].
 pub fn estimate_after_server_end(window_ms: u32) -> ReplyTiming {
     let wait_ms = u64::from(window_ms);
     ReplyTiming { reply_ms: wait_ms, wait_ms, model_ms: 0 }
@@ -153,29 +156,29 @@ impl TurnAudio {
 struct Armed {
     decided_at: Instant,
     silence_ms: u32,
-    /// The caller's turn began by cutting in on the AI.
-    cut_in: bool,
 }
 
 /// Per-call state of the measurement. A reply counts only when it answers a
 /// caller turn that ended: an opening, or anything Bageo prompts the model for
-/// by itself, has no such turn and is never measured.
+/// by itself, has no such turn and is never measured. A caller who cut in
+/// still gets the reply to the sentence they then finished: cutting in drops
+/// only the end that was already armed, not the turn that is starting.
 #[derive(Default)]
 pub struct ReplyClock {
     armed: Option<Armed>,
-    cut_in: bool,
     samples: Vec<u64>,
-    /// Model turns that began with no caller turn to answer or after a cut-in
-    /// (openings, Bageo's own prompts), so were not measured.
+    /// Model turns that began with no caller turn to answer (openings, Bageo's
+    /// own prompts), so were not measured.
     unmeasured: usize,
 }
 
 impl ReplyClock {
     /// Record the locally observed end of speech. A bookkeeping cut while
     /// server VAD still owns the turn provides no end time to measure from.
+    /// An end already armed is replaced: the latest stop is the one this
+    /// reply answers.
     pub fn caller_turn_ended(&mut self, now: Instant, silence_ms: u32, bookkeeping_only: bool) {
-        let cut_in = std::mem::take(&mut self.cut_in);
-        self.armed = (!bookkeeping_only).then_some(Armed { decided_at: now, silence_ms, cut_in });
+        self.armed = (!bookkeeping_only).then_some(Armed { decided_at: now, silence_ms });
     }
 
     /// Nothing is owed any more as a reply to the caller: Bageo prompted the model
@@ -184,32 +187,29 @@ impl ReplyClock {
         self.armed = None;
     }
 
-    /// The caller cut in on the AI: the turn they are starting is not a plain reply.
+    /// The caller cut in on the AI. The end already armed belonged to the turn
+    /// they interrupted, so it is not paired with the reply to the sentence
+    /// they are starting. That sentence, once they stop, is still measured.
     pub fn cut_in(&mut self) {
         self.armed = None;
-        self.cut_in = true;
     }
 
     /// First audio of a model turn, the local VAD having ended the caller's turn.
     pub fn audio_after_local_end(&mut self, now: Instant) -> Option<Measured> {
         let armed = self.armed.take()?;
-        if armed.cut_in {
-            return None;
-        }
         let gap: Duration = now.saturating_duration_since(armed.decided_at);
         let gap_ms = u64::try_from(gap.as_millis()).unwrap_or(u64::MAX);
         Some(self.keep(timing_after_local_end(armed.silence_ms, gap_ms), EndBy::Local))
     }
 
     /// First audio of a model turn while the local turn is still open: the server
-    /// VAD ended it. `silence_ms` is the local silence so far; when it is shorter
-    /// than the server's window the reply is still counted, as an estimate.
+    /// VAD ended it. Uses an end just recorded ([`Self::caller_turn_ended`]) when
+    /// there is one, otherwise `silence_ms`. A count shorter than the server's
+    /// window is still this turn's measurement, not a fixed window. A zero count
+    /// is the only estimate. A cut-in does not drop the pair.
     pub fn audio_after_server_end(&mut self, silence_ms: u32, window_ms: u32) -> Option<Measured> {
-        self.armed = None;
-        if std::mem::take(&mut self.cut_in) {
-            return None;
-        }
-        Some(match timing_after_server_end(silence_ms, window_ms) {
+        let observed = self.armed.take().map(|a| a.silence_ms).unwrap_or(silence_ms);
+        Some(match timing_after_server_end(observed, window_ms) {
             Some(timing) => self.keep(timing, EndBy::Server),
             None => self.keep(estimate_after_server_end(window_ms), EndBy::ServerEstimate),
         })
@@ -272,8 +272,14 @@ mod tests {
             timing_after_server_end(700, 700),
             Some(ReplyTiming { reply_ms: 700, wait_ms: 700, model_ms: 0 })
         );
-        // The caller was heard again less than the window ago: no exact number.
-        assert_eq!(timing_after_server_end(300, 700), None);
+        // Gemini 4 answered inside the window: the total is the silence seen,
+        // not the configured window.
+        assert_eq!(
+            timing_after_server_end(300, 700),
+            Some(ReplyTiming { reply_ms: 300, wait_ms: 300, model_ms: 0 })
+        );
+        // No local silence at all: nothing observed, so only the lower bound.
+        assert_eq!(timing_after_server_end(0, 700), None);
         assert_eq!(
             estimate_after_server_end(700),
             ReplyTiming { reply_ms: 700, wait_ms: 700, model_ms: 0 }
@@ -324,18 +330,23 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_that_began_by_cutting_in_is_not_measured_but_the_next_is() {
+    fn a_turn_that_began_by_cutting_in_is_measured_once_it_ends() {
         let base = Instant::now();
         let mut c = ReplyClock::default();
         c.cut_in();
         c.caller_turn_ended(at(0, base), 700, false);
-        assert_eq!(c.audio_after_local_end(at(900, base)), None);
+        let m = c.audio_after_local_end(at(900, base)).unwrap();
+        assert_eq!((m.turn, m.end_by), (1, EndBy::Local));
+        assert_eq!(m.timing.reply_ms, 1_600);
         c.caller_turn_ended(at(5000, base), 700, false);
-        assert_eq!(c.audio_after_local_end(at(5500, base)).unwrap().turn, 1);
-        // Cutting in while a reply is owed drops that reply too.
+        assert_eq!(c.audio_after_local_end(at(5500, base)).unwrap().turn, 2);
+        // Cutting in while a reply is owed drops that pending end: it answered
+        // the turn they interrupted, not the sentence they are starting.
         c.caller_turn_ended(at(8000, base), 700, false);
         c.cut_in();
         assert_eq!(c.audio_after_local_end(at(8500, base)), None);
+        c.caller_turn_ended(at(9000, base), 700, false);
+        assert_eq!(c.audio_after_local_end(at(9400, base)).unwrap().turn, 3);
     }
 
     #[test]
@@ -343,18 +354,70 @@ mod tests {
         let base = Instant::now();
         let mut c = ReplyClock::default();
         c.caller_turn_ended(at(0, base), 700, false);
-        // The turn is still open locally when audio comes: the pending local end is stale.
-        // The local VAD heard noise inside the server's window: still counted, as an estimate.
+        // The turn is still open locally when audio comes. A count inside the
+        // window is the silence actually seen, not a fixed 700. The armed end
+        // is the observation used.
         let m = c.audio_after_server_end(300, 700).unwrap();
-        assert_eq!((m.turn, m.end_by), (1, EndBy::ServerEstimate));
+        assert_eq!((m.turn, m.end_by), (1, EndBy::Server));
         assert_eq!(m.timing, ReplyTiming { reply_ms: 700, wait_ms: 700, model_ms: 0 });
         assert_eq!(c.audio_after_local_end(at(900, base)), None);
         let m = c.audio_after_server_end(1000, 700).unwrap();
         assert_eq!((m.turn, m.end_by), (2, EndBy::Server));
         assert_eq!(m.timing.model_ms, 300);
         assert_eq!(c.summary().count, 2);
+        // A cut-in does not drop the reply to the sentence that follows.
         c.cut_in();
-        assert_eq!(c.audio_after_server_end(1000, 700), None);
+        let m = c.audio_after_server_end(1000, 700).unwrap();
+        assert_eq!((m.turn, m.end_by), (3, EndBy::Server));
+        assert_eq!(m.timing.model_ms, 300);
+    }
+
+    /// Gemini 4 server VAD ends the turn before the local window. Each caller
+    /// turn pairs with one reply, and the number is the silence seen, not 700.
+    #[test]
+    fn server_vad_pairs_turns() {
+        let mut c = ReplyClock::default();
+        let m = c.audio_after_server_end(540, 700).unwrap();
+        assert_eq!((m.turn, m.end_by), (1, EndBy::Server));
+        assert_eq!(m.timing, ReplyTiming { reply_ms: 540, wait_ms: 540, model_ms: 0 });
+        assert_ne!(m.end_by, EndBy::ServerEstimate);
+        let m = c.audio_after_server_end(420, 700).unwrap();
+        assert_eq!((m.turn, m.end_by), (2, EndBy::Server));
+        assert_eq!(m.timing.reply_ms, 420);
+        // Past the window the split is unchanged, and it is the next turn.
+        let m = c.audio_after_server_end(1_100, 700).unwrap();
+        assert_eq!((m.turn, m.end_by), (3, EndBy::Server));
+        assert_eq!(m.timing, ReplyTiming { reply_ms: 1_100, wait_ms: 700, model_ms: 400 });
+        // No observation at all stays an estimate, and does not steal a turn number
+        // from a later real stop... it is still a sample, kept apart from a pair
+        // that had a count. A zero count is the lower bound, not a second 540.
+        let m = c.audio_after_server_end(0, 700).unwrap();
+        assert_eq!((m.turn, m.end_by), (4, EndBy::ServerEstimate));
+        assert_eq!(m.timing.reply_ms, 700);
+        assert_eq!((c.unmeasured(), c.summary().count), (0, 4));
+    }
+
+    /// Cutting in drops only the end already armed. The sentence that started
+    /// over the AI, once the caller stops, still pairs — on the local path and
+    /// when the server ends it first.
+    #[test]
+    fn barge_in_keeps_pairing() {
+        let base = Instant::now();
+        let mut c = ReplyClock::default();
+        c.caller_turn_ended(at(0, base), 720, false);
+        c.cut_in();
+        c.caller_turn_ended(at(1_000, base), 700, false);
+        let m = c.audio_after_local_end(at(1_400, base)).unwrap();
+        assert_eq!((m.turn, m.end_by), (1, EndBy::Local));
+        assert_eq!(m.timing, ReplyTiming { reply_ms: 1_100, wait_ms: 700, model_ms: 400 });
+        c.cut_in();
+        let m = c.audio_after_server_end(480, 700).unwrap();
+        assert_eq!((m.turn, m.end_by), (2, EndBy::Server));
+        assert_eq!(m.timing.reply_ms, 480);
+        assert_ne!(m.timing.reply_ms, 700);
+        c.caller_turn_ended(at(3_000, base), 700, false);
+        assert_eq!(c.audio_after_local_end(at(3_500, base)).unwrap().turn, 3);
+        assert_eq!((c.unmeasured(), c.summary().count), (0, 3));
     }
 
     /// gemini-4-live: the turn's first part is one sample ("AAA="), nothing to

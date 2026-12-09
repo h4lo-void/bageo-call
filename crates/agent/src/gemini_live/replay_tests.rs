@@ -20,6 +20,21 @@ use tokio::task::JoinHandle;
 /// Where [`ws_url`] connects in tests; `None` = the real endpoint.
 pub(super) static TEST_WS_BASE: StdMutex<Option<String>> = StdMutex::new(None);
 
+/// Reply-latency lines the live loop measured, for a replay that checks pairing.
+/// Cleared by the test that reads it. One replay at a time.
+pub(super) static MEASURED: StdMutex<Vec<(u64, &'static str)>> = StdMutex::new(Vec::new());
+
+/// The live loop notes one measured reply. No-op for the numbers; tests read [`MEASURED`].
+pub(super) fn note_measured(reply_ms: u64, end: &'static str) {
+    if let Ok(mut v) = MEASURED.lock() {
+        v.push((reply_ms, end));
+    }
+}
+
+fn take_measured() -> Vec<(u64, &'static str)> {
+    MEASURED.lock().unwrap().drain(..).collect()
+}
+
 type SendPlan = Vec<(&'static str, u32)>;
 type SendLog = Vec<(String, bool)>;
 
@@ -324,6 +339,9 @@ impl Drop for Fake {
         fail_sends(&[]);
         clear_ws_end();
         release_tools();
+        if let Ok(mut v) = MEASURED.lock() {
+            v.clear();
+        }
     }
 }
 
@@ -387,6 +405,8 @@ struct Opts {
     hold_queue: bool,
     /// The call's transcript, when a test wants rotation history.
     transcript: Option<Arc<StdMutex<String>>>,
+    /// Gemini decides when the caller stopped. Default false: local activityEnd.
+    server_vad: bool,
 }
 
 impl Default for Opts {
@@ -401,6 +421,7 @@ impl Default for Opts {
             stall: None,
             hold_queue: false,
             transcript: None,
+            server_vad: false,
         }
     }
 }
@@ -466,7 +487,7 @@ impl Call {
                     o.persona,
                     300,
                     o.stall,
-                    false,
+                    o.server_vad,
                     Arc::new(AtomicBool::new(false)),
                     "",
                     Box::new(|| false),
@@ -3161,6 +3182,57 @@ async fn replay_still_asking_quiet_turn_does_not_remind() {
     let _ = std::fs::remove_dir_all(&root);
     report("still_asking_quiet", &fake, &r, force);
     assert_eq!(notes, 1, "a quiet turn after a dropped ask must not remind again");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E24 plus a latency-pairing sequence: server VAD, two caller turns, the
+/// second after the server says the line was interrupted. Each finished
+/// sentence pairs with the reply that follows it. The opening is not a reply.
+#[tokio::test]
+async fn replay_e24_reply_latency_pairs_server_vad_and_barge_in() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    // caller_turn is 90 frames (10 quiet + 30 voice + 50 silence) = 45 chunks
+    // of 40 ms. 40 chunks is past the local end (700 ms of the trailing silence).
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.audio", 40));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(json!({ "serverContent": { "interrupted": true } })));
+    s.push(Step::Await("realtimeInput.audio", 80));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Pause(200));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, server_vad: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    let _ = take_measured();
+    call.say(caller_turn(600));
+    let opening = call.downlink.load(Ordering::Relaxed);
+    assert!(
+        wait_until(|| call.downlink.load(Ordering::Relaxed) > opening).await,
+        "the first reply plays"
+    );
+    call.say(caller_turn(600));
+    let after_first = call.downlink.load(Ordering::Relaxed);
+    assert!(
+        wait_until(|| call.downlink.load(Ordering::Relaxed) > after_first).await,
+        "the reply after the barge-in plays"
+    );
+    let measured = take_measured();
+    let (r, force) = call.hang_up().await;
+    report("e24_reply_latency_pairs", &fake, &r, force);
+    assert!(
+        measured.len() >= 2,
+        "each finished sentence pairs, including the one after the barge-in: {measured:?}"
+    );
+    assert!(
+        measured.iter().any(|(_ms, end)| *end == "server" || *end == "local"),
+        "a paired reply is measured, not dropped: {measured:?}"
+    );
+    assert!(
+        measured.iter().all(|(ms, end)| !(*end == "server_est" && *ms == 700)),
+        "a turn the local count saw is not the fixed 700 estimate: {measured:?}"
+    );
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }

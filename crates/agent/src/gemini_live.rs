@@ -9065,20 +9065,25 @@ pub async fn run_session(
                                     // `silence_ms` before the local VAD decided (local count of
                                     // quiet frames), so wait_ms is that silence and model_ms is what
                                     // follows the decision. If the local turn is still open, Gemini's
-                                    // server VAD ended it first: the caller stopped `silence_ms` ago
-                                    // and the server's own window is the wait.
+                                    // server VAD ended it first: pair the reply with the silence
+                                    // actually seen, not the configured window. A barge-in does not
+                                    // drop that pair.
                                     if first_heard {
                                         // No model audio before this one is the opening: never a reply.
                                         let measured = if first_downlink_at.is_none() {
                                             reply_clock.disarm();
                                             None
                                         } else if server_vad && activity_open {
+                                            let now = tokio::time::Instant::now();
                                             let window_ms = if live_is_stall { STALL_SERVER_VAD_SILENCE_MS } else { SERVER_VAD_SILENCE_MS };
+                                            reply_clock.caller_turn_ended(now, silence_ms, silence_ms == 0);
                                             reply_clock.audio_after_server_end(silence_ms, window_ms)
                                         } else {
                                             reply_clock.audio_after_local_end(tokio::time::Instant::now())
                                         };
                                         if let Some(m) = measured {
+                                            #[cfg(test)]
+                                            replay_tests::note_measured(m.timing.reply_ms, m.end_by.as_str());
                                             info!(
                                                 "Gemini reply latency serial={serial} turn={} reply_ms={} wait_ms={} model_ms={} end={}",
                                                 m.turn,
