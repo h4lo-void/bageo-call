@@ -3111,6 +3111,11 @@ fn spawn_stall_review(
     let hits: Vec<String> = hits.to_vec();
     let tx = tx.clone();
     crate::call_snap::spawn_in_scope(async move {
+        #[cfg(test)]
+        if let Some(review) = replay_tests::take_review(purpose) {
+            let _ = tx.send((score, review));
+            return;
+        }
         let review = crate::stall_review::review_with_context(&key, &dialogue, &hits, &ctx, purpose).await;
         let _ = tx.send((score, review));
     });
