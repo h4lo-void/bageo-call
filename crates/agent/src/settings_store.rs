@@ -1665,6 +1665,10 @@ impl RuntimeSettings {
     /// Hand the settings the call helpers read as process-wide state to them
     /// (start-up and every save).
     pub fn apply_globals(&self) {
+        // Compute the country and publish it in the same order across settings
+        // saves and late SIM reports, so a slow refresh cannot publish an older SIM set.
+        static APPLY_GLOBALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _apply = APPLY_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
         crate::locale::set_active(self.locale_active());
         crate::summary::set_provider(self.summary_provider());
         crate::notify::set_device_labels(&self.device_labels);
@@ -3113,6 +3117,13 @@ impl SettingsStore {
             .unwrap_or_else(|e| e.into_inner())
             .current
             .clone()
+    }
+
+    /// Apply the current settings without allowing a save between the read and
+    /// publication. Used when the SIM list changes independently of settings.
+    pub(crate) fn apply_current_globals(&self) {
+        let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+        state.current.apply_globals();
     }
 
     pub fn storage_path(&self) -> &Path {

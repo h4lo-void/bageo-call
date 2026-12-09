@@ -3340,7 +3340,7 @@ async fn handle_control_idle_ws(
                         forget_ai_fail(&serial);
                         forget_call_live_model(&serial);
                         let caller = extract_caller_id_from_msg(&parsed).unwrap_or_default();
-                        note_call_sim(&serial, &parsed);
+                        note_call_sim_in(&state.settings_store, &serial, &parsed);
                         // A new call on this phone: a blocked call still waiting for its
                         // hello (declined, or its incoming_cancel lost) is over.
                         if let Some(old) = state.reject_pending.take(&serial) {
@@ -3946,7 +3946,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                 } else if let Some(c) = extract_caller_id_from_msg(&parsed) {
                                     caller_id = c;
                                 }
-                                note_call_sim(&serial, &parsed);
+                                note_call_sim_in(&state.settings_store, &serial, &parsed);
                                 if let Some(sr) = parsed.get("sample_rate").and_then(|v| v.as_u64()) {
                                     sample_rate = sr as u32;
                                     vad = EnergyVad::new(
@@ -5544,6 +5544,9 @@ fn is_incoming_sim_msg(parsed: &Value) -> bool {
     parsed.get("type").and_then(Value::as_str) == Some("incoming")
 }
 
+/// Records the SIM of this call. Does not refresh the process-wide country:
+/// that happens only in [`note_call_sim_country_in`], which the two call
+/// entries and the late-SIM test share.
 fn note_call_sim_country(serial: &str, parsed: &Value) {
     let sim = sim_country_from_msg(parsed);
     let key = canonical_device_serial(serial);
@@ -5559,6 +5562,20 @@ fn note_call_sim_country(serial: &str, parsed: &Value) {
             m.remove(&key);
         }
         None => {}
+    }
+}
+
+/// [`note_call_sim_country`] with the running settings, so a SIM that arrives
+/// after start-up refreshes the country the call helpers read.
+fn note_call_sim_country_in(store: &SettingsStore, serial: &str, parsed: &Value) {
+    let before = phone_region::seen_sims();
+    note_call_sim_country(serial, parsed);
+    // A new country in the set is the only change `effective_country_code` can
+    // see. Re-apply so `locale::country_code` (set only from `apply_globals`)
+    // is not left on the country from before this SIM. Home country, then a
+    // saved country code, keep the priority `effective_country_code` already has.
+    if phone_region::seen_sims() != before {
+        store.apply_current_globals();
     }
 }
 
@@ -5676,8 +5693,19 @@ pub(crate) fn call_sim_sub_id(serial: &str) -> Option<i64> {
 }
 
 /// The SIM fields of an `incoming` / `hello` (country and subscription id).
+#[cfg(test)]
 fn note_call_sim(serial: &str, parsed: &Value) {
     note_call_sim_country(serial, parsed);
+    note_call_sim_sub_id(serial, parsed);
+    errands::note_call_sim(
+        &canonical_device_serial(serial),
+        sim_sub_id_from_msg(parsed),
+        sim_country_from_msg(parsed).as_deref(),
+    );
+}
+
+fn note_call_sim_in(store: &SettingsStore, serial: &str, parsed: &Value) {
+    note_call_sim_country_in(store, serial, parsed);
     note_call_sim_sub_id(serial, parsed);
     // Kept for errands: which SIM of this phone is of which country.
     errands::note_call_sim(
@@ -13819,7 +13847,7 @@ mod unknown_caller_tests {
     use super::{
         canonical_device_serial, cid_route_after_wait, cid_route_on_hello,
         extract_caller_id_from_msg, is_immediate_hidden_caller, is_isolated_screening_serial,
-        call_sim_country, is_unknown_or_hidden_caller, note_call_sim_country,
+        call_sim_country, is_unknown_or_hidden_caller, note_call_sim_country, note_call_sim_in,
         sim_country_from_msg, summary_end_hint, CidRoute, MediaCallGuard, MediaPlayGate,
         MediaPlayKind, RejectPending, EMPTY_CID_WAIT, GEMINI_MEDIA_SEND_TIMEOUT,
         REJECT_PENDING_TTL,
@@ -14113,6 +14141,129 @@ mod unknown_caller_tests {
         // The full number is blocked on any SIM.
         assert!(reject_listed_on_line(&rt, "+81312345678", serial));
         note_call_sim_country(serial, &json!({"type":"incoming"}));
+    }
+
+    /// Settings store in its own directory, the same constructor the HTTP tests
+    /// use (`SettingsStore::load`). Secret fields from the environment are
+    /// cleared so loading cannot write them down.
+    fn isolated_settings(
+        root: &std::path::Path,
+    ) -> std::sync::Arc<crate::settings_store::SettingsStore> {
+        let mut base = crate::config::Settings::from_env();
+        base.calls_data_dir = root.to_string_lossy().into_owned();
+        base.telegram_bot_token.clear();
+        base.telegram_chat_id.clear();
+        base.summary_api_key.clear();
+        base.summary_api_key_old_env = false;
+        base.openrouter_api_key.clear();
+        base.calls_ui_token.clear();
+        base.notify_gateway_url.clear();
+        base.notify_webhook_url.clear();
+        base.device_token.clear();
+        base.gemini_api_key = Default::default();
+        base.trtc_secret_key = Default::default();
+        base.trtc_secret_id = Default::default();
+        base.trtc_cloud_secret_key = Default::default();
+        base.trtc_llm_config = Default::default();
+        base.trtc_tts_config = Default::default();
+        crate::settings_store::SettingsStore::load(base)
+    }
+
+    /// A phone that reports its SIM only after start-up: the country the call
+    /// helpers read (`locale::country_code`) must catch up through the same
+    /// settings-store refresh the two call entries use. Traditional Chinese
+    /// stays 886. A saved country code, then a home country, keep their priority.
+    #[test]
+    fn country_code_follows_a_late_sim() {
+        const CHILD_ROOT: &str = "BAGEO_LATE_SIM_TEST_ROOT";
+        let Some(root) = std::env::var_os(CHILD_ROOT) else {
+            let root = std::env::temp_dir().join(format!("bageo-late-sim-{}", uuid::Uuid::new_v4().simple()));
+            std::fs::create_dir_all(&root).expect("temp settings dir");
+            let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", "unknown_caller_tests::country_code_follows_a_late_sim", "--nocapture"])
+                .env(CHILD_ROOT, &root)
+                .output();
+            let _ = std::fs::remove_dir_all(&root);
+            let result = result.expect("run the late-SIM test in an isolated process");
+            assert!(
+                result.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr),
+            );
+            return;
+        };
+        let root = std::path::PathBuf::from(root);
+        let phone = "p6-late-sim";
+        let store = isolated_settings(&root);
+        let langs = ["en", "ja", "es", "ar", "he", "zh-TW"];
+        let sims = ["us", "jp", "mx", "eg", "il"];
+        for lang in langs {
+            for sim in sims {
+                store
+                    .apply_patch(&json!({
+                        "language": lang,
+                        "home_country": "",
+                        "country_code": "",
+                    }))
+                    .expect("settings");
+                // What start-up already did. A later SIM must go through
+                // the call entry, not a second calculation.
+                store.snapshot().apply_globals();
+                note_call_sim_in(
+                    &store,
+                    phone,
+                    &json!({"type": "incoming", "sim_country": sim}),
+                );
+                let locale_cc = crate::locale::country_code();
+                let effective = store.snapshot().effective_country_code();
+                assert_eq!(
+                    locale_cc, effective,
+                    "language {lang} late SIM {sim}: locale country {locale_cc} != effective {effective}"
+                );
+                if lang == "zh-TW" {
+                    assert_eq!(locale_cc, "886", "zh-TW stays on 886 whatever SIM is reported");
+                } else if crate::phone_region::seen_sims() == [sim.to_string()] {
+                    let want = crate::phone_region::calling_code(sim).unwrap_or("");
+                    assert_eq!(locale_cc, want, "language {lang} late SIM {sim}");
+                }
+            }
+        }
+        // A saved country code beats a later SIM. Patching does not refresh;
+        // the next new country must, and must keep the code.
+        store
+            .apply_patch(&json!({
+                "language": "en",
+                "home_country": "",
+                "country_code": "44",
+            }))
+            .expect("country code");
+        note_call_sim_in(
+            &store,
+            phone,
+            &json!({"type": "incoming", "sim_country": "jp"}),
+        );
+        assert_eq!(
+            crate::locale::country_code(),
+            "44",
+            "saved country code beats the SIM"
+        );
+        assert_eq!(store.snapshot().effective_country_code(), "44");
+        // Home country beats the saved code and the SIM.
+        store
+            .apply_patch(&json!({ "home_country": "de" }))
+            .expect("home country");
+        note_call_sim_in(
+            &store,
+            phone,
+            &json!({"type": "incoming", "sim_country": "mx"}),
+        );
+        assert_eq!(
+            crate::locale::country_code(),
+            "49",
+            "home country beats the saved code and the SIM"
+        );
+        assert_eq!(store.snapshot().effective_country_code(), "49");
     }
 }
 
