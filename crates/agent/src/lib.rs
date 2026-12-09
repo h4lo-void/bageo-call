@@ -11771,6 +11771,14 @@ fn ai_talk_tg_summary_now(
             calendar: appointment.as_ref().map(|a| a.calendar_event()),
             appointment: appointment.clone(),
         };
+        // The same kind and SIM the notice below uses. Kept on the queue so a
+        // summary sent later (the quota came back) does not look the contact up
+        // again with a SIM another call may have reported since.
+        let notice_sim = notice_sim_from(
+            call_record.sim_country.clone(),
+            phone_region::last_sim(&canonical_device_serial(&serial)),
+        );
+        let notice_scam = judged || stalled;
         match calls.save_notes(&call_id, &notes).await {
             Ok(()) => {
                 info!(
@@ -11789,6 +11797,8 @@ fn ai_talk_tg_summary_now(
                         stand_in: quota_stand_in,
                         notify: !errand_call,
                         callback: ai_callback,
+                        scam: notice_scam,
+                        sim_country: notice_sim.clone(),
                         call_at: chrono::Utc::now(),
                         due,
                         tries: 0,
@@ -11798,26 +11808,18 @@ fn ai_talk_tg_summary_now(
             Err(e) => warn!("call notes save failed id={call_id}: {e:#}"),
         }
         if crate::config::is_embedded() && !errand_call {
-            let sim = call_record
-                .sim_country
-                .clone()
-                .or_else(|| phone_region::last_sim(&canonical_device_serial(&serial)));
-            let ct_name = contacts::lookup(&caller, sim.as_deref()).map(|c| c.name);
+            let ct_name = contacts::lookup(&caller, notice_sim.as_deref()).map(|c| c.name);
             let caller_disp = contacts::named_number(&display_caller_id(&caller), ct_name.as_deref());
-            let title = if ai_callback {
-                appointments::callback_headline(locale::notify_lang(), &caller_disp)
-            } else {
-                caller_disp.clone()
-            };
+            let (kind, title, scam_flag) = local_summary_notice(&caller_disp, ai_callback, notice_scam);
             let notice = serde_json::json!({
                 "type": "local_notice",
-                "kind": if judged || stalled { "scam_summary" } else { "call_summary" },
+                "kind": kind,
                 "call_id": call_id,
                 "caller_id": caller,
                 "caller_name": ct_name.unwrap_or_default(),
                 "title": title,
                 "body": notes.summary,
-                "scam": judged || stalled,
+                "scam": scam_flag,
             });
             let _ = control.broadcast_control_json(&notice).await;
         }
@@ -11990,6 +11992,70 @@ async fn voicemail_script_caller(
     Some(caller_id.to_string())
 }
 
+/// SIM country the local summary notice looks the contact up with: this
+/// call's `sim_country`, else the SIM the phone reported last. An empty
+/// record field is kept (the call said so); it is not replaced by the last SIM.
+fn notice_sim_from(record_sim: Option<String>, last_reported: Option<String>) -> Option<String> {
+    record_sim.or(last_reported)
+}
+
+/// Kind, title and scam flag of the local summary notice. The notice at the
+/// end of the call and the one sent when a quota summary arrives later share
+/// this, so a judged call stays a scam summary and a call-back keeps its headline.
+fn local_summary_notice(caller_disp: &str, callback: bool, scam: bool) -> (&'static str, String, bool) {
+    local_summary_notice_in(locale::notify_lang(), caller_disp, callback, scam)
+}
+
+fn local_summary_notice_in(lang: locale::Lang, caller_disp: &str, callback: bool, scam: bool) -> (&'static str, String, bool) {
+    let title = if callback {
+        appointments::callback_headline(lang, caller_disp)
+    } else {
+        caller_disp.to_string()
+    };
+    (if scam { "scam_summary" } else { "call_summary" }, title, scam)
+}
+
+#[cfg(test)]
+mod late_summary_notice_tests {
+    use super::*;
+
+    #[test]
+    fn a_late_summary_keeps_the_judged_kind_and_the_callback_headline() {
+        let number = "+15555550100";
+        let disp = contacts::named_number(number, Some("Lee"));
+        let (kind, title, scam) = local_summary_notice(&disp, true, true);
+        assert_eq!(kind, "scam_summary");
+        assert!(scam);
+        assert_eq!(title, appointments::callback_headline(locale::notify_lang(), &disp));
+        assert!(title.contains(number) && title.contains("Lee"), "{title}");
+
+        let (kind, title, scam) = local_summary_notice(&disp, false, false);
+        assert_eq!(kind, "call_summary");
+        assert!(!scam);
+        assert_eq!(title, disp);
+
+        // The headline is the existing one in each core language, not a new string.
+        for lang in locale::ALL {
+            let expected = appointments::callback_headline(lang, &disp);
+            let (kind, title, scam) = local_summary_notice_in(lang, &disp, true, true);
+            assert_eq!((kind, scam), ("scam_summary", true), "{lang:?}");
+            assert_eq!(title, expected, "{lang:?}");
+            let (kind, plain, scam) = local_summary_notice_in(lang, &disp, false, false);
+            assert_eq!((kind, scam), ("call_summary", false), "{lang:?}");
+            assert_eq!(plain, disp, "{lang:?}");
+        }
+    }
+
+    #[test]
+    fn the_notice_sim_is_this_calls_sim_else_the_phones_last() {
+        assert_eq!(notice_sim_from(Some("us".into()), Some("tw".into())).as_deref(), Some("us"));
+        assert_eq!(notice_sim_from(None, Some("tw".into())).as_deref(), Some("tw"));
+        assert_eq!(notice_sim_from(None, None), None);
+        // An empty record field is what the call said; it is not replaced.
+        assert_eq!(notice_sim_from(Some(String::new()), Some("tw".into())).as_deref(), Some(""));
+    }
+}
+
 /// What [`summary_retry`] does with a call: summarize it again, put the
 /// summary in its notes and send it.
 struct SummaryRedo {
@@ -12054,17 +12120,18 @@ impl summary_retry::Redo for SummaryRedo {
         body.push('\n');
         body.push_str(&written);
         if crate::config::is_embedded() {
-            let ct_name = contacts::lookup(&p.caller, None).map(|c| c.name);
-            let title = contacts::named_number(&display_caller_id(&p.caller), ct_name.as_deref());
+            let ct_name = contacts::lookup(&p.caller, p.contact_region()).map(|c| c.name);
+            let caller_disp = contacts::named_number(&display_caller_id(&p.caller), ct_name.as_deref());
+            let (kind, title, scam) = local_summary_notice(&caller_disp, p.callback, p.scam);
             let notice = serde_json::json!({
                 "type": "local_notice",
-                "kind": "call_summary",
+                "kind": kind,
                 "call_id": p.call_id,
                 "caller_id": p.caller,
                 "caller_name": ct_name.unwrap_or_default(),
                 "title": title,
                 "body": body,
-                "scam": false,
+                "scam": scam,
             });
             let _ = state.control.broadcast_control_json(&notice).await;
         }

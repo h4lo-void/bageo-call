@@ -50,6 +50,15 @@ pub struct Pending {
     /// The AI's call-back with an appointment's answer (its own title).
     #[serde(default)]
     pub callback: bool,
+    /// The notice at the end of the call marked this sales / scam
+    /// (`judged || stalled`). An older queue file has no field: an ordinary summary.
+    #[serde(default)]
+    pub scam: bool,
+    /// ISO country of the SIM that notice looked the contact up with: this
+    /// call's `sim_country`, else the SIM the phone reported last. None when
+    /// neither was known. An older queue file has no field: looked up with no SIM.
+    #[serde(default)]
+    pub sim_country: Option<String>,
     /// When the call ended.
     #[serde(with = "stamp")]
     pub call_at: DateTime<Utc>,
@@ -59,6 +68,14 @@ pub struct Pending {
     /// Tries made so far (not counting the summary at the end of the call).
     #[serde(default)]
     pub tries: u32,
+}
+
+impl Pending {
+    /// The SIM country passed to the contact lookup. None when this call had
+    /// none, or the queue file is from before the field was kept.
+    pub fn contact_region(&self) -> Option<&str> {
+        self.sim_country.as_deref()
+    }
 }
 
 /// A time on disk as RFC 3339 text.
@@ -314,6 +331,8 @@ mod tests {
             stand_in: "About: \"Hello, I have a parcel for you.\"".into(),
             notify: true,
             callback: false,
+            scam: false,
+            sim_country: None,
             call_at: t(call_at),
             due: t(due),
             tries: 0,
@@ -383,6 +402,10 @@ mod tests {
         assert_eq!(after(&p, Attempt::Done("About: parcel".into()), now), Step::Done("About: parcel".into()));
         let back = t("2026-12-08T08:02:00Z");
         assert_eq!(after(&p, Attempt::Quota(back), now), Step::Later(back));
+        // The kind and the SIM do not change when a call is tried again.
+        let marked = Pending { scam: true, sim_country: Some("us".into()), ..p.clone() };
+        assert_eq!(after(&marked, Attempt::Quota(back), now), after(&p, Attempt::Quota(back), now));
+        assert_eq!(after(&marked, Attempt::Failed, now), after(&p, Attempt::Failed, now));
         assert_eq!(after(&p, Attempt::Failed, now), Step::Later(now + chrono::Duration::minutes(30)));
         let last = Pending { tries: MAX_TRIES - 1, ..p.clone() };
         assert_eq!(after(&last, Attempt::Quota(back), now), Step::GiveUp("tried 3 times"));
@@ -404,6 +427,53 @@ mod tests {
         assert_eq!(step, Some(Step::Done("Caller: Lee\nAbout: a parcel".into())));
         assert_eq!(redo.finished.lock().unwrap().clone(), vec![("c1".to_string(), "Caller: Lee\nAbout: a parcel".to_string())]);
         assert!(Store::open(path.clone()).list().is_empty());
+        // Already sent: a later look does not send it again.
+        assert_eq!(run_one(&store, &redo, t("2026-12-07T08:03:00Z")).await, None);
+        assert_eq!(redo.finished.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn an_older_queue_file_loads_and_the_sim_is_kept_for_the_lookup() {
+        let path = temp_file("old-queue");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // A queue file from before the kind and the SIM were kept.
+        let old = r#"[{
+            "call_id":"c-old",
+            "caller":"+15555550199",
+            "serial":"phone-fictional",
+            "input":"Caller: Hello, this is a made-up call.",
+            "trusted":false,
+            "stand_in":"About: hello",
+            "notify":true,
+            "callback":false,
+            "call_at":"2026-12-07T05:00:00Z",
+            "due":"2026-12-07T08:02:00Z",
+            "tries":0
+        }]"#;
+        std::fs::write(&path, old).unwrap();
+        let got = Store::open(path.clone()).list();
+        assert_eq!(got.len(), 1);
+        assert!(!got[0].scam && !got[0].callback);
+        assert_eq!(got[0].contact_region(), None);
+        assert_eq!(got[0].caller, "+15555550199");
+
+        let marked = Pending {
+            call_id: "c-new".into(),
+            scam: true,
+            sim_country: Some("us".into()),
+            callback: true,
+            ..got[0].clone()
+        };
+        assert_eq!(marked.contact_region(), Some("us"));
+        Store::open(path.clone()).add(marked.clone());
+        let again = Store::open(path.clone()).list();
+        let found = again.iter().find(|p| p.call_id == "c-new").expect("kept");
+        assert!(found.scam && found.callback);
+        assert_eq!(found.contact_region(), Some("us"));
+        let old_still = again.iter().find(|p| p.call_id == "c-old").expect("old file still loads");
+        assert_eq!(old_still.contact_region(), None);
+        assert!(!old_still.scam);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
