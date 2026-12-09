@@ -6270,7 +6270,7 @@ pub async fn run_session(
             break SessionExit {
                 reason,
                 force_hangup: goodbye_pending,
-                wait_playout: false,
+                wait_playout: None,
             };
         }
 
@@ -6283,7 +6283,7 @@ pub async fn run_session(
                 break SessionExit {
                     reason: SessionEndReason::Handed,
                     force_hangup: false,
-                    wait_playout: false,
+                    wait_playout: None,
                 };
             }
             if let Some(turn) = ctl.take_say() {
@@ -6322,7 +6322,7 @@ pub async fn run_session(
                 break SessionExit {
                     reason: SessionEndReason::Goodbye,
                     force_hangup: true,
-                    wait_playout: false,
+                    wait_playout: None,
                 };
             }
             if let Some(said) = errand_carrier.take() {
@@ -6331,7 +6331,7 @@ pub async fn run_session(
                 break SessionExit {
                     reason: SessionEndReason::IvrHangup,
                     force_hangup: true,
-                    wait_playout: false,
+                    wait_playout: None,
                 };
             }
             if errand_voicemail {
@@ -6340,7 +6340,7 @@ pub async fn run_session(
                 break SessionExit {
                     reason: SessionEndReason::IvrHangup,
                     force_hangup: true,
-                    wait_playout: false,
+                    wait_playout: None,
                 };
             }
             if let Some(t0) = errand_menu_since {
@@ -6363,7 +6363,7 @@ pub async fn run_session(
                         break SessionExit {
                             reason: SessionEndReason::IvrHangup,
                             force_hangup: true,
-                            wait_playout: false,
+                            wait_playout: None,
                         };
                     }
                 } else if t0.elapsed() >= crate::errands::MENU_WAIT {
@@ -6374,7 +6374,7 @@ pub async fn run_session(
                     break SessionExit {
                         reason: SessionEndReason::IvrHangup,
                         force_hangup: true,
-                        wait_playout: false,
+                        wait_playout: None,
                     };
                 }
             }
@@ -6619,7 +6619,7 @@ pub async fn run_session(
                 break SessionExit {
                     reason: SessionEndReason::IvrHangup,
                     force_hangup: true,
-                    wait_playout: false,
+                    wait_playout: None,
                 };
             }
         }
@@ -6703,7 +6703,7 @@ pub async fn run_session(
                     break SessionExit {
                         reason: resolve_cancel(goodbye_pending),
                         force_hangup: false,
-                        wait_playout: false,
+                        wait_playout: None,
                     };
                 }
                 match opened {
@@ -6821,7 +6821,7 @@ pub async fn run_session(
                             break SessionExit {
                                 reason: end_reason,
                                 force_hangup: false,
-                                wait_playout: false,
+                                wait_playout: None,
                             };
                         }
                         // Old socket still up: try again a bit later.
@@ -7094,7 +7094,7 @@ pub async fn run_session(
                 break SessionExit {
                     reason: SessionEndReason::CantCommunicate,
                     force_hangup: true,
-                    wait_playout: false,
+                    wait_playout: None,
                 };
             } else {
                 first_delivery_deadline = now + FIRST_DELIVERY_TIMEOUT;
@@ -7294,7 +7294,7 @@ pub async fn run_session(
             break SessionExit {
                 reason: SessionEndReason::Goodbye,
                 force_hangup: true,
-                wait_playout: false,
+                wait_playout: None,
             };
         }
 
@@ -7361,19 +7361,21 @@ pub async fn run_session(
                 }
                 crate::end_call::Step::HangUp => {
                     closing_sm.hangup("end_call");
-                    info!(
-                        "end_call hangup serial={serial} reason={} talk_s={} after_ms={} ai_spoke={} caller_done={} — our last words played, line quiet {}ms",
-                        p.reason,
-                        session_start.elapsed().as_secs(),
-                        view.since_accept.as_millis(),
-                        view.ai_spoke,
-                        view.caller_done,
-                        if view.quiet_for_close { crate::end_call::QUIET_CLOSE } else { crate::end_call::GRACE }.as_millis()
-                    );
                     break SessionExit {
                         reason: SessionEndReason::Goodbye,
                         force_hangup: true,
-                        wait_playout: true,
+                        wait_playout: Some(PlayoutWaitLog::EndCall {
+                            reason: p.reason,
+                            after_ms: view.since_accept.as_millis(),
+                            ai_spoke: view.ai_spoke,
+                            caller_done: view.caller_done,
+                            quiet_ms: if view.quiet_for_close {
+                                crate::end_call::QUIET_CLOSE
+                            } else {
+                                crate::end_call::GRACE
+                            }
+                            .as_millis(),
+                        }),
                     };
                 }
             }
@@ -7390,14 +7392,10 @@ pub async fn run_session(
         if session_start.elapsed() >= Duration::from_secs(max_secs)
             && !urgent_ctl.as_ref().is_some_and(|c| c.ai_quiet())
         {
-            info!(
-                "Gemini Live max duration {}s serial={serial} stall={stall_on} — end for goodbye",
-                max_secs
-            );
             break SessionExit {
                 reason: SessionEndReason::MaxDuration,
                 force_hangup: true,
-                wait_playout: true,
+                wait_playout: Some(PlayoutWaitLog::MaxDuration { max_secs, stall_on }),
             };
         }
 
@@ -7476,14 +7474,10 @@ pub async fn run_session(
         // No caller speech long after first AI audio → cannot communicate.
         if let Some(t0) = first_downlink_at {
             if !caller_had_voice && t0.elapsed() >= Duration::from_secs(LIVE_NO_CALLER_VOICE_SECS) {
-                info!(
-                    "Gemini Live no caller voice {}s serial={serial} — end for goodbye",
-                    LIVE_NO_CALLER_VOICE_SECS
-                );
                 break SessionExit {
                     reason: SessionEndReason::CantCommunicate,
                     force_hangup: true,
-                    wait_playout: true,
+                    wait_playout: Some(PlayoutWaitLog::NoCallerVoice),
                 };
             }
         }
@@ -7506,7 +7500,7 @@ pub async fn run_session(
                 break SessionExit {
                     reason: SessionEndReason::Goodbye,
                     force_hangup: true,
-                    wait_playout: false,
+                    wait_playout: None,
                 };
             }
         }
@@ -7656,14 +7650,10 @@ pub async fn run_session(
             } else {
                 SessionEndReason::CantCommunicate
             };
-            info!(
-                "Gemini Live idle {idle_end_secs}s serial={serial} reason={} caller_hold={caller_hold} — end for goodbye",
-                reason.as_str()
-            );
             break SessionExit {
                 reason,
                 force_hangup: true,
-                wait_playout: true,
+                wait_playout: Some(PlayoutWaitLog::Idle { idle_end_secs, caller_hold }),
             };
         }
 
@@ -7687,7 +7677,7 @@ pub async fn run_session(
                     break SessionExit {
                         reason,
                         force_hangup: goodbye_pending,
-                        wait_playout: false,
+                        wait_playout: None,
                     };
                 }
             }
@@ -7702,7 +7692,7 @@ pub async fn run_session(
                     break SessionExit {
                         reason,
                         force_hangup: goodbye_pending,
-                        wait_playout: false,
+                        wait_playout: None,
                     };
                 }
                 match msg {
@@ -7728,7 +7718,7 @@ pub async fn run_session(
                             break SessionExit {
                                 reason,
                                 force_hangup,
-                                wait_playout: false,
+                                wait_playout: None,
                             };
                         }
                         if let Some(t) = text_from_ws(msg) {
@@ -7792,7 +7782,7 @@ pub async fn run_session(
                                     break SessionExit {
                                         reason,
                                         force_hangup: goodbye_pending,
-                                        wait_playout: false,
+                                        wait_playout: None,
                                     };
                                 }
                                 // Appointments: the model calls a function and waits for
@@ -10046,7 +10036,7 @@ pub async fn run_session(
                         break SessionExit {
                             reason,
                             force_hangup,
-                            wait_playout: false,
+                            wait_playout: None,
                         };
                     }
                 }
@@ -10348,7 +10338,7 @@ pub async fn run_session(
                     break SessionExit {
                         reason,
                         force_hangup: goodbye_pending,
-                        wait_playout: false,
+                        wait_playout: None,
                     };
                 }
                 match up {
@@ -10807,7 +10797,7 @@ pub async fn run_session(
                         break SessionExit {
                             reason: SessionEndReason::Cancelled,
                             force_hangup: false,
-                            wait_playout: false,
+                            wait_playout: None,
                         };
                     }
                 }
@@ -10866,7 +10856,28 @@ pub async fn run_session(
 struct SessionExit {
     reason: SessionEndReason,
     force_hangup: bool,
-    wait_playout: bool,
+    wait_playout: Option<PlayoutWaitLog>,
+}
+
+/// Which playout-wait exit ran, so [`finish_session`] keeps the exact original
+/// `"waited …ms"` log line after `let_the_phone_finish`.
+enum PlayoutWaitLog {
+    EndCall {
+        reason: &'static str,
+        after_ms: u128,
+        ai_spoke: bool,
+        caller_done: bool,
+        quiet_ms: u128,
+    },
+    MaxDuration {
+        max_secs: u64,
+        stall_on: bool,
+    },
+    NoCallerVoice,
+    Idle {
+        idle_end_secs: u64,
+        caller_hold: bool,
+    },
 }
 
 struct SessionFinish<'a> {
@@ -10913,19 +10924,47 @@ struct SessionFinish<'a> {
 
 async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<SessionEndReason> {
     let serial = ctx.serial;
-    if exit.wait_playout {
-        let waited = let_the_phone_finish(ctx.play_head, ctx.phone_sr, ctx.cancel).await;
-        info!(
-            "Gemini Live playout finished before hangup serial={serial} reason={} waited_ms={}",
-            exit.reason.as_str(),
-            waited.as_millis()
-        );
-    }
+    let waited = if exit.wait_playout.is_some() {
+        Some(let_the_phone_finish(ctx.play_head, ctx.phone_sr, ctx.cancel).await)
+    } else {
+        None
+    };
     if exit.force_hangup {
         if ctx.urgent_ctl.is_some_and(|c| c.blocks_hangup()) {
             info!("Whitelist urgent call in progress serial={serial} — hangup not signaled");
         } else if let Some(flag) = ctx.force_hangup {
             flag.store(true, Ordering::Relaxed);
+        }
+    }
+    if let (Some(log), Some(waited)) = (exit.wait_playout, waited) {
+        match log {
+            PlayoutWaitLog::EndCall { reason, after_ms, ai_spoke, caller_done, quiet_ms } => {
+                info!(
+                    "end_call hangup serial={serial} reason={reason} talk_s={} after_ms={after_ms} ai_spoke={ai_spoke} caller_done={caller_done} — our last words played, line quiet {quiet_ms}ms (waited {}ms)",
+                    ctx.session_start.elapsed().as_secs(),
+                    waited.as_millis()
+                );
+            }
+            PlayoutWaitLog::MaxDuration { max_secs, stall_on } => {
+                info!(
+                    "Gemini Live max duration {max_secs}s serial={serial} stall={stall_on} — end for goodbye (waited {}ms for the phone to play our last words)",
+                    waited.as_millis()
+                );
+            }
+            PlayoutWaitLog::NoCallerVoice => {
+                info!(
+                    "Gemini Live no caller voice {}s serial={serial} — end for goodbye (waited {}ms for playout)",
+                    LIVE_NO_CALLER_VOICE_SECS,
+                    waited.as_millis()
+                );
+            }
+            PlayoutWaitLog::Idle { idle_end_secs, caller_hold } => {
+                info!(
+                    "Gemini Live idle {idle_end_secs}s serial={serial} reason={} caller_hold={caller_hold} — end for goodbye (waited {}ms for playout)",
+                    exit.reason.as_str(),
+                    waited.as_millis()
+                );
+            }
         }
     }
     let end_reason = exit.reason;

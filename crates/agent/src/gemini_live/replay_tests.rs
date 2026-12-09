@@ -3597,28 +3597,60 @@ async fn replay_e25_urgent_transfer_keeps_the_line() {
 // ------------------------------------------------------------ E11 / E12 remaining end_reason coverage
 
 /// E11: hangup while a rotation's new WebSocket is still opening aborts the
-/// rotation and leaves via the common end: Cancelled, no hangup asked.
+/// rotation immediately via the `rotate_aborted` exit (without waiting for the
+/// stalled second socket to finish/timeout): Cancelled, no hangup asked.
 #[tokio::test]
 async fn replay_e11_rotate_aborted_on_hangup_is_cancelled() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     let fake = Fake::start(vec![
         opened(),
-        // Second connection stalls before setupComplete so hang_up aborts mid-rotate.
+        // Second connection stalls 5s before setupComplete so hang_up must abort
+        // via the 100ms `rotate_aborted` poll rather than reaching loop-top cancel.
         vec![Step::Await("setup", 1), Step::Pause(5_000)],
     ])
     .await;
     let call = Call::start(Opts { persona: true, stall: Some(stall_cfg(None, true)), ..Opts::default() });
     assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "setup") == 1).await, "rotation opened second socket");
+    let t0 = tokio::time::Instant::now();
     let (r, force) = call.hang_up().await;
+    let took = t0.elapsed();
     report("e11_rotate_aborted", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
+    assert_eq!(fake.connections(), 2);
+    assert_eq!(fake.count(1, "setup"), 1);
+    assert_eq!(fake.count(1, "clientContent"), 0, "aborted rotation must not send history on conn 1");
+    assert!(
+        took < Duration::from_secs(2),
+        "hangup must leave via rotate_aborted rather than waiting for conn 1 pause: {took:?}"
+    );
+}
+
+/// E11: once `goodbye_pending` is armed, even a forced `goAway` does not enter
+/// rotation (`ws_dead || !goodbye_pending` blocks it, so `rotate_aborted` with
+/// `goodbye_pending == true` is unreachable); hangup preserves Goodbye + force_hangup.
+#[tokio::test]
+async fn replay_e11_goodbye_pending_skips_rotation() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![
+        ai_says_bye(vec![Step::Send(go_away("1s"))]),
+        vec![Step::Await("setup", 1), Step::Pause(5_000)],
+    ])
+    .await;
+    let call = call_until_ai_bye(&fake).await;
+    assert_eq!(fake.connections(), 1, "goodbye_pending must prevent rotation on goAway");
+    let (r, force) = call.hang_up().await;
+    report("e11_goodbye_skips_rotate", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
 }
 
 /// E11: an appointment call-back where the callee speaks, the AI gives its
-/// answer (no farewell), and both sides stay quiet ends via `cb_floor.done_after()`:
-/// Goodbye, hangup asked.
+/// answer (no farewell), and both sides stay quiet ends via `cb_floor.done_after()`
+/// (~8 s, well under the 25 s persona idle exit) with `wait_playout = false`:
+/// Goodbye, hangup asked without waiting for any residual playout tail.
 #[tokio::test]
 async fn replay_e11_callback_answer_given_hangs_up() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -3633,16 +3665,31 @@ async fn replay_e11_callback_answer_given_hangs_up() {
     ]])
     .await;
     let call = Call::start(Opts { persona: true, callback: true, server_vad: true, ..Opts::default() });
+    let play_head = call.play_head.clone();
     assert!(wait_until(|| call.setup_ready.load(Ordering::Relaxed)).await, "setup");
     call.say(caller_turn(400));
     assert!(wait_until(|| fake.count(0, "clientContent") >= 1).await, "pickup cue sent");
     assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "answer played");
     tokio::time::sleep(Duration::from_millis(200)).await;
     fast_clock();
-    let (r, force) = call.end_within(Duration::from_secs(30)).await;
+    let t0 = tokio::time::Instant::now();
+    // Residual playout tail 2s past CALLBACK_DONE_QUIET: a wait_playout=true
+    // exit would wait until t0 + 10s, while cb_floor.done_after() exits at ~8s.
+    let tail_hold = Duration::from_secs(2);
+    play_head.set_speech_tail(t0 + CALLBACK_DONE_QUIET + tail_hold);
+    let (r, force) = call.end_within(Duration::from_secs(12)).await;
+    let took = t0.elapsed();
     report("e11_callback_done", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
     assert!(force);
+    assert!(
+        took < CALLBACK_DONE_QUIET + Duration::from_secs(1),
+        "must exit at cb_floor.done_after (~8s) without waiting for playout tail or 25s idle: {took:?}"
+    );
+    assert!(
+        play_head.speech_left(16_000) >= Duration::from_secs(1),
+        "cb_floor.done_after must not wait for residual playout tail"
+    );
 }
 
 /// E11: non-persona call where the caller spoke, then the line stays quiet for
