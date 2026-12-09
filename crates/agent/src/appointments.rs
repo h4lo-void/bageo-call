@@ -306,6 +306,8 @@ const AFTER_WAIT: Duration = Duration::from_secs(3);
 const READ_BACK_REFUSALS_MAX: usize = 2;
 /// Separate appointments a single call may record (`replaces_previous = false`),
 /// bounding To-Do tasks and notification cards against caller / model flooding.
+/// An unconfirmed change of time for the same matter does not count as another
+/// ([`Book::target_of`]).
 pub const MAX_APPOINTMENTS_PER_CALL: usize = 3;
 const MAX_HELD_PER_CALL: usize = 3;
 /// The longest one proposal can run (waiting for the one sent before it and
@@ -694,6 +696,49 @@ enum Target {
     Stale,
 }
 
+/// Two unconfirmed proposals are the same matter when the titles are equal, or
+/// either is blank (a back-up often leaves the title out). Compared after
+/// [`clean_text`], and ignoring bidi / zero-width marks so a right-to-left
+/// title with an invisible mark is still the same title. No case folding and
+/// no Unicode normalization: a different spelling stays a different matter.
+fn same_unconfirmed_matter(a: &str, b: &str) -> bool {
+    let key = |s: &str| {
+        let bare: String = s.chars().filter(|c| !is_title_mark(*c)).collect();
+        bare.trim().to_string()
+    };
+    let a = key(a);
+    let b = key(b);
+    a.is_empty() || b.is_empty() || a == b
+}
+
+/// Bidi and zero-width marks that do not change what the title says.
+fn is_title_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'
+            | '\u{200C}'
+            | '\u{200D}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'
+            | '\u{202B}'
+            | '\u{202C}'
+            | '\u{202D}'
+            | '\u{202E}'
+            | '\u{2060}'
+            | '\u{2061}'
+            | '\u{2062}'
+            | '\u{2063}'
+            | '\u{2064}'
+            | '\u{2066}'
+            | '\u{2067}'
+            | '\u{2068}'
+            | '\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
 impl Book {
 
     /// Where proposal `seq` goes. `replaces` (the model's `replaces_previous`):
@@ -733,15 +778,38 @@ impl Book {
     }
 
     /// [`Self::target`] for a proposal the caller has not confirmed read back
-    /// (`unconfirmed`): it never replaces another unconfirmed time — a change
-    /// and a back-up cannot be told apart then — but goes next to it. A time
-    /// the caller said yes to replaces as before.
-    fn target_of(&self, seq: u64, replaces: bool, start: &str, end: &str, unconfirmed: bool) -> Target {
+    /// (`unconfirmed`). Two unconfirmed proposals of the same matter — titles
+    /// equal, or either blank — are one appointment: the later one takes the
+    /// earlier one's place, even when `replaces` is false. A different title
+    /// stays a second appointment. A time the caller already confirmed is not
+    /// replaced by this rule; a yes still replaces as before.
+    fn target_of(&self, seq: u64, replaces: bool, start: &str, end: &str, title: &str, unconfirmed: bool) -> Target {
         let same = |s: &Slot| s.appt.start == start && s.appt.end == end;
+        // Not the same clock time: that one is handled below, as before.
+        if unconfirmed && !self.slots.iter().any(same) {
+            let same_matter =
+                |s: &Slot| s.appt.time_unconfirmed && same_unconfirmed_matter(&s.appt.title, title);
+            // A later unconfirmed proposal of this matter already stands.
+            if self.slots.iter().any(|s| s.seq > seq && same_matter(s)) {
+                return Target::Stale;
+            }
+            // The previous unconfirmed proposal of this matter, even if the
+            // model sent replaces_previous = false (a back-up of the same thing).
+            if let Some((i, _)) = self
+                .slots
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.born < seq && same_matter(s))
+                .max_by_key(|(_, s)| s.born)
+            {
+                return Target::Change(i);
+            }
+        }
         match self.target(seq, replaces, start, end) {
             Target::Change(i) if unconfirmed && self.slots[i].appt.time_unconfirmed && !same(&self.slots[i]) => Target::New,
-            // Not over because a later unconfirmed time came: only a later time the
-            // caller confirmed, or this very time kept already, makes it so.
+            // Not over because a later unconfirmed time of another matter came:
+            // only a later time the caller confirmed, or this very time kept
+            // already, makes it so.
             Target::Stale
                 if unconfirmed
                     && !self.slots.iter().any(|s| same(s) || (s.seq > seq && !s.appt.time_unconfirmed)) =>
@@ -785,9 +853,9 @@ impl Book {
     fn put(&mut self, target: Target, appt: Appointment, seq: u64, replaces: bool) -> bool {
         // A proposal kept after one sent back: the caller answered the
         // read-back of that time, or changed the time, so the one sent back is
-        // over. Another time sent back as a separate one or a back-up
-        // (replaces_previous false on either) still stands, and an unconfirmed
-        // time replaces no other ([`Self::target_of`]).
+        // over. Another time sent back as a separate matter still stands here.
+        // An unconfirmed put does not clear other held proposals; same-matter
+        // replacement is [`Self::target_of`].
         let changes = replaces && !appt.time_unconfirmed;
         self.held
             .retain(|h| h.seq > seq || (h.appt.start != appt.start && !(changes && h.replaces)));
@@ -957,10 +1025,12 @@ impl CallAppointments {
     /// The call is over. Proposals sent back for the caller's yes that no
     /// later kept proposal replaced are kept after all, marked unconfirmed: a
     /// caller who hangs up before the AI asks still reaches the owner, who
-    /// checks the time with them. A change of time takes the place of a time
-    /// the caller confirmed, never of another unconfirmed one
-    /// ([`Book::target_of`]); with the call full, the oldest unconfirmed one
-    /// gives way to the later one ([`Book::make_room`]).
+    /// checks the time with them. An unconfirmed proposal of the same matter
+    /// (same title, or either blank) takes the place of an earlier unconfirmed
+    /// one ([`Book::target_of`]); a change of time still takes the place of a
+    /// time the caller confirmed when `replaces_previous` says so. With the
+    /// call full, the oldest unconfirmed one of another matter gives way to
+    /// the later one ([`Book::make_room`]).
     pub fn seal_unconfirmed(&self) {
         let mut b = self.book();
         let mut held = std::mem::take(&mut b.held);
@@ -969,7 +1039,7 @@ impl CallAppointments {
         }
         held.sort_by_key(|h| h.seq);
         for h in held {
-            let target = b.target_of(h.seq, h.replaces, &h.appt.start, &h.appt.end, true);
+            let target = b.target_of(h.seq, h.replaces, &h.appt.start, &h.appt.end, &h.appt.title, true);
             if target == Target::Stale {
                 continue;
             }
@@ -1439,9 +1509,12 @@ impl ApptSession {
             .and_then(Value::as_bool)
             .unwrap_or(true);
         let (start, end) = (stamp(start), stamp(end));
+        let title = clean_text(args.get("title"), TITLE_MAX);
         let (target, tag, over_limit) = {
             let mut b = self.book.book();
-            let target = b.target_of(seq, replaces, &start, &end, !confirmed);
+            // Same matter, still unconfirmed: the later time replaces the earlier
+            // one even when replaces_previous is false. A confirmed proposal is not.
+            let target = b.target_of(seq, replaces, &start, &end, &title, !confirmed);
             // Full: the oldest time never confirmed gives way to this later one.
             let over = target == Target::New && b.slots.len() >= MAX_APPOINTMENTS_PER_CALL && !b.make_room(seq);
             let tag = if over || target == Target::Stale { String::new() } else { b.tag_for(target, &self.tag) };
@@ -1465,7 +1538,7 @@ impl ApptSession {
         let appt = Appointment {
             start,
             end,
-            title: clean_text(args.get("title"), TITLE_MAX),
+            title,
             caller_name: clean_text(args.get("caller_name"), NAME_MAX),
             mode: self.mode.as_str().to_string(),
             status: PENDING.to_string(),
@@ -6133,7 +6206,11 @@ mod tests {
     #[tokio::test]
     async fn an_unconfirmed_time_is_sent_back_once_and_no_more_than_twice_a_call() {
         // Separate appointments (replaces_previous false): each one is counted.
-        let raw = |start: String| ToolCall { id: "u".into(), name: PROPOSE.into(), args: json!({"start": start, "title": "看房", "replaces_previous": false}), seq: 0, after: 0 };
+        // Titles differ by time so a same-matter reschedule is not this case.
+        let raw = |start: String| {
+            let title = format!("看房 {start}");
+            ToolCall { id: "u".into(), name: PROPOSE.into(), args: json!({"start": start, "title": title, "replaces_previous": false}), seq: 0, after: 0 }
+        };
         let s = session(Mode::Confirm);
         // The same time again without the flag is kept: the model may have asked and left it out.
         assert_eq!(s.run_tool(&raw(later(2, 10))).await["error"], "confirm_first");
@@ -6276,9 +6353,11 @@ mod tests {
     }
 
     /// "Tomorrow at 8?" sent at once, unconfirmed; then "if not, the day after
-    /// at 7?" — a back-up, sent with replaces_previous false — and the caller
-    /// says goodbye without a yes: the owner gets both, unconfirmed, each with its
-    /// own task. Left out, replaces_previous would have made it one.
+    /// at 7?" — a back-up of the same title, replaces_previous false. Neither
+    /// is confirmed: the later time replaces the earlier one, so the owner gets
+    /// one task. A yes to one of them still keeps the other (a confirmed time
+    /// is not replaced by this rule, and a yes does not drop a different
+    /// unconfirmed time sent with replaces_previous false).
     #[tokio::test]
     async fn a_back_up_time_reaches_the_owner_next_to_the_first_one() {
         let s = session(Mode::Confirm);
@@ -6293,14 +6372,14 @@ mod tests {
         assert_eq!(s.run_tool(&unconfirmed("b", later(2, 19), Some(false))).await["error"], "confirm_first");
         s.book.seal_unconfirmed();
         let kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
-        assert_eq!(kept, vec![(later(1, 20), true), (later(2, 19), true)]);
+        assert_eq!(kept, vec![(later(2, 19), true)]);
         let root = std::env::temp_dir().join(format!("bageo-appt-{}", uuid::Uuid::new_v4()));
         let tasks = TaskStore::new(root.join("tasks"));
         let calls = CallStore::new(root.join("calls"), true, false);
         let mut call = calls.start("pixel-1", "+4930123456", 16000, "active").await.unwrap();
         call.set_appointments(s.book.clone());
         let rec = calls.finalize(call, "ended").await;
-        assert_eq!(create_tasks(&tasks, &rec, &rec.appointment.clone().unwrap()).await.len(), 2);
+        assert_eq!(create_tasks(&tasks, &rec, &rec.appointment.clone().unwrap()).await.len(), 1);
         let _ = std::fs::remove_dir_all(&root);
         // The caller then says yes to the back-up read back: it is kept, and the
         // first one still waits, unconfirmed (it is no change of time).
@@ -6325,24 +6404,26 @@ mod tests {
         let mut kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
         kept.sort();
         assert_eq!(kept, vec![(later(1, 20), false), (later(2, 19), true)]);
-        // The back-up sent without replaces_previous (= true): an unconfirmed time
-        // replaces no other unconfirmed one, so both still reach the owner.
+        // The back-up sent without replaces_previous (= true): same title, both
+        // unconfirmed, so the later time still replaces the earlier one.
         let s = session(Mode::Confirm);
         assert_eq!(s.run_tool(&unconfirmed("a", later(1, 20), None)).await["error"], "confirm_first");
         assert_eq!(s.run_tool(&unconfirmed("c", later(2, 19), None)).await["error"], "confirm_first");
         s.book.seal_unconfirmed();
         let kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
-        assert_eq!(kept, vec![(later(1, 20), true), (later(2, 19), true)]);
+        assert_eq!(kept, vec![(later(2, 19), true)]);
     }
 
-    /// Both times sent, unconfirmed, whatever replaces_previous says: the owner
-    /// always gets both. Once the read-backs are used up, an unconfirmed time is
-    /// kept at once — and still replaces no other unconfirmed one; a time the
-    /// caller said yes to still replaces the one sent back before it.
+    /// Different titles, both unconfirmed, whatever replaces_previous says: the
+    /// owner still gets both (two matters). Once the read-backs are used up, an
+    /// unconfirmed time is kept at once, next to the others; a time the caller
+    /// said yes to still replaces the one sent back before it. The same title
+    /// is one reschedule (same_call_backup_replaces_unconfirmed).
     #[tokio::test]
     async fn an_unconfirmed_time_never_replaces_another_unconfirmed_one() {
         let call = |id: &str, start: String, replaces: Option<bool>, yes: bool| {
-            let mut args = json!({"start": start, "title": "晚餐", "confirmed_by_caller": yes});
+            let title = format!("晚餐 {start}");
+            let mut args = json!({"start": start, "title": title, "confirmed_by_caller": yes});
             if let Some(r) = replaces {
                 args["replaces_previous"] = json!(r);
             }
@@ -6373,6 +6454,179 @@ mod tests {
         s.book.seal_unconfirmed();
         let kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
         assert_eq!(kept, vec![(later(1, 21), false)]);
+    }
+
+    /// Same call, neither time confirmed, same title or a blank title: the later
+    /// proposal replaces the earlier one even when `replaces_previous` is false.
+    /// Titles cover the scripts a caller may use, including a right-to-left one
+    /// with an invisible mark, and a title that only differs by surrounding space.
+    #[tokio::test]
+    async fn same_call_backup_replaces_unconfirmed() {
+        let samples = ["看房", "内見", "집 보기", "Viewing", "Visita", "معاينة", "Просмотр", ""];
+        for title in samples {
+            let pairs: Vec<(&str, &str)> = if title.is_empty() {
+                vec![("", "")]
+            } else {
+                vec![(title, title), (title, ""), ("", title)]
+            };
+            for (first_title, second_title) in pairs {
+                for replaces in [Some(false), None] {
+                    let s = strict_session(Mode::Confirm);
+                    let call = |id: &str, start: String, title: &str, replaces: Option<bool>| {
+                        let mut args = json!({"start": start, "title": title, "confirmed_by_caller": false});
+                        if let Some(r) = replaces {
+                            args["replaces_previous"] = json!(r);
+                        }
+                        ToolCall { id: id.into(), name: PROPOSE.into(), args, seq: next_seq(), after: 0 }
+                    };
+                    let first = later(1, 20);
+                    let second = later(2, 19);
+                    assert_eq!(
+                        s.run_tool(&call("a", first, first_title, replaces)).await["error"],
+                        "confirm_first",
+                        "{first_title:?} {replaces:?}"
+                    );
+                    assert_eq!(
+                        s.run_tool(&call("b", second.clone(), second_title, Some(false))).await["error"],
+                        "confirm_first",
+                        "{first_title:?}/{second_title:?}"
+                    );
+                    s.book.seal_unconfirmed();
+                    let kept: Vec<(String, String, bool)> =
+                        s.book.outcomes().iter().map(|a| (a.start.clone(), a.title.clone(), a.time_unconfirmed)).collect();
+                    assert_eq!(
+                        kept,
+                        vec![(second, second_title.to_string(), true)],
+                        "{first_title:?} -> {second_title:?} replaces={replaces:?}"
+                    );
+                }
+            }
+        }
+        // Surrounding space is the same title. A right-to-left mark is too.
+        let s = strict_session(Mode::Confirm);
+        let spaced = |id: &str, start: String, title: &str| ToolCall {
+            id: id.into(),
+            name: PROPOSE.into(),
+            args: json!({"start": start, "title": title, "confirmed_by_caller": false, "replaces_previous": false}),
+            seq: next_seq(),
+            after: 0,
+        };
+        let first = later(1, 18);
+        let second = later(2, 18);
+        assert_eq!(s.run_tool(&spaced("a", first, "看房")).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&spaced("b", second.clone(), "  看房  ")).await["error"], "confirm_first");
+        s.book.seal_unconfirmed();
+        let got = s.book.outcomes();
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].start.as_str(), got[0].title.as_str()), (second.as_str(), "看房"));
+        let s = strict_session(Mode::Confirm);
+        let marked = "معاينة\u{200F}".to_string();
+        let rtl_later = later(3, 18);
+        assert_eq!(s.run_tool(&spaced("a", later(1, 17), &marked)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&spaced("b", rtl_later.clone(), "معاينة")).await["error"], "confirm_first");
+        s.book.seal_unconfirmed();
+        let got = s.book.outcomes();
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].start.as_str(), got[0].title.as_str()), (rtl_later.as_str(), "معاينة"));
+        // Read-backs used up: a later unconfirmed time kept at once still replaces
+        // the earlier one of the same matter, replaces_previous false.
+        let s = strict_session(Mode::Confirm);
+        let raw = |id: &str, start: String| ToolCall {
+            id: id.into(),
+            name: PROPOSE.into(),
+            args: json!({"start": start, "title": "看房", "replaces_previous": false, "confirmed_by_caller": false}),
+            seq: next_seq(),
+            after: 0,
+        };
+        let t1 = later(1, 10);
+        let t2 = later(2, 10);
+        let t3 = later(3, 10);
+        let t4 = later(4, 10);
+        assert_eq!(s.run_tool(&raw("a", t1)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&raw("b", t2)).await["error"], "confirm_first");
+        assert_eq!(s.run_tool(&raw("c", t3)).await["status"], "pending_owner_confirmation");
+        assert_eq!(s.run_tool(&raw("d", t4.clone())).await["status"], "pending_owner_confirmation");
+        s.book.seal_unconfirmed();
+        let starts: Vec<String> = s.book.outcomes().iter().map(|a| a.start.clone()).collect();
+        assert_eq!(starts, vec![t4]);
+    }
+
+    /// Different titles are two appointments, even when both are unconfirmed and
+    /// `replaces_previous` is false (or left out, or true).
+    #[tokio::test]
+    async fn different_titles_stay_two() {
+        let pairs = [
+            ("看房", "修水管"),
+            ("内見", "打ち合わせ"),
+            ("집 보기", "배관 수리"),
+            ("Viewing", "Plumbing"),
+            ("Visita", "Fontanería"),
+            ("معاينة", "سباكة"),
+            ("Просмотр", "Сантехник"),
+        ];
+        for (a_title, b_title) in pairs {
+            for replaces in [Some(false), Some(true), None] {
+                let s = strict_session(Mode::Confirm);
+                let call = |id: &str, start: String, title: &str, replaces: Option<bool>| {
+                    let mut args = json!({"start": start, "title": title, "confirmed_by_caller": false});
+                    if let Some(r) = replaces {
+                        args["replaces_previous"] = json!(r);
+                    }
+                    ToolCall { id: id.into(), name: PROPOSE.into(), args, seq: next_seq(), after: 0 }
+                };
+                let first = later(1, 20);
+                let second = later(2, 19);
+                assert_eq!(s.run_tool(&call("a", first.clone(), a_title, replaces)).await["error"], "confirm_first");
+                assert_eq!(s.run_tool(&call("b", second.clone(), b_title, replaces)).await["error"], "confirm_first");
+                s.book.seal_unconfirmed();
+                let kept: Vec<(String, String)> =
+                    s.book.outcomes().iter().map(|a| (a.start.clone(), a.title.clone())).collect();
+                assert_eq!(kept, vec![(first, a_title.to_string()), (second, b_title.to_string())], "{replaces:?}");
+            }
+        }
+    }
+
+    /// A time the caller already confirmed is not replaced by a later unconfirmed
+    /// back-up of the same title when `replaces_previous` is false.
+    #[tokio::test]
+    async fn confirmed_is_kept() {
+        let titles = ["看房", "内見", "집 보기", "Viewing", "Visita", "معاينة", "Просмотр"];
+        for title in titles {
+            let s = session(Mode::Confirm);
+            let agreed = later(1, 20);
+            let backup = later(2, 19);
+            assert_eq!(
+                s.run_tool(&ToolCall {
+                    id: "a".into(),
+                    name: PROPOSE.into(),
+                    args: json!({"start": agreed, "title": title, "confirmed_by_caller": true, "replaces_previous": false}),
+                    seq: next_seq(),
+                    after: 0,
+                })
+                .await["status"],
+                "pending_owner_confirmation",
+                "{title}"
+            );
+            assert_eq!(
+                s.run_tool(&ToolCall {
+                    id: "b".into(),
+                    name: PROPOSE.into(),
+                    args: json!({"start": backup, "title": title, "confirmed_by_caller": false, "replaces_previous": false}),
+                    seq: next_seq(),
+                    after: 0,
+                })
+                .await["error"],
+                "confirm_first",
+                "{title}"
+            );
+            s.book.seal_unconfirmed();
+            let kept: Vec<(String, bool)> = s.book.outcomes().iter().map(|a| (a.start.clone(), a.time_unconfirmed)).collect();
+            assert!(
+                kept.iter().any(|(st, unconfirmed)| st == &agreed && !*unconfirmed),
+                "confirmed dropped: {title} {kept:?}"
+            );
+            assert_eq!(kept.len(), 2, "back-up must not replace the confirmed one: {title} {kept:?}");
+        }
     }
 
     /// A yes counts only for a time this call sent back to be read back first;
@@ -6408,10 +6662,12 @@ mod tests {
     /// time said last; three confirmed ones keep their places.
     #[tokio::test]
     async fn a_full_call_keeps_the_latest_time() {
+        // Titles differ: these are separate appointments. The same title would be
+        // one reschedule ([`same_call_backup_replaces_unconfirmed`]).
         let raw = |id: &str, start: String, yes: bool| ToolCall {
             id: id.into(),
             name: PROPOSE.into(),
-            args: json!({"start": start, "title": "看房", "replaces_previous": false, "confirmed_by_caller": yes}),
+            args: json!({"start": start, "title": format!("看房-{id}"), "replaces_previous": false, "confirmed_by_caller": yes}),
             seq: next_seq(),
             after: 0,
         };
