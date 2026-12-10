@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: dotknij „Połącz przez adres IP” i wpisz adres Bageo oraz kod parowania z panelu sterowania. Telefon i komputer muszą być w tej samej sieci.</string>
     <string name="fit_adjusted">Dźwięk rozmów został dostosowany automatycznie</string>
     <string name="fit_noted">Zapisano: dźwięk rozmów na tym telefonie ma problem</string>
-    <string name="fit_problem">Dźwięk rozmów ma problem, a wszystkie ustawienia zostały wypróbowane. Zobacz „Pierwsze użycie na nowym telefonie” w przewodniku.</string>
+    <string name="fit_problem">Głos AI urywał się podczas rozmowy, a ten telefon nie ma już innych ustawień do wypróbowania. Zobacz „Pierwsze użycie na nowym telefonie” w przewodniku.</string>
     <string name="fit_retest">Inne ustawienia dźwięku rozmów są gotowe. Zadzwoń na ten telefon jeszcze raz, aby je wypróbować.</string>
     <string name="fit_unsupported">Ten telefon nie może wysyłać głosu AI do rozmów</string>
     <string name="fit_untested">Dźwięk rozmów nie został jeszcze przetestowany: zadzwoń na ten telefon z innego telefonu i porozmawiaj z AI przez około 20 sekund. Potem Bageo sam go dostosuje.</string>

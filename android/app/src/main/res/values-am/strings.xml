@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi፦ «በIP አድራሻ አገናኝ»ን ይንኩና የBageoን አድራሻ እና ከድር ኮንሶሉ የተገኘውን የማጣመሪያ ኮድ ያስገቡ። ስልኩና ኮምፒውተሩ በአንድ አውታረ መረብ ላይ መሆን አለባቸው።</string>
     <string name="fit_adjusted">የጥሪ ድምፅ በራስ ሰር ተስተካክሏል</string>
     <string name="fit_noted">ተመዝግቧል፦ የዚህ ስልክ የጥሪ ድምፅ ችግር አለበት</string>
-    <string name="fit_problem">የጥሪ ድምፅ ችግር አለበት፤ ሁሉም ቅንብሮች ተሞክረዋል። በመመሪያው ውስጥ “በአዲስ ስልክ የመጀመሪያ አጠቃቀም” የሚለውን ይመልከቱ።</string>
+    <string name="fit_problem">በጥሪ ወቅት የ AI ድምፅ እየቋረጠ ነበር፤ ይህ ስልክ ሌላ የሚሞከር ቅንብር የለውም። በመመሪያው ውስጥ “በአዲስ ስልክ የመጀመሪያ አጠቃቀም” የሚለውን ይመልከቱ።</string>
     <string name="fit_retest">ሌሎች የጥሪ ድምፅ ቅንብሮች ተዘጋጅተዋል። ለመሞከር ይህን ስልክ እንደገና ይደውሉ።</string>
     <string name="fit_unsupported">ይህ ስልክ የ AI ድምፅን ወደ ጥሪዎች መላክ አይችልም</string>
     <string name="fit_untested">የጥሪ ድምፅ ገና አልተሞከረም፦ ይህን ስልክ ከሌላ ስልክ ደውለው ከ AI ጋር ለ20 ሰከንድ ያህል ይነጋገሩ። ከዚያ Bageo በራሱ ያስተካክለዋል።</string>

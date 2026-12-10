@@ -173,7 +173,7 @@
     <!-- Call audio: how well this phone carries the AI's voice into calls -->
     <string name="fit_untested">通話の音声は未テストです。別の電話からこのスマホにかけて AI と 20 秒ほど話すと、Bageo が自動で調整します。</string>
     <string name="fit_adjusted">通話の音声を自動で調整しました</string>
-    <string name="fit_problem">通話の音声に問題があり、すべての設定を試しました。ガイド（英語）の「First use on a new phone」をご覧ください。</string>
+    <string name="fit_problem">通話中、AI の声が途切れ途切れになり、このスマホには試せる別の設定がありません。ガイド（英語）の「First use on a new phone」をご覧ください。</string>
     <string name="fit_unsupported">このスマホは AI の声を通話に流せません</string>
     <string name="fit_retest">通話の音声設定を切り替えました。もう一度電話をかけてテストしてください。</string>
     <string name="fit_noted">このスマホの通話の音声に問題があることを記録しました</string>

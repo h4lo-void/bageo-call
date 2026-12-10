@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: “IP adresiyle bağlan”a dokunun ve Bageo\'nun adresini ve kontrol panelindeki eşleştirme kodunu yazın. Telefon ve bilgisayar aynı ağda olmalı.</string>
     <string name="fit_adjusted">Arama sesi otomatik olarak ayarlandı</string>
     <string name="fit_noted">Not edildi: bu telefonun arama sesinde bir sorun var</string>
-    <string name="fit_problem">Arama sesinde bir sorun var ve tüm ayarlar denendi. Kılavuzdaki “Yeni telefonda ilk kullanım” bölümüne bakın.</string>
+    <string name="fit_problem">Arama sırasında yapay zekânın sesi sürekli kesiliyordu ve bu telefonda denenecek başka ayar kalmadı. Kılavuzdaki “Yeni telefonda ilk kullanım” bölümüne bakın.</string>
     <string name="fit_retest">Arama sesi için başka ayarlar hazır. Denemek için bu telefonu tekrar arayın.</string>
     <string name="fit_unsupported">Bu telefon yapay zekânın sesini aramalara gönderemiyor</string>
     <string name="fit_untested">Arama sesi henüz test edilmedi: bu telefonu başka bir telefondan arayın ve yaklaşık 20 saniye yapay zekâ ile konuşun. Ardından Bageo bunu kendisi ayarlar.</string>

@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: tik “Koppel met IP-adres” en voer Bageo se adres en die saambindkode van die webkonsole in. Die foon en rekenaar moet op dieselfde netwerk wees.</string>
     <string name="fit_adjusted">Oproepklank is outomaties aangepas</string>
     <string name="fit_noted">Aangeteken: die oproepklank van hierdie foon het \'n probleem</string>
-    <string name="fit_problem">Oproepklank het \'n probleem en alle instellings is probeer. Sien “Eerste gebruik op \'n nuwe foon” in die gids.</string>
+    <string name="fit_problem">Die AI se stem het aanhou wegval tydens \'n oproep, en hierdie foon het geen ander instellings meer om te probeer nie. Sien “Eerste gebruik op \'n nuwe foon” in die gids.</string>
     <string name="fit_retest">Ander oproepklankinstellings is gereed. Bel hierdie foon weer om dit te toets.</string>
     <string name="fit_unsupported">Hierdie foon kan nie die AI se stem in oproepe stuur nie</string>
     <string name="fit_untested">Oproepklank is nog nie getoets nie: bel hierdie foon vanaf \'n ander foon en praat ongeveer 20 sekondes met die AI. Bageo pas dit dan self aan.</string>

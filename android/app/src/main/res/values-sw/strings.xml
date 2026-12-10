@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: gusa “Unganisha kwa anwani ya IP” kisha weka anwani ya Bageo na msimbo wa kuoanisha kutoka dashibodi ya wavuti. Simu na kompyuta lazima ziwe kwenye mtandao mmoja.</string>
     <string name="fit_adjusted">Sauti ya simu imerekebishwa kiotomatiki</string>
     <string name="fit_noted">Imebainishwa: simu hii ina tatizo la sauti ya simu</string>
-    <string name="fit_problem">Sauti ya simu ina tatizo na mipangilio yote imejaribiwa. Tazama “Matumizi ya kwanza kwenye simu mpya” kwenye mwongozo.</string>
+    <string name="fit_problem">Sauti ya AI iliendelea kukatika wakati wa simu, na simu hii haina mipangilio mingine ya kujaribu. Tazama “Matumizi ya kwanza kwenye simu mpya” kwenye mwongozo.</string>
     <string name="fit_retest">Mipangilio mingine ya sauti ya simu iko tayari. Piga simu tena kwenda simu hii ili kuijaribu.</string>
     <string name="fit_unsupported">Simu hii haiwezi kutuma sauti ya AI ndani ya mazungumzo ya simu</string>
     <string name="fit_untested">Sauti ya simu bado haijajaribiwa: piga simu kwenda simu hii kutoka simu nyingine na zungumza na AI kwa takriban sekunde 20. Kisha Bageo itairekebisha yenyewe.</string>

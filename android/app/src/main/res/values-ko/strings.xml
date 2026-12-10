@@ -173,7 +173,7 @@
     <!-- Call audio: how well this phone carries the AI's voice into calls -->
     <string name="fit_untested">통화 소리를 아직 테스트하지 않았습니다. 다른 전화로 이 휴대전화에 걸어 AI와 20초 정도 이야기하면 Bageo가 자동으로 맞춥니다.</string>
     <string name="fit_adjusted">통화 소리를 자동으로 조정했습니다</string>
-    <string name="fit_problem">통화 소리에 문제가 있어 모든 설정을 시도했습니다. 안내서(영어)의 \'First use on a new phone\' 항목을 확인하세요.</string>
+    <string name="fit_problem">통화 중에 AI 목소리가 계속 끊겼으며, 이 휴대전화에는 더 시도할 설정이 없습니다. 안내서(영어)의 \'First use on a new phone\' 항목을 확인하세요.</string>
     <string name="fit_unsupported">이 휴대전화는 AI 목소리를 통화에 내보낼 수 없습니다</string>
     <string name="fit_retest">통화 소리 설정을 바꿨습니다. 다시 전화를 걸어 테스트하세요.</string>
     <string name="fit_noted">이 휴대전화의 통화 소리에 문제가 있다고 기록했습니다</string>

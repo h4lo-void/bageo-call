@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: atinge „Conectează prin adresa IP” și introdu adresa Bageo și codul de asociere din consola web. Telefonul și calculatorul trebuie să fie în aceeași rețea.</string>
     <string name="fit_adjusted">Sunetul apelurilor a fost reglat automat</string>
     <string name="fit_noted">Notat: sunetul apelurilor de pe acest telefon are o problemă</string>
-    <string name="fit_problem">Sunetul apelurilor are o problemă și toate setările au fost încercate. Vezi „Prima utilizare pe un telefon nou” în ghid.</string>
+    <string name="fit_problem">Vocea AI se întrerupea mereu în timpul unui apel, iar acest telefon nu mai are alte setări de încercat. Vezi „Prima utilizare pe un telefon nou” în ghid.</string>
     <string name="fit_retest">Alte setări pentru sunetul apelurilor sunt gata. Sună din nou acest telefon pentru a le testa.</string>
     <string name="fit_unsupported">Acest telefon nu poate trimite vocea AI în apeluri</string>
     <string name="fit_untested">Sunetul apelurilor nu a fost încă testat: sună acest telefon de pe alt telefon și vorbește cu AI timp de aproximativ 20 de secunde. Apoi Bageo îl reglează singur.</string>

@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: puuduta „Ühenda IP-aadressiga“ ning sisesta Bageo aadress ja veebikonsooli sidumiskood. Telefon ja arvuti peavad olema samas võrgus.</string>
     <string name="fit_adjusted">Kõneheli häälestati automaatselt</string>
     <string name="fit_noted">Märgitud: selle telefoni kõnehelil on probleem</string>
-    <string name="fit_problem">Kõnehelil on probleem ja kõiki seadeid on proovitud. Vaata juhendist jaotist „Esmakordne kasutus uues telefonis“.</string>
+    <string name="fit_problem">AI hääl katkes kõne ajal korduvalt ja sellel telefonil ei ole enam seadeid, mida proovida. Vaata juhendist jaotist „Esmakordne kasutus uues telefonis“.</string>
     <string name="fit_retest">Teised kõneheli seaded on valmis. Helista sellele telefonile uuesti, et neid proovida.</string>
     <string name="fit_unsupported">See telefon ei saa AI häält kõnedesse saata</string>
     <string name="fit_untested">Kõneheli pole veel testitud: helista sellele telefonile teisest telefonist ja räägi umbes 20 sekundit AI-ga. Seejärel häälestab Bageo selle ise.</string>

@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: tryk på »Opret forbindelse via IP-adresse«, og skriv Bageos adresse og parringskoden fra kontrolpanelet. Telefonen og computeren skal være på samme netværk.</string>
     <string name="fit_adjusted">Opkaldslyden er justeret automatisk</string>
     <string name="fit_noted">Noteret: opkaldslyden på denne telefon har et problem</string>
-    <string name="fit_problem">Opkaldslyden har et problem, og alle indstillinger er prøvet. Se “Første brug på en ny telefon” i vejledningen.</string>
+    <string name="fit_problem">AI\'ens stemme blev ved med at falde ud under et opkald, og denne telefon har ikke flere indstillinger at prøve. Se “Første brug på en ny telefon” i vejledningen.</string>
     <string name="fit_retest">Andre indstillinger for opkaldslyd er klar. Ring til denne telefon igen for at teste dem.</string>
     <string name="fit_unsupported">Denne telefon kan ikke sende AI\'ens stemme ind i opkald</string>
     <string name="fit_untested">Opkaldslyden er endnu ikke testet: ring til denne telefon fra en anden telefon, og tal med AI\'en i omkring 20 sekunder. Så justerer Bageo den selv.</string>

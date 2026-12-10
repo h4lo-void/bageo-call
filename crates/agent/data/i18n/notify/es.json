@@ -162,7 +162,7 @@
     "n_fit_failed_title": "Problema con el audio de las llamadas",
     "n_fit_ok": "El audio de las llamadas funciona.",
     "n_fit_adjusted": "Bageo ajustó el audio de las llamadas. Ya funciona.",
-    "n_fit_problem": "El audio de las llamadas tiene un problema y ya se probaron todos los ajustes. Consulta «First use on a new phone» en la guía (en inglés).",
+    "n_fit_problem": "La voz de la IA se cortaba durante la llamada y este teléfono no tiene más ajustes que probar. Consulta «First use on a new phone» en la guía (en inglés).",
     "n_fit_unsupported": "Este teléfono no puede enviar la voz de la IA a las llamadas."
   },
   "lists": {

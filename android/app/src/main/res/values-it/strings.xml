@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: tocca «Connetti tramite indirizzo IP» e inserisci l\'indirizzo di Bageo e il codice di abbinamento della console web. Telefono e computer devono essere sulla stessa rete.</string>
     <string name="fit_adjusted">L\'audio delle chiamate è stato regolato automaticamente</string>
     <string name="fit_noted">Registrato: l\'audio delle chiamate di questo telefono ha un problema</string>
-    <string name="fit_problem">L\'audio delle chiamate ha un problema e sono state provate tutte le impostazioni. Vedi «Primo utilizzo su un telefono nuovo» nella guida.</string>
+    <string name="fit_problem">La voce dell\'AI si interrompeva di continuo durante una chiamata e questo telefono non ha altre impostazioni da provare. Vedi «Primo utilizzo su un telefono nuovo» nella guida.</string>
     <string name="fit_retest">Altre impostazioni dell\'audio delle chiamate sono pronte. Chiama di nuovo questo telefono per provarle.</string>
     <string name="fit_unsupported">Questo telefono non può inviare la voce dell\'AI nelle chiamate</string>
     <string name="fit_untested">L\'audio delle chiamate non è ancora stato testato: chiama questo telefono da un altro telefono e parla con l\'AI per circa 20 secondi. Poi Bageo lo regola da solo.</string>

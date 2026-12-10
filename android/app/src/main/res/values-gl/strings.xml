@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: toque «Conectar por enderezo IP» e introduza o enderezo de Bageo e o código de vinculación da consola web. O teléfono e o ordenador deben estar na mesma rede.</string>
     <string name="fit_adjusted">O son das chamadas axustouse automaticamente</string>
     <string name="fit_noted">Anotado: o son das chamadas deste teléfono ten un problema</string>
-    <string name="fit_problem">O son das chamadas ten un problema e probáronse todos os axustes. Consulta «Primeiro uso nun teléfono novo» na guía.</string>
+    <string name="fit_problem">A voz da AI cortábase durante unha chamada e este teléfono non ten máis axustes que probar. Consulta «Primeiro uso nun teléfono novo» na guía.</string>
     <string name="fit_retest">Hai outros axustes do son das chamadas preparados. Volve chamar a este teléfono para probalos.</string>
     <string name="fit_unsupported">Este teléfono non pode enviar a voz da AI ás chamadas</string>
     <string name="fit_untested">O son das chamadas aínda non se probou: chama a este teléfono desde outro e fala coa AI durante uns 20 segundos. Despois Bageo axustarao por si mesmo.</string>

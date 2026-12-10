@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: toca «Connecta per adreça IP» i introdueix l\'adreça de Bageo i el codi de vinculació de la consola web. El telèfon i l\'ordinador han d\'estar a la mateixa xarxa.</string>
     <string name="fit_adjusted">L\'àudio de les trucades s\'ha ajustat automàticament</string>
     <string name="fit_noted">Anotat: l\'àudio de les trucades d\'aquest telèfon té un problema</string>
-    <string name="fit_problem">L\'àudio de les trucades té un problema i s\'han provat tots els ajustos. Consulta «Primer ús en un telèfon nou» a la guia.</string>
+    <string name="fit_problem">La veu de l\'AI es tallava durant una trucada i aquest telèfon no té més ajustos per provar. Consulta «Primer ús en un telèfon nou» a la guia.</string>
     <string name="fit_retest">Hi ha altres ajustos d\'àudio de trucades preparats. Torna a trucar a aquest telèfon per provar-los.</string>
     <string name="fit_unsupported">Aquest telèfon no pot enviar la veu de l\'AI a les trucades</string>
     <string name="fit_untested">Encara no s\'ha provat l\'àudio de les trucades: truca a aquest telèfon des d\'un altre i parla amb l\'AI durant uns 20 segons. Després Bageo l\'ajustarà ell mateix.</string>

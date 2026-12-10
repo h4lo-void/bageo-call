@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: «IP ünvanı ilə qoşul» düyməsinə toxunun və Bageo ünvanını və veb konsoldakı qoşulma kodunu yazın. Telefon və kompüter eyni şəbəkədə olmalıdır.</string>
     <string name="fit_adjusted">Zəng səsi avtomatik tənzimləndi</string>
     <string name="fit_noted">Qeyd olundu: bu telefonun zəng səsində problem var</string>
-    <string name="fit_problem">Zəng səsində problem var və bütün ayarlar sınaqdan keçirilib. Bələdçidə “Yeni telefonda ilk istifadə” bölməsinə baxın.</string>
+    <string name="fit_problem">Zəng zamanı AI-nin səsi kəsilə-kəsilə gəlirdi və bu telefonda sınanacaq başqa ayar qalmayıb. Bələdçidə “Yeni telefonda ilk istifadə” bölməsinə baxın.</string>
     <string name="fit_retest">Zəng səsi üçün digər ayarlar hazırdır. Sınamaq üçün bu telefona yenidən zəng edin.</string>
     <string name="fit_unsupported">Bu telefon AI-nin səsini zənglərə göndərə bilmir</string>
     <string name="fit_untested">Zəng səsi hələ yoxlanmayıb: bu telefona başqa telefondan zəng edin və təxminən 20 saniyə AI ilə danışın. Bageo sonra onu özü tənzimləyəcək.</string>

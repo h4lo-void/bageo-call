@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: tapnite »Poveži prek naslova IP« in vnesite naslov Bageo in kodo za seznanjanje iz spletne konzole. Telefon in računalnik morata biti v istem omrežju.</string>
     <string name="fit_adjusted">Zvok klicev je bil samodejno nastavljen</string>
     <string name="fit_noted">Zabeleženo: zvok klicev na tem telefonu ima težavo</string>
-    <string name="fit_problem">Zvok klicev ima težavo in vse nastavitve so bile preizkušene. Glejte »Prva uporaba na novem telefonu« v priročniku.</string>
+    <string name="fit_problem">Glas AI se je med klicem vedno znova prekinjal in ta telefon nima več drugih nastavitev za preizkus. Glejte »Prva uporaba na novem telefonu« v priročniku.</string>
     <string name="fit_retest">Druge nastavitve zvoka klicev so pripravljene. Ta telefon pokličite znova, da jih preizkusite.</string>
     <string name="fit_unsupported">Ta telefon ne more pošiljati glasu AI v klice</string>
     <string name="fit_untested">Zvok klicev še ni preizkušen: pokličite ta telefon z drugega telefona in približno 20 sekund se pogovarjajte z AI. Nato ga bo Bageo nastavil sam.</string>

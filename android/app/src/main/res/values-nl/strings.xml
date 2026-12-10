@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wifi: tik op “Verbinden via IP-adres” en voer het adres van Bageo en de koppelcode uit de webconsole in. De telefoon en de computer moeten in hetzelfde netwerk zitten.</string>
     <string name="fit_adjusted">Het gespreksgeluid is automatisch aangepast</string>
     <string name="fit_noted">Genoteerd: het gespreksgeluid van deze telefoon heeft een probleem</string>
-    <string name="fit_problem">Het gespreksgeluid heeft een probleem en alle instellingen zijn geprobeerd. Zie “Eerste gebruik op een nieuwe telefoon” in de handleiding.</string>
+    <string name="fit_problem">De stem van de AI viel tijdens een gesprek steeds weg, en deze telefoon heeft geen andere instellingen meer om te proberen. Zie “Eerste gebruik op een nieuwe telefoon” in de handleiding.</string>
     <string name="fit_retest">Andere instellingen voor het gespreksgeluid staan klaar. Bel deze telefoon opnieuw om ze te testen.</string>
     <string name="fit_unsupported">Deze telefoon kan de stem van de AI niet in gesprekken sturen</string>
     <string name="fit_untested">Het gespreksgeluid is nog niet getest: bel deze telefoon met een andere telefoon en praat ongeveer 20 seconden met de AI. Daarna stelt Bageo het zelf in.</string>

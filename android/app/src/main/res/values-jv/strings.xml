@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: tutul “Sambung nganggo alamat IP” lan lebokaké alamat Bageo lan kode pasang saka konsol web. Telpon lan komputer kudu ing jaringan sing padha.</string>
     <string name="fit_adjusted">Swara telpon wis disetel kanthi otomatis</string>
     <string name="fit_noted">Wis dicathet: swara telpon ing telpon iki ana masalah</string>
-    <string name="fit_problem">Swara telpon ana masalah lan kabeh setelan wis dicoba. Delengen “Panggunaan pisanan ing telpon anyar” ing pandhuan.</string>
+    <string name="fit_problem">Swara AI terus pedhot-pedhot sajrone telpon, lan telpon iki ora duwe setelan liyane sing bisa dicoba. Delengen “Panggunaan pisanan ing telpon anyar” ing pandhuan.</string>
     <string name="fit_retest">Setelan swara telpon liyane wis siap. Telpunen maneh telpon iki kanggo nyoba.</string>
     <string name="fit_unsupported">Telpon iki ora bisa ngirim swara AI menyang telpon</string>
     <string name="fit_untested">Swara telpon durung dites: telpuna telpon iki saka telpon liyane lan ngobrola karo AI kira-kira 20 detik. Sawise iku Bageo bakal nyetel dhewe.</string>

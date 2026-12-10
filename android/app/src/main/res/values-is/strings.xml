@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: ýttu á „Tengjast með IP-tölu“ og sláðu inn slóð Bageo og pörunarkóðann úr stjórnborðinu. Síminn og tölvan verða að vera á sama neti.</string>
     <string name="fit_adjusted">Hljóð símtala var stillt sjálfkrafa</string>
     <string name="fit_noted">Skráð: vandamál er með hljóð símtala í þessum síma</string>
-    <string name="fit_problem">Vandamál er með hljóð símtala og allar stillingar hafa verið reyndar. Sjáðu „Fyrsta notkun í nýjum síma“ í leiðbeiningunum.</string>
+    <string name="fit_problem">Rödd AI datt út aftur og aftur í símtali og þessi sími á engar fleiri stillingar eftir til að reyna. Sjáðu „Fyrsta notkun í nýjum síma“ í leiðbeiningunum.</string>
     <string name="fit_retest">Aðrar stillingar fyrir hljóð símtala eru tilbúnar. Hringdu aftur í þennan síma til að prófa þær.</string>
     <string name="fit_unsupported">Þessi sími getur ekki sent rödd AI inn í símtöl</string>
     <string name="fit_untested">Hljóð símtala hefur ekki verið prófað: hringdu í þennan síma úr öðrum síma og talaðu við AI í um 20 sekúndur. Þá stillir Bageo það sjálft.</string>
