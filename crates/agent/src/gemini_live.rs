@@ -121,6 +121,15 @@ const FIRST_DELIVERY_RETRY_AFTER: Duration = Duration::from_millis(2_500);
 const KICK_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const SETUP_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const API_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long after the follow-up reply finishes we wait for late input
+/// transcription before settling a deferred opening-followup check when
+/// Gemini Live omits a `finished` marker. Long enough for lagging input STT
+/// (typically 0.5-2 s behind `turnComplete`), short enough that a genuine
+/// drift reminder still lands even if the caller stays quiet.
+const OPENING_FOLLOWUP_SETTLE_WAIT: Duration = Duration::from_secs(4);
+/// Backoff before retrying a language switch or drift note whose WebSocket
+/// write failed, so a flaky send does not spin on the 20 ms loop tick.
+const LANG_NOTE_RETRY_WAIT: Duration = Duration::from_millis(200);
 
 /// Uplink chunk size to Gemini (~40 ms @ 16 kHz mono s16le).
 const UPLINK_CHUNK_MS: u32 = 40;
@@ -4960,6 +4969,186 @@ fn extract_transcription_snippets(v: &Value) -> (Vec<String>, Vec<String>) {
     (input, output)
 }
 
+fn input_transcription_finished(v: &Value) -> bool {
+    ["/serverContent/inputTranscription/finished", "/inputTranscription/finished"]
+        .into_iter()
+        .any(|path| v.pointer(path).and_then(Value::as_bool) == Some(true))
+}
+
+#[derive(Default)]
+struct OpeningFollowup {
+    /// Accumulated input transcription for the single caller turn following
+    /// a misheard-possible opening turn.
+    caller_text: String,
+    /// Non-empty audible AI replies produced while this caller turn is pending.
+    /// Extra AI turns before settlement share this single deferred judgement.
+    replies: Vec<String>,
+    /// Set once the first audible AI reply for this caller turn finishes;
+    /// settlement runs no later than this deadline.
+    settle_deadline: Option<tokio::time::Instant>,
+}
+
+impl OpeningFollowup {
+    fn collect(&mut self, caller_recent: &mut String) {
+        if !caller_recent.is_empty() {
+            push_tx_window(&mut self.caller_text, caller_recent, 400);
+            caller_recent.clear();
+        }
+    }
+
+    fn record_reply(&mut self, reply: &str, now: tokio::time::Instant) {
+        if !reply.trim().is_empty() {
+            self.replies.push(reply.to_string());
+        }
+        self.settle_deadline.get_or_insert(now + OPENING_FOLLOWUP_SETTLE_WAIT);
+    }
+
+    fn ready_to_settle(&self) -> bool {
+        self.settle_deadline.is_some()
+    }
+}
+
+struct PendingLangDrift {
+    drift: crate::lang_lock::Drift,
+    retry_after: Option<tokio::time::Instant>,
+}
+
+/// Session-scoped pending language switch and drift notes, so neither is lost
+/// when settlement happens mid-generation or a WebSocket send fails.
+#[derive(Default)]
+struct LangNoteState {
+    switch_owed: Option<crate::lang_lock::Spoken>,
+    switch_retry_at: Option<tokio::time::Instant>,
+    drift_owed: Option<PendingLangDrift>,
+}
+
+impl LangNoteState {
+    fn record_caller_turn(
+        &mut self,
+        call_language: &mut crate::lang_lock::CallLanguage,
+        caller_turn: &str,
+        serial: &str,
+    ) -> bool {
+        let before = call_language.spoken();
+        call_language.caller_turn(caller_turn);
+        let now_in = call_language.spoken();
+        if now_in == before {
+            return false;
+        }
+        info!(
+            "call_language now={} serial={serial}",
+            call_language.lang().map_or("other", |lang| lang.code())
+        );
+        self.switch_owed = Some(now_in);
+        self.switch_retry_at = None;
+        self.drift_owed = None;
+        true
+    }
+
+    fn settle_opening_followup(
+        &mut self,
+        call_language: &mut crate::lang_lock::CallLanguage,
+        followup: OpeningFollowup,
+        serial: &str,
+        pending_turn_bump: bool,
+    ) -> bool {
+        let switched = self.record_caller_turn(call_language, &followup.caller_text, serial);
+        if switched || self.drift_owed.is_some() {
+            return switched;
+        }
+        for reply in &followup.replies {
+            if call_language.reply_matches_opening_followup(&followup.caller_text, reply) {
+                continue;
+            }
+            if let Some(mut drift) = call_language.check_drift(reply, "") {
+                if pending_turn_bump {
+                    drift.turn = drift.turn.saturating_add(1);
+                }
+                self.drift_owed = Some(PendingLangDrift { drift, retry_after: None });
+                break;
+            }
+        }
+        false
+    }
+
+    /// Deliver any owed switch or drift note in a safe pause. Returns
+    /// `(switch_told, drift_told)`. Failed sends stay owed with backoff and
+    /// do not consume a drift reminder slot.
+    #[allow(clippy::too_many_arguments)]
+    async fn flush(
+        &mut self,
+        sink: &mut LiveSink,
+        serial: &str,
+        prompt_lang: crate::locale::Lang,
+        cantonese: bool,
+        call_region: Option<crate::country_profile::Region>,
+        call_language: &mut crate::lang_lock::CallLanguage,
+        can_tell: bool,
+    ) -> (bool, bool) {
+        if !can_tell {
+            return (false, false);
+        }
+        let now = tokio::time::Instant::now();
+        if let Some(to) = self.switch_owed {
+            if self.switch_retry_at.is_some_and(|t| now < t) {
+                return (false, false);
+            }
+            if send_language_switch(sink, serial, prompt_lang, to, cantonese, call_region).await {
+                self.switch_owed = None;
+                self.switch_retry_at = None;
+                self.drift_owed = None;
+                return (true, false);
+            }
+            self.switch_retry_at = Some(tokio::time::Instant::now() + LANG_NOTE_RETRY_WAIT);
+            return (false, false);
+        }
+        if let Some(owed) = self.drift_owed.as_mut() {
+            if owed.retry_after.is_some_and(|t| now < t) {
+                return (false, false);
+            }
+            if call_language.lang() != Some(owed.drift.call) || !call_language.can_send_drift() {
+                self.drift_owed = None;
+                return (false, false);
+            }
+            let drift = owed.drift;
+            if send_language_drift(sink, serial, prompt_lang, drift, cantonese, call_region).await {
+                call_language.record_drift_sent();
+                self.drift_owed = None;
+                return (false, true);
+            }
+            owed.retry_after = Some(tokio::time::Instant::now() + LANG_NOTE_RETRY_WAIT);
+        }
+        (false, false)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_closing_language(
+    call_language: &crate::lang_lock::CallLanguage,
+    closing_sm: &mut crate::closing::ClosingMachine,
+    closing_lang_opened: &'static str,
+    persona: bool,
+    errand_is_none: bool,
+    goodbye_hangup_delay_ms: u64,
+    hangup_delay_ms: &mut u64,
+    hangup_timer: &mut Option<crate::closing::HangupTimer>,
+    serial: &str,
+) {
+    // The closing follows the call's language, and so
+    // does the goodbye clock when the SIM's country has none.
+    let lang = crate::closing::closing_lang(call_language.lang(), closing_lang_opened);
+    closing_sm.follow_lang(lang);
+    if persona && errand_is_none {
+        let t = crate::closing::hangup_timer(
+            goodbye_hangup_delay_ms,
+            crate::call_sim_country(serial).as_deref(),
+            lang,
+        );
+        *hangup_delay_ms = t.ms;
+        *hangup_timer = Some(t);
+    }
+}
+
 /// A transcription fragment tidied ([`tidy_cjk_spaces`]) that keeps the space
 /// the STT put at its start (" bye") and at its end ("Okay ") as one space, as
 /// long as the letter next to it is not Chinese or Japanese: the break between
@@ -6030,6 +6219,10 @@ pub async fn run_session(
     // The caller's words since the AI last answered them, and whether those asked
     // us to hold on ("等一下，我去拿", "one moment"): a long quiet line is expected.
     let mut caller_recent = String::new();
+    let mut caller_tx_finished = false;
+    // Input STT can arrive after turnComplete. Keep the first follow-up until
+    // its transcript finishes or the next caller activity begins.
+    let mut opening_followup: Option<OpeningFollowup> = None;
     let mut caller_hold = false;
     // An errand call: wrapped up at 9:30, ended at 10 minutes.
     let (mut wrap_secs, mut wrap_force_secs, mut max_secs) = if errand.is_some() {
@@ -6060,9 +6253,9 @@ pub async fn run_session(
             .join(","),
         call_language.follows_others()
     );
-    // A change of the call's language the model has not been told of yet (told
-    // in the pause after its turn, like the drift reminder).
-    let mut lang_switch_owed: Option<crate::lang_lock::Spoken> = None;
+    // Pending language switch and drift notes (sent in a safe pause, retried on
+    // send failure).
+    let mut lang_notes = LangNoteState::default();
     // Hints for the AI's own voice. A caller found to speak Thai, Russian, Arabic or
     // Hindi adds theirs; the next rotated session carries it (`ai_stt_grown`).
     let mut ai_stt_codes = stt_ai_codes(opening_lang, lang_plan.caller_other_stt);
@@ -7680,6 +7873,39 @@ pub async fn run_session(
             }
             last_activity_at = tokio::time::Instant::now();
         }
+        // Settle a deferred opening follow-up once its wait limit expires, and
+        // deliver any owed language switch or drift reminder in a safe pause.
+        if !model_generating {
+            let now_lang = tokio::time::Instant::now();
+            if let Some(mut followup) = opening_followup.take_if(|f| {
+                f.settle_deadline.is_some_and(|due| now_lang >= due)
+            }) {
+                followup.collect(&mut caller_recent);
+                caller_tx_finished = false;
+                if lang_notes.settle_opening_followup(&mut call_language, followup, serial, false) {
+                    sync_closing_language(
+                        &call_language,
+                        &mut closing_sm,
+                        closing_lang_opened,
+                        persona,
+                        errand.is_none(),
+                        goodbye_hangup_delay_ms,
+                        &mut hangup_delay_ms,
+                        &mut hangup_timer,
+                        serial,
+                    );
+                }
+            }
+            let can_tell_now = persona
+                && errand.is_none()
+                && !model_turn_pending
+                && !activity_open
+                && !goodbye_pending
+                && ivr_since.is_none();
+            lang_notes
+                .flush(&mut sink, serial, prompt_lang, cantonese, call_region, &mut call_language, can_tell_now)
+                .await;
+        }
         let idle_end_secs = if persona { quiet_end_secs } else { LIVE_IDLE_SECS };
 
         // Idle after last real activity (caller voice or model audio).
@@ -8861,6 +9087,18 @@ pub async fn run_session(
                                         );
                                     }
                                 }
+                                // Track `finished` only for the current caller utterance:
+                                // new text without `finished` clears any stale marker from an
+                                // earlier utterance, and a bare `finished` before any text
+                                // arrives for this turn is a late marker from the previous one.
+                                let got_input_finished = input_transcription_finished(v_tx);
+                                let has_turn_text = !caller_recent.is_empty()
+                                    || opening_followup.as_ref().is_some_and(|f| !f.caller_text.is_empty());
+                                if !in_tx.is_empty() {
+                                    caller_tx_finished = got_input_finished && has_turn_text;
+                                } else if got_input_finished && has_turn_text {
+                                    caller_tx_finished = true;
+                                }
                                 if v.pointer("/serverContent/interrupted").and_then(|x| x.as_bool())
                                     == Some(true)
                                 {
@@ -9041,31 +9279,46 @@ pub async fn run_session(
                                                 "call_language kept serial={serial} — the caller's turn came within the carrier prompt"
                                             );
                                         }
-                                        if let Some(now_in) = tells_language
-                                            .then(|| call_language.caller_turn(&caller_turn))
-                                            .flatten()
-                                        {
-                                            info!(
-                                                "call_language now={} serial={serial}",
-                                                match now_in {
-                                                    crate::lang_lock::Spoken::Lang(l) => l.code(),
-                                                    crate::lang_lock::Spoken::Other => "other",
-                                                }
-                                            );
-                                            lang_switch_owed = Some(now_in);
-                                            // The closing follows the call's language, and so
-                                            // does the goodbye clock when the SIM's country has none.
-                                            let lang = crate::closing::closing_lang(call_language.lang(), closing_lang_opened);
-                                            closing_sm.follow_lang(lang);
-                                            if persona && errand.is_none() {
-                                                let t = crate::closing::hangup_timer(
+                                        // Fallback settlement if a previous follow-up reached
+                                        // a new caller EOU without going through local VAD open.
+                                        // An interrupted or tool-only reply has not finished an
+                                        // audible reply yet and keeps collecting the same turn.
+                                        if let Some(previous) = opening_followup.take_if(|f| f.ready_to_settle()) {
+                                            if lang_notes.settle_opening_followup(&mut call_language, previous, serial, false) {
+                                                sync_closing_language(
+                                                    &call_language,
+                                                    &mut closing_sm,
+                                                    closing_lang_opened,
+                                                    persona,
+                                                    errand.is_none(),
                                                     goodbye_hangup_delay_ms,
-                                                    crate::call_sim_country(serial).as_deref(),
-                                                    lang,
+                                                    &mut hangup_delay_ms,
+                                                    &mut hangup_timer,
+                                                    serial,
                                                 );
-                                                hangup_delay_ms = t.ms;
-                                                hangup_timer = Some(t);
                                             }
+                                        }
+                                        let defer_opening_followup = tells_language
+                                            && persona
+                                            && errand.is_none()
+                                            && (opening_followup.is_some() || call_language.expects_opening_followup());
+                                        if tells_language && !defer_opening_followup
+                                            && lang_notes.record_caller_turn(&mut call_language, &caller_turn, serial)
+                                        {
+                                            sync_closing_language(
+                                                &call_language,
+                                                &mut closing_sm,
+                                                closing_lang_opened,
+                                                persona,
+                                                errand.is_none(),
+                                                goodbye_hangup_delay_ms,
+                                                &mut hangup_delay_ms,
+                                                &mut hangup_timer,
+                                                serial,
+                                            );
+                                        }
+                                        if !defer_opening_followup {
+                                            caller_tx_finished = false;
                                         }
                                         info!(
                                             "Gemini Live new model turn after caller serial={serial} (clear recap STT window)"
@@ -9188,6 +9441,10 @@ pub async fn run_session(
                                                 );
                                             }
                                         }
+                                        if defer_opening_followup {
+                                            let followup = opening_followup.get_or_insert_with(OpeningFollowup::default);
+                                            push_tx_window(&mut followup.caller_text, &caller_turn, 400);
+                                        }
                                     }
                                     if first_downlink_at.is_none() {
                                         first_downlink_at = Some(tokio::time::Instant::now());
@@ -9237,6 +9494,62 @@ pub async fn run_session(
                                 );
                                 let turn_tx_mark = if turn_complete { ai_turn_tx_mark.take() } else { None };
                                 let turn_began_at = if turn_complete { turn_audio_from.take() } else { None };
+                                let mut skip_opening_drift = false;
+                                let audible_reply_done = turn_complete && !tool_quiet && turn_began_at.is_some();
+                                if let Some(followup) = opening_followup.as_mut() {
+                                    followup.collect(&mut caller_recent);
+                                    if turn_complete {
+                                        // Any AI turn produced while this opening follow-up is
+                                        // deferred shares the single judgement instead of running
+                                        // a separate drift check in `on_turn_complete`.
+                                        skip_opening_drift = true;
+                                        if audible_reply_done {
+                                            followup.record_reply(&turn_out_text, tokio::time::Instant::now());
+                                        }
+                                    }
+                                }
+                                let now_settle = tokio::time::Instant::now();
+                                if !model_generating {
+                                    if let Some(mut followup) = opening_followup.take_if(|f| {
+                                        f.ready_to_settle()
+                                            && (caller_tx_finished
+                                                || f.settle_deadline.is_some_and(|due| now_settle >= due))
+                                    }) {
+                                        followup.collect(&mut caller_recent);
+                                        caller_tx_finished = false;
+                                        let pending_turn_bump = audible_reply_done && !turn_out_text.trim().is_empty();
+                                        if lang_notes.settle_opening_followup(
+                                            &mut call_language,
+                                            followup,
+                                            serial,
+                                            pending_turn_bump,
+                                        ) {
+                                            sync_closing_language(
+                                                &call_language,
+                                                &mut closing_sm,
+                                                closing_lang_opened,
+                                                persona,
+                                                errand.is_none(),
+                                                goodbye_hangup_delay_ms,
+                                                &mut hangup_delay_ms,
+                                                &mut hangup_timer,
+                                                serial,
+                                            );
+                                        }
+                                    }
+                                }
+                                if !turn_complete {
+                                    let can_tell_now = persona
+                                        && errand.is_none()
+                                        && !model_generating
+                                        && !model_turn_pending
+                                        && !activity_open
+                                        && !goodbye_pending
+                                        && ivr_since.is_none();
+                                    lang_notes
+                                        .flush(&mut sink, serial, prompt_lang, cantonese, call_region, &mut call_language, can_tell_now)
+                                        .await;
+                                }
                                 if turn_complete {
                                     // Its words, with no audio played and none held to play
                                     // later (a held or dropped turn is handled on its own).
@@ -9451,6 +9764,7 @@ pub async fn run_session(
                                         stall_detected,
                                         stall_engage_now_some: stall_engage_now.is_some(),
                                         caller_recent: &caller_recent,
+                                        skip_opening_drift,
                                         tool_open_empty: tool_open.is_empty(),
                                         ask_waiting_nonempty: !ask_waiting.is_empty(),
                                         ask_answer_in,
@@ -9484,7 +9798,7 @@ pub async fn run_session(
                                         appt_block_due: &mut appt_block_due,
                                         appt_block_sent: &mut appt_block_sent,
                                         call_language: &mut call_language,
-                                        lang_switch_owed: &mut lang_switch_owed,
+                                        lang_notes: &mut lang_notes,
                                         wait_notes: &mut wait_notes,
                                         ask_not_sent_notes: &mut ask_not_sent_notes,
                                         errand_ai_opened: &mut errand_ai_opened,
@@ -10183,6 +10497,35 @@ pub async fn run_session(
                                 && voiced_ms >= LOCAL_MIN_VOICE_MS
                                 && (!cb_once || cb_floor.turn_may_open())
                             {
+                                // A new caller utterance settles any completed opening follow-up
+                                // before `activityStart` goes out, so a genuine drift reminder
+                                // lands in the quiet boundary rather than getting dropped.
+                                if let Some(mut followup) = opening_followup.take_if(|f| f.ready_to_settle()) {
+                                    followup.collect(&mut caller_recent);
+                                    caller_tx_finished = false;
+                                    if lang_notes.settle_opening_followup(&mut call_language, followup, serial, false) {
+                                        sync_closing_language(
+                                            &call_language,
+                                            &mut closing_sm,
+                                            closing_lang_opened,
+                                            persona,
+                                            errand.is_none(),
+                                            goodbye_hangup_delay_ms,
+                                            &mut hangup_delay_ms,
+                                            &mut hangup_timer,
+                                            serial,
+                                        );
+                                    }
+                                    let can_tell_now = persona
+                                        && errand.is_none()
+                                        && !model_generating
+                                        && !model_turn_pending
+                                        && !goodbye_pending
+                                        && ivr_since.is_none();
+                                    lang_notes
+                                        .flush(&mut sink, serial, prompt_lang, cantonese, call_region, &mut call_language, can_tell_now)
+                                        .await;
+                                }
                                 // Server VAD: the local turn is bookkeeping only (bye /
                                 // idle / rotation logic) — Gemini already hears the line.
                                 let opened = server_vad || {
@@ -10201,6 +10544,7 @@ pub async fn run_session(
                                 };
                                 if opened {
                                     activity_open = true;
+                                    caller_tx_finished = false;
                                     activity_ms = 0;
                                     turn_raw_max = 0.0;
                                     // Where the caller's words start in the recording.
@@ -10464,6 +10808,7 @@ struct TurnCompleteCtx<'a> {
     stall_detected: bool,
     stall_engage_now_some: bool,
     caller_recent: &'a str,
+    skip_opening_drift: bool,
     tool_open_empty: bool,
     ask_waiting_nonempty: bool,
     ask_answer_in: Option<tokio::time::Instant>,
@@ -10497,12 +10842,77 @@ struct TurnCompleteCtx<'a> {
     appt_block_due: &'a mut bool,
     appt_block_sent: &'a mut bool,
     call_language: &'a mut crate::lang_lock::CallLanguage,
-    lang_switch_owed: &'a mut Option<crate::lang_lock::Spoken>,
+    lang_notes: &'a mut LangNoteState,
     wait_notes: &'a mut u32,
     ask_not_sent_notes: &'a mut u32,
     errand_ai_opened: &'a mut bool,
     turn_base_bytes: &'a mut u64,
     out_leak_turn: &'a mut bool,
+}
+
+async fn send_language_switch(
+    sink: &mut LiveSink,
+    serial: &str,
+    prompt_lang: crate::locale::Lang,
+    to: crate::lang_lock::Spoken,
+    cantonese: bool,
+    region: Option<crate::country_profile::Region>,
+) -> bool {
+    let to_lang = match to {
+        crate::lang_lock::Spoken::Lang(l) => Some(l),
+        crate::lang_lock::Spoken::Other => None,
+    };
+    let note = crate::prompts::language_switch_note(prompt_lang, to_lang, cantonese, region);
+    match send_text_before_deadline(
+        sink,
+        crate::stall_script::client_note(&note),
+        tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+        "gemini persona language switch note send",
+    )
+    .await
+    {
+        Ok(()) => {
+            info!("language_switch call={} serial={serial}", to_lang.map_or("other", |l| l.code()));
+            true
+        }
+        Err(e) => {
+            warn!("Persona language switch note send failed serial={serial}: {e:#}");
+            false
+        }
+    }
+}
+
+async fn send_language_drift(
+    sink: &mut LiveSink,
+    serial: &str,
+    prompt_lang: crate::locale::Lang,
+    drift: crate::lang_lock::Drift,
+    cantonese: bool,
+    region: Option<crate::country_profile::Region>,
+) -> bool {
+    let note = crate::prompts::language_drift_note(prompt_lang, drift.call, cantonese, region);
+    match send_text_before_deadline(
+        sink,
+        crate::stall_script::client_note(&note),
+        tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+        "gemini persona language drift note send",
+    )
+    .await
+    {
+        Ok(()) => {
+            info!(
+                "language_drift ai={} call={} turn={} serial={serial}",
+                drift.ai.code(),
+                drift.call.code(),
+                drift.turn
+            );
+            true
+        }
+        Err(e) => {
+            warn!("Persona language drift note send failed serial={serial}: {e:#}");
+            false
+        }
+    }
 }
 
 async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
@@ -10830,61 +11240,43 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
     // The call's language changed (lang_lock): the model switches
     // only on this note, sent in this pause; it asks for no reply.
     // Its turn just now answered before it knew: no drift.
-    let lang_can_tell = keep.is_none()
+    let lang_can_tell = ctx.persona
+        && ctx.errand.is_none()
+        && keep.is_none()
         && !*ctx.model_turn_pending
         && !ctx.activity_open
         && !*ctx.goodbye_pending
         && !ctx.ivr_active;
-    let mut lang_switch_told = false;
-    if let Some(to) = ctx.lang_switch_owed.filter(|_| ctx.persona && ctx.errand.is_none() && lang_can_tell) {
-        *ctx.lang_switch_owed = None;
-        let to_lang = match to {
-            crate::lang_lock::Spoken::Lang(l) => Some(l),
-            crate::lang_lock::Spoken::Other => None,
-        };
-        let note = crate::prompts::language_switch_note(ctx.prompt_lang, to_lang, ctx.cantonese, ctx.call_region);
-        match send_text_before_deadline(
+    let (lang_switch_told, lang_drift_told) = ctx
+        .lang_notes
+        .flush(
             ctx.sink,
-            crate::stall_script::client_note(&note),
-            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-            "gemini persona language switch note send",
+            serial,
+            ctx.prompt_lang,
+            ctx.cantonese,
+            ctx.call_region,
+            ctx.call_language,
+            lang_can_tell,
         )
-        .await
-        {
-            Ok(()) => {
-                lang_switch_told = true;
-                info!(
-                    "language_switch call={} serial={serial}",
-                    to_lang.map_or("other", |l| l.code())
-                );
-            }
-            Err(e) => warn!("Persona language switch note send failed serial={serial}: {e:#}"),
-        }
-    }
+        .await;
     // The AI's turn came out in another language than the call's
     // though Bageo did not switch it: a short reminder in this
     // pause, asking for no reply (lang_lock, at most three times a call).
     if ctx.persona && ctx.errand.is_none() && !ctx.turn_out_text.trim().is_empty() {
-        let can_tell = lang_can_tell && !lang_switch_told;
+        let can_tell = lang_can_tell && !lang_switch_told && !lang_drift_told && !ctx.skip_opening_drift;
+        ctx.call_language.note_ai_turn();
         // The caller's words that came in after this turn began
         // (their speech-to-text lags) count as what it answers.
-        if let Some(d) = ctx.call_language.ai_turn_after(ctx.turn_out_text, ctx.caller_recent, can_tell) {
-            let note = crate::prompts::language_drift_note(ctx.prompt_lang, d.call, ctx.cantonese, ctx.call_region);
-            match send_text_before_deadline(
-                ctx.sink,
-                crate::stall_script::client_note(&note),
-                tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                "gemini persona language drift note send",
-            )
-            .await
-            {
-                Ok(()) => info!(
-                    "language_drift ai={} call={} turn={} serial={serial}",
-                    d.ai.code(),
-                    d.call.code(),
-                    d.turn
-                ),
-                Err(e) => warn!("Persona language drift note send failed serial={serial}: {e:#}"),
+        if can_tell {
+            if let Some(drift) = ctx.call_language.check_drift(ctx.turn_out_text, ctx.caller_recent) {
+                if send_language_drift(ctx.sink, serial, ctx.prompt_lang, drift, ctx.cantonese, ctx.call_region).await {
+                    ctx.call_language.record_drift_sent();
+                } else {
+                    ctx.lang_notes.drift_owed = Some(PendingLangDrift {
+                        drift,
+                        retry_after: Some(tokio::time::Instant::now() + LANG_NOTE_RETRY_WAIT),
+                    });
+                }
             }
         }
     }
