@@ -3111,6 +3111,11 @@ fn spawn_stall_review(
     let hits: Vec<String> = hits.to_vec();
     let tx = tx.clone();
     crate::call_snap::spawn_in_scope(async move {
+        #[cfg(test)]
+        if let Some(review) = replay_tests::take_review(purpose) {
+            let _ = tx.send((score, review));
+            return;
+        }
         let review = crate::stall_review::review_with_context(&key, &dialogue, &hits, &ctx, purpose).await;
         let _ = tx.send((score, review));
     });
@@ -5940,7 +5945,6 @@ pub async fn run_session(
     // Whether the last output / input snippet ended with a space ([`tx_carry`]).
     let (mut out_space_held, mut in_space_held) = (false, false);
     let mut end_reason = SessionEndReason::WsClosed;
-    let mut hangup_signaled = false;
     // Desk-status opening must finish before caller barge-in can skip it.
     let mut opening_turn_complete = owner_status.is_empty();
     let mut status_opening_retried = false;
@@ -6273,19 +6277,6 @@ pub async fn run_session(
     // Whitelist urgent call: while the phone dials the owner, or once the owner is
     // on, the session must not hang up the call.
     let urgent_ctl = stall.as_ref().and_then(|c| c.urgent_call.clone());
-    let signal_force_hangup = |hangup_signaled: &mut bool| {
-        if *hangup_signaled {
-            return;
-        }
-        if urgent_ctl.as_ref().is_some_and(|c| c.blocks_hangup()) {
-            info!("Whitelist urgent call in progress serial={serial} — hangup not signaled");
-            return;
-        }
-        if let Some(ref flag) = force_hangup {
-            flag.store(true, Ordering::Relaxed);
-            *hangup_signaled = true;
-        }
-    };
 
     // Preserve farewell hangup when cancel races mid-drain (WS glitch vs true cancel).
     let resolve_cancel = |goodbye_pending: bool| -> SessionEndReason {
@@ -6296,12 +6287,11 @@ pub async fn run_session(
         }
     };
 
-    loop {
+    let exit = loop {
         // Hangup / call_end sets cancel — leave ASAP (stop token burn).
         if cancel.load(Ordering::Relaxed) {
-            end_reason = resolve_cancel(goodbye_pending);
+            let reason = resolve_cancel(goodbye_pending);
             if goodbye_pending {
-                signal_force_hangup(&mut hangup_signaled);
                 info!(
                     "Gemini Live cancel during goodbye serial={serial} — keep Goodbye hangup path"
                 );
@@ -6310,7 +6300,11 @@ pub async fn run_session(
                     "Gemini Live cancel polled serial={serial} — closing WS now (stop API tokens)"
                 );
             }
-            break;
+            break SessionExit {
+                reason,
+                force_hangup: goodbye_pending,
+                wait_playout: None,
+            };
         }
 
         // Whitelist urgent call: the owner is on the call now (the AI leaves), the
@@ -6318,9 +6312,12 @@ pub async fn run_session(
         // and the AI tells the caller.
         if let Some(ctl) = urgent_ctl.as_ref() {
             if ctl.is_handed() {
-                end_reason = SessionEndReason::Handed;
                 info!("Whitelist urgent call merged serial={serial} — the AI leaves the call, no hangup");
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::Handed,
+                    force_hangup: false,
+                    wait_playout: None,
+                };
             }
             if let Some(turn) = ctl.take_say() {
                 model_turn_pending = true;
@@ -6354,24 +6351,30 @@ pub async fn run_session(
         // or a voice menu never brought a person on.
         if let Some(e) = &errand {
             if e.cancel_requested() {
-                end_reason = SessionEndReason::Goodbye;
-                signal_force_hangup(&mut hangup_signaled);
                 info!("Errand call cancelled by the owner serial={serial} — hang up");
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::Goodbye,
+                    force_hangup: true,
+                    wait_playout: None,
+                };
             }
             if let Some(said) = errand_carrier.take() {
                 e.note_carrier(&said);
-                end_reason = SessionEndReason::IvrHangup;
-                signal_force_hangup(&mut hangup_signaled);
                 info!("Errand call reached the carrier's recording serial={serial} — hang up");
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::IvrHangup,
+                    force_hangup: true,
+                    wait_playout: None,
+                };
             }
             if errand_voicemail {
                 e.note_voicemail();
-                end_reason = SessionEndReason::IvrHangup;
-                signal_force_hangup(&mut hangup_signaled);
                 info!("Errand call reached voicemail serial={serial} — hang up, dialed again later");
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::IvrHangup,
+                    force_hangup: true,
+                    wait_playout: None,
+                };
             }
             if let Some(t0) = errand_menu_since {
                 if audio_chunks_out > errand_menu_chunks {
@@ -6386,22 +6389,26 @@ pub async fn run_session(
                 } else if errand_queue {
                     if t0.elapsed() >= errand_queue_wait {
                         e.note_queue();
-                        end_reason = SessionEndReason::IvrHangup;
-                        signal_force_hangup(&mut hangup_signaled);
                         info!(
                             "Errand call: queue, no person within {}s serial={serial} — hang up",
                             errand_queue_wait.as_secs()
                         );
-                        break;
+                        break SessionExit {
+                            reason: SessionEndReason::IvrHangup,
+                            force_hangup: true,
+                            wait_playout: None,
+                        };
                     }
                 } else if t0.elapsed() >= crate::errands::MENU_WAIT {
-                    end_reason = SessionEndReason::IvrHangup;
-                    signal_force_hangup(&mut hangup_signaled);
                     info!(
                         "Errand call: voice menu, no person within {}s serial={serial} — hang up",
                         crate::errands::MENU_WAIT.as_secs()
                     );
-                    break;
+                    break SessionExit {
+                        reason: SessionEndReason::IvrHangup,
+                        force_hangup: true,
+                        wait_playout: None,
+                    };
                 }
             }
         }
@@ -6637,14 +6644,16 @@ pub async fn run_session(
             let quiet = (!activity_open)
                 .then(|| last_caller_voice_at.map_or(Duration::MAX, |t| now.saturating_duration_since(t)));
             if ivr_hangs_up(now.saturating_duration_since(t0), quiet) {
-                end_reason = SessionEndReason::IvrHangup;
-                signal_force_hangup(&mut hangup_signaled);
                 info!(
                     "Persona recording / voice menu serial={serial} event=ivr_hangup after_ms={} quiet_ms={} — hang up",
                     now.saturating_duration_since(t0).as_millis(),
                     quiet.map_or(0, |q| q.min(IVR_MAX).as_millis())
                 );
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::IvrHangup,
+                    force_hangup: true,
+                    wait_playout: None,
+                };
             }
         }
 
@@ -6724,8 +6733,11 @@ pub async fn run_session(
                     info!("Gemini Live rotate aborted (hangup) serial={serial}");
                     // Settled once, at the common end.
                     note_reply_cut(&mut heard_turn, &play_head, phone_sr, true);
-                    end_reason = resolve_cancel(goodbye_pending);
-                    break;
+                    break SessionExit {
+                        reason: resolve_cancel(goodbye_pending),
+                        force_hangup: false,
+                        wait_playout: None,
+                    };
                 }
                 match opened {
                     Ok((new_sink, new_stream)) => {
@@ -6836,11 +6848,14 @@ pub async fn run_session(
                             "Gemini Live rotate failed serial={serial} n={n} fails={rotate_fails} dead={ws_dead}: {e:#}"
                         );
                         if ws_dead {
-                            if goodbye_pending {
-                                end_reason = SessionEndReason::Goodbye;
-                                signal_force_hangup(&mut hangup_signaled);
-                            }
-                            break;
+                            // `ws_dead` is only set when `!goodbye_pending` and
+                            // immediately continues into this rotation block, so
+                            // `goodbye_pending` cannot be armed here.
+                            break SessionExit {
+                                reason: end_reason,
+                                force_hangup: false,
+                                wait_playout: None,
+                            };
                         }
                         // Old socket still up: try again a bit later.
                         rotate_retry_at = Some(tokio::time::Instant::now() + rotate_retry_after(rotate_fails));
@@ -7105,13 +7120,15 @@ pub async fn run_session(
                     e.picked_up();
                 }
             } else if session_start.elapsed() >= CALLBACK_RING_MAX {
-                end_reason = SessionEndReason::CantCommunicate;
-                signal_force_hangup(&mut hangup_signaled);
                 info!(
                     "Gemini Live call-back serial={serial} — nobody spoke within {}s: no answer, hang up",
                     CALLBACK_RING_MAX.as_secs()
                 );
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::CantCommunicate,
+                    force_hangup: true,
+                    wait_playout: None,
+                };
             } else {
                 first_delivery_deadline = now + FIRST_DELIVERY_TIMEOUT;
             }
@@ -7301,15 +7318,17 @@ pub async fn run_session(
                 tail = Said(&tail)
             );
         } else if fire_wav {
-            end_reason = SessionEndReason::Goodbye;
             if persona {
                 closing_sm.hangup(if caller_end_signal || bye_from_caller { "caller_closed_timer" } else { "ai_bye_quiet_timer" });
             }
-            signal_force_hangup(&mut hangup_signaled);
             info!(
                 "Gemini Live goodbye play clock elapsed serial={serial} queued={} outbound={} — hangup after player drain"
             , play_head.queued(), play_head.is_outbound());
-            break;
+            break SessionExit {
+                reason: SessionEndReason::Goodbye,
+                force_hangup: true,
+                wait_playout: None,
+            };
         }
 
         if goodbye_pending != prev_goodbye_pending {
@@ -7374,21 +7393,23 @@ pub async fn run_session(
                     );
                 }
                 crate::end_call::Step::HangUp => {
-                    end_reason = SessionEndReason::Goodbye;
                     closing_sm.hangup("end_call");
-                    let waited = let_the_phone_finish(&play_head, phone_sr, &cancel).await;
-                    signal_force_hangup(&mut hangup_signaled);
-                    info!(
-                        "end_call hangup serial={serial} reason={} talk_s={} after_ms={} ai_spoke={} caller_done={} — our last words played, line quiet {}ms (waited {}ms)",
-                        p.reason,
-                        session_start.elapsed().as_secs(),
-                        view.since_accept.as_millis(),
-                        view.ai_spoke,
-                        view.caller_done,
-                        if view.quiet_for_close { crate::end_call::QUIET_CLOSE } else { crate::end_call::GRACE }.as_millis(),
-                        waited.as_millis()
-                    );
-                    break;
+                    break SessionExit {
+                        reason: SessionEndReason::Goodbye,
+                        force_hangup: true,
+                        wait_playout: Some(PlayoutWaitLog::EndCall {
+                            reason: p.reason,
+                            after_ms: view.since_accept.as_millis(),
+                            ai_spoke: view.ai_spoke,
+                            caller_done: view.caller_done,
+                            quiet_ms: if view.quiet_for_close {
+                                crate::end_call::QUIET_CLOSE
+                            } else {
+                                crate::end_call::GRACE
+                            }
+                            .as_millis(),
+                        }),
+                    };
                 }
             }
         }
@@ -7404,15 +7425,11 @@ pub async fn run_session(
         if session_start.elapsed() >= Duration::from_secs(max_secs)
             && !urgent_ctl.as_ref().is_some_and(|c| c.ai_quiet())
         {
-            end_reason = SessionEndReason::MaxDuration;
-            let waited = let_the_phone_finish(&play_head, phone_sr, &cancel).await;
-            signal_force_hangup(&mut hangup_signaled);
-            info!(
-                "Gemini Live max duration {}s serial={serial} stall={stall_on} — end for goodbye (waited {}ms for the phone to play our last words)",
-                max_secs,
-                waited.as_millis()
-            );
-            break;
+            break SessionExit {
+                reason: SessionEndReason::MaxDuration,
+                force_hangup: true,
+                wait_playout: Some(PlayoutWaitLog::MaxDuration { max_secs, stall_on }),
+            };
         }
 
         // Persona: near the safety cap, tell the model to say it has other things
@@ -7490,15 +7507,11 @@ pub async fn run_session(
         // No caller speech long after first AI audio → cannot communicate.
         if let Some(t0) = first_downlink_at {
             if !caller_had_voice && t0.elapsed() >= Duration::from_secs(LIVE_NO_CALLER_VOICE_SECS) {
-                end_reason = SessionEndReason::CantCommunicate;
-                let waited = let_the_phone_finish(&play_head, phone_sr, &cancel).await;
-                signal_force_hangup(&mut hangup_signaled);
-                info!(
-                    "Gemini Live no caller voice {}s serial={serial} — end for goodbye (waited {}ms for playout)",
-                    LIVE_NO_CALLER_VOICE_SECS,
-                    waited.as_millis()
-                );
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::CantCommunicate,
+                    force_hangup: true,
+                    wait_playout: Some(PlayoutWaitLog::NoCallerVoice),
+                };
             }
         }
         // An appointment's call-back: the answer has been given and nobody has
@@ -7512,14 +7525,16 @@ pub async fn run_session(
                 && play_head.drained_for(quiet, PLAYER_DRAIN_SLACK_BYTES)
                 && last_caller_voice_at.map_or(true, |t| t.elapsed() >= quiet)
             {
-                end_reason = SessionEndReason::Goodbye;
-                signal_force_hangup(&mut hangup_signaled);
                 info!(
                     "Gemini Live call-back serial={serial} — answer given, line quiet {}ms replies={}: hang up",
                     quiet.as_millis(),
                     cb_floor.replies
                 );
-                break;
+                break SessionExit {
+                    reason: SessionEndReason::Goodbye,
+                    force_hangup: true,
+                    wait_playout: None,
+                };
             }
         }
         // The quiet-line clocks run from when the phone has played our last words:
@@ -7663,19 +7678,16 @@ pub async fn run_session(
             && !errand_asking
             && last_activity_at.elapsed() >= Duration::from_secs(idle_end_secs)
         {
-            end_reason = if caller_had_voice {
+            let reason = if caller_had_voice {
                 SessionEndReason::Goodbye
             } else {
                 SessionEndReason::CantCommunicate
             };
-            let waited = let_the_phone_finish(&play_head, phone_sr, &cancel).await;
-            signal_force_hangup(&mut hangup_signaled);
-            info!(
-                "Gemini Live idle {idle_end_secs}s serial={serial} reason={} caller_hold={caller_hold} — end for goodbye (waited {}ms for playout)",
-                end_reason.as_str(),
-                waited.as_millis()
-            );
-            break;
+            break SessionExit {
+                reason,
+                force_hangup: true,
+                wait_playout: Some(PlayoutWaitLog::Idle { idle_end_secs, caller_hold }),
+            };
         }
 
         // Fast poll: hangup must cut Live billing within ~20ms, not wait on next audio frame.
@@ -7685,9 +7697,8 @@ pub async fn run_session(
             biased;
             _ = &mut cancel_tick => {
                 if cancel.load(Ordering::Relaxed) {
-                    end_reason = resolve_cancel(goodbye_pending);
+                    let reason = resolve_cancel(goodbye_pending);
                     if goodbye_pending {
-                        signal_force_hangup(&mut hangup_signaled);
                         info!(
                             "Gemini Live cancel tick during goodbye serial={serial} — keep Goodbye hangup path"
                         );
@@ -7696,20 +7707,26 @@ pub async fn run_session(
                             "Gemini Live cancel tick serial={serial} — closing WS now (stop API tokens)"
                         );
                     }
-                    break;
+                    break SessionExit {
+                        reason,
+                        force_hangup: goodbye_pending,
+                        wait_playout: None,
+                    };
                 }
             }
             msg = stream.next() => {
                 if cancel.load(Ordering::Relaxed) {
-                    end_reason = resolve_cancel(goodbye_pending);
-                    if goodbye_pending {
-                        signal_force_hangup(&mut hangup_signaled);
-                    } else {
+                    let reason = resolve_cancel(goodbye_pending);
+                    if !goodbye_pending {
                         info!(
                             "Gemini Live cancel mid-recv serial={serial} — closing WS now (stop API tokens)"
                         );
                     }
-                    break;
+                    break SessionExit {
+                        reason,
+                        force_hangup: goodbye_pending,
+                        wait_playout: None,
+                    };
                 }
                 match msg {
                     Some(Ok(msg)) => {
@@ -7722,14 +7739,20 @@ pub async fn run_session(
                                 ws_dead = true;
                                 continue;
                             }
-                            if end_reason == SessionEndReason::WsClosed && goodbye_pending {
-                                end_reason = SessionEndReason::Goodbye;
-                                signal_force_hangup(&mut hangup_signaled);
-                            }
+                            let (reason, force_hangup) =
+                                if end_reason == SessionEndReason::WsClosed && goodbye_pending {
+                                    (SessionEndReason::Goodbye, true)
+                                } else {
+                                    (end_reason, false)
+                                };
                             info!(
                                 "Gemini Live ws closed serial={serial} out={audio_chunks_out} in={audio_chunks_in} eou={local_eou_sent}"
                             );
-                            break;
+                            break SessionExit {
+                                reason,
+                                force_hangup,
+                                wait_playout: None,
+                            };
                         }
                         if let Some(t) = text_from_ws(msg) {
                             if let Ok(v) = serde_json::from_str::<Value>(&t) {
@@ -7783,15 +7806,17 @@ pub async fn run_session(
                                 }
                                 // Hangup wins over STT drain — unless farewell already armed.
                                 if cancel.load(Ordering::Relaxed) {
-                                    end_reason = resolve_cancel(goodbye_pending);
-                                    if goodbye_pending {
-                                        signal_force_hangup(&mut hangup_signaled);
-                                    } else {
+                                    let reason = resolve_cancel(goodbye_pending);
+                                    if !goodbye_pending {
                                         info!(
                                             "Gemini Live cancel after msg serial={serial} — closing WS now (stop API tokens)"
                                         );
                                     }
-                                    break;
+                                    break SessionExit {
+                                        reason,
+                                        force_hangup: goodbye_pending,
+                                        wait_playout: None,
+                                    };
                                 }
                                 // Appointments: the model calls a function and waits for
                                 // its answer (no audio meanwhile); each runs on its own task.
@@ -9385,445 +9410,78 @@ pub async fn run_session(
                                         tool_open.len()
                                     );
                                 } else if turn_complete {
-                                    model_turn_pending = false;
-                                    // Heard (or no drop at all): nothing is owed any more.
-                                    repeat_guard.turn_complete();
-                                    if turn_out_text.chars().any(char::is_alphanumeric) {
-                                        ai_said_words = true;
-                                        intl_kick_owed = false;
-                                    } else if silence_turn_after_carrier_prompt(
-                                        carrier_prompt_until.is_some(),
-                                        ai_said_words,
-                                        &turn_out_text,
-                                        carrier_silence_rekicked,
+                                    on_turn_complete(TurnCompleteCtx {
+                                        serial,
+                                        sink: &mut sink,
+                                        transcript_out: &transcript_out,
+                                        delivered_bytes: delivered_bytes.as_ref(),
+                                        persona,
+                                        callback,
+                                        errand: errand.as_ref(),
+                                        appt: appt.as_ref(),
+                                        urgent_ctl_active: urgent_ctl.is_some(),
+                                        greets_kick_text: &greets_kick_text,
+                                        call_dialect,
+                                        note_lang,
+                                        cantonese,
+                                        call_region,
+                                        prompt_lang,
+                                        kick_lang,
+                                        errand_lang,
                                         activity_open,
-                                    ) {
-                                        if let Some(mark) = turn_tx_mark {
-                                            if let Some(b) = transcript_out.as_ref() {
-                                                if let Ok(mut g) = b.lock() {
-                                                    let _ = drop_ai_lines_after(&mut g, mark);
-                                                }
-                                            }
-                                        }
-                                        let silent_stt = std::mem::take(&mut turn_out_text);
-                                        out_tx_window.clear();
-                                        carrier_silence_rekicked = true;
-                                        first_delivery_kick_retried = true;
-                                        intl_kick_owed = false;
-                                        match send_text_before_deadline(
-                                            &mut sink,
-                                            greets_kick_text.clone(),
-                                            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                                            "gemini carrier-prompt silence turn greets kick send",
-                                        )
-                                        .await
-                                        {
-                                            Ok(()) => info!(
-                                                "Gemini Live intl caller serial={serial} — wordless turn after the carrier prompt ({:?}): greets kick sent",
-                                                Said(&silent_stt)
-                                            ),
-                                            Err(e) => warn!("Gemini Live carrier-prompt silence turn greets kick failed serial={serial}: {e:#}"),
-                                        }
-                                    }
-                                    if let Some(c0) = post_rotate_chunks {
-                                        match post_rotate_turn(
-                                            audio_chunks_out > c0,
-                                            &turn_out_text,
-                                            post_rotate_rekicked,
-                                            activity_open,
-                                        ) {
-                                            PostRotateTurn::Rekick => {
-                                                post_rotate_rekicked = true;
-                                                model_turn_pending = true;
-                                                reply_clock.disarm();
-                                                let preview: String =
-                                                    turn_out_text.chars().take(60).collect();
-                                                match send_text_before_deadline(
-                                                    &mut sink,
-                                                    in_spoken_language(persona_repeat_in(kick_lang), errand.is_none().then(|| call_language.spoken())),
-                                                    tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                                                    "gemini post-rotate re-kick send",
-                                                )
-                                                .await
-                                                {
-                                                    Ok(()) => warn!(
-                                                        "Gemini Live text-only turn after rotation (0 audio) serial={serial} out_stt={preview} — asked to say it again",
-                                                        preview = Said(&preview)
-                                                    ),
-                                                    Err(e) => warn!(
-                                                        "Gemini Live post-rotate re-kick failed serial={serial}: {e:#}"
-                                                    ),
-                                                }
-                                            }
-                                            PostRotateTurn::Spoke | PostRotateTurn::GiveUp => {
-                                                post_rotate_chunks = None;
-                                            }
-                                        }
-                                    }
-                                    // The model answered what the caller said after our
-                                    // closing: closing again → hang up; anything else →
-                                    // it was new content, keep talking.
-                                    if post_arm_talk && audio_chunks_out > chunks_at_last_caller_eou {
-                                        post_arm_talk = false;
-                                        let preview: String = turn_out_text.chars().take(40).collect();
-                                        if turn_out_text.trim().is_empty() {
-                                            // No transcript of the reply (it lags or never came):
-                                            // nothing says the caller added anything — keep the close.
-                                            info!(
-                                                "Persona closing kept (reply had no transcript) serial={serial}"
-                                            );
-                                        } else if looks_like_persona_closing(&turn_out_text) {
-                                            info!(
-                                                "Persona closing kept (model closed again) serial={serial} text={preview}",
-                                                preview = Said(&preview)
-                                            );
-                                        } else {
-                                            goodbye_pending = false;
-                                            bye_from_caller = false;
-                                            caller_end_signal = false;
-                                            output_goodbye_at = None;
-                                            end_reason = SessionEndReason::WsClosed;
-                                            out_tx_window.clear();
-                                            in_tx_window.clear();
-                                            info!(
-                                                "Persona closing disarmed (caller added something new) serial={serial} text={preview}",
-                                                preview = Said(&preview)
-                                            );
-                                        }
-                                    }
-                                    // Stalling: a farewell was cut from this reply — now that its
-                                    // generation is over, the model holds the caller — or the
-                                    // reply ended on a closing the transcript check missed
-                                    // (「先這樣」): have the model take that back. Once per turn.
-                                    if persona && errand.is_none() {
-                                        let state_before = closing_sm.state();
-                                        let ev = closing_sm.on_ai_turn(
-                                            &turn_out_text,
-                                            turn_ends_with_closing(&turn_out_text),
-                                            stall_on && !wrap_up_sent,
-                                        );
-                                        if crate::log_text::enabled() {
-                                            info!(
-                                                "closing_debug ai_turn serial={serial} said={:?} ends_with_closing={} state={}->{} event={ev:?}",
-                                                Said(&turn_out_text),
-                                                turn_ends_with_closing(&turn_out_text),
-                                                state_before.name(),
-                                                closing_sm.state().name()
-                                            );
-                                        }
-                                        // The caller announced the end, the AI answered with its
-                                        // farewell: their latest words close the call now.
-                                        if ev == crate::closing::ClosingEvent::FarewellsExchanged
-                                            && arm_on_farewells_exchanged(
-                                                !callback,
-                                                &mut goodbye_pending,
-                                                &mut caller_end_signal,
-                                                &mut end_reason,
-                                            )
-                                        {
-                                            info!(
-                                                "Persona farewells exchanged after the caller's pre-closing serial={serial} — hang up once our words have played"
-                                            );
-                                        }
-                                    }
-                                    let keep = stall_keep_at_turn_end(
-                                        stall_keep_after_turn,
-                                        stall_turn_kept,
-                                        persona
-                                            && stall_on
-                                            && !wrap_up_sent
-                                            && stall_keeps < STALL_KEEP_MAX
-                                            && turn_ends_with_closing(&stall_tx),
-                                    );
-                                    stall_keep_after_turn = false;
-                                    if let Some(why) = keep {
-                                        if why == StallKeepAtTurnEnd::AiSaidBye {
-                                            stall_keeps += 1;
-                                            stall_keep_due = None;
-                                        }
-                                        stall_turn_kept = true;
-                                        model_turn_pending = true;
-                                        reply_clock.disarm();
-                                        let preview: String = stall_tx.chars().take(40).collect();
-                                        stall_tx.clear();
-                                        match send_text_before_deadline(
-                                            &mut sink,
-                                            in_spoken_language(persona_stall_keep_with_retain(true, &mut stall_engine, serial, kick_lang), Some(call_language.spoken())),
-                                            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                                            "gemini persona stall keep send",
-                                        )
-                                        .await
-                                        {
-                                            Ok(()) => info!(
-                                                "Persona stall keep nudge serial={serial} n={stall_keeps} why={why:?} text={preview}",
-                                                preview = Said(&preview)
-                                            ),
-                                            Err(e) => warn!(
-                                                "Persona stall keep send failed serial={serial}: {e:#}"
-                                            ),
-                                        }
-                                    }
-                                    // Stalling: the call's situation is in the stall prompt and the AI
-                                    // finds its own way, so a hint (stall_script, asks for no reply)
-                                    // goes in only to change course: the talk going round in circles,
-                                    // or a leaving caller to keep. A note with every turn of every
-                                    // stalled call slowed its replies; a hint with each reply only
-                                    // while the caller repeats themselves did not (measured on
-                                    // 15-minute calls). The caller already talking: a course hint
-                                    // waits (a note mid-utterance holds up the reply to it); the keep
-                                    // hint goes out regardless.
-                                    if keep.is_none()
-                                        && persona
-                                        && stall_on
-                                        && !wrap_up_sent
-                                        && ivr_since.is_none()
-                                        && !model_turn_pending
-                                        && errand.is_none()
-                                    {
-                                        if let Some(e) = stall_engine.as_mut() {
-                                            if let Some(cue) = e.on_ai_turn(&turn_out_text) {
-                                                let typology = e.typology().to_string();
-                                                let retain = cue.stage == crate::stall_script::Stage::Retain;
-                                                if !(cue.looped || retain) || (activity_open && !retain) {
-                                                    info!(
-                                                        "stall_stage stage={} tactic={} typology={typology} turn={} held={} serial={serial}",
-                                                        cue.stage.name(),
-                                                        cue.tactic,
-                                                        cue.turn,
-                                                        if cue.looped || retain { "caller_talking" } else { "script_in_prompt" }
-                                                    );
-                                                } else {
-                                                    match send_text_before_deadline(
-                                                        &mut sink,
-                                                        in_spoken_language(crate::stall_script::client_note(&cue.text), Some(call_language.spoken())),
-                                                        tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                                                        "gemini persona stall cue send",
-                                                    )
-                                                    .await
-                                                    {
-                                                        Ok(()) => info!(
-                                                            "stall_stage stage={} tactic={} typology={typology} turn={} loop={} serial={serial}",
-                                                            cue.stage.name(),
-                                                            cue.tactic,
-                                                            cue.turn,
-                                                            cue.looped
-                                                        ),
-                                                        Err(e) => warn!("Persona stall cue send failed serial={serial}: {e:#}"),
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    // An ordinary call's scenario cue (crate::scenario), once, and —
-                                    // times came up — the appointment rules, once: one note that asks
-                                    // for no reply, in this pause while the caller is quiet (a note
-                                    // mid-utterance holds up the reply to it); never while stalling.
-                                    if keep.is_none()
-                                        && persona
-                                        && errand.is_none()
-                                        && !stall_on
-                                        && !stall_detected
-                                        && !wrap_up_sent
-                                        && ivr_since.is_none()
-                                        && !model_turn_pending
-                                        && !activity_open
-                                    {
-                                        // In the language the call is held in (lang_lock, memory only);
-                                        // a language without a setting (Thai, Italian…) gets the note in
-                                        // English, marked to be said in theirs.
-                                        let spoken = call_language.lang();
-                                        let other = call_language.is_other();
-                                        let scenario_cue =
-                                            scenario_router.take_pending(stall_engage_now.is_some(), spoken, other);
-                                        if let Some((scenario, _)) = &scenario_cue {
-                                            if *scenario == crate::scenario::Scenario::ScheduleInvite && !appt_block_sent {
-                                                appt_block_due = appt.is_some();
-                                            }
-                                        }
-                                        let appt_note = match appt.as_ref() {
-                                            Some(a) if appt_block_due && !appt_block_sent => {
-                                                appt_block_sent = true;
-                                                Some(a.prompt_note(chrono::Local::now()))
-                                            }
-                                            _ => None,
-                                        };
-                                        let note = scenario_cue
-                                            .iter()
-                                            .map(|(_, cue)| cue.as_str())
-                                            .chain(appt_note.as_deref())
-                                            .collect::<Vec<_>>()
-                                            .join("\n");
-                                        if !note.is_empty() {
-                                            match send_text_before_deadline(
-                                                &mut sink,
-                                                in_spoken_language(crate::stall_script::client_note(&note), Some(call_language.spoken())),
-                                                tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                                                "gemini persona scenario / appointment note send",
-                                            )
-                                            .await
-                                            {
-                                                Ok(()) => {
-                                                    if let Some((scenario, cue)) = &scenario_cue {
-                                                        info!(
-                                                            "scenario_route scenario={} action=injected turn={turns_done} chars={} serial={serial}",
-                                                            scenario.as_str(),
-                                                            cue.chars().count()
-                                                        );
-                                                    }
-                                                    if let Some(n) = &appt_note {
-                                                        info!(
-                                                            "appointment_note sent chars={} turn={turns_done} serial={serial}",
-                                                            n.chars().count()
-                                                        );
-                                                    }
-                                                }
-                                                Err(e) => warn!("Persona scenario / appointment note send failed serial={serial}: {e:#}"),
-                                            }
-                                        }
-                                    }
-                                    // The call's language changed (lang_lock): the model switches
-                                    // only on this note, sent in this pause; it asks for no reply.
-                                    // Its turn just now answered before it knew: no drift.
-                                    let lang_can_tell = keep.is_none()
-                                        && !model_turn_pending
-                                        && !activity_open
-                                        && !goodbye_pending
-                                        && ivr_since.is_none();
-                                    let mut lang_switch_told = false;
-                                    if let Some(to) = lang_switch_owed.filter(|_| persona && errand.is_none() && lang_can_tell) {
-                                        lang_switch_owed = None;
-                                        let to_lang = match to {
-                                            crate::lang_lock::Spoken::Lang(l) => Some(l),
-                                            crate::lang_lock::Spoken::Other => None,
-                                        };
-                                        let note = crate::prompts::language_switch_note(prompt_lang, to_lang, cantonese, lang_plan.region);
-                                        match send_text_before_deadline(
-                                            &mut sink,
-                                            crate::stall_script::client_note(&note),
-                                            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                                            "gemini persona language switch note send",
-                                        )
-                                        .await
-                                        {
-                                            Ok(()) => {
-                                                lang_switch_told = true;
-                                                info!(
-                                                    "language_switch call={} serial={serial}",
-                                                    to_lang.map_or("other", |l| l.code())
-                                                );
-                                            }
-                                            Err(e) => warn!("Persona language switch note send failed serial={serial}: {e:#}"),
-                                        }
-                                    }
-                                    // The AI's turn came out in another language than the call's
-                                    // though Bageo did not switch it: a short reminder in this
-                                    // pause, asking for no reply (lang_lock, at most three times a call).
-                                    if persona && errand.is_none() && !turn_out_text.trim().is_empty() {
-                                        let can_tell = lang_can_tell && !lang_switch_told;
-                                        // The caller's words that came in after this turn began
-                                        // (their speech-to-text lags) count as what it answers.
-                                        if let Some(d) = call_language.ai_turn_after(&turn_out_text, &caller_recent, can_tell) {
-                                            let note = crate::prompts::language_drift_note(prompt_lang, d.call, cantonese, lang_plan.region);
-                                            match send_text_before_deadline(
-                                                &mut sink,
-                                                crate::stall_script::client_note(&note),
-                                                tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                                                "gemini persona language drift note send",
-                                            )
-                                            .await
-                                            {
-                                                Ok(()) => info!(
-                                                    "language_drift ai={} call={} turn={} serial={serial}",
-                                                    d.ai.code(),
-                                                    d.call.code(),
-                                                    d.turn
-                                                ),
-                                                Err(e) => warn!("Persona language drift note send failed serial={serial}: {e:#}"),
-                                            }
-                                        }
-                                    }
-                                    // The AI asked the caller to wait or said it would look something up
-                                    // (the prompt says it cannot; the model still slips, in any language):
-                                    // a short note in this pause, asking for no reply, at most twice a
-                                    // call. Not while stalling, nor where a hold-on line is meant (a
-                                    // whitelist urgent call) or the turn really looked something up (a
-                                    // function called in it, like the appointments' calendar check).
-                                    if persona
-                                        && errand.is_none()
-                                        && !stall_on
-                                        && !wrap_up_sent
-                                        && keep.is_none()
-                                        && !model_turn_pending
-                                        && !goodbye_pending
-                                        && ivr_since.is_none()
-                                        && urgent_ctl.is_none()
-                                        && tool_open.is_empty()
-                                        && last_tool_turn.map_or(true, |t| t + 1 < turns_done)
-                                        && wait_notes < WAIT_NOTES_MAX
-                                        && crate::end_call::asks_to_wait(&turn_out_text)
-                                    {
-                                        wait_notes += 1;
-                                        match send_text_before_deadline(
-                                            &mut sink,
-                                            crate::stall_script::client_note(&crate::prompts::no_wait_note(prompt_lang)),
-                                            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                                            "gemini persona no-wait note send",
-                                        )
-                                        .await
-                                        {
-                                            Ok(()) => info!("no_wait_note n={wait_notes} turn={turns_done} serial={serial}"),
-                                            Err(e) => warn!("Persona no-wait note send failed serial={serial}: {e:#}"),
-                                        }
-                                    }
-                                    // An errand: the AI made the other side wait (said it was asking,
-                                    // or "one moment") in a turn heard on the line, but called no
-                                    // ask_owner in it and no question was out while it spoke (an
-                                    // answer that reached the model only after the turn began still
-                                    // counts: its "one moment" was said before it knew). A note for
-                                    // its next turn: ask now and settle nothing meanwhile. Its words
-                                    // went out as they came (nothing held back); not while they talk,
-                                    // the call closes or a reply is already asked for.
-                                    if errand.is_some()
-                                        && turn_began_at.is_some()
-                                        && !wrap_up_sent
-                                        && ivr_since.is_none()
-                                        && crate::errands::wait_without_asking(
-                                            &turn_out_text,
-                                            crate::errands::question_out_in_turn(!ask_waiting.is_empty(), ask_answer_in, turn_began_at),
-                                            last_tool_turn.is_some_and(|t| t + 1 >= turns_done),
-                                            !activity_open && !goodbye_pending && !model_turn_pending,
-                                            ask_not_sent_notes,
-                                        )
-                                    {
-                                        ask_not_sent_notes += 1;
-                                        match send_text_before_deadline(
-                                            &mut sink,
-                                            crate::errands::ask_not_sent_context(errand_lang),
-                                            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                                            "gemini errand ask-not-sent note send",
-                                        )
-                                        .await
-                                        {
-                                            Ok(()) => info!("errand_ask_not_sent_note n={ask_not_sent_notes} turn={turns_done} serial={serial}"),
-                                            Err(e) => warn!("Errand ask-not-sent note send failed serial={serial}: {e:#}"),
-                                        }
-                                    }
-                                    // An errand turn heard on the line that read out the question
-                                    // written for the owner: logged only, its words are out by now.
-                                    if turn_began_at.is_some()
-                                        && errand
-                                            .as_ref()
-                                            .and_then(|e| e.open_question())
-                                            .is_some_and(|q| crate::errands::question_read_out(&turn_out_text, &q))
-                                    {
-                                        info!("errand_question_read_out turn={turns_done} serial={serial}");
-                                    }
-                                    if errand.is_some() && crate::closing::says_more_than_greetings(&turn_out_text) {
-                                        errand_ai_opened = true;
-                                    }
-                                    turn_out_text.clear();
-                                    turn_base_bytes = delivered_bytes.load(Ordering::Relaxed);
-                                    out_leak_turn = false;
+                                        audio_chunks_out,
+                                        chunks_at_last_caller_eou,
+                                        turns_done,
+                                        turn_tx_mark,
+                                        turn_began_at,
+                                        carrier_prompt_active: carrier_prompt_until.is_some(),
+                                        ivr_active: ivr_since.is_some(),
+                                        wrap_up_sent,
+                                        stall_on,
+                                        stall_detected,
+                                        stall_engage_now_some: stall_engage_now.is_some(),
+                                        caller_recent: &caller_recent,
+                                        tool_open_empty: tool_open.is_empty(),
+                                        ask_waiting_nonempty: !ask_waiting.is_empty(),
+                                        ask_answer_in,
+                                        last_tool_turn,
+                                        model_turn_pending: &mut model_turn_pending,
+                                        repeat_guard: &mut repeat_guard,
+                                        turn_out_text: &mut turn_out_text,
+                                        ai_said_words: &mut ai_said_words,
+                                        intl_kick_owed: &mut intl_kick_owed,
+                                        out_tx_window: &mut out_tx_window,
+                                        in_tx_window: &mut in_tx_window,
+                                        carrier_silence_rekicked: &mut carrier_silence_rekicked,
+                                        first_delivery_kick_retried: &mut first_delivery_kick_retried,
+                                        post_rotate_chunks: &mut post_rotate_chunks,
+                                        post_rotate_rekicked: &mut post_rotate_rekicked,
+                                        reply_clock: &mut reply_clock,
+                                        post_arm_talk: &mut post_arm_talk,
+                                        goodbye_pending: &mut goodbye_pending,
+                                        bye_from_caller: &mut bye_from_caller,
+                                        caller_end_signal: &mut caller_end_signal,
+                                        output_goodbye_at: &mut output_goodbye_at,
+                                        end_reason: &mut end_reason,
+                                        closing_sm: &mut closing_sm,
+                                        stall_keep_after_turn: &mut stall_keep_after_turn,
+                                        stall_turn_kept: &mut stall_turn_kept,
+                                        stall_keeps: &mut stall_keeps,
+                                        stall_keep_due: &mut stall_keep_due,
+                                        stall_tx: &mut stall_tx,
+                                        stall_engine: &mut stall_engine,
+                                        scenario_router: &mut scenario_router,
+                                        appt_block_due: &mut appt_block_due,
+                                        appt_block_sent: &mut appt_block_sent,
+                                        call_language: &mut call_language,
+                                        lang_switch_owed: &mut lang_switch_owed,
+                                        wait_notes: &mut wait_notes,
+                                        ask_not_sent_notes: &mut ask_not_sent_notes,
+                                        errand_ai_opened: &mut errand_ai_opened,
+                                        turn_base_bytes: &mut turn_base_bytes,
+                                        out_leak_turn: &mut out_leak_turn,
+                                    })
+                                    .await;
                                 }
                                 if is_transcript_only_turn(
                                     turn_complete && !tool_quiet,
@@ -9853,187 +9511,73 @@ pub async fn run_session(
                                         stt_preview = Said(&stt_preview)
                                     );
                                 }
-                                if turn_done && !tool_quiet && !opening_turn_complete {
-                                    let covered =
-                                        output_covers_owner_status(&out_tx_window, &owner_status);
-                                    let stt_empty = out_tx_window.trim().is_empty();
-                                    let audio_ms = pcm16_ms(downlink_pcm_bytes, phone_sr);
-                                    let stt_preview: String =
-                                        out_tx_window.chars().take(80).collect();
-                                    if covered {
-                                        opening_turn_complete = true;
-                                        info!(
-                                            "Owner-status opening covered by STT serial={serial}"
-                                        );
-                                    } else if stt_empty && audio_ms >= 2800 {
-                                        opening_turn_complete = true;
-                                        info!(
-                                            "Owner-status opening STT empty audio_ms={audio_ms} — release barge-in serial={serial}"
-                                        );
-                                    } else if !status_opening_retried {
-                                        status_opening_retried = true;
-                                        let kick =
-                                            status_retry_kick_client_content(&owner_status);
-                                        if send_text_before_deadline(
-                                            &mut sink,
-                                            kick,
-                                            api_send_deadline(
-                                                delivered_bytes.as_ref(),
-                                                first_delivery_deadline,
-                                            ),
-                                            "gemini owner-status retry kick send",
-                                        )
-                                        .await
-                                        .is_ok()
-                                        {
-                                            info!(
-                                                "Owner-status missing in opening stt={stt_preview} audio_ms={audio_ms} — retry kick serial={serial}",
-                                                stt_preview = Said(&stt_preview)
-                                            );
-                                        } else {
-                                            opening_turn_complete = true;
-                                            warn!(
-                                                "Owner-status retry kick failed — release barge-in serial={serial}"
-                                            );
-                                        }
-                                    } else {
-                                        opening_turn_complete = true;
-                                        warn!(
-                                            "Owner-status still missing after retry stt={stt_preview} — release barge-in serial={serial}",
-                                            stt_preview = Said(&stt_preview)
-                                        );
-                                    }
-                                }
                                 if turn_done && !tool_quiet {
-                                    let model_spoke_after_caller = caller_had_voice
-                                        && audio_chunks_out > chunks_at_last_caller_eou;
-                                    let post_ms = pcm16_ms(
-                                        downlink_pcm_bytes
-                                            .saturating_sub(bytes_at_last_caller_eou),
+                                    on_turn_done(TurnDoneCtx {
+                                        serial,
+                                        sink: &mut sink,
+                                        delivered_bytes: delivered_bytes.as_ref(),
+                                        first_delivery_deadline,
                                         phone_sr,
-                                    );
-                                    let stt_preview: String =
-                                        out_tx_window.chars().take(120).collect();
-                                    // Both ends of a turn come here: generationComplete, then
-                                    // turnComplete once the server reckons its audio has played
-                                    // (seconds later on a long line). The checks below are the
-                                    // same on both.
-                                    info!(
-                                        "Gemini Live turnComplete serial={serial} out={audio_chunks_out} goodbye_pending={goodbye_pending} complete_recap={saw_relay_ack} after_caller={model_spoke_after_caller} post_ms={post_ms} activity_open={activity_open} event={} out_stt={stt_preview}",
-                                        if turn_complete { "turnComplete" } else { "generationComplete" },
-                                        stt_preview = Said(&stt_preview)
-                                    );
-                                    last_activity_at = tokio::time::Instant::now();
-                                    // Complete recap (with or without spoken 再見): arm hangup
-                                    // after delay so clone WAV cannot cut the recap (「關於…」).
-                                    // Caller 再見: wait for this model turn, then hangup.
-                                    // STT miss: recap-length model audio after the caller (not 「好的」).
-                                    // Persona has no recap ritual: only a closing / caller bye ends it.
-                                    let fallback = !persona && post_caller_model_turn_should_hangup(
+                                        owner_status: &owner_status,
+                                        out_tx_window: &out_tx_window,
+                                        downlink_pcm_bytes,
+                                        bytes_at_last_caller_eou,
                                         caller_had_voice,
-                                        model_spoke_after_caller,
-                                        &out_tx_window,
-                                        post_ms,
+                                        audio_chunks_out,
+                                        chunks_at_last_caller_eou,
                                         activity_open,
-                                        asked_clarify,
-                                    );
-                                    if saw_relay_ack || goodbye_pending || fallback {
-                                        let first_arm = !goodbye_pending;
-                                        goodbye_pending = true;
-                                        end_reason = SessionEndReason::Goodbye;
-                                        if first_arm {
-                                            let why = if saw_relay_ack {
-                                                "turnComplete+complete_recap"
-                                            } else if fallback {
-                                                "turnComplete+post_caller_recap"
-                                            } else {
-                                                "turnComplete+caller_farewell"
-                                            };
-                                            info!(
-                                                "Goodbye armed ({why}) serial={serial} complete_recap={saw_relay_ack} — wait player drain+idle then {hangup_delay_ms}ms then WAV"
-                                            );
-                                        }
-                                    } else if !persona
-                                        && !asked_clarify
-                                        && caller_had_voice
-                                        && model_spoke_after_caller
-                                        && !activity_open
-                                        && !looks_like_clarifying_question(&out_tx_window)
-                                        && !recap_names_matter(&out_tx_window)
-                                    {
-                                        asked_clarify = true;
-                                        let kick = clarify_or_recap_kick_text();
-                                        if send_text_before_deadline(
-                                            &mut sink,
-                                            kick,
-                                            api_send_deadline(
-                                                delivered_bytes.as_ref(),
-                                                first_delivery_deadline,
-                                            ),
-                                            "gemini clarify/recap kick send",
-                                        )
-                                        .await
-                                        .is_ok()
-                                        {
-                                            info!(
-                                                "Clarify/recap kick sent serial={serial} (caller spoke, no matter recap; do not goodbye)"
-                                            );
-                                        }
-                                    }
-                                    // Our closing is under way and this turn said our last words
-                                    // after the caller's: a turn the model opens on its own after it
-                                    // is the goodbye again (RepeatGuard).
-                                    if turn_complete
-                                        && closing_repeat_guard(
-                                            goodbye_pending || end_call_pending.is_some(),
-                                            persona,
-                                            errand.is_some(),
-                                            stall_on || live_is_stall,
-                                            turn_had_audio && model_spoke_after_caller,
-                                        )
-                                    {
-                                        repeat_guard.arm(
-                                            CallTurn { turns_done: turns_done.saturating_sub(1), caller_eous: local_eou_sent },
-                                            turns_done,
-                                            false,
-                                            tokio::time::Instant::now(),
-                                        );
-                                        if !closing_guard {
-                                            info!("Gemini Live repeat guard armed serial={serial} turns_done={turns_done} (our closing line ended)");
-                                        }
-                                        closing_guard = true;
-                                    }
+                                        turn_complete,
+                                        turn_had_audio,
+                                        saw_relay_ack,
+                                        persona,
+                                        has_errand: errand.is_some(),
+                                        stall_active: stall_on || live_is_stall,
+                                        end_call_pending: end_call_pending.is_some(),
+                                        hangup_delay_ms,
+                                        turns_done,
+                                        local_eou_sent,
+                                        opening_turn_complete: &mut opening_turn_complete,
+                                        status_opening_retried: &mut status_opening_retried,
+                                        last_activity_at: &mut last_activity_at,
+                                        goodbye_pending: &mut goodbye_pending,
+                                        end_reason: &mut end_reason,
+                                        asked_clarify: &mut asked_clarify,
+                                        repeat_guard: &mut repeat_guard,
+                                        closing_guard: &mut closing_guard,
+                                    })
+                                    .await;
                                 }
                             }
                         }
                     }
-                    Some(Err(e)) => {
-                        #[cfg(test)]
-                        replay_tests::note_ws_end("error");
-                        warn!("Gemini Live ws error serial={serial} err={e}");
+                    ws_end @ (Some(Err(_)) | None) => {
+                        if let Some(Err(e)) = ws_end {
+                            #[cfg(test)]
+                            replay_tests::note_ws_end("error");
+                            warn!("Gemini Live ws error serial={serial} err={e}");
+                        } else {
+                            // Unreachable on tokio-tungstenite 0.26 client sockets
+                            // (a Close frame or read error always breaks or rotates
+                            // before the stream is polled again); folded here for
+                            // exhaustive matching on Option.
+                            #[cfg(test)]
+                            replay_tests::note_ws_end("eof");
+                            info!("Gemini Live ws stream end serial={serial}");
+                        }
                         if persona && !goodbye_pending && may_rotate(rotations, session_start.elapsed()) {
                             ws_dead = true;
                             continue;
                         }
-                        if goodbye_pending {
-                            end_reason = SessionEndReason::Goodbye;
-                            signal_force_hangup(&mut hangup_signaled);
-                        }
-                        break;
-                    }
-                    None => {
-                        #[cfg(test)]
-                        replay_tests::note_ws_end("eof");
-                        info!("Gemini Live ws stream end serial={serial}");
-                        if persona && !goodbye_pending && may_rotate(rotations, session_start.elapsed()) {
-                            ws_dead = true;
-                            continue;
-                        }
-                        if goodbye_pending {
-                            end_reason = SessionEndReason::Goodbye;
-                            signal_force_hangup(&mut hangup_signaled);
-                        }
-                        break;
+                        let (reason, force_hangup) = if goodbye_pending {
+                            (SessionEndReason::Goodbye, true)
+                        } else {
+                            (end_reason, false)
+                        };
+                        break SessionExit {
+                            reason,
+                            force_hangup,
+                            wait_playout: None,
+                        };
                     }
                 }
             }
@@ -10357,15 +9901,17 @@ pub async fn run_session(
             }
             up = uplink_rx.recv() => {
                 if cancel.load(Ordering::Relaxed) {
-                    end_reason = resolve_cancel(goodbye_pending);
-                    if goodbye_pending {
-                        signal_force_hangup(&mut hangup_signaled);
-                    } else {
+                    let reason = resolve_cancel(goodbye_pending);
+                    if !goodbye_pending {
                         info!(
                             "Gemini Live cancel mid-uplink serial={serial} — closing WS now (stop API tokens)"
                         );
                     }
-                    break;
+                    break SessionExit {
+                        reason,
+                        force_hangup: goodbye_pending,
+                        wait_playout: None,
+                    };
                 }
                 match up {
                     Some(_) if urgent_ctl.as_ref().is_some_and(|c| c.ai_quiet()) => {
@@ -10820,28 +10366,923 @@ pub async fn run_session(
                     None => {
                         // Uplink sender dropped = hangup / session teardown.
                         info!("Gemini Live uplink closed serial={serial} — stopping WS");
-                        end_reason = SessionEndReason::Cancelled;
-                        break;
+                        break SessionExit {
+                            reason: SessionEndReason::Cancelled,
+                            force_hangup: false,
+                            wait_playout: None,
+                        };
+                    }
+                }
+            }
+        }
+    };
+    finish_session(
+        exit,
+        SessionFinish {
+            serial,
+            play_head: &play_head,
+            phone_sr,
+            cancel: &cancel,
+            force_hangup: force_hangup.as_ref(),
+            urgent_ctl: urgent_ctl.as_ref(),
+            heard_turn: &mut heard_turn,
+            transcript_out: &transcript_out,
+            ws_dead,
+            last_caller_voice_at,
+            activity_open,
+            sink: &mut sink,
+            stream: &mut stream,
+            uplink_buf: &mut uplink_buf,
+            server_vad,
+            words_tail_open,
+            urgent_transfer_fired,
+            stall: stall.as_ref(),
+            in_tx_window: &in_tx_window,
+            errand: errand.as_ref(),
+            tool_tasks,
+            reply_clock: &reply_clock,
+            audio_chunks_out,
+            audio_chunks_in,
+            local_eou_sent,
+            uplink_frames,
+            gated_frames,
+            noise_floor: noise_floor.floor(),
+            stall_on,
+            stall_hits: &stall_hits,
+            own_matter,
+            idle_nudges,
+            rotations,
+            barge_in: &barge_in,
+            barge_ins,
+            backchannels,
+            usage_prompt_tokens,
+            usage_response_tokens,
+            session_start,
+        },
+    )
+    .await
+}
+
+struct TurnCompleteCtx<'a> {
+    serial: &'a str,
+    sink: &'a mut LiveSink,
+    transcript_out: &'a Option<Arc<std::sync::Mutex<String>>>,
+    delivered_bytes: &'a AtomicU64,
+    persona: bool,
+    callback: bool,
+    errand: Option<&'a Arc<crate::errands::CallHooks>>,
+    appt: Option<&'a crate::appointments::ApptSession>,
+    urgent_ctl_active: bool,
+    greets_kick_text: &'a str,
+    call_dialect: Option<crate::prompts::Dialect>,
+    note_lang: crate::locale::Lang,
+    cantonese: bool,
+    call_region: Option<crate::country_profile::Region>,
+    prompt_lang: crate::locale::Lang,
+    kick_lang: crate::locale::Lang,
+    errand_lang: crate::locale::Lang,
+    activity_open: bool,
+    audio_chunks_out: u64,
+    chunks_at_last_caller_eou: u64,
+    turns_done: u64,
+    turn_tx_mark: Option<usize>,
+    turn_began_at: Option<tokio::time::Instant>,
+    carrier_prompt_active: bool,
+    ivr_active: bool,
+    wrap_up_sent: bool,
+    stall_on: bool,
+    stall_detected: bool,
+    stall_engage_now_some: bool,
+    caller_recent: &'a str,
+    tool_open_empty: bool,
+    ask_waiting_nonempty: bool,
+    ask_answer_in: Option<tokio::time::Instant>,
+    last_tool_turn: Option<u64>,
+    model_turn_pending: &'a mut bool,
+    repeat_guard: &'a mut RepeatGuard,
+    turn_out_text: &'a mut String,
+    ai_said_words: &'a mut bool,
+    intl_kick_owed: &'a mut bool,
+    out_tx_window: &'a mut String,
+    in_tx_window: &'a mut String,
+    carrier_silence_rekicked: &'a mut bool,
+    first_delivery_kick_retried: &'a mut bool,
+    post_rotate_chunks: &'a mut Option<u64>,
+    post_rotate_rekicked: &'a mut bool,
+    reply_clock: &'a mut crate::reply_latency::ReplyClock,
+    post_arm_talk: &'a mut bool,
+    goodbye_pending: &'a mut bool,
+    bye_from_caller: &'a mut bool,
+    caller_end_signal: &'a mut bool,
+    output_goodbye_at: &'a mut Option<tokio::time::Instant>,
+    end_reason: &'a mut SessionEndReason,
+    closing_sm: &'a mut crate::closing::ClosingMachine,
+    stall_keep_after_turn: &'a mut bool,
+    stall_turn_kept: &'a mut bool,
+    stall_keeps: &'a mut u32,
+    stall_keep_due: &'a mut Option<tokio::time::Instant>,
+    stall_tx: &'a mut String,
+    stall_engine: &'a mut Option<crate::stall_script::StallEngine>,
+    scenario_router: &'a mut crate::scenario::Router,
+    appt_block_due: &'a mut bool,
+    appt_block_sent: &'a mut bool,
+    call_language: &'a mut crate::lang_lock::CallLanguage,
+    lang_switch_owed: &'a mut Option<crate::lang_lock::Spoken>,
+    wait_notes: &'a mut u32,
+    ask_not_sent_notes: &'a mut u32,
+    errand_ai_opened: &'a mut bool,
+    turn_base_bytes: &'a mut u64,
+    out_leak_turn: &'a mut bool,
+}
+
+async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
+    let serial = ctx.serial;
+    let in_spoken = |payload: String, spoken: Option<crate::lang_lock::Spoken>| {
+        in_spoken_language(
+            payload,
+            spoken,
+            ctx.call_dialect,
+            ctx.note_lang,
+            ctx.cantonese,
+            ctx.call_region,
+        )
+    };
+    *ctx.model_turn_pending = false;
+    // Heard (or no drop at all): nothing is owed any more.
+    ctx.repeat_guard.turn_complete();
+    if ctx.turn_out_text.chars().any(char::is_alphanumeric) {
+        *ctx.ai_said_words = true;
+        *ctx.intl_kick_owed = false;
+    } else if silence_turn_after_carrier_prompt(
+        ctx.carrier_prompt_active,
+        *ctx.ai_said_words,
+        ctx.turn_out_text,
+        *ctx.carrier_silence_rekicked,
+        ctx.activity_open,
+    ) {
+        if let Some(mark) = ctx.turn_tx_mark {
+            if let Some(b) = ctx.transcript_out.as_ref() {
+                if let Ok(mut g) = b.lock() {
+                    let _ = drop_ai_lines_after(&mut g, mark);
+                }
+            }
+        }
+        let silent_stt = std::mem::take(ctx.turn_out_text);
+        ctx.out_tx_window.clear();
+        *ctx.carrier_silence_rekicked = true;
+        *ctx.first_delivery_kick_retried = true;
+        *ctx.intl_kick_owed = false;
+        match send_text_before_deadline(
+            ctx.sink,
+            ctx.greets_kick_text.to_string(),
+            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+            "gemini carrier-prompt silence turn greets kick send",
+        )
+        .await
+        {
+            Ok(()) => info!(
+                "Gemini Live intl caller serial={serial} — wordless turn after the carrier prompt ({:?}): greets kick sent",
+                Said(&silent_stt)
+            ),
+            Err(e) => warn!("Gemini Live carrier-prompt silence turn greets kick failed serial={serial}: {e:#}"),
+        }
+    }
+    if let Some(c0) = *ctx.post_rotate_chunks {
+        match post_rotate_turn(
+            ctx.audio_chunks_out > c0,
+            ctx.turn_out_text,
+            *ctx.post_rotate_rekicked,
+            ctx.activity_open,
+        ) {
+            PostRotateTurn::Rekick => {
+                *ctx.post_rotate_rekicked = true;
+                *ctx.model_turn_pending = true;
+                ctx.reply_clock.disarm();
+                let preview: String = ctx.turn_out_text.chars().take(60).collect();
+                match send_text_before_deadline(
+                    ctx.sink,
+                    in_spoken(
+                        persona_repeat_in(ctx.kick_lang),
+                        ctx.errand.is_none().then(|| ctx.call_language.spoken()),
+                    ),
+                    tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                    "gemini post-rotate re-kick send",
+                )
+                .await
+                {
+                    Ok(()) => warn!(
+                        "Gemini Live text-only turn after rotation (0 audio) serial={serial} out_stt={preview} — asked to say it again",
+                        preview = Said(&preview)
+                    ),
+                    Err(e) => warn!(
+                        "Gemini Live post-rotate re-kick failed serial={serial}: {e:#}"
+                    ),
+                }
+            }
+            PostRotateTurn::Spoke | PostRotateTurn::GiveUp => {
+                *ctx.post_rotate_chunks = None;
+            }
+        }
+    }
+    // The model answered what the caller said after our
+    // closing: closing again → hang up; anything else →
+    // it was new content, keep talking.
+    if *ctx.post_arm_talk && ctx.audio_chunks_out > ctx.chunks_at_last_caller_eou {
+        *ctx.post_arm_talk = false;
+        let preview: String = ctx.turn_out_text.chars().take(40).collect();
+        if ctx.turn_out_text.trim().is_empty() {
+            // No transcript of the reply (it lags or never came):
+            // nothing says the caller added anything — keep the close.
+            info!(
+                "Persona closing kept (reply had no transcript) serial={serial}"
+            );
+        } else if looks_like_persona_closing(ctx.turn_out_text) {
+            info!(
+                "Persona closing kept (model closed again) serial={serial} text={preview}",
+                preview = Said(&preview)
+            );
+        } else {
+            *ctx.goodbye_pending = false;
+            *ctx.bye_from_caller = false;
+            *ctx.caller_end_signal = false;
+            *ctx.output_goodbye_at = None;
+            *ctx.end_reason = SessionEndReason::WsClosed;
+            ctx.out_tx_window.clear();
+            ctx.in_tx_window.clear();
+            info!(
+                "Persona closing disarmed (caller added something new) serial={serial} text={preview}",
+                preview = Said(&preview)
+            );
+        }
+    }
+    // Stalling: a farewell was cut from this reply — now that its
+    // generation is over, the model holds the caller — or the
+    // reply ended on a closing the transcript check missed
+    // (「先這樣」): have the model take that back. Once per turn.
+    if ctx.persona && ctx.errand.is_none() {
+        let state_before = ctx.closing_sm.state();
+        let ev = ctx.closing_sm.on_ai_turn(
+            ctx.turn_out_text,
+            turn_ends_with_closing(ctx.turn_out_text),
+            ctx.stall_on && !ctx.wrap_up_sent,
+        );
+        if crate::log_text::enabled() {
+            info!(
+                "closing_debug ai_turn serial={serial} said={:?} ends_with_closing={} state={}->{} event={ev:?}",
+                Said(ctx.turn_out_text),
+                turn_ends_with_closing(ctx.turn_out_text),
+                state_before.name(),
+                ctx.closing_sm.state().name()
+            );
+        }
+        // The caller announced the end, the AI answered with its
+        // farewell: their latest words close the call now.
+        if ev == crate::closing::ClosingEvent::FarewellsExchanged
+            && arm_on_farewells_exchanged(
+                !ctx.callback,
+                ctx.goodbye_pending,
+                ctx.caller_end_signal,
+                ctx.end_reason,
+            )
+        {
+            info!(
+                "Persona farewells exchanged after the caller's pre-closing serial={serial} — hang up once our words have played"
+            );
+        }
+    }
+    let keep = stall_keep_at_turn_end(
+        *ctx.stall_keep_after_turn,
+        *ctx.stall_turn_kept,
+        ctx.persona
+            && ctx.stall_on
+            && !ctx.wrap_up_sent
+            && *ctx.stall_keeps < STALL_KEEP_MAX
+            && turn_ends_with_closing(ctx.stall_tx),
+    );
+    *ctx.stall_keep_after_turn = false;
+    if let Some(why) = keep {
+        if why == StallKeepAtTurnEnd::AiSaidBye {
+            *ctx.stall_keeps += 1;
+            *ctx.stall_keep_due = None;
+        }
+        *ctx.stall_turn_kept = true;
+        *ctx.model_turn_pending = true;
+        ctx.reply_clock.disarm();
+        let preview: String = ctx.stall_tx.chars().take(40).collect();
+        ctx.stall_tx.clear();
+        match send_text_before_deadline(
+            ctx.sink,
+            in_spoken(
+                persona_stall_keep_with_retain(true, ctx.stall_engine, serial, ctx.kick_lang),
+                Some(ctx.call_language.spoken()),
+            ),
+            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+            "gemini persona stall keep send",
+        )
+        .await
+        {
+            Ok(()) => info!(
+                "Persona stall keep nudge serial={serial} n={} why={why:?} text={preview}",
+                *ctx.stall_keeps,
+                preview = Said(&preview)
+            ),
+            Err(e) => warn!(
+                "Persona stall keep send failed serial={serial}: {e:#}"
+            ),
+        }
+    }
+    // Stalling: the call's situation is in the stall prompt and the AI
+    // finds its own way, so a hint (stall_script, asks for no reply)
+    // goes in only to change course: the talk going round in circles,
+    // or a leaving caller to keep. A note with every turn of every
+    // stalled call slowed its replies; a hint with each reply only
+    // while the caller repeats themselves did not (measured on
+    // 15-minute calls). The caller already talking: a course hint
+    // waits (a note mid-utterance holds up the reply to it); the keep
+    // hint goes out regardless.
+    if keep.is_none()
+        && ctx.persona
+        && ctx.stall_on
+        && !ctx.wrap_up_sent
+        && !ctx.ivr_active
+        && !*ctx.model_turn_pending
+        && ctx.errand.is_none()
+    {
+        if let Some(e) = ctx.stall_engine.as_mut() {
+            if let Some(cue) = e.on_ai_turn(ctx.turn_out_text) {
+                let typology = e.typology().to_string();
+                let retain = cue.stage == crate::stall_script::Stage::Retain;
+                if !(cue.looped || retain) || (ctx.activity_open && !retain) {
+                    info!(
+                        "stall_stage stage={} tactic={} typology={typology} turn={} held={} serial={serial}",
+                        cue.stage.name(),
+                        cue.tactic,
+                        cue.turn,
+                        if cue.looped || retain { "caller_talking" } else { "script_in_prompt" }
+                    );
+                } else {
+                    match send_text_before_deadline(
+                        ctx.sink,
+                        in_spoken(
+                            crate::stall_script::client_note(&cue.text),
+                            Some(ctx.call_language.spoken()),
+                        ),
+                        tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                        "gemini persona stall cue send",
+                    )
+                    .await
+                    {
+                        Ok(()) => info!(
+                            "stall_stage stage={} tactic={} typology={typology} turn={} loop={} serial={serial}",
+                            cue.stage.name(),
+                            cue.tactic,
+                            cue.turn,
+                            cue.looped
+                        ),
+                        Err(e) => warn!("Persona stall cue send failed serial={serial}: {e:#}"),
                     }
                 }
             }
         }
     }
+    // An ordinary call's scenario cue (crate::scenario), once, and —
+    // times came up — the appointment rules, once: one note that asks
+    // for no reply, in this pause while the caller is quiet (a note
+    // mid-utterance holds up the reply to it); never while stalling.
+    if keep.is_none()
+        && ctx.persona
+        && ctx.errand.is_none()
+        && !ctx.stall_on
+        && !ctx.stall_detected
+        && !ctx.wrap_up_sent
+        && !ctx.ivr_active
+        && !*ctx.model_turn_pending
+        && !ctx.activity_open
+    {
+        // In the language the call is held in (lang_lock, memory only);
+        // a language without a setting (Thai, Italian…) gets the note in
+        // English, marked to be said in theirs.
+        let spoken = ctx.call_language.lang();
+        let other = ctx.call_language.is_other();
+        let scenario_cue =
+            ctx.scenario_router.take_pending(ctx.stall_engage_now_some, spoken, other);
+        if let Some((scenario, _)) = &scenario_cue {
+            if *scenario == crate::scenario::Scenario::ScheduleInvite && !*ctx.appt_block_sent {
+                *ctx.appt_block_due = ctx.appt.is_some();
+            }
+        }
+        let appt_note = match ctx.appt {
+            Some(a) if *ctx.appt_block_due && !*ctx.appt_block_sent => {
+                *ctx.appt_block_sent = true;
+                Some(a.prompt_note(chrono::Local::now()))
+            }
+            _ => None,
+        };
+        let note = scenario_cue
+            .iter()
+            .map(|(_, cue)| cue.as_str())
+            .chain(appt_note.as_deref())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !note.is_empty() {
+            match send_text_before_deadline(
+                ctx.sink,
+                in_spoken(
+                    crate::stall_script::client_note(&note),
+                    Some(ctx.call_language.spoken()),
+                ),
+                tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                "gemini persona scenario / appointment note send",
+            )
+            .await
+            {
+                Ok(()) => {
+                    if let Some((scenario, cue)) = &scenario_cue {
+                        info!(
+                            "scenario_route scenario={} action=injected turn={} chars={} serial={serial}",
+                            scenario.as_str(),
+                            ctx.turns_done,
+                            cue.chars().count()
+                        );
+                    }
+                    if let Some(n) = &appt_note {
+                        info!(
+                            "appointment_note sent chars={} turn={} serial={serial}",
+                            n.chars().count(),
+                            ctx.turns_done
+                        );
+                    }
+                }
+                Err(e) => warn!("Persona scenario / appointment note send failed serial={serial}: {e:#}"),
+            }
+        }
+    }
+    // The call's language changed (lang_lock): the model switches
+    // only on this note, sent in this pause; it asks for no reply.
+    // Its turn just now answered before it knew: no drift.
+    let lang_can_tell = keep.is_none()
+        && !*ctx.model_turn_pending
+        && !ctx.activity_open
+        && !*ctx.goodbye_pending
+        && !ctx.ivr_active;
+    let mut lang_switch_told = false;
+    if let Some(to) = ctx.lang_switch_owed.filter(|_| ctx.persona && ctx.errand.is_none() && lang_can_tell) {
+        *ctx.lang_switch_owed = None;
+        let to_lang = match to {
+            crate::lang_lock::Spoken::Lang(l) => Some(l),
+            crate::lang_lock::Spoken::Other => None,
+        };
+        let note = crate::prompts::language_switch_note(ctx.prompt_lang, to_lang, ctx.cantonese, ctx.call_region);
+        match send_text_before_deadline(
+            ctx.sink,
+            crate::stall_script::client_note(&note),
+            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+            "gemini persona language switch note send",
+        )
+        .await
+        {
+            Ok(()) => {
+                lang_switch_told = true;
+                info!(
+                    "language_switch call={} serial={serial}",
+                    to_lang.map_or("other", |l| l.code())
+                );
+            }
+            Err(e) => warn!("Persona language switch note send failed serial={serial}: {e:#}"),
+        }
+    }
+    // The AI's turn came out in another language than the call's
+    // though Bageo did not switch it: a short reminder in this
+    // pause, asking for no reply (lang_lock, at most three times a call).
+    if ctx.persona && ctx.errand.is_none() && !ctx.turn_out_text.trim().is_empty() {
+        let can_tell = lang_can_tell && !lang_switch_told;
+        // The caller's words that came in after this turn began
+        // (their speech-to-text lags) count as what it answers.
+        if let Some(d) = ctx.call_language.ai_turn_after(ctx.turn_out_text, ctx.caller_recent, can_tell) {
+            let note = crate::prompts::language_drift_note(ctx.prompt_lang, d.call, ctx.cantonese, ctx.call_region);
+            match send_text_before_deadline(
+                ctx.sink,
+                crate::stall_script::client_note(&note),
+                tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                "gemini persona language drift note send",
+            )
+            .await
+            {
+                Ok(()) => info!(
+                    "language_drift ai={} call={} turn={} serial={serial}",
+                    d.ai.code(),
+                    d.call.code(),
+                    d.turn
+                ),
+                Err(e) => warn!("Persona language drift note send failed serial={serial}: {e:#}"),
+            }
+        }
+    }
+    // The AI asked the caller to wait or said it would look something up
+    // (the prompt says it cannot; the model still slips, in any language):
+    // a short note in this pause, asking for no reply, at most twice a
+    // call. Not while stalling, nor where a hold-on line is meant (a
+    // whitelist urgent call) or the turn really looked something up (a
+    // function called in it, like the appointments' calendar check).
+    if ctx.persona
+        && ctx.errand.is_none()
+        && !ctx.stall_on
+        && !ctx.wrap_up_sent
+        && keep.is_none()
+        && !*ctx.model_turn_pending
+        && !*ctx.goodbye_pending
+        && !ctx.ivr_active
+        && !ctx.urgent_ctl_active
+        && ctx.tool_open_empty
+        && ctx.last_tool_turn.map_or(true, |t| t + 1 < ctx.turns_done)
+        && *ctx.wait_notes < WAIT_NOTES_MAX
+        && crate::end_call::asks_to_wait(ctx.turn_out_text)
+    {
+        *ctx.wait_notes += 1;
+        match send_text_before_deadline(
+            ctx.sink,
+            crate::stall_script::client_note(&crate::prompts::no_wait_note(ctx.prompt_lang)),
+            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+            "gemini persona no-wait note send",
+        )
+        .await
+        {
+            Ok(()) => info!("no_wait_note n={} turn={} serial={serial}", *ctx.wait_notes, ctx.turns_done),
+            Err(e) => warn!("Persona no-wait note send failed serial={serial}: {e:#}"),
+        }
+    }
+    // An errand: the AI made the other side wait (said it was asking,
+    // or "one moment") in a turn heard on the line, but called no
+    // ask_owner in it and no question was out while it spoke (an
+    // answer that reached the model only after the turn began still
+    // counts: its "one moment" was said before it knew). A note for
+    // its next turn: ask now and settle nothing meanwhile. Its words
+    // went out as they came (nothing held back); not while they talk,
+    // the call closes or a reply is already asked for.
+    if ctx.errand.is_some()
+        && ctx.turn_began_at.is_some()
+        && !ctx.wrap_up_sent
+        && !ctx.ivr_active
+        && crate::errands::wait_without_asking(
+            ctx.turn_out_text,
+            crate::errands::question_out_in_turn(ctx.ask_waiting_nonempty, ctx.ask_answer_in, ctx.turn_began_at),
+            ctx.last_tool_turn.is_some_and(|t| t + 1 >= ctx.turns_done),
+            !ctx.activity_open && !*ctx.goodbye_pending && !*ctx.model_turn_pending,
+            *ctx.ask_not_sent_notes,
+        )
+    {
+        *ctx.ask_not_sent_notes += 1;
+        match send_text_before_deadline(
+            ctx.sink,
+            crate::errands::ask_not_sent_context(ctx.errand_lang),
+            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+            "gemini errand ask-not-sent note send",
+        )
+        .await
+        {
+            Ok(()) => info!("errand_ask_not_sent_note n={} turn={} serial={serial}", *ctx.ask_not_sent_notes, ctx.turns_done),
+            Err(e) => warn!("Errand ask-not-sent note send failed serial={serial}: {e:#}"),
+        }
+    }
+    // An errand turn heard on the line that read out the question
+    // written for the owner: logged only, its words are out by now.
+    if ctx.turn_began_at.is_some()
+        && ctx.errand
+            .and_then(|e| e.open_question())
+            .is_some_and(|q| crate::errands::question_read_out(ctx.turn_out_text, &q))
+    {
+        info!("errand_question_read_out turn={} serial={serial}", ctx.turns_done);
+    }
+    if ctx.errand.is_some() && crate::closing::says_more_than_greetings(ctx.turn_out_text) {
+        *ctx.errand_ai_opened = true;
+    }
+    ctx.turn_out_text.clear();
+    *ctx.turn_base_bytes = ctx.delivered_bytes.load(Ordering::Relaxed);
+    *ctx.out_leak_turn = false;
+}
+
+struct TurnDoneCtx<'a> {
+    serial: &'a str,
+    sink: &'a mut LiveSink,
+    delivered_bytes: &'a AtomicU64,
+    first_delivery_deadline: tokio::time::Instant,
+    phone_sr: u32,
+    owner_status: &'a str,
+    out_tx_window: &'a str,
+    downlink_pcm_bytes: u64,
+    bytes_at_last_caller_eou: u64,
+    caller_had_voice: bool,
+    audio_chunks_out: u64,
+    chunks_at_last_caller_eou: u64,
+    activity_open: bool,
+    turn_complete: bool,
+    turn_had_audio: bool,
+    saw_relay_ack: bool,
+    persona: bool,
+    has_errand: bool,
+    stall_active: bool,
+    end_call_pending: bool,
+    hangup_delay_ms: u64,
+    turns_done: u64,
+    local_eou_sent: u64,
+    opening_turn_complete: &'a mut bool,
+    status_opening_retried: &'a mut bool,
+    last_activity_at: &'a mut tokio::time::Instant,
+    goodbye_pending: &'a mut bool,
+    end_reason: &'a mut SessionEndReason,
+    asked_clarify: &'a mut bool,
+    repeat_guard: &'a mut RepeatGuard,
+    closing_guard: &'a mut bool,
+}
+
+async fn on_turn_done(ctx: TurnDoneCtx<'_>) {
+    let serial = ctx.serial;
+    if !*ctx.opening_turn_complete {
+        let covered = output_covers_owner_status(ctx.out_tx_window, ctx.owner_status);
+        let stt_empty = ctx.out_tx_window.trim().is_empty();
+        let audio_ms = pcm16_ms(ctx.downlink_pcm_bytes, ctx.phone_sr);
+        let stt_preview: String = ctx.out_tx_window.chars().take(80).collect();
+        if covered {
+            *ctx.opening_turn_complete = true;
+            info!(
+                "Owner-status opening covered by STT serial={serial}"
+            );
+        } else if stt_empty && audio_ms >= 2800 {
+            *ctx.opening_turn_complete = true;
+            info!(
+                "Owner-status opening STT empty audio_ms={audio_ms} — release barge-in serial={serial}"
+            );
+        } else if !*ctx.status_opening_retried {
+            *ctx.status_opening_retried = true;
+            let kick = status_retry_kick_client_content(ctx.owner_status);
+            if send_text_before_deadline(
+                ctx.sink,
+                kick,
+                api_send_deadline(ctx.delivered_bytes, ctx.first_delivery_deadline),
+                "gemini owner-status retry kick send",
+            )
+            .await
+            .is_ok()
+            {
+                info!(
+                    "Owner-status missing in opening stt={stt_preview} audio_ms={audio_ms} — retry kick serial={serial}",
+                    stt_preview = Said(&stt_preview)
+                );
+            } else {
+                *ctx.opening_turn_complete = true;
+                warn!(
+                    "Owner-status retry kick failed — release barge-in serial={serial}"
+                );
+            }
+        } else {
+            *ctx.opening_turn_complete = true;
+            warn!(
+                "Owner-status still missing after retry stt={stt_preview} — release barge-in serial={serial}",
+                stt_preview = Said(&stt_preview)
+            );
+        }
+    }
+    let model_spoke_after_caller =
+        ctx.caller_had_voice && ctx.audio_chunks_out > ctx.chunks_at_last_caller_eou;
+    let post_ms = pcm16_ms(
+        ctx.downlink_pcm_bytes
+            .saturating_sub(ctx.bytes_at_last_caller_eou),
+        ctx.phone_sr,
+    );
+    let stt_preview: String = ctx.out_tx_window.chars().take(120).collect();
+    // Both ends of a turn come here: generationComplete, then
+    // turnComplete once the server reckons its audio has played
+    // (seconds later on a long line). The checks below are the
+    // same on both.
+    info!(
+        "Gemini Live turnComplete serial={serial} out={} goodbye_pending={} complete_recap={} after_caller={model_spoke_after_caller} post_ms={post_ms} activity_open={} event={} out_stt={stt_preview}",
+        ctx.audio_chunks_out,
+        *ctx.goodbye_pending,
+        ctx.saw_relay_ack,
+        ctx.activity_open,
+        if ctx.turn_complete { "turnComplete" } else { "generationComplete" },
+        stt_preview = Said(&stt_preview)
+    );
+    *ctx.last_activity_at = tokio::time::Instant::now();
+    // Complete recap (with or without spoken 再見): arm hangup
+    // after delay so clone WAV cannot cut the recap (「關於…」).
+    // Caller 再見: wait for this model turn, then hangup.
+    // STT miss: recap-length model audio after the caller (not 「好的」).
+    // Persona has no recap ritual: only a closing / caller bye ends it.
+    let fallback = !ctx.persona
+        && post_caller_model_turn_should_hangup(
+            ctx.caller_had_voice,
+            model_spoke_after_caller,
+            ctx.out_tx_window,
+            post_ms,
+            ctx.activity_open,
+            *ctx.asked_clarify,
+        );
+    if ctx.saw_relay_ack || *ctx.goodbye_pending || fallback {
+        let first_arm = !*ctx.goodbye_pending;
+        *ctx.goodbye_pending = true;
+        *ctx.end_reason = SessionEndReason::Goodbye;
+        if first_arm {
+            let why = if ctx.saw_relay_ack {
+                "turnComplete+complete_recap"
+            } else if fallback {
+                "turnComplete+post_caller_recap"
+            } else {
+                "turnComplete+caller_farewell"
+            };
+            info!(
+                "Goodbye armed ({why}) serial={serial} complete_recap={} — wait player drain+idle then {}ms then WAV",
+                ctx.saw_relay_ack,
+                ctx.hangup_delay_ms
+            );
+        }
+    } else if !ctx.persona
+        && !*ctx.asked_clarify
+        && ctx.caller_had_voice
+        && model_spoke_after_caller
+        && !ctx.activity_open
+        && !looks_like_clarifying_question(ctx.out_tx_window)
+        && !recap_names_matter(ctx.out_tx_window)
+    {
+        *ctx.asked_clarify = true;
+        let kick = clarify_or_recap_kick_text();
+        if send_text_before_deadline(
+            ctx.sink,
+            kick,
+            api_send_deadline(ctx.delivered_bytes, ctx.first_delivery_deadline),
+            "gemini clarify/recap kick send",
+        )
+        .await
+        .is_ok()
+        {
+            info!(
+                "Clarify/recap kick sent serial={serial} (caller spoke, no matter recap; do not goodbye)"
+            );
+        }
+    }
+    // Our closing is under way and this turn said our last words
+    // after the caller's: a turn the model opens on its own after it
+    // is the goodbye again (RepeatGuard).
+    if ctx.turn_complete
+        && closing_repeat_guard(
+            *ctx.goodbye_pending || ctx.end_call_pending,
+            ctx.persona,
+            ctx.has_errand,
+            ctx.stall_active,
+            ctx.turn_had_audio && model_spoke_after_caller,
+        )
+    {
+        ctx.repeat_guard.arm(
+            CallTurn {
+                turns_done: ctx.turns_done.saturating_sub(1),
+                caller_eous: ctx.local_eou_sent,
+            },
+            ctx.turns_done,
+            false,
+            tokio::time::Instant::now(),
+        );
+        if !*ctx.closing_guard {
+            info!(
+                "Gemini Live repeat guard armed serial={serial} turns_done={} (our closing line ended)",
+                ctx.turns_done
+            );
+        }
+        *ctx.closing_guard = true;
+    }
+}
+
+/// How the live loop decided to end the session. Each exit site keeps its own
+/// decision in place and passes this into [`finish_session`].
+struct SessionExit {
+    reason: SessionEndReason,
+    force_hangup: bool,
+    wait_playout: Option<PlayoutWaitLog>,
+}
+
+/// Which playout-wait exit ran, so [`finish_session`] keeps the exact original
+/// `"waited …ms"` log line after `let_the_phone_finish`.
+enum PlayoutWaitLog {
+    EndCall {
+        reason: &'static str,
+        after_ms: u128,
+        ai_spoke: bool,
+        caller_done: bool,
+        quiet_ms: u128,
+    },
+    MaxDuration {
+        max_secs: u64,
+        stall_on: bool,
+    },
+    NoCallerVoice,
+    Idle {
+        idle_end_secs: u64,
+        caller_hold: bool,
+    },
+}
+
+struct SessionFinish<'a> {
+    serial: &'a str,
+    play_head: &'a DownlinkPlayHead,
+    phone_sr: u32,
+    cancel: &'a AtomicBool,
+    force_hangup: Option<&'a Arc<AtomicBool>>,
+    urgent_ctl: Option<&'a Arc<crate::urgent_call::CallCtl>>,
+    heard_turn: &'a mut crate::heard::TurnHeard,
+    transcript_out: &'a Option<Arc<std::sync::Mutex<String>>>,
+    ws_dead: bool,
+    last_caller_voice_at: Option<tokio::time::Instant>,
+    activity_open: bool,
+    sink: &'a mut LiveSink,
+    stream: &'a mut LiveStream,
+    uplink_buf: &'a mut Vec<u8>,
+    server_vad: bool,
+    words_tail_open: Option<crate::caller_tail::Open>,
+    urgent_transfer_fired: bool,
+    stall: Option<&'a StallCfg>,
+    in_tx_window: &'a str,
+    errand: Option<&'a Arc<crate::errands::CallHooks>>,
+    tool_tasks: Vec<tokio::task::JoinHandle<()>>,
+    reply_clock: &'a crate::reply_latency::ReplyClock,
+    audio_chunks_out: u64,
+    audio_chunks_in: u64,
+    local_eou_sent: u64,
+    uplink_frames: u64,
+    gated_frames: u64,
+    noise_floor: f32,
+    stall_on: bool,
+    stall_hits: &'a [String],
+    own_matter: bool,
+    idle_nudges: u32,
+    rotations: u32,
+    barge_in: &'a AtomicBool,
+    barge_ins: u32,
+    backchannels: u32,
+    usage_prompt_tokens: u64,
+    usage_response_tokens: u64,
+    session_start: tokio::time::Instant,
+}
+
+async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<SessionEndReason> {
+    let serial = ctx.serial;
+    let waited = if exit.wait_playout.is_some() {
+        Some(let_the_phone_finish(ctx.play_head, ctx.phone_sr, ctx.cancel).await)
+    } else {
+        None
+    };
+    if exit.force_hangup {
+        if ctx.urgent_ctl.is_some_and(|c| c.blocks_hangup()) {
+            info!("Whitelist urgent call in progress serial={serial} — hangup not signaled");
+        } else if let Some(flag) = ctx.force_hangup {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+    if let (Some(log), Some(waited)) = (exit.wait_playout, waited) {
+        match log {
+            PlayoutWaitLog::EndCall { reason, after_ms, ai_spoke, caller_done, quiet_ms } => {
+                info!(
+                    "end_call hangup serial={serial} reason={reason} talk_s={} after_ms={after_ms} ai_spoke={ai_spoke} caller_done={caller_done} — our last words played, line quiet {quiet_ms}ms (waited {}ms)",
+                    ctx.session_start.elapsed().as_secs(),
+                    waited.as_millis()
+                );
+            }
+            PlayoutWaitLog::MaxDuration { max_secs, stall_on } => {
+                info!(
+                    "Gemini Live max duration {max_secs}s serial={serial} stall={stall_on} — end for goodbye (waited {}ms for the phone to play our last words)",
+                    waited.as_millis()
+                );
+            }
+            PlayoutWaitLog::NoCallerVoice => {
+                info!(
+                    "Gemini Live no caller voice {}s serial={serial} — end for goodbye (waited {}ms for playout)",
+                    LIVE_NO_CALLER_VOICE_SECS,
+                    waited.as_millis()
+                );
+            }
+            PlayoutWaitLog::Idle { idle_end_secs, caller_hold } => {
+                info!(
+                    "Gemini Live idle {idle_end_secs}s serial={serial} reason={} caller_hold={caller_hold} — end for goodbye (waited {}ms for playout)",
+                    exit.reason.as_str(),
+                    waited.as_millis()
+                );
+            }
+        }
+    }
+    let end_reason = exit.reason;
     // The call is gone while the AI still spoke: the rest of its reply was never
     // heard. Done before anything else, so the record reads it cut.
     if end_reason == SessionEndReason::Cancelled {
-        note_reply_cut(&mut heard_turn, &play_head, phone_sr, true);
+        note_reply_cut(ctx.heard_turn, ctx.play_head, ctx.phone_sr, true);
     }
-    settle_reply_cut(&mut heard_turn, &transcript_out, serial, "session_end");
+    settle_reply_cut(ctx.heard_turn, ctx.transcript_out, serial, "session_end");
     // The caller hung up right after speaking (or while): their last words'
     // speech-to-text is still on its way. Read on a moment for it (nothing is
     // played or answered) before the socket closes; a quiet caller's hangup
     // closes at once.
-    let hung_up = cancel.load(Ordering::Relaxed) || end_reason == SessionEndReason::Cancelled;
-    if hung_up && !ws_dead && crate::caller_tail::recent(last_caller_voice_at, activity_open) {
+    let hung_up = ctx.cancel.load(Ordering::Relaxed) || end_reason == SessionEndReason::Cancelled;
+    if hung_up && !ctx.ws_dead && crate::caller_tail::recent(ctx.last_caller_voice_at, ctx.activity_open) {
         let t0 = tokio::time::Instant::now();
-        let ended = end_caller_audio(&mut sink, &mut uplink_buf, server_vad, activity_open).await;
-        let got = read_last_words(&mut stream, &transcript_out, crate::caller_tail::WAIT, crate::caller_tail::QUIET).await;
+        let ended = end_caller_audio(ctx.sink, ctx.uplink_buf, ctx.server_vad, ctx.activity_open).await;
+        let got = read_last_words(ctx.stream, ctx.transcript_out, crate::caller_tail::WAIT, crate::caller_tail::QUIET).await;
         info!(
             "Gemini Live read on for the caller's last words after hangup serial={serial} pieces={} why={} turn_end_sent={ended} waited_ms={}",
             got.pieces,
@@ -10850,26 +11291,27 @@ pub async fn run_session(
         );
     }
     // Immediate close on hangup — stops Gemini Live token burn.
-    let _ = sink.send(WsMessage::Close(None)).await;
-    let _ = sink.close().await;
-    drop(words_tail_open);
-    if urgent_ctl.is_none() && !urgent_transfer_fired {
-        if let Some(ut) = stall.as_ref().and_then(|c| c.urgent_transfer.as_ref()) {
-            if is_urgent_whitelist_turn(&in_tx_window) {
+    let _ = ctx.sink.send(WsMessage::Close(None)).await;
+    let _ = ctx.sink.close().await;
+    drop(ctx.words_tail_open);
+    if ctx.urgent_ctl.is_none() && !ctx.urgent_transfer_fired {
+        if let Some(ut) = ctx.stall.and_then(|c| c.urgent_transfer.as_ref()) {
+            if is_urgent_whitelist_turn(ctx.in_tx_window) {
                 info!(
                     "Whitelist caller reported an urgent matter before hangup serial={serial} text={in_tx_window} — triggering urgent transfer/alert",
-                    in_tx_window = Said(&in_tx_window)
+                    in_tx_window = Said(ctx.in_tx_window)
                 );
-                (ut.0)(&in_tx_window);
+                (ut.0)(ctx.in_tx_window);
             }
         }
     }
     // An errand's question still waiting for the owner is not answered now.
-    if let Some(e) = &errand {
+    if let Some(e) = ctx.errand {
         e.end_questions();
     }
     // A function call may still be writing to the calendar: let it finish (at
     // most TOOL_WAIT) so the end of the call sees the event it wrote.
+    let mut tool_tasks = ctx.tool_tasks;
     tool_tasks.retain(|h| !h.is_finished());
     if !tool_tasks.is_empty() {
         let n = tool_tasks.len();
@@ -10881,21 +11323,36 @@ pub async fn run_session(
         .is_ok();
         info!("Gemini Live waited for {n} function call(s) at session end serial={serial} finished={done}");
     }
-    let replies = reply_clock.summary();
+    let replies = ctx.reply_clock.summary();
     info!(
         "Gemini reply latency summary serial={serial} replies={} avg_ms={} median_ms={} max_ms={} unmeasured={}",
         replies.count,
         replies.avg_ms,
         replies.median_ms,
         replies.max_ms,
-        reply_clock.unmeasured()
+        ctx.reply_clock.unmeasured()
     );
     info!(
-        "Gemini Live session end serial={serial} reason={} out={audio_chunks_out} in={audio_chunks_in} eou={local_eou_sent} uplink_frames={uplink_frames} gated_frames={gated_frames} floor={:.0} stall={stall_on} stall_hits={stall_hits:?} own_matter={own_matter} idle_nudges={idle_nudges} rotations={rotations} server_vad={server_vad} barge_in={} barge_ins={barge_ins} backchannels={backchannels} tokens_in={usage_prompt_tokens} tokens_out={usage_response_tokens} talk_s={} (API closed)",
+        "Gemini Live session end serial={serial} reason={} out={} in={} eou={} uplink_frames={} gated_frames={} floor={:.0} stall={} stall_hits={:?} own_matter={} idle_nudges={} rotations={} server_vad={} barge_in={} barge_ins={} backchannels={} tokens_in={} tokens_out={} talk_s={} (API closed)",
         end_reason.as_str(),
-        noise_floor.floor(),
-        barge_in.load(Ordering::Relaxed),
-        session_start.elapsed().as_secs()
+        ctx.audio_chunks_out,
+        ctx.audio_chunks_in,
+        ctx.local_eou_sent,
+        ctx.uplink_frames,
+        ctx.gated_frames,
+        ctx.noise_floor,
+        ctx.stall_on,
+        ctx.stall_hits,
+        ctx.own_matter,
+        ctx.idle_nudges,
+        ctx.rotations,
+        ctx.server_vad,
+        ctx.barge_in.load(Ordering::Relaxed),
+        ctx.barge_ins,
+        ctx.backchannels,
+        ctx.usage_prompt_tokens,
+        ctx.usage_response_tokens,
+        ctx.session_start.elapsed().as_secs()
     );
     Ok(end_reason)
 }

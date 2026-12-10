@@ -169,6 +169,14 @@ use call_flow::urgent::{
     finish_urgent_session_end, run_local_urgent_prompt, run_urgent_call, send_urgent_call_alert, UrgentCallCoord,
     UrgentEndAction, URGENT_END_MERGE_GRACE,
 };
+use call_flow::start::{
+    enter_gemini_or_voicemail, session_system, start_ivr_prompt, start_reject_list_announce,
+    start_unknown_caller_reject,
+};
+#[cfg(test)]
+use call_flow::start::{SystemKind, SystemPick};
+use call_flow::run_end::{run_gemini_session_to_end, send_hangup_with_retries, spawn_gemini_fresh_retry};
+use call_flow::ivr::{claim_live_ai, start_ai_segment, start_ivr_stub_hangup, start_voicemail_intro};
 
 type ActiveCallSlot = Arc<Mutex<Option<ActiveCall>>>;
 type GeminiAudioOpenedAt = Arc<std::sync::Mutex<Option<tokio::time::Instant>>>;
@@ -6039,119 +6047,6 @@ fn spawn_empty_cid_wait(
     });
 }
 
-/// Hidden number while "answer hidden numbers" is off: one short line, then
-/// hang up — no Gemini Live. The line is the owner's own recording when
-/// `IVR_REJECT_UNKNOWN_WAV` is set, else the same "cannot be reached"
-/// announcement blocked numbers get, in the AI's voice and the agent's language
-/// (made beforehand, never during the call). Neither ready: hang up at once.
-async fn start_unknown_caller_reject(
-    sink: &WsSink,
-    state: &AppState,
-    serial: &str,
-    phase: &Arc<std::sync::Mutex<IvrPhase>>,
-    busy: &Arc<Mutex<()>>,
-    hold_cancel: &mut Option<Arc<AtomicBool>>,
-    active_call: &ActiveCallSlot,
-    prompt_cancel: &Arc<AtomicBool>,
-) {
-    if is_isolated_screening_serial(serial) {
-        info!("unknown-caller reject skipped isolated screening serial={serial}");
-        return;
-    }
-    prompt_cancel.store(true, Ordering::Relaxed);
-    if matches!(*phase.lock().unwrap_or_else(|e| e.into_inner()), IvrPhase::Goodbye | IvrPhase::Done) {
-        return;
-    }
-    if !state
-        .media_play
-        .claim(serial, MediaPlayKind::Reject, prompt_cancel)
-        .await
-    {
-        warn!("unknown-caller reject skipped exclusive serial={serial}");
-        return;
-    }
-    let already_ended = {
-        let mut p = phase.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(*p, IvrPhase::Goodbye | IvrPhase::Done) {
-            true
-        } else {
-            *p = IvrPhase::Goodbye;
-            false
-        }
-    };
-    if already_ended {
-        state.media_play.release(serial).await;
-        return;
-    }
-    stop_hold_loop(hold_cancel);
-    if busy.try_lock().is_err() {
-        state.media_play.release(serial).await;
-        warn!("unknown-caller reject skipped busy serial={serial}");
-        return;
-    }
-    let sink = sink.clone();
-    let state = state.clone();
-    let serial = serial.to_string();
-    let phase = phase.clone();
-    let active_call = active_call.clone();
-    let busy = busy.clone();
-    tokio::spawn(async move {
-        let _guard = busy.lock().await;
-        // Same post-answer settle hard-cap as period greeting (WAV already trimmed).
-        let delay_ms = state
-            .settings
-            .ivr_start_delay_ms
-            .min(config::IVR_FIRST_AUDIO_DELAY_CAP_MS);
-        if delay_ms > 0 {
-            tokio::time::sleep(Duration::from_millis(u64::from(delay_ms))).await;
-        }
-        {
-            let p = *phase.lock().unwrap_or_else(|e| e.into_inner());
-            if p != IvrPhase::Goodbye {
-                return;
-            }
-        }
-        let announce = voice_preview::reject_announce_text().to_string();
-        let (source, tts_pcm, spoken) = if let Some(pcm) = state.ivr_reject_unknown_pcm.clone() {
-            let own = state.settings.ivr_reject_unknown_text.trim();
-            let spoken = if own.is_empty() { announce } else { own.to_string() };
-            ("ivr_reject_unknown_wav", pcm.as_ref().clone(), spoken)
-        } else {
-            let rt = state.settings_store.snapshot();
-            // The owner's own words once recorded, else the language's sentence:
-            // made earlier, else the recording that comes with the program (no key needed).
-            match state.previews.reject_clip_for(&rt, state.settings.sample_rate) {
-                Some((pcm, words)) => ("reject_unknown_announce", pcm, words),
-                None => {
-                    // No recording for this voice and not made yet: have it for the next one.
-                    let st = state.clone();
-                    tokio::spawn(async move {
-                        prepare_reject_clip(&st).await;
-                    });
-                    ("reject_unknown_none", Vec::new(), String::new())
-                }
-            }
-        };
-        info!(
-            "unknown-caller reject serial={serial} source={source} pcm_bytes={} text={spoken:?}",
-            tts_pcm.len()
-        );
-        if !tts_pcm.is_empty() {
-            if let Some(c) = active_call.lock().await.as_mut() {
-                c.push_event("reject_unknown_play");
-            }
-            let _ = send_json(
-                &sink,
-                json!({"type":"reply_text","text": spoken, "source": source}),
-            )
-            .await;
-            let _ = send_tts_pcm(&sink, &state, &tts_pcm, &active_call, source, None).await;
-        }
-        send_hangup_with_retries(&sink, &serial, "unknown_caller_reject", 3, None).await;
-        *phase.lock().unwrap_or_else(|e| e.into_inner()) = IvrPhase::Done;
-        info!("unknown-caller reject hangup sent serial={serial}");
-    });
-}
 
 /// [`voice_preview::prepare_reject_clip`] for the current settings.
 async fn prepare_reject_clip(state: &AppState) -> bool {
@@ -6163,95 +6058,6 @@ async fn prepare_reject_clip(state: &AppState) -> bool {
     .await
 }
 
-/// Blocked number: play the cached announcement in the AI's voice, then hang up. No
-/// Gemini session and no summary; the record keeps the number, the clip and a
-/// fixed note ([`save_reject_list_notes`]).
-#[allow(clippy::too_many_arguments)]
-async fn start_reject_list_announce(
-    sink: &WsSink,
-    state: &AppState,
-    serial: &str,
-    caller_id: &str,
-    phase: &Arc<std::sync::Mutex<IvrPhase>>,
-    busy: &Arc<Mutex<()>>,
-    hold_cancel: &mut Option<Arc<AtomicBool>>,
-    active_call: &ActiveCallSlot,
-    prompt_cancel: &Arc<AtomicBool>,
-) {
-    if is_isolated_screening_serial(serial) {
-        return;
-    }
-    prompt_cancel.store(true, Ordering::Relaxed);
-    state.ring_prewarm.cancel(serial, None, "拒接號碼");
-    if let Some(c) = active_call.lock().await.as_mut() {
-        // A record taken up again after a decline already says so.
-        if !c.has_event("reject_list") {
-            c.push_event("reject_list");
-        }
-    }
-    if !state
-        .media_play
-        .claim(serial, MediaPlayKind::Reject, prompt_cancel)
-        .await
-    {
-        warn!("拒接號碼 skipped exclusive serial={serial}");
-        return;
-    }
-    {
-        let mut p = phase.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(*p, IvrPhase::Goodbye | IvrPhase::Done) {
-            return;
-        }
-        *p = IvrPhase::Goodbye;
-    }
-    stop_hold_loop(hold_cancel);
-    let sink = sink.clone();
-    let state = state.clone();
-    let serial = serial.to_string();
-    let caller = caller_id.to_string();
-    let phase = phase.clone();
-    let active_call = active_call.clone();
-    let busy = busy.clone();
-    tokio::spawn(async move {
-        let _guard = busy.lock().await;
-        let delay_ms = state
-            .settings
-            .ivr_start_delay_ms
-            .min(config::IVR_FIRST_AUDIO_DELAY_CAP_MS);
-        if delay_ms > 0 {
-            tokio::time::sleep(Duration::from_millis(u64::from(delay_ms))).await;
-        }
-        let rt = state.settings_store.snapshot();
-        let voice = voice_preview::reject_voice(&rt).to_string();
-        match state.previews.reject_clip_for(&rt, state.settings.sample_rate) {
-            Some((pcm, words)) => {
-                info!(
-                    "拒接號碼 serial={serial} caller={} → 「{words}」 voice={voice} audio_ms={} (no AI)",
-                    urgent_call::masked(&caller),
-                    pcm.len() * 1000 / (state.settings.sample_rate as usize * 2).max(1)
-                );
-                let _ = send_json(
-                    &sink,
-                    json!({"type":"reply_text","text": words, "source": "reject_list"}),
-                )
-                .await;
-                let _ = send_tts_pcm(&sink, &state, &pcm, &active_call, "reject_list", None).await;
-            }
-            None => {
-                warn!(
-                    "拒接號碼 serial={serial} caller={} announcement not ready voice={voice} — hang up without it",
-                    urgent_call::masked(&caller)
-                );
-                let st = state.clone();
-                tokio::spawn(async move {
-                    prepare_reject_clip(&st).await;
-                });
-            }
-        }
-        send_hangup_with_retries(&sink, &serial, "reject_list", 3, None).await;
-        *phase.lock().unwrap_or_else(|e| e.into_inner()) = IvrPhase::Done;
-    });
-}
 
 /// `answer_plan` for a ringing blocked number: `decline` asks the phone to refuse
 /// the call; without it (`announce`, and what an app that does not know `reject`
@@ -6591,566 +6397,7 @@ fn save_reject_list_notes(state: &AppState, record: &CallRecord) {
     });
 }
 
-async fn start_ivr_prompt(
-    sink: &WsSink,
-    state: &AppState,
-    serial: &str,
-    phase: &Arc<std::sync::Mutex<IvrPhase>>,
-    busy: &Arc<Mutex<()>>,
-    active_call: &ActiveCallSlot,
-    arm_auto_ai: &Arc<AtomicBool>,
-    auto_ai_wake: &Arc<Notify>,
-    menu_plays: &Arc<AtomicU32>,
-    prompt_cancel: &Arc<AtomicBool>,
-    apply_start_delay: bool,
-    dtmf_ignore_until: Option<Arc<std::sync::Mutex<Option<tokio::time::Instant>>>>,
-) {
-    if is_isolated_screening_serial(serial) {
-        info!("IVR prompt skipped isolated screening serial={serial}");
-        return;
-    }
-    if *phase.lock().unwrap_or_else(|e| e.into_inner()) != IvrPhase::WaitDtmf {
-        return;
-    }
-    if !state
-        .media_play
-        .claim(serial, MediaPlayKind::Greet, prompt_cancel)
-        .await
-    {
-        warn!("IVR prompt skipped exclusive serial={serial} (reject/twin already playing)");
-        return;
-    }
-    let not_wait = {
-        let mut p = phase.lock().unwrap_or_else(|e| e.into_inner());
-        // Greeting may only start from idle wait (not during voicemail/hold/goodbye).
-        if *p != IvrPhase::WaitDtmf {
-            true
-        } else {
-            *p = IvrPhase::PlayPrompt;
-            false
-        }
-    };
-    if not_wait {
-        state.media_play.release(serial).await;
-        return;
-    }
-    if busy.try_lock().is_err() {
-        *phase.lock().unwrap_or_else(|e| e.into_inner()) = IvrPhase::WaitDtmf;
-        state.media_play.release(serial).await;
-        warn!("IVR prompt skipped busy serial={serial}");
-        return;
-    }
 
-    let sink = sink.clone();
-    let mut state = state.clone();
-    let serial = serial.to_string();
-    let phase = phase.clone();
-    let active_call = active_call.clone();
-    let arm_auto_ai = arm_auto_ai.clone();
-    let auto_ai_wake = auto_ai_wake.clone();
-    let menu_plays = menu_plays.clone();
-    let prompt_cancel = prompt_cancel.clone();
-    let busy = busy.clone();
-    let dtmf_ignore_until = dtmf_ignore_until;
-    let hello_at = tokio::time::Instant::now();
-    tokio::spawn(async move {
-        let _guard = busy.lock().await;
-        // Bail if already moved out of PlayPrompt (barge-in).
-        {
-            let p = *phase.lock().unwrap_or_else(|e| e.into_inner());
-            if p != IvrPhase::PlayPrompt || prompt_cancel.load(Ordering::Relaxed) {
-                return;
-            }
-        }
-        // Honor latest web-console overrides (hot-swap) for this play cycle.
-        // A to-do's call-back, or an appointment's (or an errand's) call, going out
-        // on this phone is our call: no greeting for a call coming in, the AI
-        // follows its call-back script.
-        let persona = {
-            let rt = state.settings_store.snapshot();
-            state.settings = rt.effective(&state.settings);
-            rt.persona_flow_active()
-                || fulfill::voicemail_callback_pending(&serial)
-                || appointments::callback_pending_on(&serial)
-        };
-        // Persona mode: no period greeting WAV, no post-greet wait — after the short
-        // settle, hand the line straight to Gemini (it answers 「喂？」 itself).
-        if persona {
-            let settle_ms = if apply_start_delay {
-                u64::from(
-                    state
-                        .settings
-                        .ivr_start_delay_ms
-                        .min(config::IVR_FIRST_AUDIO_DELAY_CAP_MS),
-                )
-            } else {
-                0
-            };
-            let remain = settle_ms.saturating_sub(hello_at.elapsed().as_millis() as u64);
-            if remain > 0 {
-                tokio::time::sleep(Duration::from_millis(remain)).await;
-            }
-            drop(_guard);
-            if prompt_cancel.load(Ordering::Relaxed) {
-                info!("Persona answer cancelled (hangup) serial={serial} — skip AI");
-                return;
-            }
-            let mut p = phase.lock().unwrap_or_else(|e| e.into_inner());
-            if *p == IvrPhase::PlayPrompt {
-                *p = IvrPhase::WaitDtmf;
-                menu_plays.fetch_add(1, Ordering::Relaxed);
-                arm_auto_ai.store(true, Ordering::Relaxed);
-                auto_ai_wake.notify_one();
-                if let Some(ref until) = dtmf_ignore_until {
-                    *until.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(tokio::time::Instant::now() + Duration::from_millis(120));
-                }
-                info!(
-                    "Persona answer → arm_auto_ai serial={serial} (no greeting WAV) hello_to_arm_ms={}",
-                    hello_at.elapsed().as_millis()
-                );
-            } else {
-                info!("Persona answer ignored (phase moved) serial={serial} phase={p:?}");
-            }
-            return;
-        }
-        // Hard ceiling: answer→first PCM ≤ IVR_FIRST_AUDIO_DELAY_CAP_MS (env/UI may still claim 800).
-        // post_greet_ai_delay_ms is untouched (after full greet, before auto-AI).
-        let delay_ms = if apply_start_delay {
-            state
-                .settings
-                .ivr_start_delay_ms
-                .min(config::IVR_FIRST_AUDIO_DELAY_CAP_MS)
-        } else {
-            0
-        };
-        let text = config::format_ivr_menu_spoken(&state.settings.ivr_prompt_text);
-        // Prefer full period clone WAV (greeting + auto-transfer body). No menu AI.
-        // Resolve from preloaded RAM first so settle sleep is the only wait before first PCM.
-        let mut segs: Vec<IvrSegment> = Vec::new();
-        let hour = config::ivr_menu_now_plus8().hour();
-        let candidates: Vec<&str> = {
-            let primary = config::ivr_menu_full_wav_basename(hour);
-            let mut v = vec![primary];
-            for alt in [
-                "ivr_menu_full_evening.wav",
-                "ivr_menu_full_afternoon.wav",
-                "ivr_menu_full_morning.wav",
-                "ivr_menu_full_noon.wav",
-            ] {
-                if alt != primary {
-                    v.push(alt);
-                }
-            }
-            v
-        };
-        for name in &candidates {
-            if let Some((_, pcm)) = state
-                .ivr_menu_full_pcm
-                .iter()
-                .find(|(n, _)| n.as_str() == *name)
-            {
-                info!(
-                    "IVR greeting full WAV preloaded serial={serial} hour={hour} file={name} pcm_bytes={}",
-                    pcm.len()
-                );
-                segs.push(IvrSegment {
-                    label: name.trim_end_matches(".wav").to_string(),
-                    path: PathBuf::from(config::asset_path(name)),
-                    pcm: pcm.as_ref().clone(),
-                });
-                break;
-            }
-        }
-        if segs.is_empty() {
-            for name in &candidates {
-                let full_path = PathBuf::from(config::asset_path(name));
-                if let Some(pcm) =
-                    load_fail_wav_pcm(full_path.to_str().unwrap_or(""), state.settings.sample_rate)
-                {
-                    let (pcm, ms) =
-                        trim_leading_silence_s16le(&pcm, state.settings.sample_rate, 80.0, 20);
-                    info!(
-                        "IVR greeting full WAV loaded serial={serial} hour={hour} file={name} pcm_bytes={} trim_lead_ms={ms}",
-                        pcm.len()
-                    );
-                    segs.push(IvrSegment {
-                        label: name.trim_end_matches(".wav").to_string(),
-                        path: full_path,
-                        pcm,
-                    });
-                    break;
-                }
-            }
-        }
-        if segs.is_empty() {
-            let greet_path = PathBuf::from(config::asset_path(config::ivr_greet_wav_basename(hour)));
-            if let Some(pcm) = load_fail_wav_pcm(
-                greet_path.to_str().unwrap_or(""),
-                state.settings.sample_rate,
-            ) {
-                segs.push(IvrSegment {
-                    label: format!("ivr_greet_{hour}"),
-                    path: greet_path,
-                    pcm,
-                });
-                let body_path = PathBuf::from(&state.settings.ivr_menu_body_wav);
-                if let Some(pcm) = load_fail_wav_pcm(
-                    &state.settings.ivr_menu_body_wav,
-                    state.settings.sample_rate,
-                ) {
-                    segs.push(IvrSegment {
-                        label: "ivr_menu_body".into(),
-                        path: body_path,
-                        pcm,
-                    });
-                }
-            }
-        }
-        if segs.is_empty() && !state.ivr_prompt_segments.is_empty() {
-            segs = state.ivr_prompt_segments.iter().cloned().collect();
-        }
-        if segs.len() == 1 && segs[0].label.starts_with("ivr_greet_") {
-            if !state.ivr_prompt_segments.is_empty() {
-                segs = state.ivr_prompt_segments.iter().cloned().collect();
-            } else {
-                segs.clear();
-            }
-        }
-        // Settle after load so disk fallback overlaps the same wait window.
-        if delay_ms > 0 {
-            let spent_ms = hello_at.elapsed().as_millis() as u64;
-            let remain = (delay_ms as u64).saturating_sub(spent_ms);
-            if remain > 0 {
-                info!(
-                    "IVR start delay serial={serial} ms={remain} (cap={delay_ms} after_load={spent_ms}ms)"
-                );
-                tokio::time::sleep(Duration::from_millis(remain)).await;
-            } else {
-                info!(
-                    "IVR start delay serial={serial} skipped (load already took {spent_ms}ms >= {delay_ms})"
-                );
-            }
-            let p = *phase.lock().unwrap_or_else(|e| e.into_inner());
-            if p != IvrPhase::PlayPrompt || prompt_cancel.load(Ordering::Relaxed) {
-                return;
-            }
-        }
-        {
-            let p = *phase.lock().unwrap_or_else(|e| e.into_inner());
-            if p != IvrPhase::PlayPrompt || prompt_cancel.load(Ordering::Relaxed) {
-                return;
-            }
-        }
-        let segments: Arc<Vec<IvrSegment>> = Arc::new(segs);
-
-        // Greeting never starts AI itself — auto-AI only after full play below.
-        let play_source_tag = if segments.is_empty() {
-            "ivr_menu_missing"
-        } else {
-            "ivr_menu_wav"
-        };
-        info!(
-            "IVR greeting local path serial={serial} source={play_source_tag} segments={} hello_to_ready_ms={} (auto-AI only after full PCM)",
-            segments.len(),
-            hello_at.elapsed().as_millis()
-        );
-        // Product hard rule: play greet to last frame of phone playout (not just last WS send),
-        // then post_greet_ai_delay; only then arm_auto_ai / UnmuteAfterGreet.
-        // `greet_fully_done` is set only after every segment's send_tts_pcm returns Ok
-        // (which now wall-clock pads for head-burst queue lag).
-        let mut greet_fully_done = false;
-        let mut greet_total_pcm: usize = 0;
-        let greet_wall_t0 = tokio::time::Instant::now();
-        if segments.is_empty() {
-            error!(
-                "IVR greeting clone WAV missing serial={serial} — skip Piper; text only for UI: {text:?}"
-            );
-            let _ = send_json(
-                &sink,
-                json!({"type":"reply_text","text": text, "source": play_source_tag}),
-            )
-            .await;
-            // No audio — still hand off to AI (or VM if Gemini off).
-            greet_fully_done = true;
-        } else {
-            info!(
-                "IVR PlayPrompt serial={serial} source={play_source_tag} segments={} total_pcm={} order={:?} text={text:?}",
-                segments.len(),
-                segments.iter().map(|s| s.pcm.len()).sum::<usize>(),
-                segments.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(),
-            );
-            let _ = send_json(
-                &sink,
-                json!({
-                    "type": "reply_text",
-                    "text": text,
-                    "source": play_source_tag,
-                    "segments": segments.iter().map(|s| s.label.clone()).collect::<Vec<_>>(),
-                }),
-            )
-            .await;
-            let mut all_ok = true;
-            for (idx, seg) in segments.iter().enumerate() {
-                {
-                    let p = *phase.lock().unwrap_or_else(|e| e.into_inner());
-                    if p != IvrPhase::PlayPrompt || prompt_cancel.load(Ordering::Relaxed) {
-                        info!(
-                            "IVR greeting aborted mid-cycle serial={serial} after_seg={} phase={p:?} cancelled={} — NO auto-AI",
-                            seg.label,
-                            prompt_cancel.load(Ordering::Relaxed)
-                        );
-                        all_ok = false;
-                        break;
-                    }
-                }
-                let secs = seg.pcm.len() as f64 / (state.settings.sample_rate as f64 * 2.0);
-                info!(
-                    "IVR segment play serial={serial} idx={}/{} label={} pcm_bytes={} (~{secs:.1}s) via={play_source_tag} hello_to_first_pcm_ms={} (schedule before first WS binary byte)",
-                    idx + 1,
-                    segments.len(),
-                    seg.label,
-                    seg.pcm.len(),
-                    hello_at.elapsed().as_millis()
-                );
-                // cancel is hangup-only for greet (DTMF blocked in PlayPrompt).
-                if let Err(e) = send_tts_pcm(
-                    &sink,
-                    &state,
-                    &seg.pcm,
-                    &active_call,
-                    &seg.label,
-                    Some(&prompt_cancel),
-                )
-                .await
-                {
-                    error!(
-                        "IVR segment TTS failed serial={serial} label={}: {e:#} — NO auto-AI",
-                        seg.label
-                    );
-                    all_ok = false;
-                    break;
-                }
-                greet_total_pcm = greet_total_pcm.saturating_add(seg.pcm.len());
-                if prompt_cancel.load(Ordering::Relaxed) {
-                    info!(
-                        "IVR greeting hangup cancel serial={serial} after label={} — NO auto-AI",
-                        seg.label
-                    );
-                    all_ok = false;
-                    break;
-                }
-            }
-            greet_fully_done = all_ok;
-        }
-        // Release busy before arming AI so Live never overlaps greet path lock.
-        drop(_guard);
-        if greet_fully_done && !prompt_cancel.load(Ordering::Relaxed) {
-            // Align wall clock to full greet playback duration (belt+suspenders vs send_tts pad).
-            let sr = state.settings.sample_rate.max(8000) as u64;
-            let full_ms = if greet_total_pcm > 0 {
-                (greet_total_pcm as u64).saturating_mul(1000) / (sr.saturating_mul(2)).max(1)
-            } else {
-                0
-            };
-            let elapsed_ms = greet_wall_t0.elapsed().as_millis() as u64;
-            let remain_play_ms = full_ms.saturating_sub(elapsed_ms);
-            if remain_play_ms > 0 {
-                info!(
-                    "IVR greet wall-align serial={serial} remain_play_ms={remain_play_ms} full_ms={full_ms} elapsed_ms={elapsed_ms}"
-                );
-                tokio::time::sleep(Duration::from_millis(remain_play_ms)).await;
-            }
-            let post_ms = u64::from(state.settings.post_greet_ai_delay_ms).min(15_000);
-            info!(
-                "IVR greet_fully_done serial={serial} hello_to_done_ms={} full_pcm_ms={full_ms} post_greet_delay_ms={post_ms} (zero Gemini inject until unmute)",
-                hello_at.elapsed().as_millis()
-            );
-            if post_ms > 0 && !prompt_cancel.load(Ordering::Relaxed) {
-                tokio::time::sleep(Duration::from_millis(post_ms)).await;
-                info!(
-                    "IVR post_greet_delay done serial={serial} waited_ms={post_ms} hello_to_post_done_ms={}",
-                    hello_at.elapsed().as_millis()
-                );
-            }
-            if prompt_cancel.load(Ordering::Relaxed) {
-                info!("IVR greeting post-delay cancelled (hangup) serial={serial} — skip auto-AI");
-            } else {
-                let mut p = phase.lock().unwrap_or_else(|e| e.into_inner());
-                if *p == IvrPhase::PlayPrompt {
-                    *p = IvrPhase::WaitDtmf;
-                    let n = menu_plays.fetch_add(1, Ordering::Relaxed) + 1;
-                    // ★ GATE: greet fully played + post delay → main loop starts Gemini (or VM).
-                    arm_auto_ai.store(true, Ordering::Relaxed);
-                    auto_ai_wake.notify_one();
-                    if let Some(ref until) = dtmf_ignore_until {
-                        *until.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(tokio::time::Instant::now() + Duration::from_millis(120));
-                    }
-                    info!(
-                        "IVR greeting FULLY done → arm_auto_ai serial={serial} menu_plays={n} hello_to_arm_ms={} (no race)",
-                        hello_at.elapsed().as_millis()
-                    );
-                } else {
-                    info!("IVR greeting done ignored (phase moved) serial={serial} phase={p:?}");
-                }
-            }
-        } else {
-            info!(
-                "IVR greeting incomplete serial={serial} full={greet_fully_done} cancel={} — skip auto-AI",
-                prompt_cancel.load(Ordering::Relaxed)
-            );
-            let mut p = phase.lock().unwrap_or_else(|e| e.into_inner());
-            if *p == IvrPhase::PlayPrompt {
-                *p = IvrPhase::WaitDtmf;
-            }
-        }
-    });
-}
-
-/// Product AI entry: Gemini Live when ready; otherwise automatic voicemail.
-/// Must only be called after greeting fully finished (arm_auto_ai gate),
-/// except DTMF-1 fallback. Prefer UnmuteAfterGreet when ConnectAtAnswer already warmed.
-fn enter_gemini_or_voicemail(
-    sink: &WsSink,
-    state: &AppState,
-    serial: &str,
-    phase: &Arc<std::sync::Mutex<IvrPhase>>,
-    busy: &Arc<Mutex<()>>,
-    hold_started: &mut bool,
-    hold_cancel: &mut Option<Arc<AtomicBool>>,
-    active_call: &ActiveCallSlot,
-    rt: &Arc<RuntimeSettings>,
-    gemini_transcript: &Arc<std::sync::Mutex<String>>,
-    gemini_uplink_tx: &Arc<std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
-    sample_rate: u32,
-    play_connect_wait: bool,
-    gemini_audio_open: &Arc<AtomicBool>,
-    gemini_audio_opened_at: &GeminiAudioOpenedAt,
-    gemini_setup_ready: &Arc<AtomicBool>,
-    gemini_connect_failed: &Arc<AtomicBool>,
-    gemini_prewarmed: &mut bool,
-    media_call_guard: &MediaCallGuard,
-) {
-    if !media_call_guard.is_current() {
-        info!("IVR AI entry skipped for stale media call serial={serial}");
-        return;
-    }
-    {
-        let p = *phase.lock().unwrap_or_else(|e| e.into_inner());
-        // Hard rule: never ungate AI speech while greet still playing.
-        if matches!(p, IvrPhase::PlayPrompt) {
-            warn!("IVR AI blocked serial={serial} phase=PlayPrompt — greet must finish first");
-            return;
-        }
-        if matches!(
-            p,
-            IvrPhase::LiveAi
-                | IvrPhase::VoicemailIntro
-                | IvrPhase::VoicemailRecord
-                | IvrPhase::Goodbye
-                | IvrPhase::Done
-        ) {
-            warn!("IVR AI skipped serial={serial} phase={p:?}");
-            return;
-        }
-    }
-
-    // ★ UnmuteAfterGreet: ConnectAtAnswer already running (muted dialogue).
-    // If warmhold died (phone WS reset / Gemini Close during greet), do not dump
-    // to VM — cold-start a fresh Live session. VM remains the fallback if that fails.
-    if *gemini_prewarmed {
-        if gemini_connect_failed.load(Ordering::Relaxed) {
-            warn!(
-                "IVR UnmuteAfterGreet skipped serial={serial} (prewarm failed) → cold-start Gemini"
-            );
-            *gemini_prewarmed = false;
-            stop_hold_loop(hold_cancel);
-            // The cold start below reads the fallback model itself (call_live_model).
-            let _ = take_prewarm_cold_cfg(serial);
-        } else {
-            info!("IVR UnmuteAfterGreet serial={serial} (prewarmed Gemini)");
-            unmute_gemini_after_greet(
-                sink,
-                state,
-                serial,
-                phase,
-                busy,
-                hold_started,
-                hold_cancel,
-                active_call,
-                gemini_transcript,
-                gemini_uplink_tx,
-                sample_rate,
-                gemini_audio_open,
-                gemini_audio_opened_at,
-                gemini_setup_ready,
-                gemini_connect_failed,
-                gemini_prewarmed,
-                media_call_guard,
-            );
-            return;
-        }
-    }
-
-    let use_gemini = rt.gemini_live_enabled && !rt.gemini_api_key.trim().is_empty();
-    if !use_gemini {
-        warn!(
-            "IVR AI unavailable → auto voicemail serial={serial} enabled={} key_set={}",
-            rt.gemini_live_enabled,
-            !rt.gemini_api_key.trim().is_empty()
-        );
-        stop_hold_loop(hold_cancel);
-        {
-            let mut p = phase.lock().unwrap_or_else(|e| e.into_inner());
-            if matches!(*p, IvrPhase::PlayPrompt) {
-                *p = IvrPhase::WaitDtmf;
-            }
-        }
-        start_voicemail_intro_for_gemini(
-            sink,
-            state,
-            serial,
-            phase,
-            busy,
-            active_call,
-            media_call_guard,
-        );
-        return;
-    }
-    if let Ok(mut g) = gemini_transcript.lock() {
-        g.clear();
-    }
-    live_text::started(serial, gemini_transcript);
-    // Cold path (no ConnectAtAnswer): open audio immediately.
-    if let Ok(mut opened_at) = gemini_audio_opened_at.lock() {
-        *opened_at = Some(tokio::time::Instant::now());
-    }
-    gemini_audio_open.store(true, Ordering::Relaxed);
-    gemini_setup_ready.store(false, Ordering::Relaxed);
-    gemini_connect_failed.store(false, Ordering::Relaxed);
-    start_gemini_live_after_choice(
-        sink,
-        state,
-        serial,
-        phase,
-        busy,
-        hold_started,
-        hold_cancel,
-        active_call,
-        rt,
-        gemini_transcript,
-        gemini_uplink_tx,
-        sample_rate,
-        play_connect_wait,
-        gemini_audio_open,
-        gemini_audio_opened_at,
-        gemini_setup_ready,
-        gemini_connect_failed,
-        false, // not a prewarm-only spawn
-        media_call_guard,
-    );
-}
 
 /// Wait briefly for warm setup, then open Gemini speech to telephony (never mid-greet).
 #[allow(clippy::too_many_arguments)]
@@ -7942,62 +7189,8 @@ struct GeminiSessionCore {
     urgent_call: Option<Arc<urgent_call::CallCtl>>,
 }
 
-/// Which system instruction the three-way in [`start_gemini_session_core`] picked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SystemKind {
-    /// `force_stall && persona &&` no errand and not a call-back: the stall prompt.
-    Stall,
-    /// `persona &&` no errand and not a call-back: [`contacts::with_caller`] on `system`.
-    WithCaller,
-    /// A call-back, an errand, or not a persona call: `system` unchanged.
-    AsGiven,
-}
 
-/// The instruction and which arm of the three-way produced it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SystemPick {
-    kind: SystemKind,
-    system: String,
-}
 
-/// Which system instruction a session starts with.
-///
-/// A call-back's script is already `system` (substituted before this choice).
-/// `is_callback` is the call site's flag (`callback_cfg.is_some()`): a call-back
-/// keeps that script, and does not take the stall prompt or [`contacts::with_caller`].
-/// `errand` is `errand.is_some()` at the call site. Answering and errands are unchanged.
-#[allow(clippy::too_many_arguments)]
-fn session_system(
-    rt: &RuntimeSettings,
-    serial: &str,
-    force_stall: bool,
-    persona: bool,
-    errand: bool,
-    is_callback: bool,
-    system: &str,
-    prompt_lang: Option<locale::Lang>,
-    caller_id: &str,
-    urgent: Option<(urgent_call::TransferWho, bool)>,
-) -> SystemPick {
-    if force_stall && persona && !errand && !is_callback {
-        SystemPick {
-            kind: SystemKind::Stall,
-            system: rt.persona_stall_system_prompt_in(prompt_lang),
-        }
-    } else if persona && !errand && !is_callback {
-        let sim = call_sim_country(serial).or_else(|| phone_region::last_sim(&canonical_device_serial(serial)));
-        let lang = prompt_lang.unwrap_or_else(|| rt.lang());
-        SystemPick {
-            kind: SystemKind::WithCaller,
-            system: contacts::with_caller(system, rt, caller_id, sim.as_deref(), lang, urgent),
-        }
-    } else {
-        SystemPick {
-            kind: SystemKind::AsGiven,
-            system: system.to_string(),
-        }
-    }
-}
 
 #[allow(clippy::too_many_arguments)]
 fn start_gemini_session_core(
@@ -8343,626 +7536,6 @@ async fn push_call_events(active_call: &ActiveCallSlot, media_call_guard: &Media
     }
 }
 
-/// Paced player, hangup watcher and end-of-session handling (voicemail, fresh
-/// retry, goodbye) for a started session.
-#[allow(clippy::too_many_arguments)]
-async fn run_gemini_session_to_end(
-    core: GeminiSessionCore,
-    sink: WsSink,
-    state: AppState,
-    serial: String,
-    active_call: ActiveCallSlot,
-    cancel: Arc<AtomicBool>,
-    gemini_uplink_tx: Arc<std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
-    gemini_transcript: Arc<std::sync::Mutex<String>>,
-    retry_cfg: Option<GeminiRetryCfg>,
-    sample_rate: u32,
-    audio_open: Arc<AtomicBool>,
-    audio_opened_at: GeminiAudioOpenedAt,
-    setup_ready: Arc<AtomicBool>,
-    connect_failed: Arc<AtomicBool>,
-    prewarm: bool,
-    fail_vm: Option<(Arc<std::sync::Mutex<IvrPhase>>, Arc<Mutex<()>>)>,
-    goodbye_hangup_delay_ms: u64,
-    media_call_guard: MediaCallGuard,
-    persona: bool,
-) {
-    let GeminiSessionCore {
-        session,
-        dl_rx,
-        force_hangup,
-        delivered_bytes,
-        play_head,
-        stall_engaged,
-        stall_judgement,
-        appointments,
-        urgent_reason,
-        urgent_call: urgent_ctl,
-        caller,
-        ..
-    } = core;
-    let caller_at_end = caller.clone();
-    // What the caller agrees to goes with this call's record.
-    if let Some(book) = appointments {
-        if let Some(_lease) = media_call_guard.lease_current().await {
-            if let Some(c) = active_call.lock().await.as_mut() {
-                c.set_appointments(book);
-            }
-        }
-    }
-    // Persona mode: the model's own closing is the goodbye — no clone goodbye WAV.
-    let play_goodbye_wav = !persona;
-    let hangup_sent = Arc::new(AtomicBool::new(false));
-    let session_done = Arc::new(AtomicBool::new(false));
-
-    let play = {
-        let sink = sink.clone();
-        let state = state.clone();
-        let active_call = active_call.clone();
-        let cancel = cancel.clone();
-        let delivered_bytes = delivered_bytes.clone();
-        let play_head = play_head.clone();
-        let serial = serial.clone();
-        let media_call_guard = media_call_guard.clone();
-        let urgent_ctl = urgent_ctl.clone();
-        tokio::spawn(async move {
-            stream_gemini_downlink_pcm(
-                &sink,
-                &state,
-                dl_rx,
-                &active_call,
-                &cancel,
-                &delivered_bytes,
-                &play_head,
-                &serial,
-                &media_call_guard,
-                urgent_ctl.as_deref(),
-            )
-            .await
-        })
-    };
-
-    let urgent_coord = UrgentCallCoord::new();
-
-    // Concurrent hangup watcher: fire WS hangup after gemini arms force_hangup
-    // (player already drained). Does not wait for Live WS fully closed / cancel race.
-    let hangup_watch = {
-        let sink = sink.clone();
-        let state = state.clone();
-        let active_call = active_call.clone();
-        let serial = serial.clone();
-        let force_hangup = force_hangup.clone();
-        let hangup_sent = hangup_sent.clone();
-        let cancel = cancel.clone();
-        let session_done = session_done.clone();
-        let play_head = play_head.clone();
-        let media_call_guard = media_call_guard.clone();
-        let stall_engaged = stall_engaged.clone();
-        let stall_judgement = stall_judgement.clone();
-        let urgent_reason = urgent_reason.clone();
-        let urgent_ctl = urgent_ctl.clone();
-        let urgent_coord_w = urgent_coord.clone();
-        let delivered_bytes = delivered_bytes.clone();
-        let transcript_w = gemini_transcript.clone();
-        // The call's data: the urgent call's turns (`urgent_call::*_turn`) are made here.
-        call_snap::spawn_in_scope(async move {
-            let mut stall_recorded = false;
-            let mut urgent_recorded = false;
-            let mut judged_seen: Option<calls::ScamJudgement> = None;
-            loop {
-                if !media_call_guard.is_current() {
-                    info!("Gemini hangup watcher invalidated serial={serial}");
-                    break;
-                }
-                // Whitelist urgent call: when the AI says its strong hold-on line, it
-                // triggers the urgent alert and dial even if the caller's phrasing was
-                // not in the keyword table.
-                if !urgent_recorded {
-                    if let Some(ctl) = urgent_ctl.as_ref() {
-                        if ctl.hold_said_at().is_some() {
-                            let said = transcript_w.lock().map(|g| g.clone()).unwrap_or_default();
-                            let tail: String = {
-                                let chars: Vec<char> = said.trim().chars().collect();
-                                chars[chars.len().saturating_sub(200)..].iter().collect()
-                            };
-                            if let Ok(mut g) = urgent_reason.lock() {
-                                if g.as_deref().unwrap_or("").trim().is_empty() && !tail.is_empty() {
-                                    *g = Some(tail);
-                                } else if g.is_none() {
-                                    *g = Some(String::new());
-                                }
-                            }
-                        }
-                    }
-                }
-                // A call judged sales / scam (stalling started, or a judgement that
-                // stands): no urgent alert and no call to the owner, whoever calls.
-                // A call to the owner already dialing goes on.
-                if !urgent_recorded
-                    && urgent_reason.lock().is_ok_and(|g| g.is_some())
-                    && urgent_call::urgent_blocked_by_scam(
-                        stall_engaged.load(Ordering::Relaxed),
-                        stall_judgement.lock().ok().and_then(|g| g.clone()).as_ref(),
-                    )
-                {
-                    urgent_recorded = true;
-                    if let Some(ctl) = urgent_ctl.as_ref() {
-                        ctl.block_dial();
-                    }
-                    info!("urgent matter on a call judged sales / scam serial={serial} — no alert, no call to the owner");
-                }
-                if !urgent_recorded {
-                    if let Some(reason) = urgent_reason.lock().ok().and_then(|g| g.clone()) {
-                        urgent_recorded = true;
-                        let caller_num = caller.lock().ok().map(|g| g.clone()).unwrap_or_default();
-                        if let Some(_lease) = media_call_guard.lease_current().await {
-                            let mut slot = active_call.lock().await;
-                            if let Some(c) = slot.as_mut() {
-                                c.push_event("whitelist_urgent_transfer");
-                            }
-                        }
-                        let http = state.http.clone();
-                        let rt = state.settings_store.snapshot();
-                        let settings = rt.effective(&state.settings);
-                        let sim = call_sim_country(&serial);
-                        let ct_name = contacts::lookup(&caller_num, sim.as_deref()).map(|c| c.name);
-                        let caller_disp = contacts::named_number(
-                            &display_caller_id(&caller_num),
-                            ct_name.as_deref(),
-                        );
-                        let dev = notify::device_label(&serial);
-                        let fwd = rt.whitelist_forward_number.trim().to_string();
-                        let lang = locale::notify_lang();
-                        let p = locale::words(lang);
-                        let urg_title = urgent_call::alert_title(lang);
-                        let (urg_label, fwd_label, urg_footer) = match lang {
-                            locale::Lang::ZhTw => ("緊急內容", "轉接號碼", "請立即回電或接手處理！"),
-                            locale::Lang::ZhCn => ("紧急内容", "转接号码", "请立即回电或接手处理！"),
-                            locale::Lang::Ja => ("緊急の用件", "転送先番号", "直ちに折り返すか対応してください！"),
-                            locale::Lang::Ko => ("긴급 내용", "전환 번호", "즉시 회신하거나 확인해 주세요!"),
-                            locale::Lang::Es => ("Detalle urgente", "Número de desvío", "¡Por favor devuelve la llamada o atiende de inmediato!"),
-                            locale::Lang::Fr => ("Urgence", "Numéro de transfert", "Veuillez rappeler ou prendre le relais immédiatement !"),
-                            locale::Lang::De => ("Dringendes Anliegen", "Weiterleitungsnummer", "Bitte sofort zurückrufen oder übernehmen!"),
-                            locale::Lang::Pt => ("Assunto urgente", "Número de transferência", "Por favor, retorne a ligação ou assuma imediatamente!"),
-                            locale::Lang::En | locale::Lang::Ext(_) => ("Urgent matter", "Forwarding number", "Please call back or take over immediately!"),
-                        };
-                        let fwd_line = if fwd.is_empty() {
-                            String::new()
-                        } else {
-                            format!("\n{fwd_label}: {fwd}")
-                        };
-                        let alert = format!(
-                            "{urg_title}\n{}: {caller_disp}\n{}: {dev}\n{urg_label}: {reason}{fwd_line}\n{urg_footer}",
-                            p.s_caller, p.n_phone
-                        );
-                        tokio::spawn(async move {
-                            let _ = notify::send_text_alert(&http, &settings, "whitelist_urgent_transfer", urg_title, &alert).await;
-                        });
-                        // `whitelist_mode` emergency with the owner's number set (or standalone
-                        // `urgent_prompt` local takeover): handle urgent call prompt/transfer.
-                        if let Some(ctl) = urgent_ctl.clone().filter(|c| !c.dial_blocked()) {
-                            let on_fail = urgent_call::not_answered_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name);
-                            let on_callback = urgent_call::callback_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name);
-                            let use_local_prompt = crate::config::is_embedded()
-                                && rt.standalone_whitelist_action == "urgent_prompt"
-                                && rt.whitelist_mode != "direct";
-                            let can_allow = ctl
-                                .limit_key()
-                                .is_none_or(|k| urgent_call::stranger_dials().take(k, std::time::Instant::now()));
-                            if use_local_prompt {
-                                if can_allow {
-                                    call_snap::spawn_in_scope(run_local_urgent_prompt(
-                                        sink.clone(),
-                                        serial.clone(),
-                                        caller_num.clone(),
-                                        ct_name.clone().unwrap_or_default(),
-                                        reason.clone(),
-                                        ctl,
-                                        active_call.clone(),
-                                        media_call_guard.clone(),
-                                        play_head.clone(),
-                                        delivered_bytes.clone(),
-                                        on_fail,
-                                        on_callback,
-                                        urgent_coord_w.clone(),
-                                        transcript_w.clone(),
-                                    ));
-                                } else {
-                                    info!("Standalone urgent prompt: stranger dial limit active serial={serial} — alert only");
-                                    ctl.block_dial();
-                                    if ctl.hold_said_at().is_some() {
-                                        ctl.resume_with(on_callback);
-                                    }
-                                }
-                            } else {
-                                match urgent_call::number_to_call(&rt) {
-                                    // A number not in the contacts: its allowance is used now.
-                                    Some(number) if can_allow => {
-                                        call_snap::spawn_in_scope(run_urgent_call(
-                                            sink.clone(),
-                                            state.clone(),
-                                            serial.clone(),
-                                            caller_num.clone(),
-                                            number,
-                                            ctl,
-                                            active_call.clone(),
-                                            media_call_guard.clone(),
-                                            play_head.clone(),
-                                            delivered_bytes.clone(),
-                                            on_fail,
-                                            on_callback,
-                                            cancel.clone(),
-                                            urgent_coord_w.clone(),
-                                            transcript_w.clone(),
-                                        ));
-                                    }
-                                    Some(_) => {
-                                        info!("Urgent call: this number was put through less than 30 minutes ago serial={serial} — alert only");
-                                        ctl.block_dial();
-                                        if ctl.hold_said_at().is_some() {
-                                            ctl.resume_with(on_callback);
-                                        }
-                                    }
-                                    None => {
-                                        info!("Whitelist urgent call turned off during the call serial={serial} — no call");
-                                        ctl.block_dial();
-                                        if ctl.hold_said_at().is_some() {
-                                            ctl.resume_with(on_callback);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // Record while the call is live: the summary notification is built at call_end.
-                if !stall_recorded && stall_engaged.load(Ordering::Relaxed) {
-                    stall_recorded = true;
-                    if let Some(_lease) = media_call_guard.lease_current().await {
-                        let mut slot = active_call.lock().await;
-                        if let Some(c) = slot.as_mut() {
-                            c.push_event("persona_stall_spam");
-                        }
-                    }
-                }
-                // How it was judged (kind of call, let go again), and judged with
-                // stalling off: the record says so too.
-                let judged_now = stall_judgement.lock().ok().and_then(|g| g.clone());
-                if judged_now != judged_seen {
-                    if let Some(j) = judged_now.clone() {
-                        if let Some(_lease) = media_call_guard.lease_current().await {
-                            let mut slot = active_call.lock().await;
-                            if let Some(c) = slot.as_mut() {
-                                if !stall_engaged.load(Ordering::Relaxed) && !c.has_event("persona_scam_detected") {
-                                    c.push_event("persona_scam_detected");
-                                }
-                                if j.released && !c.has_event("persona_stall_released") {
-                                    c.push_event("persona_stall_released");
-                                }
-                                c.set_scam(j);
-                            }
-                        }
-                    }
-                    judged_seen = judged_now;
-                }
-                if force_hangup.load(Ordering::Relaxed)
-                    && !urgent_ctl.as_ref().is_some_and(|c| c.blocks_hangup())
-                    && !urgent_call::is_takeover_active(&canonical_device_serial(&serial))
-                {
-                    do_gemini_goodbye_hangup(
-                        &sink,
-                        &state,
-                        &serial,
-                        &active_call,
-                        &cancel,
-                        &hangup_sent,
-                        "goodbye",
-                        play_goodbye_wav, // farewell WAV once (off in persona mode)
-                        &media_call_guard,
-                        &play_head,
-                    )
-                    .await;
-                    break;
-                }
-                if session_done.load(Ordering::Relaxed) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-    };
-
-    let result = match session.await {
-        Ok(r) => r,
-        Err(e) => Err(anyhow::anyhow!("gemini session join: {e}")),
-    };
-    session_done.store(true, Ordering::Relaxed);
-    let delivery = match play.await {
-        Ok(r) => r,
-        Err(e) => Err(anyhow::anyhow!("gemini player join: {e}")),
-    };
-    let _ = hangup_watch.await;
-
-    if let Ok(mut g) = gemini_uplink_tx.lock() {
-        *g = None;
-    }
-    if !media_call_guard.is_current() {
-        info!("Gemini completion ignored for stale media call serial={serial}");
-        return;
-    }
-    if urgent_call::is_takeover_active(&canonical_device_serial(&serial)) {
-        info!("Gemini Live ended on owner_takeover serial={serial} — leaving call up");
-        return;
-    }
-    // Whitelist urgent call: the phone dials the owner (or the owner is on). No
-    // voicemail, fresh retry or hangup may touch this call now; a session that
-    // ended while dialing leaves nobody to talk to the caller: the owner is told,
-    // except when a concurrent merge or StillOnHold already resolved it.
-    match finish_urgent_session_end(
-        urgent_ctl.as_deref(),
-        &urgent_coord,
-        URGENT_END_MERGE_GRACE,
-    )
-    .await
-    {
-        UrgentEndAction::Usual => {}
-        UrgentEndAction::Handed => {
-            let reason = match &result {
-                Ok(r) => r.as_str().to_string(),
-                Err(e) => format!("{e:#}"),
-            };
-            info!(
-                "Gemini Live ended during a whitelist urgent call serial={serial} handed=true reason={reason} — no hangup, voicemail or retry"
-            );
-            return;
-        }
-        UrgentEndAction::StillOnHold => {
-            info!(
-                "Gemini Live ended after unhold_failed during a whitelist urgent call serial={serial} — owner already alerted (StillOnHold), no duplicate AiEnded"
-            );
-            return;
-        }
-        UrgentEndAction::AlertAiEnded => {
-            let reason = match &result {
-                Ok(r) => r.as_str().to_string(),
-                Err(e) => format!("{e:#}"),
-            };
-            info!(
-                "Gemini Live ended during a whitelist urgent call serial={serial} handed=false reason={reason} — no hangup, voicemail or retry"
-            );
-            push_call_events(&active_call, &media_call_guard, &["whitelist_urgent_call_ai_ended".to_string()]).await;
-            let caller_num = caller_at_end.lock().map(|g| g.clone()).unwrap_or_default();
-            send_urgent_call_alert(&state, &serial, &caller_num, urgent_call::Alert::AiEnded).await;
-            return;
-        }
-    }
-    // A Gemini session that got through its setup is not the failure an earlier one left.
-    if setup_ready.load(Ordering::Relaxed) {
-        forget_ai_fail(&serial);
-    }
-    match (result, delivery) {
-        (_, Err(e)) => {
-            warn!(
-                "Gemini Live delivery failed serial={serial} err={e:#} -> auto voicemail (prewarm={prewarm})"
-            );
-            clear_gemini_delivery_state(
-                &active_call,
-                &media_call_guard,
-                "gemini_delivery_fail_to_voicemail",
-            )
-            .await;
-            if let Some((phase, busy)) = fail_vm.as_ref() {
-                if !media_call_guard.is_current() {
-                    return;
-                }
-                let p = *phase.lock().unwrap_or_else(|e| e.into_inner());
-                if !matches!(p, IvrPhase::Done | IvrPhase::Goodbye) {
-                    start_voicemail_intro_for_gemini(
-                        &sink,
-                        &state,
-                        &serial,
-                        phase,
-                        busy,
-                        &active_call,
-                        &media_call_guard,
-                    );
-                }
-            }
-        }
-        (Ok(reason), Ok(stats)) if stats.bytes == 0 => {
-            let was_open = audio_open.load(Ordering::Relaxed);
-            if !was_open {
-                // Same hand-off as a failed pickup session (the error arm below): the
-                // greeting's wait may start the fallback model instead of voicemail.
-                let configured = match retry_cfg.as_ref() {
-                    Some(c) => c.model.clone(),
-                    None => state.settings_store.snapshot().gemini_live_model.clone(),
-                };
-                if let (Some(to), Some(cfg)) = (note_prewarm_fallback(&serial, &configured, reason.as_str()), retry_cfg.clone()) {
-                    keep_prewarm_cold_cfg(&serial, GeminiRetryCfg { model: to.to_string(), ..cfg });
-                }
-                connect_failed.store(true, Ordering::Relaxed);
-                warn!(
-                    "Gemini Live ConnectAtAnswer ended without delivered audio serial={serial} reason={} -- soft until UnmuteAfterGreet",
-                    reason.as_str()
-                );
-            } else {
-                warn!(
-                    "Gemini Live ended without delivered audio serial={serial} reason={} frames={} turns={} -> auto voicemail",
-                    reason.as_str(), stats.frames, stats.turns
-                );
-                if let Some(cfg) = retry_cfg.clone() {
-                    if spawn_gemini_fresh_retry(
-                        &sink,
-                        &state,
-                        &serial,
-                        &active_call,
-                        &cancel,
-                        &gemini_uplink_tx,
-                        &gemini_transcript,
-                        cfg,
-                        sample_rate,
-                        &audio_open,
-                        &audio_opened_at,
-                        &setup_ready,
-                        &connect_failed,
-                        fail_vm.clone(),
-                        goodbye_hangup_delay_ms,
-                        &media_call_guard,
-                        persona,
-                        reason.as_str(),
-                        true,
-                        true,
-                    ) {
-                        return;
-                    }
-                }
-                clear_gemini_delivery_state(
-                    &active_call,
-                    &media_call_guard,
-                    "gemini_zero_delivery_to_voicemail",
-                )
-                .await;
-                if let Some((phase, busy)) = fail_vm.as_ref() {
-                    if !media_call_guard.is_current() {
-                        return;
-                    }
-                    let p = *phase.lock().unwrap_or_else(|e| e.into_inner());
-                    if !matches!(p, IvrPhase::Done | IvrPhase::Goodbye) {
-                        start_voicemail_intro_for_gemini(
-                            &sink,
-                            &state,
-                            &serial,
-                            phase,
-                            busy,
-                            &active_call,
-                            &media_call_guard,
-                        );
-                    }
-                }
-            }
-        }
-        (Ok(reason), Ok(stats)) => {
-            info!(
-                "Gemini Live session ok serial={serial} reason={} delivered_bytes={} frames={} turns={}",
-                reason.as_str(),
-                stats.bytes,
-                stats.frames,
-                stats.turns
-            );
-            if reason == gemini_live::SessionEndReason::IvrHangup {
-                let mut slot = active_call.lock().await;
-                if let Some(c) = slot.as_mut() {
-                    c.push_event("ivr_hangup");
-                }
-            }
-            // Always hangup on agent-initiated end — even if cancel raced mid-drain.
-            // (Old gate `!cancel` skipped hangup after WS glitch during the goodbye, leaving line open.)
-            // Whitelist urgent call: the owner is on (or being dialed): never hang up.
-            let urgent_hold = urgent_ctl.as_ref().is_some_and(|c| c.blocks_hangup());
-            if urgent_hold {
-                info!(
-                    "Gemini Live ended during a whitelist urgent call serial={serial} reason={} — call left up",
-                    reason.as_str()
-                );
-            }
-            if reason.should_play_goodbye() && !urgent_hold {
-                do_gemini_goodbye_hangup(
-                    &sink,
-                    &state,
-                    &serial,
-                    &active_call,
-                    &cancel,
-                    &hangup_sent,
-                    reason.as_str(),
-                    play_goodbye_wav,
-                    &media_call_guard,
-                    &play_head,
-                )
-                .await;
-            }
-        }
-        (Err(e), Ok(stats)) => {
-            warn!(
-                "Gemini Live error delivery stats serial={serial} delivered_bytes={} frames={} turns={}",
-                stats.bytes, stats.frames, stats.turns
-            );
-            // A reached limit or a key that does not work is told apart here, where the
-            // error's text is; the hangup that may follow writes it into the record.
-            remember_ai_fail(&serial, &format!("{e:#}"));
-            let was_open = audio_open.load(Ordering::Relaxed);
-            if !was_open {
-                warn!(
-                    "Gemini Live ConnectAtAnswer fail serial={serial} err={e:#} — soft until UnmuteAfterGreet"
-                );
-                // The session opened at pickup may go on another model; one that fails
-                // while the greeting's wait is on goes there too (unmute_gemini_after_greet).
-                // Noted before connect_failed, which that wait reads.
-                let configured = match retry_cfg.as_ref() {
-                    Some(c) => c.model.clone(),
-                    None => state.settings_store.snapshot().gemini_live_model.clone(),
-                };
-                if let (Some(to), Some(cfg)) = (note_prewarm_fallback(&serial, &configured, &format!("{e:#}")), retry_cfg.clone()) {
-                    keep_prewarm_cold_cfg(&serial, GeminiRetryCfg { model: to.to_string(), ..cfg });
-                }
-                connect_failed.store(true, Ordering::Relaxed);
-            } else if !cancel.load(Ordering::Relaxed) {
-                warn!(
-                    "Gemini Live session failed serial={serial} err={e:#} → auto voicemail (prewarm={prewarm})"
-                );
-                if stats.bytes == 0 {
-                    if let Some(cfg) = retry_cfg.clone() {
-                        let why = format!("{e:#}");
-                        if spawn_gemini_fresh_retry(
-                            &sink,
-                            &state,
-                            &serial,
-                            &active_call,
-                            &cancel,
-                            &gemini_uplink_tx,
-                            &gemini_transcript,
-                            cfg,
-                            sample_rate,
-                            &audio_open,
-                            &audio_opened_at,
-                            &setup_ready,
-                            &connect_failed,
-                            fail_vm.clone(),
-                            goodbye_hangup_delay_ms,
-                            &media_call_guard,
-                            persona,
-                            &why,
-                            false,
-                            true,
-                        ) {
-                            return;
-                        }
-                    }
-                }
-                clear_gemini_delivery_state(
-                    &active_call,
-                    &media_call_guard,
-                    "gemini_fail_to_voicemail",
-                )
-                .await;
-                if let Some((phase, busy)) = fail_vm.as_ref() {
-                    if !media_call_guard.is_current() {
-                        return;
-                    }
-                    start_voicemail_intro_for_gemini(
-                        &sink,
-                        &state,
-                        &serial,
-                        phase,
-                        busy,
-                        &active_call,
-                        &media_call_guard,
-                    );
-                }
-            }
-        }
-    }
-}
 
 /// What a fresh Live session needs that the first one consumed.
 #[derive(Clone)]
@@ -8979,307 +7552,10 @@ struct GeminiRetryCfg {
     lang: gemini_live::CallLangPlan,
 }
 
-/// One fresh Live socket after a session that never delivered audio.
-///
-/// Seen on a real call: Gemini answered the kick with a 「喂？你好。」 transcript and
-/// 0 audio, the same-socket re-kick did the same, and persona mode hung up after 5 s
-/// of silence. A new session a few minutes later worked —
-/// so retry once on a new WS (same call, same cancel flag + uplink slot, so a
-/// hangup still tears it down). Returns false when the call is no longer in
-/// LiveAi (caller hung up / goodbye) — the caller then runs the old fallback.
-#[allow(clippy::too_many_arguments)]
-fn spawn_gemini_fresh_retry(
-    sink: &WsSink,
-    state: &AppState,
-    serial: &str,
-    active_call: &ActiveCallSlot,
-    cancel: &Arc<AtomicBool>,
-    gemini_uplink_tx: &Arc<std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
-    gemini_transcript: &Arc<std::sync::Mutex<String>>,
-    cfg: GeminiRetryCfg,
-    sample_rate: u32,
-    audio_open: &Arc<AtomicBool>,
-    audio_opened_at: &GeminiAudioOpenedAt,
-    setup_ready: &Arc<AtomicBool>,
-    connect_failed: &Arc<AtomicBool>,
-    fail_vm: Option<(Arc<std::sync::Mutex<IvrPhase>>, Arc<Mutex<()>>)>,
-    goodbye_hangup_delay_ms: u64,
-    media_call_guard: &MediaCallGuard,
-    persona: bool,
-    why: &str,
-    no_audio: bool,
-    pick_model: bool,
-) -> bool {
-    if cancel.load(Ordering::Relaxed) || !media_call_guard.is_current() {
-        return false;
-    }
-    let Some((phase, busy)) = fail_vm else {
-        return false;
-    };
-    {
-        let p = *phase.lock().unwrap_or_else(|e| e.into_inner());
-        if !matches!(p, IvrPhase::LiveAi) {
-            info!("Gemini fresh retry skipped serial={serial} phase={p:?}");
-            return false;
-        }
-    }
-    let (up_tx, up_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
-    if let Ok(mut g) = gemini_uplink_tx.lock() {
-        *g = Some(up_tx);
-    }
-    // The dead session's transcript is text the caller never heard.
-    if let Ok(mut g) = gemini_transcript.lock() {
-        g.clear();
-    }
-    // Cold path on the new socket: dialogue open immediately, kick after setup.
-    setup_ready.store(false, Ordering::Relaxed);
-    connect_failed.store(false, Ordering::Relaxed);
-    if let Ok(mut t) = audio_opened_at.lock() {
-        *t = Some(tokio::time::Instant::now());
-    }
-    audio_open.store(true, Ordering::Relaxed);
-    // The try goes on another model for this call only when a known model failed
-    // (gemini_live::per_call_fallback_model: 4 → 3.8 while 3.8 is offered, else
-    // 4 again; a gone 3.8 → 4, the extended-thinking model → 3.8: it answers the
-    // opening with text only more often). A model Bageo does not know by name
-    // keeps the old rule: a thinking one's last try goes on the stall model.
-    // `pick_model` false: the caller already picked it (a failed pickup
-    // session's fallback).
-    let mut cfg = cfg;
-    match pick_model.then(|| gemini_live::per_call_fallback_model(&cfg.model, why)) {
-        None => {}
-        Some(Some(to)) => {
-            log_per_call_model(serial, &cfg.model, to, gemini_live::per_call_fallback_kind(why, no_audio));
-            cfg.model = to.to_string();
-        }
-        Some(None) if gemini_live::live_family(&cfg.model) == gemini_live::LiveFamily::Other => {
-            let fallback = state.settings_store.snapshot().gemini_stall_model.trim().to_string();
-            if gemini_live::live_thinking_level(&cfg.model, "").is_some() && !fallback.is_empty() {
-                cfg.model = fallback;
-            }
-        }
-        Some(None) => {}
-    }
-    warn!(
-        "Gemini Live no audio delivered serial={serial} why={why} → fresh Live session (1 retry, new WS) model={}",
-        cfg.model
-    );
 
-    let sink = sink.clone();
-    let state = state.clone();
-    let serial = serial.to_string();
-    let active_call = active_call.clone();
-    let cancel = cancel.clone();
-    let gemini_uplink_tx = gemini_uplink_tx.clone();
-    let gemini_transcript = gemini_transcript.clone();
-    let audio_open = audio_open.clone();
-    let audio_opened_at = audio_opened_at.clone();
-    let setup_ready = setup_ready.clone();
-    let connect_failed = connect_failed.clone();
-    let media_call_guard = media_call_guard.clone();
-    let fut = async move {
-        {
-            let Some(_lease) = media_call_guard.lease_current().await else {
-                return;
-            };
-            let mut slot = active_call.lock().await;
-            if let Some(c) = slot.as_mut() {
-                c.set_tts_outbound_active(false);
-                c.set_ai_segment_active(true);
-                c.push_event("gemini_zero_audio_reconnect");
-            }
-        }
-        spawn_gemini_session_tasks(
-            sink,
-            state,
-            serial,
-            active_call,
-            cancel,
-            up_rx,
-            gemini_uplink_tx,
-            gemini_transcript,
-            cfg.api_key,
-            cfg.model,
-            Some(cfg.system),
-            sample_rate,
-            audio_open,
-            audio_opened_at,
-            setup_ready,
-            connect_failed,
-            false, // not a prewarm: audio already open
-            Some((phase, busy)),
-            cfg.voice_name,
-            goodbye_hangup_delay_ms,
-            media_call_guard,
-            persona,
-            false, // no second retry → old fallback (persona-mode hangup + notification)
-            cfg.caller_id,
-        )
-        .await;
-    };
-    // Boxed + Send: this fn is reached from inside `spawn_gemini_session_tasks`.
-    let fut: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> = Box::pin(fut);
-    // The retry goes on with the call's data (this runs in the call's scope).
-    call_snap::spawn_in_scope(fut);
-    true
-}
 
-async fn clear_gemini_delivery_state(
-    active_call: &ActiveCallSlot,
-    media_call_guard: &MediaCallGuard,
-    event: &str,
-) {
-    let Some(_lease) = media_call_guard.lease_current().await else {
-        return;
-    };
-    let mut slot = active_call.lock().await;
-    if let Some(call) = slot.as_mut() {
-        call.set_tts_outbound_active(false);
-        call.set_ai_segment_active(false);
-        call.push_event(event);
-    }
-}
 
-async fn wait_play_head_drain(play_head: &gemini_live::DownlinkPlayHead, serial: &str) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
-    loop {
-        if play_head.is_drained_slack(gemini_live::PLAYER_DRAIN_SLACK_BYTES) {
-            return;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            warn!(
-                "Goodbye WAV drain wait timeout serial={serial} queued={} outbound={} — playing WAV anyway"
-            , play_head.queued(), play_head.is_outbound());
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
 
-/// Clone goodbye WAV (optional) + WS hangup ×3. Idempotent via `hangup_sent`.
-/// Waits for the Gemini player to drain the current turn before WAV / hangup.
-async fn do_gemini_goodbye_hangup(
-    sink: &WsSink,
-    state: &AppState,
-    serial: &str,
-    active_call: &ActiveCallSlot,
-    cancel: &Arc<AtomicBool>,
-    hangup_sent: &Arc<AtomicBool>,
-    end_reason: &str,
-    play_wav: bool,
-    media_call_guard: &MediaCallGuard,
-    play_head: &Arc<gemini_live::DownlinkPlayHead>,
-) {
-    if !media_call_guard.is_current() {
-        info!("Gemini goodbye skipped for stale media call serial={serial}");
-        return;
-    }
-    if hangup_sent.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    wait_play_head_drain(play_head.as_ref(), serial).await;
-    if !media_call_guard.is_current() {
-        return;
-    }
-    cancel.store(true, Ordering::Relaxed);
-    let bye = state
-        .ivr_goodbye_pcm
-        .as_ref()
-        .map(|p| p.as_ref().clone())
-        .unwrap_or_default();
-    let spoken = state.settings.ivr_goodbye_text.clone();
-    info!(
-        "Goodbye detected → hangup serial={serial} reason={end_reason} play_wav={play_wav} pcm_bytes={}",
-        bye.len()
-    );
-    if play_wav {
-        let _ = send_gemini_media_json(
-            sink,
-            json!({
-                "type": "reply_text",
-                "text": spoken,
-                "source": "gemini_end_goodbye",
-                "end_reason": end_reason,
-            }),
-            "goodbye reply_text",
-            media_call_guard,
-        )
-        .await;
-    }
-    if !media_call_guard.is_current() {
-        return;
-    }
-    if play_wav && !bye.is_empty() {
-        let _ = send_tts_pcm_guarded(
-            sink,
-            state,
-            &bye,
-            active_call,
-            "ivr_goodbye_wav",
-            None,
-            Some(media_call_guard),
-        )
-        .await;
-    }
-    if !media_call_guard.is_current() {
-        return;
-    }
-    // Hangup always (3 retries) — Android LiveAi must receive disconnect.
-    let hangup_reason = format!("gemini_live_{end_reason}");
-    send_hangup_with_retries(sink, serial, &hangup_reason, 3, Some(media_call_guard)).await;
-}
-
-/// Send WS hangup several times (bridge / phone may drop one packet).
-async fn send_hangup_with_retries(
-    sink: &WsSink,
-    serial: &str,
-    reason: &str,
-    attempts: u32,
-    media_call_guard: Option<&MediaCallGuard>,
-) {
-    let attempts = attempts.max(1);
-    for i in 1..=attempts {
-        if media_call_guard
-            .map(|guard| !guard.is_current())
-            .unwrap_or(false)
-        {
-            info!("hangup retries stopped for stale media call serial={serial} reason={reason}");
-            return;
-        }
-        if i == 1 {
-            // Noted before it goes: the phone's call_end can come right after.
-            ended_by::note_hangup_sent(serial, reason);
-        }
-        let payload = json!({
-            "type": "hangup",
-            "reason": reason,
-            "serial": serial,
-            "attempt": i,
-        });
-        let sent = if media_call_guard.is_some() {
-            send_gemini_media_json(
-                sink,
-                payload,
-                "hangup",
-                media_call_guard.expect("guarded hangup"),
-            )
-            .await
-        } else {
-            send_json(sink, payload).await
-        };
-        match sent {
-            Ok(()) => {
-                info!("hangup sent serial={serial} reason={reason} attempt={i}/{attempts}");
-            }
-            Err(e) => {
-                warn!("hangup send fail serial={serial} attempt={i}/{attempts}: {e:#}");
-            }
-        }
-        if i < attempts {
-            tokio::time::sleep(Duration::from_millis(280)).await;
-        }
-    }
-}
 
 /// Gemini Live AI (official voice). Key from /calls/ settings.
 /// On start/session failure → auto voicemail (not fail-hangup alone).
@@ -9485,129 +7761,9 @@ fn start_gemini_live_after_choice(
     });
 }
 
-/// The call goes to the AI now (`LiveAi`): only from the wait after the greeting
-/// (or already there); never while the greeting plays, in voicemail, or once over.
-fn claim_live_ai(phase: &std::sync::Mutex<IvrPhase>) -> bool {
-    let mut p = phase.lock().unwrap_or_else(|e| e.into_inner());
-    if !matches!(*p, IvrPhase::WaitDtmf | IvrPhase::LiveAi) {
-        return false;
-    }
-    *p = IvrPhase::LiveAi;
-    true
-}
 
-/// A cold start's AI segment begins: marked on the call's record, which gives
-/// the caller's number (what the hello reported) for the session.
-async fn start_ai_segment(active_call: &ActiveCallSlot) -> String {
-    let mut slot = active_call.lock().await;
-    match slot.as_mut() {
-        Some(c) => {
-            c.set_ai_segment_active(true);
-            c.caller().to_string()
-        }
-        None => String::new(),
-    }
-}
 
-fn start_ivr_stub_hangup(
-    sink: &WsSink,
-    state: &AppState,
-    serial: &str,
-    phase: &Arc<std::sync::Mutex<IvrPhase>>,
-    busy: &Arc<Mutex<()>>,
-    hold_cancel: &mut Option<Arc<AtomicBool>>,
-    active_call: &ActiveCallSlot,
-    spoken: String,
-    reason: &'static str,
-    prefer_fail_wav: bool,
-    prefer_goodbye_wav: bool,
-    rt: &Arc<RuntimeSettings>,
-) {
-    {
-        let mut p = phase.lock().unwrap_or_else(|e| e.into_inner());
-        // Allow hangup from TrtcAi (silence supervisor / DTMF end). Reject only
-        // terminal or hold-music phases to avoid double hangup.
-        if matches!(
-            *p,
-            IvrPhase::Goodbye | IvrPhase::Done
-        ) {
-            return;
-        }
-        *p = IvrPhase::Goodbye;
-    }
-    stop_hold_loop(hold_cancel);
-    // Stop TRTC AI / Chromium before goodbye audio — remote hangup and local
-    // goodbye must not leave StartAIConversation billing until max idle.
-    let trtc_cfg = state.settings.trtc();
-    if trtc_cfg.configured() || trtc_bridge::peek_ai_task_id(serial).is_some() {
-        trtc_bridge::make_bridge(&trtc_cfg, state.http.clone()).leave(serial, reason);
-    }
-    if busy.try_lock().is_err() {
-        warn!("IVR hangup stub skipped busy serial={serial} reason={reason}");
-        return;
-    }
-    let sink = sink.clone();
-    let state = state.clone();
-    let serial = serial.to_string();
-    let phase = phase.clone();
-    let active_call = active_call.clone();
-    let busy = busy.clone();
-    let rt = rt.clone();
-    tokio::spawn(async move {
-        let _guard = busy.lock().await;
-        // Resource-consumption line right before the goodbye clip (default OFF).
-        play_shaming_if_enabled(&sink, &state, &rt, &active_call).await;
-        // Clone WAV only — never Piper female synth on hangup path.
-        let (source, tts_pcm) = if prefer_fail_wav {
-            if let Some(pcm) = state.ivr_fail_pcm.clone() {
-                ("ivr_fail_wav", pcm.as_ref().clone())
-            } else {
-                ("ivr_fail_missing", Vec::new())
-            }
-        } else if prefer_goodbye_wav {
-            if let Some(pcm) = state.ivr_goodbye_pcm.clone() {
-                ("ivr_goodbye_wav", pcm.as_ref().clone())
-            } else {
-                ("ivr_goodbye_empty", Vec::new())
-            }
-        } else {
-            (reason, Vec::new())
-        };
-        info!(
-            "IVR hangup path serial={serial} reason={reason} source={source} pcm_bytes={} text={spoken:?}",
-            tts_pcm.len()
-        );
-        let _ = send_json(
-            &sink,
-            json!({"type":"reply_text","text": spoken, "source": source}),
-        )
-        .await;
-        if !tts_pcm.is_empty() {
-            let _ = send_tts_pcm(&sink, &state, &tts_pcm, &active_call, source, None).await;
-        }
-        ended_by::note_hangup_sent(&serial, reason);
-        let _ = send_json(
-            &sink,
-            json!({"type":"hangup","reason": reason, "serial": serial}),
-        )
-        .await;
-        *phase.lock().unwrap_or_else(|e| e.into_inner()) = IvrPhase::Done;
-        info!("IVR hangup sent serial={serial} reason={reason}");
-    });
-}
 
-/// After AI fail or optional DTMF 2: play voicemail intro (WAV) + beep, then
-/// `VoicemailRecord` — the session loop captures the caller's message.
-fn start_voicemail_intro(
-    sink: &WsSink,
-    state: &AppState,
-    serial: &str,
-    phase: &Arc<std::sync::Mutex<IvrPhase>>,
-    busy: &Arc<Mutex<()>>,
-    active_call: &ActiveCallSlot,
-) {
-    start_voicemail_intro_guarded(sink, state, serial, phase, busy, active_call, None);
-}
 
 /// Gemini unavailable / failed after answer. Assistant mode → voicemail intro WAV.
 /// Persona mode → the "not available" announcement a blocked number hears when it
@@ -17271,5 +15427,523 @@ mod session_system_matrix {
                 assert_eq!(answer.kind, super::SystemKind::WithCaller, "{code}: answering still takes the contact path");
             }
         }
+    }
+}
+
+/// Call start, run-to-end, and the voice-menu helpers, driven with a fake phone
+/// and fake session events. These run before the functions move, and again after.
+#[cfg(test)]
+mod call_flow_b_tests {
+    use super::*;
+    use callback::test_socket::{self, PhoneEnd};
+    use futures_util::StreamExt;
+    use serde_json::json;
+    use std::time::Duration;
+
+    fn serial(tag: &str) -> String {
+        format!("l3b-{tag}-{}", uuid::Uuid::new_v4().simple())
+    }
+
+    /// A test agent with secrets cleared, so a fallback path cannot call out.
+    fn agent(tag: &str) -> (AppState, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("bageo-l3b-{tag}-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = root.to_string_lossy().into_owned();
+        base.sample_rate = 16_000;
+        base.telegram_bot_token.clear();
+        base.telegram_chat_id.clear();
+        base.summary_api_key.clear();
+        base.summary_api_key_old_env = false;
+        base.openrouter_api_key.clear();
+        base.calls_ui_token.clear();
+        base.notify_gateway_url.clear();
+        base.notify_webhook_url.clear();
+        base.device_token.clear();
+        base.gemini_api_key = Default::default();
+        base.trtc_secret_key = Default::default();
+        base.trtc_secret_id = Default::default();
+        base.trtc_cloud_secret_key = Default::default();
+        base.trtc_llm_config = Default::default();
+        base.trtc_tts_config = Default::default();
+        let settings_store = SettingsStore::load(base.clone());
+        let _ = settings_store.apply_patch(&json!({
+            "language": "zh-TW",
+            "gemini_persona_mode": true,
+            "ivr_start_delay_ms": 0,
+            "ambience_kind": "off",
+            "answer_unknown_callers": false,
+        }));
+        let (mut state, made) = health_access_tests::make_test_app_state(tag);
+        state.settings = base;
+        state.settings_store = settings_store;
+        state.ivr_vm_intro_pcm = Some(Arc::new(vec![0u8; 4]));
+        let _ = std::fs::remove_dir_all(&made);
+        (state, root)
+    }
+
+    fn assistant(state: &AppState) {
+        state
+            .settings_store
+            .apply_patch(&json!({"gemini_persona_mode": false, "language": "zh-TW"}))
+            .unwrap();
+    }
+
+    async fn opened_call(state: &AppState, serial: &str, caller: &str) -> ActiveCallSlot {
+        let call = state.calls.start(serial, caller, 16_000, "active").await.expect("call record");
+        Arc::new(Mutex::new(Some(call)))
+    }
+
+    async fn current_guard() -> MediaCallGuard {
+        MediaCallGuard::inactive().next().await
+    }
+
+    async fn has(slot: &ActiveCallSlot, ev: &str) -> bool {
+        slot.lock().await.as_ref().is_some_and(|c| c.has_event(ev))
+    }
+
+    async fn hangup_reason(phone: &mut PhoneEnd, wait: Duration) -> Option<String> {
+        let until = tokio::time::Instant::now() + wait;
+        loop {
+            let left = until.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            match tokio::time::timeout(left, phone.next()).await {
+                Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(t)))) => {
+                    let v: Value = serde_json::from_str(t.as_str()).unwrap_or(Value::Null);
+                    if v["type"] == "hangup" {
+                        return v["reason"].as_str().map(|s| s.to_string());
+                    }
+                }
+                Ok(Some(Ok(_))) => continue,
+                _ => return None,
+            }
+        }
+    }
+
+    async fn phase_becomes(phase: &std::sync::Mutex<IvrPhase>, want: IvrPhase, wait: Duration) -> bool {
+        let until = tokio::time::Instant::now() + wait;
+        loop {
+            if *phase.lock().unwrap_or_else(|e| e.into_inner()) == want {
+                return true;
+            }
+            if tokio::time::Instant::now() >= until {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// A normal incoming number is greeted: the menu starts, then the AI is armed.
+    #[tokio::test]
+    async fn a_normal_call_is_greeted_and_arms_the_ai() {
+        let (state, root) = agent("greet");
+        let serial = serial("greet");
+        let caller = "0200001111";
+        let plan = plan_hello_routing(&serial, caller, false, false, || false);
+        assert_eq!(plan.route, CidRoute::Greet);
+        assert!(plan.allow_ring_prewarm);
+        let (sink, _phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, caller).await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        let arm = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(Notify::new());
+        let plays = Arc::new(AtomicU32::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        start_ivr_prompt(
+            &sink,
+            &state,
+            &serial,
+            &phase,
+            &busy,
+            &slot,
+            &arm,
+            &wake,
+            &plays,
+            &cancel,
+            false,
+            None,
+        )
+        .await;
+        // The greeting task may already have finished the settle; the stable result is the arm.
+        let until = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !arm.load(Ordering::Relaxed) && tokio::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(arm.load(Ordering::Relaxed), "a normal call arms the AI after the greeting settle");
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::WaitDtmf);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A hidden number is turned away: announcement path, then hangup. No AI.
+    #[tokio::test]
+    async fn a_hidden_number_is_turned_away() {
+        let (state, root) = agent("hidden");
+        let serial = serial("hidden");
+        for token in ["unknown", "PRIVATE", "hidden"] {
+            assert_eq!(
+                plan_hello_routing(&serial, token, false, false, || false).route,
+                CidRoute::Reject,
+                "{token}"
+            );
+        }
+        let (sink, mut phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, "unknown").await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut hold = None;
+        start_unknown_caller_reject(&sink, &state, &serial, &phase, &busy, &mut hold, &slot, &cancel).await;
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::Goodbye);
+        assert!(cancel.load(Ordering::Relaxed), "the greeting must not start");
+        let reason = hangup_reason(&mut phone, Duration::from_secs(5)).await;
+        assert_eq!(reason.as_deref(), Some("unknown_caller_reject"));
+        assert!(phase_becomes(&phase, IvrPhase::Done, Duration::from_secs(2)).await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A blocked number is announced and hung up, and the record says why.
+    #[tokio::test]
+    async fn a_blocked_number_is_announced_and_hung_up() {
+        let (state, root) = agent("blocked");
+        let serial = serial("blocked");
+        let caller = "0200002222";
+        assert_eq!(
+            plan_hello_routing(&serial, caller, true, false, || true).route,
+            CidRoute::RejectList
+        );
+        let (sink, mut phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, caller).await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut hold = None;
+        start_reject_list_announce(
+            &sink, &state, &serial, caller, &phase, &busy, &mut hold, &slot, &cancel,
+        )
+        .await;
+        assert!(has(&slot, "reject_list").await);
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::Goodbye);
+        let reason = hangup_reason(&mut phone, Duration::from_secs(5)).await;
+        assert_eq!(reason.as_deref(), Some("reject_list"));
+        assert!(phase_becomes(&phase, IvrPhase::Done, Duration::from_secs(2)).await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// AI entry does nothing for a call that already ended, or while the greeting plays.
+    #[tokio::test]
+    async fn ai_entry_skips_a_stale_call_and_a_greeting_still_playing() {
+        let (state, root) = agent("entry");
+        let serial = serial("entry");
+        let (sink, _phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, "0200003333").await;
+        let rt = state.settings_store.snapshot();
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        let mut hold_started = false;
+        let mut hold = None;
+        let transcript = Arc::new(std::sync::Mutex::new(String::new()));
+        let up = Arc::new(std::sync::Mutex::new(None));
+        let audio_open = Arc::new(AtomicBool::new(false));
+        let opened_at = Arc::new(std::sync::Mutex::new(None));
+        let setup = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicBool::new(false));
+        let mut prewarmed = false;
+        enter_gemini_or_voicemail(
+            &sink, &state, &serial, &phase, &busy, &mut hold_started, &mut hold, &slot, &rt, &transcript, &up,
+            16_000, false, &audio_open, &opened_at, &setup, &failed, &mut prewarmed, &MediaCallGuard::inactive(),
+        );
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::WaitDtmf);
+        assert!(!audio_open.load(Ordering::Relaxed));
+        *phase.lock().unwrap() = IvrPhase::PlayPrompt;
+        let guard = current_guard().await;
+        enter_gemini_or_voicemail(
+            &sink, &state, &serial, &phase, &busy, &mut hold_started, &mut hold, &slot, &rt, &transcript, &up,
+            16_000, false, &audio_open, &opened_at, &setup, &failed, &mut prewarmed, &guard,
+        );
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::PlayPrompt);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// No key: the call goes to voicemail instead of opening a model session.
+    #[tokio::test]
+    async fn ai_entry_without_a_key_goes_to_voicemail() {
+        let (state, root) = agent("nokey");
+        assistant(&state);
+        let serial = serial("nokey");
+        let (sink, _phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, "0200004444").await;
+        let rt = state.settings_store.snapshot();
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        let mut hold_started = false;
+        let mut hold = None;
+        let transcript = Arc::new(std::sync::Mutex::new(String::new()));
+        let up = Arc::new(std::sync::Mutex::new(None));
+        let audio_open = Arc::new(AtomicBool::new(false));
+        let opened_at = Arc::new(std::sync::Mutex::new(None));
+        let setup = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicBool::new(false));
+        let mut prewarmed = false;
+        let guard = current_guard().await;
+        enter_gemini_or_voicemail(
+            &sink, &state, &serial, &phase, &busy, &mut hold_started, &mut hold, &slot, &rt, &transcript, &up,
+            16_000, false, &audio_open, &opened_at, &setup, &failed, &mut prewarmed, &guard,
+        );
+        assert!(phase_becomes(&phase, IvrPhase::VoicemailIntro, Duration::from_secs(3)).await);
+        let until = tokio::time::Instant::now() + Duration::from_secs(3);
+        let mut saw = false;
+        while tokio::time::Instant::now() < until {
+            if has(&slot, "voicemail_intro").await {
+                saw = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(saw, "voicemail intro is recorded");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn ended_session(reason: anyhow::Result<gemini_live::SessionEndReason>) -> GeminiSessionCore {
+        let (_dl_tx, dl_rx) = tokio::sync::mpsc::unbounded_channel();
+        // Drop the sender so the player sees a closed line.
+        GeminiSessionCore {
+            session: tokio::spawn(async move { reason }),
+            dl_rx,
+            media_guard: Arc::new(std::sync::OnceLock::new()),
+            force_hangup: Arc::new(AtomicBool::new(false)),
+            delivered_bytes: Arc::new(AtomicU64::new(0)),
+            play_head: gemini_live::DownlinkPlayHead::new(),
+            stall_engaged: Arc::new(AtomicBool::new(false)),
+            stall_judgement: Default::default(),
+            barge_in: Arc::new(AtomicBool::new(false)),
+            appointments: None,
+            caller: Arc::new(std::sync::Mutex::new("0200005555".into())),
+            urgent_reason: Default::default(),
+            urgent_call: None,
+        }
+    }
+
+    fn ended_session_with_audio(reason: gemini_live::SessionEndReason) -> GeminiSessionCore {
+        let (dl_tx, dl_rx) = tokio::sync::mpsc::unbounded_channel();
+        dl_tx.send(vec![0u8; 1280]).unwrap();
+        drop(dl_tx);
+        let mut core = ended_session(Ok(reason));
+        core.dl_rx = dl_rx;
+        core
+    }
+
+    async fn run_end(
+        state: &AppState,
+        serial: &str,
+        slot: ActiveCallSlot,
+        core: GeminiSessionCore,
+        persona: bool,
+        fail_vm: Option<(Arc<std::sync::Mutex<IvrPhase>>, Arc<Mutex<()>>)>,
+    ) -> (WsSink, PhoneEnd) {
+        let (sink, phone) = test_socket::phone_socket().await;
+        let guard = current_guard().await;
+        run_gemini_session_to_end(
+            core,
+            sink.clone(),
+            state.clone(),
+            serial.to_string(),
+            slot,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::Mutex::new(None)),
+            Arc::new(std::sync::Mutex::new(String::new())),
+            None,
+            16_000,
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(std::sync::Mutex::new(None)),
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicBool::new(false)),
+            false,
+            fail_vm,
+            0,
+            guard,
+            persona,
+        )
+        .await;
+        (sink, phone)
+    }
+
+    /// A session that delivered audio and said goodbye hangs up. No voicemail.
+    #[tokio::test]
+    async fn a_finished_session_hangs_up() {
+        let (state, root) = agent("end-ok");
+        let serial = serial("end-ok");
+        let slot = opened_call(&state, &serial, "0200005555").await;
+        let core = ended_session_with_audio(gemini_live::SessionEndReason::Goodbye);
+        let (_sink, mut phone) = run_end(&state, &serial, slot.clone(), core, true, None).await;
+        let reason = hangup_reason(&mut phone, Duration::from_secs(8)).await;
+        assert_eq!(reason.as_deref(), Some("gemini_live_goodbye"));
+        assert!(!has(&slot, "voicemail_intro").await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The model fails after it had started talking: persona mode hangs up, and says so.
+    #[tokio::test]
+    async fn an_ai_failure_hangs_up_without_voicemail() {
+        let (state, root) = agent("end-fail");
+        let serial = serial("end-fail");
+        let slot = opened_call(&state, &serial, "0200006666").await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::LiveAi));
+        let busy = Arc::new(Mutex::new(()));
+        let core = ended_session(Err(anyhow::anyhow!("model unavailable")));
+        let (_sink, mut phone) = run_end(
+            &state,
+            &serial,
+            slot.clone(),
+            core,
+            true,
+            Some((phase.clone(), busy)),
+        )
+        .await;
+        let reason = hangup_reason(&mut phone, Duration::from_secs(8)).await;
+        assert_eq!(reason.as_deref(), Some("persona_ai_unavailable"));
+        assert!(has(&slot, "persona_ai_fail_hangup").await);
+        assert!(!has(&slot, "voicemail_intro").await);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Assistant mode, model failed: the caller is handed to voicemail, not hung up at once.
+    #[tokio::test]
+    async fn an_ai_failure_in_assistant_mode_goes_to_voicemail() {
+        let (state, root) = agent("end-vm");
+        assistant(&state);
+        let serial = serial("end-vm");
+        let slot = opened_call(&state, &serial, "0200007777").await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::LiveAi));
+        let busy = Arc::new(Mutex::new(()));
+        let core = ended_session(Err(anyhow::anyhow!("model unavailable")));
+        let (_sink, mut phone) = run_end(
+            &state,
+            &serial,
+            slot.clone(),
+            core,
+            false,
+            Some((phase.clone(), busy)),
+        )
+        .await;
+        assert!(phase_becomes(&phase, IvrPhase::VoicemailIntro, Duration::from_secs(3)).await);
+        assert!(has(&slot, "voicemail_intro").await);
+        // The voicemail intro is still playing; a goodbye hangup must not have won.
+        let early = hangup_reason(&mut phone, Duration::from_millis(200)).await;
+        assert!(early.is_none(), "voicemail must not hang up at once: {early:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A voice menu (or a wait / a timeout that ends the same way) is recorded, then hung up.
+    #[tokio::test]
+    async fn a_voice_menu_end_is_recorded_then_hung_up() {
+        let (state, root) = agent("end-ivr");
+        let serial = serial("end-ivr");
+        let slot = opened_call(&state, &serial, "0200008888").await;
+        let core = ended_session_with_audio(gemini_live::SessionEndReason::IvrHangup);
+        let (_sink, mut phone) = run_end(&state, &serial, slot.clone(), core, true, None).await;
+        assert!(has(&slot, "ivr_hangup").await);
+        let reason = hangup_reason(&mut phone, Duration::from_secs(8)).await;
+        assert_eq!(reason.as_deref(), Some("gemini_live_ivr_hangup"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A fresh try does not start once the menu phase has moved on, or the call is stale.
+    #[tokio::test]
+    async fn a_fresh_retry_does_not_start_off_the_live_phase() {
+        let (state, root) = agent("retry");
+        let serial = serial("retry");
+        let (sink, _phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, "0200009999").await;
+        let cfg = GeminiRetryCfg {
+            api_key: String::new(),
+            model: "gemini-4-live".into(),
+            system: String::new(),
+            voice_name: String::new(),
+            caller_id: "0200009999".into(),
+            lang: gemini_live::CallLangPlan::default(),
+        };
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::Done));
+        let busy = Arc::new(Mutex::new(()));
+        let guard = current_guard().await;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let up = Arc::new(std::sync::Mutex::new(None));
+        let transcript = Arc::new(std::sync::Mutex::new(String::new()));
+        let audio_open = Arc::new(AtomicBool::new(false));
+        let opened_at = Arc::new(std::sync::Mutex::new(None));
+        let setup = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicBool::new(false));
+        assert!(!spawn_gemini_fresh_retry(
+            &sink, &state, &serial, &slot, &cancel, &up, &transcript, cfg.clone(), 16_000, &audio_open,
+            &opened_at, &setup, &failed, Some((phase, busy)), 0, &guard, true, "no audio", true, false,
+        ));
+        assert!(!spawn_gemini_fresh_retry(
+            &sink, &state, &serial, &slot, &cancel, &up, &transcript, cfg, 16_000, &audio_open, &opened_at,
+            &setup, &failed, None, 0, &MediaCallGuard::inactive(), true, "no audio", true, false,
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The AI may take the line only while the menu is waiting, not after it has ended.
+    #[test]
+    fn the_ai_claims_the_line_only_while_the_menu_waits() {
+        let phase = std::sync::Mutex::new(IvrPhase::WaitDtmf);
+        assert!(claim_live_ai(&phase));
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::LiveAi);
+        assert!(claim_live_ai(&phase), "already live still holds");
+        *phase.lock().unwrap() = IvrPhase::Done;
+        assert!(!claim_live_ai(&phase));
+        *phase.lock().unwrap() = IvrPhase::Goodbye;
+        assert!(!claim_live_ai(&phase));
+    }
+
+    /// Starting the AI segment keeps the number the hello reported.
+    #[tokio::test]
+    async fn the_ai_segment_keeps_the_callers_number() {
+        let (state, root) = agent("seg");
+        let serial = serial("seg");
+        let slot = opened_call(&state, &serial, "0300001111").await;
+        assert_eq!(start_ai_segment(&slot).await, "0300001111");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A menu that was detected, or that timed out, hangs up through the same stub.
+    #[tokio::test]
+    async fn a_menu_hangup_stub_sends_hangup_for_a_menu_and_a_timeout() {
+        let (state, root) = agent("stub");
+        let rt = state.settings_store.snapshot();
+        for reason in ["ivr_menu", "ivr_timeout"] {
+            let serial = serial(reason);
+            let (sink, mut phone) = test_socket::phone_socket().await;
+            let slot = opened_call(&state, &serial, "0300002222").await;
+            let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+            let busy = Arc::new(Mutex::new(()));
+            let mut hold = None;
+            start_ivr_stub_hangup(
+                &sink, &state, &serial, &phase, &busy, &mut hold, &slot, String::new(), reason, false, false, &rt,
+            );
+            assert_eq!(*phase.lock().unwrap(), IvrPhase::Goodbye);
+            let got = hangup_reason(&mut phone, Duration::from_secs(5)).await;
+            assert_eq!(got.as_deref(), Some(reason), "{reason}");
+            assert!(phase_becomes(&phase, IvrPhase::Done, Duration::from_secs(2)).await, "{reason}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// From the waiting menu, voicemail intro is the hand-off, not a second menu.
+    #[tokio::test]
+    async fn voicemail_intro_starts_from_the_waiting_menu() {
+        let (state, root) = agent("vmintro");
+        let serial = serial("vmintro");
+        let (sink, _phone) = test_socket::phone_socket().await;
+        let slot = opened_call(&state, &serial, "0300003333").await;
+        let phase = Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf));
+        let busy = Arc::new(Mutex::new(()));
+        start_voicemail_intro(&sink, &state, &serial, &phase, &busy, &slot);
+        assert_eq!(*phase.lock().unwrap(), IvrPhase::VoicemailIntro);
+        assert!(phase_becomes(&phase, IvrPhase::VoicemailIntro, Duration::from_millis(50)).await);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

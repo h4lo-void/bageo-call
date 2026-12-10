@@ -20,6 +20,35 @@ use tokio::task::JoinHandle;
 /// Where [`ws_url`] connects in tests; `None` = the real endpoint.
 pub(super) static TEST_WS_BASE: StdMutex<Option<String>> = StdMutex::new(None);
 
+/// Fake [`crate::stall_review::Review`] answers injected by replay tests so
+/// model-reviewed paths (such as `Scenario::ScheduleInvite`) run without a key.
+static TEST_REVIEWS: StdMutex<Vec<(crate::stall_review::Purpose, crate::stall_review::Review)>> = StdMutex::new(Vec::new());
+
+/// Pops the first injected review matching `purpose`, if any.
+pub(super) fn take_review(purpose: crate::stall_review::Purpose) -> Option<crate::stall_review::Review> {
+    let mut g = TEST_REVIEWS.lock().ok()?;
+    let pos = g.iter().position(|(p, _)| *p == purpose)?;
+    Some(g.remove(pos).1)
+}
+
+/// Clears injected reviews on drop so a panicking test cannot leak them.
+struct ReviewsGuard;
+
+impl ReviewsGuard {
+    fn set(plan: Vec<(crate::stall_review::Purpose, crate::stall_review::Review)>) -> Self {
+        *TEST_REVIEWS.lock().unwrap() = plan;
+        ReviewsGuard
+    }
+}
+
+impl Drop for ReviewsGuard {
+    fn drop(&mut self) {
+        if let Ok(mut g) = TEST_REVIEWS.lock() {
+            g.clear();
+        }
+    }
+}
+
 /// Reply-latency lines the live loop measured, for a replay that checks pairing.
 /// Cleared by the test that reads it. One replay at a time.
 pub(super) static MEASURED: StdMutex<Vec<(u64, &'static str)>> = StdMutex::new(Vec::new());
@@ -3740,4 +3769,499 @@ async fn replay_e25_urgent_transfer_keeps_the_line() {
     report("e25_transfer", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::Handed);
     assert!(!force);
+}
+
+// ------------------------------------------------------------ E11 / E12 remaining end_reason coverage
+
+/// E11: hangup while a rotation's new WebSocket is still opening aborts the
+/// rotation immediately via the `rotate_aborted` exit (without waiting for the
+/// stalled second socket to finish/timeout): Cancelled, no hangup asked.
+#[tokio::test]
+async fn replay_e11_rotate_aborted_on_hangup_is_cancelled() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![
+        opened(),
+        // Second connection stalls 5s before setupComplete so hang_up must abort
+        // via the 100ms `rotate_aborted` poll rather than reaching loop-top cancel.
+        vec![Step::Await("setup", 1), Step::Pause(5_000)],
+    ])
+    .await;
+    let call = Call::start(Opts { persona: true, stall: Some(stall_cfg(None, true)), ..Opts::default() });
+    assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "setup") == 1).await, "rotation opened second socket");
+    let t0 = tokio::time::Instant::now();
+    let (r, force) = call.hang_up().await;
+    let took = t0.elapsed();
+    report("e11_rotate_aborted", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+    assert_eq!(fake.connections(), 2);
+    assert_eq!(fake.count(1, "setup"), 1);
+    assert_eq!(fake.count(1, "clientContent"), 0, "aborted rotation must not send history on conn 1");
+    assert!(
+        took < Duration::from_secs(2),
+        "hangup must leave via rotate_aborted rather than waiting for conn 1 pause: {took:?}"
+    );
+}
+
+/// E11: once `goodbye_pending` is armed, even a forced `goAway` does not enter
+/// rotation (`ws_dead || !goodbye_pending` blocks it, so `rotate_aborted` with
+/// `goodbye_pending == true` is unreachable); hangup preserves Goodbye + force_hangup.
+#[tokio::test]
+async fn replay_e11_goodbye_pending_skips_rotation() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![
+        ai_says_bye(vec![Step::Send(go_away("1s"))]),
+        vec![Step::Await("setup", 1), Step::Pause(5_000)],
+    ])
+    .await;
+    let call = call_until_ai_bye(&fake).await;
+    assert_eq!(fake.connections(), 1, "goodbye_pending must prevent rotation on goAway");
+    let (r, force) = call.hang_up().await;
+    report("e11_goodbye_skips_rotate", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
+}
+
+/// E11: an appointment call-back where the callee speaks, the AI gives its
+/// answer (no farewell), and both sides stay quiet ends via `cb_floor.done_after()`
+/// (~8 s, well under the 25 s persona idle exit) with `wait_playout = false`:
+/// Goodbye, hangup asked without waiting for any residual playout tail.
+#[tokio::test]
+async fn replay_e11_callback_answer_given_hangs_up() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(400)),
+        Step::Send(out_text("Thursday at three works.")),
+        Step::Send(turn_complete()),
+    ]])
+    .await;
+    let call = Call::start(Opts { persona: true, callback: true, server_vad: true, ..Opts::default() });
+    let play_head = call.play_head.clone();
+    assert!(wait_until(|| call.setup_ready.load(Ordering::Relaxed)).await, "setup");
+    call.say(caller_turn(400));
+    assert!(wait_until(|| fake.count(0, "clientContent") >= 1).await, "pickup cue sent");
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "answer played");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    fast_clock();
+    let t0 = tokio::time::Instant::now();
+    // Residual playout tail 2s past CALLBACK_DONE_QUIET: a wait_playout=true
+    // exit would wait until t0 + 10s, while cb_floor.done_after() exits at ~8s.
+    let tail_hold = Duration::from_secs(2);
+    play_head.set_speech_tail(t0 + CALLBACK_DONE_QUIET + tail_hold);
+    let (r, force) = call.end_within(Duration::from_secs(12)).await;
+    let took = t0.elapsed();
+    report("e11_callback_done", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
+    assert!(
+        took < CALLBACK_DONE_QUIET + Duration::from_secs(1),
+        "must exit at cb_floor.done_after (~8s) without waiting for playout tail or 25s idle: {took:?}"
+    );
+    assert!(
+        play_head.speech_left(16_000) >= Duration::from_secs(1),
+        "cb_floor.done_after must not wait for residual playout tail"
+    );
+}
+
+/// E11: non-persona call where the caller spoke, then the line stays quiet for
+/// `LIVE_IDLE_SECS`: idle exit takes the `caller_had_voice` branch (Goodbye,
+/// waits for playout, hangup asked).
+#[tokio::test]
+async fn replay_e11_idle_after_caller_voice_is_goodbye() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Hello, is anyone there?")));
+    s.push(Step::Send(model_audio(300)));
+    s.push(Step::Send(out_text("Yes, how can I help you?")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts::default());
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    let opening = call.downlink.load(Ordering::Relaxed);
+    call.say(caller_turn(400));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await, "caller turn ended");
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > opening).await, "reply played");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    fast_clock();
+    let (r, force) = call.end_within(Duration::from_secs(LIVE_IDLE_SECS + 15)).await;
+    report("e11_idle_goodbye", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
+}
+
+/// E11: the caller says goodbye (arming `goodbye_pending` while `end_reason` is
+/// still `WsClosed`), then the WebSocket sends a Close frame: promotes to
+/// Goodbye and signals force_hangup.
+#[tokio::test]
+async fn replay_e11_close_after_caller_bye_signals_hangup() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("goodbye")));
+    s.push(Step::Pause(300));
+    s.push(Step::Close);
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    let (r, force) = call.end().await;
+    report("e11_close_caller_bye", &fake, &r, force);
+    assert_eq!(fake.connections(), 1);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
+}
+
+/// E12: the caller gives a thanks pre-closing and the AI replies with a closing
+/// phrase that triggers `ClosingEvent::FarewellsExchanged` (`arm_on_farewells_exchanged`):
+/// arms `goodbye_pending` and `SessionEndReason::Goodbye` without breaking immediately.
+#[tokio::test]
+async fn replay_e12_farewells_exchanged_arms_without_ending() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("王先生您好，我是健檢中心，通知您，您的健康檢查改期到下週三上午10點喔。")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("下週三上午十點，對嗎？")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Await("realtimeInput.activityEnd", 2));
+    s.push(Step::Send(in_text("沒錯，就是這樣。謝謝您。")));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(out_text("晚點再打給你。")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 7).await, "first turn answered");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 11).await, "closing reply delivered");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!call.task.is_finished(), "arming on FarewellsExchanged does not end immediately");
+    // Cancel proves `goodbye_pending` was armed (resolves to Goodbye + force, not Cancelled).
+    let (r, force) = call.hang_up().await;
+    report("e12_farewells_exchanged", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
+}
+
+/// E12: after `FarewellsExchanged` arms a goodbye, a late AI question arrives
+/// while `!model_generating` and triggers `ClosingEvent::Withdrawn`: disarms
+/// `goodbye_pending` and resets `end_reason` to `WsClosed` so the call goes on.
+#[tokio::test]
+async fn replay_e12_closing_withdrawn_keeps_the_call() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("王先生您好，我是健檢中心，通知您，您的健康檢查改期到下週三上午10點喔。")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("下週三上午十點，對嗎？")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Await("realtimeInput.activityEnd", 2));
+    s.push(Step::Send(in_text("沒錯，就是這樣。謝謝您。")));
+    // Transcript arrives after turn_complete so `closing_sm.late_ai` stays open:
+    // first piece triggers FarewellsExchanged, second piece triggers Withdrawn.
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Send(out_text("晚點再打給你。")));
+    s.push(Step::Send(out_text("請問您明天幾點方便？")));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 7).await, "first turn answered");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 12).await, "late question delivered");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    fast_clock();
+    tokio::time::sleep(PERSONA_BYE_SILENCE + Duration::from_secs(2)).await;
+    assert!(!call.task.is_finished(), "Withdrawn disarmed the goodbye");
+    let (r, force) = call.hang_up().await;
+    report("e12_withdrawn", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// E12: on an appointment call-back after pickup, a second AI reply generated
+/// before the callee speaks again is held; if it contains a persona closing,
+/// releasing it when the callee speaks (voice + words) arms `goodbye_pending`
+/// and `SessionEndReason::Goodbye` without ending immediately.
+#[tokio::test]
+async fn replay_e12_callback_held_closing_arms_without_ending() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Pause(200),
+        Step::Send(model_audio(300)),
+        Step::Send(out_text("Thursday at three works.")),
+        Step::Send(turn_complete()),
+        Step::Pause(200),
+        Step::Send(model_audio(400)),
+        Step::Send(out_text("Okay, goodbye!")),
+        Step::Await("realtimeInput.activityEnd", 1),
+        Step::Send(in_text("Sounds good, thank you.")),
+    ]])
+    .await;
+    let call = Call::start(Opts { persona: true, callback: true, ..Opts::default() });
+    assert!(wait_until(|| call.setup_ready.load(Ordering::Relaxed)).await, "setup");
+    call.say(caller_turn(400));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "first reply played after pickup");
+    let after_first = call.downlink.load(Ordering::Relaxed);
+    assert!(wait_until(|| fake.sent() >= 6).await, "second closing reply held while callee quiet");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(call.downlink.load(Ordering::Relaxed), after_first, "second reply stays held until callee speaks");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > after_first).await, "held closing played after callee spoke");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!call.task.is_finished(), "arming does not break immediately");
+    // Cancel resolves to Goodbye + force only because the held closing armed `goodbye_pending`.
+    let (r, force) = call.hang_up().await;
+    report("e12_callback_held_closing", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
+}
+
+/// E12: persona closing is armed before input STT arrives; when the caller's
+/// transcript turns out to be only the carrier's international-call warning,
+/// the firing goodbye clock disarms `goodbye_pending` and resets `end_reason`
+/// to `WsClosed` so the call continues.
+#[tokio::test]
+async fn replay_e12_carrier_only_prompt_disarms_goodbye() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(out_text("Okay, goodbye!")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(200));
+    s.push(Step::Send(in_text("提醒您，這是國際電話，請注意詐騙。")));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    let opening = call.downlink.load(Ordering::Relaxed);
+    call.say(caller_turn(600));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > opening).await, "closing played");
+    assert!(wait_until(|| fake.sent() >= 7).await, "carrier warning STT delivered");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    fast_clock();
+    tokio::time::sleep(PERSONA_BYE_SILENCE + Duration::from_secs(2)).await;
+    assert!(!call.task.is_finished(), "carrier-only prompt disarmed the closing");
+    let (r, force) = call.hang_up().await;
+    report("e12_carrier_disarm", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+// ------------------------------------------------------------ L2 turn-end branch coverage
+
+/// L2 prerequisite: inject a model review returning `Scenario::ScheduleInvite`
+/// on a persona call with appointments enabled (and no time keywords in the
+/// caller's turn). At `turnComplete`, `scenario_router.take_pending` yields
+/// `ScheduleInvite`, which sets `appt_block_due` and sends both the scenario
+/// cue and the appointment prompt note together.
+#[tokio::test]
+async fn replay_l2_schedule_invite_injects_scenario_and_appointment_note() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let _reviews = ReviewsGuard::set(vec![(
+        crate::stall_review::Purpose::Content,
+        crate::stall_review::Review {
+            verdict: crate::stall_review::Verdict::Normal,
+            typology: None,
+            confidence: crate::stall_review::Confidence::High,
+            no_key: false,
+            scenario: crate::scenario::Scenario::ScheduleInvite,
+            ms: 5,
+        },
+    )]);
+    let caller_line = "Hello there, I am calling to ask about our neighborhood garden club project and share some photos of the flowers we planted along the front walkway this season.";
+    assert!(!crate::appointments::time_talk(caller_line), "caller line must not trigger local time_talk");
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text(caller_line)));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("Sure, I can pass that along.")));
+    // Give the spawned fake review a moment to land on `review_rx` before turnComplete.
+    s.push(Step::Pause(200));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let mut stall = stall_cfg(None, false);
+    stall.review_without_keywords = true;
+    let call = Call::start(Opts {
+        persona: true,
+        appointments: Some(appt_session()),
+        transcript: Some(Arc::new(StdMutex::new(String::new()))),
+        stall: Some(stall),
+        lang_plan: en_plan(&[]),
+        ..Opts::default()
+    });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(
+        wait_until(|| sends_tried("scenario / appointment").iter().any(|l| l == "gemini persona scenario / appointment note send")).await,
+        "ScheduleInvite scenario + appointment note sent"
+    );
+    assert!(
+        wait_until(|| fake.of(0, "clientContent").iter().map(cc_text).any(|t| t.contains("propose_appointment"))).await,
+        "appointment prompt note must be bundled with ScheduleInvite cue: {:?}",
+        fake.of(0, "clientContent").iter().map(cc_text).collect::<Vec<_>>()
+    );
+    let (r, force) = call.hang_up().await;
+    report("l2_schedule_invite", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// L2: persona AI says a wait/lookup phrase (`asks_to_wait`) on an ordinary
+/// call: `on_turn_complete` sends the `no-wait` note.
+#[tokio::test]
+async fn replay_l2_no_wait_note_sent_when_ai_asks_to_wait() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Do you have the receipt number?")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("Please hold on, let me check.")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(
+        wait_until(|| sends_tried("no-wait").iter().any(|l| l == "gemini persona no-wait note send")).await,
+        "no-wait note sent"
+    );
+    let (r, force) = call.hang_up().await;
+    report("l2_no_wait", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// L2: errand AI makes the other side wait without calling `ask_owner`:
+/// `on_turn_complete` sends `ask_not_sent_context`.
+#[tokio::test]
+async fn replay_l2_errand_ask_not_sent_note_after_wait_reply() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
+    let store = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Do they prefer window or booth?")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("Please hold on, let me check.")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "replay-errand-l2"));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(
+        wait_until(|| sends_tried("ask-not-sent").iter().any(|l| l == "gemini errand ask-not-sent note send")).await,
+        "ask-not-sent note sent"
+    );
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("l2_ask_not_sent", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// L2: non-empty `owner_status` missing from opening STT: `on_turn_done` sends
+/// the owner-status retry kick once.
+#[tokio::test]
+async fn replay_l2_owner_status_retry_kick_when_missing() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text("Hello, how can I help?")),
+        Step::Send(turn_complete()),
+    ]])
+    .await;
+    let call = Call::start(Opts {
+        system: Some(with_owner_status(SYS, true, "開會到下午五點")),
+        ..Opts::default()
+    });
+    assert!(
+        wait_until(|| sends_tried("owner-status retry").iter().any(|l| l == "gemini owner-status retry kick send")).await,
+        "owner-status retry kick sent"
+    );
+    let (r, force) = call.hang_up().await;
+    report("l2_owner_status_retry", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// L2: non-persona call where the caller spoke and the AI's reply neither names
+/// a matter nor asks a clarifying question: `on_turn_done` sends the
+/// clarify/recap kick.
+#[tokio::test]
+async fn replay_l2_clarify_or_recap_kick_when_no_matter_recap() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("I am calling from the delivery company.")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("Okay.")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts::default());
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(
+        wait_until(|| sends_tried("clarify/recap").iter().any(|l| l == "gemini clarify/recap kick send")).await,
+        "clarify/recap kick sent"
+    );
+    let (r, force) = call.hang_up().await;
+    report("l2_clarify_recap", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// L2: `goodbye_pending` is updated before `closing_repeat_guard` runs in
+/// `on_turn_done`: an unprompted extra AI turn after our closing line is muted
+/// by `RepeatGuard` instead of playing again.
+#[tokio::test]
+async fn replay_l2_closing_repeat_guard_mutes_extra_ai_turn() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let s = ai_says_bye(vec![
+        Step::Pause(600),
+        Step::Send(model_audio(400)),
+        Step::Send(out_text("Okay, goodbye again!")),
+        Step::Send(turn_complete()),
+    ]);
+    let fake = Fake::start(vec![s]).await;
+    let call = call_until_ai_bye(&fake).await;
+    let after_bye = call.downlink.load(Ordering::Relaxed);
+    assert!(wait_until(|| fake.sent() >= 10).await, "extra unprompted turn delivered");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        call.downlink.load(Ordering::Relaxed),
+        after_bye,
+        "RepeatGuard must mute an unprompted repeat after our closing line"
+    );
+    let (r, force) = call.hang_up().await;
+    report("l2_repeat_guard", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
 }
