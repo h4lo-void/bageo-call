@@ -340,6 +340,11 @@ impl CallLanguage {
         self.opening_heard_at == Some(self.turns)
     }
 
+    /// Keep one-turn switches available even when Live omits a final marker.
+    pub(crate) fn opening_followup_would_switch(&self, said: &str) -> bool {
+        self.expects_opening_followup() && self.clone().caller_turn(said).is_some()
+    }
+
     /// The first line may have been transcribed in the wrong language. On the
     /// next turn, matching whole sentences excuse this reply alone.
     pub(crate) fn reply_matches_opening_followup(&self, caller: &str, reply: &str) -> bool {
@@ -431,6 +436,11 @@ impl CallLanguage {
     /// is no drift: a language the caller's words only seemed to be in is one.
     pub fn ai_turn_after(&mut self, said: &str, late: &str, can_tell: bool) -> Option<Drift> {
         self.ai_turns += 1;
+        self.drift_in_current_ai_turn(said, late, can_tell)
+    }
+
+    /// Recheck the same reply once its caller transcript finishes.
+    pub(crate) fn drift_in_current_ai_turn(&mut self, said: &str, late: &str, can_tell: bool) -> Option<Drift> {
         let call = self.lang()?;
         // One or two words: too short to be read as a language ([Self::clear] never
         // does), but the model can still follow a caller's stray "Sí" or "Oi" into

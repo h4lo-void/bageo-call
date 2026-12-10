@@ -183,6 +183,8 @@ enum Step {
     /// Wait until this connection has received `n` messages of this kind.
     Await(&'static str, usize),
     AwaitSignal(tokio::sync::oneshot::Receiver<()>),
+    /// A pong confirms that the preceding websocket messages were processed.
+    Sync(tokio::sync::oneshot::Sender<()>),
     Pause(u64),
     /// A close frame.
     Close,
@@ -276,6 +278,10 @@ impl Fake {
                             let text = match m {
                                 WsMessage::Text(t) => t.to_string(),
                                 WsMessage::Binary(b) => String::from_utf8_lossy(&b).into_owned(),
+                                WsMessage::Pong(_) => {
+                                    g2.lock().unwrap().push(Got { conn, kind: "pong".into(), v: Value::Null });
+                                    continue;
+                                }
                                 WsMessage::Close(_) => break,
                                 _ => continue,
                             };
@@ -296,6 +302,14 @@ impl Fake {
                             }
                             Step::AwaitSignal(signal) => {
                                 let _ = signal.await;
+                            }
+                            Step::Sync(done) => {
+                                let n = count(&g, conn, "pong");
+                                if tx.send(WsMessage::Ping(Vec::new().into())).await.is_ok()
+                                    && wait_until(|| count(&g, conn, "pong") > n).await
+                                {
+                                    let _ = done.send(());
+                                }
                             }
                             Step::Pause(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
                             Step::Close => {
@@ -3511,6 +3525,8 @@ async fn replay_late_opening_turn(
     second: (&str, &str, &str),
     third: (&str, &str),
     expected_switch: Option<&str>,
+    after_turn_complete: bool,
+    input_finished: bool,
 ) {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
@@ -3521,32 +3537,40 @@ async fn replay_late_opening_turn(
     s.push(Step::Await("realtimeInput.activityEnd", 2));
     s.push(Step::Send(in_text(second.0)));
     s.push(Step::Send(model_audio(200)));
-    s.push(Step::Send(in_text(second.1)));
-    s.push(Step::Send(out_text(second.2)));
-    s.push(Step::Send(turn_complete()));
+    let tail = if input_finished {
+        json!({ "serverContent": { "inputTranscription": { "text": second.1, "finished": true } } })
+    } else {
+        in_text(second.1)
+    };
+    if after_turn_complete {
+        s.push(Step::Send(out_text(second.2)));
+        s.push(Step::Send(turn_complete()));
+        s.push(Step::Send(tail));
+    } else {
+        s.push(Step::Send(tail));
+        s.push(Step::Send(out_text(second.2)));
+        s.push(Step::Send(turn_complete()));
+    }
+    let (second_done, second_read) = tokio::sync::oneshot::channel();
+    s.push(Step::Sync(second_done));
     s.push(Step::Await("realtimeInput.activityEnd", 3));
     s.push(Step::Send(in_text(third.0)));
     s.push(Step::Send(model_audio(200)));
     s.push(Step::Send(out_text(third.1)));
     s.push(Step::Send(turn_complete()));
-    s.push(Step::Pause(400));
+    let (third_done, third_read) = tokio::sync::oneshot::channel();
+    s.push(Step::Sync(third_done));
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(multilingual_call_opts());
     assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
     call.say(caller_turn(600));
     assert!(wait_until(|| fake.sent() >= 6).await, "misheard introduction delivered");
     call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 11).await, "the reply in the caller's language was delivered");
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    tokio::time::timeout(WAIT, second_read).await.expect("second reply timed out").expect("second reply was not processed");
     let early_switch = notes_with(&fake, SWITCH_MARK);
     let early_drift = notes_with(&fake, DRIFT_MARK);
     call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 15).await, "the third reply was delivered");
-    if expected_switch.is_some() && early_switch.is_empty() && early_drift.is_empty() {
-        let _ = wait_until(|| !notes_with(&fake, SWITCH_MARK).is_empty()).await;
-    } else {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    tokio::time::timeout(WAIT, third_read).await.expect("third reply timed out").expect("third reply was not processed");
     let (r, force) = call.hang_up().await;
     report("late_opening_turn", &fake, &r, force);
     assert!(early_switch.is_empty(), "one later foreign sentence cannot switch: {early_switch:?}");
@@ -3572,11 +3596,143 @@ const LATE_JAPANESE: (&str, &str, &str) = (
 );
 
 #[tokio::test]
+async fn replay_language_follow_after_greeting_waits_to_correct_the_wrong_reply() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let mut s = opened();
+    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    let (reply_done, reply_read) = tokio::sync::oneshot::channel();
+    let (send_final, final_ready) = tokio::sync::oneshot::channel();
+    let (final_done, final_read) = tokio::sync::oneshot::channel();
+    s.extend([
+        Step::Await("realtimeInput.activityEnd", 2),
+        Step::Send(in_text(LATE_JAPANESE.0)),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text("네, 오전에는 집에 있을 거예요. 감사합니다.")),
+        Step::Send(turn_complete()),
+        Step::Sync(reply_done),
+        Step::AwaitSignal(final_ready),
+        Step::Send(json!({ "serverContent": { "inputTranscription": { "text": LATE_JAPANESE.1, "finished": true } } })),
+        Step::Sync(final_done),
+    ]);
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(multilingual_call_opts());
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    call.say(caller_turn(600));
+    tokio::time::timeout(WAIT, reply_read).await.expect("reply timed out").expect("reply was not processed");
+    let early_drift = notes_with(&fake, DRIFT_MARK);
+    send_final.send(()).expect("waiting for the transcript");
+    tokio::time::timeout(WAIT, final_read).await.expect("final transcript timed out").expect("final transcript was not processed");
+    let (r, force) = call.hang_up().await;
+    assert!(early_drift.is_empty(), "drift was checked before the caller finished: {early_drift:?}");
+    let drift = notes_with(&fake, DRIFT_MARK);
+    assert!(drift.len() == 1 && drift[0].contains("Chinese"), "the completed transcript confirms a genuine drift: {drift:?}");
+    assert!(notes_with(&fake, SWITCH_MARK).is_empty());
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+#[tokio::test]
+async fn replay_language_follow_after_greeting_keeps_interrupted_fragments_together() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let (cut_done, cut_read) = tokio::sync::oneshot::channel();
+    let (reply_done, reply_read) = tokio::sync::oneshot::channel();
+    let (next_done, next_read) = tokio::sync::oneshot::channel();
+    let mut s = opened();
+    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    s.extend([
+        Step::Await("realtimeInput.activityEnd", 2),
+        Step::Send(in_text("宅配便です。明日の午前中にお届けに伺います。")),
+        Step::Send(model_audio(200)),
+        Step::Send(in_text("その時間にご在宅でしたら、")),
+        Step::Send(json!({ "serverContent": { "interrupted": true } })),
+        Step::Send(turn_complete()),
+        Step::Sync(cut_done),
+        Step::Await("realtimeInput.activityEnd", 3),
+        Step::Send(json!({ "serverContent": { "inputTranscription": { "text": "玄関でお荷物を受け取っていただけますか？", "finished": true } } })),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text(LATE_JAPANESE.2)),
+        Step::Send(turn_complete()),
+        Step::Sync(reply_done),
+    ]);
+    said_then(&mut s, 4, "では、午前中にお届けに伺います。");
+    s.push(Step::Sync(next_done));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(multilingual_call_opts());
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    call.say(caller_turn(600));
+    tokio::time::timeout(WAIT, cut_read).await.expect("cut reply timed out").expect("cut reply was not processed");
+    call.say(caller_turn(600));
+    tokio::time::timeout(WAIT, reply_read).await.expect("resumed reply timed out").expect("resumed reply was not processed");
+    let premature = notes_with(&fake, SWITCH_MARK);
+    call.say(caller_turn(600));
+    tokio::time::timeout(WAIT, next_read).await.expect("next reply timed out").expect("next reply was not processed");
+    let (r, force) = call.hang_up().await;
+    assert!(premature.is_empty(), "fragments across the interruption count as one turn: {premature:?}");
+    let switches = notes_with(&fake, SWITCH_MARK);
+    assert!(switches.len() == 1 && switches[0].contains("Japanese"), "the next complete caller turn switches: {switches:?}");
+    assert!(notes_with(&fake, DRIFT_MARK).is_empty());
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+#[tokio::test]
+async fn replay_language_follow_after_greeting_keeps_followup_through_a_tool_turn() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let (tool_done, tool_read) = tokio::sync::oneshot::channel();
+    let (reply_done, reply_read) = tokio::sync::oneshot::channel();
+    let mut s = opened();
+    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    s.extend([
+        Step::Await("realtimeInput.activityEnd", 2),
+        Step::Send(in_text(LATE_JAPANESE.0)),
+        Step::Send(model_audio(120)),
+        Step::Send(tool_call("opening-tool", "check_availability", json!({ "date": "2030-01-15" }))),
+        Step::Send(json!({ "serverContent": { "inputTranscription": { "text": LATE_JAPANESE.1, "finished": true } } })),
+        Step::Send(turn_complete()),
+        Step::Sync(tool_done),
+        Step::Await("toolResponse", 1),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text(LATE_JAPANESE.2)),
+        Step::Send(turn_complete()),
+        Step::Sync(reply_done),
+    ]);
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { appointments: Some(appt_session()), ..multilingual_call_opts() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    hold_tools();
+    call.say(caller_turn(600));
+    let tool_turn = tokio::time::timeout(WAIT, tool_read).await;
+    release_tools();
+    tool_turn.expect("tool turn timed out").expect("tool turn was not processed");
+    tokio::time::timeout(WAIT, reply_read).await.expect("reply timed out").expect("reply was not processed");
+    let (r, force) = call.hang_up().await;
+    let drift = notes_with(&fake, DRIFT_MARK);
+    assert!(drift.is_empty(), "the audible reply still follows the caller: {drift:?}");
+    assert!(notes_with(&fake, SWITCH_MARK).is_empty());
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+#[tokio::test]
 async fn replay_language_follow_after_greeting_japanese() {
     replay_late_opening_turn(
         LATE_JAPANESE,
         ("では、午前中にお届けに伺います。", "はい、朝から家にいますので、よろしくお願いします。"),
         Some("Japanese"),
+        true,
+        true,
     )
     .await;
 }
@@ -3587,6 +3743,8 @@ async fn replay_language_follow_after_greeting_korean() {
         ("택배", " 기사입니다. 내일 오전에 집에 계세요?", "네, 오전에는 집에 있을 거예요. 감사합니다."),
         ("그럼 내일 오전에 다시 가져다 드리겠습니다.", "좋습니다. 내일 오전에 뵙겠습니다."),
         Some("Korean"),
+        false,
+        true,
     )
     .await;
 }
@@ -3597,6 +3755,8 @@ async fn replay_language_follow_after_greeting_thai() {
         ("", "สวัสดีครับผมเป็นคนส่งของมีพัสดุมาส่งอยู่หน้าบ้านครับ", "ได้ค่ะ ฝากไว้ที่นิติบุคคลได้เลยค่ะ ขอบคุณค่ะ"),
         ("ครับ ผมจะฝากพัสดุไว้ที่นิติบุคคลนะครับ", "ได้ค่ะ เดี๋ยวจะลงไปรับพัสดุนะคะ ขอบคุณค่ะ"),
         Some("Thai"),
+        true,
+        false,
     )
     .await;
 }
@@ -3607,6 +3767,8 @@ async fn replay_language_follow_after_greeting_returns_to_opening() {
         LATE_JAPANESE,
         ("那我明天上午把包裹送到管理室。", "好，謝謝你，我上午會去管理室拿包裹。"),
         None,
+        true,
+        false,
     )
     .await;
 }

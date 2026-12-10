@@ -4950,6 +4950,27 @@ fn extract_transcription_snippets(v: &Value) -> (Vec<String>, Vec<String>) {
     (input, output)
 }
 
+fn input_transcription_finished(v: &Value) -> bool {
+    ["/serverContent/inputTranscription/finished", "/inputTranscription/finished"]
+        .into_iter()
+        .any(|path| v.pointer(path).and_then(Value::as_bool) == Some(true))
+}
+
+#[derive(Default)]
+struct OpeningFollowup {
+    prefix: String,
+    reply_done: bool,
+    next_caller_started: bool,
+    drift_to_recheck: Option<(u64, String)>,
+}
+
+impl OpeningFollowup {
+    fn collect(&mut self, caller_recent: &mut String) {
+        push_tx_window(&mut self.prefix, caller_recent, 400);
+        caller_recent.clear();
+    }
+}
+
 /// A transcription fragment tidied ([`tidy_cjk_spaces`]) that keeps the space
 /// the STT put at its start (" bye") and at its end ("Okay ") as one space, as
 /// long as the letter next to it is not Chinese or Japanese: the break between
@@ -6020,9 +6041,10 @@ pub async fn run_session(
     // The caller's words since the AI last answered them, and whether those asked
     // us to hold on ("等一下，我去拿", "one moment"): a long quiet line is expected.
     let mut caller_recent = String::new();
-    // The caller turn after a clear opening-language transcript can have late words.
-    // Read it once, when the model finishes answering, to pair it with that reply.
-    let mut opening_caller_prefix: Option<String> = None;
+    let mut caller_tx_finished = false;
+    // Input STT can arrive after turnComplete. Keep the first follow-up until
+    // its transcript finishes or the next caller activity begins.
+    let mut opening_followup: Option<OpeningFollowup> = None;
     let mut caller_hold = false;
     // An errand call: wrapped up at 9:30, ended at 10 minutes.
     let (mut wrap_secs, mut wrap_force_secs, mut max_secs) = if errand.is_some() {
@@ -8854,6 +8876,7 @@ pub async fn run_session(
                                         );
                                     }
                                 }
+                                caller_tx_finished |= input_transcription_finished(v_tx);
                                 if v.pointer("/serverContent/interrupted").and_then(|x| x.as_bool())
                                     == Some(true)
                                 {
@@ -9035,17 +9058,21 @@ pub async fn run_session(
                                                 "call_language kept serial={serial} — the caller's turn came within the carrier prompt"
                                             );
                                         }
-                                        // If the previous reply was interrupted, finish reading the
-                                        // caller turn it answered before accepting another one.
-                                        if let Some(prefix) = opening_caller_prefix.take() {
-                                            call_language.caller_turn(&prefix);
+                                        // Count a completed reply's caller turn before the next one.
+                                        // An interrupted or tool-only reply can still get more words
+                                        // from the same caller turn in its next response.
+                                        if let Some(previous) = opening_followup.take_if(|followup| followup.reply_done) {
+                                            call_language.caller_turn(&previous.prefix);
                                         }
                                         let defer_opening_followup = tells_language
                                             && persona
                                             && errand.is_none()
-                                            && call_language.expects_opening_followup();
+                                            && (opening_followup.is_some() || call_language.expects_opening_followup());
                                         if tells_language && !defer_opening_followup {
                                             call_language.caller_turn(&caller_turn);
+                                        }
+                                        if !defer_opening_followup {
+                                            caller_tx_finished = false;
                                         }
                                         info!(
                                             "Gemini Live new model turn after caller serial={serial} (clear recap STT window)"
@@ -9168,7 +9195,10 @@ pub async fn run_session(
                                                 );
                                             }
                                         }
-                                        opening_caller_prefix = defer_opening_followup.then_some(caller_turn);
+                                        if defer_opening_followup {
+                                            let followup = opening_followup.get_or_insert_with(OpeningFollowup::default);
+                                            push_tx_window(&mut followup.prefix, &caller_turn, 400);
+                                        }
                                     }
                                     if first_downlink_at.is_none() {
                                         first_downlink_at = Some(tokio::time::Instant::now());
@@ -9219,18 +9249,36 @@ pub async fn run_session(
                                 let turn_tx_mark = if turn_complete { ai_turn_tx_mark.take() } else { None };
                                 let turn_began_at = if turn_complete { turn_audio_from.take() } else { None };
                                 let mut skip_opening_drift = false;
-                                if turn_complete {
-                                    if let Some(mut caller) = opening_caller_prefix.take() {
-                                        let same_caller_turn = !activity_open
-                                            && turn_began_at.is_some_and(|began| last_caller_voice_at.is_some_and(|voice| voice <= began));
-                                        if same_caller_turn {
-                                            push_tx_window(&mut caller, &caller_recent, 400);
-                                            caller_recent.clear();
+                                let mut deferred_opening_drift = None;
+                                let mut late_opening_drift = None;
+                                let audible_reply_done = turn_complete && !tool_quiet && turn_began_at.is_some();
+                                if let Some(followup) = opening_followup.as_mut().filter(|followup| {
+                                    !followup.next_caller_started && (followup.reply_done || audible_reply_done)
+                                }) {
+                                    followup.collect(&mut caller_recent);
+                                }
+                                if let Some(followup) = opening_followup.take_if(|followup| {
+                                    !followup.next_caller_started
+                                        && (followup.reply_done || audible_reply_done)
+                                        && (caller_tx_finished || call_language.opening_followup_would_switch(&followup.prefix))
+                                }) {
+                                    caller_tx_finished = false;
+                                    call_language.caller_turn(&followup.prefix);
+                                    if followup.reply_done {
+                                        late_opening_drift = followup.drift_to_recheck.filter(|(turn, reply)| {
+                                            *turn == turns_done
+                                                && !call_language.reply_matches_opening_followup(&followup.prefix, reply)
+                                        });
+                                    } else {
+                                        skip_opening_drift = call_language.reply_matches_opening_followup(&followup.prefix, &turn_out_text);
+                                    }
+                                } else if turn_complete {
+                                    if let Some(followup) = opening_followup.as_mut().filter(|f| !f.reply_done) {
+                                        skip_opening_drift = true;
+                                        if audible_reply_done {
+                                            followup.reply_done = true;
+                                            deferred_opening_drift = Some(&mut followup.drift_to_recheck);
                                         }
-                                        call_language.caller_turn(&caller);
-                                        skip_opening_drift = same_caller_turn
-                                            && !tool_quiet
-                                            && call_language.reply_matches_opening_followup(&caller, &turn_out_text);
                                     }
                                 }
                                 let now_in = call_language.spoken();
@@ -9252,6 +9300,24 @@ pub async fn run_session(
                                         );
                                         hangup_delay_ms = t.ms;
                                         hangup_timer = Some(t);
+                                    }
+                                }
+                                // A correction still makes sense only in the pause after the
+                                // reply it refers to. A new utterance seals the old transcript.
+                                if !turn_complete
+                                    && !model_generating
+                                    && !model_turn_pending
+                                    && !activity_open
+                                    && !goodbye_pending
+                                    && ivr_since.is_none()
+                                {
+                                    if now_in != spoken_before_message {
+                                        lang_switch_owed = None;
+                                        send_language_switch(&mut sink, serial, prompt_lang, now_in, cantonese, call_region).await;
+                                    } else if let Some((_, reply)) = late_opening_drift {
+                                        if let Some(drift) = call_language.drift_in_current_ai_turn(&reply, "", true) {
+                                            send_language_drift(&mut sink, serial, prompt_lang, drift, cantonese, call_region).await;
+                                        }
                                     }
                                 }
                                 if turn_complete {
@@ -9469,6 +9535,7 @@ pub async fn run_session(
                                         stall_engage_now_some: stall_engage_now.is_some(),
                                         caller_recent: &caller_recent,
                                         skip_opening_drift,
+                                        deferred_opening_drift,
                                         tool_open_empty: tool_open.is_empty(),
                                         ask_waiting_nonempty: !ask_waiting.is_empty(),
                                         ask_answer_in,
@@ -10219,6 +10286,13 @@ pub async fn run_session(
                                 };
                                 if opened {
                                     activity_open = true;
+                                    if let Some(followup) = opening_followup.as_mut().filter(|f| f.reply_done && !f.next_caller_started) {
+                                        // With no final marker, the old transcript can still count once
+                                        // toward a switch. It can no longer trigger a stale reminder.
+                                        followup.collect(&mut caller_recent);
+                                        followup.next_caller_started = true;
+                                    }
+                                    caller_tx_finished = false;
                                     activity_ms = 0;
                                     turn_raw_max = 0.0;
                                     // Where the caller's words start in the recording.
@@ -10483,6 +10557,7 @@ struct TurnCompleteCtx<'a> {
     stall_engage_now_some: bool,
     caller_recent: &'a str,
     skip_opening_drift: bool,
+    deferred_opening_drift: Option<&'a mut Option<(u64, String)>>,
     tool_open_empty: bool,
     ask_waiting_nonempty: bool,
     ask_answer_in: Option<tokio::time::Instant>,
@@ -10522,6 +10597,65 @@ struct TurnCompleteCtx<'a> {
     errand_ai_opened: &'a mut bool,
     turn_base_bytes: &'a mut u64,
     out_leak_turn: &'a mut bool,
+}
+
+async fn send_language_switch(
+    sink: &mut LiveSink,
+    serial: &str,
+    prompt_lang: crate::locale::Lang,
+    to: crate::lang_lock::Spoken,
+    cantonese: bool,
+    region: Option<crate::country_profile::Region>,
+) -> bool {
+    let to_lang = match to {
+        crate::lang_lock::Spoken::Lang(l) => Some(l),
+        crate::lang_lock::Spoken::Other => None,
+    };
+    let note = crate::prompts::language_switch_note(prompt_lang, to_lang, cantonese, region);
+    match send_text_before_deadline(
+        sink,
+        crate::stall_script::client_note(&note),
+        tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+        "gemini persona language switch note send",
+    )
+    .await
+    {
+        Ok(()) => {
+            info!("language_switch call={} serial={serial}", to_lang.map_or("other", |l| l.code()));
+            true
+        }
+        Err(e) => {
+            warn!("Persona language switch note send failed serial={serial}: {e:#}");
+            false
+        }
+    }
+}
+
+async fn send_language_drift(
+    sink: &mut LiveSink,
+    serial: &str,
+    prompt_lang: crate::locale::Lang,
+    drift: crate::lang_lock::Drift,
+    cantonese: bool,
+    region: Option<crate::country_profile::Region>,
+) {
+    let note = crate::prompts::language_drift_note(prompt_lang, drift.call, cantonese, region);
+    match send_text_before_deadline(
+        sink,
+        crate::stall_script::client_note(&note),
+        tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+        "gemini persona language drift note send",
+    )
+    .await
+    {
+        Ok(()) => info!(
+            "language_drift ai={} call={} turn={} serial={serial}",
+            drift.ai.code(),
+            drift.call.code(),
+            drift.turn
+        ),
+        Err(e) => warn!("Persona language drift note send failed serial={serial}: {e:#}"),
+    }
 }
 
 async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
@@ -10857,54 +10991,20 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
     let mut lang_switch_told = false;
     if let Some(to) = ctx.lang_switch_owed.filter(|_| ctx.persona && ctx.errand.is_none() && lang_can_tell) {
         *ctx.lang_switch_owed = None;
-        let to_lang = match to {
-            crate::lang_lock::Spoken::Lang(l) => Some(l),
-            crate::lang_lock::Spoken::Other => None,
-        };
-        let note = crate::prompts::language_switch_note(ctx.prompt_lang, to_lang, ctx.cantonese, ctx.call_region);
-        match send_text_before_deadline(
-            ctx.sink,
-            crate::stall_script::client_note(&note),
-            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-            "gemini persona language switch note send",
-        )
-        .await
-        {
-            Ok(()) => {
-                lang_switch_told = true;
-                info!(
-                    "language_switch call={} serial={serial}",
-                    to_lang.map_or("other", |l| l.code())
-                );
-            }
-            Err(e) => warn!("Persona language switch note send failed serial={serial}: {e:#}"),
-        }
+        lang_switch_told = send_language_switch(ctx.sink, serial, ctx.prompt_lang, to, ctx.cantonese, ctx.call_region).await;
     }
     // The AI's turn came out in another language than the call's
     // though Bageo did not switch it: a short reminder in this
     // pause, asking for no reply (lang_lock, at most three times a call).
     if ctx.persona && ctx.errand.is_none() && !ctx.turn_out_text.trim().is_empty() {
-        let can_tell = lang_can_tell && !lang_switch_told && !ctx.skip_opening_drift;
+        let can_tell = lang_can_tell && !lang_switch_told;
+        if let Some(deferred) = ctx.deferred_opening_drift.filter(|_| can_tell) {
+            *deferred = Some((ctx.turns_done, ctx.turn_out_text.clone()));
+        }
         // The caller's words that came in after this turn began
         // (their speech-to-text lags) count as what it answers.
-        if let Some(d) = ctx.call_language.ai_turn_after(ctx.turn_out_text, ctx.caller_recent, can_tell) {
-            let note = crate::prompts::language_drift_note(ctx.prompt_lang, d.call, ctx.cantonese, ctx.call_region);
-            match send_text_before_deadline(
-                ctx.sink,
-                crate::stall_script::client_note(&note),
-                tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-                "gemini persona language drift note send",
-            )
-            .await
-            {
-                Ok(()) => info!(
-                    "language_drift ai={} call={} turn={} serial={serial}",
-                    d.ai.code(),
-                    d.call.code(),
-                    d.turn
-                ),
-                Err(e) => warn!("Persona language drift note send failed serial={serial}: {e:#}"),
-            }
+        if let Some(drift) = ctx.call_language.ai_turn_after(ctx.turn_out_text, ctx.caller_recent, can_tell && !ctx.skip_opening_drift) {
+            send_language_drift(ctx.sink, serial, ctx.prompt_lang, drift, ctx.cantonese, ctx.call_region).await;
         }
     }
     // The AI asked the caller to wait or said it would look something up
