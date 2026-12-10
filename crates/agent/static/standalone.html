@@ -6511,16 +6511,19 @@ function voiceMenu(sel, saved, withSame) {
     const v = old(name);
     if (v) return `${v.name} · ${String(v.character || "").split(",").map((w) => tCode("vc_", w)).join(t("list_sep"))}`;
     const mark = VOICE_TAG_KEYS[marks[name]];
-    const kind = gvKind(name);
-    if (!kind) return `\u2068${name}\u2069` + (mark ? ` · ${t(mark)}` : "");
-    return [`\u2068${kind}\u2069`, mark ? t(mark) : gvAccent(name)].filter(Boolean).join(" · ");
+    const words = gvName(name);
+    if (!words) return `\u2068${name}\u2069` + (mark ? ` · ${t(mark)}` : "");
+    return words + (mark ? ` · ${t(mark)}` : "");
   };
+  // Two voices worded alike get a number, so each can be told apart.
+  const worded = new Map();
+  const uniq = (text) => { const n = (worded.get(text) || 0) + 1; worded.set(text, n); return n > 1 ? `${text} (${n})` : text; };
   const known = (name) => !!old(name) || (rv.groups || []).some((g) => (g.voices || []).includes(name)) || (rv.general || []).includes(name);
   const shown = new Set();
   const group = (title, names) => {
     const list = names.filter((n) => n && !shown.has(n));
     list.forEach((n) => shown.add(n));
-    if (list.length) sel.append(h("optgroup", { label: title }, list.map((n) => h("option", { value: n, text: label(n) }))));
+    if (list.length) sel.append(h("optgroup", { label: title }, list.map((n) => h("option", { value: n, text: uniq(label(n)) }))));
   };
   const byGender = (title, names) => {
     group(title ? `${title} · ${t("v_male")}` : t("v_male"), names.filter(isMale));
@@ -6539,7 +6542,7 @@ function voiceMenu(sel, saved, withSame) {
   for (const cur of [saved, sel.dataset.prev]) {
     if (!cur || shown.has(cur) || here.includes(cur)) continue;
     shown.add(cur);
-    sel.append(h("option", { value: cur, text: known(cur) ? label(cur) : `\u2068${cur}\u2069 (${t("v_custom")})` }));
+    sel.append(h("option", { value: cur, text: known(cur) ? uniq(label(cur)) : `\u2068${cur}\u2069 (${t("v_custom")})` }));
   }
   // A dialect's voices in a group of their own ("Cantonese"), the others by male and female.
   const tagName = (tag) => (VOICE_TAG_KEYS[tag] ? t(VOICE_TAG_KEYS[tag]) : tag);
@@ -6551,19 +6554,14 @@ function voiceMenu(sel, saved, withSame) {
 function voiceTagName(tag) {
   try { return new Intl.DisplayNames([loc()], { type: "language" }).of(tag) || ""; } catch (_) { return ""; }
 }
-// A Gemini voice id ("en-us-csagent-8") in words: its kind and number
-// ("Customer service 8"); "" for a name that is not such an id.
-function gvKind(name) {
-  const m = /^[a-z]{2,3}-[a-z0-9]{2,3}-([a-z]+)(?:-(\d+))?$/.exec(String(name || ""));
-  if (!m) return "";
-  const key = "vr_" + m[1];
-  const kind = (I18N[lang] || {})[key] ?? I18N.en[key] ?? m[1].charAt(0).toUpperCase() + m[1].slice(1);
-  return m[2] ? `${kind} ${m[2]}` : kind;
-}
-// The accent a listed voice speaks, in the page's language ("English (United States)").
-function gvAccent(name) {
-  const tag = ((S && S.region_voices && S.region_voices.languages) || {})[name];
-  return tag ? voiceTagName(tag) || tag : "";
+// A Gemini-id voice in words, from what Google's voice list says of it: its
+// tone, its age and its accent ("Confident and clear · 40s · East Coast
+// accent"); "" for a voice the list says nothing of.
+function gvName(name) {
+  const tr = ((S && S.region_voices && S.region_voices.traits) || {})[name];
+  if (!Array.isArray(tr)) return "";
+  const [tone, age, accent] = tr;
+  return [tone ? tCode("vt_", tone) : "", age ? t("v_age", { n: age }) : "", accent ? tCode("va_", accent) : ""].filter(Boolean).join(" · ");
 }
 function buildVoiceMenus() {
   if (!S) return;
@@ -6600,7 +6598,7 @@ function vsVoices() {
     const sub = [t(isMale ? "v_male" : "v_female"), mark || lname, ...words, ...v.places.slice(0, 3)].filter(Boolean).join(" · ");
     let en = "";
     try { en = lng ? (new Intl.DisplayNames(["en"], { type: "language" }).of(lng) || "") : ""; } catch (_) { en = ""; }
-    const kind = old ? "" : gvKind(v.name);
+    const kind = old ? "" : gvName(v.name);
     const keys = [v.name, kind, lname, en, lng, mark, ...words, ...v.places, ...v.tags].filter(Boolean).map(foldText);
     return { name: v.name, title: kind || v.name, sub, keys };
   });

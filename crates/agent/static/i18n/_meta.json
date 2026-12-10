@@ -7480,38 +7480,273 @@
     "who": "the owner",
     "placeholders": []
   },
-  "vr_advisor": {
-    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Advisor 8\"). English: Advisor",
+  "v_age": {
+    "where": "the age of a Gemini voice in the voice list, by decade ({n} is 20, 30, 40...: 'Confident and clear · 40s · East Coast accent'). English: {n}s",
+    "who": "the owner",
+    "placeholders": ["n"]
+  },
+  "vt_confident_clear": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Confident and clear",
     "who": "the owner",
     "placeholders": []
   },
-  "vr_assistant": {
-    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Assistant 8\"). English: Assistant",
+  "vt_warm_engaging": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Warm and engaging",
     "who": "the owner",
     "placeholders": []
   },
-  "vr_concierge": {
-    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Concierge 8\"). English: Concierge",
+  "vt_clear_friendly": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Clear and friendly",
     "who": "the owner",
     "placeholders": []
   },
-  "vr_csagent": {
-    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Customer service 8\"). English: Customer service",
+  "vt_natural_clear": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Natural and clear",
     "who": "the owner",
     "placeholders": []
   },
-  "vr_podcaster": {
-    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Podcaster 8\"). English: Podcaster",
+  "vt_professional": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Professional yet approachable",
     "who": "the owner",
     "placeholders": []
   },
-  "vr_techagent": {
-    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Tech support 8\"). English: Tech support",
+  "vt_dry_humor": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Warm with dry humor",
     "who": "the owner",
     "placeholders": []
   },
-  "vr_tutor": {
-    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Tutor 8\"). English: Tutor",
+  "vt_approachable": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Very approachable",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_crisp_eager": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Crisp and eager",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_direct": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Direct and helpful",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_curious": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Curious, like a peer",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_empathic": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Empathic",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_laid_back": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Laid-back and encouraging",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_cool": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Cool and confident",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_light": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Light and precise",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_full_voiced": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Clear and full-voiced",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_reassuring": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Calm and reassuring",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_witty": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Resonant and witty",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_soothing": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Resonant and soothing",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_warm_clear": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Warm and clear",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_rich": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Rich and resonant",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_smooth": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Smooth and clear",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_relaxed": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Relaxed",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_polite": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Bright and polite",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_comforting": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Comforting",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_welcoming": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Warm and welcoming",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_intimate": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Intimate, like a talk show",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_gentle_warm": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Gently warm",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vt_soft_breathy": {
+    "where": "the tone of a Gemini voice in the voice list, from Google's description of it; describes the voice (feminine where the language says 'the voice'). English: Soft and breathy",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_hinglish": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Hinglish",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_br": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Brazilian accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_pt": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: European Portuguese accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_sydney": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Sydney accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_paris": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Paris accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_castilian": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Castilian accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_seoul": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Seoul accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_tokyo": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Tokyo accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_toronto": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Toronto accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_winchester": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Winchester accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_vancouver": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Vancouver accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_mexico": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Mexican accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_argentina": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Argentine accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_manchester": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Manchester accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_us_south": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Southern US accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_us_east": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: East Coast accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_bristol": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Bristol accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_busan": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Busan accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_fukuoka": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Fukuoka accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_osaka": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Osaka accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_us_midwest": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Midwest accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_us_gulf": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Gulf Coast accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_colombia": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Colombian accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_peru": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Peruvian accent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "va_us_northwest": {
+    "where": "the accent of a Gemini voice in the voice list, from Google's description of it. English: Northwest US accent",
     "who": "the owner",
     "placeholders": []
   },

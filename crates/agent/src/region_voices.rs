@@ -60,6 +60,10 @@ struct File {
     languages: BTreeMap<String, Vec<String>>,
     /// Every voice of the file that is male; the rest are female.
     male: Vec<String>,
+    /// What Google's voice list says of each Gemini-id voice, for its name in
+    /// the menus: its tone, the decade of its age and its accent ("" when it
+    /// is only the language), all as codes the settings page words.
+    traits: BTreeMap<String, (String, u32, String)>,
 }
 
 fn file() -> &'static File {
@@ -168,6 +172,7 @@ pub(crate) fn settings_json() -> Value {
         "dialects": dialects,
         "languages": languages,
         "male": f.male,
+        "traits": f.traits,
     })
 }
 
@@ -257,6 +262,26 @@ mod tests {
         assert_eq!(language_of("Kore"), Some("en-US"));
         assert_eq!(language_of("Puck"), None);
         assert_eq!(settings_json()["languages"]["yue-hk-concierge-1"], "yue-HK");
+    }
+
+    /// Every listed Gemini-id voice has a tone, an age and an accent code the
+    /// settings pages can word; the thirty older voices have their own words.
+    #[test]
+    fn every_gemini_id_voice_has_traits_to_be_named_by() {
+        let f = file();
+        let tones = include_str!("../static/i18n/en.json");
+        for list in every_list() {
+            for v in list.iter().filter(|v| !legacy(v)) {
+                let (tone, age, accent) = f.traits.get(v).unwrap_or_else(|| panic!("{v} has no traits"));
+                assert!(tones.contains(&format!("\"vt_{tone}\":")), "{v}: vt_{tone}");
+                assert!((10..=90).contains(age) && age % 10 == 0, "{v}: {age}");
+                assert!(accent.is_empty() || tones.contains(&format!("\"va_{accent}\":")), "{v}: va_{accent}");
+            }
+        }
+        for v in f.traits.keys() {
+            assert!(is_listed(v) && !legacy(v), "{v} has traits but no list");
+        }
+        assert_eq!(settings_json()["traits"]["en-us-csagent-8"], json!(["confident_clear", 40, "us_east"]));
     }
 
     #[test]
