@@ -340,11 +340,6 @@ impl CallLanguage {
         self.opening_heard_at == Some(self.turns)
     }
 
-    /// Keep one-turn switches available even when Live omits a final marker.
-    pub(crate) fn opening_followup_would_switch(&self, said: &str) -> bool {
-        self.expects_opening_followup() && self.clone().caller_turn(said).is_some()
-    }
-
     /// The first line may have been transcribed in the wrong language. On the
     /// next turn, matching whole sentences excuse this reply alone.
     pub(crate) fn reply_matches_opening_followup(&self, caller: &str, reply: &str) -> bool {
@@ -435,12 +430,33 @@ impl CallLanguage {
     /// whole clear sentence in before the call was settled ([Self::follows_caller])
     /// is no drift: a language the caller's words only seemed to be in is one.
     pub fn ai_turn_after(&mut self, said: &str, late: &str, can_tell: bool) -> Option<Drift> {
-        self.ai_turns += 1;
-        self.drift_in_current_ai_turn(said, late, can_tell)
+        self.note_ai_turn();
+        if !can_tell {
+            return None;
+        }
+        let drift = self.check_drift(said, late)?;
+        self.record_drift_sent();
+        Some(drift)
     }
 
-    /// Recheck the same reply once its caller transcript finishes.
-    pub(crate) fn drift_in_current_ai_turn(&mut self, said: &str, late: &str, can_tell: bool) -> Option<Drift> {
+    /// Advance the AI turn counter without checking drift (for deferred checks).
+    pub(crate) fn note_ai_turn(&mut self) {
+        self.ai_turns += 1;
+    }
+
+    /// Whether another drift reminder may still be sent on this call.
+    pub(crate) fn can_send_drift(&self) -> bool {
+        self.drift_notes < DRIFT_NOTES_MAX
+    }
+
+    /// Consume one drift reminder slot after the reminder actually went out.
+    pub(crate) fn record_drift_sent(&mut self) {
+        self.drift_notes = self.drift_notes.saturating_add(1);
+    }
+
+    /// Check whether `said` is a language drift against the call's current
+    /// language without consuming a reminder slot.
+    pub(crate) fn check_drift(&self, said: &str, late: &str) -> Option<Drift> {
         let call = self.lang()?;
         // One or two words: too short to be read as a language ([Self::clear] never
         // does), but the model can still follow a caller's stray "Sí" or "Oi" into
@@ -478,10 +494,9 @@ impl CallLanguage {
         {
             return None;
         }
-        if !can_tell || self.drift_notes >= DRIFT_NOTES_MAX {
+        if !self.can_send_drift() {
             return None;
         }
-        self.drift_notes += 1;
         Some(Drift { ai, call, turn: self.ai_turns })
     }
 
