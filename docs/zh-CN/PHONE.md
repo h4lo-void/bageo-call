@@ -14,12 +14,12 @@ App 的构建、权限和通信协议写在 [`android/README.md`](../../android/
 
 ## 先选安装文件
 
-目前版本是 2.6.0（模块 v2.6.0，App 2.6.0）。两个安装文件只能装一个；装其中一个，另一个会在下次重启自动移除，App 与设置都会保留。
+目前版本是 2.6.1（模块 v2.6.1，App 2.6.1）。两个安装文件只能装一个；装其中一个，另一个会在下次重启自动移除，App 与设置都会保留。
 
 | 安装文件 | 适合 | 管理器显示的名称 |
 |---|---|---|
-| `bageo-phone-module-2.6.0.zip` | Bageo 跑在电脑、NAS 或 Docker | **Bageo Uplink (for Bageo on a computer)**（电脑连动版） |
-| `bageo-phone-standalone-2.6.0.zip` | 不想用电脑，整个 Bageo 都在手机上 | **Bageo AI Call Agent**（手机独立版） |
+| `bageo-phone-module-2.6.1.zip` | Bageo 跑在电脑、NAS 或 Docker | **Bageo Uplink (for Bageo on a computer)**（电脑连动版） |
+| `bageo-phone-standalone-2.6.1.zip` | 不想用电脑，整个 Bageo 都在手机上 | **Bageo AI Call Agent**（手机独立版） |
 
 ## 手机会做哪些事
 
