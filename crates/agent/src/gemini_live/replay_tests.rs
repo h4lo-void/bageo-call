@@ -3507,25 +3507,27 @@ fn multilingual_call_opts() -> Opts {
     lang_opts(CallLangPlan { opening: Some(Lang::ZhTw), ..en_plan(&[Lang::En, Lang::Es]) })
 }
 
-#[tokio::test]
-async fn replay_language_follow_after_greeting_japanese() {
+async fn replay_late_opening_turn(
+    second: (&str, &str, &str),
+    third: (&str, &str),
+    expected_switch: Option<&str>,
+) {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     crate::locales_store::testing::use_builtin();
     let mut s = opened();
-    // The first turn was Japanese audio, transcribed as Chinese.
+    // The first caller turn was transcribed in the opening language.
     said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
     s.push(Step::Await("realtimeInput.activityEnd", 2));
-    s.push(Step::Send(in_text("お荷物を")));
+    s.push(Step::Send(in_text(second.0)));
     s.push(Step::Send(model_audio(200)));
-    s.push(Step::Send(in_text("お届けに来たのですが、明日の午前中はご在宅ですか？")));
-    s.push(Step::Send(out_text("はい、午前中は家にいます。よろしくお願いします。")));
+    s.push(Step::Send(in_text(second.1)));
+    s.push(Step::Send(out_text(second.2)));
     s.push(Step::Send(turn_complete()));
-    // After the switch, the AI should still be corrected if it drifts on its own.
     s.push(Step::Await("realtimeInput.activityEnd", 3));
-    s.push(Step::Send(in_text("では、午前中にお届けに伺います。")));
+    s.push(Step::Send(in_text(third.0)));
     s.push(Step::Send(model_audio(200)));
-    s.push(Step::Send(out_text("好，那就麻煩你明天上午送過來了。")));
+    s.push(Step::Send(out_text(third.1)));
     s.push(Step::Send(turn_complete()));
     s.push(Step::Pause(400));
     let fake = Fake::start(vec![s]).await;
@@ -3534,21 +3536,79 @@ async fn replay_language_follow_after_greeting_japanese() {
     call.say(caller_turn(600));
     assert!(wait_until(|| fake.sent() >= 6).await, "misheard introduction delivered");
     call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 11).await, "Japanese reply delivered");
-    let switched = wait_until(|| !notes_with(&fake, SWITCH_MARK).is_empty()).await;
-    let switches = notes_with(&fake, SWITCH_MARK);
-    let before_third_turn = notes_with(&fake, DRIFT_MARK);
+    assert!(wait_until(|| fake.sent() >= 11).await, "the reply in the caller's language was delivered");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let early_switch = notes_with(&fake, SWITCH_MARK);
+    let early_drift = notes_with(&fake, DRIFT_MARK);
     call.say(caller_turn(600));
-    let _ = wait_until(|| notes_with(&fake, DRIFT_MARK).iter().any(|n| n.contains("Japanese"))).await;
+    assert!(wait_until(|| fake.sent() >= 15).await, "the third reply was delivered");
+    if expected_switch.is_some() && early_switch.is_empty() && early_drift.is_empty() {
+        let _ = wait_until(|| !notes_with(&fake, SWITCH_MARK).is_empty()).await;
+    } else {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
     let (r, force) = call.hang_up().await;
-    report("language_follow_japanese", &fake, &r, force);
-    assert!(before_third_turn.is_empty(), "following the caller is not drift: {before_third_turn:?}");
-    assert!(switched && switches.len() == 1 && switches[0].contains("Japanese"), "{switches:?}");
-    assert_eq!(notes_with(&fake, SWITCH_MARK), switches);
+    report("late_opening_turn", &fake, &r, force);
+    assert!(early_switch.is_empty(), "one later foreign sentence cannot switch: {early_switch:?}");
+    assert!(early_drift.is_empty(), "following the caller on that turn is not drift: {early_drift:?}");
+    let switches = notes_with(&fake, SWITCH_MARK);
+    match expected_switch {
+        Some(lang) => assert!(
+            switches.len() == 1 && switches[0].contains(lang),
+            "two consecutive sentences should switch to {lang}: {switches:?}"
+        ),
+        None => assert!(switches.is_empty(), "returning to the opening language cannot switch: {switches:?}"),
+    }
     let drift = notes_with(&fake, DRIFT_MARK);
-    assert!(drift.len() == 1 && drift[0].contains("Japanese"), "{drift:?}");
+    assert!(drift.is_empty(), "both replies followed the caller: {drift:?}");
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
+}
+
+const LATE_JAPANESE: (&str, &str, &str) = (
+    "お荷物を",
+    "お届けに来たのですが、明日の午前中はご在宅ですか？",
+    "はい、午前中は家にいます。よろしくお願いします。",
+);
+
+#[tokio::test]
+async fn replay_language_follow_after_greeting_japanese() {
+    replay_late_opening_turn(
+        LATE_JAPANESE,
+        ("では、午前中にお届けに伺います。", "はい、朝から家にいますので、よろしくお願いします。"),
+        Some("Japanese"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn replay_language_follow_after_greeting_korean() {
+    replay_late_opening_turn(
+        ("택배", " 기사입니다. 내일 오전에 집에 계세요?", "네, 오전에는 집에 있을 거예요. 감사합니다."),
+        ("그럼 내일 오전에 다시 가져다 드리겠습니다.", "좋습니다. 내일 오전에 뵙겠습니다."),
+        Some("Korean"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn replay_language_follow_after_greeting_thai() {
+    replay_late_opening_turn(
+        ("", "สวัสดีครับผมเป็นคนส่งของมีพัสดุมาส่งอยู่หน้าบ้านครับ", "ได้ค่ะ ฝากไว้ที่นิติบุคคลได้เลยค่ะ ขอบคุณค่ะ"),
+        ("ครับ ผมจะฝากพัสดุไว้ที่นิติบุคคลนะครับ", "ได้ค่ะ เดี๋ยวจะลงไปรับพัสดุนะคะ ขอบคุณค่ะ"),
+        Some("Thai"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn replay_language_follow_after_greeting_returns_to_opening() {
+    replay_late_opening_turn(
+        LATE_JAPANESE,
+        ("那我明天上午把包裹送到管理室。", "好，謝謝你，我上午會去管理室拿包裹。"),
+        None,
+    )
+    .await;
 }
 
 #[tokio::test]

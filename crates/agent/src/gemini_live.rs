@@ -6020,9 +6020,9 @@ pub async fn run_session(
     // The caller's words since the AI last answered them, and whether those asked
     // us to hold on ("等一下，我去拿", "one moment"): a long quiet line is expected.
     let mut caller_recent = String::new();
-    // The opening can be rechecked with the complete caller transcript, including
-    // speech-to-text that arrives after the model begins its answer.
-    let mut opening_caller_prefix = None;
+    // The caller turn after a clear opening-language transcript can have late words.
+    // Read it once, when the model finishes answering, to pair it with that reply.
+    let mut opening_caller_prefix: Option<String> = None;
     let mut caller_hold = false;
     // An errand call: wrapped up at 9:30, ended at 10 minutes.
     let (mut wrap_secs, mut wrap_force_secs, mut max_secs) = if errand.is_some() {
@@ -9035,7 +9035,16 @@ pub async fn run_session(
                                                 "call_language kept serial={serial} — the caller's turn came within the carrier prompt"
                                             );
                                         }
-                                        if tells_language {
+                                        // If the previous reply was interrupted, finish reading the
+                                        // caller turn it answered before accepting another one.
+                                        if let Some(prefix) = opening_caller_prefix.take() {
+                                            call_language.caller_turn(&prefix);
+                                        }
+                                        let defer_opening_followup = tells_language
+                                            && persona
+                                            && errand.is_none()
+                                            && call_language.expects_opening_followup();
+                                        if tells_language && !defer_opening_followup {
                                             call_language.caller_turn(&caller_turn);
                                         }
                                         info!(
@@ -9159,10 +9168,7 @@ pub async fn run_session(
                                                 );
                                             }
                                         }
-                                        opening_caller_prefix = (tells_language
-                                            && persona
-                                            && errand.is_none()
-                                            && call_language.may_recheck_opening()).then_some(caller_turn);
+                                        opening_caller_prefix = defer_opening_followup.then_some(caller_turn);
                                     }
                                     if first_downlink_at.is_none() {
                                         first_downlink_at = Some(tokio::time::Instant::now());
@@ -9212,19 +9218,19 @@ pub async fn run_session(
                                 );
                                 let turn_tx_mark = if turn_complete { ai_turn_tx_mark.take() } else { None };
                                 let turn_began_at = if turn_complete { turn_audio_from.take() } else { None };
+                                let mut skip_opening_drift = false;
                                 if turn_complete {
-                                    if let Some(mut caller) = opening_caller_prefix.take().filter(|_| {
-                                        !tool_quiet
-                                            && !activity_open
-                                            && turn_began_at.is_some_and(|began| last_caller_voice_at.is_some_and(|voice| voice <= began))
-                                    }) {
-                                        push_tx_window(&mut caller, &caller_recent, 400);
-                                        let before = call_language.spoken();
-                                        call_language.follow_opening_reply(&caller, &turn_out_text);
-                                        if call_language.spoken() != before {
-                                            // These late words already counted for this caller turn.
+                                    if let Some(mut caller) = opening_caller_prefix.take() {
+                                        let same_caller_turn = !activity_open
+                                            && turn_began_at.is_some_and(|began| last_caller_voice_at.is_some_and(|voice| voice <= began));
+                                        if same_caller_turn {
+                                            push_tx_window(&mut caller, &caller_recent, 400);
                                             caller_recent.clear();
                                         }
+                                        call_language.caller_turn(&caller);
+                                        skip_opening_drift = same_caller_turn
+                                            && !tool_quiet
+                                            && call_language.reply_matches_opening_followup(&caller, &turn_out_text);
                                     }
                                 }
                                 let now_in = call_language.spoken();
@@ -9462,6 +9468,7 @@ pub async fn run_session(
                                         stall_detected,
                                         stall_engage_now_some: stall_engage_now.is_some(),
                                         caller_recent: &caller_recent,
+                                        skip_opening_drift,
                                         tool_open_empty: tool_open.is_empty(),
                                         ask_waiting_nonempty: !ask_waiting.is_empty(),
                                         ask_answer_in,
@@ -10475,6 +10482,7 @@ struct TurnCompleteCtx<'a> {
     stall_detected: bool,
     stall_engage_now_some: bool,
     caller_recent: &'a str,
+    skip_opening_drift: bool,
     tool_open_empty: bool,
     ask_waiting_nonempty: bool,
     ask_answer_in: Option<tokio::time::Instant>,
@@ -10876,7 +10884,7 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
     // though Bageo did not switch it: a short reminder in this
     // pause, asking for no reply (lang_lock, at most three times a call).
     if ctx.persona && ctx.errand.is_none() && !ctx.turn_out_text.trim().is_empty() {
-        let can_tell = lang_can_tell && !lang_switch_told;
+        let can_tell = lang_can_tell && !lang_switch_told && !ctx.skip_opening_drift;
         // The caller's words that came in after this turn began
         // (their speech-to-text lags) count as what it answers.
         if let Some(d) = ctx.call_language.ai_turn_after(ctx.turn_out_text, ctx.caller_recent, can_tell) {

@@ -22,9 +22,9 @@
 //! ([crate::prompts::call_language_note]), and when the AI's turn comes out in
 //! another core language it is reminded, at most [DRIFT_NOTES_MAX] times a call,
 //! unless it follows a whole clear sentence while the opening is still a guess.
-//! If only the first caller turn confirmed the opening language, the next
-//! turn can also move the call when both sides speak the same clear language:
-//! the first caller turn's transcript may have been misheard.
+//! If only the first caller turn confirmed the opening language, a reply in
+//! the language of the next clear caller turn needs no drift reminder either.
+//! The next caller turn still follows the usual rules for switching languages.
 //! The caller's speech-to-text often comes in after the AI has begun its reply,
 //! so a turn can hold the end of the last one: a turn in two scripts
 //! (「もしもし、大和運輸です。」 then a Spanish misreading) is read part by part
@@ -92,8 +92,7 @@ pub struct CallLanguage {
     /// request, a line that moved the call): it is no longer the opening's guess.
     settled: bool,
     /// The first caller turn was transcribed as a whole line in the opening's
-    /// language. Only the next caller turn can overturn that one observation
-    /// with a matching reply.
+    /// language. The next caller turn can excuse a matching reply once.
     opening_heard_at: Option<u32>,
     /// A caller turn has passed the short-word and greeting filters. Only the
     /// first such turn may move the call on one sentence outside the base.
@@ -336,27 +335,22 @@ impl CallLanguage {
         (self.now != before).then_some(self.now)
     }
 
-    pub(crate) fn may_recheck_opening(&self) -> bool {
-        self.follow_others
-            && self.opening_heard_at.is_some_and(|turn| self.turns == turn + 1)
-            && self.now == self.base[0]
-            && self.asked.is_none()
+    /// Wait for any late transcript before reading the caller's next turn.
+    pub(crate) fn expects_opening_followup(&self) -> bool {
+        self.opening_heard_at == Some(self.turns)
     }
 
     /// The first line may have been transcribed in the wrong language. On the
-    /// next caller turn, agreement between the caller's complete transcript
-    /// and the actual reply is enough to settle on a different language.
-    pub(crate) fn follow_opening_reply(&mut self, caller: &str, reply: &str) {
-        if !self.may_recheck_opening() {
-            return;
+    /// next turn, matching whole sentences excuse this reply alone.
+    pub(crate) fn reply_matches_opening_followup(&self, caller: &str, reply: &str) -> bool {
+        let Some(opening_turn) = self.opening_heard_at else { return false };
+        if self.turns != opening_turn + 1 || self.now != self.base[0] || self.asked.is_some() {
+            return false;
         }
         // Two unidentified languages are not evidence that they are the same.
-        if let Some(heard @ Spoken::Lang(_)) = self.heard_caller(caller) {
-            if heard != self.now && self.heard_caller(reply) == Some(heard) {
-                self.now = heard;
-                self.pending = None;
-                self.settled = true;
-            }
+        match self.heard_caller(caller) {
+            Some(heard @ Spoken::Lang(_)) if heard != self.now => self.heard_caller(reply) == Some(heard),
+            _ => false,
         }
     }
 
@@ -2279,7 +2273,7 @@ mod follow_first_sentence {
     }
 
     #[test]
-    fn matching_reply_corrects_the_opening_after_one_misheard_line() {
+    fn matching_opening_reply_leaves_the_switch_to_the_next_caller_turn() {
         crate::locales_store::testing::use_builtin();
         let cases = [
             ("お荷物をお届けに来たのですが、明日の午前中はご在宅ですか？", JA_REPLY, Lang::Ja),
@@ -2296,19 +2290,22 @@ mod follow_first_sentence {
             ),
         ];
         for (said, reply, lang) in cases {
-            for (first, at_reply_start) in [("莫西莫西。這裡是快遞公司。", said), ("莫西莫西。这里是快递公司。", "")] {
+            for first in ["莫西莫西。這裡是快遞公司。", "莫西莫西。这里是快递公司。"] {
                 let mut c = tw_sim(true);
                 assert_eq!(c.caller_turn(first), None);
-                assert_eq!(c.caller_turn(at_reply_start), None);
-                c.follow_opening_reply(said, reply);
-                assert_eq!(c.lang(), Some(lang), "{said} / {reply}");
-                assert_eq!(c.ai_turn(reply, true), None, "{said}");
+                assert!(c.expects_opening_followup(), "{first}");
+                assert_eq!(c.caller_turn(said), None);
+                let matches = c.reply_matches_opening_followup(said, reply);
+                assert!(matches, "{said} / {reply}");
+                assert_eq!(c.ai_turn(reply, !matches), None, "{said}");
+                assert_eq!(c.lang(), Some(Lang::ZhTw), "{said}");
+                assert_eq!(c.caller_turn(said), Some(Spoken::Lang(lang)), "{said}");
             }
         }
     }
 
     #[test]
-    fn opening_recheck_requires_a_whole_matching_reply_and_one_opening_line() {
+    fn opening_drift_exception_requires_a_whole_matching_reply_and_one_opening_line() {
         let (_, ja, _) = LINES[1];
         for (said, reply) in [
             ("hi 你好", JA_REPLY),
@@ -2320,21 +2317,21 @@ mod follow_first_sentence {
             let mut c = tw_sim(true);
             c.caller_turn(ZH_LINE);
             c.caller_turn(said);
-            c.follow_opening_reply(said, reply);
+            assert!(!c.reply_matches_opening_followup(said, reply), "{said} / {reply}");
             assert_eq!(c.lang(), Some(Lang::ZhTw), "{said} / {reply}");
         }
         let mut c = tw_sim(true);
         c.caller_turn(ZH_LINE);
         c.caller_turn(ZH_LINE);
         c.caller_turn(ja);
-        c.follow_opening_reply(ja, JA_REPLY);
+        assert!(!c.reply_matches_opening_followup(ja, JA_REPLY));
         assert!(c.ai_turn(JA_REPLY, true).is_some());
         assert_eq!(c.lang(), Some(Lang::ZhTw));
 
         let mut c = tw_sim(false);
         c.caller_turn(ZH_LINE);
         c.caller_turn(ja);
-        c.follow_opening_reply(ja, JA_REPLY);
+        assert!(!c.reply_matches_opening_followup(ja, JA_REPLY));
         assert!(c.ai_turn(JA_REPLY, true).is_some());
         assert_eq!(c.lang(), Some(Lang::ZhTw));
     }
