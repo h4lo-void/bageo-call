@@ -3521,6 +3521,25 @@ fn multilingual_call_opts() -> Opts {
     lang_opts(CallLangPlan { opening: Some(Lang::ZhTw), ..en_plan(&[Lang::En, Lang::Es]) })
 }
 
+fn opened_with_caller_introduction() -> (Vec<Step>, tokio::sync::oneshot::Receiver<()>) {
+    let mut script = opened();
+    // The first caller turn was transcribed in the opening language. Finish
+    // processing its reply before the test starts the next caller turn.
+    said_then(&mut script, 1, "莫西莫西。這裡是快遞公司。");
+    let (done, read) = tokio::sync::oneshot::channel();
+    script.push(Step::Sync(done));
+    (script, read)
+}
+
+async fn wait_for_caller_introduction(call: &Call, read: tokio::sync::oneshot::Receiver<()>) {
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    tokio::time::timeout(WAIT, read)
+        .await
+        .expect("introduction reply timed out")
+        .expect("introduction reply was not processed");
+}
+
 async fn replay_late_opening_turn(
     second: (&str, &str, &str),
     third: (&str, &str),
@@ -3531,9 +3550,7 @@ async fn replay_late_opening_turn(
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     crate::locales_store::testing::use_builtin();
-    let mut s = opened();
-    // The first caller turn was transcribed in the opening language.
-    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    let (mut s, intro_read) = opened_with_caller_introduction();
     s.push(Step::Await("realtimeInput.activityEnd", 2));
     s.push(Step::Send(in_text(second.0)));
     s.push(Step::Send(model_audio(200)));
@@ -3562,9 +3579,7 @@ async fn replay_late_opening_turn(
     s.push(Step::Sync(third_done));
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(multilingual_call_opts());
-    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
-    call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 6).await, "misheard introduction delivered");
+    wait_for_caller_introduction(&call, intro_read).await;
     call.say(caller_turn(600));
     tokio::time::timeout(WAIT, second_read).await.expect("second reply timed out").expect("second reply was not processed");
     let early_switch = notes_with(&fake, SWITCH_MARK);
@@ -3600,8 +3615,7 @@ async fn replay_language_follow_after_greeting_waits_to_correct_the_wrong_reply(
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     crate::locales_store::testing::use_builtin();
-    let mut s = opened();
-    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    let (mut s, intro_read) = opened_with_caller_introduction();
     let (reply_done, reply_read) = tokio::sync::oneshot::channel();
     let (send_final, final_ready) = tokio::sync::oneshot::channel();
     let (final_done, final_read) = tokio::sync::oneshot::channel();
@@ -3618,9 +3632,7 @@ async fn replay_language_follow_after_greeting_waits_to_correct_the_wrong_reply(
     ]);
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(multilingual_call_opts());
-    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
-    call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    wait_for_caller_introduction(&call, intro_read).await;
     call.say(caller_turn(600));
     tokio::time::timeout(WAIT, reply_read).await.expect("reply timed out").expect("reply was not processed");
     let early_drift = notes_with(&fake, DRIFT_MARK);
@@ -3643,8 +3655,7 @@ async fn replay_language_follow_after_greeting_keeps_interrupted_fragments_toget
     let (cut_done, cut_read) = tokio::sync::oneshot::channel();
     let (reply_done, reply_read) = tokio::sync::oneshot::channel();
     let (next_done, next_read) = tokio::sync::oneshot::channel();
-    let mut s = opened();
-    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    let (mut s, intro_read) = opened_with_caller_introduction();
     s.extend([
         Step::Await("realtimeInput.activityEnd", 2),
         Step::Send(in_text("宅配便です。明日の午前中にお届けに伺います。")),
@@ -3664,9 +3675,7 @@ async fn replay_language_follow_after_greeting_keeps_interrupted_fragments_toget
     s.push(Step::Sync(next_done));
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(multilingual_call_opts());
-    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
-    call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    wait_for_caller_introduction(&call, intro_read).await;
     call.say(caller_turn(600));
     tokio::time::timeout(WAIT, cut_read).await.expect("cut reply timed out").expect("cut reply was not processed");
     call.say(caller_turn(600));
@@ -3690,8 +3699,7 @@ async fn replay_language_follow_after_greeting_keeps_followup_through_a_tool_tur
     crate::locales_store::testing::use_builtin();
     let (tool_done, tool_read) = tokio::sync::oneshot::channel();
     let (reply_done, reply_read) = tokio::sync::oneshot::channel();
-    let mut s = opened();
-    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    let (mut s, intro_read) = opened_with_caller_introduction();
     s.extend([
         Step::Await("realtimeInput.activityEnd", 2),
         Step::Send(in_text(LATE_JAPANESE.0)),
@@ -3708,9 +3716,7 @@ async fn replay_language_follow_after_greeting_keeps_followup_through_a_tool_tur
     ]);
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(Opts { appointments: Some(appt_session()), ..multilingual_call_opts() });
-    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
-    call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    wait_for_caller_introduction(&call, intro_read).await;
     hold_tools();
     call.say(caller_turn(600));
     let tool_turn = tokio::time::timeout(WAIT, tool_read).await;
@@ -3801,8 +3807,7 @@ async fn replay_language_follow_after_greeting_settles_wrong_reply_after_timeout
     reset_refused_flags();
     crate::locales_store::testing::use_builtin();
     let (reply_done, reply_read) = tokio::sync::oneshot::channel();
-    let mut s = opened();
-    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    let (mut s, intro_read) = opened_with_caller_introduction();
     s.extend([
         Step::Await("realtimeInput.activityEnd", 2),
         Step::Send(in_text(LATE_JAPANESE.0)),
@@ -3813,9 +3818,7 @@ async fn replay_language_follow_after_greeting_settles_wrong_reply_after_timeout
     ]);
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(multilingual_call_opts());
-    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
-    call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    wait_for_caller_introduction(&call, intro_read).await;
     call.say(caller_turn(600));
     tokio::time::timeout(WAIT, reply_read).await.expect("reply timed out").expect("reply was not processed");
     let early_drift = notes_with(&fake, DRIFT_MARK);
@@ -3839,8 +3842,7 @@ async fn replay_language_follow_after_greeting_settles_wrong_reply_on_next_calle
     crate::locales_store::testing::use_builtin();
     let (reply_done, reply_read) = tokio::sync::oneshot::channel();
     let (next_done, next_read) = tokio::sync::oneshot::channel();
-    let mut s = opened();
-    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    let (mut s, intro_read) = opened_with_caller_introduction();
     s.extend([
         Step::Await("realtimeInput.activityEnd", 2),
         Step::Send(in_text(LATE_JAPANESE.0)),
@@ -3857,9 +3859,7 @@ async fn replay_language_follow_after_greeting_settles_wrong_reply_on_next_calle
     ]);
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(multilingual_call_opts());
-    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
-    call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    wait_for_caller_introduction(&call, intro_read).await;
     call.say(caller_turn(600));
     tokio::time::timeout(WAIT, reply_read).await.expect("reply timed out").expect("reply was not processed");
     assert!(notes_with(&fake, DRIFT_MARK).is_empty(), "drift waits while the transcript is still open");
@@ -3882,8 +3882,7 @@ async fn replay_language_follow_after_greeting_skips_drift_when_ai_speaks_again_
     let (second_ai_done, second_ai_read) = tokio::sync::oneshot::channel();
     let (final_done, final_read) = tokio::sync::oneshot::channel();
     let (third_done, third_read) = tokio::sync::oneshot::channel();
-    let mut s = opened();
-    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    let (mut s, intro_read) = opened_with_caller_introduction();
     s.extend([
         Step::Await("realtimeInput.activityEnd", 2),
         Step::Send(in_text(LATE_JAPANESE.0)),
@@ -3906,9 +3905,7 @@ async fn replay_language_follow_after_greeting_skips_drift_when_ai_speaks_again_
     ]);
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(multilingual_call_opts());
-    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
-    call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    wait_for_caller_introduction(&call, intro_read).await;
     call.say(caller_turn(600));
     tokio::time::timeout(WAIT, second_ai_read).await.expect("second AI turn timed out").expect("second AI turn was not processed");
     let mid_drift = notes_with(&fake, DRIFT_MARK);
@@ -3933,8 +3930,7 @@ async fn replay_language_follow_after_greeting_keeps_drift_when_finish_arrives_m
     reset_refused_flags();
     crate::locales_store::testing::use_builtin();
     let (final_done, final_read) = tokio::sync::oneshot::channel();
-    let mut s = opened();
-    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    let (mut s, intro_read) = opened_with_caller_introduction();
     s.extend([
         Step::Await("realtimeInput.activityEnd", 2),
         Step::Send(in_text(LATE_JAPANESE.0)),
@@ -3950,9 +3946,7 @@ async fn replay_language_follow_after_greeting_keeps_drift_when_finish_arrives_m
     ]);
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(multilingual_call_opts());
-    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
-    call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    wait_for_caller_introduction(&call, intro_read).await;
     call.say(caller_turn(600));
     tokio::time::timeout(WAIT, final_read).await.expect("second AI turn timed out").expect("second AI turn was not processed");
     let (r, force) = call.hang_up().await;
@@ -3973,8 +3967,7 @@ async fn replay_language_follow_after_greeting_ignores_late_finish_from_previous
     crate::locales_store::testing::use_builtin();
     let (reply_done, reply_read) = tokio::sync::oneshot::channel();
     let (final_done, final_read) = tokio::sync::oneshot::channel();
-    let mut s = opened();
-    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    let (mut s, intro_read) = opened_with_caller_introduction();
     s.extend([
         Step::Await("realtimeInput.activityEnd", 2),
         // A very late `finished: true` belonging to turn 1 arrives after turn 2 starts.
@@ -3989,9 +3982,7 @@ async fn replay_language_follow_after_greeting_ignores_late_finish_from_previous
     ]);
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(multilingual_call_opts());
-    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
-    call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    wait_for_caller_introduction(&call, intro_read).await;
     call.say(caller_turn(600));
     tokio::time::timeout(WAIT, reply_read).await.expect("reply timed out").expect("reply was not processed");
     let early_drift = notes_with(&fake, DRIFT_MARK);
@@ -4012,8 +4003,7 @@ async fn replay_language_follow_after_greeting_retries_failed_drift_send() {
     fail_sends(&[("gemini persona language drift note send", 1)]);
     crate::locales_store::testing::use_builtin();
     let (final_done, final_read) = tokio::sync::oneshot::channel();
-    let mut s = opened();
-    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    let (mut s, intro_read) = opened_with_caller_introduction();
     s.extend([
         Step::Await("realtimeInput.activityEnd", 2),
         Step::Send(in_text(LATE_JAPANESE.0)),
@@ -4025,9 +4015,7 @@ async fn replay_language_follow_after_greeting_retries_failed_drift_send() {
     ]);
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(multilingual_call_opts());
-    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
-    call.say(caller_turn(600));
-    assert!(wait_until(|| fake.sent() >= 6).await, "introduction delivered");
+    wait_for_caller_introduction(&call, intro_read).await;
     call.say(caller_turn(600));
     tokio::time::timeout(WAIT, final_read).await.expect("final transcript timed out").expect("final transcript was not processed");
     let retried = wait_until(|| !notes_with(&fake, DRIFT_MARK).is_empty()).await;
