@@ -8123,26 +8123,28 @@ function renderSystem() {
       }
     }
     if (usb.enabled) {
-      box.append(h("h3", { text: t("sys_usb") }));
-      if (!usb.adb_found) box.append(sysItem("warn", t("usb_noadb"), [t("usb_noadb_d")]));
+      // Healthy USB phones already show in the list above; only problems get a row here.
+      const usbRows = [];
+      if (!usb.adb_found) usbRows.push(sysItem("warn", t("usb_noadb"), [t("usb_noadb_d")]));
       if (usb.error) {
         console.log("Bageo USB:", usb.error);
-        if (usb.adb_found) box.append(sysItem("bad", t("usb_error"), [t("err_try_again")]));
+        if (usb.adb_found) usbRows.push(sysItem("bad", t("usb_error"), [t("err_try_again")]));
       }
       const phones = usb.phones || [];
-      if (usb.adb_found && !phones.length) box.append(sysItem("", t("usb_none"), [t("ph_none")]));
+      if (usb.adb_found && !phones.length) usbRows.push(sysItem("", t("usb_none"), [t("ph_none")]));
       for (const p of phones) {
-        let level = "ok", lines = [];
+        let level, lines;
         if (p.state === "unauthorized") { level = "warn"; lines = [t("ph_unauth")]; }
         else if (p.state === "offline") { level = "warn"; lines = [t("ph_offline")]; }
         else if (p.state !== "device") { level = "warn"; lines = [t("ph_state", { state: p.state || "?" })]; }
         else if (p.app_installed === false) { level = "bad"; lines = [t("ph_noapp")]; }
         else if (!p.reverse) { level = "warn"; lines = [t("ph_link_bad")]; }
-        else lines = [t("ph_link_ok")];
+        else continue;
         // The model alone names it; only two of the same model get the end of the id.
         const twin = p.model && phones.some((o) => o !== p && o.model === p.model);
-        box.append(sysItem(level, p.model ? (twin ? `${p.model} (…${String(p.serial).slice(-4)})` : p.model) : p.serial, lines));
+        usbRows.push(sysItem(level, p.model ? (twin ? `${p.model} (…${String(p.serial).slice(-4)})` : p.model) : p.serial, lines));
       }
+      if (usbRows.length) box.append(h("h3", { text: t("sys_usb") }), ...usbRows);
     }
   }
 
