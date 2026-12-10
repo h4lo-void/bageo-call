@@ -14,12 +14,12 @@ App 的建置、權限和通訊協定寫在 [`android/README.md`](../../android/
 
 ## 先選安裝檔
 
-目前版本是 2.5.2（模組 v2.5.2，App 2.5.2）。兩個安裝檔只能裝一個；裝其中一個，另一個會在下次重新開機自動移除，App 與設定都會保留。
+目前版本是 2.6.0（模組 v2.6.0，App 2.6.0）。兩個安裝檔只能裝一個；裝其中一個，另一個會在下次重新開機自動移除，App 與設定都會保留。
 
 | 安裝檔 | 適合 | 管理器顯示的名稱 |
 |---|---|---|
-| `bageo-phone-module-2.5.2.zip` | Bageo 跑在電腦、NAS 或 Docker | **Bageo Uplink (for Bageo on a computer)**（電腦連動版） |
-| `bageo-phone-standalone-2.5.2.zip` | 不想用電腦，整個 Bageo 都在手機上 | **Bageo AI Call Agent**（手機獨立版） |
+| `bageo-phone-module-2.6.0.zip` | Bageo 跑在電腦、NAS 或 Docker | **Bageo Uplink (for Bageo on a computer)**（電腦連動版） |
+| `bageo-phone-standalone-2.6.0.zip` | 不想用電腦，整個 Bageo 都在手機上 | **Bageo AI Call Agent**（手機獨立版） |
 
 ## 手機會做哪些事
 

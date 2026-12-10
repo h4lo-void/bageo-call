@@ -1,17 +1,46 @@
-# Bageo v2.5.3 (not released yet)
+# Bageo v2.6.0
 
-- **The AI now talks on Gemini 4 Live in its fast mode, and Gemini 3.8 Live is no longer offered.** Settings that name a 3.8 model switch to 4 automatically. If the AI cannot start on a call, it tries 4 once more on the same call.
-- **AI 改用 Gemini 4 Live 快速模式，不再提供 Gemini 3.8 Live。** 設定裡是 3.8 的會自動換成 4。通話中 AI 連不上時，同一通電話會用 4 再試一次。
-- **AI 改用 Gemini 4 Live 快速模式，不再提供 Gemini 3.8 Live。** 设置里是 3.8 的会自动换成 4。通话中 AI 连不上时，同一通电话会用 4 再试一次。
-- **Texts are forwarded right away on more phones, and the console shows how each phone does it.** The SMS part of the phone module now finds where each brand and Android 10 to 16 hand over a text, and on Android 10 and 11 checks the phone's blocked numbers itself before the unlock. The System page lists each phone as "Right away (even when locked)", "Only after unlocking" or "Off", with the reason.
-- **更多手機能即時轉發簡訊，控制台也看得到每支手機怎麼轉。** 手機模組的簡訊功能會自己找出各廠牌、Android 10～16 收簡訊的地方；Android 10、11 解鎖前會自己查手機擋掉的號碼。「系統」頁每支手機會顯示「即時（鎖定也可）」「只在解鎖後」或「未啟用」，並寫出原因。
-- **更多手机能即时转发短信，控制台也看得到每部手机怎么转。** 手机模块的短信功能会自己找出各品牌、Android 10～16 收短信的地方；Android 10、11 解锁前会自己查手机拦截的号码。“系统”页每部手机会显示“即时（锁定也可以）”“只在解锁后”或“未启用”，并写出原因。
-- **Seven languages without a native Gemini Live voice are gone, interface included.** Haitian Creole, Konkani, Latin, Luxembourgish, Maithili, Malagasy and Norwegian Nynorsk are no longer used on calls, and their console and phone app translations are removed (the phone app now has 72 languages, the console 63 more to download). Javanese stays: it has native voices. If your language, a SIM language or a second language was one of the seven, it switches to a listed language of the same place on update: French, Hindi, Italian, German or Norwegian Bokmål.
-- **沒有 Gemini Live 原生聲音的 7 種語言下架了，介面也一併拿掉。** 海地克里奧爾語、孔卡尼語、拉丁語、盧森堡語、邁蒂利語、馬達加斯加語、新挪威語不再用於通話，控制台和手機 App 的介面翻譯也一併移除（手機 App 現為 72 種語言，控制台另可下載 63 種）。爪哇語有原生聲音，保留。原本把介面語言、SIM 語言或第二語言設成這 7 種的，更新後會自動改成同地區有列的語言：法文、印地文、義大利文、德文或挪威文。
-- **没有 Gemini Live 原生声音的 7 种语言下架了，界面也一并去掉。** 海地克里奥尔语、孔卡尼语、拉丁语、卢森堡语、迈蒂利语、马达加斯加语、新挪威语不再用于通话，控制台和手机应用的界面翻译也一并移除（手机应用现为 72 种语言，控制台另可下载 63 种）。爪哇语有原生声音，保留。原本把界面语言、SIM 卡语言或第二语言设成这 7 种的，更新后会自动改成同地区有列出的语言：法语、印地语、意大利语、德语或挪威语。
-- **The voice menu lists about ten voices for your language and region.** A voice that speaks Cantonese, Egyptian Arabic, Javanese or Swiss German says so; "Show all voices…" lists the rest, and the voice you use now stays.
-- **聲音選單只列跟你的語言、地區相配的約 10 個聲音。** 會講粵語、埃及阿拉伯語、爪哇語、瑞士德語的聲音會標明；選「顯示全部聲音…」看其他聲音，現在用的聲音會保留。
-- **声音菜单只列跟你的语言、地区相配的约 10 个声音。** 会说粤语、埃及阿拉伯语、爪哇语、瑞士德语的声音会标明；选“显示全部声音…”看其他声音，现在用的声音会保留。
+## Calls and AI errands · 通話與 AI 代打 · 通话与 AI 代打
+
+- **Calls follow the caller's language sooner.** The first clear sentence can switch the reply language, and Bageo calls back in the language the caller spoke. Greetings respect local speech, including when no SIM country is available. Cantonese handling is more consistent for Hong Kong and Macau, and each errand uses the region of the SIM that dials.
+- **通話更快跟上對方的語言。** 對方第一句清楚的話就能切換回覆語言，回電也會用對方原本說的語言。沒有 SIM 地區時，開場也會考慮當地講法。港澳粵語的處理更一致，代打會依實際撥號的 SIM 地區使用當地講法。
+- **通话更快跟上对方的语言。** 对方第一句清楚的话就能切换回复语言，回电也会用对方原本说的语言。没有 SIM 卡地区时，开场也会考虑当地说法。港澳粤语的处理更一致，代打会按实际拨号的 SIM 卡地区使用当地说法。
+- **AI errands can reach you away from the console.** If you aren't watching the errand and have a notification channel set up, Bageo can send a question there. It translates questions and choices for you, translates typed replies into the call language before reading them out, and labels questions left untranslated.
+- **離開控制台也能收到 AI 代打提問。** 你沒在看代打且已設定通知管道時，Bageo 可以把問題送到通知。問題與選項會翻給你看，手打回覆會先翻成通話語言再轉達，保留原文的提問會標示「未翻譯」。
+- **离开控制台也能收到 AI 代打提问。** 你没在看代打且已设置通知渠道时，Bageo 可以把问题发到通知。问题与选项会翻给你看，手动输入的回复会先翻成通话语言再转达，保留原文的提问会标记为“未翻译”。
+- **Errands and appointments are clearer.** Callbacks stay on their own task, and errands speaking as you keep that role. The AI says it is checking with you only after it has sent the question. The record explains SIM-related failures, and a revised appointment time replaces the earlier unconfirmed proposal.
+- **代打與預約更清楚。** 回電會專注在原本的交辦，以本人身分代打時會維持這個身分。AI 送出提問後才會告知對方正在問你。紀錄會說明因 SIM 無法撥出的原因，預約時間改了也只保留最新一筆未確認的提案。
+- **代打与预约更清楚。** 回电会专注于原本交代的事，以本人身份代打时会保持这个身份。AI 发出提问后才会告诉对方正在问你。记录会说明因 SIM 卡无法拨出的原因，预约时间改了也只保留最新一条未确认的提议。
+- **Gemini 4 Live is the default.** Settings for the retired Gemini 3.8 Live move to 4 automatically. If the AI fails to start speaking, Bageo retries once on the same call. Calls handle early farewells and long-session reconnects more reliably.
+- **預設使用 Gemini 4 Live。** 已停用的 Gemini 3.8 Live 設定會自動改成 4。AI 開場沒出聲時，Bageo 會在同一通電話再試一次。開場客套話較不容易被當成道別，長通話重新連線也更穩定。
+- **默认使用 Gemini 4 Live。** 已停用的 Gemini 3.8 Live 设置会自动改成 4。AI 开场没出声时，Bageo 会在同一通电话再试一次。开场客套话更少被当成道别，长通话重新连接也更稳定。
+
+## Voices and languages · 聲音與語言 · 声音与语言
+
+- **Voice previews are generated on demand with your Gemini key.** The voice menu suggests voices for your language and region and lets you search the rest. You can write your own blocked-call announcement and retry generation from its status. The voice pack download screen has been removed.
+- **用自己的 Gemini 金鑰按需製作試聽。** 聲音選單依語言和地區推薦，也能搜尋其他聲音。你可以自訂拒接提示句，並從狀態重試製作。語音包下載畫面已移除。
+- **用自己的 Gemini 密钥按需制作试听。** 声音菜单按语言和地区推荐，也能搜索其他声音。你可以自定义拒接提示语，并从状态重试制作。语音包下载页面已移除。
+- **The console offers 63 additional languages, and the phone app supports 72 in total.** Haitian Creole, Konkani, Latin, Luxembourgish, Maithili, Malagasy and Norwegian Nynorsk were removed because Gemini Live has no native voices for them. Javanese remains. Existing choices in those seven languages switch to a supported language.
+- **控制台提供 63 種擴充語言，手機 App 共支援 72 種。** 海地克里奧爾語、孔卡尼語、拉丁語、盧森堡語、邁蒂利語、馬達加斯加語及新挪威語沒有 Gemini Live 原生聲音，因此移除。爪哇語保留。原本選用這七種語言的設定會切換到受支援的語言。
+- **控制台提供 63 种扩展语言，手机应用共支持 72 种。** 海地克里奥尔语、孔卡尼语、拉丁语、卢森堡语、迈蒂利语、马达加斯加语和新挪威语没有 Gemini Live 原生声音，因此移除。爪哇语保留。原本选用这七种语言的设置会切换到受支持的语言。
+
+## Phones, console and guides · 手機、控制台與指南 · 手机、控制台与指南
+
+- **More Android phones forward texts while locked.** The module detects SMS forwarding support across Android 10–16. The console's System page shows whether each phone forwards immediately, after unlock, or has forwarding off, with the reason.
+- **更多 Android 手機可在鎖定時轉發簡訊。** 模組會偵測 Android 10～16 的簡訊轉發支援。控制台「系統」頁會顯示各手機是即時轉發、解鎖後才轉發，還是未啟用，也會說明原因。
+- **更多 Android 手机可在锁定时转发短信。** 模块会检测 Android 10～16 的短信转发支持。控制台“系统”页会显示各手机是即时转发、解锁后才转发，还是未启用，也会说明原因。
+- **Call records are easier to review.** Scroll through the call on one page and tap a transcript line to play it. The caller's last words are kept when they hang up right after speaking. When summary quota runs out, Bageo can retry the summary and send the original notice once quota returns. To ask the AI to call a saved contact, choose the contact on the Errands page.
+- **通話紀錄更好回看。** 在同一頁捲動通話內容，點逐字稿就能播放那一句。對方說完就掛斷時，最後一句也會保留。摘要額度用完時，恢復後可以補做摘要並送出原本的通知。要請 AI 打給已儲存的聯絡人，請到「代打」頁選擇。
+- **通话记录更好回看。** 在同一页滚动查看通话内容，点逐字稿就能播放那一句。对方说完就挂断时，最后一句也会保留。摘要额度用完时，恢复后可以补做摘要并发出原本的通知。要请 AI 打给已保存的联系人，请到“代打”页选择。
+- **The documentation was rewritten.** The nine language READMEs and the Traditional Chinese, English and Simplified Chinese guides now cover current setup, phone editions, settings and call behavior.
+- **說明文件重新整理。** 九語 README 與繁中、英文、簡中指南已跟上目前的安裝方式、手機版本、設定和通話功能。
+- **说明文档重新整理。** 九语 README 与繁中、英文、简中指南已跟上目前的安装方式、手机版本、设置和通话功能。
+
+## Maintenance · 維護 · 维护
+
+- Expanded call replay and multilingual regression coverage, reorganized shared call and session code, and updated the JSON dependency for security fixes.
+- 新增通話重播與多語回歸測試，整理共用通話與連線程式，並更新 JSON 套件以修補安全問題。
+- 新增通话重放与多语回归测试，整理共用通话与连接代码，并更新 JSON 依赖以修复安全问题。
 
 # Bageo v2.5.2
 
