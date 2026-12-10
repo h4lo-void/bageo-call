@@ -4842,7 +4842,9 @@ function voiceMenu(sel, saved, withSame) {
     const v = old(name);
     if (v) return `${v.name} · ${String(v.character || "").split(",").map((w) => tCode("vc_", w)).join(t("list_sep"))}`;
     const mark = VOICE_TAG_KEYS[marks[name]];
-    return `\u2068${name}\u2069` + (mark ? ` · ${t(mark)}` : "");
+    const kind = gvKind(name);
+    if (!kind) return `\u2068${name}\u2069` + (mark ? ` · ${t(mark)}` : "");
+    return [`\u2068${kind}\u2069`, mark ? t(mark) : gvAccent(name)].filter(Boolean).join(" · ");
   };
   const known = (name) => !!old(name) || (rv.groups || []).some((g) => (g.voices || []).includes(name)) || (rv.general || []).includes(name);
   const shown = new Set();
@@ -4880,6 +4882,19 @@ function voiceMenu(sel, saved, withSame) {
 function voiceTagName(tag) {
   try { return new Intl.DisplayNames([loc()], { type: "language" }).of(tag) || ""; } catch (_) { return ""; }
 }
+// A Gemini voice id ("en-us-csagent-8") in words: its kind and number
+// ("Customer service 8"); "" for a name that is not such an id.
+function gvKind(name) {
+  const m = /^[a-z]{2,3}-[a-z0-9]{2,3}-([a-z]+)(?:-(\d+))?$/.exec(String(name || ""));
+  if (!m) return "";
+  const kind = I18N[lang]["vr_" + m[1]] ?? I18N.en["vr_" + m[1]] ?? m[1].charAt(0).toUpperCase() + m[1].slice(1);
+  return m[2] ? `${kind} ${m[2]}` : kind;
+}
+// The accent a listed voice speaks, in the page's language ("English (United States)").
+function gvAccent(name) {
+  const tag = ((S && S.region_voices && S.region_voices.languages) || {})[name];
+  return tag ? voiceTagName(tag) || tag : "";
+}
 function buildVoiceMenus() {
   if (!S) return;
   fillSelect($("f-gemini_voice_name"), (sel) => voiceMenu(sel, String(S.gemini_voice_name || ""), false));
@@ -4916,8 +4931,9 @@ function vsVoices() {
     const sub = [t(isMale ? "v_male" : "v_female"), mark || lname, ...words, ...v.places.slice(0, 3)].filter(Boolean).join(" · ");
     let en = "";
     try { en = lng ? (new Intl.DisplayNames(["en"], { type: "language" }).of(lng) || "") : ""; } catch (_) { en = ""; }
-    const keys = [v.name, lname, en, lng, mark, ...words, ...v.places, ...v.tags].filter(Boolean).map(foldText);
-    return { name: v.name, sub, keys };
+    const kind = old ? "" : gvKind(v.name);
+    const keys = [v.name, kind, lname, en, lng, mark, ...words, ...v.places, ...v.tags].filter(Boolean).map(foldText);
+    return { name: v.name, title: kind || v.name, sub, keys };
   });
 }
 function vsRender() {
@@ -4929,7 +4945,7 @@ function vsRender() {
   if (!hits.length) { list.append(h("p", { class: "muted", style: "padding:14px;text-align:center", text: t("vs_none") })); return; }
   for (const v of hits.slice(0, 60)) {
     list.append(h("div", { class: "ex-row" },
-      h("div", { class: "grow" }, h("b", { dir: "ltr", text: v.name }), h("small", { dir: "auto", text: v.sub })),
+      h("div", { class: "grow" }, h("b", { dir: "auto", text: v.title }), h("small", { dir: "auto", text: v.sub })),
       h("div", { class: "ex-acts" }, h("button", { type: "button", class: "btn sm primary", text: t("ex_use"), onclick: () => vsUse(v.name) }))));
   }
 }
@@ -7487,7 +7503,7 @@ async function playPreview(params, statusEl, audioEl, what, buttons) {
     if (!res.ok) {
       const d = (await res.json().catch(() => null)) || {};
       if (pvSeq.get(audioEl) !== seq) return;
-      if (d.error === "not_made" || d.error === "no_key") {
+      if (d.code === "not_made" || d.code === "no_key") {
         audioEl.hidden = true;
         pvOfferMake(params, statusEl, audioEl, what, buttons);
         return;
@@ -7504,6 +7520,9 @@ async function playPreview(params, statusEl, audioEl, what, buttons) {
     statusEl.textContent = t("pv_playing", { what });
   } catch (e) {
     if (pvSeq.get(audioEl) !== seq) return;
+    // The player still holds the last sample, of another voice: not this one.
+    audioEl.pause();
+    audioEl.hidden = true;
     statusEl.className = "pv-status err";
     statusEl.textContent = t("pv_failed", { msg: e.message });
     statusEl.title = e.detail && e.detail !== e.message ? e.detail : "";

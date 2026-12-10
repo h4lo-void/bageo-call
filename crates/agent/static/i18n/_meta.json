@@ -7480,6 +7480,41 @@
     "who": "the owner",
     "placeholders": []
   },
+  "vr_advisor": {
+    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Advisor 8\"). English: Advisor",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vr_assistant": {
+    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Assistant 8\"). English: Assistant",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vr_concierge": {
+    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Concierge 8\"). English: Concierge",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vr_csagent": {
+    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Customer service 8\"). English: Customer service",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vr_podcaster": {
+    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Podcaster 8\"). English: Podcaster",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vr_techagent": {
+    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Tech support 8\"). English: Tech support",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "vr_tutor": {
+    "where": "the kind of a Gemini voice in the voice list, shown before its number (\"Tutor 8\"). English: Tutor",
+    "who": "the owner",
+    "placeholders": []
+  },
   "vc_informative": {
     "where": "a voice name in the voice list. English: informative",
     "who": "the owner",
