@@ -14,12 +14,12 @@ How the app is built, its permissions and the protocol are in [`android/README.m
 
 ## Pick the install file first
 
-The current version is 2.6.0 (module v2.6.0, app 2.6.0). Install only one of the two files. Installing one removes the other at the next restart. The app and the settings are kept.
+The current version is 2.6.1 (module v2.6.1, app 2.6.1). Install only one of the two files. Installing one removes the other at the next restart. The app and the settings are kept.
 
 | Install file | For | Name shown in the manager |
 |---|---|---|
-| `bageo-phone-module-2.6.0.zip` | Bageo running on a computer, a NAS or Docker | **Bageo Uplink (for Bageo on a computer)** |
-| `bageo-phone-standalone-2.6.0.zip` | No computer: the whole of Bageo runs on the phone | **Bageo AI Call Agent** (phone-only edition) |
+| `bageo-phone-module-2.6.1.zip` | Bageo running on a computer, a NAS or Docker | **Bageo Uplink (for Bageo on a computer)** |
+| `bageo-phone-standalone-2.6.1.zip` | No computer: the whole of Bageo runs on the phone | **Bageo AI Call Agent** (phone-only edition) |
 
 ## What the phone does
 

@@ -1,3 +1,26 @@
+# Bageo v2.6.1
+
+## Calls · 通話 · 通话
+
+- **Calls switch to the caller's language more reliably.** When the caller's first words were misheard, a reply in their language no longer brings a reminder that pulls the AI back to the opening language. Short Spanish introductions such as "Hola, le habla…" switch on the first sentence.
+- **通話更穩定地換成對方的語言。** 對方第一句被聽錯時，AI 用對方語言回話不再被提醒換回開場語言。「Hola, le habla…」這類簡短的西班牙文自我介紹，第一句就會切換。
+- **通话更稳定地换成对方的语言。** 对方第一句被听错时，AI 用对方语言回话不再被提醒换回开场语言。“Hola, le habla…”这类简短的西班牙语自我介绍，第一句就会切换。
+- **The AI's own line no longer shows up as the caller's words.** When the caller is hard to hear, speech-to-text sometimes repeats the AI's last line. That copy is left out of the transcript, the summary and the history sent to the model.
+- **AI 自己的話不再被記成對方說的。** 對方聽不清楚時，語音轉文字有時會把 AI 上一句照抄回來。這段不再列進逐字稿、摘要和送給模型的對話紀錄。
+- **AI 自己的话不再被记成对方说的。** 对方听不清楚时，语音转文字有时会把 AI 上一句照抄回来。这段不再列进逐字稿、摘要和送给模型的对话记录。
+
+## Console and phones · 控制台與手機 · 控制台与手机
+
+- **Voice previews work for every suggested voice.** Voices without a sample show the button that makes one with your key, instead of "Preview failed". Suggested voices are named by tone, age and accent.
+- **每個推薦聲音都能試聽。** 還沒有試聽檔的聲音會顯示用你的金鑰產生的按鈕，不再顯示「試聽失敗」。推薦聲音改用語氣、年齡和口音來稱呼。
+- **每个推荐声音都能试听。** 还没有试听文件的声音会显示用你的密钥生成的按钮，不再显示“试听失败”。推荐声音改用语气、年龄和口音来称呼。
+- **The System page shows the USB section only when a phone there has a problem.**
+- **系統頁只在 USB 手機有問題時才顯示「USB 連接」。**
+- **系统页只在 USB 手机有问题时才显示“USB 连接”。**
+- **The call-audio problem message is accurate on Pixel phones.** It now says the AI's voice kept cutting out and the phone has no other settings left to try.
+- **Pixel 手機的通話聲音問題提示改正。** 現在寫成 AI 的聲音斷斷續續，而且這支手機沒有別組設定可試了。
+- **Pixel 手机的通话声音问题提示改正。** 现在写成 AI 的声音断断续续，而且这支手机没有别组设置可试了。
+
 # Bageo v2.6.0
 
 ## Calls and AI errands · 通話與 AI 代打 · 通话与 AI 代打

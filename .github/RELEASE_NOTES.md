@@ -1,23 +1,19 @@
-# Bageo v2.6.0
+# Bageo v2.6.1
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
 
 ## English
 
-- Bageo can answer in the language of the caller's first clear sentence and uses their language when calling back. Gemini 4 Live is now the default.
-- AI errands can send questions through your notifications when you're away from the console. Bageo translates typed replies into the call language and labels questions left untranslated.
-- Make voice previews on demand and write your own blocked-call announcement. The voice pack download screen has been removed.
-- The console now offers 63 additional languages. Seven languages without native Gemini Live voices have been removed.
-- More Android phones can forward texts while locked. See each phone's forwarding status in the console.
-- The setup, phone and settings guides have been rewritten, along with the nine language READMEs.
+- Calls switch to the caller's language more reliably, including when their first words were misheard. Short Spanish introductions switch on the first sentence.
+- The AI's own line no longer shows up in the transcript as the caller's words.
+- Voice previews work for every suggested voice, and suggested voices are named by tone, age and accent.
+- The System page shows the USB section only when a phone has a problem, and the call-audio problem message on Pixel phones is accurate.
 
 ## 繁體中文
 
-- Bageo 能跟著對方第一句清楚的話切換語言，回電也會用對方的語言。預設改用 Gemini 4 Live。
-- 沒在看控制台時，AI 代打可以透過已設定的通知管道提問。手打回覆會先翻成通話語言，保留原文的問題會標示「未翻譯」。
-- 可按需製作試聽、自訂拒接提示句。語音包下載畫面已移除。
-- 控制台的擴充語言從 70 種調整為 63 種，移除 7 種沒有 Gemini Live 原生聲音的語言。
-- 更多 Android 手機可在鎖定時轉發簡訊，也能在控制台查看各手機的轉發狀態。
-- 安裝、手機與設定指南已重寫，九語 README 也一併更新。
+- 通話更穩定地換成對方的語言，對方第一句被聽錯時也一樣。簡短的西班牙文自我介紹第一句就會切換。
+- AI 自己的話不再被記成對方說的。
+- 每個推薦聲音都能試聽，推薦聲音改用語氣、年齡和口音來稱呼。
+- 系統頁只在手機有問題時才顯示「USB 連接」；Pixel 的通話聲音問題提示改正。
 
-[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.6.0/CHANGELOG.md)
+[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.6.1/CHANGELOG.md)
