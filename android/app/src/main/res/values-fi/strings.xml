@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: napauta ”Yhdistä IP-osoitteella” ja anna Bageon osoite ja hallintasivun pariliitoskoodi. Puhelimen ja tietokoneen on oltava samassa verkossa.</string>
     <string name="fit_adjusted">Puheluääni säädettiin automaattisesti</string>
     <string name="fit_noted">Merkitty: tämän puhelimen puheluäänessä on ongelma</string>
-    <string name="fit_problem">Puheluäänessä on ongelma, ja kaikki asetukset on kokeiltu. Katso oppaasta kohta ”Ensimmäinen käyttökerta uudessa puhelimessa”.</string>
+    <string name="fit_problem">Tekoälyn ääni katkeili puhelun aikana, eikä tässä puhelimessa ole enää muita asetuksia kokeiltavaksi. Katso oppaasta kohta ”Ensimmäinen käyttökerta uudessa puhelimessa”.</string>
     <string name="fit_retest">Muut puheluäänen asetukset ovat valmiina. Soita tähän puhelimeen uudelleen kokeillaksesi niitä.</string>
     <string name="fit_unsupported">Tämä puhelin ei voi lähettää tekoälyn ääntä puheluihin</string>
     <string name="fit_untested">Puheluäänen toimivuutta ei ole vielä testattu: soita tähän puhelimeen toisesta puhelimesta ja puhu tekoälyn kanssa noin 20 sekuntia. Sen jälkeen Bageo säätää äänen itse.</string>

@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: ketuk “Hubungkan lewat alamat IP” lalu masukkan alamat Bageo dan kode pairing dari konsol web. Ponsel dan PC harus berada di jaringan yang sama.</string>
     <string name="fit_adjusted">Suara panggilan disesuaikan secara otomatis</string>
     <string name="fit_noted">Dicatat: suara panggilan ponsel ini bermasalah</string>
-    <string name="fit_problem">Suara panggilan bermasalah dan semua pengaturan sudah dicoba. Lihat “Penggunaan pertama di ponsel baru” di panduan.</string>
+    <string name="fit_problem">Suara AI terus terputus-putus selama panggilan, dan ponsel ini tidak punya pengaturan lain untuk dicoba. Lihat “Penggunaan pertama di ponsel baru” di panduan.</string>
     <string name="fit_retest">Pengaturan suara panggilan lainnya sudah siap. Telepon ponsel ini lagi untuk mengujinya.</string>
     <string name="fit_unsupported">Ponsel ini tidak dapat mengirim suara AI ke dalam panggilan</string>
     <string name="fit_untested">Suara panggilan belum diuji: telepon ponsel ini dari ponsel lain dan bicaralah dengan AI selama sekitar 20 detik. Setelah itu Bageo akan menyesuaikannya sendiri.</string>

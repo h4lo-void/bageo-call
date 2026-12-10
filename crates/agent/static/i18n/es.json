@@ -1463,7 +1463,7 @@
     "bk_app_note": "Las copias se guardan dentro de Bageo y se borran con la app. Para conservar una, toca «Descargar» y guárdala en el teléfono.",
     "ph_fit_untested": "Audio de llamadas sin probar: llama a este teléfono desde otro y habla con la IA unos 20 segundos. Bageo lo ajustará solo.",
     "ph_fit_adjusted": "El audio de las llamadas se ajustó automáticamente",
-    "ph_fit_problem": "El audio de las llamadas tiene un problema y ya se probaron todos los ajustes. Consulta «First use on a new phone» en la guía (en inglés).",
+    "ph_fit_problem": "La voz de la IA se cortaba durante la llamada y este teléfono no tiene más ajustes que probar. Consulta «First use on a new phone» en la guía (en inglés).",
     "ph_fit_unsupported": "Este teléfono no puede enviar la voz de la IA a las llamadas",
     "ph_fit_ask": "¿Oíste la voz de la IA en la última llamada?",
     "ph_fit_yes": "Sí",

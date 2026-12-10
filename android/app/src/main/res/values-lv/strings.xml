@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: pieskarieties “Savienot ar IP adresi” un ievadiet Bageo adresi un sapārošanas kodu no tīmekļa konsoles. Tālrunim un datoram jābūt vienā tīklā.</string>
     <string name="fit_adjusted">Zvana skaņa tika noregulēta automātiski</string>
     <string name="fit_noted">Atzīmēts: šī tālruņa zvana skaņai ir problēma</string>
-    <string name="fit_problem">Zvana skaņai ir problēma, un visi iestatījumi ir izmēģināti. Skatiet rokasgrāmatā sadaļu „Pirmā lietošana jaunā tālrunī“.</string>
+    <string name="fit_problem">AI balss zvana laikā arvien pārtrūka, un šim tālrunim vairs nav citu iestatījumu, ko izmēģināt. Skatiet rokasgrāmatā sadaļu „Pirmā lietošana jaunā tālrunī“.</string>
     <string name="fit_retest">Citi zvana skaņas iestatījumi ir gatavi. Vēlreiz piezvaniet uz šo tālruni, lai tos pārbaudītu.</string>
     <string name="fit_unsupported">Šis tālrunis nevar sūtīt AI balsi uz zvaniem</string>
     <string name="fit_untested">Zvana skaņa vēl nav pārbaudīta: piezvaniet uz šo tālruni no cita tālruņa un apmēram 20 sekundes runājiet ar AI. Pēc tam Bageo pats to noregulēs.</string>

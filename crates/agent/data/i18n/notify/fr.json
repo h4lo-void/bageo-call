@@ -162,7 +162,7 @@
     "n_fit_failed_title": "Problème de son pendant les appels",
     "n_fit_ok": "Le son des appels fonctionne.",
     "n_fit_adjusted": "Bageo a réglé le son des appels tout seul. Il fonctionne maintenant.",
-    "n_fit_problem": "Le son des appels pose problème et tous les réglages ont été essayés. Voir « First use on a new phone » dans le guide (en anglais).",
+    "n_fit_problem": "La voix de l’IA coupait pendant l’appel, et ce téléphone n’a plus d’autres réglages à essayer. Voir « First use on a new phone » dans le guide (en anglais).",
     "n_fit_unsupported": "Ce téléphone ne peut pas envoyer la voix de l'IA dans les appels."
   },
   "lists": {

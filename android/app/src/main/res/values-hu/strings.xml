@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: koppintson a „Csatlakozás IP-címmel” gombra, és adja meg a Bageo címét és a webes konzol párosítókódját. A telefonnak és a számítógépnek ugyanazon a hálózaton kell lennie.</string>
     <string name="fit_adjusted">A hívások hangját automatikusan beállítottuk</string>
     <string name="fit_noted">Feljegyezve: ennek a telefonnak a hívásainál hangprobléma van</string>
-    <string name="fit_problem">A hívások hangjával gond van, és minden beállítást kipróbáltunk. Lásd az útmutatóban az „Első használat új telefonon” részt.</string>
+    <string name="fit_problem">Az AI hangja hívás közben folyton megszakadt, és ennek a telefonnak nincs több kipróbálható beállítása. Lásd az útmutatóban az „Első használat új telefonon” részt.</string>
     <string name="fit_retest">További híváshang-beállítások állnak készen. Hívja fel újra ezt a telefont a kipróbálásukhoz.</string>
     <string name="fit_unsupported">Ez a telefon nem tudja az AI hangját a hívásokba küldeni</string>
     <string name="fit_untested">A hívások hangját még nem tesztelték: hívja fel ezt a telefont egy másikról, és beszéljen az AI-jal körülbelül 20 másodpercig. Ezután a Bageo magától beállítja.</string>

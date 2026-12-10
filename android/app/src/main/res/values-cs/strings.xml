@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: klepněte na „Připojit přes IP adresu“ a zadejte adresu Bageo a párovací kód z webové konzole. Telefon a počítač musí být ve stejné síti.</string>
     <string name="fit_adjusted">Zvuk hovorů byl nastaven automaticky</string>
     <string name="fit_noted">Zaznamenáno: zvuk hovorů na tomto telefonu má problém</string>
-    <string name="fit_problem">Zvuk hovorů má problém a byla vyzkoušena všechna nastavení. Viz „První použití na novém telefonu“ v příručce.</string>
+    <string name="fit_problem">Hlas AI během hovoru pořád vypadával a tento telefon už nemá jiné nastavení k vyzkoušení. Viz „První použití na novém telefonu“ v příručce.</string>
     <string name="fit_retest">Jsou připravena další nastavení zvuku hovorů. Zavolejte na tento telefon znovu a vyzkoušejte je.</string>
     <string name="fit_unsupported">Tento telefon neumí vysílat hlas AI do hovorů</string>
     <string name="fit_untested">Zvuk hovorů ještě nebyl otestován: zavolejte na tento telefon z jiného telefonu a asi 20 sekund si povídejte s AI. Bageo si zvuk pak nastaví samo.</string>

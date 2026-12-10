@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: dodirnite „Poveži putem IP adrese” i unesite adresu Bageo i kod za uparivanje iz web-konzole. Telefon i računalo moraju biti na istoj mreži.</string>
     <string name="fit_adjusted">Zvuk poziva podešen je automatski</string>
     <string name="fit_noted">Zabilježeno: zvuk poziva na ovom telefonu ima problem</string>
-    <string name="fit_problem">Zvuk poziva ima problem i isprobane su sve postavke. Pogledajte „Prvo korištenje na novom telefonu“ u vodiču.</string>
+    <string name="fit_problem">Glas AI-ja se tijekom poziva stalno prekidao i ovaj telefon nema više postavki za isprobati. Pogledajte „Prvo korištenje na novom telefonu“ u vodiču.</string>
     <string name="fit_retest">Druge postavke zvuka poziva spremne su. Nazovite ovaj telefon ponovno da ih isprobate.</string>
     <string name="fit_unsupported">Ovaj telefon ne može slati glas AI-ja u pozive</string>
     <string name="fit_untested">Zvuk poziva još nije testiran: nazovite ovaj telefon s drugog telefona i razgovarajte s AI-jem oko 20 sekundi. Zatim će ga Bageo sam podesiti.</string>

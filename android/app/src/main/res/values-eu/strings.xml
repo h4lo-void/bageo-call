@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: sakatu «Konektatu IP helbidez» eta sartu Bageoren helbidea eta web kontsolako parekatze-kodea. Telefonoak eta ordenagailuak sare berean egon behar dute.</string>
     <string name="fit_adjusted">Dei-audioa automatikoki doitu da</string>
     <string name="fit_noted">Oharra hartu da: telefono honen dei-audioak arazo bat du</string>
-    <string name="fit_problem">Dei-audioak arazo bat du eta ezarpen guztiak probatu dira. Ikusi gidako «Telefono berri batean lehen aldiz erabiltzea».</string>
+    <string name="fit_problem">AIaren ahotsa etengabe mozten zen dei batean, eta telefono honek ez du probatzeko beste ezarpenik. Ikusi gidako «Telefono berri batean lehen aldiz erabiltzea».</string>
     <string name="fit_retest">Dei-audioaren beste ezarpen batzuk prest daude. Deitu berriro telefono honetara probatzeko.</string>
     <string name="fit_unsupported">Telefono honek ezin du AIaren ahotsa deietara bidali</string>
     <string name="fit_untested">Dei-audioa ez da oraindik probatu: deitu telefono honetara beste telefono batetik eta hitz egin AIarekin 20 segundo inguru. Gero Bageok berak doituko du.</string>

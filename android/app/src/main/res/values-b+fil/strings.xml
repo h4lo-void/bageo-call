@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: i-tap ang “Kumonekta gamit ang IP address” at ilagay ang address ng Bageo at ang code sa pag-pair mula sa web console. Dapat nasa iisang network ang telepono at PC.</string>
     <string name="fit_adjusted">Awtomatikong naayos ang audio ng tawag</string>
     <string name="fit_noted">Naitala: may problema ang audio ng tawag ng teleponong ito</string>
-    <string name="fit_problem">May problema ang audio ng tawag at nasubukan na ang lahat ng setting. Tingnan ang “Unang paggamit sa bagong telepono” sa gabay.</string>
+    <string name="fit_problem">Patuloy na napuputol ang boses ng AI habang may tawag, at wala nang ibang setting na masusubukan ang teleponong ito. Tingnan ang “Unang paggamit sa bagong telepono” sa gabay.</string>
     <string name="fit_retest">Handa na ang iba pang setting ng audio ng tawag. Tawagan muli ang teleponong ito para subukan ang mga iyon.</string>
     <string name="fit_unsupported">Hindi maipapadala ng teleponong ito ang boses ng AI sa mga tawag</string>
     <string name="fit_untested">Hindi pa nasusubukan ang audio ng tawag: tawagan ang teleponong ito mula sa ibang telepono at makipag-usap sa AI nang mga 20 segundo. Pagkatapos, aayusin ito mismo ng Bageo.</string>

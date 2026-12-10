@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: prekni «Lidhu me adresë IP» dhe vendosni adresën e Bageo dhe kodin e çiftimit nga konsola ueb. Telefoni dhe kompjuteri duhet të jenë në të njëjtin rrjet.</string>
     <string name="fit_adjusted">Zëri i thirrjeve u rregullua automatikisht</string>
     <string name="fit_noted">U shënua: zëri i thirrjeve i këtij telefoni ka një problem</string>
-    <string name="fit_problem">Zëri i thirrjeve ka një problem dhe janë provuar të gjitha cilësimet. Shihni «Përdorimi i parë në një telefon të ri» te udhëzuesi.</string>
+    <string name="fit_problem">Zëri i AI ndërpritej vazhdimisht gjatë një thirrjeje dhe ky telefon nuk ka më cilësime të tjera për të provuar. Shihni «Përdorimi i parë në një telefon të ri» te udhëzuesi.</string>
     <string name="fit_retest">Cilësime të tjera të zërit të thirrjeve janë gati. Telefononi përsëri këtë telefon për t\'i provuar.</string>
     <string name="fit_unsupported">Ky telefon nuk mund ta dërgojë zërin e AI në thirrje</string>
     <string name="fit_untested">Zëri i thirrjeve ende nuk është testuar: telefononi këtë telefon nga një telefon tjetër dhe flisni me AI për rreth 20 sekonda. Pastaj Bageo e rregullon vetë.</string>

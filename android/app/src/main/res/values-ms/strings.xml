@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: ketik \"Sambung melalui alamat IP\" dan masukkan alamat Bageo serta kod pasangan daripada konsol web. Telefon dan PC mesti berada pada rangkaian yang sama.</string>
     <string name="fit_adjusted">Bunyi panggilan dilaraskan secara automatik</string>
     <string name="fit_noted">Dicatat: bunyi panggilan telefon ini bermasalah</string>
-    <string name="fit_problem">Bunyi panggilan bermasalah dan semua tetapan telah dicuba. Lihat “Penggunaan pertama pada telefon baharu” dalam panduan.</string>
+    <string name="fit_problem">Suara AI terus terputus-putus semasa panggilan, dan telefon ini tidak mempunyai tetapan lain untuk dicuba. Lihat “Penggunaan pertama pada telefon baharu” dalam panduan.</string>
     <string name="fit_retest">Tetapan bunyi panggilan yang lain sudah sedia. Hubungi telefon ini sekali lagi untuk mengujinya.</string>
     <string name="fit_unsupported">Telefon ini tidak dapat menghantar suara AI ke dalam panggilan</string>
     <string name="fit_untested">Bunyi panggilan belum diuji: hubungi telefon ini dari telefon lain dan bercakap dengan AI selama kira-kira 20 saat. Selepas itu Bageo akan melaraskannya sendiri.</string>

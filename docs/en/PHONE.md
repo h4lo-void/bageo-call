@@ -121,7 +121,7 @@ The console's *System* page and the app show the result:
 | *Call audio was adjusted automatically* | The sound dropped. Bageo changed the setting, and the new one is fine. | Nothing to do. |
 | *Other call audio settings are ready* | You said you did not hear it. Bageo switched to another set. | Make another test call. |
 | *Noted: this phone's call audio has a problem* | You said you did not hear it on a Google Pixel, and it has no other set to try. | Report the phone (see "Report the phone" below). |
-| *Call audio has a problem and all settings were tried* | The sound still drops on every set. | Report the phone (see "Report the phone" below). |
+| *The AI's voice kept cutting out during a call, and this phone has no other settings left to try* | The AI's voice dropped, and there is no other set of settings to switch to (Google Pixel only measures and does not switch; other phones have tried every set). | Make another test call; if it is still the same, report the phone (see "Report the phone" below). |
 | *This phone cannot send the AI's voice into calls* | This phone does not allow it. | Report the phone (see "Report the phone" below). |
 
 After the test call, this phone's card on the *System* page asks *Did you hear the AI's voice on the last call?* Press *Yes* and it does not ask again. Press *No*, and Bageo switches to another set. Make another test call.

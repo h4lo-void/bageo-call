@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: palieskite „Prijungti pagal IP adresą“ ir įveskite Bageo adresą bei susiejimo kodą iš žiniatinklio pulto. Telefonas ir kompiuteris turi būti tame pačiame tinkle.</string>
     <string name="fit_adjusted">Skambučių garsas sureguliuotas automatiškai</string>
     <string name="fit_noted">Pažymėta: šio telefono skambučių garsas turi problemą</string>
-    <string name="fit_problem">Skambučių garsas turi problemą, o visi nustatymai išbandyti. Žr. vadove „Pirmas naudojimas naujame telefone“.</string>
+    <string name="fit_problem">AI balsas skambučio metu vis trūkinėjo, ir šis telefonas nebeturi kitų nustatymų, kuriuos būtų galima išbandyti. Žr. vadove „Pirmas naudojimas naujame telefone“.</string>
     <string name="fit_retest">Kiti skambučių garso nustatymai paruošti. Dar kartą paskambinkite į šį telefoną, kad juos išbandytumėte.</string>
     <string name="fit_unsupported">Šis telefonas negali siųsti AI balso į skambučius</string>
     <string name="fit_untested">Skambučių garsas dar neišbandytas: paskambinkite į šį telefoną iš kito telefono ir maždaug 20 sekundžių pasikalbėkite su AI. Tada Bageo pats jį sureguliuos.</string>

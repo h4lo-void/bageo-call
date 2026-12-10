@@ -162,7 +162,7 @@
     "n_fit_failed_title": "Problem mit dem Anrufton",
     "n_fit_ok": "Der Anrufton funktioniert.",
     "n_fit_adjusted": "Bageo hat den Anrufton selbst angepasst. Er funktioniert jetzt.",
-    "n_fit_problem": "Beim Anrufton gibt es ein Problem, und alle Einstellungen wurden probiert. Siehe „First use on a new phone“ in der Anleitung (auf Englisch).",
+    "n_fit_problem": "Die Stimme der KI ist während eines Anrufs immer wieder ausgefallen, und dieses Telefon hat keine weiteren Einstellungen mehr zum Ausprobieren. Siehe „First use on a new phone“ in der Anleitung (auf Englisch).",
     "n_fit_unsupported": "Dieses Telefon kann die Stimme der KI nicht in Anrufe einspeisen."
   },
   "lists": {

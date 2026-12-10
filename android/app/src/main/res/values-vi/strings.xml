@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: chạm “Kết nối bằng địa chỉ IP” rồi nhập địa chỉ của Bageo và mã ghép nối trên bảng điều khiển web. Điện thoại và máy tính phải dùng chung một mạng.</string>
     <string name="fit_adjusted">Âm thanh cuộc gọi đã được điều chỉnh tự động</string>
     <string name="fit_noted">Đã ghi nhận: âm thanh cuộc gọi của điện thoại này có vấn đề</string>
-    <string name="fit_problem">Âm thanh cuộc gọi có vấn đề và đã thử tất cả cài đặt. Xem “Lần dùng đầu tiên trên điện thoại mới” trong hướng dẫn.</string>
+    <string name="fit_problem">Giọng nói của AI bị đứt đoạn liên tục trong cuộc gọi, và điện thoại này không còn cài đặt nào khác để thử. Xem “Lần dùng đầu tiên trên điện thoại mới” trong hướng dẫn.</string>
     <string name="fit_retest">Các cài đặt âm thanh cuộc gọi khác đã sẵn sàng. Hãy gọi lại đến điện thoại này để thử.</string>
     <string name="fit_unsupported">Điện thoại này không thể gửi giọng nói của AI vào cuộc gọi</string>
     <string name="fit_untested">Âm thanh cuộc gọi chưa được kiểm tra: hãy gọi đến điện thoại này từ một điện thoại khác và trò chuyện với AI khoảng 20 giây. Sau đó Bageo sẽ tự điều chỉnh.</string>

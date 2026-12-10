@@ -7727,7 +7727,7 @@
     "placeholders": []
   },
   "ph_fit_problem": {
-    "where": "line on a connected phone's card in the console, and on the phone app's main screen, when the call audio has a problem although every setting was tried. It points to the guide section First use on a new phone, which exists in English, Traditional and Simplified Chinese. English: Call audio has a problem and all settings were tried. See “First use on a new phone” in the guide.",
+    "where": "line on a connected phone's card in the console, and on the phone app's main screen, when the AI's voice dropped and there is no other set of settings left to try (phones that switch settings have tried every set; Google Pixel only measures and does not switch). It points to the guide section First use on a new phone, which exists in English, Traditional and Simplified Chinese. English: The AI's voice kept cutting out during a call, and this phone has no other settings left to try. See “First use on a new phone” in the guide.",
     "who": "the owner",
     "placeholders": []
   },

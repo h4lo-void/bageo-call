@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: trykk på «Koble til med IP-adresse» og skriv inn adressen til Bageo og paringskoden fra nettkonsollen. Telefonen og PC-en må være på samme nettverk.</string>
     <string name="fit_adjusted">Samtalelyden ble justert automatisk</string>
     <string name="fit_noted">Notert: samtalelyden på denne telefonen har et problem</string>
-    <string name="fit_problem">Samtalelyden har et problem, og alle innstillinger er prøvd. Se «Første gangs bruk på en ny telefon» i veiledningen.</string>
+    <string name="fit_problem">AI-ens stemme falt ut gang på gang under en samtale, og denne telefonen har ingen flere innstillinger å prøve. Se «Første gangs bruk på en ny telefon» i veiledningen.</string>
     <string name="fit_retest">Andre innstillinger for samtalelyd er klare. Ring til denne telefonen igjen for å teste dem.</string>
     <string name="fit_unsupported">Denne telefonen kan ikke sende AI-ens stemme inn i samtaler</string>
     <string name="fit_untested">Samtalelyden er ikke testet ennå: ring til denne telefonen fra en annen telefon og snakk med AI-en i omtrent 20 sekunder. Deretter justerer Bageo den selv.</string>

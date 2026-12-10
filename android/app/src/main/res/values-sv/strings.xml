@@ -38,7 +38,7 @@
     <string name="connection_hint_wifi">Wi-Fi: tryck på ”Anslut via IP-adress” och ange Bageos adress och parkopplingskoden från kontrollpanelen. Telefonen och datorn måste vara på samma nätverk.</string>
     <string name="fit_adjusted">Samtalsljudet justerades automatiskt</string>
     <string name="fit_noted">Noterat: samtalsljudet på den här telefonen har ett problem</string>
-    <string name="fit_problem">Samtalsljudet har ett problem och alla inställningar har provats. Se ”Första användningen på en ny telefon” i guiden.</string>
+    <string name="fit_problem">AI:ns röst klipptes av gång på gång under ett samtal, och den här telefonen har inga fler inställningar att prova. Se ”Första användningen på en ny telefon” i guiden.</string>
     <string name="fit_retest">Andra inställningar för samtalsljudet är klara. Ring upp den här telefonen igen för att testa dem.</string>
     <string name="fit_unsupported">Den här telefonen kan inte skicka AI:ns röst in i samtal</string>
     <string name="fit_untested">Samtalsljudet har inte testats än: ring upp den här telefonen från en annan telefon och prata med AI:n i cirka 20 sekunder. Därefter justerar Bageo det själv.</string>
