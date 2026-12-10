@@ -6020,6 +6020,9 @@ pub async fn run_session(
     // The caller's words since the AI last answered them, and whether those asked
     // us to hold on ("等一下，我去拿", "one moment"): a long quiet line is expected.
     let mut caller_recent = String::new();
+    // The opening can be rechecked with the complete caller transcript, including
+    // speech-to-text that arrives after the model begins its answer.
+    let mut opening_caller_prefix = None;
     let mut caller_hold = false;
     // An errand call: wrapped up at 9:30, ended at 10 minutes.
     let (mut wrap_secs, mut wrap_force_secs, mut max_secs) = if errand.is_some() {
@@ -8892,6 +8895,7 @@ pub async fn run_session(
                                         );
                                     }
                                 }
+                                let spoken_before_message = call_language.spoken();
                                 let new_turn_audio = has_audio && !model_generating;
                                 if has_audio {
                                     if !model_generating {
@@ -9031,31 +9035,8 @@ pub async fn run_session(
                                                 "call_language kept serial={serial} — the caller's turn came within the carrier prompt"
                                             );
                                         }
-                                        if let Some(now_in) = tells_language
-                                            .then(|| call_language.caller_turn(&caller_turn))
-                                            .flatten()
-                                        {
-                                            info!(
-                                                "call_language now={} serial={serial}",
-                                                match now_in {
-                                                    crate::lang_lock::Spoken::Lang(l) => l.code(),
-                                                    crate::lang_lock::Spoken::Other => "other",
-                                                }
-                                            );
-                                            lang_switch_owed = Some(now_in);
-                                            // The closing follows the call's language, and so
-                                            // does the goodbye clock when the SIM's country has none.
-                                            let lang = crate::closing::closing_lang(call_language.lang(), closing_lang_opened);
-                                            closing_sm.follow_lang(lang);
-                                            if persona && errand.is_none() {
-                                                let t = crate::closing::hangup_timer(
-                                                    goodbye_hangup_delay_ms,
-                                                    crate::call_sim_country(serial).as_deref(),
-                                                    lang,
-                                                );
-                                                hangup_delay_ms = t.ms;
-                                                hangup_timer = Some(t);
-                                            }
+                                        if tells_language {
+                                            call_language.caller_turn(&caller_turn);
                                         }
                                         info!(
                                             "Gemini Live new model turn after caller serial={serial} (clear recap STT window)"
@@ -9178,6 +9159,10 @@ pub async fn run_session(
                                                 );
                                             }
                                         }
+                                        opening_caller_prefix = (tells_language
+                                            && persona
+                                            && errand.is_none()
+                                            && call_language.may_recheck_opening()).then_some(caller_turn);
                                     }
                                     if first_downlink_at.is_none() {
                                         first_downlink_at = Some(tokio::time::Instant::now());
@@ -9227,6 +9212,42 @@ pub async fn run_session(
                                 );
                                 let turn_tx_mark = if turn_complete { ai_turn_tx_mark.take() } else { None };
                                 let turn_began_at = if turn_complete { turn_audio_from.take() } else { None };
+                                if turn_complete {
+                                    if let Some(mut caller) = opening_caller_prefix.take().filter(|_| {
+                                        !tool_quiet
+                                            && !activity_open
+                                            && turn_began_at.is_some_and(|began| last_caller_voice_at.is_some_and(|voice| voice <= began))
+                                    }) {
+                                        push_tx_window(&mut caller, &caller_recent, 400);
+                                        let before = call_language.spoken();
+                                        call_language.follow_opening_reply(&caller, &turn_out_text);
+                                        if call_language.spoken() != before {
+                                            // These late words already counted for this caller turn.
+                                            caller_recent.clear();
+                                        }
+                                    }
+                                }
+                                let now_in = call_language.spoken();
+                                if now_in != spoken_before_message {
+                                    info!(
+                                        "call_language now={} serial={serial}",
+                                        call_language.lang().map_or("other", |lang| lang.code())
+                                    );
+                                    lang_switch_owed = Some(now_in);
+                                    // The closing follows the call's language, and so
+                                    // does the goodbye clock when the SIM's country has none.
+                                    let lang = crate::closing::closing_lang(call_language.lang(), closing_lang_opened);
+                                    closing_sm.follow_lang(lang);
+                                    if persona && errand.is_none() {
+                                        let t = crate::closing::hangup_timer(
+                                            goodbye_hangup_delay_ms,
+                                            crate::call_sim_country(serial).as_deref(),
+                                            lang,
+                                        );
+                                        hangup_delay_ms = t.ms;
+                                        hangup_timer = Some(t);
+                                    }
+                                }
                                 if turn_complete {
                                     // Its words, with no audio played and none held to play
                                     // later (a held or dropped turn is handled on its own).

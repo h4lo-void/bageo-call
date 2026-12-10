@@ -3502,6 +3502,77 @@ const ES_1: &str = "Hola, buenas tardes, le llamo de la empresa de mensajería p
 const ES_2: &str = "Si no está en casa, lo dejo en la portería y él lo recoge después.";
 const EN_SENTENCE: &str = "I need to know if you are at home right now.";
 
+fn multilingual_call_opts() -> Opts {
+    use crate::locale::Lang;
+    lang_opts(CallLangPlan { opening: Some(Lang::ZhTw), ..en_plan(&[Lang::En, Lang::Es]) })
+}
+
+#[tokio::test]
+async fn replay_language_follow_after_greeting_japanese() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let mut s = opened();
+    // The first turn was Japanese audio, transcribed as Chinese.
+    said_then(&mut s, 1, "莫西莫西。這裡是快遞公司。");
+    s.push(Step::Await("realtimeInput.activityEnd", 2));
+    s.push(Step::Send(in_text("お荷物を")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(in_text("お届けに来たのですが、明日の午前中はご在宅ですか？")));
+    s.push(Step::Send(out_text("はい、午前中は家にいます。よろしくお願いします。")));
+    s.push(Step::Send(turn_complete()));
+    // After the switch, the AI should still be corrected if it drifts on its own.
+    s.push(Step::Await("realtimeInput.activityEnd", 3));
+    s.push(Step::Send(in_text("では、午前中にお届けに伺います。")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("好，那就麻煩你明天上午送過來了。")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(multilingual_call_opts());
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 6).await, "misheard introduction delivered");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.sent() >= 11).await, "Japanese reply delivered");
+    let switched = wait_until(|| !notes_with(&fake, SWITCH_MARK).is_empty()).await;
+    let switches = notes_with(&fake, SWITCH_MARK);
+    let before_third_turn = notes_with(&fake, DRIFT_MARK);
+    call.say(caller_turn(600));
+    let _ = wait_until(|| notes_with(&fake, DRIFT_MARK).iter().any(|n| n.contains("Japanese"))).await;
+    let (r, force) = call.hang_up().await;
+    report("language_follow_japanese", &fake, &r, force);
+    assert!(before_third_turn.is_empty(), "following the caller is not drift: {before_third_turn:?}");
+    assert!(switched && switches.len() == 1 && switches[0].contains("Japanese"), "{switches:?}");
+    assert_eq!(notes_with(&fake, SWITCH_MARK), switches);
+    let drift = notes_with(&fake, DRIFT_MARK);
+    assert!(drift.len() == 1 && drift[0].contains("Japanese"), "{drift:?}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+#[tokio::test]
+async fn replay_language_follow_after_greeting_spanish() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let mut s = opened();
+    said_then(&mut s, 1, "Hola. Le habla Ana de QRS.");
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(multilingual_call_opts());
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    let switched = wait_until(|| !notes_with(&fake, SWITCH_MARK).is_empty()).await;
+    let (r, force) = call.hang_up().await;
+    let notes = notes_with(&fake, SWITCH_MARK);
+    report("language_follow_spanish", &fake, &r, force);
+    assert!(switched && notes.len() == 1 && notes[0].contains("Spanish"), "the first introduction switches: {notes:?}");
+    assert!(notes_with(&fake, DRIFT_MARK).is_empty());
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
 /// E23: an appointment call-back says nothing while it rings. A ringing tone is
 /// not the callee: Gemini hears silence, the model's audio is held, and no cue
 /// goes out. After a voice and a pause, the cue goes out and the held reply plays.

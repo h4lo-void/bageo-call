@@ -21,9 +21,10 @@
 //! Every mid-call instruction names the call's language
 //! ([crate::prompts::call_language_note]), and when the AI's turn comes out in
 //! another core language it is reminded, at most [DRIFT_NOTES_MAX] times a call,
-//! whatever the caller's last words seemed to be in, unless it follows a whole
-//! clear sentence of the caller's before they have spoken the call's language
-//! (the call opened in a guess). Memory only; a few string scans per turn.
+//! unless it follows a whole clear sentence while the opening is still a guess.
+//! If only the first caller turn confirmed the opening language, the next
+//! turn can also move the call when both sides speak the same clear language:
+//! the first caller turn's transcript may have been misheard.
 //! The caller's speech-to-text often comes in after the AI has begun its reply,
 //! so a turn can hold the end of the last one: a turn in two scripts
 //! (「もしもし、大和運輸です。」 then a Spanish misreading) is read part by part
@@ -90,6 +91,10 @@ pub struct CallLanguage {
     /// The caller has spoken the call's language clearly, or chosen it (a
     /// request, a line that moved the call): it is no longer the opening's guess.
     settled: bool,
+    /// The first caller turn was transcribed as a whole line in the opening's
+    /// language. Only the next caller turn can overturn that one observation
+    /// with a matching reply.
+    opening_heard_at: Option<u32>,
     /// A caller turn has passed the short-word and greeting filters. Only the
     /// first such turn may move the call on one sentence outside the base.
     content_seen: bool,
@@ -121,6 +126,7 @@ impl CallLanguage {
             turns: 0,
             asked: None,
             settled: false,
+            opening_heard_at: None,
             content_seen: false,
             zh,
             ai_turns: 0,
@@ -288,7 +294,7 @@ impl CallLanguage {
             self.forget_pending_unless(said);
             return None;
         }
-        let first_content = !self.content_seen;
+        let opening_guess = !self.content_seen && !self.settled;
         self.content_seen = true;
         // Whole clear sentences outside the base, in this turn: two different
         // languages in one turn are no evidence for either.
@@ -305,7 +311,7 @@ impl CallLanguage {
         // The opening is still a guess, this is the first turn with content, and
         // it is one whole clear sentence: the call moves now. A base language
         // already moved in [Self::caller_part]. Later turns keep the two-turn rule.
-        let switch_now = first_content && !self.settled && !mixed && self.follow_others && whole_sentence(said);
+        let switch_now = opening_guess && !self.settled && !mixed && self.follow_others && whole_sentence(said);
         match outside {
             _ if mixed => self.pending = None,
             Some(heard) if self.pending == Some(heard) && self.pending_turn < self.turns => {
@@ -324,7 +330,34 @@ impl CallLanguage {
             }
             None => {}
         }
+        if opening_guess && self.follow_others && self.now == before && self.heard_caller(said) == Some(before) {
+            self.opening_heard_at = Some(self.turns);
+        }
         (self.now != before).then_some(self.now)
+    }
+
+    pub(crate) fn may_recheck_opening(&self) -> bool {
+        self.follow_others
+            && self.opening_heard_at.is_some_and(|turn| self.turns == turn + 1)
+            && self.now == self.base[0]
+            && self.asked.is_none()
+    }
+
+    /// The first line may have been transcribed in the wrong language. On the
+    /// next caller turn, agreement between the caller's complete transcript
+    /// and the actual reply is enough to settle on a different language.
+    pub(crate) fn follow_opening_reply(&mut self, caller: &str, reply: &str) {
+        if !self.may_recheck_opening() {
+            return;
+        }
+        // Two unidentified languages are not evidence that they are the same.
+        if let Some(heard @ Spoken::Lang(_)) = self.heard_caller(caller) {
+            if heard != self.now && self.heard_caller(reply) == Some(heard) {
+                self.now = heard;
+                self.pending = None;
+                self.settled = true;
+            }
+        }
     }
 
     /// The language `said` is clearly in, when it is one whole sentence in a
@@ -1215,13 +1248,11 @@ mod close_latin_languages {
     }
 
     #[test]
-    fn one_line_outside_the_base_moves_nothing() {
-        // A US SIM opens in English. A short line that is not read clearly still moves nothing.
-        let mut c = CallLanguage::new(Lang::En, Lang::En);
-        assert_eq!(c.caller_turn("Hola. Le habla Carlos de DHL."), None);
-        assert_eq!(c.lang(), Some(Lang::En));
+    fn first_caller_introduction_switches_after_a_greeting() {
         // A whole clear sentence is the first turn with content: it moves the call.
         for (said, to) in [
+            ("Hola. Le habla el repartidor de XYZ.", Lang::Es),
+            ("Hola. Le habla alguien de XYZ.", Lang::Es),
             ("Bonjour, ici la Poste, j'ai un colis pour monsieur.", Lang::Fr),
             ("Guten Tag, hier ist der Paketdienst.", Lang::De),
             ("もしもし、宅配便です。", Lang::Ja),
@@ -1230,6 +1261,10 @@ mod close_latin_languages {
         ] {
             let mut c = CallLanguage::new(Lang::En, Lang::En);
             assert_eq!(c.caller_turn(said), Some(Spoken::Lang(to)), "{said}");
+        }
+        for said in ["Hola. Le habla alguien de XYZ.", "Hola. Le habla Ana de QRS.", "Hola, le habla Ana de QRS"] {
+            let mut c = CallLanguage::new(Lang::ZhTw, Lang::ZhTw).with_base([Lang::En, Lang::Es], false);
+            assert_eq!(c.caller_turn(said), Some(Spoken::Lang(Lang::Es)), "{said}");
         }
     }
 
@@ -1241,14 +1276,14 @@ mod close_latin_languages {
             assert_eq!(c.caller_turn(said), None, "{said}");
             assert_eq!(c.lang(), Some(Lang::ZhTw), "{said}");
         }
-        // A call the caller already spoke clearly: one unclear turn changes nothing.
+        // One clear line outside the base does not switch an established call by itself.
         let mut c = CallLanguage::new(Lang::En, Lang::En);
         assert_eq!(c.caller_turn("Hi, I'm calling about the package for your office today."), None);
-        assert_eq!(c.caller_turn("Hola. Le habla Carlos."), None);
+        assert_eq!(c.caller_turn("Hola. Le habla Ana."), None);
         assert_eq!(c.lang(), Some(Lang::En));
         // A line not quite clear does not move it into a base language either; a clear one does.
-        let mut c = CallLanguage::new(Lang::En, Lang::ZhTw);
-        assert_eq!(c.caller_turn("Hola. Le habla Carlos de DHL."), None);
+        let mut c = CallLanguage::new(Lang::En, Lang::ZhTw).with_base([Lang::Es], false);
+        assert_eq!(c.caller_turn("Hola de QRS."), None);
         assert_eq!(c.caller_turn("你好，我是快遞，你的包裹要放哪裡？"), Some(Spoken::Lang(Lang::ZhTw)));
     }
 
@@ -2241,6 +2276,67 @@ mod follow_first_sentence {
             let mut c = tw_sim(true);
             assert!(c.ai_turn_after(reply, hello, true).is_some(), "late {hello}");
         }
+    }
+
+    #[test]
+    fn matching_reply_corrects_the_opening_after_one_misheard_line() {
+        crate::locales_store::testing::use_builtin();
+        let cases = [
+            ("お荷物をお届けに来たのですが、明日の午前中はご在宅ですか？", JA_REPLY, Lang::Ja),
+            ("택배 기사입니다. 집에 계시면 문 앞에 놓아 드릴까요?", KO_REPLY, Lang::Ko),
+            ("Bonjour, je vous appelle pour un colis.", "Oui, vous pouvez laisser le colis chez le gardien.", Lang::Fr),
+            ("Hallo, hier ist der Paketdienst. Sind Sie zu Hause?", "Ja, ich bin zu Hause, danke für den Anruf.", Lang::De),
+            ("Olá, tenho uma encomenda para você. Está em casa?", PT_REPLY, Lang::Pt),
+            ("สวัสดีครับผมเป็นคนส่งของมีพัสดุมาส่งอยู่หน้าบ้านครับ", "ได้ค่ะ ฝากไว้ที่นิติบุคคลได้เลยค่ะ ขอบคุณค่ะ", ext("th")),
+            ("مرحبا، أنا مندوب 📦 التوصيل، هل أنت في البيت الآن؟", "حسنًا، اترك الطرد عند الباب، شكرًا لك.", ext("ar")),
+            (
+                "Добрый день, я курьер, у меня для вас посылка, вы сегодня дома?",
+                "Да, конечно, оставьте посылку у консьержа, спасибо большое.",
+                ext("ru"),
+            ),
+        ];
+        for (said, reply, lang) in cases {
+            for (first, at_reply_start) in [("莫西莫西。這裡是快遞公司。", said), ("莫西莫西。这里是快递公司。", "")] {
+                let mut c = tw_sim(true);
+                assert_eq!(c.caller_turn(first), None);
+                assert_eq!(c.caller_turn(at_reply_start), None);
+                c.follow_opening_reply(said, reply);
+                assert_eq!(c.lang(), Some(lang), "{said} / {reply}");
+                assert_eq!(c.ai_turn(reply, true), None, "{said}");
+            }
+        }
+    }
+
+    #[test]
+    fn opening_recheck_requires_a_whole_matching_reply_and_one_opening_line() {
+        let (_, ja, _) = LINES[1];
+        for (said, reply) in [
+            ("hi 你好", JA_REPLY),
+            ("Hola 你好", ES_REPLY),
+            (ja, "はい。"),
+            (ja, KO_REPLY),
+            (ja, ZH_LINE),
+        ] {
+            let mut c = tw_sim(true);
+            c.caller_turn(ZH_LINE);
+            c.caller_turn(said);
+            c.follow_opening_reply(said, reply);
+            assert_eq!(c.lang(), Some(Lang::ZhTw), "{said} / {reply}");
+        }
+        let mut c = tw_sim(true);
+        c.caller_turn(ZH_LINE);
+        c.caller_turn(ZH_LINE);
+        c.caller_turn(ja);
+        c.follow_opening_reply(ja, JA_REPLY);
+        assert!(c.ai_turn(JA_REPLY, true).is_some());
+        assert_eq!(c.lang(), Some(Lang::ZhTw));
+
+        let mut c = tw_sim(false);
+        c.caller_turn(ZH_LINE);
+        c.caller_turn(ja);
+        c.follow_opening_reply(ja, JA_REPLY);
+        assert!(c.ai_turn(JA_REPLY, true).is_some());
+        assert_eq!(c.lang(), Some(Lang::ZhTw));
     }
 
     /// Hellos, a word or two, and short lines in two languages: nothing is
