@@ -20,6 +20,35 @@ use tokio::task::JoinHandle;
 /// Where [`ws_url`] connects in tests; `None` = the real endpoint.
 pub(super) static TEST_WS_BASE: StdMutex<Option<String>> = StdMutex::new(None);
 
+/// Fake [`crate::stall_review::Review`] answers injected by replay tests so
+/// model-reviewed paths (such as `Scenario::ScheduleInvite`) run without a key.
+static TEST_REVIEWS: StdMutex<Vec<(crate::stall_review::Purpose, crate::stall_review::Review)>> = StdMutex::new(Vec::new());
+
+/// Pops the first injected review matching `purpose`, if any.
+pub(super) fn take_review(purpose: crate::stall_review::Purpose) -> Option<crate::stall_review::Review> {
+    let mut g = TEST_REVIEWS.lock().ok()?;
+    let pos = g.iter().position(|(p, _)| *p == purpose)?;
+    Some(g.remove(pos).1)
+}
+
+/// Clears injected reviews on drop so a panicking test cannot leak them.
+struct ReviewsGuard;
+
+impl ReviewsGuard {
+    fn set(plan: Vec<(crate::stall_review::Purpose, crate::stall_review::Review)>) -> Self {
+        *TEST_REVIEWS.lock().unwrap() = plan;
+        ReviewsGuard
+    }
+}
+
+impl Drop for ReviewsGuard {
+    fn drop(&mut self) {
+        if let Ok(mut g) = TEST_REVIEWS.lock() {
+            g.clear();
+        }
+    }
+}
+
 /// Reply-latency lines the live loop measured, for a replay that checks pairing.
 /// Cleared by the test that reads it. One replay at a time.
 pub(super) static MEASURED: StdMutex<Vec<(u64, &'static str)>> = StdMutex::new(Vec::new());
@@ -4034,4 +4063,205 @@ async fn replay_e12_carrier_only_prompt_disarms_goodbye() {
     report("e12_carrier_disarm", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
+}
+
+// ------------------------------------------------------------ L2 turn-end branch coverage
+
+/// L2 prerequisite: inject a model review returning `Scenario::ScheduleInvite`
+/// on a persona call with appointments enabled (and no time keywords in the
+/// caller's turn). At `turnComplete`, `scenario_router.take_pending` yields
+/// `ScheduleInvite`, which sets `appt_block_due` and sends both the scenario
+/// cue and the appointment prompt note together.
+#[tokio::test]
+async fn replay_l2_schedule_invite_injects_scenario_and_appointment_note() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let _reviews = ReviewsGuard::set(vec![(
+        crate::stall_review::Purpose::Content,
+        crate::stall_review::Review {
+            verdict: crate::stall_review::Verdict::Normal,
+            typology: None,
+            confidence: crate::stall_review::Confidence::High,
+            no_key: false,
+            scenario: crate::scenario::Scenario::ScheduleInvite,
+            ms: 5,
+        },
+    )]);
+    let caller_line = "Hello there, I am calling to ask about our neighborhood garden club project and share some photos of the flowers we planted along the front walkway this season.";
+    assert!(!crate::appointments::time_talk(caller_line), "caller line must not trigger local time_talk");
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text(caller_line)));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("Sure, I can pass that along.")));
+    // Give the spawned fake review a moment to land on `review_rx` before turnComplete.
+    s.push(Step::Pause(200));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let mut stall = stall_cfg(None, false);
+    stall.review_without_keywords = true;
+    let call = Call::start(Opts {
+        persona: true,
+        appointments: Some(appt_session()),
+        transcript: Some(Arc::new(StdMutex::new(String::new()))),
+        stall: Some(stall),
+        lang_plan: en_plan(&[]),
+        ..Opts::default()
+    });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(
+        wait_until(|| sends_tried("scenario / appointment").iter().any(|l| l == "gemini persona scenario / appointment note send")).await,
+        "ScheduleInvite scenario + appointment note sent"
+    );
+    assert!(
+        wait_until(|| fake.of(0, "clientContent").iter().map(cc_text).any(|t| t.contains("propose_appointment"))).await,
+        "appointment prompt note must be bundled with ScheduleInvite cue: {:?}",
+        fake.of(0, "clientContent").iter().map(cc_text).collect::<Vec<_>>()
+    );
+    let (r, force) = call.hang_up().await;
+    report("l2_schedule_invite", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// L2: persona AI says a wait/lookup phrase (`asks_to_wait`) on an ordinary
+/// call: `on_turn_complete` sends the `no-wait` note.
+#[tokio::test]
+async fn replay_l2_no_wait_note_sent_when_ai_asks_to_wait() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Do you have the receipt number?")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("Please hold on, let me check.")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(
+        wait_until(|| sends_tried("no-wait").iter().any(|l| l == "gemini persona no-wait note send")).await,
+        "no-wait note sent"
+    );
+    let (r, force) = call.hang_up().await;
+    report("l2_no_wait", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// L2: errand AI makes the other side wait without calling `ask_owner`:
+/// `on_turn_complete` sends `ask_not_sent_context`.
+#[tokio::test]
+async fn replay_l2_errand_ask_not_sent_note_after_wait_reply() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let root = std::env::temp_dir().join(format!("bageo-replay-{}", uuid::Uuid::new_v4().simple()));
+    let store = crate::errands::ErrandStore::open(root.join("errands.json"), crate::errands::SimBook::in_memory());
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Do they prefer window or booth?")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("Please hold on, let me check.")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "replay-errand-l2"));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(
+        wait_until(|| sends_tried("ask-not-sent").iter().any(|l| l == "gemini errand ask-not-sent note send")).await,
+        "ask-not-sent note sent"
+    );
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("l2_ask_not_sent", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// L2: non-empty `owner_status` missing from opening STT: `on_turn_done` sends
+/// the owner-status retry kick once.
+#[tokio::test]
+async fn replay_l2_owner_status_retry_kick_when_missing() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text("Hello, how can I help?")),
+        Step::Send(turn_complete()),
+    ]])
+    .await;
+    let call = Call::start(Opts {
+        system: Some(with_owner_status(SYS, true, "開會到下午五點")),
+        ..Opts::default()
+    });
+    assert!(
+        wait_until(|| sends_tried("owner-status retry").iter().any(|l| l == "gemini owner-status retry kick send")).await,
+        "owner-status retry kick sent"
+    );
+    let (r, force) = call.hang_up().await;
+    report("l2_owner_status_retry", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// L2: non-persona call where the caller spoke and the AI's reply neither names
+/// a matter nor asks a clarifying question: `on_turn_done` sends the
+/// clarify/recap kick.
+#[tokio::test]
+async fn replay_l2_clarify_or_recap_kick_when_no_matter_recap() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("I am calling from the delivery company.")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("Okay.")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts::default());
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(
+        wait_until(|| sends_tried("clarify/recap").iter().any(|l| l == "gemini clarify/recap kick send")).await,
+        "clarify/recap kick sent"
+    );
+    let (r, force) = call.hang_up().await;
+    report("l2_clarify_recap", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// L2: `goodbye_pending` is updated before `closing_repeat_guard` runs in
+/// `on_turn_done`: an unprompted extra AI turn after our closing line is muted
+/// by `RepeatGuard` instead of playing again.
+#[tokio::test]
+async fn replay_l2_closing_repeat_guard_mutes_extra_ai_turn() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let s = ai_says_bye(vec![
+        Step::Pause(600),
+        Step::Send(model_audio(400)),
+        Step::Send(out_text("Okay, goodbye again!")),
+        Step::Send(turn_complete()),
+    ]);
+    let fake = Fake::start(vec![s]).await;
+    let call = call_until_ai_bye(&fake).await;
+    let after_bye = call.downlink.load(Ordering::Relaxed);
+    assert!(wait_until(|| fake.sent() >= 10).await, "extra unprompted turn delivered");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        call.downlink.load(Ordering::Relaxed),
+        after_bye,
+        "RepeatGuard must mute an unprompted repeat after our closing line"
+    );
+    let (r, force) = call.hang_up().await;
+    report("l2_repeat_guard", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+    assert!(force);
 }
