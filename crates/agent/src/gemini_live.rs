@@ -3474,16 +3474,26 @@ pub(crate) fn dialogue_runs(transcript: &str) -> Vec<DialogueRun> {
     }
     // Put into the owner's reading form once the line is whole: a Japanese
     // 「失礼」 fragment is only known to be Japanese once its 「します」 has joined it.
-    runs.into_iter()
-        .map(|(l, t, from)| {
-            // The model's own narration after its last line is not something it said.
-            let t = strip_stt_markers(&t);
-            let t = if l == "接聽" { without_narration(&t) } else { t.as_str() };
-            (l, crate::locale::for_owner(t), from)
-        })
-        .filter(|(_, t, _)| !t.is_empty())
-        .map(|(l, t, from)| DialogueRun { caller: l == "對方", line: format!("{l}：{t}"), from })
-        .collect()
+    let mut last_ai = String::new();
+    let mut out = Vec::with_capacity(runs.len());
+    for (l, t, from) in runs {
+        // The model's own narration after its last line is not something it said.
+        let t = strip_stt_markers(&t);
+        let t = if l == "接聽" { without_narration(&t) } else { t.as_str() };
+        let t = crate::locale::for_owner(t);
+        if t.is_empty() {
+            continue;
+        }
+        if l == "接聽" {
+            last_ai = t.clone();
+        } else if crate::stt_echo::is_echo_of(&t, &last_ai) {
+            // The caller's STT gave the AI's last line back: not their words.
+            crate::stt_echo::note_left_out(&t);
+            continue;
+        }
+        out.push(DialogueRun { caller: l == "對方", line: format!("{l}：{t}"), from });
+    }
+    out
 }
 
 /// The merged dialogue with the speaker labels of the agent's language
