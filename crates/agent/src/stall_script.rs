@@ -598,6 +598,11 @@ impl StallEngine {
     /// turn has enough content to be new evidence for a follow-up review.
     pub fn on_caller_turn(&mut self, said: &str) -> bool {
         let said = said.trim();
+        // The STT gave the AI's last line back: the caller said nothing new, nor again.
+        if crate::stt_echo::is_echo_of(said, &self.last_ai) {
+            self.caller_again = false;
+            return false;
+        }
         // Too short to tell from another line: no repeat.
         if content_weight(said) < REPEAT_MIN_WEIGHT {
             self.caller_again = false;
@@ -1342,6 +1347,27 @@ mod tests {
             let mut engine = StallEngine::new("fake_debt_collection", Lang::En);
             assert!(engine.on_caller_turn(line), "{line}");
             assert!(!engine.on_caller_turn(line), "{line}");
+        }
+    }
+
+    /// The STT giving the AI's last line back is no turn of the caller's: not new
+    /// detail, not kept, not "the caller said it again".
+    #[test]
+    fn the_ai_line_the_stt_gives_back_is_not_a_caller_turn() {
+        for (ai, echo) in [
+            ("我老花眼鏡找不到，你念慢一點，我拿筆記下來。", "我老花眼鏡找不到 你念慢一點 我拿筆記下來"),
+            ("I cannot find my glasses, please read it slowly.", "i cannot find my glasses please read it slowly"),
+            ("Мне нужно найти очки, читайте медленнее.", "мне нужно найти очки читайте медленнее"),
+            ("ฉันหาแว่นไม่เจอ ช่วยอ่านช้าๆ หน่อยค่ะ", "ฉันหาแว่นไม่เจอช่วยอ่านช้าๆหน่อยค่ะ"),
+        ] {
+            let mut engine = StallEngine::new("fake_debt_collection", Lang::En);
+            engine.on_ai_turn(ai);
+            assert!(!engine.on_caller_turn(echo), "{ai}");
+            assert!(engine.caller_said.is_empty(), "{ai}");
+            assert!(!engine.caller_again, "{ai}");
+            // Said by the caller after another AI line, it counts.
+            engine.on_ai_turn("Please go on.");
+            assert!(engine.on_caller_turn(echo), "{ai}");
         }
     }
 

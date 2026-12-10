@@ -363,6 +363,44 @@ mod tests {
         }
     }
 
+    /// The caller's STT gave the AI's line back: that line is left out of the
+    /// record, and every line after it keeps its own time.
+    #[test]
+    fn a_left_out_copy_of_the_ai_line_does_not_move_the_times_of_the_lines_after_it() {
+        for (lang, c1, a1, echo, a2, c3) in [
+            ("en", "I'd like to book a table for two.", "Of course, what time would you like to come in?", "Of course what time would you like to come in", "Sorry, I did not catch that.", "Seven in the evening."),
+            ("zh-TW", "我想訂兩個人的位子。", "好的，請問你想幾點過來呢？", "好的 請問你想幾點過來呢", "不好意思，我沒聽清楚。", "晚上七點。"),
+            ("ar", "أريد حجز طاولة لشخصين.", "بالتأكيد، في أي ساعة تريد أن تأتي؟", "بالتأكيد في أي ساعة تريد أن تأتي", "آسف، لم أسمع ذلك.", "السابعة مساءً."),
+            ("th", "ขอจองโต๊ะสำหรับสองท่านครับ", "ได้ค่ะ จะมากี่โมงดีคะ", "ได้ค่ะจะมากี่โมงดีคะ", "ขอโทษค่ะ ไม่ได้ยินค่ะ", "หนึ่งทุ่มครับ"),
+        ] {
+            let s = serial();
+            let clock = Clock::new(16_000);
+            phone_clock(&s, &clock);
+            let w = Some(words());
+            let buf = w.as_ref().unwrap();
+            at(&clock, 1_800);
+            caller_voice(&s, &w, 800);
+            at(&clock, 2_500);
+            add(buf, true, c1);
+            let r1 = ai_reply(&s, &w);
+            add(buf, false, a1);
+            ai_started(r1, 3_900);
+            // The caller is hard to hear from 7.7 s; the STT writes the AI's line.
+            at(&clock, 8_100);
+            caller_voice(&s, &w, 400);
+            at(&clock, 8_600);
+            add(buf, true, echo);
+            let r2 = ai_reply(&s, &w);
+            add(buf, false, a2);
+            ai_started(r2, 9_000);
+            at(&clock, 11_000);
+            caller_voice(&s, &w, 400);
+            at(&clock, 11_200);
+            add(buf, true, c3);
+            assert_eq!(starts(buf), vec![Some(1_000), Some(3_900), Some(9_000), Some(10_600)], "{lang}");
+        }
+    }
+
     /// The caller's words that came in after the AI began answering are put
     /// before that answer in the transcript: the times stay with the words.
     #[test]

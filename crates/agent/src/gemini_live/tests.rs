@@ -3744,6 +3744,92 @@
         assert_eq!(narration_start("Gracias, adiós."), None);
     }
 
+    /// The caller's STT hands back the AI's last line when it cannot hear them:
+    /// that is no line of the caller's, in any script — and the AI's lines on
+    /// both sides of it stay lines of their own.
+    #[test]
+    fn the_caller_stt_copying_the_ai_line_is_left_out_in_every_script() {
+        for (lang, ai, echo, next) in [
+            ("zh-TW", "我家附近有一間藥局，走路大概五分鐘就到了。", "我家附近有一間藥局 走路大概五分鐘就到了", "好，我記下來了。"),
+            ("zh-CN", "我家附近有一家药店，走路大概五分钟就到了。", "我家附近有一家药店走路大概五分钟就到了", "好，我记下来了。"),
+            ("en", "I can take a message and pass it on to him.", "i can take a message and pass it on to him", "Sure, go ahead."),
+            ("ja", "明日の午前中にお届けする予定になっております。", "明日の午前中にお届けする予定になっております", "かしこまりました。"),
+            ("ko", "내일 오전에 병원에서 다시 연락드리겠습니다.", "내일 오전에 병원에서 다시 연락드리겠습니다", "네, 알겠습니다."),
+            ("es", "¿Podría decirme su nombre completo, por favor?", "podría decirme su nombre completo por favor", "Gracias."),
+            ("fr", "Je vous rappelle demain matin à neuf heures.", "Je vous rappelle demain matin à neuf heures", "Très bien."),
+            ("de", "Ich rufe Sie morgen früh noch einmal an.", "ich rufe sie morgen früh noch einmal an", "Alles klar."),
+            ("pt", "Pode me dizer o seu nome completo, por favor?", "Pode me dizer o seu nome completo por favor", "Obrigado."),
+            ("ar", "هل يمكنك أن تخبرني باسمك الكامل من فضلك؟", "هل يمكنك أن تخبرني باسمك الكامل من فضلك", "شكراً لك."),
+            ("th", "ขอบคุณที่โทรมาค่ะ รอสักครู่นะคะ", "ขอบคุณที่โทรมาค่ะรอสักครู่นะคะ", "ได้ค่ะ"),
+            ("hi", "आपका नाम क्या है, कृपया बताइए।", "आपका नाम क्या है कृपया बताइए", "धन्यवाद।"),
+            ("ru", "Скажите, пожалуйста, как вас зовут полностью?", "скажите пожалуйста как вас зовут полностью", "Спасибо."),
+        ] {
+            let raw = format!("對方：Hello?\n接聽：{ai}\n對方：{echo}\n接聽：{next}");
+            let runs = dialogue_runs(&raw);
+            assert_eq!(runs.iter().map(|r| r.caller).collect::<Vec<_>>(), vec![true, false, false], "{lang}");
+            assert_eq!(runs[0].line, "對方：Hello?", "{lang}");
+            // The lines the record held before this stay as they were.
+            assert_eq!(runs[1].from, vec![1], "{lang}");
+            assert_eq!(runs[2].from, vec![3], "{lang}");
+            assert_eq!(merge_dialogue_fragments(&raw).lines().count(), 3, "{lang}");
+        }
+        // The same copy in the fragments the STT sends it in, the AI cut off where the caller heard no more.
+        let raw = "對方：Hi\n接聽：Of course, what time would\n接聽： you like to come in?\n對方：Of course,\n對方： what time\n對方： would you like to come in\n接聽：Seven?";
+        assert_eq!(merge_dialogue_fragments(raw), "對方：Hi\n接聽：Of course, what time would you like to come in?\n接聽：Seven?");
+        let raw = format!("對方：Hi\n接聽：Of course, what time would you like{}\n對方：Of course what time would you like\n接聽：Seven?", crate::heard::CUT_MARK);
+        assert_eq!(dialogue_runs(&raw).len(), 3);
+    }
+
+    /// Only the whole line, and only a long one: the caller saying "OK" back, or
+    /// repeating the number or the time the AI said, is the caller's own words.
+    #[test]
+    fn a_short_or_partial_repeat_of_the_ai_line_is_the_callers_own() {
+        for (lang, ai, caller) in [
+            ("zh-TW", "好的好的。", "好的好的"),
+            ("en", "OK, OK.", "ok ok"),
+            ("ja", "はい、はい。", "はい、はい"),
+            ("ko", "네, 네.", "네 네"),
+            ("es", "Sí, sí.", "sí sí"),
+            ("th", "ค่ะ ค่ะ", "ค่ะค่ะ"),
+            ("ru", "Да, да.", "да да"),
+            // Seven graphemes once folded: under the threshold.
+            ("en-7", "That's it.", "That's it"),
+            ("zh-7", "我明天下午三點。", "我明天下午三點"),
+            // Part of the line: a number, a time.
+            ("en-part", "Your number is 555 0100, is that right?", "555 0100"),
+            ("zh-part", "您的電話是零二三四五六七八，對嗎？", "零二三四五六七八"),
+            ("ar-part", "موعدك يوم الجمعة الساعة الخامسة والنصف، صحيح؟", "الجمعة الساعة الخامسة والنصف"),
+            ("hi-part", "आपका नंबर पाँच पाँच पाँच शून्य एक शून्य शून्य है न?", "पाँच पाँच पाँच शून्य एक शून्य शून्य"),
+            // More than the line.
+            ("en-more", "Your number is 555 0100.", "Yes, your number is 555 0100"),
+        ] {
+            let raw = format!("接聽：{ai}\n對方：{caller}");
+            let lines: Vec<String> = merge_dialogue_fragments(&raw).lines().map(str::to_string).collect();
+            assert_eq!(lines.len(), 2, "{lang}: {lines:?}");
+            assert!(lines[1].starts_with("對方："), "{lang}: {lines:?}");
+        }
+    }
+
+    /// Only the AI line right before is compared: an older one said again later,
+    /// or the line before the caller's own words in the same run, is not a copy.
+    #[test]
+    fn only_the_ai_line_right_before_is_the_one_a_copy_is_taken_for() {
+        let first = "We close at six on weekdays and at noon on Saturday.";
+        let raw = format!("接聽：{first}\n對方：Okay, and Sunday?\n接聽：We are closed on Sunday.\n對方：{first}");
+        assert_eq!(dialogue_runs(&raw).iter().filter(|r| r.caller).count(), 2);
+        // The copy joined to the caller's real words is one line that is not the AI's.
+        let raw = format!("接聽：{first}\n對方：Okay, and Sunday?\n對方：{first}");
+        let lines: Vec<String> = merge_dialogue_fragments(&raw).lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        // The AI said it twice: the copy of the second is left out, the first stays a line.
+        let raw = format!("接聽：{first}\n對方：Hm?\n接聽：{first}\n對方：{first}");
+        assert_eq!(merge_dialogue_fragments(&raw).lines().count(), 3);
+        // The history for the model has no caller turn for the copy.
+        let raw = "對方：Hola\n接聽：¿En qué le puedo ayudar hoy?\n對方：¿En qué le puedo ayudar hoy?\n接聽：Dígame.";
+        let turns = transcript_history_turns(raw, 4_000);
+        assert!(turns.iter().filter(|(r, _)| *r == "user").all(|(_, t)| !t.contains("ayudar")), "{turns:?}");
+    }
+
     /// "the user" inside an ordinary line to the caller is no narration, in any
     /// language; the model talking about the user, or about its tools, still is.
     #[test]

@@ -102,6 +102,7 @@ mod scam_db;
 mod scenario;
 mod stall_review;
 mod stall_script;
+mod stt_echo;
 mod tasks;
 mod tg_inbound;
 mod trtc;
