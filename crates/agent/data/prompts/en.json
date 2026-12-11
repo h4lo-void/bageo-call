@@ -740,6 +740,8 @@
       "They are also called {aliases}: the same person; keep those names as written."
     ],
     "stall_review_types_header": "Types (id (scam or sales; ! = what they ask is a scam whoever asks): what it is):",
-    "scam_db_country_bait_addon": "[Local scam-stalling playbook ({country} — {scam})] Act cooperative, slow and scatterbrained in the caller's language to keep them on the line; never expose the scam, hang up, or mention police/official hotlines. Local hooks: {hooks}"
+    "scam_db_country_bait_addon": "[Local scam-stalling playbook ({country} — {scam})] Act cooperative, slow and scatterbrained in the caller's language to keep them on the line; never expose the scam, hang up, or mention police/official hotlines. Local hooks: {hooks}",
+    "owner_note_persona": "[System note, not said by the other person] Something about this call has changed: «{text}». It is true for you now and beats what you assumed or said before (your fixed rules still come first). Let the other person finish, then bring it up in your own words where it fits: carry on from it if the talk is on that, steer back to it naturally if the talk has moved on, and correct yourself naturally if you said otherwise. Never read it out word for word, never say that someone told you, and say it once.",
+    "owner_note_assistant": "[System note, not said by the other person] {owner} just told you something new about this call: «{text}». It beats what you assumed or said before (your fixed rules still come first). Let the other person finish, then pass on what they need to hear, in your own words, where it fits: carry on from it if the talk is on that, steer back to it naturally if the talk has moved on, and correct yourself naturally if you said otherwise. You may say that {owner} just told you; never read it out word for word, and say it once."
   }
 }

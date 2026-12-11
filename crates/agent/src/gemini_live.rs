@@ -5612,6 +5612,14 @@ pub async fn run_session(
     user_prompt_chars: usize,
     reply_metrics: Arc<crate::TrtcTalkMetrics>,
 ) -> Result<SessionEndReason> {
+    // The phone's live screens (built-in Bageo only): this call's words, and
+    // when the AI's voice goes out.
+    crate::live_feed::bind_words(serial, &transcript_out);
+    let live_serial = serial.to_string();
+    let mut on_downlink = move |pcm: Vec<u8>| {
+        crate::live_feed::ai_audio(&live_serial, pcm.len(), phone_sr);
+        on_downlink(pcm)
+    };
     let outbound = Outbound::of(callback, errand.is_some());
     let errand_as_owner = errand.as_ref().is_some_and(|e| e.as_owner());
     let errand_spoken = errand.as_ref().and_then(|h| h.spoken());
@@ -6479,6 +6487,9 @@ pub async fn run_session(
     // An errand: what the owner types on the web console, a voice menu heard
     // (since when, and the AI's audio count then), the carrier's recording.
     let mut errand_says = errand.as_ref().and_then(|e| e.take_says());
+    // What the owner tells the AI from the phone (live_feed) waits there for a
+    // pause (on_turn_complete); an errand hears of it here and passes it on at once.
+    let mut owner_wake = errand.as_ref().and_then(|_| crate::live_feed::attach(serial));
     let mut errand_menu_since: Option<tokio::time::Instant> = None;
     let mut errand_menu_chunks: u64 = 0;
     let mut errand_carrier: Option<String> = None;
@@ -6914,6 +6925,7 @@ pub async fn run_session(
                         j.released = true;
                     }
                 }
+                crate::live_feed::released(serial);
                 stall_keep_due = None;
                 stall_keep_after_turn = false;
                 stall_turn_kept = false;
@@ -10257,6 +10269,46 @@ pub async fn run_session(
                     None => errand_says = None,
                 }
             }
+            // An errand: what the owner told the AI from the phone, the same way.
+            woke = async {
+                match owner_wake.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending::<Option<()>>().await,
+                }
+            } => {
+                match woke {
+                    Some(()) => {
+                        while let Some((nid, text)) = crate::live_feed::next_note(serial) {
+                            let now = tokio::time::Instant::now();
+                            model_turn_pending = true;
+                            reply_clock.disarm();
+                            repeat_guard.clear();
+                            last_activity_at = now;
+                            match send_text_before_deadline(
+                                &mut sink,
+                                crate::errands::owner_says_client_content(&text, errand_lang),
+                                now + KICK_SEND_TIMEOUT,
+                                "gemini errand owner note send",
+                            )
+                            .await
+                            {
+                                Ok(()) => {
+                                    crate::live_feed::note_sent(serial, &nid);
+                                    info!(
+                                        "Errand call: the owner's note from the phone went to the AI serial={serial} chars={}",
+                                        text.chars().count()
+                                    );
+                                }
+                                Err(e) => {
+                                    warn!("Errand owner note from the phone failed serial={serial}: {e:#}");
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    None => owner_wake = None,
+                }
+            }
             looked = scenario_look_rx.recv() => {
                 // A look only for what the call is about: never a sales / scam verdict.
                 let Some((_, review)) = looked else { continue };
@@ -10273,6 +10325,7 @@ pub async fn run_session(
                         review.ms,
                         action.as_str()
                     );
+                    crate::live_feed::scenario(serial, review.scenario, review.confidence);
                 }
             }
             verdict = review_rx.recv() => {
@@ -10297,6 +10350,9 @@ pub async fn run_session(
                         review.verdict,
                         action.as_str()
                     );
+                    if review.verdict != crate::stall_review::Verdict::ScamOrSales {
+                        crate::live_feed::scenario(serial, review.scenario, review.confidence);
+                    }
                 }
                 if (stall_on || stall_detected) && stall_review.origin != LookOrigin::Confirm {
                     stall_review.pending = false;
@@ -10333,6 +10389,7 @@ pub async fn run_session(
                         }
                         scenario_router.drop_pending();
                         stall_engage_now = Some(judgement_of(&review, &stall_hits, stall_review.why));
+                        crate::live_feed::judged(serial, stall_engage_now.as_ref());
                     }
                     StallVerdictStep::Release => stall_release_now = true,
                     StallVerdictStep::KeepForHardWords => {
@@ -11086,6 +11143,8 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
         )
     };
     *ctx.model_turn_pending = false;
+    // The phone's live screens: the AI's line (and the caller's before it) is done.
+    crate::live_feed::turn_done(serial);
     // Heard (or no drop at all): nothing is owed any more.
     ctx.repeat_guard.turn_complete();
     if ctx.turn_out_text.chars().any(char::is_alphanumeric) {
@@ -11417,6 +11476,39 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
             lang_can_tell,
         )
         .await;
+    // What the owner told the AI from the phone (live_feed): in this same
+    // pause, one note at a time, asking for no reply; the model brings it up
+    // in its own words when it fits. Kept for the next pause when it fails.
+    let owner_can_tell = crate::owner_note::may_send(crate::owner_note::Pause {
+        persona: ctx.persona,
+        errand: ctx.errand.is_some(),
+        tool_pending: keep.is_some(),
+        model_turn_pending: *ctx.model_turn_pending,
+        caller_talking: ctx.activity_open,
+        goodbye_pending: *ctx.goodbye_pending,
+        ivr: ctx.ivr_active,
+    });
+    let owner_next = if owner_can_tell { crate::live_feed::next_note(serial) } else { None };
+    if let Some((nid, text)) = owner_next {
+        let payload = in_spoken(
+            crate::owner_note::client_content(&text, ctx.prompt_lang, crate::locale::active().assistant),
+            Some(ctx.call_language.spoken()),
+        );
+        match send_text_before_deadline(
+            ctx.sink,
+            payload,
+            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+            "gemini owner note send",
+        )
+        .await
+        {
+            Ok(()) => {
+                crate::live_feed::note_sent(serial, &nid);
+                info!("owner_note sent serial={serial} chars={}", text.chars().count());
+            }
+            Err(e) => warn!("Owner note send failed serial={serial}: {e:#}"),
+        }
+    }
     // The AI's turn came out in another language than the call's
     // though Bageo did not switch it: a short reminder in this
     // pause, asking for no reply (lang_lock, at most three times a call).
@@ -12030,6 +12122,7 @@ fn append_transcriptions(v: &Value, transcript_out: &Option<Arc<std::sync::Mutex
             }
             if let Some((label, t)) = p.split_once('：') {
                 crate::said_at::piece(buf, label == "對方", t, g.is_empty());
+                crate::live_feed::piece(buf, label == "對方", t);
             }
             if !g.is_empty() {
                 g.push('\n');
@@ -12060,6 +12153,7 @@ fn append_transcriptions_ordered(
     if let Ok(mut g) = buf.lock() {
         for t in &input {
             crate::said_at::piece(buf, true, t, false);
+            crate::live_feed::piece(buf, true, t);
         }
         if *at <= g.len() && g.is_char_boundary(*at) {
             for t in &input {
@@ -12077,6 +12171,7 @@ fn append_transcriptions_ordered(
                 ai_at = Some(g.len());
             }
             crate::said_at::piece(buf, false, t, g.is_empty());
+            crate::live_feed::piece(buf, false, t);
             if !g.is_empty() {
                 g.push('\n');
             }
@@ -13042,3 +13137,8 @@ mod call_language_tests;
 #[path = "gemini_live/words_pack.rs"]
 mod words_pack;
 #[cfg(test)] mod lang_matrix_tests;
+
+/// "Tell the AI" on a call that came in: when a note goes, and in what order.
+#[cfg(test)]
+#[path = "gemini_live/owner_note_tests.rs"]
+mod owner_note_tests;

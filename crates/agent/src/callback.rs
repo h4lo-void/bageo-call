@@ -809,6 +809,31 @@ impl ControlRegistry {
         sent
     }
 
+    /// Push a JSON object to one phone's idle control connection only
+    /// (`serial`), when it is connected and proved itself: what goes on in its
+    /// call is for that phone. False when it is not there or the send failed.
+    pub async fn send_control_json_to(&self, serial: &str, payload: &Value) -> bool {
+        if self.untrusted.lock().await.contains(serial) {
+            return false;
+        }
+        let Some(sink) = self.clients.lock().await.get(serial).cloned() else {
+            return false;
+        };
+        let text = match serde_json::to_string(payload) {
+            Ok(t) => t,
+            Err(e) => {
+                warn!("control send serialize failed: {e}");
+                return false;
+            }
+        };
+        let ok = sink.lock().await.send(Message::Text(text.into())).await.is_ok();
+        if !ok {
+            let kind = payload.get("type").and_then(Value::as_str).unwrap_or("json");
+            warn!(serial, kind, "control send failed");
+        }
+        ok
+    }
+
     pub async fn session_count(&self) -> usize {
         self.sessions.lock().await.len()
     }
@@ -1567,6 +1592,27 @@ mod tests {
         reg.register_phone("pixel-unchecked".into(), sink, true).await;
         assert!(reg.try_dispatch_on("task-u4", "+886912345678", "pixel-unchecked", None, false).await.unwrap());
         assert!(reg.can_send_sms("pixel-unchecked").await);
+    }
+
+    /// A call's live events go to that phone only, and never to a connection
+    /// that did not prove itself.
+    #[tokio::test]
+    async fn a_live_event_goes_to_its_own_checked_phone_only() {
+        let reg = ControlRegistry::default();
+        let (mine, mut my_phone) = test_socket::phone_socket().await;
+        let (other, mut other_phone) = test_socket::phone_socket().await;
+        let (unchecked, mut unchecked_phone) = test_socket::phone_socket().await;
+        reg.register_phone("pixel-live-a".into(), mine, true).await;
+        reg.register_phone("pixel-live-b".into(), other, true).await;
+        reg.register_phone("pixel-live-c".into(), unchecked, false).await;
+        let ev = json!({"type": "live_event", "v": 1, "call": "lc_1", "seq": 1, "t": "line", "text": "مرحبا"});
+        assert!(reg.send_control_json_to("pixel-live-a", &ev).await);
+        let got = test_socket::next_json(&mut my_phone, Duration::from_secs(2)).await.expect("its event");
+        assert_eq!(got, ev);
+        assert!(test_socket::next_json(&mut other_phone, Duration::from_millis(80)).await.is_none());
+        assert!(!reg.send_control_json_to("pixel-live-c", &ev).await);
+        assert!(test_socket::next_json(&mut unchecked_phone, Duration::from_millis(80)).await.is_none());
+        assert!(!reg.send_control_json_to("pixel-not-here", &ev).await);
     }
 
     #[tokio::test]
