@@ -1627,6 +1627,7 @@
     "ic_done": "Geändert. Der Startbildschirm zeigt es eventuell erst nach ein paar Sekunden.",
     "imp_fwd_when": "Wann weiterleiten",
     "imp_fwd_urgent": "Nur bei Dringendem (KI nimmt zuerst ab)",
-    "imp_fwd_ring": "Sofort beim Anruf"
+    "imp_fwd_ring": "Sofort beim Anruf",
+    "end_by_owner": "Du"
   }
 }

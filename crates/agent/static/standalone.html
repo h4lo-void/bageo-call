@@ -2950,6 +2950,8 @@ function endKey(c) {
 const END_WHY = ["wrap_up", "time_limit", "rejected", "cant_communicate", "recording", "ai_fail", "message_done"];
 function endByText(c) {
   if (c.ended_by === "remote") return t("end_by_remote");
+  // The owner took the call over and hung up.
+  if (c.ended_by === "owner") return t("end_by_owner");
   if (c.ended_by === "unknown") return t("end_by_unknown");
   if (c.ended_by !== "bageo") return "";
   return END_WHY.includes(c.ended_why) ? t("end_by_bageo_why", { why: t("end_why_" + c.ended_why) }) : t("end_by_bageo");

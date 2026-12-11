@@ -8492,5 +8492,10 @@
     "where": "Phone app: choice: pass the call on as soon as it comes in. English: As soon as they call",
     "who": "the owner",
     "placeholders": []
+  },
+  "end_by_owner": {
+    "where": "Phone app, one call, under Hung up by: the owner took the call over and hung up. Short. English: You",
+    "who": "the owner",
+    "placeholders": []
   }
 }

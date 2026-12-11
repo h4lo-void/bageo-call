@@ -1627,6 +1627,7 @@
     "ic_done": "Changed. The home screen may take a few seconds to show it.",
     "imp_fwd_when": "When to pass it on",
     "imp_fwd_urgent": "Only if urgent (AI answers first)",
-    "imp_fwd_ring": "As soon as they call"
+    "imp_fwd_ring": "As soon as they call",
+    "end_by_owner": "You"
   }
 }

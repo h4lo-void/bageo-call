@@ -1627,6 +1627,7 @@
     "ic_done": "Listo. La pantalla de inicio puede tardar unos segundos en mostrarlo.",
     "imp_fwd_when": "Cuándo pasarla",
     "imp_fwd_urgent": "Solo si es urgente (contesta la IA)",
-    "imp_fwd_ring": "En cuanto llamen"
+    "imp_fwd_ring": "En cuanto llamen",
+    "end_by_owner": "Tú"
   }
 }

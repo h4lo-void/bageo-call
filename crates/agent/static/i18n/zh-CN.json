@@ -1627,6 +1627,7 @@
     "ic_done": "已换好，桌面图标可能要几秒才会更新。",
     "imp_fwd_when": "什么时候转",
     "imp_fwd_urgent": "有急事才转（AI 先接）",
-    "imp_fwd_ring": "一打来就转"
+    "imp_fwd_ring": "一打来就转",
+    "end_by_owner": "你"
   }
 }

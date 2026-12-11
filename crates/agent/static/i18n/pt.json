@@ -1627,6 +1627,7 @@
     "ic_done": "Pronto. A tela inicial pode levar alguns segundos para mostrar.",
     "imp_fwd_when": "Quando passar",
     "imp_fwd_urgent": "Só se for urgente (a IA atende antes)",
-    "imp_fwd_ring": "Assim que ligarem"
+    "imp_fwd_ring": "Assim que ligarem",
+    "end_by_owner": "Você"
   }
 }

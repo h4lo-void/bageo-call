@@ -1627,6 +1627,7 @@
     "ic_done": "C'est fait. L'écran d'accueil peut mettre quelques secondes à l'afficher.",
     "imp_fwd_when": "Quand transférer",
     "imp_fwd_urgent": "Seulement si c'est urgent (l'IA répond d'abord)",
-    "imp_fwd_ring": "Dès qu'ils appellent"
+    "imp_fwd_ring": "Dès qu'ils appellent",
+    "end_by_owner": "Vous"
   }
 }

@@ -1627,6 +1627,7 @@
     "ic_done": "바꿨습니다. 홈 화면에 보이기까지 몇 초 걸릴 수 있습니다.",
     "imp_fwd_when": "언제 연결할지",
     "imp_fwd_urgent": "급할 때만(AI가 먼저 받음)",
-    "imp_fwd_ring": "오자마자 바로"
+    "imp_fwd_ring": "오자마자 바로",
+    "end_by_owner": "나"
   }
 }
