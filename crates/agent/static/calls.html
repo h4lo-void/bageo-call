@@ -8237,10 +8237,12 @@ function debugInfo(health) {
     "owner_status_enabled", "owner_status_active", "summary_ready",
     "call_notify", "call_notify_configured", "notify_primary_backend", "setup_missing",
     "calls_record", "retention_days", "calls_ui_token_set",
-    "control_idle_clients", "callback_sessions", "active_call_count", "phone_wifi",
+    "control_idle_clients", "callback_sessions", "active_call_count",
   ];
   const out = {};
   for (const k of keys) if (health[k] !== undefined) out[k] = health[k];
+  const wifi = health.phone_wifi;
+  if (wifi && typeof wifi === "object") out.phone_wifi = { on: wifi.on, port: wifi.port, wifi_phones: wifi.wifi_phones };
   if (Array.isArray(health.normal_mode_serials)) out.normal_mode_phones = health.normal_mode_serials.length;
   const usb = health.usb_bridge;
   if (usb && typeof usb === "object") {
