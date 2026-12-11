@@ -63,10 +63,11 @@ fn valid_key(s: &str) -> bool {
     s.len() >= KEY_CHARS && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Same bytes, compared in time that does not depend on where they differ.
+/// Same bytes, compared in time that does not depend on where they differ:
+/// their SHA-256s, compared by `subtle` (through `hmac`'s `CtOutput`).
 fn same(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    use sha2::{Digest, Sha256};
+    hmac::digest::CtOutput::<Sha256>::new(Sha256::digest(a.as_bytes())) == hmac::digest::CtOutput::new(Sha256::digest(b.as_bytes()))
 }
 
 /// Constant-time comparison for pairing keys and device tokens.
@@ -358,6 +359,8 @@ struct PendingCode {
     wrong: u32,
     /// Which code this is: exchanges started on an older one cannot use it.
     serial: u64,
+    /// Tries the old way checked against it ([`OLD_APP_MAX_TRIES`]).
+    old_tries: u32,
 }
 
 /// A started exchange: Bageo's side of SPAKE2, waiting for the phone's cA.
@@ -417,18 +420,55 @@ pub struct PairCodes {
     inner: Mutex<CodesInner>,
 }
 
+/// Tries the old way ([`PairCodes::note_old_app`]) checks on one code at
+/// most, from all sources together, until a new code is made: guessing one of 10^6 that way
+/// cannot end it, and a real old app (one or two tries) still does.
+pub const OLD_APP_MAX_TRIES: u32 = 5;
+/// The longest `cnonce` the old way takes (the apps sent 32 hex digits).
+pub const OLD_APP_MAX_CNONCE: usize = 128;
+
 /// What an app too old for this pairing sent for the code on the old way
-/// (`POST /api/phone-pairing/claim`, [`PairCodes::note_old_app`]).
+/// (`POST /api/phone-pairing/claim`, [`PairCodes::note_old_app`]). Made from
+/// a request with [`Self::code`] or [`Self::mac`], which take only the form
+/// the apps sent.
 pub enum OldTry<'a> {
     /// The code itself (`{"code"}`, the first apps, over plain HTTP).
     Code(&'a str),
     /// `{"cnonce", "code_mac"}` (the apps before SPAKE2): HMAC-SHA256 keyed
     /// by the code over `bageo-claim-req-v1:<cnonce>:<certificate SHA-256>`,
     /// checked against Bageo's own certificate.
-    Mac { cnonce: &'a str, mac: &'a str, cert_pin_sha256: &'a str },
+    Mac { cnonce: &'a str, mac: [u8; 32], cert_pin_sha256: &'a str },
 }
 
-impl OldTry<'_> {
+impl<'a> OldTry<'a> {
+    /// `{"code"}`: [`CODE_DIGITS`] digits (spaces around them aside), or None.
+    pub fn code(sent: &'a str) -> Option<Self> {
+        let sent = sent.trim();
+        (sent.len() == CODE_DIGITS && sent.bytes().all(|b| b.is_ascii_digit())).then_some(Self::Code(sent))
+    }
+
+    /// `{"cnonce", "code_mac"}`: a cnonce of 1 to [`OLD_APP_MAX_CNONCE`]
+    /// characters and a MAC of 32 bytes in hex, or None.
+    pub fn mac(cnonce: &'a str, code_mac: &str, cert_pin_sha256: &'a str) -> Option<Self> {
+        let cnonce = cnonce.trim();
+        if cnonce.is_empty() || cnonce.chars().count() > OLD_APP_MAX_CNONCE {
+            return None;
+        }
+        let mac = <[u8; 32]>::try_from(crate::pair_v2::hex_decode(code_mac)?).ok()?;
+        Some(Self::Mac { cnonce, mac, cert_pin_sha256 })
+    }
+
+    /// Whether it has the form [`Self::code`] and [`Self::mac`] take.
+    fn well_formed(&self) -> bool {
+        match self {
+            Self::Code(sent) => Self::code(sent).is_some(),
+            Self::Mac { cnonce, .. } => {
+                let cnonce = cnonce.trim();
+                !cnonce.is_empty() && cnonce.chars().count() <= OLD_APP_MAX_CNONCE
+            }
+        }
+    }
+
     /// Whether this is `code`, compared in time that does not depend on
     /// where it differs.
     fn is(&self, code: &str) -> bool {
@@ -440,7 +480,7 @@ impl OldTry<'_> {
                     return false;
                 };
                 m.update(format!("bageo-claim-req-v1:{}:{}", cnonce.trim(), cert_pin_sha256.trim().to_ascii_lowercase()).as_bytes());
-                same(&mac.trim().to_ascii_lowercase(), &crate::pair_v2::hex(&m.finalize().into_bytes()))
+                m.verify_slice(mac).is_ok()
             }
         }
     }
@@ -494,7 +534,7 @@ impl PairCodes {
         let mut inner = self.lock();
         inner.serial += 1;
         let serial = inner.serial;
-        inner.pending = Some(PendingCode { code: code.clone(), made: now, wrong: 0, serial });
+        inner.pending = Some(PendingCode { code: code.clone(), made: now, wrong: 0, serial, old_tries: 0 });
         inner.old_app = false;
         for s in inner.sources.values_mut() {
             s.code_wrong = 0;
@@ -508,16 +548,39 @@ impl PairCodes {
     /// console then says to update the app until a new code is made
     /// ([`Self::status`]). Anything else changes nothing: not the code, not
     /// the console, not the wrong tries (the old way never gives a key, so
-    /// it cannot be used to guess). Whether it voided the code.
+    /// it cannot be used to guess). Only [`OLD_APP_MAX_TRIES`] tries are
+    /// checked against one code; later ones change nothing either. Whether
+    /// it voided the code.
     pub fn note_old_app(&self, tried: &OldTry<'_>, now: Instant) -> bool {
+        if !tried.well_formed() {
+            return false;
+        }
+        // Under the lock only what the check needs; the HMAC is worked out after.
+        let checked = {
+            let mut inner = self.lock();
+            inner.expire_code(now);
+            inner.pending.as_mut().filter(|p| p.old_tries < OLD_APP_MAX_TRIES).map(|p| {
+                p.old_tries += 1;
+                (p.code.clone(), p.serial)
+            })
+        };
+        // With nothing to check (no code in use, or its tries used up) the
+        // same work is done on a stand-in, so the answer does not come back
+        // sooner; the paths then differ only by the copy of six digits.
+        const STAND_IN: &str = "000000";
+        let right = tried.is(checked.as_ref().map_or(STAND_IN, |(code, _)| code.as_str())) && checked.is_some();
         let mut inner = self.lock();
         inner.expire_code(now);
-        let same_code = inner.pending.as_ref().is_some_and(|p| tried.is(&p.code));
-        if same_code {
-            inner.pending = None;
-            inner.old_app = true;
+        // Still the code checked: a new one made meanwhile is not voided.
+        let Some((_, serial)) = checked.filter(|_| right) else {
+            return false;
+        };
+        if !inner.pending.as_ref().is_some_and(|p| p.serial == serial) {
+            return false;
         }
-        same_code
+        inner.pending = None;
+        inner.old_app = true;
+        true
     }
 
     /// `(in use, an old app voided the last code)` for the console.
@@ -1205,23 +1268,87 @@ mod tests {
         let code = codes.issue(t0);
         let other = if code == "000000" { "000001" } else { "000000" };
         let cnonce = "ab".repeat(16);
+        let (mac_of_other, mac_other_pin) = (old_mac(other, &cnonce, PIN), old_mac(&code, &cnonce, &"0f".repeat(32)));
         for tried in [
             OldTry::Code(other),
             OldTry::Code(""),
             OldTry::Code(&code[..5]),
-            OldTry::Mac { cnonce: &cnonce, mac: &old_mac(other, &cnonce, PIN), cert_pin_sha256: PIN },
-            OldTry::Mac { cnonce: &cnonce, mac: &old_mac(&code, &cnonce, &"0f".repeat(32)), cert_pin_sha256: PIN },
-            OldTry::Mac { cnonce: &cnonce, mac: "zz", cert_pin_sha256: PIN },
+            OldTry::mac(&cnonce, &mac_of_other, PIN).unwrap(),
+            OldTry::mac(&cnonce, &mac_other_pin, PIN).unwrap(),
         ] {
             assert!(!codes.note_old_app(&tried, t0));
         }
+        assert!(OldTry::mac(&cnonce, "zz", PIN).is_none());
         assert_eq!(codes.status(t0), (true, false), "still in use, and the console says nothing");
         {
             let inner = codes.lock();
             assert!(inner.sources.is_empty() && inner.window_wrong == 0, "no wrong try counted");
-            assert_eq!(inner.pending.as_ref().map(|p| p.wrong), Some(0));
+            assert_eq!(inner.pending.as_ref().map(|p| (p.wrong, p.old_tries)), Some((0, 3)), "only the well-formed checked");
         }
         assert_eq!(codes.claim(&code, t0), Ok(()), "the code still pairs");
+    }
+
+    /// The old way checks [`OLD_APP_MAX_TRIES`] tries on a code, from anyone:
+    /// after that even the code itself voids nothing, until a new code is made.
+    #[test]
+    fn the_old_way_checks_five_tries_a_code() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let other = if code == "000000" { "000001" } else { "000000" };
+        for _ in 0..OLD_APP_MAX_TRIES {
+            assert!(!codes.note_old_app(&OldTry::code(other).unwrap(), t0));
+        }
+        let cnonce = "ab".repeat(16);
+        let mac = old_mac(&code, &cnonce, PIN);
+        assert!(!codes.note_old_app(&OldTry::code(&code).unwrap(), t0), "the sixth try is not checked");
+        assert!(!codes.note_old_app(&OldTry::mac(&cnonce, &mac, PIN).unwrap(), t0), "nor its MAC");
+        assert_eq!(codes.status(t0), (true, false), "still in use, and the console says nothing");
+        assert_eq!(codes.lock().pending.as_ref().map(|p| p.old_tries), Some(OLD_APP_MAX_TRIES), "no more counted");
+        assert_eq!(codes.claim(&code, t0), Ok(()), "the code still pairs");
+
+        let code = codes.issue(t0);
+        assert_eq!(codes.lock().pending.as_ref().map(|p| p.old_tries), Some(0), "a new code starts over");
+        for _ in 1..OLD_APP_MAX_TRIES {
+            assert!(!codes.note_old_app(&OldTry::code(other).unwrap(), t0));
+        }
+        assert!(codes.note_old_app(&OldTry::code(&code).unwrap(), t0), "the fifth try is checked");
+        assert_eq!(codes.status(t0), (false, true));
+    }
+
+    /// Only the form the old apps sent is taken: anything else is not
+    /// checked, voids nothing and is not counted.
+    #[test]
+    fn the_old_way_takes_only_what_old_apps_sent() {
+        for sent in ["", "   ", "12345", "1234567", "12a456", "12 456", "+12345", "１２３４５６"] {
+            assert!(OldTry::code(sent).is_none(), "{sent:?}");
+        }
+        assert!(matches!(OldTry::code(" 012345 "), Some(OldTry::Code("012345"))));
+        let mac = "ab".repeat(32);
+        let long = "c".repeat(OLD_APP_MAX_CNONCE + 1);
+        for cnonce in ["", "  ", long.as_str()] {
+            assert!(OldTry::mac(cnonce, &mac, PIN).is_none(), "cnonce of {}", cnonce.len());
+        }
+        assert!(OldTry::mac(&"c".repeat(OLD_APP_MAX_CNONCE), &mac, PIN).is_some());
+        for code_mac in ["ab".repeat(31), "ab".repeat(33), format!("{mac}a"), format!("zz{}", &mac[2..]), String::new()] {
+            assert!(OldTry::mac("cd", &code_mac, PIN).is_none(), "{code_mac}");
+        }
+        assert!(OldTry::mac("cd", &mac.to_ascii_uppercase(), PIN).is_some(), "either case");
+
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let padded = format!("{code}0");
+        for tried in [
+            OldTry::Code(&padded),
+            OldTry::Code(""),
+            OldTry::Mac { cnonce: &long, mac: [0; 32], cert_pin_sha256: PIN },
+            OldTry::Mac { cnonce: " ", mac: [0; 32], cert_pin_sha256: PIN },
+        ] {
+            assert!(!codes.note_old_app(&tried, t0));
+        }
+        assert_eq!(codes.lock().pending.as_ref().map(|p| p.old_tries), Some(0), "not counted");
+        assert_eq!(codes.status(t0), (true, false));
     }
 
     /// An app before SPAKE2 sent this very code as its MAC: voided.
@@ -1232,7 +1359,7 @@ mod tests {
         let code = codes.issue(t0);
         let cnonce = "cd".repeat(16);
         let mac = old_mac(&code, &cnonce, PIN).to_ascii_uppercase();
-        assert!(codes.note_old_app(&OldTry::Mac { cnonce: &cnonce, mac: &mac, cert_pin_sha256: PIN }, t0));
+        assert!(codes.note_old_app(&OldTry::mac(&cnonce, &mac, PIN).unwrap(), t0));
         assert_eq!(codes.status(t0), (false, true));
         assert_eq!(codes.claim(&code, t0), Err(ClaimError::NoCode));
     }
