@@ -291,12 +291,16 @@ object NotifyPolicy {
 
     private fun migrateLegacy(ctx: Context, kv: NotifyKv) {
         if (NotifySettingsStore.isMigrated(kv)) return
-        val legacy = try {
-            Prefs.isStandaloneCallSummaryNotif(ctx)
-        } catch (_: Exception) {
-            null
+        synchronized(lock) {
+            // Checked again under the lock, so a write made in between is never put back.
+            if (NotifySettingsStore.isMigrated(kv)) return
+            val legacy = try {
+                Prefs.isStandaloneCallSummaryNotif(ctx)
+            } catch (_: Exception) {
+                null
+            }
+            NotifySettingsStore.migrateLegacy(kv, legacy)
         }
-        NotifySettingsStore.migrateLegacy(kv, legacy)
     }
 
     private fun ensureReady(ctx: Context, kv: NotifyKv, nm: NotificationManager) {

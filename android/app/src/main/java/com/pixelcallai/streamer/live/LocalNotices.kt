@@ -67,9 +67,15 @@ object LocalNotices {
             null
         }
         // Style "float": Bageo's small floating card; the banner only when it could not be drawn.
+        // A card for something that needs no decision closes by itself, so a quiet copy stays in
+        // the notification shade.
+        var quietCopy = false
         if (NotifySettingsStore.event(NotifySettingsStore.kv(ctx), event).style == "float") {
             val card = FloatEventCard(event, title, firstLine, listOfNotNull(callBack), openPi)
-            if (FloatEvents.post(ctx, card)) return
+            if (FloatEvents.post(ctx, card)) {
+                if (event !in PASSIVE) return
+                quietCopy = true
+            }
         }
         val builder = NotificationCompat.Builder(ctx, chId)
             .setSmallIcon(android.R.drawable.sym_action_chat)
@@ -80,8 +86,14 @@ object LocalNotices {
             .setAutoCancel(true)
         callBack?.let { (label, dialPi) -> builder.addAction(android.R.drawable.ic_menu_call, label, dialPi) }
         NotifyPolicy.decorate(ctx, builder, event)
+        if (quietCopy) {
+            builder.setSilent(true).setOnlyAlertOnce(true).setFullScreenIntent(null, false)
+        }
         nm.notify(notifId, builder.build())
     }
+
+    /** Kinds that need no decision: their floating card closes by itself after a few seconds. */
+    private val PASSIVE = setOf(NotifyEvent.SUMMARY, NotifyEvent.ERRAND_RESULT, NotifyEvent.SCAM)
 
     /** Summary keeps the id range it always had (1000..1199); the other kinds get their own so they never replace each other. */
     fun baseId(e: NotifyEvent): Int = when (e) {
