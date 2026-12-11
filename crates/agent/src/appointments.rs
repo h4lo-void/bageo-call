@@ -5066,7 +5066,7 @@ mod tests {
     fn replaced_booked_times_are_listed() {
         // The summary judged it a sales call after the call: the deleted event is named.
         let gone = Earlier::of(&appt("2026-11-14T15:00", "2026-11-14T16:00", "看房"));
-        assert_eq!(sales_void_line(&gone), "判定是推銷電話，已取消通話中排入的預約：11/14（週六）15:00–16:00 看房");
+        assert_eq!(sales_void_line(&gone), "推銷來電，已自動取消預約：11/14（週六）15:00–16:00 看房");
         let book = CallAppointments::new();
         let mut first = appt("2026-11-14T15:00", "2026-11-14T16:00", "看房");
         first.event_id = "ev1".into();
@@ -5147,7 +5147,7 @@ mod tests {
         let (again, text, acted) = decide_inner(&plain_settings(), "", &store, &calls, None, &t.id, false)
             .await
             .unwrap();
-        assert!(acted == Decision::Already && text.starts_with("這個預約已經處理過了"), "{text}");
+        assert!(acted == Decision::Already && text.starts_with("此預約已處理"), "{text}");
         assert_eq!(card_to_clear("123:abc", again.appointment.as_ref(), acted != Decision::Already), None);
         // The card stays out of JSON when none went out.
         assert!(serde_json::to_value(appt("2026-11-14T15:00", "", "x")).unwrap().get("tg_card").is_none());
@@ -5173,7 +5173,7 @@ mod tests {
         let (_, text, acted2) = decide_inner(&plain_settings(), "", &store, &calls, None, &t.id, true)
             .await
             .unwrap();
-        assert!(acted2 == Decision::Already && text.starts_with("這個預約已經處理過了"), "{text}");
+        assert!(acted2 == Decision::Already && text.starts_with("此預約已處理"), "{text}");
 
         // Still waiting: the card goes onto the task as it stands now.
         let t2 = store.create(TaskRecord { id: String::new(), ..task_for("0912345678", &a) }).await.unwrap();
@@ -6481,12 +6481,12 @@ mod tests {
         assert_eq!(title, "預約待確認");
         assert!(body.contains("號碼：0912345678") && body.contains("時間：11/14（週六）15:00–16:00"), "{body}");
         assert!(body.contains("事由：看房") && body.contains("陳先生"), "{body}");
-        assert!(body.contains("簡訊：按同意或不同意後會傳簡訊告訴對方"), "{body}");
+        assert!(body.contains("簡訊：回覆後將傳簡訊通知"), "{body}");
         // A landline: the AI calls back (always texts: it cannot, so call yourself).
         let landline = task_for("0225550123", &a);
         assert!(card_text(&rt, &landline, &a, "").1.contains("回覆方式：按同意或不同意後，AI 會打電話告訴對方"));
         rt.appointment_reply = "sms".into();
-        assert!(card_text(&rt, &landline, &a, "").1.contains("對方號碼收不到簡訊，請自己回電"));
+        assert!(card_text(&rt, &landline, &a, "").1.contains("此號碼收不到簡訊，請回電"));
         let hidden = task_for("", &a);
         let body = card_text(&rt, &hidden, &a, "").1;
         assert!(body.contains("號碼：未顯示號碼") && body.contains("回覆方式：未顯示號碼，沒辦法通知對方"), "{body}");
@@ -6499,7 +6499,7 @@ mod tests {
     #[test]
     fn sms_reports_say_what_happened() {
         assert_eq!(sms_report(&SmsOutcome::Sent, "0912345678"), ("sent".into(), "已傳簡訊給 0912345678".into()));
-        assert_eq!(sms_report(&SmsOutcome::Unsupported, "x").1, "簡訊沒傳出：手機 App 太舊，不支援傳簡訊");
+        assert_eq!(sms_report(&SmsOutcome::Unsupported, "x").1, "簡訊沒傳出：請更新手機 App 才能傳簡訊");
         assert_eq!(sms_report(&SmsOutcome::Offline, "x"), ("offline".into(), "簡訊沒傳出：手機沒連線".into()));
         assert_eq!(sms_report(&SmsOutcome::Timeout, "x").0, "timeout");
         assert_eq!(sms_report(&SmsOutcome::Busy, "x"), ("busy".into(), "簡訊沒傳出：同一則簡訊正在傳送中".into()));
@@ -6563,7 +6563,7 @@ mod tests {
         );
         let (first, second) = (first.unwrap(), second.unwrap());
         assert!(first.1.starts_with("已同意預約"), "{}", first.1);
-        assert!(second.1.starts_with("這個預約已經處理過了"), "{}", second.1);
+        assert!(second.1.starts_with("此預約已處理"), "{}", second.1);
         let done = store.get(&t.id).await.unwrap();
         assert_eq!(done.status, TaskStatus::Fulfilled);
         assert_eq!(done.appointment.as_ref().map(|a| a.status.as_str()), Some(CONFIRMED));
@@ -6574,7 +6574,7 @@ mod tests {
         let held = Deciding::claim(&t2.id).unwrap();
         assert!(Deciding::claim(&t2.id).is_none());
         let (_, text) = decide(&rt, "http://bageo.local/", &store, &calls, None, &t2.id, true).await.unwrap();
-        assert!(text.starts_with("這個預約已經處理過了"), "{text}");
+        assert!(text.starts_with("此預約已處理"), "{text}");
         assert_eq!(store.get(&t2.id).await.unwrap().status, TaskStatus::Pending);
         drop(held);
         let (_, text) = decide(&rt, "http://bageo.local/", &store, &calls, None, &t2.id, true).await.unwrap();
@@ -6599,7 +6599,7 @@ mod tests {
         let failed = delete_voided(&voided);
         assert_eq!(failed, voided);
         let line = void_failed_line(&failed[0]);
-        assert!(line.starts_with("通話中排入的「") && line.contains("請自己刪"), "{line}");
+        assert!(line.starts_with("「") && line.contains("請手動從行事曆刪除"), "{line}");
         // Proposed after the verdict: not kept, and nothing more to void.
         assert!(!book.record(appt(&later(3, 15), &later(3, 16), "看房")));
         assert_eq!(book.voided().len(), 1);
@@ -6647,7 +6647,7 @@ mod tests {
         assert!(done.events.contains(&"appointment_confirmed".to_string()));
         // Pressed again: nothing happens twice.
         let (_, again) = decide(&rt, "http://bageo.local/", &store, &calls, None, &t.id, false).await.unwrap();
-        assert!(again.starts_with("這個預約已經處理過了"), "{again}");
+        assert!(again.starts_with("此預約已處理"), "{again}");
         // Not chosen and no address other devices can open: no link at all.
         let tn = store.create(TaskRecord { id: String::new(), ..task_for("0912345678", &a) }).await.unwrap();
         let (_, text) = decide(&rt, "", &store, &calls, None, &tn.id, true).await.unwrap();
@@ -7388,7 +7388,7 @@ mod tests {
         assert_eq!(tasks.get(&made[0].id).await.unwrap().appointment.unwrap().status, PENDING);
         // The reply names the one still waiting from the same call; nothing is done to it.
         let first = made[0].appointment.as_ref().unwrap().headline(locale::notify_lang());
-        let waiting = text.lines().find(|l| l.starts_with("同一通電話還在等你決定：")).unwrap_or_else(|| panic!("{text}"));
+        let waiting = text.lines().find(|l| l.starts_with("待確認：")).unwrap_or_else(|| panic!("{text}"));
         assert!(waiting.ends_with(&first), "{text}");
         let n = calls.load_notes(&rec.id).await.unwrap().appointment.unwrap();
         assert_eq!((n.status.as_str(), n.more.len(), n.more[0].status.as_str()), (PENDING, 1, CONFIRMED));
@@ -7396,7 +7396,7 @@ mod tests {
         let (_, text) = decide(&plain_settings(), "", &tasks, &calls, None, &made[0].id, false)
             .await
             .unwrap();
-        assert!(!text.contains("同一通電話還在等你決定"), "{text}");
+        assert!(!text.contains("待確認："), "{text}");
         // Notes from before a call could take two: replaced as a whole.
         let mut only = made[0].appointment.clone().unwrap();
         only.status = DECLINED.into();
