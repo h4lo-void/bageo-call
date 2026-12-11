@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI 응답 중</string>
+    <string name="np_evt_important_call">중요한 사람의 전화</string>
+    <string name="np_evt_urgent">급한 전화</string>
+    <string name="np_evt_scam">사기 의심</string>
+    <string name="np_evt_summary">통화 요약</string>
+    <string name="np_evt_errand_result">AI 대행 결과</string>
+    <string name="np_evt_ai_question">AI의 질문</string>
+    <string name="np_evt_reminder">처리할 알림</string>
+</resources>

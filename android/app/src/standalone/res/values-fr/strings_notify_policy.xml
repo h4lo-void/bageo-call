@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI en ligne</string>
+    <string name="np_evt_important_call">Appel important</string>
+    <string name="np_evt_urgent">Appel urgent</string>
+    <string name="np_evt_scam">Arnaque suspectée</string>
+    <string name="np_evt_summary">Résumé d\'appel</string>
+    <string name="np_evt_errand_result">Résultat de la mission AI</string>
+    <string name="np_evt_ai_question">L\'AI a une question</string>
+    <string name="np_evt_reminder">Rappel en attente</string>
+</resources>

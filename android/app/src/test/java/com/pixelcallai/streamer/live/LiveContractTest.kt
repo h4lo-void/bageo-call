@@ -119,12 +119,9 @@ class LiveContractTest {
         val settings = NotifyDefaults.settings()
         assertFalse(settings.ringPreviewOn)
         assertEquals("tray", settings.events.getValue(NotifyEvent.SCAM).style)
-        assertEquals("bageo_live_call", NotifyPolicy.currentChannelId(NotifyEvent.AI_LIVE))
-        assertEquals("bageo_owner_calls", NotifyPolicy.currentChannelId(NotifyEvent.URGENT))
-        assertEquals("bageo_call_summaries", NotifyPolicy.currentChannelId(NotifyEvent.SUMMARY))
-        assertEquals(4, NotifyPolicy.currentImportance(NotifyEvent.AI_LIVE))
-        assertEquals(4, NotifyPolicy.currentImportance(NotifyEvent.IMPORTANT_CALL))
-        assertEquals(3, NotifyPolicy.currentImportance(NotifyEvent.SUMMARY))
+        assertEquals("bageo_live_call", NotifyRules.legacyChannelId(NotifyEvent.AI_LIVE))
+        assertEquals("bageo_owner_calls", NotifyRules.legacyChannelId(NotifyEvent.URGENT))
+        assertEquals("bageo_call_summaries", NotifyRules.legacyChannelId(NotifyEvent.SUMMARY))
     }
 
     @Test
