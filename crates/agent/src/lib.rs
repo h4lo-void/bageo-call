@@ -6192,8 +6192,7 @@ fn owner_rings_plan(caller: &str, name: &str, reason: &str) -> Value {
 /// The phone's built-in Bageo: while the phone rings, the AI's session started
 /// for it (`id`) fails (no network, limit reached, key refused): the phone
 /// rings for the owner instead of the AI picking up and hanging up. Only while
-/// the pickup is still [`PREWARM_WATCH_MARGIN`] away; one that fails later
-/// rings for the owner over the picked-up call ([`ai_fail_ring_owner`]).
+/// the pickup is still [`PREWARM_WATCH_MARGIN`] away.
 fn watch_ring_prewarm(state: &AppState, sink: &WsSink, serial: &str, caller: &str, id: u64, ring_ms: u32) {
     let Some(window) = Duration::from_millis(u64::from(ring_ms)).checked_sub(PREWARM_WATCH_MARGIN) else {
         return;
@@ -7969,11 +7968,6 @@ fn start_voicemail_intro_for_gemini(
             return;
         }
         if persona {
-            // The phone's built-in Bageo rings for the owner first.
-            let embedded = crate::config::is_embedded();
-            if ai_fail_ring_owner(&sink, &serial, &active_call, &media_call_guard, embedded, urgent_call::OWNER_ANSWER_TIMEOUT).await {
-                return;
-            }
             persona_ai_unavailable_hangup(&sink, &state, &serial, &phase, &active_call, &media_call_guard)
                 .await;
             return;
@@ -8120,88 +8114,6 @@ fn note_ended_ring_prewarm(serial: &str, model: &str, ended: &anyhow::Result<gem
 fn forget_call_live_model(serial: &str) {
     call_live_models().lock().unwrap_or_else(|e| e.into_inner()).remove(serial);
     prewarm_cold_cfgs().lock().unwrap_or_else(|e| e.into_inner()).remove(serial);
-}
-
-/// The phone's built-in Bageo (`embedded`), a call the AI cannot go on with
-/// once picked up (no network, limit reached, key refused): it rings for the
-/// owner ([`ai_fail_ring_owner`]). Not the AI's own calls (a call-back, an
-/// errand), nor one the owner has already.
-fn ai_fail_rings_owner(embedded: bool, has_event: impl Fn(&str) -> bool) -> bool {
-    embedded && ![appointments::AI_CALLBACK_EVENT, errands::ERRAND_EVENT, "owner_takeover"].into_iter().any(has_event)
-}
-
-/// [`ai_fail_rings_owner`]: the phone rings for the owner over the picked-up
-/// call (the urgent call's prompt, [`urgent_call::local_urgent_prompt_payload`])
-/// instead of the AI hanging up on the caller. True when the owner took the
-/// call; false when it does not ring this way or the owner did not take it
-/// within `wait` (the AI-fail hangup follows).
-async fn ai_fail_ring_owner(
-    sink: &WsSink,
-    serial: &str,
-    active_call: &ActiveCallSlot,
-    media_call_guard: &MediaCallGuard,
-    embedded: bool,
-    wait: Duration,
-) -> bool {
-    let Some((caller, rings)) = active_call
-        .lock()
-        .await
-        .as_ref()
-        .map(|c| (c.caller().to_string(), ai_fail_rings_owner(embedded, |e| c.has_event(e))))
-    else {
-        return false;
-    };
-    if !rings || !media_call_guard.is_current() {
-        return false;
-    }
-    let canon = canonical_device_serial(serial);
-    let name = contacts::lookup(&caller, call_sim_country(serial).as_deref())
-        .map(|c| c.name)
-        .unwrap_or_default();
-    let id = format!("ai-fail-{}", uuid::Uuid::new_v4().simple());
-    let mut rx = urgent_call::register(&id);
-    let payload = urgent_call::local_urgent_prompt_payload(&id, &caller, &name, AI_UNAVAILABLE);
-    let outcome = match send_gemini_media_json(sink, payload, "owner_urgent_prompt", media_call_guard).await {
-        Err(e) => Err(format!("send_failed ({e:#})")),
-        Ok(()) => {
-            warn!(
-                "AI unavailable serial={serial} caller={} → the phone rings for the owner",
-                urgent_call::masked(&caller)
-            );
-            push_call_events(active_call, media_call_guard, &["ai_fail_owner_ring".to_string()]).await;
-            let deadline = tokio::time::Instant::now() + wait;
-            loop {
-                if !media_call_guard.is_current() {
-                    break Err("call_ended".to_string());
-                }
-                if urgent_call::is_takeover_active(&canon) {
-                    break Ok(());
-                }
-                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if left.is_zero() {
-                    break Err("no_answer".to_string());
-                }
-                match tokio::time::timeout(left.min(Duration::from_millis(200)), rx.recv()).await {
-                    Ok(Some(urgent_call::Report::Merged)) => break Ok(()),
-                    Ok(Some(urgent_call::Report::Failed(r))) => break Err(r),
-                    Ok(Some(_)) | Err(_) => {}
-                    Ok(None) => break Err("no_answer".to_string()),
-                }
-            }
-        }
-    };
-    urgent_call::unregister(&id);
-    match outcome {
-        Ok(()) => {
-            push_call_events(active_call, media_call_guard, &["ai_fail_owner_takeover".to_string()]).await;
-            info!("AI unavailable serial={serial}: the owner took the call");
-            true
-        }
-        Err(why) => {
-            info!("AI unavailable serial={serial}: the owner did not take the call ({why})");
-            false
-        }
-    }
 }
 
 /// Persona-mode AI failure: play the announcement a blocked number hears (same voice,
@@ -16269,83 +16181,6 @@ mod call_flow_b_tests {
         // The voicemail intro is still playing; a goodbye hangup must not have won.
         let early = hangup_reason(&mut phone, Duration::from_millis(200)).await;
         assert!(early.is_none(), "voicemail must not hang up at once: {early:?}");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// The next message the phone gets, if it comes within `wait`.
-    async fn next_message(phone: &mut PhoneEnd, wait: Duration) -> Option<Value> {
-        match tokio::time::timeout(wait, phone.next()).await {
-            Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(t)))) => serde_json::from_str(t.as_str()).ok(),
-            _ => None,
-        }
-    }
-
-    /// [`ai_fail_ring_owner`] on its own task, as the AI-fail path runs it.
-    fn ring_owner(sink: &WsSink, serial: &str, slot: &ActiveCallSlot, guard: &MediaCallGuard, embedded: bool) -> tokio::task::JoinHandle<bool> {
-        let (sink, serial, slot, guard) = (sink.clone(), serial.to_string(), slot.clone(), guard.clone());
-        tokio::spawn(async move { ai_fail_ring_owner(&sink, &serial, &slot, &guard, embedded, Duration::from_secs(5)).await })
-    }
-
-    /// The phone's built-in Bageo, the AI gone after the pickup (no network,
-    /// limit reached): the phone rings for the owner, who takes the call; no
-    /// hangup.
-    #[tokio::test]
-    async fn an_ai_failure_on_the_phone_rings_the_owner_who_takes_the_call() {
-        let (state, root) = agent("fail-ring");
-        let serial = serial("fail-ring");
-        let caller = "0200006667";
-        let slot = opened_call(&state, &serial, caller).await;
-        let guard = current_guard().await;
-        let (sink, mut phone) = test_socket::phone_socket().await;
-        let ring = ring_owner(&sink, &serial, &slot, &guard, true);
-        let prompt = next_message(&mut phone, Duration::from_secs(3)).await.expect("the phone rings for the owner");
-        assert_eq!(prompt["type"], "owner_urgent_prompt");
-        assert_eq!(prompt["reason"], AI_UNAVAILABLE);
-        assert_eq!(prompt["caller_id"], caller);
-        assert!(urgent_call::deliver(&json!({"type": "add_call_result", "id": prompt["id"], "status": "merged"})));
-        assert!(ring.await.unwrap(), "the owner took the call");
-        assert!(has(&slot, "ai_fail_owner_ring").await);
-        assert!(has(&slot, "ai_fail_owner_takeover").await);
-        assert!(hangup_reason(&mut phone, Duration::from_millis(300)).await.is_none(), "not hung up");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// The owner turns the ring down: the AI-fail hangup goes on as before.
-    #[tokio::test]
-    async fn an_ai_failure_the_owner_turns_down_is_hung_up_as_before() {
-        let (state, root) = agent("fail-ring-no");
-        let serial = serial("fail-ring-no");
-        let slot = opened_call(&state, &serial, "0200006668").await;
-        let guard = current_guard().await;
-        let (sink, mut phone) = test_socket::phone_socket().await;
-        let ring = ring_owner(&sink, &serial, &slot, &guard, true);
-        let prompt = next_message(&mut phone, Duration::from_secs(3)).await.expect("the phone rings for the owner");
-        assert!(urgent_call::deliver(&json!({"type": "add_call_result", "id": prompt["id"], "status": "failed", "reason": "owner_declined"})));
-        assert!(!ring.await.unwrap());
-        assert!(!has(&slot, "ai_fail_owner_takeover").await);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// The computer's Bageo, and the AI's own call (a call-back): no ring for
-    /// the owner, nothing sent to the phone.
-    #[tokio::test]
-    async fn an_ai_failure_rings_the_owner_only_on_the_phone_and_on_incoming_calls() {
-        let (state, root) = agent("fail-ring-skip");
-        for (tag, embedded, event) in [("desk", false, None), ("callback", true, Some(appointments::AI_CALLBACK_EVENT)), ("errand", true, Some(errands::ERRAND_EVENT))] {
-            let serial = serial(tag);
-            let slot = opened_call(&state, &serial, "0200006669").await;
-            if let Some(ev) = event {
-                slot.lock().await.as_mut().unwrap().push_event(ev);
-            }
-            let guard = current_guard().await;
-            let (sink, mut phone) = test_socket::phone_socket().await;
-            assert!(!ring_owner(&sink, &serial, &slot, &guard, embedded).await.unwrap(), "{tag}");
-            assert!(next_message(&mut phone, Duration::from_millis(300)).await.is_none(), "{tag}: nothing sent");
-            assert!(!has(&slot, "ai_fail_owner_ring").await, "{tag}");
-        }
-        assert!(ai_fail_rings_owner(true, |_| false));
-        assert!(!ai_fail_rings_owner(true, |e| e == "owner_takeover"));
-        assert!(!ai_fail_rings_owner(false, |_| false));
         let _ = std::fs::remove_dir_all(&root);
     }
 
