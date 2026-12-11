@@ -1144,10 +1144,33 @@ use crate::core_pack::words::preflight::PICKUP_WORDS;
 use crate::core_pack::words::preflight::SUBSTITUTE_WORDS;
 use crate::core_pack::words::preflight::BACKUP_WORDS;
 
+// Words of a table booking only with a time or a number of people right after
+// them ("定位7點", "定位 明晚 4位"), never alone ("手機定位", "定位系統").
+use crate::core_pack::words::preflight::TABLE_IF_TIMED;
+/// What may follow such a word up to the time or the number of people: a day,
+/// a part of it, the time and the number themselves ("定位 週六晚上七點半 兩位").
+/// Any other character ends the look ("手機定位不準，7點能修嗎" is no table).
+const TIMED_TAIL: &str = "今明後后天晚早中下上午夜晨傍週周星期禮礼拜末號号月日的點点時时分半鐘钟位個个人名大小兩两一二三四五六七八九十零〇";
+
+/// A word of [TABLE_IF_TIMED] followed by a time of day or a number of people
+/// ([TIMED_TAIL]).
+fn timed_table_word(low: &str) -> bool {
+    TABLE_IF_TIMED.iter().any(|w| {
+        low.match_indices(w).any(|(i, _)| {
+            let tail: String = low[i + w.len()..]
+                .chars()
+                .take_while(|ch| ch.is_whitespace() || ch.is_ascii_digit() || matches!(ch, ':' | '：') || TIMED_TAIL.contains(*ch))
+                .collect();
+            let c: Vec<char> = tail.chars().collect();
+            !clocks_of(&c, Kind::Restaurant).is_empty() || has_party(&tail, &c)
+        })
+    })
+}
+
 fn kind_of(low: &str) -> Kind {
     if contains_any(low, *CHANGE_WORDS) {
         Kind::Change
-    } else if contains_any(low, *RESTAURANT_WORDS) || (contains_any(low, *EATING_WORDS) && contains_any(low, *BOOK_WORDS)) {
+    } else if contains_any(low, *RESTAURANT_WORDS) || timed_table_word(low) || (contains_any(low, *EATING_WORDS) && contains_any(low, *BOOK_WORDS)) {
         Kind::Restaurant
     } else if contains_any(low, *ORDER_WORDS) {
         Kind::Order
@@ -2490,6 +2513,34 @@ mod tests {
         assert!(!local("치킨 두 마리 배달 주문해 줘, 오늘 저녁 7시까지").missing.contains(&"spec"));
     }
 
+    /// 「定位」 (and 「留位」) is a table only with a time or a number of people
+    /// after it; the table words of the other languages count on their own.
+    #[test]
+    fn a_table_word_that_needs_a_time_or_a_party_after_it() {
+        for task in ["定位7點", "幫我定位 明天晚上7點 4位", "定位週六晚上七點半", "定位兩位", "留個位 今晚8點", "留位 2位"] {
+            assert_eq!(place_type_of(task), "restaurant", "{task}");
+        }
+        for task in ["手機定位不準，7點能修嗎", "幫我問定位系統的價格", "打開定位", "定位", "手機定位 2 次都失敗"] {
+            assert_ne!(place_type_of(task), "restaurant", "{task}");
+        }
+        for task in [
+            "訂個位，7點",
+            "7時に席を予約したい",
+            "テーブル予約をお願いします",
+            "자리 예약 부탁해요",
+            "테이블 예약해 줘",
+            "Réserver une table pour quatre",
+            "une table pour 4 ce soir",
+            "Einen Tisch für vier um 19 Uhr",
+            "Tisch reservieren bitte",
+            "Reservar una mesa para dos",
+            "Mesa para 3 às 20h",
+            "Book a table for two",
+        ] {
+            assert_eq!(place_type_of(task), "restaurant", "{task}");
+        }
+    }
+
     #[test]
     fn other_kinds_of_business_are_read_in_many_languages_and_personal_calls_stay_personal() {
         let cases = [
@@ -2942,8 +2993,10 @@ mod moved_words {
     ];
     const RESTAURANT_WORDS: &[&str] = &[
         "訂位", "订位", "訂桌", "订桌", "訂座", "订座", "book a table", "table for", "reserve a table", "a table at", "reservation", "reservar una mesa",
-        "reservar mesa", "réservation", "réserver une table", "reservierung", "einen tisch", "reservar uma mesa", "mesa para",
+        "reservar mesa", "réservation", "réserver une table", "reservierung", "einen tisch", "reservar uma mesa", "mesa para", "訂個位", "订个位",
+        "席を予約", "テーブル予約", "テーブルを予約", "자리 예약", "자리를 예약", "테이블 예약", "table pour", "tisch für", "tisch reservieren",
     ];
+    const TABLE_IF_TIMED: &[&str] = &["定位", "留位", "留個位", "留个位"];
     const EATING_WORDS: &[&str] = &[
         "餐廳", "餐厅", "吃飯", "聚餐", "用餐", "restaurant", "dinner", "lunch", "レストラン", "食事", "ディナー", "ランチ", "식당", "레스토랑", "restaurante",
     ];
@@ -3278,5 +3331,5 @@ mod moved_words {
             }
         };
     }
-    same_as_the_pack!(KID_WORDS, PM, MORNING, AT_WORDS, SEVEN_DIGIT_COUNTRIES, PHONE_LEADS, CODE_LEADS, PARTY_UNITS, NOT_PEOPLE_AFTER, PARTY_BEFORE, PARTY_WORDS, PARTY_LEADS, FOR_TWO_THINGS, AFTER_LEAD, NUMBER_WORDS, PARTY_PHRASES, ALONE_WORDS, NOT_A_DEAL_AFTER, DAY_PARTS, HOW_LONG, GROUP_WORDS, DAY_WORDS, SHORT_MONTHS, CLOCK_NUMBERS, CLOCK_PARTS, CLOCK_PARTS_BEFORE, NOON_WORDS, KO_HOURS, NOT_ALONE, NAME_TITLES, SURNAMES, KO_SURNAMES, NOT_NAMES_JA, NOT_NAMES, PLACE_LEADS, NAME_PARTICLES, UNITS, WORDS, KO_UNITS, OTHER_LATIN_WORDS, CHANGE_WORDS, RESTAURANT_WORDS, EATING_WORDS, BOOK_WORDS, ORDER_WORDS, APPOINTMENT_WORDS, SERVICE_WORDS, NAME_WORDS, ASKS_TIME_WORDS, PICKUP_WORDS, SUBSTITUTE_WORDS, BACKUP_WORDS, PLACE_WORDS, PET_WORDS, CLINIC_WORDS, BEAUTY_WORDS, REPAIR_WORDS, NOTE_HEAD, SELDOM_BY_PHONE, OWNER_ID, UNCHECKED, QUESTIONS, OPTIONAL_QUESTIONS, NAME_ANY, REF_ANY, PARTY_ANY, CARD_HEAD, CARD_TAIL, CARD_TAIL_SCHEDULED, DETAIL_LABELS);
+    same_as_the_pack!(KID_WORDS, PM, MORNING, AT_WORDS, SEVEN_DIGIT_COUNTRIES, PHONE_LEADS, CODE_LEADS, PARTY_UNITS, NOT_PEOPLE_AFTER, PARTY_BEFORE, PARTY_WORDS, PARTY_LEADS, FOR_TWO_THINGS, AFTER_LEAD, NUMBER_WORDS, PARTY_PHRASES, ALONE_WORDS, NOT_A_DEAL_AFTER, DAY_PARTS, HOW_LONG, GROUP_WORDS, DAY_WORDS, SHORT_MONTHS, CLOCK_NUMBERS, CLOCK_PARTS, CLOCK_PARTS_BEFORE, NOON_WORDS, KO_HOURS, NOT_ALONE, NAME_TITLES, SURNAMES, KO_SURNAMES, NOT_NAMES_JA, NOT_NAMES, PLACE_LEADS, NAME_PARTICLES, UNITS, WORDS, KO_UNITS, OTHER_LATIN_WORDS, CHANGE_WORDS, RESTAURANT_WORDS, TABLE_IF_TIMED, EATING_WORDS, BOOK_WORDS, ORDER_WORDS, APPOINTMENT_WORDS, SERVICE_WORDS, NAME_WORDS, ASKS_TIME_WORDS, PICKUP_WORDS, SUBSTITUTE_WORDS, BACKUP_WORDS, PLACE_WORDS, PET_WORDS, CLINIC_WORDS, BEAUTY_WORDS, REPAIR_WORDS, NOTE_HEAD, SELDOM_BY_PHONE, OWNER_ID, UNCHECKED, QUESTIONS, OPTIONAL_QUESTIONS, NAME_ANY, REF_ANY, PARTY_ANY, CARD_HEAD, CARD_TAIL, CARD_TAIL_SCHEDULED, DETAIL_LABELS);
 }
