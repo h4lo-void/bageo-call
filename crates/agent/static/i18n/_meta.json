@@ -8592,5 +8592,445 @@
     "where": "Phone app, settings: toast when Bageo saved but did not keep a choice (an older Bageo without that setting). English: Bageo did not keep this choice. Update Bageo and try again.",
     "who": "the owner",
     "placeholders": []
+  },
+  "m_live_ringing": {
+    "where": "Phone app, full-screen live call preview while ringing: top status label. Short. English: Ringing",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_ring_left": {
+    "where": "Phone app, live call preview while ringing: countdown before AI picks up. {s} is whole seconds left. English: AI answers in {s}s",
+    "who": "the owner",
+    "placeholders": ["s"]
+  },
+  "m_live_ai_on": {
+    "where": "Phone app, live call preview and minimized top bar while AI is on the call. Short. English: AI answering",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_unknown": {
+    "where": "Phone app, live call preview when the caller number is hidden or missing. English: Unknown number",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_kind_mobile": {
+    "where": "Phone app, live call preview under caller name: phone number type. Short. English: Mobile",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_kind_landline": {
+    "where": "Phone app, live call preview under caller name: phone number type. Short. English: Landline",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_kind_toll_free": {
+    "where": "Phone app, live call preview under caller name: phone number type. Short. English: Toll-free",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_kind_premium": {
+    "where": "Phone app, live call preview under caller name: phone number type. Short. English: Premium",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_kind_hidden": {
+    "where": "Phone app, live call preview under caller name: phone number type when withheld. Short. English: Hidden number",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_last_none": {
+    "where": "Phone app, live call preview while ringing: shown when there is no previous call record for this number. English: No past calls from this number",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_last_prefix": {
+    "where": "Phone app, live call preview while ringing: prefix before the previous call summary. Include trailing space or colon as natural in this language. English: Last call: ",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_last_scam": {
+    "where": "Phone app, live call preview while ringing: badge when the previous call from this number was flagged as scam. Short. English: Suspected scam",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_last_sales": {
+    "where": "Phone app, live call preview while ringing: badge when the previous call from this number was flagged as sales. Short. English: Sales",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_reject": {
+    "where": "Phone app, live call preview while ringing: red circular action button. Verb, 1-2 words. English: Decline",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_ai": {
+    "where": "Phone app, live call preview while ringing: grey circular action button to let AI answer right away. Short. English: Let AI answer",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_answer": {
+    "where": "Phone app, live call preview while ringing: green circular action button for the owner to pick up. Verb. English: Answer",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_hangup": {
+    "where": "Phone app, live call preview while AI is on the call: red circular action button. Verb. English: Hang up",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_minimize": {
+    "where": "Phone app, live call preview while AI is on the call: grey circular action button to shrink preview. Verb. English: Minimize",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_takeover": {
+    "where": "Phone app, live call preview while AI is on the call: green circular action button for the owner to take over the call. Short verb. English: Take over",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_who_owner": {
+    "where": "Phone app, live call preview transcript: blue speaker label over a note the owner sent to the AI. Short. English: You told AI",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_tr_on": {
+    "where": "Phone app, live call preview: small line under caller info when live translation is active. English: Translated automatically",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_ph": {
+    "where": "Phone app, live call preview: placeholder of the input box to tell AI a situation during a call. English: Tell AI the situation, e.g. I'm home today",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_send": {
+    "where": "Phone app, live call preview: accessible label of the send button for telling AI. Verb. English: Send",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_sending": {
+    "where": "Phone app, live call preview transcript: status tag next to owner note while queued/sending to AI. Short. English: Sending…",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_sent": {
+    "where": "Phone app, live call preview transcript: status tag once AI received the owner note. Short. English: Passed to AI",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_dropped": {
+    "where": "Phone app, live call preview transcript: status tag when the owner note could not be passed on (expired, rate-limited, or call ended). Short. English: Not passed on",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_dropped_other": {
+    "where": "Phone app, live call preview: error line when a note to AI could not be passed on and no more specific reason is available. English: Not passed on to the AI.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_why_ended": {
+    "where": "Phone app, live call preview: reason a note to AI was not passed on because the call had already ended. Short. English: Call ended",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_why_expired": {
+    "where": "Phone app, live call preview: reason a note to AI was dropped after waiting too long for a pause in speech. Short. English: Waited too long, not sent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_why_rate": {
+    "where": "Phone app, live call preview: reason a note to AI was dropped because too many notes were sent in a short time. Short. English: Sent too often",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_why_not_live": {
+    "where": "Phone app, live call preview: reason a note to AI was dropped because the AI is no longer handling the call. Short. English: AI is no longer on the call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_failed": {
+    "where": "Phone app, live call preview transcript: status tag when sending failed due to closed link. Short. English: Not sent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_send_failed": {
+    "where": "Phone app, live call preview: error line above input box when sending a note to AI failed. English: Couldn't send. Try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_told": {
+    "where": "Phone app, live call preview: toast after sending a note to AI. English: AI will say this in its own words",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_wait_speech": {
+    "where": "Phone app, live call preview and minimized bar: shown before either side speaks. English: Waiting for them to speak…",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_locked_hint": {
+    "where": "Phone app, live call preview when content is hidden on lock screen. English: Unlock to view call details",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_live_card": {
+    "where": "Phone app, minimized live call top bar: button to reopen the full live call preview. Short verb. English: View call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_g_calls": {
+    "where": "Phone app, Settings > Notifications: group heading for call-related notification events. English: Calls",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_g_other": {
+    "where": "Phone app, Settings > Notifications: group heading for errand and reminder notification events. English: Other",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_g_channels": {
+    "where": "Phone app, Settings > Notifications: group heading above external notification channels (Telegram, etc.). English: Notification channels",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_ai_live": {
+    "where": "Phone app, Settings > Notifications: row title for live AI answering event. English: AI answering",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_ai_live_d": {
+    "where": "Phone app, Settings > Notifications, event detail: one-line description for AI answering event. English: Watch the call and add notes while AI talks.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_important_call": {
+    "where": "Phone app, Settings > Notifications: row title for important caller event. English: Important caller",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_important_call_d": {
+    "where": "Phone app, Settings > Notifications, event detail: one-line description for important caller event. English: Alert right away when someone on your Whitelist calls.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_urgent": {
+    "where": "Phone app, Settings > Notifications: row title for urgent call takeover prompt. English: Urgent call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_urgent_d": {
+    "where": "Phone app, Settings > Notifications, event detail: one-line description for urgent call event. English: Call you to take over when AI hears something urgent.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_scam": {
+    "where": "Phone app, Settings > Notifications: row title for suspected scam event. English: Suspected scam",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_scam_d": {
+    "where": "Phone app, Settings > Notifications, event detail: one-line description for suspected scam event. English: Warn you when AI suspects a scam.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_summary": {
+    "where": "Phone app, Settings > Notifications: row title for call summary event. English: Call summary",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_summary_d": {
+    "where": "Phone app, Settings > Notifications, event detail: one-line description for call summary event. English: Send key points after the call ends.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_errand_result": {
+    "where": "Phone app, Settings > Notifications: row title for AI errand result event. English: AI errand result",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_errand_result_d": {
+    "where": "Phone app, Settings > Notifications, event detail: one-line description for AI errand result event. English: Send the outcome after AI finishes an errand call.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_ai_question": {
+    "where": "Phone app, Settings > Notifications: row title for AI asking the owner during an errand. English: AI asks you",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_ai_question_d": {
+    "where": "Phone app, Settings > Notifications, event detail: one-line description for AI question event. English: Ask you to decide during an AI errand call.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_reminder": {
+    "where": "Phone app, Settings > Notifications: row title for follow-up reminder event. English: Follow-up reminder",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_evt_reminder_d": {
+    "where": "Phone app, Settings > Notifications, event detail: one-line description for follow-up reminder event. English: Remind you of pending items from calls.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_notify_me": {
+    "where": "Phone app, Settings > Notifications, event detail: toggle switch enabling notifications for this event. English: Notify me",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_how": {
+    "where": "Phone app, Settings > Notifications, event detail: section heading over the 4 display style illustrations. English: How it appears",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_st_full": {
+    "where": "Phone app, Settings > Notifications: display style option label. Short. English: Full screen",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_st_float": {
+    "where": "Phone app, Settings > Notifications: display style option label for the floating overlay capsule. Short. English: Floating",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_st_banner": {
+    "where": "Phone app, Settings > Notifications: display style option label for heads-up banner. Short. English: Banner",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_st_tray": {
+    "where": "Phone app, Settings > Notifications: display style option label for notification shade only (no popup). Short. English: Notification shade",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_st_full_d": {
+    "where": "Phone app, Settings > Notifications, event detail: short description shown when Full screen is selected. English: Covers the screen like an incoming call.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_st_float_d": {
+    "where": "Phone app, Settings > Notifications, event detail: short description shown when Floating is selected. English: Top capsule over apps; tap to view or tell AI.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_st_banner_d": {
+    "where": "Phone app, Settings > Notifications, event detail: short description shown when Banner is selected. English: Drops down briefly from the top, then moves to the shade.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_st_tray_d": {
+    "where": "Phone app, Settings > Notifications, event detail: short description shown when Notification shade is selected. English: Quietly placed in the notification shade without popping up.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_alert_how": {
+    "where": "Phone app, Settings > Notifications, event detail: heading above Sound, Vibrate, and Lock screen controls. English: Alert style",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_sound": {
+    "where": "Phone app, Settings > Notifications, event detail: switch label for notification sound. Short. English: Sound",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_vibrate": {
+    "where": "Phone app, Settings > Notifications, event detail: switch label for notification vibration. Short. English: Vibrate",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_lock": {
+    "where": "Phone app, Settings > Notifications, event detail: label for lock screen visibility selector. English: On lock screen",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_lock_system": {
+    "where": "Phone app, Settings > Notifications: lock screen visibility option following Android setting. English: Follow phone setting",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_lock_full": {
+    "where": "Phone app, Settings > Notifications: lock screen visibility option showing caller and text. English: Show all",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_lock_hidden": {
+    "where": "Phone app, Settings > Notifications: lock screen visibility option hiding private details. English: Hide content",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_live_tr": {
+    "where": "Phone app, Settings > Notifications under AI answering: global toggle for live call translation. English: Translate when caller speaks another language",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_live_tr_h": {
+    "where": "Phone app, Settings > Notifications under live translation setting: one-line explanation. English: Shown only when their language differs from yours.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_live_tr_auto": {
+    "where": "Phone app, Settings > Notifications: Auto option for live translation. Short. English: Auto",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_ring_preview": {
+    "where": "Phone app, Settings > Notifications: switch to show full-screen preview while ringing before AI picks up. English: Full-screen preview while ringing",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_ring_secs": {
+    "where": "Phone app, Settings > Notifications under ring preview switch: selector for 3 to 8 seconds before AI answers. English: Preview duration",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_vendor_island": {
+    "where": "Phone app, Settings > Notifications under More options: toggle to use phone's built-in island/live display. English: Use phone's built-in top display",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_vendor_island_h": {
+    "where": "Phone app, Settings > Notifications under built-in top display toggle: one-line note. English: Turn off to use Bageo's capsule instead.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_perm_overlay_t": {
+    "where": "Phone app, Settings > Notifications banner title when floating overlay permission is missing. English: Turn on floating window",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_perm_overlay_d": {
+    "where": "Phone app, Settings > Notifications banner text when floating overlay permission is missing. English: Shows a top capsule over apps; uses banners otherwise.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_perm_promo_t": {
+    "where": "Phone app, Settings > Notifications banner title when Android 16 promoted live updates permission is missing. English: Turn on top live display",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_perm_promo_d": {
+    "where": "Phone app, Settings > Notifications banner text when Android 16 promoted live updates permission is missing. English: Shows ongoing call status at the top of the screen.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_perm_full_t": {
+    "where": "Phone app, Settings > Notifications banner title when full-screen intent permission is turned off. English: Turn on full-screen alerts",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_perm_full_d": {
+    "where": "Phone app, Settings > Notifications banner text when full-screen intent permission is turned off. English: Full-screen alerts are off; using banners instead.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_open_set": {
+    "where": "Phone app, Settings > Notifications permission banner: button to open Android settings. Short. English: Open settings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_later": {
+    "where": "Phone app, Settings > Notifications permission banner: dismiss button. Short. English: Not now",
+    "who": "the owner",
+    "placeholders": []
   }
 }

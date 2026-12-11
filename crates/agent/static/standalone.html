@@ -609,6 +609,94 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 [dir=rtl] #tsBox .bts-svg text{transform:scaleX(-1);transform-box:fill-box;transform-origin:center}
 [dir=rtl] .sw input,[dir=rtl] .hero-sw,[dir=rtl] input[type=range]{direction:rtl}
 
+/* <!-- batch4:live --> */
+.live-ov{position:fixed;inset:0;z-index:80;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);opacity:0;transform:translateY(100%);pointer-events:none;transition:transform .42s var(--ease),opacity .25s var(--ease)}
+.live-ov.show{opacity:1;transform:none;pointer-events:auto}
+.live-ov-tr{position:absolute;top:calc(env(safe-area-inset-top) + 12px);inset-inline-end:16px;z-index:2;min-height:36px;padding:6px 14px;border:0;border-radius:18px;background:var(--fill);color:var(--muted);font-size:14px;font-weight:500;cursor:pointer;opacity:0;transform:scale(.9);pointer-events:none;transition:opacity .25s,transform .35s var(--spring),background-color .2s,color .2s}
+.live-ov-tr.vis{opacity:1;transform:none;pointer-events:auto}
+.live-ov-tr.on{background:var(--accent);color:var(--on-accent)}
+.live-ov-tr:active{transform:scale(.94)}
+.live-ov-top{padding:44px 24px 8px;text-align:center;flex:0 0 auto}
+.live-ov-st{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:20px;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+.live-ov-who{margin-top:8px;font-size:28px;font-weight:700;letter-spacing:-.4px;line-height:1.2;overflow-wrap:anywhere;unicode-bidi:plaintext}
+.live-ov-num{margin-top:4px;font-size:15px;color:var(--muted);overflow-wrap:anywhere}
+.live-ov-hist{margin:14px auto 0;max-width:310px;font-size:14px;color:var(--muted);line-height:1.45;unicode-bidi:plaintext}
+.live-ov-judge{margin-top:12px;font-size:14px;min-height:20px;color:var(--text);transition:opacity .25s}
+.live-ov-judge.scam{color:var(--red);font-weight:600}
+.live-ov-judge.urgent{color:var(--accent);font-weight:600}
+.live-ov-judge small{color:var(--muted);font-weight:400}
+.live-ov-lang{margin-top:4px;min-height:16px;font-size:12.5px;color:var(--muted)}
+.live-ov-feed{flex:1 1 auto;min-height:0;overflow-y:auto;padding:12px 24px;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;-webkit-mask-image:linear-gradient(transparent,#000 18%);mask-image:linear-gradient(transparent,#000 18%);scrollbar-width:none}
+.live-ov-feed::-webkit-scrollbar{display:none}
+.live-ov-ln{font-size:16.5px;line-height:1.5;opacity:1;transform:none}
+.live-ov-ln.new{animation:rise .25s var(--ease) both}
+.live-ov-ln .who2{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--faint)}
+.live-ov-ln.ai .who2{color:var(--muted)}
+.live-ov-ln.owner .who2,.live-ov-ln.owner .txt{color:var(--accent)}
+.live-ov-ln.carrier .txt{color:var(--muted);font-size:14px}
+.live-ov-ln .txt{unicode-bidi:plaintext;overflow-wrap:anywhere;white-space:pre-wrap}
+.live-ov-ln .tl{display:block;margin-top:2px;font-size:14px;color:var(--muted);unicode-bidi:plaintext;overflow-wrap:anywhere}
+.live-ov-ln .nst{font-weight:500;font-size:11.5px;color:var(--muted)}
+.live-ov-ln .nst.bad{color:var(--red)}
+.live-ov-wave{display:flex;gap:3px;align-items:center;height:18px;margin-top:4px;flex:0 0 auto}
+.live-ov-wave i{width:3px;height:14px;border-radius:2px;background:var(--faint);transform-origin:50% 50%;animation:live-wv 1s ease-in-out infinite}
+.live-ov-wave i:nth-child(2){animation-delay:.15s}
+.live-ov-wave i:nth-child(3){animation-delay:.3s}
+.live-ov-wave i:nth-child(4){animation-delay:.45s}
+@keyframes live-wv{0%,100%{transform:scaleY(.28)}50%{transform:scaleY(1)}}
+.live-ov-err{margin:4px 20px 0;font-size:13px;color:var(--red);text-align:center}
+.live-ov-ask{display:flex;gap:8px;align-items:center;margin:8px 20px 0;padding:6px;padding-inline-start:16px;border-radius:24px;background:var(--fill)}
+.live-ov-ask input{flex:1 1 auto;min-width:0;min-height:36px;padding:4px 0;border:0;border-radius:0;background:transparent;font-size:15px;color:var(--text)}
+.live-ov-ask input:focus-visible{outline:0}
+.live-ov-ask button{flex:0 0 auto;width:36px;height:36px;border:0;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;cursor:pointer;transition:transform .25s var(--spring)}
+.live-ov-ask button:active{transform:scale(.88)}
+.live-ov-ask button:disabled{opacity:.45}
+.live-ov-ask svg{width:18px;height:18px}
+.live-ov-acts{display:flex;justify-content:space-around;gap:12px;padding:16px 20px 24px;flex:0 0 auto}
+.live-ov-ab{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:0;border:0;background:transparent;color:var(--muted);font-size:13px;line-height:1.25;text-align:center;overflow-wrap:anywhere;cursor:pointer}
+.live-ov-ab .ic-ring{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;transition:transform .25s var(--spring),opacity .15s}
+.live-ov-ab:active .ic-ring{transform:scale(.9)}
+.live-ov-ab svg{width:26px;height:26px}
+.live-ov-ab.red .ic-ring{background:var(--red);color:#fff}
+.live-ov-ab.green .ic-ring{background:var(--green);color:#fff}
+.live-ov-ab.gray .ic-ring{background:var(--fill);color:var(--text)}
+.live-mini{position:fixed;top:calc(env(safe-area-inset-top) + 8px);inset-inline:12px;z-index:75;background:var(--nav);-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);border-radius:18px;padding:12px 14px;box-shadow:0 8px 28px rgba(0,0,0,.16);transform:translateY(-140%);opacity:0;pointer-events:none;transition:transform .42s var(--spring),opacity .25s}
+.live-mini.show{transform:none;opacity:1;pointer-events:auto}
+.live-mini-top{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.live-mini-who{font-size:15px;font-weight:600;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}
+.live-mini-line{font-size:13.5px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}
+.live-mini-acts{display:flex;gap:8px;margin-top:10px}
+.live-mini-acts button{flex:1 1 0;min-width:0;min-height:36px;padding:6px 10px;border:0;border-radius:10px;background:var(--fill);color:var(--accent);font-size:14px;font-weight:500;cursor:pointer}
+.live-mini-acts button:active{background:var(--press)}
+/* <!-- /batch4:live --> */
+
+/* <!-- batch4:notify --> */
+.nset-card{margin-bottom:20px}
+.nset-row{display:flex;align-items:center;gap:10px;width:calc(100% + 2 * var(--pad));min-height:52px;padding:10px var(--pad);margin-inline:calc(var(--pad) * -1);border:0;border-bottom:.5px solid var(--line);background:transparent;font:inherit;font-size:16px;text-align:start;cursor:pointer;transition:background-color .2s}
+.nset-row:active{background-color:var(--press);transition-duration:0s}
+.nset-row .sl{flex:0 1 auto;min-width:0}
+.nset-row .sv{flex:1 1 auto;min-width:3em;text-align:end;color:var(--faint);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nset-row .ic{width:16px;height:16px;color:var(--faint);stroke-width:2}
+.nset-styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+.nset-st{display:flex;flex-direction:column;align-items:center;gap:7px;padding:4px 0;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;line-height:1.25;text-align:center;cursor:pointer}
+.nset-st .mini{width:66px;height:114px;border-radius:13px;background:var(--fill);position:relative;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line);transition:box-shadow .2s,transform .3s var(--spring)}
+.nset-st:active .mini{transform:scale(.95)}
+.nset-st[aria-checked=true]{color:var(--text);font-weight:600}
+.nset-st[aria-checked=true] .mini{box-shadow:0 0 0 2.5px var(--accent)}
+.nset-st .mini-full{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.nset-st .mini-full b{width:30px;height:5px;border-radius:3px;background:var(--line-strong)}
+.nset-st .mini-full i{width:18px;height:18px;border-radius:50%;background:var(--green)}
+.nset-st .mini-float{position:absolute;top:10px;inset-inline:12px;height:12px;border-radius:6px;background:var(--text)}
+.nset-st .mini-ban{position:absolute;top:10px;inset-inline:6px;height:18px;border-radius:6px;background:var(--bg);box-shadow:0 2px 5px rgba(0,0,0,.14)}
+.nset-st .mini-tray{position:absolute;bottom:10px;inset-inline:6px;height:14px;border-radius:4px;background:var(--bg);opacity:.92;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.nset-st .mini-tray+.mini-tray{bottom:27px;opacity:.6}
+.nset-st .rd{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--faint);position:relative;transition:border-color .2s}
+.nset-st .rd::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--accent);transform:scale(0);transition:transform .35s var(--spring)}
+.nset-st[aria-checked=true] .rd{border-color:var(--accent)}
+.nset-st[aria-checked=true] .rd::after{transform:scale(1)}
+.nset-sub{margin-top:8px;padding-inline-start:12px;border-inline-start:2px solid var(--line)}
+/* <!-- /batch4:notify --> */
+
 /* ---------- less motion: nothing moves ---------- */
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}
@@ -1364,6 +1452,110 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 
       <!-- Subpage: notification channels, bookings and the summary service -->
       <div class="spage" id="sp-notify" data-sp="notify" hidden>
+        <!-- batch4:notify -->
+        <div id="nsetRoot" hidden>
+          <div class="banner" id="nsetPermBanner" hidden role="status">
+            <span class="grow"><b id="nsetPermT"></b><small id="nsetPermD" style="display:block;color:var(--muted);margin-top:2px"></small></span>
+            <span class="banner-acts">
+              <button type="button" class="link" id="nsetPermGo" data-i18n="m_nset_open_set"></button>
+              <button type="button" class="link" id="nsetPermLater" data-i18n="m_nset_later"></button>
+            </span>
+          </div>
+
+          <div class="card pad nset-card">
+            <label class="sw">
+              <span><b data-i18n="m_nset_ring_preview"></b></span>
+              <input type="checkbox" id="nsetRingOn" />
+            </label>
+            <div class="field nset-sub" id="nsetRingSecsBox" hidden>
+              <label for="nsetRingSecs" data-i18n="m_nset_ring_secs"></label>
+              <select id="nsetRingSecs"></select>
+            </div>
+          </div>
+
+          <div class="card pad nset-card">
+            <h3 class="gl" data-i18n="m_nset_g_calls"></h3>
+            <div class="smenu" id="nsetCallsTop"></div>
+            <div class="field nset-sub" id="nsetLiveTrRow">
+              <label for="nsetLiveTr" data-i18n="m_nset_live_tr"></label>
+              <select id="nsetLiveTr">
+                <option value="auto" data-i18n="m_nset_live_tr_auto"></option>
+                <option value="off" data-i18n="off"></option>
+              </select>
+              <div class="help" data-i18n="m_nset_live_tr_h"></div>
+            </div>
+            <div class="smenu" id="nsetCallsRest"></div>
+            <h3 class="gl" data-i18n="m_nset_g_other"></h3>
+            <div class="smenu" id="nsetOtherList"></div>
+            <details class="fold" style="margin-top:12px">
+              <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
+              <label class="sw">
+                <span><b data-i18n="m_nset_vendor_island"></b><small data-i18n="m_nset_vendor_island_h"></small></span>
+                <input type="checkbox" id="nsetVendorIsland" />
+              </label>
+            </details>
+          </div>
+
+          <h3 class="gl" data-i18n="m_nset_g_channels"></h3>
+
+          <dialog id="nsetDlg" aria-labelledby="nsetDlgTitle">
+            <form method="dialog" id="nsetDlgForm">
+              <div class="row" style="justify-content:space-between;align-items:baseline">
+                <h2 id="nsetDlgTitle"></h2>
+                <span class="muted small" id="nsetDlgSaved" role="status"></span>
+              </div>
+              <p id="nsetDlgDesc"></p>
+              <label class="sw" style="margin-top:10px">
+                <span><b data-i18n="m_nset_notify_me"></b></span>
+                <input type="checkbox" id="nsetDlgOn" />
+              </label>
+              <div id="nsetDlgBody">
+                <h3 class="gl" data-i18n="m_nset_how"></h3>
+                <div class="nset-styles" id="nsetDlgStyles" role="radiogroup">
+                  <button type="button" class="nset-st" role="radio" data-st="full" aria-checked="false">
+                    <span class="mini"><span class="mini-full"><b></b><b style="width:20px"></b><i></i></span></span>
+                    <span class="rd"></span><span data-i18n="m_nset_st_full"></span>
+                  </button>
+                  <button type="button" class="nset-st" role="radio" data-st="float" aria-checked="false">
+                    <span class="mini"><span class="mini-float"></span></span>
+                    <span class="rd"></span><span data-i18n="m_nset_st_float"></span>
+                  </button>
+                  <button type="button" class="nset-st" role="radio" data-st="banner" aria-checked="false">
+                    <span class="mini"><span class="mini-ban"></span></span>
+                    <span class="rd"></span><span data-i18n="m_nset_st_banner"></span>
+                  </button>
+                  <button type="button" class="nset-st" role="radio" data-st="tray" aria-checked="false">
+                    <span class="mini"><span class="mini-tray"></span><span class="mini-tray"></span></span>
+                    <span class="rd"></span><span data-i18n="m_nset_st_tray"></span>
+                  </button>
+                </div>
+                <p class="help" id="nsetDlgStyleNote"></p>
+                <h3 class="gl" data-i18n="m_nset_alert_how"></h3>
+                <label class="sw">
+                  <span><b data-i18n="m_nset_sound"></b></span>
+                  <input type="checkbox" id="nsetDlgSound" />
+                </label>
+                <label class="sw">
+                  <span><b data-i18n="m_nset_vibrate"></b></span>
+                  <input type="checkbox" id="nsetDlgVibrate" />
+                </label>
+                <div class="field">
+                  <label for="nsetDlgLock" data-i18n="m_nset_lock"></label>
+                  <select id="nsetDlgLock">
+                    <option value="system" data-i18n="m_nset_lock_system"></option>
+                    <option value="full" data-i18n="m_nset_lock_full"></option>
+                    <option value="hidden" data-i18n="m_nset_lock_hidden"></option>
+                  </select>
+                </div>
+              </div>
+              <div class="dlg-btns">
+                <button type="button" class="btn primary" id="nsetDlgClose" data-i18n="close"></button>
+              </div>
+            </form>
+          </dialog>
+        </div>
+        <!-- /batch4:notify -->
+
         <div class="card pad">
           <label class="sw"><span><b data-i18n="f_notify_on"></b><small data-i18n="f_notify_on_h"></small></span><input type="checkbox" data-k="call_notify" data-t="bool" /></label>
           <div class="field">
@@ -1585,6 +1777,41 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 </nav>
 
 <div id="toast" role="status" aria-live="polite"></div>
+
+<!-- batch4:live -->
+<div class="live-mini" id="liveOvMini" hidden>
+  <div class="live-mini-top"><span class="pulse"></span><span id="liveMiniSt"></span><span id="liveMiniClock"></span></div>
+  <div class="live-mini-who" id="liveMiniWho"></div>
+  <div class="live-mini-line" id="liveMiniLine" dir="auto"></div>
+  <div class="live-mini-acts">
+    <button type="button" id="liveMiniOpen" data-i18n="m_live_live_card"></button>
+    <button type="button" id="liveMiniTake" data-i18n="m_live_takeover"></button>
+  </div>
+</div>
+
+<div class="live-ov" id="liveOv" role="dialog" aria-modal="true" aria-labelledby="liveOvWho" hidden>
+  <button type="button" class="live-ov-tr" id="liveOvTr" data-i18n="d_tr_btn" aria-pressed="false"></button>
+  <div class="live-ov-top">
+    <div class="live-ov-st" id="liveOvSt"></div>
+    <div class="live-ov-who" id="liveOvWho"></div>
+    <div class="live-ov-num" id="liveOvNum"></div>
+    <div class="live-ov-hist" id="liveOvHist"></div>
+    <div class="live-ov-judge" id="liveOvJudge"></div>
+    <div class="live-ov-lang" id="liveOvLang"></div>
+  </div>
+  <div class="live-ov-feed" id="liveOvFeed">
+    <div class="live-ov-wave" id="liveOvWave" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  </div>
+  <div class="live-ov-err" id="liveOvNoteErr" role="alert" hidden></div>
+  <form class="live-ov-ask" id="liveOvAsk" autocomplete="off" hidden>
+    <input type="text" id="liveOvNoteIn" maxlength="200" dir="auto" data-i18n-ph="m_live_note_ph" />
+    <button type="submit" id="liveOvNoteBtn" data-i18n-aria="m_live_note_send">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18.5v-13M6.5 11 12 5.5 17.5 11"/></svg>
+    </button>
+  </form>
+  <div class="live-ov-acts" id="liveOvActs"></div>
+</div>
+<!-- /batch4:live -->
 
 <!-- One call: the less common actions -->
 <dialog id="moreDlg" class="acts" aria-labelledby="moreDlgT">
@@ -7970,6 +8197,883 @@ window.__bageoHandleBack = function () {
   } catch (_) {}
   return false;
 };
+
+// <!-- batch4:live -->
+(function () {
+  const OV_ICONS = {
+    phone: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.1 3.6H5.6c-1.1 0-2 .9-1.9 2 .6 7.8 6.8 14 14.6 14.6 1.1.1 2-.8 2-1.9v-2.5c0-.6-.4-1.2-1-1.4l-2.7-.9c-.5-.2-1.1 0-1.5.4l-1.3 1.4c-2.5-1.2-4.4-3.2-5.7-5.7l1.4-1.3c.4-.4.6-1 .4-1.5l-.9-2.7c-.2-.6-.8-1-1.4-1z"/></svg>',
+    end: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 14.2c4.8-4.5 12.2-4.5 17 0l-1.7 2.4c-.5.6-1.3.8-2 .4l-2.4-1.3c-.5-.3-.8-.8-.8-1.4v-1.2c-1.1-.2-2.1-.2-3.2 0v1.2c0 .6-.3 1.1-.8 1.4l-2.4 1.3c-.7.4-1.5.2-2-.4l-1.7-2.4z"/></svg>',
+    ai: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h3l2.2-5.5 3.6 11 2.4-5.5H20"/></svg>',
+    down: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 9.5 5.5 5.5 5.5-5.5"/></svg>',
+  };
+
+  let liveState = null;
+  let curCallId = "";
+  let minimizedCallId = "";
+  let endedRefreshedCall = "";
+  let actsSig = "";
+  let clockTimer = 0;
+  let goldenState = null;
+  const lineEls = new Map();
+
+  function hasLiveBridge() {
+    return !!(window.BageoLive && typeof window.BageoLive.getState === "function");
+  }
+
+  function callBridgeAct(name, argObj) {
+    haptic(name === "reject" || name === "hangup" || name === "answer" || name === "take_over" ? "confirm" : "tap");
+    if (window.BageoLive && typeof window.BageoLive.act === "function") {
+      try {
+        return !!window.BageoLive.act(name, argObj ? JSON.stringify(argObj) : "{}");
+      } catch (_) {
+        return false;
+      }
+    }
+    if (!goldenState) return false;
+    if (name === "minimize") {
+      minimizedCallId = goldenState.call;
+      renderLivePreview();
+      return true;
+    }
+    if (name === "set_translate" && argObj) {
+      goldenState.translate_dismissed = !argObj.on;
+      renderLivePreview();
+      return true;
+    }
+    if (name === "send_note" && argObj && argObj.text) {
+      const nid = "n_" + Date.now();
+      goldenState.lines.push({ id: nid, who: "owner", text: String(argObj.text), final: true, lang: null, tr: null, nid });
+      goldenState.notes.push({ nid, status: "sent", why: null });
+      goldenState.note_notice = null;
+      renderLivePreview();
+      return true;
+    }
+    if (name === "ai_now") {
+      goldenState.phase = "ai_answering";
+      goldenState.started_at_ms = goldenState.started_at_ms || Date.now();
+      renderLivePreview();
+      return true;
+    }
+    if (name === "reject" || name === "hangup" || name === "answer" || name === "take_over") {
+      goldenState.phase = (name === "answer" || name === "take_over") ? "owner_took_over" : "ended";
+      renderLivePreview();
+      return true;
+    }
+    return false;
+  }
+
+  function isRingPreviewOn() {
+    try {
+      if (window.BageoLive && typeof window.BageoLive.getNotifySettings === "function") {
+        const raw = window.BageoLive.getNotifySettings();
+        const cfg = raw ? JSON.parse(raw) : null;
+        return !!(cfg && cfg.ring_preview_on);
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function setBridgePreviewVisible(shown) {
+    try {
+      if (window.BageoLive && typeof window.BageoLive.setPreviewVisible === "function") {
+        window.BageoLive.setPreviewVisible(!!shown);
+      }
+    } catch (_) {}
+  }
+
+  function goldenCaller(c) {
+    return {
+      number: c.number || "",
+      name: c.name || "",
+      region: c.region || "",
+      kind: c.kind || "",
+    };
+  }
+
+  function goldenLast(l) {
+    if (!l) return null;
+    return { at: l.at || "", text: l.text || "", flag: l.flag || "" };
+  }
+
+  function goldenVerdict(v) {
+    if (!v) return null;
+    return {
+      kind: v.kind || "",
+      scenario: v.scenario || "",
+      headline: v.headline || "",
+      advice: v.advice || "",
+      confidence: v.confidence || "",
+      urgent: !!v.urgent,
+      released: !!v.released,
+    };
+  }
+
+  // Reduces a golden JSONL `live_event` line into a LiveState object for standalone browser tests.
+  function reduceGoldenEvent(ev) {
+    if (!ev || ev.v !== 1) return goldenState;
+    const tName = ev.t;
+    if (tName === "ring") {
+      goldenState = {
+        v: 1,
+        call: ev.call || "demo",
+        record_id: null,
+        instance_id: 1,
+        phase: "ringing",
+        mode: "incoming",
+        caller: goldenCaller(ev.caller || {}),
+        last: goldenLast(ev.last),
+        lines: [],
+        verdict: null,
+        ai_speaking: false,
+        started_at_ms: 0,
+        ring_ends_at_ms: Date.now() + (Number(ev.ai_after_ms) || 3000),
+        lang: ev.lang || lang,
+        dir: ev.dir === "rtl" ? "rtl" : "ltr",
+        labels: ev.ui || {},
+        translate_active: false,
+        translate_dismissed: false,
+        notes: [],
+        note_notice: null,
+      };
+      return goldenState;
+    }
+    if (tName === "open") {
+      const prevLast = goldenState && goldenState.call === ev.call ? goldenState.last : null;
+      goldenState = {
+        v: 1,
+        call: ev.call || "demo",
+        record_id: ev.record_id || null,
+        instance_id: 1,
+        phase: "ai_answering",
+        mode: ev.mode || "incoming",
+        caller: goldenCaller(ev.caller || {}),
+        last: prevLast,
+        lines: [],
+        verdict: null,
+        ai_speaking: false,
+        started_at_ms: Date.parse(ev.started_at || "") || Date.now(),
+        ring_ends_at_ms: 0,
+        lang: ev.lang || lang,
+        dir: ev.dir === "rtl" ? "rtl" : "ltr",
+        labels: ev.ui || {},
+        translate_active: false,
+        translate_dismissed: false,
+        notes: [],
+        note_notice: null,
+      };
+      return goldenState;
+    }
+    if (tName === "snapshot") {
+      const op = ev.open || {};
+      goldenState = {
+        v: 1,
+        call: ev.call || "demo",
+        record_id: op.record_id || null,
+        instance_id: 1,
+        phase: "ai_answering",
+        mode: op.mode || "incoming",
+        caller: goldenCaller(op.caller || {}),
+        last: null,
+        lines: (ev.lines || []).map((l) => ({ id: l.id, who: l.who, text: l.text, final: !!l.final, lang: l.lang || null, tr: l.tr || null, nid: null })),
+        verdict: goldenVerdict(ev.verdict),
+        ai_speaking: !!ev.speaking,
+        started_at_ms: Date.parse(op.started_at || "") || Date.now(),
+        ring_ends_at_ms: 0,
+        lang: op.lang || lang,
+        dir: op.dir === "rtl" ? "rtl" : "ltr",
+        labels: op.ui || {},
+        translate_active: false,
+        translate_dismissed: false,
+        notes: [],
+        note_notice: null,
+      };
+      return goldenState;
+    }
+    if (!goldenState || goldenState.call !== ev.call) return goldenState;
+    if (tName === "ring_update") goldenState.last = goldenLast(ev.last);
+    else if (tName === "line") {
+      const idx = goldenState.lines.findIndex((x) => x.id === ev.id);
+      const item = { id: ev.id, who: ev.who, text: ev.text || "", final: !!ev.final, lang: ev.lang || null, tr: ev.tr || null, nid: ev.who === "owner" ? ev.id : null };
+      if (idx >= 0) goldenState.lines[idx] = item; else goldenState.lines.push(item);
+      if (ev.lang && goldenState.lang && ev.lang.split("-")[0] !== goldenState.lang.split("-")[0]) {
+        goldenState.translate_active = true;
+      }
+    } else if (tName === "verdict") {
+      goldenState.verdict = goldenVerdict(ev);
+    } else if (tName === "speak") {
+      goldenState.ai_speaking = !!ev.on;
+    } else if (tName === "state") {
+      if (ev.state === "owner_took_over") {
+        goldenState.phase = "owner_took_over";
+        goldenState.ai_speaking = false;
+      }
+    } else if (tName === "ring_cancel" || tName === "end") {
+      goldenState.phase = "ended";
+      goldenState.ai_speaking = false;
+      goldenState.notes = (goldenState.notes || []).map((n) =>
+        (n.status === "sending" || n.status === "queued") ? { nid: n.nid, status: "dropped", why: "ended" } : n
+      );
+    } else if (tName === "owner_note_ack") {
+      const idx = goldenState.notes.findIndex((n) => n.nid === ev.nid);
+      const st = String(ev.status || "").toLowerCase();
+      const item = { nid: ev.nid, status: st, why: ev.why || null };
+      if (idx >= 0) goldenState.notes[idx] = item; else goldenState.notes.push(item);
+      if (st === "dropped") goldenState.note_notice = "note_dropped_other";
+      else if (st === "sent") goldenState.note_notice = null;
+    }
+    return goldenState;
+  }
+
+  function applyIncomingState(raw) {
+    if (raw == null || raw === "") {
+      liveState = null;
+      goldenState = null;
+      renderLivePreview();
+      return;
+    }
+    let obj = raw;
+    if (typeof raw === "string") {
+      try { obj = JSON.parse(raw); } catch (_) { return; }
+    }
+    if (!obj || typeof obj !== "object") {
+      liveState = null;
+      renderLivePreview();
+      return;
+    }
+    if (obj.type === "live_event") {
+      obj = reduceGoldenEvent(obj);
+    } else if (obj.v != null && obj.v !== 1) {
+      return;
+    }
+    liveState = obj;
+    renderLivePreview();
+  }
+
+  window.__bageoLive = applyIncomingState;
+
+  function liveOvOpen() {
+    const ov = $("liveOv");
+    return !!ov && !ov.hidden && ov.classList.contains("show");
+  }
+
+  function formatCallerNumberMeta(s) {
+    const out = [];
+    const c = s.caller || {};
+    if (c.name && c.number) out.push(h("bdi", { dir: "ltr", text: c.number }));
+    const kind = String(c.kind || "").trim().toLowerCase();
+    if (kind && kind !== "unknown" && hasText("m_live_kind_" + kind)) out.push(t("m_live_kind_" + kind));
+    const reg = String(c.region || "").trim().toLowerCase();
+    if (/^[a-z]{2}$/.test(reg)) out.push(countryName(reg));
+    return out;
+  }
+
+  function formatLastCallEl(last) {
+    const box = clear($("liveOvHist"));
+    if (!last) {
+      box.textContent = t("m_live_last_none");
+      return;
+    }
+    const parts = [t("m_live_last_prefix")];
+    if (last.at) parts.push(fmtWhen(last.at), " · ");
+    if (last.flag === "scam") parts.push(h("span", { class: "st-red", text: t("m_live_last_scam") }), " · ");
+    else if (last.flag === "sales") parts.push(h("span", { class: "st-red", text: t("m_live_last_sales") }), " · ");
+    if (last.text) parts.push(h("bdi", { dir: "auto", text: last.text }));
+    box.append(...parts);
+  }
+
+  function noteDropReasonText(why) {
+    const w = String(why || "").trim().toLowerCase();
+    if (w && hasText("m_live_note_why_" + w)) return t("m_live_note_why_" + w);
+    return "";
+  }
+
+  function noteStatusLabel(note) {
+    if (!note) return null;
+    const st = String(note.status || "").toLowerCase();
+    if (st === "sending" || st === "queued") return { text: t("m_live_note_sending"), bad: false };
+    if (st === "sent") return { text: t("m_live_note_sent"), bad: false };
+    if (st === "dropped") {
+      const whyTxt = noteDropReasonText(note.why);
+      return { text: whyTxt || t("m_live_note_dropped"), bad: true };
+    }
+    if (st === "failed") return { text: t("m_live_note_failed"), bad: true };
+    return null;
+  }
+
+  function speakerLabel(who) {
+    if (who === "owner") return t("m_live_who_owner");
+    if (who === "ai") return t("who_ai");
+    if (who === "carrier") return t("who_carrier");
+    return t("who_caller");
+  }
+
+  function buildActionButton(cls, iconHtml, label, onClick) {
+    const ring = h("span", { class: "ic-ring" });
+    ring.innerHTML = iconHtml;
+    const btn = h("button", { type: "button", class: "live-ov-ab " + cls, onclick: onClick }, ring, h("span", { text: label }));
+    return btn;
+  }
+
+  function renderOvActions(phase) {
+    const sig = phase + "|" + lang;
+    if (sig === actsSig) return;
+    actsSig = sig;
+    const box = clear($("liveOvActs"));
+    if (phase === "ringing") {
+      box.append(
+        buildActionButton("red", OV_ICONS.end, t("m_live_reject"), () => callBridgeAct("reject")),
+        buildActionButton("gray", OV_ICONS.ai, t("m_live_ai"), () => callBridgeAct("ai_now")),
+        buildActionButton("green", OV_ICONS.phone, t("m_live_answer"), () => callBridgeAct("answer")),
+      );
+    } else {
+      box.append(
+        buildActionButton("red", OV_ICONS.end, t("m_live_hangup"), () => callBridgeAct("hangup")),
+        buildActionButton("gray", OV_ICONS.down, t("m_live_minimize"), () => {
+          if (liveState) minimizedCallId = liveState.call;
+          callBridgeAct("minimize");
+          renderLivePreview();
+        }),
+        buildActionButton("green", OV_ICONS.phone, t("m_live_takeover"), () => callBridgeAct("take_over")),
+      );
+    }
+  }
+
+  function tickOvClock() {
+    const s = liveState;
+    if (!s || (s.phase !== "ringing" && s.phase !== "ai_answering")) return;
+    const stEl = $("liveOvSt");
+    const miniClock = $("liveMiniClock");
+    if (s.phase === "ringing") {
+      const left = s.ring_ends_at_ms > 0 ? Math.max(0, Math.ceil((s.ring_ends_at_ms - Date.now()) / 1000)) : 0;
+      const txt = left > 0 ? t("m_live_ring_left", { s: left }) : t("m_live_ringing");
+      clear(stEl).append(txt);
+      if (miniClock) miniClock.textContent = left > 0 ? `${left}s` : "";
+    } else {
+      const elapsed = s.started_at_ms > 0 ? fmtElapsed(Date.now() - s.started_at_ms) : "0:00";
+      clear(stEl).append(h("span", { class: "pulse" }), h("span", { text: t("m_live_ai_on") }), h("span", { dir: "ltr", text: elapsed }));
+      if (miniClock) miniClock.textContent = elapsed;
+    }
+  }
+
+  function ensureClockTimer(active) {
+    if (active && !clockTimer) {
+      clockTimer = setInterval(tickOvClock, 500);
+    } else if (!active && clockTimer) {
+      clearInterval(clockTimer);
+      clockTimer = 0;
+    }
+  }
+
+  function renderLiveFeed(s) {
+    const feed = $("liveOvFeed");
+    const wave = $("liveOvWave");
+    const notesByNid = new Map((s.notes || []).map((n) => [n.nid, n]));
+    const showTrNow = !s.translate_dismissed;
+    const seenIds = new Set();
+    let appended = false;
+
+    for (const line of s.lines || []) {
+      const id = String(line.id || "");
+      if (!id) continue;
+      seenIds.add(id);
+      const who = ["caller", "ai", "carrier", "owner"].includes(line.who) ? line.who : "caller";
+      const spk = speakerLabel(who);
+      const noteBadge = who === "owner" && line.nid ? noteStatusLabel(notesByNid.get(line.nid)) : null;
+      const trText = showTrNow && line.tr ? String(line.tr) : "";
+
+      let rec = lineEls.get(id);
+      if (!rec) {
+        const whoSpan = h("span", { class: "who2" }, h("span", { class: "spk", text: spk }));
+        const nstSpan = h("span", { class: "nst", hidden: true });
+        whoSpan.append(nstSpan);
+        const txtDiv = h("div", { class: "txt", dir: "auto", text: String(line.text || "") });
+        const tlSpan = h("span", { class: "tl", dir: "auto", hidden: true });
+        const el = h("div", { class: "live-ov-ln " + who + " new" }, whoSpan, txtDiv, tlSpan);
+        feed.insertBefore(el, wave);
+        rec = { el, who, spkEl: whoSpan.querySelector(".spk"), nstEl: nstSpan, txtEl: txtDiv, tlEl: tlSpan, text: "", tr: "", badge: "" };
+        lineEls.set(id, rec);
+        appended = true;
+      }
+
+      if (rec.spkEl.textContent !== spk) rec.spkEl.textContent = spk;
+      const newText = String(line.text || "");
+      if (rec.text !== newText) {
+        rec.text = newText;
+        rec.txtEl.textContent = newText;
+      }
+      if (rec.tr !== trText) {
+        rec.tr = trText;
+        rec.tlEl.textContent = trText;
+        rec.tlEl.hidden = !trText;
+      }
+      const badgeKey = noteBadge ? noteBadge.text + "|" + (noteBadge.bad ? "1" : "0") : "";
+      if (rec.badge !== badgeKey) {
+        rec.badge = badgeKey;
+        rec.nstEl.textContent = noteBadge ? noteBadge.text : "";
+        rec.nstEl.className = "nst" + (noteBadge && noteBadge.bad ? " bad" : "");
+        rec.nstEl.hidden = !noteBadge;
+      }
+    }
+
+    for (const [id, rec] of lineEls) {
+      if (!seenIds.has(id)) {
+        rec.el.remove();
+        lineEls.delete(id);
+      }
+    }
+
+    wave.hidden = !(s.phase === "ai_answering" && s.ai_speaking);
+    if (appended) feed.scrollTop = feed.scrollHeight;
+  }
+
+  function renderLiveMini(s, showMini) {
+    const mini = $("liveOvMini");
+    mini.hidden = !showMini;
+    mini.classList.toggle("show", showMini);
+    if (!showMini || !s) return;
+    $("liveMiniSt").textContent = t(s.phase === "ringing" ? "m_live_ringing" : "m_live_ai_on");
+    const whoEl = clear($("liveMiniWho"));
+    const c = s.caller || {};
+    if (c.name) whoEl.append(c.name);
+    else if (c.number) whoEl.append(h("bdi", { dir: "ltr", text: c.number }));
+    else whoEl.append(t("m_live_unknown"));
+
+    const lines = s.lines || [];
+    const last = lines[lines.length - 1];
+    const lineBox = $("liveMiniLine");
+    if (last) {
+      const body = !s.translate_dismissed && last.tr ? last.tr : last.text;
+      lineBox.textContent = `${speakerLabel(last.who)}: ${body}`;
+    } else {
+      lineBox.textContent = t("m_live_wait_speech");
+    }
+  }
+
+  function renderLivePreview() {
+    const s = liveState;
+    const ov = $("liveOv");
+    const ringShown = !!s && s.phase === "ringing" && isRingPreviewOn();
+    const aiAnswering = !!s && s.phase === "ai_answering";
+    const active = ringShown || aiAnswering;
+
+    if (!s || s.call !== curCallId) {
+      if (s && s.call !== curCallId) {
+        minimizedCallId = "";
+        endedRefreshedCall = "";
+        curCallId = s.call;
+      } else if (!s) {
+        curCallId = "";
+        minimizedCallId = "";
+      }
+      for (const rec of lineEls.values()) rec.el.remove();
+      lineEls.clear();
+      actsSig = "";
+    }
+
+    if (s && s.phase === "ended" && s.record_id && endedRefreshedCall !== s.call) {
+      endedRefreshedCall = s.call;
+      refreshCalls({ keep: true });
+    }
+
+    if (!active) {
+      ov.classList.remove("show");
+      ov.hidden = true;
+      renderLiveMini(null, false);
+      ensureClockTimer(false);
+      setBridgePreviewVisible(false);
+      return;
+    }
+
+    const minimized = minimizedCallId === s.call;
+    ov.hidden = minimized;
+    ov.classList.toggle("show", !minimized);
+    renderLiveMini(s, minimized);
+    ensureClockTimer(true);
+    setBridgePreviewVisible(!minimized);
+
+    // Caller title & metadata
+    const whoEl = clear($("liveOvWho"));
+    const c = s.caller || {};
+    if (c.name) whoEl.append(c.name);
+    else if (c.number) whoEl.append(h("bdi", { dir: "ltr", text: c.number }));
+    else whoEl.append(t("m_live_unknown"));
+
+    const numEl = clear($("liveOvNum"));
+    const metaParts = formatCallerNumberMeta(s);
+    metaParts.forEach((p, idx) => {
+      if (idx > 0) numEl.append(" · ");
+      numEl.append(p);
+    });
+
+    // History shown during ringing or before conversation starts
+    const showHist = s.phase === "ringing" || (!(s.lines || []).length && !s.verdict);
+    $("liveOvHist").hidden = !showHist;
+    if (showHist) formatLastCallEl(s.last);
+
+    // Verdict
+    const jEl = clear($("liveOvJudge"));
+    if (s.phase === "ai_answering" && s.verdict && s.verdict.headline) {
+      jEl.className = "live-ov-judge" + (s.verdict.kind === "scam" ? " scam" : s.verdict.urgent ? " urgent" : "");
+      jEl.append(s.verdict.headline);
+      if (s.verdict.advice) jEl.append(h("small", { text: " · " + s.verdict.advice }));
+    } else {
+      jEl.className = "live-ov-judge";
+    }
+
+    // Translate pill (top-end)
+    const trBtn = $("liveOvTr");
+    const trVis = s.phase === "ai_answering" && !!s.translate_active;
+    const trOn = trVis && !s.translate_dismissed;
+    trBtn.classList.toggle("vis", trVis);
+    trBtn.classList.toggle("on", trOn);
+    trBtn.setAttribute("aria-pressed", String(trOn));
+    trBtn.textContent = t(trOn ? "d_tr_hide" : "d_tr_btn");
+    $("liveOvLang").textContent = trOn ? t("m_live_tr_on") : "";
+
+    // Feed, input & actions
+    $("liveOvFeed").hidden = s.phase !== "ai_answering";
+    $("liveOvAsk").hidden = s.phase !== "ai_answering";
+    const errEl = $("liveOvNoteErr");
+    const notice = s.note_notice ? String(s.note_notice) : "";
+    if (notice) {
+      let msg = "";
+      if (notice === "note_dropped_other") {
+        const lastDropped = [...(s.notes || [])].reverse().find((n) => String(n.status || "").toLowerCase() === "dropped");
+        msg = (lastDropped && noteDropReasonText(lastDropped.why)) || t("m_live_note_dropped_other");
+      } else {
+        msg = hasText("m_live_" + notice) ? t("m_live_" + notice) : t("m_live_note_send_failed");
+      }
+      errEl.textContent = msg;
+      errEl.hidden = false;
+    } else {
+      errEl.hidden = true;
+    }
+
+    if (s.phase === "ai_answering") renderLiveFeed(s);
+    renderOvActions(s.phase);
+    tickOvClock();
+  }
+
+  $("liveOvTr").addEventListener("click", () => {
+    if (!liveState) return;
+    callBridgeAct("set_translate", { on: !!liveState.translate_dismissed });
+  });
+
+  $("liveOvAsk").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const inp = $("liveOvNoteIn");
+    const txt = inp.value.trim();
+    if (!txt) return;
+    if (callBridgeAct("send_note", { text: txt })) {
+      inp.value = "";
+      $("liveOvNoteErr").hidden = true;
+      toast(t("m_live_note_told"));
+    } else {
+      $("liveOvNoteErr").textContent = t("m_live_note_send_failed");
+      $("liveOvNoteErr").hidden = false;
+    }
+  });
+
+  $("liveMiniOpen").addEventListener("click", () => {
+    minimizedCallId = "";
+    renderLivePreview();
+  });
+  $("liveMiniTake").addEventListener("click", () => callBridgeAct("take_over"));
+
+  // Reopen web preview when tapping the live card on Calls home while BageoLive is active.
+  if ($("liveMain")) {
+    $("liveMain").addEventListener("click", (e) => {
+      if (liveState && (liveState.phase === "ai_answering" || (liveState.phase === "ringing" && isRingPreviewOn()))) {
+        e.stopImmediatePropagation();
+        minimizedCallId = "";
+        renderLivePreview();
+      }
+    }, true);
+  }
+
+  const prevBack = window.__bageoHandleBack;
+  window.__bageoHandleBack = function () {
+    if (liveOvOpen() && liveState && liveState.phase === "ai_answering") {
+      minimizedCallId = liveState.call;
+      callBridgeAct("minimize");
+      renderLivePreview();
+      return true;
+    }
+    return prevBack ? prevBack() : false;
+  };
+
+  function syncFromBridge() {
+    if (!hasLiveBridge()) return;
+    try { applyIncomingState(window.BageoLive.getState()); } catch (_) {}
+  }
+
+  new MutationObserver(() => {
+    if (liveState) renderLivePreview();
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang", "dir"] });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") syncFromBridge();
+  });
+
+  const prevResumed = window.__bageoResumed;
+  window.__bageoResumed = function () {
+    if (prevResumed) prevResumed();
+    syncFromBridge();
+  };
+
+  syncFromBridge();
+})();
+// <!-- /batch4:live -->
+
+// <!-- batch4:notify -->
+(function () {
+  const CALL_EVENTS = ["ai_live", "important_call", "urgent", "scam", "summary"];
+  const OTHER_EVENTS = ["errand_result", "ai_question", "reminder"];
+  const STYLES = ["full", "float", "banner", "tray"];
+  const DEF_EVENTS = {
+    ai_live: { on: true, style: "float", sound: false, vibrate: false, lock: "system" },
+    important_call: { on: true, style: "full", sound: true, vibrate: true, lock: "full" },
+    urgent: { on: true, style: "full", sound: true, vibrate: true, lock: "full" },
+    scam: { on: true, style: "tray", sound: false, vibrate: false, lock: "system" },
+    summary: { on: true, style: "tray", sound: true, vibrate: false, lock: "system" },
+    errand_result: { on: true, style: "banner", sound: true, vibrate: false, lock: "system" },
+    ai_question: { on: true, style: "banner", sound: true, vibrate: true, lock: "system" },
+    reminder: { on: true, style: "tray", sound: true, vibrate: false, lock: "system" },
+  };
+
+  let nset = {
+    events: JSON.parse(JSON.stringify(DEF_EVENTS)),
+    live_translate: "auto",
+    ring_preview_on: false,
+    ring_preview_secs: 6,
+    vendor_island: "auto",
+    can_overlay: true,
+    can_promote: true,
+    can_full_screen_intent: true,
+    sdk_int: 35,
+  };
+  let activeEvent = "";
+  let permAction = "";
+  let permDismissKey = "";
+  let dlgSavedTimer = 0;
+
+  function hasNotifyBridge() {
+    return !!(window.BageoLive && typeof window.BageoLive.getNotifySettings === "function");
+  }
+
+  function nsetLoad() {
+    const root = $("nsetRoot");
+    if (!root) return;
+    const supported = hasNotifyBridge();
+    root.hidden = !supported;
+    if (!supported) return;
+    try {
+      const raw = window.BageoLive.getNotifySettings();
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && typeof parsed === "object") {
+        nset = {
+          ...nset,
+          ...parsed,
+          events: { ...DEF_EVENTS, ...(parsed.events || {}) },
+        };
+      }
+    } catch (_) {}
+    nsetRender();
+  }
+
+  function nsetWrite(ev, field, value) {
+    haptic("toggle");
+    if (hasNotifyBridge() && typeof window.BageoLive.setNotifySetting === "function") {
+      try {
+        window.BageoLive.setNotifySetting(ev, field, String(value));
+      } catch (_) {}
+    }
+    flashSavedBadge();
+    const dlgSaved = $("nsetDlgSaved");
+    if (dlgSaved && $("nsetDlg").open) {
+      dlgSaved.textContent = t("m_autosaved");
+      clearTimeout(dlgSavedTimer);
+      dlgSavedTimer = setTimeout(() => { dlgSaved.textContent = ""; }, 1400);
+    }
+    nsetLoad();
+  }
+
+  function styleSummary(evCfg) {
+    if (!evCfg || !evCfg.on) return t("off");
+    return t("m_nset_st_" + (STYLES.includes(evCfg.style) ? evCfg.style : "tray"));
+  }
+
+  function makeEventRow(evKey) {
+    const cfg = nset.events[evKey] || DEF_EVENTS[evKey];
+    const chev = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    chev.setAttribute("class", "ic flip");
+    chev.setAttribute("viewBox", "0 0 24 24");
+    chev.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M9.5 6 15.5 12l-6 6");
+    chev.appendChild(path);
+    return h("button", {
+      type: "button",
+      class: "nset-row",
+      onclick: () => openEventDlg(evKey),
+    },
+      h("span", { class: "sl", text: t("m_nset_evt_" + evKey) }),
+      h("span", { class: "sv", text: styleSummary(cfg) }),
+      chev);
+  }
+
+  function renderPermBanner() {
+    const banner = $("nsetPermBanner");
+    const evs = Object.values(nset.events || {});
+    const usesFloat = evs.some((e) => e && e.on && e.style === "float");
+    const usesFull = evs.some((e) => e && e.on && e.style === "full");
+    permAction = "";
+    permDismissKey = "";
+
+    if (usesFloat && !nset.can_overlay && !store.get("pca.dismiss_overlay_perm")) {
+      permAction = "overlay";
+      permDismissKey = "pca.dismiss_overlay_perm";
+      $("nsetPermT").textContent = t("m_nset_perm_overlay_t");
+      $("nsetPermD").textContent = t("m_nset_perm_overlay_d");
+    } else if (Number(nset.sdk_int) >= 36 && !nset.can_promote && !store.get("pca.dismiss_promo_perm")) {
+      permAction = "promo";
+      permDismissKey = "pca.dismiss_promo_perm";
+      $("nsetPermT").textContent = t("m_nset_perm_promo_t");
+      $("nsetPermD").textContent = t("m_nset_perm_promo_d");
+    } else if (usesFull && !nset.can_full_screen_intent && !store.get("pca.dismiss_full_perm")) {
+      permAction = "full";
+      permDismissKey = "pca.dismiss_full_perm";
+      $("nsetPermT").textContent = t("m_nset_perm_full_t");
+      $("nsetPermD").textContent = t("m_nset_perm_full_d");
+    }
+    banner.hidden = !permAction;
+  }
+
+  function fillRingSecsSelect() {
+    const sel = $("nsetRingSecs");
+    if (!sel) return;
+    clear(sel);
+    for (let s = 3; s <= 8; s++) {
+      sel.append(h("option", { value: String(s), text: fmtUnit(s, "second") }));
+    }
+    const cur = Math.min(8, Math.max(3, Number(nset.ring_preview_secs) || 6));
+    sel.value = String(cur);
+  }
+
+  function nsetRender() {
+    if ($("nsetRoot").hidden) return;
+    renderPermBanner();
+    $("nsetRingOn").checked = !!nset.ring_preview_on;
+    $("nsetRingSecsBox").hidden = !nset.ring_preview_on;
+    fillRingSecsSelect();
+
+    const top = clear($("nsetCallsTop"));
+    top.append(makeEventRow("ai_live"));
+    $("nsetLiveTr").value = nset.live_translate === "off" ? "off" : "auto";
+
+    const rest = clear($("nsetCallsRest"));
+    for (const k of CALL_EVENTS.slice(1)) rest.append(makeEventRow(k));
+
+    const other = clear($("nsetOtherList"));
+    for (const k of OTHER_EVENTS) other.append(makeEventRow(k));
+
+    $("nsetVendorIsland").checked = nset.vendor_island !== "off";
+    if ($("nsetDlg").open && activeEvent) syncEventDlg();
+  }
+
+  function syncEventDlg() {
+    const cfg = nset.events[activeEvent] || DEF_EVENTS[activeEvent];
+    if (!cfg) return;
+    $("nsetDlgTitle").textContent = t("m_nset_evt_" + activeEvent);
+    $("nsetDlgDesc").textContent = t("m_nset_evt_" + activeEvent + "_d");
+    $("nsetDlgOn").checked = !!cfg.on;
+    $("nsetDlgBody").hidden = !cfg.on;
+    const st = STYLES.includes(cfg.style) ? cfg.style : "tray";
+    $("nsetDlgStyles").querySelectorAll(".nset-st").forEach((b) => {
+      b.setAttribute("aria-checked", String(b.dataset.st === st));
+    });
+    $("nsetDlgStyleNote").textContent = t("m_nset_st_" + st + "_d");
+    $("nsetDlgSound").checked = !!cfg.sound;
+    $("nsetDlgVibrate").checked = !!cfg.vibrate;
+    $("nsetDlgLock").value = ["system", "full", "hidden"].includes(cfg.lock) ? cfg.lock : "system";
+  }
+
+  function openEventDlg(evKey) {
+    haptic("tap");
+    activeEvent = evKey;
+    const d = $("nsetDlg");
+    if (!d || typeof d.showModal !== "function") return;
+    applyI18n(d);
+    $("nsetDlgSaved").textContent = "";
+    syncEventDlg();
+    d.showModal();
+  }
+
+  $("nsetPermGo").addEventListener("click", () => {
+    if (!window.BageoLive) return;
+    if (permAction === "overlay" && typeof window.BageoLive.openOverlaySettings === "function") window.BageoLive.openOverlaySettings();
+    else if (permAction === "promo" && typeof window.BageoLive.openPromotionSettings === "function") window.BageoLive.openPromotionSettings();
+    else if (permAction === "full" && typeof window.BageoLive.openFullScreenSettings === "function") window.BageoLive.openFullScreenSettings();
+  });
+  $("nsetPermLater").addEventListener("click", () => {
+    if (permDismissKey) store.set(permDismissKey, "1");
+    $("nsetPermBanner").hidden = true;
+  });
+
+  $("nsetRingOn").addEventListener("change", (e) => {
+    nsetWrite("ring_preview", "on", e.target.checked ? "true" : "false");
+  });
+  $("nsetRingSecs").addEventListener("change", (e) => {
+    nsetWrite("ring_preview", "secs", e.target.value);
+  });
+  $("nsetLiveTr").addEventListener("change", (e) => {
+    nsetWrite("live", "translate", e.target.value === "off" ? "off" : "auto");
+  });
+  $("nsetVendorIsland").addEventListener("change", (e) => {
+    nsetWrite("island", "vendor", e.target.checked ? "auto" : "off");
+  });
+
+  $("nsetDlgOn").addEventListener("change", (e) => {
+    if (activeEvent) nsetWrite(activeEvent, "on", e.target.checked ? "true" : "false");
+  });
+  $("nsetDlgStyles").addEventListener("click", (e) => {
+    const b = e.target.closest(".nset-st");
+    if (b && activeEvent) nsetWrite(activeEvent, "style", b.dataset.st);
+  });
+  $("nsetDlgSound").addEventListener("change", (e) => {
+    if (activeEvent) nsetWrite(activeEvent, "sound", e.target.checked ? "true" : "false");
+  });
+  $("nsetDlgVibrate").addEventListener("change", (e) => {
+    if (activeEvent) nsetWrite(activeEvent, "vibrate", e.target.checked ? "true" : "false");
+  });
+  $("nsetDlgLock").addEventListener("change", (e) => {
+    if (activeEvent) nsetWrite(activeEvent, "lock", e.target.value);
+  });
+  $("nsetDlgClose").addEventListener("click", () => $("nsetDlg").close());
+
+  const spNotify = $("sp-notify");
+  if (spNotify) {
+    new MutationObserver(() => {
+      if (!spNotify.hidden) nsetLoad();
+      else if ($("nsetDlg") && $("nsetDlg").open) $("nsetDlg").close();
+    }).observe(spNotify, { attributes: true, attributeFilter: ["hidden"] });
+  }
+  new MutationObserver(() => {
+    if (hasNotifyBridge()) nsetRender();
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang", "dir"] });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && spNotify && !spNotify.hidden) nsetLoad();
+  });
+  const prevResumedNotify = window.__bageoResumed;
+  window.__bageoResumed = function () {
+    if (prevResumedNotify) prevResumedNotify();
+    if (spNotify && !spNotify.hidden) nsetLoad();
+  };
+
+  nsetLoad();
+})();
+// <!-- /batch4:notify -->
 
 // ---------------------------------------------------------------- Boot
 (async function boot() {

@@ -50,6 +50,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.pixelcallai.streamer.live.LiveJsBridge
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -97,6 +98,7 @@ class StandaloneUi(private val activity: Activity) {
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var pendingExport: PendingExport? = null
+    private var liveBridge: LiveJsBridge? = null
 
     /** Headers (the console password) for the backup file being picked; null: none asked. */
     private var pendingImportHeaders: String? = null
@@ -187,6 +189,7 @@ class StandaloneUi(private val activity: Activity) {
         LocalAudioGuard(activity).setConsolePreviewAllowed(true)
         // In normal-phone mode the app's call link is up only while the console shows (AI errands).
         CallAudioService.onConsoleVisible(activity)
+        liveBridge?.onHostStart()
         if (::webView.isInitialized) {
             webView.onResume()
             webView.resumeTimers()
@@ -197,6 +200,7 @@ class StandaloneUi(private val activity: Activity) {
         finishAppIconSwitch()
         LocalAudioGuard(activity).setConsolePreviewAllowed(false)
         CallAudioService.onConsoleHidden(activity)
+        liveBridge?.onHostStop()
         if (::webView.isInitialized) {
             webView.onPause()
             webView.pauseTimers()
@@ -232,6 +236,8 @@ class StandaloneUi(private val activity: Activity) {
 
     fun onDestroy() {
         unregisterBackNavigation()
+        liveBridge?.detach()
+        liveBridge = null
         handler.removeCallbacks(pollRunnable)
         httpExecutor.shutdown()
         fileUploadCallback?.onReceiveValue(null)
@@ -404,6 +410,10 @@ class StandaloneUi(private val activity: Activity) {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         webView.addJavascriptInterface(MobileAppJsBridge(), "BageoAndroid")
+        val bridge = LiveJsBridge(activity) { if (::webView.isInitialized) webView else null }
+        liveBridge = bridge
+        bridge.attach()
+        webView.addJavascriptInterface(bridge, "BageoLive")
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
