@@ -255,6 +255,114 @@ pub struct Words {
     pub n_fit_adjusted: String,
     pub n_fit_problem: String,
     pub n_fit_unsupported: String,
+    // The phone app's live call screens, their notifications and settings
+    // ([`crate::live_feed`]): sent to the app in the owner's language.
+    pub n_live_who_caller: String,
+    pub n_live_who_ai: String,
+    pub n_live_who_owner_note: String,
+    pub n_live_who_carrier: String,
+    pub n_live_btn_reject: String,
+    pub n_live_btn_ai: String,
+    pub n_live_btn_me: String,
+    pub n_live_btn_hangup: String,
+    pub n_live_btn_minimize: String,
+    pub n_live_btn_take_over: String,
+    pub n_live_btn_view: String,
+    pub n_live_btn_send: String,
+    pub n_live_btn_tell_ai: String,
+    pub n_live_btn_collapse: String,
+    pub n_live_translate: String,
+    pub n_live_note_hint: String,
+    pub n_live_note_hint_reply: String,
+    pub n_live_ring_unknown: String,
+    pub n_live_kind_mobile: String,
+    pub n_live_kind_landline: String,
+    pub n_live_kind_toll_free: String,
+    pub n_live_kind_premium: String,
+    pub n_live_kind_hidden: String,
+    pub n_live_last_none: String,
+    pub n_live_locked_hint: String,
+    pub n_live_ai_listening: String,
+    pub n_live_ai_speaking: String,
+    pub n_live_verdict_delivery: String,
+    pub n_live_verdict_bank_verify: String,
+    pub n_live_verdict_important_notice: String,
+    pub n_live_verdict_schedule_invite: String,
+    pub n_live_verdict_casual_chat: String,
+    pub n_live_verdict_wrong_number: String,
+    pub n_live_verdict_scam: String,
+    pub n_live_verdict_sales: String,
+    pub n_live_advice_calm: String,
+    pub n_live_advice_careful: String,
+    pub n_live_advice_urgent: String,
+    pub n_live_note_dropped_other: String,
+    pub n_live_note_send_failed: String,
+    pub n_live_overlay_need_permission: String,
+    pub n_live_evt_ai_live: String,
+    pub n_live_evt_important_call: String,
+    pub n_live_evt_urgent: String,
+    pub n_live_evt_scam: String,
+    pub n_live_evt_summary: String,
+    pub n_live_evt_errand_result: String,
+    pub n_live_evt_ai_question: String,
+    pub n_live_evt_reminder: String,
+}
+
+impl Words {
+    /// The live call screens' words, by key without the `n_live_` prefix.
+    pub fn live_labels(&self) -> Vec<(&'static str, &str)> {
+        vec![
+            ("who_caller", self.n_live_who_caller.as_str()),
+            ("who_ai", self.n_live_who_ai.as_str()),
+            ("who_owner_note", self.n_live_who_owner_note.as_str()),
+            ("who_carrier", self.n_live_who_carrier.as_str()),
+            ("btn_reject", self.n_live_btn_reject.as_str()),
+            ("btn_ai", self.n_live_btn_ai.as_str()),
+            ("btn_me", self.n_live_btn_me.as_str()),
+            ("btn_hangup", self.n_live_btn_hangup.as_str()),
+            ("btn_minimize", self.n_live_btn_minimize.as_str()),
+            ("btn_take_over", self.n_live_btn_take_over.as_str()),
+            ("btn_view", self.n_live_btn_view.as_str()),
+            ("btn_send", self.n_live_btn_send.as_str()),
+            ("btn_tell_ai", self.n_live_btn_tell_ai.as_str()),
+            ("btn_collapse", self.n_live_btn_collapse.as_str()),
+            ("translate", self.n_live_translate.as_str()),
+            ("note_hint", self.n_live_note_hint.as_str()),
+            ("note_hint_reply", self.n_live_note_hint_reply.as_str()),
+            ("ring_unknown", self.n_live_ring_unknown.as_str()),
+            ("kind_mobile", self.n_live_kind_mobile.as_str()),
+            ("kind_landline", self.n_live_kind_landline.as_str()),
+            ("kind_toll_free", self.n_live_kind_toll_free.as_str()),
+            ("kind_premium", self.n_live_kind_premium.as_str()),
+            ("kind_hidden", self.n_live_kind_hidden.as_str()),
+            ("last_none", self.n_live_last_none.as_str()),
+            ("locked_hint", self.n_live_locked_hint.as_str()),
+            ("ai_listening", self.n_live_ai_listening.as_str()),
+            ("ai_speaking", self.n_live_ai_speaking.as_str()),
+            ("verdict_delivery", self.n_live_verdict_delivery.as_str()),
+            ("verdict_bank_verify", self.n_live_verdict_bank_verify.as_str()),
+            ("verdict_important_notice", self.n_live_verdict_important_notice.as_str()),
+            ("verdict_schedule_invite", self.n_live_verdict_schedule_invite.as_str()),
+            ("verdict_casual_chat", self.n_live_verdict_casual_chat.as_str()),
+            ("verdict_wrong_number", self.n_live_verdict_wrong_number.as_str()),
+            ("verdict_scam", self.n_live_verdict_scam.as_str()),
+            ("verdict_sales", self.n_live_verdict_sales.as_str()),
+            ("advice_calm", self.n_live_advice_calm.as_str()),
+            ("advice_careful", self.n_live_advice_careful.as_str()),
+            ("advice_urgent", self.n_live_advice_urgent.as_str()),
+            ("note_dropped_other", self.n_live_note_dropped_other.as_str()),
+            ("note_send_failed", self.n_live_note_send_failed.as_str()),
+            ("overlay_need_permission", self.n_live_overlay_need_permission.as_str()),
+            ("evt_ai_live", self.n_live_evt_ai_live.as_str()),
+            ("evt_important_call", self.n_live_evt_important_call.as_str()),
+            ("evt_urgent", self.n_live_evt_urgent.as_str()),
+            ("evt_scam", self.n_live_evt_scam.as_str()),
+            ("evt_summary", self.n_live_evt_summary.as_str()),
+            ("evt_errand_result", self.n_live_evt_errand_result.as_str()),
+            ("evt_ai_question", self.n_live_evt_ai_question.as_str()),
+            ("evt_reminder", self.n_live_evt_reminder.as_str()),
+        ]
+    }
 }
 
 /// The `strings`, `lists` and `formats` of a file in one object; nothing
@@ -333,19 +441,20 @@ mod tests {
     /// `h_urgent_scam_words` came after them, then the six `s_ai_fail_` and
     /// `h_ai_fail_announced` texts on why the AI could not answer, and the eight
     /// `n_fit_` texts about a phone's call audio, then `s_quota_wait` and
-    /// `s_late_summary` for a summary that waits for the quota, and five
-    /// `n_errand_ask_` labels for questions during a call. Update the hashes
+    /// `s_late_summary` for a summary that waits for the quota, five
+    /// `n_errand_ask_` labels for questions during a call, and the 49
+    /// `n_live_` words of the phone app's live call screens. Update the hashes
     /// here when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "4c1000248ca2e46f5f97e8d347f43bfb1bfae880c05338e5c324644760ba9421", 169),
-        ("zh-TW", "b0122b5d46aad22a0612492923be53efd81ba5922013f9728aca3d3cf8034f99", 169),
-        ("zh-CN", "e69fb45596ab329de0b3ce82d85c5c8d607208fa6fa901ac84d519ebba7152d2", 169),
-        ("ja", "ac6408e75f6561c8799fd4241c5b05a338301139c034719f2dae77762bb5254b", 169),
-        ("ko", "315a41701543b8c68b54d0cd9c4c543e047268f582ae0fc26e9428903a9eee9a", 169),
-        ("es", "75b14f1486ae3cf16a7cad6f73578927695e712ab94cbf1ea4e5ba65c7d82445", 169),
-        ("fr", "6f7803db56e3d953612acea3fd3cbea37febda5f0800b8acf3c29b6f4dcf8226", 169),
-        ("de", "d0bb487d668c0fe975862ee6cd6c9c60cf8c2b5d8ef03ad3cc7de2551d65cac7", 169),
-        ("pt", "39d5eaa371913274074132c733e44c44f20f54d909658f5b970c1d989033ef45", 169),
+        ("en", "f5d38582d7d1c23cde3d175b3cba1b147ec18c53f2f8fa67201e7b3ec8bc2896", 218),
+        ("zh-TW", "98966f831cad4739ea9ccb876b49892051a3e7f653d0d3b9e10c4d8cecc607ce", 218),
+        ("zh-CN", "1578eb1d92f86319f95e2b66d7be5314404f62a41664666a41c01572ab1d15c3", 218),
+        ("ja", "36e8bf4cefdfbcfb5f566fceca5475da96f9243d5052d590e8f251d43146ce61", 218),
+        ("ko", "03e38a2c101a9b3203ac37aae0301448a103d231b61c53b787825179973a8343", 218),
+        ("es", "6bd5ae7be6b49059514ee70aa1325a583be045cbdb84891f744c1985dc451383", 218),
+        ("fr", "ce99535323e3fc1479ac942c6f2ace007e75425ecb90a1ad8d5efceeb0bc4e04", 218),
+        ("de", "bb4349e46af874570f9fcbf1466f950b57591aeab8c46933c93e01ad0af20133", 218),
+        ("pt", "bb350f1e22529282e7ec641c205f90752018c8c2c56622e21a03ec0c7e41c1cc", 218),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");
@@ -551,6 +660,29 @@ mod tests {
         assert_eq!(load("not JSON").n_summary, en.n_summary);
         for e in Ext::all() {
             assert!(std::ptr::eq(&*words(Lang::Ext(e)), &*en), "{e:?}");
+        }
+    }
+
+    /// The live screens get every `n_live_` word, under its key without the
+    /// prefix, each one once, in every core language.
+    #[test]
+    fn the_live_labels_are_every_n_live_word() {
+        for l in CORE {
+            let w = words(l);
+            let all = serde_json::to_value(&*w).expect("serialize");
+            let mut want: Vec<String> = all
+                .as_object()
+                .expect("object")
+                .keys()
+                .filter_map(|k| k.strip_prefix("n_live_").map(str::to_string))
+                .collect();
+            want.sort();
+            let mut got: Vec<String> = w.live_labels().iter().map(|(k, _)| k.to_string()).collect();
+            got.sort();
+            assert_eq!(got, want, "{l:?}");
+            for (k, v) in w.live_labels() {
+                assert_eq!(all[format!("n_live_{k}")], v, "{l:?} {k}");
+            }
         }
     }
 

@@ -1133,6 +1133,36 @@ fn build_summary_input_in(
     s
 }
 
+/// `input` ([`build_summary_input`]) with what the owner typed to the AI
+/// during the call ("Tell the AI", in order), in a section of its own before
+/// the call facts: the owner's words, never the caller's. No notes: `input`
+/// as it is.
+pub fn add_owner_notes(input: &str, notes: &[&str]) -> String {
+    add_owner_notes_in(locale::notify_lang(), input, notes)
+}
+
+fn add_owner_notes_in(lang: Lang, input: &str, notes: &[&str]) -> String {
+    let lines: Vec<String> = notes
+        .iter()
+        .map(|n| n.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|n| !n.is_empty())
+        .map(|n| format!("- {n}\n"))
+        .collect();
+    if lines.is_empty() {
+        return input.to_string();
+    }
+    let (head, facts) = if lang.is_zh() {
+        ("【主人補充】（主人通話中打字告訴 AI 的話，是主人自己說的，不是對方說的）\n", "【通話資訊】\n")
+    } else {
+        ("[Owner's notes] (what the owner typed to the AI during the call: the owner's own words, not the caller's)\n", "[Call facts]\n")
+    };
+    let section = format!("{head}{}\n", lines.concat());
+    match input.rfind(facts) {
+        Some(at) => format!("{}{section}{}", &input[..at], &input[at..]),
+        None => format!("{input}{section}"),
+    }
+}
+
 /// The transcript's stored speaker labels (`對方：` / `接聽：`) as `Caller:` / `AI:`.
 pub fn relabel_dialogue_en(dialogue: &str) -> String {
     dialogue
@@ -1798,6 +1828,42 @@ mod tests {
         // A matter the model dropped is put back in Chinese only.
         assert!(polish_summary(Lang::ZhTw, "事情：聽不清楚", "對方：記得繳水費").contains("事情：繳水費"));
         assert_eq!(polish_summary(Lang::En, "About: unclear", "對方：記得繳水費"), "About: unclear");
+    }
+
+    /// What the owner told the AI during the call ("Tell the AI") reaches the
+    /// summary model in every core language, in a section of its own marked as
+    /// the owner's words: never the caller's lines, never the caller's matter,
+    /// and the prompt says what the section is.
+    #[test]
+    fn the_summary_knows_what_the_owner_told_the_ai() {
+        let dialogue = "接聽：Hello?\n對方：I have a parcel for you, is anyone home?";
+        let notes = ["我今天在家", "Je suis là après 18 h", "أنا في البيت حتى \u{200F}8\u{200F} مساءً", "אני בבית עד 18:00\u{200E}", "  "];
+        for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+            let input = build_summary_input_in(lang, "0912345678", 30_000, "", dialogue, "", "");
+            let with = add_owner_notes_in(lang, &input, &notes);
+            let (head, facts) = if lang.is_zh() { ("【主人補充】", "【通話資訊】") } else { ("[Owner's notes]", "[Call facts]") };
+            let at = with.find(head).unwrap_or_else(|| panic!("{lang:?}: {with}"));
+            assert!(at < with.find(facts).unwrap(), "{lang:?}: before the call facts: {with}");
+            for n in &notes[..4] {
+                assert!(with.contains(&format!("\n- {n}\n")), "{lang:?}: {n}: {with}");
+            }
+            assert!(!with.contains("\n- \n"), "an empty note is left out: {with}");
+            // The dialogue and the facts stay as they were.
+            assert_eq!(with.replace(&with[at..with.find(facts).unwrap()], ""), input, "{lang:?}");
+            // Never read as the caller's words.
+            assert!(!caller_side(&with).contains("我今天在家"), "{lang:?}");
+            assert_eq!(first_caller_line(&with), first_caller_line(&input), "{lang:?}");
+            assert_eq!(transcript_matter_hits(&add_owner_notes_in(lang, &input, &["記得繳水費"])), transcript_matter_hits(&input));
+            // The summary model is told what the section is.
+            let prompt = summary_system_prompt(lang, "Alex", &[]);
+            let named = if lang == Lang::ZhCn { "【主人补充】" } else { head };
+            assert!(prompt.contains(named), "{lang:?}: {prompt}");
+            assert!(!prompt.contains("{owner}"), "{lang:?}");
+        }
+        // No notes: the input as it was.
+        let input = build_summary_input_in(Lang::En, "", 30_000, "", dialogue, "", "");
+        assert_eq!(add_owner_notes_in(Lang::En, &input, &[]), input);
+        assert_eq!(add_owner_notes_in(Lang::En, &input, &[" \u{3000} "]), input);
     }
 
     #[test]

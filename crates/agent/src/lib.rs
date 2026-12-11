@@ -69,6 +69,7 @@ mod heard;
 mod hold_music;
 mod lan;
 mod lang_lock;
+mod live_feed;
 mod live_text;
 mod locale;
 mod log_text;
@@ -76,6 +77,7 @@ mod mcp;
 mod mdns;
 mod notify;
 mod openclaw;
+mod owner_note;
 mod pack_docs;
 mod pack_update;
 mod packs_store;
@@ -3568,6 +3570,10 @@ async fn handle_control_idle_ws(
                         if let (true, Some(id)) = (embedded, prewarm_id) {
                             watch_ring_prewarm(&state, &sink, &serial, &caller, id, ring_ms);
                         }
+                        // The phone's own screens: who rings, until the AI answers.
+                        if embedded {
+                            live_feed::ring(&serial, &caller, call_sim_country(&serial).as_deref(), u64::from(ring_ms), state.calls.clone());
+                        }
                     }
                     "incoming_cancel" => {
                         appointments::clear_phone_incoming(&serial);
@@ -3577,6 +3583,11 @@ async fn handle_control_idle_ws(
                             .cancel(&serial, None, "call ended before pickup");
                         state.reject_pending.take(&serial);
                         appointment_retry_held(&state).await;
+                        live_feed::ring_cancel(&serial, parsed.get("reason").and_then(Value::as_str));
+                    }
+                    // What the owner typed on the phone to tell the AI during its call.
+                    "owner_note" => {
+                        live_feed::owner_note(&serial, &parsed);
                     }
                     other => {
                         info!("control_idle text serial={serial} type={other}");
@@ -3988,6 +3999,12 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                         );
                                     }
                                     send_agent_info(&state, &sink, link).await;
+                                    // The built-in Bageo's live events go on this connection:
+                                    // the screens' words, and where a call going on stands.
+                                    if link.trusted {
+                                        live_feed::bind(state.control.clone());
+                                        live_feed::connected(&serial);
+                                    }
                                     handle_control_idle_ws(state, serial, sink, stream, link).await;
                                     return;
                                 }
@@ -4331,6 +4348,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                         }
                                         CidRoute::Reject => {
                                             cid_wait_pending.store(false, Ordering::SeqCst);
+                                            live_feed::ring_cancel(&serial, Some("rejected"));
                                             info!(
                                                 "unknown/private caller serial={serial} caller={:?} → reject WAV + hangup (skip greet/AI)",
                                                 urgent_call::masked(&caller_id)
@@ -4352,6 +4370,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                         }
                                         CidRoute::RejectList => {
                                             cid_wait_pending.store(false, Ordering::SeqCst);
+                                            live_feed::ring_cancel(&serial, Some("rejected"));
                                             start_reject_list_announce(
                                                 &sink,
                                                 &state,
@@ -4367,6 +4386,15 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                         }
                                         CidRoute::Greet => {
                                             cid_wait_pending.store(false, Ordering::SeqCst);
+                                            // The AI answers: the phone's screens follow the call
+                                            // (the built-in Bageo only).
+                                            if crate::config::is_embedded() {
+                                                let opened = active_call.lock().await.as_ref().map(|c| (c.id.clone(), c.started_at.clone()));
+                                                if let Some((id, at)) = opened {
+                                                    let mode = live_feed::mode_of(is_outbound, &serial, &caller_id);
+                                                    live_feed::open(&serial, &id, &at, mode, &caller_id, call_sim_country(&serial).as_deref());
+                                                }
+                                            }
                                             start_ivr_prompt(
                                                 &sink,
                                                 &state,
@@ -4518,6 +4546,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     };
                                     match wait_route {
                                         CidRoute::Reject => {
+                                            live_feed::ring_cancel(&serial, Some("rejected"));
                                             info!(
                                                 "late hidden CID on ringing serial={serial} caller={:?} → reject-only",
                                                 urgent_call::masked(&caller_id)
@@ -4538,6 +4567,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                             .await;
                                         }
                                         CidRoute::RejectList => {
+                                            live_feed::ring_cancel(&serial, Some("rejected"));
                                             info!(
                                                 "late CID on ringing serial={serial} caller={:?} → 拒接號碼",
                                                 urgent_call::masked(&caller_id)
@@ -4560,6 +4590,13 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                                 "late visible CID on ringing serial={serial} caller={:?} → period greet",
                                                 urgent_call::masked(&caller_id)
                                             );
+                                            if crate::config::is_embedded() {
+                                                let opened = active_call.lock().await.as_ref().map(|c| (c.id.clone(), c.started_at.clone()));
+                                                if let Some((id, at)) = opened {
+                                                    let mode = live_feed::mode_of(is_outbound, &serial, &caller_id);
+                                                    live_feed::open(&serial, &id, &at, mode, &caller_id, call_sim_country(&serial).as_deref());
+                                                }
+                                            }
                                             start_ivr_prompt(
                                                 &sink,
                                                 &state,
@@ -4787,6 +4824,14 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     let appointment_book = call.appointment_book();
                                     let snap = call.snap();
                                     let record = state.calls.finalize(call, "ended").await;
+                                    if crate::config::is_embedded() {
+                                        live_feed::end(
+                                            &serial,
+                                            &record.id,
+                                            live_feed::end_reason(record.ended_by.as_deref(), &record.events),
+                                            record.duration_ms,
+                                        );
+                                    }
                                     save_reject_list_notes(&state, &record);
                                     // Press-1 Gemini/TRTC: notification with full transcript (brief delay for last STT).
                                     // A persona-mode AI-fail hangup already set phase=Done, but the owner
@@ -4802,6 +4847,8 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                         );
                                     }
                                 }
+                                // No record (or it was ended above): the phone's screens close the call all the same.
+                                live_feed::end(&serial, "", "caller_hangup", 0);
                                 clear_call_sim(&serial);
                                 urgent_call::clear_takeover(&canonical_device_serial(&serial));
                                 caller_id.clear();
@@ -4920,6 +4967,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                 if let Some(c) = active_call.lock().await.as_mut() {
                                     c.push_event("owner_takeover");
                                 }
+                                live_feed::took_over(&serial);
                                 info!("owner_takeover serial={serial} — stopped AI without hangup");
                                 let _ = send_json(
                                     &sink,
@@ -6447,6 +6495,7 @@ async fn record_whitelist_direct_transfer(
             dialogue_translations: Vec::new(),
             dialogue_unheard: Vec::new(),
             dialogue_starts_ms: Vec::new(),
+            owner_notes: Vec::new(),
             recording_text: String::new(),
             end_hint: end_hint.to_string(),
             source: "whitelist_transfer".to_string(),
@@ -6535,6 +6584,7 @@ fn save_reject_list_notes(state: &AppState, record: &CallRecord) {
         dialogue_translations: Vec::new(),
         dialogue_unheard: Vec::new(),
         dialogue_starts_ms: Vec::new(),
+        owner_notes: Vec::new(),
         recording_text: String::new(),
         end_hint: if declined {
             p.bl_declined_hint.clone()
@@ -9352,16 +9402,20 @@ fn ai_talk_tg_summary_now(
         // Gemini's own labelled dialogue is the primary source; Whisper backs it up
         // (noisy lines → garbage). Sections are explained to the summary model
         // in `TG_SUMMARY_SYSTEM_PROMPT`.
+        // What the owner told the AI from the phone: kept on the record apart
+        // from what was said, and the summary knows it as the owner's words.
+        let owner_notes = live_feed::take_owner_notes(&call_id);
         let have_any = !live.is_empty() || !whisper.is_empty() || !remote_tx.is_empty();
         let transcript = if have_any {
-            summary::build_summary_input(
+            let input = summary::build_summary_input(
                 &caller,
                 duration_ms,
                 &end_hint,
                 &live,
                 &whisper,
                 &remote_tx,
-            )
+            );
+            summary::add_owner_notes(&input, &owner_notes.iter().map(|n| n.text.as_str()).collect::<Vec<_>>())
         } else {
             String::new()
         };
@@ -9526,6 +9580,7 @@ fn ai_talk_tg_summary_now(
             dialogue_translations: Vec::new(),
             dialogue_unheard: unheard,
             dialogue_starts_ms: starts,
+            owner_notes,
             recording_text: remote_tx.clone(),
             end_hint: end_hint.clone(),
             source: note_source.to_string(),
