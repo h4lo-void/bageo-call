@@ -32,4 +32,5 @@
     <string name="lp_note_send_failed">보내지 못했어요. 다시 시도해 주세요.</string>
     <string name="lp_evt_ai_live">AI 응답 중</string>
     <string name="lp_reject_failed">거절하지 못했어요. AI가 받아요.</string>
+    <string name="lp_answer_failed">받지 못했어요. 다시 시도해 주세요.</string>
 </resources>

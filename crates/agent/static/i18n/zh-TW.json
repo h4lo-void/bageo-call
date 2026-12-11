@@ -1681,6 +1681,8 @@
     "m_live_note_why_not_live": "AI 已不在通話中",
     "m_live_note_failed": "沒送出",
     "m_live_note_send_failed": "沒送出，請再試一次。",
+    "m_live_reject_failed": "沒能拒接，AI 會接聽。",
+    "m_live_answer_failed": "沒能接起，請再試一次。",
     "m_live_note_told": "AI 會用自己的話告訴對方",
     "m_live_wait_speech": "等對方說話…",
     "m_live_locked_hint": "解鎖後可看通話內容",

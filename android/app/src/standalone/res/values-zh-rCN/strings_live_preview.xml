@@ -32,4 +32,5 @@
     <string name="lp_note_send_failed">没发出，请再试一次。</string>
     <string name="lp_evt_ai_live">AI 接听中</string>
     <string name="lp_reject_failed">没能拒接，AI 会接听。</string>
+    <string name="lp_answer_failed">没能接起，请再试一次。</string>
 </resources>

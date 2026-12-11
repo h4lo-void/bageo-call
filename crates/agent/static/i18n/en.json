@@ -1681,6 +1681,8 @@
     "m_live_note_why_not_live": "AI is no longer on the call",
     "m_live_note_failed": "Not sent",
     "m_live_note_send_failed": "Couldn't send. Try again.",
+    "m_live_reject_failed": "Couldn't decline. The AI will answer.",
+    "m_live_answer_failed": "Couldn't pick up. Try again.",
     "m_live_note_told": "AI will say this in its own words",
     "m_live_wait_speech": "Waiting for them to speak…",
     "m_live_locked_hint": "Unlock to view call details",

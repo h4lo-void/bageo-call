@@ -433,17 +433,16 @@ object VivoSuperx {
  * [EXTRA_DO] = [DO_NOTE], the typed text under [KEY_NOTE].
  */
 object TellAiAction {
-    const val RECEIVER_CLASS = "com.pixelcallai.streamer.live.LiveNoteReceiver"
-    const val EXTRA_DO = "live_do"
-    const val DO_NOTE = "note"
-    const val KEY_NOTE = "live_note"
+    const val RECEIVER_CLASS = LiveIntents.RECEIVER_CLASS
+    const val EXTRA_DO = LiveIntents.EXTRA_DO
+    const val DO_NOTE = LiveIntents.DO_NOTE
+    const val KEY_NOTE = LiveIntents.KEY_NOTE
     const val REQUEST_CODE = 7104
 }
 
 /**
- * The real [NotificationEnhancers.enhance]. The contract file still holds the
- * empty shell; it forwards here once the contract owner adds the one-line call.
- * Call it last, after the content intent and actions are set.
+ * The real [NotificationEnhancers.enhance]: the contract's [NotificationEnhancers]
+ * forwards here. Call it last, after the content intent and actions are set.
  */
 object IslandEnhancers {
     private const val TAG = "LiveIsland"

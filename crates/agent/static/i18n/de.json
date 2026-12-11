@@ -1681,6 +1681,8 @@
     "m_live_note_why_not_live": "KI ist nicht mehr am Telefon",
     "m_live_note_failed": "Nicht gesendet",
     "m_live_note_send_failed": "Senden fehlgeschlagen. Bitte erneut versuchen.",
+    "m_live_reject_failed": "Ablehnen hat nicht geklappt. Die KI nimmt ab.",
+    "m_live_answer_failed": "Annehmen hat nicht geklappt. Bitte erneut versuchen.",
     "m_live_note_told": "Die KI sagt das in eigenen Worten",
     "m_live_wait_speech": "Warte auf den Anrufer…",
     "m_live_locked_hint": "Für Anrufdetails entsperren",

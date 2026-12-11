@@ -32,4 +32,5 @@
     <string name="lp_note_send_failed">Não enviado. Tente de novo.</string>
     <string name="lp_evt_ai_live">IA atendendo</string>
     <string name="lp_reject_failed">Não foi possível recusar. A IA vai atender.</string>
+    <string name="lp_answer_failed">Não foi possível atender. Tente de novo.</string>
 </resources>

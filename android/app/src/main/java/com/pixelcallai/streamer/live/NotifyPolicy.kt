@@ -171,12 +171,12 @@ object NotifyPolicy {
 
     fun settings(ctx: Context): NotifySettings {
         if (!BuildConfig.STANDALONE) return NotifyDefaults.settings()
-        return NotifySettingsStore.load(NotifySettingsStore.kv(ctx))
+        return NotifySettingsStore.load(migratedKv(ctx))
     }
 
     fun isOn(ctx: Context, e: NotifyEvent): Boolean {
         if (!BuildConfig.STANDALONE) return true
-        return NotifySettingsStore.event(NotifySettingsStore.kv(ctx), e).on
+        return NotifySettingsStore.event(migratedKv(ctx), e).on
     }
 
     fun decorate(
@@ -198,7 +198,8 @@ object NotifyPolicy {
         if (!BuildConfig.STANDALONE) return false
         val nm = ctx.getSystemService(NotificationManager::class.java)
         synchronized(lock) {
-            val kv = NotifySettingsStore.kv(ctx)
+            // The old switch is carried over first, so it never overwrites this write.
+            val kv = migratedKv(ctx)
             if (!NotifySettingsStore.set(kv, group, field, value)) return false
             val e = NotifySettingsStore.eventOfKey(group)
             if (e != null && nm != null) {
@@ -281,13 +282,25 @@ object NotifyPolicy {
         return id
     }
 
-    private fun ensureReady(ctx: Context, kv: NotifyKv, nm: NotificationManager) {
+    /** The settings, with the old `summary_notif` switch carried over once (the only reader of the old value). */
+    private fun migratedKv(ctx: Context): NotifyKv {
+        val kv = NotifySettingsStore.kv(ctx)
+        migrateLegacy(ctx, kv)
+        return kv
+    }
+
+    private fun migrateLegacy(ctx: Context, kv: NotifyKv) {
+        if (NotifySettingsStore.isMigrated(kv)) return
         val legacy = try {
             Prefs.isStandaloneCallSummaryNotif(ctx)
         } catch (_: Exception) {
             null
         }
         NotifySettingsStore.migrateLegacy(kv, legacy)
+    }
+
+    private fun ensureReady(ctx: Context, kv: NotifyKv, nm: NotificationManager) {
+        migrateLegacy(ctx, kv)
         if (reconciled) return
         reconciled = true
         for (e in NotifyEvent.entries) {

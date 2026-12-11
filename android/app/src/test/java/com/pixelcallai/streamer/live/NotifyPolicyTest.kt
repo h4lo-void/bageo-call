@@ -82,6 +82,24 @@ class NotifyPolicyTest {
     }
 
     @Test
+    fun the_old_summary_switch_is_carried_over_only_once() {
+        val kv = MemoryNotifyKv()
+        assertFalse(NotifySettingsStore.isMigrated(kv))
+        // Not readable yet (before the first unlock): tried again later.
+        NotifySettingsStore.migrateLegacy(kv, null)
+        assertFalse(NotifySettingsStore.isMigrated(kv))
+        NotifySettingsStore.migrateLegacy(kv, false)
+        assertTrue(NotifySettingsStore.isMigrated(kv))
+        // The page's switch now writes summary.on; a stale old value never comes back over it.
+        assertTrue(NotifySettingsStore.set(kv, "summary", "on", "true"))
+        NotifySettingsStore.migrateLegacy(kv, false)
+        assertTrue(event(kv, NotifyEvent.SUMMARY).on)
+        assertTrue(NotifySettingsStore.set(kv, "summary", "on", "false"))
+        NotifySettingsStore.migrateLegacy(kv, true)
+        assertFalse(event(kv, NotifyEvent.SUMMARY).on)
+    }
+
+    @Test
     fun a_change_during_a_call_keeps_the_ai_live_channel_until_the_call_ends() {
         val kv = MemoryNotifyKv()
         val first = NotifyRules.resolve(kv, NotifyEvent.AI_LIVE, event(kv, NotifyEvent.AI_LIVE), false, false)

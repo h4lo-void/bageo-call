@@ -1681,6 +1681,8 @@
     "m_live_note_why_not_live": "AI はもう通話していません",
     "m_live_note_failed": "送信失敗",
     "m_live_note_send_failed": "送れませんでした。もう一度お試しください。",
+    "m_live_reject_failed": "拒否できませんでした。AI が応答します。",
+    "m_live_answer_failed": "応答できませんでした。もう一度お試しください。",
     "m_live_note_told": "AI が自分の言葉で相手に伝えます",
     "m_live_wait_speech": "相手の発言を待っています…",
     "m_live_locked_hint": "ロック解除すると内容を表示します",

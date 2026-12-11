@@ -125,6 +125,8 @@ class CallAudioService : Service() {
     private var answerRetryJob: Job? = null
     private var callStateWatchdogJob: Job? = null
     @Volatile private var answerScheduled = false
+    /** Ring preview "Answer" on this call could not pick it up after the AI's answer was called off ([performLiveAnswer]). */
+    @Volatile private var liveAnswerRetry = NO_CALL_INSTANCE
     @Volatile private var lastRingingSignalAt = 0L
     /** [ensureHeavyInit] ran. */
     private var heavyInitDone = false
@@ -437,10 +439,6 @@ class CallAudioService : Service() {
                 if (BuildConfig.STANDALONE) {
                     performOwnerHangup(buttonInstance(intent))
                 }
-            }
-            ACTION_LIVE_ANSWER -> {
-                if (BuildConfig.STANDALONE) performLiveAnswer(buttonInstance(intent))
-                armWatcher()
             }
             ACTION_REFRESH_NOTIF -> {
                 armWatcher()
@@ -1194,11 +1192,12 @@ class CallAudioService : Service() {
                 wakeController?.onCallIdle()
                 Log.i(TAG, "IDLE — end call session")
                 // A ring the agent's plan declined ended because of that decline.
-                if (answerScheduled && !callActive) {
+                if ((answerScheduled || liveAnswerRetry != NO_CALL_INSTANCE) && !callActive) {
                     sendIncomingCancel(if (answerRejected || ringDeclinedByPlan) CANCEL_REJECTED else CANCEL_CALLER_HANGUP)
                 }
                 ringDeclinedByPlan = false
                 answerScheduled = false
+                liveAnswerRetry = NO_CALL_INSTANCE
                 answerIssuedFor = null
                 whitelistInstance = NO_CALL_INSTANCE
                 lastRingingSignalAt = 0L
@@ -1675,7 +1674,7 @@ class CallAudioService : Service() {
      */
     private fun performLiveReject(buttonInstance: Long): Boolean {
         val target = ringingTargetFor(buttonInstance.takeIf { it != NO_CALL_INSTANCE } ?: SilentInCallService.ringingCallInstanceId())
-        if (target == NO_CALL_INSTANCE || !answerScheduled) {
+        if (target == NO_CALL_INSTANCE || !ringsForPreview(target)) {
             Log.i(TAG, "ring preview decline: call instance=$buttonInstance is not ringing for the AI — nothing declined")
             return false
         }
@@ -1697,6 +1696,7 @@ class CallAudioService : Service() {
         pendingAnswerPlan?.cancel()
         pendingAnswerPlan = null
         answerScheduled = false
+        liveAnswerRetry = NO_CALL_INSTANCE
         ringGivenUp = true
         answerRejected = true
         ownerHandlingCallFlag = true
@@ -1704,20 +1704,36 @@ class CallAudioService : Service() {
         sendIncomingCancel(CANCEL_REJECTED)
     }
 
-    /** Ring preview "Answer": the owner picks up the call that rang for the AI, at once. */
-    private fun performLiveAnswer(buttonInstance: Long) {
+    /**
+     * Ring preview "Answer": the owner picks up the call that rang for the AI, at once. True when
+     * it was picked up. Not ringing for the AI: nothing changes, the AI answers as planned. The
+     * pick-up itself failed: the AI's answer is already called off, so the call stays the owner's
+     * and the next "Answer" or "Decline" on it is taken ([liveAnswerRetry]); the agent hears
+     * `owner_answered` only once the call is picked up (or the usual cancel when it ends ringing).
+     */
+    private fun performLiveAnswer(buttonInstance: Long): Boolean {
         val target = ringingTargetFor(buttonInstance.takeIf { it != NO_CALL_INSTANCE } ?: SilentInCallService.ringingCallInstanceId())
-        if (target == NO_CALL_INSTANCE || !answerScheduled) {
+        if (target == NO_CALL_INSTANCE || !ringsForPreview(target)) {
             Log.i(TAG, "ring preview answer: call instance=$buttonInstance is not ringing for the AI — nothing answered")
-            return
+            return false
         }
-        sendIncomingCancel(CANCEL_OWNER_ANSWERED)
         activeTakeoverCaller = SilentInCallService.ringingCallInfo()?.callerId.orEmpty().ifBlank { currentCallerId() }
         activeTakeoverCallerName = LiveCallHub.state()?.callerName.orEmpty()
         activeUrgentReason = ""
-        performWhitelistAnswer(target)
-        Log.i(TAG, "ring preview: the owner answered instance=$target")
+        val ok = performWhitelistAnswer(target, openUiOnlyIfAnswered = true)
+        if (ok) {
+            liveAnswerRetry = NO_CALL_INSTANCE
+            sendIncomingCancel(CANCEL_OWNER_ANSWERED)
+        } else {
+            liveAnswerRetry = target
+        }
+        Log.i(TAG, "ring preview: owner answer instance=$target ok=$ok")
+        return ok
     }
+
+    /** Call [target] rings for the ring preview: the AI's answer is planned, or the owner's pick-up of it just failed. */
+    private fun ringsForPreview(target: Long): Boolean =
+        answerScheduled || (target != NO_CALL_INSTANCE && target == liveAnswerRetry)
 
     /**
      * Decline the ringing call: the in-call service first, then Telecom's endCall, and once more
@@ -3751,11 +3767,15 @@ class CallAudioService : Service() {
      * while that very call still rings. [fromScreen]: the call screen asked; it shows the
      * call controls itself once the call is up, so it is not opened again.
      */
-    private fun performWhitelistAnswer(buttonInstance: Long = NO_CALL_INSTANCE, fromScreen: Boolean = false) {
+    private fun performWhitelistAnswer(
+        buttonInstance: Long = NO_CALL_INSTANCE,
+        fromScreen: Boolean = false,
+        openUiOnlyIfAnswered: Boolean = false,
+    ): Boolean {
         val target = ringingTargetFor(buttonInstance.takeIf { it != NO_CALL_INSTANCE } ?: whitelistInstance)
         if (target == NO_CALL_INSTANCE) {
             Log.i(TAG, "whitelist answer: call instance=$buttonInstance no longer rings — nothing answered")
-            return
+            return false
         }
         answerJob?.cancel()
         answerJob = null
@@ -3773,7 +3793,7 @@ class CallAudioService : Service() {
         val ok = SilentInCallService.answerForOwner(target)
         Log.i(TAG, "whitelist answer instance=$target ok=$ok")
         updateNotification()
-        if (!fromScreen) {
+        if (!fromScreen && (ok || !openUiOnlyIfAnswered)) {
             launchOwnerCallUi(
                 mode = "in_call",
                 callerId = activeTakeoverCaller.ifBlank { currentCallerId() },
@@ -3783,6 +3803,7 @@ class CallAudioService : Service() {
                 instanceId = target,
             )
         }
+        return ok
     }
 
     /** The owner gives the whitelist call [buttonInstance] to the AI: only while that very call still rings. */
@@ -4027,8 +4048,6 @@ class CallAudioService : Service() {
         const val ACTION_OWNER_HANGUP = "com.pixelcallai.streamer.OWNER_HANGUP"
         const val ACTION_REFRESH_NOTIF = "com.pixelcallai.streamer.REFRESH_NOTIF"
         const val ACTION_SWITCH_TO_NORMAL = "com.pixelcallai.streamer.SWITCH_TO_NORMAL"
-        /** Ring preview "Answer" ([LiveCallHub]): the owner answers the call that rings for the AI. */
-        const val ACTION_LIVE_ANSWER = "com.pixelcallai.streamer.LIVE_ANSWER"
         /** Standalone normal phone: the console came on screen ([onConsoleVisible]). */
         const val ACTION_CONSOLE_VISIBLE = "com.pixelcallai.streamer.CONSOLE_VISIBLE"
         const val EXTRA_URGENT_ID = "urgent_id"
@@ -4409,18 +4428,29 @@ class CallAudioService : Service() {
         fun liveReject(ctx: Context, instanceId: Long): Boolean {
             if (!BuildConfig.STANDALONE) return false
             val svc = instance ?: return false
-            if (!svc.answerScheduled) return false
+            if (!svc.answerScheduled && svc.liveAnswerRetry == NO_CALL_INSTANCE) return false
             if (Looper.myLooper() == Looper.getMainLooper()) return svc.performLiveReject(instanceId)
             return svc.mainHandler.post {
                 if (!svc.performLiveReject(instanceId)) LiveCallHub.rejectFailed(svc, instanceId)
             }
         }
 
-        /** Ring preview "Answer": the owner picks the ringing call up now. */
+        /**
+         * Ring preview "Answer": the owner picks call [instanceId] up now. Like [liveReject]: false
+         * when it was not picked up (the preview stays and says so); off the main thread a pick-up
+         * that did not work brings the preview back ([LiveCallHub.answerFailed]).
+         */
         fun liveAnswer(ctx: Context, instanceId: Long): Boolean {
-            if (!BuildConfig.STANDALONE || instance?.answerScheduled != true) return false
-            startCallServiceCompat(ctx, screenAction(ctx, ACTION_LIVE_ANSWER, instanceId, fromScreen = true))
-            return true
+            if (!BuildConfig.STANDALONE) return false
+            val svc = instance ?: return false
+            if (!svc.answerScheduled && svc.liveAnswerRetry == NO_CALL_INSTANCE) return false
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return svc.performLiveAnswer(instanceId).also { svc.armWatcher() }
+            }
+            return svc.mainHandler.post {
+                if (!svc.performLiveAnswer(instanceId)) LiveCallHub.answerFailed(svc, instanceId)
+                svc.armWatcher()
+            }
         }
 
         /** Ring preview "Let AI answer": the ring wait ends now. False when no ring is waiting. */

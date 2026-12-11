@@ -1681,6 +1681,8 @@
     "m_live_note_why_not_live": "L'IA n'est plus en ligne",
     "m_live_note_failed": "Non envoyé",
     "m_live_note_send_failed": "Échec de l'envoi. Réessayez.",
+    "m_live_reject_failed": "Refus impossible. L'IA va répondre.",
+    "m_live_answer_failed": "Impossible de décrocher. Réessayez.",
     "m_live_note_told": "L'IA le dira avec ses propres mots",
     "m_live_wait_speech": "En attente de l'interlocuteur…",
     "m_live_locked_hint": "Déverrouillez pour voir le contenu",

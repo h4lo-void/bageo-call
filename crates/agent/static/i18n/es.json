@@ -1681,6 +1681,8 @@
     "m_live_note_why_not_live": "La IA ya no está en la llamada",
     "m_live_note_failed": "No enviado",
     "m_live_note_send_failed": "No se pudo enviar. Inténtalo de nuevo.",
+    "m_live_reject_failed": "No se pudo rechazar. La IA contestará.",
+    "m_live_answer_failed": "No se pudo contestar. Inténtalo de nuevo.",
     "m_live_note_told": "La IA lo dirá con sus propias palabras",
     "m_live_wait_speech": "Esperando a que hable…",
     "m_live_locked_hint": "Desbloquea para ver los detalles",

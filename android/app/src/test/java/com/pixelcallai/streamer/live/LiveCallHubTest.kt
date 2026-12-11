@@ -412,7 +412,55 @@ class LiveCallHubTest {
         assertEquals(LivePhase.ENDED, c2.state?.phase)
     }
 
-    private class FakeHost(var sendOk: Boolean = true, var rejectOk: Boolean = true) : LiveHubHost {
+    @Test
+    fun an_answer_the_phone_refuses_keeps_the_ring_and_says_so() {
+        val host = FakeHost(answerOk = false)
+        val engine = LiveHubEngine(core, host, { now }) { "n" }
+        core.ingest(ring("lc_p"))
+        assertFalse(engine.act(LiveAction.Answer))
+        assertEquals(listOf("answer"), host.calls)
+        assertEquals(LivePhase.RINGING, core.state?.phase)
+        assertEquals(LiveHubCore.NOTICE_ANSWER_FAILED, core.state?.noteNotice)
+        // A second try that works closes the ring.
+        host.answerOk = true
+        assertTrue(engine.act(LiveAction.Answer))
+        assertEquals(LivePhase.ENDED, core.state?.phase)
+        // The AI answered meanwhile (another call): the notice goes with the ring.
+        val c2 = LiveHubCore { now }
+        val e2 = LiveHubEngine(c2, FakeHost(answerOk = false), { now }) { "n" }
+        c2.ingest(ring("lc_q"))
+        assertFalse(e2.act(LiveAction.Answer))
+        c2.ingest(open("lc_q", 2))
+        assertEquals(LivePhase.AI_ANSWERING, c2.state?.phase)
+        assertNull(c2.state?.noteNotice)
+    }
+
+    @Test
+    fun an_answer_that_fails_later_brings_the_ring_back() {
+        val host = FakeHost()
+        val engine = LiveHubEngine(core, host, { now }) { "n" }
+        core.ingest(ring("lc_a"), ringInstance = 5L)
+        assertTrue(engine.act(LiveAction.Answer))
+        // Closed at once, not when the agent says so.
+        assertEquals(LivePhase.ENDED, core.state?.phase)
+        // A decline's undo does not bring back a ring that was picked up.
+        assertFalse(core.undoReject(5L))
+        assertTrue(core.undoAnswer(5L))
+        assertEquals("lc_a", core.state?.call)
+        assertEquals(LivePhase.RINGING, core.state?.phase)
+        assertEquals(LiveHubCore.NOTICE_ANSWER_FAILED, core.state?.noteNotice)
+        assertFalse(core.undoAnswer(5L))
+
+        // A pick-up that failed for another call does not bring this one back.
+        val c2 = LiveHubCore { now }
+        val e2 = LiveHubEngine(c2, host, { now }) { "n" }
+        c2.ingest(ring("lc_c"), ringInstance = 7L)
+        assertTrue(e2.act(LiveAction.Answer))
+        assertFalse(c2.undoAnswer(8L))
+        assertEquals(LivePhase.ENDED, c2.state?.phase)
+    }
+
+    private class FakeHost(var sendOk: Boolean = true, var rejectOk: Boolean = true, var answerOk: Boolean = true) : LiveHubHost {
         val calls = mutableListOf<String>()
         val sent = mutableListOf<String>()
 
@@ -420,7 +468,7 @@ class LiveCallHubTest {
 
         override fun aiNow(): Boolean = true.also { calls += "aiNow" }
 
-        override fun answer(instanceId: Long): Boolean = true.also { calls += "answer" }
+        override fun answer(instanceId: Long): Boolean = answerOk.also { calls += "answer" }
 
         override fun hangup(instanceId: Long): Boolean = true.also { calls += "hangup" }
 

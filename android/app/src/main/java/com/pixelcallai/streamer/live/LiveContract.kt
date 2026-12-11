@@ -813,5 +813,5 @@ object LiveSurfaces {
 
 object NotificationEnhancers {
     fun enhance(ctx: Context, b: NotificationCompat.Builder, s: LiveState): Enhanced =
-        Enhanced(promoted = false, vendor = null)
+        IslandEnhancers.enhance(ctx, b, s)
 }

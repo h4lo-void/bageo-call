@@ -134,6 +134,8 @@ object NotifySettingsStore {
      * `persistent_notif` has no event of its own (the idle notice is the silent service channel,
      * not one of the eight), so it keeps living in `Prefs`. Pass null when the old value cannot be read yet.
      */
+    fun isMigrated(kv: NotifyKv): Boolean = kv.get(KEY_MIGRATED) != null
+
     fun migrateLegacy(kv: NotifyKv, legacySummaryNotif: Boolean?): Boolean {
         if (kv.get(KEY_MIGRATED) != null) return false
         if (legacySummaryNotif == null) return false

@@ -168,6 +168,15 @@ object LiveCallHub {
         if (changed) publish()
     }
 
+    /** Same for "Answer": the phone could not pick call [instanceId] up, so the ring comes back with "could not pick up". */
+    fun answerFailed(ctx: Context, instanceId: Long) {
+        if (!BuildConfig.STANDALONE) return
+        remember(ctx)
+        val changed = synchronized(lock) { core.undoAnswer(instanceId) }
+        Log.i(TAG, "live pick-up not done, ring shown again=$changed")
+        if (changed) publish()
+    }
+
     internal fun applyTranslations(ctx: Context, call: String, got: List<Triple<String, String, String>>) {
         remember(ctx)
         val changed = synchronized(lock) { core.applyTranslations(call, got) }

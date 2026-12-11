@@ -44,8 +44,12 @@ internal class LiveHubCore(private val clock: () -> Long) {
     /** Calls that came while another was still on screen, oldest first; each waits for the one before to end. */
     private val queued = ArrayList<Queued>()
 
-    /** The ring the owner declined a moment ago, kept until the phone says whether it was declined. */
+    /**
+     * The ring the owner declined or picked up a moment ago, kept until the phone says whether
+     * it worked; [closedNotice] is what the ring says if it comes back.
+     */
     private var rejected: LiveState? = null
+    private var closedNotice = NOTICE_REJECT_FAILED
     private var endedAtMs = 0L
     private var noCallSinceMs = 0L
     private var replayNoteSeq = 0
@@ -208,10 +212,16 @@ internal class LiveHubCore(private val clock: () -> Long) {
     fun localEnd(): Boolean = end(clock())
 
     /** The owner's decline went out to the phone: the preview closes now; [undoReject] brings it back if it did not work. */
-    fun localReject(): Boolean {
+    fun localReject(): Boolean = closeForOwner(NOTICE_REJECT_FAILED)
+
+    /** The owner's pick-up went out to the phone: the preview closes now; [undoAnswer] brings it back if it did not work. */
+    fun localAnswer(): Boolean = closeForOwner(NOTICE_ANSWER_FAILED)
+
+    private fun closeForOwner(notice: String): Boolean {
         val s = state ?: return false
         if (!end(clock())) return false
         rejected = s
+        closedNotice = notice
         return true
     }
 
@@ -228,8 +238,14 @@ internal class LiveHubCore(private val clock: () -> Long) {
      * screen with [NOTICE_REJECT_FAILED] and goes on as before. A call that took the screen
      * meanwhile waits behind it again.
      */
-    fun undoReject(instanceId: Long): Boolean {
+    fun undoReject(instanceId: Long): Boolean = reopen(instanceId, NOTICE_REJECT_FAILED)
+
+    /** Same for a pick-up the phone could not make: the ring is back with [NOTICE_ANSWER_FAILED]. */
+    fun undoAnswer(instanceId: Long): Boolean = reopen(instanceId, NOTICE_ANSWER_FAILED)
+
+    private fun reopen(instanceId: Long, notice: String): Boolean {
         val r = rejected ?: return false
+        if (closedNotice != notice) return false
         rejected = null
         if (instanceId != 0L && r.instanceId != 0L && r.instanceId != instanceId) return false
         val cur = state
@@ -239,7 +255,7 @@ internal class LiveHubCore(private val clock: () -> Long) {
             while (queued.size > MAX_QUEUED) queued.removeAt(queued.size - 1)
         }
         // Only a real call is declined on the phone (a replayed one ends at once), so this is not a replay.
-        state = r.copy(noteNotice = NOTICE_REJECT_FAILED)
+        state = r.copy(noteNotice = notice)
         replay = false
         endedAtMs = 0L
         noCallSinceMs = 0L
@@ -386,8 +402,8 @@ internal class LiveHubCore(private val clock: () -> Long) {
                 ownerLang = langOr(lang),
                 rtl = if (o.dir.isNotBlank()) o.dir == "rtl" else base.rtl,
                 labels = labels,
-                // The ring's "could not decline" is over once the AI has the call.
-                noteNotice = base.noteNotice.takeUnless { it == NOTICE_REJECT_FAILED },
+                // The ring's "could not decline / pick up" is over once the AI has the call.
+                noteNotice = base.noteNotice.takeUnless { it == NOTICE_REJECT_FAILED || it == NOTICE_ANSWER_FAILED },
             )
         }
         return LiveState(
@@ -435,6 +451,7 @@ internal class LiveHubCore(private val clock: () -> Long) {
         const val NOTICE_SEND_FAILED = "note_send_failed"
         const val NOTICE_DROPPED = "note_dropped_other"
         const val NOTICE_REJECT_FAILED = "reject_failed"
+        const val NOTICE_ANSWER_FAILED = "answer_failed"
         const val WHY_SEND_FAILED = "send_failed"
         const val WHY_ENDED = "ended"
 
@@ -531,7 +548,14 @@ internal class LiveHubEngine(val core: LiveHubCore, var host: LiveHubHost, priva
             }
             LiveAction.Answer -> {
                 if (s.phase != LivePhase.RINGING) return false
-                if (core.replay || host.answer(s.instanceId)) core.localEnd() else false
+                if (core.replay) return core.localEnd()
+                // Not picked up (no service, not this call, the phone refused): the ring stays on screen and says so.
+                if (host.answer(s.instanceId)) {
+                    core.localAnswer()
+                } else {
+                    core.notice(LiveHubCore.NOTICE_ANSWER_FAILED)
+                    false
+                }
             }
             LiveAction.Hangup -> {
                 if (s.phase == LivePhase.ENDED) return false

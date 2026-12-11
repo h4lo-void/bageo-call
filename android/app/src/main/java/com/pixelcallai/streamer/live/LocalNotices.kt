@@ -47,14 +47,8 @@ object LocalNotices {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = NotificationCompat.Builder(ctx, chId)
-            .setSmallIcon(android.R.drawable.sym_action_chat)
-            .setContentTitle(title)
-            .setContentText(body.lineSequence().firstOrNull().orEmpty())
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setContentIntent(openPi)
-            .setAutoCancel(true)
-        if (callerId.isNotBlank()) {
+        val firstLine = body.lineSequence().firstOrNull().orEmpty()
+        val callBack: Pair<String, PendingIntent>? = if (callerId.isNotBlank()) {
             val labelId = ctx.resources.getIdentifier("sa_btn_callback", "string", ctx.packageName)
             val label = if (labelId != 0) ctx.getString(labelId) else "Call back"
             val dialIntent = Intent().apply {
@@ -63,14 +57,28 @@ object LocalNotices {
                 putExtra("dial_number", callerId)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
-            val dialPi = PendingIntent.getActivity(
+            label to PendingIntent.getActivity(
                 ctx,
                 notifId + 10_000,
                 dialIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            builder.addAction(android.R.drawable.ic_menu_call, label, dialPi)
+        } else {
+            null
         }
+        // Style "float": Bageo's small floating card; the banner only when it could not be drawn.
+        if (NotifySettingsStore.event(NotifySettingsStore.kv(ctx), event).style == "float") {
+            val card = FloatEventCard(event, title, firstLine, listOfNotNull(callBack), openPi)
+            if (FloatEvents.post(ctx, card)) return
+        }
+        val builder = NotificationCompat.Builder(ctx, chId)
+            .setSmallIcon(android.R.drawable.sym_action_chat)
+            .setContentTitle(title)
+            .setContentText(firstLine)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(openPi)
+            .setAutoCancel(true)
+        callBack?.let { (label, dialPi) -> builder.addAction(android.R.drawable.ic_menu_call, label, dialPi) }
         NotifyPolicy.decorate(ctx, builder, event)
         nm.notify(notifId, builder.build())
     }

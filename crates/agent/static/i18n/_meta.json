@@ -8758,6 +8758,16 @@
     "who": "the owner",
     "placeholders": []
   },
+  "m_live_reject_failed": {
+    "where": "Phone app, ring preview: the owner tapped Decline but the phone could not decline the call; the AI answers as planned. English: Couldn't decline. The AI will answer.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_answer_failed": {
+    "where": "Phone app, ring preview: the owner tapped Answer but the phone could not pick the call up; the ring preview is back and the owner can tap again. English: Couldn't pick up. Try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "m_live_note_told": {
     "where": "Phone app, live call preview: toast after sending a note to AI. English: AI will say this in its own words",
     "who": "the owner",

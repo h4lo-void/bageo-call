@@ -51,6 +51,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.pixelcallai.streamer.live.LiveJsBridge
+import com.pixelcallai.streamer.live.NotifyEvent
+import com.pixelcallai.streamer.live.NotifyPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -750,7 +752,7 @@ class StandaloneUi(private val activity: Activity) {
         val prefs = JSONObject()
             .put("daily_sound", Prefs.isStandaloneDailySound(activity))
             .put("persistent_notif", Prefs.isStandalonePersistentNotif(activity))
-            .put("summary_notif", Prefs.isStandaloneCallSummaryNotif(activity))
+            .put("summary_notif", NotifyPolicy.isOn(activity, NotifyEvent.SUMMARY))
             .put("dnd_auto", Prefs.isStandaloneDndAutoAi(activity))
             .put("dnd_any", Prefs.isStandaloneDndAnyMode(activity))
             .put("whitelist_action", Prefs.standaloneWhitelistAction(activity))
@@ -1009,7 +1011,8 @@ class StandaloneUi(private val activity: Activity) {
                         CallAudioService.refreshNotification(activity)
                     }
                     "summary_notif" -> {
-                        Prefs.setStandaloneCallSummaryNotif(activity, boolVal)
+                        // Same switch as the notify page's "Call summary" (summary.on); the old pref is only read once to carry it over.
+                        NotifyPolicy.set(activity, "summary", "on", boolVal.toString())
                     }
                     "dnd_auto" -> {
                         if (boolVal && !DedicatedDndManager.hasPolicyAccess(activity)) {

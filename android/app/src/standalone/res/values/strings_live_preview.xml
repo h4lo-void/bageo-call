@@ -36,4 +36,5 @@
     <string name="lp_note_send_failed">Not sent. Try again.</string>
     <string name="lp_evt_ai_live">AI answering</string>
     <string name="lp_reject_failed">Couldn\'t decline. The AI will answer.</string>
+    <string name="lp_answer_failed">Couldn\'t pick up. Try again.</string>
 </resources>
