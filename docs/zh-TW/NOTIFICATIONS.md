@@ -145,7 +145,7 @@ AI 代打的通話中遇到要你決定的事，會先問你，最多等 40 秒�
 | [Telegram](#telegram) | Bot 權杖、聊天 ID | 通用；預約卡片只有它有 |
 | [Discord](#discord) | Webhook 網址，或 Bot 權杖和頻道 ID | Discord 伺服器 |
 | [Slack / Mattermost](#slack--mattermost) | Incoming Webhook 網址，或 Bot 權杖和頻道 ID | 工作群組 |
-| [Microsoft Teams](#microsoft-teams) | Workflow Webhook 網址 | 用 Microsoft 365 的公司 |
+| [Microsoft Teams](#microsoft-teams) | Workflow 網址 | 用 Microsoft 365 的公司 |
 | [Google Chat](#google-chat) | Webhook 網址 | Google Workspace |
 | [Rocket.Chat](#rocketchat) | Webhook 網址 | 自架團隊聊天 |
 | [Zulip](#zulip) | 伺服器網址、Bot 信箱和 API 金鑰、頻道 | 開源團隊聊天 |
@@ -229,7 +229,7 @@ AI 代打的通話中遇到要你決定的事，會先問你，最多等 40 秒�
 | 欄位 | 填什麼 |
 |---|---|
 | Bot 權杖 | `xoxb-` 開頭的權杖 |
-| App 層級權杖（聊天室操作用） | `xapp-` 開頭的權杖 |
+| App 權杖（下指令） | `xapp-` 開頭的權杖 |
 | 頻道 ID | 頻道的 ID |
 
 ### Microsoft Teams
@@ -242,7 +242,7 @@ AI 代打的通話中遇到要你決定的事，會先問你，最多等 40 秒�
 
 | 欄位 | 填什麼 |
 |---|---|
-| Workflow Webhook 網址 | 第 3 步的網址 |
+| Workflow 網址 | 第 3 步的網址 |
 
 ### Google Chat
 
@@ -303,7 +303,7 @@ AI 代打的通話中遇到要你決定的事，會先問你，最多等 40 秒�
 |---|---|
 | 伺服器網址 | `https://cloud.example.org` |
 | 使用者:應用程式密碼 | `bageo:xxxxx-xxxxx-xxxxx-xxxxx-xxxxx` |
-| 對話代碼（token） | `abc123xy` |
+| 對話代碼 | `abc123xy` |
 
 ### Synology Chat
 
@@ -389,7 +389,7 @@ Signal 沒有 Bot API，所以要透過你自己架的伺服器。
 | 欄位 | 填什麼 |
 |---|---|
 | API 權杖 | 該應用程式的 token |
-| 使用者金鑰（User key） | Pushover 首頁上你的 user key |
+| 使用者金鑰 | Pushover 首頁上你的 user key |
 
 ### Pushbullet
 
@@ -481,7 +481,7 @@ Signal 沒有 Bot API，所以要透過你自己架的伺服器。
 
 | 欄位 | 填什麼 |
 |---|---|
-| appToken（AT_…）或 SPT | `SPT_…` 或 `AT_…` |
+| appToken 或 SPT | `SPT_…` 或 `AT_…` |
 | UID 或主題 ID | 只有 appToken 才要填：`UID_…` 和主題數字，用逗號分隔 |
 
 ### Chanify
@@ -539,7 +539,7 @@ smtps://you@example.com@smtp.example.com:465    一連線就走 TLS
 
 | 欄位 | 填什麼 |
 |---|---|
-| SMTP 網址（smtp://帳號@主機:埠） | 如上 |
+| smtp://帳號@主機 | 如上 |
 | 密碼 | 帳號密碼，或郵件服務要求的應用程式密碼／授權碼 |
 | 寄到（空白＝寄給登入帳號） | 收件人 |
 
@@ -563,7 +563,7 @@ smtps://you@example.com@smtp.example.com:465    一連線就走 TLS
 1. 到 <https://ifttt.com/maker_webhooks> 連結 Webhooks；「Documentation」會顯示你的**金鑰**。
 2. 建立 Applet：*If* Webhooks →「Receive a web request」，事件名稱例如 `bageo_call`，*Then* 選你想做的事。
 
-在 Applet 裡，`{{Value1}}` 是標題、`{{Value2}}` 是內容、`{{Value3}}` 是事件（`summary`、`incoming`…）。
+在 Applet 裡，`{{Value1}}` 是標題、`{{Value2}}` 是內容、`{{Value3}}` 是事件（`summary`、`incoming`…）。事件名稱要和 Applet 一樣。
 
 | 欄位 | 填什麼 |
 |---|---|
@@ -576,7 +576,7 @@ smtps://you@example.com@smtp.example.com:465    一連線就走 TLS
 
 | 欄位 | 填什麼 |
 |---|---|
-| 通知網址（…/notify/KEY） | `http://apprise.local:8000/notify/<your config key>` |
+| 通知網址 | `http://apprise.local:8000/notify/<your config key>` |
 | 標籤（選填） | 要送到的標籤 |
 
 ### Webhook (JSON)

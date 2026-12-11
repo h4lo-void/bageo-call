@@ -452,7 +452,6 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .er-task{margin-top:6px;white-space:pre-wrap;font-size:15px}
 .er-task.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .er-sec>h3{margin-top:16px}
-.er-watch{margin-inline-start:auto;font-weight:400}
 .er-lines{max-height:260px;overflow:auto;padding:4px 10px}
 .er-q{margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--fill)}
 .er-q-h{color:var(--accent);font-weight:600;font-size:14px}
@@ -652,7 +651,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
   </div>
 
   <div class="banner" id="lpCard" hidden role="status">
-    <span class="grow"><b id="lpCardAsk"></b> <span id="lpCardHelp"></span></span>
+    <span class="grow"><b id="lpCardAsk"></b></span>
     <span class="banner-acts">
       <button type="button" class="link" id="lpCardGet" data-i18n="ex_download"></button>
       <button type="button" class="link" id="lpCardLater" data-i18n="lp_not_now"></button>
@@ -767,7 +766,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
           <span class="ptime" id="dTime" dir="ltr"></span>
         </div>
         <audio id="dAudio" preload="none"></audio>
-        <p class="help" id="dTrackHint"></p>
         <p class="muted small" id="dNoRec" data-i18n="d_norec" hidden></p>
       </div>
 
@@ -822,8 +820,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
     </div>
 
     <form id="erForm" autocomplete="off" novalidate>
-      <p class="er-intro" data-i18n="er_new_d"></p>
-
       <div class="field">
         <label for="erTo" data-i18n="er_to"></label>
         <div class="er-to">
@@ -841,8 +837,8 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 
       <h3 class="gl" id="lbl-er-id" data-i18n="er_identity"></h3>
       <div class="choice" role="radiogroup" aria-labelledby="lbl-er-id">
-        <label><input type="radio" name="er_identity" value="assistant" checked /><span><b id="erIdAssistant"></b><small data-i18n="er_id_assistant_d"></small></span></label>
-        <label><input type="radio" name="er_identity" value="owner" /><span><b id="erIdOwner"></b><small data-i18n="er_id_owner_d"></small></span></label>
+        <label><input type="radio" name="er_identity" value="assistant" checked /><span><b id="erIdAssistant"></b></span></label>
+        <label><input type="radio" name="er_identity" value="owner" /><span><b id="erIdOwner"></b></span></label>
       </div>
 
       <!-- Which SIM: only when this phone has more than one -->
@@ -858,7 +854,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 
       <div class="er-pre" id="erPre" role="group" aria-labelledby="erPreT" hidden>
         <b id="erPreT" data-i18n="er_pre_t"></b>
-        <p class="help" id="erPreD" data-i18n="er_pre_d"></p>
         <p class="help" id="erPreNote" hidden><b data-i18n="er_pre_note"></b> <span id="erPreNoteT"></span></p>
         <div id="erPreList"></div>
         <div id="erPreOpt" hidden style="margin-top:10px"><b data-i18n="er_pre_opt"></b><div id="erPreOptList"></div></div>
@@ -1012,7 +1007,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
           <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
         </button>
       </div>
-      <p class="foot" style="text-align:center;margin-top:22px" data-i18n="s_meta"></p>
     </div>
 
     <!-- Settings Sub-Pages Form (Instant Auto-Save) -->
@@ -1032,7 +1026,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
               <select id="f-gemini_voice_name" data-k="gemini_voice_name" data-t="text"></select>
               <button type="button" class="btn" id="btnPvVoice" data-i18n="pv_voice"></button>
             </div>
-            <div class="help" data-i18n="f_voice_h"></div>
           </div>
           <div class="pv" id="pvVoiceBox" hidden>
             <span class="pv-status" id="pvVoiceStatus" aria-live="polite"></span>
@@ -1043,7 +1036,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
             <label for="f-language" data-i18n="f_language"></label>
             <select id="f-language" data-k="language" data-t="text"></select>
             <div class="help" data-i18n="f_language_h"></div>
-            <div class="help" id="langPartial" data-i18n="lang_partial" hidden></div>
+            <details class="fold" id="langPartial" hidden><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="fold_info"></span></summary><div class="help" data-i18n="lang_partial"></div></details>
           </div>
 
           <div class="field" id="homeCountryField">
@@ -1059,7 +1052,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
           <div class="field">
             <label for="f-gemini_api_key"><span data-i18n="f_key_phone"></span><span class="tag" data-flag="gemini_api_key"></span></label>
             <div data-secret="gemini_api_key"></div>
-            <div class="help"><span data-i18n="f_key_h"></span> <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" data-i18n="f_key_link"></a></div>
+            <div class="help"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" data-i18n="f_key_link"></a></div>
           </div>
         </div>
       </div>
@@ -1193,14 +1186,14 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
           </div>
           <div class="hr"></div>
           <label class="sw"><span><b data-i18n="f_unknown"></b><small data-i18n="f_unknown_h"></small></span><input type="checkbox" data-k="answer_unknown_callers" data-t="bool" /></label>
-          <label class="sw"><span><b data-i18n="f_reply_lang"></b><small data-i18n="f_reply_lang_h"></small></span><input type="checkbox" data-k="reply_in_caller_language" data-t="bool" /></label>
+          <label class="sw"><span><b data-i18n="f_reply_lang"></b></span><input type="checkbox" data-k="reply_in_caller_language" data-t="bool" /></label>
+          <details class="fold"><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="fold_info"></span></summary><div class="help" data-i18n="f_reply_lang_h"></div></details>
         </div>
 
         <div class="card pad">
           <div class="field">
             <label for="f-ambience_kind" data-i18n="f_amb"></label>
             <select id="f-ambience_kind" data-k="ambience_kind" data-t="text"></select>
-            <div class="help" data-i18n="f_amb_h"></div>
           </div>
           <div class="field">
             <label for="f-ambience_level" data-i18n="f_amb_level"></label>
@@ -1300,7 +1293,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
       <!-- Subpage: sales and scam calls, blacklist -->
       <div class="spage" id="sp-spam" data-sp="spam" hidden>
         <div class="card pad">
-          <p class="help" style="margin-top:0;margin-bottom:6px" data-i18n="g_spam_d"></p>
           <label class="sw"><span><b data-i18n="f_stall"></b><small data-i18n="f_stall_h"></small></span><input type="checkbox" data-k="persona_stall_spam" data-t="bool" /></label>
           <label class="sw"><span><b data-i18n="f_scam_blind"></b><small data-i18n="f_scam_blind_h"></small></span><input type="checkbox" data-k="scam_review_without_keywords" data-t="bool" /></label>
           <div class="field"><label for="f-persona_stall_max_min" data-i18n="f_stall_max"></label>
@@ -1329,7 +1321,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
               <select id="f-reject_voice_name" data-k="reject_voice_name" data-t="text"></select>
               <button type="button" class="btn" id="btnPvReject" data-i18n="b_preview"></button>
             </div>
-            <div class="help" data-i18n="f_reject_voice_h"></div>
             <div class="pv"><span class="pv-status" id="pvRejectStatus" aria-live="polite"></span></div>
             <audio id="pvRejectAudio" controls preload="none" hidden></audio>
           </div>
@@ -1349,7 +1340,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
       <div class="spage" id="sp-phone" data-sp="phone" hidden>
         <div class="card pad">
           <label class="sw"><span><b data-i18n="m_daily_sound"></b><small data-i18n="m_daily_sound_h"></small></span><input type="checkbox" id="mpDailySound" /></label>
-          <label class="sw"><span><b data-i18n="m_summary_notif"></b><small data-i18n="m_summary_notif_h"></small></span><input type="checkbox" id="mpSummaryNotif" /></label>
+          <label class="sw"><span><b data-i18n="m_summary_notif"></b></span><input type="checkbox" id="mpSummaryNotif" /></label>
           <label class="sw"><span><b data-i18n="m_persist_notif"></b></span><input type="checkbox" id="mpPersistNotif" /></label>
         </div>
 
@@ -1365,7 +1356,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
       <!-- Subpage: notification channels, bookings and the summary service -->
       <div class="spage" id="sp-notify" data-sp="notify" hidden>
         <div class="card pad">
-          <label class="sw"><span><b data-i18n="f_notify_on"></b><small data-i18n="f_notify_on_h"></small></span><input type="checkbox" data-k="call_notify" data-t="bool" /></label>
+          <label class="sw"><span><b data-i18n="f_notify_on"></b></span><input type="checkbox" data-k="call_notify" data-t="bool" /></label>
           <div class="field">
             <div class="lbl" data-i18n="n_channels"></div>
             <div class="rows" id="chanRows"></div>
@@ -1485,7 +1476,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
             <button type="button" class="link" id="btnPkRestore" data-i18n="pk_restore" hidden></button>
             <span class="pv-status" id="pkStatus" aria-live="polite"></span>
           </div>
-          <div class="help" data-i18n="pk_h"></div>
 
           <h3 class="gl" data-i18n="ex_title"></h3>
           <div class="help" style="margin-top:0" data-i18n="ex_desc"></div>
@@ -1527,12 +1517,13 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
               <select id="f-gemini_thinking_level" data-k="gemini_thinking_level" data-t="text">
                 <option value="low" data-i18n="th_low"></option><option value="medium" data-i18n="th_medium"></option><option value="high" data-i18n="th_high"></option>
               </select></div>
-            <label class="sw" style="margin-top:8px"><span><b data-i18n="f_prewarm"></b><small data-i18n="f_prewarm_h"></small></span><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /></label>
-            <label class="sw"><span><b data-i18n="f_barge"></b><small data-i18n="f_barge_h"></small></span><input type="checkbox" data-k="gemini_barge_in" data-t="bool" /></label>
+            <label class="sw" style="margin-top:8px"><span><b data-i18n="f_prewarm"></b></span><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /></label>
+            <label class="sw"><span><b data-i18n="f_barge"></b></span><input type="checkbox" data-k="gemini_barge_in" data-t="bool" /></label>
+            <details class="fold"><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="fold_info"></span></summary><div class="help" data-i18n="f_barge_h"></div></details>
             <label class="sw"><span><b data-i18n="f_vad_phone"></b><small data-i18n="f_vad_h"></small></span><input type="checkbox" data-k="gemini_server_vad" data-t="bool" /></label>
             <div class="field"><label for="f-gemini_persona_prompt" data-i18n="f_prompt"></label>
               <textarea id="f-gemini_persona_prompt" data-k="gemini_persona_prompt" data-t="text" rows="5" dir="auto" data-i18n-ph="f_prompt_ph" spellcheck="false"></textarea>
-              <div class="help" data-i18n="f_prompt_h"></div>
+              <details class="fold"><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="fold_info"></span></summary><div class="help" data-i18n="f_prompt_h"></div></details>
               <details class="fold" style="margin-top:8px">
                 <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="p_builtin"></span></summary>
                 <pre class="block prose" id="defaultPrompt"></pre>
@@ -1637,7 +1628,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 <dialog id="vsDlg" aria-labelledby="vsTitle">
   <form method="dialog">
     <h2 id="vsTitle" data-i18n="vs_title"></h2>
-    <p class="help" style="margin-top:4px" data-i18n="vs_hint"></p>
     <div class="field" style="margin-top:8px">
       <input type="search" id="vsSearch" dir="auto" data-i18n-ph="vs_ph" data-i18n-aria="vs_ph" autocomplete="off" />
     </div>
@@ -1651,7 +1641,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 <dialog id="lpDlg" aria-labelledby="lpDlgAsk">
   <form method="dialog">
     <h2 id="lpDlgAsk"></h2>
-    <p id="lpDlgHelp"></p>
     <div class="dlg-btns">
       <button type="button" class="btn" id="lpDlgLater" data-i18n="lp_not_now"></button>
       <button type="button" class="btn primary" id="lpDlgGet" data-i18n="ex_download"></button>
@@ -1709,7 +1698,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
         <option value="blacklist" data-i18n="ct_kind_blacklist"></option>
         <option value="stall" data-i18n="ct_kind_stall"></option>
       </select>
-      <p class="help" data-i18n="ct_kind_help"></p>
     </div>
     <div class="field"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" maxlength="80" autocomplete="off" /></div>
     <div class="field">
@@ -1735,13 +1723,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 <dialog id="wlTermsDlg" aria-labelledby="wlTermsTitle">
   <form method="dialog" id="wlTermsForm">
     <h2 id="wlTermsTitle" data-i18n="wl_call_terms_title"></h2>
-    <ul class="terms">
-      <li data-i18n="wl_call_terms_1"></li>
-      <li data-i18n="wl_call_terms_2"></li>
-      <li data-i18n="wl_call_terms_3"></li>
-      <li data-i18n="wl_call_terms_4"></li>
-      <li data-i18n="wl_call_terms_5"></li>
-    </ul>
+    <p><span data-i18n="wl_call_terms_2"></span> <a id="wlTermsFull" target="_blank" rel="noopener" data-i18n="wl_call_terms_full"></a></p>
     <div class="dlg-btns">
       <button type="button" class="btn" id="wlTermsCancel" data-i18n="wl_call_terms_cancel"></button>
       <button type="submit" class="btn primary" id="wlTermsOk" value="ok" data-i18n="wl_call_terms_ok"></button>
@@ -1752,7 +1734,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 <dialog id="calDlg" aria-labelledby="calDlgTitle">
   <form method="dialog">
     <h2 id="calDlgTitle" data-i18n="cal_pick_title"></h2>
-    <p data-i18n="cal_pick_body"></p>
     <div class="cal-list" id="calDlgList"></div>
     <div class="dlg-btns">
       <button type="submit" class="btn" data-i18n="cancel"></button>
@@ -2184,9 +2165,12 @@ function errCodeText(code) {
   const key = phoneKey("err_" + String(code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_"));
   return hasText(key) ? t(key) : t("err_try_again");
 }
+// Codes worded by another code's sentence.
+const ERR_SAME_AS = { contacts_save_failed: "save_failed", backup_password_short: "password_too_short" };
 function apiErrorText(data, status) {
   const raw = String((data && (data.error || data.detail)) || "").trim();
-  const code = String((data && data.code) || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const said = String((data && data.code) || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const code = ERR_SAME_AS[said] || said;
   const key = phoneKey("err_" + code);
   if (!code || !hasText(key)) return t(status === 0 ? "err_network" : "err_try_again");
   const text = t(key, { field: data.field ? chanFieldLabel(String(data.kind || ""), String(data.field)) : "" });
@@ -2210,7 +2194,7 @@ function askToken() {
   if (!tokenAsk) {
     tokenAsk = (async () => {
       for (;;) {
-        const v = await ask({ title: t("token_title"), body: t("token_body"), label: t("token_label"), ok: t("token_submit"), password: true, error: signInError });
+        const v = await ask({ title: t("token_title"), label: t("token_label"), ok: t("token_submit"), password: true, error: signInError });
         if (v == null || !String(v).trim()) { tokenDeclined = true; showNet(t("token_title")); return false; }
         const status = await signIn(String(v).trim());
         if (status >= 200 && status < 300) { signInError = ""; return true; }
@@ -2296,7 +2280,7 @@ const codeOf = async (res) => ((await res.clone().json().catch(() => null)) || {
 async function withCurrentPassword(url, o, ms) {
   let error = "";
   for (;;) {
-    const v = await ask({ title: t("cur_pw_title"), body: t("cur_pw_body"), label: t("token_label"), ok: t("cur_pw_ok"), password: true, error });
+    const v = await ask({ title: t("cur_pw_title"), label: t("token_label"), ok: t("cur_pw_ok"), password: true, error });
     if (v == null || !String(v).trim()) throw new ApiError(t("err_current_password"), 403, "", { code: "current_password" });
     const init = authInit(o);
     init.headers["x-calls-token"] = String(v).trim();
@@ -2692,7 +2676,7 @@ function renderHero() {
   badge.hidden = !native.switching;
   if (native.switching) clear(badge).append(h("span", { class: "spin", style: "width:11px;height:11px;border-width:1.6px" }), t("ph_switching"));
 
-  const desc = t(ai ? "m_ai_on_desc" : "m_ai_off_desc");
+  const desc = ai ? "" : t("m_ai_off_desc");
   const de = $("heroDesc");
   if (de.textContent && de.textContent !== desc && !lessMotion()) {
     de.style.opacity = "0";
@@ -3301,7 +3285,6 @@ function setTrack(id, autoplay) {
   follow.armed = false;
   follow.pending = null;
   document.querySelectorAll("#dTracks button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tr === detail.track)));
-  $("dTrackHint").textContent = tr ? t("tr_" + tr.id + "_h") : "";
   detail.audioFor = c.id + "|" + detail.track;
   if (!tr) { audio.removeAttribute("src"); audio.load(); renderPlayer(); return; }
   audio.src = `${apiBase}/audio/${encodeURIComponent(c.id)}${tr.path}`;
@@ -3628,7 +3611,7 @@ function renderDetail() {
     if (src === "fallback" || src === "no_key") sumNotes.append(h("p", { class: "note", text: t(src === "fallback" ? "d_src_fallback" : "d_src_nokey") }));
     else if (src === "quota") sumNotes.append(h("p", { class: "note", text: t("d_src_quota", { time: fmtFull(n.summary_retry_at) }) }));
   } else if (isLive(c)) {
-    sum.append(h("p", { class: "plain muted", text: t("d_live_phone") }));
+    sum.append(h("p", { class: "plain muted", text: t("d_live") }));
   } else if (n === undefined || (n === null && endedRecently(c))) {
     sum.append(h("p", { class: "plain muted row" }, h("span", { class: "spin" }), h("span", { class: "grow", text: n === undefined ? t("loading") : t("d_pending") })));
   } else {
@@ -3654,7 +3637,7 @@ function renderDetail() {
   }
 
   const tracks = tracksFor(c);
-  $("dPlayer").hidden = $("dTrackHint").hidden = $("btnDlRec").hidden = !tracks.length;
+  $("dPlayer").hidden = $("btnDlRec").hidden = !tracks.length;
   $("dTracks").hidden = tracks.length < 2;
   $("dNoRec").hidden = !!tracks.length || isLive(c);
   $("dRecSec").hidden = !tracks.length && isLive(c);
@@ -3662,7 +3645,6 @@ function renderDetail() {
   const seg = clear($("dTracks"));
   for (const tr of tracks) seg.append(h("button", { type: "button", role: "tab", dataset: { tr: tr.id }, "aria-selected": String(tr.id === want), text: t("tr_" + tr.id) }));
   if (detail.audioFor !== c.id + "|" + want) setTrack(want, false);
-  else $("dTrackHint").textContent = want ? t("tr_" + want + "_h") : "";
   renderPlayer();
 
   renderDialogue();
@@ -3981,7 +3963,7 @@ $("btnBlock").addEventListener("click", async () => {
   if (!num) return;
   const known = contactOf(c);
   if (known && known.kind === "blacklist") return toast(t("d_blocked_already", { num }));
-  const reason = await ask({ title: t("d_block_title", { num }), body: t("d_block_body"), label: t("b_reason"), placeholder: t("b_reason_ph"), ok: t("d_block_ok"), danger: true, maxLength: 80 });
+  const reason = await ask({ title: t("d_block_title", { num }), label: t("b_reason"), placeholder: t("b_reason_ph"), ok: t("d_block_ok"), danger: true, maxLength: 80 });
   if (reason == null) return;
   try {
     const d = await api("/contacts/block", jsonBody("POST", { number: num, reason: String(reason).trim() }));
@@ -4203,7 +4185,7 @@ async function retrySms(id) {
 
 // Calendar
 const CAL_APPS = ["google", "outlook", "office365", "apple", "yahoo", "ics"];
-const CAL_HINT = { outlook: "cal_hint_outlook", office365: "cal_hint_office365", apple: "cal_hint_apple", ics: "cal_hint_ics" };
+const CAL_HINT = { outlook: "cal_hint_outlook", office365: "cal_hint_office365", apple: "cal_hint_apple" };
 function calApp() {
   const v = String((S ? S.calendar_app : store.get("pca.calapp")) || "");
   return CAL_APPS.includes(v) ? v : "";
@@ -4759,7 +4741,6 @@ function erPreRender() {
   const number = erOwnSimNumber();
   const title = erPre.remind ? "er_pre_rt" : "er_pre_t";
   $("erPreT").textContent = t(title);
-  $("erPreD").hidden = erPre.remind;
   $("erPreOk").hidden = erPre.remind;
   const goKey = erPre.remind ? "er_pre_dial" : "er_pre_go";
   $("erPreGo").dataset.i18n = goKey;
@@ -4866,7 +4847,7 @@ function renderErrands() {
     erLive.clear();
     if (er.state === "idle" || er.state === "loading") for (let i = 0; i < 2; i++) box.append(h("div", { class: "skel" }));
     else if (er.state === "error") box.append(h("div", { class: "empty" }, h("h3", { text: t("err_load", { msg: er.error }) })));
-    else box.append(h("div", { class: "empty" }, h("h3", { text: t("er_empty_title") }), h("p", { text: t("er_empty_body") })));
+    else box.append(h("div", { class: "empty" }, h("h3", { text: t("er_empty_title") })));
     return;
   }
   for (const n of Array.from(box.children)) if (!n.classList.contains("er-card")) n.remove();
@@ -4950,7 +4931,6 @@ function erLiveBox(e) {
   if (st.box && st.lang === lang) { erEmptyLine(st); return st.box; }
   st.lang = lang;
   const lines = h("div", { class: "chat er-lines" });
-  const watch = h("span", { class: "er-watch small", hidden: true });
   const q = h("div", { class: "er-q", hidden: true });
   const sayIn = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_tell_ph") });
   const sayBtn = h("button", { type: "submit", class: "btn sm primary", text: t("er_send") });
@@ -4959,10 +4939,10 @@ function erLiveBox(e) {
     const text = sayIn.value.trim();
     if (text && (await erSay(e.id, text, "", sayBtn))) sayIn.value = "";
   } }, sayIn, sayBtn);
-  st.els = { lines, watch, q, qLeft: null };
+  st.els = { lines, q, qLeft: null };
   st.qShown = "";
   st.box = h("div", { class: "er-sec" },
-    h("h3", {}, h("span", { class: "pulse" }), h("span", { text: t("er_live") }), watch),
+    h("h3", {}, h("span", { class: "pulse" }), h("span", { text: t("er_live") })),
     lines, q, h("span", { class: "er-tell-l", text: t("er_tell") }), say);
   for (const l of st.lines) lines.append(erLineEl(l));
   erEmptyLine(st);
@@ -5042,8 +5022,6 @@ async function erPoll(id) {
     if (st.els) {
       erEmptyLine(st);
       erRenderQ(id, st);
-      st.els.watch.hidden = !st.watching;
-      st.els.watch.textContent = st.watching ? t("er_watching") : "";
     }
     const e = er.list.find((x) => x.id === id);
     if (d.status && e && d.status !== e.status && st.reload !== d.status) { st.reload = d.status; loadErrands(); }
@@ -6329,6 +6307,17 @@ async function saveChannelsNow() {
   const ok = await savePatch({ notify_channels: chans.map(chanPayload) }, true);
   if (ok) { chansFromSettings(); renderChannels(); }
 }
+// Setup steps fold away under "How to set it up"; a line the owner must see stays in view.
+const HINT_FOLD = new Set(["telegram", "discord", "slack", "line", "ntfy", "gotify", "bark", "pushover", "wecom", "dingtalk", "teams", "googlechat", "rocketchat"]);
+const FOLD_ICON = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>';
+function chanHint(kind, hint) {
+  const text = h("p", { class: "help", text: hint });
+  if (!HINT_FOLD.has(kind)) return text;
+  const sum = h("summary", {});
+  sum.innerHTML = FOLD_ICON;
+  sum.append(h("span", { text: t("fold_how") }));
+  return h("details", { class: "fold" }, sum, text);
+}
 function chanCard(c) {
   const info = kindInfo(c.kind);
   const saveBtn = h("button", { type: "button", class: "btn sm primary", text: t("ct_save"), hidden: !!c.id && !c.dirty, onclick: saveChannelsNow });
@@ -6372,7 +6361,7 @@ function chanCard(c) {
       h("label", { class: "sw" }, sw),
       h("button", { type: "button", class: "btn xs ghost", text: t("ct_delete"), onclick: () => { chans = chans.filter((x) => x !== c); renderChannels(); if (c.id) saveChannelsNow(); } })),
     fields, ctl,
-    hint !== c.kind ? h("p", { class: "help", text: hint }) : null,
+    hint !== c.kind ? chanHint(c.kind, hint) : null,
     h("div", { class: "chan-foot" }, saveBtn, testBtn, res)].filter(Boolean));
   return card;
 }
@@ -7049,7 +7038,7 @@ $("btnPromptCopyIn").addEventListener("click", async () => {
   const ta = $("f-gemini_persona_prompt");
   const builtin = curDefaultTemplate();
   if (ta.value.trim() && ta.value.trim() !== builtin.trim()) {
-    if (!(await ask({ title: t("p_replace_title"), body: t("p_replace_body"), ok: t("p_replace_ok") }))) return;
+    if (!(await ask({ title: t("p_replace_title"), ok: t("p_replace_ok") }))) return;
   }
   ta.value = builtin;
   syncPromptDraft();
@@ -7063,10 +7052,17 @@ $("btnPromptClear").addEventListener("click", () => {
 });
 
 // ---------------------------------------------------------------- Mobile Local Prefs, Permissions & LAN
+// The full transfer terms: in the docs, in the app's language when there is a copy.
+const WL_TERMS_DOC = {
+  "zh-TW": "zh-TW/PRIVACY_AND_LEGAL.md#部署者獨立法律責任免責與雙重授權",
+  "zh-CN": "zh-CN/PRIVACY_AND_LEGAL.md#部署者独立法律责任免责与双重授权",
+  en: "en/PRIVACY_AND_LEGAL.md#the-deployers-own-legal-responsibility-disclaimer-and-dual-license",
+};
 function wlCallTermsAsk() {
   return new Promise((resolve) => {
     const d = $("wlTermsDlg");
     if (typeof d.showModal !== "function") { resolve(true); return; }
+    $("wlTermsFull").href = "https://github.com/h4lo-void/bageo-call/blob/main/docs/" + (WL_TERMS_DOC[lang] || WL_TERMS_DOC.en);
     d.returnValue = "";
     d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true });
     d.showModal();
@@ -7375,7 +7371,7 @@ function bkExportAsk() {
       $("bkExpPwBox").hidden = !enc.checked;
       const a = pw.value.trim(), b = pw2.value.trim();
       let why = "";
-      if (enc.checked && a && [...a].length < 8) why = t("bk_err_backup_password_short");
+      if (enc.checked && a && [...a].length < 8) why = t("err_password_too_short");
       else if (enc.checked && b && a !== b) why = t("bk_pw_mismatch");
       err.textContent = why; err.hidden = !why;
       const pwOk = !enc.checked || ([...a].length >= 8 && a === b);
@@ -7425,7 +7421,7 @@ function bkUnlock(p) {
       if (!pw.value.trim()) return;
       try { done(resolve, await api("/backup/unlock", jsonBody("POST", { token: p.token, password: pw.value }))); }
       catch (e) {
-        if (String(((e && e.data) || {}).code || "") === "wrong_password") { err.textContent = t("bk_err_wrong_password"); err.hidden = false; }
+        if (String(((e && e.data) || {}).code || "") === "wrong_password") { err.textContent = t("token_wrong"); err.hidden = false; }
         else done(reject, e);
       }
     };
@@ -7698,14 +7694,11 @@ function lpRender() {
   $("lpCard").hidden = !offer;
   if (offer) {
     const askText = t("lp_ask", { name: lpName(offer, lang), size: packSize(offer.bytes) });
-    const helpText = t("pk_h");
     $("lpCardAsk").textContent = askText;
-    $("lpCardHelp").textContent = helpText;
     const dlg = $("lpDlg");
     if (typeof dlg.showModal === "function" && !lpBusy && !$("exLangDlg").open && lpDlgShownFor !== offer.id && !($("pwSetupDlg") && $("pwSetupDlg").open)) {
       lpDlgShownFor = offer.id;
       $("lpDlgAsk").textContent = askText;
-      $("lpDlgHelp").textContent = helpText;
       applyI18n(dlg);
       if (!dlg.open) { try { dlg.showModal(); } catch (_) {} }
     }

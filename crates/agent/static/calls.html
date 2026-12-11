@@ -603,7 +603,6 @@ dialog .terms li+li{margin-top:8px}
 .er-sec{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .er-sec>h3{display:flex;gap:8px;align-items:center;font-size:.78rem;letter-spacing:.03em;color:var(--muted);margin-bottom:8px;font-weight:600}
 .er-live>h3 .pulse{color:var(--accent)}
-.er-watch{text-transform:none;letter-spacing:0;font-weight:500;margin-inline-start:auto;text-align:end}
 .er-lines{max-height:320px;overflow:auto;overscroll-behavior:contain;padding:10px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--bg)}
 .er-lines .er-empty{text-align:center;padding:6px 0}
 .msg.owner{align-self:flex-end;align-items:flex-end}
@@ -899,7 +898,7 @@ html[data-embed="android"] .brand .word{display:none}
   </div>
   <!-- Offers the language pack of a language picked here (never shown while nothing can be downloaded) -->
   <div class="banner info" id="lpCard" hidden role="status">
-    <span class="grow"><b id="lpCardAsk"></b> <span id="lpCardHelp"></span><span class="help" id="lpCardEn" lang="en" dir="ltr"></span></span>
+    <span class="grow"><b id="lpCardAsk"></b> <span class="help" id="lpCardEn" lang="en" dir="ltr"></span></span>
     <button type="button" class="btn sm" id="lpCardGet" data-i18n="ex_download"></button>
     <button type="button" class="btn sm ghost" id="lpCardLater" data-i18n="lp_not_now"></button>
   </div>
@@ -999,7 +998,6 @@ html[data-embed="android"] .brand .word{display:none}
             <h3 class="h3row"><span data-i18n="d_rec"></span><button type="button" class="btn sm" id="btnDlRec" hidden data-i18n="d_dl_rec"></button></h3>
             <div class="seg" id="dTracks" role="tablist"></div>
             <audio id="dAudio" controls preload="none"></audio>
-            <p class="help" id="dTrackHint"></p>
             <p class="muted" id="dNoRec" data-i18n="d_norec" hidden></p>
           </div>
           <div class="d-sec" id="dDlgSec" hidden>
@@ -1058,7 +1056,6 @@ html[data-embed="android"] .brand .word{display:none}
         <div class="chat-list-foot"><button type="button" class="btn xs ghost danger" id="smsClear" data-i18n="sms_clear" hidden></button></div>
       </aside>
       <section class="convo" id="smsConvo">
-        <div class="chat-pick" id="smsPick" data-i18n="sms_pick"></div>
         <header class="convo-head" id="smsHead" hidden>
           <button type="button" class="btn xs ghost back" id="smsBack" data-i18n="sms_back"></button>
           <div class="grow" id="smsWho"><div class="who" id="smsName"></div><div class="num" id="smsNum"></div></div>
@@ -1083,7 +1080,6 @@ html[data-embed="android"] .brand .word{display:none}
     <h1 class="view-title" data-i18n="tab_errands"></h1>
     <form class="card pad er-form" id="erForm" autocomplete="off" novalidate>
       <h2 data-i18n="er_new"></h2>
-      <p class="desc" data-i18n="er_new_d"></p>
       <div class="field"><label for="erTo" data-i18n="er_to"></label>
         <div class="er-to">
           <input type="text" id="erTo" maxlength="80" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="erSugg" data-i18n-ph="er_to_ph" />
@@ -1095,13 +1091,13 @@ html[data-embed="android"] .brand .word{display:none}
         <div class="help row"><span class="grow" data-i18n="er_task_h"></span><span class="er-count" id="erTaskCount">0 / 1000</span></div></div>
       <div class="field"><div class="lbl" id="lbl-er-id" data-i18n="er_identity"></div>
         <div class="choice" role="radiogroup" aria-labelledby="lbl-er-id">
-          <label><input type="radio" name="er_identity" value="assistant" checked /><span><b id="erIdAssistant"></b><small data-i18n="er_id_assistant_d"></small></span></label>
-          <label><input type="radio" name="er_identity" value="owner" /><span><b id="erIdOwner"></b><small data-i18n="er_id_owner_d"></small></span></label>
+          <label><input type="radio" name="er_identity" value="assistant" checked /><span><b id="erIdAssistant"></b></span></label>
+          <label><input type="radio" name="er_identity" value="owner" /><span><b id="erIdOwner"></b></span></label>
         </div></div>
       <div class="field"><div class="lbl" id="lbl-er-when" data-i18n="er_when"></div>
         <div class="choice" role="radiogroup" aria-labelledby="lbl-er-when">
           <label><input type="radio" name="er_when" value="now" checked /><span><b data-i18n="er_when_now"></b></span></label>
-          <label><input type="radio" name="er_when" value="later" /><span><b data-i18n="er_when_later"></b><small data-i18n="er_when_later_d"></small></span></label>
+          <label><input type="radio" name="er_when" value="later" /><span><b data-i18n="er_when_later"></b></span></label>
         </div>
         <div class="er-at" id="erAtBox" hidden>
           <label for="erAtBtn" data-i18n="er_at"></label>
@@ -1117,7 +1113,6 @@ html[data-embed="android"] .brand .word{display:none}
         <div class="inline"><input type="number" id="erGrabMin" min="1" max="120" step="1" value="30" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div></div>
       <div class="er-pre" id="erPre" role="group" aria-labelledby="erPreT" hidden>
         <b id="erPreT" data-i18n="er_pre_t"></b>
-        <p class="help" id="erPreD" data-i18n="er_pre_d"></p>
         <p class="er-pre-note" id="erPreNote" hidden><b data-i18n="er_pre_note"></b> <span id="erPreNoteT"></span></p>
         <div id="erPreList"></div>
         <div class="er-pre-opt" id="erPreOpt" hidden><b data-i18n="er_pre_opt"></b><div id="erPreOptList"></div></div>
@@ -1155,7 +1150,6 @@ html[data-embed="android"] .brand .word{display:none}
           <option value="decline" data-i18n="reject_decline"></option>
           <option value="announce" data-i18n="reject_announce"></option>
         </select>
-        <div class="help" data-i18n="bl_mode_h"></div>
         <div class="help" id="blVoiceHelp" hidden><a href="#settings/blocked" data-i18n="bl_voice_link"></a></div></div>
     </div>
     <div class="filters ct-bar">
@@ -1174,7 +1168,6 @@ html[data-embed="android"] .brand .word{display:none}
       <label class="ct-drop" id="ctDrop" tabindex="0">
         <input type="file" id="ctFile" hidden accept=".vcf,.vcard,.csv,.tsv,.txt,.xlsx,.docx,.pdf,image/*,text/*" />
         <b data-i18n="ct_imp_drop"></b>
-        <span class="help" data-i18n="ct_imp_formats"></span>
       </label>
       <p class="ct-imp-status" id="ctImpStatus" role="status" hidden></p>
       <div id="ctPrev" hidden>
@@ -1224,17 +1217,15 @@ html[data-embed="android"] .brand .word{display:none}
       </nav>
 
       <form id="setForm" autocomplete="off" novalidate>
-        <p class="muted small" id="setMeta" style="margin-bottom:12px"></p>
 
         <!-- Basics -->
         <div class="card group" id="g-basics"><div class="pad">
           <h2><span data-i18n="g_basics"></span></h2>
-          <p class="desc" data-i18n="g_basics_d"></p>
           <div class="two">
             <div class="field"><label for="f-language" data-i18n="f_language"></label>
               <select id="f-language" data-k="language" data-t="text"></select>
               <div class="help" data-i18n="f_language_h"></div>
-              <div class="help" id="langPartial" data-i18n="lang_partial" hidden></div></div>
+              <details class="fold" id="langPartial" hidden><summary data-i18n="fold_info"></summary><div class="help" data-i18n="lang_partial"></div></details></div>
             <div class="field" id="homeCountryField"><label for="hcBoxIn" data-i18n="f_home_country"></label>
               <input type="hidden" id="f-home_country" data-k="home_country" data-t="text" />
               <input type="hidden" id="f-home_speak" data-k="home_speak" data-t="text" />
@@ -1251,13 +1242,12 @@ html[data-embed="android"] .brand .word{display:none}
             </div></div>
           <div class="field"><label for="f-gemini_api_key"><span data-i18n="f_key"></span><span class="tag" data-flag="gemini_api_key"></span></label>
             <div data-secret="gemini_api_key"></div>
-            <div class="help"><span data-i18n="f_key_h"></span> <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" data-i18n="f_key_link"></a></div></div>
+            <div class="help"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" data-i18n="f_key_link"></a></div></div>
           <div class="field"><label for="f-gemini_voice_name" data-i18n="f_voice"></label>
             <div class="with-btn" style="max-width:28rem">
               <select id="f-gemini_voice_name" data-k="gemini_voice_name" data-t="text"></select>
               <button type="button" class="btn" id="btnPvVoice" data-i18n="pv_voice"></button>
-            </div>
-            <div class="help" data-i18n="f_voice_h"></div></div>
+            </div></div>
           <div class="pv" id="pvVoiceBox" hidden>
             <span class="pv-status" id="pvVoiceStatus" aria-live="polite"></span>
             <audio id="pvVoiceAudio" controls preload="none" hidden></audio>
@@ -1436,7 +1426,8 @@ html[data-embed="android"] .brand .word{display:none}
           </div>
           <div class="hr"></div>
           <label class="sw"><input type="checkbox" data-k="answer_unknown_callers" data-t="bool" /><span><b data-i18n="f_unknown"></b><small data-i18n="f_unknown_h"></small></span></label>
-          <label class="sw"><input type="checkbox" data-k="reply_in_caller_language" data-t="bool" /><span><b data-i18n="f_reply_lang"></b><small data-i18n="f_reply_lang_h"></small></span></label>
+          <label class="sw"><input type="checkbox" data-k="reply_in_caller_language" data-t="bool" /><span><b data-i18n="f_reply_lang"></b></span></label>
+          <details class="fold"><summary data-i18n="fold_info"></summary><div class="help" data-i18n="f_reply_lang_h"></div></details>
 
           <div class="subbox">
             <div class="two">
@@ -1447,7 +1438,6 @@ html[data-embed="android"] .brand .word{display:none}
                   <option value="1" data-i18n="lvl_1"></option><option value="2" data-i18n="lvl_2"></option><option value="3" data-i18n="lvl_3"></option>
                 </select></div>
             </div>
-            <div class="help" data-i18n="f_amb_h"></div>
             <div class="pv">
               <button type="button" class="btn sm" id="btnPvBoth" data-i18n="pv_both"></button>
               <button type="button" class="btn sm" id="btnPvBed" data-i18n="pv_bed"></button>
@@ -1468,7 +1458,6 @@ html[data-embed="android"] .brand .word{display:none}
 
           <div class="subbox" style="padding-top:14px">
             <b data-i18n="wl_title"></b>
-            <p class="help" data-i18n="wl_desc"></p>
             <label class="sw"><input type="checkbox" id="wlMasterSet" /><span><b data-i18n="wl_enable"></b></span></label>
             <div id="wlSetBody">
             <div class="two">
@@ -1480,16 +1469,14 @@ html[data-embed="android"] .brand .word{display:none}
                 </select>
                 <div class="help" id="wlModeHelpText" data-i18n="f_wl_mode_h_emergency"></div></div>
               <div class="field"><label for="f-whitelist_forward_number" data-i18n="f_wl_num"></label>
-                <input type="tel" id="f-whitelist_forward_number" data-k="whitelist_forward_number" data-t="text" maxlength="40" autocomplete="off" data-i18n-ph="f_wl_num_ph" />
-                <div class="help" data-i18n="f_wl_num_h"></div></div>
+                <input type="tel" id="f-whitelist_forward_number" data-k="whitelist_forward_number" data-t="text" maxlength="40" autocomplete="off" data-i18n-ph="f_wl_num_ph" /></div>
             </div>
             <div class="field"><div class="lbl" id="lbl-wl-who" data-i18n="f_wl_who"></div>
               <div class="bk-items" role="group" aria-labelledby="lbl-wl-who">
                 <label class="sw"><input type="checkbox" data-k="transfer_whitelist" data-t="bool" /><span><b data-i18n="f_wl_who_wl"></b></span></label>
                 <label class="sw"><input type="checkbox" data-k="transfer_contacts" data-t="bool" /><span><b data-i18n="f_wl_who_contacts"></b></span></label>
                 <label class="sw"><input type="checkbox" data-k="transfer_others" data-t="bool" /><span><b data-i18n="f_wl_who_others"></b><small data-i18n="f_wl_who_others_h"></small></span></label>
-              </div>
-              <div class="help" data-i18n="f_wl_who_h"></div></div>
+              </div></div>
             </div>
           </div>
         </div></div>
@@ -1497,13 +1484,11 @@ html[data-embed="android"] .brand .word{display:none}
         <!-- Sales & scam -->
         <div class="card group" id="g-spam"><div class="pad">
           <h2><span data-i18n="g_spam"></span></h2>
-          <p class="desc" data-i18n="g_spam_d"></p>
           <label class="sw"><input type="checkbox" data-k="persona_stall_spam" data-t="bool" /><span><b data-i18n="f_stall"></b><small data-i18n="f_stall_h"></small></span></label>
           <label class="sw"><input type="checkbox" data-k="scam_review_without_keywords" data-t="bool" /><span><b data-i18n="f_scam_blind"></b><small data-i18n="f_scam_blind_h"></small></span></label>
           <div class="two">
             <div class="field"><label for="f-persona_stall_max_min" data-i18n="f_stall_max"></label>
-              <div class="inline"><input type="number" id="f-persona_stall_max_min" data-k="persona_stall_max_min" data-t="int" min="3" max="360" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div>
-              <div class="help" data-i18n="f_stall_max_h"></div></div>
+              <div class="inline"><input type="number" id="f-persona_stall_max_min" data-k="persona_stall_max_min" data-t="int" min="3" max="360" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div></div>
           </div>
         </div></div>
 
@@ -1565,7 +1550,6 @@ html[data-embed="android"] .brand .word{display:none}
               <select id="f-reject_voice_name" data-k="reject_voice_name" data-t="text"></select>
               <button type="button" class="btn" id="btnPvReject" data-i18n="b_preview"></button>
             </div>
-            <div class="help" data-i18n="f_reject_voice_h"></div>
             <div class="pv"><span class="pv-status" id="pvRejectStatus" aria-live="polite"></span></div>
             <audio id="pvRejectAudio" controls preload="none" hidden></audio>
           </div>
@@ -1582,8 +1566,7 @@ html[data-embed="android"] .brand .word{display:none}
         <!-- Notifications -->
         <div class="card group" id="g-notify"><div class="pad">
           <h2><span data-i18n="g_notify"></span></h2>
-          <p class="desc" data-i18n="g_notify_d"></p>
-          <label class="sw"><input type="checkbox" data-k="call_notify" data-t="bool" /><span><b data-i18n="f_notify_on"></b><small data-i18n="f_notify_on_h"></small></span></label>
+          <label class="sw"><input type="checkbox" data-k="call_notify" data-t="bool" /><span><b data-i18n="f_notify_on"></b></span></label>
           <div class="field" id="chanField"><div class="lbl" data-i18n="n_channels"></div>
             <div class="rows" id="chanRows" data-k="notify_channels" data-t="channels" style="margin-top:0"></div>
             <div class="addrow">
@@ -1600,20 +1583,17 @@ html[data-embed="android"] .brand .word{display:none}
         <!-- Summary & calendar -->
         <div class="card group" id="g-summary"><div class="pad">
           <h2><span data-i18n="g_summary"></span><span class="tag" id="sumReady"></span></h2>
-          <p class="desc" data-i18n="g_summary_d"></p>
           <div class="field"><label for="f-summary_provider" data-i18n="f_sum_provider"></label>
             <select id="f-summary_provider" data-k="summary_provider" data-t="text" style="max-width:20rem">
               <option value="gemini" data-i18n="sp_gemini"></option><option value="custom" data-i18n="sp_custom"></option>
-            </select>
-            <div class="help" data-i18n="f_sum_provider_h"></div></div>
+            </select></div>
           <div id="sumOwn">
             <div class="field"><label for="f-summary_api_base" data-i18n="f_sum_base"></label>
               <input type="url" id="f-summary_api_base" data-k="summary_api_base" data-t="text" spellcheck="false" placeholder="https://api.openai.com/v1" />
               <div class="help" data-i18n="f_sum_base_h"></div></div>
             <div class="two">
               <div class="field"><label for="f-summary_model" data-i18n="f_sum_model"></label>
-                <input type="text" id="f-summary_model" data-k="summary_model" data-t="text" spellcheck="false" />
-                <div class="help" data-i18n="f_sum_model_h"></div></div>
+                <input type="text" id="f-summary_model" data-k="summary_model" data-t="text" spellcheck="false" /></div>
               <div class="field"><label for="f-summary_api_key"><span data-i18n="f_sum_key"></span><span class="tag" data-flag="summary_api_key"></span></label>
                 <div data-secret="summary_api_key"></div></div>
             </div>
@@ -1666,7 +1646,6 @@ html[data-embed="android"] .brand .word{display:none}
         <!-- Updates -->
         <div class="card group" id="g-update"><div class="pad">
           <h2><span data-i18n="upd_title"></span></h2>
-          <p class="desc" data-i18n="pk_h"></p>
           <div class="subbox" style="padding-top:14px">
             <div class="lbl">Bageo</div>
             <div class="muted" id="bgVerText"></div>
@@ -1696,7 +1675,6 @@ html[data-embed="android"] .brand .word{display:none}
         <!-- Advanced -->
         <div class="card group" id="g-region"><div class="pad">
           <h2><span data-i18n="g_region"></span></h2>
-          <p class="desc" data-i18n="g_region_d"></p>
 
           <div class="subbox" style="padding-top:14px">
             <b data-i18n="g_basics"></b>
@@ -1716,7 +1694,7 @@ html[data-embed="android"] .brand .word{display:none}
               <div class="pv" style="margin-top:0">
                 <button type="button" class="btn sm" id="btnSimLangAdd" data-i18n="sl_add"></button>
               </div>
-              <div class="help" data-i18n="f_simlang_h"></div></div>
+              <details class="fold"><summary data-i18n="fold_info"></summary><div class="help" data-i18n="f_simlang_h"></div></details></div>
           </div>
 
           <div class="subbox" style="padding-top:14px">
@@ -1727,27 +1705,27 @@ html[data-embed="android"] .brand .word{display:none}
             <b data-i18n="g_answer"></b>
             <div class="two">
               <div class="field"><label for="f-gemini_live_model" data-i18n="f_model"></label>
-                <input type="text" id="f-gemini_live_model" data-k="gemini_live_model" data-t="text" list="modelList" spellcheck="false" placeholder="gemini-4-live" />
-                <div class="help" data-i18n="f_model_h"></div></div>
+                <input type="text" id="f-gemini_live_model" data-k="gemini_live_model" data-t="text" list="modelList" spellcheck="false" placeholder="gemini-4-live" /></div>
               <div class="field"><label for="f-gemini_thinking_level" data-i18n="f_think"></label>
                 <select id="f-gemini_thinking_level" data-k="gemini_thinking_level" data-t="text">
                   <option value="low" data-i18n="th_low"></option><option value="medium" data-i18n="th_medium"></option><option value="high" data-i18n="th_high"></option>
                 </select>
-                <div class="help" data-i18n="f_think_h"></div></div>
+                <details class="fold"><summary data-i18n="fold_info"></summary><div class="help" data-i18n="f_think_h"></div></details></div>
               <div class="field"><label for="f-gemini_stall_model" data-i18n="f_stall_model"></label>
                 <input type="text" id="f-gemini_stall_model" data-k="gemini_stall_model" data-t="text" list="modelList" spellcheck="false" />
                 <div class="help" data-i18n="f_stall_model_h"></div></div>
             </div>
             <div class="hr"></div>
-            <label class="sw"><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /><span><b data-i18n="f_prewarm"></b><small data-i18n="f_prewarm_h"></small></span></label>
-            <label class="sw"><input type="checkbox" data-k="gemini_barge_in" data-t="bool" /><span><b data-i18n="f_barge"></b><small data-i18n="f_barge_h"></small></span></label>
+            <label class="sw"><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /><span><b data-i18n="f_prewarm"></b></span></label>
+            <label class="sw"><input type="checkbox" data-k="gemini_barge_in" data-t="bool" /><span><b data-i18n="f_barge"></b></span></label>
+            <details class="fold"><summary data-i18n="fold_info"></summary><div class="help" data-i18n="f_barge_h"></div></details>
             <label class="sw"><input type="checkbox" data-k="gemini_server_vad" data-t="bool" /><span><b data-i18n="f_vad"></b><small data-i18n="f_vad_h"></small></span></label>
           </div>
 
           <div class="subbox" id="promptFold" style="padding-top:14px">
             <div class="field" style="margin-top:0"><label for="f-gemini_persona_prompt" data-i18n="f_prompt"></label>
               <textarea id="f-gemini_persona_prompt" data-k="gemini_persona_prompt" data-t="text" rows="6" data-i18n-ph="f_prompt_ph" spellcheck="false"></textarea>
-              <div class="help" data-i18n="f_prompt_h"></div>
+              <details class="fold"><summary data-i18n="fold_info"></summary><div class="help" data-i18n="f_prompt_h"></div></details>
               <div class="field" style="margin-top:12px">
                 <div class="lbl" data-i18n="p_builtin"></div>
                 <div class="help" data-i18n="p_builtin_h"></div>
@@ -1769,8 +1747,7 @@ html[data-embed="android"] .brand .word{display:none}
                 <div class="inline"><input type="number" id="f-control_errands_per_hour" data-k="control_errands_per_hour" data-t="int" min="0" max="30" step="1" inputmode="numeric" /></div>
                 <div class="help" data-i18n="rc_errands_h"></div></div>
               <div class="field"><label for="f-control_commands_per_minute" data-i18n="rc_msgs"></label>
-                <div class="inline"><input type="number" id="f-control_commands_per_minute" data-k="control_commands_per_minute" data-t="int" min="1" max="120" step="1" inputmode="numeric" /></div>
-                <div class="help" data-i18n="rc_msgs_h"></div></div>
+                <div class="inline"><input type="number" id="f-control_commands_per_minute" data-k="control_commands_per_minute" data-t="int" min="1" max="120" step="1" inputmode="numeric" /></div></div>
             </div>
           </div>
 
@@ -1803,18 +1780,17 @@ html[data-embed="android"] .brand .word{display:none}
             <div class="hr"></div>
             <label class="sw"><input type="checkbox" data-k="phone_wifi" data-t="bool" /><span><b data-i18n="f_phone_wifi"></b><small data-i18n="f_phone_wifi_h"></small></span></label>
             <div class="field"><button type="button" class="btn sm" id="btnRepairPhones" data-i18n="repair_btn"></button>
-              <div class="help" data-i18n="f_repair_h"></div></div>
+              <details class="fold"><summary data-i18n="fold_info"></summary><div class="help" data-i18n="f_repair_h"></div></details></div>
           </div>
 
           <div class="subbox" id="mcpField" style="padding-top:14px">
             <b data-i18n="mcp_title"></b>
-            <p class="help" style="margin-top:4px" data-i18n="mcp_desc"></p>
             <label class="sw"><input type="checkbox" data-k="mcp_enabled" data-t="bool" /><span><b data-i18n="mcp_on"></b><small data-i18n="mcp_on_h"></small></span></label>
             <div class="two">
               <div class="field"><label for="f-mcp_token"><span data-i18n="mcp_tok"></span><span class="tag" data-flag="mcp_token"></span></label>
                 <div data-secret="mcp_token"></div>
                 <div class="help" data-i18n="mcp_tok_h"></div>
-                <div class="help bad" id="mcpTokShort" data-i18n="mcp_tok_short" hidden></div></div>
+                <div class="help bad" id="mcpTokShort" data-i18n="err_mcp_token_too_short" hidden></div></div>
               <div class="field"><label for="f-mcp_calls" data-i18n="mcp_calls"></label>
                 <select id="f-mcp_calls" data-k="mcp_calls" data-t="text">
                   <option value="off" data-i18n="mcp_c_off"></option>
@@ -1858,14 +1834,12 @@ html[data-embed="android"] .brand .word{display:none}
         </div>
         <div class="card pad" id="ipPairCard">
           <h2 data-i18n="ippair_title"></h2>
-          <p class="help" style="margin:0 0 10px" data-i18n="ippair_h"></p>
           <button type="button" class="btn sm" id="btnIpPair" data-i18n="ippair_btn"></button>
           <div class="ippair" id="ipPairOut" hidden>
             <p data-i18n="ippair_step"></p>
             <div class="ippair-row"><span class="muted" data-i18n="ippair_addr"></span><span id="ipPairAddr"></span></div>
             <div class="ippair-row"><span class="muted" data-i18n="ippair_code"></span><b class="ippair-code" id="ipPairCode"></b></div>
             <div class="help" data-i18n="ippair_valid"></div>
-            <div class="help" data-i18n="ippair_new_app"></div>
             <div class="help bad" id="ipPairOld" role="alert" data-i18n="ippair_old_app" hidden></div>
           </div>
         </div>
@@ -1887,16 +1861,17 @@ html[data-embed="android"] .brand .word{display:none}
               </div>
               <p class="help" id="sysUrlHelp"></p>
               <a class="btn sm" id="btnUrlSetPw" href="#settings/region" data-i18n="cu_set_pw" hidden></a>
-              <p class="help" id="sysQrHelp" data-i18n="cu_qr_h" hidden></p>
               <p class="help" id="sysUrlIp" hidden><span data-i18n="cu_ip"></span> <a id="sysUrlIpLink" class="mono" target="_blank" rel="noopener"></a></p>
               <div class="a2hs" id="a2hs">
                 <b data-i18n="a2hs_title"></b>
                 <button type="button" class="btn sm primary" id="btnInstall" hidden data-i18n="a2hs_install"></button>
-                <ul class="help" id="a2hsHow">
-                  <li data-i18n="a2hs_ios"></li>
-                  <li data-i18n="a2hs_android"></li>
-                  <li data-i18n="a2hs_desktop"></li>
-                </ul>
+                <details class="fold" id="a2hsHow"><summary data-i18n="fold_how"></summary>
+                  <ul class="help">
+                    <li data-i18n="a2hs_ios"></li>
+                    <li data-i18n="a2hs_android"></li>
+                    <li data-i18n="a2hs_desktop"></li>
+                  </ul>
+                </details>
               </div>
             </div>
           </div>
@@ -1911,11 +1886,6 @@ html[data-embed="android"] .brand .word{display:none}
     <p class="help" style="text-align:center;margin-top:18px">Bageo · <a href="https://github.com/h4lo-void/bageo-call" target="_blank" rel="noopener">h4lo-void</a></p>
   </section>
 </main>
-
-<p class="help" id="langReview" hidden style="position:fixed;left:0;right:0;bottom:0;margin:0;padding:8px 16px;text-align:center;background:var(--bg);border-top:1px solid var(--line);z-index:8">
-  <span data-i18n="lang_unreviewed_note"></span>
-  <a id="langHelpFix" data-i18n="lang_help_fix" href="https://github.com/h4lo-void/bageo-packs/tree/main/languages" target="_blank" rel="noopener"></a>
-</p>
 
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -1937,7 +1907,6 @@ html[data-embed="android"] .brand .word{display:none}
 <dialog id="lpDlg" aria-labelledby="lpDlgAsk">
   <form method="dialog">
     <h2 id="lpDlgAsk"></h2>
-    <p id="lpDlgHelp"></p>
     <p class="help" id="lpDlgEn" lang="en" dir="ltr" hidden></p>
     <div class="dlg-btns">
       <button type="button" class="btn" id="lpDlgLater" data-i18n="lp_not_now"></button>
@@ -1995,7 +1964,6 @@ html[data-embed="android"] .brand .word{display:none}
         <option value="blacklist" data-i18n="ct_kind_blacklist"></option>
         <option value="stall" data-i18n="ct_kind_stall"></option>
       </select>
-      <p class="help" data-i18n="ct_kind_help"></p>
     </div>
     <div class="field"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" maxlength="80" autocomplete="off" /></div>
     <div class="field">
@@ -2020,13 +1988,7 @@ html[data-embed="android"] .brand .word{display:none}
 <dialog id="wlTermsDlg" aria-labelledby="wlTermsTitle">
   <form method="dialog" id="wlTermsForm">
     <h2 id="wlTermsTitle" data-i18n="wl_call_terms_title"></h2>
-    <ul class="terms">
-      <li data-i18n="wl_call_terms_1"></li>
-      <li data-i18n="wl_call_terms_2"></li>
-      <li data-i18n="wl_call_terms_3"></li>
-      <li data-i18n="wl_call_terms_4"></li>
-      <li data-i18n="wl_call_terms_5"></li>
-    </ul>
+    <p><span data-i18n="wl_call_terms_2"></span> <a id="wlTermsFull" target="_blank" rel="noopener" data-i18n="wl_call_terms_full"></a></p>
     <div class="dlg-btns">
       <button type="button" class="btn" id="wlTermsCancel" data-i18n="wl_call_terms_cancel"></button>
       <button type="submit" class="btn primary" id="wlTermsOk" value="ok" data-i18n="wl_call_terms_ok"></button>
@@ -2040,12 +2002,11 @@ html[data-embed="android"] .brand .word{display:none}
     <div class="field">
       <label for="pwSetupInput" data-i18n="f_ui_pw"></label>
       <input type="password" id="pwSetupInput" autocomplete="new-password" maxlength="120" data-i18n-ph="pw_setup_ph" />
-      <p class="help" data-i18n="pw_setup_help"></p>
     </div>
     <div class="field" id="pwSetupCodeField">
       <label for="pwSetupCode" data-i18n="pw_setup_code"></label>
       <input type="text" id="pwSetupCode" autocomplete="one-time-code" spellcheck="false" autocapitalize="characters" maxlength="40" />
-      <p class="help" data-i18n="pw_setup_code_h"></p>
+      <details class="fold"><summary data-i18n="fold_how"></summary><p class="help" data-i18n="pw_setup_code_h"></p></details>
     </div>
     <div class="dlg-err" id="pwSetupErr" hidden></div>
     <div class="dlg-btns">
@@ -2057,7 +2018,6 @@ html[data-embed="android"] .brand .word{display:none}
 <dialog id="calDlg" aria-labelledby="calDlgTitle">
   <form method="dialog">
     <h2 id="calDlgTitle" data-i18n="cal_pick_title"></h2>
-    <p data-i18n="cal_pick_body"></p>
     <div class="cal-list" id="calDlgList"></div>
     <div class="dlg-btns">
       <button type="submit" class="btn" data-i18n="cancel"></button>
@@ -2081,7 +2041,6 @@ html[data-embed="android"] .brand .word{display:none}
 <dialog id="vsDlg" aria-labelledby="vsTitle">
   <form method="dialog">
     <h2 id="vsTitle" data-i18n="vs_title"></h2>
-    <p class="help" style="margin-top:4px" data-i18n="vs_hint"></p>
     <div class="field" style="margin-top:8px">
       <input type="search" id="vsSearch" dir="auto" data-i18n-ph="vs_ph" data-i18n-aria="vs_ph" autocomplete="off" />
     </div>
@@ -2492,7 +2451,7 @@ function askToken() {
   if (!tokenAsk) {
     tokenAsk = (async () => {
       for (;;) {
-        const v = await ask({ title: t("token_title"), body: t("token_body"), label: t("token_label"), ok: t("token_submit"), password: true, error: signInError });
+        const v = await ask({ title: t("token_title"), label: t("token_label"), ok: t("token_submit"), password: true, error: signInError });
         if (v == null || !String(v).trim()) { tokenDeclined = true; showNet(t("token_title")); return false; }
         const status = await signIn(String(v).trim());
         if (status >= 200 && status < 300) { signInError = ""; refreshSignOut(); return true; }
@@ -2509,7 +2468,7 @@ const codeOf = async (res) => ((await res.clone().json().catch(() => null)) || {
 async function withCurrentPassword(url, opts) {
   let error = "";
   for (;;) {
-    const v = await ask({ title: t("cur_pw_title"), body: t("cur_pw_body"), label: t("token_label"), ok: t("cur_pw_ok"), password: true, error });
+    const v = await ask({ title: t("cur_pw_title"), label: t("token_label"), ok: t("cur_pw_ok"), password: true, error });
     if (v == null || !String(v).trim()) {
       const err = new ApiError(t("err_current_password"), 403, "", { code: "current_password" });
       err.known = true;
@@ -2554,8 +2513,11 @@ async function api(path, opts) {
 // An error the agent answered with, in the language of this page: its `code`
 // (err_<code>), naming the field at fault; a plain "try again" when the code
 // is not known here (the agent's own words go to the console only).
+// Codes worded by another code's sentence.
+const ERR_SAME_AS = { contacts_save_failed: "save_failed", backup_password_short: "password_too_short" };
 function apiErrorCode(data) {
-  return String(data.code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const code = String(data.code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  return ERR_SAME_AS[code] || code;
 }
 function apiErrorKnown(data) {
   const code = apiErrorCode(data), key = "err_" + code;
@@ -2638,7 +2600,6 @@ function setLang(l) {
   renderImport();
   renderSms();
   if (view === "system") renderSystem();
-  renderLangReview();
   if ($("exLangDlg") && $("exLangDlg").open) exRender();
 }
 function fillPageLangs() {
@@ -2654,19 +2615,6 @@ function fillPageLangs() {
   if (S) sel.append(h("option", { value: "__more__", text: t("ex_more") }));
   if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
   refreshLangCombos();
-  renderLangReview();
-}
-function renderLangReview() {
-  const note = $("langReview");
-  if (!note) return;
-  const info = LANG_INFO[lang];
-  const show = !!(info && info.reviewed === false);
-  note.hidden = !show;
-  document.body.style.paddingBottom = show ? "52px" : "";
-  if (show) {
-    const a = $("langHelpFix");
-    a.href = info.help || ("https://github.com/h4lo-void/bageo-packs/tree/main/languages/" + lang);
-  }
 }
 (function fillLangSel() {
   for (const l of LANGS) $("langSel").append(h("option", { value: l, text: LANG_NAMES[l] || l }));
@@ -3326,7 +3274,6 @@ function setTrack(id, autoplay) {
   follow.armed = false;
   follow.pending = null;
   document.querySelectorAll("#dTracks button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tr === detail.track)));
-  $("dTrackHint").textContent = tr ? t("tr_" + tr.id + "_h") : "";
   detail.audioFor = c.id + "|" + detail.track;
   if (!tr) { audio.removeAttribute("src"); audio.load(); return; }
   audio.src = `${apiBase}/audio/${encodeURIComponent(c.id)}${tr.path}`;
@@ -3621,14 +3568,13 @@ function renderDetail() {
 
   // Recording: keep the player where it is when only the text around it changed.
   const tracks = tracksFor(c);
-  $("dTracks").hidden = $("dAudio").hidden = $("dTrackHint").hidden = $("btnDlRec").hidden = !tracks.length;
+  $("dTracks").hidden = $("dAudio").hidden = $("btnDlRec").hidden = !tracks.length;
   $("dNoRec").hidden = !!tracks.length || isLive(c);
   $("dRecSec").hidden = !tracks.length && isLive(c);
   const want = tracks.some((x) => x.id === detail.track) ? detail.track : (tracks[0] || {}).id || "";
   const seg = clear($("dTracks"));
   for (const tr of tracks) seg.append(h("button", { type: "button", role: "tab", dataset: { tr: tr.id }, "aria-selected": String(tr.id === want), text: t("tr_" + tr.id) }));
   if (detail.audioFor !== c.id + "|" + want) setTrack(want, false);
-  else $("dTrackHint").textContent = want ? t("tr_" + want + "_h") : "";
 
   // Conversation; a line said in another language has its translation under it.
   const turns = dialogueTurns(n && n.dialogue, n && n.dialogue_translations, n && n.dialogue_unheard, n && n.dialogue_starts_ms);
@@ -3744,7 +3690,7 @@ $("btnBlock").addEventListener("click", async () => {
   if (!num) return;
   const known = contactOf(c);
   if (known && known.kind === "blacklist") return toast(t("d_blocked_already", { num }));
-  const reason = await ask({ title: t("d_block_title", { num }), body: t("d_block_body"), label: t("b_reason"), placeholder: t("b_reason_ph"), ok: t("d_block_ok"), danger: true, maxLength: 80 });
+  const reason = await ask({ title: t("d_block_title", { num }), label: t("b_reason"), placeholder: t("b_reason_ph"), ok: t("d_block_ok"), danger: true, maxLength: 80 });
   if (reason == null) return;
   try {
     // On the Blacklist in Contacts: the contact with this number, else a new one.
@@ -3983,7 +3929,6 @@ function smsSelectingIn(el) {
 function smsRenderConvo(force, scroll) {
   const op = sms.open;
   $("smsChat").classList.toggle("open", !!op);
-  $("smsPick").hidden = !!op;
   $("smsHead").hidden = !op;
   $("smsMsgs").hidden = !op;
   $("smsForm").hidden = !op;
@@ -4364,11 +4309,18 @@ function wlModeHelp() {
   help.textContent = t(help.dataset.i18n);
 }
 $("f-whitelist_mode").addEventListener("change", wlModeHelp);
+// The full transfer terms: in the docs, in the console's language when there is a copy.
+const WL_TERMS_DOC = {
+  "zh-TW": "zh-TW/PRIVACY_AND_LEGAL.md#部署者獨立法律責任免責與雙重授權",
+  "zh-CN": "zh-CN/PRIVACY_AND_LEGAL.md#部署者独立法律责任免责与双重授权",
+  en: "en/PRIVACY_AND_LEGAL.md#the-deployers-own-legal-responsibility-disclaimer-and-dual-license",
+};
 // Turning the switch on shows the terms first, every time. Resolves true on "I understand, turn it on".
 function wlCallTermsAsk() {
   return new Promise((resolve) => {
     const d = $("wlTermsDlg");
     if (typeof d.showModal !== "function") { resolve(false); return; }
+    $("wlTermsFull").href = "https://github.com/h4lo-void/bageo-call/blob/main/docs/" + (WL_TERMS_DOC[lang] || WL_TERMS_DOC.en);
     d.returnValue = "";
     d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true });
     d.showModal();
@@ -5387,7 +5339,7 @@ function chanControl(c) {
   who.hidden = !c.control;
   const box = h("input", { type: "checkbox", checked: !!c.control, onchange: () => { c.control = box.checked; who.hidden = !c.control; updateDirty(); } });
   return h("div", { class: "chan-ctl" },
-    h("label", { class: "sw" }, box, h("span", {}, h("b", { text: t("n_ctl") }), h("small", { text: tKind("n_ctl_h", c.kind) }))),
+    h("label", { class: "sw" }, box, h("span", {}, h("b", { text: t("n_ctl") }), h("small", { text: tKind("n_ctl_h", c.kind === "matrix" ? "slack" : c.kind) }))),
     who);
 }
 function chanInput(c, f, label, secret) {
@@ -5413,6 +5365,11 @@ function chanInput(c, f, label, secret) {
     h("label", { for: id }, label, stored ? h("span", { class: "tag ok", text: t("sec_saved") }) : null),
     control);
 }
+// Setup steps fold away under "How to set it up"; a line the owner must see stays in view.
+const HINT_FOLD = new Set(["telegram", "discord", "slack", "line", "ntfy", "gotify", "bark", "pushover", "wecom", "dingtalk", "teams", "googlechat", "rocketchat"]);
+const chanHint = (kind, hint) => (HINT_FOLD.has(kind)
+  ? h("details", { class: "fold" }, h("summary", { text: t("fold_how") }), h("p", { class: "help", text: hint }))
+  : h("p", { class: "help", text: hint }));
 function chanCard(c) {
   const info = kindInfo(c.kind);
   const fields = h("div", { class: "chan-fields" }, chanInput(c, "name", t("n_name"), false));
@@ -5447,7 +5404,7 @@ function chanCard(c) {
       h("label", { class: "sw" }, h("span", { text: t("n_enabled") }), sw),
       h("button", { type: "button", class: "btn sm ghost", title: t("n_delete"), "aria-label": t("n_delete"), text: t("ct_delete"), onclick: () => { chans = chans.filter((x) => x !== c); renderChannels(); updateDirty(); } })),
     fields);
-  if (hint !== c.kind) card.append(h("p", { class: "help", text: hint }));
+  if (hint !== c.kind) card.append(chanHint(c.kind, hint));
   card.append(h("div", { class: "chan-foot" }, testBtn, res));
   const ctl = chanControl(c);
   if (ctl) fields.after(ctl);
@@ -5697,7 +5654,6 @@ function relabelSettings(skipRows) {
     renderChannels();
     document.querySelectorAll("[data-secret]").forEach((b) => { applyI18n(b); refreshSecret(b.dataset.secret); });
   }
-  $("setMeta").textContent = t("s_meta");
   $("defaultPrompt").textContent = curDefaultPrompt();
   $("sumReady").className = "tag " + (S.summary_ready ? "ok" : "warn");
   $("sumReady").textContent = t(S.summary_ready ? "sum_ready" : "sum_notready");
@@ -5864,16 +5820,21 @@ $("btnIpPair").addEventListener("click", async () => {
     box.replaceChildren(hint, ...(port === "8787" ? [] : [document.createTextNode(" "), code(":" + port)]));
   }
   $("ipPairCode").textContent = d.code;
+  $("ipPairCode").parentElement.hidden = false;
   $("ipPairOld").hidden = true;
   $("ipPairOut").hidden = false;
   clearTimeout(ipPairTimer);
   clearInterval(ipPairPoll);
   ipPairTimer = setTimeout(ipPairHide, (Number(d.expires_in) || 600) * 1000);
-  // While the code is in use: an app too old to pair it gets named here.
+  // While the code is in use: an app too old to pair it voids it; the code goes and the update ask shows.
   ipPairPoll = setInterval(async () => {
     let s;
     try { s = await api("/phone-pairing/code"); } catch (_) { return; }
-    if (s.old_app) $("ipPairOld").hidden = false;
+    if (s.old_app) {
+      $("ipPairOld").hidden = false;
+      $("ipPairCode").textContent = "";
+      $("ipPairCode").parentElement.hidden = true;
+    }
     if (!s.active) clearInterval(ipPairPoll);
   }, 3000);
 });
@@ -5888,6 +5849,8 @@ const bkHas = (key) => I18N[lang][key] != null || I18N.en[key] != null;
 function bkErr(e) {
   const d = (e && e.data) || {};
   const code = String(d.code || d.error || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  if (code === "dir_unwritable") return t("err_backup_dir_unwritable");
+  if (code === "wrong_password") return t("token_wrong");
   return code && bkHas("bk_err_" + code) ? t("bk_err_" + code) : (e && e.message) || t("err_network");
 }
 function bkSize(n) {
@@ -6089,7 +6052,7 @@ function bkExportAsk() {
       $("bkExpPwBox").hidden = !enc.checked;
       const a = pw.value.trim(), b = pw2.value.trim();
       let why = "";
-      if (enc.checked && a && [...a].length < 8) why = t("bk_err_backup_password_short");
+      if (enc.checked && a && [...a].length < 8) why = t("err_password_too_short");
       else if (enc.checked && b && a !== b) why = t("bk_pw_mismatch");
       err.textContent = why;
       err.hidden = !why;
@@ -6213,7 +6176,7 @@ function bkUnlock(p) {
       } catch (e) {
         const code = String(((e && e.data) || {}).code || "");
         if (code === "wrong_password") {
-          err.textContent = t("bk_err_wrong_password");
+          err.textContent = t("token_wrong");
           err.hidden = false;
           pw.select();
         } else done(reject, e);
@@ -6381,7 +6344,7 @@ $("btnPromptCopyIn").addEventListener("click", async () => {
   // The template keeps {owner}, so the copy follows a later change of the name.
   const builtin = curDefaultTemplate();
   if (ta.value.trim() && ta.value.trim() !== builtin.trim()) {
-    const ok = await ask({ title: t("p_replace_title"), body: t("p_replace_body"), ok: t("p_replace_ok") });
+    const ok = await ask({ title: t("p_replace_title"), ok: t("p_replace_ok") });
     if (!ok) return;
   }
   ta.value = builtin;
@@ -6719,19 +6682,16 @@ function lpRender() {
     const pl = LANGS.includes(offer.lang) ? offer.lang : lang;
     const vars = (l) => ({ name: lpName(offer, l), size: packSize(offer.bytes) });
     const askText = tIn(pl, "lp_ask", vars(pl));
-    const helpText = tIn(pl, "pk_h");
-    const enText = pl === "en" ? "" : `${tIn("en", "lp_ask", vars("en"))} ${tIn("en", "pk_h")}`;
+    const enText = pl === "en" ? "" : tIn("en", "lp_ask", vars("en"));
     $("lpCardAsk").textContent = askText;
-    $("lpCardHelp").textContent = helpText;
-    $("lpCardAsk").lang = $("lpCardHelp").lang = pl;
+    $("lpCardAsk").lang = pl;
     $("lpCardEn").hidden = pl === "en";
     $("lpCardEn").textContent = enText;
     const dlg = $("lpDlg");
     if (typeof dlg.showModal === "function" && !lpBusy && !$("exLangDlg").open && lpDlgShownFor !== offer.id && !($("pwSetupDlg") && $("pwSetupDlg").open)) {
       lpDlgShownFor = offer.id;
       $("lpDlgAsk").textContent = askText;
-      $("lpDlgHelp").textContent = helpText;
-      $("lpDlgAsk").lang = $("lpDlgHelp").lang = pl;
+      $("lpDlgAsk").lang = pl;
       $("lpDlgEn").hidden = pl === "en";
       $("lpDlgEn").textContent = enText;
       applyI18n(dlg);
@@ -7945,7 +7905,6 @@ function renderConsoleUrl() {
   help.textContent = say ? t(say) : "";
   help.hidden = !say;
   $("btnUrlSetPw").hidden = say !== "cu_lan_nopw";
-  $("sysQrHelp").hidden = canvas.hidden;
   // Under a .local address, the LAN IP too (some older Android phones cannot open .local names).
   const viaName = /^https?:\/\/[^/:]+\.local(:\d+)?\//i.test(shown);
   $("sysUrlIp").hidden = !(viaName && consoleIpUrl && consoleIpUrl !== shown);
@@ -8128,7 +8087,11 @@ function renderSystem() {
       box.append(h("h3", { text: t("sys_sms_hook") }));
       for (const p of smsHooks) {
         const st = ["live", "unlocked", "off"].includes(p.state) ? p.state : "off";
-        const why = I18N[lang]["ph_sms_r_" + p.reason] ?? I18N.en["ph_sms_r_" + p.reason] ?? "";
+        const said = I18N[lang]["ph_sms_r_" + p.reason] ?? I18N.en["ph_sms_r_" + p.reason] ?? "";
+        // A reason the owner can do nothing about folds away.
+        const why = p.reason === "block_unknown" && said
+          ? h("details", { class: "fold" }, h("summary", { text: t("fold_info") }), h("div", { class: "d", text: said }))
+          : said;
         const name = devName(p.serial) !== p.serial ? devName(p.serial) : (p.device || p.serial);
         box.append(sysItem(st === "live" ? "ok" : st === "unlocked" ? "warn" : "bad", name, [t("ph_sms_" + st), why]));
       }
@@ -8347,6 +8310,7 @@ async function answerAudioFit(serial, heard) {
 }
 function modeErrText(code) {
   const key = "pm_err_" + String(code || "").toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  if (key === "pm_err_bad_request") return t("err_bad_request");
   return I18N[lang][key] ?? I18N.en[key] ?? t("pm_err_failed");
 }
 async function switchPhoneMode(serial, target) {
@@ -8667,7 +8631,7 @@ $("apptResultClose").addEventListener("click", () => { apptResult = null; render
 // asks which, later presses go straight there, and "Change" next to it picks
 // another.
 const CAL_APPS = ["google", "outlook", "office365", "apple", "yahoo", "ics"];
-const CAL_HINT = { outlook: "cal_hint_outlook", office365: "cal_hint_office365", apple: "cal_hint_apple", ics: "cal_hint_ics" };
+const CAL_HINT = { outlook: "cal_hint_outlook", office365: "cal_hint_office365", apple: "cal_hint_apple" };
 function calApp() {
   const v = String((S ? S.calendar_app : store.get("pca.calapp")) || "");
   return CAL_APPS.includes(v) ? v : "";
@@ -9472,7 +9436,6 @@ function erPreRender() {
   const title = erPre.remind ? "er_pre_rt" : "er_pre_t";
   $("erPreT").dataset.i18n = title;
   $("erPreT").textContent = t(title);
-  $("erPreD").hidden = erPre.remind;
   $("erPreOk").hidden = erPre.remind;
   const goKey = erPre.remind ? "er_pre_dial" : "er_pre_go";
   $("erPreGo").dataset.i18n = goKey;
@@ -9525,7 +9488,7 @@ function renderErrands() {
     else if (er.state === "error") {
       box.append(h("div", { class: "card empty" }, h("h3", { text: er.error }),
         h("p", {}, h("button", { type: "button", class: "btn", style: "margin-top:12px", onclick: () => loadErrands(), text: t("retry") }))));
-    } else box.append(h("div", { class: "card empty" }, h("h3", { text: t("er_empty_title") }), h("p", { text: t("er_empty_body") })));
+    } else box.append(h("div", { class: "card empty" }, h("h3", { text: t("er_empty_title") })));
     return;
   }
   for (const n of Array.from(box.children)) if (!n.classList.contains("er-card")) n.remove();
@@ -9682,7 +9645,6 @@ function erLiveBox(e) {
     st.top = lines.scrollTop;
     st.stick = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
   }, { passive: true });
-  const watch = h("span", { class: "er-watch", hidden: true });
   const q = h("div", { class: "er-q", hidden: true });
   const sayIn = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_tell_ph"), "aria-label": t("er_tell") });
   const sayBtn = h("button", { type: "submit", class: "btn", text: t("er_send") });
@@ -9691,20 +9653,15 @@ function erLiveBox(e) {
     const text = sayIn.value.trim();
     if (text && (await erSay(e.id, text, "", sayBtn))) sayIn.value = "";
   } }, sayIn, sayBtn);
-  st.els = { lines, watch, q, qLeft: null };
+  st.els = { lines, q, qLeft: null };
   st.qShown = "";
   st.box = h("div", { class: "er-sec er-live" },
-    h("h3", {}, h("span", { class: "pulse" }), h("span", { text: t("er_live") }), watch),
+    h("h3", {}, h("span", { class: "pulse" }), h("span", { text: t("er_live") })),
     lines, q, h("span", { class: "er-tell-l", text: t("er_tell") }), say);
   for (const l of st.lines) lines.append(erLineEl(l));
   erEmptyLine(st);
   erRenderQ(e.id, st);
-  erRenderWatch(st);
   return st.box;
-}
-function erRenderWatch(st) {
-  st.els.watch.hidden = !st.watching;
-  st.els.watch.textContent = st.watching ? t("er_watching") : "";
 }
 function erRenderQ(id, st) {
   const q = st.question;
@@ -9787,7 +9744,7 @@ async function erPoll(id) {
     st.question = d.question || null;
     st.watching = !!d.watching;
     if (d.status) st.status = d.status;
-    if (st.els) { erEmptyLine(st); erRenderQ(id, st); erRenderWatch(st); }
+    if (st.els) { erEmptyLine(st); erRenderQ(id, st); }
     // The call moved on (answered, ended): the list says what became of it.
     const e = er.list.find((x) => x.id === id);
     if (d.status && e && d.status !== e.status && st.reload !== d.status) { st.reload = d.status; loadErrands(); }
@@ -9892,7 +9849,6 @@ function erFollowForm(e) {
     }
   } },
     h("b", { text: t("er_fu_title") }),
-    h("p", { class: "help", text: t("er_fu_h", { who: erTitle(e) }) }),
     ta,
     h("div", { class: "btns" }, go, h("button", { type: "button", class: "btn sm", text: t("cancel"), onclick: () => { erFollow.delete(e.id); renderErrands(); } })));
 }

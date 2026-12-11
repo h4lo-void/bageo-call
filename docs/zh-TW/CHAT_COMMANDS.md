@@ -29,7 +29,7 @@
 
 在群組裡，機器人只理會指令（`/calls` 或 `/calls@你的機器人`）和回覆它自己訊息的話。
 
-如果機器人是啟動 Bageo 時用環境變數設定的，「設定」→「進階」的「在聊天室操作」會多一個開關：**允許在環境變數設定的 Telegram 聊天室下指令**。可以下指令的人用 `TELEGRAM_CONTROL_USERS` 設定，多個 ID 用逗號隔開；也可以用 `TELEGRAM_CONTROL=true` 代替開關。
+如果機器人是啟動 Bageo 時用環境變數設定的，「設定」→「進階」的「在聊天室操作」會多一個開關：**允許環境變數聊天室下指令**。可以下指令的人用 `TELEGRAM_CONTROL_USERS` 設定，多個 ID 用逗號隔開；也可以用 `TELEGRAM_CONTROL=true` 代替開關。
 
 ### Discord
 
@@ -53,7 +53,7 @@
 5. 打開「OAuth & Permissions」，在「Bot Token Scopes」加入 `chat:write`、`channels:history`、`im:history`。
 6. 按「Install to Workspace」，複製 Bot 權杖（`xoxb-` 開頭）。
 7. 把 App 加進要用的頻道：在頻道裡打開「Integrations → Add apps」。
-8. 設定好 Slack 通知管道（[通知 → Slack / Mattermost](NOTIFICATIONS.md#slack--mattermost)），填「Bot 權杖」「App 層級權杖（聊天室操作用）」和「頻道 ID」。
+8. 設定好 Slack 通知管道（[通知 → Slack / Mattermost](NOTIFICATIONS.md#slack--mattermost)），填「Bot 權杖」「App 權杖（下指令）」和「頻道 ID」。
 9. 找頻道 ID：打開頻道詳細資料，在最下面，`C` 開頭。
 10. 找成員 ID：個人檔案 → ⋮ →「複製成員 ID」。
 
@@ -156,7 +156,7 @@ AI 代打的結果照舊用一般通知送出。
 |---|---|---|---|
 | 管道的「允許在這個聊天室下指令」 | `control` | — | 關 |
 | 管道的「可以下指令的人」 | `control_users` | — | 群組沒填就沒有人；私訊不用填 |
-| 「允許在環境變數設定的 Telegram 聊天室下指令」 | `telegram_control` | `TELEGRAM_CONTROL` | 關 |
+| 「允許環境變數聊天室下指令」 | `telegram_control` | `TELEGRAM_CONTROL` | 關 |
 | （環境變數設定的 Telegram 機器人專用） | `telegram_control_users` | `TELEGRAM_CONTROL_USERS` | 群組沒填就沒有人 |
 | 每個聊天室每小時最多代打幾通 | `control_errands_per_hour` | `CONTROL_ERRANDS_PER_HOUR` | 5（0 到 30） |
 | 每個聊天室每分鐘最多幾則訊息 | `control_commands_per_minute` | `CONTROL_COMMANDS_PER_MINUTE` | 20（1 到 120） |

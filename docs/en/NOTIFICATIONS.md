@@ -146,12 +146,12 @@ Pick an app you already look at every day:
 | [Telegram](#telegram) | Bot token, Chat ID | General use; the appointment card exists only here |
 | [Discord](#discord) | Webhook URL, or Bot token and Channel ID | A Discord server |
 | [Slack / Mattermost](#slack--mattermost) | Incoming webhook URL, or Bot token and Channel ID | A work group |
-| [Microsoft Teams](#microsoft-teams) | Workflow webhook URL | A company on Microsoft 365 |
+| [Microsoft Teams](#microsoft-teams) | Workflow URL | A company on Microsoft 365 |
 | [Google Chat](#google-chat) | Webhook URL | Google Workspace |
 | [Rocket.Chat](#rocketchat) | Webhook URL | Self-hosted team chat |
 | [Zulip](#zulip) | Server URL, bot email and API key, channel | Open-source team chat |
 | [Webex](#webex) | Bot access token, Room ID or email | Cisco Webex |
-| [Nextcloud Talk](#nextcloud-talk) | Server URL, user and app password, conversation token | A self-hosted Nextcloud |
+| [Nextcloud Talk](#nextcloud-talk) | Server URL, user and app password, conversation ID | A self-hosted Nextcloud |
 | [Synology Chat](#synology-chat) | Webhook URL | A Synology NAS |
 | [LINE](#line) | Channel access token, User or group ID | Taiwan, Japan, Thailand |
 | [Signal](#signal) | Your own signal-cli-rest-api, sender number, recipients | Signal |
@@ -230,7 +230,7 @@ You can leave the webhook empty and fill in Bot token and Channel ID instead. To
 | Field | What to enter |
 |---|---|
 | Bot token | A token that starts with `xoxb-` |
-| App-level token (for chat commands) | A token that starts with `xapp-` |
+| App token (commands) | A token that starts with `xapp-` |
 | Channel ID | The channel's ID |
 
 ### Microsoft Teams
@@ -243,7 +243,7 @@ The old Office 365 connector (a URL starting with `webhook.office.com`) is retir
 
 | Field | What to enter |
 |---|---|
-| Workflow webhook URL | The URL from step 3 |
+| Workflow URL | The URL from step 3 |
 
 ### Google Chat
 
@@ -298,13 +298,13 @@ Messages are sent as a Nextcloud user. A user used only for Bageo is the cleares
 
 1. Under Personal settings → Security → Devices & sessions, create an **app password** for that user.
 2. Add that user to the conversation.
-3. The conversation token is the last part of the conversation link (`https://cloud.example.org/call/abc123xy` → `abc123xy`).
+3. The conversation ID is the last part of the conversation link (`https://cloud.example.org/call/abc123xy` → `abc123xy`).
 
 | Field | What to enter |
 |---|---|
 | Server URL | `https://cloud.example.org` |
 | User:app password | `bageo:xxxxx-xxxxx-xxxxx-xxxxx-xxxxx` |
-| Conversation token | `abc123xy` |
+| Conversation ID | `abc123xy` |
 
 ### Synology Chat
 
@@ -482,7 +482,7 @@ Two ways, both at <https://wxpusher.zjiekou.com>.
 
 | Field | What to enter |
 |---|---|
-| appToken (AT_…) or SPT | `SPT_…` or `AT_…` |
+| appToken or SPT | `SPT_…` or `AT_…` |
 | UIDs or topic IDs | Only for an appToken: `UID_…` and topic numbers, separated by commas |
 
 ### Chanify
@@ -540,7 +540,7 @@ smtps://you@example.com@smtp.example.com:465    TLS from the first byte
 
 | Field | What to enter |
 |---|---|
-| SMTP URL (smtp://login@host:port) | As above |
+| smtp://user@host | As above |
 | Password | The account password, or the app password or authorization code the mail service requires |
 | Send to (empty = the login) | The recipient |
 
@@ -564,7 +564,7 @@ Sent through Home Assistant's **notify** action, for example to the Companion ap
 1. Connect Webhooks at <https://ifttt.com/maker_webhooks>. Documentation shows your **key**.
 2. Create an applet: *If* Webhooks → Receive a web request, with an event name such as `bageo_call`, *Then* whatever you want done.
 
-In the applet, `{{Value1}}` is the title, `{{Value2}}` is the body, and `{{Value3}}` is the event (`summary`, `incoming`, and so on).
+In the applet, `{{Value1}}` is the title, `{{Value2}}` is the body, and `{{Value3}}` is the event (`summary`, `incoming`, and so on). The event name must match the applet.
 
 | Field | What to enter |
 |---|---|
@@ -577,7 +577,7 @@ If you already run [Apprise API](https://github.com/caronc/apprise-api), it can 
 
 | Field | What to enter |
 |---|---|
-| Notify URL (…/notify/KEY) | `http://apprise.local:8000/notify/<your config key>` |
+| Notify URL | `http://apprise.local:8000/notify/<your config key>` |
 | Tag (optional) | The tag to send to |
 
 ### Webhook (JSON)

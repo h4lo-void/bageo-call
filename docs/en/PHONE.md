@@ -108,6 +108,8 @@ Once the phone has been connected over USB, it is paired. After that, unplug the
 
 The phone remembers the address and connects again after a restart. Five wrong tries from the same device means waiting for a new pairing code. Getting another one replaces the old code. *Phones can also connect over Wi-Fi* has to be on.
 
+Pairing by IP address needs phone app 2.5.2 or later. If an older app enters the code, someone on the same network may see it, so that code stops working at once. Update the app, then get a new pairing code.
+
 ## First use on a new phone: test the call audio
 
 Phones differ in how the app plays sound into a call. Call the new phone from another phone and talk to the AI for about 20 seconds. Bageo finds a setting that works. A new phone sends one notification the first time it connects, and another with the result when the test is done.
@@ -116,15 +118,15 @@ The console's *System* page and the app show the result:
 
 | What it shows | What it means | What to do |
 |---|---|---|
-| *Call audio not tested yet* | There has not been a long enough call. | Make the test call above. |
+| *Call this phone for about 20 seconds to tune audio.* | There has not been a long enough call. | Make the test call above. |
 | Nothing shown | The first setting was fine for the whole call. | Nothing to do. |
 | *Call audio was adjusted automatically* | The sound dropped. Bageo changed the setting, and the new one is fine. | Nothing to do. |
-| *Other call audio settings are ready* | You said you did not hear it. Bageo switched to another set. | Make another test call. |
-| *Noted: this phone's call audio has a problem* | You said you did not hear it on a Google Pixel, and it has no other set to try. | Report the phone (see "Report the phone" below). |
-| *The AI's voice kept cutting out during a call, and this phone has no other settings left to try* | The AI's voice dropped, and there is no other set of settings to switch to (Google Pixel only measures and does not switch; other phones have tried every set). | Make another test call; if it is still the same, report the phone (see "Report the phone" below). |
-| *This phone cannot send the AI's voice into calls* | This phone does not allow it. | Report the phone (see "Report the phone" below). |
+| *Audio settings changed. Call again to test.* | You said you did not hear it. Bageo switched to another set. | Make another test call. |
+| *Call audio problem noted.* | You said you did not hear it on a Google Pixel, and it has no other set to try. | Report the phone (see "Report the phone" below). |
+| *Audio problem. See “First use on a new phone”.* | The AI's voice dropped, and there is no other set of settings to switch to (Google Pixel only measures and does not switch; other phones have tried every set). | Make another test call; if it is still the same, report the phone (see "Report the phone" below). |
+| *This phone can't play AI audio on calls.* | This phone does not allow it. | Report the phone (see "Report the phone" below). |
 
-After the test call, this phone's card on the *System* page asks *Did you hear the AI's voice on the last call?* Press *Yes* and it does not ask again. Press *No*, and Bageo switches to another set. Make another test call.
+After the test call, this phone's card on the *System* page asks *Did you hear the AI on that call?* Press *Yes* and it does not ask again. Press *No*, and Bageo switches to another set. Make another test call.
 
 A notification is sent only in these cases: a new phone that has not been tested, the result of a test, and the sound becoming a problem or unsupported. A known-good Google Pixel does not get one.
 
@@ -155,7 +157,7 @@ The phone has two modes. You can switch at any time except during a call:
 
 **Switch on the phone:** open Bageo and turn the *AI answers my calls* switch at the top off or on. Wait a few seconds. The card shows *Normal phone: calls ring as usual*, or that the AI is answering again.
 
-**Switch from the console:** on the *Phones* card of the *System* page, each connected phone shows its current mode and a button: *Switch to normal phone* (a confirmation comes first) or *Let the AI answer again*. A phone whose app is too old shows *Update the Bageo app on this phone to switch it from here*.
+**Switch from the console:** on the *Phones* card of the *System* page, each connected phone shows its current mode and a button: *Switch to normal phone* (a confirmation comes first) or *Let the AI answer again*. A phone whose app is too old shows *Update the phone app to switch modes.*.
 
 ### What a switch changes
 
