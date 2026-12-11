@@ -2389,7 +2389,7 @@ fn appointment_callback(task: &TaskRecord, appt: &Appointment, confirmed: bool, 
     };
     let mut cb = PendingCallback::new(&task.id, number, &task.serial, script).with_region(region);
     // No language of ours: the call plans its languages as any call does.
-    cb.lang = Some(lang).filter(|_| !other);
+    cb.lang = (!other).then_some(lang);
     cb
 }
 
