@@ -503,6 +503,8 @@ const FAMILY_BLOCK_WORDS: &[&str] = &[
     "espèces", "especes", "carte cadeau", "überweisung", "passwort", "geheim", "gebühr", "gebuehr", "zahlung", "anzahlung", "kaution", "bargeld",
     "punkte", "geschenkkarte", "transferência", "senha", "segredo", "taxa", "pagamento", "fiança", "fianca", "remessa", "pontos",
     "cartão presente", "cartao presente", "تحويل", "رمز", "فدية", "перевод", "пароль", "секрет", "выкуп", "โอน", "รหัส", "ค่าไถ่", "पासवर्ड", "फिरौती",
+    "繳", "缴", "付", "款", "墊", "垫", "藥費", "药费", "振り込", "送金", "払", "입금", "납부", "병원비", "pay", "funds", "wire", "pagar", "pague",
+    "plata", "payer", "fonds", "facture", "zahlen", "bezahl", "rechnung", "fundos",
 ];
 
 /// A relative, in the languages a notice arrives in.
@@ -1762,6 +1764,13 @@ mod tests {
             "Soy del hospital. Su madre está herida. Tiene que pagar el depósito.",
             "Soy de la policía. Su hijo está detenido. Mande el dinero por Western Union.",
             "Soy el abogado. Su padre está en el hospital. Pague la fianza.",
+            "This is the hospital. Your mother is hurt. Please pay the hospital bill now.",
+            "I am a lawyer. Your husband had an accident. Wire funds today.",
+            "我是醫院，你媽媽出車禍，請先繳費。",
+            "我是警察，你兒子被抓，要先墊醫藥費。",
+            "我是律師，你爸爸受傷，請先處理款項。",
+            "Soy del hospital. Su madre está herida. Tiene que pagar ahora.",
+            "Soy la policía. Su hijo está detenido. Envíe la plata.",
         ];
         for line in not_this {
             assert!(notice(line).is_none(), "should not be the notice: {line}");
