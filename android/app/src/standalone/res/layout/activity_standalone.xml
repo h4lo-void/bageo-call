@@ -27,8 +27,8 @@
         android:padding="32dp">
 
         <ImageView
-            android:layout_width="80dp"
-            android:layout_height="80dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:contentDescription="Bageo"
             android:src="@drawable/ic_bageo_bird" />
 

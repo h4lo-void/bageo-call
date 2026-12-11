@@ -1137,17 +1137,19 @@ class StandaloneUi(private val activity: Activity) {
 
         /**
          * Change the app's icon on the home screen to [id] (a key of [APP_ICONS]):
-         * "ok", "in_call" (not during a call) or "bad" (no such icon).
+         * "ok" once the system has the new icon on, "in_call" (not during a call),
+         * "bad" (no such icon) or "failed" (the system did not switch it; nothing changed).
          */
         @JavascriptInterface
         fun setAppIcon(id: String): String {
             val clean = id.trim()
             if (clean !in APP_ICONS) return "bad"
             if (!PhoneModeManager.isPhoneIdle(activity)) return "in_call"
+            if (activity.isDestroyed || !applyAppIcon(clean)) return "failed"
             activity.runOnUiThread {
                 if (activity.isDestroyed) return@runOnUiThread
                 performHaptic("confirm")
-                applyAppIcon(clean)
+                pushNativeState()
             }
             return "ok"
         }
@@ -1188,20 +1190,39 @@ class StandaloneUi(private val activity: Activity) {
         false
     }
 
+    /** Whether the system has the icon entry [id] on (the original is on until switched off). */
+    private fun iconEntryOn(id: String): Boolean {
+        val state = try {
+            activity.packageManager.getComponentEnabledSetting(iconComponent(id))
+        } catch (_: Exception) {
+            return false
+        }
+        return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+            (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && id == ICON_DEFAULT)
+    }
+
     /**
      * The new icon's entry goes on first, so the app is never without one; the others go off.
      * The entry this screen was opened from stays on until the app leaves the screen
      * ([finishAppIconSwitch]): switching it off now could close the app.
+     * True once the system shows the new entry on and the others off; otherwise the entries
+     * go back to how they were and the pick is not kept.
      */
-    private fun applyAppIcon(id: String) {
-        if (!setIconEntry(id, true)) return
-        iconPrefs().edit().putString(KEY_APP_ICON, id).apply()
+    private fun applyAppIcon(id: String): Boolean {
+        val before = APP_ICONS.keys.filter { iconEntryOn(it) }.ifEmpty { listOf(ICON_DEFAULT) }
         val openedFrom = activity.componentName
-        for (other in APP_ICONS.keys) {
-            if (other == id || iconComponent(other) == openedFrom) continue
-            setIconEntry(other, false)
+        val switched = setIconEntry(id, true) && iconEntryOn(id) &&
+            APP_ICONS.keys
+                .filter { it != id && iconComponent(it) != openedFrom }
+                .all { other -> setIconEntry(other, false) && !iconEntryOn(other) }
+        if (!switched) {
+            Log.w(TAG, "app icon $id: not switched, back to ${before.joinToString()}")
+            for (other in before) setIconEntry(other, true)
+            for (other in APP_ICONS.keys) if (other !in before) setIconEntry(other, false)
+            return false
         }
-        pushNativeState()
+        iconPrefs().edit().putString(KEY_APP_ICON, id).apply()
+        return true
     }
 
     /** Switch off every icon entry but the one picked (when the app leaves the screen). */

@@ -1628,6 +1628,23 @@
     "imp_fwd_when": "Quand transférer",
     "imp_fwd_urgent": "Seulement si c'est urgent (l'IA répond d'abord)",
     "imp_fwd_ring": "Dès qu'ils appellent",
-    "end_by_owner": "Vous"
+    "end_by_owner": "Vous",
+    "ct_imp_formats_phone": "Les fichiers vCard, CSV, Excel, Word et texte sont acceptés. Les PDF et les images sont lus par l'IA (clé de l'IA requise). 10 Mo maximum.",
+    "f_stall_max_h_phone": "De 3 à 360 (6 heures). Plus l'appel est long, plus il consomme de quota de l'IA.",
+    "f_reject_text_h_phone": "Laissez vide pour la phrase par défaut. Elle sert à toutes les SIM ; une modification est réenregistrée avec votre clé de l'IA.",
+    "sum_notready_phone": "Clé de l'IA requise",
+    "f_sum_provider_h_phone": "Utilise votre clé de l'IA par défaut. Pour un autre service, choisissez « Autre service ».",
+    "pv_make_h_phone": "Pas encore d’aperçu. « Créer un aperçu » utilise votre clé de l'IA une fois, puis il se lit tout de suite.",
+    "reject_words_no_key_phone": "Ajoutez une clé de l'IA pour créer votre message. Bageo utilise le message par défaut pour le moment.",
+    "err_ai_failed_phone": "L'IA n'a pas pu lire le fichier.",
+    "err_need_gemini_key_phone": "Ce type de fichier est lu par l'IA : ajoutez d'abord la clé de l'IA dans les réglages.",
+    "err_preview_failed_phone": "Impossible de créer l'aperçu. Vérifiez la clé de l'IA et réessayez.",
+    "ev_ai_fail_key_phone": "Clé de l'IA non valide",
+    "ev_ai_fail_quota_phone": "Quota de l'IA épuisé ou plafond de dépenses atteint",
+    "pv_make_nokey_phone": "Pour créer un aperçu, ajoutez d’abord votre clé de l'IA.",
+    "sp_gemini_phone": "IA intégrée",
+    "f_model_phone": "Modèle d'IA",
+    "f_model_ph_phone": "Intégré (recommandé)",
+    "set_not_kept": "Bageo n'a pas enregistré ce choix. Mettez Bageo à jour et réessayez."
   }
 }

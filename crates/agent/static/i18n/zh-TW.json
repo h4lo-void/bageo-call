@@ -1628,6 +1628,23 @@
     "imp_fwd_when": "什麼時候轉",
     "imp_fwd_urgent": "有急事才轉（AI 先接）",
     "imp_fwd_ring": "一打來就轉",
-    "end_by_owner": "你"
+    "end_by_owner": "你",
+    "ct_imp_formats_phone": "vCard、CSV、Excel、Word、文字檔都可以。PDF 和圖片由 AI 讀，要先填 AI 金鑰。最大 10 MB。",
+    "f_stall_max_h_phone": "3 到 360（6 小時）。通話越久，用掉的 AI 額度越多。",
+    "f_reject_text_h_phone": "留空就用內建那句。所有 SIM 共用這一句，改了會用你的 AI 金鑰重做語音。",
+    "sum_notready_phone": "需要 AI 金鑰",
+    "f_sum_provider_h_phone": "預設用你的 AI 金鑰。想用別的服務，選「其他服務」。",
+    "pv_make_h_phone": "還沒有試聽。按「製作試聽」會用你的 AI 金鑰做一次，之後直接播放。",
+    "reject_words_no_key_phone": "加入 AI 金鑰才能製作，目前仍用內建那句。",
+    "err_ai_failed_phone": "AI 讀不出這個檔案。",
+    "err_need_gemini_key_phone": "這種檔案要交給 AI 讀，請先到設定填 AI 金鑰。",
+    "err_preview_failed_phone": "試聽做不出來。請檢查 AI 金鑰再試一次。",
+    "ev_ai_fail_key_phone": "AI 金鑰無效",
+    "ev_ai_fail_quota_phone": "AI 額度用完或超過花費上限",
+    "pv_make_nokey_phone": "要先填好 AI 金鑰，才能製作試聽。",
+    "sp_gemini_phone": "內建 AI",
+    "f_model_phone": "AI 模型",
+    "f_model_ph_phone": "內建（建議）",
+    "set_not_kept": "這個選擇沒有存到，請更新 Bageo 後再試。"
   }
 }

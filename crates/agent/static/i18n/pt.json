@@ -1628,6 +1628,23 @@
     "imp_fwd_when": "Quando passar",
     "imp_fwd_urgent": "Só se for urgente (a IA atende antes)",
     "imp_fwd_ring": "Assim que ligarem",
-    "end_by_owner": "Você"
+    "end_by_owner": "Você",
+    "ct_imp_formats_phone": "Arquivos vCard, CSV, Excel, Word e de texto funcionam. PDFs e imagens são lidos pela IA (precisa da sua chave da IA). Até 10 MB.",
+    "f_stall_max_h_phone": "De 3 a 360 (6 horas). Chamadas mais longas gastam mais da sua cota da IA.",
+    "f_reject_text_h_phone": "Deixe vazio para usar a frase padrão. Vale para todos os SIMs; ao mudar, é gravada de novo com sua chave da IA.",
+    "sum_notready_phone": "Falta a chave da IA",
+    "f_sum_provider_h_phone": "Por padrão usa sua chave da IA. Para usar outro serviço, escolha “Outro serviço”.",
+    "pv_make_h_phone": "Ainda não há prévia. “Criar prévia” usa sua chave da IA uma vez; depois toca na hora.",
+    "reject_words_no_key_phone": "Adicione uma chave da IA para criar sua mensagem. Enquanto isso, o Bageo usa a mensagem padrão.",
+    "err_ai_failed_phone": "A IA não conseguiu ler o arquivo.",
+    "err_need_gemini_key_phone": "Este tipo de arquivo é lido pela IA: antes adicione a chave da IA nas configurações.",
+    "err_preview_failed_phone": "Não foi possível criar a prévia. Confira a chave da IA e tente de novo.",
+    "ev_ai_fail_key_phone": "Chave da IA inválida",
+    "ev_ai_fail_quota_phone": "Cota da IA esgotada ou limite de gastos atingido",
+    "pv_make_nokey_phone": "Para criar uma prévia, coloque sua chave da IA primeiro.",
+    "sp_gemini_phone": "IA integrada",
+    "f_model_phone": "Modelo de IA",
+    "f_model_ph_phone": "Integrado (recomendado)",
+    "set_not_kept": "O Bageo não salvou esta opção. Atualize o Bageo e tente de novo."
   }
 }

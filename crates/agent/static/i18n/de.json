@@ -1628,6 +1628,23 @@
     "imp_fwd_when": "Wann weiterleiten",
     "imp_fwd_urgent": "Nur bei Dringendem (KI nimmt zuerst ab)",
     "imp_fwd_ring": "Sofort beim Anruf",
-    "end_by_owner": "Du"
+    "end_by_owner": "Du",
+    "ct_imp_formats_phone": "vCard-, CSV-, Excel-, Word- und Textdateien funktionieren. PDFs und Bilder liest die KI (dein KI-Schlüssel wird benötigt). Bis 10 MB.",
+    "f_stall_max_h_phone": "3 bis 360 (6 Stunden). Längere Anrufe verbrauchen mehr von deinem KI-Kontingent.",
+    "f_reject_text_h_phone": "Leer lassen für den Standardsatz. Gilt für alle SIMs; eine Änderung wird mit deinem KI-Schlüssel neu aufgenommen.",
+    "sum_notready_phone": "KI-Schlüssel fehlt",
+    "f_sum_provider_h_phone": "Nutzt standardmäßig deinen KI-Schlüssel. Für einen anderen Dienst wähle „Anderer Dienst“.",
+    "pv_make_h_phone": "Noch keine Hörprobe. „Hörprobe erstellen“ nutzt einmal deinen KI-Schlüssel, danach läuft sie sofort.",
+    "reject_words_no_key_phone": "Füge einen KI-Schlüssel hinzu, um deine Ansage zu erstellen. Bis dahin nutzt Bageo die Standardansage.",
+    "err_ai_failed_phone": "Die KI konnte die Datei nicht lesen.",
+    "err_need_gemini_key_phone": "Diese Art Datei liest die KI: Trag zuerst deinen KI-Schlüssel in den Einstellungen ein.",
+    "err_preview_failed_phone": "Die Hörprobe konnte nicht erstellt werden. Prüfe deinen KI-Schlüssel und versuche es erneut.",
+    "ev_ai_fail_key_phone": "KI-Schlüssel ungültig",
+    "ev_ai_fail_quota_phone": "KI-Kontingent aufgebraucht oder Ausgabenlimit erreicht",
+    "pv_make_nokey_phone": "Trage zuerst deinen KI-Schlüssel ein, um eine Hörprobe zu erstellen.",
+    "sp_gemini_phone": "Eingebaute KI",
+    "f_model_phone": "KI-Modell",
+    "f_model_ph_phone": "Eingebaut (empfohlen)",
+    "set_not_kept": "Bageo hat diese Auswahl nicht gespeichert. Aktualisiere Bageo und versuche es erneut."
   }
 }

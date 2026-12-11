@@ -1628,6 +1628,23 @@
     "imp_fwd_when": "いつつなぐか",
     "imp_fwd_urgent": "急ぎのときだけ（先に AI が出る）",
     "imp_fwd_ring": "かかってきたらすぐ",
-    "end_by_owner": "あなた"
+    "end_by_owner": "あなた",
+    "ct_imp_formats_phone": "vCard、CSV、Excel、Word、テキストに対応。PDF と画像は AI が読み取ります（AI キーが必要）。最大 10 MB。",
+    "f_stall_max_h_phone": "3〜360（6 時間）。通話が長いほど、AI の利用量が増えます。",
+    "f_reject_text_h_phone": "空欄なら標準の文になります。すべての SIM で共通で、変えるとあなたの AI キーで音声を作り直します。",
+    "sum_notready_phone": "AI キーが必要",
+    "f_sum_provider_h_phone": "標準ではあなたの AI キーを使います。ほかのサービスを使うなら「その他のサービス」を選びます。",
+    "pv_make_h_phone": "まだ試聴がありません。「試聴を作成」を押すとあなたの AI キーで一度だけ作り、次からはすぐ再生します。",
+    "reject_words_no_key_phone": "音声を作るには AI キーを追加してください。それまでは標準の音声を使います。",
+    "err_ai_failed_phone": "AI がファイルを読み取れませんでした。",
+    "err_need_gemini_key_phone": "この種類のファイルは AI が読み取ります。先に設定で AI キーを入力してください。",
+    "err_preview_failed_phone": "サンプルを作れませんでした。AI キーを確認して、もう一度お試しください。",
+    "ev_ai_fail_key_phone": "AI のキーが無効",
+    "ev_ai_fail_quota_phone": "AI の利用枠を使い切ったか、上限額に達した",
+    "pv_make_nokey_phone": "試聴を作るには、先に AI キーを入れてください。",
+    "sp_gemini_phone": "内蔵 AI",
+    "f_model_phone": "AI モデル",
+    "f_model_ph_phone": "内蔵（おすすめ）",
+    "set_not_kept": "この選択は保存されませんでした。Bageo を更新してから、もう一度お試しください。"
   }
 }

@@ -1628,6 +1628,23 @@
     "imp_fwd_when": "When to pass it on",
     "imp_fwd_urgent": "Only if urgent (AI answers first)",
     "imp_fwd_ring": "As soon as they call",
-    "end_by_owner": "You"
+    "end_by_owner": "You",
+    "ct_imp_formats_phone": "vCard, CSV, Excel, Word and text files all work. PDFs and pictures are read by the AI, which needs your AI key. Up to 10 MB.",
+    "f_stall_max_h_phone": "3 to 360 (6 hours). Longer calls use more of your AI quota.",
+    "f_reject_text_h_phone": "Leave empty for the built-in sentence. All SIMs share it; a change is recorded again with your AI key.",
+    "sum_notready_phone": "Needs an AI key",
+    "f_sum_provider_h_phone": "Uses your AI key by default. To use another service, choose “Another service”.",
+    "pv_make_h_phone": "No preview yet. “Make a preview” uses your AI key once; after that it plays right away.",
+    "reject_words_no_key_phone": "Add an AI key to make your announcement. Bageo uses the built-in sentence for now.",
+    "err_ai_failed_phone": "The AI could not read the file.",
+    "err_need_gemini_key_phone": "This kind of file is read by the AI: add your AI key in Settings first.",
+    "err_preview_failed_phone": "The sample could not be made. Check your AI key and try again.",
+    "ev_ai_fail_key_phone": "AI key not valid",
+    "ev_ai_fail_quota_phone": "AI quota used up or spending cap reached",
+    "pv_make_nokey_phone": "Add your AI key first to make a preview.",
+    "sp_gemini_phone": "Built-in AI",
+    "f_model_phone": "AI model",
+    "f_model_ph_phone": "Built-in (recommended)",
+    "set_not_kept": "Bageo did not keep this choice. Update Bageo and try again."
   }
 }

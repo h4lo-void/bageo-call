@@ -1628,6 +1628,23 @@
     "imp_fwd_when": "Cuándo pasarla",
     "imp_fwd_urgent": "Solo si es urgente (contesta la IA)",
     "imp_fwd_ring": "En cuanto llamen",
-    "end_by_owner": "Tú"
+    "end_by_owner": "Tú",
+    "ct_imp_formats_phone": "Sirven archivos vCard, CSV, Excel, Word y de texto. Los PDF y las imágenes los lee la IA (hace falta tu clave de la IA). Hasta 10 MB.",
+    "f_stall_max_h_phone": "De 3 a 360 (6 horas). Las llamadas largas consumen más cuota de la IA.",
+    "f_reject_text_h_phone": "Déjalo vacío para usar la frase de siempre. Vale para todas las SIM; si lo cambias, se graba de nuevo con tu clave de la IA.",
+    "sum_notready_phone": "Falta la clave de la IA",
+    "f_sum_provider_h_phone": "Por defecto usa tu clave de la IA. Para usar otro servicio, elige «Otro servicio».",
+    "pv_make_h_phone": "Aún no hay muestra. «Crear muestra» usa tu clave de la IA una vez; después suena al instante.",
+    "reject_words_no_key_phone": "Añade una clave de la IA para crear tu mensaje. Bageo usa el mensaje predeterminado por ahora.",
+    "err_ai_failed_phone": "La IA no pudo leer el archivo.",
+    "err_need_gemini_key_phone": "Este tipo de archivo lo lee la IA: antes añade la clave de la IA en Ajustes.",
+    "err_preview_failed_phone": "No se pudo crear la muestra. Revisa la clave de la IA y vuelve a intentarlo.",
+    "ev_ai_fail_key_phone": "Clave de la IA no válida",
+    "ev_ai_fail_quota_phone": "Cuota de la IA agotada o límite de gasto alcanzado",
+    "pv_make_nokey_phone": "Para crear una muestra, primero pon tu clave de la IA.",
+    "sp_gemini_phone": "IA integrada",
+    "f_model_phone": "Modelo de IA",
+    "f_model_ph_phone": "Integrado (recomendado)",
+    "set_not_kept": "Bageo no guardó esta opción. Actualiza Bageo y vuelve a intentarlo."
   }
 }

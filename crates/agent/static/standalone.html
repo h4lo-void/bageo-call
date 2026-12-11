@@ -908,7 +908,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
       <label class="ct-drop" id="ctDrop" tabindex="0">
         <input type="file" id="ctFile" hidden accept=".vcf,.vcard,.csv,.tsv,.txt,.xlsx,.docx,.pdf,image/*,text/*" />
         <b style="color:var(--text);font-weight:500" data-i18n="ct_imp_drop"></b>
-        <span class="small" data-i18n="ct_imp_formats"></span>
+        <span class="small" data-i18n="ct_imp_formats_phone"></span>
       </label>
       <p class="help" id="ctImpStatus" role="status" hidden></p>
       <div id="ctPrev" hidden>
@@ -1305,11 +1305,11 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
           <label class="sw"><span><b data-i18n="f_scam_blind"></b><small data-i18n="f_scam_blind_h"></small></span><input type="checkbox" data-k="scam_review_without_keywords" data-t="bool" /></label>
           <div class="field"><label for="f-persona_stall_max_min" data-i18n="f_stall_max"></label>
             <div class="inline"><input type="number" id="f-persona_stall_max_min" data-k="persona_stall_max_min" data-t="int" min="3" max="360" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div>
-            <div class="help" data-i18n="f_stall_max_h"></div></div>
+            <div class="help" data-i18n="f_stall_max_h_phone"></div></div>
           <details class="fold" style="margin-top:10px">
             <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
             <div class="field"><label for="f-gemini_stall_model" data-i18n="f_stall_model"></label>
-              <input type="text" id="f-gemini_stall_model" data-k="gemini_stall_model" data-t="text" list="modelList" spellcheck="false" dir="ltr" />
+              <input type="text" id="f-gemini_stall_model" data-k="gemini_stall_model" data-t="text" spellcheck="false" dir="ltr" />
               <div class="help" data-i18n="f_stall_model_h"></div></div>
           </details>
         </div>
@@ -1336,7 +1336,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
           <div class="field">
             <label for="f-reject_text" data-i18n="f_reject_text"></label>
             <textarea id="f-reject_text" data-k="reject_text" data-t="text" rows="2" dir="auto" data-i18n-ph="f_reject_text_ph"></textarea>
-            <div class="help"><span data-i18n="f_reject_text_h"></span> <span class="muted" id="rejectTextCount" dir="ltr"></span></div>
+            <div class="help"><span data-i18n="f_reject_text_h_phone"></span> <span class="muted" id="rejectTextCount" dir="ltr"></span></div>
             <div class="pv" id="rejectWordsBox" hidden>
               <span class="pv-status" id="rejectWordsStatus" role="status"></span>
               <button type="button" class="link" id="rejectWordsRetry" data-i18n="retry" hidden></button>
@@ -1400,9 +1400,9 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
           <div class="field">
             <label for="f-summary_provider" data-i18n="f_sum_provider"></label>
             <select id="f-summary_provider" data-k="summary_provider" data-t="text">
-              <option value="gemini" data-i18n="sp_gemini"></option><option value="custom" data-i18n="sp_custom"></option>
+              <option value="gemini" data-i18n="sp_gemini_phone"></option><option value="custom" data-i18n="sp_custom"></option>
             </select>
-            <div class="help" data-i18n="f_sum_provider_h"></div>
+            <div class="help" data-i18n="f_sum_provider_h_phone"></div>
           </div>
           <div id="sumOwn" hidden>
             <div class="field"><label for="f-summary_api_base" data-i18n="f_sum_base"></label>
@@ -1521,8 +1521,8 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
             <div class="help" data-i18n="f_keep_h_phone"></div></div>
           <details class="fold" style="margin-top:14px">
             <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
-            <div class="field"><label for="f-gemini_live_model" data-i18n="f_model"></label>
-              <input type="text" id="f-gemini_live_model" data-k="gemini_live_model" data-t="text" list="modelList" spellcheck="false" dir="ltr" placeholder="gemini-4-live" /></div>
+            <div class="field"><label for="f-gemini_live_model" data-i18n="f_model_phone"></label>
+              <input type="text" id="f-gemini_live_model" data-k="gemini_live_model" data-t="text" spellcheck="false" dir="auto" data-i18n-ph="f_model_ph_phone" /></div>
             <div class="field"><label for="f-gemini_thinking_level" data-i18n="f_think"></label>
               <select id="f-gemini_thinking_level" data-k="gemini_thinking_level" data-t="text">
                 <option value="low" data-i18n="th_low"></option><option value="medium" data-i18n="th_medium"></option><option value="high" data-i18n="th_high"></option>
@@ -1555,15 +1555,10 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
             <span class="mono small" id="abVerLine"></span>
             <button type="button" class="link" id="btnBgCheck" data-i18n="pk_check"></button>
           </div>
-          <div class="row small" id="abModelRow" style="margin-top:6px" hidden>
-            <span class="muted" data-i18n="ab_model"></span>
-            <span class="mono" id="abModel"></span>
-          </div>
           <div class="help" id="bgVerStatus" aria-live="polite"></div>
         </div>
       </div>
     </form>
-    <datalist id="modelList"><option value="gemini-4-live"></option></datalist>
   </section>
 </main>
 
@@ -1924,9 +1919,11 @@ function t(key, vars) {
   if (s == null) return key;
   return vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s;
 }
+// A code in words; the phone's own words (key + "_phone") come first where there are any.
 function tCode(prefix, code) {
   const key = prefix + String(code).trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
-  return (I18N[lang] && I18N[lang][key]) ?? I18N.en[key] ?? String(code);
+  const own = (I18N[lang] && I18N[lang][key + "_phone"]) ?? I18N.en[key + "_phone"];
+  return own ?? (I18N[lang] && I18N[lang][key]) ?? I18N.en[key] ?? String(code);
 }
 function applyI18n(root) {
   const r = root || document;
@@ -2180,15 +2177,17 @@ class ApiError extends Error {
 }
 const ERR_WITH_DETAIL = new Set(["http_error", "service_error", "network_error", "send_failed", "bot_problem"]);
 const hasText = (key) => (I18N[lang] && I18N[lang][key]) != null || I18N.en[key] != null;
+// The phone's own words for a key where it has them (no AI service names on the phone).
+const phoneKey = (key) => (hasText(key + "_phone") ? key + "_phone" : key);
 // A short error code (from Bageo or the app) in words, or "That didn't work" when there are none.
 function errCodeText(code) {
-  const key = "err_" + String(code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const key = phoneKey("err_" + String(code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_"));
   return hasText(key) ? t(key) : t("err_try_again");
 }
 function apiErrorText(data, status) {
   const raw = String((data && (data.error || data.detail)) || "").trim();
   const code = String((data && data.code) || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
-  const key = "err_" + code;
+  const key = phoneKey("err_" + code);
   if (!code || !hasText(key)) return t(status === 0 ? "err_network" : "err_try_again");
   const text = t(key, { field: data.field ? chanFieldLabel(String(data.kind || ""), String(data.field)) : "" });
   if (!ERR_WITH_DETAIL.has(code) || !raw) return text;
@@ -4571,7 +4570,7 @@ async function erApi(path, opts) {
 function erErrText(e) {
   const code = String((e && e.data && (e.data.error || e.data.code)) || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
   if (code && hasText("er_err_" + code)) return t("er_err_" + code);
-  if (code && hasText("err_" + code)) return t("err_" + code);
+  if (code && hasText("err_" + code)) return t(phoneKey("err_" + code));
   if (e && (e.status === 0 || e.status === 401) && e.message) return e.message;
   return t("err_try_again");
 }
@@ -5121,6 +5120,26 @@ function setServerSettings(s) {
   S = s || {};
   serverS = JSON.parse(JSON.stringify(S));
 }
+// Fields of a saved change that Bageo's reply does not have: a Bageo without that setting
+// took the change but did not keep it.
+function notKeptFields(send) {
+  return Object.keys(send).filter((k) => !(k in S) && !((k + "_set") in S) && !k.endsWith("_clear") &&
+    !!form.querySelector(`[data-k="${k}"]`));
+}
+// Those fields show what Bageo has again (nothing kept: the default).
+function refillFields(keys) {
+  const was = populating;
+  populating = true;
+  try {
+    for (const k of keys) {
+      for (const el of form.querySelectorAll(`[data-k="${k}"]`)) {
+        if (el.dataset.t === "radio") el.querySelectorAll("input").forEach((r) => { r.checked = r.value === String(S[k]); });
+        else if (el.dataset.t === "bool") el.checked = !!S[k];
+      }
+    }
+  } finally { populating = was; }
+  renderImportant();
+}
 
 function applyOptimisticPatch(patch) {
   if (!S || !patch || !Object.keys(patch).length) return;
@@ -5159,6 +5178,8 @@ async function savePatch(patch, quietToast) {
         const d = await api("/settings", jsonBody("PUT", send));
         inFlight = null;
         setServerSettings(d.settings || S);
+        const notKept = d.settings ? notKeptFields(send) : [];
+        if (notKept.length) refillFields(notKept);
         if ("reject_text" in send && $("f-reject_text").value.trim() === send.reject_text) {
           $("f-reject_text").value = serverS.reject_text;
           rejectTextCount();
@@ -5167,14 +5188,17 @@ async function savePatch(patch, quietToast) {
         refreshRejectWords();
         const srv = matchLang(S.notify_language || S.language);
         if (srv) store.set("pca.srvlang", srv);
-        flashSavedBadge();
-        if (!quietToast) toast(t("m_autosaved"));
+        if (notKept.length) toast(t("set_not_kept"), true);
+        else {
+          flashSavedBadge();
+          if (!quietToast) toast(t("m_autosaved"));
+        }
         renderSetup();
         renderHero();
         renderSetMenuSummaries();
         if ($("sumReady")) {
           $("sumReady").className = "tag " + (S.summary_ready ? "ok" : "warn");
-          $("sumReady").textContent = t(S.summary_ready ? "sum_ready" : "sum_notready");
+          $("sumReady").textContent = t(S.summary_ready ? "sum_ready" : "sum_notready_phone");
         }
         if ("gemini_api_key" in send || "gemini_api_key_clear" in send) refreshSecret("gemini_api_key");
         if ("summary_api_key" in send || "summary_api_key_clear" in send) refreshSecret("summary_api_key");
@@ -5305,6 +5329,8 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
     const val = curValue(el);
     if ((k === "language" || k === "notify_language") && val === "__more__") continue;
     if (val === null) continue;
+    // The default shown for a Bageo without forward_when is not a change.
+    if (k === "forward_when" && !(k in S) && val === fwdWhen()) continue;
     if (JSON.stringify(val) !== JSON.stringify(S[k])) patch[k] = val;
   }
   if (invalid.length) {
@@ -6361,7 +6387,7 @@ function pvOfferMake(params, statusEl, audioEl, what, buttons) {
   const btn = h("button", { type: "button", class: "btn xs primary", text: t("pv_make"), disabled: !hasKey,
     onclick: () => playPreview({ ...params, make: "true" }, statusEl, audioEl, what, buttons) });
   statusEl.className = "pv-status" + (hasKey ? "" : " err");
-  clear(statusEl).append(btn, " ", t(hasKey ? "pv_make_h" : "pv_make_nokey"));
+  clear(statusEl).append(btn, " ", t(hasKey ? "pv_make_h_phone" : "pv_make_nokey_phone"));
 }
 async function playPreview(params, statusEl, audioEl, what, buttons) {
   const seq = (pvSeq.get(audioEl) || 0) + 1;
@@ -6550,7 +6576,7 @@ const rejectWordsMessages = {
   ready: "reject_words_ready",
   making: "reject_words_making",
   failed: "reject_words_failed",
-  no_key: "reject_words_no_key",
+  no_key: "reject_words_no_key_phone",
 };
 let rejectWordsState = "";
 let rejectWordsRequest = 0;
@@ -6612,9 +6638,10 @@ function curValue(el) {
   }
 }
 
-// The Live model field shows the default model as its placeholder, empty.
+// The model field is empty for the built-in model (its grey text says so); empty saves that model.
+const LIVE_MODEL_DEFAULT = "gemini-4-live";
 function defaultShown(el) {
-  return el.dataset.k === "gemini_live_model" ? el.placeholder : "";
+  return el.dataset.k === "gemini_live_model" ? LIVE_MODEL_DEFAULT : "";
 }
 
 // Voice menus: the voices for the region first (region_voices), the rest on request.
@@ -6873,6 +6900,8 @@ function populate() {
         default: el.value = v == null || (defaultShown(el) && String(v).trim() === defaultShown(el)) ? "" : String(v);
       }
     }
+    // Anything but "owner" is the assistant, as AI errands read it; the menu never shows blank.
+    $("f-errand_identity").value = erDefaultIdentity();
     chansFromSettings();
     renderChannels();
     rejectTextCount();
@@ -6883,7 +6912,7 @@ function populate() {
     $("f-gemini_persona_prompt").value = promptDraft[promptStyleShown];
     $("defaultPrompt").textContent = curDefaultPrompt();
     $("sumReady").className = "tag " + (S.summary_ready ? "ok" : "warn");
-    $("sumReady").textContent = t(S.summary_ready ? "sum_ready" : "sum_notready");
+    $("sumReady").textContent = t(S.summary_ready ? "sum_ready" : "sum_notready_phone");
     renderHomeCountry();
     renderAboutHints();
     syncDynamicSettingsUi();
@@ -6905,7 +6934,7 @@ function relabelSettings() {
   document.querySelectorAll("[data-secret]").forEach((b) => { applyI18n(b); refreshSecret(b.dataset.secret); });
   $("defaultPrompt").textContent = curDefaultPrompt();
   $("sumReady").className = "tag " + (S.summary_ready ? "ok" : "warn");
-  $("sumReady").textContent = t(S.summary_ready ? "sum_ready" : "sum_notready");
+  $("sumReady").textContent = t(S.summary_ready ? "sum_ready" : "sum_notready_phone");
   renderHomeCountry();
   renderAboutHints();
   bkRender();
@@ -7186,7 +7215,8 @@ function pickAppIcon(id) {
   let res = "";
   try { res = String(window.BageoAndroid.setAppIcon(id) || ""); } catch (_) { res = ""; }
   if (res === "in_call") { toast(t("ic_in_call"), true); return; }
-  if (res !== "ok") { toast(t("err_try_again"), true); return; }
+  // Not switched: the tick stays on the icon the phone still shows.
+  if (res !== "ok") { renderAppIcons(); toast(t("err_try_again"), true); return; }
   native.app_icon = id;
   renderAppIcons();
   toast(t("ic_done"));
@@ -7525,9 +7555,6 @@ async function loadHealth() {
     const v = health.version || native.version_name || "";
     const b = health.build && health.build !== "unknown" ? ` (${health.build})` : "";
     $("abVerLine").textContent = v ? `Bageo v${v}${b}` : "Bageo";
-    const model = health.gemini_live_model_effective || health.gemini_live_model || "";
-    $("abModel").textContent = model;
-    $("abModelRow").hidden = !model;
     $("sysRaw").textContent = JSON.stringify(health, null, 2);
     renderSetMenuSummaries();
   } catch (_) {}

@@ -8497,5 +8497,90 @@
     "where": "Phone app, one call, under Hung up by: the owner took the call over and hung up. Short. English: You",
     "who": "the owner",
     "placeholders": []
+  },
+  "ct_imp_formats_phone": {
+    "where": "Phone app, Import contacts: which files work. Say AI, not the name of the AI service. English: vCard, CSV, Excel, Word and text files all work. PDFs and pictures are read by the AI, ...",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_stall_max_h_phone": {
+    "where": "Phone app, Sales & scam calls page: help under the longest call kept talking. Say AI, not the name of the AI service. English: 3 to 360 (6 hours). Longer calls use more of your AI quota.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_reject_text_h_phone": {
+    "where": "Phone app, Sales & scam calls page: help under the announcement for blacklisted numbers. Say AI key. English: Leave empty for the built-in sentence. All SIMs share it; ...",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sum_notready_phone": {
+    "where": "Phone app, Summary & calendar: short tag when summaries cannot be made yet. English: Needs an AI key",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_sum_provider_h_phone": {
+    "where": "Phone app, Summary & calendar: help under the summary service menu. Quote the option as it reads in this language. English: Uses your AI key by default. To use another service, ...",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "pv_make_h_phone": {
+    "where": "Phone app, voice sample: no sample yet. Quote the button as it reads in this language. English: No preview yet. “Make a preview” uses your AI key once; ...",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "reject_words_no_key_phone": {
+    "where": "Phone app, Sales & scam calls page: the announcement cannot be recorded without the AI key. English: Add an AI key to make your announcement. ...",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_ai_failed_phone": {
+    "where": "Phone app, Import contacts: error when the AI could not read the file. English: The AI could not read the file.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_need_gemini_key_phone": {
+    "where": "Phone app, Import contacts: error when a PDF or picture needs the AI key first. English: This kind of file is read by the AI: add your AI key in Settings first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "err_preview_failed_phone": {
+    "where": "Phone app, voice sample: error when the sample could not be made. English: The sample could not be made. Check your AI key and try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ev_ai_fail_key_phone": {
+    "where": "Phone app, one call: what happened, the AI key was refused. Short. English: AI key not valid",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ev_ai_fail_quota_phone": {
+    "where": "Phone app, one call: what happened, the AI quota or spending cap ran out. Short. English: AI quota used up or spending cap reached",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "pv_make_nokey_phone": {
+    "where": "Phone app, voice sample: a sample needs the AI key first (the phone saves on its own, no save button). English: Add your AI key first to make a preview.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sp_gemini_phone": {
+    "where": "Phone app, Summary & calendar: option of the summary service menu, the AI that comes with Bageo. Short. English: Built-in AI",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_model_phone": {
+    "where": "Phone app, Permissions & advanced, More options: label of the field for the AI model. Short. English: AI model",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_model_ph_phone": {
+    "where": "Phone app, Permissions & advanced: grey text in the empty AI model field, the built-in model is used. Short. English: Built-in (recommended)",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "set_not_kept": {
+    "where": "Phone app, settings: toast when Bageo saved but did not keep a choice (an older Bageo without that setting). English: Bageo did not keep this choice. Update Bageo and try again.",
+    "who": "the owner",
+    "placeholders": []
   }
 }
