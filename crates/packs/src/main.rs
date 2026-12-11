@@ -45,9 +45,9 @@ use bageo_packs::util::{now_rfc3339, valid_rfc3339_utc};
 use bageo_packs::{
     build, build_art_bundle, build_builtin_at, build_extras, build_locales_at, build_locales_call_at, build_prompts_at, build_scams_at, check_art_sources,
     check_index, check_locales, check_locales_ref, check_prompts_ref, check_scams_ref, check_sources, load_art, load_locales,
-    load_prompt_changes, load_region_langs, load_sources,
+    load_prompt_changes, load_region_countries, load_region_langs, load_sources,
     pack_bundle, pack_locales, pack_prompts, pack_scams, parse_bundle_bytes, parse_index, parse_locales, parse_prompts, parse_scams,
-    sanitize_locales, scam_counts, sha256_hex, sound_core_vpk, sound_locales, sound_prompts, sound_scams, unpack_locales, Index, Issue, LocalesRef,
+    region_art_only, sanitize_locales, scam_counts, sha256_hex, sound_core_vpk, sound_locales, sound_prompts, sound_scams, unpack_locales, Index, Issue, LocalesRef,
     FORMAT, LOCALES_FORMAT, MAX_LOCALES_BYTES, PROMPTS_FORMAT, SCAMS_FORMAT,
 };
 
@@ -195,7 +195,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
             println!("ok: {} translated language(s)", locales.langs.len());
         }
         if drawings > 0 {
-            println!("ok: {drawings} region drawing(s)");
+            println!("ok: {drawings} drawing(s) of regions and countries");
         }
         if let Some((typ, kw, cc)) = scams_info {
             println!("ok: {typ} scam typologies, {kw} keyword group(s), {cc} country scam file(s)");
@@ -505,6 +505,8 @@ fn cmd_build_extras(args: &[String]) -> ExitCode {
         report(&issues);
         return ExitCode::from(1);
     }
+    // A country's own drawing is built into Bageo only (build-art), never into these files.
+    let art = region_art_only(&art, &region_langs, &load_region_countries(Path::new(dir)));
     // Everything is built and checked in memory before any file is written.
     let built = match build_extras(&sources, &art, &region_langs, version, commit, &built_at, &min_bageo) {
         Ok(b) => b,
@@ -530,7 +532,7 @@ fn cmd_build_extras(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// build-art: the drawings of every region in art/, built into Bageo, one file.
+/// build-art: the drawings of every region and country in art/, built into Bageo, one file.
 fn cmd_build_art(args: &[String]) -> ExitCode {
     let Some(a) = parse_args(args, &["--version", "--commit", "--out", "--built-at"], &[]) else { return usage() };
     let ([dir], Some(version), Some(commit), Some(out)) = (a.pos.as_slice(), a.opts.get("--version"), a.opts.get("--commit"), a.opts.get("--out"))
@@ -554,7 +556,8 @@ fn cmd_build_art(args: &[String]) -> ExitCode {
         report(&issues);
         return ExitCode::from(1);
     }
-    let (gz, regions) = match build_art_bundle(&art, &region_langs, version, commit, &built_at) {
+    let countries = load_region_countries(Path::new(dir));
+    let (gz, regions) = match build_art_bundle(&art, &region_langs, &countries, version, commit, &built_at) {
         Ok(b) => b,
         Err(issues) => {
             report(&issues);

@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
 
-use bageo_packs::extras::{arule, art_file_name, lang_file_name, xrule, MAX_ART_BYTES, MAX_INDEX_BYTES, MAX_LANG_ART};
+use bageo_packs::extras::{arule, art_file_name, lang_file_name, xrule, MAX_ART_BYTES, MAX_BUNDLE_ART, MAX_INDEX_BYTES, MAX_LANG_ART};
 use bageo_packs::locales::lrule;
 use bageo_packs::*;
 use flate2::write::GzEncoder;
@@ -334,7 +334,7 @@ fn a_language_file_without_art_still_reads() {
 fn the_bundle_holds_every_region_and_reads_back() {
     // gulf speaks Arabic and tr Turkish, both extra languages, yet they are built-in regions.
     let (art, langs) = more_art(&[("eg", "ar-EG"), ("mx", "es-US"), ("hk-mo", "cmn"), ("in", "en-IN"), ("gulf", "ar-EG"), ("tr", "tr-TR")]);
-    let (gz, regions) = build_art_bundle(&art, &langs, VERSION, COMMIT, BUILT).unwrap_or_else(|e| panic!("{}", show(&e)));
+    let (gz, regions) = build_art_bundle(&art, &langs, &BTreeMap::new(), VERSION, COMMIT, BUILT).unwrap_or_else(|e| panic!("{}", show(&e)));
     // The regions of extra languages (eg, it, th) are in it too.
     assert_eq!(regions, ["eg", "gulf", "hk-mo", "in", "it", "mx", "th", "tr"]);
     let (bundle, issues) = parse_art_bundle(&gz).unwrap();
@@ -351,19 +351,20 @@ fn the_bundle_holds_every_region_and_reads_back() {
     assert_eq!(bundle.art["eg"], serde_json::from_slice::<Value>(&b.files["art-eg.json"]).unwrap());
     assert!(!b.files.contains_key("lang-tr.json.gz"));
     for region in BUILTIN_ART_REGIONS {
-        let (homes, issues) = art_homes(&BTreeMap::from([(region.to_string(), Vec::new())]), &BTreeMap::from([(region.to_string(), "th-TH".to_string())]));
+        let (homes, issues) =
+            art_homes(&BTreeMap::from([(region.to_string(), Vec::new())]), &BTreeMap::from([(region.to_string(), "th-TH".to_string())]), &BTreeMap::new());
         assert!(issues.is_empty(), "{}", show(&issues));
         assert_eq!(homes[region], ArtHome::Builtin, "{region}");
     }
     // Building twice gives the same bytes.
-    assert_eq!(build_art_bundle(&art, &langs, VERSION, COMMIT, BUILT).unwrap().0, gz);
+    assert_eq!(build_art_bundle(&art, &langs, &BTreeMap::new(), VERSION, COMMIT, BUILT).unwrap().0, gz);
     // No drawing: nothing to build.
-    let err = build_art_bundle(&BTreeMap::new(), &region_langs(), VERSION, COMMIT, BUILT).unwrap_err();
+    let err = build_art_bundle(&BTreeMap::new(), &region_langs(), &BTreeMap::new(), VERSION, COMMIT, BUILT).unwrap_err();
     expect(&err, arule::FORMAT, "art");
     // A drawing without a region is still refused.
     let mut no_region = langs.clone();
     no_region.remove("th");
-    let err = build_art_bundle(&art, &no_region, VERSION, COMMIT, BUILT).unwrap_err();
+    let err = build_art_bundle(&art, &no_region, &BTreeMap::new(), VERSION, COMMIT, BUILT).unwrap_err();
     expect(&err, arule::HOME, "region");
     // A broken drawing in the bundle is left out alone; a newer format refuses it.
     let mut v = unpacked(&gz);
@@ -374,6 +375,139 @@ fn the_bundle_holds_every_region_and_reads_back() {
     v["format"] = json!(2);
     let err = parse_art_bundle(&gzip(&serde_json::to_vec(&v).unwrap())).unwrap_err();
     assert!(err[0].detail.contains("update Bageo first"), "{}", show(&err));
+}
+
+type Codes = BTreeMap<String, String>;
+
+/// The fixture's drawings, latam (es-US) and the Italian drawing again as the
+/// own drawings of the countries sm (region it) and pe (region latam), with
+/// each region's main language and each country's region.
+fn country_art() -> (BTreeMap<String, Vec<u8>>, Codes, Codes) {
+    let (mut art, langs) = more_art(&[("latam", "es-US")]);
+    for country in ["sm", "pe"] {
+        let mut v: Value = serde_json::from_slice(&art_sources()["it"]).unwrap();
+        v["region"] = json!(country);
+        art.insert(country.to_string(), serde_json::to_vec(&v).unwrap());
+    }
+    let countries = [("it", "it"), ("sm", "it"), ("va", "it"), ("th", "th"), ("pe", "latam"), ("ar", "latam")]
+        .iter()
+        .map(|(c, r)| (c.to_string(), r.to_string()))
+        .collect();
+    (art, langs, countries)
+}
+
+#[test]
+fn a_country_drawing_is_built_in_and_rides_in_no_language_file() {
+    let (art, langs, countries) = country_art();
+    let (homes, issues) = art_homes(&art, &langs, &countries);
+    assert!(issues.is_empty(), "{}", show(&issues));
+    assert_eq!(homes["sm"], ArtHome::Country("it".into()));
+    assert_eq!(homes["pe"], ArtHome::Country("latam".into()));
+    assert_eq!(homes["it"], ArtHome::Lang("it".into()));
+    assert_eq!(homes["latam"], ArtHome::Builtin);
+    // The built-in bundle holds the countries next to the regions, and reads back.
+    let (gz, keys) = build_art_bundle(&art, &langs, &countries, VERSION, COMMIT, BUILT).unwrap_or_else(|e| panic!("{}", show(&e)));
+    assert_eq!(keys, ["it", "latam", "pe", "sm", "th"]);
+    let (bundle, issues) = parse_art_bundle(&gz).unwrap();
+    assert!(issues.is_empty(), "{}", show(&issues));
+    assert_eq!(bundle.art["sm"]["region"], "sm");
+    // The language files and art files take the regions only: Italian carries it, not sm.
+    let regions_only = region_art_only(&art, &langs, &countries);
+    assert_eq!(regions_only.keys().collect::<Vec<_>>(), ["it", "latam", "th"]);
+    let b = build_extras(&sources(), &regions_only, &langs, VERSION, COMMIT, BUILT, "1.6.9").unwrap_or_else(|e| panic!("{}", show(&e)));
+    assert_eq!(lang_art(&b, "it"), ["it"]);
+    assert!(!b.files.contains_key("art-sm.json") && !b.files.contains_key("art-pe.json"));
+    let (it, issues) = parse_lang_file(&b.files["lang-it.json.gz"], "it", &sources().english).unwrap();
+    assert!(issues.is_empty(), "{}", show(&issues));
+    assert_eq!(it.art.keys().collect::<Vec<_>>(), ["it"]);
+    // Handed a country's drawing anyway, build_extras refuses it like any drawing without a region.
+    let err = build_extras(&sources(), &art, &langs, VERSION, COMMIT, BUILT, "1.6.9").unwrap_err();
+    assert!(err.iter().any(|i| i.file == "art/sm.json" && i.rule == arule::HOME), "{}", show(&err));
+}
+
+#[test]
+fn a_drawing_of_no_region_and_no_listed_country_is_refused() {
+    let (mut art, mut langs, mut countries) = country_art();
+    // zz: neither a region nor a country any region lists.
+    let mut zz: Value = serde_json::from_slice(&art_sources()["it"]).unwrap();
+    zz["region"] = json!("zz");
+    art.insert("zz".into(), serde_json::to_vec(&zz).unwrap());
+    let (homes, issues) = art_homes(&art, &langs, &countries);
+    assert!(!homes.contains_key("zz"));
+    assert!(issues.iter().any(|i| i.file == "art/zz.json" && i.rule == arule::HOME && i.detail.contains("no region lists zz")), "{}", show(&issues));
+    assert_eq!(issues.len(), 1, "{}", show(&issues));
+    let err = build_art_bundle(&art, &langs, &countries, VERSION, COMMIT, BUILT).unwrap_err();
+    expect(&err, arule::HOME, "region");
+    // region_art_only keeps it, so build_extras refuses it too.
+    assert!(region_art_only(&art, &langs, &countries).contains_key("zz"));
+    art.remove("zz");
+    // A region code that another region lists as its country is ambiguous.
+    langs.insert("pe".into(), "es-US".into());
+    let (_, issues) = art_homes(&art, &langs, &countries);
+    assert!(issues.iter().any(|i| i.file == "art/pe.json" && i.rule == arule::HOME && i.detail.contains("regions/latam.json")), "{}", show(&issues));
+    langs.remove("pe");
+    // A country whose region's main language is not on the official list.
+    countries.insert("pe".into(), "qq".into());
+    langs.insert("qq".into(), "xx-YY".into());
+    let (_, issues) = art_homes(&art, &langs, &countries);
+    assert!(issues.iter().any(|i| i.file == "art/pe.json" && i.rule == arule::HOME && i.detail.contains("official list")), "{}", show(&issues));
+}
+
+#[test]
+fn packs_check_takes_country_drawings_without_a_language_file() {
+    let d = tmp("check-country-art");
+    copy_tree(&fixture("extras"), &d);
+    fs::write(d.join("regions/it.json"), r#"{"code": "it", "lang": "it-IT", "countries": ["it", "sm"]}"#).unwrap();
+    // vi has no notify or console text: a region of it could not have a drawing, its country can.
+    fs::write(d.join("regions/vn.json"), r#"{"code": "vn", "lang": "vi-VN", "countries": ["vn", "la"]}"#).unwrap();
+    for country in ["sm", "la"] {
+        let mut v: Value = serde_json::from_slice(&art_sources()["it"]).unwrap();
+        v["region"] = json!(country);
+        fs::write(d.join(format!("art/{country}.json")), serde_json::to_vec(&v).unwrap()).unwrap();
+    }
+    assert_eq!(load_region_countries(&d)["sm"], "it");
+    let (n, issues) = check_art_sources(&d, &sources());
+    assert!(issues.is_empty(), "{}", show(&issues));
+    assert_eq!(n, 4);
+    // A country code no region lists.
+    let mut zz: Value = serde_json::from_slice(&art_sources()["it"]).unwrap();
+    zz["region"] = json!("zz");
+    fs::write(d.join("art/zz.json"), serde_json::to_vec(&zz).unwrap()).unwrap();
+    let (_, issues) = check_art_sources(&d, &sources());
+    assert!(issues.iter().any(|i| i.file == "art/zz.json" && i.rule == arule::HOME), "{}", show(&issues));
+    assert_eq!(issues.len(), 1, "{}", show(&issues));
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_bundle_holds_a_drawing_for_every_country_up_to_its_limit() {
+    // About 250 listed countries plus the regions not named after one country: room for them all.
+    const { assert!(MAX_BUNDLE_ART >= 250) };
+    // As many drawings as the bundle may hold: built, read back whole.
+    let codes: Vec<String> = (0..MAX_BUNDLE_ART + 1).map(|i| format!("{}{}", (b'a' + (i / 26) as u8) as char, (b'a' + (i % 26) as u8) as char)).collect();
+    let it: Value = serde_json::from_slice(&art_sources()["it"]).unwrap();
+    let drawing = |code: &str| {
+        let mut v = it.clone();
+        v["region"] = json!(code);
+        serde_json::to_vec(&v).unwrap()
+    };
+    let mut art = BTreeMap::new();
+    let mut langs = BTreeMap::new();
+    for code in &codes[..MAX_BUNDLE_ART] {
+        art.insert(code.clone(), drawing(code));
+        langs.insert(code.clone(), "it-IT".to_string());
+    }
+    let (gz, keys) = build_art_bundle(&art, &langs, &BTreeMap::new(), VERSION, COMMIT, BUILT).unwrap_or_else(|e| panic!("{}", show(&e)));
+    assert_eq!(keys.len(), MAX_BUNDLE_ART);
+    let (bundle, issues) = parse_art_bundle(&gz).unwrap();
+    assert!(issues.is_empty(), "{}", show(&issues));
+    assert_eq!(bundle.art.len(), MAX_BUNDLE_ART);
+    // One more is over the limit.
+    let extra = &codes[MAX_BUNDLE_ART];
+    art.insert(extra.clone(), drawing(extra));
+    langs.insert(extra.clone(), "it-IT".to_string());
+    let err = build_art_bundle(&art, &langs, &BTreeMap::new(), VERSION, COMMIT, BUILT).unwrap_err();
+    expect(&err, arule::SIZE, "art");
 }
 
 // ---- reading a language file -------------------------------------------------------------------
@@ -822,6 +956,30 @@ fn build_art_writes_every_region_drawing() {
     let (bundle, issues) = parse_art_bundle(&fs::read(&out).unwrap()).unwrap();
     assert!(issues.is_empty());
     assert_eq!(bundle.art.keys().collect::<Vec<_>>(), ["it", "mx", "th"]);
+    // A country's own drawing (sm, listed by region it) is built in; the extras leave it out.
+    let mut sm = mx.clone();
+    sm["region"] = json!("sm");
+    fs::write(src.join("art/sm.json"), serde_json::to_vec(&sm).unwrap()).unwrap();
+    fs::write(src.join("regions/it.json"), r#"{"code": "it", "lang": "it-IT", "countries": ["it", "sm"]}"#).unwrap();
+    let r = run(&src);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+    let (bundle, issues) = parse_art_bundle(&fs::read(&out).unwrap()).unwrap();
+    assert!(issues.is_empty());
+    assert_eq!(bundle.art.keys().collect::<Vec<_>>(), ["it", "mx", "sm", "th"]);
+    assert_eq!(bundle.art["sm"]["region"], "sm");
+    let extras = d.join("extras");
+    let r = packs()
+        .arg("build-extras")
+        .arg(&src)
+        .args(["--version", "2026010101", "--commit", COMMIT, "--built-at", BUILT, "--out"])
+        .arg(&extras)
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+    assert!(extras.join("art-it.json").is_file() && !extras.join("art-sm.json").exists());
+    let (ix, _) = parse_extras_index(&fs::read_to_string(extras.join(EXTRAS_INDEX_FILE)).unwrap()).unwrap();
+    assert!(ix.art.iter().all(|a| a.region != "sm"));
+    assert_eq!(unpacked(&fs::read(extras.join("lang-it.json.gz")).unwrap())["art"].as_object().unwrap().keys().collect::<Vec<_>>(), ["it"]);
     let _ = fs::remove_dir_all(&d);
 }
 
