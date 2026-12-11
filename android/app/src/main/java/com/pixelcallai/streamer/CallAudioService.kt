@@ -14,8 +14,8 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.content.Intent
 import android.media.AudioAttributes
-import android.media.Ringtone
-import android.media.RingtoneManager
+import android.media.AudioManager
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -141,7 +141,12 @@ class CallAudioService : Service() {
      * stopped while the root script ran; sent as `set_mode_result` once connected.
      */
     private val unreportedResult = java.util.concurrent.atomic.AtomicReference<PhoneModeManager.ApplyLog?>(null)
-    @Volatile private var localRingtone: Ringtone? = null
+    /**
+     * This app sent the answer for the ringing call. A ring that goes up while
+     * [answerScheduled] and this is still false was answered somewhere else (a headset,
+     * the car, a watch): the owner took it.
+     */
+    @Volatile private var answerIssued = false
     @Volatile private var pendingUrgentPromptId: String? = null
     @Volatile private var activeTakeoverCaller: String = ""
     @Volatile private var activeTakeoverCallerName: String = ""
@@ -158,6 +163,12 @@ class CallAudioService : Service() {
         audioGuard = LocalAudioGuard(this)
         telephonyManager = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
         PhoneModeManager.addListener(modeListener)
+        if (BuildConfig.STANDALONE) {
+            // Started again during a call (the app's process was stopped): who has the call
+            // and the AI's own dial come back before the call is looked at.
+            CallStateStore.restoreOnce(this) { adoptRestoredState(it) }
+            CallStateStore.takeRestoredDial()?.let { adoptRestoredDial(it) }
+        }
         if (isStandaloneQuietNormal()) {
             // A normal phone with nothing to do: the start that created the service most
             // likely ends it right away, so the agent and the root check wait until needed.
@@ -238,6 +249,7 @@ class CallAudioService : Service() {
         }
         smsSender = SmsSender(this) { msg -> sendControlOrQueue(msg) }
         watchSimChanges()
+        removeOldVoiceCopies()
         if (Prefs.legacyAiSwitchOff(this) && !Prefs.hasPhoneModeFile(this)) {
             Log.w(
                 TAG,
@@ -250,6 +262,24 @@ class CallAudioService : Service() {
         PhoneModeManager.syncFromRoot(this) { log ->
             unreportedResult.set(log)
             flushUnreportedResult()
+        }
+    }
+
+    /**
+     * Earlier versions kept every AI sentence of every call as a sound file in the
+     * phone's cache (`tts_pcm`) and never deleted them: remove what is left (off the main thread).
+     */
+    private fun removeOldVoiceCopies() {
+        val dir = File(createDeviceProtectedStorageContext().cacheDir, OLD_VOICE_COPY_DIR)
+        scope.launch {
+            try {
+                if (!dir.exists()) return@launch
+                val files = dir.listFiles()?.size ?: 0
+                val removed = dir.deleteRecursively()
+                Log.i(TAG, "old AI voice copies removed files=$files ok=$removed")
+            } catch (e: Exception) {
+                Log.w(TAG, "old AI voice copies not removed: ${e.message}")
+            }
         }
     }
 
@@ -664,6 +694,10 @@ class CallAudioService : Service() {
             catchUpCallState(reason = "explicit-call-active-stale")
             return
         }
+        if (BuildConfig.STANDALONE && answerScheduled && !answerIssued && !ownerHandlingCallFlag) {
+            takeCallAnsweredElsewhere("explicit ACTIVE instance=$instanceId")
+            return
+        }
         if (SilentInCallService.isOwnCallInstance(instanceId) || (BuildConfig.STANDALONE && ownerHandlingCallFlag)) {
             Log.i(TAG, "ignore ACTIVE instance=$instanceId: owner handling call")
             if (BuildConfig.STANDALONE && ownerHandlingCallFlag) {
@@ -885,7 +919,17 @@ class CallAudioService : Service() {
                     endCallSession()
                     if (caller.isNotBlank()) Prefs.setLastCallerId(this, caller)
                 }
+                if (BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
+                    // An emergency service calls back: it rings for the owner (SilentInCallService), never the AI.
+                    Log.i(TAG, "RINGING ignored (emergency callback — the owner's call)")
+                    return
+                }
+                if (BuildConfig.STANDALONE && isOwnerOnInternetCall()) {
+                    handRingingCallToOwner("the owner is on an internet call", tellAgent = false, aiMissed = false)
+                    return
+                }
                 answerScheduled = true
+                answerIssued = false
                 answerRejected = false
                 offhookWithoutAi = false
                 Log.i(TAG, "RINGING — wait agent CONTROL_IDLE (max ${AGENT_READY_TIMEOUT_MS}ms) then answer")
@@ -954,8 +998,21 @@ class CallAudioService : Service() {
                         delay(waitMs)
                     }
                     if (callActive) return@launch
+                    if (BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
+                        // An emergency service calls back: never answered or declined by the AI.
+                        Log.i(TAG, "not answering: emergency callback (the owner's call)")
+                        answerScheduled = false
+                        sendIncomingCancel()
+                        return@launch
+                    }
                     if (answerRejected) {
                         rejectRingingCall()
+                        return@launch
+                    }
+                    if (BuildConfig.STANDALONE && OwnerRing.isHandedToOwner()) {
+                        // The call already rings for the owner (OwnerRing): nothing more to do.
+                        answerScheduled = false
+                        sendIncomingCancel()
                         return@launch
                     }
                     if (BuildConfig.STANDALONE && ownerHandlingCallFlag) {
@@ -1007,6 +1064,12 @@ class CallAudioService : Service() {
                     return
                 }
                 val answeredRing = answerScheduled
+                if (BuildConfig.STANDALONE && answeredRing && !answerIssued) {
+                    // Answered before this app sent its answer: a headset, the car or a
+                    // watch. The owner took the call; the AI stays off it.
+                    takeCallAnsweredElsewhere("OFFHOOK")
+                    return
+                }
                 // A reject that came after the answer went out: hang up before the AI joins.
                 val lateReject = BuildConfig.STANDALONE && answeredRing && answerRejected
                 answerScheduled = false
@@ -1061,6 +1124,7 @@ class CallAudioService : Service() {
                         agentCallback = ours,
                         answeredRing = answeredRing,
                         ownCall = SilentInCallService.isOwnCallUp(),
+                        emergency = SilentInCallService.isOwnersOnlyCallUp(),
                     )
                     when (kind) {
                         OffhookKind.OWN -> onOwnCallOffhook()
@@ -1084,6 +1148,7 @@ class CallAudioService : Service() {
                 Log.i(TAG, "IDLE — end call session")
                 if (answerScheduled && !callActive) sendIncomingCancel()
                 answerScheduled = false
+                answerIssued = false
                 lastRingingSignalAt = 0L
                 ringGivenUp = false
                 answerRejected = false
@@ -1099,6 +1164,7 @@ class CallAudioService : Service() {
                 // No call left: nothing stored may reach the next call (a hidden number
                 // must not pick up this call's number when the InCall data is late).
                 Prefs.clearLastCallInfo(this)
+                if (BuildConfig.STANDALONE && !OwnerRing.isHandedToOwner()) CallStateStore.clear()
                 if (BuildConfig.STANDALONE && Prefs.isStandaloneDailySound(this)) {
                     audioGuard?.settleForDailySound()
                 } else {
@@ -1187,7 +1253,7 @@ class CallAudioService : Service() {
             systemOutgoing ?: systemCallOutgoing(instanceId),
             Build.VERSION.SDK_INT,
         )
-        when (classifyOffhook(ours, answeredRing, ownCall)) {
+        when (classifyOffhook(ours, answeredRing, ownCall, SilentInCallService.isOwnersOnlyCallUp())) {
             OffhookKind.AI -> startOffhookSession(instanceId, ours)
             OffhookKind.OWN -> onOwnCallOffhook()
             OffhookKind.UNKNOWN -> {
@@ -1222,6 +1288,11 @@ class CallAudioService : Service() {
     }
 
     private fun answerSilently() {
+        if (BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
+            Log.w(TAG, "AI answer refused: an emergency service calls back (the owner's call)")
+            return
+        }
+        answerIssued = true
         // Primary: Default Dialer InCallService.answer(STATE_AUDIO_ONLY) — reliable on Android 14–16.
         val answeredInCall = SilentInCallService.answerActiveIfHeld()
         if (answeredInCall) {
@@ -1276,7 +1347,7 @@ class CallAudioService : Service() {
             audioGuard?.stopHoldLoop()
             audioGuard?.restoreForOwnCall()
             SilentInCallService.unmuteOwnCall()
-            startLocalRingtone()
+            startLocalRingtone(details.callerId)
             notifyAndLaunchOwnerUi(
                 mode = "incoming_whitelist",
                 callerId = details.callerId,
@@ -1297,10 +1368,10 @@ class CallAudioService : Service() {
      * Bageo rings, the call screen opens, the notification says the AI did not answer,
      * and a call the owner does not take gets a missed-call notice.
      */
-    private fun handRingingCallToOwner(why: String, tellAgent: Boolean) {
+    private fun handRingingCallToOwner(why: String, tellAgent: Boolean, aiMissed: Boolean = true) {
         if (!BuildConfig.STANDALONE) return
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { handRingingCallToOwner(why, tellAgent) }
+            mainHandler.post { handRingingCallToOwner(why, tellAgent, aiMissed) }
             return
         }
         if (callActive || ownerHandlingCallFlag) return
@@ -1337,11 +1408,79 @@ class CallAudioService : Service() {
             this,
             ringing?.instanceId ?: currentCallInstanceForTelephony(),
             caller,
-            aiMissed = true,
+            aiMissed = aiMissed,
             why = why,
         )
         updateNotification()
         Log.w(TAG, "AI did not answer ($why) — call handed to the owner (ringing)")
+    }
+
+    /**
+     * Standalone: the ringing call went up before this app answered it, so someone
+     * answered on a headset, in the car or on a watch: the owner's call. No AI; the
+     * microphone and earpiece come back, the call screen opens, and the agent drops the
+     * AI session it warmed up for the ring.
+     */
+    private fun takeCallAnsweredElsewhere(where: String) {
+        Log.i(TAG, "$where: the call was answered outside Bageo before the AI — the owner's call")
+        answerJob?.cancel()
+        answerJob = null
+        answerRetryJob?.cancel()
+        answerRetryJob = null
+        pendingAnswerPlan?.cancel()
+        pendingAnswerPlan = null
+        val wasScheduled = answerScheduled
+        answerScheduled = false
+        ringGivenUp = false
+        answerRejected = false
+        offhookWithoutAi = true
+        ownerHandlingCallFlag = true
+        if (activeTakeoverCaller.isBlank()) activeTakeoverCaller = currentCallerId()
+        if (wasScheduled) sendIncomingCancel()
+        stopLocalRingtone()
+        cancelOwnerCallNotification()
+        audioGuard?.stopHoldLoop()
+        audioGuard?.restoreForOwnCall()
+        SilentInCallService.unmuteOwnCall()
+        updateNotification()
+        launchOwnerCallUi(
+            mode = "in_call",
+            callerId = activeTakeoverCaller,
+            callerName = activeTakeoverCallerName,
+            reason = "",
+            urgentId = "",
+        )
+    }
+
+    /**
+     * The owner is talking in an internet call app (LINE, WhatsApp…): a phone call that
+     * rings now is not the AI's to answer (answering would hold or end the owner's call).
+     */
+    private fun isOwnerOnInternetCall(): Boolean {
+        val ownSession = synchronized(sessionOwnershipLock) { callActive || injector != null }
+        val am = getSystemService(AudioManager::class.java) ?: return false
+        val mode = try {
+            am.mode
+        } catch (_: Exception) {
+            AudioManager.MODE_NORMAL
+        }
+        val playback = try {
+            am.activePlaybackConfigurations.any {
+                it.audioAttributes.usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
+            }
+        } catch (_: Exception) {
+            false
+        }
+        val recording = try {
+            am.activeRecordingConfigurations.any {
+                it.clientAudioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            }
+        } catch (_: Exception) {
+            false
+        }
+        val up = CallSafety.isInternetCallUp(mode, playback, recording, ownSession)
+        if (up) Log.i(TAG, "internet call up: audio_mode=$mode voice_playback=$playback voice_recording=$recording")
+        return up
     }
 
     /**
@@ -1411,6 +1550,10 @@ class CallAudioService : Service() {
 
     /** Agent `answer_plan` `reject`: decline the ringing call; IDLE then sends `incoming_cancel`. */
     private fun rejectRingingCall(retryOnFail: Boolean = true) {
+        if (BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
+            Log.w(TAG, "answer_plan reject ignored: an emergency service calls back (the owner's call)")
+            return
+        }
         var ok = SilentInCallService.rejectRinging()
         if (!ok) {
             try {
@@ -1616,7 +1759,6 @@ class CallAudioService : Service() {
 
             val serial = deviceSerial()
             val details = callDetailsFor(callInstanceId)
-            val dumpRoot = createDeviceProtectedStorageContext().cacheDir
 
             // Parallel: TYPE_TELEPHONY inject + media WS hello (was serial → +0.5–2s).
             val inj = UplinkInjectorFactory.create(
@@ -1683,7 +1825,8 @@ class CallAudioService : Service() {
                     inj.writePcm(pcm)
                 },
                 onText = { msg -> handleBridgeText(msg, generation, callInstanceId, inj) },
-                pcmDumpDir = File(dumpRoot, "tts_pcm"),
+                // No copy of the AI's voice is kept on the phone (it was never deleted).
+                pcmDumpDir = null,
                 onDisconnected = { reason -> onMediaConnectionLost(generation, callInstanceId, smoke, reason) },
                 linkKey = mediaKey,
             )
@@ -2005,13 +2148,19 @@ class CallAudioService : Service() {
                 } else if (BuildConfig.STANDALONE && plan.ownerPickup && answerScheduled && !callActive &&
                     !ownerHandlingCallFlag
                 ) {
-                    // Came after the answer went out but before the AI joined: the call is
-                    // the owner's once it connects (the OFFHOOK owner path opens the call screen).
-                    ownerHandlingCallFlag = true
-                    offhookWithoutAi = true
-                    activeTakeoverCallerName = plan.callerName
-                    activeUrgentReason = plan.reason
-                    Log.i(TAG, "late answer_plan owner_pickup — the call goes to the owner")
+                    if (answerIssued) {
+                        // This app has already answered for the AI: the call must not turn
+                        // into the owner's with an open microphone while nobody picked it
+                        // up. The AI keeps it; the call notification offers "take over".
+                        Log.i(TAG, "late answer_plan owner_pickup after the answer went out — the AI keeps the call")
+                    } else {
+                        // Before the answer went out: the answer path rings the owner instead.
+                        ownerHandlingCallFlag = true
+                        offhookWithoutAi = true
+                        activeTakeoverCallerName = plan.callerName
+                        activeUrgentReason = plan.reason
+                        Log.i(TAG, "late answer_plan owner_pickup — the call goes to the owner")
+                    }
                 }
             }
             "set_mode" -> handleSetMode(obj)
@@ -2314,6 +2463,36 @@ class CallAudioService : Service() {
         }
         old?.let { mainHandler.removeCallbacks(it) }
         mainHandler.postDelayed(expiry, OUTBOUND_DIAL_TIMEOUT_MS)
+        saveAgentDial()
+    }
+
+    /** Standalone: the agent's dial as it is now, kept for a restart of the app during the call ([CallStateStore]). */
+    private fun saveAgentDial() {
+        if (!BuildConfig.STANDALONE) return
+        val dial = synchronized(sessionOwnershipLock) {
+            pendingOutboundCallId?.let { id ->
+                CallStateStore.AgentDial(id, pendingOutboundNumber.orEmpty(), pendingOutboundTaskId.orEmpty(), pendingOutboundDialed)
+            }
+        }
+        CallStateStore.setAgentDial(dial)
+    }
+
+    /**
+     * The agent's dial read back after the app was restarted during it: its call stays the
+     * AI's (muted, the AI reconnects) instead of counting as dialed by the owner.
+     */
+    private fun adoptRestoredDial(dial: CallStateStore.AgentDial) {
+        val expiry = if (dial.dialed) null else Runnable { expirePendingOutbound(dial.callId) }
+        synchronized(sessionOwnershipLock) {
+            pendingOutboundCallId = dial.callId
+            pendingOutboundNumber = dial.number.ifEmpty { null }
+            pendingOutboundTaskId = dial.taskId.ifEmpty { null }
+            pendingOutboundDialed = dial.dialed
+            agentCallbackPending = true
+            pendingOutboundExpiry = expiry
+        }
+        expiry?.let { mainHandler.postDelayed(it, OUTBOUND_DIAL_TIMEOUT_MS) }
+        Log.w(TAG, "agent dial call_id=${dial.callId} read back after a restart dialed=${dial.dialed}")
     }
 
     /**
@@ -2360,6 +2539,7 @@ class CallAudioService : Service() {
         val outboundId = pendingOutboundCallId ?: return
         if (pendingOutboundDialed) return
         pendingOutboundDialed = true
+        saveAgentDial()
         Log.i(
             TAG,
             "onOutboundReady call_id=$outboundId number_len=${pendingOutboundNumber?.length ?: 0}",
@@ -2395,6 +2575,7 @@ class CallAudioService : Service() {
             pendingOutboundExpiry.also { pendingOutboundExpiry = null }
         }
         old?.let { mainHandler.removeCallbacks(it) }
+        saveAgentDial()
     }
 
     /** Otherwise the next call (even one dialed by hand) would be taken for the callback. */
@@ -2409,6 +2590,7 @@ class CallAudioService : Service() {
             true
         }
         if (expired) {
+            saveAgentDial()
             Log.w(
                 TAG,
                 "place_call call_id=$callId did not reach DIALING/OFFHOOK within ${OUTBOUND_DIAL_TIMEOUT_MS}ms — dropped",
@@ -2528,7 +2710,7 @@ class CallAudioService : Service() {
                         activeUrgentReason = reason
                         Log.i(TAG, "owner_urgent_prompt received id=$urgentId")
                         mainHandler.post {
-                            startLocalRingtone()
+                            startLocalRingtone(caller)
                             notifyAndLaunchOwnerUi(
                                 mode = "urgent_prompt",
                                 callerId = caller,
@@ -2609,6 +2791,12 @@ class CallAudioService : Service() {
                 Log.w(TAG, "hangupFromAgent ignored: add_call dialing or merged — the caller's call stays up")
                 return@launch
             }
+            // The owner has the call (took it over, or it is an emergency call): only the
+            // owner ends it, also when the connection to Bageo drops.
+            if (BuildConfig.STANDALONE && (ownerHandlingCallFlag || SilentInCallService.isOwnersOnlyCallUp())) {
+                Log.w(TAG, "hangupFromAgent ignored: the owner has the call")
+                return@launch
+            }
             var ok = SilentInCallService.disconnectActive(callInstanceId)
             if (!ok) {
                 if (!isSessionCurrent(generation, callInstanceId)) return@launch
@@ -2659,6 +2847,11 @@ class CallAudioService : Service() {
             val client = synchronized(sessionOwnershipLock) { bridge }
             if (client != null && client.isOpen()) {
                 Log.i(TAG, "media connection open again — keep the call")
+                return@launch
+            }
+            if (BuildConfig.STANDALONE && ownerHandlingCallFlag) {
+                // The owner is talking on it: Bageo's connection is not needed for that.
+                Log.i(TAG, "media connection still down, but the owner has the call — keep it")
                 return@launch
             }
             Log.w(TAG, "media connection still down after ${MEDIA_LOST_HANGUP_MS}ms — hang up the call")
@@ -2769,6 +2962,7 @@ class CallAudioService : Service() {
         }
         oldMediaLostJob?.cancel()
         oldOutboundExpiry?.let { mainHandler.removeCallbacks(it) }
+        if (outboundCallId != null) saveAgentDial()
         if (rangUnanswered) sendIncomingCancel()
         if (wasIdle) {
             Log.i(TAG, "endCallSession invalidated idle generation=$invalidatedGeneration")
@@ -2789,18 +2983,20 @@ class CallAudioService : Service() {
         // Close WS off critical path but without waiting for hangup race.
         scope.launch {
             try {
+                // Contract B: how the call ended (Telecom's cause), when it is known.
+                val cause = awaitDisconnectCause(endingInstance)
                 // In-call session WS (inbound + outbound audio path).
-                client?.sendCallEnd(serial, caller)
+                client?.sendCallEnd(serial, caller, cause)
                 // CONTROL_IDLE path: agent callback state machine needs call_id/task_id.
                 if (outboundCallId != null) {
-                    sendControlOrQueue(
-                        org.json.JSONObject()
-                            .put("type", "call_end")
-                            .put("call_id", outboundCallId)
-                            .put("task_id", outboundTaskId.orEmpty())
-                            .put("serial", serial)
-                            .put("reason", "normal"),
-                    )
+                    val end = org.json.JSONObject()
+                        .put("type", "call_end")
+                        .put("call_id", outboundCallId)
+                        .put("task_id", outboundTaskId.orEmpty())
+                        .put("serial", serial)
+                        .put("reason", "normal")
+                    cause?.let { end.put("disconnect_cause", it) }
+                    sendControlOrQueue(end)
                 }
                 delay(80)
             } catch (_: Exception) {
@@ -2813,6 +3009,20 @@ class CallAudioService : Service() {
         }
         Prefs.clearLastCallerId(this)
         updateNotification(getString(R.string.notification_text_armed))
+    }
+
+    /**
+     * Telecom's disconnect cause of call [instanceId] for `call_end`. The session can end on
+     * TelephonyManager's IDLE a moment before Telecom reports the cause, so wait briefly
+     * for it; a session replaced while a call is still up does not wait. Null: not known.
+     */
+    private suspend fun awaitDisconnectCause(instanceId: Long): String? {
+        val deadline = SystemClock.elapsedRealtime() + DISCONNECT_CAUSE_WAIT_MS
+        while (true) {
+            SilentInCallService.disconnectCauseFor(instanceId)?.let { return it }
+            if (SilentInCallService.hasLiveCalls() || SystemClock.elapsedRealtime() >= deadline) return null
+            delay(DISCONNECT_CAUSE_POLL_MS)
+        }
     }
 
     /** Push a late EXTRA CID onto the existing media WS as `ringing` (agent waits on empty hello). */
@@ -2897,8 +3107,9 @@ class CallAudioService : Service() {
         anyCallBusy = false
         stopLocalRingtone()
         if (instance === this) instance = null
-        // A call ringing for (or answered by) the owner through OwnerRing keeps the AI off it.
-        if (!OwnerRing.isHandedToOwner()) ownerHandlingCallFlag = false
+        // A call ringing for (or answered by) the owner through OwnerRing keeps the AI off it,
+        // and so does a call the owner has that is still up (the service may come back for it).
+        if (!OwnerRing.isHandedToOwner() && !hasCallForOwner()) ownerHandlingCallFlag = false
         wakeController?.releaseNow()
         wakeController = null
         stopWatchingSimChanges()
@@ -3051,14 +3262,14 @@ class CallAudioService : Service() {
                 builder.addAction(
                     android.R.drawable.ic_menu_call,
                     standaloneString("sa_btn_takeover", "我來接聽"),
-                    serviceActionPi(ACTION_OWNER_TAKEOVER, 101),
+                    takeoverScreenPi(101, "", callerKnown),
                 )
             }
         } else if (inAiCall) {
             builder.addAction(
                 android.R.drawable.ic_menu_call,
                 standaloneString("sa_btn_takeover", "我來接聽"),
-                serviceActionPi(ACTION_OWNER_TAKEOVER, 101),
+                takeoverScreenPi(101, "", callerKnown),
             )
             builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
@@ -3117,10 +3328,30 @@ class CallAudioService : Service() {
         }
     }
 
+    /**
+     * A call is still there to answer or take over. A button pressed after the caller hung
+     * up (a screen or notice left over) must not mark the owner as having a call: the next
+     * call would then neither ring nor reach the AI.
+     */
+    private fun hasCallForOwner(): Boolean =
+        SilentInCallService.hasLiveCalls() || effectiveCallState().let { it != null && it != TelephonyManager.CALL_STATE_IDLE }
+
+    /**
+     * "Take over" on a notification: opens the call screen, which then takes the call over
+     * ([OwnerRing.callScreenAction]); never a service that opens the screen afterwards.
+     */
+    private fun takeoverScreenPi(code: Int, urgentId: String, callerId: String, callerName: String = activeTakeoverCallerName): PendingIntent =
+        OwnerRing.callScreenAction(this, code, OwnerRing.DO_TAKEOVER, callerId, callerName, urgentId)
+
     private fun performOwnerTakeover(urgentId: String?) {
-        ownerHandlingCallFlag = true
         stopLocalRingtone()
         cancelOwnerCallNotification()
+        if (!hasCallForOwner()) {
+            pendingUrgentPromptId = null
+            Log.i(TAG, "take over: no call any more — nothing to take")
+            return
+        }
+        ownerHandlingCallFlag = true
         val effectiveUrgent = urgentId?.takeIf { it.isNotBlank() } ?: pendingUrgentPromptId.orEmpty()
         pendingUrgentPromptId = null
         val client = synchronized(sessionOwnershipLock) {
@@ -3193,6 +3424,10 @@ class CallAudioService : Service() {
         answerScheduled = false
         stopLocalRingtone()
         cancelOwnerCallNotification()
+        if (!hasCallForOwner()) {
+            Log.i(TAG, "whitelist answer: the caller already hung up — nothing to answer")
+            return
+        }
         ownerHandlingCallFlag = true
         offhookWithoutAi = true
         audioGuard?.stopHoldLoop()
@@ -3215,11 +3450,16 @@ class CallAudioService : Service() {
         pendingAnswerPlan = null
         stopLocalRingtone()
         cancelOwnerCallNotification()
+        if (!hasCallForOwner()) {
+            Log.i(TAG, "hand to AI: the caller already hung up — nothing to answer")
+            return
+        }
         ownerHandlingCallFlag = false
         offhookWithoutAi = false
         ringGivenUp = false
         answerRejected = false
         answerScheduled = true
+        answerIssued = false
         audioGuard?.silenceRingingCall()
         audioGuard?.startHoldLoop()
         startControlClient()
@@ -3237,8 +3477,25 @@ class CallAudioService : Service() {
         answerScheduled = false
         stopLocalRingtone()
         cancelOwnerCallNotification()
-        ownerHandlingCallFlag = false
-        rejectRingingCall(retryOnFail = false)
+        // The call stays the owner's until it is gone (IDLE clears this): while it still
+        // rings for a moment, nothing may take it for the AI or ring it again.
+        ringGivenUp = true
+        answerRejected = true
+        if (!hasCallForOwner()) {
+            ownerHandlingCallFlag = false
+            return
+        }
+        ownerHandlingCallFlag = true
+        offhookWithoutAi = true
+        if (!SilentInCallService.rejectRinging(byOwner = true)) {
+            try {
+                @Suppress("DEPRECATION")
+                (getSystemService(TELECOM_SERVICE) as TelecomManager).endCall()
+            } catch (e: Exception) {
+                Log.w(TAG, "whitelist decline: endCall failed: ${e.message}")
+            }
+        }
+        Log.i(TAG, "whitelist call declined by the owner")
     }
 
     private fun performOwnerHangup() {
@@ -3253,32 +3510,17 @@ class CallAudioService : Service() {
         }
     }
 
-    private fun startLocalRingtone() {
-        stopLocalRingtone()
-        try {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) ?: return
-            val ringtone = RingtoneManager.getRingtone(this, uri) ?: return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                ringtone.isLooping = true
-            }
-            ringtone.audioAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            ringtone.play()
-            localRingtone = ringtone
-        } catch (e: Exception) {
-            Log.w(TAG, "startLocalRingtone failed: ${e.message}")
-        }
+    /**
+     * Whitelist call ringing the owner directly, and the urgent prompt: [OwnerRing]'s ring
+     * and vibration as an important alert, which also gets through vibrate, Do Not Disturb
+     * and the silent AI mode ([RingHandoffRules.importantAlertFor]).
+     */
+    private fun startLocalRingtone(callerId: String) {
+        OwnerRing.startImportantAlert(this, callerId)
     }
 
     private fun stopLocalRingtone() {
-        val r = localRingtone ?: return
-        localRingtone = null
-        try {
-            if (r.isPlaying) r.stop()
-        } catch (_: Exception) {
-        }
+        OwnerRing.stopImportantAlert(this)
     }
 
     private fun ownerCallIntent(
@@ -3365,7 +3607,7 @@ class CallAudioService : Service() {
             b.addAction(
                 android.R.drawable.ic_menu_call,
                 standaloneString("sa_btn_takeover_now", "立刻接手"),
-                serviceActionPi(ACTION_OWNER_TAKEOVER, 201, urgentId),
+                takeoverScreenPi(201, urgentId, callerId, callerName),
             )
             b.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
@@ -3376,7 +3618,7 @@ class CallAudioService : Service() {
             b.addAction(
                 android.R.drawable.ic_menu_call,
                 standaloneString("sa_btn_answer", "接聽"),
-                serviceActionPi(ACTION_WHITELIST_ANSWER, 203),
+                OwnerRing.callScreenAction(this, 203, OwnerRing.DO_ANSWER_WHITELIST, callerId, callerName),
             )
             b.addAction(
                 android.R.drawable.ic_menu_manage,
@@ -3450,7 +3692,19 @@ class CallAudioService : Service() {
         private var instance: CallAudioService? = null
 
         @Volatile
-        private var ownerHandlingCallFlag = false
+        private var ownerFlag = false
+
+        /**
+         * The owner has the call (answered it, took it over, or it rings for them). Kept in
+         * [CallStateStore] too, so a restart of the app during the call keeps it.
+         */
+        private var ownerHandlingCallFlag: Boolean
+            get() = ownerFlag
+            set(value) {
+                if (ownerFlag == value) return
+                ownerFlag = value
+                if (BuildConfig.STANDALONE) CallStateStore.setOwnerHandling(value)
+            }
 
         fun isOwnerHandlingCall(): Boolean = BuildConfig.STANDALONE && ownerHandlingCallFlag
 
@@ -3461,6 +3715,34 @@ class CallAudioService : Service() {
         fun setOwnerHandlingCall(on: Boolean) {
             if (BuildConfig.STANDALONE) ownerHandlingCallFlag = on
         }
+
+        /** [CallStateStore] read the call state back after a restart during a call. */
+        fun adoptRestoredState(saved: CallStateStore.Saved) {
+            if (!BuildConfig.STANDALONE) return
+            if (saved.ownerHandling) ownerFlag = true
+            if (saved.agentDial != null) agentCallbackPending = true
+        }
+
+        /**
+         * Standalone: Telecom has no call left ([SilentInCallService]): nobody has a call any
+         * more, also when this service is not running to see IDLE. A call that rings for the
+         * owner through [OwnerRing] is cleared there.
+         */
+        fun onNoCallsLeft() {
+            if (!BuildConfig.STANDALONE) return
+            if (!OwnerRing.isHandedToOwner()) ownerHandlingCallFlag = false
+            if (instance == null) {
+                agentCallbackPending = false
+                CallStateStore.clear()
+            }
+        }
+
+        /**
+         * Standalone: the ringing call went up while this service still waited to answer it
+         * (headset, car, watch): it is the owner's, not the AI's.
+         */
+        fun isRingAnsweredOutsideBageo(): Boolean =
+            BuildConfig.STANDALONE && instance?.let { it.answerScheduled && !it.answerIssued && !ownerFlag } == true
 
         /**
          * Standalone: this service has taken the ringing call (it waits for the agent or
@@ -3746,6 +4028,11 @@ class CallAudioService : Service() {
         /** Media connection down this long during a call → the call is ended. */
         private const val MEDIA_LOST_HANGUP_MS = 3_000L
         private const val REJECT_RETRY_MS = 3_000L
+        /** Longest wait for Telecom's disconnect cause before `call_end` goes without it. */
+        private const val DISCONNECT_CAUSE_WAIT_MS = 600L
+        private const val DISCONNECT_CAUSE_POLL_MS = 50L
+        /** Cache folder where earlier versions kept the AI's voice of every call. */
+        private const val OLD_VOICE_COPY_DIR = "tts_pcm"
         private const val MAX_PENDING_CONTROL_MESSAGES = 10
         /** Minimal settle after OFFHOOK before inject open (the agent owns any greeting delay). */
         private const val OFFHOOK_SETTLE_MS = 50L
@@ -3773,10 +4060,17 @@ class CallAudioService : Service() {
          * Whether an OFFHOOK call gets the AI. [ownCall] = dialed by hand (stored per call
          * by SilentInCallService; an agent callback is false); null = InCallService does
          * not know the call yet. A call this app just answered after it rang is incoming
-         * even when a `place_call` is still pending ([agentCallback] is ignored then).
+         * even when a `place_call` is still pending ([agentCallback] is ignored then). An
+         * emergency call ([emergency], [CallSafety.isOwnersOnly]) is always the owner's.
          */
-        internal fun classifyOffhook(agentCallback: Boolean, answeredRing: Boolean, ownCall: Boolean?): OffhookKind =
+        internal fun classifyOffhook(
+            agentCallback: Boolean,
+            answeredRing: Boolean,
+            ownCall: Boolean?,
+            emergency: Boolean = false,
+        ): OffhookKind =
             when {
+                emergency -> OffhookKind.OWN
                 answeredRing -> OffhookKind.AI
                 agentCallback -> OffhookKind.AI
                 ownCall == true -> OffhookKind.OWN

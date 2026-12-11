@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.service.notification.Condition
 import android.util.Log
@@ -35,6 +37,9 @@ object DedicatedDndManager {
         get() = Uri.parse("condition://com.pixelcallai.streamer/dnd-ai")
 
     private const val MANUAL_SWITCH_COOLDOWN_MS = 10_000L
+    /** A Do Not Disturb change that came during a call is looked at again this often. */
+    private const val BUSY_RETRY_MS = 15_000L
+    private const val RETRY_SLACK_MS = 500L
 
     /** Raise when the rule's look or behavior changes: existing rules are updated once. */
     private const val RULE_VERSION = 2
@@ -278,10 +283,13 @@ object DedicatedDndManager {
         val filter = nm.currentInterruptionFilter
         val dndNow = filter != NotificationManager.INTERRUPTION_FILTER_ALL
         val prevDnd = Prefs.lastStandaloneDndActive(ctx)
-        Prefs.setLastStandaloneDndActive(ctx, dndNow)
         val nowMs = System.currentTimeMillis()
-        if (nowMs - Prefs.lastManualModeSwitchAt(ctx) < MANUAL_SWITCH_COOLDOWN_MS) {
-            Log.i(TAG, "skip DND auto-switch within manual switch cooldown")
+        val sinceManual = nowMs - Prefs.lastManualModeSwitchAt(ctx)
+        if (sinceManual in 0 until MANUAL_SWITCH_COOLDOWN_MS) {
+            // The edge stays unseen (the last state is not updated): it is looked at again
+            // once the cooldown is over, instead of being lost.
+            Log.i(TAG, "DND auto-switch waits for the manual switch cooldown")
+            retryLater(ctx, MANUAL_SWITCH_COOLDOWN_MS - sinceManual + RETRY_SLACK_MS)
             return
         }
         val currentMode = PhoneModeManager.reconcileLocalMirror(ctx)
@@ -299,19 +307,57 @@ object DedicatedDndManager {
             currentMode = currentMode,
             previousDndActive = prevDnd,
             aiCameFromDnd = Prefs.dndAiAt(ctx) > Prefs.lastManualModeSwitchAt(ctx),
-        ) ?: return
-        val busy = PhoneModeManager.isPhoneIdle(ctx).not()
-        if (busy) {
-            Log.i(TAG, "skip DND auto-switch to $target while call busy")
+        )
+        if (target == null) {
+            Prefs.setLastStandaloneDndActive(ctx, dndNow)
+            cancelRetry()
             return
         }
+        val busy = PhoneModeManager.isPhoneIdle(ctx).not()
+        if (busy) {
+            // Not now (a call is on): the edge stays unseen and is looked at again after the call.
+            Log.i(TAG, "DND auto-switch to $target waits until no call is on")
+            retryLater(ctx, BUSY_RETRY_MS)
+            return
+        }
+        Prefs.setLastStandaloneDndActive(ctx, dndNow)
+        cancelRetry()
         Log.i(TAG, "DND state edge ($prevDnd -> $dndNow) -> switching phone mode to $target")
         PhoneModeManager.requestSwitch(ctx, target, callBusy = false) { res ->
             if (res.ok && res.mode == Prefs.PHONE_MODE_AI) {
                 CallAudioService.ensureArmed(ctx)
                 Prefs.markDndAi(ctx)
             }
+            if (!res.ok && (res.error == PhoneModeManager.ERR_IN_CALL || res.error == PhoneModeManager.ERR_BUSY)) {
+                // A call or another switch got there first: try this edge again later.
+                Prefs.setLastStandaloneDndActive(ctx, prevDnd ?: !dndNow)
+                retryLater(ctx, BUSY_RETRY_MS)
+            }
             Log.i(TAG, "DND auto-switch to $target ok=${res.ok} err=${res.error}")
+        }
+    }
+
+    private val retryHandler by lazy { Handler(Looper.getMainLooper()) }
+    private var retryRunnable: Runnable? = null
+
+    /** Look at Do Not Disturb again in [delayMs] (one pending look at a time, main thread). */
+    private fun retryLater(ctx: Context, delayMs: Long) {
+        val app = ctx.applicationContext
+        retryHandler.post {
+            retryRunnable?.let { retryHandler.removeCallbacks(it) }
+            val r = Runnable {
+                retryRunnable = null
+                evaluateAndApply(app)
+            }
+            retryRunnable = r
+            retryHandler.postDelayed(r, delayMs.coerceAtLeast(RETRY_SLACK_MS))
+        }
+    }
+
+    private fun cancelRetry() {
+        retryHandler.post {
+            retryRunnable?.let { retryHandler.removeCallbacks(it) }
+            retryRunnable = null
         }
     }
 
