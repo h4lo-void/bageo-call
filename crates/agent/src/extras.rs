@@ -20,7 +20,9 @@
 //!   read; a bad one is left out and the language still installs. The
 //!   drawings of every region in bageo-packs `art/` are built in
 //!   ([bageo_packs::extras::ART_BUNDLE_FILE]; tw is drawn into the page), so
-//!   no region needs a pack to show its drawing. A language pack still
+//!   no region needs a pack to show its drawing. A country may have its own
+//!   built-in drawing too; the page asks for the country's first and falls
+//!   back to its region's. A language pack still
 //!   carries its own regions' drawings, for older Bageo versions and for
 //!   regions added later that are not built in yet. Deleting a language
 //!   takes its pack's drawings with it and leaves the built-in ones. Both are served public at
@@ -66,25 +68,33 @@ fn valid_code(s: &str) -> bool {
 /// Regions whose mascot art is drawn into `calls.html` itself.
 pub(crate) const PAGE_ART_REGIONS: [&str; 1] = ["tw"];
 
-/// The drawings of every region except the page's own, so no region needs a
-/// language pack to show its mascot; built by `packs build-art` from bageo-packs.
+/// The drawings of every region except the page's own, and of the countries
+/// that have one of their own, so no region needs a language pack to show its
+/// mascot; built by `packs build-art` from bageo-packs.
 const BUILTIN_ART: &[u8] = include_bytes!("../data/packs/bageo-art.json.gz");
 
-/// The built-in drawings that passed, as JSON text by region; read once.
-fn builtin_art() -> &'static std::collections::BTreeMap<String, String> {
-    static ART: OnceLock<std::collections::BTreeMap<String, String>> = OnceLock::new();
-    ART.get_or_init(|| match parse_art_bundle(BUILTIN_ART) {
+type ArtTexts = std::collections::BTreeMap<String, String>;
+
+/// The drawings of a built-in bundle that passed, as JSON text by region or country.
+fn art_texts_of(gz: &[u8]) -> ArtTexts {
+    match parse_art_bundle(gz) {
         Ok((bundle, issues)) => {
             if let Some(first) = issues.first() {
-                tracing::warn!("built-in region drawings: {} left out (first: {first})", issues.len());
+                tracing::warn!("built-in drawings: {} left out (first: {first})", issues.len());
             }
-            bundle.art.into_iter().map(|(region, v)| (region, v.to_string())).collect()
+            bundle.art.into_iter().map(|(key, v)| (key, v.to_string())).collect()
         }
         Err(issues) => {
-            tracing::warn!("built-in region drawings refused ({})", issues.first().map(|i| i.to_string()).unwrap_or_default());
-            std::collections::BTreeMap::new()
+            tracing::warn!("built-in drawings refused ({})", issues.first().map(|i| i.to_string()).unwrap_or_default());
+            ArtTexts::new()
         }
-    })
+    }
+}
+
+/// The built-in drawings that passed; read once.
+fn builtin_art() -> &'static ArtTexts {
+    static ART: OnceLock<ArtTexts> = OnceLock::new();
+    ART.get_or_init(|| art_texts_of(BUILTIN_ART))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -519,29 +529,40 @@ pub(crate) fn clear_index_cooldown() {
 
 // ---- public read-only static endpoints --------------------------------------------------------
 
-/// A region's drawing: built in, else from a downloaded language pack of
-/// table. The region drawn into the page itself and `default` have none here.
-fn art_text_in(table: &LocaleTable, region: &str) -> Option<String> {
-    if !valid_code(region) || region == "default" || PAGE_ART_REGIONS.contains(&region) {
+/// A region's or a country's drawing (key): from builtin, else a region's
+/// from a downloaded language pack of table (packs carry no country
+/// drawings). The region drawn into the page itself and `default` have none
+/// here. A country without a drawing of its own has none either: the page
+/// then asks for its region's.
+fn art_text_from(builtin: &ArtTexts, table: &LocaleTable, key: &str) -> Option<String> {
+    if !valid_code(key) || key == "default" || PAGE_ART_REGIONS.contains(&key) {
         return None;
     }
-    builtin_art().get(region).cloned().or_else(|| locales_store::region_art_in(table, region))
+    builtin.get(key).cloned().or_else(|| locales_store::region_art_in(table, key))
 }
 
-fn serve_art_in(table: &LocaleTable, file: &str, headers: &HeaderMap) -> Response {
-    let Some(region) = file.strip_prefix(ART_FILE_PREFIX).and_then(|s| s.strip_suffix(ART_FILE_SUFFIX)) else {
+fn art_text_in(table: &LocaleTable, key: &str) -> Option<String> {
+    art_text_from(builtin_art(), table, key)
+}
+
+fn serve_art_from(builtin: &ArtTexts, table: &LocaleTable, file: &str, headers: &HeaderMap) -> Response {
+    let Some(key) = file.strip_prefix(ART_FILE_PREFIX).and_then(|s| s.strip_suffix(ART_FILE_SUFFIX)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some(text) = art_text_in(table, region) else {
+    let Some(text) = art_text_from(builtin, table, key) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let asset = console_i18n::asset_of(text);
     asset_response(headers, &asset, "application/json; charset=utf-8", "Accept-Encoding")
 }
 
-/// `GET /calls/extras/art/<art-<region>.json>`: a built-in drawing or one a
-/// downloaded language pack brought (public like `/calls/i18n/`, never
-/// triggers a download).
+fn serve_art_in(table: &LocaleTable, file: &str, headers: &HeaderMap) -> Response {
+    serve_art_from(builtin_art(), table, file, headers)
+}
+
+/// `GET /calls/extras/art/<art-<region or country>.json>`: a built-in
+/// drawing or one a downloaded language pack brought (public like
+/// `/calls/i18n/`, never triggers a download).
 async fn serve_art(UrlPath(file): UrlPath<String>, headers: HeaderMap) -> Response {
     serve_art_in(&locales_store::current(), &file, &headers)
 }
@@ -804,8 +825,13 @@ mod tests {
         let mut want: Vec<&str> = BAGEO_PACKS_ART_REGIONS.iter().filter(|r| !PAGE_ART_REGIONS.contains(r)).copied().collect();
         want.sort();
         assert_eq!(want.len(), BAGEO_PACKS_ART_REGIONS.len());
-        let have: Vec<&str> = builtin_art().keys().map(String::as_str).collect();
+        // A country with a drawing of its own comes on top of the regions'.
+        let countries = &crate::packs_store::builtin().countries;
+        let (have, own): (Vec<&str>, Vec<&str>) = builtin_art().keys().map(String::as_str).partition(|k| want.contains(k));
         assert_eq!(have, want);
+        for key in own {
+            assert!(countries.contains_key(key), "{key}: neither a region nor a country a region lists");
+        }
         let table = locales_store::builtin();
         for region in want {
             let resp = serve_art_in(&table, &format!("art-{region}.json"), &HeaderMap::new());
@@ -822,6 +848,48 @@ mod tests {
         // A region of an extra language needs no language pack either.
         assert!(art_text_in(&table, "pl").is_some());
         assert!(BUILTIN_ART_REGIONS.iter().filter(|r| !PAGE_ART_REGIONS.contains(r)).all(|r| builtin_art().contains_key(*r)));
+    }
+
+    /// A built-in bundle holding the given drawings (region or country -> art).
+    fn bundle_gz(art: Value) -> Vec<u8> {
+        gz(&json!({ "format": 1, "version": 2026121101u64, "built_at": "2026-12-11T00:00:00Z", "source_commit": "abc123", "art": art }))
+    }
+
+    #[test]
+    fn a_country_drawing_is_served_and_a_country_without_one_has_none() {
+        let table = locales_store::builtin();
+        let builtin = art_texts_of(&bundle_gz(json!({ "latam": sample_art("latam", 2026121101), "pe": sample_art("pe", 2026121101) })));
+        assert_eq!(builtin.keys().collect::<Vec<_>>(), ["latam", "pe"]);
+        // The country's own drawing.
+        let resp = serve_art_from(&builtin, &table, "art-pe.json", &HeaderMap::new());
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+        let body: Value = serde_json::from_str(&art_text_from(&builtin, &table, "pe").unwrap()).unwrap();
+        assert_eq!(body["region"], "pe");
+        // A country of the same region without one: not found, so the page asks for the region's.
+        assert_eq!(serve_art_from(&builtin, &table, "art-cl.json", &HeaderMap::new()).status(), StatusCode::NOT_FOUND);
+        assert_eq!(serve_art_from(&builtin, &table, "art-latam.json", &HeaderMap::new()).status(), StatusCode::OK);
+        // A bundle from before country drawings: the region's is still there, the country has none.
+        let old = art_texts_of(&bundle_gz(json!({ "latam": sample_art("latam", 2026112101) })));
+        assert_eq!(serve_art_from(&old, &table, "art-pe.json", &HeaderMap::new()).status(), StatusCode::NOT_FOUND);
+        assert_eq!(serve_art_from(&old, &table, "art-latam.json", &HeaderMap::new()).status(), StatusCode::OK);
+        // A country drawing that names another key is left out alone.
+        let mut wrong = sample_art("pe", 2026121101);
+        wrong["region"] = json!("cl");
+        let mixed = art_texts_of(&bundle_gz(json!({ "latam": sample_art("latam", 2026121101), "pe": wrong })));
+        assert_eq!(mixed.keys().collect::<Vec<_>>(), ["latam"]);
+    }
+
+    #[test]
+    fn no_region_is_named_after_a_country_of_another_region() {
+        // The page asks for art-<country>.json before art-<region>.json: a region code that
+        // were another region's country would show that region's drawing for the wrong country.
+        let pack = crate::packs_store::builtin();
+        for code in pack.regions.keys() {
+            if let Some(owner) = pack.countries.get(code) {
+                assert_eq!(owner, code, "region {code} is also a country of region {owner}");
+            }
+        }
     }
 
     #[test]

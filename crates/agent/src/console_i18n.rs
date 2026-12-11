@@ -406,6 +406,8 @@ mod tests {
             assert!(TEMPLATE.contains(&format!("id=\"{slot}\"")), "missing {slot}");
         }
         assert!(TEMPLATE.contains("tsLoadArt") && TEMPLATE.contains("/calls/extras/art/art-"));
+        // A country's own drawing first, then its region's.
+        assert!(TEMPLATE.contains("const tsArtKeys = (cc, r) => (cc && cc !== r.code ? [cc, r.code] : [r.code]);"));
     }
 
     #[test]

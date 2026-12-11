@@ -292,7 +292,7 @@ Prompts and call data live in the built-in `bageo-core.vpk`. "Check for updates"
 | GET | `/calls/api/extras` | Extra languages you can download. |
 | POST | `/calls/api/extras/download` | Downloads one language (`lang-<code>.json.gz`). |
 | POST | `/calls/api/extras/delete` | Deletes a downloaded language pack. |
-| GET | `/calls/extras/art/{file}` | Region illustrations. All of them are built in. |
+| GET | `/calls/extras/art/{file}` | Region illustrations: `art-<country>.json` is a country's own, `art-<region>.json` its region's. A country without its own gets 404 and the page uses its region's. All of them are built in. |
 | GET | `/calls/i18n/desktop/{file}` | Text for the desktop helper. |
 
 ## Background sound

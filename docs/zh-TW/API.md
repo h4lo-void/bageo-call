@@ -292,7 +292,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | GET | `/calls/api/extras` | 可下載的額外語言。 |
 | POST | `/calls/api/extras/download` | 下載一種語言（`lang-<code>.json.gz`）。 |
 | POST | `/calls/api/extras/delete` | 刪掉已下載的語言包。 |
-| GET | `/calls/extras/art/{file}` | 地區插圖。全部已內建。 |
+| GET | `/calls/extras/art/{file}` | 地區插圖：`art-<國碼>.json` 是國家自己的，`art-<地區>.json` 是地區的。國家沒有自己的圖就回 404，頁面改用地區那張。全部已內建。 |
 | GET | `/calls/i18n/desktop/{file}` | 桌面小程式的文字。 |
 
 ## 背景音
