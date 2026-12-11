@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="ov_who_caller">相手</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">あなたからAIへ</string>
+    <string name="ov_who_carrier">通信会社の音声</string>
+    <string name="ov_btn_hangup">切る</string>
+    <string name="ov_btn_take_over">自分で出る</string>
+    <string name="ov_btn_collapse">閉じる</string>
+    <string name="ov_btn_send">送信</string>
+    <string name="ov_btn_close">閉じる</string>
+    <string name="ov_note_hint">AIに状況を伝える（例：今日は家にいる）</string>
+    <string name="ov_translate">翻訳</string>
+    <string name="ov_ai_speaking">AIが話しています</string>
+    <string name="ov_ai_listening">AIが聞いています</string>
+    <string name="ov_ring_unknown">不明な番号</string>
+    <string name="ov_note_waiting">待機中</string>
+    <string name="ov_note_sent">伝えました</string>
+    <string name="ov_note_failed">送信できませんでした。もう一度お試しください。</string>
+    <string name="ov_note_dropped">伝えられませんでした</string>
+    <string name="ov_capsule_desc">Bageoの通話。タップで開く、ドラッグで移動。</string>
+</resources>

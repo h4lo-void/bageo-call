@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="ov_who_caller">Correspondant</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">Vous avez dit à AI</string>
+    <string name="ov_who_carrier">Message de l\'opérateur</string>
+    <string name="ov_btn_hangup">Raccrocher</string>
+    <string name="ov_btn_take_over">Je réponds</string>
+    <string name="ov_btn_collapse">Réduire</string>
+    <string name="ov_btn_send">Envoyer</string>
+    <string name="ov_btn_close">Fermer</string>
+    <string name="ov_note_hint">Dites à AI ce qui se passe, ex. : je suis chez moi aujourd\'hui</string>
+    <string name="ov_translate">Traduire</string>
+    <string name="ov_ai_speaking">AI parle</string>
+    <string name="ov_ai_listening">AI écoute</string>
+    <string name="ov_ring_unknown">Numéro inconnu</string>
+    <string name="ov_note_waiting">En attente</string>
+    <string name="ov_note_sent">Transmis</string>
+    <string name="ov_note_failed">Non envoyé. Réessayez.</string>
+    <string name="ov_note_dropped">Non transmis</string>
+    <string name="ov_capsule_desc">Appel Bageo. Touchez pour ouvrir, faites glisser pour déplacer.</string>
+</resources>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Caller</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">You told AI</string>
+    <string name="ov_who_carrier">Carrier message</string>
+    <string name="ov_btn_hangup">Hang up</string>
+    <string name="ov_btn_take_over">I\'ll take it</string>
+    <string name="ov_btn_collapse">Collapse</string>
+    <string name="ov_btn_send">Send</string>
+    <string name="ov_btn_close">Close</string>
+    <string name="ov_note_hint">Tell AI what\'s going on, e.g. I\'m home today</string>
+    <string name="ov_translate">Translate</string>
+    <string name="ov_ai_speaking">AI is speaking</string>
+    <string name="ov_ai_listening">AI is listening</string>
+    <string name="ov_ring_unknown">Unknown number</string>
+    <string name="ov_note_waiting">Waiting</string>
+    <string name="ov_note_sent">Passed on</string>
+    <string name="ov_note_failed">Not sent. Try again.</string>
+    <string name="ov_note_dropped">Not passed on</string>
+    <string name="ov_capsule_desc">Bageo call. Tap to open, drag to move.</string>
+</resources>
