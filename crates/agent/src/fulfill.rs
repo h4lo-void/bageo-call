@@ -698,7 +698,7 @@ mod tests {
     #[test]
     fn missing_cred_messages_are_clear() {
         assert!(gmail_missing_cred_msg().contains("設定"));
-        assert!(texts().f_callback_waiting.contains("控制"));
+        assert!(texts().f_callback_waiting.contains("Bageo"));
         // Every language says where to fix it.
         for l in locale::ALL {
             let p = locale::words(l);
@@ -731,12 +731,12 @@ mod tests {
             appointment: None,
         };
         let text = tg_result_text(&task, true);
-        assert!(text.contains("履行失敗"));
+        assert!(text.contains("執行失敗"));
         assert!(text.contains("測試摘要"));
         assert!(text.contains("Gmail"));
-        assert!(text.contains("原因：Gmail"), "{text}");
+        assert!(text.contains("原因：請先在設定填入 Gmail"), "{text}");
         let ignored = tg_result_text(&task, false);
-        assert!(ignored.starts_with("已忽略任務"));
+        assert!(ignored.starts_with("已忽略待處理事項"));
     }
 
     fn phone_task(summary: &str) -> TaskRecord {
@@ -769,7 +769,7 @@ mod tests {
     #[test]
     fn owner_texts_follow_the_notification_language() {
         let a = locale::Active { lang: Lang::En, notify_lang: Lang::ZhTw, ..Default::default() };
-        assert!(owner_texts(&a).f_callback_waiting.contains("控制"));
+        assert!(owner_texts(&a).f_callback_waiting.contains("Bageo"));
         let b = locale::Active { lang: Lang::ZhTw, notify_lang: Lang::En, ..Default::default() };
         assert_eq!(owner_texts(&b).f_callback_waiting, locale::words(Lang::En).f_callback_waiting);
     }

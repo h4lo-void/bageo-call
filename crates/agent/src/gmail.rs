@@ -660,7 +660,7 @@ mod tests {
     fn validation_rejects_empty_user() {
         let err = validate_gmail_user("  ").unwrap_err();
         let msg = err.to_string();
-        assert!(msg.contains("憑證未設定"));
+        assert!(msg.contains("應用程式密碼"));
         assert!(!msg.to_lowercase().contains("credentials not configured"));
     }
 
@@ -683,7 +683,7 @@ mod tests {
     fn validation_short_password_no_secret_echo() {
         let err = validate_app_password("shortpw").unwrap_err();
         let msg = err.to_string();
-        assert!(msg.contains("過短") || msg.contains("設定"));
+        assert!(msg.contains("太短"));
         assert!(!msg.contains("shortpw"));
     }
 
