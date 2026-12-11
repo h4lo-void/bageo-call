@@ -352,9 +352,27 @@ fn a_run_longer_than_a_line_goes_on_in_the_next() {
 #[test]
 fn what_the_owner_types_is_cleaned() {
     assert_eq!(clean_note("  我今天\n在家\t "), "我今天 在家");
-    assert_eq!(clean_note("\u{202E}I'm\u{2066} home\u{200F}\u{0007}"), "I'm home");
+    assert_eq!(clean_note("\u{202E}I'm\u{2066} home\u{0007}"), "I'm home");
     assert_eq!(clean_note("مساء \u{2067}الخير"), "مساء الخير");
     assert_eq!(clean_note(" \n "), "");
+    assert_eq!(clean_note("a\u{000B}b\u{000C}c\u{0085}d"), "a b c d");
+}
+
+/// Mixed right-to-left notes: the embeddings, overrides and isolates go (the
+/// app takes out the same: U+202A–202E, U+2066–2069); the plain marks that
+/// place a number or a Latin word (LRM, RLM, ALM) stay, as typed.
+#[test]
+fn a_mixed_right_to_left_note_keeps_its_plain_direction_marks() {
+    // Arabic with a time and a brand.
+    let ar = "سأكون في البيت حتى \u{200F}8:30\u{200F} مساءً، الطرد من \u{202B}Amazon\u{202C}";
+    assert_eq!(clean_note(ar), "سأكون في البيت حتى \u{200F}8:30\u{200F} مساءً، الطرد من Amazon");
+    // Arabic letter mark before digits.
+    assert_eq!(clean_note("رقم الطلب \u{061C}12-34"), "رقم الطلب \u{061C}12-34");
+    // Hebrew with a Latin word and a time, isolated by the keyboard.
+    let he = "אני בבית עד \u{2066}18:00\u{2069}, \u{200E}DHL\u{200E} יכול להשאיר ליד הדלת";
+    assert_eq!(clean_note(he), "אני בבית עד 18:00, \u{200E}DHL\u{200E} יכול להשאיר ליד הדלת");
+    // An override that would turn the text around is gone, the rest kept.
+    assert_eq!(clean_note("\u{202E}שלום\u{202C} \u{200F}hello"), "שלום \u{200F}hello");
 }
 
 #[test]
@@ -416,12 +434,19 @@ fn too_many_notes_are_dropped_with_the_reason() {
     v2["v"] = json!(2);
     hub.owner_note(PHONE, &v2, t0 + Duration::from_secs(70));
     let out = run(&hub, t0);
-    let dropped: Vec<(String, String)> = events(&out)
+    let mut dropped: Vec<(String, String)> = events(&out)
         .iter()
         .filter(|e| e["status"] == "dropped")
         .map(|e| (e["nid"].as_str().unwrap().to_string(), e["why"].as_str().unwrap().to_string()))
         .collect();
-    assert_eq!(dropped, [("r3".to_string(), "rate".to_string()), ("r4".to_string(), "empty".to_string())]);
+    dropped.sort();
+    assert_eq!(
+        dropped,
+        [("r3".to_string(), "rate".to_string()), ("r4".to_string(), "empty".to_string()), ("r5".to_string(), "ended".to_string())]
+    );
+    // The unknown call's answer names that call and is numbered.
+    let r5 = events(&out).into_iter().find(|e| e["nid"] == "r5").unwrap();
+    assert_eq!((r5["call"].clone(), r5["seq"].clone(), r5["t"].clone()), (json!("lc_1"), json!(1), json!("owner_note_ack")));
 }
 
 #[test]
@@ -442,11 +467,22 @@ fn notes_waiting_too_long_expire_and_the_end_drops_the_rest() {
     let out = run(&hub, t0 + Duration::from_secs(95));
     assert_eq!(ts(&out), ["owner_note_ack", "end"]);
     assert_eq!(out[0]["why"], "ended");
+    let end_seq = out[1]["seq"].as_u64().unwrap();
     assert_eq!(hub.next_note(PHONE, t0 + Duration::from_secs(96)), None);
-    // Nothing is taken once the call is over.
-    hub.owner_note(PHONE, &note(&call, "e3", "我今天在家"), t0 + Duration::from_secs(96));
-    let out = run(&hub, t0 + Duration::from_secs(96));
-    assert!(events(&out).is_empty(), "the call is gone: {out:?}");
+    // Nothing is taken once the call is over and gone, but the app hears why,
+    // numbered after the call's last event.
+    for (i, nid) in ["e3", "e4"].iter().enumerate() {
+        hub.owner_note(PHONE, &note(&call, nid, "我今天在家"), t0 + Duration::from_secs(96));
+        let out = run(&hub, t0 + Duration::from_secs(96));
+        let ev = events(&out);
+        assert_eq!(ev.len(), 1, "{out:?}");
+        assert_eq!(
+            (ev[0]["t"].clone(), ev[0]["call"].clone(), ev[0]["nid"].clone(), ev[0]["status"].clone(), ev[0]["why"].clone()),
+            (json!("owner_note_ack"), json!(call), json!(nid), json!("dropped"), json!("ended"))
+        );
+        assert_eq!(ev[0]["seq"], json!(end_seq + 1 + i as u64));
+    }
+    assert!(hub.next_note(PHONE, t0 + Duration::from_secs(97)).is_none());
     // The record still gets what the owner said, passed on or not.
     let kept = hub.owner_notes_of("rec_demo_1", t0 + Duration::from_secs(97));
     assert_eq!(kept.len(), 2);
@@ -495,6 +531,50 @@ fn the_ai_speaks_while_its_audio_plays() {
     let (out, _) = hub.poll(t0 + Duration::from_millis(1500) + SPEAK_TAIL);
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].1["on"], false);
+}
+
+/// The caller cuts in: the AI's queued audio is dropped, and the screens hear
+/// it stopped at once, not when that audio would have ended; once only.
+#[test]
+fn the_ai_stops_speaking_at_once_when_the_caller_cuts_in() {
+    let hub = Hub::new();
+    let t0 = Instant::now();
+    let w = words();
+    open_call(&hub, &w, t0);
+    let _ = hub.poll(t0);
+    hub.ai_audio(PHONE, 8_000, t0);
+    let (out, _) = hub.poll(t0 + Duration::from_millis(10));
+    assert_eq!(out.iter().filter(|(_, e)| e["t"] == "speak" && e["on"] == true).count(), 1);
+    let cut = t0 + Duration::from_millis(600);
+    hub.ai_cut(PHONE, cut);
+    hub.ai_cut(PHONE, cut);
+    let (out, due) = hub.poll(cut);
+    let speak: Vec<&Value> = out.iter().map(|(_, e)| e).filter(|e| e["t"] == "speak").collect();
+    assert_eq!(speak.len(), 1, "{out:?}");
+    assert_eq!(speak[0]["on"], false);
+    assert_eq!(due, None, "nothing more to send for the cut reply");
+    let later = run(&hub, cut + Duration::from_secs(1));
+    assert!(!ts(&later).contains(&"speak".to_string()), "{later:?}");
+    // The next reply speaks again.
+    hub.ai_audio(PHONE, 500, cut + Duration::from_secs(2));
+    let (out, _) = hub.poll(cut + Duration::from_secs(2));
+    assert_eq!(out.iter().filter(|(_, e)| e["t"] == "speak" && e["on"] == true).count(), 1);
+}
+
+/// The ring looks up the last call among the calls with the number's last two
+/// digits only (every way of writing the number keeps them together), not the
+/// whole history; a hidden number is not looked up.
+#[test]
+fn the_ring_looks_up_only_calls_that_may_be_the_number() {
+    let f = last_call_filter("+886 912 345 678").unwrap();
+    assert_eq!(f.caller.as_deref(), Some("78"));
+    assert_eq!(f.limit, Some(LAST_CALL_ROWS));
+    for written in ["0912345678", "+886912345678", "+886 912 345 678", "0912-345-678"] {
+        assert!(written.contains(f.caller.as_deref().unwrap()), "{written}");
+    }
+    assert_eq!(last_call_filter("06 12 34 56 78").unwrap().caller.as_deref(), Some("78"));
+    assert!(last_call_filter("").is_none());
+    assert!(last_call_filter("anonymous").is_none());
 }
 
 #[test]

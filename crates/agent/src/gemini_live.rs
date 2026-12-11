@@ -9305,6 +9305,7 @@ pub async fn run_session(
                                         barge_ins += 1;
                                         note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                                         play_head.request_flush();
+                                        crate::live_feed::ai_cut(serial);
                                         info!(
                                             "Gemini Live barge-in serial={serial} source=server n={barge_ins} — caller cut in, stop our playback"
                                         );
@@ -10546,6 +10547,7 @@ pub async fn run_session(
                                             play_head.request_flush();
                                             play_head.set_generating(false);
                                             mute_model_audio = model_generating;
+                                            crate::live_feed::ai_cut(serial);
                                             info!(
                                                 "Gemini Live barge-in serial={serial} voiced_ms={run_ms} raw_rms={raw_rms:.0} generating={model_generating} left_ms={} n={barge_ins} — caller cut in, stop our playback",
                                                 left.as_millis()
@@ -10649,6 +10651,7 @@ pub async fn run_session(
                             play_head.request_flush();
                             play_head.set_generating(false);
                             mute_model_audio = model_generating;
+                            crate::live_feed::ai_cut(serial);
                             info!(
                                 "Gemini Live barge-in serial={serial} voiced_ms={voiced_ms} raw_rms={raw_rms:.0} generating={model_generating} n={barge_ins} — caller cut in, stop our playback"
                             );

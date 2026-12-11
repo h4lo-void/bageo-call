@@ -71,6 +71,12 @@ const LAST_CALL_WAIT: Duration = Duration::from_millis(120);
 const RECORD_NOTES_KEPT: Duration = Duration::from_secs(30 * 60);
 /// A note's id, from the app.
 const NID_MAX: usize = 64;
+/// Calls over and gone whose numbering is kept, for a late note.
+const GONE_KEPT: usize = 16;
+/// The last call with a ringing number is looked up at most this long.
+const LAST_CALL_GIVE_UP: Duration = Duration::from_secs(2);
+/// Calls with the ringing number's last digits looked at, the newest first.
+const LAST_CALL_ROWS: usize = 200;
 
 /// Labels of the ring screen ([`crate::locale::Words::live_labels`]).
 const RING_UI: &[&str] = &[
@@ -132,15 +138,15 @@ fn too_long(s: &str) -> bool {
 }
 
 /// What the owner typed, as it may go to the AI and back to the screens: one
-/// line, no control or direction marks, at most 200 characters.
+/// line, no control characters, no direction embeddings, overrides or
+/// isolates (U+202A–202E, U+2066–2069), at most 200 characters. The plain
+/// direction marks (LRM, RLM, ALM) stay: they only place a digit or a
+/// punctuation mark in mixed right-to-left text, as the app keeps them too.
 pub(crate) fn clean_note(text: &str) -> String {
     let one: String = text
         .chars()
-        .map(|c| if matches!(c, '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}') { ' ' } else { c })
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
-        })
+        .map(|c| if matches!(c, '\n' | '\r' | '\t' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}') { ' ' } else { c })
+        .filter(|c| !c.is_control() && !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
         .collect();
     let squeezed = one.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     clip(squeezed.trim(), NOTE_MAX_CHARS, NOTE_MAX_BYTES).trim().to_string()
@@ -793,6 +799,9 @@ struct Inner {
     direct: VecDeque<(Target, Value)>,
     /// The language of the `ui_labels` each phone got last.
     labels_sent: HashMap<String, String>,
+    /// Calls over and gone (phone, call key, last `seq`), the newest last:
+    /// a late note for one is still answered, in the call's own numbering.
+    gone: VecDeque<(String, String, u64)>,
 }
 
 impl Inner {
@@ -808,6 +817,24 @@ impl Inner {
         self.words.retain(|(w, _)| w.strong_count() > 0);
         let p = Arc::as_ptr(words);
         self.words.iter().find(|(w, _)| w.as_ptr() == p).map(|(_, s)| s.clone())
+    }
+
+    /// Note `nid` for call `call`, which is over and gone (or was never known
+    /// here): `dropped` (`ended`), numbered after the call's last event.
+    fn ack_gone(&mut self, serial: &str, call: &str, nid: &str) {
+        let seq = match self.gone.iter_mut().rev().find(|(s, c, _)| s == serial && c == call) {
+            Some((_, _, last)) => {
+                *last += 1;
+                *last
+            }
+            None => 1,
+        };
+        let mut e = Feed::new(call.to_string(), Phase::Ended).event("owner_note_ack");
+        e.insert("seq".into(), json!(seq));
+        e.insert("nid".into(), json!(nid));
+        e.insert("status".into(), json!("dropped"));
+        e.insert("why".into(), json!("ended"));
+        self.direct.push_back((Target::Phone(serial.to_string()), Value::Object(e)));
     }
 
     fn wake_session(&mut self, serial: &str) {
@@ -1044,6 +1071,21 @@ impl Hub {
         self.kick();
     }
 
+    /// The caller cut in and the AI's audio still queued was dropped: it stops
+    /// speaking now, not when that audio would have ended.
+    pub(crate) fn ai_cut(&self, serial: &str, _now: Instant) {
+        let mut g = self.lock();
+        let Some(f) = g.current(serial) else { return };
+        f.speak_until = None;
+        if !f.speaking {
+            return;
+        }
+        f.speaking = false;
+        f.push("speak", speak_body(false));
+        drop(g);
+        self.kick();
+    }
+
     /// The owner took the call over from the AI.
     pub(crate) fn took_over(&self, serial: &str, now: Instant) {
         let mut g = self.lock();
@@ -1143,11 +1185,18 @@ impl Hub {
         let call = msg.get("call").and_then(Value::as_str).unwrap_or("");
         let text = clean_note(msg.get("text").and_then(Value::as_str).unwrap_or(""));
         let mut g = self.lock();
-        let Some(f) = g.by_call(serial, call) else {
-            info!("owner_note serial={serial} for a call not known here: dropped");
+        if g.by_call(serial, call).is_none() {
+            // A call over and gone (or never known here): the app still hears why.
+            g.ack_gone(serial, call, nid);
+            info!("owner_note serial={serial} for a call not known here: dropped why=ended");
+            drop(g);
+            self.kick();
             return;
-        };
-        let why = if f.phase != Phase::Open {
+        }
+        let Some(f) = g.by_call(serial, call) else { return };
+        let why = if f.phase == Phase::Ended {
+            Some("ended")
+        } else if f.phase != Phase::Open {
             Some("not_live")
         } else if text.is_empty() {
             Some("empty")
@@ -1265,6 +1314,7 @@ impl Hub {
         let mut out: Vec<(Target, Value)> = g.direct.drain(..).collect();
         let mut due: Option<Instant> = None;
         let mut archived: Vec<(String, Vec<OwnerNote>)> = Vec::new();
+        let mut retired: Vec<(String, String, u64)> = Vec::new();
         for (serial, feeds) in g.feeds.iter_mut() {
             for f in feeds.iter_mut() {
                 let mut events = Vec::new();
@@ -1278,12 +1328,20 @@ impl Hub {
                 if gone && !f.kept.is_empty() && !f.record_id.is_empty() {
                     archived.push((f.record_id.clone(), f.kept.clone()));
                 }
+                if gone {
+                    // Its key and numbering, for a late note.
+                    retired.push((serial.clone(), f.call.clone(), f.seq));
+                }
                 !gone
             });
         }
         g.feeds.retain(|_, v| !v.is_empty());
         for (id, notes) in archived {
             g.archive.insert(id, (now, notes));
+        }
+        g.gone.extend(retired);
+        while g.gone.len() > GONE_KEPT {
+            g.gone.pop_front();
         }
         (out, due)
     }
@@ -1360,12 +1418,42 @@ pub fn ring(serial: &str, number: &str, sim: Option<&str>, ai_after_ms: u64, cal
     body.insert("dir".into(), json!(dir(lang)));
     body.insert("ui".into(), ui_subset(lang, RING_UI));
     let call = hub.ring(serial, body, Instant::now());
+    let Some(filter) = last_call_filter(number) else {
+        // A hidden number: there is no last call to show.
+        hub.ring_last(serial, &call, None, Instant::now());
+        return;
+    };
     let (serial, number, sim) = (serial.to_string(), number.to_string(), sim.map(str::to_string));
     tokio::spawn(async move {
-        let records = calls.list().await;
-        let last = last_call(&records, &number, sim.as_deref());
+        let last = match tokio::time::timeout(LAST_CALL_GIVE_UP, calls.list_filtered(&filter, None)).await {
+            Ok(page) => last_call(&page.calls, &number, sim.as_deref()),
+            Err(_) => {
+                info!("live ring serial={serial}: the last call took too long to look up, left out");
+                None
+            }
+        };
         hub.ring_last(&serial, &call, last, Instant::now());
     });
+}
+
+/// The calls that may be the last one with `number`: those whose number
+/// holds its last two digits (every way of writing a number keeps those
+/// together, `06 12 34 56 78` too), the newest first; [`last_call`] picks the
+/// same number among them. None: no number to look up.
+fn last_call_filter(number: &str) -> Option<crate::calls::CallListFilter> {
+    if crate::is_unknown_or_hidden_caller(number) {
+        return None;
+    }
+    let digits: Vec<char> = number.chars().filter(char::is_ascii_digit).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    let tail: String = digits[digits.len().saturating_sub(2)..].iter().collect();
+    Some(crate::calls::CallListFilter {
+        caller: Some(tail),
+        limit: Some(LAST_CALL_ROWS),
+        ..Default::default()
+    })
 }
 
 /// The ring on `serial` ended before the AI answered (`reason` as the app
@@ -1440,6 +1528,13 @@ pub fn ai_audio(serial: &str, bytes: usize, sample_rate: u32) {
     if let Some(hub) = hub() {
         let ms = bytes as u64 * 1000 / (u64::from(sample_rate.max(8_000)) * 2);
         hub.ai_audio(serial, ms, Instant::now());
+    }
+}
+
+/// The caller cut in: the AI's audio still queued was dropped.
+pub fn ai_cut(serial: &str) {
+    if let Some(hub) = hub() {
+        hub.ai_cut(serial, Instant::now());
     }
 }
 
