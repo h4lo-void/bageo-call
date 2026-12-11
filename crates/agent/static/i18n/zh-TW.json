@@ -1465,7 +1465,6 @@
     "m_er_sim": "撥出門號",
     "m_er_need_ai": "請先開啟「AI 接聽」，AI 才能幫你撥出電話。",
     "m_er_turn_on": "開啟 AI 接聽",
-    "m_sync_title": "手機通訊錄",
     "m_sync_desc": "將這支手機的聯絡人匯入 Bageo，來電時直接顯示名字。",
     "m_sync_starred": "星號（常用）聯絡人自動加入白名單",
     "m_sync_btn": "同步通訊錄",
@@ -1619,6 +1618,15 @@
     "f_simlang_h_phone": "打到這張卡的電話先用主要語言；國外號碼依國碼判斷，剛好是副語言的地區就用副語言。",
     "lang_notify_too_t": "通知和摘要也改成{lang}嗎？",
     "lang_notify_too_b": "目前是{lang}。AI 跟來電者講話的語言不受影響。",
-    "lang_notify_too_ok": "也改"
+    "lang_notify_too_ok": "也改",
+    "ic_title": "App 圖示",
+    "ic_default": "原本的",
+    "ic_white": "簡單白底",
+    "ic_black": "簡單黑底",
+    "ic_line": "線條",
+    "ic_blue": "藍色",
+    "ic_theme": "跟著手機配色",
+    "ic_in_call": "通話中不能換，請掛斷後再試。",
+    "ic_done": "已換好，桌面圖示可能要幾秒才會更新。"
   }
 }

@@ -819,14 +819,13 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
       <span class="grow" data-i18n="er_need_phone"></span>
     </div>
 
-    <form class="card pad" id="erForm" autocomplete="off" novalidate style="margin-bottom:14px">
-      <h2 style="font-size:1.02rem;font-weight:700" data-i18n="er_new"></h2>
-      <p class="help" style="margin-top:3px" data-i18n="er_new_d"></p>
+    <form id="erForm" autocomplete="off" novalidate>
+      <p class="er-intro" data-i18n="er_new_d"></p>
 
       <div class="field">
         <label for="erTo" data-i18n="er_to"></label>
         <div class="er-to">
-          <input type="text" id="erTo" maxlength="80" spellcheck="false" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="erSugg" data-i18n-ph="er_to_ph" />
+          <input type="text" id="erTo" maxlength="80" spellcheck="false" autocomplete="off" dir="auto" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="erSugg" data-i18n-ph="er_to_ph" />
           <div class="er-sugg" id="erSugg" role="listbox" hidden></div>
         </div>
         <div class="er-pick" id="erPick" hidden></div>
@@ -834,19 +833,17 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 
       <div class="field">
         <label for="erTask" data-i18n="er_task"></label>
-        <textarea id="erTask" rows="4" maxlength="1000" data-i18n-ph="er_task_ph"></textarea>
-        <div class="help row"><span class="grow" data-i18n="er_task_h"></span><span class="mono" id="erTaskCount">0 / 1000</span></div>
+        <textarea id="erTask" rows="4" maxlength="1000" dir="auto" data-i18n-ph="er_task_ph"></textarea>
+        <div class="help row"><span class="grow" data-i18n="er_task_h"></span><span id="erTaskCount" dir="ltr">0 / 1000</span></div>
       </div>
 
-      <div class="field">
-        <div class="lbl" id="lbl-er-id" data-i18n="er_identity"></div>
-        <div class="choice" role="radiogroup" aria-labelledby="lbl-er-id">
-          <label><input type="radio" name="er_identity" value="assistant" checked /><span><b id="erIdAssistant"></b><small data-i18n="er_id_assistant_d"></small></span></label>
-          <label><input type="radio" name="er_identity" value="owner" /><span><b id="erIdOwner"></b><small data-i18n="er_id_owner_d"></small></span></label>
-        </div>
+      <h3 class="gl" id="lbl-er-id" data-i18n="er_identity"></h3>
+      <div class="choice" role="radiogroup" aria-labelledby="lbl-er-id">
+        <label><input type="radio" name="er_identity" value="assistant" checked /><span><b id="erIdAssistant"></b><small data-i18n="er_id_assistant_d"></small></span></label>
+        <label><input type="radio" name="er_identity" value="owner" /><span><b id="erIdOwner"></b><small data-i18n="er_id_owner_d"></small></span></label>
       </div>
 
-      <!-- Dual-SIM chip selector ONLY when this phone has >1 SIM -->
+      <!-- Which SIM: only when this phone has more than one -->
       <div class="field" id="erSimField" hidden>
         <label for="erSimSel" data-i18n="m_er_sim"></label>
         <select id="erSimSel"></select>
@@ -866,46 +863,34 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
         <div class="row" style="margin-top:12px">
           <button type="button" class="btn sm primary" id="erPreOk" data-i18n="er_pre_ok"></button>
           <button type="button" class="btn sm" id="erPreGo" data-i18n="er_pre_go"></button>
-          <button type="button" class="btn sm ghost" id="erPreNo" data-i18n="cancel"></button>
+          <button type="button" class="link" id="erPreNo" data-i18n="cancel"></button>
         </div>
       </div>
 
       <p class="dlg-err" id="erErr" role="alert" hidden></p>
-      <button type="submit" class="btn primary block" id="erGo" style="margin-top:12px"><span data-i18n="er_start"></span></button>
+      <button type="submit" class="btn primary block" id="erGo" style="margin-top:22px"><span data-i18n="er_start"></span></button>
     </form>
 
-    <div class="row" style="margin-bottom:8px">
-      <h2 class="grow" style="font-size:.98rem;font-weight:700" data-i18n="er_list"></h2>
-    </div>
+    <h2 class="gl" style="margin-top:30px" data-i18n="er_list"></h2>
     <div class="list" id="erList"></div>
   </section>
 
   <!-- ======================= TAB 3: CONTACTS ======================= -->
   <section id="view-contacts" data-view="contacts" hidden>
-    <!-- Native Phone Contacts Sync Card -->
-    <div class="card pad" style="margin-bottom:12px">
-      <div class="row" style="justify-content:space-between;align-items:flex-start">
-        <div class="grow">
-          <b style="font-size:.97rem;display:block" data-i18n="m_sync_title"></b>
-          <span class="help" style="display:block;margin-top:2px" data-i18n="m_sync_desc"></span>
-        </div>
-        <button type="button" class="btn sm primary" id="btnSyncPhoneContacts" data-i18n="m_sync_btn"></button>
-      </div>
-      <label class="sw" style="padding-bottom:0;margin-top:8px;border-top:1px solid var(--line)">
-        <span><b style="font-size:.88rem" data-i18n="m_sync_starred"></b></span>
-        <input type="checkbox" id="chkStarredWl" checked />
-      </label>
-    </div>
-
-    <div class="chip-bar" id="ctTabs" role="tablist">
+    <div class="chip-bar" id="ctTabs" role="tablist" style="margin-top:4px">
       <button type="button" class="fchip" role="tab" data-kind="all" aria-selected="true"><span data-i18n="ct_tab_all"></span> <span id="ctCntAll"></span></button>
       <button type="button" class="fchip" role="tab" data-kind="contact" aria-selected="false"><span data-i18n="ct_tab_contact"></span> <span id="ctCntContact"></span></button>
       <button type="button" class="fchip" role="tab" data-kind="whitelist" aria-selected="false"><span data-i18n="ct_tab_whitelist"></span> <span id="ctCntWhitelist"></span></button>
       <button type="button" class="fchip" role="tab" data-kind="blacklist" aria-selected="false"><span data-i18n="ct_tab_blacklist"></span> <span id="ctCntBlacklist"></span></button>
       <button type="button" class="fchip" role="tab" data-kind="stall" aria-selected="false"><span data-i18n="ct_tab_stall"></span> <span id="ctCntStall"></span></button>
+      <i class="ind" aria-hidden="true"></i>
     </div>
 
-    <div class="card pad" id="ctBlackCard" style="margin-bottom:12px" hidden>
+    <div class="search-row">
+      <input type="search" id="ctQ" autocomplete="off" dir="auto" data-i18n-ph="ct_search_ph" data-i18n-aria="ct_search_ph" />
+    </div>
+
+    <div id="ctBlackCard" hidden>
       <div class="field">
         <label for="blQuickMode" data-i18n="bl_mode"></label>
         <select id="blQuickMode">
@@ -915,31 +900,19 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
       </div>
     </div>
 
-    <div class="search-row">
-      <input type="search" id="ctQ" autocomplete="off" data-i18n-ph="ct_search_ph" data-i18n-aria="ct_search_ph" />
-    </div>
-    <div class="btn-grid" style="margin-bottom:12px">
-      <button type="button" class="btn sm primary" id="ctAdd" data-i18n="ct_add"></button>
-      <button type="button" class="btn sm" id="ctImport" data-i18n="ct_import"></button>
-      <button type="button" class="btn sm" id="ctExport" data-i18n="ct_export"></button>
-    </div>
-
-    <!-- File Import Preview Card -->
-    <div class="card pad" id="ctImp" style="margin-bottom:12px" hidden>
-      <div class="row">
-        <b class="grow" data-i18n="ct_imp_title"></b>
-        <button type="button" class="btn xs ghost" id="ctImpClose" data-i18n="close"></button>
-      </div>
+    <!-- A file of contacts: what is in it, then add -->
+    <div id="ctImp" hidden>
+      <h3 class="gl"><span class="grow" data-i18n="ct_imp_title"></span><button type="button" class="link" id="ctImpClose" data-i18n="close"></button></h3>
       <label class="ct-drop" id="ctDrop" tabindex="0">
         <input type="file" id="ctFile" hidden accept=".vcf,.vcard,.csv,.tsv,.txt,.xlsx,.docx,.pdf,image/*,text/*" />
-        <b style="color:var(--text)" data-i18n="ct_imp_drop"></b>
+        <b style="color:var(--text);font-weight:500" data-i18n="ct_imp_drop"></b>
         <span class="small" data-i18n="ct_imp_formats"></span>
       </label>
       <p class="help" id="ctImpStatus" role="status" hidden></p>
       <div id="ctPrev" hidden>
         <div class="row" style="margin-top:10px;justify-content:space-between">
-          <label class="row" style="gap:6px"><input type="checkbox" id="ctAll" style="width:18px;height:18px;accent-color:var(--accent)" /><span data-i18n="ct_imp_all"></span></label>
-          <select id="ctDupMode" style="width:auto;min-height:36px"><option value="merge" data-i18n="ct_imp_merge"></option><option value="skip" data-i18n="ct_imp_skip"></option></select>
+          <label class="row" style="gap:8px"><input type="checkbox" class="ck" id="ctAll" /><span data-i18n="ct_imp_all"></span></label>
+          <select id="ctDupMode" style="width:auto;min-height:38px"><option value="merge" data-i18n="ct_imp_merge"></option><option value="skip" data-i18n="ct_imp_skip"></option></select>
         </div>
         <div class="ct-tbl-wrap">
           <table class="ct-tbl">
@@ -954,10 +927,23 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
       </div>
     </div>
 
-    <div class="list" id="ctList"></div>
+    <div class="list" id="ctList" style="margin-top:6px"></div>
     <div class="list-foot" id="ctMoreWrap" hidden>
-      <button type="button" class="btn sm" id="ctMore" data-i18n="load_more"></button>
+      <button type="button" class="link" id="ctMore" data-i18n="load_more"></button>
     </div>
+
+    <!-- The phone's own contacts -->
+    <div class="links" style="margin-top:14px">
+      <button type="button" class="link" id="btnSyncPhoneContacts" data-i18n="m_sync_btn"></button>
+      <button type="button" class="link" id="ctImport" data-i18n="ct_import"></button>
+      <button type="button" class="link" id="ctExport" data-i18n="ct_export"></button>
+      <button type="button" class="link" id="ctAdd" data-i18n="ct_add" hidden></button>
+    </div>
+    <p class="foot" style="margin-top:4px" data-i18n="m_sync_desc"></p>
+    <label class="sw" style="margin-top:6px">
+      <span><b data-i18n="m_sync_starred"></b></span>
+      <input type="checkbox" id="chkStarredWl" checked />
+    </label>
   </section>
 
   <!-- ======================= TAB 4: SETTINGS (GROUPED MENU + SUB-PAGES) ======================= -->
@@ -1434,7 +1420,10 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
               <button type="button" data-tm="dark" aria-selected="false" data-i18n="theme_dark"></button>
             </div>
           </div>
-          <!--APP-ICON-->
+          <div class="field" id="appIconField" hidden>
+            <div class="lbl" id="lbl-app-icon" data-i18n="ic_title"></div>
+            <div class="icon-grid" id="iconGrid" role="radiogroup" aria-labelledby="lbl-app-icon"></div>
+          </div>
           <div class="field">
             <label for="langSel" data-i18n="lang_label"></label>
             <select id="langSel"></select>
@@ -1868,6 +1857,7 @@ window.__onBageoNativeState = function (st) {
   renderAdvPermsAndSims();
   erRenderSimField();
   renderSetMenuSummaries();
+  renderAppIcons();
 };
 
 window.__onBageoContactsSynced = function (res) {
@@ -2550,7 +2540,7 @@ function showTab(name, sub) {
     $("setMenu").hidden = !S || !!settingsSub;
     $("setForm").hidden = !S || !settingsSub;
     document.querySelectorAll("#setForm .spage").forEach((sp) => { sp.hidden = sp.dataset.sp !== settingsSub; });
-    if (settingsSub === "data") { bkLoad(); pkLoad(); }
+    if (settingsSub === "data") { bkLoad(); pkLoad(); renderAppIcons(); }
     if (settingsSub === "adv") { loadHealth(); renderAdvPermsAndSims(); }
   }
 
@@ -4274,7 +4264,7 @@ $("btnSyncPhoneContacts").addEventListener("click", () => {
 });
 
 const CT_PAGE = 100;
-const cts = { list: [], total: 0, count: 0, counts: {}, kind: "all", state: "idle", error: "", seq: 0 };
+const cts = { list: [], total: 0, count: 0, counts: {}, kind: "all", state: "idle", error: "", seq: 0, rise: true };
 async function loadContacts(o) {
   const more = !!(o && o.more);
   const seq = ++cts.seq;
@@ -4303,22 +4293,19 @@ async function loadContacts(o) {
   }
   renderContacts();
 }
+// Which list a contact is on, as grey words at the end of the name line (red for the blacklist).
 function ctKindBadge(k) {
-  if (k === "whitelist") return h("span", { class: "tag ok", text: t("ct_tab_whitelist") });
-  if (k === "blacklist") return h("span", { class: "tag bad", text: t("ct_tab_blacklist") });
-  if (k === "stall") return h("span", { class: "tag info", text: t("ct_tab_stall") });
+  if (k === "whitelist") return h("span", { class: "kind", text: t("ct_tab_whitelist") });
+  if (k === "blacklist") return h("span", { class: "kind k-blacklist", text: t("ct_tab_blacklist") });
+  if (k === "stall") return h("span", { class: "kind", text: t("ct_tab_stall") });
   return null;
 }
 function contactRow(c) {
-  const first = Array.from(String(c.name || "").trim())[0] || "?";
   const badge = ctKindBadge(c.kind || "");
-  const row = h("button", { type: "button", class: "ct-row", dataset: { id: c.id } },
-    h("span", { class: "av", "aria-hidden": "true", text: first.toLocaleUpperCase(loc()) }),
-    h("span", { style: "min-width:0;flex:1 1 auto" },
-      h("div", { class: "who" }, c.name, badge ? " " : null, badge),
-      h("div", { class: "nums", text: (c.phones || []).join(" · ") }),
-      c.note ? h("div", { class: "gist", text: c.note }) : null));
-  return row;
+  return h("button", { type: "button", class: "ct-row", dataset: { id: c.id } },
+    h("div", { class: "who" }, h("span", { text: c.name }), badge),
+    h("div", { class: "nums", text: (c.phones || []).join(" · ") }),
+    c.note ? h("div", { class: "gist", text: c.note }) : null);
 }
 function renderContacts() {
   const box = clear($("ctList"));
@@ -4339,17 +4326,19 @@ function renderContacts() {
     return;
   }
   if (cts.state === "error") {
-    box.append(h("div", { class: "card empty" },
+    box.append(h("div", { class: "empty" },
       h("h3", { text: t("err_load", { msg: cts.error }) }),
-      h("p", {}, h("button", { type: "button", class: "btn sm", style: "margin-top:10px", onclick: () => loadContacts(), text: t("retry") }))));
+      h("p", {}, h("button", { type: "button", class: "link", onclick: () => loadContacts(), text: t("retry") }))));
     return;
   }
   if (!cts.list.length) {
-    if ($("ctQ").value.trim() || cts.kind !== "all") box.append(h("div", { class: "card empty" }, h("h3", { text: t("ct_empty_filtered") })));
-    else box.append(h("div", { class: "card empty" }, h("h3", { text: t("ct_empty_title") }), h("p", { text: t("ct_empty_body") })));
+    if ($("ctQ").value.trim() || cts.kind !== "all") box.append(h("div", { class: "empty" }, h("h3", { text: t("ct_empty_filtered") })));
+    else box.append(h("div", { class: "empty" }, h("h3", { text: t("ct_empty_title") }), h("p", { text: t("ct_empty_body") })));
     return;
   }
-  for (const c of cts.list) box.append(contactRow(c));
+  cts.list.forEach((c, i) => { const row = contactRow(c); row.style.setProperty("--i", String(Math.min(i, 10))); box.append(row); });
+  box.classList.toggle("rise", cts.rise);
+  cts.rise = false;
   $("ctMoreWrap").hidden = cts.list.length >= cts.total;
 }
 $("ctTabs").addEventListener("click", (e) => {
@@ -4358,7 +4347,9 @@ $("ctTabs").addEventListener("click", (e) => {
   haptic("tap");
   cts.kind = b.dataset.kind || "all";
   document.querySelectorAll("#ctTabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  placeTabLine($("ctTabs"), false);
   cts.list = [];
+  cts.rise = true;
   loadContacts();
 });
 $("blQuickMode").addEventListener("change", async () => {
@@ -4865,8 +4856,8 @@ function renderErrands() {
     erCards.clear();
     erLive.clear();
     if (er.state === "idle" || er.state === "loading") for (let i = 0; i < 2; i++) box.append(h("div", { class: "skel" }));
-    else if (er.state === "error") box.append(h("div", { class: "card empty" }, h("h3", { text: t("err_load", { msg: er.error }) })));
-    else box.append(h("div", { class: "card empty" }, h("h3", { text: t("er_empty_title") }), h("p", { text: t("er_empty_body") })));
+    else if (er.state === "error") box.append(h("div", { class: "empty" }, h("h3", { text: t("err_load", { msg: er.error }) })));
+    else box.append(h("div", { class: "empty" }, h("h3", { text: t("er_empty_title") }), h("p", { text: t("er_empty_body") })));
     return;
   }
   for (const n of Array.from(box.children)) if (!n.classList.contains("er-card")) n.remove();
@@ -4892,7 +4883,7 @@ function errandCard(e) {
   const st = e.status;
   const active = ER_ACTIVE.includes(st);
   const busy = er.busy.has(e.id);
-  const card = h("article", { class: "card er-card" + (active ? " er-live-card" : ""), dataset: { id: e.id } });
+  const card = h("article", { class: "er-card" + (active ? " er-live-card" : ""), dataset: { id: e.id } });
   const simBadge = simChipLabel(e.sub_id ?? e.sub_id_asked, e.sim_country);
   card.append(h("div", { class: "er-head" },
     h("div", { class: "row", style: "justify-content:space-between" },
@@ -4909,7 +4900,7 @@ function errandCard(e) {
   const open = erExpanded.has(e.id);
   card.append(h("p", { class: "er-task" + (long && !open ? " clamp" : ""), text: task }));
   if (long) {
-    card.append(h("button", { type: "button", class: "btn xs ghost", text: t(open ? "er_less" : "er_more"), onclick: () => { if (open) erExpanded.delete(e.id); else erExpanded.add(e.id); renderErrands(); } }));
+    card.append(h("button", { type: "button", class: "link", style: "min-height:32px;font-size:14px", text: t(open ? "er_less" : "er_more"), onclick: () => { if (open) erExpanded.delete(e.id); else erExpanded.add(e.id); renderErrands(); } }));
   }
   if (e.status === "scheduled") card.append(h("p", { class: "small", text: erSchLine(e.scheduled_at) }));
   if (active) card.append(erLiveBox(e));
@@ -5067,15 +5058,15 @@ function erActions(e, busy) {
   const row = h("div", { class: "er-acts" });
   const st = e.status;
   const oc = e.result && e.result.outcome;
-  if (ER_ACTIVE.includes(st)) row.append(h("button", { type: "button", class: "btn sm danger", disabled: busy, onclick: async () => {
+  if (ER_ACTIVE.includes(st)) row.append(h("button", { type: "button", class: "link red", disabled: busy, onclick: async () => {
     if (await ask({ title: t("er_hangup_t"), body: t("er_hangup_b"), ok: t("er_hangup"), danger: true })) erAct(e, "/cancel", "er_hung_up");
   }, text: t("er_hangup") }));
-  if (st === "queued" || st === "scheduled") row.append(h("button", { type: "button", class: "btn sm", disabled: busy, onclick: () => erAct(e, "/cancel", "er_cancelled"), text: t("er_cancel_q") }));
+  if (st === "queued" || st === "scheduled") row.append(h("button", { type: "button", class: "link", disabled: busy, onclick: () => erAct(e, "/cancel", "er_cancelled"), text: t("er_cancel_q") }));
   if (ER_RETRY.includes(st) || (st === "done" && ["no_answer", "voicemail", "failed"].includes(oc))) {
-    row.append(h("button", { type: "button", class: "btn sm primary", disabled: busy, onclick: () => erAct(e, "/retry", "er_retried"), text: t("er_retry") }));
+    row.append(h("button", { type: "button", class: "link", disabled: busy, onclick: () => erAct(e, "/retry", "er_retried"), text: t("er_retry") }));
   }
-  if (e.record_id) row.append(h("a", { class: "btn sm", href: "#call=" + encodeURIComponent(e.record_id), text: t("er_open_call") }));
-  if (!erOpen(e)) row.append(h("button", { type: "button", class: "btn sm ghost er-del", disabled: busy, onclick: async () => {
+  if (e.record_id) row.append(h("a", { class: "link", style: "text-decoration:none", href: "#call=" + encodeURIComponent(e.record_id), text: t("er_open_call") }));
+  if (!erOpen(e)) row.append(h("button", { type: "button", class: "link red er-del", disabled: busy, onclick: async () => {
     if (!(await ask({ title: t("er_delete_t"), body: t("er_delete_b"), ok: t("er_delete"), danger: true }))) return;
     await erApi(erPath(e.id), { method: "DELETE" });
     er.list = er.list.filter((x) => x.id !== e.id);
@@ -7134,6 +7125,53 @@ $("mWlGroup").addEventListener("change", async (e) => {
 });
 $("f-whitelist_forward_number").addEventListener("blur", () => showFwdError(true));
 
+// App icon: tapping one changes the icon on the phone's home screen right away (the
+// app switches which of its launcher entries is on). Not during a call.
+const BIRD = "M10 30c0-9 6-16 15-16 5 0 8 2 10 5l7 1-6 3c0 9-7 15-16 15-4 0-7-1-9-3l-6 5 2-7c-1-1-1-2-1-3z";
+const LOGO_SVG = '<svg viewBox="0 0 256 256" style="width:100%;height:100%"><rect x="8" y="8" width="240" height="240" rx="56" fill="#ECC354"/><g fill="#177571"><rect x="52" y="204" width="136" height="16" rx="8"/><rect x="44" y="204" width="34" height="30" rx="11"/><rect x="162" y="204" width="34" height="30" rx="11"/></g><g stroke="#C97B10" stroke-width="7" stroke-linecap="round"><line x1="104" y1="186" x2="104" y2="203"/><line x1="128" y1="186" x2="128" y2="203"/></g><polygon points="70,150 22,176 30,192 84,176" fill="#1C1D20"/><ellipse cx="112" cy="142" rx="56" ry="50" fill="#1C1D20"/><circle cx="146" cy="88" r="38" fill="#1C1D20"/><polygon points="158,60 166,30 172,56 184,36 184,64 198,50 190,76" fill="#1C1D20"/><g transform="rotate(-24 100 150)"><ellipse cx="100" cy="150" rx="42" ry="25" fill="#34363D"/><ellipse cx="88" cy="160" rx="18" ry="7" fill="#F2F2F4"/></g><g fill="#FAF2DC" stroke="#1C1D20" stroke-width="3" stroke-linejoin="round"><polygon points="178,74 216,84 180,92"/><polygon points="180,94 208,102 176,106"/></g><circle cx="158" cy="80" r="8" fill="#E57E25"/><circle cx="159" cy="80" r="3.5" fill="#1C1D20"/></svg>';
+const APP_ICONS = [
+  { id: "default", key: "ic_default" },
+  { id: "white", key: "ic_white", bg: "#ffffff", fg: "#1c1c1e", edge: true },
+  { id: "black", key: "ic_black", bg: "#1c1c1e", fg: "#ffffff" },
+  { id: "line", key: "ic_line", bg: "#f2f2f7", line: "#1c1c1e" },
+  { id: "blue", key: "ic_blue", bg: "#3a5bd9", fg: "#ffffff" },
+  { id: "theme", key: "ic_theme", bg: "#d9e2ff", fg: "#24396e" },
+];
+function birdSvg(o) {
+  const body = o.line
+    ? `<path d="${BIRD}" fill="none" stroke="${o.line}" stroke-width="2.4" stroke-linejoin="round"/><circle cx="29" cy="20" r="1.8" fill="${o.line}"/>`
+    : `<path d="${BIRD}" fill="${o.fg}"/><circle cx="29" cy="20" r="1.8" fill="${o.bg}"/>`;
+  return `<svg viewBox="2 8 44 40" aria-hidden="true">${body}</svg>`;
+}
+const canPickIcon = () => !!(window.BageoAndroid && typeof window.BageoAndroid.setAppIcon === "function" && native.app_icon);
+function renderAppIcons() {
+  const field = $("appIconField");
+  field.hidden = !canPickIcon();
+  if (field.hidden) return;
+  const grid = $("iconGrid");
+  if (!grid.childElementCount) {
+    for (const o of APP_ICONS) {
+      const tile = h("span", { class: "ii", style: o.bg ? `background:${o.bg}${o.edge ? ";box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)" : ""}` : "" });
+      tile.innerHTML = o.bg ? birdSvg(o) : LOGO_SVG;
+      grid.append(h("button", { type: "button", class: "icon-opt", role: "radio", dataset: { icon: o.id }, onclick: () => pickAppIcon(o.id) },
+        tile, h("span", { class: "lb", dataset: { i18n: o.key }, text: t(o.key) })));
+    }
+  }
+  grid.querySelectorAll(".icon-opt").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.icon === native.app_icon)));
+}
+function pickAppIcon(id) {
+  if (id === native.app_icon) return;
+  haptic("toggle");
+  if (native.call_busy) { toast(t("ic_in_call"), true); return; }
+  let res = "";
+  try { res = String(window.BageoAndroid.setAppIcon(id) || ""); } catch (_) { res = ""; }
+  if (res === "in_call") { toast(t("ic_in_call"), true); return; }
+  if (res !== "ok") { toast(t("err_try_again"), true); return; }
+  native.app_icon = id;
+  renderAppIcons();
+  toast(t("ic_done"));
+}
+
 // Permissions & SIMs on Subpage 8
 const simEdit = {}, simDraft = {}, simBusy = {};
 async function saveSimNumber(serial, subId, country, rawVal) {
@@ -7826,6 +7864,7 @@ window.__bageoHandleBack = function () {
   setLang(I18N[want] ? want : BOOT.lang);
   renderMobilePrefs();
   renderAdvPermsAndSims();
+  renderAppIcons();
   route();
   navReady = true;
   requestAnimationFrame(placeTabLines);

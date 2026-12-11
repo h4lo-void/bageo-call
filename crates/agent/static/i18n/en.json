@@ -1465,7 +1465,6 @@
     "m_er_sim": "SIM card",
     "m_er_need_ai": "Turn on AI answering first so Bageo can place this call.",
     "m_er_turn_on": "Turn on AI answering",
-    "m_sync_title": "Phone contacts",
     "m_sync_desc": "Import contacts from this phone so caller names show up automatically.",
     "m_sync_starred": "Add starred contacts to Whitelist",
     "m_sync_btn": "Sync contacts",
@@ -1619,6 +1618,15 @@
     "f_simlang_h_phone": "Calls to this SIM start in the main language; a call from abroad uses the second language set for its region, else its country's language.",
     "lang_notify_too_t": "Switch notifications and summaries to {lang} too?",
     "lang_notify_too_b": "They are in {lang} now. The language the AI speaks on calls doesn't change.",
-    "lang_notify_too_ok": "Switch too"
+    "lang_notify_too_ok": "Switch too",
+    "ic_title": "App icon",
+    "ic_default": "Original",
+    "ic_white": "Simple white",
+    "ic_black": "Simple black",
+    "ic_line": "Outline",
+    "ic_blue": "Blue",
+    "ic_theme": "Phone's colours",
+    "ic_in_call": "Can't change it during a call. Try again after hanging up.",
+    "ic_done": "Changed. The home screen may take a few seconds to show it."
   }
 }

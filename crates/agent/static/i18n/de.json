@@ -1465,7 +1465,6 @@
     "m_er_sim": "SIM-Karte",
     "m_er_need_ai": "Schalte zuerst die KI-Anrufannahme ein, damit Bageo anrufen kann.",
     "m_er_turn_on": "KI einschalten",
-    "m_sync_title": "Handy-Kontakte",
     "m_sync_desc": "Importiere die Kontakte dieses Handys, damit Namen sofort angezeigt werden.",
     "m_sync_starred": "Favoriten zur Whitelist hinzufügen",
     "m_sync_btn": "Kontakte synchronisieren",
@@ -1619,6 +1618,15 @@
     "f_simlang_h_phone": "Anrufe auf dieser SIM beginnen in der Hauptsprache; Anrufe aus dem Ausland nehmen die Zweitsprache ihrer Region, sonst die Sprache ihres Landes.",
     "lang_notify_too_t": "Benachrichtigungen und Zusammenfassungen auch auf {lang} umstellen?",
     "lang_notify_too_b": "Sie sind gerade auf {lang}. Die Sprache der KI am Telefon ändert sich nicht.",
-    "lang_notify_too_ok": "Umstellen"
+    "lang_notify_too_ok": "Umstellen",
+    "ic_title": "App-Symbol",
+    "ic_default": "Original",
+    "ic_white": "Schlicht weiß",
+    "ic_black": "Schlicht schwarz",
+    "ic_line": "Umriss",
+    "ic_blue": "Blau",
+    "ic_theme": "Farben des Telefons",
+    "ic_in_call": "Während eines Anrufs nicht möglich. Versuch es nach dem Auflegen noch einmal.",
+    "ic_done": "Geändert. Der Startbildschirm zeigt es eventuell erst nach ein paar Sekunden."
   }
 }

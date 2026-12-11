@@ -11,6 +11,8 @@ import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -192,6 +194,7 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     fun onStop() {
+        finishAppIconSwitch()
         LocalAudioGuard(activity).setConsolePreviewAllowed(false)
         CallAudioService.onConsoleHidden(activity)
         if (::webView.isInitialized) {
@@ -780,6 +783,7 @@ class StandaloneUi(private val activity: Activity) {
             .put("sims", sims)
             .put("checks", checks)
             .put("prefs", prefs)
+            .put("app_icon", currentAppIcon())
     }
 
     private fun pushNativeState() {
@@ -1129,6 +1133,91 @@ class StandaloneUi(private val activity: Activity) {
         @JavascriptInterface
         fun copyText(text: String) {
             activity.runOnUiThread { copyToClipboard(text) }
+        }
+
+        /**
+         * Change the app's icon on the home screen to [id] (a key of [APP_ICONS]):
+         * "ok", "in_call" (not during a call) or "bad" (no such icon).
+         */
+        @JavascriptInterface
+        fun setAppIcon(id: String): String {
+            val clean = id.trim()
+            if (clean !in APP_ICONS) return "bad"
+            if (!PhoneModeManager.isPhoneIdle(activity)) return "in_call"
+            activity.runOnUiThread {
+                if (activity.isDestroyed) return@runOnUiThread
+                performHaptic("confirm")
+                applyAppIcon(clean)
+            }
+            return "ok"
+        }
+    }
+
+    // ---------------------------------------------------------------- App icon
+
+    private fun iconPrefs() = activity.getSharedPreferences(ICON_PREFS, Context.MODE_PRIVATE)
+
+    private fun iconComponent(id: String): ComponentName =
+        ComponentName(activity.packageName, "${MainActivity::class.java.`package`?.name ?: activity.packageName}.${APP_ICONS.getValue(id)}")
+
+    /** The icon picked last, else the one switched on (an install starts with the original). */
+    private fun currentAppIcon(): String {
+        iconPrefs().getString(KEY_APP_ICON, null)?.takeIf { it in APP_ICONS }?.let { return it }
+        val pm = activity.packageManager
+        for (id in APP_ICONS.keys) {
+            if (id == ICON_DEFAULT) continue
+            val state = try {
+                pm.getComponentEnabledSetting(iconComponent(id))
+            } catch (_: Exception) {
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+            }
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) return id
+        }
+        return ICON_DEFAULT
+    }
+
+    private fun setIconEntry(id: String, on: Boolean): Boolean = try {
+        activity.packageManager.setComponentEnabledSetting(
+            iconComponent(id),
+            if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP,
+        )
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "app icon $id: ${e.message}")
+        false
+    }
+
+    /**
+     * The new icon's entry goes on first, so the app is never without one; the others go off.
+     * The entry this screen was opened from stays on until the app leaves the screen
+     * ([finishAppIconSwitch]): switching it off now could close the app.
+     */
+    private fun applyAppIcon(id: String) {
+        if (!setIconEntry(id, true)) return
+        iconPrefs().edit().putString(KEY_APP_ICON, id).apply()
+        val openedFrom = activity.componentName
+        for (other in APP_ICONS.keys) {
+            if (other == id || iconComponent(other) == openedFrom) continue
+            setIconEntry(other, false)
+        }
+        pushNativeState()
+    }
+
+    /** Switch off every icon entry but the one picked (when the app leaves the screen). */
+    private fun finishAppIconSwitch() {
+        val picked = iconPrefs().getString(KEY_APP_ICON, null)?.takeIf { it in APP_ICONS } ?: return
+        val pm = activity.packageManager
+        for (other in APP_ICONS.keys) {
+            if (other == picked) continue
+            val state = try {
+                pm.getComponentEnabledSetting(iconComponent(other))
+            } catch (_: Exception) {
+                continue
+            }
+            val on = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && other == ICON_DEFAULT)
+            if (on) setIconEntry(other, false)
         }
     }
 
@@ -1726,5 +1815,18 @@ class StandaloneUi(private val activity: Activity) {
         private const val PAGE_DARK = 0xFF000000.toInt()
         private const val NAV_LIGHT = 0xFFFAFAFC.toInt()
         private const val NAV_DARK = 0xFF121214.toInt()
+
+        /** The app icons the owner can pick: id (as the page names it) to its launcher alias. */
+        private val APP_ICONS = linkedMapOf(
+            "default" to "LauncherDefault",
+            "white" to "LauncherWhite",
+            "black" to "LauncherBlack",
+            "line" to "LauncherLine",
+            "blue" to "LauncherBlue",
+            "theme" to "LauncherTheme",
+        )
+        private const val ICON_DEFAULT = "default"
+        private const val ICON_PREFS = "standalone_ui"
+        private const val KEY_APP_ICON = "app_icon"
     }
 }

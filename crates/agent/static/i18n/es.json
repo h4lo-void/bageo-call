@@ -1465,7 +1465,6 @@
     "m_er_sim": "Tarjeta SIM",
     "m_er_need_ai": "Activa primero el contestador con IA para que Bageo pueda llamar.",
     "m_er_turn_on": "Activar IA",
-    "m_sync_title": "Contactos del teléfono",
     "m_sync_desc": "Importa los contactos de este teléfono para ver sus nombres al recibir llamadas.",
     "m_sync_starred": "Añadir favoritos a la lista blanca",
     "m_sync_btn": "Sincronizar contactos",
@@ -1619,6 +1618,15 @@
     "f_simlang_h_phone": "Las llamadas a esta SIM empiezan en el idioma principal; las del extranjero usan el idioma secundario de su región o, si no hay, el de su país.",
     "lang_notify_too_t": "¿Cambiar también las notificaciones y los resúmenes a {lang}?",
     "lang_notify_too_b": "Ahora están en {lang}. El idioma en que habla la IA en las llamadas no cambia.",
-    "lang_notify_too_ok": "Cambiar"
+    "lang_notify_too_ok": "Cambiar",
+    "ic_title": "Icono de la app",
+    "ic_default": "Original",
+    "ic_white": "Sencillo blanco",
+    "ic_black": "Sencillo negro",
+    "ic_line": "Contorno",
+    "ic_blue": "Azul",
+    "ic_theme": "Colores del teléfono",
+    "ic_in_call": "No se puede cambiar durante una llamada. Inténtalo al colgar.",
+    "ic_done": "Listo. La pantalla de inicio puede tardar unos segundos en mostrarlo."
   }
 }

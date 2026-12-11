@@ -1465,7 +1465,6 @@
     "m_er_sim": "발신 유심",
     "m_er_need_ai": "AI가 전화를 걸 수 있도록 먼저 ‘AI 전화 받기’를 켜 주세요.",
     "m_er_turn_on": "AI 전화 받기 켜기",
-    "m_sync_title": "휴대폰 연락처",
     "m_sync_desc": "이 휴대폰의 연락처를 가져와 발신자 이름을 자동으로 표시합니다.",
     "m_sync_starred": "즐겨찾기 연락처를 화이트리스트에 추가",
     "m_sync_btn": "연락처 동기화",
@@ -1619,6 +1618,15 @@
     "f_simlang_h_phone": "이 SIM으로 오는 전화는 주 언어로 시작합니다. 해외 번호는 국가 번호로 판단하고, 부 언어의 지역에서 온 전화면 부 언어를 씁니다.",
     "lang_notify_too_t": "알림과 요약도 {lang}(으)로 바꿀까요?",
     "lang_notify_too_b": "지금은 {lang}입니다. AI가 통화에서 쓰는 언어는 바뀌지 않습니다.",
-    "lang_notify_too_ok": "바꾸기"
+    "lang_notify_too_ok": "바꾸기",
+    "ic_title": "앱 아이콘",
+    "ic_default": "원래 아이콘",
+    "ic_white": "심플 흰색",
+    "ic_black": "심플 검은색",
+    "ic_line": "선",
+    "ic_blue": "파란색",
+    "ic_theme": "휴대폰 색상",
+    "ic_in_call": "통화 중에는 바꿀 수 없습니다. 통화를 끝낸 뒤 다시 시도하세요.",
+    "ic_done": "바꿨습니다. 홈 화면에 보이기까지 몇 초 걸릴 수 있습니다."
   }
 }

@@ -19,14 +19,103 @@
         <meta-data android:name="xposedminversion" tools:node="remove" />
         <meta-data android:name="xposedscope" tools:node="remove" />
 
-        <!-- Back key and back gesture go to the page first (StandaloneUi.handleBack). -->
+        <!--
+          Back key and back gesture go to the page first (StandaloneUi.handleBack).
+          The home-screen entry is one of the Launcher* aliases below, not this activity.
+        -->
         <activity
             android:name=".MainActivity"
             android:enableOnBackInvokedCallback="true"
             android:excludeFromRecents="false"
             android:windowSoftInputMode="adjustResize"
             tools:replace="android:excludeFromRecents"
-            tools:targetApi="34" />
+            tools:targetApi="34">
+            <intent-filter tools:node="removeAll" />
+        </activity>
+
+        <!--
+          The app icon the owner picks (Settings > Look, backup & language): one alias per icon,
+          only one switched on at a time (StandaloneUi.setAppIcon). LauncherDefault is the
+          original icon and the one on after installing.
+        -->
+        <activity-alias
+            android:name=".LauncherDefault"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherWhite"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/sa_launcher_white"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/sa_launcher_white"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherBlack"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/sa_launcher_black"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/sa_launcher_black"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherLine"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/sa_launcher_line"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/sa_launcher_line"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherBlue"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/sa_launcher_blue"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/sa_launcher_blue"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherTheme"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/sa_launcher_theme"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/sa_launcher_theme"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- Also before the first unlock: a call that rings for the owner shows here. -->
         <activity

@@ -1465,7 +1465,6 @@
     "m_er_sim": "Chip SIM",
     "m_er_need_ai": "Ative primeiro o atendimento por IA para o Bageo poder ligar.",
     "m_er_turn_on": "Ativar IA",
-    "m_sync_title": "Contatos do celular",
     "m_sync_desc": "Importe os contatos deste celular para exibir os nomes nas chamadas.",
     "m_sync_starred": "Adicionar favoritos à lista branca",
     "m_sync_btn": "Sincronizar contatos",
@@ -1619,6 +1618,15 @@
     "f_simlang_h_phone": "As chamadas para este chip começam no idioma principal; as do exterior usam o idioma secundário da região delas ou, se não houver, o do país.",
     "lang_notify_too_t": "Mudar também as notificações e os resumos para {lang}?",
     "lang_notify_too_b": "Agora estão em {lang}. O idioma que a IA fala nas chamadas não muda.",
-    "lang_notify_too_ok": "Mudar"
+    "lang_notify_too_ok": "Mudar",
+    "ic_title": "Ícone do app",
+    "ic_default": "Original",
+    "ic_white": "Simples branco",
+    "ic_black": "Simples preto",
+    "ic_line": "Contorno",
+    "ic_blue": "Azul",
+    "ic_theme": "Cores do telefone",
+    "ic_in_call": "Não dá para trocar durante uma chamada. Tente depois de desligar.",
+    "ic_done": "Pronto. A tela inicial pode levar alguns segundos para mostrar."
   }
 }

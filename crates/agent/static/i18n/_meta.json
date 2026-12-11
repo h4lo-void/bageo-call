@@ -5016,11 +5016,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_sync_title": {
-    "where": "Phone contacts sync card title on Contacts tab. English: Phone contacts",
-    "who": "the owner",
-    "placeholders": []
-  },
   "m_takeover": {
     "where": "Button to take over an active AI call on this phone. English: Take over",
     "who": "the owner",
@@ -8450,6 +8445,51 @@
   },
   "lang_notify_too_ok": {
     "where": "Phone app: the yes button of that question. English: Switch too",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ic_title": {
+    "where": "Phone app, Look, backup & language page: label over the app icons to pick from (tapping one changes the home-screen icon). English: App icon",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ic_default": {
+    "where": "Phone app: name under the original Bageo icon. Short. English: Original",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ic_white": {
+    "where": "Phone app: name under a plain myna on white. Short. English: Simple white",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ic_black": {
+    "where": "Phone app: name under a plain myna on black. Short. English: Simple black",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ic_line": {
+    "where": "Phone app: name under the myna drawn as an outline. Short. English: Outline",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ic_blue": {
+    "where": "Phone app: name under the myna on blue. Short. English: Blue",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ic_theme": {
+    "where": "Phone app: name under the icon that takes the phone's own colours (Android themed icons). Short. English: Phone's colours",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ic_in_call": {
+    "where": "Phone app: message when an icon is tapped during a call. English: Can't change it during a call. Try again after hanging up.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ic_done": {
+    "where": "Phone app: message after the icon is changed. English: Changed. The home screen may take a few seconds to show it.",
     "who": "the owner",
     "placeholders": []
   }
