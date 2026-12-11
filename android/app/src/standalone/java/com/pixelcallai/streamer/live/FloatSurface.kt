@@ -1065,11 +1065,26 @@ object FloatSurface : LiveSurface {
             }
         }
         if (!queued) return false
-        if (done.await(EVENT_WAIT_MS, TimeUnit.MILLISECONDS)) return shown.get()
-        if (stage.compareAndSet(0, 2)) return false
-        // Already running on the main thread, which never waits for this one.
-        done.await()
-        return shown.get()
+        var interrupted = false
+        try {
+            if (done.await(EVENT_WAIT_MS, TimeUnit.MILLISECONDS)) return shown.get()
+        } catch (_: InterruptedException) {
+            interrupted = true
+        }
+        try {
+            if (stage.compareAndSet(0, 2)) return false
+            // Already running on the main thread, which never waits for this one.
+            while (done.count > 0) {
+                try {
+                    done.await()
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+            return shown.get()
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
     }
 
     private fun send(pi: PendingIntent) {

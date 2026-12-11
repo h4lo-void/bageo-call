@@ -254,7 +254,7 @@ class NotificationEnhancersTest {
 
     @Test
     fun vivo_extras_follow_the_document_keys() {
-        val first = VivoSuperx.extras(VivoSuperx.Content(true, 1, "0912-345-678", "AI 正在聽", true, CapsuleTint.NORMAL.argb))
+        val first = VivoSuperx.extras(VivoSuperx.Content(true, 1, "+1 555 0123", "AI 正在聽", true, CapsuleTint.NORMAL.argb))
         assertEquals(0, first["notification.superx.operation"])
         assertEquals(1, first["notification.superx.template"])
         assertEquals(VivoSuperx.SCENE, first["notification.superx.scene"])
@@ -264,7 +264,7 @@ class NotificationEnhancersTest {
             assertTrue(k, first["notification.superx.$k"] is Map<*, *>)
         }
         val base = first["notification.superx.baseInfos"] as Map<*, *>
-        assertEquals("0912-345-678", base["notification.superx.baseInfos.title"])
+        assertEquals("+1 555 0123", base["notification.superx.baseInfos.title"])
         val capsule = first["notification.superx.capsule"] as Map<*, *>
         assertEquals(1, capsule["notification.superx.capsule.state"])
         val island = first["notification.superx.island"] as Map<*, *>
