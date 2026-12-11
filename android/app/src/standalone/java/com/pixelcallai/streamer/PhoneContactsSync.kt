@@ -35,7 +35,11 @@ object PhoneContactsSync {
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
 
-    /** Pure JSON builder shared by runtime sync and JVM unit tests. */
+    /**
+     * Pure JSON builder shared by runtime sync and JVM unit tests. `phone_sync` tells the agent
+     * these are the phone's contacts: a star never moves a Blacklist or Stall list contact, and a
+     * contact only the star put on the Whitelist leaves it once the star (or this option) is gone.
+     */
     internal fun buildBatchPayloadJson(entries: List<ContactEntry>, starredToWhitelist: Boolean): String {
         val arr = JSONArray()
         for (e in entries) {
@@ -49,6 +53,7 @@ object PhoneContactsSync {
         return JSONObject()
             .put("contacts", arr)
             .put("duplicates", "merge")
+            .put("phone_sync", true)
             .toString()
     }
 

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Android 12 and newer: the "phone's colours" icon takes the wallpaper's accent. -->
+    <color name="sa_icon_theme_bg">@android:color/system_accent1_100</color>
+    <color name="sa_icon_theme_fg">@android:color/system_accent1_700</color>
+</resources>

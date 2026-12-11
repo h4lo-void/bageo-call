@@ -51,7 +51,44 @@ internal object RingHandoffRules {
 
     enum class Ringer { NORMAL, VIBRATE, SILENT }
 
-    class Alert(val sound: Boolean, val vibrate: Boolean)
+    /**
+     * [passSilence]: the ring and vibration ask to pass Do Not Disturb, and a ring volume
+     * at zero is raised for the ring only (the silent AI mode's own silence, or an
+     * emergency). The sound always plays as a ringtone, at the ring volume.
+     */
+    class Alert(val sound: Boolean, val vibrate: Boolean, val passSilence: Boolean = false)
+
+    /** Who the owner is alerted for: an ordinary ring, an important person, an emergency. */
+    enum class Kind { ORDINARY, IMPORTANT, EMERGENCY }
+
+    /**
+     * [Kind.IMPORTANT] (whitelist ringing directly, urgent prompt) gets through only the
+     * silence Bageo made itself ([aiQuiet]: the silent AI mode turned the ring volume to
+     * zero and Do Not Disturb on); a silent or vibrating ringer or Do Not Disturb the owner
+     * set follow the phone's rules ([alertFor]), Do Not Disturb letting through only the
+     * callers it allows. [Kind.EMERGENCY] (the emergency service calling back, any call
+     * within an hour of an emergency call) always rings and vibrates.
+     */
+    fun alertFor(
+        kind: Kind,
+        ringer: Ringer,
+        dndAllowsCall: Boolean,
+        vibrateWhenRinging: Boolean,
+        aiQuiet: Boolean,
+    ): Alert = when {
+        kind == Kind.EMERGENCY -> Alert(sound = true, vibrate = true, passSilence = true)
+        kind == Kind.IMPORTANT && aiQuiet -> Alert(sound = true, vibrate = true, passSilence = true)
+        else -> alertFor(ringer, dndAllowsCall, vibrateWhenRinging)
+    }
+
+    /**
+     * Ring volume to put back at start for one a ring raised from zero and could not put
+     * back (the app was stopped meanwhile): [before] while the volume is still the raised
+     * one and the phone is still in the mode it was raised in ([sameModeAsRaise]), else
+     * nothing (the owner or a mode switch has set it since).
+     */
+    fun ringVolumeToRestore(before: Int, raisedTo: Int, current: Int, sameModeAsRaise: Boolean): Int? =
+        if (sameModeAsRaise && current == raisedTo && before != raisedTo) before else null
 
     /**
      * The phone's own settings decide: Do Not Disturb that does not let this call through
@@ -63,5 +100,77 @@ internal object RingHandoffRules {
         ringer == Ringer.SILENT -> Alert(sound = false, vibrate = false)
         ringer == Ringer.VIBRATE -> Alert(sound = false, vibrate = true)
         else -> Alert(sound = true, vibrate = vibrateWhenRinging)
+    }
+
+    enum class Sound { NONE, RINGTONE, CALL_WAITING_TONE }
+
+    /**
+     * The sound of a call handed to the owner: the ringtone, or the call-waiting tone in
+     * the earpiece while another call is up ([otherCallUp]), as the phone app does.
+     */
+    fun soundFor(alert: Alert, otherCallUp: Boolean): Sound = when {
+        !alert.sound -> Sound.NONE
+        otherCallUp -> Sound.CALL_WAITING_TONE
+        else -> Sound.RINGTONE
+    }
+}
+
+/**
+ * The calls handed to the owner ([OwnerRing]) while they are there, and which one alerts.
+ * Usually one; during the hour after an emergency call a second call (perhaps the
+ * emergency service calling back) may ring next to one that rings or is up, and it must
+ * alert too. Plain Kotlin, tested on a computer; main thread.
+ */
+internal class HandedCalls {
+    /** One handed call ([instanceId] 0 = not known). [settled]: the owner answered or declined it, or it went up. */
+    class Handed(val instanceId: Long, val caller: String, val aiMissed: Boolean, val emergency: Boolean) {
+        var settled = false
+            internal set
+    }
+
+    private val calls = ArrayList<Handed>()
+
+    val isEmpty: Boolean get() = calls.isEmpty()
+
+    /** The call the alert, the ring notice and the call screen are about: the newest one still ringing. */
+    fun alerting(): Handed? = calls.lastOrNull { !it.settled }
+
+    /**
+     * Call [instanceId] is handed over: true when it is added (it alerts now). The same
+     * call again adds nothing; a call not known (0) is added only when none is handed (it
+     * may be one already handed). Next to a call that still rings for the owner only an
+     * [emergency] call is added; next to calls the owner answered or declined, any call.
+     */
+    fun add(instanceId: Long, caller: String, aiMissed: Boolean, emergency: Boolean): Handed? {
+        if (calls.isNotEmpty()) {
+            if (instanceId == 0L) return null
+            if (calls.any { it.instanceId == instanceId }) return null
+            if (!emergency && calls.any { !it.settled }) return null
+        }
+        val h = Handed(instanceId, caller, aiMissed, emergency)
+        calls += h
+        return h
+    }
+
+    /** Handed call [instanceId]; 0 = the one that alerts. A call handed as unknown (0) stands for any call. */
+    fun find(instanceId: Long): Handed? =
+        if (instanceId == 0L) {
+            alerting()
+        } else {
+            calls.firstOrNull { it.instanceId == instanceId } ?: calls.firstOrNull { it.instanceId == 0L }
+        }
+
+    /** Call [instanceId] (0 = the one that alerts) was answered or declined, or went up: it alerts no more. */
+    fun settle(instanceId: Long): Handed? = find(instanceId)?.also { it.settled = true }
+
+    /** Call [instanceId] ended ([noCallsLeft]: every call did): the handed calls that went with it. */
+    fun remove(instanceId: Long, noCallsLeft: Boolean): List<Handed> {
+        val gone = if (noCallsLeft) {
+            calls.toList()
+        } else {
+            calls.filter { it.instanceId == 0L || (instanceId != 0L && it.instanceId == instanceId) }
+        }
+        calls.removeAll(gone.toSet())
+        return gone
     }
 }

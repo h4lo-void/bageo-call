@@ -2042,6 +2042,11 @@ mod tests {
             assert!(p.contains("對方講外語本身不算") || p.contains("对方讲外语本身不算"), "{p}");
         }
         assert!(summary_system_prompt(Lang::En, "", &[]).contains("speaking another language is not a sales or scam call"));
+        assert!(summary_system_prompt(Lang::En, "", &[]).contains("Do not write as an AI reply anything the AI never said"));
+        assert!(summary_system_prompt(Lang::En, "", &[]).contains("confirm with the relative on the relative's own number"));
+        assert!(summary_system_prompt(Lang::ZhTw, "", &[]).contains("AI 沒說過的不能寫成 AI 回覆"));
+        assert!(summary_system_prompt(Lang::ZhTw, "", &[]).contains("用家人原本的號碼確認，不要用對方給的號碼"));
+        assert!(summary_system_prompt(Lang::ZhCn, "", &[]).contains(&crate::zh_convert::to_cn("用家人原本的號碼確認，不要用對方給的號碼")));
     }
 
     /// A card desk checking a purchase (2026-11-14: summed up as 「疑似詐騙」,

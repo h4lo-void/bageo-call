@@ -10,9 +10,11 @@ import android.content.Intent
 /** Standalone: the answer and decline buttons of [OwnerRing]'s call notification. */
 class OwnerRingActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        // The call the notice is about: that call only, never a later one.
+        val call = intent?.getLongExtra(OwnerRing.EXTRA_CALL, 0L) ?: 0L
         when (intent?.action) {
-            OwnerRing.ACTION_ANSWER -> OwnerRing.answer(context)
-            OwnerRing.ACTION_DECLINE -> OwnerRing.decline(context)
+            OwnerRing.ACTION_ANSWER -> OwnerRing.answer(context, instanceId = call)
+            OwnerRing.ACTION_DECLINE -> OwnerRing.decline(context, instanceId = call)
         }
     }
 }

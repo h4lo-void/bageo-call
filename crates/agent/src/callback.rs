@@ -1098,18 +1098,25 @@ impl ControlRegistry {
                 // itself is queued again by the appointment book, not failed here.
                 // A to-do call-back is in that book too, and the owner sees the wait.
                 let deferred = reason == "incoming_call";
+                // The hour after the owner's emergency call, not a ringing call.
+                let paused = deferred && crate::emergency_pause::until_in(msg).is_some();
                 drop(sessions);
                 // Still held in the call-back queue (up to its ten minutes), even once the
                 // script book's own five minutes are over.
                 let voicemail = deferred
                     && (crate::appointments::voicemail_callback_tracked(&task_id) || crate::fulfill::voicemail_callback_known(&task_id));
                 if write_task && deferred && voicemail {
-                    let _ = store.push_event(&task_id, "callback_place_call_deferred").await;
+                    let (event, why) = if paused {
+                        ("callback_place_call_paused", "callback: emergency_pause")
+                    } else {
+                        ("callback_place_call_deferred", "callback: incoming_call")
+                    };
+                    let _ = store.push_event(&task_id, event).await;
                     let _ = store
                         .patch(
                             &task_id,
                             crate::tasks::TaskPatch {
-                                fulfill_error: Some(Some("callback: incoming_call".to_string())),
+                                fulfill_error: Some(Some(why.to_string())),
                                 ..Default::default()
                             },
                         )
@@ -1128,7 +1135,9 @@ impl ControlRegistry {
                         )
                         .await;
                 }
-                if deferred {
+                if paused {
+                    info!(task_id, "callback place_call deferred: emergency pause on the phone");
+                } else if deferred {
                     info!(task_id, "callback place_call deferred: an incoming call");
                 } else {
                     warn!(task_id, reason, "callback place_call_failed");

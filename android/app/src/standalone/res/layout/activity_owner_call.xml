@@ -91,7 +91,11 @@
         android:layout_height="0dp"
         android:layout_weight="1" />
 
-    <!-- Mode 1: Whitelist Direct Incoming -->
+    <!--
+      Mode 1: Whitelist Direct Incoming. Answer and hang up are the call's buttons; "hand to
+      AI" is a plain text button well apart from them, so a hurried tap meant for answer
+      never gives the call to the AI.
+    -->
     <LinearLayout
         android:id="@+id/ocPanelIncomingWhitelist"
         android:layout_width="match_parent"
@@ -112,19 +116,6 @@
             android:fontFamily="sans-serif-medium" />
 
         <Button
-            android:id="@+id/ocBtnWlHandAi"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/bg_btn_secondary"
-            android:stateListAnimator="@null"
-            android:text="@string/sa_btn_hand_ai"
-            android:textAllCaps="false"
-            android:textColor="@color/bg_on_secondary"
-            android:textSize="15sp"
-            android:fontFamily="sans-serif-medium" />
-
-        <Button
             android:id="@+id/ocBtnWlReject"
             android:layout_width="match_parent"
             android:layout_height="50dp"
@@ -136,6 +127,23 @@
             android:textColor="@color/bg_on_bad"
             android:textSize="15sp"
             android:fontFamily="sans-serif-medium" />
+
+        <Button
+            android:id="@+id/ocBtnWlHandAi"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="32dp"
+            android:background="@android:color/transparent"
+            android:minWidth="0dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:stateListAnimator="@null"
+            android:text="@string/sa_btn_hand_ai"
+            android:textAllCaps="false"
+            android:textColor="@color/bg_muted"
+            android:textSize="14sp"
+            android:fontFamily="sans-serif" />
     </LinearLayout>
 
     <!-- Mode 2: Urgent AI Prompt Takeover -->
