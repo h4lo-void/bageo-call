@@ -151,7 +151,7 @@ Pick an app you already look at every day:
 | [Rocket.Chat](#rocketchat) | Webhook URL | Self-hosted team chat |
 | [Zulip](#zulip) | Server URL, bot email and API key, channel | Open-source team chat |
 | [Webex](#webex) | Bot access token, Room ID or email | Cisco Webex |
-| [Nextcloud Talk](#nextcloud-talk) | Server URL, user and app password, conversation ID | A self-hosted Nextcloud |
+| [Nextcloud Talk](#nextcloud-talk) | Server URL, user and app password, conversation token | A self-hosted Nextcloud |
 | [Synology Chat](#synology-chat) | Webhook URL | A Synology NAS |
 | [LINE](#line) | Channel access token, User or group ID | Taiwan, Japan, Thailand |
 | [Signal](#signal) | Your own signal-cli-rest-api, sender number, recipients | Signal |
@@ -298,13 +298,13 @@ Messages are sent as a Nextcloud user. A user used only for Bageo is the cleares
 
 1. Under Personal settings → Security → Devices & sessions, create an **app password** for that user.
 2. Add that user to the conversation.
-3. The conversation ID is the last part of the conversation link (`https://cloud.example.org/call/abc123xy` → `abc123xy`).
+3. The conversation token is the last part of the conversation link (`https://cloud.example.org/call/abc123xy` → `abc123xy`).
 
 | Field | What to enter |
 |---|---|
 | Server URL | `https://cloud.example.org` |
 | User:app password | `bageo:xxxxx-xxxxx-xxxxx-xxxxx-xxxxx` |
-| Conversation ID | `abc123xy` |
+| Conversation token | `abc123xy` |
 
 ### Synology Chat
 

@@ -1168,6 +1168,7 @@ html[data-embed="android"] .brand .word{display:none}
       <label class="ct-drop" id="ctDrop" tabindex="0">
         <input type="file" id="ctFile" hidden accept=".vcf,.vcard,.csv,.tsv,.txt,.xlsx,.docx,.pdf,image/*,text/*" />
         <b data-i18n="ct_imp_drop"></b>
+        <span class="help" data-i18n="ct_imp_formats"></span>
       </label>
       <p class="ct-imp-status" id="ctImpStatus" role="status" hidden></p>
       <div id="ctPrev" hidden>
@@ -5335,7 +5336,9 @@ function chanControl(c) {
   const id = `ch-${c.key}-users`;
   const users = h("input", { type: "text", id, value: (c.control_users || []).join(", "), placeholder: tKind("n_ctl_users_ph", c.kind), autocomplete: "off",
     attr: { spellcheck: "false", maxlength: "600" }, oninput: () => { c.control_users = splitIds(users.value); updateDirty(); } });
-  const who = h("div", { class: "field" }, h("label", { for: id }, t("n_ctl_users")), users, h("div", { class: "help", text: tKind("n_ctl_users_h", c.kind) }));
+  // How to find one's own ID (n_ctl_users_h_telegram…) folds away.
+  const who = h("div", { class: "field" }, h("label", { for: id }, t("n_ctl_users")), users, h("div", { class: "help", text: t("n_ctl_users_h") }),
+    h("details", { class: "fold" }, h("summary", { text: t("fold_how") }), h("p", { class: "help", text: tKind("n_ctl_users_h", c.kind) })));
   who.hidden = !c.control;
   const box = h("input", { type: "checkbox", checked: !!c.control, onchange: () => { c.control = box.checked; who.hidden = !c.control; updateDirty(); } });
   return h("div", { class: "chan-ctl" },
@@ -5365,11 +5368,8 @@ function chanInput(c, f, label, secret) {
     h("label", { for: id }, label, stored ? h("span", { class: "tag ok", text: t("sec_saved") }) : null),
     control);
 }
-// Setup steps fold away under "How to set it up"; a line the owner must see stays in view.
-const HINT_FOLD = new Set(["telegram", "discord", "slack", "line", "ntfy", "gotify", "bark", "pushover", "wecom", "dingtalk", "teams", "googlechat", "rocketchat"]);
-const chanHint = (kind, hint) => (HINT_FOLD.has(kind)
-  ? h("details", { class: "fold" }, h("summary", { text: t("fold_how") }), h("p", { class: "help", text: hint }))
-  : h("p", { class: "help", text: hint }));
+// Setup steps fold away under "How to set it up", one per card.
+const chanHint = (hint) => h("details", { class: "fold" }, h("summary", { text: t("fold_how") }), h("p", { class: "help", text: hint }));
 function chanCard(c) {
   const info = kindInfo(c.kind);
   const fields = h("div", { class: "chan-fields" }, chanInput(c, "name", t("n_name"), false));
@@ -5404,7 +5404,7 @@ function chanCard(c) {
       h("label", { class: "sw" }, h("span", { text: t("n_enabled") }), sw),
       h("button", { type: "button", class: "btn sm ghost", title: t("n_delete"), "aria-label": t("n_delete"), text: t("ct_delete"), onclick: () => { chans = chans.filter((x) => x !== c); renderChannels(); updateDirty(); } })),
     fields);
-  if (hint !== c.kind) card.append(chanHint(c.kind, hint));
+  if (hint !== c.kind) card.append(chanHint(hint));
   card.append(h("div", { class: "chan-foot" }, testBtn, res));
   const ctl = chanControl(c);
   if (ctl) fields.after(ctl);
@@ -8631,7 +8631,7 @@ $("apptResultClose").addEventListener("click", () => { apptResult = null; render
 // asks which, later presses go straight there, and "Change" next to it picks
 // another.
 const CAL_APPS = ["google", "outlook", "office365", "apple", "yahoo", "ics"];
-const CAL_HINT = { outlook: "cal_hint_outlook", office365: "cal_hint_office365", apple: "cal_hint_apple" };
+const CAL_HINT = { outlook: "cal_hint_outlook", office365: "cal_hint_office365", apple: "cal_hint_apple", ics: "cal_hint_ics" };
 function calApp() {
   const v = String((S ? S.calendar_app : store.get("pca.calapp")) || "");
   return CAL_APPS.includes(v) ? v : "";

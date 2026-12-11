@@ -275,7 +275,7 @@
     ]
   },
   "amb_up_h": {
-    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: MP3, WAV or FLAC. Not in backups.",
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: MP3, WAV or FLAC, 10 seconds to 10 minutes, up to 20 MB. Not included in backups.",
     "who": "the owner",
     "placeholders": []
   },
@@ -484,7 +484,7 @@
     ]
   },
   "ap_time_unconfirmed": {
-    "where": "a label or sentence in the console. English: The caller didn't confirm this time. Check before you reply.",
+    "where": "a label or sentence in the console. English: The caller didn't confirm this time; check it with them before you reply",
     "who": "the owner",
     "placeholders": []
   },
@@ -519,7 +519,7 @@
     "placeholders": []
   },
   "b_help": {
-    "where": "a label or sentence in the console. English: End with * (e.g. 0800*). At least 3 digits; a leading 0 does not count.",
+    "where": "a label or sentence in the console. English: End with * to block every number that starts the same way, e.g. 0800* (at least 3 digits before *, l...",
     "who": "the owner",
     "placeholders": []
   },
@@ -1079,7 +1079,7 @@
     "placeholders": []
   },
   "bk_warn_new_blacklist": {
-    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers, not contacts. English: Adds {n} to the blacklist. Those calls are rejected.",
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers, not contacts. English: Adds {n} to the Blacklist. Those calls are rejected.",
     "who": "the owner",
     "placeholders": [
       "{n}"
@@ -1093,7 +1093,7 @@
     ]
   },
   "bk_warn_new_whitelist": {
-    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers, not contacts. English: Adds {n} to the whitelist. Confirm you know them.",
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers, not contacts. English: Adds {n} to the Whitelist. Confirm you know them.",
     "who": "the owner",
     "placeholders": [
       "{n}"
@@ -1184,7 +1184,7 @@
     "placeholders": []
   },
   "cal_hint_apple": {
-    "where": "a label or sentence in the console. English: Open it and tap Add",
+    "where": "a label or sentence in the console. English: iPhone, iPad, Mac: open it and tap Add",
     "who": "the owner",
     "placeholders": []
   },
@@ -1292,7 +1292,7 @@
     "placeholders": []
   },
   "chk_phone_bad": {
-    "where": "a label or sentence in the console. English: No phone connected.",
+    "where": "a label or sentence in the console. English: No phone is connected right now. See “Phones” on this page.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1332,7 +1332,7 @@
     "placeholders": []
   },
   "copy_failed": {
-    "where": "copying text to the clipboard. English: Couldn't copy. Select it yourself.",
+    "where": "copying text to the clipboard. English: Could not copy. Select the text and copy it by hand.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1347,7 +1347,7 @@
     "placeholders": []
   },
   "ct_bad_prefix": {
-    "where": "a label or sentence in the console. English: * is for the Blacklist only. Need 3 digits before it; a leading 0 doesn't count.",
+    "where": "a label or sentence in the console. English: Only Blacklist numbers can end with *, with at least 3 digits before * (leading zeros don't count).",
     "who": "the owner",
     "placeholders": []
   },
@@ -1413,7 +1413,7 @@
     "placeholders": []
   },
   "ct_imp_by_ai": {
-    "where": "a label or sentence in the console. English: Read by AI. Check it before you import.",
+    "where": "a label or sentence in the console. English: Read by AI. Check the names and numbers before you import.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2025,7 +2025,7 @@
     "placeholders": []
   },
   "empty_body": {
-    "where": "a label or sentence in the console. English: Connect the phone and call it. It shows up here.",
+    "where": "a label or sentence in the console. English: Connect your phone and call its number. The call shows up here.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2980,12 +2980,12 @@
     "placeholders": []
   },
   "err_amb_too_long": {
-    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: Audio can't be over 10 minutes.",
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: The sound is longer than 10 minutes. Cut it shorter and try again.",
     "who": "the owner",
     "placeholders": []
   },
   "err_amb_too_short": {
-    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: Audio must be at least 10 seconds.",
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: The sound is shorter than 10 seconds. Pick a longer one.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3611,7 +3611,7 @@
     "placeholders": []
   },
   "f_appt_mode_h": {
-    "where": "a label or sentence in the console. English: With “Ask me first”, decide under “To do”.",
+    "where": "a label or sentence in the console. English: With “Ask me first”, decide under “To do” on the Calls page or in the notification.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3621,7 +3621,7 @@
     "placeholders": []
   },
   "f_appt_reply_h": {
-    "where": "a label or sentence in the console. English: Text a mobile. Call back a landline.",
+    "where": "a label or sentence in the console. English: Texts a mobile; the AI calls back a landline.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3641,7 +3641,7 @@
     "placeholders": []
   },
   "f_barge_h": {
-    "where": "a label or sentence in the console. English: Unsupported phones turn this off.",
+    "where": "a label or sentence in the console. English: The AI stops and listens when the caller talks over it. If the phone can't do this, Bageo turns inte...",
     "who": "the owner",
     "placeholders": []
   },
@@ -3656,7 +3656,7 @@
     "placeholders": []
   },
   "f_cal_suggest_h": {
-    "where": "a label or sentence in the console. English: A date in the call adds a calendar link.",
+    "where": "a label or sentence in the console. English: When a call settles a date, the summary gets a calendar link.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3666,7 +3666,7 @@
     "placeholders": []
   },
   "f_enabled_h": {
-    "where": "a label or sentence in the console. English: Off picks up and hangs up. For ringing, use “Normal phone”.",
+    "where": "a label or sentence in the console. English: Off: calls are picked up and ended. To let it ring, use “Switch to normal phone” on the System page...",
     "who": "the owner",
     "placeholders": []
   },
@@ -3767,7 +3767,7 @@
     "placeholders": []
   },
   "f_mdns_name_h": {
-    "where": "a label or sentence in the console. English: Blank turns it off. On your LAN: name.local",
+    "where": "a label or sentence in the console. English: Open the console at http://name.local on your network. Letters, digits and hyphens only; empty = off.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3919,7 +3919,7 @@
     "placeholders": []
   },
   "f_simlang_h": {
-    "where": "a label or sentence in the console. English: Foreign numbers use the second language.",
+    "where": "a label or sentence in the console. English: Local and hidden numbers get the main language. A number from abroad gets the second language when i...",
     "who": "the owner",
     "placeholders": []
   },
@@ -4141,7 +4141,7 @@
     "placeholders": []
   },
   "g_blocked_d": {
-    "where": "a label or sentence in the console. English: Played for the blacklist or a hidden number.",
+    "where": "a label or sentence in the console. English: Played when a call from the Blacklist or a hidden number is turned away. Manage the Blacklist in “Contacts”.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4191,162 +4191,162 @@
     "placeholders": []
   },
   "hint_apprise": {
-    "where": "a short hint under a setting. English: Notify URL. Tags are optional.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: The notify URL of your Apprise API server, e.g. http://host:8000/notify/KEY. A tag limits which of i...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_bark": {
-    "where": "a short hint under a setting. English: Copy the key from the app. Empty server uses the public one.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Open the Bark app on your iPhone and copy the device key from the sample URL. Leave the server empty...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_chanify": {
-    "where": "a short hint under a setting. English: Empty server uses the public one.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In the Chanify app, create a token for this sender and copy it. Leave the server empty to use the public one.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_dingtalk": {
-    "where": "a short hint under a setting. English: Copy the URL. If you sign, add the secret.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Group settings → Bots → add a custom bot and copy the webhook URL. If you chose “Sign” as its securi...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_discord": {
-    "where": "a short hint under a setting. English: A webhook, or a bot token plus channel ID.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Notifications: fill in a Webhook URL (channel settings → Integrations → Webhooks → New Webhook → Cop...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_feishu": {
-    "where": "a short hint under a setting. English: Copy the URL. Do not turn on signing.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Group settings → Bots → Add bot → Custom bot, then copy the webhook URL. Do not turn on signature ve...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_gmail": {
-    "where": "a short hint under a setting. English: Use an app password, not your login password.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Your Gmail address and an app password (Google Account → Security → 2-Step Verification → App passwo...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_googlechat": {
-    "where": "a short hint under a setting. English: Add a webhook and copy the URL.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In Google Chat: open the space → Apps & integrations → Webhooks → Add webhook, then copy its URL. Ne...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_gotify": {
-    "where": "a short hint under a setting. English: Create an app and copy its token.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In Gotify: Apps → Create application, then copy its token. The server URL is the address of your Got...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_homeassistant": {
-    "where": "a short hint under a setting. English: URL, token, and notify service.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Your Home Assistant address, a long-lived access token (Profile → Security) and the notify service,...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_ifttt": {
-    "where": "a short hint under a setting. English: Event name must match the applet.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: ifttt.com/maker_webhooks → Documentation shows your key. Create an applet “If Webhooks: Receive a we...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_line": {
-    "where": "a short hint under a setting. English: Issue a token, add the bot. The ID starts with U.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: LINE Developers console → your Messaging API channel: issue a channel access token and copy your use...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_matrix": {
-    "where": "a short hint under a setting. English: Server, token, and a room ID starting with !.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Your homeserver (e.g. https://matrix.org), an access token of the sending account, and the ID of a r...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_nextcloud": {
-    "where": "a short hint under a setting. English: URL, user:password, and the conversation token.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Your Nextcloud address, your user name and an app password (Settings → Security) written as user:pas...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_ntfy": {
-    "where": "a short hint under a setting. English: Use a hard-to-guess topic and subscribe in the app.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Pick a topic name that is hard to guess and subscribe to it in the ntfy app. Leave the server empty...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_pushbullet": {
-    "where": "a short hint under a setting. English: Empty target pushes to every device.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: pushbullet.com → Settings → Account → Create Access Token. Leave the target empty to push to all you...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_pushdeer": {
-    "where": "a short hint under a setting. English: Empty server uses the public one.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Open the PushDeer app, add a key and copy it. Leave the server empty to use the public one.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_pushover": {
-    "where": "a short hint under a setting. English: Create an app. The user key is on the home page.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Create an application at pushover.net to get the API token. Your user key is on the Pushover dashboard.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_pushplus": {
-    "where": "a short hint under a setting. English: Empty group sends only to you.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Log in at pushplus.plus and copy your token. A group code sends to that group; empty sends only to you.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_rocketchat": {
-    "where": "a short hint under a setting. English: Add an incoming webhook under Integrations.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Administration → Workspace → Integrations → New → Incoming: turn it on, pick the channel and copy th...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_serverchan": {
-    "where": "a short hint under a setting. English: Copy your SendKey from the site.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Copy your SendKey from the ServerChan website.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_signal": {
-    "where": "a short hint under a setting. English: Needs your own server. Enter the server and number.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Needs your own signal-cli-rest-api server with a registered number. Enter the server address, the re...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_slack": {
-    "where": "a short hint under a setting. English: A webhook, or a bot token plus channel ID.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Notifications: copy an Incoming Webhook URL (Mattermost too) or fill in the bot token with the chann...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_smtp": {
-    "where": "a short hint under a setting. English: URL must use TLS. Prefer an app password.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Any mail server with TLS: smtp://you@example.com@smtp.example.com:587 (STARTTLS) or smtps://…:465. T...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_synology": {
-    "where": "a short hint under a setting. English: Create an incoming webhook and paste the URL.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In Synology Chat: Integration → Incoming Webhooks → Create, then copy the webhook URL. On your own n...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_teams": {
-    "where": "a short hint under a setting. English: Channel … → Workflows, then copy the URL.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In Teams: the channel's … menu → Workflows → “Post to a channel when a webhook request is received”,...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_telegram": {
-    "where": "a short hint under a setting. English: Get a token from @BotFather, then send it a message.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Create a bot with @BotFather and paste its token. Chat ID: @userinfobot tells you yours; for a group...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_webex": {
-    "where": "a short hint under a setting. English: Token. Target is a room ID or an email.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Create a bot at developer.webex.com and copy its access token. Add the bot to a space and enter the...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_webhook": {
-    "where": "a short hint under a setting. English: Paste the URL the service gives you.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Paste the address that service gives you and notifications go there. Handy for n8n, Home Assistant o...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_wecom": {
-    "where": "a short hint under a setting. English: Add a group bot and copy the URL.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In the WeCom group: add a group bot, then copy its webhook URL.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_wxpusher": {
-    "where": "a short hint under a setting. English: An SPT, or a token plus a UID.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Simplest: a simple push token (SPT_…) from the WxPusher website, with no target. Or your app's appTo...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_zulip": {
-    "where": "a short hint under a setting. English: email:key. Target is channel > topic.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Personal settings → Bots → Add a new bot (Incoming webhook or Generic) and enter its email and API k...",
     "who": "the owner",
     "placeholders": []
   },
@@ -4376,7 +4376,7 @@
     "placeholders": []
   },
   "ippair_step": {
-    "where": "a label or sentence in the console. English: In the app, tap “Connect by IP address” and enter:",
+    "where": "a label or sentence in the console. English: In the phone app, tap “Connect by IP address” and enter:",
     "who": "the owner",
     "placeholders": []
   },
@@ -4761,7 +4761,7 @@
     "placeholders": []
   },
   "m_sync_starred": {
-    "where": "Checkbox label when syncing phone contacts. English: Starred contacts join the whitelist",
+    "where": "Checkbox label when syncing phone contacts. English: Starred contacts join the Whitelist",
     "who": "the owner",
     "placeholders": []
   },
@@ -4836,7 +4836,7 @@
     "placeholders": []
   },
   "mcp_on_h": {
-    "where": "a label or sentence in the console. English: Set the token. Address ends in /mcp.",
+    "where": "a label or sentence in the console. English: Set the token below. The address is the console address plus /mcp.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4861,7 +4861,7 @@
     "placeholders": []
   },
   "mcp_tok_h": {
-    "where": "a label or sentence in the console. English: Enter it as a Bearer token.",
+    "where": "a label or sentence in the console. English: Enter this token in the AI tool (as a Bearer token).",
     "who": "the owner",
     "placeholders": []
   },
@@ -4891,7 +4891,7 @@
     "placeholders": []
   },
   "n_ctl_h_slack": {
-    "where": "a label or sentence in the console. English: Send /help for the commands.",
+    "where": "a label or sentence in the console. English: Send \"@your bot /help\" for the commands.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4901,22 +4901,22 @@
     "placeholders": []
   },
   "n_ctl_users_h": {
-    "where": "a label or sentence in the console. English: A group with nobody listed cannot take commands.",
+    "where": "the line under who may give commands from a chat (one line, always shown). English: In a group, list who may give commands. A private chat can stay empty.",
     "who": "the owner",
     "placeholders": []
   },
   "n_ctl_users_h_discord": {
-    "where": "a label or sentence in the console. English: A channel needs IDs. A DM can be empty.",
+    "where": "inside the 'How to set it up' fold under who may give commands, for this chat service: how to find your own ID. English: Your ID: turn on Developer Mode, then right-click your name → Copy User ID.",
     "who": "the owner",
     "placeholders": []
   },
   "n_ctl_users_h_matrix": {
-    "where": "a label or sentence in the console. English: A group room needs IDs. A 1:1 room can be empty.",
+    "where": "inside the 'How to set it up' fold under who may give commands, for this chat service: how to find your own ID. English: A Matrix ID looks like @name:matrix.org.",
     "who": "the owner",
     "placeholders": []
   },
   "n_ctl_users_h_slack": {
-    "where": "a label or sentence in the console. English: A channel needs IDs. A DM can be empty.",
+    "where": "inside the 'How to set it up' fold under who may give commands, for this chat service: how to find your own ID. English: Your member ID: open your profile → ⋮ → Copy member ID.",
     "who": "the owner",
     "placeholders": []
   },
@@ -5251,7 +5251,7 @@
   },
   "nf_nextcloud_target": {
     "same_ok": true,
-    "where": "a notification-service name or field. English: Conversation ID",
+    "where": "a notification-service name or field. English: Conversation token",
     "who": "the owner",
     "placeholders": []
   },
@@ -5645,7 +5645,7 @@
     "placeholders": []
   },
   "p_replace_title": {
-    "where": "a label or sentence in the console. English: Replace your prompt?",
+    "where": "a label or sentence in the console. English: Replace what you wrote with the built-in prompt?",
     "who": "the owner",
     "placeholders": []
   },
@@ -5742,7 +5742,7 @@
     "placeholders": []
   },
   "ph_none": {
-    "where": "a label or sentence in the console. English: Plug in USB, turn on debugging, and open the app.",
+    "where": "a label or sentence in the console. English: Plug the phone in with a USB data cable, turn on USB debugging and open the app.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6110,7 +6110,7 @@
     "placeholders": []
   },
   "rc_desc": {
-    "where": "a label or sentence in the console. English: First turn on “Take commands from this chat”.",
+    "where": "a label or sentence in the console. English: First switch on “Take commands from this chat” in a channel above.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6277,7 +6277,7 @@
     "placeholders": []
   },
   "setup_3_d": {
-    "where": "a label or sentence in the console. English: Pick a channel for summaries.",
+    "where": "a label or sentence in the console. English: Choose a notification channel for summaries.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6978,7 +6978,7 @@
     "placeholders": []
   },
   "usb_noadb_d": {
-    "where": "a label or sentence in the console. English: Pair over Wi-Fi, or install the USB tool.",
+    "where": "a label or sentence in the console. English: Pair phones over Wi-Fi instead, or see the setup guide to add the USB tool.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7790,7 +7790,7 @@
     "placeholders": []
   },
   "vs_ph": {
-    "where": "the placeholder of the search field in the console's voice search box. English: Voice name, language or place",
+    "where": "the placeholder of the console's voice search box (also its label for screen readers). English: Search other voices by name, language or place",
     "who": "the owner",
     "placeholders": []
   },
@@ -7810,7 +7810,7 @@
     "placeholders": []
   },
   "pv_make_nokey": {
-    "where": "shown in the console instead of making a preview while no Gemini key is saved; names the “Save changes” button. English: Save a Gemini key first.",
+    "where": "shown in the console instead of making a preview while no Gemini key is saved; names the “Save changes” button. English: Add your Gemini key and press “Save changes” first.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7825,7 +7825,7 @@
     "placeholders": []
   },
   "f_reject_text_h": {
-    "where": "help under the announcement text field (f_reject_text) in the console. English: Empty uses the built-in line. A change is recorded again.",
+    "where": "help under the announcement text field (f_reject_text) in the console. English: Empty uses the built-in line. A change is recorded again with your Gemini key.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8169,6 +8169,21 @@
   },
   "wl_call_terms_full": {
     "where": "link after the one line of the \"Turn on transfer?\" dialog; opens the full terms in the docs. English: Full terms",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "cal_hint_ics": {
+    "where": "the small line under the .ics choice in the console's calendar picker. English: Any other calendar app: import the file",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "n_ctl_users_h_telegram": {
+    "where": "inside the 'How to set it up' fold under who may give commands, for this chat service: how to find your own ID. English: Your user ID: ask @userinfobot.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ct_imp_formats": {
+    "where": "the line in the console's Import contacts drop area: which files work and the size limit. English: vCard, CSV, Excel, Word, text, PDF or pictures, up to 10 MB.",
     "who": "the owner",
     "placeholders": []
   }

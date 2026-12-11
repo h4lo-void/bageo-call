@@ -4185,7 +4185,7 @@ async function retrySms(id) {
 
 // Calendar
 const CAL_APPS = ["google", "outlook", "office365", "apple", "yahoo", "ics"];
-const CAL_HINT = { outlook: "cal_hint_outlook", office365: "cal_hint_office365", apple: "cal_hint_apple" };
+const CAL_HINT = { outlook: "cal_hint_outlook", office365: "cal_hint_office365", apple: "cal_hint_apple", ics: "cal_hint_ics" };
 function calApp() {
   const v = String((S ? S.calendar_app : store.get("pca.calapp")) || "");
   return CAL_APPS.includes(v) ? v : "";
@@ -6307,16 +6307,13 @@ async function saveChannelsNow() {
   const ok = await savePatch({ notify_channels: chans.map(chanPayload) }, true);
   if (ok) { chansFromSettings(); renderChannels(); }
 }
-// Setup steps fold away under "How to set it up"; a line the owner must see stays in view.
-const HINT_FOLD = new Set(["telegram", "discord", "slack", "line", "ntfy", "gotify", "bark", "pushover", "wecom", "dingtalk", "teams", "googlechat", "rocketchat"]);
+// Setup steps fold away under "How to set it up", one per card.
 const FOLD_ICON = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>';
-function chanHint(kind, hint) {
-  const text = h("p", { class: "help", text: hint });
-  if (!HINT_FOLD.has(kind)) return text;
+function chanHint(hint) {
   const sum = h("summary", {});
   sum.innerHTML = FOLD_ICON;
   sum.append(h("span", { text: t("fold_how") }));
-  return h("details", { class: "fold" }, sum, text);
+  return h("details", { class: "fold" }, sum, h("p", { class: "help", text: hint }));
 }
 function chanCard(c) {
   const info = kindInfo(c.kind);
@@ -6337,7 +6334,13 @@ function chanCard(c) {
   let ctl = null;
   if (CMD_KINDS.has(c.kind)) {
     const users = h("input", { type: "text", value: (c.control_users || []).join(", "), placeholder: t("n_ctl_users_ph"), oninput: () => { c.control_users = users.value.split(/[\s,;]+/).filter(Boolean); markDirty(); } });
-    const who = h("div", { class: "field", hidden: !c.control }, h("label", {}, t("n_ctl_users")), users, h("div", { class: "help", text: t("n_ctl_users_h") }));
+    // How to find one's own ID (n_ctl_users_h_telegram…) folds away.
+    const howSum = h("summary", {});
+    howSum.innerHTML = FOLD_ICON;
+    howSum.append(h("span", { text: t("fold_how") }));
+    const own = tCode("n_ctl_users_h_", c.kind);
+    const who = h("div", { class: "field", hidden: !c.control }, h("label", {}, t("n_ctl_users")), users, h("div", { class: "help", text: t("n_ctl_users_h") }),
+      own !== c.kind ? h("details", { class: "fold" }, howSum, h("p", { class: "help", text: own })) : null);
     const csw = h("input", { type: "checkbox", checked: !!c.control, onchange: () => { c.control = csw.checked; who.hidden = !c.control; markDirty(); } });
     ctl = h("div", {}, h("label", { class: "sw" }, h("span", {}, h("b", { text: t("n_ctl") })), csw), who);
   }
@@ -6361,7 +6364,7 @@ function chanCard(c) {
       h("label", { class: "sw" }, sw),
       h("button", { type: "button", class: "btn xs ghost", text: t("ct_delete"), onclick: () => { chans = chans.filter((x) => x !== c); renderChannels(); if (c.id) saveChannelsNow(); } })),
     fields, ctl,
-    hint !== c.kind ? chanHint(c.kind, hint) : null,
+    hint !== c.kind ? chanHint(hint) : null,
     h("div", { class: "chan-foot" }, saveBtn, testBtn, res)].filter(Boolean));
   return card;
 }

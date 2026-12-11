@@ -3675,7 +3675,7 @@ fn phone_pairing_code_with(
 }
 
 /// `GET /api/phone-pairing/code`: whether the code shown is still in use, and
-/// whether an app too old to pair voided it (the console then asks the owner
+/// whether an app too old to pair sent it and so voided it (the console then asks the owner
 /// to update the app, until a new code is made): `{ok, active, old_app}`. The code is not returned.
 async fn phone_pairing_status(State(state): State<CallsState>, headers: HeaderMap, Query(query): Query<TokenQuery>) -> Response {
     phone_pairing_status_with(&state.settings, &headers, &query, crate::phone_wifi::codes())
@@ -7699,9 +7699,13 @@ pub(crate) mod tests {
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(status(&right).into_body(), 4096).await.unwrap()).unwrap();
         assert_eq!((body["active"].as_bool(), body["old_app"].as_bool()), (Some(true), Some(false)));
         assert!(body.get("code").is_none(), "the code is not given again");
-        codes.note_old_app(std::time::Instant::now());
+        let wrong = if code == "000000" { "000001" } else { "000000" };
+        assert!(!codes.note_old_app(&crate::phone_wifi::OldTry::Code(wrong), std::time::Instant::now()));
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(status(&right).into_body(), 4096).await.unwrap()).unwrap();
-        assert_eq!(body["old_app"], true, "an old app tried: the console says to update it");
+        assert_eq!((body["active"].as_bool(), body["old_app"].as_bool()), (Some(true), Some(false)), "another code: nothing changes");
+        assert!(codes.note_old_app(&crate::phone_wifi::OldTry::Code(&code), std::time::Instant::now()));
+        let body: Value = serde_json::from_slice(&axum::body::to_bytes(status(&right).into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["old_app"], true, "an old app sent the code: the console says to update it");
         assert_eq!(body["active"], false, "and the code it showed stops working");
         assert!(codes.claim(&code, std::time::Instant::now()).is_err(), "voided");
         let body: Value = serde_json::from_slice(&axum::body::to_bytes(status(&right).into_body(), 4096).await.unwrap()).unwrap();

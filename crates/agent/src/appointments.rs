@@ -2147,7 +2147,7 @@ fn phone_sms_code(lang: Lang, code: &str) -> Option<&'static str> {
             "找不到指定的 SIM 卡",
         ],
         Lang::En | Lang::Ext(_) => [
-            "the app can't send texts",
+            "the app has no SMS permission",
             "the number or the text was not accepted",
             "no mobile signal",
             "mobile network is off",
@@ -2156,11 +2156,11 @@ fn phone_sms_code(lang: Lang, code: &str) -> Option<&'static str> {
             "the chosen SIM card is not in the phone",
         ],
         Lang::Ja => [
-            "SMS の権限がない",
+            "SMS の権限がありません",
             "番号か本文が受け付けられませんでした",
             "圏外です",
-            "モバイル通信がオフ",
-            "通信事業者が受け取らない",
+            "モバイル通信がオフです",
+            "通信事業者が受け付けませんでした",
             "スマホのアプリでエラーが起きました",
             "指定された SIM カードが見つかりません",
         ],
@@ -2174,7 +2174,7 @@ fn phone_sms_code(lang: Lang, code: &str) -> Option<&'static str> {
             "지정한 유심을 찾을 수 없음",
         ],
         Lang::Es => [
-            "la app no puede enviar SMS",
+            "la app no tiene permiso de SMS",
             "no se aceptó el número o el texto",
             "sin cobertura",
             "la red móvil está apagada",
@@ -2183,7 +2183,7 @@ fn phone_sms_code(lang: Lang, code: &str) -> Option<&'static str> {
             "no se encontró la tarjeta SIM elegida",
         ],
         Lang::Fr => [
-            "l'appli ne peut pas envoyer de SMS",
+            "l'appli n'a pas l'autorisation SMS",
             "le numéro ou le texte n'a pas été accepté",
             "pas de réseau mobile",
             "le réseau mobile est coupé",
@@ -2201,7 +2201,7 @@ fn phone_sms_code(lang: Lang, code: &str) -> Option<&'static str> {
             "die gewählte SIM-Karte wurde nicht gefunden",
         ],
         Lang::Pt => [
-            "o app não pode enviar SMS",
+            "o app não tem permissão de SMS",
             "o número ou o texto não foi aceito",
             "sem sinal de celular",
             "a rede móvel está desligada",

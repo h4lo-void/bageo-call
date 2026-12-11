@@ -387,7 +387,7 @@ struct CodesInner {
     sources: HashMap<IpAddr, SourceTries>,
     sessions: HashMap<String, Session>,
     /// The last code was voided because an app too old for this pairing
-    /// tried it ([`PairCodes::note_old_app`]); until a new code is made.
+    /// sent it ([`PairCodes::note_old_app`]); until a new code is made.
     old_app: bool,
 }
 
@@ -410,11 +410,40 @@ pub struct Paired {
 /// code or [`CLAIM_WRONG_PER_MINUTE`] in a minute, every source that guessed
 /// wrong is held back and any other gets a single try: guessing from many
 /// sources stays bounded, and no wrong guess can void the code or hold back the
-/// phone being paired. Only a new code, its expiry, its use or a try from an
-/// app too old for this pairing ([`Self::note_old_app`]) ends it. Never logged.
+/// phone being paired. Only a new code, its expiry, its use or an app too old
+/// for this pairing sending this very code ([`Self::note_old_app`]) ends it. Never logged.
 #[derive(Default)]
 pub struct PairCodes {
     inner: Mutex<CodesInner>,
+}
+
+/// What an app too old for this pairing sent for the code on the old way
+/// (`POST /api/phone-pairing/claim`, [`PairCodes::note_old_app`]).
+pub enum OldTry<'a> {
+    /// The code itself (`{"code"}`, the first apps, over plain HTTP).
+    Code(&'a str),
+    /// `{"cnonce", "code_mac"}` (the apps before SPAKE2): HMAC-SHA256 keyed
+    /// by the code over `bageo-claim-req-v1:<cnonce>:<certificate SHA-256>`,
+    /// checked against Bageo's own certificate.
+    Mac { cnonce: &'a str, mac: &'a str, cert_pin_sha256: &'a str },
+}
+
+impl OldTry<'_> {
+    /// Whether this is `code`, compared in time that does not depend on
+    /// where it differs.
+    fn is(&self, code: &str) -> bool {
+        match self {
+            Self::Code(sent) => same(sent.trim(), code),
+            Self::Mac { cnonce, mac, cert_pin_sha256 } => {
+                use hmac::Mac as _;
+                let Ok(mut m) = hmac::Hmac::<sha2::Sha256>::new_from_slice(code.as_bytes()) else {
+                    return false;
+                };
+                m.update(format!("bageo-claim-req-v1:{}:{}", cnonce.trim(), cert_pin_sha256.trim().to_ascii_lowercase()).as_bytes());
+                same(&mac.trim().to_ascii_lowercase(), &crate::pair_v2::hex(&m.finalize().into_bytes()))
+            }
+        }
+    }
 }
 
 /// Whose tries a pairing code try counts as: the address, an IPv6 one by its
@@ -473,16 +502,22 @@ impl PairCodes {
         code
     }
 
-    /// An app too old for this pairing tried: the code in use stops working
-    /// at once (an old app may have sent it where others on the network can
-    /// see it), and the console says to update the app until a new code is
-    /// made ([`Self::status`]).
-    pub fn note_old_app(&self, now: Instant) {
+    /// An app too old for this pairing sent `tried` the old way. Only when it
+    /// is the code in use does that code stop working at once (the old app
+    /// may have sent it where others on the network can see it), and the
+    /// console then says to update the app until a new code is made
+    /// ([`Self::status`]). Anything else changes nothing: not the code, not
+    /// the console, not the wrong tries (the old way never gives a key, so
+    /// it cannot be used to guess). Whether it voided the code.
+    pub fn note_old_app(&self, tried: &OldTry<'_>, now: Instant) -> bool {
         let mut inner = self.lock();
         inner.expire_code(now);
-        if inner.pending.take().is_some() {
+        let same_code = inner.pending.as_ref().is_some_and(|p| tried.is(&p.code));
+        if same_code {
+            inner.pending = None;
             inner.old_app = true;
         }
+        same_code
     }
 
     /// `(in use, an old app voided the last code)` for the console.
@@ -1132,25 +1167,74 @@ mod tests {
         assert_eq!(codes.claim_from(&code, from, t0), Ok(()));
     }
 
+    /// The code an app before SPAKE2 sent: an HMAC keyed by it.
+    fn old_mac(code: &str, cnonce: &str, pin: &str) -> String {
+        use hmac::Mac as _;
+        let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(code.as_bytes()).unwrap();
+        m.update(format!("bageo-claim-req-v1:{cnonce}:{pin}").as_bytes());
+        crate::pair_v2::hex(&m.finalize().into_bytes())
+    }
+
     #[test]
     fn the_console_hears_of_an_old_app() {
         let codes = PairCodes::new();
         let t0 = Instant::now();
-        codes.note_old_app(t0);
+        assert!(!codes.note_old_app(&OldTry::Code("123456"), t0));
         assert_eq!(codes.status(t0), (false, false), "no code in use");
-        codes.issue(t0);
+        let code = codes.issue(t0);
         assert_eq!(codes.status(t0), (true, false));
-        codes.note_old_app(t0);
+        assert!(codes.note_old_app(&OldTry::Code(&format!(" {code} ")), t0));
         assert_eq!(codes.status(t0), (false, true), "voided, and the console still says why");
         assert_eq!(codes.status(t0 + CODE_TTL), (false, true), "until a new code is made");
         let code = codes.issue(t0);
         assert_eq!(codes.status(t0), (true, false), "a new code starts clean");
         assert_eq!(codes.claim(&code, t0), Ok(()));
         assert_eq!(codes.status(t0), (false, false), "used");
-        codes.issue(t0);
+        let code = codes.issue(t0);
         assert_eq!(codes.status(t0 + CODE_TTL), (false, false), "expired");
-        codes.note_old_app(t0 + CODE_TTL);
+        assert!(!codes.note_old_app(&OldTry::Code(&code), t0 + CODE_TTL));
         assert_eq!(codes.status(t0 + CODE_TTL), (false, false), "an expired code is not voided again");
+    }
+
+    /// An old app that sent another code, or nothing it can be checked
+    /// against, changes nothing: the code still pairs, no wrong try counted.
+    #[test]
+    fn an_old_app_with_another_code_voids_nothing() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let other = if code == "000000" { "000001" } else { "000000" };
+        let cnonce = "ab".repeat(16);
+        for tried in [
+            OldTry::Code(other),
+            OldTry::Code(""),
+            OldTry::Code(&code[..5]),
+            OldTry::Mac { cnonce: &cnonce, mac: &old_mac(other, &cnonce, PIN), cert_pin_sha256: PIN },
+            OldTry::Mac { cnonce: &cnonce, mac: &old_mac(&code, &cnonce, &"0f".repeat(32)), cert_pin_sha256: PIN },
+            OldTry::Mac { cnonce: &cnonce, mac: "zz", cert_pin_sha256: PIN },
+        ] {
+            assert!(!codes.note_old_app(&tried, t0));
+        }
+        assert_eq!(codes.status(t0), (true, false), "still in use, and the console says nothing");
+        {
+            let inner = codes.lock();
+            assert!(inner.sources.is_empty() && inner.window_wrong == 0, "no wrong try counted");
+            assert_eq!(inner.pending.as_ref().map(|p| p.wrong), Some(0));
+        }
+        assert_eq!(codes.claim(&code, t0), Ok(()), "the code still pairs");
+    }
+
+    /// An app before SPAKE2 sent this very code as its MAC: voided.
+    #[test]
+    fn an_old_app_mac_of_the_code_voids_it() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let cnonce = "cd".repeat(16);
+        let mac = old_mac(&code, &cnonce, PIN).to_ascii_uppercase();
+        assert!(codes.note_old_app(&OldTry::Mac { cnonce: &cnonce, mac: &mac, cert_pin_sha256: PIN }, t0));
+        assert_eq!(codes.status(t0), (false, true));
+        assert_eq!(codes.claim(&code, t0), Err(ClaimError::NoCode));
     }
 
     /// An old app sent the code its own way: that code cannot pair any more,
@@ -1163,7 +1247,7 @@ mod tests {
         let phone: IpAddr = "192.168.1.30".parse().unwrap();
         let (early, started) = begin(&codes, &code, PIN, phone, t0);
         let (id, pb) = started.unwrap();
-        codes.note_old_app(t0);
+        assert!(codes.note_old_app(&OldTry::Code(&code), t0));
         let ca = early.finish(&pb).unwrap().phone_confirm();
         assert_eq!(codes.finish(&id, &ca, PIN, phone, t0).err(), Some(ClaimError::NoCode), "started before");
         assert_eq!(codes.claim_from(&code, phone, t0), Err(ClaimError::NoCode), "the same code, the new way");
