@@ -206,9 +206,7 @@ pub(crate) async fn run_gemini_session_to_end(
                         if let Some(ctl) = urgent_ctl.clone().filter(|c| !c.dial_blocked()) {
                             let on_fail = urgent_call::not_answered_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name);
                             let on_callback = urgent_call::callback_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name);
-                            let use_local_prompt = crate::config::is_embedded()
-                                && rt.standalone_whitelist_action == "urgent_prompt"
-                                && rt.whitelist_mode != "direct";
+                            let use_local_prompt = ctl.takeover_here();
                             let can_allow = ctl
                                 .limit_key()
                                 .is_none_or(|k| urgent_call::stranger_dials().take(k, std::time::Instant::now()));

@@ -805,6 +805,27 @@ pub fn sanitize_standalone_whitelist_action(s: &str) -> String {
     }
 }
 
+/// The phone's `ai_only` of older versions ("the AI answers everyone") becomes,
+/// once, nobody counted as important: the three `transfer_*` switches off and
+/// the action `ring_phone`. Only on the phone's built-in Bageo (`embedded`): a
+/// computer reading such a file keeps its own switches. True when it changed
+/// something.
+fn migrate_ai_only(ov: &mut Overrides, embedded: bool) -> bool {
+    let old = ov
+        .standalone_whitelist_action
+        .as_deref()
+        .is_some_and(|v| sanitize_standalone_whitelist_action(v) == "ai_only");
+    if !embedded || !old {
+        return false;
+    }
+    ov.transfer_whitelist = Some(false);
+    ov.transfer_contacts = Some(false);
+    ov.transfer_others = Some(false);
+    ov.standalone_whitelist_action = Some("ring_phone".to_string());
+    info!("settings: important callers 'ai_only' -> nobody counted, action ring_phone (once)");
+    true
+}
+
 /// `off` / `direct` / `emergency`; anything else is `off`.
 pub fn sanitize_whitelist_mode(s: &str) -> String {
     match s.trim().to_ascii_lowercase().as_str() {
@@ -3024,6 +3045,7 @@ impl SettingsStore {
         if crate::config::is_embedded() {
             overrides.gemini_live_enabled = Some(true);
         }
+        let ai_only_moved = migrate_ai_only(&mut overrides, crate::config::is_embedded());
         let mut rt = RuntimeSettings::from_base(base);
         let live_moved = migrate_live_models(&mut overrides, &rt.gemini_live_model, &rt.gemini_stall_model);
         let summary_provider = overrides
@@ -3105,7 +3127,7 @@ impl SettingsStore {
                 "settings: a saved key could not be read (missing .settings.key or BAGEO_MASTER_KEY?); path={} is left as it is until it can",
                 path.display()
             );
-        } else if old_key_moved || filled || prompt_split || had_plain_secrets || live_moved {
+        } else if old_key_moved || filled || prompt_split || had_plain_secrets || live_moved || ai_only_moved {
             if let Err(e) = write_overrides(path, &overrides) {
                 warn!("settings from an older version not saved yet: {e:#}");
             }
@@ -3261,6 +3283,7 @@ impl SettingsStore {
         if crate::config::is_embedded() {
             ov.gemini_live_enabled = Some(true);
         }
+        migrate_ai_only(&mut ov, crate::config::is_embedded());
         withhold_moved_secrets(&self.base, &st.current, &mut ov, |k| gives_secret(patch, k));
         let mut rt = RuntimeSettings::from_base(&self.base);
         mark_live_models_set(&mut ov, patch, &rt.gemini_live_model, &rt.gemini_stall_model);
@@ -4709,6 +4732,41 @@ mod tests {
         assert_eq!(transfer_who(&again, Some("whitelist"), false), None);
         assert_eq!(transfer_who(&again, None, false), Some(TransferWho::Stranger));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The phone's old `ai_only` is nobody counted as important, once: three
+    /// switches off, action `ring_phone`; any other action, and a computer, keep theirs.
+    #[test]
+    fn the_phones_old_ai_only_moves_once_to_nobody_counted() {
+        for old in ["ai_only", "off", " AI_ONLY "] {
+            let mut ov: Overrides =
+                serde_json::from_value(json!({ "standalone_whitelist_action": old, "transfer_whitelist": true, "transfer_others": true }))
+                    .unwrap();
+            assert!(migrate_ai_only(&mut ov, true), "{old}");
+            assert_eq!(ov.standalone_whitelist_action.as_deref(), Some("ring_phone"));
+            assert_eq!((ov.transfer_whitelist, ov.transfer_contacts, ov.transfer_others), (Some(false), Some(false), Some(false)));
+            let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+            rt.apply(&ov);
+            for kind in [Some("whitelist"), Some(""), None] {
+                assert_eq!(crate::urgent_call::transfer_who_in(&rt, kind, false, true), None, "{old} {kind:?}");
+            }
+            // Done: a second read changes nothing.
+            assert!(!migrate_ai_only(&mut ov, true), "{old}");
+            // A computer keeps the file as it is.
+            let mut desk: Overrides = serde_json::from_value(json!({ "standalone_whitelist_action": old, "transfer_whitelist": true })).unwrap();
+            assert!(!migrate_ai_only(&mut desk, false), "{old}");
+            assert_eq!(desk.transfer_whitelist, Some(true));
+        }
+        for kept in ["ring_phone", "urgent_prompt", "forward_number"] {
+            let mut ov: Overrides =
+                serde_json::from_value(json!({ "standalone_whitelist_action": kept, "transfer_whitelist": true })).unwrap();
+            assert!(!migrate_ai_only(&mut ov, true), "{kept}");
+            assert_eq!(ov.standalone_whitelist_action.as_deref(), Some(kept));
+            assert_eq!(ov.transfer_whitelist, Some(true));
+        }
+        let mut none = Overrides::default();
+        assert!(!migrate_ai_only(&mut none, true));
+        assert_eq!(none.transfer_whitelist, None);
     }
 
     #[test]

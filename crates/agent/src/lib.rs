@@ -496,6 +496,47 @@ impl RingPrewarmRegistry {
     fn pending(&self) -> usize {
         self.entries().len()
     }
+
+    /// While the phone rings: how this phone's session `id` is doing. One that
+    /// already ended is dropped (as at pickup), and when it failed its kind is
+    /// kept for the call ([`note_ended_ring_prewarm`]).
+    fn watch(&self, serial: &str, id: u64) -> PrewarmWatch {
+        let mut entries = self.entries();
+        match entries.get(serial) {
+            Some(e) if e.id == id && !e.cancel.load(Ordering::Relaxed) => {
+                if !e.core.session.is_finished() {
+                    return PrewarmWatch::Running;
+                }
+            }
+            _ => return PrewarmWatch::Over,
+        }
+        let Some(mut e) = entries.remove(serial) else {
+            return PrewarmWatch::Over;
+        };
+        drop(entries);
+        e.cancel.store(true, Ordering::Relaxed);
+        match futures_util::FutureExt::now_or_never(&mut e.core.session) {
+            Some(Ok(ended)) => {
+                note_ended_ring_prewarm(serial, &e.cfg.model, &ended);
+                if ended.is_err() {
+                    info!("Ring prewarm failed while ringing serial={serial} id={id}");
+                    PrewarmWatch::Failed
+                } else {
+                    PrewarmWatch::Over
+                }
+            }
+            _ => PrewarmWatch::Over,
+        }
+    }
+}
+
+/// [`RingPrewarmRegistry::watch`]: the session still runs, failed, or is no
+/// longer this ring's (picked up, cancelled, replaced, or ended without an error).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrewarmWatch {
+    Running,
+    Failed,
+    Over,
 }
 
 /// Pickup: the ringing call's prewarmed session (persona mode only — the prewarm
@@ -3375,42 +3416,24 @@ async fn handle_control_idle_ws(
                             let sim = call_sim_country(&serial);
                             // Who may be forwarded: the switches under the transfer menu. Our
                             // own calls going out are never declined.
-                            let target = match urgent_call::transfer_target(&rt, &caller, sim.as_deref()) {
+                            let target = match urgent_call::transfer_target_in(&rt, &caller, sim.as_deref(), embedded) {
                                 Some(t) if !errands::is_active_outbound_call(state.control.as_ref(), &serial, &caller).await => Some(t),
                                 _ => None,
                             };
                             if let Some(t) = target {
-                                let want_ring_phone = embedded
-                                    && (rt.standalone_whitelist_action == "ring_phone"
-                                        || (rt.whitelist_mode == "direct"
-                                            && rt.standalone_whitelist_action != "forward_number"
-                                            && rt.standalone_whitelist_action != "ai_only"));
-                                let want_forward = if embedded {
-                                    rt.standalone_whitelist_action == "forward_number"
-                                        || (rt.whitelist_mode == "direct"
-                                            && rt.standalone_whitelist_action != "ai_only")
-                                } else {
-                                    rt.whitelist_mode == "direct"
-                                };
-                                if want_ring_phone {
-                                    let _ = send_json(
-                                        &sink,
-                                        json!({
-                                            "type": "answer_plan",
-                                            "owner_pickup": true,
-                                            "caller_id": caller,
-                                            "caller_name": t.name,
-                                            "reason": "whitelist",
-                                        }),
-                                    )
-                                    .await;
+                                // The phone's built-in Bageo goes by `standalone_whitelist_action`
+                                // only; its forward_number is the urgent call to that number
+                                // (the AI answers), never a decline.
+                                let how = urgent_call::handling(&rt, t.who, embedded);
+                                if how == Some(urgent_call::Handling::RingOwner) {
+                                    let _ = send_json(&sink, owner_rings_plan(&caller, &t.name, "whitelist")).await;
                                     info!(
                                         "incoming serial={serial} caller={} ({:?}) standalone whitelist → owner_pickup=true",
                                         urgent_call::masked(&caller),
                                         t.who
                                     );
                                     continue;
-                                } else if want_forward {
+                                } else if how == Some(urgent_call::Handling::Decline) {
                                     let decline = state.control.supports_reject(&serial).await;
                                     if whitelist_direct_ready(&rt.whitelist_forward_number, decline) {
                                         record_whitelist_direct_transfer(
@@ -3471,9 +3494,28 @@ async fn handle_control_idle_ws(
                             );
                             continue;
                         }
+                        // The phone's built-in Bageo with no AI to answer (no key, AI off):
+                        // the phone rings for the owner instead of picking up and hanging up.
+                        if embedded
+                            && !ai_can_answer(&rt)
+                            && cid_route_on_hello(&serial, &caller, rt.answer_unknown_callers, false) == CidRoute::Greet
+                        {
+                            let name = contacts::lookup(&caller, call_sim_country(&serial).as_deref())
+                                .map(|c| c.name)
+                                .unwrap_or_default();
+                            let _ = send_json(&sink, owner_rings_plan(&caller, &name, AI_UNAVAILABLE)).await;
+                            warn!(
+                                "incoming serial={serial} caller={} AI cannot answer (on={} key_set={}) → owner_pickup=true",
+                                urgent_call::masked(&caller),
+                                rt.gemini_live_enabled,
+                                !rt.gemini_api_key.trim().is_empty()
+                            );
+                            continue;
+                        }
                         let ring_ms = rt.answer_ring_ms;
-                        let prewarm =
+                        let prewarm_id =
                             start_ring_prewarm(&state, &serial, &caller, sample_rate, &rt, ring_ms);
+                        let prewarm = prewarm_id.is_some();
                         let _ = send_json(
                             &sink,
                             json!({"type": "answer_plan", "delay_ms": ring_ms, "prewarm": prewarm}),
@@ -3483,6 +3525,9 @@ async fn handle_control_idle_ws(
                             "incoming serial={serial} caller={} answer_ring_ms={ring_ms} prewarm={prewarm}",
                             urgent_call::masked(&caller)
                         );
+                        if let (true, Some(id)) = (embedded, prewarm_id) {
+                            watch_ring_prewarm(&state, &sink, &serial, &caller, id, ring_ms);
+                        }
                     }
                     "incoming_cancel" => {
                         appointments::clear_phone_incoming(&serial);
@@ -5602,15 +5647,23 @@ fn call_sim_country(serial: &str) -> Option<String> {
         .cloned()
 }
 
+/// Whitelist contacts are exempt from a Blacklist prefix while forwarding is on
+/// (the phone's built-in Bageo: [`urgent_call::transfer_on`], never `whitelist_mode`).
+fn whitelist_exempts_on(rt: &RuntimeSettings, embedded: bool) -> bool {
+    if embedded {
+        urgent_call::transfer_on(rt, true)
+    } else {
+        matches!(rt.whitelist_mode.as_str(), "direct" | "emergency" | "urgent")
+    }
+}
+
 fn whitelist_exempts_reject(
     rt: &RuntimeSettings,
     caller: &str,
     sim: Option<&str>,
     contacts_store: Option<&contacts::ContactStore>,
 ) -> bool {
-    if caller.trim().is_empty()
-        || !matches!(rt.whitelist_mode.as_str(), "direct" | "emergency" | "urgent")
-    {
+    if caller.trim().is_empty() || !whitelist_exempts_on(rt, crate::config::is_embedded()) {
         return false;
     }
     match contacts_store {
@@ -6069,6 +6122,69 @@ fn reject_answer_plan(decline: bool) -> Value {
         plan["reject"] = json!(true);
     }
     plan
+}
+
+/// Why the phone's built-in Bageo rings for the owner when the AI cannot take
+/// the call (`answer_plan` `reason`).
+const AI_UNAVAILABLE: &str = "ai_unavailable";
+
+/// A ring prewarm that failed this long or less before the planned pickup no
+/// longer sends the owner the ring: the phone may be answering already, and a
+/// late owner pickup would leave the owner with an answered call.
+const PREWARM_WATCH_MARGIN: Duration = Duration::from_millis(700);
+
+/// There is an AI to answer with: Gemini on, with a key (as the pickup checks).
+fn ai_can_answer(rt: &RuntimeSettings) -> bool {
+    rt.gemini_live_enabled && !rt.gemini_api_key.trim().is_empty()
+}
+
+/// `answer_plan` that rings the owner on the phone: the AI does not answer.
+fn owner_rings_plan(caller: &str, name: &str, reason: &str) -> Value {
+    json!({
+        "type": "answer_plan",
+        "owner_pickup": true,
+        "caller_id": caller,
+        "caller_name": name,
+        "reason": reason,
+    })
+}
+
+/// The phone's built-in Bageo: while the phone rings, the AI's session started
+/// for it (`id`) fails (no network, limit reached, key refused): the phone
+/// rings for the owner instead of the AI picking up and hanging up. Only while
+/// the pickup is still [`PREWARM_WATCH_MARGIN`] away.
+fn watch_ring_prewarm(state: &AppState, sink: &WsSink, serial: &str, caller: &str, id: u64, ring_ms: u32) {
+    let Some(window) = Duration::from_millis(u64::from(ring_ms)).checked_sub(PREWARM_WATCH_MARGIN) else {
+        return;
+    };
+    let registry = state.ring_prewarm.clone();
+    let sink = sink.clone();
+    let serial = serial.to_string();
+    let caller = caller.to_string();
+    tokio::spawn(async move {
+        let until = tokio::time::Instant::now() + window;
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if tokio::time::Instant::now() >= until {
+                return;
+            }
+            match registry.watch(&serial, id) {
+                PrewarmWatch::Running => {}
+                PrewarmWatch::Over => return,
+                PrewarmWatch::Failed => {
+                    let name = contacts::lookup(&caller, call_sim_country(&serial).as_deref())
+                        .map(|c| c.name)
+                        .unwrap_or_default();
+                    let _ = send_json(&sink, owner_rings_plan(&caller, &name, AI_UNAVAILABLE)).await;
+                    warn!(
+                        "incoming serial={serial} caller={} AI session failed while ringing → owner_pickup=true",
+                        urgent_call::masked(&caller)
+                    );
+                    return;
+                }
+            }
+        }
+    });
 }
 
 /// `whitelist_mode` `direct` hands a whitelisted caller to the owner's own
@@ -6615,7 +6731,7 @@ fn start_ring_prewarm(
     sample_rate: u32,
     rt: &RuntimeSettings,
     ring_ms: u32,
-) -> bool {
+) -> Option<u64> {
     // The call's data, before anything of it is read: pickup, reconnect and the
     // summary keep this one.
     let snap = call_snap::for_this_call();
@@ -6636,7 +6752,7 @@ fn start_ring_prewarm(
             reject_listed_on_sim(rt, caller_id, sim.as_deref(), None),
         ) != CidRoute::Greet
     {
-        return false;
+        return None;
     }
     // The prompts are read from the call's data (`call_snap::sync_scope`), and
     // the session reads it to its end (`start_gemini_session_core`).
@@ -6721,7 +6837,7 @@ fn start_ring_prewarm(
         tokio::time::sleep(ttl).await;
         registry.cancel(&serial, Some(id), "not answered");
     });
-    true
+    Some(id)
 }
 
 /// Pickup of a call whose Gemini session started while it rang: this media call
@@ -7233,23 +7349,24 @@ fn start_gemini_session_core(
     let sim_init = call_sim_country(serial)
         .or_else(|| phone_region::last_sim(&canonical_device_serial(serial)));
     let force_stall = contacts::is_force_stall(&cfg.caller_id, sim_init.as_deref()).is_some();
-    // `whitelist_mode` emergency for a caller who may be forwarded
-    // (urgent_call::transfer_target): the urgent part of the prompt, the alert and
-    // the call to the owner. Calls answered for the owner only: not the AI's own
-    // call-backs and errands.
-    let local_urgent_mode = crate::config::is_embedded()
-        && rt.standalone_whitelist_action == "urgent_prompt"
-        && rt.whitelist_mode != "direct";
-    let urgent_enabled = if crate::config::is_embedded() {
-        rt.standalone_whitelist_action != "ai_only"
-            && rt.standalone_whitelist_action != "ring_phone"
-            && (local_urgent_mode || rt.whitelist_mode == "emergency")
-    } else {
-        rt.whitelist_mode == "emergency"
-    };
-    let urgent_target = (urgent_enabled && persona && !is_callback && errand.is_none())
-        .then(|| urgent_call::transfer_target(rt, &cfg.caller_id, sim_init.as_deref()))
-        .flatten();
+    // A caller who may be forwarded (urgent_call::transfer_target) and whose call
+    // the AI answers (urgent_call::handling: a computer's `whitelist_mode`
+    // emergency, the phone's `urgent_prompt` / `forward_number`, and on the phone
+    // a number not in the contacts with `ring_phone`): the urgent part of the
+    // prompt, the alert and the call to the owner. Calls answered for the owner
+    // only: not the AI's own call-backs and errands.
+    let embedded = crate::config::is_embedded();
+    let urgent_handled = (persona && !is_callback && errand.is_none())
+        .then(|| urgent_call::transfer_target_in(rt, &cfg.caller_id, sim_init.as_deref(), embedded))
+        .flatten()
+        .and_then(|t| {
+            let how = urgent_call::handling(rt, t.who, embedded)?;
+            matches!(how, urgent_call::Handling::AiThenTakeover | urgent_call::Handling::AiThenDial).then_some((t, how))
+        });
+    let local_urgent_mode = urgent_handled
+        .as_ref()
+        .is_some_and(|(_, how)| *how == urgent_call::Handling::AiThenTakeover);
+    let urgent_target = urgent_handled.map(|(t, _)| t);
     // A number not in the contacts: one call to the owner per STRANGER_DIAL_EVERY.
     let urgent_key = urgent_target
         .as_ref()
@@ -7265,6 +7382,15 @@ fn start_gemini_session_core(
                 urgent_call::stranger_dials(),
                 std::time::Instant::now(),
             )
+        } else if embedded {
+            // The phone dials the number only when it reads as one.
+            urgent_call::forward_number_for(rt, sim_init.as_deref()).is_some()
+                && urgent_call::will_dial_local(
+                    t,
+                    urgent_key.as_deref().unwrap_or_default(),
+                    urgent_call::stranger_dials(),
+                    std::time::Instant::now(),
+                )
         } else {
             urgent_call::will_dial(
                 rt,
@@ -7283,10 +7409,11 @@ fn start_gemini_session_core(
     }
     let urgent_prompt = urgent_target.as_ref().map(|t| (t.who, urgent_will_call));
     let urgent_ctl = urgent_will_call.then(|| {
-        Arc::new(match urgent_key.clone() {
+        let ctl = match urgent_key.clone() {
             Some(key) => urgent_call::CallCtl::limited(key),
             None => urgent_call::CallCtl::default(),
-        })
+        };
+        Arc::new(if local_urgent_mode { ctl.taken_over_here() } else { ctl })
     });
     let stall_cfg = (persona && !is_callback).then(|| {
         let serial_for_ctx = serial.to_string();
@@ -13661,6 +13788,41 @@ mod access_and_whitelist_tests {
         assert!(!whitelist_direct_ready("  ", true));
         assert!(!whitelist_direct_ready("+886900000000", false), "the phone cannot decline");
         assert!(whitelist_direct_ready("+886900000000", true));
+    }
+
+    /// The phone's built-in Bageo with no key or the AI off rings the owner
+    /// (owner_pickup) instead of picking up and hanging up.
+    #[test]
+    fn with_no_ai_to_answer_the_phone_rings_the_owner() {
+        let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+        rt.gemini_live_enabled = true;
+        rt.gemini_api_key = "test-key".into();
+        assert!(ai_can_answer(&rt));
+        rt.gemini_api_key = "  ".into();
+        assert!(!ai_can_answer(&rt), "no key");
+        rt.gemini_api_key = "test-key".into();
+        rt.gemini_live_enabled = false;
+        assert!(!ai_can_answer(&rt), "AI off");
+        let plan = owner_rings_plan("+15550001111", "Amy", AI_UNAVAILABLE);
+        assert_eq!(plan["type"], "answer_plan");
+        assert_eq!(plan["owner_pickup"], true);
+        assert_eq!(plan["caller_id"], "+15550001111");
+        assert_eq!(plan["caller_name"], "Amy");
+        assert_eq!(plan["reason"], "ai_unavailable");
+        assert!(plan.get("reject").is_none(), "never a decline");
+        assert_eq!(owner_rings_plan("", "", "whitelist")["reason"], "whitelist");
+        // A failure this close to the pickup no longer turns the call over.
+        assert!(Duration::from_millis(3000).checked_sub(PREWARM_WATCH_MARGIN).is_some());
+        assert!(Duration::from_millis(500).checked_sub(PREWARM_WATCH_MARGIN).is_none());
+    }
+
+    /// A ring prewarm that is not this ring's (none, another id) is over for
+    /// the watch; the phone's later calls are not touched.
+    #[test]
+    fn a_ring_prewarm_watch_stops_when_the_ring_is_not_its_own() {
+        let reg = RingPrewarmRegistry::default();
+        assert_eq!(reg.watch("pixel-watch-a", 1), PrewarmWatch::Over);
+        assert_eq!(reg.pending(), 0);
     }
 
     /// The caller hung up, the caller is still on hold, or the AI's session is

@@ -54,11 +54,77 @@ pub const ABORT_WAIT: Duration = Duration::from_secs(8);
 pub const LATE_MERGE_WAIT: Duration = Duration::from_secs(90);
 
 /// The owner's number to dial: whitelist_mode emergency and whitelist_forward_number
-/// filled. The old setting `whitelist_urgent_call` is still read from settings files
-/// and backups but no longer changes anything.
+/// filled (the phone's built-in Bageo: `standalone_whitelist_action` forward_number
+/// instead, [`number_to_call_in`]). The old setting `whitelist_urgent_call` is still
+/// read from settings files and backups but no longer changes anything.
 pub fn number_to_call(rt: &RuntimeSettings) -> Option<String> {
+    number_to_call_in(rt, crate::config::is_embedded())
+}
+
+/// [`number_to_call`] on the phone's built-in Bageo (`embedded`) or on a computer.
+pub fn number_to_call_in(rt: &RuntimeSettings, embedded: bool) -> Option<String> {
     let number = rt.whitelist_forward_number.trim();
-    (rt.whitelist_mode == "emergency" && !number.is_empty()).then(|| number.to_string())
+    let on = if embedded {
+        rt.standalone_whitelist_action == "forward_number"
+    } else {
+        rt.whitelist_mode == "emergency"
+    };
+    (on && !number.is_empty()).then(|| number.to_string())
+}
+
+/// The phone's built-in Bageo: the number an urgent call is put through to
+/// (`forward_number`), only when it reads as a number the phone may dial
+/// ([`check_owner_number`]); a number that does not is never dialed.
+pub fn forward_number_for(rt: &RuntimeSettings, sim: Option<&str>) -> Option<String> {
+    let number = number_to_call_in(rt, true)?;
+    check_owner_number(&number, sim, &rt.effective_country_code()).ok()
+}
+
+/// How a call from someone who may be put through ([`transfer_target`]) goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handling {
+    /// The phone rings for the owner; the AI does not answer (phone: `ring_phone`).
+    RingOwner,
+    /// The AI answers; when it is urgent this phone asks the owner to take over
+    /// (phone: `urgent_prompt`).
+    AiThenTakeover,
+    /// The AI answers; when it is urgent the phone dials the owner's number and
+    /// merges the calls (phone: `forward_number`; computer: `emergency`).
+    AiThenDial,
+    /// Computer `direct`: the call is declined and the carrier forwards it.
+    Decline,
+}
+
+/// Whether anyone may be put through at all. The phone's built-in Bageo
+/// (`embedded`) reads only `standalone_whitelist_action` and the three
+/// `transfer_*` switches, never `whitelist_mode`; a computer reads `whitelist_mode`.
+pub fn transfer_on(rt: &RuntimeSettings, embedded: bool) -> bool {
+    if embedded {
+        rt.standalone_whitelist_action != "ai_only"
+    } else {
+        matches!(rt.whitelist_mode.as_str(), "direct" | "emergency")
+    }
+}
+
+/// How the call of `who` goes. On the phone a number not in the contacts
+/// counts only once it says it is urgent, so it never rings the owner directly:
+/// the AI answers and, when it is urgent, asks the owner to take over.
+pub fn handling(rt: &RuntimeSettings, who: TransferWho, embedded: bool) -> Option<Handling> {
+    if !transfer_on(rt, embedded) {
+        return None;
+    }
+    if embedded {
+        return Some(match rt.standalone_whitelist_action.as_str() {
+            "ring_phone" if who != TransferWho::Stranger => Handling::RingOwner,
+            "forward_number" => Handling::AiThenDial,
+            _ => Handling::AiThenTakeover,
+        });
+    }
+    match rt.whitelist_mode.as_str() {
+        "direct" => Some(Handling::Decline),
+        "emergency" => Some(Handling::AiThenDial),
+        _ => None,
+    }
 }
 
 /// Who a call that may be forwarded to the owner comes from.
@@ -80,13 +146,19 @@ pub struct Transfer {
     pub name: String,
 }
 
-/// Whether a caller may be forwarded (`whitelist_mode` direct or emergency).
+/// Whether a caller may be forwarded ([`transfer_on`]: on a computer
+/// `whitelist_mode` direct or emergency, on the phone any action but `ai_only`).
 /// `kind`: the contact list the number is on (None: not in the contacts);
 /// `blocked`: the number is turned away (Blacklist, also by a prefix, or a
 /// blocked number of an older version). Blacklist and stall-list contacts never
 /// are; a Whitelist contact is even when a Blacklist prefix covers its number.
 pub fn transfer_who(rt: &RuntimeSettings, kind: Option<&str>, blocked: bool) -> Option<TransferWho> {
-    if !matches!(rt.whitelist_mode.as_str(), "direct" | "emergency") {
+    transfer_who_in(rt, kind, blocked, crate::config::is_embedded())
+}
+
+/// [`transfer_who`] on the phone's built-in Bageo (`embedded`) or on a computer.
+pub fn transfer_who_in(rt: &RuntimeSettings, kind: Option<&str>, blocked: bool, embedded: bool) -> Option<TransferWho> {
+    if !transfer_on(rt, embedded) {
         return None;
     }
     match kind {
@@ -102,13 +174,18 @@ pub fn transfer_who(rt: &RuntimeSettings, kind: Option<&str>, blocked: bool) -> 
 /// (direct) or gets the urgent part and the call to the owner (emergency). Our
 /// own calls (call-backs, errands) are left out by the callers.
 pub fn transfer_target(rt: &RuntimeSettings, caller: &str, sim: Option<&str>) -> Option<Transfer> {
-    if !matches!(rt.whitelist_mode.as_str(), "direct" | "emergency") {
+    transfer_target_in(rt, caller, sim, crate::config::is_embedded())
+}
+
+/// [`transfer_target`] on the phone's built-in Bageo (`embedded`) or on a computer.
+pub fn transfer_target_in(rt: &RuntimeSettings, caller: &str, sim: Option<&str>, embedded: bool) -> Option<Transfer> {
+    if !transfer_on(rt, embedded) {
         return None;
     }
     // Forwarding and the call to the owner go by the contact's very number only.
     let contact = crate::contacts::is_whitelist(caller, sim).or_else(|| crate::contacts::lookup_exact(caller, sim));
     let blocked = crate::settings_store::reject_number_hit_on(rt.pending_rejects(), caller, sim);
-    let who = transfer_who(rt, contact.as_ref().map(|c| c.kind.as_str()), blocked)?;
+    let who = transfer_who_in(rt, contact.as_ref().map(|c| c.kind.as_str()), blocked, embedded)?;
     Some(Transfer {
         who,
         name: contact.map(|c| c.name).unwrap_or_default(),
@@ -531,6 +608,9 @@ pub struct CallCtl {
     /// A number not in the contacts: the key its dial allowance is under
     /// ([`stranger_key`]), used when the phone dials ([`DialLimit::take`]).
     limit_key: Option<String>,
+    /// The phone's built-in Bageo asks the owner on this phone to take over
+    /// ([`Handling::AiThenTakeover`]) instead of dialing a number.
+    takeover_here: bool,
 }
 
 impl CallCtl {
@@ -542,8 +622,18 @@ impl CallCtl {
         }
     }
 
+    /// The owner is asked on this phone to take over, nothing is dialed.
+    pub fn taken_over_here(mut self) -> Self {
+        self.takeover_here = true;
+        self
+    }
+
     pub fn limit_key(&self) -> Option<&str> {
         self.limit_key.as_deref()
+    }
+
+    pub fn takeover_here(&self) -> bool {
+        self.takeover_here
     }
 
     pub fn pause(&self) {
@@ -1608,6 +1698,127 @@ mod tests {
         cfg.reject_numbers = vec![crate::settings_store::RejectEntry { number: "+15555550177".into(), reason: String::new() }];
         assert_eq!(transfer_target(&cfg, "+15555550177", None), None);
         assert_eq!(transfer_target(&cfg, "+15555550178", None).map(|t| t.who), Some(TransferWho::Stranger));
+    }
+
+    fn phone_rt(action: &str, mode: &str, wl: bool, contacts: bool, others: bool) -> RuntimeSettings {
+        let mut cfg = who_rt(mode, wl, contacts, others);
+        cfg.standalone_whitelist_action = action.to_string();
+        cfg
+    }
+
+    /// The phone's built-in Bageo: three ways × three kinds of caller, going by
+    /// `standalone_whitelist_action` and the three switches only. `whitelist_mode`
+    /// (whatever is left of it in a settings file) changes nothing.
+    #[test]
+    fn the_phone_goes_by_the_three_switches_and_its_action_only() {
+        use Handling::{AiThenDial, AiThenTakeover, RingOwner};
+        let kinds = [(Some("whitelist"), TransferWho::Whitelist), (Some(""), TransferWho::Contact), (None, TransferWho::Stranger)];
+        // (action, whitelist, contact, stranger)
+        let ways = [
+            ("ring_phone", RingOwner, RingOwner, AiThenTakeover),
+            ("urgent_prompt", AiThenTakeover, AiThenTakeover, AiThenTakeover),
+            ("forward_number", AiThenDial, AiThenDial, AiThenDial),
+        ];
+        for mode in ["off", "direct", "emergency"] {
+            for (action, wl_how, ct_how, ot_how) in ways {
+                for bits in 0..8u8 {
+                    let (wl, ct, ot) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+                    let cfg = phone_rt(action, mode, wl, ct, ot);
+                    let case = format!("{mode} {action} wl={wl} contacts={ct} others={ot}");
+                    assert!(transfer_on(&cfg, true), "{case}");
+                    for (((kind, who), how), on) in kinds.iter().zip([wl_how, ct_how, ot_how]).zip([wl, ct, ot]) {
+                        let got = transfer_who_in(&cfg, *kind, false, true);
+                        assert_eq!(got, on.then_some(*who), "{case} {who:?}");
+                        assert_eq!(handling(&cfg, *who, true), Some(how), "{case} {who:?}");
+                    }
+                    // Blacklist and stall list never; a blocked number only on the Whitelist.
+                    assert_eq!(transfer_who_in(&cfg, Some("blacklist"), false, true), None, "{case}");
+                    assert_eq!(transfer_who_in(&cfg, Some("stall"), false, true), None, "{case}");
+                    assert_eq!(transfer_who_in(&cfg, None, true, true), None, "{case}");
+                    assert_eq!(transfer_who_in(&cfg, Some("whitelist"), true, true), wl.then_some(TransferWho::Whitelist), "{case}");
+                    assert_eq!(transfer_target_in(&cfg, "", None, true).map(|t| t.who), ot.then_some(TransferWho::Stranger), "{case}");
+                }
+            }
+        }
+        // The old `ai_only`: nobody, whatever is left of the switches.
+        let cfg = phone_rt("ai_only", "emergency", true, true, true);
+        assert!(!transfer_on(&cfg, true));
+        for kind in [Some("whitelist"), Some(""), None] {
+            assert_eq!(transfer_who_in(&cfg, kind, false, true), None);
+        }
+        assert_eq!(handling(&cfg, TransferWho::Whitelist, true), None);
+        assert_eq!(transfer_target_in(&cfg, "", None, true), None);
+    }
+
+    /// Installed and never set up: Whitelist callers count, the AI answers first
+    /// and calls the owner on this phone when it is urgent. Nothing else needs choosing.
+    #[test]
+    fn the_phone_works_out_of_the_box() {
+        let cfg = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        assert_eq!(cfg.whitelist_mode, "off");
+        assert_eq!(cfg.standalone_whitelist_action, "urgent_prompt");
+        assert_eq!(transfer_who_in(&cfg, Some("whitelist"), false, true), Some(TransferWho::Whitelist));
+        assert_eq!(transfer_who_in(&cfg, Some(""), false, true), None);
+        assert_eq!(transfer_who_in(&cfg, None, false, true), None);
+        assert_eq!(handling(&cfg, TransferWho::Whitelist, true), Some(Handling::AiThenTakeover));
+        // The same settings on a computer: off, as before.
+        assert_eq!(transfer_who_in(&cfg, Some("whitelist"), false, false), None);
+        assert_eq!(handling(&cfg, TransferWho::Whitelist, false), None);
+    }
+
+    /// The computer version is as before: `whitelist_mode` decides, the phone's
+    /// action is not read.
+    #[test]
+    fn a_computer_still_goes_by_whitelist_mode() {
+        for action in ["ring_phone", "urgent_prompt", "forward_number", "ai_only"] {
+            for who in [TransferWho::Whitelist, TransferWho::Contact, TransferWho::Stranger] {
+                let all = |mode| phone_rt(action, mode, true, true, true);
+                assert_eq!(handling(&all("off"), who, false), None, "{action} {who:?}");
+                assert_eq!(handling(&all("direct"), who, false), Some(Handling::Decline), "{action} {who:?}");
+                assert_eq!(handling(&all("emergency"), who, false), Some(Handling::AiThenDial), "{action} {who:?}");
+            }
+            let off = phone_rt(action, "off", true, true, true);
+            assert!(!transfer_on(&off, false), "{action}");
+            assert_eq!(transfer_who_in(&off, Some("whitelist"), false, false), None, "{action}");
+            let on = phone_rt(action, "emergency", true, false, false);
+            assert_eq!(transfer_who_in(&on, Some("whitelist"), false, false), Some(TransferWho::Whitelist), "{action}");
+            assert_eq!(transfer_who_in(&on, None, false, false), None, "{action}");
+            // The number to dial: `whitelist_mode` emergency, not the action.
+            let mut cfg = phone_rt(action, "emergency", true, false, false);
+            cfg.whitelist_forward_number = "+15550001111".into();
+            assert_eq!(number_to_call_in(&cfg, false).as_deref(), Some("+15550001111"), "{action}");
+            cfg.whitelist_mode = "direct".into();
+            assert_eq!(number_to_call_in(&cfg, false), None, "{action}");
+        }
+    }
+
+    /// The phone's forward_number dials (and merges) the number set, only one
+    /// that reads as a number; the other ways never dial anything.
+    #[test]
+    fn the_phone_dials_only_a_forward_number_that_is_a_number() {
+        let mut cfg = phone_rt("forward_number", "off", true, false, false);
+        cfg.whitelist_forward_number = "+1 555 000 1111".into();
+        assert_eq!(number_to_call_in(&cfg, true).as_deref(), Some("+1 555 000 1111"));
+        assert_eq!(forward_number_for(&cfg, Some("tw")).as_deref(), Some("+15550001111"));
+        for bad in ["", "   ", "abc", "**67*0912345678#", "119", "12", "+19005550123"] {
+            cfg.whitelist_forward_number = bad.into();
+            assert_eq!(forward_number_for(&cfg, Some("us")), None, "{bad:?}");
+        }
+        for action in ["ring_phone", "urgent_prompt", "ai_only"] {
+            let mut cfg = phone_rt(action, "emergency", true, false, false);
+            cfg.whitelist_forward_number = "+15550001111".into();
+            assert_eq!(number_to_call_in(&cfg, true), None, "{action}");
+            assert_eq!(forward_number_for(&cfg, None), None, "{action}");
+        }
+    }
+
+    #[test]
+    fn only_the_takeover_way_asks_the_owner_on_this_phone() {
+        assert!(!CallCtl::default().takeover_here());
+        assert!(CallCtl::default().taken_over_here().takeover_here());
+        let ctl = CallCtl::limited("k".into()).taken_over_here();
+        assert!(ctl.takeover_here());
+        assert_eq!(ctl.limit_key(), Some("k"));
     }
 
     #[test]
