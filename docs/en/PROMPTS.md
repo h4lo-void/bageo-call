@@ -62,7 +62,7 @@ These are written into the prompt, and the program watches beside it:
 
 **Errands are different.** Only after `ask_owner` has already sent the question to you may the AI say, in the language of this call, that it needs to ask you, and then wait quietly. If the question did not go through, the wait is too long, or the other person cannot wait, it notes the options that are still open and wraps up. Saying it is asking when it did not ask is still wrong. It says it is asking you, not that it is looking something up. See [Architecture](ARCHITECTURE.md#an-outgoing-call).
 
-Asked whether it is an AI, *AI assistant* says yes. Asked during a stall, it still says yes, then keeps talking. *As me* follows *Say it's you even when asked if it's AI*: while that is on, it does not admit it (not during a stall either, and it does not switch to claiming it is a real person). Turn it off, and if someone asks in earnest, it says it is an AI taking the call. That includes a stall.
+Asked whether it is an AI, *AI assistant* says yes. Asked during a stall, it still says yes, then keeps talking. *As me* follows *If asked, don't say it's an AI*: while that is on, it does not admit it (not during a stall either, and it does not switch to claiming it is a real person). Turn it off, and if someone asks in earnest, it says it is an AI taking the call. That includes a stall.
 
 ## Sales and scam calls: Stall Mode
 
