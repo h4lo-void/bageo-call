@@ -258,6 +258,47 @@ class NotifyPolicyTest {
     }
 
     @Test
+    fun an_old_channel_with_a_live_notification_is_kept_for_later() {
+        val kv = MemoryNotifyKv()
+        val (now, later) = NotifyRules.legacyPurgePlan(kv, setOf("bageo_live_call", "call_stream_silent"))
+        assertEquals(listOf("bageo_owner_calls", "bageo_call_summaries"), now)
+        assertEquals(listOf("bageo_live_call"), later)
+        NotifyRules.setLegacyLeft(kv, later)
+        val (nowAfter, laterAfter) = NotifyRules.legacyPurgePlan(kv, emptySet())
+        assertEquals(listOf("bageo_live_call"), nowAfter)
+        assertTrue(laterAfter.isEmpty())
+    }
+
+    @Test
+    fun nothing_is_deleted_when_the_active_list_cannot_be_read() {
+        val kv = MemoryNotifyKv()
+        val (now, later) = NotifyRules.legacyPurgePlan(kv, null)
+        assertTrue(now.isEmpty())
+        assertEquals(NotifyRules.LEGACY_CHANNEL_IDS, later)
+        assertFalse(NotifyRules.canDelete("bageo_summary_b10f24_v1", null))
+        assertTrue(NotifyRules.canDelete("bageo_summary_b10f24_v1", emptySet()))
+        assertFalse(NotifyRules.canDelete("bageo_summary_b10f24_v1", setOf("bageo_summary_b10f24_v1")))
+    }
+
+    @Test
+    fun ai_live_counts_as_in_use_when_the_active_list_cannot_be_read() {
+        val kv = MemoryNotifyKv()
+        val first = NotifyRules.resolve(kv, NotifyEvent.AI_LIVE, event(kv, NotifyEvent.AI_LIVE), false, false)
+        assertTrue(NotifyRules.aiLiveInUse(first.id, null))
+        assertTrue(NotifyRules.aiLiveInUse(first.id, setOf(first.id)))
+        assertFalse(NotifyRules.aiLiveInUse(first.id, setOf("other")))
+        assertFalse(NotifyRules.aiLiveInUse(null, null))
+
+        assertTrue(NotifySettingsStore.set(kv, "ai_live", "style", "banner"))
+        val inUse = NotifyRules.aiLiveInUse(first.id, null)
+        val held = NotifyRules.resolve(kv, NotifyEvent.AI_LIVE, event(kv, NotifyEvent.AI_LIVE), inUse, true)
+        assertTrue(held.deferred)
+        assertEquals(first.id, held.id)
+        assertTrue(held.deleteIds.isEmpty())
+        assertEquals("1", kv.get("n.ai_live.ch_n"))
+    }
+
+    @Test
     fun old_channels_are_deleted_one_by_one_and_leftovers_are_remembered() {
         val kv = MemoryNotifyKv()
         assertEquals(listOf("bageo_live_call", "bageo_owner_calls", "bageo_call_summaries"), NotifyRules.legacyLeft(kv))

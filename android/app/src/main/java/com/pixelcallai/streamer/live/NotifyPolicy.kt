@@ -133,6 +133,22 @@ object NotifyRules {
         return ChannelResolution(id, create = true, deferred = false, deleteIds = listOfNotNull(curId), spec = spec)
     }
 
+    /**
+     * A channel may only be deleted when the active notifications are known and none uses it:
+     * deleting a channel a foreground service notification sits in removes that notification
+     * (and the system does not throw). `null` means the list could not be read: delete nothing.
+     */
+    fun canDelete(id: String, activeChannelIds: Set<String>?): Boolean =
+        activeChannelIds != null && id !in activeChannelIds
+
+    /** The `ai_live` channel counts as in use when the active list cannot be read. */
+    fun aiLiveInUse(curId: String?, activeChannelIds: Set<String>?): Boolean =
+        curId != null && (activeChannelIds == null || curId in activeChannelIds)
+
+    /** Splits the old channels into those to delete now and those to keep for a later try. */
+    fun legacyPurgePlan(kv: NotifyKv, activeChannelIds: Set<String>?): Pair<List<String>, List<String>> =
+        legacyLeft(kv).partition { canDelete(it, activeChannelIds) }
+
     fun legacyLeft(kv: NotifyKv): List<String> =
         kv.get("n.legacy_left")?.split(',')?.filter { it.isNotBlank() } ?: LEGACY_CHANNEL_IDS
 
@@ -193,7 +209,13 @@ object NotifyPolicy {
         }
     }
 
-    /** Settled after a call ends: applies a held `ai_live` change and retries deleting old channels. */
+    /**
+     * Call this once when a call has ended and its foreground notification is gone (block N, from
+     * the call-end path in `CallAudioService`): applies a held `ai_live` change and retries
+     * deleting the old channels that were still in use.
+     */
+    fun onCallEnded(ctx: Context) = applyPending(ctx)
+
     fun applyPending(ctx: Context) {
         if (!BuildConfig.STANDALONE) return
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
@@ -288,11 +310,7 @@ object NotifyPolicy {
         val setting = NotifySettingsStore.event(kv, e)
         val curId = kv.get("n.$k.ch_id")
         val existing = curId?.let { nm.getNotificationChannel(it) }
-        val active = e == NotifyEvent.AI_LIVE && curId != null && try {
-            nm.activeNotifications.any { it.notification.channelId == curId }
-        } catch (_: Exception) {
-            false
-        }
+        val active = e == NotifyEvent.AI_LIVE && NotifyRules.aiLiveInUse(curId, activeChannelIds(nm))
         val spec = NotifyRules.specFor(setting)
         val sig = NotifyRules.signature(setting)
         val force = reconcile && existing != null && kv.get("n.$k.drift_ok") != sig &&
@@ -325,10 +343,17 @@ object NotifyPolicy {
         return channel
     }
 
+    /** Channel ids that active notifications sit in; null when the system will not tell. */
+    private fun activeChannelIds(nm: NotificationManager): Set<String>? = try {
+        nm.activeNotifications.mapNotNull { it.notification.channelId }.toSet()
+    } catch (_: Exception) {
+        null
+    }
+
     private fun purgeLegacy(kv: NotifyKv, nm: NotificationManager) {
-        val left = NotifyRules.legacyLeft(kv)
-        if (left.isEmpty()) return
-        val remaining = left.filter {
+        if (NotifyRules.legacyLeft(kv).isEmpty()) return
+        val (now, later) = NotifyRules.legacyPurgePlan(kv, activeChannelIds(nm))
+        val remaining = later + now.filter {
             try {
                 nm.deleteNotificationChannel(it)
                 false
