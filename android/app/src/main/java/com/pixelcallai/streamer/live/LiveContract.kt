@@ -796,26 +796,6 @@ internal object LiveJson {
     }
 }
 
-object LiveCallHub {
-    fun onAgentFrame(ctx: Context, frame: JSONObject) {
-        if (!BuildConfig.STANDALONE) return
-        try {
-            LiveFrames.ingest(frame.toString(), SeqCursor())
-        } catch (_: Exception) {
-        }
-    }
-
-    fun state(): LiveState? = null
-
-    fun addListener(l: (LiveState?) -> Unit) {}
-
-    fun removeListener(l: (LiveState?) -> Unit) {}
-
-    fun act(ctx: Context, a: LiveAction): Boolean = false
-
-    fun surfaceShown(kind: SurfaceKind, shown: Boolean) {}
-}
-
 interface LiveSurface {
     val kind: SurfaceKind
     fun render(ctx: Context, s: LiveState?)
