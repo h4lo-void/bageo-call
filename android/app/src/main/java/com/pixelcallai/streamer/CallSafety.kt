@@ -4,7 +4,6 @@
 package com.pixelcallai.streamer
 
 import android.content.Context
-import android.media.AudioManager
 import android.telecom.Call
 import android.telecom.DisconnectCause
 import android.telephony.TelephonyManager
@@ -18,10 +17,8 @@ import android.util.Log
  *   as an emergency call, and a call that comes in while the phone is in emergency
  *   callback mode (the emergency service calling back) are always the owner's own:
  *   never muted, never answered or declined by the AI, and never taken for the agent's
- *   `place_call`.
- * - Internet call: the owner is talking in an app (LINE, WhatsApp…) when a phone call
- *   rings. The AI must not answer it (that would hold or end the owner's call): it rings
- *   for the owner like on any phone.
+ *   `place_call`; so is every incoming call within an hour of an emergency call the
+ *   owner dialed ([EmergencyPause]).
  */
 internal object CallSafety {
     private const val TAG = "CallSafety"
@@ -117,20 +114,5 @@ internal object CallSafety {
         DisconnectCause.ANSWERED_ELSEWHERE -> "ANSWERED_ELSEWHERE"
         DisconnectCause.CALL_PULLED -> "CALL_PULLED"
         else -> null
-    }
-
-    /**
-     * An internet call (LINE, WhatsApp…) is up: the audio mode is the one those apps set,
-     * or some app plays or records call audio. [ownSessionUp]: Bageo's own AI call audio
-     * is running (it uses the same kind of audio), so it says nothing then.
-     */
-    fun isInternetCallUp(
-        audioMode: Int,
-        voicePlaybackActive: Boolean,
-        voiceRecordingActive: Boolean,
-        ownSessionUp: Boolean,
-    ): Boolean {
-        if (ownSessionUp) return false
-        return audioMode == AudioManager.MODE_IN_COMMUNICATION || voicePlaybackActive || voiceRecordingActive
     }
 }

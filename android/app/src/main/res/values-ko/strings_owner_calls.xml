@@ -6,4 +6,5 @@
     <string name="emergency_pause_text">긴급 기관이 다시 걸 수 있도록 그동안 모든 전화가 이 휴대폰에서 울려요.</string>
     <string name="emergency_pause_resume">AI 응답 다시 켜기</string>
     <string name="emergency_pause_channel">긴급 전화 후 AI 일시 중지</string>
+    <string name="owner_answer_failed">전화를 받지 못했어요. 다시 시도해 주세요.</string>
 </resources>

@@ -4,6 +4,7 @@
 package com.pixelcallai.streamer
 
 import android.media.AudioManager
+import android.telecom.Call
 import android.telecom.DisconnectCause
 import android.telephony.TelephonyManager
 import com.pixelcallai.streamer.RingHandoffRules.Ringer
@@ -14,8 +15,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Calls the AI must leave to the owner (emergency, internet calls), the important alert,
- * the call state kept over an app restart, and how a call ended (contract B).
+ * Calls the AI must leave to the owner (emergency), the important alert, a ring answered
+ * elsewhere, the call screen's own call, the call state kept over an app restart, and how
+ * a call ended (contract B).
  */
 class CallSafetyTest {
     // ------------------------------------------------------------- emergency calls
@@ -160,60 +162,66 @@ class CallSafetyTest {
         assertNull(store.dialedAt)
     }
 
-    // ------------------------------------------------------------- internet calls
+    // ------------------------------------------------------------- important alert (H8)
+
+    private fun importantAlert(ringer: Ringer, dndAllows: Boolean, aiQuiet: Boolean) =
+        RingHandoffRules.alertFor(RingHandoffRules.Kind.IMPORTANT, ringer, dndAllows, vibrateWhenRinging = true, aiQuiet = aiQuiet)
 
     @Test
-    fun an_internet_call_keeps_the_ai_off_a_ringing_phone_call() {
-        assertTrue(CallSafety.isInternetCallUp(AudioManager.MODE_IN_COMMUNICATION, false, false, ownSessionUp = false))
-        assertTrue(CallSafety.isInternetCallUp(AudioManager.MODE_RINGTONE, voicePlaybackActive = true, voiceRecordingActive = false, ownSessionUp = false))
-        assertTrue(CallSafety.isInternetCallUp(AudioManager.MODE_NORMAL, voicePlaybackActive = false, voiceRecordingActive = true, ownSessionUp = false))
-        assertFalse(CallSafety.isInternetCallUp(AudioManager.MODE_NORMAL, false, false, ownSessionUp = false))
-        assertFalse(CallSafety.isInternetCallUp(AudioManager.MODE_RINGTONE, false, false, ownSessionUp = false))
-        // Bageo's own AI call audio is not an internet call of the owner's.
-        assertFalse(CallSafety.isInternetCallUp(AudioManager.MODE_IN_COMMUNICATION, true, true, ownSessionUp = true))
-    }
-
-    // ------------------------------------------------------------- important alert
-
-    @Test
-    fun the_important_alert_reaches_the_owner_in_the_silent_ai_mode() {
-        // Bageo set the ringer silent and Do Not Disturb on, not the owner.
+    fun a_whitelist_call_rings_through_the_silent_ai_modes_own_silence() {
+        // Bageo turned the ring volume to zero and Do Not Disturb on, not the owner.
         for (ringer in Ringer.values()) {
-            val a = RingHandoffRules.importantAlertFor(ringer, dndAllowsCall = false, vibrateWhenRinging = false, aiQuiet = true)
+            val a = importantAlert(ringer, dndAllows = false, aiQuiet = true)
             assertTrue(a.sound)
             assertTrue(a.vibrate)
-            assertTrue(a.forced)
+            assertTrue(a.passSilence)
         }
     }
 
     @Test
-    fun the_important_alert_vibrates_on_a_phone_set_to_vibrate_or_silent() {
-        for (dnd in listOf(true, false)) {
-            val buzz = RingHandoffRules.importantAlertFor(Ringer.VIBRATE, dndAllowsCall = dnd, vibrateWhenRinging = false, aiQuiet = false)
-            assertFalse(buzz.sound)
-            assertTrue(buzz.vibrate)
-            val silent = RingHandoffRules.importantAlertFor(Ringer.SILENT, dndAllowsCall = dnd, vibrateWhenRinging = false, aiQuiet = false)
-            assertFalse(silent.sound)
-            assertTrue(silent.vibrate)
-        }
+    fun a_whitelist_call_does_not_ring_through_the_owners_own_do_not_disturb() {
+        val dnd = importantAlert(Ringer.NORMAL, dndAllows = false, aiQuiet = false)
+        assertFalse(dnd.sound)
+        assertFalse(dnd.vibrate)
+        assertFalse(dnd.passSilence)
+        // Do Not Disturb that lets this caller through (the phone's own rules): it rings.
+        val allowed = importantAlert(Ringer.NORMAL, dndAllows = true, aiQuiet = false)
+        assertTrue(allowed.sound)
+        assertFalse(allowed.passSilence)
     }
 
     @Test
-    fun the_important_alert_gets_past_do_not_disturb() {
-        val dnd = RingHandoffRules.importantAlertFor(Ringer.NORMAL, dndAllowsCall = false, vibrateWhenRinging = false, aiQuiet = false)
-        assertTrue(dnd.sound)
-        assertTrue(dnd.vibrate)
-        assertTrue(dnd.forced)
-        // No Do Not Disturb: the phone's own ring, vibrating as the owner set it.
-        val plain = RingHandoffRules.importantAlertFor(Ringer.NORMAL, dndAllowsCall = true, vibrateWhenRinging = false, aiQuiet = false)
-        assertTrue(plain.sound)
-        assertFalse(plain.vibrate)
-        assertFalse(plain.forced)
-        // The ordinary ring for the owner is unchanged: Do Not Disturb holds it back.
-        val ordinary = RingHandoffRules.alertFor(Ringer.NORMAL, dndAllowsCall = false, vibrateWhenRinging = true)
+    fun a_whitelist_call_follows_the_owners_own_vibrate_or_silent_ringer() {
+        val buzz = importantAlert(Ringer.VIBRATE, dndAllows = true, aiQuiet = false)
+        assertFalse(buzz.sound)
+        assertTrue(buzz.vibrate)
+        val silent = importantAlert(Ringer.SILENT, dndAllows = true, aiQuiet = false)
+        assertFalse(silent.sound)
+        assertFalse(silent.vibrate)
+    }
+
+    @Test
+    fun an_emergency_callback_always_rings_and_an_ordinary_ring_follows_the_phone() {
+        for (ringer in Ringer.values()) {
+            for (dnd in listOf(true, false)) {
+                val e = RingHandoffRules.alertFor(RingHandoffRules.Kind.EMERGENCY, ringer, dnd, vibrateWhenRinging = false, aiQuiet = false)
+                assertTrue(e.sound)
+                assertTrue(e.vibrate)
+                assertTrue(e.passSilence)
+            }
+        }
+        val ordinary = RingHandoffRules.alertFor(RingHandoffRules.Kind.ORDINARY, Ringer.NORMAL, false, vibrateWhenRinging = true, aiQuiet = true)
         assertFalse(ordinary.sound)
-        assertFalse(ordinary.vibrate)
-        assertFalse(ordinary.forced)
+        assertFalse(ordinary.passSilence)
+    }
+
+    @Test
+    fun a_ring_volume_left_raised_by_a_stopped_app_goes_back_at_the_next_start() {
+        // Raised 0 -> 5 for an alert, the app was stopped: back to 0 at start.
+        assertEquals(0, RingHandoffRules.ringVolumeToRestore(before = 0, raisedTo = 5, current = 5, sameModeAsRaise = true))
+        // The owner (or a switch to a normal phone) changed it since: left alone.
+        assertNull(RingHandoffRules.ringVolumeToRestore(before = 0, raisedTo = 5, current = 7, sameModeAsRaise = true))
+        assertNull(RingHandoffRules.ringVolumeToRestore(before = 0, raisedTo = 5, current = 5, sameModeAsRaise = false))
     }
 
     // ------------------------------------------------------------- mode switch during a call
@@ -232,43 +240,107 @@ class CallSafetyTest {
         assertTrue(decidePhoneIdle(null, telecomInCall = null, bageoSeesCall = false, audioMode = AudioManager.MODE_NORMAL))
     }
 
-    // ------------------------------------------------------------- call state over a restart
+    // ------------------------------------------------------------- answered on a headset (H5)
 
     @Test
-    fun the_owners_call_and_the_ais_dial_come_back_after_a_restart() {
-        val owner = CallStateStore.Saved(ownerHandling = true, agentDial = null)
-        assertEquals(owner, CallStateStore.decode(CallStateStore.encode(owner, savedAt = 1_000L), now = 5_000L))
-        val dial = CallStateStore.Saved(
-            ownerHandling = false,
-            agentDial = CallStateStore.AgentDial(callId = "c-1", number = "+15550100", taskId = "t=1&x\n2", dialed = true),
-        )
-        assertEquals(dial, CallStateStore.decode(CallStateStore.encode(dial, savedAt = 1_000L), now = 5_000L))
-        // Ids in any script come back unchanged.
-        val words = CallStateStore.Saved(
-            ownerHandling = true,
-            agentDial = CallStateStore.AgentDial(callId = "預約-早上", number = "", taskId = "مهمة ١", dialed = false),
-        )
-        assertEquals(words, CallStateStore.decode(CallStateStore.encode(words, savedAt = 10L), now = 20L))
+    fun a_ring_answered_before_the_ai_sent_its_answer_is_the_owners() {
+        // Nothing sent yet: a headset, the car or a watch answered.
+        assertTrue(CallAudioService.answeredOutsideBageo(answerScheduled = true, issuedFor = null, activeInstance = 7L))
+        // The AI's answer went out for this very call: the AI's.
+        assertFalse(CallAudioService.answeredOutsideBageo(answerScheduled = true, issuedFor = 7L, activeInstance = 7L))
+        // The answer went out for call 7, but call 8 went up: not the AI's answer.
+        assertTrue(CallAudioService.answeredOutsideBageo(answerScheduled = true, issuedFor = 7L, activeInstance = 8L))
+        // Calls not known: the answer counts.
+        assertFalse(CallAudioService.answeredOutsideBageo(answerScheduled = true, issuedFor = 0L, activeInstance = 8L))
+        assertFalse(CallAudioService.answeredOutsideBageo(answerScheduled = true, issuedFor = 7L, activeInstance = 0L))
+        // No ring waiting for the AI: nothing to decide.
+        assertFalse(CallAudioService.answeredOutsideBageo(answerScheduled = false, issuedFor = null, activeInstance = 7L))
+    }
+
+    // ------------------------------------------------------------- the call screen's own call (H4, H10)
+
+    @Test
+    fun the_call_screen_closes_only_when_its_own_call_ended() {
+        assertTrue(CallScreenRules.shouldClose(CallScreenRules.Seen.GONE, null))
+        assertTrue(CallScreenRules.shouldClose(CallScreenRules.Seen.LIVE, Call.STATE_DISCONNECTED))
+        assertTrue(CallScreenRules.shouldClose(CallScreenRules.Seen.LIVE, Call.STATE_DISCONNECTING))
+        assertFalse(CallScreenRules.shouldClose(CallScreenRules.Seen.LIVE, Call.STATE_RINGING))
+        assertFalse(CallScreenRules.shouldClose(CallScreenRules.Seen.LIVE, Call.STATE_ACTIVE))
+        // The in-call service is not bound for a moment: the screen stays.
+        assertFalse(CallScreenRules.shouldClose(CallScreenRules.Seen.NOT_BOUND, null))
     }
 
     @Test
-    fun a_call_state_from_before_a_reboot_or_too_old_is_dropped() {
-        val owner = CallStateStore.Saved(ownerHandling = true, agentDial = null)
-        val text = CallStateStore.encode(owner, savedAt = 600_000L)
-        // The clock since boot is earlier than the save: the phone restarted.
-        assertNull(CallStateStore.decode(text, now = 5_000L))
-        assertNull(CallStateStore.decode(text, now = 600_000L + CallStateStore.MAX_AGE_MS + 1))
-        assertEquals(owner, CallStateStore.decode(text, now = 600_000L + CallStateStore.MAX_AGE_MS))
+    fun an_old_screen_does_not_touch_the_next_call() {
+        // Call 3 rang and ended; call 4 rings now. Call 3's screen buttons act on nothing.
+        assertFalse(CallScreenRules.buttonTargets(buttonInstance = 3L, targetInstance = 4L))
+        assertTrue(CallScreenRules.buttonTargets(buttonInstance = 4L, targetInstance = 4L))
+        // Nothing rings (or the AI has no call): nothing to act on.
+        assertFalse(CallScreenRules.buttonTargets(buttonInstance = 3L, targetInstance = 0L))
+        // A button that names no call (an older notice) acts on the call there is.
+        assertTrue(CallScreenRules.buttonTargets(buttonInstance = 0L, targetInstance = 4L))
+    }
+
+    @Test
+    fun the_screen_shows_the_call_controls_only_once_the_call_is_up() {
+        val sent = 10_000L
+        assertEquals(CallScreenRules.AnswerWait.WAITING, CallScreenRules.answerWait(sent, sent + 500, Call.STATE_RINGING))
+        assertEquals(CallScreenRules.AnswerWait.CONNECTED, CallScreenRules.answerWait(sent, sent + 500, Call.STATE_ACTIVE))
+        assertEquals(
+            CallScreenRules.AnswerWait.FAILED,
+            CallScreenRules.answerWait(sent, sent + CallScreenRules.ANSWER_WAIT_MS, Call.STATE_RINGING),
+        )
+    }
+
+    // ------------------------------------------------------------- call state over a restart (H14)
+
+    private val boot = CallStateStore.BootStamp(count = 41, startedAt = 1_800_000_000_000L)
+
+    @Test
+    fun the_owners_call_and_the_ais_dial_come_back_for_that_very_call() {
+        val owner = CallStateStore.Saved(ownerHandling = true, agentDial = null, callKey = "1800000100000:in")
+        val back = CallStateStore.decode(CallStateStore.encode(owner, savedAt = 1_000L, boot = boot), now = 5_000L, boot = boot)
+        assertEquals(owner, back)
+        // Telecom hands the same call over again: applied.
+        assertEquals(owner, CallStateStore.stateFor(back!!, "1800000100000:in"))
+        // Another call (a call that came in after the old one ended): not applied.
+        assertNull(CallStateStore.stateFor(back, "1800000200000:in"))
+        assertNull(CallStateStore.stateFor(back, null))
+        val dial = CallStateStore.Saved(
+            ownerHandling = false,
+            agentDial = CallStateStore.AgentDial(callId = "預約-早上", taskId = "t=1&x\nمهمة ١", dialed = true),
+            callKey = "1800000300000:out",
+        )
+        val text = CallStateStore.encode(dial, savedAt = 10L, boot = boot)
+        assertEquals(dial, CallStateStore.decode(text, now = 20L, boot = boot))
+        // No number is kept.
+        assertFalse(text.contains("number"))
+    }
+
+    @Test
+    fun a_call_state_of_another_boot_or_too_old_is_not_applied() {
+        val owner = CallStateStore.Saved(ownerHandling = true, agentDial = null, callKey = "1800000100000:in")
+        val text = CallStateStore.encode(owner, savedAt = 600_000L, boot = boot)
+        // The phone started again (boot count moved on), even with a time since boot that fits.
+        assertNull(CallStateStore.decode(text, now = 700_000L, boot = boot.copy(count = 42)))
+        // No boot count: the boot time tells (another boot hours later).
+        val noCount = CallStateStore.BootStamp(count = null, startedAt = boot.startedAt)
+        val noCountText = CallStateStore.encode(owner, savedAt = 600_000L, boot = noCount)
+        assertNull(CallStateStore.decode(noCountText, now = 700_000L, boot = noCount.copy(startedAt = boot.startedAt + 3_600_000L)))
+        assertEquals(owner, CallStateStore.decode(noCountText, now = 700_000L, boot = noCount.copy(startedAt = boot.startedAt + 30_000L)))
+        // Too old.
+        assertNull(CallStateStore.decode(text, now = 600_000L + CallStateStore.MAX_AGE_MS + 1, boot = boot))
+        assertEquals(owner, CallStateStore.decode(text, now = 600_000L + CallStateStore.MAX_AGE_MS, boot = boot))
     }
 
     @Test
     fun a_damaged_call_state_is_dropped() {
-        assertNull(CallStateStore.decode("", now = 1L))
-        assertNull(CallStateStore.decode("v=1\nat=1", now = 2L))
-        assertNull(CallStateStore.decode("v=2\nat=1\nowner=1", now = 2L))
-        assertNull(CallStateStore.decode("v=1\nat=x\nowner=1", now = 2L))
-        assertNull(CallStateStore.decode("v=1\nat=1\nowner=yes", now = 2L))
-        assertNull(CallStateStore.decode("v=1\nat=1\nowner=0\ndial_id=", now = 2L))
+        assertNull(CallStateStore.decode("", now = 1L, boot = boot))
+        assertNull(CallStateStore.decode("v=2\nat=1", now = 2L, boot = boot))
+        assertNull(CallStateStore.decode("v=1\nat=1\nboot_count=41\nboot_at=1800000000000\nowner=1", now = 2L, boot = boot))
+        assertNull(CallStateStore.decode("v=2\nat=x\nboot_count=41\nboot_at=1800000000000\nowner=1", now = 2L, boot = boot))
+        assertNull(CallStateStore.decode("v=2\nat=1\nboot_count=41\nboot_at=1800000000000\nowner=yes", now = 2L, boot = boot))
+        assertNull(CallStateStore.decode("v=2\nat=1\nboot_count=41\nboot_at=1800000000000\nowner=0\ndial_id=", now = 2L, boot = boot))
     }
 
     // ------------------------------------------------------------- contract B

@@ -6,4 +6,5 @@
     <string name="emergency_pause_text">这段时间所有来电都直接响给你，方便紧急部门回拨。</string>
     <string name="emergency_pause_resume">恢复 AI 接听</string>
     <string name="emergency_pause_channel">拨过紧急电话后暂停 AI</string>
+    <string name="owner_answer_failed">没接起来，请再按一次接听。</string>
 </resources>

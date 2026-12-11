@@ -76,8 +76,8 @@ object PhoneModeManager {
     /** Key of the earpiece volume in the saved normal-phone volumes. */
     const val KEY_VOICE_CALL = "voice_call"
 
-    /** Key of the alarm volume in the saved normal-phone volumes. */
-    const val KEY_ALARM = "alarm"
+    /** Key of the ring volume in the saved normal-phone volumes. */
+    const val KEY_RING = "ring"
 
     /**
      * [mode] is the phone's mode after the attempt; [error] is empty when [ok].
@@ -147,11 +147,11 @@ object PhoneModeManager {
 
     /** Restored in normal mode, in the order of the script's arguments. */
     private val VOLUMES = listOf(
-        Volume(AudioManager.STREAM_RING, "ring"),
+        Volume(AudioManager.STREAM_RING, KEY_RING),
         Volume(AudioManager.STREAM_NOTIFICATION, "notification"),
         Volume(AudioManager.STREAM_VOICE_CALL, KEY_VOICE_CALL),
         Volume(AudioManager.STREAM_MUSIC, "music"),
-        Volume(AudioManager.STREAM_ALARM, KEY_ALARM),
+        Volume(AudioManager.STREAM_ALARM, "alarm"),
         Volume(AudioManager.STREAM_SYSTEM, "system"),
     )
 

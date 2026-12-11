@@ -6,4 +6,5 @@
     <string name="emergency_pause_text">Bis dahin klingeln alle Anrufe auf deinem Telefon, damit der Notruf dich zurückrufen kann.</string>
     <string name="emergency_pause_resume">KI-Annahme wieder einschalten</string>
     <string name="emergency_pause_channel">KI nach einem Notruf pausiert</string>
+    <string name="owner_answer_failed">Anruf konnte nicht angenommen werden. Versuch es noch einmal.</string>
 </resources>

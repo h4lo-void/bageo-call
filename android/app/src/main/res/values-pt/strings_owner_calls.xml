@@ -6,4 +6,5 @@
     <string name="emergency_pause_text">Enquanto isso, todas as chamadas tocam no seu telefone para que a emergência possa ligar de volta.</string>
     <string name="emergency_pause_resume">Voltar a atender com a IA</string>
     <string name="emergency_pause_channel">IA pausada após uma chamada de emergência</string>
+    <string name="owner_answer_failed">Não foi possível atender a chamada. Tente de novo.</string>
 </resources>

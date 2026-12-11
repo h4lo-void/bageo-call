@@ -6,4 +6,5 @@
     <string name="emergency_pause_text">Mientras tanto todas las llamadas suenan en tu teléfono, para que emergencias pueda devolverte la llamada.</string>
     <string name="emergency_pause_resume">Volver a contestar con IA</string>
     <string name="emergency_pause_channel">IA en pausa tras una llamada de emergencia</string>
+    <string name="owner_answer_failed">No se pudo contestar la llamada. Vuelve a intentarlo.</string>
 </resources>

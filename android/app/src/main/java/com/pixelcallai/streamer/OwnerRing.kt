@@ -44,6 +44,7 @@ object OwnerRing {
     /** OwnerCallActivity's screen for a call that rings for the owner. */
     const val SCREEN_INCOMING = "incoming"
     private const val SCREEN_IN_CALL = "in_call"
+    private const val SCREEN_INCOMING_WHITELIST = "incoming_whitelist"
     private const val SCREEN_DIALER = "dialer"
 
     /**
@@ -59,6 +60,22 @@ object OwnerRing {
     /** Take the AI's call over ([CallAudioService.requestOwnerTakeover]). */
     const val DO_TAKEOVER = "takeover"
 
+    /** The call the call screen shows (its instance in [SilentInCallService]; 0 = not known). */
+    const val EXTRA_CALL = "call_instance"
+
+    /** The call the call screen shows while it is on screen; null when it is not. */
+    @Volatile
+    private var screenCall: Long? = null
+
+    /** OwnerCallActivity came on screen showing call [instanceId], or left it (null). */
+    fun setCallScreenShowing(instanceId: Long?) {
+        screenCall = instanceId
+    }
+
+    /** The call screen is on screen and already shows call [instanceId] (a known one). */
+    fun isCallScreenShowing(instanceId: Long): Boolean =
+        instanceId != 0L && screenCall == instanceId
+
     private const val TAG = "OwnerRing"
     private const val RING_CHANNEL_ID = "bageo_incoming_ring"
     private const val MISSED_CHANNEL_ID = "bageo_missed_calls"
@@ -69,7 +86,12 @@ object OwnerRing {
     private val VIBRATION = longArrayOf(0L, 1_000L, 1_000L)
     /** AudioAttributes.FLAG_BYPASS_INTERRUPTION_POLICY (a system flag; privileged apps may set it). */
     private const val FLAG_BYPASS_INTERRUPTION_POLICY = 1 shl 6
-    private val ALARM_RECHECK_MS = longArrayOf(300L, 1_000L)
+    private val RING_RECHECK_MS = longArrayOf(300L, 1_000L)
+    /** A ring volume raised from zero for an alert, kept until it is put back (device-protected). */
+    private const val RAISE_PREFS = "bageo_ring_raise"
+    private const val KEY_RAISED_FROM = "from"
+    private const val KEY_RAISED_TO = "to"
+    private const val KEY_RAISED_QUIET = "ai_quiet"
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -84,18 +106,18 @@ object OwnerRing {
     private var ownerFlagSet = false
     private var ringtone: Ringtone? = null
     private var vibrator: Vibrator? = null
-    /** Alarm volume before a forced alert raised it from zero; put back when the alert stops. */
-    private var alarmVolumeBefore: Int? = null
+    /** Ring volume before an alert raised it from zero; put back when the alert stops. */
+    private var ringVolumeBefore: Int? = null
 
     /** A ringing call was handed to the owner and has not ended yet. */
     fun isHandedToOwner(): Boolean = handed != null
 
     /**
      * Ring the owner for the ringing call [instanceId]. [aiMissed]: the phone is in AI mode
-     * and the AI did not take the call (the screen and notices say so). [important]: an
-     * emergency service calling back, which alerts past Do Not Disturb and the silent AI
-     * mode ([RingHandoffRules.importantAlertFor]). A second hand-over of the same ring does
-     * nothing.
+     * and the AI did not take the call (the screen and notices say so). [emergency]: an
+     * emergency service calling back (or any call within an hour of an emergency call),
+     * which alerts past Do Not Disturb and silence ([RingHandoffRules.Kind.EMERGENCY]). A
+     * second hand-over of the same ring does nothing.
      */
     fun handToOwner(
         context: Context,
@@ -103,12 +125,12 @@ object OwnerRing {
         callerId: String,
         aiMissed: Boolean,
         why: String,
-        important: Boolean = false,
+        emergency: Boolean = false,
     ) {
         if (!BuildConfig.STANDALONE) return
         val ctx = context.applicationContext
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { handToOwner(ctx, instanceId, callerId, aiMissed, why, important) }
+            main.post { handToOwner(ctx, instanceId, callerId, aiMissed, why, emergency) }
             return
         }
         if (handed != null) {
@@ -129,22 +151,22 @@ object OwnerRing {
             guard.restoreForOwnCall()
         }
         SilentInCallService.unmuteOwnCall()
-        startAlert(ctx, callerId, important)
+        startAlert(ctx, callerId, if (emergency) RingHandoffRules.Kind.EMERGENCY else RingHandoffRules.Kind.ORDINARY)
         postRingNotification(ctx)
         openCallScreen(ctx, SCREEN_INCOMING)
-        Log.w(TAG, "ringing call handed to the owner ($why) instance=$instanceId ai_missed=$aiMissed important=$important")
+        Log.w(TAG, "ringing call handed to the owner ($why) instance=$instanceId ai_missed=$aiMissed emergency=$emergency")
     }
 
     /**
      * [CallAudioService]'s whitelist call that rings the owner directly, and the urgent
      * prompt during an AI call: the same ring and vibration as a call handed here, as an
-     * important alert ([RingHandoffRules.importantAlertFor]). Its own screen and notice stay
-     * [CallAudioService]'s.
+     * important alert ([RingHandoffRules.Kind.IMPORTANT]: it gets through the silent AI
+     * mode's own silence only). Its own screen and notice stay [CallAudioService]'s.
      */
     fun startImportantAlert(context: Context, callerId: String) {
         if (!BuildConfig.STANDALONE) return
         val ctx = context.applicationContext
-        onMain { startAlert(ctx, callerId, important = true) }
+        onMain { startAlert(ctx, callerId, RingHandoffRules.Kind.IMPORTANT) }
     }
 
     /** Stop the ring and vibration (of [startImportantAlert], or of a call handed here). */
@@ -154,26 +176,31 @@ object OwnerRing {
         onMain { stopAlert(ctx, keepNotification = true) }
     }
 
-    /** The owner answers the call that rings for them. [openScreen]: show the call screen. */
-    fun answer(context: Context, openScreen: Boolean = true) {
+    /**
+     * The owner answers the call that rings for them: call [instanceId] only, and only
+     * while it still rings (0 = the call that rings). [openScreen]: show the call screen.
+     */
+    fun answer(context: Context, openScreen: Boolean = true, instanceId: Long = 0L) {
         val ctx = context.applicationContext
         onMain {
-            stopAlert(ctx)
-            if (handed != null) settled = true
-            val ok = SilentInCallService.answerForOwner()
-            Log.i(TAG, "owner answered ok=$ok")
+            val ok = SilentInCallService.answerForOwner(instanceId)
+            if (ok) {
+                stopAlert(ctx)
+                if (handed != null) settled = true
+            }
+            Log.i(TAG, "owner answered instance=$instanceId ok=$ok")
             if (openScreen) openCallScreen(ctx, SCREEN_IN_CALL)
         }
     }
 
-    /** The owner declines the call that rings for them. */
-    fun decline(context: Context) {
+    /** The owner declines the call that rings for them (call [instanceId] only; 0 = the call that rings). */
+    fun decline(context: Context, instanceId: Long = 0L) {
         val ctx = context.applicationContext
         onMain {
-            stopAlert(ctx)
-            if (handed != null) settled = true
-            val ok = SilentInCallService.rejectRinging(byOwner = true)
-            Log.i(TAG, "owner declined ok=$ok")
+            val ok = SilentInCallService.rejectRinging(byOwner = true, instanceId = instanceId)
+            if (ok || handed == null) stopAlert(ctx)
+            if (ok && handed != null) settled = true
+            Log.i(TAG, "owner declined instance=$instanceId ok=$ok")
         }
     }
 
@@ -218,7 +245,7 @@ object OwnerRing {
 
     // ------------------------------------------------------------- ring and vibrate
 
-    private fun startAlert(ctx: Context, callerId: String, important: Boolean) {
+    private fun startAlert(ctx: Context, callerId: String, kind: RingHandoffRules.Kind) {
         stopAlert(ctx, keepNotification = true)
         val ringer = when (ringerMode(ctx)) {
             AudioManager.RINGER_MODE_SILENT -> RingHandoffRules.Ringer.SILENT
@@ -231,21 +258,52 @@ object OwnerRing {
             true
         }
         val dndAllows = dndAllowsCall(ctx, callerId)
-        // The silent AI mode: the ringer, ring volume and Do Not Disturb are Bageo's, not the owner's.
-        val aiQuiet = Prefs.isAiCallEnabled(ctx) && !Prefs.isStandaloneDailySound(ctx)
-        val alert = if (important) {
-            RingHandoffRules.importantAlertFor(ringer, dndAllows, vibrateForCalls, aiQuiet)
-        } else {
-            RingHandoffRules.alertFor(ringer, dndAllows, vibrateForCalls)
-        }
+        // The silent AI mode: the ring volume and Do Not Disturb are Bageo's, not the owner's.
+        val aiQuiet = isAiQuiet(ctx)
+        val alert = RingHandoffRules.alertFor(kind, ringer, dndAllows, vibrateForCalls, aiQuiet)
         Log.i(
             TAG,
-            "owner ring: important=$important ringer=$ringer dnd_allows=$dndAllows ai_quiet=$aiQuiet " +
-                "sound=${alert.sound} vibrate=${alert.vibrate} forced=${alert.forced}",
+            "owner ring: kind=$kind ringer=$ringer dnd_allows=$dndAllows ai_quiet=$aiQuiet " +
+                "sound=${alert.sound} vibrate=${alert.vibrate} pass_silence=${alert.passSilence}",
         )
-        if (alert.sound) playRingtone(ctx, alert.forced)
-        if (alert.vibrate) vibrate(ctx, important)
+        if (alert.sound) playRingtone(ctx, alert.passSilence)
+        if (alert.vibrate) vibrate(ctx, alert.passSilence)
     }
+
+    private fun isAiQuiet(ctx: Context): Boolean =
+        Prefs.isAiCallEnabled(ctx) && !Prefs.isStandaloneDailySound(ctx)
+
+    /**
+     * At start: a ring volume an alert raised from zero and could not put back (the app
+     * was stopped while it rang) goes back to zero, as long as it is still the raised one
+     * and the phone is still in the mode it was raised in ([RingHandoffRules.ringVolumeToRestore]).
+     */
+    fun restoreLeftRingVolume(context: Context) {
+        if (!BuildConfig.STANDALONE) return
+        val ctx = context.applicationContext
+        onMain {
+            if (ringVolumeBefore != null) return@onMain
+            try {
+                val prefs = raisePrefs(ctx)
+                val from = prefs.getInt(KEY_RAISED_FROM, -1)
+                val to = prefs.getInt(KEY_RAISED_TO, -1)
+                if (from < 0 || to < 0) return@onMain
+                val am = ctx.getSystemService(AudioManager::class.java) ?: return@onMain
+                val current = am.getStreamVolume(AudioManager.STREAM_RING)
+                val sameMode = prefs.getBoolean(KEY_RAISED_QUIET, false) == isAiQuiet(ctx)
+                RingHandoffRules.ringVolumeToRestore(from, to, current, sameMode)?.let { v ->
+                    am.setStreamVolume(AudioManager.STREAM_RING, v, 0)
+                    Log.i(TAG, "ring volume $current -> $v (left raised by an alert before a restart)")
+                }
+                prefs.edit().clear().commit()
+            } catch (e: Exception) {
+                Log.w(TAG, "left ring volume check failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun raisePrefs(ctx: Context) =
+        ctx.createDeviceProtectedStorageContext().getSharedPreferences(RAISE_PREFS, Context.MODE_PRIVATE)
 
     private fun stopAlert(ctx: Context, keepNotification: Boolean = false) {
         ringtone?.let { r ->
@@ -255,12 +313,13 @@ object OwnerRing {
             }
         }
         ringtone = null
-        alarmVolumeBefore?.let { before ->
-            alarmVolumeBefore = null
+        ringVolumeBefore?.let { before ->
+            ringVolumeBefore = null
             try {
-                ctx.getSystemService(AudioManager::class.java)?.setStreamVolume(AudioManager.STREAM_ALARM, before, 0)
+                ctx.getSystemService(AudioManager::class.java)?.setStreamVolume(AudioManager.STREAM_RING, before, 0)
+                raisePrefs(ctx).edit().clear().commit()
             } catch (e: Exception) {
-                Log.w(TAG, "alarm volume not put back: ${e.message}")
+                Log.w(TAG, "ring volume not put back: ${e.message}")
             }
         }
         vibrator?.let { v ->
@@ -318,28 +377,22 @@ object OwnerRing {
     }
 
     /**
-     * [forced]: the ring volume is zero (silent AI mode) or Do Not Disturb holds calls
-     * back, so the ringtone plays on the alarm stream (a silent ringer does not mute it),
-     * raised from zero to the owner's own alarm volume for as long as it rings, and asks to
-     * pass Do Not Disturb (Bageo is a privileged phone app; Android ignores it otherwise).
+     * The phone's ringtone at the ring volume. [passSilence]: it asks to pass Do Not
+     * Disturb (Bageo is a privileged phone app; Android ignores it otherwise), and a ring
+     * volume at zero is raised to the owner's own ring volume for as long as it rings.
      */
-    private fun playRingtone(ctx: Context, forced: Boolean) {
+    private fun playRingtone(ctx: Context, passSilence: Boolean) {
         try {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) ?: return
             val r = RingtoneManager.getRingtone(ctx, uri) ?: return
-            r.audioAttributes = if (forced) {
-                raiseAlarmVolume(ctx)
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .setFlags(FLAG_BYPASS_INTERRUPTION_POLICY)
-                    .build()
-            } else {
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            if (passSilence) {
+                raiseRingVolume(ctx)
+                attrs.setFlags(FLAG_BYPASS_INTERRUPTION_POLICY)
             }
+            r.audioAttributes = attrs.build()
             r.isLooping = true
             r.play()
             ringtone = r
@@ -348,26 +401,36 @@ object OwnerRing {
         }
     }
 
-    private fun raiseAlarmVolume(ctx: Context) {
+    /**
+     * Ring volume zero (the silent AI mode set it): raise it for this ring only. The volume
+     * it had is written down first, so a stopped app still puts it back at its next start
+     * ([restoreLeftRingVolume]).
+     */
+    private fun raiseRingVolume(ctx: Context) {
         try {
             val am = ctx.getSystemService(AudioManager::class.java) ?: return
-            val now = am.getStreamVolume(AudioManager.STREAM_ALARM)
+            val now = am.getStreamVolume(AudioManager.STREAM_RING)
             if (now > 0) return
-            val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            val target = PhoneModeManager.savedNormalVolume(ctx, PhoneModeManager.KEY_ALARM)?.takeIf { it in 1..max }
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_RING)
+            val target = PhoneModeManager.savedNormalVolume(ctx, PhoneModeManager.KEY_RING)?.takeIf { it in 1..max }
                 ?: PhoneModeManager.defaultVolume(max)
-            am.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
-            alarmVolumeBefore = now
-            Log.i(TAG, "alarm volume $now -> $target while the owner is alerted")
+            raisePrefs(ctx).edit()
+                .putInt(KEY_RAISED_FROM, now)
+                .putInt(KEY_RAISED_TO, target)
+                .putBoolean(KEY_RAISED_QUIET, isAiQuiet(ctx))
+                .commit()
+            am.setStreamVolume(AudioManager.STREAM_RING, target, 0)
+            ringVolumeBefore = now
+            Log.i(TAG, "ring volume $now -> $target while the owner is alerted")
             // The audio guard's restore for the owner runs on its own thread and may put
             // the saved (zero) volume back just after this: raise it again if so.
-            for (delayMs in ALARM_RECHECK_MS) {
+            for (delayMs in RING_RECHECK_MS) {
                 main.postDelayed({
-                    if (ringtone != null && alarmVolumeBefore != null) {
+                    if (ringtone != null && ringVolumeBefore != null) {
                         try {
-                            if (am.getStreamVolume(AudioManager.STREAM_ALARM) == 0) {
-                                am.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
-                                Log.i(TAG, "alarm volume set to $target again")
+                            if (am.getStreamVolume(AudioManager.STREAM_RING) == 0) {
+                                am.setStreamVolume(AudioManager.STREAM_RING, target, 0)
+                                Log.i(TAG, "ring volume set to $target again")
                             }
                         } catch (_: Exception) {
                         }
@@ -375,15 +438,15 @@ object OwnerRing {
                 }, delayMs)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "alarm volume not raised: ${e.message}")
+            Log.w(TAG, "ring volume not raised: ${e.message}")
         }
     }
 
     /**
-     * [important]: vibrates as an alarm that asks to pass Do Not Disturb and a silent
-     * ringer (honored for privileged apps on Android 13 and later).
+     * [passSilence]: the vibration asks to pass Do Not Disturb and a silent ringer
+     * (honored for privileged apps on Android 13 and later).
      */
-    private fun vibrate(ctx: Context, important: Boolean) {
+    private fun vibrate(ctx: Context, passSilence: Boolean) {
         try {
             val found = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
@@ -394,9 +457,9 @@ object OwnerRing {
             val v = found ?: return
             if (!v.hasVibrator()) return
             val effect = VibrationEffect.createWaveform(VIBRATION, 0)
-            if (important && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (passSilence && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val attrs = VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_ALARM)
+                    .setUsage(VibrationAttributes.USAGE_RINGTONE)
                     .setFlags(
                         VibrationAttributes.FLAG_BYPASS_INTERRUPTION_POLICY,
                         VibrationAttributes.FLAG_BYPASS_INTERRUPTION_POLICY,
@@ -405,7 +468,7 @@ object OwnerRing {
                 v.vibrate(effect, attrs)
             } else {
                 val attrs = AudioAttributes.Builder()
-                    .setUsage(if (important) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
                 @Suppress("DEPRECATION")
@@ -434,6 +497,7 @@ object OwnerRing {
         putExtra("reason", "")
         putExtra("urgent_id", "")
         putExtra("ai_missed", aiMissed)
+        putExtra(EXTRA_CALL, handed ?: 0L)
         addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -464,12 +528,22 @@ object OwnerRing {
         callerName: String = "",
         urgentId: String = "",
         aiMissed: Boolean = false,
+        instanceId: Long = 0L,
     ): PendingIntent {
         val i = Intent().apply {
             setClassName(context, "com.pixelcallai.streamer.OwnerCallActivity")
             // Its own action, so it never replaces the screen's other PendingIntents.
             action = "com.pixelcallai.streamer.CALL_SCREEN_$doWhat"
-            putExtra("mode", SCREEN_IN_CALL)
+            // Answer: the ringing screen stays until the call is up; take over: the call controls.
+            putExtra(
+                "mode",
+                when (doWhat) {
+                    DO_TAKEOVER -> SCREEN_IN_CALL
+                    DO_ANSWER_WHITELIST -> SCREEN_INCOMING_WHITELIST
+                    else -> SCREEN_INCOMING
+                },
+            )
+            putExtra(EXTRA_CALL, instanceId)
             putExtra("caller_id", callerId)
             putExtra("caller_name", callerName)
             putExtra("reason", "")
@@ -494,7 +568,7 @@ object OwnerRing {
         PendingIntent.getBroadcast(
             ctx,
             code,
-            Intent(ctx, OwnerRingActionReceiver::class.java).setAction(action),
+            Intent(ctx, OwnerRingActionReceiver::class.java).setAction(action).putExtra(EXTRA_CALL, handed ?: 0L),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -535,7 +609,7 @@ object OwnerRing {
             .addAction(
                 android.R.drawable.ic_menu_call,
                 text(ctx, "sa_btn_answer", "Answer"),
-                callScreenAction(ctx, 211, DO_ANSWER_RING, caller, aiMissed = aiMissed),
+                callScreenAction(ctx, 211, DO_ANSWER_RING, caller, aiMissed = aiMissed, instanceId = handed ?: 0L),
             )
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
