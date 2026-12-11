@@ -620,6 +620,7 @@ class StandaloneUi(private val activity: Activity) {
         }
         var target = consoleTarget(req.url) ?: return emptyResponse(400)
         val headers = withSystemLanguage(req.requestHeaders ?: emptyMap())
+        val range = headers.entries.firstOrNull { it.key.equals("range", ignoreCase = true) }?.value
         var hops = 0
         while (true) {
             val res = EmbeddedAgent.http(method, target, headers) ?: return emptyResponse(503)
@@ -633,7 +634,7 @@ class StandaloneUi(private val activity: Activity) {
                 }
                 return emptyResponse(502)
             }
-            return toWebResponse(res, method == "HEAD")
+            return toWebResponse(res, method == "HEAD", range)
         }
     }
 
@@ -652,7 +653,8 @@ class StandaloneUi(private val activity: Activity) {
         return LinkedHashMap(given).apply { put("Accept-Language", tags) }
     }
 
-    private fun toWebResponse(res: EmbeddedAgent.HttpResult, headOnly: Boolean): WebResourceResponse {
+    /** [range]: the page's `Range`, which the web view applies again to the body (see [RangeBodyStream]). */
+    private fun toWebResponse(res: EmbeddedAgent.HttpResult, headOnly: Boolean, range: String?): WebResourceResponse {
         val contentType = res.header("content-type").orEmpty()
         val mime = contentType.substringBefore(';').trim().ifEmpty { "application/octet-stream" }
         val charset = CHARSET_RE.find(contentType)?.groupValues?.get(1)?.trim()?.trim('"')?.ifEmpty { null }
@@ -663,7 +665,9 @@ class StandaloneUi(private val activity: Activity) {
         }
         val status = if (res.status in 200..299 || res.status in 400..599) res.status else 502
         val body = if (headOnly) ByteArray(0) else res.body
-        return WebResourceResponse(mime, charset, status, reasonPhrase(status), headers, ByteArrayInputStream(body))
+        val skip = if (headOnly) null else RangeBodyStream.skipBefore(range, status, res.header("content-range"))
+        val stream = if (skip != null) RangeBodyStream(body, skip) else ByteArrayInputStream(body)
+        return WebResourceResponse(mime, charset, status, reasonPhrase(status), headers, stream)
     }
 
     private fun emptyResponse(status: Int): WebResourceResponse =

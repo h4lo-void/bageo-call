@@ -3342,6 +3342,14 @@ for (const ev of ["play", "pause", "ended", "timeupdate", "loadedmetadata", "dur
 $("dPlay").addEventListener("click", () => {
   const a = $("dAudio");
   haptic("tap");
+  // The player gave up loading the recording: load it again and play on from where it stopped.
+  if (a.error && a.getAttribute("src")) {
+    const at = a.currentTime || 0;
+    if (at) a.addEventListener("loadedmetadata", () => { a.currentTime = at; }, { once: true });
+    a.load();
+    a.play().catch(() => toast(t("err_try_again"), true));
+    return;
+  }
   if (!a.paused) { a.pause(); return; }
   if (!a.getAttribute("src")) {
     const first = detail.call && tracksFor(detail.call)[0];
