@@ -581,7 +581,7 @@
     "placeholders": []
   },
   "bk_calls_h": {
-    "where": "a label or sentence in the console. English: Backup files get much bigger.",
+    "where": "Phone app, backup: help under Include call records and recordings. English: Texts and the To do list come along too. The file gets much bigger.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4246,11 +4246,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "f_wl_mode_h_direct": {
-    "where": "a label or sentence in the console. English: This phone doesn't answer; your carrier forwards the call to your number and the AI sta...",
-    "who": "the owner",
-    "placeholders": []
-  },
   "f_wl_mode_h_emergency": {
     "where": "a label or sentence in the console. English: The AI answers first; if it's urgent, it asks the caller to hold and calls you, and onc...",
     "who": "the owner",
@@ -4763,18 +4758,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_ai_off_tag": {
-    "where": "Mobile app status badge when phone is in normal mode. English: Normal phone",
-    "who": "the owner",
-    "placeholders": []
-  },
   "m_ai_on_desc": {
     "where": "Mobile app hero card subtitle when AI answering is on. English: Incoming calls are answered and screened by AI.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_ai_on_tag": {
-    "where": "Mobile app status badge when AI answering is active. English: Active",
     "who": "the owner",
     "placeholders": []
   },
@@ -4948,13 +4933,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_sg_about_d": {
-    "where": "Settings menu item 3 subtitle. English: Status note, frequent callers, phrases, and info AI can share",
-    "who": "the owner",
-    "placeholders": []
-  },
   "m_sg_adv": {
-    "where": "Settings menu item 8 title. English: Permissions & advanced",
+    "where": "Phone app, settings home row: permissions, SIMs and advanced. English: Permissions & advanced",
     "who": "the owner",
     "placeholders": []
   },
@@ -4963,68 +4943,33 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_sg_adv_d_phone": {
-    "where": "Settings menu item 8 subtitle in the phone app. English: Permissions check, SIM cards and version",
-    "who": "the owner",
-    "placeholders": []
-  },
   "m_sg_basics": {
-    "where": "Settings menu item 1 title. English: Basics & voice",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_sg_basics_d": {
-    "where": "Settings menu item 1 subtitle. English: Your name, language, identity, AI voice, and API key",
+    "where": "Phone app, settings home row. English: Voice & language",
     "who": "the owner",
     "placeholders": []
   },
   "m_sg_data": {
-    "where": "Settings menu item 7 title. English: Appearance, backup & packs",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_sg_data_d": {
-    "where": "Settings menu item 7 subtitle. English: Theme, app language, backups, updates, and voice downloads",
+    "where": "Phone app, settings home row: light or dark, app icon, languages, backup. English: Look, backup & language",
     "who": "the owner",
     "placeholders": []
   },
   "m_sg_notify": {
-    "where": "Settings menu item 6 title. English: External alerts & calendar",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_sg_notify_d": {
-    "where": "Settings menu item 6 subtitle. English: Notification channels, appointment confirmation, and calendar",
+    "where": "Phone app, settings home row: notification channels, bookings, summary. English: Notifications & calendar",
     "who": "the owner",
     "placeholders": []
   },
   "m_sg_phone": {
-    "where": "Settings menu item 5 title. English: Priority calls & phone alerts",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_sg_phone_d": {
-    "where": "Settings menu item 5 subtitle. English: Whitelist handling, daily sound, DND sync, and local notifications",
+    "where": "Phone app, settings home row: the phone's own alerts and Do Not Disturb. English: Phone alerts & Do Not Disturb",
     "who": "the owner",
     "placeholders": []
   },
   "m_sg_scam": {
-    "where": "Settings menu item 4 title. English: Scam protection & blocked calls",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_sg_scam_d": {
-    "where": "Settings menu item 4 subtitle. English: Scam checks, time-wasting mode, and rejection voice",
+    "where": "Phone app, settings home row: sales and scam calls, blacklist voice. English: Sales & scam calls",
     "who": "the owner",
     "placeholders": []
   },
   "m_sg_style": {
-    "where": "Settings menu item 2 title. English: Speaking style & answering",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_sg_style_d": {
-    "where": "Settings menu item 2 subtitle. English: Tone slider, ring delay, background sound, and unknown callers",
+    "where": "Phone app, settings home row: talk style, ring time, background sound. English: How it talks",
     "who": "the owner",
     "placeholders": []
   },
@@ -5091,28 +5036,18 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_wl_ai": {
-    "where": "Whitelist action option 4. English: Let AI handle all calls normally",
-    "who": "the owner",
-    "placeholders": []
-  },
   "m_wl_forward": {
-    "where": "Whitelist action option 3. English: Forward or merge to another number",
+    "where": "Phone app, Important callers: choice: the call goes on to another phone. English: Pass to another phone",
     "who": "the owner",
     "placeholders": []
   },
   "m_wl_ring": {
-    "where": "Whitelist action option 2. English: Ring this phone directly for Whitelist",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_wl_title": {
-    "where": "Priority & urgent calls handling title in mobile settings. English: Priority & urgent calls",
+    "where": "Phone app, Important callers: choice: the phone rings for the owner. English: Ring me",
     "who": "the owner",
     "placeholders": []
   },
   "m_wl_urgent": {
-    "where": "Whitelist action option 1. English: AI screens first, pop up takeover when urgent",
+    "where": "Phone app, Important callers: choice: the AI answers and calls the owner in if it is urgent. English: AI answers, calls me if urgent",
     "who": "the owner",
     "placeholders": []
   },
@@ -8400,6 +8335,121 @@
   },
   "d_pause": {
     "where": "Phone app, one call's page: what the round button says to screen readers while the recording plays. English: Pause",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_sg_imp": {
+    "where": "Phone app, settings home: the row that opens who counts as important and what happens when they call. English: Important callers",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_sg_g_call": {
+    "where": "Phone app, settings home: grey heading over the rows about answering calls. English: Answering",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_sg_g_you": {
+    "where": "Phone app, settings home: grey heading over the row about the owner. English: You",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_sg_g_more": {
+    "where": "Phone app, settings home: grey heading over the other rows. English: More",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_who": {
+    "where": "Phone app, Important callers page: grey heading over three ticks (whitelist, other contacts, numbers not in contacts). English: Who is important",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_how": {
+    "where": "Phone app, Important callers page: grey heading over three choices of what happens when they call. English: When they call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_wl_forward_h": {
+    "where": "Phone app, under the choice Pass to another phone: how it works. English: The AI answers, then calls that phone and joins you all in one call.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_fwd_num": {
+    "where": "Phone app: label of the number field shown with Pass to another phone. English: Phone to pass calls to",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_fwd_need": {
+    "where": "Phone app: red line under that field when it is empty. English: Enter the number to pass calls to.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_fwd_bad": {
+    "where": "Phone app: red line under that field when it is not a phone number; it is not saved. English: That isn't a phone number: digits only, with + in front if needed.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_foot": {
+    "where": "Phone app, foot of Important callers when someone is ticked. English: Everyone else is answered by the AI as usual.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_none": {
+    "where": "Phone app, foot of Important callers when nothing is ticked. English: With none ticked, the AI answers every call.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_all_ai": {
+    "where": "Phone app, settings home: grey value of Important callers when nobody is ticked. Short. English: All to the AI",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sv_stall_on": {
+    "where": "Phone app, settings home: grey value of Sales & scam calls when keeping them talking is on. Short. English: Keep them talking",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sv_no_note": {
+    "where": "Phone app, settings home: grey value of About you when there is no status note. Short. English: No note",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sv_dnd_ai": {
+    "where": "Phone app, settings home: grey value of Phone alerts when Do Not Disturb turns on AI answering. Short. English: AI on Do Not Disturb",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sv_fix": {
+    "where": "Phone app, settings home: grey value of Permissions when something needs fixing. Short. English: Needs a look",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_key_phone": {
+    "where": "Phone app, Voice & language page: label of the field for the key the AI voice needs (from Google). English: AI key",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_vad_phone": {
+    "where": "Phone app, advanced: switch to let the AI decide when the caller has finished speaking. English: Let the AI tell when the caller is done",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_simlang_h_phone": {
+    "where": "Phone app: help under the language of each SIM. English: Calls to this SIM start in the main language; a call from abroad uses the second language set for its region, else its country's language.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "lang_notify_too_t": {
+    "where": "Phone app: question after the app's language is changed. {lang} is the new language's name. English: Switch notifications and summaries to {lang} too?",
+    "who": "the owner",
+    "placeholders": ["lang", "lang"]
+  },
+  "lang_notify_too_b": {
+    "where": "Phone app: second line of that question. {lang} is the language they are in now. English: They are in {lang} now. The language the AI speaks on calls doesn't change.",
+    "who": "the owner",
+    "placeholders": ["lang", "lang"]
+  },
+  "lang_notify_too_ok": {
+    "where": "Phone app: the yes button of that question. English: Switch too",
     "who": "the owner",
     "placeholders": []
   }

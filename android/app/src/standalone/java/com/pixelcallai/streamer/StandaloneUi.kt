@@ -85,6 +85,8 @@ class StandaloneUi(private val activity: Activity) {
     private var pageReady = false
     private var grantRequestedAt = 0L
     private var grantRationaleBefore: Map<String, Boolean> = emptyMap()
+    private var contactsRationaleBefore = false
+    private var contactsRequestedAt = 0L
     private var backCallback: Any? = null
     private var lastStartAttempt = 0L
 
@@ -96,9 +98,6 @@ class StandaloneUi(private val activity: Activity) {
 
     /** Headers (the console password) for the backup file being picked; null: none asked. */
     private var pendingImportHeaders: String? = null
-
-    /** The console's colours (the phone's own palette when it has one) for the bars and the web view. */
-    private val theme by lazy { ThemeBridge(activity) }
 
     private data class PendingExport(
         val stagedFile: File?,
@@ -312,7 +311,22 @@ class StandaloneUi(private val activity: Activity) {
             if (PhoneContactsSync.hasPermission(activity)) {
                 runContactsSync(pendingStarredToWhitelist)
             } else {
-                Toast.makeText(activity, R.string.sa_contacts_perm_denied, Toast.LENGTH_SHORT).show()
+                // Turned down for good ("Don't ask again", or no dialog came up at all):
+                // only the app's page in the phone's settings can allow it now.
+                val answeredInstantly = SystemClock.elapsedRealtime() - contactsRequestedAt < INSTANT_DENIAL_MS
+                val forGood = !activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS) &&
+                    (contactsRationaleBefore || answeredInstantly)
+                if (forGood) {
+                    Toast.makeText(activity, R.string.msg_perm_settings, Toast.LENGTH_LONG).show()
+                    launch(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${activity.packageName}"),
+                        ),
+                    )
+                } else {
+                    Toast.makeText(activity, R.string.sa_contacts_perm_denied, Toast.LENGTH_SHORT).show()
+                }
                 pushContactsSyncResult(PhoneContactsSync.SyncResult(ok = false, error = "no_permission"))
             }
             pushNativeState()
@@ -375,18 +389,18 @@ class StandaloneUi(private val activity: Activity) {
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView() {
         // The page's own background before it paints: no white flash, same colour as the page.
-        webView.setBackgroundColor(theme.pageColor(isSystemNight()))
+        webView.setBackgroundColor(pageColor(isSystemNight()))
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
             allowContentAccess = false
-            textZoom = 100
+            // The phone's font size (Settings > Display) also sizes the page's text.
+            textZoom = (activity.resources.configuration.fontScale * 100f).toInt().coerceIn(85, 200)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         webView.addJavascriptInterface(MobileAppJsBridge(), "BageoAndroid")
-        webView.addJavascriptInterface(theme, "BageoTheme")
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
@@ -491,14 +505,12 @@ class StandaloneUi(private val activity: Activity) {
         }
         if (st.ready && !embeddedSettingsSynced) {
             embeddedSettingsSynced = true
-            val action = Prefs.standaloneWhitelistAction(activity)
-            EmbeddedAgent.patchSettings(
-                activity,
-                JSONObject()
-                    .put("standalone_whitelist_action", action)
-                    .put("gemini_live_enabled", true)
-                    .toString(),
-            )
+            EmbeddedAgent.patchSettings(activity, JSONObject().put("gemini_live_enabled", true).toString())
+            try {
+                httpExecutor.execute { adoptAgentWhitelistAction() }
+            } catch (e: Exception) {
+                Log.w(TAG, "whitelist action check not queued: ${e.message}")
+            }
         }
         if (st.ready && !consoleLoaded) {
             consoleLoaded = true
@@ -516,6 +528,60 @@ class StandaloneUi(private val activity: Activity) {
             val openCall = pendingOpenCallId!!
             pendingOpenCallId = null
             webView.evaluateJavascript("location.hash='#call=' + ${JSONObject.quote(openCall)};", null)
+        }
+    }
+
+    /**
+     * How important callers are handled lives in Bageo's settings (`standalone_whitelist_action`);
+     * the phone keeps a copy for its call screens. At start the copy follows Bageo, so a restored
+     * backup is not put back to what the phone had before. Only a Bageo without the setting gets
+     * the phone's copy. The older "everything to the AI" (`ai_only`) becomes "nobody counts as
+     * important" with ringing as the way, once. Runs off the main thread.
+     */
+    private fun adoptAgentWhitelistAction() {
+        val res = try {
+            EmbeddedAgent.http("GET", "/calls/api/settings", mapOf("X-Bageo-Console" to "1"))
+        } catch (e: Exception) {
+            Log.w(TAG, "settings not read: ${e.message}")
+            null
+        }
+        val settings = if (res != null && res.ok) {
+            try {
+                JSONObject(String(res.body, Charsets.UTF_8)).optJSONObject("settings")
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        // Not known: both copies stay as they are.
+        if (settings == null) return
+        val agentAction = settings.optString("standalone_whitelist_action", "").trim()
+        if (agentAction.isEmpty()) {
+            EmbeddedAgent.patchSettings(
+                activity,
+                JSONObject().put("standalone_whitelist_action", Prefs.standaloneWhitelistAction(activity)).toString(),
+            )
+            return
+        }
+        var action = Prefs.normalizeWhitelistAction(agentAction)
+        if (action == Prefs.WHITELIST_ACTION_AI_ONLY) {
+            action = Prefs.WHITELIST_ACTION_RING_PHONE
+            EmbeddedAgent.patchSettings(
+                activity,
+                JSONObject()
+                    .put("transfer_whitelist", false)
+                    .put("transfer_contacts", false)
+                    .put("transfer_others", false)
+                    .put("standalone_whitelist_action", action)
+                    .toString(),
+            )
+        }
+        if (Prefs.standaloneWhitelistAction(activity) != action) {
+            Prefs.setStandaloneWhitelistAction(activity, action)
+        }
+        activity.runOnUiThread {
+            if (!activity.isDestroyed) pushNativeState()
         }
     }
 
@@ -892,6 +958,8 @@ class StandaloneUi(private val activity: Activity) {
                 performHaptic("tap")
                 pendingStarredToWhitelist = starredToWhitelist
                 if (!PhoneContactsSync.hasPermission(activity)) {
+                    contactsRationaleBefore = activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)
+                    contactsRequestedAt = SystemClock.elapsedRealtime()
                     ActivityCompat.requestPermissions(
                         activity,
                         arrayOf(Manifest.permission.READ_CONTACTS),
@@ -954,7 +1022,7 @@ class StandaloneUi(private val activity: Activity) {
             activity.runOnUiThread {
                 val dark = theme == "dark"
                 applySystemBarTheme(dark)
-                if (::webView.isInitialized) webView.setBackgroundColor(this@StandaloneUi.theme.pageColor(dark))
+                if (::webView.isInitialized) webView.setBackgroundColor(pageColor(dark))
             }
         }
 
@@ -1572,6 +1640,11 @@ class StandaloneUi(private val activity: Activity) {
         }
     }
 
+    /** The page's own two colours (white, black) for the window round it and the system bars. */
+    private fun pageColor(dark: Boolean): Int = if (dark) PAGE_DARK else PAGE_LIGHT
+
+    private fun navColor(dark: Boolean): Int = if (dark) NAV_DARK else NAV_LIGHT
+
     private fun syncSystemBarsWithSystemNightMode() {
         applySystemBarTheme(isSystemNight())
     }
@@ -1582,8 +1655,9 @@ class StandaloneUi(private val activity: Activity) {
 
     @Suppress("DEPRECATION")
     private fun applySystemBarTheme(isDark: Boolean) {
-        val bgColor = theme.pageColor(isDark)
-        val navColor = theme.navColor(isDark)
+        val bgColor = pageColor(isDark)
+        val navColor = navColor(isDark)
+        if (::rootView.isInitialized) rootView.setBackgroundColor(bgColor)
         try {
             activity.window.statusBarColor = bgColor
             activity.window.navigationBarColor = navColor
@@ -1648,5 +1722,9 @@ class StandaloneUi(private val activity: Activity) {
         private const val POLL_READY_MS = 200L
         private const val TICK_MS = 2_500L
         private const val INSTANT_DENIAL_MS = 350L
+        private const val PAGE_LIGHT = 0xFFFFFFFF.toInt()
+        private const val PAGE_DARK = 0xFF000000.toInt()
+        private const val NAV_LIGHT = 0xFFFAFAFC.toInt()
+        private const val NAV_DARK = 0xFF121214.toInt()
     }
 }

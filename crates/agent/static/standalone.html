@@ -332,7 +332,8 @@ input[type=search]{border-radius:12px;padding-inline:14px}
 .ptrack>b{background:var(--text);transform:scaleX(0);transform-origin:0 50%}
 [dir=rtl] .ptrack>b{transform-origin:100% 50%}
 .ptime{flex:0 0 auto;min-width:6.5em;text-align:end;white-space:nowrap}
-audio{display:none}
+#dAudio{display:none}
+audio{display:block;width:100%;height:40px;margin-top:8px}
 .seg#dTracks{margin-bottom:6px}
 /* the conversation: the line being said is lit */
 .chat-wrap{position:relative}
@@ -967,73 +968,87 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
     </div>
     <div id="setLoading"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
 
-    <!-- Settings Root Menu -->
-    <div class="stack" id="setMenu" hidden>
-      <div class="card smenu">
-        <button type="button" class="smenu-row" data-sub="basics">
-          <span class="smenu-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg></span>
-          <span class="smenu-body"><b><span data-i18n="m_sg_basics"></span><span class="smenu-dot" id="dotBasics" hidden></span></b><small id="subBasics" data-i18n="m_sg_basics_d"></small></span>
-          <span class="smenu-chev" aria-hidden="true"></span>
+    <!-- Settings home: one row per page, its current value in grey -->
+    <div id="setMenu" hidden>
+      <h2 class="gl" data-i18n="m_sg_g_call"></h2>
+      <div class="smenu">
+        <button type="button" class="srow" data-sub="basics">
+          <span class="sl" data-i18n="m_sg_basics"></span><span class="smenu-dot" id="dotBasics" hidden></span>
+          <span class="sv" id="subBasics"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
         </button>
-        <button type="button" class="smenu-row" data-sub="answer">
-          <span class="smenu-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-          <span class="smenu-body"><b><span data-i18n="m_sg_style"></span></b><small id="subStyle" data-i18n="m_sg_style_d"></small></span>
-          <span class="smenu-chev" aria-hidden="true"></span>
+        <button type="button" class="srow" data-sub="imp">
+          <span class="sl" data-i18n="m_sg_imp"></span><span class="smenu-dot" id="dotImp" hidden></span>
+          <span class="sv" id="subImp"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
         </button>
-        <button type="button" class="smenu-row" data-sub="prompt">
-          <span class="smenu-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20c1.5-3.5 4.2-5 7-5s5.5 1.5 7 5"/></svg></span>
-          <span class="smenu-body"><b><span data-i18n="m_sg_about"></span></b><small id="subAbout" data-i18n="m_sg_about_d"></small></span>
-          <span class="smenu-chev" aria-hidden="true"></span>
+        <button type="button" class="srow" data-sub="spam">
+          <span class="sl" data-i18n="m_sg_scam"></span>
+          <span class="sv" id="subScam"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
         </button>
-        <button type="button" class="smenu-row" data-sub="spam">
-          <span class="smenu-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
-          <span class="smenu-body"><b><span data-i18n="m_sg_scam"></span></b><small id="subScam" data-i18n="m_sg_scam_d"></small></span>
-          <span class="smenu-chev" aria-hidden="true"></span>
-        </button>
-      </div>
-
-      <div class="card smenu">
-        <button type="button" class="smenu-row" data-sub="phone">
-          <span class="smenu-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></span>
-          <span class="smenu-body"><b><span data-i18n="m_sg_phone"></span></b><small id="subPhone" data-i18n="m_sg_phone_d"></small></span>
-          <span class="smenu-chev" aria-hidden="true"></span>
-        </button>
-        <button type="button" class="smenu-row" data-sub="notify">
-          <span class="smenu-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></span>
-          <span class="smenu-body"><b><span data-i18n="m_sg_notify"></span></b><small id="subNotify" data-i18n="m_sg_notify_d"></small></span>
-          <span class="smenu-chev" aria-hidden="true"></span>
-        </button>
-        <button type="button" class="smenu-row" data-sub="data">
-          <span class="smenu-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>
-          <span class="smenu-body"><b><span data-i18n="m_sg_data"></span></b><small id="subData" data-i18n="m_sg_data_d"></small></span>
-          <span class="smenu-chev" aria-hidden="true"></span>
-        </button>
-        <button type="button" class="smenu-row" data-sub="adv">
-          <span class="smenu-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
-          <span class="smenu-body"><b><span data-i18n="m_sg_adv"></span><span class="smenu-dot" id="dotAdv" hidden></span></b><small id="subAdv" data-i18n="m_sg_adv_d_phone"></small></span>
-          <span class="smenu-chev" aria-hidden="true"></span>
+        <button type="button" class="srow" data-sub="answer">
+          <span class="sl" data-i18n="m_sg_style"></span>
+          <span class="sv" id="subStyle"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
         </button>
       </div>
-      <p class="help" style="text-align:center" data-i18n="s_meta"></p>
+      <h2 class="gl" data-i18n="m_sg_g_you"></h2>
+      <div class="smenu">
+        <button type="button" class="srow" data-sub="prompt">
+          <span class="sl" data-i18n="m_sg_about"></span><span class="smenu-dot" id="dotAbout" hidden></span>
+          <span class="sv" id="subAbout"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
+        </button>
+      </div>
+      <h2 class="gl" data-i18n="m_sg_g_more"></h2>
+      <div class="smenu">
+        <button type="button" class="srow" data-sub="notify">
+          <span class="sl" data-i18n="m_sg_notify"></span>
+          <span class="sv" id="subNotify"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
+        </button>
+        <button type="button" class="srow" data-sub="phone">
+          <span class="sl" data-i18n="m_sg_phone"></span>
+          <span class="sv" id="subPhone"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
+        </button>
+        <button type="button" class="srow" data-sub="data">
+          <span class="sl" data-i18n="m_sg_data"></span>
+          <span class="sv" id="subData"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
+        </button>
+        <button type="button" class="srow" data-sub="adv">
+          <span class="sl" data-i18n="m_sg_adv"></span><span class="smenu-dot" id="dotAdv" hidden></span>
+          <span class="sv" id="subAdv"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
+        </button>
+      </div>
+      <p class="foot" style="text-align:center;margin-top:22px" data-i18n="s_meta"></p>
     </div>
 
     <!-- Settings Sub-Pages Form (Instant Auto-Save) -->
     <form id="setForm" autocomplete="off" novalidate hidden>
-      <!-- Subpage 1: Basics & Voice -->
+      <!-- Subpage: voice and language -->
       <div class="spage" id="sp-basics" data-sp="basics" hidden>
         <div class="card pad">
-          <div class="field">
-            <label for="f-owner_name" data-i18n="f_owner"></label>
-            <input type="text" id="f-owner_name" data-k="owner_name" data-t="text" maxlength="40" data-i18n-ph="f_owner_ph" />
-            <div class="help" data-i18n="f_owner_h"></div>
+          <h3 class="gl" id="lbl-style" data-i18n="f_style"></h3>
+          <div class="choice" role="radiogroup" aria-labelledby="lbl-style" data-k="answer_style" data-t="radio">
+            <label><input type="radio" name="answer_style" value="assistant" /><span><b data-i18n="style_assistant"></b><small data-i18n="style_assistant_d"></small></span></label>
+            <label><input type="radio" name="answer_style" value="persona" /><span><b data-i18n="style_persona"></b><small data-i18n="style_persona_d"></small></span></label>
           </div>
 
           <div class="field">
-            <div class="lbl" id="lbl-style" data-i18n="f_style"></div>
-            <div class="choice" role="radiogroup" aria-labelledby="lbl-style" data-k="answer_style" data-t="radio">
-              <label><input type="radio" name="answer_style" value="assistant" /><span><b data-i18n="style_assistant"></b><small data-i18n="style_assistant_d"></small></span></label>
-              <label><input type="radio" name="answer_style" value="persona" /><span><b data-i18n="style_persona"></b><small data-i18n="style_persona_d"></small></span></label>
+            <label for="f-gemini_voice_name" data-i18n="f_voice"></label>
+            <div class="with-btn">
+              <select id="f-gemini_voice_name" data-k="gemini_voice_name" data-t="text"></select>
+              <button type="button" class="btn" id="btnPvVoice" data-i18n="pv_voice"></button>
             </div>
+            <div class="help" data-i18n="f_voice_h"></div>
+          </div>
+          <div class="pv" id="pvVoiceBox" hidden>
+            <span class="pv-status" id="pvVoiceStatus" aria-live="polite"></span>
+            <audio id="pvVoiceAudio" controls preload="none" hidden></audio>
           </div>
 
           <div class="field">
@@ -1054,23 +1069,39 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 
         <div class="card pad">
           <div class="field">
-            <label for="f-gemini_api_key"><span data-i18n="f_key"></span><span class="tag" data-flag="gemini_api_key"></span></label>
+            <label for="f-gemini_api_key"><span data-i18n="f_key_phone"></span><span class="tag" data-flag="gemini_api_key"></span></label>
             <div data-secret="gemini_api_key"></div>
             <div class="help"><span data-i18n="f_key_h"></span> <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" data-i18n="f_key_link"></a></div>
           </div>
+        </div>
+      </div>
 
-          <div class="field">
-            <label for="f-gemini_voice_name" data-i18n="f_voice"></label>
-            <div class="with-btn">
-              <select id="f-gemini_voice_name" data-k="gemini_voice_name" data-t="text"></select>
-              <button type="button" class="btn" id="btnPvVoice" data-i18n="pv_voice"></button>
+      <!-- Subpage: important callers (who counts, and what happens when they call) -->
+      <div class="spage" id="sp-imp" data-sp="imp" hidden>
+        <div class="card pad">
+          <h3 class="gl" id="lbl-imp-who" data-i18n="imp_who"></h3>
+          <div class="opts" role="group" aria-labelledby="lbl-imp-who">
+            <label class="opt"><input type="checkbox" class="ck" id="f-transfer_whitelist" data-k="transfer_whitelist" data-t="bool" /><span><b data-i18n="f_wl_who_wl"></b></span></label>
+            <label class="opt"><input type="checkbox" class="ck" id="f-transfer_contacts" data-k="transfer_contacts" data-t="bool" /><span><b data-i18n="f_wl_who_contacts"></b></span></label>
+            <label class="opt"><input type="checkbox" class="ck" id="f-transfer_others" data-k="transfer_others" data-t="bool" /><span><b data-i18n="f_wl_who_others"></b><small data-i18n="f_wl_who_others_h"></small></span></label>
+          </div>
+
+          <h3 class="gl" id="lbl-m-wl" data-i18n="imp_how"></h3>
+          <div class="choice" role="radiogroup" aria-labelledby="lbl-m-wl" id="mWlGroup">
+            <label><input type="radio" name="m_wl_action" value="ring_phone" /><span><b data-i18n="m_wl_ring"></b></span></label>
+            <label><input type="radio" name="m_wl_action" value="urgent_prompt" /><span><b data-i18n="m_wl_urgent"></b></span></label>
+            <label><input type="radio" name="m_wl_action" value="forward_number" /><span><b data-i18n="m_wl_forward"></b><small data-i18n="m_wl_forward_h"></small></span></label>
+          </div>
+
+          <!-- The other phone: only with "Pass to another phone" -->
+          <div class="subbox" id="wlForwardBox" hidden>
+            <div class="field">
+              <label for="f-whitelist_forward_number" data-i18n="imp_fwd_num"></label>
+              <input type="tel" id="f-whitelist_forward_number" data-k="whitelist_forward_number" data-t="text" maxlength="40" autocomplete="off" inputmode="tel" data-i18n-ph="f_wl_num_ph" aria-describedby="wlNumErr" />
+              <div class="field-err" id="wlNumErr" role="alert" hidden></div>
             </div>
-            <div class="help" data-i18n="f_voice_h"></div>
           </div>
-          <div class="pv" id="pvVoiceBox" hidden>
-            <span class="pv-status" id="pvVoiceStatus" aria-live="polite"></span>
-            <audio id="pvVoiceAudio" controls preload="none" hidden></audio>
-          </div>
+          <p class="foot" id="impFoot" data-i18n="imp_foot"></p>
         </div>
       </div>
 
@@ -1209,80 +1240,90 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
         </div>
       </div>
 
-      <!-- Subpage 3: About You & Status Note -->
+      <!-- Subpage: about you and the status note -->
       <div class="spage" id="sp-prompt" data-sp="prompt" hidden>
         <div class="card pad">
-          <label class="sw" style="padding-top:0">
+          <div class="field">
+            <label for="f-owner_name" data-i18n="f_owner"></label>
+            <input type="text" id="f-owner_name" data-k="owner_name" data-t="text" maxlength="40" dir="auto" data-i18n-ph="f_owner_ph" />
+            <div class="help" data-i18n="f_owner_h"></div>
+          </div>
+        </div>
+
+        <div class="card pad">
+          <label class="sw">
             <span><b data-i18n="f_status"></b><small data-i18n="f_status_h"></small></span>
             <input type="checkbox" id="f-owner_status_enabled" data-k="owner_status_enabled" data-t="bool" />
           </label>
           <div class="field">
-            <textarea id="f-owner_status_text" data-k="owner_status_text" data-t="text" rows="3" maxlength="400" data-i18n-ph="f_status_ph" data-i18n-aria="f_status"></textarea>
+            <textarea id="f-owner_status_text" data-k="owner_status_text" data-t="text" rows="3" maxlength="400" dir="auto" data-i18n-ph="f_status_ph" data-i18n-aria="f_status"></textarea>
             <div class="help"><span id="statusCount">0</span> / 400</div>
           </div>
         </div>
 
         <div class="card pad">
-          <p class="help" style="margin-top:0;margin-bottom:10px" data-i18n="g_prompt_d"></p>
-          <div class="field">
-            <div class="lbl" id="lbl-ab-callers" data-i18n="ab_callers"></div>
-            <div class="choice" role="radiogroup" aria-labelledby="lbl-ab-callers" data-k="about_callers" data-t="radio" id="abCallers">
-              <label><input type="radio" name="about_callers" value="family" /><span><b data-i18n="ab_c_family"></b></span></label>
-              <label><input type="radio" name="about_callers" value="work" /><span><b data-i18n="ab_c_work"></b></span></label>
-              <label><input type="radio" name="about_callers" value="both" /><span><b data-i18n="ab_c_both"></b></span></label>
-            </div>
-            <div class="help" id="abSuggest" aria-live="polite" hidden></div>
+          <p class="help" style="margin-top:0" data-i18n="g_prompt_d"></p>
+          <h3 class="gl" id="lbl-ab-callers" data-i18n="ab_callers"></h3>
+          <div class="choice" role="radiogroup" aria-labelledby="lbl-ab-callers" data-k="about_callers" data-t="radio" id="abCallers">
+            <label><input type="radio" name="about_callers" value="family" /><span><b data-i18n="ab_c_family"></b></span></label>
+            <label><input type="radio" name="about_callers" value="work" /><span><b data-i18n="ab_c_work"></b></span></label>
+            <label><input type="radio" name="about_callers" value="both" /><span><b data-i18n="ab_c_both"></b></span></label>
           </div>
+          <div class="help" id="abSuggest" aria-live="polite" hidden></div>
           <div class="field"><label for="f-about_work" data-i18n="ab_work"></label>
-            <input type="text" id="f-about_work" data-k="about_work" data-t="text" maxlength="120" data-i18n-ph="ab_work_ph" /></div>
+            <input type="text" id="f-about_work" data-k="about_work" data-t="text" maxlength="120" dir="auto" data-i18n-ph="ab_work_ph" /></div>
           <div class="field" id="abSayField"><div class="lbl" id="lbl-ab-say" data-i18n="ab_say"></div>
             <div class="ab-chips" id="f-about_say" data-k="about_say" data-t="chips" role="group" aria-labelledby="lbl-ab-say">
-              <input type="text" class="ab-in" maxlength="120" data-i18n-ph="ab_say_ph" data-i18n-aria="ab_say" />
+              <input type="text" class="ab-in" maxlength="120" dir="auto" data-i18n-ph="ab_say_ph" data-i18n-aria="ab_say" />
             </div></div>
           <div class="field" id="abAvoidField"><div class="lbl" id="lbl-ab-avoid" data-i18n="ab_avoid"></div>
             <div class="ab-chips" id="f-about_avoid" data-k="about_avoid" data-t="chips" role="group" aria-labelledby="lbl-ab-avoid">
-              <input type="text" class="ab-in" maxlength="120" data-i18n-ph="ab_avoid_ph" data-i18n-aria="ab_avoid" />
+              <input type="text" class="ab-in" maxlength="120" dir="auto" data-i18n-ph="ab_avoid_ph" data-i18n-aria="ab_avoid" />
             </div>
             <div class="help" data-i18n="ab_say_h"></div></div>
           <div class="field" id="abAsksField" hidden><div class="lbl" id="lbl-ab-asks" data-i18n="ab_asks"></div>
-            <div role="group" aria-labelledby="lbl-ab-asks" id="f-about_message_asks" data-k="about_message_asks" data-t="multi">
-              <label class="sw"><span><b data-i18n="ab_ask_name"></b></span><input type="checkbox" value="name" /></label>
-              <label class="sw"><span><b data-i18n="ab_ask_callback"></b></span><input type="checkbox" value="callback" /></label>
-              <label class="sw"><span><b data-i18n="ab_ask_reason"></b></span><input type="checkbox" value="reason" /></label>
-              <label class="sw"><span><b data-i18n="ab_ask_urgency"></b></span><input type="checkbox" value="urgency" /></label>
+            <div role="group" aria-labelledby="lbl-ab-asks" id="f-about_message_asks" data-k="about_message_asks" data-t="multi" class="opts">
+              <label class="opt"><input type="checkbox" class="ck" value="name" /><span><b data-i18n="ab_ask_name"></b></span></label>
+              <label class="opt"><input type="checkbox" class="ck" value="callback" /><span><b data-i18n="ab_ask_callback"></b></span></label>
+              <label class="opt"><input type="checkbox" class="ck" value="reason" /><span><b data-i18n="ab_ask_reason"></b></span></label>
+              <label class="opt"><input type="checkbox" class="ck" value="urgency" /><span><b data-i18n="ab_ask_urgency"></b></span></label>
             </div></div>
           <div class="field"><label for="f-about_parcel" data-i18n="ab_parcel"></label>
-            <input type="text" id="f-about_parcel" data-k="about_parcel" data-t="text" maxlength="80" /></div>
+            <input type="text" id="f-about_parcel" data-k="about_parcel" data-t="text" maxlength="80" dir="auto" /></div>
           <div class="field"><label for="f-about_extra" data-i18n="ab_extra"></label>
-            <textarea id="f-about_extra" data-k="about_extra" data-t="text" rows="3" maxlength="300"></textarea>
+            <textarea id="f-about_extra" data-k="about_extra" data-t="text" rows="3" maxlength="300" dir="auto"></textarea>
             <div class="help"><span id="abExtraCount">0</span> / 300</div></div>
         </div>
 
         <div class="card pad">
           <div class="field"><label for="f-owner_aliases" data-i18n="f_owner_aliases"></label>
-            <textarea id="f-owner_aliases" data-k="owner_aliases" data-t="lines" rows="2" spellcheck="false" data-i18n-ph="f_owner_aliases_ph"></textarea>
+            <textarea id="f-owner_aliases" data-k="owner_aliases" data-t="lines" rows="2" spellcheck="false" dir="auto" data-i18n-ph="f_owner_aliases_ph"></textarea>
             <div class="help" data-i18n="f_owner_aliases_h"></div></div>
           <div class="field"><label for="f-knowledge_notes" data-i18n="f_knowledge"></label>
-            <textarea id="f-knowledge_notes" data-k="knowledge_notes" data-t="text" rows="4" maxlength="6000" data-i18n-ph="f_knowledge_ph"></textarea>
+            <textarea id="f-knowledge_notes" data-k="knowledge_notes" data-t="text" rows="4" maxlength="6000" dir="auto" data-i18n-ph="f_knowledge_ph"></textarea>
             <div class="help" data-i18n="f_knowledge_h"></div></div>
         </div>
       </div>
 
-      <!-- Subpage 4: Scam Protection & Blocked Calls -->
+      <!-- Subpage: sales and scam calls, blacklist -->
       <div class="spage" id="sp-spam" data-sp="spam" hidden>
         <div class="card pad">
-          <p class="help" style="margin-top:0" data-i18n="g_spam_d"></p>
+          <p class="help" style="margin-top:0;margin-bottom:6px" data-i18n="g_spam_d"></p>
           <label class="sw"><span><b data-i18n="f_stall"></b><small data-i18n="f_stall_h"></small></span><input type="checkbox" data-k="persona_stall_spam" data-t="bool" /></label>
           <label class="sw"><span><b data-i18n="f_scam_blind"></b><small data-i18n="f_scam_blind_h"></small></span><input type="checkbox" data-k="scam_review_without_keywords" data-t="bool" /></label>
           <div class="field"><label for="f-persona_stall_max_min" data-i18n="f_stall_max"></label>
             <div class="inline"><input type="number" id="f-persona_stall_max_min" data-k="persona_stall_max_min" data-t="int" min="3" max="360" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div>
             <div class="help" data-i18n="f_stall_max_h"></div></div>
-          <div class="field"><label for="f-gemini_stall_model" data-i18n="f_stall_model"></label>
-            <input type="text" id="f-gemini_stall_model" data-k="gemini_stall_model" data-t="text" list="modelList" spellcheck="false" />
-            <div class="help" data-i18n="f_stall_model_h"></div></div>
+          <details class="fold" style="margin-top:10px">
+            <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
+            <div class="field"><label for="f-gemini_stall_model" data-i18n="f_stall_model"></label>
+              <input type="text" id="f-gemini_stall_model" data-k="gemini_stall_model" data-t="text" list="modelList" spellcheck="false" dir="ltr" />
+              <div class="help" data-i18n="f_stall_model_h"></div></div>
+          </details>
         </div>
 
         <div class="card pad">
+          <h3 class="gl" data-i18n="ct_tab_blacklist"></h3>
           <div class="field">
             <label for="f-reject_mode" data-i18n="bl_mode"></label>
             <select id="f-reject_mode" data-k="reject_mode" data-t="text">
@@ -1306,81 +1347,45 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
             <div class="help"><span data-i18n="f_reject_text_h"></span> <span class="muted" id="rejectTextCount" dir="ltr"></span></div>
             <div class="pv" id="rejectWordsBox" hidden>
               <span class="pv-status" id="rejectWordsStatus" role="status"></span>
-              <button type="button" class="btn sm ghost" id="rejectWordsRetry" data-i18n="retry" hidden></button>
+              <button type="button" class="link" id="rejectWordsRetry" data-i18n="retry" hidden></button>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Subpage 5: Priority Calls & Local Phone Notifications -->
+      <!-- Subpage: the phone's own notifications and do-not-disturb -->
       <div class="spage" id="sp-phone" data-sp="phone" hidden>
         <div class="card pad">
-          <div class="field">
-            <div class="lbl" id="lbl-m-wl" data-i18n="m_wl_title"></div>
-            <div class="choice" role="radiogroup" aria-labelledby="lbl-m-wl" id="mWlGroup">
-              <label><input type="radio" name="m_wl_action" value="urgent_prompt" /><span><b data-i18n="m_wl_urgent"></b></span></label>
-              <label><input type="radio" name="m_wl_action" value="ring_phone" /><span><b data-i18n="m_wl_ring"></b></span></label>
-              <label><input type="radio" name="m_wl_action" value="forward_number" /><span><b data-i18n="m_wl_forward"></b></span></label>
-              <label><input type="radio" name="m_wl_action" value="ai_only" /><span><b data-i18n="m_wl_ai"></b></span></label>
-            </div>
-          </div>
-
-          <!-- Extra forwarding config shown only when forward_number is chosen -->
-          <div class="subbox" id="wlForwardBox" hidden>
-            <div class="field">
-              <label for="f-whitelist_mode" data-i18n="f_wl_mode"></label>
-              <select id="f-whitelist_mode" data-k="whitelist_mode" data-t="text">
-                <option value="off" hidden></option>
-                <option value="direct" data-i18n="wl_m_direct"></option>
-                <option value="emergency" data-i18n="wl_m_emergency"></option>
-              </select>
-              <div class="help" id="wlModeHelpText" data-i18n="f_wl_mode_h_emergency"></div>
-            </div>
-            <div class="field">
-              <label for="f-whitelist_forward_number" data-i18n="f_wl_num"></label>
-              <input type="tel" id="f-whitelist_forward_number" data-k="whitelist_forward_number" data-t="text" maxlength="40" autocomplete="off" data-i18n-ph="f_wl_num_ph" />
-              <div class="help" data-i18n="f_wl_num_h"></div>
-            </div>
-            <div class="field">
-              <div class="lbl" data-i18n="f_wl_who"></div>
-              <label class="sw"><span><b data-i18n="f_wl_who_wl"></b></span><input type="checkbox" data-k="transfer_whitelist" data-t="bool" /></label>
-              <label class="sw"><span><b data-i18n="f_wl_who_contacts"></b></span><input type="checkbox" data-k="transfer_contacts" data-t="bool" /></label>
-              <label class="sw"><span><b data-i18n="f_wl_who_others"></b><small data-i18n="f_wl_who_others_h"></small></span><input type="checkbox" data-k="transfer_others" data-t="bool" /></label>
-            </div>
-          </div>
-        </div>
-
-        <div class="card pad">
-          <label class="sw" style="padding-top:0"><span><b data-i18n="m_daily_sound"></b><small data-i18n="m_daily_sound_h"></small></span><input type="checkbox" id="mpDailySound" /></label>
+          <label class="sw"><span><b data-i18n="m_daily_sound"></b><small data-i18n="m_daily_sound_h"></small></span><input type="checkbox" id="mpDailySound" /></label>
           <label class="sw"><span><b data-i18n="m_summary_notif"></b><small data-i18n="m_summary_notif_h"></small></span><input type="checkbox" id="mpSummaryNotif" /></label>
           <label class="sw"><span><b data-i18n="m_persist_notif"></b></span><input type="checkbox" id="mpPersistNotif" /></label>
         </div>
 
         <div class="card pad">
-          <label class="sw" style="padding-top:0"><span><b data-i18n="m_dnd_auto"></b><small data-i18n="m_dnd_auto_h"></small></span><input type="checkbox" id="mpDndAuto" /></label>
+          <label class="sw"><span><b data-i18n="m_dnd_auto"></b><small data-i18n="m_dnd_auto_h"></small></span><input type="checkbox" id="mpDndAuto" /></label>
           <div id="mpDndExtra" hidden>
             <label class="sw"><span><b data-i18n="m_dnd_any"></b></span><input type="checkbox" id="mpDndAny" /></label>
-            <button type="button" class="btn sm" id="btnOpenDndSettings" style="margin-top:6px" data-i18n="m_dnd_settings"></button>
+            <button type="button" class="link" id="btnOpenDndSettings" style="margin-top:6px" data-i18n="m_dnd_settings"></button>
           </div>
         </div>
       </div>
 
-      <!-- Subpage 6: External Notification Channels, Appointments & Summary -->
+      <!-- Subpage: notification channels, bookings and the summary service -->
       <div class="spage" id="sp-notify" data-sp="notify" hidden>
         <div class="card pad">
-          <label class="sw" style="padding-top:0"><span><b data-i18n="f_notify_on"></b><small data-i18n="f_notify_on_h"></small></span><input type="checkbox" data-k="call_notify" data-t="bool" /></label>
+          <label class="sw"><span><b data-i18n="f_notify_on"></b><small data-i18n="f_notify_on_h"></small></span><input type="checkbox" data-k="call_notify" data-t="bool" /></label>
           <div class="field">
             <div class="lbl" data-i18n="n_channels"></div>
             <div class="rows" id="chanRows"></div>
             <div class="addrow">
               <select id="chanKind" data-i18n-aria="n_pick"></select>
-              <button type="button" class="btn sm primary" id="btnChanAdd" data-i18n="n_add"></button>
+              <button type="button" class="btn sm" id="btnChanAdd" data-i18n="n_add"></button>
             </div>
           </div>
         </div>
 
         <div class="card pad">
-          <label class="sw" style="padding-top:0"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><input type="checkbox" data-k="calendar_suggest" data-t="bool" /></label>
+          <label class="sw"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><input type="checkbox" data-k="calendar_suggest" data-t="bool" /></label>
           <div class="field">
             <label for="f-appointment_mode" data-i18n="f_appt_mode"></label>
             <select id="f-appointment_mode" data-k="appointment_mode" data-t="text">
@@ -1388,7 +1393,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
             </select>
             <div class="help" data-i18n="f_appt_mode_h"></div>
           </div>
-          <label class="sw"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><input type="checkbox" data-k="appointment_sms" data-t="bool" /></label>
+          <label class="sw" style="margin-top:8px"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><input type="checkbox" data-k="appointment_sms" data-t="bool" /></label>
           <div class="field">
             <label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
             <select id="f-appointment_reply" data-k="appointment_reply" data-t="text">
@@ -1399,10 +1404,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
         </div>
 
         <div class="card pad">
-          <div class="row" style="justify-content:space-between;margin-bottom:6px">
-            <b data-i18n="g_summary"></b>
-            <span class="tag" id="sumReady"></span>
-          </div>
+          <h3 class="gl"><span data-i18n="g_summary"></span><span class="tag" id="sumReady"></span></h3>
           <div class="field">
             <label for="f-summary_provider" data-i18n="f_sum_provider"></label>
             <select id="f-summary_provider" data-k="summary_provider" data-t="text">
@@ -1414,14 +1416,14 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
             <div class="field"><label for="f-summary_api_base" data-i18n="f_sum_base"></label>
               <input type="url" id="f-summary_api_base" data-k="summary_api_base" data-t="text" spellcheck="false" placeholder="https://api.openai.com/v1" /></div>
             <div class="field"><label for="f-summary_model" data-i18n="f_sum_model"></label>
-              <input type="text" id="f-summary_model" data-k="summary_model" data-t="text" spellcheck="false" /></div>
+              <input type="text" id="f-summary_model" data-k="summary_model" data-t="text" spellcheck="false" dir="ltr" /></div>
             <div class="field"><label for="f-summary_api_key"><span data-i18n="f_sum_key"></span><span class="tag" data-flag="summary_api_key"></span></label>
               <div data-secret="summary_api_key"></div></div>
           </div>
         </div>
       </div>
 
-      <!-- Subpage 7: Appearance, Language, Backup & Packs -->
+      <!-- Subpage: look, app icon, languages, backup and packs -->
       <div class="spage" id="sp-data" data-sp="data" hidden>
         <div class="card pad">
           <div class="field">
@@ -1432,6 +1434,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
               <button type="button" data-tm="dark" aria-selected="false" data-i18n="theme_dark"></button>
             </div>
           </div>
+          <!--APP-ICON-->
           <div class="field">
             <label for="langSel" data-i18n="lang_label"></label>
             <select id="langSel"></select>
@@ -1451,9 +1454,9 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
         </div>
 
         <div class="card pad">
-          <b style="display:block;font-size:.98rem" data-i18n="g_backup"></b>
-          <p class="help" data-i18n="g_backup_d"></p>
-          <div class="bk-btns btn-grid">
+          <h3 class="gl" data-i18n="g_backup"></h3>
+          <p class="help" style="margin-top:0" data-i18n="g_backup_d"></p>
+          <div class="bk-btns">
             <button type="button" class="btn sm primary" id="btnBkRun" data-i18n="bk_run"></button>
             <button type="button" class="btn sm" id="btnBkExport" data-i18n="bk_export"></button>
             <button type="button" class="btn sm" id="btnBkImport" data-i18n="bk_import"></button>
@@ -1467,97 +1470,95 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
               <option value="off" data-i18n="bk_s_off"></option><option value="daily" data-i18n="bk_s_daily"></option><option value="weekly" data-i18n="bk_s_weekly"></option><option value="monthly" data-i18n="bk_s_monthly"></option>
             </select>
           </div>
-          <label class="sw"><span><b data-i18n="bk_calls_phone"></b><small data-i18n="bk_calls_h"></small></span><input type="checkbox" data-k="backup_include_calls" data-t="bool" /></label>
+          <label class="sw" style="margin-top:8px"><span><b data-i18n="bk_calls_phone"></b><small data-i18n="bk_calls_h"></small></span><input type="checkbox" data-k="backup_include_calls" data-t="bool" /></label>
           <label class="sw"><span><b data-i18n="bk_encrypt"></b><small data-i18n="bk_encrypt_h_phone"></small></span><input type="checkbox" id="f-backup_encrypt" data-k="backup_encrypt" data-t="bool" /></label>
           <div class="field"><label for="f-backup_password"><span data-i18n="bk_pw"></span><span class="tag" data-flag="backup_password"></span></label>
             <div data-secret="backup_password"></div>
             <div class="help" data-i18n="bk_pw_h"></div></div>
           <div class="subbox" id="bkFilesBox">
-            <div><b data-i18n="bk_files"></b> <span id="bkCount"></span></div>
-            <div id="bkList" style="margin-top:6px"></div>
-            <button type="button" class="btn sm ghost" id="btnBkAll" hidden></button>
+            <h3 class="gl"><span data-i18n="bk_files"></span> <span id="bkCount"></span></h3>
+            <div id="bkList"></div>
+            <button type="button" class="link" id="btnBkAll" hidden></button>
           </div>
         </div>
 
         <div class="card pad">
-          <div class="lbl" data-i18n="pk_title"></div>
+          <h3 class="gl" data-i18n="pk_title"></h3>
           <div class="muted small" id="pkVersion"></div>
           <div class="pv">
-            <button type="button" class="btn sm primary" id="btnPkCheck" data-i18n="pk_check"></button>
-            <button type="button" class="btn sm ghost" id="btnPkRestore" data-i18n="pk_restore" hidden></button>
+            <button type="button" class="btn sm" id="btnPkCheck" data-i18n="pk_check"></button>
+            <button type="button" class="link" id="btnPkRestore" data-i18n="pk_restore" hidden></button>
             <span class="pv-status" id="pkStatus" aria-live="polite"></span>
           </div>
           <div class="help" data-i18n="pk_h"></div>
 
-          <div class="hr"></div>
-          <div class="lbl" data-i18n="ex_title"></div>
-          <div class="help" data-i18n="ex_desc"></div>
+          <h3 class="gl" data-i18n="ex_title"></h3>
+          <div class="help" style="margin-top:0" data-i18n="ex_desc"></div>
           <div class="pv">
             <button type="button" class="btn sm" id="btnExManage" data-i18n="ex_title"></button>
           </div>
         </div>
       </div>
 
-      <!-- Subpage 8: Permissions, SIMs, LAN Console & Advanced -->
+      <!-- Subpage: permissions, SIMs and the rest -->
       <div class="spage" id="sp-adv" data-sp="adv" hidden>
         <div class="card pad">
-          <b style="display:block;font-size:.98rem;margin-bottom:6px" data-i18n="m_perms_card"></b>
+          <h3 class="gl" data-i18n="m_perms_card"></h3>
           <div id="advPermsList"></div>
         </div>
 
         <div class="card pad">
-          <b style="display:block;font-size:.98rem;margin-bottom:6px" data-i18n="m_sims_title"></b>
+          <h3 class="gl" data-i18n="m_sims_title"></h3>
           <div class="sim-list" id="advSimsBox"></div>
-          <div class="hr"></div>
-          <div class="lbl" id="lbl-simlang" data-i18n="f_simlang"></div>
+          <h3 class="gl" id="lbl-simlang" data-i18n="f_simlang"></h3>
           <div class="rows" id="simLangRows" data-k="sim_languages" data-t="simlangs" role="group" aria-labelledby="lbl-simlang"></div>
           <button type="button" class="btn sm" id="btnSimLangAdd" data-i18n="sl_add"></button>
-          <div class="help" data-i18n="f_simlang_h"></div>
+          <div class="help" data-i18n="f_simlang_h_phone"></div>
         </div>
 
         <div class="card pad" id="stayOwnerField">
-          <label class="sw" style="padding-top:0;padding-bottom:0"><span><b data-i18n="f_stay_owner"></b><small data-i18n="f_stay_owner_h"></small></span><input type="checkbox" data-k="persona_stay_owner" data-t="bool" /></label>
+          <label class="sw"><span><b data-i18n="f_stay_owner"></b><small data-i18n="f_stay_owner_h"></small></span><input type="checkbox" data-k="persona_stay_owner" data-t="bool" /></label>
         </div>
 
         <div class="card pad">
-          <div class="field"><label for="f-gemini_live_model" data-i18n="f_model"></label>
-            <input type="text" id="f-gemini_live_model" data-k="gemini_live_model" data-t="text" list="modelList" spellcheck="false" placeholder="gemini-4-live" /></div>
-          <div class="field"><label for="f-gemini_thinking_level" data-i18n="f_think"></label>
-            <select id="f-gemini_thinking_level" data-k="gemini_thinking_level" data-t="text">
-              <option value="low" data-i18n="th_low"></option><option value="medium" data-i18n="th_medium"></option><option value="high" data-i18n="th_high"></option>
-            </select></div>
-          <div class="hr"></div>
-          <label class="sw"><span><b data-i18n="f_prewarm"></b><small data-i18n="f_prewarm_h"></small></span><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /></label>
-          <label class="sw"><span><b data-i18n="f_barge"></b><small data-i18n="f_barge_h"></small></span><input type="checkbox" data-k="gemini_barge_in" data-t="bool" /></label>
-          <label class="sw"><span><b data-i18n="f_vad"></b><small data-i18n="f_vad_h"></small></span><input type="checkbox" data-k="gemini_server_vad" data-t="bool" /></label>
-          <div class="hr"></div>
-          <div class="field"><label for="f-gemini_persona_prompt" data-i18n="f_prompt"></label>
-            <textarea id="f-gemini_persona_prompt" data-k="gemini_persona_prompt" data-t="text" rows="5" data-i18n-ph="f_prompt_ph" spellcheck="false"></textarea>
-            <div class="help" data-i18n="f_prompt_h"></div>
-            <details class="fold" style="margin-top:8px">
-              <summary data-i18n="p_builtin"></summary>
-              <pre class="block prose" id="defaultPrompt"></pre>
-              <div class="row" style="margin-top:8px">
-                <button type="button" class="btn sm" id="btnPromptCopyIn" data-i18n="p_copy_in"></button>
-                <button type="button" class="btn sm" id="btnPromptClear" data-i18n="p_clear"></button>
-              </div>
-            </details>
-          </div>
-          <div class="hr"></div>
           <div class="field"><label for="f-retention_days" data-i18n="f_keep"></label>
             <div class="inline"><input type="number" id="f-retention_days" data-k="retention_days" data-t="int" min="1" max="365" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_days"></span></div>
             <div class="help" data-i18n="f_keep_h_phone"></div></div>
-          <details class="fold" style="margin-top:10px">
-            <summary data-i18n="raw_health"></summary>
-            <pre class="block" id="sysRaw"></pre>
+          <details class="fold" style="margin-top:14px">
+            <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
+            <div class="field"><label for="f-gemini_live_model" data-i18n="f_model"></label>
+              <input type="text" id="f-gemini_live_model" data-k="gemini_live_model" data-t="text" list="modelList" spellcheck="false" dir="ltr" placeholder="gemini-4-live" /></div>
+            <div class="field"><label for="f-gemini_thinking_level" data-i18n="f_think"></label>
+              <select id="f-gemini_thinking_level" data-k="gemini_thinking_level" data-t="text">
+                <option value="low" data-i18n="th_low"></option><option value="medium" data-i18n="th_medium"></option><option value="high" data-i18n="th_high"></option>
+              </select></div>
+            <label class="sw" style="margin-top:8px"><span><b data-i18n="f_prewarm"></b><small data-i18n="f_prewarm_h"></small></span><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /></label>
+            <label class="sw"><span><b data-i18n="f_barge"></b><small data-i18n="f_barge_h"></small></span><input type="checkbox" data-k="gemini_barge_in" data-t="bool" /></label>
+            <label class="sw"><span><b data-i18n="f_vad_phone"></b><small data-i18n="f_vad_h"></small></span><input type="checkbox" data-k="gemini_server_vad" data-t="bool" /></label>
+            <div class="field"><label for="f-gemini_persona_prompt" data-i18n="f_prompt"></label>
+              <textarea id="f-gemini_persona_prompt" data-k="gemini_persona_prompt" data-t="text" rows="5" dir="auto" data-i18n-ph="f_prompt_ph" spellcheck="false"></textarea>
+              <div class="help" data-i18n="f_prompt_h"></div>
+              <details class="fold" style="margin-top:8px">
+                <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="p_builtin"></span></summary>
+                <pre class="block prose" id="defaultPrompt"></pre>
+                <div class="row" style="margin-top:8px">
+                  <button type="button" class="btn sm" id="btnPromptCopyIn" data-i18n="p_copy_in"></button>
+                  <button type="button" class="btn sm" id="btnPromptClear" data-i18n="p_clear"></button>
+                </div>
+              </details>
+            </div>
+            <details class="fold" style="margin-top:10px">
+              <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="raw_health"></span></summary>
+              <pre class="block" id="sysRaw"></pre>
+            </details>
           </details>
         </div>
 
         <div class="card pad">
-          <b style="display:block;font-size:.98rem" data-i18n="about"></b>
-          <div class="row" style="margin-top:8px;justify-content:space-between">
+          <h3 class="gl" data-i18n="about"></h3>
+          <div class="row" style="justify-content:space-between">
             <span class="mono small" id="abVerLine"></span>
-            <button type="button" class="btn sm" id="btnBgCheck" data-i18n="pk_check"></button>
+            <button type="button" class="link" id="btnBgCheck" data-i18n="pk_check"></button>
           </div>
           <div class="row small" id="abModelRow" style="margin-top:6px" hidden>
             <span class="muted" data-i18n="ab_model"></span>
@@ -2422,6 +2423,7 @@ function setLang(l) {
 const TABS = ["calls", "errands", "contacts", "settings"];
 const SUBPAGES = {
   basics: "m_sg_basics",
+  imp: "m_sg_imp",
   answer: "m_sg_style",
   prompt: "m_sg_about",
   spam: "m_sg_scam",
@@ -2431,7 +2433,7 @@ const SUBPAGES = {
   adv: "m_sg_adv",
 };
 // Subpages with fields to save (phone and data act at once and have nothing to save).
-const SAVE_SUBPAGES = new Set(["basics", "answer", "prompt", "spam", "notify", "adv"]);
+const SAVE_SUBPAGES = new Set(["basics", "imp", "answer", "prompt", "spam", "notify", "adv"]);
 let view = "calls";
 let settingsSub = "";
 
@@ -2855,10 +2857,10 @@ function buildMissingChecks() {
     list.push({ ok: false, title: t("m_chk_battery"), desc: t("m_chk_battery_d"), act: "battery", btn: t("m_btn_set") });
   }
   if (S && !S.gemini_api_key_set) {
-    list.push({ ok: false, title: t("chk_key"), desc: t("chk_key_bad"), href: "settings/basics", btn: t("chk_fix") });
+    list.push({ ok: false, title: t("f_key_phone"), desc: t("chk_key_bad"), href: "settings/basics", btn: t("chk_fix") });
   }
   if (S && !String(S.owner_name || "").trim()) {
-    list.push({ ok: false, title: t("chk_owner"), desc: t("chk_owner_bad"), href: "settings/basics", btn: t("chk_fix") });
+    list.push({ ok: false, title: t("chk_owner"), desc: t("chk_owner_bad"), href: "settings/prompt", btn: t("chk_fix") });
   }
   return list;
 }
@@ -2882,11 +2884,15 @@ function renderSetup() {
       h("div", { class: "grow" }, h("b", { text: it.title }), h("small", { text: it.desc })),
       btn));
   }
-  const needBasics = !!(S && (!S.gemini_api_key_set || !String(S.owner_name || "").trim()));
+  const needBasics = !!(S && !S.gemini_api_key_set);
+  const needAbout = !!(S && !String(S.owner_name || "").trim());
+  const needImp = !!(S && wlAction() === "forward_number" && !fwdNumberOk(S.whitelist_forward_number));
   const needPerms = missing.some((x) => !x.href);
-  if ($("dotBasics")) $("dotBasics").hidden = !needBasics;
-  if ($("dotAdv")) $("dotAdv").hidden = !needPerms;
-  if ($("navSetDot")) $("navSetDot").hidden = !(needBasics || needPerms);
+  $("dotBasics").hidden = !needBasics;
+  $("dotAbout").hidden = !needAbout;
+  $("dotImp").hidden = !needImp;
+  $("dotAdv").hidden = !needPerms;
+  $("navSetDot").hidden = !(needBasics || needAbout || needImp || needPerms);
 }
 
 // ---------------------------------------------------------------- Call List & Detail
@@ -5218,6 +5224,11 @@ function queueFieldAutoSave(el, immediate) {
   if (populating || !S || !el || !el.dataset.k || el.dataset.t === "secret") return;
   const k = el.dataset.k;
   if (markNumberField(el)) { showRangeError(el, false); return; }
+  // A number to pass calls to is saved only when it is one (or cleared).
+  if (k === "whitelist_forward_number") {
+    showFwdError(false);
+    if (el.value.trim() && !fwdNumberOk(el.value)) return;
+  }
   const patch = {};
   if (k === "gemini_persona_prompt") {
     syncPromptDraft();
@@ -5271,6 +5282,14 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
       if (typed !== null && JSON.stringify(typed) === JSON.stringify(S[k])) continue;
       el.setAttribute("aria-invalid", "true");
       if (onShownSubpage(el)) invalid.push(el);
+      continue;
+    }
+    if (k === "whitelist_forward_number" && el.value.trim() && !fwdNumberOk(el.value)) {
+      if (explicitClick && onShownSubpage(el)) {
+        showFwdError(true);
+        try { el.scrollIntoView({ block: "center" }); el.focus({ preventScroll: true }); } catch (_) {}
+        return false;
+      }
       continue;
     }
     el.removeAttribute("aria-invalid");
@@ -5558,7 +5577,11 @@ $("langSel").addEventListener("change", async () => {
   if (l === "__more__") { $("langSel").value = lang; refreshLangCombos(); exOpen($("langSel")); return; }
   if (!(await chooseLang(l))) { $("langSel").value = lang; refreshLangCombos(); return; }
   store.set("pca.lang", l);
+  // The notifications' language is the owner's to change: asked, not done quietly.
   if (S && matchLang(S.notify_language || S.language) !== l) {
+    const cur = langNameHere(S.notify_language || S.language);
+    const yes = await ask({ title: t("lang_notify_too_t", { lang: langNameHere(l) }), body: t("lang_notify_too_b", { lang: cur }), ok: t("lang_notify_too_ok") });
+    if (!yes) return;
     await savePatch({ notify_language: l }, true);
     if ($("f-notify_language")) $("f-notify_language").value = l;
     refreshLangCombos();
@@ -6385,7 +6408,7 @@ $("btnPvVoice").addEventListener("click", () => {
 });
 $("btnPvBoth").addEventListener("click", () => {
   const kind = $("f-ambience_kind").value || "off";
-  playPreview({ voice: $("f-gemini_voice_name").value, ambience: kind, level: $("f-ambience_level").value || "2", lang: pvLang() }, $("pvAmbStatus"), $("pvAmbAudio"), $("f-gemini_voice_name").value, [$("btnPvBoth"), $("btnPvBed")]);
+  playPreview({ voice: $("f-gemini_voice_name").value, ambience: kind, level: $("f-ambience_level").value || "2", lang: pvLang() }, $("pvAmbStatus"), $("pvAmbAudio"), selText($("f-gemini_voice_name")), [$("btnPvBoth"), $("btnPvBed")]);
 });
 $("btnPvBed").addEventListener("click", () => {
   const kind = $("f-ambience_kind").value || "off";
@@ -6605,7 +6628,7 @@ function voiceMenu(sel, saved, withSame) {
   // Gemini ids are Latin: kept whole inside right-to-left text.
   const label = (name) => {
     const v = old(name);
-    if (v) return `${v.name} · ${String(v.character || "").split(",").map((w) => tCode("vc_", w)).join(t("list_sep"))}`;
+    if (v) return voiceWords(name);
     const mark = VOICE_TAG_KEYS[marks[name]];
     const words = gvName(name);
     if (!words) return `\u2068${name}\u2069` + (mark ? ` · ${t(mark)}` : "");
@@ -6776,35 +6799,46 @@ function syncDynamicSettingsUi() {
   $("statusCount").textContent = String($("f-owner_status_text").value.length);
   $("abExtraCount").textContent = String($("f-about_extra").value.length);
   $("sumOwn").hidden = $("f-summary_provider").value !== "custom";
-  const wlm = $("f-whitelist_mode").value;
-  $("wlModeHelpText").textContent = t(wlm === "direct" ? "f_wl_mode_h_direct" : "f_wl_mode_h_emergency");
+  renderImportant();
   tsRender(false);
   refreshLangCombos();
 }
 
+// A voice in words, never its code ("Kore"): the words Google's list has for it, or
+// the old list's character words; the code only when there are no words at all.
+function voiceWords(name) {
+  const n = String(name || "");
+  if (!n) return "";
+  const old = (Array.isArray(S && S.voices) ? S.voices : []).find((v) => v.name === n);
+  if (old) {
+    const words = String(old.character || "").split(",").map((w) => w.trim()).filter(Boolean).map((w) => tCode("vc_", w));
+    if (words.length) return words.join(t("list_sep"));
+  }
+  return gvName(n) || `\u2068${n}\u2069`;
+}
+
+// The grey value at the end of each row of the settings home.
 function renderSetMenuSummaries() {
   if (!S) return;
-  const owner = String(S.owner_name || "").trim();
-  const lCode = S.language || lang;
-  const lName = LANG_NAMES[lCode] || (LANG_INFO[lCode] && LANG_INFO[lCode].native) || lCode;
-  const role = t(S.answer_style === "persona" ? "style_persona" : "style_assistant");
-  $("subBasics").textContent = [owner, lName, role, S.gemini_voice_name].filter(Boolean).join(" · ") || t("m_sg_basics_d");
+  $("subBasics").textContent = voiceWords(S.gemini_voice_name);
+
+  const anyone = S.transfer_whitelist || S.transfer_contacts || S.transfer_others;
+  const act = wlAction();
+  $("subImp").textContent = !anyone ? t("imp_all_ai") : t(act === "ring_phone" ? "m_wl_ring" : act === "forward_number" ? "m_wl_forward" : "m_wl_urgent");
+
+  $("subScam").textContent = S.persona_stall_spam ? t("sv_stall_on") : t("off");
 
   const lvl = Number(S.talk_style_level) || 3;
-  const ringSec = Math.round((Number(S.answer_ring_ms) || 0) / 100) / 10;
-  $("subStyle").textContent = `${t("ts_" + lvl)} · ${ringSec} ${t("unit_seconds")}`;
+  $("subStyle").textContent = t("ts_" + lvl);
 
-  const noteOn = !!S.owner_status_enabled && String(S.owner_status_text || "").trim();
-  $("subAbout").textContent = noteOn ? `${t("f_status")}：${String(S.owner_status_text).trim()}` : t("m_sg_about_d");
+  const note = S.owner_status_enabled ? String(S.owner_status_text || "").trim() : "";
+  $("subAbout").textContent = note || t("sv_no_note");
 
-  $("subScam").textContent = `${t("f_stall")}：${t(S.persona_stall_spam ? "on" : "off")}`;
+  const on = Array.isArray(S.notify_channels) ? S.notify_channels.filter((c) => c.enabled !== false && c.kind) : [];
+  const names = [...new Set(on.map((c) => kindLabel(c.kind)))];
+  $("subNotify").textContent = S.call_notify === false ? t("off") : names.join(t("list_sep"));
 
-  const wlAct = (native.prefs && native.prefs.whitelist_action) || "urgent_prompt";
-  const wlKey = wlAct === "ring_phone" ? "m_wl_ring" : wlAct === "forward_number" ? "m_wl_forward" : wlAct === "ai_only" ? "m_wl_ai" : "m_wl_urgent";
-  $("subPhone").textContent = t(wlKey);
-
-  const chCnt = Array.isArray(S.notify_channels) ? S.notify_channels.filter((c) => c.enabled !== false).length : 0;
-  $("subNotify").textContent = chCnt ? `${t("n_channels")} (${chCnt})` : t("m_sg_notify_d");
+  $("subPhone").textContent = native.prefs && native.prefs.dnd_auto ? t("sv_dnd_ai") : "";
 
   const tm = document.documentElement.dataset.themeMode || "auto";
   const tmLabel = t(tm === "dark" ? "theme_dark" : tm === "light" ? "theme_light" : "m_theme_auto");
@@ -6812,7 +6846,7 @@ function renderSetMenuSummaries() {
   $("subData").textContent = `${tmLabel} · ${uiName}`;
 
   const ver = native.version_name || (health && health.version) || "";
-  $("subAdv").textContent = ver ? `Bageo v${ver}` : t("m_sg_adv_d_phone");
+  $("subAdv").textContent = !$("dotAdv").hidden ? t("sv_fix") : ver ? `v${ver}` : "";
 }
 
 function populate() {
@@ -6895,6 +6929,8 @@ async function loadSettings() {
     }
     populate();
     fillPageLangs();
+    if (S.standalone_whitelist_action === "ai_only") await migrateAiOnly();
+    else syncNativeWlAction(wlAction());
     const browserL = (navigator.languages || [navigator.language]).map(matchLang).find(Boolean) || "";
     const firstLang = d.language_chosen === false && !qs.get("lang") ? matchLang(store.get("pca.lang")) || browserL : "";
     if (firstLang) await savePatch({ language: firstLang }, true);
@@ -7005,9 +7041,65 @@ function renderMobilePrefs() {
   $("mpDndAuto").checked = !!p.dnd_auto;
   $("mpDndAny").checked = p.dnd_any !== false;
   $("mpDndExtra").hidden = !p.dnd_auto;
-  const act = p.whitelist_action || "urgent_prompt";
+  renderImportant();
+}
+
+// "Important callers" reads and writes four settings only: who counts
+// (transfer_whitelist, transfer_contacts, transfer_others) and what happens
+// (standalone_whitelist_action, and its number for passing the call on).
+// Bageo's copy wins over the phone's: after a restore the phone follows it.
+const WL_ACTIONS = ["ring_phone", "urgent_prompt", "forward_number"];
+function wlAction() {
+  const a = S && S.standalone_whitelist_action;
+  if (WL_ACTIONS.includes(a)) return a;
+  if (a === "ai_only") return "ring_phone";
+  const n = native.prefs && native.prefs.whitelist_action;
+  return WL_ACTIONS.includes(n) ? n : "urgent_prompt";
+}
+// A number to pass calls to: digits (spaces, dashes, dots and brackets allowed), an
+// optional + in front, 5 to 15 digits. Letters, * and # are not a phone number here.
+function fwdNumberOk(v) {
+  const s = String(v || "").trim();
+  if (!s || !/^\+?[0-9\s().\-\u2010-\u2015]+$/.test(s)) return false;
+  const digits = s.replace(/\D/g, "");
+  return digits.length >= 5 && digits.length <= 15;
+}
+function fwdNumberError(v) {
+  const s = String(v || "").trim();
+  if (!s) return t("imp_fwd_need");
+  return fwdNumberOk(s) ? "" : t("imp_fwd_bad");
+}
+function showFwdError(force) {
+  const el = $("f-whitelist_forward_number");
+  const msg = wlAction() === "forward_number" ? fwdNumberError(el.value) : "";
+  const show = !!msg && (force || document.activeElement !== el);
+  $("wlNumErr").textContent = show ? msg : "";
+  $("wlNumErr").hidden = !show;
+  if (show) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid");
+  return !msg;
+}
+function renderImportant() {
+  const act = wlAction();
   document.querySelectorAll('input[name="m_wl_action"]').forEach((r) => { r.checked = r.value === act; });
   $("wlForwardBox").hidden = act !== "forward_number";
+  const anyone = !!(S && (S.transfer_whitelist || S.transfer_contacts || S.transfer_others));
+  $("impFoot").textContent = t(anyone ? "imp_foot" : "imp_none");
+  if (act === "forward_number") showFwdError(false);
+}
+// The phone keeps its own copy for the call screens; it is set without a "Saved".
+function syncNativeWlAction(act) {
+  if (!window.BageoAndroid || typeof window.BageoAndroid.setMobilePref !== "function") return;
+  if (native.prefs && native.prefs.whitelist_action === act) return;
+  native.prefs.whitelist_action = act;
+  window.BageoAndroid.setMobilePref("whitelist_action", act);
+}
+// "Everything to the AI" (ai_only) from older versions: nobody counts as important,
+// and the way they are handled goes back to ringing. Done once.
+async function migrateAiOnly() {
+  if (!S || S.standalone_whitelist_action !== "ai_only") return;
+  await savePatch({ transfer_whitelist: false, transfer_contacts: false, transfer_others: false, standalone_whitelist_action: "ring_phone" }, true);
+  syncNativeWlAction("ring_phone");
+  renderImportant();
 }
 
 function setMobilePref(k, v) {
@@ -7029,22 +7121,18 @@ $("btnOpenDndSettings").addEventListener("click", () => {
 });
 $("mWlGroup").addEventListener("change", async (e) => {
   const val = e.target && e.target.value;
-  if (!val) return;
-  if (val === "forward_number") {
-    if (!(await wlCallTermsAsk())) {
-      renderMobilePrefs();
-      return;
-    }
-    if ($("f-whitelist_mode").value === "off" || !$("f-whitelist_mode").value) {
-      $("f-whitelist_mode").value = "emergency";
-      await savePatch({ whitelist_mode: "emergency" }, true);
-    }
+  if (!WL_ACTIONS.includes(val)) return;
+  haptic("toggle");
+  if (val === "forward_number" && wlAction() !== "forward_number" && !(await wlCallTermsAsk())) {
+    renderImportant();
+    return;
   }
-  native.prefs.whitelist_action = val;
-  $("wlForwardBox").hidden = val !== "forward_number";
-  setMobilePref("whitelist_action", val);
+  if (await savePatch({ standalone_whitelist_action: val }, true)) syncNativeWlAction(val);
+  renderImportant();
   renderSetMenuSummaries();
+  if (val === "forward_number" && !$("f-whitelist_forward_number").value.trim()) $("f-whitelist_forward_number").focus();
 });
+$("f-whitelist_forward_number").addEventListener("blur", () => showFwdError(true));
 
 // Permissions & SIMs on Subpage 8
 const simEdit = {}, simDraft = {}, simBusy = {};
@@ -7081,10 +7169,9 @@ function renderAdvPermsAndSims() {
     ];
     for (const r of rows) {
       pBox.append(h("div", { class: "chk-row" },
-        h("span", { class: "sdot " + (r.ok ? "ok" : "warn") }),
         h("div", { class: "grow" }, h("b", { text: r.title }), r.ok ? null : h("small", { text: r.desc })),
-        r.ok ? h("span", { class: "tag ok", text: t("m_ready_ok") })
-          : r.act ? h("button", { type: "button", class: "btn xs primary", text: r.btn, onclick: () => { if (window.BageoAndroid) window.BageoAndroid.runSetupAction(r.act); } }) : null));
+        r.ok ? h("span", { class: "ok-text", text: t("m_ready_ok") })
+          : r.act ? h("button", { type: "button", class: "link", text: r.btn, onclick: () => { if (window.BageoAndroid) window.BageoAndroid.runSetupAction(r.act); } }) : null));
     }
   }
 
@@ -7104,7 +7191,7 @@ function renderAdvPermsAndSims() {
         h("span", { class: "sim-badge", text: badgeText }),
         h("div", { class: "sim-line" },
           h("span", { class: "sim-num", text: eff }),
-          h("button", { type: "button", class: "btn xs ghost", text: t("ph_sim_edit"), onclick: () => { simEdit[key] = true; simDraft[key] = eff; renderAdvPermsAndSims(); } }))));
+          h("button", { type: "button", class: "link", text: t("ph_sim_edit"), onclick: () => { simEdit[key] = true; simDraft[key] = eff; renderAdvPermsAndSims(); } }))));
     } else {
       const inp = h("input", { type: "tel", class: "sim-in", maxlength: "24", placeholder: t("ph_sim_num_ph"), value: key in simDraft ? simDraft[key] : eff, oninput: (ev) => { simDraft[key] = ev.target.value; } });
       sBox.append(h("div", { class: "sim-row" },
