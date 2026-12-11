@@ -628,14 +628,19 @@ internal object LiveJson {
         append('"')
     }
 
-    sealed class Json {
-        data class Obj(val map: Map<String, Json>) : Json()
-        data class Arr(val items: List<Json>) : Json()
-        data class Str(val value: String) : Json()
-        data class Num(val raw: String) : Json()
-        data class Bool(val value: Boolean) : Json()
-        data object Null : Json()
-    }
+    sealed class Json
+
+    data class Obj(val map: Map<String, Json>) : Json()
+
+    data class Arr(val items: List<Json>) : Json()
+
+    data class Str(val value: String) : Json()
+
+    data class Num(val raw: String) : Json()
+
+    data class Bool(val value: Boolean) : Json()
+
+    data object Null : Json()
 
     private class Parser(private val s: String) {
         private var i = 0
