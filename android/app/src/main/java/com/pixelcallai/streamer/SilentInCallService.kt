@@ -37,7 +37,10 @@ import java.util.concurrent.atomic.AtomicLong
  * - leaves a call dialed by hand on the phone alone: not muted, no AI. Calls the agent
  *   asked for (`place_call`) are not "by hand": that is decided once per call, when it is
  *   added ([CallInfo.agentCallback]), so clearing the agent's pending call later cannot
- *   turn a callback into a call by hand.
+ *   turn a callback into a call by hand;
+ * - treats an emergency call (dialed here, or the emergency service calling back) as the
+ *   owner's own in every case: never muted, declined, taken for the agent's call or
+ *   given to the AI ([CallSafety]).
  *
  * Standalone, in both modes: an incoming call first brings the app's mode in line with
  * the phone ([PhoneModeManager.reconcileStandalone]); Bageo got the call, so it is the
@@ -56,9 +59,11 @@ class SilentInCallService : InCallService() {
         val outgoing: Boolean,
         /** Placed for the agent's `place_call` (outgoing while it was pending when the call was added). */
         val agentCallback: Boolean,
+        /** An emergency call or an emergency service calling back ([CallSafety.isOwnersOnly]). */
+        val ownersOnly: Boolean = false,
     ) {
-        /** Dialed by hand by the owner: never muted, no AI. */
-        val ownCall: Boolean get() = outgoing && !agentCallback
+        /** Dialed by hand by the owner, or an emergency call: never muted, no AI. */
+        val ownCall: Boolean get() = (outgoing && !agentCallback) || ownersOnly
     }
 
     private class SimInfo(val country: String, val subId: Int?)
@@ -70,6 +75,13 @@ class SilentInCallService : InCallService() {
     override fun onCreate() {
         super.onCreate()
         activeService = this
+        // Started again during a call (the app's process was stopped): who has the call
+        // comes back before Telecom hands the calls over.
+        if (BuildConfig.STANDALONE) {
+            CallStateStore.load(this)
+            EmergencyPause.showNotice(this)
+            OwnerRing.restoreLeftRingVolume(this)
+        }
     }
 
     override fun onDestroy() {
@@ -100,42 +112,63 @@ class SilentInCallService : InCallService() {
         // A call that rings while another is up is declined first, also during a whitelist
         // urgent call's merge: it is never taken as a part of that call (the owner is
         // talking on it). Calls the merge itself makes are told apart by isMergeMadeCall.
-        val job = addJob
-        val madeByMerge = job != null && job.continuesCall() && isMergeMadeCall(call)
-        if (!madeByMerge && Prefs.isAiCallEnabled(this) && isWaitingCall(call)) {
-            rejectWaitingCall(call, instanceId)
-            return
-        }
-        // Whitelist urgent call: the owner leg and the merged conference are handled apart.
-        if (adoptForAddCall(call, instanceId)) return
-        val current = activeCall
-        if (current == null || current !in liveCalls || !isEstablishedCall(current)) {
-            selectActiveCall(call, instanceId)
-        }
-        val state = call.state
         val outgoing = try {
             call.details.callDirection == Call.Details.DIRECTION_OUTGOING
         } catch (_: Exception) {
             false
         }
+        // An emergency call, or an emergency service calling back: the owner's, always.
+        // Within an hour of an emergency call the owner dialed, every incoming call is
+        // (the callback often comes as an ordinary call).
+        val afterEmergencyDial = BuildConfig.STANDALONE && !outgoing && EmergencyPause.isActive(this)
+        val ownersOnly = CallSafety.ownersOnlyCall(this, call, outgoing, handleOf(call), afterEmergencyDial)
+        if (BuildConfig.STANDALONE && outgoing && ownersOnly) EmergencyPause.onEmergencyDialed(this)
+        // The app was restarted during this very call: who had it comes back (only for
+        // this call; a saved state of another call is not applied).
+        if (BuildConfig.STANDALONE) {
+            CallStateStore.matchCall(callKeyOf(call))?.let { CallAudioService.adoptRestoredState(it) }
+        }
+        val job = addJob
+        val madeByMerge = job != null && job.continuesCall() && isMergeMadeCall(call)
+        if (CallSafety.rejectsAsCallWaiting(madeByMerge, ownersOnly, Prefs.isAiCallEnabled(this)) { isWaitingCall(call) }) {
+            rejectWaitingCall(call, instanceId)
+            return
+        }
+        // Whitelist urgent call: the owner leg and the merged conference are handled apart.
+        if (!ownersOnly && adoptForAddCall(call, instanceId)) return
+        val current = activeCall
+        if (current == null || current !in liveCalls || !isEstablishedCall(current)) {
+            selectActiveCall(call, instanceId)
+        }
+        val state = call.state
         // Decided now, for this call only: the agent's pending place_call is the call it
         // asked for. Later changes of that pending state do not change this call.
-        val agentCallback = outgoing && CallAudioService.isAgentCallbackPending()
-        val info = stashCallInfo(call, instanceId, outgoing, agentCallback)
+        val agentCallback = CallSafety.isAgentCallback(outgoing, CallAudioService.isAgentCallbackPending(), ownersOnly)
+        val info = stashCallInfo(call, instanceId, outgoing, agentCallback, ownersOnly)
         val ownCall = info.ownCall
         Log.i(
             TAG,
             "onCallAdded state=$state instance=$instanceId caller_len=${info.callerId.length} " +
                 "sim_country=${info.simCountry.ifEmpty { "?" }} sim_sub_id=${info.simSubId ?: "?"} " +
-                "outgoing=$outgoing agent_callback=$agentCallback own=$ownCall",
+                "outgoing=$outgoing agent_callback=$agentCallback own=$ownCall emergency=$ownersOnly",
         )
         if (ownCall || (BuildConfig.STANDALONE && CallAudioService.isOwnerHandlingCall())) {
             // Dialed by hand or taken over by the owner: never muted, no AI.
             if (Prefs.isAiCallEnabled(this)) Log.i(TAG, "owner call — not muted, AI not attached")
-            // Standalone: a call the owner dials (from Bageo's dial pad, contacts, a browser,
-            // maps…) gets the call screen right away. Calls the agent dials are not "own".
-            if (BuildConfig.STANDALONE && ownCall && Prefs.isAiCallEnabled(this)) {
-                CallAudioService.showOwnCallScreen(this, info.callerId)
+            if (ownersOnly) unmuteOwnCall()
+            if (BuildConfig.STANDALONE && ownersOnly && !outgoing &&
+                (state == Call.STATE_RINGING || state == Call.STATE_NEW)
+            ) {
+                // The emergency service calls back (or any call within an hour of the
+                // owner's emergency call): it rings for the owner, past Do Not Disturb and
+                // the silent AI mode.
+                val why = if (afterEmergencyDial) "within an hour of an emergency call" else "emergency callback"
+                OwnerRing.handToOwner(this, instanceId, info.callerId, aiMissed = false, why = why, emergency = true)
+            } else if (BuildConfig.STANDALONE && ownCall && Prefs.isAiCallEnabled(this)) {
+                // Standalone: a call the owner dials (from Bageo's dial pad, contacts, a
+                // browser, maps…) gets the call screen right away. Calls the agent dials are
+                // not "own".
+                CallAudioService.showOwnCallScreen(this, info.callerId, instanceId)
             }
         } else if (!BuildConfig.STANDALONE) {
             // Bridge: as before the standalone ring signal (NEW counts as a ring here).
@@ -194,6 +227,7 @@ class SilentInCallService : InCallService() {
         call.registerCallback(object : Call.Callback() {
             override fun onStateChanged(call: Call, state: Int) {
                 Log.i(TAG, "call state -> $state instance=$instanceId")
+                if (state == Call.STATE_DISCONNECTED) noteDisconnectCause(call, instanceId)
                 // A call that rang for the owner is up: stop ringing (every mode, owner or not).
                 if (BuildConfig.STANDALONE && state == Call.STATE_ACTIVE) {
                     OwnerRing.onCallActive(this@SilentInCallService, instanceId)
@@ -203,6 +237,13 @@ class SilentInCallService : InCallService() {
                     if (state == Call.STATE_ACTIVE && BuildConfig.STANDALONE) {
                         signalCallActive(refreshCallerId(call, instanceId), instanceId)
                     }
+                    return
+                }
+                // Answered on a headset, car or watch before the AI answered: the owner
+                // took it, so it is not muted ([CallAudioService] gives it to the owner).
+                if (BuildConfig.STANDALONE && state == Call.STATE_ACTIVE && CallAudioService.isRingAnsweredOutsideBageo(instanceId)) {
+                    if (call in liveCalls) selectActiveCall(call, instanceId)
+                    signalCallActive(refreshCallerId(call, instanceId), instanceId)
                     return
                 }
                 forceMuteCall(call)
@@ -240,6 +281,7 @@ class SilentInCallService : InCallService() {
         super.onCallRemoved(call)
         liveCalls.remove(call)
         val instanceId = callInstances.remove(call) ?: NO_CALL_INSTANCE
+        noteDisconnectCause(call, instanceId)
         if (BuildConfig.STANDALONE) {
             ringWatch.remove(instanceId)
             OwnerRing.onCallRemoved(this, instanceId, noCallsLeft = liveCalls.isEmpty())
@@ -248,6 +290,8 @@ class SilentInCallService : InCallService() {
         // instance goes on in the calls the merge makes, even before they show up.
         val job = addJob
         val keepsOriginal = job != null && job.continuesCall() && instanceId == job.originalInstance
+        // No call left: nobody has a call, also when the call service is not running.
+        if (BuildConfig.STANDALONE && liveCalls.isEmpty() && !keepsOriginal) CallAudioService.onNoCallsLeft()
         // A merged conference keeps the original call's instance: keep its info too.
         if (!keepsOriginal && !callInstances.containsValue(instanceId)) callInfos.remove(instanceId)
         // Every mode (normal phone mode never reaches CallAudioService's cleanup): with
@@ -625,10 +669,16 @@ class SilentInCallService : InCallService() {
      * stored copy ([Prefs]) follows the selected call only, so a call that is not
      * selected cannot overwrite the number of the call that is up.
      */
-    private fun stashCallInfo(call: Call, instanceId: Long, outgoing: Boolean, agentCallback: Boolean): CallInfo {
+    private fun stashCallInfo(
+        call: Call,
+        instanceId: Long,
+        outgoing: Boolean,
+        agentCallback: Boolean,
+        ownersOnly: Boolean,
+    ): CallInfo {
         val caller = handleOf(call)
         val sim = simOf(call)
-        val info = CallInfo(instanceId, caller, sim.country, sim.subId, outgoing, agentCallback)
+        val info = CallInfo(instanceId, caller, sim.country, sim.subId, outgoing, agentCallback, ownersOnly)
         callInfos[instanceId] = info
         if (activeCallInstance.get() == instanceId) {
             Prefs.clearLastCallInfo(this)
@@ -650,6 +700,23 @@ class SilentInCallService : InCallService() {
         if (activeCallInstance.get() == instanceId) Prefs.setLastCallerId(this, handle)
         Log.i(TAG, "caller_id now known instance=$instanceId len=${handle.length}")
         return handle
+    }
+
+    /** Contract B: how call [instanceId] ended, kept for its `call_end` ([disconnectCauseFor]). */
+    private fun noteDisconnectCause(call: Call, instanceId: Long) {
+        if (instanceId == NO_CALL_INSTANCE) return
+        val name = try {
+            CallSafety.disconnectCauseName(call.details?.disconnectCause?.code)
+        } catch (_: Exception) {
+            null
+        } ?: return
+        disconnectCauses[instanceId] = name
+        lastDisconnectCause = name
+        lastDisconnectAt = SystemClock.elapsedRealtime()
+        // Only the last few calls are of interest.
+        while (disconnectCauses.size > MAX_DISCONNECT_CAUSES) {
+            disconnectCauses.keys.minOrNull()?.let { disconnectCauses.remove(it) } ?: break
+        }
     }
 
     private fun handleOf(call: Call): String = try {
@@ -693,6 +760,108 @@ class SilentInCallService : InCallService() {
         private val callInstances = ConcurrentHashMap<Call, Long>()
         /** Number and SIM per call instance (instance ids grow with every call). */
         private val callInfos = ConcurrentHashMap<Long, CallInfo>()
+
+        /** Contract B: Telecom's disconnect cause name of the last few calls, by instance. */
+        private val disconnectCauses = ConcurrentHashMap<Long, String>()
+        private const val MAX_DISCONNECT_CAUSES = 8
+        @Volatile
+        private var lastDisconnectCause: String? = null
+        @Volatile
+        private var lastDisconnectAt = 0L
+        /** A cause without an instance belongs to the call that ended within this time. */
+        private const val RECENT_DISCONNECT_MS = 3_000L
+
+        /**
+         * How call [instanceId] ended (`LOCAL`, `REMOTE`, …), null while not known. For
+         * instance 0 (not bound), the call that ended in the last few seconds.
+         */
+        fun disconnectCauseFor(instanceId: Long): String? {
+            if (instanceId != NO_CALL_INSTANCE) return disconnectCauses[instanceId]
+            val at = lastDisconnectAt
+            return lastDisconnectCause.takeIf { at > 0L && SystemClock.elapsedRealtime() - at < RECENT_DISCONNECT_MS }
+        }
+
+        /** The ringing call is an emergency service calling back: the AI never answers or declines it. */
+        fun ringingCallIsOwnersOnly(): Boolean {
+            if (activeService == null) return false
+            return liveCalls.any { isRingingIncoming(it) && isOwnersOnly(it) }
+        }
+
+        /** An emergency call (dialed, or calling back) is on: never the AI's. */
+        fun isOwnersOnlyCallUp(): Boolean {
+            if (activeService == null) return false
+            return liveCalls.any {
+                it.state != Call.STATE_DISCONNECTED && it.state != Call.STATE_DISCONNECTING && isOwnersOnly(it)
+            }
+        }
+
+        private fun isOwnersOnly(call: Call): Boolean {
+            val id = callInstances[call] ?: return false
+            return callInfos[id]?.ownersOnly == true
+        }
+
+        /**
+         * Which call this is, the same after a restart of the app (Telecom keeps the call):
+         * when Telecom made it, and its direction. No number. Null when not known.
+         */
+        fun callKeyOf(call: Call): String? = try {
+            val d = call.details
+            val created = d.creationTimeMillis
+            if (created <= 0L) {
+                null
+            } else {
+                val dir = if (d.callDirection == Call.Details.DIRECTION_OUTGOING) "out" else "in"
+                "$created:$dir"
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        /** [callKeyOf] the call that is up (or rings) now; null when there is none. */
+        fun currentCallKey(): String? {
+            if (activeService == null) return null
+            val call = activeCall?.takeIf { it in liveCalls } ?: preferredLiveCall() ?: return null
+            return callKeyOf(call)
+        }
+
+        private fun callOf(instanceId: Long): Call? =
+            if (instanceId == NO_CALL_INSTANCE) null else liveCalls.firstOrNull { callInstances[it] == instanceId }
+
+        /** The instance of the call that rings now (0 = none, or not known yet). */
+        fun ringingCallInstanceId(): Long {
+            if (activeService == null) return NO_CALL_INSTANCE
+            val call = ringingCall() ?: return NO_CALL_INSTANCE
+            return callInstances[call] ?: NO_CALL_INSTANCE
+        }
+
+        /**
+         * Every incoming call that rings now (also next to a call that is up) and was
+         * stored when it was added. Empty without the in-call service.
+         */
+        fun ringingIncomingCalls(): List<CallInfo> {
+            if (activeService == null) return emptyList()
+            return liveCalls.filter(::isRingingIncoming).mapNotNull { call ->
+                callInstances[call]?.let { callInfos[it] }
+            }
+        }
+
+        /**
+         * The only call that rings now is call [instanceId], so a key press that answers
+         * "the ringing call" reaches that call. Null without the in-call service.
+         */
+        fun isOnlyRingingCall(instanceId: Long): Boolean? {
+            if (activeService == null) return null
+            if (instanceId == NO_CALL_INSTANCE) return false
+            val ringing = liveCalls.filter(::isRingingIncoming).map { callInstances[it] ?: NO_CALL_INSTANCE }
+            return ringing == listOf(instanceId)
+        }
+
+        /** Call [instanceId] still rings. Null without the in-call service (nothing known). */
+        fun isRingingInstance(instanceId: Long): Boolean? {
+            if (activeService == null) return null
+            val call = callOf(instanceId) ?: return false
+            return isRingingIncoming(call)
+        }
 
         /** Whitelist urgent call: the second call to the owner and how far it got (main thread). */
         private class AddCallJob(
@@ -1412,8 +1581,11 @@ class SilentInCallService : InCallService() {
             }
         }
 
-        /** Defer-ring path: answer the ringing call once CallAudioService confirms the agent. */
-        fun answerActiveIfHeld(): Boolean {
+        /**
+         * Defer-ring path: answer the ringing call once CallAudioService confirms the agent.
+         * Standalone with [instanceId]: that call only, and only while it still rings.
+         */
+        fun answerActiveIfHeld(instanceId: Long = NO_CALL_INSTANCE): Boolean {
             if (activeService == null) return false
             if (!BuildConfig.STANDALONE) {
                 // Bridge: the selected call, as before.
@@ -1431,7 +1603,15 @@ class SilentInCallService : InCallService() {
                     false
                 }
             }
-            val call = ringingCall() ?: return false
+            val call = if (instanceId != NO_CALL_INSTANCE) {
+                callOf(instanceId)?.takeIf(::isRingingIncoming)
+            } else {
+                ringingCall()
+            } ?: return false
+            if (isOwnersOnly(call)) {
+                Log.w(TAG, "answerActiveIfHeld refused: an emergency service calls back (the owner's call)")
+                return false
+            }
             val id = callInstances[call] ?: NO_CALL_INSTANCE
             if (id != NO_CALL_INSTANCE) selectActiveCall(call, id)
             return try {
@@ -1444,10 +1624,22 @@ class SilentInCallService : InCallService() {
             }
         }
 
-        /** Agent `answer_plan` with `reject`: decline the ringing call without answering it. */
-        fun rejectRinging(): Boolean {
+        /**
+         * Agent `answer_plan` with `reject`: decline the ringing call without answering it.
+         * An emergency service calling back is declined only by the owner ([byOwner]).
+         * With [instanceId]: that call only, and only while it still rings.
+         */
+        fun rejectRinging(byOwner: Boolean = false, instanceId: Long = NO_CALL_INSTANCE): Boolean {
             if (activeService == null) return false
-            val call = ringingCall() ?: return false
+            val call = if (instanceId != NO_CALL_INSTANCE) {
+                callOf(instanceId)?.takeIf(::isRingingIncoming)
+            } else {
+                ringingCall()
+            } ?: return false
+            if (!byOwner && isOwnersOnly(call)) {
+                Log.w(TAG, "rejectRinging refused: an emergency service calls back (the owner's call)")
+                return false
+            }
             return try {
                 call.reject(false, null)
                 Log.i(TAG, "rejectRinging issued")
@@ -1475,6 +1667,19 @@ class SilentInCallService : InCallService() {
             }
         }
 
+        /** The owner (call screen) ends call [instanceId] only; false when it is not there. */
+        fun disconnectInstance(instanceId: Long): Boolean {
+            val call = callOf(instanceId) ?: return false
+            return try {
+                call.disconnect()
+                Log.i(TAG, "disconnect issued instance=$instanceId")
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "disconnect failed instance=$instanceId: ${e.message}")
+                false
+            }
+        }
+
         /** Standalone owner call state snapshot for [OwnerCallActivity]. */
         data class OwnerCallSnapshot(
             val state: Int,
@@ -1482,11 +1687,24 @@ class SilentInCallService : InCallService() {
             val speakerOn: Boolean,
             val micMuted: Boolean,
             val connectTimeMs: Long,
+            /** The call's instance (0 = not known). */
+            val instanceId: Long = NO_CALL_INSTANCE,
         )
 
-        fun ownerCallSnapshot(): OwnerCallSnapshot? {
+        /**
+         * The call screen's call [instanceId] (0 = the call there is): not known while the
+         * in-call service is not bound, gone once Telecom removed it ([CallScreenRules]).
+         */
+        internal fun ownerCallLookup(instanceId: Long): Pair<CallScreenRules.Seen, OwnerCallSnapshot?> {
+            if (activeService == null) return CallScreenRules.Seen.NOT_BOUND to null
+            val snap = ownerCallSnapshot(instanceId) ?: return CallScreenRules.Seen.GONE to null
+            return CallScreenRules.Seen.LIVE to snap
+        }
+
+        fun ownerCallSnapshot(instanceId: Long = NO_CALL_INSTANCE): OwnerCallSnapshot? {
             val svc = activeService ?: return null
-            val call = preferredLiveCall() ?: return null
+            val call = if (instanceId != NO_CALL_INSTANCE) callOf(instanceId) else preferredLiveCall()
+            if (call == null) return null
             val audio = try {
                 @Suppress("DEPRECATION")
                 svc.callAudioState
@@ -1505,11 +1723,16 @@ class SilentInCallService : InCallService() {
             } catch (_: Exception) {
                 0L
             }
-            return OwnerCallSnapshot(call.state, num, speaker, muted, connectedMs)
+            return OwnerCallSnapshot(call.state, num, speaker, muted, connectedMs, callInstances[call] ?: NO_CALL_INSTANCE)
         }
 
-        fun answerForOwner(): Boolean {
-            val call = ringingCall() ?: activeCall ?: return false
+        /** The owner answers call [instanceId] (0 = the call that rings), only while it rings. */
+        fun answerForOwner(instanceId: Long = NO_CALL_INSTANCE): Boolean {
+            val call = if (instanceId != NO_CALL_INSTANCE) {
+                callOf(instanceId)?.takeIf(::isRingingIncoming)
+            } else {
+                ringingCall()
+            } ?: return false
             return try {
                 call.answer(VideoProfile.STATE_AUDIO_ONLY)
                 unmuteOwnCall()
@@ -1517,6 +1740,25 @@ class SilentInCallService : InCallService() {
             } catch (e: Exception) {
                 Log.w(TAG, "answerForOwner failed: ${e.message}")
                 false
+            }
+        }
+
+        /**
+         * The owner's second call ended and the call put on hold for it is the only call
+         * left: take it off hold. Its instance; 0 when there is no such call.
+         */
+        fun resumeHeldCallForOwner(): Long {
+            if (activeService == null) return NO_CALL_INSTANCE
+            val open = liveCalls.filter { it.state != Call.STATE_DISCONNECTED && it.state != Call.STATE_DISCONNECTING }
+            val held = open.singleOrNull()?.takeIf { it.state == Call.STATE_HOLDING } ?: return NO_CALL_INSTANCE
+            val id = callInstances[held] ?: NO_CALL_INSTANCE
+            return try {
+                held.unhold()
+                Log.i(TAG, "held call taken off hold for the owner instance=$id")
+                id
+            } catch (e: Exception) {
+                Log.w(TAG, "unhold for the owner failed: ${e.message}")
+                NO_CALL_INSTANCE
             }
         }
 

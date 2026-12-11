@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Você ligou para a emergência: a IA não atende até %1$s</string>
+    <string name="emergency_pause_text">Enquanto isso, todas as chamadas tocam no seu telefone para que a emergência possa ligar de volta.</string>
+    <string name="emergency_pause_resume">Voltar a atender com a IA</string>
+    <string name="emergency_pause_channel">IA pausada após uma chamada de emergência</string>
+    <string name="owner_answer_failed">Não foi possível atender a chamada. Tente de novo.</string>
+    <string name="owner_ring_ai_unavailable">A IA não pode atender agora, está tocando para você</string>
+</resources>

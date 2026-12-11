@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  The notice after the owner dials an emergency number, and the call screen's answer that
+  did not go through (standalone). The nine app languages only for now; the extra
+  languages show English until bageo-packs adds them.
+-->
+<resources>
+    <string name="emergency_pause_title">Emergency call made: AI answering paused until %1$s</string>
+    <string name="emergency_pause_text">All calls ring your phone meanwhile, so emergency services can call you back.</string>
+    <string name="emergency_pause_resume">Resume AI answering</string>
+    <string name="emergency_pause_channel">AI paused after an emergency call</string>
+    <string name="owner_answer_failed">Couldn\'t answer the call. Try again.</string>
+    <string name="owner_ring_ai_unavailable">AI can\'t answer now, ringing you</string>
+</resources>

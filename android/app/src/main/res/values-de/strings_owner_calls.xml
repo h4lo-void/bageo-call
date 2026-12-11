@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Notruf gewählt: KI nimmt bis %1$s keine Anrufe an</string>
+    <string name="emergency_pause_text">Bis dahin klingeln alle Anrufe auf deinem Telefon, damit der Notruf dich zurückrufen kann.</string>
+    <string name="emergency_pause_resume">KI-Annahme wieder einschalten</string>
+    <string name="emergency_pause_channel">KI nach einem Notruf pausiert</string>
+    <string name="owner_answer_failed">Anruf konnte nicht angenommen werden. Versuch es noch einmal.</string>
+    <string name="owner_ring_ai_unavailable">Die KI kann gerade nicht annehmen, es klingelt bei dir</string>
+</resources>

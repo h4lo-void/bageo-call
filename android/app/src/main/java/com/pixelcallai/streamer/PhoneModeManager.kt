@@ -76,6 +76,9 @@ object PhoneModeManager {
     /** Key of the earpiece volume in the saved normal-phone volumes. */
     const val KEY_VOICE_CALL = "voice_call"
 
+    /** Key of the ring volume in the saved normal-phone volumes. */
+    const val KEY_RING = "ring"
+
     /**
      * [mode] is the phone's mode after the attempt; [error] is empty when [ok].
      * [dndMode]: with [ERR_DND], the name of the phone's mode that kept Do Not Disturb on
@@ -144,7 +147,7 @@ object PhoneModeManager {
 
     /** Restored in normal mode, in the order of the script's arguments. */
     private val VOLUMES = listOf(
-        Volume(AudioManager.STREAM_RING, "ring"),
+        Volume(AudioManager.STREAM_RING, KEY_RING),
         Volume(AudioManager.STREAM_NOTIFICATION, "notification"),
         Volume(AudioManager.STREAM_VOICE_CALL, KEY_VOICE_CALL),
         Volume(AudioManager.STREAM_MUSIC, "music"),
@@ -413,7 +416,12 @@ object PhoneModeManager {
         return reapplied
     }
 
-    /** False while a call rings or is active (unknown state counts as idle unless the audio mode says otherwise). */
+    /**
+     * False while a call rings or is active. TelephonyManager can stay IDLE during a Wi-Fi
+     * call or a call on the second SIM (eSIM), so Telecom's view (every SIM, Wi-Fi calling)
+     * and Bageo's own (its in-call service, the AI's call) count too; a switch then would
+     * cut the AI off in the middle of the call ([decidePhoneIdle]).
+     */
     @Suppress("DEPRECATION")
     fun isPhoneIdle(ctx: Context): Boolean {
         val state = try {
@@ -421,13 +429,18 @@ object PhoneModeManager {
         } catch (_: Exception) {
             null
         }
-        if (state != null) return state == TelephonyManager.CALL_STATE_IDLE
+        val telecomInCall = try {
+            ctx.getSystemService(TelecomManager::class.java)?.isInManagedCall
+        } catch (_: Exception) {
+            null
+        }
         val audioMode = try {
             ctx.getSystemService(AudioManager::class.java)?.mode
         } catch (_: Exception) {
             null
         }
-        return audioMode != AudioManager.MODE_IN_CALL && audioMode != AudioManager.MODE_RINGTONE
+        val bageoSeesCall = SilentInCallService.hasLiveCalls() || CallAudioService.isLiveAiCallActive()
+        return decidePhoneIdle(state, telecomInCall, bageoSeesCall, audioMode)
     }
 
     /** The default phone app's package; empty when unknown. */
@@ -963,6 +976,22 @@ object PhoneModeManager {
  */
 internal fun formatModeRequestId(noDnd: Boolean, suffix: String = UUID.randomUUID().toString()): String =
     if (noDnd) "${PhoneModeManager.LOCAL_ID_PREFIX}nodnd-$suffix" else "${PhoneModeManager.LOCAL_ID_PREFIX}$suffix"
+
+/**
+ * [PhoneModeManager.isPhoneIdle]: no call anywhere. Any sign of a call wins: Bageo sees
+ * one, Telecom has one, or TelephonyManager does not say IDLE. Only when TelephonyManager
+ * cannot be read does the audio mode decide (in a call or ringing = busy).
+ */
+internal fun decidePhoneIdle(
+    telephonyState: Int?,
+    telecomInCall: Boolean?,
+    bageoSeesCall: Boolean,
+    audioMode: Int?,
+): Boolean {
+    if (bageoSeesCall || telecomInCall == true) return false
+    if (telephonyState != null) return telephonyState == TelephonyManager.CALL_STATE_IDLE
+    return audioMode != AudioManager.MODE_IN_CALL && audioMode != AudioManager.MODE_RINGTONE
+}
 
 /**
  * [PhoneModeManager.mayTakePhoneRoles] once the app's own copy says AI: [moduleMode] as the

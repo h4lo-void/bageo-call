@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">緊急通報をしたため、AI 応答を %1$s まで止めています</string>
+    <string name="emergency_pause_text">緊急機関からの折り返しに出られるよう、その間の着信はすべてこのスマホで鳴ります。</string>
+    <string name="emergency_pause_resume">AI 応答を再開</string>
+    <string name="emergency_pause_channel">緊急通報後の AI 停止</string>
+    <string name="owner_answer_failed">通話に出られませんでした。もう一度お試しください。</string>
+    <string name="owner_ring_ai_unavailable">AI が今は出られないため、直接鳴らしています</string>
+</resources>
