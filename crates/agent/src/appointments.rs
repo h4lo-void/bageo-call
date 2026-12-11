@@ -2364,17 +2364,8 @@ async fn call_caller(
     let Some(control) = control else {
         return ("no_phone".to_string(), locale::fill(w.not_placed, w.no_phone));
     };
-    // The script and the call's speech-to-text in one language: the call's.
-    let other = appt.other_language();
     let lang = callback_lang(appt);
-    let script = if other {
-        callback_prompt_in(&locale::active(), None, appt, confirmed, &number)
-    } else {
-        callback_prompt_to(&locale::active(), lang, appt, confirmed, &number)
-    };
-    let mut cb = PendingCallback::new(&task.id, &number, &task.serial, script).with_region(region.as_deref());
-    // No language of ours: the call plans its languages as any call does.
-    cb.lang = Some(lang).filter(|_| !other);
+    let cb = appointment_callback(task, appt, confirmed, &number, region.as_deref());
     if !callbacks_add(cb.clone()) {
         info!("appointment call-back task_id={} waits for an earlier call-back to the same number", task.id);
         return ("queued".to_string(), callback_words(lang).queued.to_string());
@@ -2384,6 +2375,101 @@ async fn call_caller(
         callbacks_remove(&task.id);
     }
     (code, line)
+}
+
+/// The call-back with `appt`'s answer to `number` (a number it may dial): its
+/// script and the call's speech-to-text in one language, the call's.
+fn appointment_callback(task: &TaskRecord, appt: &Appointment, confirmed: bool, number: &str, region: Option<&str>) -> PendingCallback {
+    let other = appt.other_language();
+    let lang = callback_lang(appt);
+    let script = if other {
+        callback_prompt_in(&locale::active(), None, appt, confirmed, number)
+    } else {
+        callback_prompt_to(&locale::active(), lang, appt, confirmed, number)
+    };
+    let mut cb = PendingCallback::new(&task.id, number, &task.serial, script).with_region(region);
+    // No language of ours: the call plans its languages as any call does.
+    cb.lang = Some(lang).filter(|_| !other);
+    cb
+}
+
+/// A call-back older than this when Bageo comes back is not dialed any more:
+/// the owner calls back himself ([`recover_callbacks`]).
+pub const CALLBACK_LATE_MAX: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// What becomes of a call-back that was under way when Bageo stopped (the
+/// phone app closed by the system, a restart).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Orphan {
+    /// Not an AI call-back under way: nothing to do.
+    None,
+    /// Its call reached the phone and went on: over (`done`).
+    Done,
+    /// Never dialed through and recent: dialed again once its phone is idle.
+    Redial,
+    /// Never dialed through and too old: `missed`, the owner is told.
+    Missed,
+}
+
+fn orphan_of(task: &TaskRecord, now: chrono::DateTime<chrono::Utc>) -> Orphan {
+    let Some(appt) = task.appointment.as_ref() else {
+        return Orphan::None;
+    };
+    if appt.reply != Reply::Call.as_str() || !matches!(appt.call.as_str(), "dialing" | "queued") {
+        return Orphan::None;
+    }
+    if task.events.iter().any(|e| e == "callback_outbound_ready") {
+        return Orphan::Done;
+    }
+    let age = chrono::DateTime::parse_from_rfc3339(&task.updated_at)
+        .ok()
+        .and_then(|t| (now - t.with_timezone(&chrono::Utc)).to_std().ok())
+        .unwrap_or(Duration::ZERO);
+    if age > CALLBACK_LATE_MAX {
+        Orphan::Missed
+    } else {
+        Orphan::Redial
+    }
+}
+
+/// At start: the appointment call-backs the last run left under way (its
+/// task still says `dialing` or `queued`). A recent one that never reached the
+/// callee waits for its phone and is dialed once the phone is idle
+/// ([`retry_held_callbacks`]); an older one is `missed` and the owner is told;
+/// one whose call went on is `done`. Returns how many wait to be dialed.
+pub async fn recover_callbacks(ctx: &CallbackCtx<'_>, rt: &RuntimeSettings) -> usize {
+    let now = chrono::Utc::now();
+    let mut waiting = 0;
+    for task in ctx.tasks.list(0).await {
+        let how = orphan_of(&task, now);
+        if how == Orphan::None || callbacks_stage(&task.id).is_some() {
+            continue;
+        }
+        let Some(appt) = task.appointment.clone() else { continue };
+        let number = task.caller_id.trim().to_string();
+        let region = caller_region(rt, &appt, &task.serial);
+        match how {
+            Orphan::Redial if callable(&number) && callable_on(&number, region.as_deref()) => {
+                let mut cb = appointment_callback(&task, &appt, appt.status != DECLINED, &number, region.as_deref());
+                cb.stage = CallbackStage::Queued;
+                cb.incoming_hold = true;
+                callbacks().push(cb);
+                let _ = ctx.tasks.push_event(&task.id, "callback_recovered").await;
+                info!("appointment call-back task_id={} left under way: dialed again once its phone is idle", task.id);
+                waiting += 1;
+            }
+            Orphan::Done => {
+                info!("appointment call-back task_id={} left on the call: over", task.id);
+                set_call_code(ctx.tasks, &task.id, "done").await;
+            }
+            _ => {
+                warn!("appointment call-back task_id={} left under way too long ago: missed", task.id);
+                set_call_code(ctx.tasks, &task.id, "missed").await;
+                notify_callback(ctx, &task.id, "missed").await;
+            }
+        }
+    }
+    waiting
 }
 
 /// The language of an appointment's call-back — its script and its Live
@@ -2632,6 +2718,12 @@ fn same_callback_number(c: &PendingCallback, caller_id: &str, serial: &str) -> b
 
 fn callbacks() -> std::sync::MutexGuard<'static, Vec<PendingCallback>> {
     CALLBACKS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A call-back or an errand's call is waiting or under way: the phone app
+/// should keep running ([`crate::phone_wake`]).
+pub fn callback_waiting() -> bool {
+    callbacks().iter().any(|c| !c.dropped)
 }
 
 /// What [`callbacks_try_add`] did with a call-back.
@@ -3693,6 +3785,7 @@ pub fn callback_result_line(lang: Lang, code: &str, number: &str) -> String {
         "no_answer" => c.no_answer.to_string(),
         "failed" => c.failed.to_string(),
         "done" => c.done.to_string(),
+        "missed" => c.missed.to_string(),
         "queued" => c.queued.to_string(),
         "not_callable" => c.not_callable.to_string(),
         "dialing" | "connected" => locale::fill(w.dialing, number.trim()),
@@ -3716,10 +3809,13 @@ struct CallbackWords {
     failed: &'static str,
     /// It ended; whether anyone answered is not known.
     done: &'static str,
+    /// Bageo was stopped while it was to call, long enough ago that it no
+    /// longer does ([`recover_callbacks`]).
+    missed: &'static str,
 }
 
 fn callback_words(lang: Lang) -> CallbackWords {
-    let w = |title, queued, not_callable, answered, no_answer, failed, done| CallbackWords {
+    let w = |title, queued, not_callable, answered, no_answer, failed, done, missed| CallbackWords {
         title,
         queued,
         not_callable,
@@ -3727,17 +3823,18 @@ fn callback_words(lang: Lang) -> CallbackWords {
         no_answer,
         failed,
         done,
+        missed,
     };
     match lang {
-        Lang::ZhTw => w("AI 回電", "等打給同一個號碼的前一通回電結束，AI 再撥", "AI 沒有回電：這個號碼不能回電（國外、免付費、加值或特殊號碼）", "AI 回電接通，已告訴對方結果", "AI 回電了，對方沒接", "AI 回電撥不出去", "AI 回電的通話已結束"),
-        Lang::ZhCn => w("AI 回拨", "等拨给同一个号码的前一通回拨结束，AI 再拨", "AI 没有回拨：这个号码不能回拨（境外、免费、增值或特殊号码）", "AI 回拨接通，已告诉对方结果", "AI 回拨了，对方没接", "AI 回拨拨不出去", "AI 回拨的通话已结束"),
-        Lang::En | Lang::Ext(_) => w("AI call-back", "The AI calls once its earlier call-back to the same number has ended", "No call-back: this number can't be called back (abroad, toll-free, premium or a short code)", "The AI's call-back got through and the caller was told", "The AI called back; nobody answered", "The AI's call-back couldn't be placed", "The AI's call-back has ended"),
-        Lang::Ja => w("AI の折り返し電話", "同じ番号への前の折り返し電話が終わってから AI が電話します", "折り返し電話なし：この番号には折り返せません（海外・フリーダイヤル・有料・短縮番号）", "AI の折り返し電話がつながり、結果を伝えました", "AI が電話しましたが、相手は出ませんでした", "AI の折り返し電話をかけられませんでした", "AI の折り返し電話は終わりました"),
-        Lang::Ko => w("AI 회신 전화", "같은 번호로 건 앞의 회신 전화가 끝나면 AI가 전화합니다", "회신 전화 없음: 이 번호로는 다시 걸 수 없습니다(해외, 수신자 부담, 유료, 특수 번호)", "AI의 회신 전화가 연결되어 결과를 알렸습니다", "AI가 전화했지만 받지 않았습니다", "AI가 전화를 걸지 못했습니다", "AI의 회신 전화가 끝났습니다"),
-        Lang::Es => w("Llamada de la IA", "La IA llamará cuando termine su llamada anterior al mismo número", "Sin llamada: a este número no se puede llamar (extranjero, gratuito, de tarificación especial o corto)", "La llamada de la IA conectó y se le dio la respuesta", "La IA llamó y nadie contestó", "La IA no pudo hacer la llamada", "La llamada de la IA terminó"),
-        Lang::Fr => w("Rappel de l'IA", "L'IA appellera une fois son rappel précédent au même numéro terminé", "Pas de rappel : ce numéro ne peut pas être rappelé (étranger, gratuit, surtaxé ou court)", "Le rappel de l'IA a abouti et l'appelant a eu la réponse", "L'IA a rappelé, personne n'a répondu", "L'IA n'a pas pu passer l'appel", "Le rappel de l'IA est terminé"),
-        Lang::De => w("KI-Rückruf", "Die KI ruft an, sobald ihr voriger Rückruf an dieselbe Nummer vorbei ist", "Kein Rückruf: diese Nummer kann nicht zurückgerufen werden (Ausland, kostenlos, kostenpflichtig oder Kurzwahl)", "Der Rückruf der KI kam durch, der Anrufer weiß Bescheid", "Die KI hat angerufen, niemand ging ran", "Die KI konnte nicht anrufen", "Der Rückruf der KI ist beendet"),
-        Lang::Pt => w("Retorno da IA", "A IA liga quando terminar a ligação anterior dela para o mesmo número", "Sem retorno: não dá para ligar para esse número (exterior, gratuito, tarifado ou curto)", "A ligação da IA foi atendida e a pessoa recebeu a resposta", "A IA ligou e ninguém atendeu", "A IA não conseguiu fazer a ligação", "A ligação da IA terminou"),
+        Lang::ZhTw => w("AI 回電", "等打給同一個號碼的前一通回電結束，AI 再撥", "AI 沒有回電：這個號碼不能回電（國外、免付費、加值或特殊號碼）", "AI 回電接通，已告訴對方結果", "AI 回電了，對方沒接", "AI 回電撥不出去", "AI 回電的通話已結束", "AI 沒有回電：當時 Bageo 被關掉了，請自己回電給對方"),
+        Lang::ZhCn => w("AI 回拨", "等拨给同一个号码的前一通回拨结束，AI 再拨", "AI 没有回拨：这个号码不能回拨（境外、免费、增值或特殊号码）", "AI 回拨接通，已告诉对方结果", "AI 回拨了，对方没接", "AI 回拨拨不出去", "AI 回拨的通话已结束", "AI 没有回拨：当时 Bageo 被关掉了，请自己回拨给对方"),
+        Lang::En | Lang::Ext(_) => w("AI call-back", "The AI calls once its earlier call-back to the same number has ended", "No call-back: this number can't be called back (abroad, toll-free, premium or a short code)", "The AI's call-back got through and the caller was told", "The AI called back; nobody answered", "The AI's call-back couldn't be placed", "The AI's call-back has ended", "No call-back: Bageo was closed at the time. Please call them back yourself"),
+        Lang::Ja => w("AI の折り返し電話", "同じ番号への前の折り返し電話が終わってから AI が電話します", "折り返し電話なし：この番号には折り返せません（海外・フリーダイヤル・有料・短縮番号）", "AI の折り返し電話がつながり、結果を伝えました", "AI が電話しましたが、相手は出ませんでした", "AI の折り返し電話をかけられませんでした", "AI の折り返し電話は終わりました", "折り返し電話なし：そのとき Bageo が止まっていました。ご自身で折り返してください"),
+        Lang::Ko => w("AI 회신 전화", "같은 번호로 건 앞의 회신 전화가 끝나면 AI가 전화합니다", "회신 전화 없음: 이 번호로는 다시 걸 수 없습니다(해외, 수신자 부담, 유료, 특수 번호)", "AI의 회신 전화가 연결되어 결과를 알렸습니다", "AI가 전화했지만 받지 않았습니다", "AI가 전화를 걸지 못했습니다", "AI의 회신 전화가 끝났습니다", "회신 전화 없음: 그때 Bageo가 꺼져 있었습니다. 직접 다시 걸어 주세요"),
+        Lang::Es => w("Llamada de la IA", "La IA llamará cuando termine su llamada anterior al mismo número", "Sin llamada: a este número no se puede llamar (extranjero, gratuito, de tarificación especial o corto)", "La llamada de la IA conectó y se le dio la respuesta", "La IA llamó y nadie contestó", "La IA no pudo hacer la llamada", "La llamada de la IA terminó", "Sin llamada: Bageo estaba cerrado en ese momento. Devuelve tú la llamada"),
+        Lang::Fr => w("Rappel de l'IA", "L'IA appellera une fois son rappel précédent au même numéro terminé", "Pas de rappel : ce numéro ne peut pas être rappelé (étranger, gratuit, surtaxé ou court)", "Le rappel de l'IA a abouti et l'appelant a eu la réponse", "L'IA a rappelé, personne n'a répondu", "L'IA n'a pas pu passer l'appel", "Le rappel de l'IA est terminé", "Pas de rappel : Bageo était fermé à ce moment-là. Rappelez vous-même"),
+        Lang::De => w("KI-Rückruf", "Die KI ruft an, sobald ihr voriger Rückruf an dieselbe Nummer vorbei ist", "Kein Rückruf: diese Nummer kann nicht zurückgerufen werden (Ausland, kostenlos, kostenpflichtig oder Kurzwahl)", "Der Rückruf der KI kam durch, der Anrufer weiß Bescheid", "Die KI hat angerufen, niemand ging ran", "Die KI konnte nicht anrufen", "Der Rückruf der KI ist beendet", "Kein Rückruf: Bageo war zu der Zeit geschlossen. Bitte selbst zurückrufen"),
+        Lang::Pt => w("Retorno da IA", "A IA liga quando terminar a ligação anterior dela para o mesmo número", "Sem retorno: não dá para ligar para esse número (exterior, gratuito, tarifado ou curto)", "A ligação da IA foi atendida e a pessoa recebeu a resposta", "A IA ligou e ninguém atendeu", "A IA não conseguiu fazer a ligação", "A ligação da IA terminou", "Sem retorno: o Bageo estava fechado na hora. Ligue você de volta"),
     }
 }
 
@@ -5595,6 +5692,75 @@ mod tests {
         clear_phone_incoming(serial);
         note_phone_in_call(serial, false);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The phone app was closed while call-backs were under way: a recent one
+    /// that never reached the callee waits for its phone again, an old one is
+    /// `missed`, one whose call went on is `done`; nothing else is touched.
+    #[tokio::test]
+    async fn call_backs_left_under_way_are_dialed_again_or_told() {
+        let _book = callback_tests().acquire().await.unwrap();
+        let (root, store, _calls) = stores();
+        let mut settings = crate::config::Settings::from_env();
+        settings.call_notify = false;
+        let rt = RuntimeSettings::from_base(&settings);
+        let http = Client::new();
+        let control = ControlRegistry::default();
+        let ctx = CallbackCtx { http: &http, settings: &settings, tasks: store.as_ref(), control: &control, errands: None };
+        let long_ago = (chrono::Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
+        let add = |id: &str, call: &str, reply: &str, updated: &str, events: &[&str]| {
+            let mut a = testing_appointment();
+            a.status = CONFIRMED.into();
+            a.reply = reply.into();
+            a.call = call.into();
+            let mut t = task_for("0912000709", &a);
+            t.id = id.into();
+            t.updated_at = updated.into();
+            t.created_at = updated.into();
+            t.events = events.iter().map(|e| e.to_string()).collect();
+            t
+        };
+        for t in [
+            add("rec-redial", "dialing", "call", "", &[]),
+            add("rec-queued", "queued", "call", "", &[]),
+            add("rec-done", "dialing", "call", "", &["callback_outbound_ready"]),
+            add("rec-old", "dialing", "call", &long_ago, &[]),
+            add("rec-over", "answered", "call", "", &[]),
+            add("rec-sms", "", "sms", "", &[]),
+        ] {
+            store.create(t).await.unwrap();
+        }
+        assert_eq!(orphan_of(&store.get("rec-redial").await.unwrap(), chrono::Utc::now()), Orphan::Redial);
+        assert_eq!(orphan_of(&store.get("rec-old").await.unwrap(), chrono::Utc::now()), Orphan::Missed);
+        assert_eq!(orphan_of(&store.get("rec-done").await.unwrap(), chrono::Utc::now()), Orphan::Done);
+        assert_eq!(orphan_of(&store.get("rec-over").await.unwrap(), chrono::Utc::now()), Orphan::None);
+        assert_eq!(orphan_of(&store.get("rec-sms").await.unwrap(), chrono::Utc::now()), Orphan::None);
+        assert_eq!(recover_callbacks(&ctx, &rt).await, 2);
+        for id in ["rec-redial", "rec-queued"] {
+            assert_eq!(callbacks_stage(id), Some(CallbackStage::Queued), "{id}");
+            assert!(callback_is_held(id), "{id}: dialed once the phone is idle");
+            assert!(store.get(id).await.unwrap().events.iter().any(|e| e == "callback_recovered"));
+        }
+        assert!(callback_waiting(), "the app keeps running for them");
+        for (id, want) in [("rec-done", "done"), ("rec-old", "missed"), ("rec-over", "answered"), ("rec-sms", "")] {
+            assert_eq!(store.get(id).await.unwrap().appointment.unwrap().call, want, "{id}");
+        }
+        assert!(callbacks_stage("rec-old").is_none() && callbacks_stage("rec-done").is_none());
+        // A second start finds nothing new to do.
+        assert_eq!(recover_callbacks(&ctx, &rt).await, 0);
+        for id in ["rec-redial", "rec-queued"] {
+            callbacks_remove(id);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_missed_call_back_is_told_in_every_language() {
+        for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+            let line = callback_result_line(lang, "missed", "0912000709");
+            assert!(line.contains("Bageo") && line != "missed", "{lang:?}: {line}");
+            assert_ne!(line, callback_result_line(lang, "failed", "0912000709"), "{lang:?}");
+        }
     }
 
     #[tokio::test]

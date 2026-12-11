@@ -83,6 +83,7 @@ mod locales_store;
 mod pair_v2;
 mod phone_link;
 mod phone_region;
+mod phone_wake;
 mod phone_wifi;
 mod place_habits;
 mod secret_seal;
@@ -1503,6 +1504,26 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
             }
         });
     }
+    // The phone app was closed while a call-back was under way: it is dialed
+    // again, or the owner told (appointments::recover_callbacks).
+    if crate::config::is_embedded() {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let rt = state.settings_store.snapshot();
+            let eff = rt.effective(&state.settings);
+            let ctx = appointments::CallbackCtx {
+                http: &state.http,
+                settings: &eff,
+                tasks: state.task_store.as_ref(),
+                control: state.control.as_ref(),
+                errands: Some(state.errands.as_ref()),
+            };
+            let waiting = appointments::recover_callbacks(&ctx, &rt).await;
+            if waiting > 0 {
+                info!("call-backs left under way by the last run: {waiting} dialed again once the phone is idle");
+            }
+        });
+    }
     // Appointment call-backs a phone never reported on (the app drops a dial
     // that does not start without saying so): checked every 15 s.
     {
@@ -1513,6 +1534,11 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                 tick.tick().await;
                 appointment_callbacks(&state, "", None).await;
                 errand_tick(&state).await;
+                // The phone app wakes itself for the next of these (phone_wake).
+                if crate::config::is_embedded() {
+                    let at = phone_wake::next_wake(state.errands.next_due(), appointments::callback_waiting(), chrono::Utc::now());
+                    phone_wake::write(&config::data_dir(), at);
+                }
             }
         });
     }
