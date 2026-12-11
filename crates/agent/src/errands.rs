@@ -195,6 +195,10 @@ crate::prompt_book::prompt_texts! {
     EN_ERRANDS_RESULT_INPUT_TRANSCRIPT = "en/errands_result_input_transcript";
     /// A scheduled errand in grab mode: placed the moment bookings open.
     EN_ERRANDS_OPENING_TIME = "en/errands_opening_time";
+    /// The day and time of the call in the script ([clock_block]): the owner's,
+    /// and the other side's when their clock differs.
+    EN_ERRANDS_CLOCK = "en/errands_clock";
+    EN_ERRANDS_CLOCK_THEIRS = "en/errands_clock_theirs";
 }
 
 // ---------------------------------------------------------------- constants
@@ -3794,13 +3798,14 @@ pub fn errand_prompt(s: &Script) -> String {
 /// [`errand_prompt`]; with `redial` ("Redial until answered") the AI leaves no
 /// message on voicemail: the call is hung up and dialed again later.
 pub fn errand_prompt_with(s: &Script, redial: bool) -> String {
-    errand_prompt_in(s, redial, None)
+    errand_prompt_in(s, redial, None, None)
 }
 
 /// [`errand_prompt_with`]; `spoken`: the name of the language to speak when it
 /// is not `s.lang`'s own (Cantonese when the owner chose it, Chinese as
-/// `s.lang` writes it).
-fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
+/// `s.lang` writes it); `clock`: the day and time of the call ([clock_block]),
+/// none in a script made only to be read.
+fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>, clock: Option<&CallClock>) -> String {
     let owner = crate::prompts::owner_label(s.lang, s.owner);
     let language = spoken.unwrap_or(locale::phrases(s.lang).name_en);
     let owner_language = locale::phrases(s.owner_lang).name_en;
@@ -3974,11 +3979,13 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>) -> String {
         String::new()
     };
     let task = fenced(s.task);
+    let clock = clock.map_or(String::new(), |c| format!("\n{}", clock_block(c, &owner)));
     let values: &[crate::prompt_book::Fill<'_>] = &[
         ("owner", &owner),
         ("who", &who),
         ("callee", &callee),
         ("note", &note),
+        ("clock", &clock),
         ("task", &task),
         ("earlier", &earlier),
         ("block", &block),
@@ -4032,6 +4039,9 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
     if e.redial && !e.scheduled_at.is_empty() {
         local = format!("{local}\n{}", EN_ERRANDS_OPENING_TIME.get()).trim().to_string();
     }
+    // Made as the call goes out (a scheduled one and a redial too): today is the day it dials.
+    let country = crate::phone_region::normalize(&e.number, Some(habits)).map(|n| n.country);
+    let clock = CallClock::now(country);
     errand_prompt_in(
         &Script {
         owner: &env.rt.owner_name,
@@ -4049,6 +4059,7 @@ async fn build_script(env: &Env<'_>, e: &Errand, sim: &str) -> String {
         },
         e.redial,
         speaks.spoken,
+        Some(&clock),
     )
 }
 
@@ -4139,6 +4150,469 @@ async fn earlier_of(calls: &CallStore, prev: &Errand) -> Earlier {
     let lines: Vec<&str> = dialogue.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = lines[lines.len().saturating_sub(FOLLOW_UP_LINES)..].join("\n");
     Earlier { task: prev.task.clone(), summary: r.summary, details: r.details, options: r.options, dialogue: tail }
+}
+
+// ---------------------------------------------------------------- the time of the call
+
+/// The day and time an errand's call goes out, for its script ([clock_block]):
+/// the owner's (Bageo's clock), and the other side's when the number's country
+/// keeps one clock and it shows another time there. Without it the model
+/// guessed the weekday it reads a date back with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallClock {
+    pub owner: chrono::DateTime<chrono::FixedOffset>,
+    /// Their local time and the zone it is of ("Asia/Tokyo").
+    pub theirs: Option<(chrono::DateTime<chrono::FixedOffset>, String)>,
+}
+
+impl CallClock {
+    /// Now, for a call to a number of `country` (ISO alpha-2; none: not known).
+    pub fn now(country: Option<&str>) -> Self {
+        let owner = chrono::Local::now().fixed_offset();
+        Self::at(owner, country.and_then(|c| zones::country_offset(c, owner.timestamp())))
+    }
+
+    /// `owner`, with the other side's clock when its offset (`theirs`, with its
+    /// zone) is not the owner's.
+    fn at(owner: chrono::DateTime<chrono::FixedOffset>, theirs: Option<(chrono::FixedOffset, String)>) -> Self {
+        let theirs = theirs.filter(|(off, _)| off != owner.offset()).map(|(off, zone)| (owner.with_timezone(&off), zone));
+        Self { owner, theirs }
+    }
+}
+
+/// How many days, today's first, the script lists with their weekdays: as far
+/// as "next Sunday" reaches.
+const CLOCK_DAYS: i64 = 14;
+
+/// The script's lines on the day and time: the owner's now, "today" and
+/// "tomorrow" counted from it, the days ahead with their weekdays, and the
+/// other side's day and time when it differs ([CallClock::theirs]). Weekdays
+/// in English, as the rest of the script: the AI says them in the call's language.
+fn clock_block(clock: &CallClock, owner: &str) -> String {
+    let now = clock.owner;
+    let days: Vec<String> = (0..CLOCK_DAYS)
+        .map(|i| {
+            let d = now.date_naive() + chrono::Duration::days(i);
+            let mark = match i {
+                0 => " (today)",
+                1 => " (tomorrow)",
+                _ => "",
+            };
+            format!("{} {}{mark}", d.format("%A"), d.format("%Y-%m-%d"))
+        })
+        .collect();
+    let days = days.join(", ");
+    let [weekday, date, time, offset] = clock_parts(&now);
+    let mut s = EN_ERRANDS_CLOCK.fill(&[("owner", &owner), ("weekday", &weekday), ("date", &date), ("time", &time), ("utc_offset", &offset), ("dates", &days)]);
+    if let Some((t, zone)) = &clock.theirs {
+        let owner_day = format!("{} {}", now.format("%A"), now.format("%Y-%m-%d"));
+        // What the owner's today is called there: the model called it "heute" in Berlin, where it was still the day before.
+        let there = match (now.date_naive() - t.date_naive()).num_days() {
+            d if d > 0 => "tomorrow",
+            d if d < 0 => "yesterday",
+            _ => "today as well",
+        };
+        let [weekday, date, time, offset] = clock_parts(t);
+        s.push(' ');
+        s.push_str(&EN_ERRANDS_CLOCK_THEIRS.fill(&[
+            ("owner", &owner),
+            ("zone", zone),
+            ("weekday", &weekday),
+            ("date", &date),
+            ("time", &time),
+            ("utc_offset", &offset),
+            ("owner_day", &owner_day),
+            ("owner_today_there", &there),
+        ]));
+    }
+    s
+}
+
+/// Weekday, date, time and offset from UTC of `t` ("Saturday", "2026-12-12", "03:43", "+08:00").
+fn clock_parts(t: &chrono::DateTime<chrono::FixedOffset>) -> [String; 4] {
+    ["%A", "%Y-%m-%d", "%H:%M", "%:z"].map(|f| t.format(f).to_string())
+}
+
+/// The system's time zone data, for the other side's clock ([CallClock]): the
+/// zones of a country (`zone.tab`) and a zone's offset at a moment (its TZif
+/// data, RFC 8536, with the rule its footer gives for the years after its
+/// last change). Linux and macOS keep it in /usr/share/zoneinfo, Android in
+/// its tzdata file; where there is none (Windows) the script gives the
+/// owner's clock only.
+mod zones {
+    use chrono::{Datelike, FixedOffset, NaiveDate};
+    use std::path::{Path, PathBuf};
+
+    const ZONEINFO: &str = "/usr/share/zoneinfo";
+    /// Android's tzdata file: (environment variable, path after its value), in
+    /// the order bionic reads them.
+    const ANDROID_TZDATA: [(&str, &str); 3] =
+        [("ANDROID_TZDATA_ROOT", "/etc/tz/tzdata"), ("ANDROID_DATA", "/misc/zoneinfo/current/tzdata"), ("ANDROID_ROOT", "/usr/share/zoneinfo/tzdata")];
+    /// A country with more zones than this is not read.
+    const MAX_ZONES: usize = 64;
+
+    /// The offset from UTC every zone of `country` (ISO alpha-2, any case) has
+    /// at `t` (seconds since 1970), with the first zone's name. None when the
+    /// system has no zone data, the country is not in it, or its zones differ
+    /// at `t` (the United States, Russia: which one a number is in is not known).
+    pub fn country_offset(country: &str, t: i64) -> Option<(FixedOffset, String)> {
+        Source::find()?.country_offset(country, t)
+    }
+
+    /// Where the zone data is.
+    pub(super) enum Source {
+        /// A zoneinfo folder: `zone.tab` and one TZif file per zone.
+        Dir(PathBuf),
+        /// Android's tzdata file, read whole.
+        Bundle(Vec<u8>),
+    }
+
+    impl Source {
+        fn find() -> Option<Self> {
+            let dir = Path::new(ZONEINFO);
+            if dir.join("zone.tab").is_file() || dir.join("zone1970.tab").is_file() {
+                return Some(Self::Dir(dir.to_path_buf()));
+            }
+            ANDROID_TZDATA.iter().find_map(|(var, path)| {
+                let root = std::env::var(var).ok().filter(|v| !v.is_empty())?;
+                let data = std::fs::read(format!("{root}{path}")).ok()?;
+                bundle_header(&data).map(|_| Self::Bundle(data))
+            })
+        }
+
+        pub(super) fn country_offset(&self, country: &str, t: i64) -> Option<(FixedOffset, String)> {
+            let zones = zones_of(&self.zone_tab()?, country);
+            if zones.is_empty() || zones.len() > MAX_ZONES {
+                return None;
+            }
+            let mut seen: Option<i32> = None;
+            for z in &zones {
+                let off = offset_at(&self.tzif(z)?, t)?;
+                if seen.is_some_and(|s| s != off) {
+                    return None;
+                }
+                seen = Some(off);
+            }
+            Some((FixedOffset::east_opt(seen?)?, zones[0].clone()))
+        }
+
+        /// The zone table: `zone.tab` (one country a line), else `zone1970.tab`.
+        fn zone_tab(&self) -> Option<String> {
+            match self {
+                Self::Dir(dir) => ["zone.tab", "zone1970.tab"].iter().find_map(|f| std::fs::read_to_string(dir.join(f)).ok()),
+                Self::Bundle(data) => {
+                    let (_, _, tab) = bundle_header(data)?;
+                    Some(String::from_utf8_lossy(data.get(tab..)?).into_owned())
+                }
+            }
+        }
+
+        /// The TZif data of `zone` ("Asia/Tokyo"), only for a plain zone name.
+        fn tzif(&self, zone: &str) -> Option<Vec<u8>> {
+            let plain = !zone.is_empty()
+                && !zone.starts_with('/')
+                && !zone.contains("..")
+                && zone.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'));
+            if !plain {
+                return None;
+            }
+            match self {
+                Self::Dir(dir) => std::fs::read(dir.join(zone)).ok(),
+                Self::Bundle(data) => bundle_zone(data, zone).map(<[u8]>::to_vec),
+            }
+        }
+    }
+
+    /// The zones a zone table gives `country`, in its order.
+    pub(super) fn zones_of(tab: &str, country: &str) -> Vec<String> {
+        tab.lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let cols: Vec<&str> = l.split('\t').collect();
+                let zone = cols.get(2)?.trim();
+                cols[0].split(',').any(|c| c.trim().eq_ignore_ascii_case(country)).then(|| zone.to_string())
+            })
+            .collect()
+    }
+
+    fn be32(data: &[u8], at: usize) -> Option<u32> {
+        Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
+    }
+
+    /// Android's tzdata header ("tzdata2024a\0", then where the index, the
+    /// data and the zone table start).
+    fn bundle_header(data: &[u8]) -> Option<(usize, usize, usize)> {
+        let magic = data.get(..12)?;
+        if !magic.starts_with(b"tzdata") || magic[11] != 0 {
+            return None;
+        }
+        let [index, zones, tab] = [12, 16, 20].map(|at| be32(data, at).map(|v| v as usize));
+        let (index, zones, tab) = (index?, zones?, tab?);
+        (index <= zones && zones <= data.len() && tab <= data.len()).then_some((index, zones, tab))
+    }
+
+    /// Bytes of an Android tzdata index entry: the name (40, NUL padded), where
+    /// its data starts, how long it is, and its old raw offset.
+    const ENTRY: usize = 52;
+
+    /// The TZif data of `zone` in Android's tzdata file.
+    pub(super) fn bundle_zone<'a>(data: &'a [u8], zone: &str) -> Option<&'a [u8]> {
+        let (index, zones, _) = bundle_header(data)?;
+        data.get(index..zones)?.chunks_exact(ENTRY).find_map(|e| {
+            let name = &e[..40];
+            let len = name.iter().position(|b| *b == 0).unwrap_or(40);
+            if &name[..len] != zone.as_bytes() {
+                return None;
+            }
+            let start = zones + be32(e, 40)? as usize;
+            data.get(start..start + be32(e, 44)? as usize)
+        })
+    }
+
+    /// A TZif header: version and the six counts.
+    struct Header {
+        version: u8,
+        isut: usize,
+        isstd: usize,
+        leap: usize,
+        time: usize,
+        types: usize,
+        chars: usize,
+    }
+
+    impl Header {
+        fn read(data: &[u8], at: usize) -> Option<Self> {
+            if data.get(at..at + 4)? != b"TZif" {
+                return None;
+            }
+            let version = *data.get(at + 4)?;
+            let n = |i: usize| be32(data, at + 20 + 4 * i).map(|v| v as usize);
+            Some(Self { version, isut: n(0)?, isstd: n(1)?, leap: n(2)?, time: n(3)?, types: n(4)?, chars: n(5)? })
+        }
+
+        /// Bytes of the data after the header, with times `size` bytes long.
+        fn body(&self, size: usize) -> usize {
+            self.time * (size + 1) + self.types * 6 + self.chars + self.leap * (size + 4) + self.isstd + self.isut
+        }
+    }
+
+    /// The offset from UTC (seconds) TZif data gives moment `t`: the type of
+    /// the last change at or before it, the first type before every change,
+    /// and after the last change the rule of the footer when there is one.
+    pub(super) fn offset_at(data: &[u8], t: i64) -> Option<i32> {
+        let first = Header::read(data, 0)?;
+        let (h, start, size) = if first.version >= b'2' {
+            let at = 44 + first.body(4);
+            (Header::read(data, at)?, at + 44, 8)
+        } else {
+            (first, 44, 4)
+        };
+        let idx = start + h.time * size;
+        let types = idx + h.time;
+        if h.types == 0 || data.len() < types + h.types * 6 {
+            return None;
+        }
+        let time = |i: usize| -> i64 {
+            let b = &data[start + i * size..start + (i + 1) * size];
+            if size == 8 {
+                i64::from_be_bytes(b.try_into().unwrap_or_default())
+            } else {
+                i64::from(i32::from_be_bytes(b.try_into().unwrap_or_default()))
+            }
+        };
+        let utoff = |ty: usize| -> Option<i32> {
+            if ty < h.types {
+                be32(data, types + ty * 6).map(|v| v as i32)
+            } else {
+                None
+            }
+        };
+        // How many changes are at or before t (they are in order).
+        let (mut passed, mut hi) = (0, h.time);
+        while passed < hi {
+            let mid = (passed + hi) / 2;
+            if time(mid) <= t {
+                passed = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if passed == h.time && size == 8 {
+            if let Some(off) = footer(data, start + h.body(8)).and_then(|rule| posix_offset(rule, t)) {
+                return Some(off);
+            }
+        }
+        match passed {
+            0 => utoff(0),
+            n => utoff(usize::from(data[idx + n - 1])),
+        }
+    }
+
+    /// The TZ string after the data of a version 2+ file ("\nCET-1CEST,M3.5.0,M10.5.0/3\n").
+    fn footer(data: &[u8], at: usize) -> Option<&str> {
+        let rest = data.get(at..)?.strip_prefix(b"\n")?;
+        let end = rest.iter().position(|b| *b == b'\n')?;
+        std::str::from_utf8(&rest[..end]).ok().filter(|s| !s.is_empty())
+    }
+
+    /// The day a rule of a POSIX TZ string names, and the time on it (seconds,
+    /// may be negative or past 24 hours).
+    #[derive(Debug, Clone, Copy)]
+    enum Rule {
+        /// `Mm.w.d`: day `d` (0 Sunday) of week `w` (5: the last) of month `m`.
+        Month(u32, u32, u32, i64),
+        /// `Jn`: day 1–365, February 29 never counted.
+        Julian1(u32, i64),
+        /// `n`: day 0–365, February 29 counted.
+        Julian0(u32, i64),
+    }
+
+    impl Rule {
+        /// The rule's moment in year `y`, as seconds since 1970 of a local clock.
+        fn at(self, y: i32) -> Option<i64> {
+            let (day, secs) = match self {
+                Self::Month(m, w, d, secs) => {
+                    let first = NaiveDate::from_ymd_opt(y, m, 1)?;
+                    let lead = (d + 7 - first.weekday().num_days_from_sunday()) % 7;
+                    let mut day = first + chrono::Duration::days(i64::from(lead + (w - 1) * 7));
+                    while day.month() != m {
+                        day -= chrono::Duration::days(7);
+                    }
+                    (day, secs)
+                }
+                Self::Julian1(n, secs) => {
+                    let leap = NaiveDate::from_ymd_opt(y, 2, 29).is_some();
+                    (NaiveDate::from_yo_opt(y, if leap && n >= 60 { n + 1 } else { n })?, secs)
+                }
+                Self::Julian0(n, secs) => (NaiveDate::from_yo_opt(y, n + 1)?, secs),
+            };
+            Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp() + secs)
+        }
+    }
+
+    /// Reads a POSIX TZ string ("EST5EDT,M3.2.0,M11.1.0").
+    struct Posix<'a> {
+        s: &'a [u8],
+        i: usize,
+    }
+
+    impl Posix<'_> {
+        fn done(&self) -> bool {
+            self.i >= self.s.len()
+        }
+
+        fn peek(&self) -> Option<u8> {
+            self.s.get(self.i).copied()
+        }
+
+        fn eat(&mut self, b: u8) -> Option<()> {
+            (self.peek()? == b).then(|| self.i += 1)
+        }
+
+        /// A zone abbreviation: "<+08>" or letters ("CEST").
+        fn name(&mut self) -> Option<()> {
+            if self.eat(b'<').is_some() {
+                let end = self.s[self.i..].iter().position(|b| *b == b'>')?;
+                self.i += end + 1;
+                return Some(());
+            }
+            let start = self.i;
+            while self.peek().is_some_and(|b| b.is_ascii_alphabetic()) {
+                self.i += 1;
+            }
+            (self.i > start).then_some(())
+        }
+
+        fn number(&mut self) -> Option<i64> {
+            let start = self.i;
+            while self.peek().is_some_and(|b| b.is_ascii_digit()) {
+                self.i += 1;
+            }
+            std::str::from_utf8(&self.s[start..self.i]).ok()?.parse().ok()
+        }
+
+        /// `[+-]hh[:mm[:ss]]` in seconds.
+        fn hms(&mut self) -> Option<i64> {
+            let sign = match self.peek() {
+                Some(b'-') => {
+                    self.i += 1;
+                    -1
+                }
+                Some(b'+') => {
+                    self.i += 1;
+                    1
+                }
+                _ => 1,
+            };
+            let mut secs = self.number()? * 3600;
+            for unit in [60, 1] {
+                if self.eat(b':').is_none() {
+                    break;
+                }
+                secs += self.number()? * unit;
+            }
+            Some(sign * secs)
+        }
+
+        /// `Mm.w.d`, `Jn` or `n`, then `/time` (02:00 when none).
+        fn rule(&mut self) -> Option<Rule> {
+            let rule = if self.eat(b'M').is_some() {
+                let m = self.number()?;
+                self.eat(b'.')?;
+                let w = self.number()?;
+                self.eat(b'.')?;
+                let d = self.number()?;
+                if !((1..=12).contains(&m) && (1..=5).contains(&w) && d <= 6) {
+                    return None;
+                }
+                Rule::Month(m as u32, w as u32, d as u32, 0)
+            } else if self.eat(b'J').is_some() {
+                let n = self.number()?;
+                if !(1..=365).contains(&n) {
+                    return None;
+                }
+                Rule::Julian1(n as u32, 0)
+            } else {
+                let n = self.number()?;
+                if n > 365 {
+                    return None;
+                }
+                Rule::Julian0(n as u32, 0)
+            };
+            let secs = if self.eat(b'/').is_some() { self.hms()? } else { 2 * 3600 };
+            Some(match rule {
+                Rule::Month(m, w, d, _) => Rule::Month(m, w, d, secs),
+                Rule::Julian1(n, _) => Rule::Julian1(n, secs),
+                Rule::Julian0(n, _) => Rule::Julian0(n, secs),
+            })
+        }
+    }
+
+    /// The offset from UTC (seconds) POSIX TZ string `rule` gives moment `t`.
+    /// None for one it cannot read, or with summer time and no rule for when.
+    pub(super) fn posix_offset(rule: &str, t: i64) -> Option<i32> {
+        let mut p = Posix { s: rule.as_bytes(), i: 0 };
+        p.name()?;
+        let std = -p.hms()?;
+        if p.done() {
+            return i32::try_from(std).ok();
+        }
+        p.name()?;
+        let dst = if matches!(p.peek(), Some(b',') | None) { std + 3600 } else { -p.hms()? };
+        p.eat(b',')?;
+        let start = p.rule()?;
+        p.eat(b',')?;
+        let end = p.rule()?;
+        if !p.done() {
+            return None;
+        }
+        let year = chrono::DateTime::from_timestamp(t + std, 0)?.year();
+        // Summer time starts by the standard clock and ends by its own.
+        let begins = start.at(year)? - std;
+        let ends = end.at(year)? - dst;
+        let summer = if begins < ends { begins <= t && t < ends } else { !(ends <= t && t < begins) };
+        i32::try_from(if summer { dst } else { std }).ok()
+    }
 }
 
 // ---------------------------------------------------------------- after the call
@@ -7762,6 +8236,245 @@ mod tests {
         }
     }
 
+    fn clock_at(rfc3339: &str) -> chrono::DateTime<chrono::FixedOffset> {
+        chrono::DateTime::parse_from_rfc3339(rfc3339).unwrap()
+    }
+
+    fn east(h: i32, m: i32) -> chrono::FixedOffset {
+        chrono::FixedOffset::east_opt(h * 3600 + m * 60).unwrap()
+    }
+
+    /// A call at 03:43 on a Saturday in Taipei is 19:43 on Friday in UTC: the
+    /// script names the owner's Saturday as today, and the weekdays of the days
+    /// ahead, so the AI never works one out.
+    #[test]
+    fn the_script_gives_the_owners_day_and_the_weekdays_ahead() {
+        let clock = CallClock::at(clock_at("2026-12-12T03:43:00+08:00"), None);
+        let b = clock_block(&clock, "王先生");
+        for want in ["Saturday 2026-12-12, 03:43 (UTC+08:00)", "Saturday 2026-12-12 (today)", "Sunday 2026-12-13 (tomorrow)", "Friday 2026-12-18", "Friday 2026-12-25"] {
+            assert!(b.contains(want), "{want}: {b}");
+        }
+        assert!(!b.contains("2026-12-11"), "{b}");
+        assert_eq!(b.matches("(today)").count(), 1, "{b}");
+        assert!(!b.contains("Where you are calling"), "{b}");
+        // Just before midnight and just after, west of UTC too.
+        let late = clock_block(&CallClock::at(clock_at("2026-12-31T23:59:00-05:00"), None), "Sam");
+        assert!(late.contains("Thursday 2026-12-31 (today)") && late.contains("Friday 2027-01-01 (tomorrow)"), "{late}");
+        let leap = clock_block(&CallClock::at(clock_at("2028-02-28T00:01:00+09:00"), None), "Sam");
+        assert!(leap.contains("Tuesday 2028-02-29 (tomorrow)") && leap.contains("Wednesday 2028-03-01"), "{leap}");
+    }
+
+    /// Another country's clock goes in only when it shows another time, with
+    /// the direction to say a day the way it is there.
+    #[test]
+    fn the_other_sides_clock_is_added_only_when_it_differs() {
+        let owner = clock_at("2026-12-12T03:43:00+08:00");
+        let la = CallClock::at(owner, Some((east(-8, 0), "America/Los_Angeles".into())));
+        let (t, zone) = la.theirs.clone().unwrap();
+        assert_eq!((t.format("%Y-%m-%d %H:%M").to_string(), zone.as_str()), ("2026-12-11 11:43".to_string(), "America/Los_Angeles"));
+        let b = clock_block(&la, "王先生");
+        assert!(b.contains("Where you are calling (America/Los_Angeles) it is now Friday 2026-12-11, 11:43 (UTC-08:00)"), "{b}");
+        assert!(b.contains("Saturday 2026-12-12 (today)"), "{b}");
+        assert!(b.contains("are still 王先生's days") && b.contains("only as it is there"), "{b}");
+        assert!(b.contains("王先生's today, Saturday 2026-12-12, is tomorrow there"), "{b}");
+        let india = clock_block(&CallClock::at(owner, Some((east(5, 30), "Asia/Kolkata".into()))), "王先生");
+        assert!(india.contains("Saturday 2026-12-12, 01:13 (UTC+05:30)") && india.contains("is today as well there"), "{india}");
+        let tokyo = CallClock::at(clock_at("2026-12-11T20:00:00-08:00"), Some((east(9, 0), "Asia/Tokyo".into())));
+        let tokyo = clock_block(&tokyo, "Sam");
+        assert!(tokyo.contains("Saturday 2026-12-12, 13:00 (UTC+09:00)") && tokyo.contains("Sam's today, Friday 2026-12-11, is yesterday there"), "{tokyo}");
+        // The same offset (another zone of the owner's clock): nothing more.
+        assert_eq!(CallClock::at(owner, Some((east(8, 0), "Asia/Singapore".into()))).theirs, None);
+    }
+
+    /// The script carries the clock in every language of the call, written
+    /// once; a script made only to be read (no clock) has none.
+    #[test]
+    fn every_language_of_the_call_gets_the_clock() {
+        let clock = CallClock::at(clock_at("2026-12-12T03:43:00+08:00"), Some((east(9, 0), "Asia/Tokyo".into())));
+        let el = Lang::Ext(crate::locale::Ext::from_code("el").unwrap());
+        for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt, el] {
+            for identity in ["assistant", "owner"] {
+                let script = Script { owner: "王小明", lang, owner_lang: Lang::ZhTw, identity, owner_admits_ai: false, name: "", number: "+81312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" };
+                let s = errand_prompt_in(&script, false, None, Some(&clock));
+                assert_eq!(s.matches("Saturday 2026-12-12 (today)").count(), 1, "{lang:?} {identity}: {s}");
+                assert!(s.contains("Where you are calling (Asia/Tokyo) it is now Saturday 2026-12-12, 04:43"), "{lang:?} {identity}");
+                let whom = s.lines().position(|l| l.starts_with("Whom you call")).unwrap();
+                assert!(s.lines().nth(whom + 1).is_some_and(|l| l.starts_with("When: ")), "{lang:?} {identity}: {s}");
+                assert!(!s.contains("{clock}") && !errand_prompt(&script).contains("When: "), "{lang:?} {identity}");
+            }
+        }
+    }
+
+    /// Every call's script is made as it goes out, with that moment's day.
+    #[tokio::test]
+    async fn the_script_of_a_call_is_dated_when_it_goes_out() {
+        let rig = Rig::new();
+        let before = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let e = Errand { id: "clock-1".into(), number: "0223456701".into(), task: "訂位 7 點".into(), place_type: "restaurant".into(), identity: "owner".into(), ..Default::default() };
+        let s = build_script(&rig.env(vec![]), &e, "tw").await;
+        let after = chrono::Local::now().format("%Y-%m-%d").to_string();
+        assert!(s.contains(&format!("{before} (today)")) || s.contains(&format!("{after} (today)")), "{s}");
+    }
+
+    /// The script says whose side the AI speaks from, to the goodbye: the one
+    /// who books or asks, never the place that receives them; and that a
+    /// question only the other side can answer, or an answer it did not
+    /// catch, goes back to them and not to ask_owner.
+    #[test]
+    fn the_script_keeps_the_ai_on_the_owners_side_and_asks_the_place_what_only_it_knows() {
+        let el = Lang::Ext(crate::locale::Ext::from_code("el").unwrap());
+        for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt, el] {
+            for identity in ["assistant", "owner"] {
+                let s = errand_prompt(&Script { owner: "王小明", lang, owner_lang: Lang::ZhTw, identity, owner_admits_ai: false, name: "餐廳", number: "0223456701", task: "定位 7 點", note: "", answers: &[], earlier: None, local: "" });
+                let who = s.lines().find(|l| l.starts_with("Who is who")).unwrap();
+                assert!(who.contains("the one who wants something done") && who.contains("never speak as the place"), "{lang:?} {identity}: {who}");
+                let bye = s.lines().find(|l| l.contains("say goodbye once")).unwrap();
+                assert!(bye.contains("side (the one who booked, ordered or asked, not the place)"), "{lang:?} {identity}: {bye}");
+                let ask = s.lines().find(|l| l.contains("call ask_owner with the question")).unwrap();
+                assert!(ask.contains("only for what is") && ask.contains("whether there is room") && ask.contains("say again: never send either"), "{lang:?} {identity}: {ask}");
+                let back = s.lines().find(|l| l.contains("Read every key detail back")).unwrap();
+                assert!(back.contains("any answer of theirs you could not make out"), "{lang:?} {identity}: {back}");
+            }
+        }
+        let tool = EN_ERRANDS_TOOL_DECLARATIONS_1.get();
+        assert!(tool.contains("whether there is room") && tool.contains("did not catch"), "{tool}");
+        let passed = EN_ERRANDS_ANSWER_PASSED_ON.get();
+        assert!(passed.contains("own decision") && passed.contains("never answer for them or speak as them"), "{passed}");
+        assert!(!passed.contains("Tell them that answer"), "{passed}");
+    }
+
+    /// TZif data as zic writes it (version 2): an empty version 1 part, then
+    /// the changes, their types and the footer rule.
+    fn tzif(times: &[i64], idx: &[u8], offsets: &[i32], footer: &str) -> Vec<u8> {
+        let header = |time: usize, types: usize, chars: usize| {
+            let mut h = b"TZif2".to_vec();
+            h.extend([0u8; 15]);
+            for n in [0, 0, 0, time, types, chars] {
+                h.extend((n as u32).to_be_bytes());
+            }
+            h
+        };
+        let mut out = header(0, 1, 1);
+        out.extend([0, 0, 0, 0, 0, 0, 0]);
+        out.extend(header(times.len(), offsets.len(), 1));
+        for t in times {
+            out.extend(t.to_be_bytes());
+        }
+        out.extend(idx);
+        for o in offsets {
+            out.extend(o.to_be_bytes());
+            out.extend([0, 0]);
+        }
+        out.push(0);
+        out.extend(format!("\n{footer}\n").bytes());
+        out
+    }
+
+    #[test]
+    fn a_zones_offset_comes_from_its_changes_and_then_its_rule() {
+        // 2026-03-29 01:00 UTC: summer time in Berlin; the rule after 2026-10-25 01:00 UTC.
+        let (summer, winter) = (1_774_746_000_i64, 1_792_890_000_i64);
+        let data = tzif(&[summer, winter], &[1, 0], &[3600, 7200], "CET-1CEST,M3.5.0,M10.5.0/3");
+        assert_eq!(zones::offset_at(&data, summer - 1), Some(3600));
+        assert_eq!(zones::offset_at(&data, summer), Some(7200));
+        assert_eq!(zones::offset_at(&data, winter - 1), Some(7200));
+        assert_eq!(zones::offset_at(&data, winter), Some(3600));
+        // 2027-07-01 by the rule, 2027-12-01 too.
+        assert_eq!(zones::offset_at(&data, 1_814_400_000), Some(7200));
+        assert_eq!(zones::offset_at(&data, 1_827_619_200), Some(3600));
+        // No changes, a fixed rule; a broken file reads as nothing.
+        assert_eq!(zones::offset_at(&tzif(&[], &[], &[28800], "CST-8"), 1_800_000_000), Some(28800));
+        assert_eq!(zones::offset_at(&tzif(&[], &[], &[28800], ""), 1_800_000_000), Some(28800));
+        assert_eq!(zones::offset_at(b"TZif2 not really", 0), None);
+        assert_eq!(zones::offset_at(&data[..60], 0), None);
+    }
+
+    #[test]
+    fn a_posix_rule_gives_summer_and_winter_time() {
+        let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp();
+        let cases = [
+            ("CET-1CEST,M3.5.0,M10.5.0/3", "2026-07-01T00:00:00Z", 7200),
+            ("CET-1CEST,M3.5.0,M10.5.0/3", "2026-12-12T00:00:00Z", 3600),
+            ("EST5EDT,M3.2.0,M11.1.0", "2026-03-08T06:59:59Z", -18000),
+            ("EST5EDT,M3.2.0,M11.1.0", "2026-03-08T07:00:00Z", -14400),
+            ("EST5EDT,M3.2.0,M11.1.0", "2026-11-01T05:59:59Z", -14400),
+            ("EST5EDT,M3.2.0,M11.1.0", "2026-11-01T06:00:00Z", -18000),
+            ("AEST-10AEDT,M10.1.0,M4.1.0/3", "2026-01-15T00:00:00Z", 39600),
+            ("AEST-10AEDT,M10.1.0,M4.1.0/3", "2026-07-15T00:00:00Z", 36000),
+            ("<+1030>-10:30<+11>-11,M10.1.0,M4.1.0", "2026-07-15T00:00:00Z", 37800),
+            ("<-02>2<-01>,M3.5.0/-1,M10.5.0/0", "2026-07-15T00:00:00Z", -3600),
+            ("IST-2IDT,M3.4.4/26,M10.5.0", "2026-07-15T00:00:00Z", 10800),
+            ("<+08>-8", "2026-12-12T00:00:00Z", 28800),
+            ("<-03>3", "2026-12-12T00:00:00Z", -10800),
+            ("XYZ0ABC,J60,300", "2026-06-01T00:00:00Z", 3600),
+        ];
+        for (rule, when, want) in cases {
+            assert_eq!(zones::posix_offset(rule, at(when)), Some(want), "{rule} at {when}");
+        }
+        for bad in ["", "EST5EDT", "EST", "CET-1CEST,M13.5.0,M10.5.0", "CET-1CEST,M3.5.0", "<+08", "CST-8 junk"] {
+            assert_eq!(zones::posix_offset(bad, 0), None, "{bad:?}");
+        }
+    }
+
+    /// Android keeps every zone in one file: its table and each zone's data.
+    #[test]
+    fn a_country_with_one_clock_is_read_from_androids_tzdata() {
+        let tokyo = tzif(&[], &[], &[32400], "JST-9");
+        let la = tzif(&[], &[], &[-28800], "PST8PDT,M3.2.0,M11.1.0");
+        let ny = tzif(&[], &[], &[-18000], "EST5EDT,M3.2.0,M11.1.0");
+        let zones_ = [("America/Los_Angeles", &la), ("America/New_York", &ny), ("Asia/Tokyo", &tokyo)];
+        let tab = "# a comment\nJP\t+353916+1394441\tAsia/Tokyo\nUS\t+404251-0740023\tAmerica/New_York\tEastern\nUS\t+340308-1181434\tAmerica/Los_Angeles\tPacific\n";
+        let index = 24;
+        let data_at = index + 52 * zones_.len();
+        let mut body: Vec<u8> = Vec::new();
+        let mut entries: Vec<u8> = Vec::new();
+        for (name, z) in zones_ {
+            let mut e = name.as_bytes().to_vec();
+            e.resize(40, 0);
+            e.extend((body.len() as u32).to_be_bytes());
+            e.extend((z.len() as u32).to_be_bytes());
+            e.extend(0u32.to_be_bytes());
+            entries.extend(e);
+            body.extend(z.iter());
+        }
+        let mut file = b"tzdata2026a\0".to_vec();
+        for n in [index, data_at, data_at + body.len()] {
+            file.extend((n as u32).to_be_bytes());
+        }
+        file.extend(entries);
+        file.extend(body);
+        file.extend(tab.bytes());
+        let src = zones::Source::Bundle(file);
+        let t = chrono::DateTime::parse_from_rfc3339("2026-12-11T19:43:00Z").unwrap().timestamp();
+        assert_eq!(src.country_offset("jp", t), Some((east(9, 0), "Asia/Tokyo".to_string())));
+        assert_eq!(src.country_offset("JP", t).map(|(o, _)| o), Some(east(9, 0)));
+        assert_eq!(src.country_offset("us", t), None, "two clocks");
+        assert_eq!(src.country_offset("tw", t), None, "not in the table");
+        assert_eq!(zones::zones_of("CH,DE,LI\t+4723+00832\tEurope/Zurich\nDE\t+5230+01322\tEurope/Berlin", "de"), ["Europe/Zurich", "Europe/Berlin"]);
+    }
+
+    /// The system's own data, where it has one (Linux, macOS).
+    #[test]
+    fn the_systems_zone_data_gives_one_clock_countries_their_offset() {
+        if !std::path::Path::new("/usr/share/zoneinfo/zone.tab").is_file() {
+            eprintln!("no /usr/share/zoneinfo/zone.tab here: nothing to read");
+            return;
+        }
+        let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp();
+        let winter = at("2026-12-11T19:43:00Z");
+        let summer = at("2026-07-11T12:00:00Z");
+        assert_eq!(zones::country_offset("jp", winter).map(|(o, _)| o), Some(east(9, 0)));
+        assert_eq!(zones::country_offset("tw", winter).map(|(o, _)| o), Some(east(8, 0)));
+        assert_eq!(zones::country_offset("kr", winter).map(|(o, _)| o), Some(east(9, 0)));
+        assert_eq!(zones::country_offset("in", winter).map(|(o, _)| o), Some(east(5, 30)));
+        assert_eq!(zones::country_offset("de", winter).map(|(o, _)| o), Some(east(1, 0)));
+        assert_eq!(zones::country_offset("de", summer).map(|(o, _)| o), Some(east(2, 0)));
+        assert_eq!(zones::country_offset("fr", summer).map(|(o, _)| o), Some(east(2, 0)));
+        assert_eq!(zones::country_offset("us", winter), None);
+        assert_eq!(zones::country_offset("ru", winter), None);
+        assert_eq!(zones::country_offset("xx", winter), None);
+    }
+
     /// The model asking the owner again: the same question (in other words,
     /// any script) right after their answer and before the other side spoke
     /// gets that answer, once; another question, or one after the other side
@@ -7898,6 +8611,7 @@ mod tests {
             },
             false,
             Some("Cantonese (Hong Kong)"),
+            None,
         );
         assert!(hk.contains("- Speak Cantonese (Hong Kong).") && !hk.contains("Speak Traditional Chinese"), "{hk}");
         // Its examples would be Mandarin lines: directions in Cantonese instead,
@@ -7918,6 +8632,7 @@ mod tests {
                 local: "",
             },
             false,
+            None,
             None,
         );
         let owner = crate::prompts::owner_label(Lang::ZhTw, "王小明");
@@ -9631,6 +10346,7 @@ mod tests {
                 &Script { owner: "王小明", lang, owner_lang: Lang::ZhTw, identity: "assistant", owner_admits_ai: false, name: "", number: "0312345678", task: "訂今晚 7 點 4 位", note: "", answers: &[], earlier: None, local: "" },
                 false,
                 spoken,
+                None,
             );
             let rule = s.lines().find(|l| l.contains("call ask_owner with the question")).unwrap_or_else(|| panic!("{s}"));
             let silent = rule.find("silently").unwrap_or_else(|| panic!("{lang:?}: {rule}"));

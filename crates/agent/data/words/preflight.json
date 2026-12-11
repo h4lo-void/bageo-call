@@ -3005,7 +3005,18 @@
       "reservierung",
       "einen tisch",
       "reservar uma mesa",
-      "mesa para"
+      "mesa para",
+      "訂個位",
+      "订个位",
+      "席を予約",
+      "テーブル予約",
+      "テーブルを予約",
+      "자리 예약",
+      "자리를 예약",
+      "테이블 예약",
+      "table pour",
+      "tisch für",
+      "tisch reservieren"
     ]
   },
   "SELDOM_BY_PHONE": {
@@ -3209,6 +3220,15 @@
   "SURNAMES": {
     "type": "&str",
     "value": "王李張张劉刘陳陈楊杨黃黄趙赵吳吴徐孫孙朱胡郭林羅罗鄭郑梁謝谢宋唐韓韩馮冯鄧邓曹彭曾蕭萧董袁潘蔣蒋蔡杜葉叶蘇苏魏呂吕丁沈姚盧卢姜崔鍾钟譚谭陸陆汪范廖賈贾韋韦鄒邹孟熊秦邱尹薛侯陶賀贺顧顾郝龔龚邵錢钱嚴严戴湯汤"
+  },
+  "TABLE_IF_TIMED": {
+    "type": "&[&str]",
+    "value": [
+      "定位",
+      "留位",
+      "留個位",
+      "留个位"
+    ]
   },
   "UNCHECKED": {
     "type": "[&str; 9]",

@@ -1,3 +1,9 @@
+# Unreleased
+
+- **AI errands know today's date and stay on your side of the call.** The AI gets your local date, the weekdays ahead and, when the place is in another time zone, the time there, so it no longer guesses the weekday. It speaks as the customer to the end, asks the place what only the place can answer, asks again when it didn't catch a reply, and reads "定位" with a time or party size as a table booking.
+- **AI 代打知道今天的日期，也會一直站在你這邊。** AI 會拿到你當地的日期、接下來幾天是星期幾，對方在別的時區時也會知道當地時間，不再自己猜星期幾。它會以客人身分講到最後，只有店家知道的事就問店家，沒聽清楚就請對方再說一次；「定位」後面接時間或人數時會當成訂位。
+- **AI 代打知道今天的日期，也会一直站在你这边。** AI 会拿到你当地的日期、接下来几天是星期几，对方在别的时区时也会知道当地时间，不再自己猜星期几。它会以客人身份讲到最后，只有店家知道的事就问店家，没听清楚就请对方再说一遍；“定位”后面接时间或人数时会当成订位。
+
 # Bageo v2.6.1
 
 ## Calls · 通話 · 通话
