@@ -82,6 +82,7 @@ mod packs_store;
 mod locales_store;
 mod pair_v2;
 mod phone_link;
+mod emergency_pause;
 mod phone_region;
 mod phone_wake;
 mod phone_wifi;
@@ -3375,6 +3376,12 @@ async fn handle_control_idle_ws(
                             info!("Whitelist urgent call: phone idle serial={serial} — owner-on-call mark cleared");
                         }
                         state.phones.on_status(&serial, &parsed);
+                        // The hour after the owner's emergency call: the phone dials nothing
+                        // for the AI. Ended early: what waited for it is dialed now.
+                        if emergency_pause::note_status(&serial, &parsed) == emergency_pause::Change::Resumed {
+                            appointment_retry_held(&state).await;
+                            errand_tick(&state).await;
+                        }
                         if let Some(in_call) = parsed.get("in_call").and_then(|v| v.as_bool()) {
                             appointments::note_phone_in_call(&serial, in_call);
                             if !in_call {

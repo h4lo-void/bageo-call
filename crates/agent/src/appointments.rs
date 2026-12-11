@@ -3467,8 +3467,19 @@ pub async fn on_callback_event(ctx: &CallbackCtx<'_>, serial: &str, msg: &Value)
         // call before the dial started is the same wait, not a failed errand.
         "place_call_failed" => {
             let reason = msg.get("reason").and_then(Value::as_str).unwrap_or("");
+            // The hour after the owner's emergency call: a pause, not an incoming
+            // call. The wait for the phone does not count it (crate::emergency_pause).
+            let paused = reason == "incoming_call" && crate::emergency_pause::note_refusal(serial, msg);
+            if paused {
+                info!("outbound call task_id={task_id} serial={serial}: emergency pause on the phone, dialed once it is over");
+            }
             if errand && (reason == "busy" || reason == "incoming_call") {
                 finish_callback(ctx, &task_id, "phone_busy").await;
+            } else if !errand && paused {
+                hold_callback_for_incoming(&task_id);
+                if callbacks_kind(&task_id) == Some(CallbackKind::Appointment) {
+                    let _ = ctx.tasks.push_event(&task_id, "callback_emergency_pause").await;
+                }
             } else if !errand && (reason == "incoming_call" || (reason == "busy" && callback_is_held(&task_id))) {
                 hold_callback_for_incoming(&task_id);
                 // The failure can arrive before `incoming`. Do not dial again
@@ -3568,7 +3579,14 @@ pub async fn retry_held_callbacks(ctx: &CallbackCtx<'_>) {
             {
                 continue;
             }
-            if c.since.elapsed() >= crate::errands::QUEUE_LIMIT {
+            // The phone's emergency pause is not part of the wait, and nothing is
+            // dialed on it meanwhile.
+            let waited = c.since.elapsed();
+            let since_ms = crate::emergency_pause::now_ms() - waited.as_millis() as i64;
+            if crate::emergency_pause::paused(&c.serial) {
+                continue;
+            }
+            if crate::emergency_pause::waited_without_pause(&c.serial, since_ms, waited) >= crate::errands::QUEUE_LIMIT {
                 expired.push(c.task_id.clone());
             } else if !phone_in_call(&c.serial) {
                 due.push(c.task_id.clone());
@@ -5869,6 +5887,112 @@ mod tests {
         assert!(!crate::fulfill::voicemail_callback_pending(serial));
         clear_phone_incoming(serial);
         note_phone_in_call(serial, false);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The phone refuses a call-back during the hour after the owner's emergency
+    /// call: it is held, not failed, and the pause does not count against its ten
+    /// minutes. Paused 60 minutes: dialed as usual afterwards. Ended early: dialed at once.
+    #[tokio::test]
+    async fn a_call_back_waits_out_the_emergency_pause() {
+        use crate::callback::test_socket::{next_json, phone_socket};
+        use crate::emergency_pause;
+        use std::time::Duration;
+        const MIN: i64 = 60_000;
+        let _book = callback_tests().acquire().await.unwrap();
+        let (root, store, _calls) = stores();
+        let mut settings = crate::config::Settings::from_env();
+        settings.call_notify = false;
+        let http = Client::new();
+        let control = ControlRegistry::default();
+        let ctx = CallbackCtx { http: &http, settings: &settings, tasks: store.as_ref(), control: &control, errands: None };
+        for (case, early) in [("after", false), ("early", true)] {
+            let serial = format!("phone-pause-cb-{case}");
+            let number = "0912000747";
+            emergency_pause::clear(&serial);
+            let task = store
+                .create(TaskRecord {
+                    id: format!("task-pause-{case}"),
+                    created_at: String::new(),
+                    updated_at: String::new(),
+                    call_id: String::new(),
+                    serial: serial.clone(),
+                    caller_id: number.into(),
+                    status: TaskStatus::Confirmed,
+                    intent: TaskIntent::Callback,
+                    summary: "call them back".into(),
+                    transcript: String::new(),
+                    datetime_hint: None,
+                    reply_method: ReplyMethod::Phone,
+                    reply_contact: None,
+                    contact_verified: false,
+                    voicemail_path: None,
+                    calendar_event_id: None,
+                    fulfill_error: None,
+                    openclaw_ref: None,
+                    events: Vec::new(),
+                    appointment: None,
+                })
+                .await
+                .unwrap();
+            let (sink, mut phone) = phone_socket().await;
+            control.register_client(serial.clone(), sink).await;
+            crate::fulfill::register_voicemail_callback(&task.id, number, &serial, "SCRIPT-PAUSE".into(), Some(Lang::En));
+            track_voicemail_dial(&task.id, number, &serial, "SCRIPT-PAUSE".into(), Some(Lang::En), "", false);
+            let pending = callbacks().iter().find(|c| c.task_id == task.id).unwrap().clone();
+            assert_eq!(dispatch_callback(&control, &pending).await.0, "dialing");
+            let first = next_json(&mut phone, Duration::from_secs(2)).await.expect("place_call");
+            let refused = json!({
+                "type": "place_call_failed",
+                "reason": "incoming_call",
+                "call_id": first["call_id"],
+                "task_id": task.id,
+                "number": number,
+                "emergency_pause_until": emergency_pause::now_ms() + 60 * MIN,
+            });
+            control.handle_phone_event(&refused, store.as_ref()).await;
+            on_callback_event(&ctx, &serial, &refused).await;
+            assert_eq!(callbacks_stage(&task.id), Some(CallbackStage::Queued), "{case}: held, not failed");
+            assert!(callback_is_held(&task.id));
+            assert!(emergency_pause::paused(&serial));
+            let held = store.get(&task.id).await.unwrap();
+            assert!(held.events.iter().any(|e| e == "callback_place_call_paused"), "{case}: told as a pause");
+            assert!(!held.events.iter().any(|e| e == "callback_place_call_deferred" || e == "callback_place_call_failed"));
+            assert_eq!(held.fulfill_error.as_deref(), Some("callback: emergency_pause"));
+            // Paused for half an hour already: not dialed and not given up.
+            let back = |mins: u64| std::time::Instant::now().checked_sub(Duration::from_secs(mins * 60)).expect("monotonic clock");
+            emergency_pause::clear(&serial);
+            let now = emergency_pause::now_ms();
+            emergency_pause::pause_at(&serial, now + 30 * MIN, now - 30 * MIN);
+            callbacks().iter_mut().find(|c| c.task_id == task.id).unwrap().since = back(31);
+            retry_held_callbacks(&ctx).await;
+            assert_eq!(callbacks_stage(&task.id), Some(CallbackStage::Queued), "{case}");
+            assert!(next_json(&mut phone, Duration::from_millis(200)).await.is_none(), "{case}: nothing dialed while paused");
+            if early {
+                // The owner ends the pause: dialed at once.
+                assert_eq!(emergency_pause::note_status(&serial, &json!({"type": "status", "in_call": false})), emergency_pause::Change::Resumed);
+            } else {
+                // 65 minutes of waiting, 60 of them paused, the pause over.
+                emergency_pause::clear(&serial);
+                let now = emergency_pause::now_ms();
+                emergency_pause::pause_at(&serial, now - 2 * MIN, now - 62 * MIN);
+                callbacks().iter_mut().find(|c| c.task_id == task.id).unwrap().since = back(65);
+            }
+            retry_held_callbacks(&ctx).await;
+            assert_eq!(callbacks_stage(&task.id), Some(CallbackStage::Dialing), "{case}: dialed, not failed");
+            let again = next_json(&mut phone, Duration::from_secs(2)).await.expect("redial");
+            assert_eq!(again["type"].as_str(), Some("place_call"));
+            assert_ne!(again["call_id"], first["call_id"]);
+            // Without the pause the same 65 minutes would be over its ten.
+            emergency_pause::clear(&serial);
+            hold_callback_for_incoming(&task.id);
+            callbacks().iter_mut().find(|c| c.task_id == task.id).unwrap().since = back(65);
+            retry_held_callbacks(&ctx).await;
+            assert!(callbacks_stage(&task.id).is_none(), "{case}: without a pause it is over");
+            control.unregister_client(&serial).await;
+            note_phone_in_call(&serial, false);
+            clear_phone_incoming(&serial);
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
