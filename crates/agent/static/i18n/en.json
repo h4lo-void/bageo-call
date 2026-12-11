@@ -1602,7 +1602,7 @@
     "m_sg_g_more": "More",
     "imp_who": "Who is important",
     "imp_how": "When they call",
-    "m_wl_forward_h": "When it's urgent, the AI calls this number and joins you all in one call.",
+    "m_wl_forward_h": "Joins the other phone in, all three of you on one call.",
     "imp_fwd_num": "Phone to pass calls to",
     "imp_fwd_need": "Enter the number to pass calls to.",
     "imp_fwd_bad": "That isn't a phone number: digits only, with + in front if needed.",
@@ -1627,6 +1627,10 @@
     "ic_blue": "Blue",
     "ic_theme": "Phone's colours",
     "ic_in_call": "Can't change it during a call. Try again after hanging up.",
-    "ic_done": "Changed. The home screen may take a few seconds to show it."
+    "ic_done": "Changed. The home screen may take a few seconds to show it.",
+    "imp_fwd_when": "When to pass it on",
+    "imp_fwd_urgent": "Only if urgent (AI answers first)",
+    "imp_fwd_ring": "As soon as they call",
+    "imp_fwd_ring_h": "The phone answers, asks them to hold and calls the other phone at once; if no one picks up, the AI takes the call."
   }
 }

@@ -1602,7 +1602,7 @@
     "m_sg_g_more": "Mais",
     "imp_who": "Quem é importante",
     "imp_how": "Quando ligarem",
-    "m_wl_forward_h": "Se for urgente, a IA liga para este número e junta todos na mesma chamada.",
+    "m_wl_forward_h": "Junta o outro telefone, os três na mesma chamada.",
     "imp_fwd_num": "Telefone para onde passar",
     "imp_fwd_need": "Digite o número para onde passar as chamadas.",
     "imp_fwd_bad": "Isso não é um número de telefone: só dígitos, com + na frente se precisar.",
@@ -1627,6 +1627,10 @@
     "ic_blue": "Azul",
     "ic_theme": "Cores do telefone",
     "ic_in_call": "Não dá para trocar durante uma chamada. Tente depois de desligar.",
-    "ic_done": "Pronto. A tela inicial pode levar alguns segundos para mostrar."
+    "ic_done": "Pronto. A tela inicial pode levar alguns segundos para mostrar.",
+    "imp_fwd_when": "Quando passar",
+    "imp_fwd_urgent": "Só se for urgente (a IA atende antes)",
+    "imp_fwd_ring": "Assim que ligarem",
+    "imp_fwd_ring_h": "O telefone atende, pede para aguardar e liga na hora para o outro; se ninguém atender, a IA assume."
   }
 }

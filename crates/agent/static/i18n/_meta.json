@@ -8364,7 +8364,7 @@
     "placeholders": []
   },
   "m_wl_forward_h": {
-    "where": "Phone app, under the choice Pass to another phone: how it works. English: When it's urgent, the AI calls this number and joins you all in one call.",
+    "where": "Phone app, under the choice Pass to another phone: what it does (when is chosen below it). English: Joins the other phone in, all three of you on one call.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8490,6 +8490,26 @@
   },
   "ic_done": {
     "where": "Phone app: message after the icon is changed. English: Changed. The home screen may take a few seconds to show it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_fwd_when": {
+    "where": "Phone app, Important callers, under the number of the other phone: grey heading over two choices of when the call is passed on. English: When to pass it on",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_fwd_urgent": {
+    "where": "Phone app: choice: pass the call on only if it is urgent; the AI answers first (the default). English: Only if urgent (AI answers first)",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_fwd_ring": {
+    "where": "Phone app: choice: pass the call on as soon as it comes in. English: As soon as they call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "imp_fwd_ring_h": {
+    "where": "Phone app: how that works. English: The phone answers, asks them to hold and calls the other phone at once; if no one picks up, the AI takes the call.",
     "who": "the owner",
     "placeholders": []
   }

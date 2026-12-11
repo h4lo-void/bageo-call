@@ -1602,7 +1602,7 @@
     "m_sg_g_more": "Autres",
     "imp_who": "Qui compte comme important",
     "imp_how": "Quand ils appellent",
-    "m_wl_forward_h": "En cas d'urgence, l'IA appelle ce numéro et vous réunit dans le même appel.",
+    "m_wl_forward_h": "Relie l'autre téléphone pour parler à trois dans le même appel.",
     "imp_fwd_num": "Téléphone où transférer",
     "imp_fwd_need": "Saisissez le numéro où transférer les appels.",
     "imp_fwd_bad": "Ce n'est pas un numéro de téléphone : des chiffres uniquement, avec + devant si besoin.",
@@ -1627,6 +1627,10 @@
     "ic_blue": "Bleu",
     "ic_theme": "Couleurs du téléphone",
     "ic_in_call": "Impossible pendant un appel. Réessayez après avoir raccroché.",
-    "ic_done": "C'est fait. L'écran d'accueil peut mettre quelques secondes à l'afficher."
+    "ic_done": "C'est fait. L'écran d'accueil peut mettre quelques secondes à l'afficher.",
+    "imp_fwd_when": "Quand transférer",
+    "imp_fwd_urgent": "Seulement si c'est urgent (l'IA répond d'abord)",
+    "imp_fwd_ring": "Dès qu'ils appellent",
+    "imp_fwd_ring_h": "Le téléphone répond, demande de patienter et appelle l'autre aussitôt ; sans réponse, l'IA prend l'appel."
   }
 }
