@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI nimmt an</string>
+    <string name="np_evt_important_call">Wichtiger Anrufer</string>
+    <string name="np_evt_urgent">Dringender Anruf</string>
+    <string name="np_evt_scam">Verdacht auf Betrug</string>
+    <string name="np_evt_summary">Anrufzusammenfassung</string>
+    <string name="np_evt_errand_result">Ergebnis des AI-Auftrags</string>
+    <string name="np_evt_ai_question">AI hat eine Frage</string>
+    <string name="np_evt_reminder">Offene Erinnerung</string>
+</resources>
