@@ -3717,7 +3717,7 @@ class CallAudioService : Service() {
         }
 
         /** [CallStateStore] read the call state back after a restart during a call. */
-        fun adoptRestoredState(saved: CallStateStore.Saved) {
+        internal fun adoptRestoredState(saved: CallStateStore.Saved) {
             if (!BuildConfig.STANDALONE) return
             if (saved.ownerHandling) ownerFlag = true
             if (saved.agentDial != null) agentCallbackPending = true
