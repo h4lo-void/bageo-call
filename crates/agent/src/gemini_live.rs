@@ -3334,6 +3334,127 @@ pub(crate) fn strip_stt_markers(s: &str) -> String {
     strip_text_separators(&strip_brace_marks(&out)).trim().to_string()
 }
 
+/// Stage directions the model writes in parentheses instead of speech
+/// (`（安靜等待）`, `(quietly waits)`, `(espera en silencio)`), taken out of the
+/// output transcript. A parenthesis that is speech stays: a number, a reading,
+/// a clarification, or anything that is not a stage cue.
+pub(crate) fn strip_stage_directions(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let close = match chars[i] {
+            '(' => Some(')'),
+            '（' => Some('）'),
+            _ => None,
+        };
+        if let Some(close) = close {
+            if let Some(end) = chars[i + 1..].iter().position(|&c| c == close) {
+                let inner: String = chars[i + 1..i + 1 + end].iter().collect();
+                if !inner.contains(chars[i]) && is_stage_direction(&inner) {
+                    i += end + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    // Keep a leading or trailing space: the speech-to-text uses it as the break
+    // between words. Only a fragment that is nothing but a stage direction goes.
+    if out.trim().chars().all(|c| c.is_whitespace() || is_stage_punct(c)) {
+        String::new()
+    } else {
+        out
+    }
+}
+
+/// Words a parenthesis must contain to be a stage direction, not speech.
+const STAGE_CUES: &[&str] = &[
+    "等待", "安靜", "安静", "沉默", "停頓", "停顿", "不說話", "不说话", "舞台", "quietly", "silence", "silent", "pauses", "pause",
+    "sighs", "sigh", "waits", "waiting", "nods", "stage direction", "待つ", "待機", "沈黙", "기다", "침묵", "en silencio", "suspira",
+    "se tait", "soupire", "stille", "seufzt", "wartet", "em silêncio", "em silencio", "بصمت", "ينتظر", "молчит", "пауза", "тишина",
+    "ждёт", "ждет", "เงียบ", "चुप",
+];
+
+fn is_stage_direction(inner: &str) -> bool {
+    let t = inner.trim().trim_matches(|c: char| c.is_whitespace() || is_stage_punct(c));
+    if t.is_empty() || t.chars().count() > 48 || t.chars().any(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let lower = t.to_lowercase();
+    STAGE_CUES.iter().any(|cue| lower.contains(cue))
+}
+
+fn is_stage_punct(c: char) -> bool {
+    matches!(c, '…' | '.' | '。' | '、' | '，' | ',' | '!' | '！' | '?' | '？' | '-' | '—' | '~' | '～' | '·')
+}
+
+/// Output-transcript text with stage directions removed. None when nothing spoken is left.
+fn output_transcript_text(raw: &str) -> Option<String> {
+    let cleaned = strip_stage_directions(raw);
+    if cleaned.is_empty() {
+        return None;
+    }
+    spaced_snippet(&cleaned).filter(|s| !s.trim().is_empty())
+}
+
+#[cfg(test)]
+mod stage_direction_tests {
+    use super::strip_stage_directions;
+
+    /// Stage directions in fullwidth or halfwidth parentheses are not speech.
+    /// A parenthesis that is a number, a reading or a clarification stays.
+    /// At least half of the examples are not Chinese.
+    #[test]
+    fn stage_directions_in_parentheses_are_not_speech() {
+        let gone = [
+            "……（安靜等待…）",
+            "（安静等待对方）",
+            "(quietly waits)",
+            "(pauses)",
+            "喂，你好（沉默）",
+            "Hello (silence)",
+            "もしもし（少し待つ）",
+            "여보세요 (잠시 침묵)",
+            "hola (espera en silencio)",
+            "allô (se tait)",
+            "hallo (wartet still)",
+            "alô (em silêncio)",
+            "(ينتظر بصمت)",
+            "(молчит)",
+            "สวัสดี (รอเงียบ)",
+            "नमस्ते (चुप है)",
+        ];
+        for s in gone {
+            let out = strip_stage_directions(s);
+            assert!(!out.contains('（') && !out.contains('('), "{s} → {out}");
+            assert!(!out.contains("等待") && !out.contains("silence") && !out.contains("沈黙"), "{s} → {out}");
+        }
+        assert_eq!(strip_stage_directions("……（安靜等待…）"), "");
+        assert_eq!(strip_stage_directions("喂，你好（安靜等待）"), "喂，你好");
+        // Speech in parentheses stays, including digits, readings and clarifications.
+        let kept = [
+            "請打 (02) 1234-5678",
+            "明天下午三點（約 15:00）",
+            "明日（あした）行きます",
+            "the fee (about ten dollars)",
+            "Call me (555) 0100",
+            "el hospital (el general)",
+            "l'hôpital (les urgences)",
+            "o hospital (a emergência)",
+            "المستشفى (الطوارئ) يتصل",
+            "больница (приёмное)",
+            "โรงพยาบาล (ฉุกเฉิน)",
+            "अस्पताल (आपातकाल)",
+            "「喂」（聽不清楚）",
+        ];
+        for s in kept {
+            assert_eq!(strip_stage_directions(s), s, "{s}");
+        }
+    }
+}
+
 /// `s` without the separators and emphasis marks the model writes as text
 /// ("---", "***", "**word**", "=="), never said: a run of two or more of the same
 /// one of - * _ = # ~. A single hyphen or dash stays.
@@ -4957,15 +5078,17 @@ fn extract_transcription_snippets(v: &Value) -> (Vec<String>, Vec<String>) {
     // A snippet that starts a new word keeps one leading space (the STT sends
     // " bye" after "Okay"): push_tx_window and join_fragment read it. Callers
     // that log or match a snippet on its own trim it.
-    let push = |dest: &mut Vec<String>, path: &str| {
-        if let Some(t) = v.pointer(path).and_then(|x| x.as_str()).and_then(spaced_snippet) {
+    let push = |dest: &mut Vec<String>, path: &str, output_side: bool| {
+        let raw = v.pointer(path).and_then(|x| x.as_str());
+        let piece = if output_side { raw.and_then(output_transcript_text) } else { raw.and_then(spaced_snippet) };
+        if let Some(t) = piece {
             dest.push(t);
         }
     };
-    push(&mut input, "/serverContent/inputTranscription/text");
-    push(&mut input, "/inputTranscription/text");
-    push(&mut output, "/serverContent/outputTranscription/text");
-    push(&mut output, "/outputTranscription/text");
+    push(&mut input, "/serverContent/inputTranscription/text", false);
+    push(&mut input, "/inputTranscription/text", false);
+    push(&mut output, "/serverContent/outputTranscription/text", true);
+    push(&mut output, "/outputTranscription/text", true);
     (input, output)
 }
 
@@ -11846,11 +11969,13 @@ fn append_transcriptions(v: &Value, transcript_out: &Option<Arc<std::sync::Mutex
         ("/inputTranscription/text", "對方"),
         ("/outputTranscription/text", "接聽"),
     ] {
-        if let Some(t) = v
-            .pointer(path)
-            .and_then(|x| x.as_str())
-            .and_then(spaced_snippet)
-        {
+        let raw = v.pointer(path).and_then(|x| x.as_str());
+        let piece = if label == "接聽" {
+            raw.and_then(output_transcript_text)
+        } else {
+            raw.and_then(spaced_snippet)
+        };
+        if let Some(t) = piece {
             // The STT puts the break between two words at the end of one
             // fragment or the start of the next; kept as one space so the merged
             // line keeps word spaces (Korean, accented Latin): see join_fragment.

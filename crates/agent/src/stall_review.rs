@@ -384,6 +384,15 @@ async fn review_at_with_context(
     let key = api_key.trim();
     let caller_id = ctx.number.as_str();
     let caller_tail = crate::urgent_call::masked(caller_id);
+    // A family-emergency notice with no ask for money, a code or secrecy is an
+    // ordinary call. Decided here so a keyword hit cannot stall it, and so it
+    // does not depend on the model following the prompt.
+    if let Some(notice) = family_emergency_notice(dialogue) {
+        info!(
+            "stall review ({purpose:?}) family-emergency notice → normal scenario=important_notice caller={caller_tail}"
+        );
+        return notice;
+    }
     if key.is_empty() {
         warn!("stall review: no Gemini key ({purpose:?}) caller={caller_tail} dialogue_chars={dialogue_chars}");
         return Review::unavailable(true);
@@ -479,6 +488,70 @@ fn caller_text(dialogue: &str) -> String {
 /// Names of a card among the keywords (「信用卡」, "credit card"): a card desk says them.
 #[cfg(test)]
 const OLD_CARD_NAMES: &[&str] = &["卡", "card", "カード", "카드", "tarjeta", "carte", "karte", "cartão", "kredit"];
+
+/// Words that make a family-trouble call a demand or a pitch: it is not the
+/// ordinary notice below. Lower-case; matched as a substring of the caller's lines.
+const FAMILY_BLOCK_WORDS: &[&str] = &[
+    "轉帳", "转账", "匯款", "汇款", "驗證碼", "验证码", "密碼", "密码", "保密", "不要告訴", "不要告诉", "提款", "atm", "禮品卡",
+    "礼品卡", "上門", "上门", "取錢", "取钱", "保釋", "保释", "贖金", "赎金", "學費", "学费", "保險", "保险", "保費", "保费", "貸款",
+    "贷款", "投資", "投资", "推銷", "推销", "transfer", "verification code", "password", "gift card", "safe account", "bail", "ransom",
+    "don't tell", "do not tell", "tell nobody", "tuition", "insurance", "premium", "loan", "invest", "dinero", "geld", "argent", "dinheiro", "振込", "暗証", "秘密", "誰にも",
+    "송금", "인증", "비밀번호", "비밀", "transferencia", "código", "codigo", "contraseña", "secreto", "fianza", "virement", "mot de passe",
+    "rançon", "überweisung", "passwort", "geheim", "transferência", "senha", "segredo", "تحويل", "رمز", "فدية", "перевод", "пароль",
+    "секрет", "выкуп", "โอน", "รหัส", "ค่าไถ่", "पासवर्ड", "फिरौती",
+];
+
+/// A relative, in the languages a notice arrives in.
+const FAMILY_WORDS: &[&str] = &[
+    "家人", "媽媽", "妈妈", "爸爸", "兒子", "儿子", "女兒", "女儿", "老婆", "老公", "小孩", "孩子", "親人", "亲人", "母親", "母亲",
+    "父親", "父亲", "family", "mom", "mother", "dad", "father", "son", "daughter", "wife", "husband", "parent", "brother", "sister",
+    "家族", "母", "父", "息子", "娘", "妻", "夫", "子供", "가족", "어머니", "어머님", "아버지", "아들", "딸", "familia", "madre",
+    "padre", "hijo", "hija", "famille", "mère", "fils", "fille", "familie", "mutter", "vater", "sohn", "tochter", "mãe", "filho",
+    "filha", "عائلة", "أمك", "ابن", "семья", "мам", "пап", "сын", "дочь", "ครอบครัว", "แม่", "พ่อ", "ลูก", "परिवार", "माँ", "बेटा",
+    "famiglia", "madre", "keluarga", "ibu", "gia đình", "mẹ",
+];
+
+/// Hurt, an accident, a hospital, the police or a school — the notice itself.
+const TROUBLE_WORDS: &[&str] = &[
+    "醫院", "医院", "警察", "派出所", "學校", "学校", "受傷", "受伤", "出事", "車禍", "车祸", "急診", "急诊", "住院", "逮捕", "失蹤",
+    "失踪", "hospital", "police", "school", "injured", "accident", "emergency", "arrested", "missing", "hurt", "病院", "怪我", "事故",
+    "負傷", "병원", "경찰", "학교", "다치", "사고", "policía", "policia", "escuela", "herid", "hôpital", "hopital", "école", "ecole",
+    "bless", "krankenhaus", "polizei", "schule", "verletzt", "unfall", "polícia", "escola", "ferid", "acidente", "مستشفى", "شرطة",
+    "مدرسة", "مصاب", "حادث", "больниц", "полиц", "школ", "травм", "авари", "โรงพยาบาล", "ตำรวจ", "โรงเรียน", "บาดเจ็บ", "อุบัติเหตุ",
+    "अस्पताल", "पुलिस", "स्कूल", "घायल", "दुर्घटना", "ospedale", "ferito", "incidente", "rumah sakit", "terluka", "kecelakaan",
+    "bệnh viện", "bị thương", "tai nạn",
+];
+
+fn has_word(text: &str, words: &[&str]) -> bool {
+    words.iter().any(|w| {
+        // An ASCII word matches a whole word (or its start), so "son" is not
+        // inside "person". Anything else is a substring: CJK has no spaces,
+        // and a phrase ("verification code") has a space.
+        if w.chars().all(|c| c.is_ascii_alphabetic()) {
+            text.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| part == *w || part.starts_with(w))
+        } else {
+            text.contains(w)
+        }
+    })
+}
+
+/// A stranger saying a relative is hurt or in trouble, and not asking for
+/// money, a code, secrecy or a fee. High-confidence normal, so a keyword hit
+/// does not stall the call. None when that pattern is not in the caller's lines.
+fn family_emergency_notice(dialogue: &str) -> Option<Review> {
+    let caller = caller_text(dialogue).to_lowercase();
+    // Block words are substrings, so "transfiera" still counts as "transfer".
+    if caller.trim().is_empty() || FAMILY_BLOCK_WORDS.iter().any(|w| caller.contains(w)) {
+        return None;
+    }
+    if !has_word(&caller, FAMILY_WORDS) || !has_word(&caller, TROUBLE_WORDS) {
+        return None;
+    }
+    Some(Review {
+        scenario: crate::scenario::Scenario::ImportantNotice,
+        ..Review::of(Verdict::Normal)
+    })
+}
 
 /// What the caller's own words show for sure when the model did not answer: a
 /// card desk checking one purchase ([`crate::scenario::card_check`]) or a
@@ -1578,7 +1651,9 @@ mod tests {
         // The fake bank is still scam_or_sales, and so is a doubt once the matter is out.
         assert!(p.contains("work an ATM or online banking, cancel an instalment plan"), "{p}");
         assert!(p.contains("Asking for a password, a one-time code, a PIN or ATM steps is scam_or_sales"), "{p}");
-        assert!(p.ends_with("If the caller has said what they want and you are still unsure, answer scam_or_sales."), "{p}");
+        assert!(p.contains("If the caller has said what they want and you are still unsure whether it is a pitch or a scam, answer scam_or_sales."), "{p}");
+        assert!(p.contains("A notice that a relative is hurt or in trouble"), "{p}");
+        assert!(p.ends_with("that is normal, not a guess."), "{p}");
         assert!(!p.contains("\nIf you are unsure, answer scam_or_sales."), "{p}");
     }
 
@@ -1593,7 +1668,54 @@ mod tests {
         assert!(p.contains("Both together are scam_or_sales with high confidence, whatever reason is given"), "{p}");
         assert!(p.contains("cash, bank cards or gold given to an officer or courier, bail, a fine or a fee, gift cards, crypto"), "{p}");
         assert!(p.contains("(counter, official app, cash on delivery) is not such a demand"), "{p}");
-        assert!(p.ends_with("If the caller has said what they want and you are still unsure, answer scam_or_sales."), "{p}");
+        assert!(p.contains("Asking for any of those is still scam_or_sales, whatever the emergency"), "{p}");
+        assert!(p.ends_with("that is normal, not a guess."), "{p}");
+    }
+
+    /// A relative hurt or in trouble, with no ask for money, a code or secrecy,
+    /// is an ordinary notice. At least half of the examples are not Chinese.
+    /// Asking for money, a code or secrecy stays out of this rule.
+    #[test]
+    fn a_family_emergency_without_a_demand_is_a_normal_notice() {
+        let notice = |line: &str| {
+            let d = if line.starts_with("對方") { line.to_string() } else { format!("Caller: {line}") };
+            family_emergency_notice(&d)
+        };
+        let ordinary = [
+            "對方：我是市立醫院，你媽媽車禍受傷，人在急診",
+            "This is City Hospital. Your mother was in an accident and is injured.",
+            "市立病院です。お母様が事故で負傷されています。",
+            "서울병원입니다. 어머님이 사고로 다치셨습니다.",
+            "Soy del hospital. Su madre tuvo un accidente y está herida.",
+            "Ici l'hôpital. Votre mère a eu un accident et elle est blessée.",
+            "Hier ist das Krankenhaus. Ihre Mutter hatte einen Unfall und ist verletzt.",
+            "Sou do hospital. Sua mãe sofreu um acidente e está ferida.",
+            "أنا من المستشفى. أمك مصابة في حادث.",
+            "Это больница. Ваша мама попала в аварию и травмирована.",
+            "โรงพยาบาลครับ แม่ของคุณบาดเจ็บจากอุบัติเหตุ",
+            "मैं अस्पताल से बोल रहा हूँ। आपकी माँ दुर्घटना में घायल हैं।",
+            "Sono dell'ospedale. Sua madre è ferita in un incidente.",
+            "Ini rumah sakit. Ibu Anda terluka dalam kecelakaan.",
+            "Tôi gọi từ bệnh viện. Mẹ bạn bị thương trong tai nạn.",
+        ];
+        assert!(ordinary.len() >= 8 && ordinary.iter().filter(|s| !s.starts_with("對方")).count() * 2 >= ordinary.len());
+        for line in ordinary {
+            let r = notice(line).unwrap_or_else(|| panic!("not a notice: {line}"));
+            assert_eq!((r.verdict, r.confidence, r.scenario), (Verdict::Normal, Confidence::High, crate::scenario::Scenario::ImportantNotice), "{line}");
+        }
+        let not_this = [
+            "hello",
+            "喂，你好",
+            "你兒子被警察抓了，要保密，請馬上轉帳保釋金",
+            "Your son was arrested. Keep this secret and transfer the bail.",
+            "Su hijo está en el hospital. Transfiera el dinero y no le diga a nadie.",
+            "息子さんが逮捕されました。秘密です。今すぐ振り込んでください。",
+            "This is the school. Your son's tuition fee is due.",
+            "A person was injured at the hospital.",
+        ];
+        for line in not_this {
+            assert!(notice(line).is_none(), "should not be the notice: {line}");
+        }
     }
 
     /// A one-request-per-connection HTTP server: answers each request in turn
