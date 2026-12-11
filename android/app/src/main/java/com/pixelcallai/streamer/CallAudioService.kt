@@ -26,6 +26,9 @@ import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.pixelcallai.streamer.live.LiveCallHub
+import com.pixelcallai.streamer.live.NotifyEvent
+import com.pixelcallai.streamer.live.NotifyPolicy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
@@ -1589,6 +1592,7 @@ class CallAudioService : Service() {
             .put("sim_country", details.simCountry)
             .put("sample_rate", BuildConfig.SAMPLE_RATE)
         details.simSubId?.let { incoming.put("sim_sub_id", it) }
+        details.instanceId.takeIf { it != NO_CALL_INSTANCE }?.let { incoming.put("instance_id", it) }
         controlClient?.sendJson(incoming)
         Log.i(
             TAG,
@@ -2226,6 +2230,7 @@ class CallAudioService : Service() {
             }
             "set_mode" -> handleSetMode(obj)
             "uplink_fit" -> handleUplinkFit(obj)
+            "live_event", "ui_labels" -> LiveCallHub.onAgentFrame(this, obj)
             "send_sms" -> smsSender?.handle(obj)
             "local_notice" -> if (BuildConfig.STANDALONE) showStandaloneSummaryNotification(this, obj)
             "agent_info" -> {
@@ -2968,16 +2973,12 @@ class CallAudioService : Service() {
         if (uplinkMissingNotified) return
         uplinkMissingNotified = true
         val nm = getSystemService(NotificationManager::class.java)
-        val channelId = "call_stream_info"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    channelId,
-                    getString(R.string.channel_info),
-                    NotificationManager.IMPORTANCE_LOW,
-                ),
-            )
-        }
+        val channelId = NotifyPolicy.legacyChannel(
+            this,
+            "call_stream_info",
+            getString(R.string.channel_info),
+            NotificationManager.IMPORTANCE_LOW,
+        )
         val n = NotificationCompat.Builder(this, channelId)
             .setContentTitle(getString(R.string.uplink_missing_title))
             .setContentText(getString(R.string.uplink_missing_text))
@@ -3268,17 +3269,12 @@ class CallAudioService : Service() {
     internal enum class OffhookKind { AI, OWN, UNKNOWN }
 
     private fun buildNotification(text: String, callStyle: Boolean = true): Notification {
-        val channelId = "call_stream_silent"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    channelId,
-                    getString(R.string.channel_service),
-                    NotificationManager.IMPORTANCE_MIN,
-                ),
-            )
-        }
+        val channelId = NotifyPolicy.legacyChannel(
+            this,
+            "call_stream_silent",
+            getString(R.string.channel_service),
+            NotificationManager.IMPORTANCE_MIN,
+        )
         val pi = PendingIntent.getActivity(
             this,
             0,
@@ -3394,26 +3390,12 @@ class CallAudioService : Service() {
                 serviceActionPi(ACTION_SWITCH_TO_NORMAL, 103),
             )
         }
+        if (live) NotifyPolicy.decorate(this, builder, NotifyEvent.AI_LIVE)
         return builder.build()
     }
 
     /** Channel of the notification while a call is in progress: high importance, silent. */
-    private fun ensureLiveCallChannel(): String {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                LIVE_CALL_CHANNEL_ID,
-                standaloneString("sa_channel_live_call", "通話中"),
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                setSound(null, null)
-                enableVibration(false)
-                setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
-        }
-        return LIVE_CALL_CHANNEL_ID
-    }
+    private fun ensureLiveCallChannel(): String = NotifyPolicy.channel(this, NotifyEvent.AI_LIVE)
 
     private fun standaloneString(name: String, fallback: String): String = try {
         val id = resources.getIdentifier(name, "string", packageName)
@@ -3750,16 +3732,8 @@ class CallAudioService : Service() {
         instanceId: Long = NO_CALL_INSTANCE,
     ) {
         val nm = getSystemService(NotificationManager::class.java)
-        val chId = "bageo_owner_calls"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    chId,
-                    standaloneString("sa_channel_owner_calls", "重要來電與急事接聽"),
-                    NotificationManager.IMPORTANCE_HIGH,
-                ),
-            )
-        }
+        val ownerEvent = if (mode == "urgent_prompt") NotifyEvent.URGENT else NotifyEvent.IMPORTANT_CALL
+        val chId = NotifyPolicy.channel(this, ownerEvent)
         val intent = ownerCallIntent(mode, callerId, callerName, reason, urgentId, instanceId)
         val fullScreenPi = PendingIntent.getActivity(
             this,
@@ -3829,6 +3803,7 @@ class CallAudioService : Service() {
                 serviceActionPi(ACTION_WHITELIST_REJECT, 205, instanceId = instanceId),
             )
         }
+        NotifyPolicy.decorate(this, b, ownerEvent)
         nm.notify(NOTIF_OWNER_CALL_ID, b.build())
         launchOwnerCallUi(mode, callerId, callerName, reason, urgentId, instanceId)
     }
@@ -4228,14 +4203,7 @@ class CallAudioService : Service() {
         fun showStandaloneSummaryNotification(ctx: Context, notice: org.json.JSONObject) {
             if (!BuildConfig.STANDALONE || !Prefs.isStandaloneCallSummaryNotif(ctx)) return
             val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-            val chId = "bageo_call_summaries"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val chNameId = ctx.resources.getIdentifier("sa_channel_summaries", "string", ctx.packageName)
-                val chName = if (chNameId != 0) ctx.getString(chNameId) else "AI 通話摘要"
-                nm.createNotificationChannel(
-                    NotificationChannel(chId, chName, NotificationManager.IMPORTANCE_DEFAULT),
-                )
-            }
+            val chId = NotifyPolicy.channel(ctx, NotifyEvent.SUMMARY)
             val callId = notice.optString("call_id").trim()
             val callerId = notice.optString("caller_id").trim()
             val title = notice.optString("title").ifBlank { callerId.ifBlank { "AI 通話摘要" } }
@@ -4276,6 +4244,7 @@ class CallAudioService : Service() {
                 )
                 builder.addAction(android.R.drawable.ic_menu_call, callbackLabel, dialPi)
             }
+            NotifyPolicy.decorate(ctx, builder, NotifyEvent.SUMMARY)
             nm.notify(notifId, builder.build())
         }
         private const val TAG = "CallAudioService"
