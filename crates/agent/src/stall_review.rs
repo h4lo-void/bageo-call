@@ -503,8 +503,9 @@ const FAMILY_BLOCK_WORDS: &[&str] = &[
     "espèces", "especes", "carte cadeau", "überweisung", "passwort", "geheim", "gebühr", "gebuehr", "zahlung", "anzahlung", "kaution", "bargeld",
     "punkte", "geschenkkarte", "transferência", "senha", "segredo", "taxa", "pagamento", "fiança", "fianca", "remessa", "pontos",
     "cartão presente", "cartao presente", "تحويل", "رمز", "فدية", "перевод", "пароль", "секрет", "выкуп", "โอน", "รหัส", "ค่าไถ่", "पासवर्ड", "फिरौती",
-    "繳", "缴", "付", "款", "墊", "垫", "藥費", "药费", "振り込", "送金", "払", "입금", "납부", "병원비", "pay", "funds", "wire", "pagar", "pague",
-    "plata", "payer", "fonds", "facture", "zahlen", "bezahl", "rechnung", "fundos",
+    "繳", "缴", "付錢", "付钱", "先付", "付費", "付费", "款項", "款项", "尾款", "墊", "垫", "藥費", "药费", "振り込", "送金", "払", "입금", "납부",
+    "병원비", "pay the", "pay for", "pay now", "pay it", "to pay", "funds", "wire the", "wire money", "wire it", "pagar", "pague", "la plata",
+    "payer", "fonds", "facture", "bezahl", "überweis", "rechnung", "fundos",
 ];
 
 /// A relative, in the languages a notice arrives in.
@@ -1772,6 +1773,13 @@ mod tests {
             "Soy del hospital. Su madre está herida. Tiene que pagar ahora.",
             "Soy la policía. Su hijo está detenido. Envíe la plata.",
         ];
+        // Words that only look like money: still the notice.
+        for line in [
+            "市立病院です。お母様が事故で負傷されました。付き添いをお願いします。",
+            "This is the hospital. Please pay attention: your mother was in an accident and is hurt.",
+        ] {
+            assert!(notice(line).is_some(), "should be the notice: {line}");
+        }
         for line in not_this {
             assert!(notice(line).is_none(), "should not be the notice: {line}");
         }
