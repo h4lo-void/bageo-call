@@ -12,12 +12,12 @@ import org.junit.Test
 
 class LiveJsBridgeTest {
     @Test
-    fun encode_null_state_returns_empty_string() {
-        assertEquals("", LiveStateJson.encode(null))
+    fun write_null_state_returns_empty_string() {
+        assertEquals("", LiveStateJson.write(null))
     }
 
     @Test
-    fun encode_live_state_preserves_multilingual_owner_notes_and_verdict() {
+    fun write_live_state_uses_canonical_wire_shape_and_preserves_multilingual_notes() {
         val state = LiveState(
             call = "lc_1735000000123",
             recordId = "rec_demo_1",
@@ -34,7 +34,7 @@ class LiveJsBridgeTest {
                 LiveLine("l2", Who.AI, "お荷物のお届けです", true, "ja", null, null),
                 LiveLine("n1", Who.OWNER, "我今天在家 👨‍👩‍👧 e\u0301", true, null, null, "nid1"),
             ),
-            verdict = LiveVerdict("scenario", "delivery", "看起來是送貨通知", "不用急著接", "high", false, false),
+            verdict = LiveVerdict("scenario", "delivery", "看起來是送貨通知", null, "high", false, false),
             aiSpeaking = true,
             startedAtMs = 1735000003000L,
             ringEndsAtMs = 1735000006000L,
@@ -43,16 +43,31 @@ class LiveJsBridgeTest {
             labels = mapOf("who_owner_note" to "你告訴 AI"),
             translateActive = true,
             translateDismissed = false,
-            notes = listOf(NoteState("nid1", NoteStatus.SENT, null)),
-            noteNotice = null,
+            notes = listOf(
+                NoteState("nid1", NoteStatus.SENT, null),
+                NoteState("nid2", NoteStatus.DROPPED, "rate"),
+            ),
+            noteNotice = "note_dropped_other",
         )
 
-        val encoded = LiveStateJson.encode(state)
+        val encoded = LiveStateJson.write(state)
         val parsed = LiveJson.parse(encoded) as? LiveJson.Obj
         assertNotNull(parsed)
-        assertEquals("lc_1735000000123", (parsed!!.map["call"] as LiveJson.Str).value)
-        assertEquals("AI_ANSWERING", (parsed.map["phase"] as LiveJson.Str).value)
+        assertEquals("1", (parsed!!.map["v"] as LiveJson.Num).raw)
+        assertEquals("lc_1735000000123", (parsed.map["call"] as LiveJson.Str).value)
+        assertEquals("ai_answering", (parsed.map["phase"] as LiveJson.Str).value)
+        assertEquals("zh-TW", (parsed.map["lang"] as LiveJson.Str).value)
+        assertEquals("ltr", (parsed.map["dir"] as LiveJson.Str).value)
         assertEquals("true", ((parsed.map["ai_speaking"] as LiveJson.Bool).value).toString())
+
+        val caller = (parsed.map["caller"] as LiveJson.Obj).map
+        assertEquals("+966-55-000-0000", (caller["number"] as LiveJson.Str).value)
+        assertEquals("Test Caller", (caller["name"] as LiveJson.Str).value)
+        assertEquals("sa", (caller["region"] as LiveJson.Str).value)
+        assertEquals("mobile", (caller["kind"] as LiveJson.Str).value)
+
+        val verdict = (parsed.map["verdict"] as LiveJson.Obj).map
+        assertEquals("", (verdict["advice"] as LiveJson.Str).value)
 
         val lines = (parsed.map["lines"] as LiveJson.Arr).items
         assertEquals(3, lines.size)
@@ -67,7 +82,10 @@ class LiveJsBridgeTest {
         assertTrue((l2["text"] as LiveJson.Str).value.contains("👨‍👩‍👧"))
 
         val notes = (parsed.map["notes"] as LiveJson.Arr).items
-        assertEquals("SENT", ((notes[0] as LiveJson.Obj).map["status"] as LiveJson.Str).value)
+        assertEquals("sent", ((notes[0] as LiveJson.Obj).map["status"] as LiveJson.Str).value)
+        assertEquals("dropped", ((notes[1] as LiveJson.Obj).map["status"] as LiveJson.Str).value)
+        assertEquals("rate", ((notes[1] as LiveJson.Obj).map["why"] as LiveJson.Str).value)
+        assertEquals("note_dropped_other", (parsed.map["note_notice"] as LiveJson.Str).value)
     }
 
     @Test

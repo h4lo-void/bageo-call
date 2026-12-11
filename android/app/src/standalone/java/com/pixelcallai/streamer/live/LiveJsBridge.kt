@@ -115,13 +115,13 @@ class LiveJsBridge(
     private fun pushNowOnMain(st: LiveState?) {
         if (activity.isDestroyed || activity.isFinishing) return
         val wv = webViewProvider() ?: return
-        val json = LiveStateJson.encode(st)
+        val json = LiveStateJson.write(st)
         val quoted = JSONObject.quote(json)
         wv.evaluateJavascript("if(window.__bageoLive)window.__bageoLive($quoted);", null)
     }
 
     @JavascriptInterface
-    fun getState(): String = LiveStateJson.encode(LiveCallHub.state())
+    fun getState(): String = LiveStateJson.write(LiveCallHub.state())
 
     @JavascriptInterface
     fun act(name: String, argJson: String?): Boolean {
@@ -228,81 +228,6 @@ class LiveJsBridge(
         private const val ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT = "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT"
         private const val EXTRA_APP_PACKAGE = "android.provider.extra.APP_PACKAGE"
     }
-}
-
-/** Pure Kotlin JSON serializer for [LiveState], testable on the JVM without Android stubs. */
-internal object LiveStateJson {
-    fun encode(state: LiveState?): String {
-        if (state == null) return ""
-        val root = linkedMapOf<String, LiveJson.Json>(
-            "call" to LiveJson.Str(state.call),
-            "record_id" to strOrNull(state.recordId),
-            "instance_id" to LiveJson.Num(state.instanceId.toString()),
-            "phase" to LiveJson.Str(state.phase.name),
-            "mode" to LiveJson.Str(state.mode),
-            "caller_number" to LiveJson.Str(state.callerNumber),
-            "caller_name" to LiveJson.Str(state.callerName),
-            "region" to strOrNull(state.region),
-            "kind" to strOrNull(state.kind),
-            "last" to (state.last?.let { last ->
-                LiveJson.Obj(
-                    linkedMapOf(
-                        "at" to LiveJson.Str(last.atIso),
-                        "text" to LiveJson.Str(last.text),
-                        "flag" to strOrNull(last.flag),
-                    ),
-                )
-            } ?: LiveJson.Null),
-            "lines" to LiveJson.Arr(state.lines.map { line ->
-                LiveJson.Obj(
-                    linkedMapOf(
-                        "id" to LiveJson.Str(line.id),
-                        "who" to LiveJson.Str(LiveFrames.whoName(line.who)),
-                        "text" to LiveJson.Str(line.text),
-                        "final" to LiveJson.Bool(line.final),
-                        "lang" to strOrNull(line.lang),
-                        "tr" to strOrNull(line.tr),
-                        "nid" to strOrNull(line.nid),
-                    ),
-                )
-            }),
-            "verdict" to (state.verdict?.let { v ->
-                LiveJson.Obj(
-                    linkedMapOf(
-                        "kind" to LiveJson.Str(v.kind),
-                        "scenario" to strOrNull(v.scenario),
-                        "headline" to LiveJson.Str(v.headline),
-                        "advice" to strOrNull(v.advice),
-                        "confidence" to LiveJson.Str(v.confidence),
-                        "urgent" to LiveJson.Bool(v.urgent),
-                        "released" to LiveJson.Bool(v.released),
-                    ),
-                )
-            } ?: LiveJson.Null),
-            "ai_speaking" to LiveJson.Bool(state.aiSpeaking),
-            "started_at_ms" to LiveJson.Num(state.startedAtMs.toString()),
-            "ring_ends_at_ms" to LiveJson.Num(state.ringEndsAtMs.toString()),
-            "owner_lang" to LiveJson.Str(state.ownerLang),
-            "rtl" to LiveJson.Bool(state.rtl),
-            "labels" to LiveJson.Obj(state.labels.mapValues { LiveJson.Str(it.value) }),
-            "translate_active" to LiveJson.Bool(state.translateActive),
-            "translate_dismissed" to LiveJson.Bool(state.translateDismissed),
-            "notes" to LiveJson.Arr(state.notes.map { n ->
-                LiveJson.Obj(
-                    linkedMapOf(
-                        "nid" to LiveJson.Str(n.nid),
-                        "status" to LiveJson.Str(n.status.name),
-                        "why" to strOrNull(n.why),
-                    ),
-                )
-            }),
-            "note_notice" to strOrNull(state.noteNotice),
-        )
-        return LiveJson.write(LiveJson.Obj(root))
-    }
-
-    private fun strOrNull(s: String?): LiveJson.Json =
-        if (s != null) LiveJson.Str(s) else LiveJson.Null
 }
 
 /** Pure Kotlin action & argument parser for [LiveJsBridge.act]. */

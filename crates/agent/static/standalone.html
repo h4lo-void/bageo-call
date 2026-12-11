@@ -630,7 +630,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 .live-ov-feed::-webkit-scrollbar{display:none}
 .live-ov-ln{font-size:16.5px;line-height:1.5;opacity:1;transform:none}
 .live-ov-ln.new{animation:rise .25s var(--ease) both}
-.live-ov-ln .who2{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--faint)}
+.live-ov-ln .who2{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--faint)}
 .live-ov-ln.ai .who2{color:var(--muted)}
 .live-ov-ln.owner .who2,.live-ov-ln.owner .txt{color:var(--accent)}
 .live-ov-ln.carrier .txt{color:var(--muted);font-size:14px}
@@ -8223,21 +8223,33 @@ window.__bageoHandleBack = function () {
     if (name === "send_note" && argObj && argObj.text) {
       const nid = "n_" + Date.now();
       goldenState.lines.push({ id: nid, who: "owner", text: String(argObj.text), final: true, lang: null, tr: null, nid });
-      goldenState.notes.push({ nid, status: "SENT", why: null });
+      goldenState.notes.push({ nid, status: "sent", why: null });
+      goldenState.note_notice = null;
       renderLivePreview();
       return true;
     }
     if (name === "ai_now") {
-      goldenState.phase = "AI_ANSWERING";
+      goldenState.phase = "ai_answering";
       goldenState.started_at_ms = goldenState.started_at_ms || Date.now();
       renderLivePreview();
       return true;
     }
     if (name === "reject" || name === "hangup" || name === "answer" || name === "take_over") {
-      goldenState.phase = (name === "answer" || name === "take_over") ? "OWNER_TOOK_OVER" : "ENDED";
+      goldenState.phase = (name === "answer" || name === "take_over") ? "owner_took_over" : "ended";
       renderLivePreview();
       return true;
     }
+    return false;
+  }
+
+  function isRingPreviewOn() {
+    try {
+      if (window.BageoLive && typeof window.BageoLive.getNotifySettings === "function") {
+        const raw = window.BageoLive.getNotifySettings();
+        const cfg = raw ? JSON.parse(raw) : null;
+        return !!(cfg && cfg.ring_preview_on);
+      }
+    } catch (_) {}
     return false;
   }
 
@@ -8249,30 +8261,54 @@ window.__bageoHandleBack = function () {
     } catch (_) {}
   }
 
+  function goldenCaller(c) {
+    return {
+      number: c.number || "",
+      name: c.name || "",
+      region: c.region || "",
+      kind: c.kind || "",
+    };
+  }
+
+  function goldenLast(l) {
+    if (!l) return null;
+    return { at: l.at || "", text: l.text || "", flag: l.flag || "" };
+  }
+
+  function goldenVerdict(v) {
+    if (!v) return null;
+    return {
+      kind: v.kind || "",
+      scenario: v.scenario || "",
+      headline: v.headline || "",
+      advice: v.advice || "",
+      confidence: v.confidence || "",
+      urgent: !!v.urgent,
+      released: !!v.released,
+    };
+  }
+
   // Reduces a golden JSONL `live_event` line into a LiveState object for standalone browser tests.
   function reduceGoldenEvent(ev) {
     if (!ev || ev.v !== 1) return goldenState;
     const tName = ev.t;
     if (tName === "ring") {
-      const c = ev.caller || {};
       goldenState = {
+        v: 1,
         call: ev.call || "demo",
         record_id: null,
         instance_id: 1,
-        phase: "RINGING",
+        phase: "ringing",
         mode: "incoming",
-        caller_number: c.number || "",
-        caller_name: c.name || "",
-        region: c.region || null,
-        kind: c.kind || null,
-        last: ev.last || null,
+        caller: goldenCaller(ev.caller || {}),
+        last: goldenLast(ev.last),
         lines: [],
         verdict: null,
         ai_speaking: false,
         started_at_ms: 0,
         ring_ends_at_ms: Date.now() + (Number(ev.ai_after_ms) || 3000),
-        owner_lang: ev.lang || lang,
-        rtl: ev.dir === "rtl",
+        lang: ev.lang || lang,
+        dir: ev.dir === "rtl" ? "rtl" : "ltr",
         labels: ev.ui || {},
         translate_active: false,
         translate_dismissed: false,
@@ -8282,26 +8318,23 @@ window.__bageoHandleBack = function () {
       return goldenState;
     }
     if (tName === "open") {
-      const c = ev.caller || {};
       const prevLast = goldenState && goldenState.call === ev.call ? goldenState.last : null;
       goldenState = {
+        v: 1,
         call: ev.call || "demo",
-        record_id: ev.record_id || "",
+        record_id: ev.record_id || null,
         instance_id: 1,
-        phase: "AI_ANSWERING",
+        phase: "ai_answering",
         mode: ev.mode || "incoming",
-        caller_number: c.number || "",
-        caller_name: c.name || "",
-        region: c.region || null,
-        kind: c.kind || null,
+        caller: goldenCaller(ev.caller || {}),
         last: prevLast,
         lines: [],
         verdict: null,
         ai_speaking: false,
         started_at_ms: Date.parse(ev.started_at || "") || Date.now(),
         ring_ends_at_ms: 0,
-        owner_lang: ev.lang || lang,
-        rtl: ev.dir === "rtl",
+        lang: ev.lang || lang,
+        dir: ev.dir === "rtl" ? "rtl" : "ltr",
         labels: ev.ui || {},
         translate_active: false,
         translate_dismissed: false,
@@ -8312,25 +8345,22 @@ window.__bageoHandleBack = function () {
     }
     if (tName === "snapshot") {
       const op = ev.open || {};
-      const c = op.caller || {};
       goldenState = {
+        v: 1,
         call: ev.call || "demo",
-        record_id: op.record_id || "",
+        record_id: op.record_id || null,
         instance_id: 1,
-        phase: "AI_ANSWERING",
+        phase: "ai_answering",
         mode: op.mode || "incoming",
-        caller_number: c.number || "",
-        caller_name: c.name || "",
-        region: c.region || null,
-        kind: c.kind || null,
+        caller: goldenCaller(op.caller || {}),
         last: null,
         lines: (ev.lines || []).map((l) => ({ id: l.id, who: l.who, text: l.text, final: !!l.final, lang: l.lang || null, tr: l.tr || null, nid: null })),
-        verdict: ev.verdict || null,
+        verdict: goldenVerdict(ev.verdict),
         ai_speaking: !!ev.speaking,
         started_at_ms: Date.parse(op.started_at || "") || Date.now(),
         ring_ends_at_ms: 0,
-        owner_lang: op.lang || lang,
-        rtl: op.dir === "rtl",
+        lang: op.lang || lang,
+        dir: op.dir === "rtl" ? "rtl" : "ltr",
         labels: op.ui || {},
         translate_active: false,
         translate_dismissed: false,
@@ -8340,26 +8370,36 @@ window.__bageoHandleBack = function () {
       return goldenState;
     }
     if (!goldenState || goldenState.call !== ev.call) return goldenState;
-    if (tName === "ring_update") goldenState.last = ev.last || null;
+    if (tName === "ring_update") goldenState.last = goldenLast(ev.last);
     else if (tName === "line") {
       const idx = goldenState.lines.findIndex((x) => x.id === ev.id);
       const item = { id: ev.id, who: ev.who, text: ev.text || "", final: !!ev.final, lang: ev.lang || null, tr: ev.tr || null, nid: ev.who === "owner" ? ev.id : null };
       if (idx >= 0) goldenState.lines[idx] = item; else goldenState.lines.push(item);
-      if (ev.lang && goldenState.owner_lang && ev.lang.split("-")[0] !== goldenState.owner_lang.split("-")[0]) {
+      if (ev.lang && goldenState.lang && ev.lang.split("-")[0] !== goldenState.lang.split("-")[0]) {
         goldenState.translate_active = true;
       }
     } else if (tName === "verdict") {
-      goldenState.verdict = { kind: ev.kind, scenario: ev.scenario || null, headline: ev.headline || "", advice: ev.advice || null, confidence: ev.confidence || "", urgent: !!ev.urgent, released: !!ev.released };
+      goldenState.verdict = goldenVerdict(ev);
     } else if (tName === "speak") {
       goldenState.ai_speaking = !!ev.on;
     } else if (tName === "state") {
-      if (ev.state === "owner_took_over") goldenState.phase = "OWNER_TOOK_OVER";
+      if (ev.state === "owner_took_over") {
+        goldenState.phase = "owner_took_over";
+        goldenState.ai_speaking = false;
+      }
     } else if (tName === "ring_cancel" || tName === "end") {
-      goldenState.phase = "ENDED";
+      goldenState.phase = "ended";
+      goldenState.ai_speaking = false;
+      goldenState.notes = (goldenState.notes || []).map((n) =>
+        (n.status === "sending" || n.status === "queued") ? { nid: n.nid, status: "dropped", why: "ended" } : n
+      );
     } else if (tName === "owner_note_ack") {
       const idx = goldenState.notes.findIndex((n) => n.nid === ev.nid);
-      const item = { nid: ev.nid, status: String(ev.status || "").toUpperCase(), why: ev.why || null };
+      const st = String(ev.status || "").toLowerCase();
+      const item = { nid: ev.nid, status: st, why: ev.why || null };
       if (idx >= 0) goldenState.notes[idx] = item; else goldenState.notes.push(item);
+      if (st === "dropped") goldenState.note_notice = "note_dropped_other";
+      else if (st === "sent") goldenState.note_notice = null;
     }
     return goldenState;
   }
@@ -8380,7 +8420,11 @@ window.__bageoHandleBack = function () {
       renderLivePreview();
       return;
     }
-    if (obj.type === "live_event") obj = reduceGoldenEvent(obj);
+    if (obj.type === "live_event") {
+      obj = reduceGoldenEvent(obj);
+    } else if (obj.v != null && obj.v !== 1) {
+      return;
+    }
     liveState = obj;
     renderLivePreview();
   }
@@ -8394,10 +8438,11 @@ window.__bageoHandleBack = function () {
 
   function formatCallerNumberMeta(s) {
     const out = [];
-    if (s.caller_name && s.caller_number) out.push(h("bdi", { dir: "ltr", text: s.caller_number }));
-    const kind = String(s.kind || "").trim().toLowerCase();
+    const c = s.caller || {};
+    if (c.name && c.number) out.push(h("bdi", { dir: "ltr", text: c.number }));
+    const kind = String(c.kind || "").trim().toLowerCase();
     if (kind && kind !== "unknown" && hasText("m_live_kind_" + kind)) out.push(t("m_live_kind_" + kind));
-    const reg = String(s.region || "").trim().toLowerCase();
+    const reg = String(c.region || "").trim().toLowerCase();
     if (/^[a-z]{2}$/.test(reg)) out.push(countryName(reg));
     return out;
   }
@@ -8416,13 +8461,22 @@ window.__bageoHandleBack = function () {
     box.append(...parts);
   }
 
+  function noteDropReasonText(why) {
+    const w = String(why || "").trim().toLowerCase();
+    if (w && hasText("m_live_note_why_" + w)) return t("m_live_note_why_" + w);
+    return "";
+  }
+
   function noteStatusLabel(note) {
     if (!note) return null;
-    const st = String(note.status || "").toUpperCase();
-    if (st === "SENDING" || st === "QUEUED") return { text: t("m_live_note_sending"), bad: false };
-    if (st === "SENT") return { text: t("m_live_note_sent"), bad: false };
-    if (st === "DROPPED") return { text: t("m_live_note_dropped"), bad: true };
-    if (st === "FAILED") return { text: t("m_live_note_failed"), bad: true };
+    const st = String(note.status || "").toLowerCase();
+    if (st === "sending" || st === "queued") return { text: t("m_live_note_sending"), bad: false };
+    if (st === "sent") return { text: t("m_live_note_sent"), bad: false };
+    if (st === "dropped") {
+      const whyTxt = noteDropReasonText(note.why);
+      return { text: whyTxt || t("m_live_note_dropped"), bad: true };
+    }
+    if (st === "failed") return { text: t("m_live_note_failed"), bad: true };
     return null;
   }
 
@@ -8445,7 +8499,7 @@ window.__bageoHandleBack = function () {
     if (sig === actsSig) return;
     actsSig = sig;
     const box = clear($("liveOvActs"));
-    if (phase === "RINGING") {
+    if (phase === "ringing") {
       box.append(
         buildActionButton("red", OV_ICONS.end, t("m_live_reject"), () => callBridgeAct("reject")),
         buildActionButton("gray", OV_ICONS.ai, t("m_live_ai"), () => callBridgeAct("ai_now")),
@@ -8466,10 +8520,10 @@ window.__bageoHandleBack = function () {
 
   function tickOvClock() {
     const s = liveState;
-    if (!s || (s.phase !== "RINGING" && s.phase !== "AI_ANSWERING")) return;
+    if (!s || (s.phase !== "ringing" && s.phase !== "ai_answering")) return;
     const stEl = $("liveOvSt");
     const miniClock = $("liveMiniClock");
-    if (s.phase === "RINGING") {
+    if (s.phase === "ringing") {
       const left = s.ring_ends_at_ms > 0 ? Math.max(0, Math.ceil((s.ring_ends_at_ms - Date.now()) / 1000)) : 0;
       const txt = left > 0 ? t("m_live_ring_left", { s: left }) : t("m_live_ringing");
       clear(stEl).append(txt);
@@ -8548,7 +8602,7 @@ window.__bageoHandleBack = function () {
       }
     }
 
-    wave.hidden = !(s.phase === "AI_ANSWERING" && s.ai_speaking);
+    wave.hidden = !(s.phase === "ai_answering" && s.ai_speaking);
     if (appended) feed.scrollTop = feed.scrollHeight;
   }
 
@@ -8557,10 +8611,11 @@ window.__bageoHandleBack = function () {
     mini.hidden = !showMini;
     mini.classList.toggle("show", showMini);
     if (!showMini || !s) return;
-    $("liveMiniSt").textContent = t(s.phase === "RINGING" ? "m_live_ringing" : "m_live_ai_on");
+    $("liveMiniSt").textContent = t(s.phase === "ringing" ? "m_live_ringing" : "m_live_ai_on");
     const whoEl = clear($("liveMiniWho"));
-    if (s.caller_name) whoEl.append(s.caller_name);
-    else if (s.caller_number) whoEl.append(h("bdi", { dir: "ltr", text: s.caller_number }));
+    const c = s.caller || {};
+    if (c.name) whoEl.append(c.name);
+    else if (c.number) whoEl.append(h("bdi", { dir: "ltr", text: c.number }));
     else whoEl.append(t("m_live_unknown"));
 
     const lines = s.lines || [];
@@ -8577,7 +8632,9 @@ window.__bageoHandleBack = function () {
   function renderLivePreview() {
     const s = liveState;
     const ov = $("liveOv");
-    const active = !!s && (s.phase === "RINGING" || s.phase === "AI_ANSWERING");
+    const ringShown = !!s && s.phase === "ringing" && isRingPreviewOn();
+    const aiAnswering = !!s && s.phase === "ai_answering";
+    const active = ringShown || aiAnswering;
 
     if (!s || s.call !== curCallId) {
       if (s && s.call !== curCallId) {
@@ -8593,7 +8650,7 @@ window.__bageoHandleBack = function () {
       actsSig = "";
     }
 
-    if (s && s.phase === "ENDED" && s.record_id && endedRefreshedCall !== s.call) {
+    if (s && s.phase === "ended" && s.record_id && endedRefreshedCall !== s.call) {
       endedRefreshedCall = s.call;
       refreshCalls({ keep: true });
     }
@@ -8616,8 +8673,9 @@ window.__bageoHandleBack = function () {
 
     // Caller title & metadata
     const whoEl = clear($("liveOvWho"));
-    if (s.caller_name) whoEl.append(s.caller_name);
-    else if (s.caller_number) whoEl.append(h("bdi", { dir: "ltr", text: s.caller_number }));
+    const c = s.caller || {};
+    if (c.name) whoEl.append(c.name);
+    else if (c.number) whoEl.append(h("bdi", { dir: "ltr", text: c.number }));
     else whoEl.append(t("m_live_unknown"));
 
     const numEl = clear($("liveOvNum"));
@@ -8628,13 +8686,13 @@ window.__bageoHandleBack = function () {
     });
 
     // History shown during ringing or before conversation starts
-    const showHist = s.phase === "RINGING" || (!(s.lines || []).length && !s.verdict);
+    const showHist = s.phase === "ringing" || (!(s.lines || []).length && !s.verdict);
     $("liveOvHist").hidden = !showHist;
     if (showHist) formatLastCallEl(s.last);
 
     // Verdict
     const jEl = clear($("liveOvJudge"));
-    if (s.phase === "AI_ANSWERING" && s.verdict && s.verdict.headline) {
+    if (s.phase === "ai_answering" && s.verdict && s.verdict.headline) {
       jEl.className = "live-ov-judge" + (s.verdict.kind === "scam" ? " scam" : s.verdict.urgent ? " urgent" : "");
       jEl.append(s.verdict.headline);
       if (s.verdict.advice) jEl.append(h("small", { text: " · " + s.verdict.advice }));
@@ -8644,7 +8702,7 @@ window.__bageoHandleBack = function () {
 
     // Translate pill (top-end)
     const trBtn = $("liveOvTr");
-    const trVis = s.phase === "AI_ANSWERING" && !!s.translate_active;
+    const trVis = s.phase === "ai_answering" && !!s.translate_active;
     const trOn = trVis && !s.translate_dismissed;
     trBtn.classList.toggle("vis", trVis);
     trBtn.classList.toggle("on", trOn);
@@ -8653,18 +8711,25 @@ window.__bageoHandleBack = function () {
     $("liveOvLang").textContent = trOn ? t("m_live_tr_on") : "";
 
     // Feed, input & actions
-    $("liveOvFeed").hidden = s.phase !== "AI_ANSWERING";
-    $("liveOvAsk").hidden = s.phase !== "AI_ANSWERING";
+    $("liveOvFeed").hidden = s.phase !== "ai_answering";
+    $("liveOvAsk").hidden = s.phase !== "ai_answering";
     const errEl = $("liveOvNoteErr");
     const notice = s.note_notice ? String(s.note_notice) : "";
     if (notice) {
-      errEl.textContent = hasText("m_live_" + notice) ? t("m_live_" + notice) : t("m_live_note_send_failed");
+      let msg = "";
+      if (notice === "note_dropped_other") {
+        const lastDropped = [...(s.notes || [])].reverse().find((n) => String(n.status || "").toLowerCase() === "dropped");
+        msg = (lastDropped && noteDropReasonText(lastDropped.why)) || t("m_live_note_dropped_other");
+      } else {
+        msg = hasText("m_live_" + notice) ? t("m_live_" + notice) : t("m_live_note_send_failed");
+      }
+      errEl.textContent = msg;
       errEl.hidden = false;
     } else {
       errEl.hidden = true;
     }
 
-    if (s.phase === "AI_ANSWERING") renderLiveFeed(s);
+    if (s.phase === "ai_answering") renderLiveFeed(s);
     renderOvActions(s.phase);
     tickOvClock();
   }
@@ -8698,7 +8763,7 @@ window.__bageoHandleBack = function () {
   // Reopen web preview when tapping the live card on Calls home while BageoLive is active.
   if ($("liveMain")) {
     $("liveMain").addEventListener("click", (e) => {
-      if (liveState && (liveState.phase === "RINGING" || liveState.phase === "AI_ANSWERING")) {
+      if (liveState && (liveState.phase === "ai_answering" || (liveState.phase === "ringing" && isRingPreviewOn()))) {
         e.stopImmediatePropagation();
         minimizedCallId = "";
         renderLivePreview();
@@ -8708,7 +8773,7 @@ window.__bageoHandleBack = function () {
 
   const prevBack = window.__bageoHandleBack;
   window.__bageoHandleBack = function () {
-    if (liveOvOpen() && liveState && liveState.phase === "AI_ANSWERING") {
+    if (liveOvOpen() && liveState && liveState.phase === "ai_answering") {
       minimizedCallId = liveState.call;
       callBridgeAct("minimize");
       renderLivePreview();

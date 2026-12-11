@@ -8723,6 +8723,31 @@
     "who": "the owner",
     "placeholders": []
   },
+  "m_live_note_dropped_other": {
+    "where": "Phone app, live call preview: error line when a note to AI could not be passed on and no more specific reason is available. English: Not passed on to the AI.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_why_ended": {
+    "where": "Phone app, live call preview: reason a note to AI was not passed on because the call had already ended. Short. English: Call ended",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_why_expired": {
+    "where": "Phone app, live call preview: reason a note to AI was dropped after waiting too long for a pause in speech. Short. English: Waited too long, not sent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_why_rate": {
+    "where": "Phone app, live call preview: reason a note to AI was dropped because too many notes were sent in a short time. Short. English: Sent too often",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_live_note_why_not_live": {
+    "where": "Phone app, live call preview: reason a note to AI was dropped because the AI is no longer handling the call. Short. English: AI is no longer on the call",
+    "who": "the owner",
+    "placeholders": []
+  },
   "m_live_note_failed": {
     "where": "Phone app, live call preview transcript: status tag when sending failed due to closed link. Short. English: Not sent",
     "who": "the owner",
