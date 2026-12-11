@@ -2346,10 +2346,14 @@ const PAIRING_START_PATH: &str = "/api/phone-pairing/v2/start";
 const PAIRING_FINISH_PATH: &str = "/api/phone-pairing/v2/finish";
 
 /// `POST /api/phone-pairing/claim`, the way older apps paired: always
-/// `old_app` (HTTP 410), whatever was sent. While a code is in use the
-/// console tells the owner to update the app ([`phone_wifi::PairCodes::note_old_app`]).
+/// `old_app` (HTTP 410), whatever was sent. The code in use stops working and
+/// the console tells the owner to update the app ([`phone_wifi::PairCodes::note_old_app`]).
 async fn phone_pairing_old(ConnectInfo(peer): ConnectInfo<SocketAddr>) -> axum::response::Response {
-    phone_wifi::codes().note_old_app(std::time::Instant::now());
+    phone_pairing_old_with(peer, phone_wifi::codes(), std::time::Instant::now())
+}
+
+fn phone_pairing_old_with(peer: SocketAddr, codes: &phone_wifi::PairCodes, now: std::time::Instant) -> axum::response::Response {
+    codes.note_old_app(now);
     warn!("phone pairing: the app at {} is too old to pair; it needs an update", peer.ip());
     old_app_answer()
 }
@@ -13733,6 +13737,30 @@ mod access_and_whitelist_tests {
         let (s, b) = pairing_answer(phone_pairing_old(ConnectInfo(peer)).await).await;
         assert_eq!((s, b["code"].as_str()), (410, Some("old_app")));
         assert!(b.get("token").is_none() && b.get("link_key").is_none());
+    }
+
+    /// An old app tried the code in use: that code no longer pairs, not even
+    /// the new way, and the console keeps saying so until a new code is made.
+    #[tokio::test]
+    async fn a_code_an_old_app_tried_no_longer_pairs() {
+        let codes = phone_wifi::PairCodes::new();
+        let headers = pairing_json_headers();
+        let pin = "a1".repeat(32);
+        let from: std::net::IpAddr = "192.168.1.30".parse().unwrap();
+        let now = std::time::Instant::now();
+        let code = codes.issue(now);
+        let peer: SocketAddr = "192.168.1.31:40000".parse().unwrap();
+        let (s, b) = pairing_answer(phone_pairing_old_with(peer, &codes, now)).await;
+        assert_eq!((s, b["code"].as_str()), (410, Some("old_app")));
+        assert_eq!(codes.status(now), (false, true), "voided; the console still shows why");
+        let phone = pair_v2::PhoneSide::start(&code, &pin);
+        let body = json!({"pA": pair_v2::hex(phone.share())}).to_string();
+        let res = pairing_start_answer(true, &headers, body.as_bytes(), from, &codes, Some(&pin), true, now);
+        let (s, b) = pairing_answer(res).await;
+        assert_eq!((s, b["code"].as_str()), (403, Some("no_code")), "the same code, the new way: {b}");
+        assert!(b.get("pB").is_none() && b.get("session").is_none());
+        codes.issue(now);
+        assert_eq!(codes.status(now), (true, false), "a new code starts clean");
     }
 
     #[test]

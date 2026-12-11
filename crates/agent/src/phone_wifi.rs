@@ -358,8 +358,6 @@ struct PendingCode {
     wrong: u32,
     /// Which code this is: exchanges started on an older one cannot use it.
     serial: u64,
-    /// An app too old for this pairing tried while this code was in use.
-    old_app: bool,
 }
 
 /// A started exchange: Bageo's side of SPAKE2, waiting for the phone's cA.
@@ -388,6 +386,9 @@ struct CodesInner {
     window_wrong: u32,
     sources: HashMap<IpAddr, SourceTries>,
     sessions: HashMap<String, Session>,
+    /// The last code was voided because an app too old for this pairing
+    /// tried it ([`PairCodes::note_old_app`]); until a new code is made.
+    old_app: bool,
 }
 
 /// A finished exchange: Bageo's confirmation (cB) for the phone.
@@ -408,8 +409,9 @@ pub struct Paired {
 /// the tries of the phone being paired. Past [`CODE_MAX_WRONG_ALL`] on the
 /// code or [`CLAIM_WRONG_PER_MINUTE`] in a minute, every source that guessed
 /// wrong is held back and any other gets a single try: guessing from many
-/// sources stays bounded, and no source can void the code or hold back the
-/// phone being paired. Only a new code, its expiry or its use ends it. Never logged.
+/// sources stays bounded, and no wrong guess can void the code or hold back the
+/// phone being paired. Only a new code, its expiry, its use or a try from an
+/// app too old for this pairing ([`Self::note_old_app`]) ends it. Never logged.
 #[derive(Default)]
 pub struct PairCodes {
     inner: Mutex<CodesInner>,
@@ -463,28 +465,31 @@ impl PairCodes {
         let mut inner = self.lock();
         inner.serial += 1;
         let serial = inner.serial;
-        inner.pending = Some(PendingCode { code: code.clone(), made: now, wrong: 0, serial, old_app: false });
+        inner.pending = Some(PendingCode { code: code.clone(), made: now, wrong: 0, serial });
+        inner.old_app = false;
         for s in inner.sources.values_mut() {
             s.code_wrong = 0;
         }
         code
     }
 
-    /// An app too old for this pairing tried: the console says so while the
-    /// code is in use ([`Self::status`]).
+    /// An app too old for this pairing tried: the code in use stops working
+    /// at once (an old app may have sent it where others on the network can
+    /// see it), and the console says to update the app until a new code is
+    /// made ([`Self::status`]).
     pub fn note_old_app(&self, now: Instant) {
         let mut inner = self.lock();
         inner.expire_code(now);
-        if let Some(p) = inner.pending.as_mut() {
-            p.old_app = true;
+        if inner.pending.take().is_some() {
+            inner.old_app = true;
         }
     }
 
-    /// `(in use, an old app tried)` for the console.
+    /// `(in use, an old app voided the last code)` for the console.
     pub fn status(&self, now: Instant) -> (bool, bool) {
         let mut inner = self.lock();
         inner.expire_code(now);
-        inner.pending.as_ref().map_or((false, false), |p| (true, p.old_app))
+        (inner.pending.is_some(), inner.old_app)
     }
 
     /// Start an exchange for the phone at `from` with its pA (checked by
@@ -1136,11 +1141,33 @@ mod tests {
         codes.issue(t0);
         assert_eq!(codes.status(t0), (true, false));
         codes.note_old_app(t0);
-        assert_eq!(codes.status(t0), (true, true));
-        assert_eq!(codes.status(t0 + CODE_TTL), (false, false), "expired");
+        assert_eq!(codes.status(t0), (false, true), "voided, and the console still says why");
+        assert_eq!(codes.status(t0 + CODE_TTL), (false, true), "until a new code is made");
         let code = codes.issue(t0);
         assert_eq!(codes.status(t0), (true, false), "a new code starts clean");
         assert_eq!(codes.claim(&code, t0), Ok(()));
         assert_eq!(codes.status(t0), (false, false), "used");
+        codes.issue(t0);
+        assert_eq!(codes.status(t0 + CODE_TTL), (false, false), "expired");
+        codes.note_old_app(t0 + CODE_TTL);
+        assert_eq!(codes.status(t0 + CODE_TTL), (false, false), "an expired code is not voided again");
+    }
+
+    /// An old app sent the code its own way: that code cannot pair any more,
+    /// not even by SPAKE2, nor finish an exchange started before.
+    #[test]
+    fn a_code_an_old_app_tried_no_longer_pairs() {
+        let codes = PairCodes::new();
+        let t0 = Instant::now();
+        let code = codes.issue(t0);
+        let phone: IpAddr = "192.168.1.30".parse().unwrap();
+        let (early, started) = begin(&codes, &code, PIN, phone, t0);
+        let (id, pb) = started.unwrap();
+        codes.note_old_app(t0);
+        let ca = early.finish(&pb).unwrap().phone_confirm();
+        assert_eq!(codes.finish(&id, &ca, PIN, phone, t0).err(), Some(ClaimError::NoCode), "started before");
+        assert_eq!(codes.claim_from(&code, phone, t0), Err(ClaimError::NoCode), "the same code, the new way");
+        let fresh = codes.issue(t0);
+        assert_eq!(codes.claim_from(&fresh, phone, t0), Ok(()), "a new code pairs");
     }
 }
