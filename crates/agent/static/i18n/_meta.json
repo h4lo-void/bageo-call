@@ -8382,5 +8382,25 @@
     "where": "Under the saved rejection wording, when a Gemini key is needed to make the recording.",
     "who": "the owner",
     "placeholders": []
+  },
+  "d_more": {
+    "where": "Phone app, one call's page: the text button at the top end that opens the sheet with Block number and Delete record. English: Edit",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "d_more_t": {
+    "where": "Phone app: the grey heading of that sheet (the actions are about the call shown). English: This call",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "d_play": {
+    "where": "Phone app, one call's page: what the round play button over the recording says to screen readers. English: Play",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "d_pause": {
+    "where": "Phone app, one call's page: what the round button says to screen readers while the recording plays. English: Pause",
+    "who": "the owner",
+    "placeholders": []
   }
 }

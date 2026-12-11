@@ -1605,6 +1605,10 @@
     "ph_sms_r_inbox": "No se puede leer la bandeja de entrada del teléfono, así que no se reenvía ningún SMS.",
     "ph_sms_r_receive_off": "«Recibir SMS» está desactivado.",
     "ph_sms_r_stale": "El reenvío de SMS del ordenador no está funcionando.",
-    "sl_region_yue": "Hong Kong / Macao (cantonés)"
+    "sl_region_yue": "Hong Kong / Macao (cantonés)",
+    "d_more": "Editar",
+    "d_more_t": "Esta llamada",
+    "d_play": "Reproducir",
+    "d_pause": "Pausar"
   }
 }

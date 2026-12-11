@@ -1605,6 +1605,10 @@
     "ph_sms_r_inbox": "スマホの受信トレイを読めないため、SMS は転送されません。",
     "ph_sms_r_receive_off": "「SMS を受信する」がオフです。",
     "ph_sms_r_stale": "パソコンの SMS 転送プログラムが動いていません。",
-    "sl_region_yue": "香港／マカオ（広東語）"
+    "sl_region_yue": "香港／マカオ（広東語）",
+    "d_more": "編集",
+    "d_more_t": "この通話",
+    "d_play": "再生",
+    "d_pause": "一時停止"
   }
 }

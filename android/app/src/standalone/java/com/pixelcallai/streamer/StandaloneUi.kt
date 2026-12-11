@@ -268,17 +268,19 @@ class StandaloneUi(private val activity: Activity) {
 
     fun onBackPressed(): Boolean = handleBack()
 
+    /**
+     * Back (key or gesture) goes one level up inside the page: a sheet closes, a call or a
+     * settings page goes back to its list, another tab goes to Calls. On Calls itself the app
+     * goes to the background like the system apps (the page is kept). The page's own history
+     * is not walked: it would bring back screens already left.
+     */
     private fun handleBack(): Boolean {
         if (!consoleLoaded || !::webView.isInitialized) return false
         webView.evaluateJavascript(
             "(function(){try{return window.__bageoHandleBack?!!window.__bageoHandleBack():false;}catch(e){return false;}})()",
         ) { raw ->
-            if (raw != "true") {
-                if (webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    activity.finish()
-                }
+            if (raw != "true" && !activity.isDestroyed && !activity.moveTaskToBack(true)) {
+                activity.finish()
             }
         }
         return true

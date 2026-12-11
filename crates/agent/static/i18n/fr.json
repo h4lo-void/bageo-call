@@ -1605,6 +1605,10 @@
     "ph_sms_r_inbox": "La boîte de réception du téléphone est illisible : aucun SMS n’est transféré.",
     "ph_sms_r_receive_off": "« Recevoir les SMS » est désactivé.",
     "ph_sms_r_stale": "Le transfert des SMS ne tourne pas sur l’ordinateur.",
-    "sl_region_yue": "Hong Kong / Macao (cantonais)"
+    "sl_region_yue": "Hong Kong / Macao (cantonais)",
+    "d_more": "Modifier",
+    "d_more_t": "Cet appel",
+    "d_play": "Lire",
+    "d_pause": "Pause"
   }
 }

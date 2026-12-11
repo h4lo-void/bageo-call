@@ -1605,6 +1605,10 @@
     "ph_sms_r_inbox": "读不到手机的收件箱，短信不会转。",
     "ph_sms_r_receive_off": "「接收短信」已关闭。",
     "ph_sms_r_stale": "电脑上的短信转发程序没有在运行。",
-    "sl_region_yue": "香港／澳门（粤语）"
+    "sl_region_yue": "香港／澳门（粤语）",
+    "d_more": "编辑",
+    "d_more_t": "这通电话",
+    "d_play": "播放",
+    "d_pause": "暂停"
   }
 }

@@ -1605,6 +1605,10 @@
     "ph_sms_r_inbox": "讀不到手機的收件匣，簡訊不會轉。",
     "ph_sms_r_receive_off": "「接收簡訊」已關閉。",
     "ph_sms_r_stale": "電腦上的簡訊轉發程式沒有在執行。",
-    "sl_region_yue": "香港／澳門（粵語）"
+    "sl_region_yue": "香港／澳門（粵語）",
+    "d_more": "編輯",
+    "d_more_t": "這通電話",
+    "d_play": "播放",
+    "d_pause": "暫停"
   }
 }

@@ -19,11 +19,14 @@
         <meta-data android:name="xposedminversion" tools:node="remove" />
         <meta-data android:name="xposedscope" tools:node="remove" />
 
+        <!-- Back key and back gesture go to the page first (StandaloneUi.handleBack). -->
         <activity
             android:name=".MainActivity"
+            android:enableOnBackInvokedCallback="true"
             android:excludeFromRecents="false"
             android:windowSoftInputMode="adjustResize"
-            tools:replace="android:excludeFromRecents" />
+            tools:replace="android:excludeFromRecents"
+            tools:targetApi="34" />
 
         <!-- Also before the first unlock: a call that rings for the owner shows here. -->
         <activity
