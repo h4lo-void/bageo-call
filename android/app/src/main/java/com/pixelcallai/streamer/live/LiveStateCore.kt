@@ -40,10 +40,20 @@ internal class LiveHubCore(private val clock: () -> Long) {
         private set
 
     private var cursor = SeqCursor()
-    private var pendingRing: LiveState? = null
+
+    /** Calls that came while another was still on screen, oldest first; each waits for the one before to end. */
+    private val queued = ArrayList<Queued>()
+
+    /** The ring the owner declined a moment ago, kept until the phone says whether it was declined. */
+    private var rejected: LiveState? = null
     private var endedAtMs = 0L
     private var noCallSinceMs = 0L
     private var replayNoteSeq = 0
+
+    private class Queued(val state: LiveState, val replay: Boolean)
+
+    /** Call ids waiting behind the call on screen, oldest first. */
+    fun queuedCalls(): List<String> = queued.map { it.state.call }
 
     /** True when [state] changed. */
     fun ingest(text: String, fromReplay: Boolean = false, ringInstance: Long = 0L): Boolean {
@@ -61,109 +71,113 @@ internal class LiveHubCore(private val clock: () -> Long) {
         }
     }
 
+    /**
+     * Each event goes to its own call: the call on screen, a call waiting behind it, or (ring,
+     * open, snapshot only) a new call. A new call takes the screen only when the call on screen
+     * has ended or its ring ran out; otherwise it waits. A waiting call's `ring_cancel` or `end`
+     * takes it off the queue, so a call that hung up while waiting is never shown.
+     */
     private fun apply(event: LiveEvent, raw: String, fromReplay: Boolean, ringInstance: Long): Boolean {
         val now = clock()
         val cur = state
+        if (cur != null && cur.call == event.call) return applyCurrent(cur, event, raw, fromReplay, ringInstance, now)
+        val qi = queued.indexOfFirst { it.state.call == event.call }
+        if (qi >= 0) {
+            val q = queued[qi]
+            if (event is LiveEvent.RingCancel || event is LiveEvent.End) {
+                queued.removeAt(qi)
+            } else {
+                val next = step(q.state, event, raw, now, ringInstance)
+                if (next != null) queued[qi] = Queued(next, q.replay)
+            }
+            return false
+        }
         if (!LiveFrames.keepForCurrent(event.t, event.call, cur?.call)) return false
-        return when (event) {
-            is LiveEvent.Ring -> {
-                val fresh = ringState(event, now, ringInstance)
-                if (cur == null || cur.phase == LivePhase.ENDED || ringExpired(cur, now) || cur.call == event.call) {
-                    replace(fresh, fromReplay)
-                } else {
-                    pendingRing = fresh
-                    false
-                }
-            }
-            is LiveEvent.Open -> {
-                val base = when {
-                    cur?.call == event.call -> cur
-                    pendingRing?.call == event.call -> pendingRing.also { pendingRing = null }
-                    else -> null
-                }
-                val opened = openState(base, event.call, event.body, now)
-                if (base != null && base === cur) {
-                    state = opened
-                    noCallSinceMs = 0L
-                    true
-                } else {
-                    replace(opened, fromReplay)
-                }
-            }
-            is LiveEvent.Snapshot -> {
-                val body = event.open
-                val base = if (cur?.call == event.call) cur else null
-                val opened = if (body != null) openState(base, event.call, body, now) else base ?: return false
-                val nids = rawLineNids(raw)
-                val lines = event.lines.mapIndexed { i, w ->
-                    val old = base?.lines?.firstOrNull { it.id == w.id }
-                    lineOf(w, nids.getOrNull(i), old)
-                }.takeLast(MAX_LINES)
-                val next = opened.copy(
-                    lines = lines,
-                    verdict = event.verdict?.let { verdictOf(it) } ?: opened.verdict,
-                    aiSpeaking = event.speaking,
-                    phase = if (opened.phase == LivePhase.RINGING) LivePhase.AI_ANSWERING else opened.phase,
-                )
-                if (base != null) {
-                    state = next
-                    true
-                } else {
-                    replace(next, fromReplay)
-                }
-            }
-            is LiveEvent.RingUpdate -> {
-                val s = cur ?: return false
-                state = s.copy(last = event.last)
-                true
-            }
-            is LiveEvent.Line -> {
-                val s = cur ?: return false
-                val nid = if (event.line.who == Who.OWNER) rawNid(raw) else null
-                state = s.copy(lines = upsertLine(s.lines, event.line, nid))
-                true
-            }
-            is LiveEvent.Verdict -> {
-                val s = cur ?: return false
-                state = s.copy(verdict = verdictOf(event.verdict))
-                true
-            }
-            is LiveEvent.Speak -> {
-                val s = cur ?: return false
-                if (event.who != Who.AI) return false
-                state = s.copy(aiSpeaking = event.on)
-                true
-            }
-            is LiveEvent.State -> {
-                val s = cur ?: return false
-                when (event.state) {
-                    "owner_took_over" -> {
-                        state = s.copy(phase = LivePhase.OWNER_TOOK_OVER, aiSpeaking = false)
-                        true
-                    }
-                    else -> false
-                }
-            }
+        val fresh = step(null, event, raw, now, ringInstance) ?: return false
+        if (cur == null || !stillOn(cur, now)) return replace(fresh, fromReplay)
+        queued.add(Queued(fresh, fromReplay))
+        while (queued.size > MAX_QUEUED) queued.removeAt(0)
+        return false
+    }
+
+    private fun applyCurrent(cur: LiveState, event: LiveEvent, raw: String, fromReplay: Boolean, ringInstance: Long, now: Long): Boolean =
+        when (event) {
+            // The same call ringing again starts over.
+            is LiveEvent.Ring -> replace(ringState(event, now, ringInstance), fromReplay)
             is LiveEvent.RingCancel -> end(now)
             is LiveEvent.End -> {
-                val s = cur ?: return false
-                if (event.recordId.isNotEmpty() && s.recordId == null) state = s.copy(recordId = event.recordId)
+                if (event.recordId.isNotEmpty() && cur.recordId == null) state = cur.copy(recordId = event.recordId)
                 end(now)
             }
+            else -> {
+                val next = step(cur, event, raw, now, ringInstance)
+                if (next == null) {
+                    false
+                } else {
+                    if (event is LiveEvent.Open) noCallSinceMs = 0L
+                    state = next
+                    true
+                }
+            }
+        }
+
+    /**
+     * Call [s] (null: not seen yet) after [event]; null when the event changes nothing.
+     * `ring_cancel` and `end` are handled by the caller.
+     */
+    private fun step(s: LiveState?, event: LiveEvent, raw: String, now: Long, ringInstance: Long): LiveState? =
+        when (event) {
+            is LiveEvent.Ring -> ringState(event, now, ringInstance)
+            is LiveEvent.Open -> openState(s, event.call, event.body, now)
+            is LiveEvent.Snapshot -> {
+                val body = event.open
+                val opened = if (body != null) openState(s, event.call, body, now) else s
+                if (opened == null) {
+                    null
+                } else {
+                    val nids = rawLineNids(raw)
+                    val lines = event.lines.mapIndexed { i, w ->
+                        val old = s?.lines?.firstOrNull { it.id == w.id }
+                        lineOf(w, nids.getOrNull(i), old)
+                    }.takeLast(MAX_LINES)
+                    opened.copy(
+                        lines = lines,
+                        verdict = event.verdict?.let { verdictOf(it) } ?: opened.verdict,
+                        aiSpeaking = event.speaking,
+                        phase = if (opened.phase == LivePhase.RINGING) LivePhase.AI_ANSWERING else opened.phase,
+                    )
+                }
+            }
+            is LiveEvent.RingUpdate -> s?.copy(last = event.last)
+            is LiveEvent.Line -> s?.let {
+                val nid = if (event.line.who == Who.OWNER) rawNid(raw) else null
+                it.copy(lines = upsertLine(it.lines, event.line, nid))
+            }
+            is LiveEvent.Verdict -> s?.copy(verdict = verdictOf(event.verdict))
+            is LiveEvent.Speak -> if (event.who == Who.AI) s?.copy(aiSpeaking = event.on) else null
+            is LiveEvent.State -> when (event.state) {
+                "owner_took_over" -> s?.copy(phase = LivePhase.OWNER_TOOK_OVER, aiSpeaking = false)
+                else -> null
+            }
             is LiveEvent.OwnerNoteAck -> {
-                val s = cur ?: return false
                 val status = when (event.status) {
                     "queued" -> NoteStatus.QUEUED
                     "sent" -> NoteStatus.SENT
                     "dropped" -> NoteStatus.DROPPED
-                    else -> return false
+                    else -> null
                 }
-                val notice = if (status == NoteStatus.DROPPED) NOTICE_DROPPED else s.noteNotice
-                state = s.copy(notes = upsertNote(s.notes, NoteState(event.nid, status, event.why)), noteNotice = notice)
-                true
+                if (s == null || status == null) {
+                    null
+                } else {
+                    val notice = if (status == NoteStatus.DROPPED) NOTICE_DROPPED else s.noteNotice
+                    s.copy(notes = upsertNote(s.notes, NoteState(event.nid, status, event.why)), noteNotice = notice)
+                }
             }
+            is LiveEvent.RingCancel, is LiveEvent.End -> null
         }
-    }
+
+    /** [s] is still a call the owner should see: not ended, and not a ring that ran out. */
+    private fun stillOn(s: LiveState, now: Long): Boolean = s.phase != LivePhase.ENDED && !ringExpired(s, now)
 
     /** Ring and active-call guards. Call about once a second. */
     fun tick(telecomHasCall: Boolean): Boolean {
@@ -183,6 +197,7 @@ internal class LiveHubCore(private val clock: () -> Long) {
             LivePhase.ENDED -> if (now - endedAtMs > ENDED_KEEP_MS) {
                 state = null
                 replay = false
+                rejected = null
                 return true
             }
         }
@@ -191,6 +206,45 @@ internal class LiveHubCore(private val clock: () -> Long) {
 
     /** The owner acted on the ring (declined it or took it): the preview closes now, not when the agent says so. */
     fun localEnd(): Boolean = end(clock())
+
+    /** The owner's decline went out to the phone: the preview closes now; [undoReject] brings it back if it did not work. */
+    fun localReject(): Boolean {
+        val s = state ?: return false
+        if (!end(clock())) return false
+        rejected = s
+        return true
+    }
+
+    /** A one-line notice for the owner on the call on screen ([LiveState.noteNotice]). */
+    fun notice(key: String): Boolean {
+        val s = state ?: return false
+        if (s.noteNotice == key) return false
+        state = s.copy(noteNotice = key)
+        return true
+    }
+
+    /**
+     * The phone could not decline the ring of call [instanceId] (0 = not known): it is back on
+     * screen with [NOTICE_REJECT_FAILED] and goes on as before. A call that took the screen
+     * meanwhile waits behind it again.
+     */
+    fun undoReject(instanceId: Long): Boolean {
+        val r = rejected ?: return false
+        rejected = null
+        if (instanceId != 0L && r.instanceId != 0L && r.instanceId != instanceId) return false
+        val cur = state
+        if (cur != null && cur.call == r.call && cur.phase != LivePhase.ENDED) return false
+        if (cur != null && cur.call != r.call && cur.phase != LivePhase.ENDED) {
+            queued.add(0, Queued(cur, replay))
+            while (queued.size > MAX_QUEUED) queued.removeAt(queued.size - 1)
+        }
+        // Only a real call is declined on the phone (a replayed one ends at once), so this is not a replay.
+        state = r.copy(noteNotice = NOTICE_REJECT_FAILED)
+        replay = false
+        endedAtMs = 0L
+        noCallSinceMs = 0L
+        return true
+    }
 
     fun localTakeOver(): Boolean {
         val s = state ?: return false
@@ -265,9 +319,13 @@ internal class LiveHubCore(private val clock: () -> Long) {
             if (it.status == NoteStatus.SENDING || it.status == NoteStatus.QUEUED) NoteState(it.nid, NoteStatus.DROPPED, WHY_ENDED) else it
         }
         state = s.copy(phase = LivePhase.ENDED, aiSpeaking = false, notes = notes)
-        val next = pendingRing
-        pendingRing = null
-        if (next != null && !ringExpired(next, now)) state = next
+        // The oldest waiting call still on takes the screen; a ring that ran out meanwhile is dropped.
+        while (queued.isNotEmpty()) {
+            val q = queued.removeAt(0)
+            if (!stillOn(q.state, now)) continue
+            replace(q.state, q.replay)
+            break
+        }
         return true
     }
 
@@ -276,7 +334,7 @@ internal class LiveHubCore(private val clock: () -> Long) {
         replay = fromReplay
         noCallSinceMs = 0L
         endedAtMs = 0L
-        if (pendingRing?.call == next.call) pendingRing = null
+        queued.removeAll { it.state.call == next.call }
         return true
     }
 
@@ -328,6 +386,8 @@ internal class LiveHubCore(private val clock: () -> Long) {
                 ownerLang = langOr(lang),
                 rtl = if (o.dir.isNotBlank()) o.dir == "rtl" else base.rtl,
                 labels = labels,
+                // The ring's "could not decline" is over once the AI has the call.
+                noteNotice = base.noteNotice.takeUnless { it == NOTICE_REJECT_FAILED },
             )
         }
         return LiveState(
@@ -358,7 +418,7 @@ internal class LiveHubCore(private val clock: () -> Long) {
 
     private fun langOr(lang: String): String = lang.ifBlank { uiLabels?.lang.orEmpty() }.ifBlank { "en" }
 
-    /** Remembers the last few calls only; an older call's frames are dropped by [LiveFrames.keepForCurrent] anyway. */
+    /** Remembers the last few calls only (more than the screen and the queue hold); an older call's frames are dropped anyway. */
     private fun prune(c: SeqCursor): SeqCursor {
         if (c.lastByCall.size <= MAX_CALLS_KEPT) return c
         val keep = c.lastByCall.entries.toList().takeLast(MAX_CALLS_KEPT)
@@ -371,8 +431,10 @@ internal class LiveHubCore(private val clock: () -> Long) {
         const val NO_CALL_GRACE_MS = 3_000L
         const val ENDED_KEEP_MS = 10_000L
         const val MAX_CALLS_KEPT = 16
+        const val MAX_QUEUED = 4
         const val NOTICE_SEND_FAILED = "note_send_failed"
         const val NOTICE_DROPPED = "note_dropped_other"
+        const val NOTICE_REJECT_FAILED = "reject_failed"
         const val WHY_SEND_FAILED = "send_failed"
         const val WHY_ENDED = "ended"
 
@@ -454,7 +516,14 @@ internal class LiveHubEngine(val core: LiveHubCore, var host: LiveHubHost, priva
         return when (a) {
             LiveAction.Reject -> {
                 if (s.phase != LivePhase.RINGING) return false
-                if (core.replay || host.reject(s.instanceId)) core.localEnd() else false
+                if (core.replay) return core.localEnd()
+                // Not declined (no service, the phone refused): the ring stays on screen and says so.
+                if (host.reject(s.instanceId)) {
+                    core.localReject()
+                } else {
+                    core.notice(LiveHubCore.NOTICE_REJECT_FAILED)
+                    false
+                }
             }
             LiveAction.AiNow -> {
                 if (s.phase != LivePhase.RINGING) return false

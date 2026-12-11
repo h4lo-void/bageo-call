@@ -156,6 +156,18 @@ object LiveCallHub {
         return if (s.phase == LivePhase.RINGING) preview else agentDelayMs
     }
 
+    /**
+     * The phone could not decline the ring of call [instanceId] after the preview had closed for
+     * it: the ring comes back with "could not decline" and the call goes on as planned.
+     */
+    fun rejectFailed(ctx: Context, instanceId: Long) {
+        if (!BuildConfig.STANDALONE) return
+        remember(ctx)
+        val changed = synchronized(lock) { core.undoReject(instanceId) }
+        Log.i(TAG, "live decline not done, ring shown again=$changed")
+        if (changed) publish()
+    }
+
     internal fun applyTranslations(ctx: Context, call: String, got: List<Triple<String, String, String>>) {
         remember(ctx)
         val changed = synchronized(lock) { core.applyTranslations(call, got) }
@@ -176,10 +188,11 @@ object LiveCallHub {
     /**
      * Third-party words (lines, the last call) stay off a locked screen unless the owner allows
      * them: `lock=full` shows them, `hidden` never, `system` follows the phone's private-content setting.
+     * [screenOff]: the screen just went off, so count the phone as locked before the keyguard says so.
      */
-    fun contentHiddenOnLock(ctx: Context): Boolean {
+    fun contentHiddenOnLock(ctx: Context, screenOff: Boolean = false): Boolean {
         val km = ctx.getSystemService(KeyguardManager::class.java) ?: return false
-        if (!km.isKeyguardLocked) return false
+        if (!screenOff && !km.isKeyguardLocked) return false
         val lock = try {
             NotifyPolicy.settings(ctx).events[NotifyEvent.AI_LIVE]?.lock ?: "system"
         } catch (_: Exception) {
@@ -293,8 +306,10 @@ object LiveCallHub {
             }
             return
         }
-        if (ringNoticeFor == s!!.call) return
-        ringNoticeFor = s.call
+        // Posted again when its notice changes (a decline the phone could not do).
+        val key = "${s!!.call}|${s.noteNotice.orEmpty()}"
+        if (ringNoticeFor == key) return
+        ringNoticeFor = key
         // Not opened directly: on a phone in use Android shows the banner, and the owner taps it.
         try {
             nm.notify(RING_NOTICE_ID, ringNotice(ctx, s))
@@ -318,7 +333,7 @@ object LiveCallHub {
         val b = NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
             .setContentTitle(who)
-            .setContentText(sub.ifBlank { label(ctx, "ai_listening") })
+            .setContentText(s.noteNotice?.let { label(ctx, it) } ?: sub.ifBlank { label(ctx, "ai_listening") })
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOngoing(true)

@@ -31,4 +31,5 @@
     <string name="lp_note_dropped_other">这句没有转给 AI。</string>
     <string name="lp_note_send_failed">没发出，请再试一次。</string>
     <string name="lp_evt_ai_live">AI 接听中</string>
+    <string name="lp_reject_failed">没能拒接，AI 会接听。</string>
 </resources>

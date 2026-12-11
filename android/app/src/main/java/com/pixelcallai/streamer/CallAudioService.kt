@@ -134,6 +134,9 @@ class CallAudioService : Service() {
     @Volatile private var ringGivenUp = false
     /** The agent's `answer_plan` said `reject` for the call that is ringing. */
     @Volatile private var answerRejected = false
+
+    /** The agent's `answer_plan` declined this ring (for the `incoming_cancel` reason only). */
+    @Volatile private var ringDeclinedByPlan = false
     /** OFFHOOK left without AI: a call dialed by hand, or its direction stayed unknown. */
     @Volatile private var offhookWithoutAi = false
     private var offhookRecheckJob: Job? = null
@@ -434,10 +437,6 @@ class CallAudioService : Service() {
                 if (BuildConfig.STANDALONE) {
                     performOwnerHangup(buttonInstance(intent))
                 }
-            }
-            ACTION_LIVE_REJECT -> {
-                if (BuildConfig.STANDALONE) performLiveReject(buttonInstance(intent))
-                armWatcher()
             }
             ACTION_LIVE_ANSWER -> {
                 if (BuildConfig.STANDALONE) performLiveAnswer(buttonInstance(intent))
@@ -976,6 +975,7 @@ class CallAudioService : Service() {
                 answerScheduled = true
                 answerIssuedFor = null
                 answerRejected = false
+                ringDeclinedByPlan = false
                 offhookWithoutAi = false
                 answerNowSignal = CompletableDeferred()
                 Log.i(TAG, "RINGING — wait agent CONTROL_IDLE (max ${AGENT_READY_TIMEOUT_MS}ms) then answer")
@@ -1047,7 +1047,7 @@ class CallAudioService : Service() {
                         // An emergency service calls back: never answered or declined by the AI.
                         Log.i(TAG, "not answering: emergency callback (the owner's call)")
                         answerScheduled = false
-                        sendIncomingCancel()
+                        sendIncomingCancel(CANCEL_OWNER_ANSWERED)
                         return@launch
                     }
                     if (answerRejected) {
@@ -1057,7 +1057,7 @@ class CallAudioService : Service() {
                     if (BuildConfig.STANDALONE && OwnerRing.isHandedToOwner()) {
                         // The call already rings for the owner (OwnerRing): nothing more to do.
                         answerScheduled = false
-                        sendIncomingCancel()
+                        sendIncomingCancel(CANCEL_OWNER_ANSWERED)
                         return@launch
                     }
                     if (BuildConfig.STANDALONE && ownerHandlingCallFlag) {
@@ -1193,7 +1193,11 @@ class CallAudioService : Service() {
                 }
                 wakeController?.onCallIdle()
                 Log.i(TAG, "IDLE — end call session")
-                if (answerScheduled && !callActive) sendIncomingCancel()
+                // A ring the agent's plan declined ended because of that decline.
+                if (answerScheduled && !callActive) {
+                    sendIncomingCancel(if (answerRejected || ringDeclinedByPlan) CANCEL_REJECTED else CANCEL_CALLER_HANGUP)
+                }
+                ringDeclinedByPlan = false
                 answerScheduled = false
                 answerIssuedFor = null
                 whitelistInstance = NO_CALL_INSTANCE
@@ -1221,6 +1225,15 @@ class CallAudioService : Service() {
                 }
                 audioGuard?.refreshConsolePreview()
                 updateNotification()
+                // The call's notice is now the idle one (or gone): a held `ai_live` change and the
+                // old channels still in use can be settled. Each catch-up of IDLE comes through here.
+                if (BuildConfig.STANDALONE) {
+                    try {
+                        NotifyPolicy.onCallEnded(this)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "notify settings not settled after the call: ${e.javaClass.simpleName}")
+                    }
+                }
                 if (BuildConfig.STANDALONE && !Prefs.isAiCallEnabled(this)) scheduleConsoleLinkCheck()
             }
         }
@@ -1424,6 +1437,8 @@ class CallAudioService : Service() {
      */
     private fun applyRingDecision(plan: AnswerPlan, details: AgentCallDetails): Boolean {
         if (plan.reject || answerRejected) {
+            // IDLE then tells the agent the ring ended because it was declined.
+            ringDeclinedByPlan = true
             rejectRingingCall()
             return true
         }
@@ -1517,7 +1532,7 @@ class CallAudioService : Service() {
         audioGuard?.stopHoldLoop()
         // Only an agent that took the ring hears that it ended (a queued message would
         // reach a later call otherwise).
-        if (tellAgent) sendIncomingCancel()
+        if (tellAgent) sendIncomingCancel(CANCEL_ERROR)
         OwnerRing.handToOwner(
             this,
             ringing?.instanceId ?: currentCallInstanceForTelephony(),
@@ -1551,7 +1566,7 @@ class CallAudioService : Service() {
         offhookWithoutAi = true
         ownerHandlingCallFlag = true
         if (activeTakeoverCaller.isBlank()) activeTakeoverCaller = currentCallerId()
-        if (wasScheduled) sendIncomingCancel()
+        if (wasScheduled) sendIncomingCancel(CANCEL_OWNER_ANSWERED)
         stopLocalRingtone()
         cancelOwnerCallNotification()
         audioGuard?.stopHoldLoop()
@@ -1654,14 +1669,27 @@ class CallAudioService : Service() {
 
     /**
      * Ring preview "Decline": the owner declines the call that rings for the AI (that very call
-     * only). The agent drops the session it warmed up.
+     * only), the same way as the agent's reject (endCall fallback, one retry). Declined: the AI's
+     * answer is called off and the agent drops the session it warmed up. Not declined: nothing
+     * changes, the AI answers as planned. True when the call was declined now.
      */
-    private fun performLiveReject(buttonInstance: Long) {
+    private fun performLiveReject(buttonInstance: Long): Boolean {
         val target = ringingTargetFor(buttonInstance.takeIf { it != NO_CALL_INSTANCE } ?: SilentInCallService.ringingCallInstanceId())
         if (target == NO_CALL_INSTANCE || !answerScheduled) {
             Log.i(TAG, "ring preview decline: call instance=$buttonInstance is not ringing for the AI — nothing declined")
-            return
+            return false
         }
+        val ok = rejectRingingCall(target = target, byOwner = true) {
+            Log.i(TAG, "ring preview: call declined by the owner on the retry instance=$target")
+            ownerDeclinedRing()
+        }
+        if (ok) ownerDeclinedRing()
+        Log.i(TAG, "ring preview: owner decline instance=$target ok=$ok${if (ok) "" else " — the AI answers as planned"}")
+        return ok
+    }
+
+    /** The owner's decline went out: the AI does not answer, the agent drops its warmed-up session. */
+    private fun ownerDeclinedRing() {
         answerJob?.cancel()
         answerJob = null
         answerRetryJob?.cancel()
@@ -1673,9 +1701,7 @@ class CallAudioService : Service() {
         answerRejected = true
         ownerHandlingCallFlag = true
         offhookWithoutAi = true
-        sendIncomingCancel()
-        val ok = SilentInCallService.rejectRinging(byOwner = true, instanceId = target)
-        Log.i(TAG, "ring preview: call declined by the owner instance=$target ok=$ok")
+        sendIncomingCancel(CANCEL_REJECTED)
     }
 
     /** Ring preview "Answer": the owner picks up the call that rang for the AI, at once. */
@@ -1685,7 +1711,7 @@ class CallAudioService : Service() {
             Log.i(TAG, "ring preview answer: call instance=$buttonInstance is not ringing for the AI — nothing answered")
             return
         }
-        sendIncomingCancel()
+        sendIncomingCancel(CANCEL_OWNER_ANSWERED)
         activeTakeoverCaller = SilentInCallService.ringingCallInfo()?.callerId.orEmpty().ifBlank { currentCallerId() }
         activeTakeoverCallerName = LiveCallHub.state()?.callerName.orEmpty()
         activeUrgentReason = ""
@@ -1693,14 +1719,26 @@ class CallAudioService : Service() {
         Log.i(TAG, "ring preview: the owner answered instance=$target")
     }
 
-    /** Agent `answer_plan` `reject`: decline the ringing call; IDLE then sends `incoming_cancel`. */
-    private fun rejectRingingCall(retryOnFail: Boolean = true) {
-        if (BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
+    /**
+     * Decline the ringing call: the in-call service first, then Telecom's endCall, and once more
+     * after [REJECT_RETRY_MS] while it still rings. Agent `answer_plan` `reject`: IDLE then sends
+     * `incoming_cancel`. [target]: that call only (0 = the call that rings). [byOwner]: the owner's
+     * own decline (ring preview), which may decline an emergency service calling back.
+     * [onLateDecline] runs when only the retry went out. True when the first try went out.
+     */
+    private fun rejectRingingCall(
+        retryOnFail: Boolean = true,
+        target: Long = NO_CALL_INSTANCE,
+        byOwner: Boolean = false,
+        onLateDecline: (() -> Unit)? = null,
+    ): Boolean {
+        if (!byOwner && BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
             Log.w(TAG, "answer_plan reject ignored: an emergency service calls back (the owner's call)")
-            return
+            return false
         }
-        var ok = SilentInCallService.rejectRinging()
-        if (!ok) {
+        var ok = SilentInCallService.rejectRinging(byOwner = byOwner, instanceId = target)
+        // endCall declines whatever rings: for one call only while it is surely that call.
+        if (!ok && (target == NO_CALL_INSTANCE || SilentInCallService.isOnlyRingingCall(target) != false)) {
             try {
                 val telecom = getSystemService(TELECOM_SERVICE) as TelecomManager
                 @Suppress("DEPRECATION")
@@ -1709,24 +1747,30 @@ class CallAudioService : Service() {
                 Log.w(TAG, "endCall for reject failed: ${e.message}")
             }
         }
-        Log.i(TAG, "answer_plan reject: ringing call declined ok=$ok (not answered)")
+        Log.i(TAG, "${if (byOwner) "owner decline" else "answer_plan reject"}: ringing call declined ok=$ok (not answered)")
         if (!ok) {
-            sendControlOrQueue(
-                org.json.JSONObject()
-                    .put("type", "reject_failed")
-                    .put("serial", deviceSerial()),
-            )
+            if (!byOwner) {
+                sendControlOrQueue(
+                    org.json.JSONObject()
+                        .put("type", "reject_failed")
+                        .put("serial", deviceSerial()),
+                )
+            }
             if (retryOnFail) {
                 mainHandler.postDelayed(
                     {
-                        if (!callActive && effectiveCallState() == TelephonyManager.CALL_STATE_RINGING) {
-                            rejectRingingCall(retryOnFail = false)
+                        if (!callActive && effectiveCallState() == TelephonyManager.CALL_STATE_RINGING &&
+                            (target == NO_CALL_INSTANCE || stillRingsForAnswer(target)) &&
+                            rejectRingingCall(retryOnFail = false, target = target, byOwner = byOwner)
+                        ) {
+                            onLateDecline?.invoke()
                         }
                     },
                     REJECT_RETRY_MS,
                 )
             }
         }
+        return ok
     }
 
     /**
@@ -1804,14 +1848,19 @@ class CallAudioService : Service() {
         }
     }
 
-    /** The call ended while it rang (never answered): the agent drops the AI session it warmed up. */
-    private fun sendIncomingCancel() {
+    /**
+     * The call ended while it rang (never answered by the AI): the agent drops the AI session it
+     * warmed up and closes the ring preview. [reason]: one of `caller_hangup`, `rejected`,
+     * `owner_answered`, `error` (the agent reads anything else as `caller_hangup`).
+     */
+    private fun sendIncomingCancel(reason: String) {
         sendControlOrQueue(
             org.json.JSONObject()
                 .put("type", "incoming_cancel")
-                .put("serial", deviceSerial()),
+                .put("serial", deviceSerial())
+                .put("reason", reason),
         )
-        Log.i(TAG, "incoming_cancel sent (ended before answer)")
+        Log.i(TAG, "incoming_cancel sent (ended before answer) reason=$reason")
     }
 
     /**
@@ -3140,7 +3189,8 @@ class CallAudioService : Service() {
         oldMediaLostJob?.cancel()
         oldOutboundExpiry?.let { mainHandler.removeCallbacks(it) }
         if (outboundCallId != null) saveAgentDial()
-        if (rangUnanswered) sendIncomingCancel()
+        // IDLE clears the ring before it gets here: this is a session torn down while it still rang.
+        if (rangUnanswered) sendIncomingCancel(CANCEL_ERROR)
         if (wasIdle) {
             Log.i(TAG, "endCallSession invalidated idle generation=$invalidatedGeneration")
             return
@@ -3977,8 +4027,7 @@ class CallAudioService : Service() {
         const val ACTION_OWNER_HANGUP = "com.pixelcallai.streamer.OWNER_HANGUP"
         const val ACTION_REFRESH_NOTIF = "com.pixelcallai.streamer.REFRESH_NOTIF"
         const val ACTION_SWITCH_TO_NORMAL = "com.pixelcallai.streamer.SWITCH_TO_NORMAL"
-        /** Ring preview buttons ([LiveCallHub]): decline, or answer as the owner, the call that rings for the AI. */
-        const val ACTION_LIVE_REJECT = "com.pixelcallai.streamer.LIVE_REJECT"
+        /** Ring preview "Answer" ([LiveCallHub]): the owner answers the call that rings for the AI. */
         const val ACTION_LIVE_ANSWER = "com.pixelcallai.streamer.LIVE_ANSWER"
         /** Standalone normal phone: the console came on screen ([onConsoleVisible]). */
         const val ACTION_CONSOLE_VISIBLE = "com.pixelcallai.streamer.CONSOLE_VISIBLE"
@@ -4351,11 +4400,20 @@ class CallAudioService : Service() {
             }
         }
 
-        /** Ring preview "Decline" ([LiveCallHub]): only while call [instanceId] still rings for the AI. */
+        /**
+         * Ring preview "Decline" ([LiveCallHub]): only while call [instanceId] still rings for the AI.
+         * False when nothing was declined (the service is not running, the phone refused): the
+         * preview stays. Off the main thread (the web page's bridge) the service's thread declines
+         * it, and a decline that did not work brings the preview back ([LiveCallHub.rejectFailed]).
+         */
         fun liveReject(ctx: Context, instanceId: Long): Boolean {
-            if (!BuildConfig.STANDALONE || instance?.answerScheduled != true) return false
-            startCallServiceCompat(ctx, screenAction(ctx, ACTION_LIVE_REJECT, instanceId, fromScreen = true))
-            return true
+            if (!BuildConfig.STANDALONE) return false
+            val svc = instance ?: return false
+            if (!svc.answerScheduled) return false
+            if (Looper.myLooper() == Looper.getMainLooper()) return svc.performLiveReject(instanceId)
+            return svc.mainHandler.post {
+                if (!svc.performLiveReject(instanceId)) LiveCallHub.rejectFailed(svc, instanceId)
+            }
         }
 
         /** Ring preview "Answer": the owner picks the ringing call up now. */
@@ -4408,6 +4466,12 @@ class CallAudioService : Service() {
         /** Media connection down this long during a call → the call is ended. */
         private const val MEDIA_LOST_HANGUP_MS = 3_000L
         private const val REJECT_RETRY_MS = 3_000L
+
+        /** `incoming_cancel` reasons the agent knows (its `ring_cancel` reasons). */
+        private const val CANCEL_CALLER_HANGUP = "caller_hangup"
+        private const val CANCEL_REJECTED = "rejected"
+        private const val CANCEL_OWNER_ANSWERED = "owner_answered"
+        private const val CANCEL_ERROR = "error"
         /** Longest wait for Telecom's disconnect cause before `call_end` goes without it. */
         private const val DISCONNECT_CAUSE_WAIT_MS = 600L
         private const val DISCONNECT_CAUSE_POLL_MS = 50L

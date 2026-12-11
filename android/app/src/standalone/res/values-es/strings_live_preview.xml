@@ -31,4 +31,5 @@
     <string name="lp_note_dropped_other">No se pasó a la IA.</string>
     <string name="lp_note_send_failed">No se envió. Inténtalo de nuevo.</string>
     <string name="lp_evt_ai_live">IA contestando</string>
+    <string name="lp_reject_failed">No se pudo rechazar. La IA contestará.</string>
 </resources>

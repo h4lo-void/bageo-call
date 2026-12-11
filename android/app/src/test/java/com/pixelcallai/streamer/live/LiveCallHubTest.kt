@@ -288,11 +288,135 @@ class LiveCallHubTest {
         assertTrue(s.rtl)
     }
 
-    private class FakeHost(var sendOk: Boolean = true) : LiveHubHost {
+    private fun end(call: String, seq: Int) =
+        ev(call, seq, "end", "\"record_id\":\"rec_$call\",\"reason\":\"caller_hangup\",\"duration_ms\":1000")
+
+    @Test
+    fun a_waiting_call_that_hung_up_is_never_shown() {
+        core.ingest(ring("lc_a"))
+        core.ingest(open("lc_a", 2))
+        assertFalse(core.ingest(ring("lc_b")))
+        assertFalse(core.ingest(ring("lc_c")))
+        assertEquals(listOf("lc_b", "lc_c"), core.queuedCalls())
+        // Each waiting call hears its own cancel or end; the call on screen is untouched.
+        assertFalse(core.ingest(ev("lc_b", 2, "ring_cancel", "\"reason\":\"caller_hangup\"")))
+        assertFalse(core.ingest(end("lc_c", 2)))
+        assertEquals(LivePhase.AI_ANSWERING, core.state?.phase)
+        assertTrue(core.queuedCalls().isEmpty())
+        assertTrue(core.ingest(end("lc_a", 3)))
+        assertEquals("lc_a", core.state?.call)
+        assertEquals(LivePhase.ENDED, core.state?.phase)
+    }
+
+    @Test
+    fun waiting_rings_are_shown_oldest_first_and_a_run_out_ring_is_skipped() {
+        core.ingest(ring("lc_a"))
+        core.ingest(open("lc_a", 2))
+        core.ingest(ring("lc_b"))
+        core.ingest(ring("lc_c", aiAfter = 60_000))
+        core.ingest(end("lc_a", 3))
+        assertEquals("lc_b", core.state?.call)
+        assertEquals(listOf("lc_c"), core.queuedCalls())
+        core.ingest(ev("lc_b", 2, "ring_cancel", "\"reason\":\"caller_hangup\""))
+        assertEquals("lc_c", core.state?.call)
+        assertEquals(LivePhase.RINGING, core.state?.phase)
+
+        val c2 = LiveHubCore { now }
+        c2.ingest(ring("lc_x"))
+        c2.ingest(open("lc_x", 2))
+        c2.ingest(ring("lc_y", aiAfter = 1_000))
+        now += 1_000 + LiveHubCore.RING_GRACE_MS + 1
+        c2.ingest(end("lc_x", 3))
+        assertEquals("lc_x", c2.state?.call)
+        assertEquals(LivePhase.ENDED, c2.state?.phase)
+        assertTrue(c2.queuedCalls().isEmpty())
+    }
+
+    @Test
+    fun only_the_newest_waiting_calls_are_kept() {
+        core.ingest(ring("lc_a"))
+        core.ingest(open("lc_a", 2))
+        for (i in 1..LiveHubCore.MAX_QUEUED + 2) core.ingest(ring("lc_q$i"))
+        assertEquals((3..LiveHubCore.MAX_QUEUED + 2).map { "lc_q$it" }, core.queuedCalls())
+    }
+
+    @Test
+    fun another_call_open_or_snapshot_waits_while_this_call_is_on() {
+        core.ingest(ring("lc_a"))
+        core.ingest(open("lc_a", 2))
+        core.ingest(line("lc_a", 3, "l1", "caller", "first call"))
+        assertFalse(core.ingest(open("lc_b", 1)))
+        assertFalse(core.ingest(line("lc_b", 2, "l1", "caller", "second call")))
+        val snap = ev(
+            "lc_c", 1, "snapshot",
+            "\"open\":{\"record_id\":\"rec_c\",\"started_at\":\"2026-12-12T10:00:03+08:00\",\"mode\":\"incoming\",\"caller\":{\"number\":\"\",\"name\":\"\",\"region\":\"\",\"kind\":\"hidden\"},\"lang\":\"en\",\"dir\":\"ltr\",\"ui\":{}}," +
+                "\"lines\":[],\"verdict\":null,\"speaking\":false",
+        )
+        assertFalse(core.ingest(snap))
+        assertEquals("lc_a", core.state?.call)
+        assertEquals(listOf("first call"), core.state!!.lines.map { it.text })
+        assertEquals(listOf("lc_b", "lc_c"), core.queuedCalls())
+        // This call ends: the waiting call comes up with what it said meanwhile.
+        core.ingest(end("lc_a", 4))
+        assertEquals("lc_b", core.state?.call)
+        assertEquals(LivePhase.AI_ANSWERING, core.state?.phase)
+        assertEquals(listOf("second call"), core.state!!.lines.map { it.text })
+        // Once the call on screen has ended, another call's open takes the screen at once.
+        core.ingest(end("lc_b", 3))
+        assertEquals("lc_c", core.state?.call)
+        core.ingest(end("lc_c", 2))
+        assertTrue(core.ingest(open("lc_d", 1)))
+        assertEquals("lc_d", core.state?.call)
+    }
+
+    @Test
+    fun a_decline_the_phone_refuses_keeps_the_ring_and_says_so() {
+        val host = FakeHost(rejectOk = false)
+        val engine = LiveHubEngine(core, host, { now }) { "n" }
+        core.ingest(ring("lc_r"))
+        assertFalse(engine.act(LiveAction.Reject))
+        assertEquals(listOf("reject"), host.calls)
+        assertEquals(LivePhase.RINGING, core.state?.phase)
+        assertEquals(LiveHubCore.NOTICE_REJECT_FAILED, core.state?.noteNotice)
+        // The AI answers as planned: the notice goes with the ring.
+        core.ingest(open("lc_r", 2))
+        assertEquals(LivePhase.AI_ANSWERING, core.state?.phase)
+        assertNull(core.state?.noteNotice)
+    }
+
+    @Test
+    fun a_decline_that_fails_later_brings_the_ring_back() {
+        val host = FakeHost()
+        val engine = LiveHubEngine(core, host, { now }) { "n" }
+        core.ingest(ring("lc_a"))
+        core.ingest(ring("lc_b"))
+        assertEquals(listOf("lc_b"), core.queuedCalls())
+        assertTrue(engine.act(LiveAction.Reject))
+        // Closed at once; the waiting call takes the screen.
+        assertEquals("lc_b", core.state?.call)
+        assertTrue(core.undoReject(0L))
+        assertEquals("lc_a", core.state?.call)
+        assertEquals(LivePhase.RINGING, core.state?.phase)
+        assertEquals(LiveHubCore.NOTICE_REJECT_FAILED, core.state?.noteNotice)
+        assertEquals(listOf("lc_b"), core.queuedCalls())
+        assertFalse(core.undoReject(0L))
+        core.ingest(ev("lc_a", 2, "ring_cancel", "\"reason\":\"caller_hangup\""))
+        assertEquals("lc_b", core.state?.call)
+
+        // A decline that worked is not undone for another call.
+        val c2 = LiveHubCore { now }
+        val e2 = LiveHubEngine(c2, host, { now }) { "n" }
+        c2.ingest(ring("lc_c"), ringInstance = 7L)
+        assertTrue(e2.act(LiveAction.Reject))
+        assertFalse(c2.undoReject(8L))
+        assertEquals(LivePhase.ENDED, c2.state?.phase)
+    }
+
+    private class FakeHost(var sendOk: Boolean = true, var rejectOk: Boolean = true) : LiveHubHost {
         val calls = mutableListOf<String>()
         val sent = mutableListOf<String>()
 
-        override fun reject(instanceId: Long): Boolean = true.also { calls += "reject" }
+        override fun reject(instanceId: Long): Boolean = rejectOk.also { calls += "reject" }
 
         override fun aiNow(): Boolean = true.also { calls += "aiNow" }
 

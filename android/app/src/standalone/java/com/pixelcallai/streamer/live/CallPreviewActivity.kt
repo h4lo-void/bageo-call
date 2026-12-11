@@ -6,7 +6,10 @@ package com.pixelcallai.streamer.live
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -30,6 +33,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.pixelcallai.streamer.R
 
 /**
@@ -63,7 +67,22 @@ class CallPreviewActivity : Activity() {
     private var shownPhase: LivePhase? = null
     private var started = false
 
+    /** The screen went off and has not come back on: the call's words are hidden at once. */
+    private var screenOff = false
+
     private val listener: (LiveState?) -> Unit = { render(it) }
+
+    /** Lock and unlock switch what is shown right away, not on the next tick. */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> screenOff = true
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> screenOff = false
+                else -> return
+            }
+            render(LiveCallHub.state())
+        }
+    }
     private val tick = object : Runnable {
         override fun run() {
             if (!started) return
@@ -121,6 +140,21 @@ class CallPreviewActivity : Activity() {
         }
         last.setOnClickListener { unlockIfHidden() }
         feed.setOnClickListener { unlockIfHidden() }
+        // Kept from create to destroy: the screen going off must hide the words even while this is stopped.
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(screenReceiver)
+        } catch (_: IllegalArgumentException) {
+        }
+        super.onDestroy()
     }
 
     override fun onStart() {
@@ -168,7 +202,7 @@ class CallPreviewActivity : Activity() {
         }
         val dir = if (s.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         if (root.layoutDirection != dir) root.layoutDirection = dir
-        val hidden = LiveCallHub.contentHiddenOnLock(this)
+        val hidden = LiveCallHub.contentHiddenOnLock(this, screenOff)
         name.text = LiveText.callerTitle(this, s)
         sub.text = LiveText.callerSubtitle(this, s)
         val ringing = s.phase == LivePhase.RINGING
@@ -186,7 +220,10 @@ class CallPreviewActivity : Activity() {
         verdict.visibility = View.GONE
         feedScroll.visibility = View.INVISIBLE
         wave.setOn(false)
-        notice.visibility = View.GONE
+        // Only the app's own words here ("could not decline"), never the call's: shown on a locked phone too.
+        val n = s.noteNotice?.let { LiveCallHub.label(this, it) }
+        notice.visibility = if (n.isNullOrBlank()) View.GONE else View.VISIBLE
+        notice.text = n.orEmpty()
         ask.visibility = View.GONE
         last.visibility = View.VISIBLE
         last.text = if (hidden) LiveCallHub.label(this, "locked_hint") else LiveText.lastCall(this, s)
@@ -206,7 +243,8 @@ class CallPreviewActivity : Activity() {
         val doing = LiveCallHub.label(this, if (s.aiSpeaking) "ai_speaking" else "ai_listening")
         status.text = "$doing · $elapsed"
         last.visibility = View.GONE
-        val v = LiveText.verdictLine(s.verdict)
+        // The verdict (headline, advice) tells what the caller said: hidden with the lines.
+        val v = if (hidden) "" else LiveText.verdictLine(s.verdict)
         verdict.visibility = if (v.isBlank()) View.GONE else View.VISIBLE
         verdict.text = v
         verdict.setTextColor(

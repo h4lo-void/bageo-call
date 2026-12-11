@@ -31,4 +31,5 @@
     <string name="lp_note_dropped_other">Nicht an die KI weitergegeben.</string>
     <string name="lp_note_send_failed">Nicht gesendet. Bitte erneut versuchen.</string>
     <string name="lp_evt_ai_live">KI am Telefon</string>
+    <string name="lp_reject_failed">Ablehnen hat nicht geklappt. Die KI nimmt ab.</string>
 </resources>

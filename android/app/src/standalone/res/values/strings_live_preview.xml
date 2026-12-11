@@ -35,4 +35,5 @@
     <string name="lp_note_dropped_other">Not passed on to the AI.</string>
     <string name="lp_note_send_failed">Not sent. Try again.</string>
     <string name="lp_evt_ai_live">AI answering</string>
+    <string name="lp_reject_failed">Couldn\'t decline. The AI will answer.</string>
 </resources>
