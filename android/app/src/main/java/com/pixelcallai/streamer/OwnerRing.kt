@@ -3,7 +3,7 @@
 
 package com.pixelcallai.streamer
 
-import android.app.NotificationChannel
+import com.pixelcallai.streamer.live.NotifyPolicy
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -684,15 +684,14 @@ object OwnerRing {
         val caller = h.caller
         val aiMissed = h.aiMissed
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        val channel = NotificationChannel(
+        // The ring and vibration come from Bageo itself, as the phone's settings allow.
+        NotifyPolicy.legacyChannel(
+            ctx,
             RING_CHANNEL_ID,
             text(ctx, "sa_channel_incoming", "Incoming calls"),
             NotificationManager.IMPORTANCE_HIGH,
+            silent = true,
         )
-        // The ring and vibration come from Bageo itself, as the phone's settings allow.
-        channel.setSound(null, null)
-        channel.enableVibration(false)
-        nm.createNotificationChannel(channel)
         val screen = PendingIntent.getActivity(
             ctx,
             210,
@@ -738,16 +737,15 @@ object OwnerRing {
     private fun showMissed(ctx: Context, number: String, aiMissed: Boolean) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         val channelId = if (aiMissed) AI_MISSED_CHANNEL_ID else MISSED_CHANNEL_ID
-        nm.createNotificationChannel(
-            NotificationChannel(
-                channelId,
-                if (aiMissed) {
-                    text(ctx, "sa_channel_ai_missed", "Calls AI couldn't answer")
-                } else {
-                    text(ctx, "sa_channel_missed", "Missed calls")
-                },
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ),
+        NotifyPolicy.legacyChannel(
+            ctx,
+            channelId,
+            if (aiMissed) {
+                text(ctx, "sa_channel_ai_missed", "Calls AI couldn't answer")
+            } else {
+                text(ctx, "sa_channel_missed", "Missed calls")
+            },
+            NotificationManager.IMPORTANCE_DEFAULT,
         )
         val open = PendingIntent.getActivity(
             ctx,

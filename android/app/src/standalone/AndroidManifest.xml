@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- A call that rings for the owner vibrates when the phone's ringer says so. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- The floating call capsule (the owner turns it on in the phone's settings). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Android 16: a live call notification the system may promote to a status-bar chip. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!--
       A scheduled AI errand starts the app again on time (WakeAlarm, exact alarm). Android 13+:
       USE_EXACT_ALARM, granted with the install, nothing for the owner to allow. Android 12:
@@ -134,6 +138,27 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
             android:showOnLockScreen="true" />
+
+        <!--
+          The live preview of a call. Not directBootAware: before the first unlock the
+          settings are still encrypted, so a call then has the notification only.
+        -->
+        <activity
+            android:name=".live.CallPreviewActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showOnLockScreen="true" />
+
+        <!-- Plays recorded live events into the preview (development and checks). -->
+        <receiver
+            android:name=".live.LiveReplayReceiver"
+            android:exported="false" />
+
+        <!-- The reply box on the live call notification ("tell the AI"). -->
+        <receiver
+            android:name=".live.LiveNoteReceiver"
+            android:exported="false" />
 
         <!-- Answer and decline on the notification of a call that rings for the owner. -->
         <receiver
