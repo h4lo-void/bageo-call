@@ -2631,14 +2631,26 @@ $("hdrSave").addEventListener("click", () => {
 
 // ---------------------------------------------------------------- Single-Phone SIM Helpers
 let devices = null;
-function currentPhoneSims() {
-  if (Array.isArray(native.sims) && native.sims.length) return native.sims;
+function serverPhoneSims() {
   if (devices && devices.sims) {
     if (native.serial && Array.isArray(devices.sims[native.serial])) return devices.sims[native.serial];
     const first = Object.values(devices.sims).find((arr) => Array.isArray(arr) && arr.length);
     if (first) return first;
   }
   return [];
+}
+// The app reports each card's own number as `number`; Bageo's list carries the one in use
+// (typed in or read from the card) as `effective_number`.
+function withEffectiveNumber(sim, server) {
+  if (!sim || typeof sim !== "object" || sim.effective_number != null) return sim;
+  const known = server.find((x) => x && x.sub_id === sim.sub_id);
+  const eff = String((known && known.effective_number) || sim.number || "").trim();
+  return { ...sim, effective_number: eff };
+}
+function currentPhoneSims() {
+  const server = serverPhoneSims();
+  if (Array.isArray(native.sims) && native.sims.length) return native.sims.map((s) => withEffectiveNumber(s, server));
+  return server;
 }
 function simChipLabel(subId, country) {
   const sims = currentPhoneSims().filter((x) => x && Number(x.sub_id) >= 0);
