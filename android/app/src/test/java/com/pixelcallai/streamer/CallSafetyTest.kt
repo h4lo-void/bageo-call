@@ -150,6 +150,26 @@ class CallSafetyTest {
     }
 
     @Test
+    fun an_errand_due_during_the_pause_is_not_dialed_until_the_pause_is_over() {
+        val state = EmergencyPauseState(MemoryStore())
+        state.onEmergencyDialed(dialedAt)
+        // A scheduled errand comes due 20 minutes after the emergency call: not dialed,
+        // the agent is told to wait (its "a call came in" wait) and until when.
+        val during = state.endsAt(dialedAt + 20 * minute)
+        assertEquals(dialedAt + 60 * minute, during)
+        assertEquals("incoming_call", CallAudioService.placeCallRefusalDuringPause(during))
+        // Once the pause is over, the same errand is dialed.
+        val after = state.endsAt(dialedAt + 60 * minute + 1)
+        assertNull(after)
+        assertNull(CallAudioService.placeCallRefusalDuringPause(after))
+        // "Resume AI answering" ends the wait at once too.
+        val resumed = EmergencyPauseState(MemoryStore())
+        resumed.onEmergencyDialed(dialedAt)
+        resumed.resume()
+        assertNull(CallAudioService.placeCallRefusalDuringPause(resumed.endsAt(dialedAt + minute)))
+    }
+
+    @Test
     fun the_pause_keeps_its_time_over_a_restart_of_the_app_or_the_phone() {
         val store = MemoryStore()
         EmergencyPauseState(store).onEmergencyDialed(dialedAt)

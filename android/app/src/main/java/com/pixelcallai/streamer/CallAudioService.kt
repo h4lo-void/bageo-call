@@ -170,8 +170,10 @@ class CallAudioService : Service() {
             CallStateStore.takeRestoredDial()?.let { adoptRestoredDial(it) }
             // A ring volume an alert raised and could not put back before a restart.
             OwnerRing.restoreLeftRingVolume(this)
-            // After an emergency call: the notice comes back after a restart while the pause lasts.
+            // After an emergency call: the notice comes back after a restart while the pause
+            // lasts, and the agent hears when it ends.
             EmergencyPause.showNotice(this)
+            scheduleEmergencyPauseEnd()
         }
         if (isStandaloneQuietNormal()) {
             // A normal phone with nothing to do: the start that created the service most
@@ -2278,6 +2280,24 @@ class CallAudioService : Service() {
         }
     }
 
+    private val emergencyPauseOver = Runnable {
+        Log.i(TAG, "emergency call pause over: the AI may dial again")
+        sendStatus()
+        scheduleEmergencyPauseEnd()
+    }
+
+    /**
+     * Main thread: tell the agent when the emergency call pause ends (or was ended), so a
+     * call it held back (an errand, a call-back) is dialed then.
+     */
+    private fun scheduleEmergencyPauseEnd() {
+        mainHandler.removeCallbacks(emergencyPauseOver)
+        val ends = if (BuildConfig.STANDALONE) EmergencyPause.endsAt(this) else null
+        if (ends != null) {
+            mainHandler.postDelayed(emergencyPauseOver, (ends - System.currentTimeMillis()).coerceAtLeast(0L) + 1_000L)
+        }
+    }
+
     /** A call rings or is active on this phone (in either mode). */
     private fun isCallBusy(): Boolean {
         if (callActive || answerScheduled) return true
@@ -2355,12 +2375,17 @@ class CallAudioService : Service() {
         }
     }
 
-    /** `status` on the control connection: the phone mode and whether a call is on. */
+    /**
+     * `status` on the control connection: the phone mode and whether a call is on; during
+     * the hour after an emergency call also when that pause ends (`emergency_pause_until`,
+     * ms since 1970), as the AI does not dial before then.
+     */
     private fun sendStatus(inCall: Boolean = isCallBusy()) {
         val status = org.json.JSONObject()
             .put("type", "status")
             .put("mode", Prefs.phoneMode(this))
             .put("in_call", inCall)
+        if (BuildConfig.STANDALONE) EmergencyPause.endsAt(this)?.let { status.put("emergency_pause_until", it) }
         try {
             SimList.read(this)?.let { status.put("sims", it) }
         } catch (e: Exception) {
@@ -2388,16 +2413,16 @@ class CallAudioService : Service() {
         val number = obj.optString("number").trim()
         val callId = obj.optString("call_id").trim()
         val taskId = obj.optString("task_id").trim()
-        fun fail(reason: String) {
+        fun fail(reason: String, pauseUntil: Long? = null) {
             Log.w(TAG, "place_call failed reason=$reason call_id=$callId")
-            sendControlOrQueue(
-                org.json.JSONObject()
-                    .put("type", "place_call_failed")
-                    .put("call_id", callId)
-                    .put("task_id", taskId)
-                    .put("number", number)
-                    .put("reason", reason),
-            )
+            val msg = org.json.JSONObject()
+                .put("type", "place_call_failed")
+                .put("call_id", callId)
+                .put("task_id", taskId)
+                .put("number", number)
+                .put("reason", reason)
+            pauseUntil?.let { msg.put("emergency_pause_until", it) }
+            sendControlOrQueue(msg)
         }
         // Standalone normal phone with the console link up: the agent may dial (the AI talks
         // on the call); the phone stays a normal phone and nothing is muted.
@@ -2414,6 +2439,15 @@ class CallAudioService : Service() {
         // be mixed up with it (media session, mute state, call_end).
         if (isCallBusy()) {
             fail("busy")
+            return
+        }
+        // Within an hour of the owner's emergency call the line stays free for the
+        // callback: the agent's call waits until the pause is over (the phone says so in
+        // `status`). Sent as the "a call came in" wait the agent already holds a dial for.
+        val pauseUntil = if (BuildConfig.STANDALONE) EmergencyPause.endsAt(this) else null
+        placeCallRefusalDuringPause(pauseUntil)?.let { reason ->
+            Log.i(TAG, "place_call call_id=$callId waits: emergency call pause until=$pauseUntil")
+            fail(reason, pauseUntil)
             return
         }
         val subId = SimSubscriptions.fromCommand(obj)
@@ -3127,6 +3161,7 @@ class CallAudioService : Service() {
     override fun onDestroy() {
         anyCallBusy = false
         stopLocalRingtone()
+        mainHandler.removeCallbacks(emergencyPauseOver)
         if (instance === this) instance = null
         // A call ringing for (or answered by) the owner through OwnerRing keeps the AI off it,
         // and so does a call the owner has that is still up (the service may come back for it).
@@ -3861,6 +3896,27 @@ class CallAudioService : Service() {
         internal fun answeredOutsideBageo(answerScheduled: Boolean, issuedFor: Long?, activeInstance: Long): Boolean =
             answerScheduled &&
                 (issuedFor == null || (issuedFor != NO_CALL_INSTANCE && activeInstance != NO_CALL_INSTANCE && activeInstance != issuedFor))
+
+        /**
+         * The emergency call pause began or was ended early ([EmergencyPause]): the agent
+         * hears it at once (`status`), and again when the pause runs out.
+         */
+        fun onEmergencyPauseChanged() {
+            if (!BuildConfig.STANDALONE) return
+            val svc = instance ?: return
+            svc.mainHandler.post {
+                svc.sendStatus()
+                svc.scheduleEmergencyPauseEnd()
+            }
+        }
+
+        /**
+         * A `place_call` while the emergency call pause lasts ([pauseUntil] non-null) is not
+         * dialed: the reason the agent already treats as "wait and dial later" (a call came
+         * in), so an errand or call-back is dialed once the pause is over. Null: dial.
+         */
+        internal fun placeCallRefusalDuringPause(pauseUntil: Long?): String? =
+            if (pauseUntil != null) "incoming_call" else null
 
         /**
          * Standalone: Telecom has no call left ([SilentInCallService]): nobody has a call any

@@ -59,7 +59,9 @@ internal class EmergencyPauseState(private val store: Store) {
  * Standalone: after the owner dials an emergency number, the emergency service often
  * calls back as an ordinary call (on 4G/5G without the emergency callback mark). For
  * [EmergencyPauseState.WINDOW_MS] every incoming call then rings for the owner: the AI
- * does not answer or decline it, and no list blocks it. A notice says until when, with a
+ * does not answer or decline it, and no list blocks it. The AI does not dial either
+ * (errands, call-backs): the line stays free, so the callback never meets a busy line;
+ * the agent's calls wait until the pause is over. A notice says until when, with a
  * button that ends the pause early. Kept in device-protected storage.
  */
 object EmergencyPause {
@@ -95,6 +97,17 @@ object EmergencyPause {
             Log.w(TAG, "emergency pause not saved: ${e.message}")
         }
         showNotice(context)
+        CallAudioService.onEmergencyPauseChanged()
+    }
+
+    /** When the pause ends (ms since 1970); null when there is none. */
+    fun endsAt(context: Context): Long? {
+        if (!BuildConfig.STANDALONE) return null
+        return try {
+            state(context).endsAt(System.currentTimeMillis())
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** Within an hour of an emergency call the owner dialed (and not resumed). */
@@ -116,6 +129,7 @@ object EmergencyPause {
         }
         cancelNotice(context)
         Log.i(TAG, "AI answering resumed by the owner")
+        CallAudioService.onEmergencyPauseChanged()
     }
 
     /**
