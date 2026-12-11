@@ -6,13 +6,13 @@
 
     <!-- Notifications -->
     <string name="notification_title">Bageo</string>
-    <string name="notification_text_armed">Ready. AI answers incoming calls.</string>
+    <string name="notification_text_armed">AI is ready to answer calls.</string>
     <string name="notification_text_in_call">The AI is handling a call.</string>
     <string name="notification_text_normal">Normal phone mode</string>
     <string name="channel_service">Bageo service</string>
     <string name="channel_info">Bageo alerts</string>
     <string name="uplink_missing_title">The caller cannot hear the AI</string>
-    <string name="uplink_missing_text">Call audio unavailable. Enable the Bageo module and reboot.</string>
+    <string name="uplink_missing_text">Install and enable the Bageo module, then reboot.</string>
 
     <!-- Header -->
     <string name="header_version">Version %1$s (%2$d)</string>
@@ -24,30 +24,30 @@
     <string name="st_ai_on_d">Phone stays silent.</string>
     <string name="st_normal">Normal phone mode</string>
     <string name="st_offline">Not connected to the computer yet</string>
-    <string name="st_offline_d">Make sure Bageo is open on your computer and connected via USB or the same Wi-Fi.</string>
+    <string name="st_offline_d">Open Bageo on your computer, then connect by USB or the same Wi-Fi.</string>
     <string name="st_steps">Setup steps left: %1$d</string>
-    <string name="st_service_off">Service stopped</string>
+    <string name="st_service_off">Service not running</string>
     <string name="btn_start">Start</string>
     <string name="st_switching">Switching…</string>
     <string name="mode_switch_label">AI answers my calls</string>
     <string name="confirm_ai_title">Let the AI answer calls?</string>
-    <string name="confirm_ai_body">Calls won\'t ring and will go to the AI, with Do Not Disturb on and the phone app disabled.</string>
+    <string name="confirm_ai_body">Calls won\'t ring; Do Not Disturb turns on and the phone app disables.</string>
     <string name="confirm_normal_title">Use as a normal phone?</string>
-    <string name="confirm_normal_body">Calls will ring as usual and the AI will stop answering.</string>
+    <string name="confirm_normal_body">Calls will ring and you answer them.</string>
     <string name="btn_switch">Switch</string>
     <string name="mode_failed">Switch failed: %1$s</string>
     <string name="mode_err_in_call">A call is in progress; hang up first.</string>
     <string name="mode_err_busy">Switch in progress, please wait.</string>
-    <string name="mode_err_no_root">Module not running. Enable it in Magisk or KernelSU and reboot.</string>
+    <string name="mode_err_no_root">Bageo Uplink module is not running; enable it in Magisk or KernelSU and reboot.</string>
     <string name="mode_err_save">The mode could not be saved.</string>
     <string name="mode_err_dialer">The default phone app could not be changed.</string>
     <string name="mode_err_screening">The call screening setting could not be changed.</string>
     <string name="mode_err_dnd">Do Not Disturb could not be changed.</string>
     <string name="mode_err_dnd_mode">Do Not Disturb is still on; turn off “%1$s” in Settings → Modes.</string>
-    <string name="mode_err_volume">Turn up the ringer with the volume buttons.</string>
-    <string name="mode_err_other">Unexpected error.</string>
+    <string name="mode_err_volume">Ringer volume stayed low; turn it up with the volume buttons.</string>
+    <string name="mode_err_other">Unexpected error, please try again.</string>
     <string name="btn_console">Open the web console</string>
-    <string name="msg_no_browser">No browser app found.</string>
+    <string name="msg_no_browser">No browser app found; install a browser first.</string>
     <string name="st_legacy_off">Updated to AI answering; turn off the switch above for normal phone mode.</string>
 
     <!-- Setup steps (AI mode) -->
@@ -67,11 +67,11 @@
     <string name="step_dnd_title">Let Bageo control Do Not Disturb</string>
     <string name="step_dnd_desc">Keeps the phone silent during AI calls.</string>
     <string name="step_battery_title">Do not let Android put Bageo to sleep</string>
-    <string name="step_battery_desc">Prevents Android from stopping Bageo in the background.</string>
+    <string name="step_battery_desc">Prevents Android from stopping Bageo so calls aren\'t missed.</string>
     <string name="step_pair_title">Plug into the computer by USB to pair</string>
     <string name="step_pair_ok">Paired; Wi-Fi connection is ready.</string>
-    <string name="step_pair_missing">Turn on USB debugging and connect by USB to pair.</string>
-    <string name="step_pair_ip">Without USB, tap “Connect by IP address”.</string>
+    <string name="step_pair_missing">Turn on USB debugging and connect by USB to the computer running Bageo.</string>
+    <string name="step_pair_ip">Without USB, get a pairing code in the web console (same network), then tap “Connect by IP address”.</string>
     <string name="ip_connect_btn">Connect by IP address</string>
     <string name="ip_addr_label">Bageo\'s IP address</string>
     <string name="ip_addr_hint">For example 192.168.1.20</string>
@@ -80,18 +80,18 @@
     <string name="ip_connect">Connect</string>
     <string name="ip_connecting">Connecting…</string>
     <string name="ip_connected">Connected to Bageo</string>
-    <string name="ip_err_address">Enter a valid IP address.</string>
+    <string name="ip_err_address">Enter Bageo\'s IP address.</string>
     <string name="ip_err_code_format">The pairing code is 6 digits.</string>
     <string name="ip_err_unreachable">Can\'t connect. Make sure you\'re on the same network as Bageo.</string>
-    <string name="ip_err_code">Code is wrong or expired. Generate a new one.</string>
+    <string name="ip_err_code">Pairing code is wrong or expired; generate a new one in the web console.</string>
     <string name="ip_err_busy">Too many wrong codes. Try again in 1 minute.</string>
     <string name="ip_err_wifi_off">In the web console, turn on \"Phones can also connect over Wi-Fi\" first.</string>
     <string name="ip_err_old_host">Please update Bageo on the computer.</string>
     <string name="btn_allow">Allow</string>
     <string name="btn_set">Set</string>
     <string name="btn_open_settings">Open settings</string>
-    <string name="grant_perms">Allow permissions first, then start again.</string>
-    <string name="msg_perm_settings">Allow the missing permissions in system app settings.</string>
+    <string name="grant_perms">Allow permissions, then tap “Start service” again.</string>
+    <string name="msg_perm_settings">Allow permissions in Bageo\'s system app settings.</string>
 
     <!-- Advanced: service -->
     <string name="advanced">Advanced</string>
@@ -107,7 +107,7 @@
     <string name="section_details">Detailed checks</string>
     <string name="check_priv_title">Installed as a privileged system app</string>
     <string name="check_priv_ok">Installed at %1$s</string>
-    <string name="check_priv_missing">Installed as a normal app (%1$s). Flash the module in Magisk or KernelSU and uninstall any manual APK.</string>
+    <string name="check_priv_missing">Flash the Bageo module in Magisk or KernelSU, reboot, and uninstall any manual APK (%1$s).</string>
     <string name="check_privperm_title">Privileged permissions</string>
     <string name="perm_capture_audio_output">Capture the call audio</string>
     <string name="perm_modify_phone_state">Send the AI voice into the call</string>
@@ -121,8 +121,8 @@
     <string name="perm_post_notifications">Notifications</string>
     <string name="check_uplink_title">AI voice injection into the call</string>
     <string name="check_uplink_ok">Audio output ready.</string>
-    <string name="check_uplink_idle">Checked during calls (notifies on failure).</string>
-    <string name="check_uplink_missing">Missing module permission</string>
+    <string name="check_uplink_idle">Not detected yet; on some phones it only appears during a call.</string>
+    <string name="check_uplink_missing">Missing module permission; make sure the Bageo module is enabled.</string>
 
     <!-- Advanced: connection -->
     <string name="section_connection">Connection</string>
@@ -130,21 +130,21 @@
     <string name="btn_save">Save</string>
     <string name="btn_reset_usb">Reset to USB default</string>
     <string name="btn_test">Test connection</string>
-    <string name="msg_url_invalid">Address must start with ws:// or wss://.</string>
+    <string name="msg_url_invalid">Enter an address starting with ws:// or wss:// that includes a host.</string>
     <string name="msg_url_saved">Saved.</string>
     <string name="msg_url_saved_restarted">Saved and restarted service.</string>
-    <string name="msg_url_saved_pending">Saved. Restart the service after the call.</string>
+    <string name="msg_url_saved_pending">Saved. After the call, tap “Stop service” then “Start service”.</string>
     <string name="test_running">Connecting…</string>
     <string name="test_ok">Connected</string>
     <string name="test_failed">Failed: %1$s</string>
     <string name="test_fail_timeout">timed out</string>
-    <string name="test_fail_refused">refused. Make sure Bageo is running and USB is connected.</string>
+    <string name="test_fail_refused">connection refused; make sure Bageo is running or check USB link</string>
     <string name="test_fail_host">this address was not found</string>
-    <string name="test_fail_network">unreachable. Make sure both devices share the same network.</string>
-    <string name="test_fail_auth">missing or wrong token</string>
-    <string name="test_fail_plain_no_key">not paired yet. Pair by USB or “Connect by IP address” first.</string>
+    <string name="test_fail_network">unreachable; make sure phone and computer are on the same network</string>
+    <string name="test_fail_auth">token missing or wrong; check the token in Bageo address</string>
+    <string name="test_fail_plain_no_key">not paired yet; connect by USB or tap “Connect by IP address”</string>
     <string name="test_fail_tls">the secure connection (wss) failed</string>
-    <string name="test_fail_rejected">connection refused or not Bageo.</string>
+    <string name="test_fail_rejected">unable to reach Bageo; check the Bageo address</string>
     <string name="test_fail_other">could not connect</string>
     <string name="test_details">Details</string>
 
@@ -155,12 +155,12 @@
     <string name="wifi_ready">Wi-Fi backup ready.</string>
     <string name="wifi_not_ready">Wi-Fi backup not set (plug USB once).</string>
     <string name="btn_forget_wifi">Forget Wi-Fi connection</string>
-    <string name="msg_wifi_forgotten">Wi-Fi connection cleared.</string>
+    <string name="msg_wifi_forgotten">Wi-Fi connection cleared; plug in USB once to set it up again.</string>
     <!-- Call audio: how well this phone carries the AI's voice into calls -->
-    <string name="fit_untested">Call audio untested: call this phone and talk for 20s.</string>
+    <string name="fit_untested">Call audio untested: call from another phone and talk to the AI for ~20s.</string>
     <string name="fit_adjusted">Call audio was adjusted automatically</string>
-    <string name="fit_problem">AI call audio issue; no other presets work. See guide.</string>
+    <string name="fit_problem">AI call audio is choppy; see “First use on a new phone” in the guide.</string>
     <string name="fit_unsupported">AI call audio output not supported on this phone</string>
-    <string name="fit_retest">Audio preset switched; call again to test.</string>
+    <string name="fit_retest">Audio settings switched; call this phone again to test.</string>
     <string name="fit_noted">Call audio issue noted</string>
 </resources>

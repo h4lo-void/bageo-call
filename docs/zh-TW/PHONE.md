@@ -205,7 +205,7 @@ adb shell am start-foreground-service -n com.pixelcallai.streamer/.CallAudioServ
 
 ## 還原
 
-1. 先把手機切成[一般手機](#一般手機模式)。這會還原 Google 電話、鈴聲和音量，並關掉勿擾模式。
+1. 先在 Bageo App 關掉最上面的「AI 幫我接電話」開關，把手機切回[一般手機](#一般手機模式)。這會還原 Google 電話、鈴聲和音量，並關掉勿擾模式。
 2. 在 Magisk 或 KernelSU 停用或移除 Bageo 模組，然後重新開機。
 
    開不了機時，用 root 管理程式的安全模式，或在 recovery 以 root 執行：電腦連動版用 `touch /data/adb/modules/pixelcallai_uplink/disable`，手機獨立版用 `touch /data/adb/modules/bageo_ai_call_agent/disable`。

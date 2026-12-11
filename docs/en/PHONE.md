@@ -205,7 +205,7 @@ If something seems wrong, run it as root (`adb shell su -c '…'`). The program 
 
 ## Putting the phone back
 
-1. Switch the phone to a [normal phone](#normal-phone-mode) first. That restores Google Phone, the ringer and the volumes, and turns Do Not Disturb off.
+1. In the Bageo app, turn off the *AI answers my calls* switch at the top to switch back to a [normal phone](#normal-phone-mode) first. That restores Google Phone, the ringer and the volumes, and turns Do Not Disturb off.
 2. In Magisk or KernelSU, disable or remove the Bageo module, then restart.
 
    If the phone will not boot, use the root manager's safe mode, or from recovery, as root: for the computer edition, `touch /data/adb/modules/pixelcallai_uplink/disable`. For the phone-only edition, `touch /data/adb/modules/bageo_ai_call_agent/disable`.

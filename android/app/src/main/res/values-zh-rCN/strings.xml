@@ -12,7 +12,7 @@
     <string name="channel_service">Bageo 后台服务</string>
     <string name="channel_info">Bageo 提醒</string>
     <string name="uplink_missing_title">对方听不到 AI 的声音</string>
-    <string name="uplink_missing_text">通话音频异常，请确认 Bageo 模块已启用并重启。</string>
+    <string name="uplink_missing_text">请安装并启用 Bageo 模块后重启。</string>
 
     <!-- Header -->
     <string name="header_version">版本 %1$s（%2$d）</string>
@@ -24,30 +24,30 @@
     <string name="st_ai_on_d">来电不会响。</string>
     <string name="st_normal">普通手机模式</string>
     <string name="st_offline">还没连上电脑</string>
-    <string name="st_offline_d">请确认电脑上的 Bageo 已开启，并接上 USB 或连上同一个 Wi-Fi。</string>
+    <string name="st_offline_d">电脑开启 Bageo 后，接 USB 或用同一 Wi-Fi。</string>
     <string name="st_steps">还有 %1$d 项设置未完成</string>
     <string name="st_service_off">服务未启动</string>
     <string name="btn_start">启动</string>
     <string name="st_switching">正在切换…</string>
     <string name="mode_switch_label">AI 帮我接电话</string>
     <string name="confirm_ai_title">改成 AI 接电话？</string>
-    <string name="confirm_ai_body">来电将不响铃并由 AI 接听，系统会开启勿扰并停用原电话应用。</string>
+    <string name="confirm_ai_body">来电不响，会开启勿扰并停用原电话应用。</string>
     <string name="confirm_normal_title">改成普通手机？</string>
-    <string name="confirm_normal_body">来电将正常响铃，AI 不再自动接听。</string>
+    <string name="confirm_normal_body">来电会响，由你接听。</string>
     <string name="btn_switch">切换</string>
     <string name="mode_failed">切换失败：%1$s</string>
     <string name="mode_err_in_call">通话中不能切换，请先挂断。</string>
     <string name="mode_err_busy">切换进行中，请稍候。</string>
-    <string name="mode_err_no_root">模块未启用，请在 Magisk／KernelSU 启用后重启。</string>
+    <string name="mode_err_no_root">Bageo Uplink 模块未运行，请在 Magisk／KernelSU 启用后重启。</string>
     <string name="mode_err_save">无法保存模式设置。</string>
     <string name="mode_err_dialer">无法更换默认电话应用。</string>
     <string name="mode_err_screening">无法更改来电过滤设置。</string>
     <string name="mode_err_dnd">无法更改勿扰模式。</string>
     <string name="mode_err_dnd_mode">勿扰仍开着，请到“设置 → 模式”关闭“%1$s”。</string>
-    <string name="mode_err_volume">请用音量键调大铃声。</string>
-    <string name="mode_err_other">发生未知错误。</string>
+    <string name="mode_err_volume">铃声音量未恢复，请用音量键调高。</string>
+    <string name="mode_err_other">发生未知错误，请重试。</string>
     <string name="btn_console">打开网页控制台</string>
-    <string name="msg_no_browser">找不到浏览器应用。</string>
+    <string name="msg_no_browser">找不到浏览器，请先安装浏览器。</string>
     <string name="st_legacy_off">更新后已改为 AI 接听；要当普通手机请关掉上方开关。</string>
 
     <!-- Setup steps (AI mode) -->
@@ -70,8 +70,8 @@
     <string name="step_battery_desc">防止后台休眠导致漏接。</string>
     <string name="step_pair_title">插入电脑完成首次配对</string>
     <string name="step_pair_ok">已配对，支持 Wi-Fi 连接。</string>
-    <string name="step_pair_missing">开启 USB 调试并接上电脑即可完成配对。</string>
-    <string name="step_pair_ip">无法插 USB 时，请点“用 IP 地址连接”。</string>
+    <string name="step_pair_missing">开启 USB 调试并连接到运行 Bageo 的电脑配对。</string>
+    <string name="step_pair_ip">无法插 USB 时，先在控制台生成配对码，再点“用 IP 地址连接”（需同一网络）。</string>
     <string name="ip_connect_btn">用 IP 地址连接</string>
     <string name="ip_addr_label">Bageo 的 IP 地址</string>
     <string name="ip_addr_hint">例如 192.168.1.20</string>
@@ -80,18 +80,18 @@
     <string name="ip_connect">连接</string>
     <string name="ip_connecting">正在连接…</string>
     <string name="ip_connected">已连上 Bageo</string>
-    <string name="ip_err_address">请输入有效的 IP 地址。</string>
+    <string name="ip_err_address">请输入 Bageo 的 IP 地址。</string>
     <string name="ip_err_code_format">配对码是 6 位数字。</string>
     <string name="ip_err_unreachable">无法连接，请确认与 Bageo 在同一网络。</string>
-    <string name="ip_err_code">配对码错误或已过期，请重新生成。</string>
+    <string name="ip_err_code">配对码错误或已过期，请到控制台重新生成。</string>
     <string name="ip_err_busy">错误次数过多，请 1 分钟后再试。</string>
     <string name="ip_err_wifi_off">请先在控制台打开“手机也能用 Wi-Fi 连接”。</string>
     <string name="ip_err_old_host">请更新电脑端的 Bageo。</string>
     <string name="btn_allow">允许</string>
     <string name="btn_set">设置</string>
     <string name="btn_open_settings">打开设置</string>
-    <string name="grant_perms">请先允许权限，再重新启动。</string>
-    <string name="msg_perm_settings">请到系统应用设置手动开启权限。</string>
+    <string name="grant_perms">允许权限后，再点“启动服务”。</string>
+    <string name="msg_perm_settings">请在系统的 Bageo 应用设置中开启权限。</string>
 
     <!-- Advanced: service -->
     <string name="advanced">高级</string>
@@ -107,7 +107,7 @@
     <string name="section_details">详细检查</string>
     <string name="check_priv_title">已安装为特权系统应用</string>
     <string name="check_priv_ok">安装位置：%1$s</string>
-    <string name="check_priv_missing">未以模块安装（%1$s），请通过 Magisk／KernelSU 刷入并卸载手动安装的 APK。</string>
+    <string name="check_priv_missing">请在 Magisk／KernelSU 刷入 Bageo 模块并重启，如有手动安装 APK 请先卸载（%1$s）。</string>
     <string name="check_privperm_title">特权权限</string>
     <string name="perm_capture_audio_output">采集通话音频</string>
     <string name="perm_modify_phone_state">把 AI 的声音送入通话</string>
@@ -121,8 +121,8 @@
     <string name="perm_post_notifications">通知</string>
     <string name="check_uplink_title">把 AI 语音送入通话</string>
     <string name="check_uplink_ok">已检测到音频通道</string>
-    <string name="check_uplink_idle">待通话时检测（异常时会通知）。</string>
-    <string name="check_uplink_missing">缺少模块权限</string>
+    <string name="check_uplink_idle">当前未检测到，部分手机仅在通话中出现。</string>
+    <string name="check_uplink_missing">缺少模块权限，请确认 Bageo 模块已启用。</string>
 
     <!-- Advanced: connection -->
     <string name="section_connection">连接</string>
@@ -130,21 +130,21 @@
     <string name="btn_save">保存</string>
     <string name="btn_reset_usb">恢复 USB 默认值</string>
     <string name="btn_test">测试连接</string>
-    <string name="msg_url_invalid">地址需以 ws:// 或 wss:// 开头。</string>
+    <string name="msg_url_invalid">请输入以 ws:// 或 wss:// 开头并包含主机名的地址。</string>
     <string name="msg_url_saved">已保存。</string>
     <string name="msg_url_saved_restarted">已保存并重启服务。</string>
-    <string name="msg_url_saved_pending">已保存，通话结束后请重启服务生效。</string>
+    <string name="msg_url_saved_pending">已保存；通话结束后，先点“停止服务”再点“启动服务”。</string>
     <string name="test_running">正在连接…</string>
     <string name="test_ok">已连接</string>
     <string name="test_failed">失败：%1$s</string>
     <string name="test_fail_timeout">连接超时</string>
-    <string name="test_fail_refused">被拒，请确认电脑已开启 Bageo 且 USB 连接正常。</string>
+    <string name="test_fail_refused">电脑拒绝连接，请确认已开启 Bageo 或检查 USB 连接</string>
     <string name="test_fail_host">找不到这个地址</string>
-    <string name="test_fail_network">无法连接，请确认在同一网络。</string>
-    <string name="test_fail_auth">令牌错误或未填。</string>
-    <string name="test_fail_plain_no_key">尚未配对，请先通过 USB 或“用 IP 地址连接”配对。</string>
+    <string name="test_fail_network">无法连接，请将手机和电脑连到同一网络</string>
+    <string name="test_fail_auth">令牌无效或未填，请检查 Bageo 地址中的令牌</string>
+    <string name="test_fail_plain_no_key">尚未配对，请接 USB 或点“用 IP 地址连接”</string>
     <string name="test_fail_tls">安全连接（wss）失败</string>
-    <string name="test_fail_rejected">连接被拒或对象非 Bageo。</string>
+    <string name="test_fail_rejected">无法连上 Bageo，请确认 Bageo 地址</string>
     <string name="test_fail_other">连接不上</string>
     <string name="test_details">详细信息</string>
 
@@ -155,12 +155,12 @@
     <string name="wifi_ready">Wi-Fi 备用连接已就绪</string>
     <string name="wifi_not_ready">未设置 Wi-Fi 备用连接（插 USB 一次即可）</string>
     <string name="btn_forget_wifi">忘记 Wi-Fi 连接</string>
-    <string name="msg_wifi_forgotten">已清除 Wi-Fi 连接。</string>
+    <string name="msg_wifi_forgotten">已清除 Wi-Fi 连接，重设请接 USB 一次。</string>
     <!-- Call audio: how well this phone carries the AI's voice into calls -->
-    <string name="fit_untested">尚未测试通话声音：请打给这部手机讲 20 秒。</string>
+    <string name="fit_untested">尚未测试通话声音：请用另一部电话打来，和 AI 讲约 20 秒。</string>
     <string name="fit_adjusted">已自动调整通话声音</string>
-    <string name="fit_problem">AI 通话声音异常，无法自动修复，请看说明文档。</string>
+    <string name="fit_problem">AI 通话声音断续，请看说明“新手机第一次使用”。</string>
     <string name="fit_unsupported">此手机不支持 AI 通话语音输出</string>
-    <string name="fit_retest">已切换声音设置，请来电测试。</string>
+    <string name="fit_retest">已切换音频设置，请再打给这部手机测试。</string>
     <string name="fit_noted">已记录通话声音异常</string>
 </resources>
