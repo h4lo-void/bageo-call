@@ -4311,7 +4311,7 @@ fn removes_the_last_password(patch: &Value, env_token: &str) -> bool {
 /// The settings beyond the keys and connections that decide who is put
 /// through to the owner, what a stranger is treated as, where the console's
 /// own links point and how phones reach Bageo.
-const TRUST_SETTINGS: [&str; 10] = [
+const TRUST_SETTINGS: [&str; 11] = [
     "backup_dir",
     "public_url",
     "whitelist_mode",
@@ -4319,6 +4319,7 @@ const TRUST_SETTINGS: [&str; 10] = [
     "transfer_contacts",
     "transfer_others",
     "standalone_whitelist_action",
+    "forward_when",
     "answer_unknown_callers",
     "mdns_name",
     "phone_wifi",

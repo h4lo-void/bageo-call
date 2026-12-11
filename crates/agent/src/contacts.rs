@@ -134,12 +134,17 @@ pub struct Contact {
     /// `manual`, `vcf`, `csv`, `text` or `ai` (read by Gemini).
     #[serde(default)]
     pub source: String,
-    /// `""` (normal contact), `"whitelist"`, `"blacklist"` or `"stall"`.
+    /// `""` or `"contact"` (normal contact), `"whitelist"`, `"blacklist"` or `"stall"`.
     #[serde(default)]
     pub kind: String,
     /// RFC 3339, UTC.
     #[serde(default)]
     pub updated_at: String,
+    /// On the Whitelist only because the phone's contact is starred (the phone's
+    /// contact sync, [`ContactStore::write_batch_with`]): the sync takes it off
+    /// again once the star is gone. A change by hand clears it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub star_whitelist: bool,
 }
 
 /// A contact before it is saved: typed in, sent by a script or read from a file.
@@ -581,6 +586,28 @@ fn merge_into(c: &mut Contact, d: &Draft, region: Option<&str>) -> bool {
     changed
 }
 
+/// The phone's contact sync: `c`'s list for a phone contact that is `starred`
+/// or not. A star puts a normal contact (kind `""` or `"contact"`) on the
+/// Whitelist (and says so); a Blacklist or Stall list contact, and one put on
+/// the Whitelist by hand, stay as they are. Without the star, a contact only
+/// the star put there goes back to a normal one (`"contact"`). True when `c`
+/// changed.
+fn star_kind(c: &mut Contact, starred: bool) -> bool {
+    match (starred, c.kind.as_str()) {
+        (true, "" | "contact") => {
+            c.kind = "whitelist".into();
+            c.star_whitelist = true;
+            true
+        }
+        (false, "whitelist") if c.star_whitelist => {
+            c.kind = "contact".into();
+            c.star_whitelist = false;
+            true
+        }
+        _ => false,
+    }
+}
+
 /// The contacts with their numbers read in the owner's country, found by a
 /// number's international form or digits, by its last eight digits (an
 /// "almost surely the same" number) and by name.
@@ -821,6 +848,7 @@ impl Book {
                 return Ok(Some((c, true)));
             }
             c.kind = "blacklist".into();
+            c.star_whitelist = false;
             if fill_note {
                 c.note = reason;
             }
@@ -840,6 +868,7 @@ impl Book {
             source: "manual".into(),
             kind: "blacklist".into(),
             updated_at: now(),
+            star_whitelist: false,
         };
         self.push(c.clone());
         Ok(Some((c, false)))
@@ -1313,6 +1342,7 @@ impl ContactStore {
                 source: d.source,
                 kind: d.kind,
                 updated_at: now(),
+                star_whitelist: false,
             };
             b.push(c.clone());
             Ok(c)
@@ -1328,6 +1358,8 @@ impl ContactStore {
             if let Some(j) = b.owner_of(&d.phones, Some(i)) {
                 return Err(exists(&b.contacts[j]));
             }
+            // Still on the Whitelist: still there because of the star.
+            let star_whitelist = b.contacts[i].star_whitelist && d.kind == b.contacts[i].kind;
             let c = Contact {
                 id: id.to_string(),
                 name: d.name,
@@ -1336,6 +1368,7 @@ impl ContactStore {
                 source: b.contacts[i].source.clone(),
                 kind: d.kind,
                 updated_at: now(),
+                star_whitelist,
             };
             b.set(i, c.clone());
             Ok(c)
@@ -1391,6 +1424,9 @@ impl ContactStore {
                         one_line(&format!("{} · {note}", c.note.trim()), NOTE_MAX_CHARS)
                     };
                 }
+                if c.kind != kind {
+                    c.star_whitelist = false;
+                }
                 c.kind = kind;
                 c.updated_at = now();
                 b.set(i, c.clone());
@@ -1419,6 +1455,7 @@ impl ContactStore {
                 source: d.source,
                 kind: d.kind,
                 updated_at: now(),
+                star_whitelist: false,
             };
             b.push(c.clone());
             Ok(c)
@@ -1431,6 +1468,14 @@ impl ContactStore {
     /// note added) when `merge`, else skipped; so is one without a name or a
     /// number, or one over [`MAX_CONTACTS`].
     pub async fn write_batch(&self, drafts: &[Draft], merge: bool) -> Result<BatchResult, ContactError> {
+        self.write_batch_with(drafts, merge, false).await
+    }
+
+    /// [`Self::write_batch`]; `phone_sync`: the drafts are the phone's contacts,
+    /// kind `whitelist` for a starred one ([`star_kind`]): a Blacklist or Stall
+    /// list contact keeps its list, and the Whitelist the star put a contact on
+    /// is taken away again once the star is gone.
+    pub async fn write_batch_with(&self, drafts: &[Draft], merge: bool, phone_sync: bool) -> Result<BatchResult, ContactError> {
         self.change(|b| {
             let mut r = BatchResult::default();
             let stamp = now();
@@ -1445,7 +1490,13 @@ impl ContactStore {
                         // Numbers that are a third contact's stay with it.
                         let phones: Vec<String> = d.phones.iter().filter(|p| b.owner_of(std::slice::from_ref(*p), Some(i)).is_none()).cloned().collect();
                         let mut c = b.contacts[i].clone();
-                        if merge_into(&mut c, &Draft { phones, ..d }, region.as_deref()) {
+                        let starred = d.kind == "whitelist";
+                        let kind = if phone_sync { String::new() } else { d.kind.clone() };
+                        let mut changed = merge_into(&mut c, &Draft { phones, kind, ..d }, region.as_deref());
+                        if phone_sync {
+                            changed |= star_kind(&mut c, starred);
+                        }
+                        if changed {
                             c.updated_at = stamp.clone();
                             b.set(i, c);
                         }
@@ -1454,6 +1505,7 @@ impl ContactStore {
                     Some(_) => r.skipped += 1,
                     None if b.contacts.len() >= MAX_CONTACTS => r.skipped += 1,
                     None => {
+                        let star_whitelist = phone_sync && d.kind == "whitelist";
                         b.push(Contact {
                             id: new_id(),
                             name: d.name,
@@ -1462,6 +1514,7 @@ impl ContactStore {
                             source: d.source,
                             kind: d.kind,
                             updated_at: stamp.clone(),
+                            star_whitelist,
                         });
                         r.added += 1;
                     }
@@ -3204,6 +3257,7 @@ fn finish(format: &'static str, ai: bool, found: Parsed, source: &str, region: O
                 source: d.source,
                 kind: d.kind,
                 updated_at: String::new(),
+                star_whitelist: false,
             }),
         }
     }
@@ -3710,9 +3764,13 @@ struct BatchBody {
     /// `merge` (default) or `skip`: what to do with a contact that repeats a saved one.
     #[serde(default)]
     duplicates: String,
+    /// The phone's contact sync: kind `whitelist` means starred on the phone
+    /// ([`ContactStore::write_batch_with`]).
+    #[serde(default)]
+    phone_sync: bool,
 }
 
-/// `POST /api/contacts/batch` `{contacts: [...], duplicates: "merge" | "skip"}`:
+/// `POST /api/contacts/batch` `{contacts: [...], duplicates: "merge" | "skip", phone_sync}`:
 /// `{ok, added, merged, skipped, count}`.
 async fn batch_contacts(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<TokenQuery>, body: Bytes) -> Response {
     if !authorized(&state, &headers, q.token.as_deref()) {
@@ -3732,7 +3790,7 @@ async fn batch_contacts(State(state): State<CallsState>, headers: HeaderMap, Que
     if b.contacts.len() > MAX_CONTACTS {
         return api_error(StatusCode::BAD_REQUEST, "too_many_contacts", format!("at most {MAX_CONTACTS} contacts"));
     }
-    match state.contacts.write_batch(&b.contacts, merge).await {
+    match state.contacts.write_batch_with(&b.contacts, merge, b.phone_sync).await {
         Ok(r) => {
             info!(added = r.added, merged = r.merged, skipped = r.skipped, "contacts written");
             Json(json!({"ok": true, "added": r.added, "merged": r.merged, "skipped": r.skipped, "count": state.contacts.len()})).into_response()
@@ -4186,6 +4244,113 @@ mod tests {
         let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
     }
 
+    /// The phone's contact sync: a star never moves a Blacklist or Stall list
+    /// contact, and taking the star away takes off only the Whitelist the star
+    /// gave (not one set by hand).
+    #[tokio::test]
+    async fn the_phones_stars_only_touch_what_they_put_on_the_whitelist() {
+        let s = temp_store();
+        let kind = |k: &str, d: Draft| Draft { kind: k.into(), ..d };
+        s.add(&kind("blacklist", draft("Pest", &["0912000001"], ""))).await.unwrap();
+        s.add(&kind("stall", draft("سارة", &["0912000002"], ""))).await.unwrap();
+        s.add(&kind("whitelist", draft("佐藤", &["0912000003"], ""))).await.unwrap();
+        s.add(&draft("Émile", &["0912000004"], "")).await.unwrap();
+        let phone = |starred: bool| {
+            let k = if starred { "whitelist" } else { "contact" };
+            vec![
+                kind(k, draft("Pest", &["0912000001"], "")),
+                kind(k, draft("سارة", &["0912000002"], "")),
+                kind(k, draft("佐藤", &["0912000003"], "")),
+                kind(k, draft("Émile", &["0912000004"], "")),
+                kind(k, draft("Олег", &["0912000005"], "")),
+            ]
+        };
+        let list = |n: &str| s.lookup(n, None).map(|c| (c.kind, c.star_whitelist)).unwrap();
+        // Everyone starred on the phone.
+        let r = s.write_batch_with(&phone(true), true, true).await.unwrap();
+        assert_eq!((r.added, r.merged), (1, 4));
+        assert_eq!(list("0912000001"), ("blacklist".to_string(), false));
+        assert_eq!(list("0912000002"), ("stall".to_string(), false));
+        assert_eq!(list("0912000003"), ("whitelist".to_string(), false), "set by hand");
+        assert_eq!(list("0912000004"), ("whitelist".to_string(), true));
+        assert_eq!(list("0912000005"), ("whitelist".to_string(), true));
+        // Synced again: nothing moves.
+        s.write_batch_with(&phone(true), true, true).await.unwrap();
+        assert_eq!(list("0912000004"), ("whitelist".to_string(), true));
+        // The stars are gone.
+        s.write_batch_with(&phone(false), true, true).await.unwrap();
+        assert_eq!(list("0912000001"), ("blacklist".to_string(), false));
+        assert_eq!(list("0912000002"), ("stall".to_string(), false));
+        assert_eq!(list("0912000003"), ("whitelist".to_string(), false), "set by hand stays");
+        assert_eq!(list("0912000004"), ("contact".to_string(), false));
+        assert_eq!(list("0912000005"), ("contact".to_string(), false));
+        // A star, then the owner moves the contact by hand: the star no longer decides.
+        s.write_batch_with(&phone(true), true, true).await.unwrap();
+        let id = s.lookup("0912000004", None).unwrap().id;
+        s.update(&id, &kind("whitelist", draft("Émile", &["0912000004"], "note"))).await.unwrap();
+        assert_eq!(list("0912000004"), ("whitelist".to_string(), true), "still on the Whitelist: still the star's");
+        s.upsert_by_number("0912000004", "", "", "stall").await.unwrap();
+        s.write_batch_with(&phone(true), true, true).await.unwrap();
+        assert_eq!(list("0912000004"), ("stall".to_string(), false));
+        // Other imports are as before: the file's list is taken.
+        s.write_batch(&[kind("whitelist", draft("Pest", &["0912000001"], ""))], true).await.unwrap();
+        assert_eq!(list("0912000001"), ("whitelist".to_string(), false));
+        // The file keeps the mark only where it is set.
+        let saved = std::fs::read_to_string(&s.path).unwrap();
+        assert_eq!(saved.matches("star_whitelist").count(), 1, "{saved}");
+        let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    /// A contact synced before as a normal one (kind `contact`, as the phone
+    /// sends it) is starred later: the next sync puts it on the Whitelist and
+    /// marks it as the star's; the star taken away makes it `contact` again.
+    /// The other lists stay as they are.
+    #[tokio::test]
+    async fn a_star_added_later_to_a_synced_contact_puts_it_on_the_whitelist() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("contacts.json");
+        let list = vec![
+            json!({"id": "c1", "name": "Émile", "phones": ["0912-000-301"], "kind": "contact"}),
+            json!({"id": "c2", "name": "王小明", "phones": ["0912-000-302"], "kind": ""}),
+            json!({"id": "b1", "name": "Pest", "phones": ["0912-000-303"], "kind": "blacklist"}),
+            json!({"id": "s1", "name": "سارة", "phones": ["0912-000-304"], "kind": "stall"}),
+            json!({"id": "w1", "name": "佐藤", "phones": ["0912-000-305"], "kind": "whitelist"}),
+        ];
+        std::fs::write(&path, json!({ "contacts": list }).to_string()).unwrap();
+        let s = ContactStore::open_with(path, Box::new(|| Some("tw".to_string())));
+        let phone = |starred: bool| {
+            let k = if starred { "whitelist" } else { "contact" };
+            [("Émile", "0912000301"), ("王小明", "0912000302"), ("Pest", "0912000303"), ("سارة", "0912000304"), ("佐藤", "0912000305")]
+                .into_iter()
+                .map(|(n, p)| Draft { kind: k.into(), ..draft(n, &[p], "") })
+                .collect::<Vec<_>>()
+        };
+        let list = |n: &str| s.lookup(n, None).map(|c| (c.kind, c.star_whitelist)).unwrap();
+        // Synced without a star: nothing moves.
+        let r = s.write_batch_with(&phone(false), true, true).await.unwrap();
+        assert_eq!((r.added, r.merged), (0, 5));
+        assert_eq!(list("0912000301"), ("contact".to_string(), false));
+        // Starred on the phone, synced again.
+        s.write_batch_with(&phone(true), true, true).await.unwrap();
+        assert_eq!(list("0912000301"), ("whitelist".to_string(), true), "kind contact");
+        assert_eq!(list("0912000302"), ("whitelist".to_string(), true), "kind empty");
+        assert_eq!(list("0912000303"), ("blacklist".to_string(), false));
+        assert_eq!(list("0912000304"), ("stall".to_string(), false));
+        assert_eq!(list("0912000305"), ("whitelist".to_string(), false), "set by hand");
+        assert!(s.is_whitelist("0912000301", TW).is_some());
+        // The star taken away: back to a normal contact, `contact`.
+        s.write_batch_with(&phone(false), true, true).await.unwrap();
+        assert_eq!(list("0912000301"), ("contact".to_string(), false));
+        assert_eq!(list("0912000302"), ("contact".to_string(), false));
+        assert_eq!(list("0912000303"), ("blacklist".to_string(), false));
+        assert_eq!(list("0912000304"), ("stall".to_string(), false));
+        assert_eq!(list("0912000305"), ("whitelist".to_string(), false), "set by hand stays");
+        assert!(s.is_whitelist("0912000301", TW).is_none());
+        assert!(s.is_trusted_contact("0912000301", TW), "still a contact");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn imports_mark_and_merge_duplicates() {
         let s = temp_store();
@@ -4293,6 +4458,7 @@ mod tests {
             source: "manual".into(),
             kind: String::new(),
             updated_at: String::new(),
+            star_whitelist: false,
         }];
         let vcf = to_vcf(&contacts);
         assert!(vcf.lines().all(|l| l.len() <= 75), "{vcf}");
@@ -4553,6 +4719,7 @@ mod tests {
             source: "manual".into(),
             kind: "whitelist".into(),
             updated_at: String::new(),
+            star_whitelist: false,
         };
         let urgent = crate::urgent_call::transfer_who(&rt, Some(&amy.kind), false).map(|w| (w, false));
         assert_eq!(urgent, Some((TransferWho::Whitelist, false)));

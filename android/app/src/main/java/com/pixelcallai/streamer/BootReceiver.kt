@@ -13,19 +13,31 @@ import android.util.Log
  * Start the service after a reboot, in both modes. In AI mode it answers calls; in
  * normal phone mode it only keeps the connection to the agent (for the web console's
  * mode switch) and leaves calls alone.
+ *
+ * Standalone: also the [WakeAlarm] that starts the app again before a scheduled AI
+ * errand or a call-back is due (it is armed again each time).
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
+        val wake = action == WakeAlarm.ACTION_WAKE
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != Intent.ACTION_LOCKED_BOOT_COMPLETED &&
-            action != Intent.ACTION_MY_PACKAGE_REPLACED
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            !wake
         ) {
+            return
+        }
+        WakeAlarm.arm(context)
+        if (wake && !BuildConfig.STANDALONE) return
+        // The Bageo inside this app is up already: nothing to start.
+        if (wake && EmbeddedAgent.status().running) {
+            Log.i(TAG, "wake: Bageo is running")
             return
         }
         val mode = PhoneModeManager.reconcileLocalMirror(context)
         if (BuildConfig.STANDALONE && mode == Prefs.PHONE_MODE_NORMAL) {
-            Log.i(TAG, "boot: standalone normal phone mode — leave service stopped")
+            Log.i(TAG, "${if (wake) "wake" else "boot"}: standalone normal phone mode — leave service stopped")
             return
         }
         val svc = Intent(context, CallAudioService::class.java).setAction(CallAudioService.ACTION_START)
@@ -35,9 +47,9 @@ class BootReceiver : BroadcastReceiver() {
             } else {
                 context.startService(svc)
             }
-            Log.i(TAG, "boot: started CallAudioService mode=${Prefs.phoneMode(context)}")
+            Log.i(TAG, "${if (wake) "wake" else "boot"}: started CallAudioService mode=${Prefs.phoneMode(context)}")
         } catch (e: Exception) {
-            Log.e(TAG, "boot arm failed: ${e.message}")
+            Log.e(TAG, "${if (wake) "wake" else "boot"} arm failed: ${e.message}")
         }
     }
 

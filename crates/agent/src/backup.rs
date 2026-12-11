@@ -2611,7 +2611,13 @@ async fn apply_pending(state: &CallsState, p: &Pending, ins: &Inspected, chosen:
     prune(&before_dir, Kind::BeforeImport, BEFORE_IMPORT_KEEP);
     let warnings = p.warnings.clone();
     info!("backup restored items={chosen:?} restart_needed={} encrypted={}", installed.restart_needed, p.encrypted);
-    Ok(json!({"ok": true, "before_import": before.name, "restart_needed": installed.restart_needed, "warnings": warnings}))
+    Ok(json!({
+        "ok": true,
+        "before_import": before.name,
+        "restart_needed": installed.restart_needed,
+        "warnings": warnings,
+        "notices": restore_notices(&installed),
+    }))
 }
 
 /// The files to restore, checked again, unpacked into `stage`.
@@ -2640,6 +2646,18 @@ fn extract(src: &Path, plain: bool, want: &[Wanted], stage: &Path) -> Result<(),
 
 struct Installed {
     restart_needed: bool,
+    /// Telegram chats whose "take commands" was switched off ([`restore_notices`]).
+    telegram_quieted: usize,
+}
+
+/// What the owner is told after a restore (console text keys): Telegram chats
+/// that came with the backup no longer take commands here.
+fn restore_notices(installed: &Installed) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if installed.telegram_quieted > 0 {
+        out.push("bk_tg_commands_off");
+    }
+    out
 }
 
 /// How a restore takes the settings file of a backup.
@@ -2679,14 +2697,24 @@ async fn install(
         move_into(&stage_path(stage, &w.rel), &target).with_context(|| format!("put back {}", w.rel))?;
     }
     let staged_settings = stage_path(stage, "config/settings.json");
+    let mut telegram_quieted = 0;
     if (s || k) && staged_settings.is_file() {
         let text = std::fs::read_to_string(&staged_settings).context("read the settings of the backup")?;
         let text = text.trim_start_matches('\u{feff}');
         let days_before = state.settings_store.snapshot().retention_days;
-        let rt = match way {
+        let commands_before = state.settings_store.telegram_commands();
+        let mut rt = match way {
             SettingsWay::Exact => state.settings_store.replace_from_text(text)?,
             w => state.settings_store.replace_from_backup(text, s, k, w == SettingsWay::WholeKeys)?,
         };
+        // On the phone: Telegram chats that take commands only because the backup
+        // had them are switched off (the computer it came from polls that bot too).
+        if crate::config::is_embedded() && way != SettingsWay::Exact {
+            telegram_quieted = state.settings_store.quiet_new_telegram_commands(&commands_before)?;
+            if telegram_quieted > 0 {
+                rt = state.settings_store.snapshot();
+            }
+        }
         crate::calls_http::purge_after_fewer_days(state, days_before, rt.retention_days);
         // Language, answer style, phone names: process-wide, like a settings
         // save does (left alone in unit tests, where other tests read them).
@@ -2703,7 +2731,7 @@ async fn install(
         // Blocked numbers kept in an older settings file join the Blacklist.
         crate::contacts::absorb_reject_numbers(&state.settings_store, &state.contacts).await;
     }
-    Ok(Installed { restart_needed })
+    Ok(Installed { restart_needed, telegram_quieted })
 }
 
 /// The stores of `items` read their files again. True when one of them can

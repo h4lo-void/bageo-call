@@ -82,7 +82,9 @@ mod packs_store;
 mod locales_store;
 mod pair_v2;
 mod phone_link;
+mod emergency_pause;
 mod phone_region;
+mod phone_wake;
 mod phone_wifi;
 mod place_habits;
 mod secret_seal;
@@ -496,6 +498,47 @@ impl RingPrewarmRegistry {
     fn pending(&self) -> usize {
         self.entries().len()
     }
+
+    /// While the phone rings: how this phone's session `id` is doing. One that
+    /// already ended is dropped (as at pickup), and when it failed its kind is
+    /// kept for the call ([`note_ended_ring_prewarm`]).
+    fn watch(&self, serial: &str, id: u64) -> PrewarmWatch {
+        let mut entries = self.entries();
+        match entries.get(serial) {
+            Some(e) if e.id == id && !e.cancel.load(Ordering::Relaxed) => {
+                if !e.core.session.is_finished() {
+                    return PrewarmWatch::Running;
+                }
+            }
+            _ => return PrewarmWatch::Over,
+        }
+        let Some(mut e) = entries.remove(serial) else {
+            return PrewarmWatch::Over;
+        };
+        drop(entries);
+        e.cancel.store(true, Ordering::Relaxed);
+        match futures_util::FutureExt::now_or_never(&mut e.core.session) {
+            Some(Ok(ended)) => {
+                note_ended_ring_prewarm(serial, &e.cfg.model, &ended);
+                if ended.is_err() {
+                    info!("Ring prewarm failed while ringing serial={serial} id={id}");
+                    PrewarmWatch::Failed
+                } else {
+                    PrewarmWatch::Over
+                }
+            }
+            _ => PrewarmWatch::Over,
+        }
+    }
+}
+
+/// [`RingPrewarmRegistry::watch`]: the session still runs, failed, or is no
+/// longer this ring's (picked up, cancelled, replaced, or ended without an error).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrewarmWatch {
+    Running,
+    Failed,
+    Over,
 }
 
 /// Pickup: the ringing call's prewarmed session (persona mode only — the prewarm
@@ -1462,6 +1505,29 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
             }
         });
     }
+    // The phone app was closed while a call-back was under way: it is dialed
+    // again, or the owner told (appointments::recover_callbacks). An emergency
+    // pause the phone was in is kept over that (emergency_pause::keep_in).
+    // The phone's built-in Bageo only.
+    if crate::config::is_embedded() {
+        emergency_pause::keep_in(&config::data_dir());
+        let state = state.clone();
+        tokio::spawn(async move {
+            let rt = state.settings_store.snapshot();
+            let eff = rt.effective(&state.settings);
+            let ctx = appointments::CallbackCtx {
+                http: &state.http,
+                settings: &eff,
+                tasks: state.task_store.as_ref(),
+                control: state.control.as_ref(),
+                errands: Some(state.errands.as_ref()),
+            };
+            let waiting = appointments::recover_callbacks_on_phone(crate::config::is_embedded(), &ctx, &rt).await;
+            if let Some(waiting @ 1..) = waiting {
+                info!("call-backs left under way by the last run: {waiting} dialed again once the phone is idle");
+            }
+        });
+    }
     // Appointment call-backs a phone never reported on (the app drops a dial
     // that does not start without saying so): checked every 15 s.
     {
@@ -1472,6 +1538,15 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                 tick.tick().await;
                 appointment_callbacks(&state, "", None).await;
                 errand_tick(&state).await;
+                // The phone app wakes itself for the next of these (phone_wake);
+                // the phone's built-in Bageo only.
+                phone_wake::update(
+                    crate::config::is_embedded(),
+                    &config::data_dir(),
+                    state.errands.next_due(),
+                    appointments::callback_waiting(),
+                    chrono::Utc::now(),
+                );
             }
         });
     }
@@ -3308,6 +3383,12 @@ async fn handle_control_idle_ws(
                             info!("Whitelist urgent call: phone idle serial={serial} — owner-on-call mark cleared");
                         }
                         state.phones.on_status(&serial, &parsed);
+                        // The hour after the owner's emergency call: the phone dials nothing
+                        // for the AI. Ended early: what waited for it is dialed now.
+                        if emergency_pause::note_status(&serial, &parsed) == emergency_pause::Change::Resumed {
+                            appointment_retry_held(&state).await;
+                            errand_tick(&state).await;
+                        }
                         if let Some(in_call) = parsed.get("in_call").and_then(|v| v.as_bool()) {
                             appointments::note_phone_in_call(&serial, in_call);
                             if !in_call {
@@ -3375,42 +3456,24 @@ async fn handle_control_idle_ws(
                             let sim = call_sim_country(&serial);
                             // Who may be forwarded: the switches under the transfer menu. Our
                             // own calls going out are never declined.
-                            let target = match urgent_call::transfer_target(&rt, &caller, sim.as_deref()) {
+                            let target = match urgent_call::transfer_target_in(&rt, &caller, sim.as_deref(), embedded) {
                                 Some(t) if !errands::is_active_outbound_call(state.control.as_ref(), &serial, &caller).await => Some(t),
                                 _ => None,
                             };
                             if let Some(t) = target {
-                                let want_ring_phone = embedded
-                                    && (rt.standalone_whitelist_action == "ring_phone"
-                                        || (rt.whitelist_mode == "direct"
-                                            && rt.standalone_whitelist_action != "forward_number"
-                                            && rt.standalone_whitelist_action != "ai_only"));
-                                let want_forward = if embedded {
-                                    rt.standalone_whitelist_action == "forward_number"
-                                        || (rt.whitelist_mode == "direct"
-                                            && rt.standalone_whitelist_action != "ai_only")
-                                } else {
-                                    rt.whitelist_mode == "direct"
-                                };
-                                if want_ring_phone {
-                                    let _ = send_json(
-                                        &sink,
-                                        json!({
-                                            "type": "answer_plan",
-                                            "owner_pickup": true,
-                                            "caller_id": caller,
-                                            "caller_name": t.name,
-                                            "reason": "whitelist",
-                                        }),
-                                    )
-                                    .await;
+                                // The phone's built-in Bageo goes by `standalone_whitelist_action`
+                                // only; its forward_number is the urgent call to that number
+                                // (the AI answers), never a decline.
+                                let how = urgent_call::handling(&rt, t.who, embedded);
+                                if how == Some(urgent_call::Handling::RingOwner) {
+                                    let _ = send_json(&sink, owner_rings_plan(&caller, &t.name, "whitelist")).await;
                                     info!(
                                         "incoming serial={serial} caller={} ({:?}) standalone whitelist → owner_pickup=true",
                                         urgent_call::masked(&caller),
                                         t.who
                                     );
                                     continue;
-                                } else if want_forward {
+                                } else if how == Some(urgent_call::Handling::Decline) {
                                     let decline = state.control.supports_reject(&serial).await;
                                     if whitelist_direct_ready(&rt.whitelist_forward_number, decline) {
                                         record_whitelist_direct_transfer(
@@ -3471,9 +3534,28 @@ async fn handle_control_idle_ws(
                             );
                             continue;
                         }
+                        // The phone's built-in Bageo with no AI to answer (no key, AI off):
+                        // the phone rings for the owner instead of picking up and hanging up.
+                        if embedded
+                            && !ai_can_answer(&rt)
+                            && cid_route_on_hello(&serial, &caller, rt.answer_unknown_callers, false) == CidRoute::Greet
+                        {
+                            let name = contacts::lookup(&caller, call_sim_country(&serial).as_deref())
+                                .map(|c| c.name)
+                                .unwrap_or_default();
+                            let _ = send_json(&sink, owner_rings_plan(&caller, &name, AI_UNAVAILABLE)).await;
+                            warn!(
+                                "incoming serial={serial} caller={} AI cannot answer (on={} key_set={}) → owner_pickup=true",
+                                urgent_call::masked(&caller),
+                                rt.gemini_live_enabled,
+                                !rt.gemini_api_key.trim().is_empty()
+                            );
+                            continue;
+                        }
                         let ring_ms = rt.answer_ring_ms;
-                        let prewarm =
+                        let prewarm_id =
                             start_ring_prewarm(&state, &serial, &caller, sample_rate, &rt, ring_ms);
+                        let prewarm = prewarm_id.is_some();
                         let _ = send_json(
                             &sink,
                             json!({"type": "answer_plan", "delay_ms": ring_ms, "prewarm": prewarm}),
@@ -3483,6 +3565,9 @@ async fn handle_control_idle_ws(
                             "incoming serial={serial} caller={} answer_ring_ms={ring_ms} prewarm={prewarm}",
                             urgent_call::masked(&caller)
                         );
+                        if let (true, Some(id)) = (embedded, prewarm_id) {
+                            watch_ring_prewarm(&state, &sink, &serial, &caller, id, ring_ms);
+                        }
                     }
                     "incoming_cancel" => {
                         appointments::clear_phone_incoming(&serial);
@@ -4695,6 +4780,9 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                         }
                                     }
                                     maybe_notify_voicemail(&state, &call, &vm_notified);
+                                    if let Some(cause) = disconnect_cause_of(&parsed) {
+                                        ended_by::note_disconnect_cause(&serial, cause);
+                                    }
                                     call.note_ended(ended_by::LineEnd::PhoneSaid);
                                     let appointment_book = call.appointment_book();
                                     let snap = call.snap();
@@ -5602,15 +5690,23 @@ fn call_sim_country(serial: &str) -> Option<String> {
         .cloned()
 }
 
+/// Whitelist contacts are exempt from a Blacklist prefix while forwarding is on
+/// (the phone's built-in Bageo: [`urgent_call::transfer_on`], never `whitelist_mode`).
+fn whitelist_exempts_on(rt: &RuntimeSettings, embedded: bool) -> bool {
+    if embedded {
+        urgent_call::transfer_on(rt, true)
+    } else {
+        matches!(rt.whitelist_mode.as_str(), "direct" | "emergency" | "urgent")
+    }
+}
+
 fn whitelist_exempts_reject(
     rt: &RuntimeSettings,
     caller: &str,
     sim: Option<&str>,
     contacts_store: Option<&contacts::ContactStore>,
 ) -> bool {
-    if caller.trim().is_empty()
-        || !matches!(rt.whitelist_mode.as_str(), "direct" | "emergency" | "urgent")
-    {
+    if caller.trim().is_empty() || !whitelist_exempts_on(rt, crate::config::is_embedded()) {
         return false;
     }
     match contacts_store {
@@ -6069,6 +6165,69 @@ fn reject_answer_plan(decline: bool) -> Value {
         plan["reject"] = json!(true);
     }
     plan
+}
+
+/// Why the phone's built-in Bageo rings for the owner when the AI cannot take
+/// the call (`answer_plan` `reason`).
+const AI_UNAVAILABLE: &str = "ai_unavailable";
+
+/// A ring prewarm that failed this long or less before the planned pickup no
+/// longer sends the owner the ring: the phone may be answering already, and a
+/// late owner pickup would leave the owner with an answered call.
+const PREWARM_WATCH_MARGIN: Duration = Duration::from_millis(700);
+
+/// There is an AI to answer with: Gemini on, with a key (as the pickup checks).
+fn ai_can_answer(rt: &RuntimeSettings) -> bool {
+    rt.gemini_live_enabled && !rt.gemini_api_key.trim().is_empty()
+}
+
+/// `answer_plan` that rings the owner on the phone: the AI does not answer.
+fn owner_rings_plan(caller: &str, name: &str, reason: &str) -> Value {
+    json!({
+        "type": "answer_plan",
+        "owner_pickup": true,
+        "caller_id": caller,
+        "caller_name": name,
+        "reason": reason,
+    })
+}
+
+/// The phone's built-in Bageo: while the phone rings, the AI's session started
+/// for it (`id`) fails (no network, limit reached, key refused): the phone
+/// rings for the owner instead of the AI picking up and hanging up. Only while
+/// the pickup is still [`PREWARM_WATCH_MARGIN`] away.
+fn watch_ring_prewarm(state: &AppState, sink: &WsSink, serial: &str, caller: &str, id: u64, ring_ms: u32) {
+    let Some(window) = Duration::from_millis(u64::from(ring_ms)).checked_sub(PREWARM_WATCH_MARGIN) else {
+        return;
+    };
+    let registry = state.ring_prewarm.clone();
+    let sink = sink.clone();
+    let serial = serial.to_string();
+    let caller = caller.to_string();
+    tokio::spawn(async move {
+        let until = tokio::time::Instant::now() + window;
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if tokio::time::Instant::now() >= until {
+                return;
+            }
+            match registry.watch(&serial, id) {
+                PrewarmWatch::Running => {}
+                PrewarmWatch::Over => return,
+                PrewarmWatch::Failed => {
+                    let name = contacts::lookup(&caller, call_sim_country(&serial).as_deref())
+                        .map(|c| c.name)
+                        .unwrap_or_default();
+                    let _ = send_json(&sink, owner_rings_plan(&caller, &name, AI_UNAVAILABLE)).await;
+                    warn!(
+                        "incoming serial={serial} caller={} AI session failed while ringing → owner_pickup=true",
+                        urgent_call::masked(&caller)
+                    );
+                    return;
+                }
+            }
+        }
+    });
 }
 
 /// `whitelist_mode` `direct` hands a whitelisted caller to the owner's own
@@ -6615,7 +6774,7 @@ fn start_ring_prewarm(
     sample_rate: u32,
     rt: &RuntimeSettings,
     ring_ms: u32,
-) -> bool {
+) -> Option<u64> {
     // The call's data, before anything of it is read: pickup, reconnect and the
     // summary keep this one.
     let snap = call_snap::for_this_call();
@@ -6636,7 +6795,7 @@ fn start_ring_prewarm(
             reject_listed_on_sim(rt, caller_id, sim.as_deref(), None),
         ) != CidRoute::Greet
     {
-        return false;
+        return None;
     }
     // The prompts are read from the call's data (`call_snap::sync_scope`), and
     // the session reads it to its end (`start_gemini_session_core`).
@@ -6721,7 +6880,7 @@ fn start_ring_prewarm(
         tokio::time::sleep(ttl).await;
         registry.cancel(&serial, Some(id), "not answered");
     });
-    true
+    Some(id)
 }
 
 /// Pickup of a call whose Gemini session started while it rang: this media call
@@ -7233,23 +7392,24 @@ fn start_gemini_session_core(
     let sim_init = call_sim_country(serial)
         .or_else(|| phone_region::last_sim(&canonical_device_serial(serial)));
     let force_stall = contacts::is_force_stall(&cfg.caller_id, sim_init.as_deref()).is_some();
-    // `whitelist_mode` emergency for a caller who may be forwarded
-    // (urgent_call::transfer_target): the urgent part of the prompt, the alert and
-    // the call to the owner. Calls answered for the owner only: not the AI's own
-    // call-backs and errands.
-    let local_urgent_mode = crate::config::is_embedded()
-        && rt.standalone_whitelist_action == "urgent_prompt"
-        && rt.whitelist_mode != "direct";
-    let urgent_enabled = if crate::config::is_embedded() {
-        rt.standalone_whitelist_action != "ai_only"
-            && rt.standalone_whitelist_action != "ring_phone"
-            && (local_urgent_mode || rt.whitelist_mode == "emergency")
-    } else {
-        rt.whitelist_mode == "emergency"
-    };
-    let urgent_target = (urgent_enabled && persona && !is_callback && errand.is_none())
-        .then(|| urgent_call::transfer_target(rt, &cfg.caller_id, sim_init.as_deref()))
-        .flatten();
+    // A caller who may be forwarded (urgent_call::transfer_target) and whose call
+    // the AI answers (urgent_call::handling: a computer's `whitelist_mode`
+    // emergency, the phone's `urgent_prompt` / `forward_number`, and on the phone
+    // a number not in the contacts with `ring_phone`): the urgent part of the
+    // prompt, the alert and the call to the owner. Calls answered for the owner
+    // only: not the AI's own call-backs and errands.
+    let embedded = crate::config::is_embedded();
+    let urgent_handled = (persona && !is_callback && errand.is_none())
+        .then(|| urgent_call::transfer_target_in(rt, &cfg.caller_id, sim_init.as_deref(), embedded))
+        .flatten()
+        .and_then(|t| {
+            let how = urgent_call::handling(rt, t.who, embedded)?;
+            matches!(how, urgent_call::Handling::AiThenTakeover | urgent_call::Handling::AiThenDial).then_some((t, how))
+        });
+    let local_urgent_mode = urgent_handled
+        .as_ref()
+        .is_some_and(|(_, how)| *how == urgent_call::Handling::AiThenTakeover);
+    let urgent_target = urgent_handled.map(|(t, _)| t);
     // A number not in the contacts: one call to the owner per STRANGER_DIAL_EVERY.
     let urgent_key = urgent_target
         .as_ref()
@@ -7265,6 +7425,15 @@ fn start_gemini_session_core(
                 urgent_call::stranger_dials(),
                 std::time::Instant::now(),
             )
+        } else if embedded {
+            // The phone dials the number only when it reads as one.
+            urgent_call::forward_number_for(rt, sim_init.as_deref()).is_some()
+                && urgent_call::will_dial_local(
+                    t,
+                    urgent_key.as_deref().unwrap_or_default(),
+                    urgent_call::stranger_dials(),
+                    std::time::Instant::now(),
+                )
         } else {
             urgent_call::will_dial(
                 rt,
@@ -7283,9 +7452,16 @@ fn start_gemini_session_core(
     }
     let urgent_prompt = urgent_target.as_ref().map(|t| (t.who, urgent_will_call));
     let urgent_ctl = urgent_will_call.then(|| {
-        Arc::new(match urgent_key.clone() {
+        let ctl = match urgent_key.clone() {
             Some(key) => urgent_call::CallCtl::limited(key),
             None => urgent_call::CallCtl::default(),
+        };
+        Arc::new(if local_urgent_mode {
+            ctl.taken_over_here()
+        } else if urgent_call::forward_at_once(rt, embedded) {
+            ctl.dialed_at_once()
+        } else {
+            ctl
         })
     });
     let stall_cfg = (persona && !is_callback).then(|| {
@@ -9956,9 +10132,41 @@ fn scam_topic(j: &calls::ScamJudgement) -> Option<String> {
     Some(format!("{label}{}{}", locale::words(lang).sep, t.name(lang)))
 }
 
+/// The phone's `call_end` `disconnect_cause`, when it sent a non-empty string.
+fn disconnect_cause_of(msg: &serde_json::Value) -> Option<&str> {
+    msg.get("disconnect_cause").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// What the summary is told when the owner took the call over. The Chinese
+/// sentence is the one the summary prompt names; other languages get English,
+/// which that prompt also names.
+fn owner_takeover_line(lang: locale::Lang) -> String {
+    const ZH: &str = "AI 中途停止，主人接手（之後的話不在紀錄裡）";
+    match lang {
+        locale::Lang::ZhTw => ZH.to_string(),
+        locale::Lang::ZhCn => crate::zh_convert::to_cn(ZH),
+        _ => "The AI stopped midway and the owner took over (nothing said after that is in this record).".to_string(),
+    }
+}
+
 /// One short line for the summary model about how the call ended, from the
 /// record events and how the call was judged (in the owner's language, like the summary).
 fn summary_end_hint(events: &[String], scam: Option<&calls::ScamJudgement>) -> String {
+    let base = summary_end_hint_body(events, scam);
+    if !events.iter().any(|e| e == "owner_takeover") {
+        return base;
+    }
+    let line = owner_takeover_line(locale::notify_lang());
+    if base.trim().is_empty() {
+        line
+    } else if base.contains(&line) {
+        base
+    } else {
+        format!("{base} {line}")
+    }
+}
+
+fn summary_end_hint_body(events: &[String], scam: Option<&calls::ScamJudgement>) -> String {
     let has = |e: &str| events.iter().any(|x| x == e);
     let topic = scam.and_then(scam_topic);
     let w = locale::notify_words();
@@ -12854,6 +13062,29 @@ mod ai_fail_announce_tests {
         assert_eq!(summary_end_hint(&ev(&["persona_ai_fail_hangup", "ai_fail_announced"]), None), w.h_ai_fail_announced);
         assert_eq!(summary_end_hint(&ev(&["persona_ai_fail_hangup", "ai_fail_quota"]), None), w.h_ai_fail_hangup);
     }
+
+    /// The owner taking over is a fact of the summary input, in the language
+    /// the summary is written in, and it is not dropped when another end hint
+    /// is already there.
+    #[test]
+    fn an_owner_takeover_is_named_in_the_summary_hint() {
+        let ev = |e: &[&str]| e.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let zh = owner_takeover_line(locale::Lang::ZhTw);
+        let cn = owner_takeover_line(locale::Lang::ZhCn);
+        let en = owner_takeover_line(locale::Lang::En);
+        assert!(zh.contains("AI 中途停止，主人接手") && zh.contains("之後的話不在紀錄裡"));
+        assert_eq!(cn, crate::zh_convert::to_cn(&zh));
+        assert_ne!(cn, zh);
+        assert!(en.contains("stopped midway") && en.contains("nothing said after that"));
+        let only = summary_end_hint(&ev(&["owner_takeover"]), None);
+        assert!(only.contains(&owner_takeover_line(locale::notify_lang())), "{only}");
+        let with = summary_end_hint(&ev(&["persona_stall_spam", "owner_takeover"]), None);
+        assert!(with.contains(&owner_takeover_line(locale::notify_lang())) && with.contains("陪"), "{with}");
+        assert!(disconnect_cause_of(&json!({"type": "call_end", "disconnect_cause": " LOCAL "})).is_some());
+        assert_eq!(disconnect_cause_of(&json!({"type": "call_end", "disconnect_cause": "LOCAL"})), Some("LOCAL"));
+        assert!(disconnect_cause_of(&json!({"type": "call_end"})).is_none());
+        assert!(disconnect_cause_of(&json!({"disconnect_cause": "  "})).is_none());
+    }
 }
 
 #[cfg(test)]
@@ -13661,6 +13892,41 @@ mod access_and_whitelist_tests {
         assert!(!whitelist_direct_ready("  ", true));
         assert!(!whitelist_direct_ready("+886900000000", false), "the phone cannot decline");
         assert!(whitelist_direct_ready("+886900000000", true));
+    }
+
+    /// The phone's built-in Bageo with no key or the AI off rings the owner
+    /// (owner_pickup) instead of picking up and hanging up.
+    #[test]
+    fn with_no_ai_to_answer_the_phone_rings_the_owner() {
+        let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+        rt.gemini_live_enabled = true;
+        rt.gemini_api_key = "test-key".into();
+        assert!(ai_can_answer(&rt));
+        rt.gemini_api_key = "  ".into();
+        assert!(!ai_can_answer(&rt), "no key");
+        rt.gemini_api_key = "test-key".into();
+        rt.gemini_live_enabled = false;
+        assert!(!ai_can_answer(&rt), "AI off");
+        let plan = owner_rings_plan("+15550001111", "Amy", AI_UNAVAILABLE);
+        assert_eq!(plan["type"], "answer_plan");
+        assert_eq!(plan["owner_pickup"], true);
+        assert_eq!(plan["caller_id"], "+15550001111");
+        assert_eq!(plan["caller_name"], "Amy");
+        assert_eq!(plan["reason"], "ai_unavailable");
+        assert!(plan.get("reject").is_none(), "never a decline");
+        assert_eq!(owner_rings_plan("", "", "whitelist")["reason"], "whitelist");
+        // A failure this close to the pickup no longer turns the call over.
+        assert!(Duration::from_millis(3000).checked_sub(PREWARM_WATCH_MARGIN).is_some());
+        assert!(Duration::from_millis(500).checked_sub(PREWARM_WATCH_MARGIN).is_none());
+    }
+
+    /// A ring prewarm that is not this ring's (none, another id) is over for
+    /// the watch; the phone's later calls are not touched.
+    #[test]
+    fn a_ring_prewarm_watch_stops_when_the_ring_is_not_its_own() {
+        let reg = RingPrewarmRegistry::default();
+        assert_eq!(reg.watch("pixel-watch-a", 1), PrewarmWatch::Over);
+        assert_eq!(reg.pending(), 0);
     }
 
     /// The caller hung up, the caller is still on hold, or the AI's session is
@@ -15769,6 +16035,145 @@ mod call_flow_b_tests {
         )
         .await;
         (sink, phone)
+    }
+
+    /// The phone's "put it through to my other phone", both times
+    /// (`forward_when`) × the other phone answers or not. The session is live
+    /// until the test ends it; the test plays the model (its audio and its
+    /// hold-on line) and the phone (its add_call reports).
+    async fn forward_case(tag: &str, at_once: bool, answered: bool) {
+        use gemini_live::SessionEndReason;
+        let (state, root) = agent(tag);
+        // Outside the phone app the number comes from `whitelist_mode` emergency;
+        // what follows the hold-on line is the same.
+        state
+            .settings_store
+            .apply_patch(&json!({"whitelist_mode": "emergency", "whitelist_forward_number": "+15550001111"}))
+            .unwrap();
+        let serial = serial(tag);
+        let slot = opened_call(&state, &serial, "0200008888").await;
+        let ctl = Arc::new(if at_once { urgent_call::CallCtl::default().dialed_at_once() } else { urgent_call::CallCtl::default() });
+        let (dl_tx, dl_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (end_tx, end_rx) = tokio::sync::oneshot::channel::<anyhow::Result<SessionEndReason>>();
+        let mut core = ended_session(Ok(SessionEndReason::Goodbye));
+        core.session = tokio::spawn(async move { end_rx.await.unwrap_or(Ok(SessionEndReason::Cancelled)) });
+        core.dl_rx = dl_rx;
+        core.urgent_call = Some(ctl.clone());
+        let delivered = core.delivered_bytes.clone();
+        let (sink, mut phone) = test_socket::phone_socket().await;
+        let guard = current_guard().await;
+        let run = run_gemini_session_to_end(
+            core,
+            sink.clone(),
+            state.clone(),
+            serial.clone(),
+            slot.clone(),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::Mutex::new(None)),
+            Arc::new(std::sync::Mutex::new(String::new())),
+            None,
+            16_000,
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(std::sync::Mutex::new(None)),
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicBool::new(false)),
+            false,
+            None,
+            0,
+            guard,
+            true,
+        );
+        let rt = state.settings_store.snapshot();
+        let drive = async move {
+            let take_say = |wait: Duration| {
+                let ctl = ctl.clone();
+                async move {
+                    let until = tokio::time::Instant::now() + wait;
+                    while tokio::time::Instant::now() < until {
+                        if let Some(t) = ctl.take_say() {
+                            return Some(t);
+                        }
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    None
+                }
+            };
+            // The AI's greeting.
+            dl_tx.send(vec![0u8; 1280]).unwrap();
+            if at_once {
+                // Put through at once: the AI is asked for its hold-on line.
+                let turn = take_say(Duration::from_secs(8)).await.expect("hold-on line asked for");
+                assert_eq!(turn, urgent_call::put_through_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name));
+            } else {
+                // Only on an urgent matter: nothing is dialed meanwhile.
+                let quiet_until = tokio::time::Instant::now() + Duration::from_millis(6_500);
+                loop {
+                    let left = quiet_until.saturating_duration_since(tokio::time::Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    if let Some(msg) = test_socket::next_json(&mut phone, left).await {
+                        assert_ne!(msg["type"], "add_call", "dialed without an urgent matter");
+                    }
+                }
+                assert!(ctl.take_say().is_none());
+                // The caller says it is urgent; the AI says its hold-on line.
+                ctl.note_hold_line_from(delivered.load(Ordering::Relaxed));
+            }
+            // The hold-on line plays; the phone then dials the other phone.
+            dl_tx.send(vec![0u8; 1280]).unwrap();
+            let add = loop {
+                let msg = test_socket::next_json(&mut phone, Duration::from_secs(15)).await.expect("add_call");
+                if msg["type"] == "add_call" {
+                    break msg;
+                }
+            };
+            assert_eq!(add["number"], "+15550001111");
+            assert_eq!(add["merge"], true);
+            let id = add["id"].as_str().unwrap().to_string();
+            assert!(urgent_call::deliver(&json!({"type": "add_call_result", "id": id, "status": "dialing"})));
+            if answered {
+                assert!(urgent_call::deliver(&json!({"type": "add_call_result", "id": id, "status": "merged"})));
+                let until = tokio::time::Instant::now() + Duration::from_secs(5);
+                while !ctl.is_handed() && tokio::time::Instant::now() < until {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                assert!(ctl.is_handed(), "merged: the call is the two of theirs");
+                let _ = end_tx.send(Ok(SessionEndReason::Handed));
+            } else {
+                assert!(urgent_call::deliver(&json!({"type": "add_call_result", "id": id, "status": "failed", "reason": "no_answer"})));
+                // The AI comes back and says the owner will call back.
+                let turn = take_say(Duration::from_secs(5)).await.expect("the AI is back");
+                assert_eq!(turn, urgent_call::not_answered_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name));
+                assert!(!ctl.is_handed() && !ctl.is_paused());
+                let _ = end_tx.send(Ok(SessionEndReason::Goodbye));
+            }
+            drop(dl_tx);
+        };
+        tokio::join!(run, drive);
+        assert!(has(&slot, if answered { "whitelist_urgent_call_merged" } else { "whitelist_urgent_call_failed:no_answer" }).await);
+        urgent_call::clear_owner_on_call(&canonical_device_serial(&serial));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn forward_at_once_the_other_phone_answers() {
+        forward_case("fwd-ring-yes", true, true).await;
+    }
+
+    #[tokio::test]
+    async fn forward_at_once_the_other_phone_does_not_answer() {
+        forward_case("fwd-ring-no", true, false).await;
+    }
+
+    #[tokio::test]
+    async fn forward_when_urgent_the_other_phone_answers() {
+        forward_case("fwd-urgent-yes", false, true).await;
+    }
+
+    #[tokio::test]
+    async fn forward_when_urgent_the_other_phone_does_not_answer() {
+        forward_case("fwd-urgent-no", false, false).await;
     }
 
     /// A session that delivered audio and said goodbye hangs up. No voicemail.

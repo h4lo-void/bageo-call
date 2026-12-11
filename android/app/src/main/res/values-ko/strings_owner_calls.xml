@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">긴급 전화를 걸어 %1$s까지 AI 응답을 멈췄어요</string>
+    <string name="emergency_pause_text">긴급 기관이 다시 걸 수 있도록 그동안 모든 전화가 이 휴대폰에서 울려요.</string>
+    <string name="emergency_pause_resume">AI 응답 다시 켜기</string>
+    <string name="emergency_pause_channel">긴급 전화 후 AI 일시 중지</string>
+    <string name="owner_answer_failed">전화를 받지 못했어요. 다시 시도해 주세요.</string>
+    <string name="owner_ring_ai_unavailable">지금 AI가 받을 수 없어 바로 울려요</string>
+</resources>

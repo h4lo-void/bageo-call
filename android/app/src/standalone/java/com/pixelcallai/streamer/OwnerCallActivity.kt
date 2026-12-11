@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
@@ -70,6 +71,15 @@ class OwnerCallActivity : Activity() {
     private var aiMissed = false
     private var selectedSubId: Int? = null
     private var showDtmfPad = false
+    /**
+     * The call this screen shows (its instance in [SilentInCallService]; 0 = not known yet,
+     * then the first call it sees). Its buttons act on this call only, and it closes only
+     * when this call ends.
+     */
+    private var shownCall = 0L
+    /** When "answer" went out ([SystemClock.uptimeMillis]); 0 = not waiting for the call to come up. */
+    private var answerSentAt = 0L
+    private var resumed = false
 
     private val handler = Handler(Looper.getMainLooper())
     private val tickRunnable = object : Runnable {
@@ -117,6 +127,9 @@ class OwnerCallActivity : Activity() {
         wireButtons()
         setupDialpads()
         applyIntent(intent)
+        // A notification button that opened this screen: answer or take over now. Not again
+        // when the screen is only re-created (rotation).
+        if (savedInstanceState == null) doRequested(intent)
     }
 
     private fun applyEdgeToEdgeInsets() {
@@ -135,22 +148,74 @@ class OwnerCallActivity : Activity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        if (intent != null) applyIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            applyIntent(intent)
+            doRequested(intent)
+        }
+    }
+
+    /**
+     * What a notification button asked for ([OwnerRing.EXTRA_DO]), done once this screen is
+     * up, so the owner always has the call controls and the hang-up button.
+     */
+    private fun doRequested(i: Intent) {
+        val what = i.getStringExtra(OwnerRing.EXTRA_DO).orEmpty()
+        if (what.isEmpty()) return
+        i.removeExtra(OwnerRing.EXTRA_DO)
+        when (what) {
+            OwnerRing.DO_ANSWER_RING, OwnerRing.DO_ANSWER_WHITELIST -> sendAnswer()
+            OwnerRing.DO_TAKEOVER -> takeOver()
+        }
+    }
+
+    /**
+     * Answer this screen's call. The screen keeps ringing until the system reports the call
+     * up, then shows the call controls; still ringing after a while, it says so.
+     */
+    private fun sendAnswer() {
+        if (currentMode == MODE_INCOMING) {
+            OwnerRing.answer(this, openScreen = false, instanceId = shownCall)
+        } else {
+            CallAudioService.answerWhitelistForOwner(this, shownCall, fromScreen = true)
+        }
+        answerSentAt = SystemClock.uptimeMillis()
+        findViewById<Button>(R.id.ocBtnWlAnswer).isEnabled = false
+        updateLiveState()
+    }
+
+    private fun takeOver() {
+        CallAudioService.requestOwnerTakeover(this, urgentId.takeIf { it.isNotBlank() }, shownCall, fromScreen = true)
+        currentMode = MODE_IN_CALL
+        renderMode()
     }
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        OwnerRing.setCallScreenShowing(shownCall)
         handler.removeCallbacks(tickRunnable)
         handler.post(tickRunnable)
     }
 
     override fun onPause() {
         handler.removeCallbacks(tickRunnable)
+        resumed = false
+        OwnerRing.setCallScreenShowing(null)
         super.onPause()
     }
 
     private fun applyIntent(i: Intent) {
         currentMode = i.getStringExtra("mode")?.takeIf { it.isNotBlank() } ?: MODE_IN_CALL
+        val call = i.getLongExtra(OwnerRing.EXTRA_CALL, 0L)
+        if (call != 0L && call != shownCall) {
+            // Another call: nothing of the previous one's answer carries over.
+            shownCall = call
+            answerSentAt = 0L
+            findViewById<Button>(R.id.ocBtnWlAnswer).isEnabled = true
+        }
+        if (currentMode == MODE_DIALER) shownCall = 0L
+        if (resumed) OwnerRing.setCallScreenShowing(shownCall)
         callerId = i.getStringExtra("caller_id").orEmpty()
         callerName = i.getStringExtra("caller_name").orEmpty()
         reason = i.getStringExtra("reason").orEmpty()
@@ -171,33 +236,25 @@ class OwnerCallActivity : Activity() {
     private fun wireButtons() {
         findViewById<Button>(R.id.ocBtnWlAnswer).setOnClickListener { v ->
             tapHaptic(v)
-            if (currentMode == MODE_INCOMING) {
-                OwnerRing.answer(this, openScreen = false)
-            } else {
-                CallAudioService.answerWhitelistForOwner(this)
-            }
-            currentMode = MODE_IN_CALL
-            renderMode()
+            sendAnswer()
         }
         findViewById<Button>(R.id.ocBtnWlHandAi).setOnClickListener { v ->
             tapHaptic(v)
-            CallAudioService.handWhitelistToAi(this)
+            CallAudioService.handWhitelistToAi(this, shownCall)
             finish()
         }
         findViewById<Button>(R.id.ocBtnWlReject).setOnClickListener { v ->
             tapHaptic(v)
             if (currentMode == MODE_INCOMING) {
-                OwnerRing.decline(this)
+                OwnerRing.decline(this, shownCall)
             } else {
-                CallAudioService.rejectWhitelistForOwner(this)
+                CallAudioService.rejectWhitelistForOwner(this, shownCall)
             }
             finish()
         }
         findViewById<Button>(R.id.ocBtnUrgentTake).setOnClickListener { v ->
             tapHaptic(v)
-            CallAudioService.requestOwnerTakeover(this, urgentId)
-            currentMode = MODE_IN_CALL
-            renderMode()
+            takeOver()
         }
         findViewById<Button>(R.id.ocBtnUrgentDecline).setOnClickListener { v ->
             tapHaptic(v)
@@ -206,7 +263,7 @@ class OwnerCallActivity : Activity() {
         }
         findViewById<Button>(R.id.ocBtnInCallHangup).setOnClickListener { v ->
             tapHaptic(v)
-            CallAudioService.hangupActiveCall(this)
+            CallAudioService.hangupActiveCall(this, shownCall)
             finish()
         }
         btnSpeaker.setOnClickListener { v ->
@@ -465,14 +522,16 @@ class OwnerCallActivity : Activity() {
                 avatarText.text = avatarGlyph(callerName, callerId)
                 // A call that rings for the owner (the AI could not take it, or a normal
                 // phone) rings here the same way, without "hand to AI".
+                val aiUnavailable = currentMode == MODE_INCOMING_WL && CallScreenRules.isAiUnavailable(reason)
                 badgeText.text = getString(
                     when {
                         aiMissed -> R.string.sa_ai_missed_title
+                        aiUnavailable -> R.string.owner_ring_ai_unavailable
                         currentMode == MODE_INCOMING -> R.string.sa_incoming_title
                         else -> R.string.sa_badge_whitelist
                     },
                 )
-                val handAi = currentMode == MODE_INCOMING_WL && !aiMissed
+                val handAi = currentMode == MODE_INCOMING_WL && !aiMissed && !aiUnavailable
                 findViewById<Button>(R.id.ocBtnWlHandAi).visibility = if (handAi) View.VISIBLE else View.GONE
                 titleText.text = displayTitle
                 subtitleText.text = callerId.takeIf { callerName.isNotBlank() }.orEmpty()
@@ -504,19 +563,44 @@ class OwnerCallActivity : Activity() {
 
     private fun updateLiveState() {
         if (currentMode == MODE_DIALER) return
-        val snap = SilentInCallService.ownerCallSnapshot()
-        if (snap == null) {
-            if (currentMode == MODE_IN_CALL || currentMode == MODE_INCOMING) {
-                finish()
-            }
-            return
-        }
-        if (snap.state == Call.STATE_DISCONNECTED || snap.state == Call.STATE_DISCONNECTING) {
+        val (seen, snap) = SilentInCallService.ownerCallLookup(shownCall)
+        // This screen's own call ended: close. Not seeing it for a moment (the in-call
+        // service not bound yet) changes nothing.
+        if (CallScreenRules.shouldClose(seen, snap?.state)) {
             finish()
             return
         }
-        if (currentMode == MODE_INCOMING && snap.state == Call.STATE_ACTIVE) {
-            // Answered elsewhere (a headset button, the notification): show the call controls.
+        if (snap == null) return
+        if (shownCall == 0L && snap.instanceId != 0L) {
+            // From now on this screen is about this call only.
+            shownCall = snap.instanceId
+            if (resumed) OwnerRing.setCallScreenShowing(shownCall)
+        }
+        val ringing = currentMode == MODE_INCOMING || currentMode == MODE_INCOMING_WL
+        if (ringing && answerSentAt != 0L) {
+            when (CallScreenRules.answerWait(answerSentAt, SystemClock.uptimeMillis(), snap.state)) {
+                CallScreenRules.AnswerWait.CONNECTED -> {
+                    answerSentAt = 0L
+                    currentMode = MODE_IN_CALL
+                    renderMode()
+                    return
+                }
+                CallScreenRules.AnswerWait.FAILED -> {
+                    answerSentAt = 0L
+                    findViewById<Button>(R.id.ocBtnWlAnswer).isEnabled = true
+                    Toast.makeText(this, R.string.owner_answer_failed, Toast.LENGTH_LONG).show()
+                }
+                CallScreenRules.AnswerWait.WAITING -> {}
+            }
+            return
+        }
+        if (ringing && snap.state == Call.STATE_ACTIVE) {
+            if (currentMode == MODE_INCOMING_WL && !CallAudioService.isOwnerHandlingCall()) {
+                // The AI answered it: nothing for the owner here.
+                finish()
+                return
+            }
+            // Answered elsewhere (a headset button): show the call controls.
             currentMode = MODE_IN_CALL
             renderMode()
             return

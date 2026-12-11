@@ -5440,7 +5440,12 @@ pub async fn sweep(env: &Env<'_>) {
         // A scheduled errand waits for its phone as long as grab mode's window.
         let phone_limit = if e.scheduled_at.is_empty() { QUEUE_LIMIT } else { e.grab_rules().window };
         let (limit, code) = if behind { (SAME_NUMBER_LIMIT, "number_busy") } else { (phone_limit, "phone_busy") };
-        if age(&e.queued_at).is_some_and(|a| a >= limit) {
+        // The phone's emergency pause (the hour after the owner's emergency call):
+        // not dialed meanwhile, and the wait does not count it.
+        if crate::emergency_pause::paused(&e.serial) {
+            continue;
+        }
+        if waited_for_phone(&e, &e.queued_at).is_some_and(|a| a >= limit) {
             // Its turn may have just come: then its call is out, not given up.
             if behind && !appointments::drop_errand_call(&e.id) {
                 continue;
@@ -5459,12 +5464,20 @@ pub async fn sweep(env: &Env<'_>) {
             continue;
         }
         if let Ok(pick) = pick_phone_abroad(&env.phones, &e.number, &e.phone_asked, e.sub_id_asked, &home, e.abroad_ok) {
-            if !pick.busy {
+            if !pick.busy && !crate::emergency_pause::paused(&pick.serial) {
                 dial(env, &e.id, &pick).await;
             }
         }
     }
     redial_due(env, &home).await;
+}
+
+/// How long errand `e` has waited since `stamp` (RFC 3339), without the time
+/// its phone was in its emergency pause ([`crate::emergency_pause`]).
+fn waited_for_phone(e: &Errand, stamp: &str) -> Option<Duration> {
+    let waited = age(stamp)?;
+    let since = chrono::DateTime::parse_from_rfc3339(stamp.trim()).ok()?.timestamp_millis();
+    Some(crate::emergency_pause::waited_without_pause(&e.serial, since, waited))
 }
 
 /// "Redial until answered": errands whose next try is due are dialed (a busy
@@ -5482,7 +5495,14 @@ async fn redial_due(env: &Env<'_>, home: &str) -> Vec<String> {
         if due > now || appointments::errand_call_known(&e.id) {
             continue;
         }
-        if e.grab_over(now) {
+        // The phone's emergency pause: no try meanwhile, and its window is
+        // longer by the time paused.
+        if crate::emergency_pause::paused(&e.serial) {
+            continue;
+        }
+        let paused_ms = utc_of(&e.grab_since)
+            .map_or(0, |since| crate::emergency_pause::paused_ms_between(&e.serial, since.timestamp_millis(), now.timestamp_millis()));
+        if e.grab_over(now - chrono::Duration::milliseconds(paused_ms)) {
             let why = if matches!(e.call_code.as_str(), "phone_busy" | "no_phone" | "sim_unknown" | "no_sim_for_country") { code_reason(&w, &e.call_code) } else { w.outcomes[4] };
             warn!(errand = e.id.as_str(), code = e.call_code.as_str(), "errand: its window is over");
             let result = Outcome { outcome: "no_answer".into(), summary: why.into(), ..Default::default() };
@@ -6473,6 +6493,62 @@ mod tests {
         let redial = next_json(&mut ph, Duration::from_secs(2)).await.expect("redial");
         assert_eq!(redial["task_id"].as_str(), Some(e.id.as_str()));
         assert_ne!(redial["call_id"], placed["call_id"]);
+    }
+
+    /// The phone refuses an errand during the hour after the owner's emergency
+    /// call: it waits, is not dialed meanwhile, and the pause does not count
+    /// against its ten minutes. Paused 60 minutes: dialed as usual afterwards.
+    /// Ended early: dialed at once.
+    #[tokio::test]
+    async fn an_errand_waits_out_the_emergency_pause() {
+        use crate::emergency_pause;
+        const MIN: i64 = 60_000;
+        for (case, early) in [("after", false), ("early", true)] {
+            let rig = Rig::new();
+            let (sink, mut ph) = phone_socket().await;
+            let serial = format!("phone-pause-errand-{case}");
+            emergency_pause::clear(&serial);
+            rig.control.register_client(serial.clone(), sink).await;
+            let free = || vec![phone(&serial, &[(1, "tw")])];
+            let number = if early { "0223456738" } else { "0223456739" };
+            let e = create(&rig.env(free()), &json!({"number": number, "task": "問明天有沒有營業"})).await.unwrap();
+            let placed = next_json(&mut ph, Duration::from_secs(2)).await.expect("place_call");
+            let refused = json!({
+                "type": "place_call_failed",
+                "reason": "incoming_call",
+                "call_id": placed["call_id"],
+                "task_id": e.id,
+                "emergency_pause_until": emergency_pause::now_ms() + 60 * MIN,
+            });
+            appointments::on_callback_event(&rig.env(vec![]).cb(), &serial, &refused).await;
+            let back = rig.store.get(&e.id).unwrap();
+            assert_eq!((back.status.as_str(), back.call_code.as_str()), (QUEUED, "phone_busy"), "{case}");
+            assert!(emergency_pause::paused(&serial));
+            // Paused for half an hour already: not dialed and not given up.
+            emergency_pause::clear(&serial);
+            let now = emergency_pause::now_ms();
+            emergency_pause::pause_at(&serial, now + 30 * MIN, now - 30 * MIN);
+            rig.store.update(&e.id, |e| e.queued_at = (chrono::Local::now() - chrono::Duration::minutes(31)).to_rfc3339());
+            sweep(&rig.env(free())).await;
+            assert_eq!(rig.store.get(&e.id).unwrap().status, QUEUED, "{case}");
+            assert_eq!(next_json(&mut ph, QUIET).await, None, "{case}: nothing dialed while paused");
+            if early {
+                assert_eq!(emergency_pause::resume_at(&serial, emergency_pause::now_ms()), emergency_pause::Change::Resumed);
+            } else {
+                // 65 minutes of waiting, 60 of them paused, the pause over.
+                emergency_pause::clear(&serial);
+                let now = emergency_pause::now_ms();
+                emergency_pause::pause_at(&serial, now - 2 * MIN, now - 62 * MIN);
+                rig.store.update(&e.id, |e| e.queued_at = (chrono::Local::now() - chrono::Duration::minutes(65)).to_rfc3339());
+            }
+            sweep(&rig.env(free())).await;
+            let dialing = rig.store.get(&e.id).unwrap();
+            assert_eq!(dialing.status, DIALING, "{case}: dialed, not failed");
+            let again = next_json(&mut ph, Duration::from_secs(2)).await.expect("redial");
+            assert_eq!(again["task_id"].as_str(), Some(e.id.as_str()));
+            assert_ne!(again["call_id"], placed["call_id"]);
+            emergency_pause::clear(&serial);
+        }
     }
 
     #[tokio::test]

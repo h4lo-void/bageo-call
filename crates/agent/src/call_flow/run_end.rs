@@ -107,15 +107,40 @@ pub(crate) async fn run_gemini_session_to_end(
         let urgent_coord_w = urgent_coord.clone();
         let delivered_bytes = delivered_bytes.clone();
         let transcript_w = gemini_transcript.clone();
+        let audio_open_w = audio_open.clone();
         // The call's data: the urgent call's turns (`urgent_call::*_turn`) are made here.
         call_snap::spawn_in_scope(async move {
             let mut stall_recorded = false;
             let mut urgent_recorded = false;
             let mut judged_seen: Option<calls::ScamJudgement> = None;
+            // `forward_when` ring: when the AI's audio first reached the call.
+            let mut audio_seen_at: Option<std::time::Instant> = None;
+            let mut at_once_asked = false;
             loop {
                 if !media_call_guard.is_current() {
                     info!("Gemini hangup watcher invalidated serial={serial}");
                     break;
+                }
+                // The phone's forward_number with `forward_when` ring: once the
+                // greeting has played (or a few seconds after the AI's audio
+                // opened), the AI asks the caller to hold on and that line counts
+                // as the hold-on line: the phone dials once it has played.
+                if !at_once_asked {
+                    if let Some(ctl) = urgent_ctl.as_ref().filter(|c| c.at_once() && !c.dial_blocked()) {
+                        if audio_seen_at.is_none() && audio_open_w.load(Ordering::Relaxed) {
+                            audio_seen_at = Some(std::time::Instant::now());
+                        }
+                        let greeted = delivered_bytes.load(Ordering::Relaxed) > 0
+                            && !play_head.generating()
+                            && !play_head.ai_audible(Duration::from_millis(400));
+                        if audio_seen_at.is_some_and(|t| greeted || t.elapsed() >= urgent_call::AT_ONCE_GREETING_WAIT) {
+                            at_once_asked = true;
+                            let rt = state.settings_store.snapshot();
+                            ctl.resume_with(urgent_call::put_through_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name));
+                            ctl.note_hold_line_from(delivered_bytes.load(Ordering::Relaxed));
+                            info!("Forward at once serial={serial}: the AI asks the caller to hold on, the phone dials next");
+                        }
+                    }
                 }
                 // Whitelist urgent call: when the AI says its strong hold-on line, it
                 // triggers the urgent alert and dial even if the caller's phrasing was
@@ -198,17 +223,18 @@ pub(crate) async fn run_gemini_session_to_end(
                             "{urg_title}\n{}: {caller_disp}\n{}: {dev}\n{urg_label}: {reason}{fwd_line}\n{urg_footer}",
                             p.s_caller, p.n_phone
                         );
-                        tokio::spawn(async move {
-                            let _ = notify::send_text_alert(&http, &settings, "whitelist_urgent_transfer", urg_title, &alert).await;
-                        });
+                        // Put through at once (`forward_when` ring): nothing urgent was said.
+                        if !urgent_ctl.as_ref().is_some_and(|c| c.at_once()) {
+                            tokio::spawn(async move {
+                                let _ = notify::send_text_alert(&http, &settings, "whitelist_urgent_transfer", urg_title, &alert).await;
+                            });
+                        }
                         // `whitelist_mode` emergency with the owner's number set (or standalone
                         // `urgent_prompt` local takeover): handle urgent call prompt/transfer.
                         if let Some(ctl) = urgent_ctl.clone().filter(|c| !c.dial_blocked()) {
                             let on_fail = urgent_call::not_answered_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name);
                             let on_callback = urgent_call::callback_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name);
-                            let use_local_prompt = crate::config::is_embedded()
-                                && rt.standalone_whitelist_action == "urgent_prompt"
-                                && rt.whitelist_mode != "direct";
+                            let use_local_prompt = ctl.takeover_here();
                             let can_allow = ctl
                                 .limit_key()
                                 .is_none_or(|k| urgent_call::stranger_dials().take(k, std::time::Instant::now()));
