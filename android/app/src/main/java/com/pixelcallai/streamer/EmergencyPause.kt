@@ -3,7 +3,7 @@
 
 package com.pixelcallai.streamer
 
-import android.app.NotificationChannel
+import com.pixelcallai.streamer.live.NotifyPolicy
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -151,15 +151,12 @@ object EmergencyPause {
         }
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         try {
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    ctx.getString(R.string.emergency_pause_channel),
-                    NotificationManager.IMPORTANCE_DEFAULT,
-                ).apply {
-                    setSound(null, null)
-                    enableVibration(false)
-                },
+            NotifyPolicy.legacyChannel(
+                ctx,
+                CHANNEL_ID,
+                ctx.getString(R.string.emergency_pause_channel),
+                NotificationManager.IMPORTANCE_DEFAULT,
+                silent = true,
             )
             val until = DateFormat.getTimeFormat(ctx).format(Date(ends))
             val resume = PendingIntent.getBroadcast(

@@ -225,7 +225,7 @@ class AgentControlClient(
                                 }
                                 onCommand(obj)
                             }
-                            "place_call", "blocklist_sync", "answer_plan", "set_mode", "send_sms", "local_notice", "uplink_fit" -> onCommand(obj)
+                            "place_call", "blocklist_sync", "answer_plan", "set_mode", "send_sms", "local_notice", "uplink_fit", "live_event", "ui_labels" -> onCommand(obj)
                             else -> Log.i(TAG, "control TEXT type=${obj.optString("type")} len=${message.length}")
                         }
                     } catch (e: Exception) {

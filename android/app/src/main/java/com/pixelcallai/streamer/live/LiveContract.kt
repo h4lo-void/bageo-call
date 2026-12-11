@@ -3,6 +3,8 @@
 
 package com.pixelcallai.streamer.live
 
+import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import androidx.core.app.NotificationCompat
@@ -626,14 +628,19 @@ internal object LiveJson {
         append('"')
     }
 
-    sealed class Json {
-        data class Obj(val map: Map<String, Json>) : Json()
-        data class Arr(val items: List<Json>) : Json()
-        data class Str(val value: String) : Json()
-        data class Num(val raw: String) : Json()
-        data class Bool(val value: Boolean) : Json()
-        data object Null : Json()
-    }
+    sealed class Json
+
+    data class Obj(val map: Map<String, Json>) : Json()
+
+    data class Arr(val items: List<Json>) : Json()
+
+    data class Str(val value: String) : Json()
+
+    data class Num(val raw: String) : Json()
+
+    data class Bool(val value: Boolean) : Json()
+
+    data object Null : Json()
 
     private class Parser(private val s: String) {
         private var i = 0
@@ -836,7 +843,50 @@ object NotificationEnhancers {
  * creates the same channel. The notify-policy block replaces the body.
  */
 object NotifyPolicy {
-    fun channel(ctx: Context, e: NotifyEvent): String = currentChannelId(e)
+    fun channel(ctx: Context, e: NotifyEvent): String {
+        val id = currentChannelId(e)
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return id
+        val channel = NotificationChannel(id, channelName(ctx, e), currentImportance(e))
+        if (e == NotifyEvent.AI_LIVE) {
+            channel.setSound(null, null)
+            channel.enableVibration(false)
+            channel.setShowBadge(false)
+            channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        nm.createNotificationChannel(channel)
+        return id
+    }
+
+    /** Channels the app has today that are not one of the eight events (ring, missed, pause, service). */
+    fun legacyChannel(
+        ctx: Context,
+        id: String,
+        name: String,
+        importance: Int,
+        silent: Boolean = false,
+    ): String {
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return id
+        val channel = NotificationChannel(id, name, importance)
+        if (silent) {
+            channel.setSound(null, null)
+            channel.enableVibration(false)
+        }
+        nm.createNotificationChannel(channel)
+        return id
+    }
+
+    private fun channelName(ctx: Context, e: NotifyEvent): String = when (currentChannelId(e)) {
+        "bageo_live_call" -> resString(ctx, "sa_channel_live_call", "通話中")
+        "bageo_owner_calls" -> resString(ctx, "sa_channel_owner_calls", "重要來電與急事接聽")
+        else -> resString(ctx, "sa_channel_summaries", "AI 通話摘要")
+    }
+
+    private fun resString(ctx: Context, name: String, fallback: String): String = try {
+        val id = ctx.resources.getIdentifier(name, "string", ctx.packageName)
+        if (id != 0) ctx.getString(id) else fallback
+    } catch (_: Exception) {
+        fallback
+    }
 
     fun decorate(
         ctx: Context,
