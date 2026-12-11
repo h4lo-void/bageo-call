@@ -1602,12 +1602,9 @@
     "m_sg_g_more": "Weiteres",
     "imp_who": "Wer ist wichtig",
     "imp_how": "Wenn sie anrufen",
-    "m_wl_forward_h": "Holt das andere Telefon dazu, alle drei in einem Gespräch.",
     "imp_fwd_num": "Telefon für die Weiterleitung",
     "imp_fwd_need": "Gib die Nummer für die Weiterleitung ein.",
     "imp_fwd_bad": "Das ist keine Telefonnummer: nur Ziffern, bei Bedarf mit + davor.",
-    "imp_foot": "Alle anderen Anrufe nimmt wie gewohnt die KI an.",
-    "imp_none": "Ist nichts angehakt, nimmt die KI alle Anrufe an.",
     "imp_all_ai": "Alles an die KI",
     "sv_stall_on": "Hinhalten",
     "sv_no_note": "Keine Notiz",
@@ -1630,7 +1627,6 @@
     "ic_done": "Geändert. Der Startbildschirm zeigt es eventuell erst nach ein paar Sekunden.",
     "imp_fwd_when": "Wann weiterleiten",
     "imp_fwd_urgent": "Nur bei Dringendem (KI nimmt zuerst ab)",
-    "imp_fwd_ring": "Sofort beim Anruf",
-    "imp_fwd_ring_h": "Das Telefon nimmt ab, bittet kurz zu warten und ruft sofort das andere an; geht keiner ran, übernimmt die KI."
+    "imp_fwd_ring": "Sofort beim Anruf"
   }
 }

@@ -1071,14 +1071,14 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
           <div class="opts" role="group" aria-labelledby="lbl-imp-who">
             <label class="opt"><input type="checkbox" class="ck" id="f-transfer_whitelist" data-k="transfer_whitelist" data-t="bool" /><span><b data-i18n="f_wl_who_wl"></b></span></label>
             <label class="opt"><input type="checkbox" class="ck" id="f-transfer_contacts" data-k="transfer_contacts" data-t="bool" /><span><b data-i18n="f_wl_who_contacts"></b></span></label>
-            <label class="opt" id="impOthersRow"><input type="checkbox" class="ck" id="f-transfer_others" data-k="transfer_others" data-t="bool" /><span><b data-i18n="f_wl_who_others"></b><small data-i18n="f_wl_who_others_h"></small></span></label>
+            <label class="opt" id="impOthersRow"><input type="checkbox" class="ck" id="f-transfer_others" data-k="transfer_others" data-t="bool" /><span><b data-i18n="f_wl_who_others"></b></span></label>
           </div>
 
           <h3 class="gl" id="lbl-m-wl" data-i18n="imp_how"></h3>
           <div class="choice" role="radiogroup" aria-labelledby="lbl-m-wl" id="mWlGroup">
             <label><input type="radio" name="m_wl_action" value="ring_phone" /><span><b data-i18n="m_wl_ring"></b></span></label>
             <label><input type="radio" name="m_wl_action" value="urgent_prompt" /><span><b data-i18n="m_wl_urgent"></b></span></label>
-            <label><input type="radio" name="m_wl_action" value="forward_number" /><span><b data-i18n="m_wl_forward"></b><small data-i18n="m_wl_forward_h"></small></span></label>
+            <label><input type="radio" name="m_wl_action" value="forward_number" /><span><b data-i18n="m_wl_forward"></b></span></label>
           </div>
 
           <!-- The other phone: only with "Pass to another phone" -->
@@ -1091,10 +1091,9 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
             <h3 class="gl" id="lbl-fwd-when" data-i18n="imp_fwd_when"></h3>
             <div class="choice" role="radiogroup" aria-labelledby="lbl-fwd-when" data-k="forward_when" data-t="radio" id="fwdWhen">
               <label><input type="radio" name="forward_when" value="urgent" /><span><b data-i18n="imp_fwd_urgent"></b></span></label>
-              <label><input type="radio" name="forward_when" value="ring" /><span><b data-i18n="imp_fwd_ring"></b><small data-i18n="imp_fwd_ring_h"></small></span></label>
+              <label><input type="radio" name="forward_when" value="ring" /><span><b data-i18n="imp_fwd_ring"></b></span></label>
             </div>
           </div>
-          <p class="foot" id="impFoot" data-i18n="imp_foot"></p>
         </div>
       </div>
 
@@ -7094,7 +7093,6 @@ function renderImportant() {
   // The form fills these from the setting; a Bageo without it yet shows the default.
   const whens = Array.from(document.querySelectorAll('input[name="forward_when"]'));
   if (!whens.some((r) => r.checked)) whens.forEach((r) => { r.checked = r.value === fwdWhen(); });
-  $("impFoot").textContent = t(importantAnyone() ? "imp_foot" : "imp_none");
   if (act === "forward_number") showFwdError(false);
 }
 // The phone keeps its own copy for the call screens; it is set without a "Saved".

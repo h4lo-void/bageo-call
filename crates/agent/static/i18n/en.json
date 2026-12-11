@@ -1602,12 +1602,9 @@
     "m_sg_g_more": "More",
     "imp_who": "Who is important",
     "imp_how": "When they call",
-    "m_wl_forward_h": "Joins the other phone in, all three of you on one call.",
     "imp_fwd_num": "Phone to pass calls to",
     "imp_fwd_need": "Enter the number to pass calls to.",
     "imp_fwd_bad": "That isn't a phone number: digits only, with + in front if needed.",
-    "imp_foot": "Everyone else is answered by the AI as usual.",
-    "imp_none": "With none ticked, the AI answers every call.",
     "imp_all_ai": "All to the AI",
     "sv_stall_on": "Keep them talking",
     "sv_no_note": "No note",
@@ -1630,7 +1627,6 @@
     "ic_done": "Changed. The home screen may take a few seconds to show it.",
     "imp_fwd_when": "When to pass it on",
     "imp_fwd_urgent": "Only if urgent (AI answers first)",
-    "imp_fwd_ring": "As soon as they call",
-    "imp_fwd_ring_h": "The phone answers, asks them to hold and calls the other phone at once; if no one picks up, the AI takes the call."
+    "imp_fwd_ring": "As soon as they call"
   }
 }

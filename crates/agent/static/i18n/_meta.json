@@ -8363,11 +8363,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_wl_forward_h": {
-    "where": "Phone app, under the choice Pass to another phone: what it does (when is chosen below it). English: Joins the other phone in, all three of you on one call.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "imp_fwd_num": {
     "where": "Phone app: label of the number field shown with Pass to another phone. English: Phone to pass calls to",
     "who": "the owner",
@@ -8380,16 +8375,6 @@
   },
   "imp_fwd_bad": {
     "where": "Phone app: red line under that field when it is not a phone number; it is not saved. English: That isn't a phone number: digits only, with + in front if needed.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "imp_foot": {
-    "where": "Phone app, foot of Important callers when someone is ticked. English: Everyone else is answered by the AI as usual.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "imp_none": {
-    "where": "Phone app, foot of Important callers when nothing is ticked. English: With none ticked, the AI answers every call.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8505,11 +8490,6 @@
   },
   "imp_fwd_ring": {
     "where": "Phone app: choice: pass the call on as soon as it comes in. English: As soon as they call",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "imp_fwd_ring_h": {
-    "where": "Phone app: how that works. English: The phone answers, asks them to hold and calls the other phone at once; if no one picks up, the AI takes the call.",
     "who": "the owner",
     "placeholders": []
   }
