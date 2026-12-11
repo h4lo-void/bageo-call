@@ -2968,6 +2968,14 @@ struct StoreState {
     current: Arc<RuntimeSettings>,
 }
 
+/// The Telegram chats that may give commands at one moment: the ids of the
+/// Telegram channels with "take commands" on, and the environment's bot.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TelegramCommands {
+    pub channels: Vec<String>,
+    pub env: bool,
+}
+
 pub struct SettingsStore {
     base: Settings,
     path: PathBuf,
@@ -3217,6 +3225,51 @@ impl SettingsStore {
         let rt = self.swap_in(&mut st, ov, moved)?;
         info!("runtime settings replaced from a backup path={}", self.path.display());
         Ok(rt)
+    }
+
+    /// The Telegram chats that may give commands now ([`Self::quiet_new_telegram_commands`]).
+    pub fn telegram_commands(&self) -> TelegramCommands {
+        let rt = self.snapshot();
+        TelegramCommands {
+            channels: rt
+                .notify_channels
+                .iter()
+                .filter(|c| c.kind == "telegram" && c.control)
+                .map(|c| c.id.clone())
+                .collect(),
+            env: rt.telegram_control,
+        }
+    }
+
+    /// After a restore on the phone's built-in Bageo: a Telegram chat that
+    /// takes commands now but did not `before` came from the backup, so most
+    /// likely from a computer that still polls the same bot (two pollers fight
+    /// over one bot's messages). Its "take commands" is switched off; the owner
+    /// turns it on again where it should be. How many were switched off.
+    pub fn quiet_new_telegram_commands(&self, before: &TelegramCommands) -> Result<usize> {
+        let mut st = self.state.write().unwrap_or_else(|e| e.into_inner());
+        let mut ov = st.overrides.clone();
+        let mut quieted = 0;
+        if let Some(list) = ov.notify_channels.as_mut() {
+            for c in list.iter_mut().filter(|c| c.kind == "telegram" && c.control && !before.channels.contains(&c.id)) {
+                c.control = false;
+                quieted += 1;
+            }
+        }
+        if st.current.telegram_control && !before.env {
+            ov.telegram_control = Some(false);
+            quieted += 1;
+        }
+        if quieted == 0 {
+            return Ok(0);
+        }
+        let mut rt = RuntimeSettings::from_base(&self.base);
+        rt.apply(&ov);
+        write_overrides(&self.path, &ov)?;
+        st.overrides = ov;
+        st.current = Arc::new(rt);
+        info!("restore: Telegram commands switched off for {quieted} chat(s) that came with the backup");
+        Ok(quieted)
     }
 
     fn swap_in(&self, st: &mut StoreState, ov: Overrides, moved: bool) -> Result<Arc<RuntimeSettings>> {
@@ -4731,6 +4784,45 @@ mod tests {
         assert!(!again.transfer_whitelist && again.transfer_contacts && again.transfer_others);
         assert_eq!(transfer_who(&again, Some("whitelist"), false), None);
         assert_eq!(transfer_who(&again, None, false), Some(TransferWho::Stranger));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A restore on the phone: Telegram chats that take commands only because
+    /// the backup had them are switched off; the phone's own stay as they were.
+    #[test]
+    fn telegram_commands_that_came_with_a_backup_are_switched_off() {
+        let dir = std::env::temp_dir().join(format!("bageo-tg-quiet-{}-{}", std::process::id(), uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        let ch = |id: &str, kind: &str, control: bool| {
+            json!({"id": id, "kind": kind, "name": id, "enabled": true, "token": format!("test-token-{id}"), "target": "1000", "control": control})
+        };
+        std::fs::write(
+            dir.join("config").join("settings.json"),
+            json!({"notify_channels": [ch("own", "telegram", true), ch("quiet", "telegram", false)]}).to_string(),
+        )
+        .unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        let before = store.telegram_commands();
+        assert_eq!(before, TelegramCommands { channels: vec!["own".into()], env: false });
+        let restored = json!({
+            "notify_channels": [ch("own", "telegram", true), ch("quiet", "telegram", false), ch("pc", "telegram", true), ch("dc", "discord", true)],
+            "telegram_control": true,
+        });
+        store.replace_from_text(&restored.to_string()).unwrap();
+        assert_eq!(store.quiet_new_telegram_commands(&before).unwrap(), 2);
+        let check = |rt: &RuntimeSettings| {
+            let on: Vec<(&str, bool)> = rt.notify_channels.iter().map(|c| (c.id.as_str(), c.control)).collect();
+            assert_eq!(on, vec![("own", true), ("quiet", false), ("pc", false), ("dc", true)]);
+            assert!(!rt.telegram_control);
+        };
+        check(&store.snapshot());
+        // Kept on disk; a second look changes nothing.
+        check(&SettingsStore::load(base).snapshot());
+        assert_eq!(store.quiet_new_telegram_commands(&before).unwrap(), 0);
+        // Nothing new: nothing switched off.
+        assert_eq!(store.quiet_new_telegram_commands(&store.telegram_commands()).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

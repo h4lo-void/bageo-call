@@ -329,6 +329,11 @@
     "who": "the owner",
     "placeholders": []
   },
+  "ap_call_missed": {
+    "where": "a label or sentence in the console. English: No call-back: Bageo was closed at the time. Please call them back yourself",
+    "who": "the owner",
+    "placeholders": []
+  },
   "ap_call_no_answer": {
     "where": "a label or sentence in the console. English: The AI called back; nobody answered",
     "who": "the owner",
@@ -1060,6 +1065,11 @@
   },
   "bk_st_running": {
     "where": "a label or sentence in the console. English: Backing up…",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_tg_commands_off": {
+    "where": "a label or sentence in the console. English: “Take commands from this chat” was turned off for Telegram: the device the backup came from may still use the same bot. To give commands on this phone, turn it back on in the notification settings.",
     "who": "the owner",
     "placeholders": []
   },
