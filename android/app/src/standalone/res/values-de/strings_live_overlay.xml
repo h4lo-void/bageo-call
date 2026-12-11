@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="ov_who_caller">Anrufer</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">Du hast AI gesagt</string>
+    <string name="ov_who_carrier">Ansage des Netzbetreibers</string>
+    <string name="ov_btn_hangup">Auflegen</string>
+    <string name="ov_btn_take_over">Selbst annehmen</string>
+    <string name="ov_btn_collapse">Einklappen</string>
+    <string name="ov_btn_send">Senden</string>
+    <string name="ov_btn_close">Schließen</string>
+    <string name="ov_note_hint">Sag AI, was los ist, z. B.: Ich bin heute zu Hause</string>
+    <string name="ov_translate">Übersetzen</string>
+    <string name="ov_ai_speaking">AI spricht</string>
+    <string name="ov_ai_listening">AI hört zu</string>
+    <string name="ov_ring_unknown">Unbekannte Nummer</string>
+    <string name="ov_note_waiting">Wartet</string>
+    <string name="ov_note_sent">Weitergegeben</string>
+    <string name="ov_note_failed">Nicht gesendet. Bitte erneut versuchen.</string>
+    <string name="ov_note_dropped">Nicht weitergegeben</string>
+    <string name="ov_capsule_desc">Bageo-Anruf. Tippen zum Öffnen, ziehen zum Verschieben.</string>
+    <string name="ov_btn_tell_ai">Der KI sagen</string>
+    <string name="ov_note_hint_reply">Was soll die KI wissen?</string>
+</resources>

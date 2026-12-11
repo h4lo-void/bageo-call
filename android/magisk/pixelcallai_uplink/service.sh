@@ -114,6 +114,25 @@ rm -f /data/adb/pixelcallai/daemon.pid 2>/dev/null || true
   cmd appops set "$PKG" ACCESS_NOTIFICATION_POLICY allow >/dev/null 2>&1 || true
   cmd appops set "$PKG" ANSWER_PHONE_CALLS allow >/dev/null 2>&1 || true
   cmd appops set "$PKG" USE_FULL_SCREEN_INTENT allow >/dev/null 2>&1 || true
+  # Floating call window and the Android 16 status bar chip. Neither is a privileged
+  # permission, so the priv-app list cannot grant them; app ops can, once the app-ops
+  # service is up (boot completed). POST_PROMOTED_NOTIFICATIONS only exists on Android 16.
+  if [ "$STANDALONE_MOD" -eq 1 ]; then
+    k=0
+    while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$k" -lt 60 ]; do
+      sleep 2
+      k=$((k + 1))
+    done
+    if [ "$(getprop sys.boot_completed)" = "1" ]; then
+      for op in SYSTEM_ALERT_WINDOW POST_PROMOTED_NOTIFICATIONS; do
+        if ! cmd appops set "$PKG" "$op" allow >/dev/null 2>&1; then
+          log -t pixelcallai_uplink "service.sh: appops $op not set (not on this Android)"
+        fi
+      done
+    else
+      log -t pixelcallai_uplink "service.sh: boot not completed after 120s, overlay app ops skipped"
+    fi
+  fi
   dumpsys deviceidle whitelist +"$PKG" >/dev/null 2>&1 || true
 
   if [ "$MODE" = "normal" ]; then
