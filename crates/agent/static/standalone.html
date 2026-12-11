@@ -105,13 +105,13 @@ h1,h2,h3,p{margin:0}
 /* ---------- page and bottom tabs ---------- */
 main{max-width:680px;margin-inline:auto;padding:0 var(--pad) calc(var(--tab-h) + 40px + env(safe-area-inset-bottom))}
 body.subpage-open main{padding-bottom:calc(48px + env(safe-area-inset-bottom))}
-.tabbar{position:fixed;inset-inline:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:2px 6px env(safe-area-inset-bottom);background:var(--nav);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);box-shadow:0 -.5px 0 var(--line);transition:transform .42s var(--ease);view-transition-name:tabbar}
+.tabbar{position:fixed;inset-inline:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:2px 6px env(safe-area-inset-bottom);background:var(--nav);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);box-shadow:0 -.5px 0 var(--line);transition:transform .28s var(--ease);view-transition-name:tabbar}
 body.subpage-open .tabbar{transform:translateY(calc(100% + 1px));pointer-events:none}
 body:has(:is(textarea,input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=submit],[type=file])):focus) .tabbar{transform:translateY(calc(100% + 1px))}
 .tabbar button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:var(--tab-h);padding:4px 2px;border:0;background:transparent;color:var(--faint);font-size:11px;font-weight:500;line-height:1.2;cursor:pointer}
 .tabbar button>span:not(.tab-pill):not(.tab-badge):not(.tab-dot){max-width:100%;text-align:center;overflow-wrap:anywhere}
-.tabbar .tab-pill{display:grid;place-items:center;width:30px;height:26px;transition:transform .35s var(--spring)}
-.tabbar button:active .tab-pill{transform:scale(.84);transition-duration:.08s}
+.tabbar .tab-pill{display:grid;place-items:center;width:30px;height:26px;transition:transform .21s var(--ease)}
+.tabbar button:active .tab-pill{transform:scale(.92);transition-duration:.065s}
 .tabbar button[aria-current=page]{color:var(--accent)}
 .tabbar .tab-badge{position:absolute;top:4px;inset-inline-end:calc(50% - 24px);min-width:17px;height:17px;padding-inline:4px;border-radius:999px;background:var(--red);color:#fff;font-size:11px;font-weight:600;display:grid;place-items:center}
 .tabbar .tab-dot{position:absolute;top:8px;inset-inline-end:calc(50% - 18px);width:7px;height:7px;border-radius:50%;background:var(--red)}
@@ -122,27 +122,29 @@ body:has(:is(textarea,input:not([type=checkbox],[type=radio],[type=range],[type=
 
 /* ---------- push / back / tab change (View Transitions; the old screen is a snapshot) ---------- */
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
-:root[data-vt=push]::view-transition-new(root){animation:vt-in .42s var(--ease) both}
-:root[data-vt=push]::view-transition-old(root){animation:vt-under .42s var(--ease) both}
-:root[data-vt=pop]::view-transition-old(root){animation:vt-out .42s var(--ease) both;z-index:2}
-:root[data-vt=pop]::view-transition-new(root){animation:vt-back .42s var(--ease) both}
-:root[data-vt=tab]::view-transition-old(root){animation:vt-fadeout .15s linear both}
-:root[data-vt=tab]::view-transition-new(root){animation:vt-tabin .3s var(--ease) both}
-:root[data-vt=push]::view-transition-old(tabbar){animation:vt-down .42s var(--ease) both}
-:root[data-vt=pop]::view-transition-new(tabbar){animation:vt-up .42s var(--ease) both}
-::view-transition-group(tabbar){animation-duration:.42s}
+:root[data-vt=push]::view-transition-new(root){animation:vt-in .28s var(--ease) both}
+:root[data-vt=push]::view-transition-old(root){animation:vt-under .28s var(--ease) both}
+:root[data-vt=pop]::view-transition-old(root){animation:vt-out .28s var(--ease) both;z-index:2}
+:root[data-vt=pop]::view-transition-new(root){animation:vt-back .28s var(--ease) both}
+:root[data-vt=tab]::view-transition-old(root){animation:vt-fadeout .12s ease-out both}
+:root[data-vt=tab]::view-transition-new(root){animation:vt-tabin .19s var(--ease) both}
+:root[data-vt=push]::view-transition-old(tabbar){animation:vt-down .28s var(--ease) both}
+:root[data-vt=pop]::view-transition-new(tabbar){animation:vt-up .28s var(--ease) both}
+::view-transition-group(tabbar){animation-duration:.28s}
+:root[data-vt=tab]::view-transition-group(tabbar){animation-duration:.14s}
+:root[data-vt=push] .tabbar,:root[data-vt=pop] .tabbar{transition:none}
 @keyframes vt-in{from{transform:translateX(calc(100% * var(--dir)))}}
-@keyframes vt-under{to{transform:translateX(calc(-28% * var(--dir)));opacity:.75}}
+@keyframes vt-under{to{transform:translateX(calc(-14% * var(--dir)));opacity:.86}}
 @keyframes vt-out{to{transform:translateX(calc(100% * var(--dir)))}}
-@keyframes vt-back{from{transform:translateX(calc(-28% * var(--dir)));opacity:.75}}
+@keyframes vt-back{from{transform:translateX(calc(-14% * var(--dir)));opacity:.86}}
 @keyframes vt-fadeout{to{opacity:0}}
-@keyframes vt-tabin{from{opacity:0;transform:translateY(8px)}}
+@keyframes vt-tabin{from{opacity:0;transform:translateX(calc(12px * var(--tab-step,1) * var(--dir)))}}
 @keyframes vt-down{to{transform:translateY(100%)}}
 @keyframes vt-up{from{transform:translateY(100%)}}
 /* No View Transitions in this web view: the new screen still slides in */
-main.nav-push{animation:vt-in .38s var(--ease) both}
-main.nav-pop{animation:vt-back .38s var(--ease) both}
-main.nav-tab{animation:vt-tabin .3s var(--ease) both}
+main.nav-push{animation:vt-in .28s var(--ease) both}
+main.nav-pop{animation:vt-back .28s var(--ease) both}
+main.nav-tab{animation:vt-tabin .19s var(--ease) both}
 
 /* ---------- buttons, links, fields ---------- */
 .btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:10px 18px;border:0;border-radius:12px;background:var(--fill);color:var(--accent);font-size:15px;font-weight:500;line-height:1.25;text-align:center;text-decoration:none;cursor:pointer;text-wrap:balance;transition:transform .2s var(--ease),opacity .15s}
@@ -2442,13 +2444,14 @@ function setHash(hash, replace) {
 
 // Moving between screens. A screen pushed on top (a call, a settings page) slides in
 // from the end side over the one below, which drifts a little the other way; going
-// back reverses it; changing tabs fades the new tab up. Each top screen comes back
+// back reverses it; a tab enters slightly from its side. Each top screen comes back
 // where it was scrolled. Nothing moves when the phone asks for less motion.
 const scrollMem = {};
 const screenKey = () => view + (view === "calls" && detail.id ? "/call" : settingsSub ? "/" + settingsSub : "");
 const isSubScreen = () => (view === "calls" && !!detail.id) || (view === "settings" && !!settingsSub);
 const lessMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 let navReady = false;
+let activeTransition = null;
 function navigate(update) {
   const fromKey = screenKey(), fromSub = isSubScreen(), fromView = view;
   scrollMem[fromKey] = window.scrollY;
@@ -2461,16 +2464,28 @@ function navigate(update) {
     onScroll();
     if (toSub && !fromSub) return "push";
     if (fromSub && !toSub) return "pop";
-    return view !== fromView ? "tab" : "";
+    if (view === fromView) return "";
+    root.style.setProperty("--tab-step", TABS.indexOf(view) > TABS.indexOf(fromView) ? "1" : "-1");
+    return "tab";
   };
   const root = document.documentElement;
+  if (activeTransition) {
+    activeTransition.skipTransition();
+    activeTransition = null;
+    delete root.dataset.vt;
+  }
   if (!navReady || lessMotion()) { apply(); return; }
   if (typeof document.startViewTransition === "function") {
     const tr = document.startViewTransition(() => {
       const kind = apply();
       if (kind) root.dataset.vt = kind; else delete root.dataset.vt;
     });
-    tr.finished.catch(() => {}).finally(() => { delete root.dataset.vt; });
+    activeTransition = tr;
+    tr.finished.catch(() => {}).finally(() => {
+      if (activeTransition !== tr) return;
+      activeTransition = null;
+      delete root.dataset.vt;
+    });
     tr.ready.catch(() => {});
     return;
   }
