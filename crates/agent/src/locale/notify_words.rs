@@ -337,15 +337,15 @@ mod tests {
     /// `n_errand_ask_` labels for questions during a call. Update the hashes
     /// here when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "3ec3e00cba924d60c6ed26bf30dbfeeb9e07856983ad5565c54704ab54cd2a25", 169),
-        ("zh-TW", "52accd04716310df61377492118a9b5f9a5f9da04912329b785cc62056d1e24c", 169),
-        ("zh-CN", "094d0568e025fcce0af112fc83a9346c4a5a3ff9ff6645df3aa36e14a2d58f0d", 169),
-        ("ja", "9d49a80e232a03286f5de8a755cb07a149b0aa2e69b58d66f9a7b0f44a2ade27", 169),
-        ("ko", "0283387f47b20b7e5640f3f0acab04476cb18f46c7b643d1d74f564c3d7f31e5", 169),
-        ("es", "8fb0b31f9730fcfea051e97aff7ee8aec077b007c3729fae98c6ee041b679027", 169),
-        ("fr", "01a990922cf85fa178c31e78791296e6ada7bee30a3c34cd322eab56e2e47fa8", 169),
-        ("de", "7c5db002eb01f6f4de9c50f76d0a34fd0780f801c233042b219e6f18171d4ef5", 169),
-        ("pt", "189f707675d49f1e999c01a0a8aa6ed25ad2554249410c290e7d6b8140f46473", 169),
+        ("en", "4224cd0b39edce3320dafd3271006edc8cfbcdc0f5285671736101c5f2b57aa0", 169),
+        ("zh-TW", "870410082e4766f4f5bc0f9791ff73c0ea643899dd1bc4c3a58e7bb8dafded6e", 169),
+        ("zh-CN", "26d2a92fc88c2fcb97aa1eebfaa09a048070eec6acaf5c7385e05c9a0d16a304", 169),
+        ("ja", "365e4b9239d330989f415e1d28349c43394ad765418b2854f7765a95829df336", 169),
+        ("ko", "69854de1408d0a119616671a01678b4ffc10297badf2e1e879b6de64343e4cb6", 169),
+        ("es", "65af2e10bbd18f50420fb58eb458242705b856fef00c01229f92048d96fbf943", 169),
+        ("fr", "37a4b018f1baa608991f717df3c1441079e5f613c9886cb4eddb1044cb5f2ff0", 169),
+        ("de", "91870057bb5cf862d0099e609be8f08d84b4a28588ed071e04894733b4c24994", 169),
+        ("pt", "ddca6ffd5e3032ae70618dede53d5b49d6a348590399caf93f60d9cc19b18324", 169),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

@@ -6481,7 +6481,7 @@ mod tests {
         assert_eq!(title, "預約待確認");
         assert!(body.contains("號碼：0912345678") && body.contains("時間：11/14（週六）15:00–16:00"), "{body}");
         assert!(body.contains("事由：看房") && body.contains("陳先生"), "{body}");
-        assert!(body.contains("簡訊：回覆後將傳簡訊通知"), "{body}");
+        assert!(body.contains("簡訊：按同意或不同意後，會傳簡訊告訴對方"), "{body}");
         // A landline: the AI calls back (always texts: it cannot, so call yourself).
         let landline = task_for("0225550123", &a);
         assert!(card_text(&rt, &landline, &a, "").1.contains("回覆方式：按同意或不同意後，AI 會打電話告訴對方"));
