@@ -6,13 +6,13 @@
 
     <!-- Notifications -->
     <string name="notification_title">Bageo</string>
-    <string name="notification_text_armed">Pronto. A IA atende as chamadas.</string>
+    <string name="notification_text_armed">A IA está pronta para atender chamadas.</string>
     <string name="notification_text_in_call">A IA está atendendo uma chamada.</string>
     <string name="notification_text_normal">Modo telefone normal</string>
     <string name="channel_service">Serviço do Bageo</string>
     <string name="channel_info">Avisos do Bageo</string>
     <string name="uplink_missing_title">A pessoa na linha não consegue ouvir a IA</string>
-    <string name="uplink_missing_text">Áudio da chamada indisponível. Ative o módulo Bageo e reinicie.</string>
+    <string name="uplink_missing_text">Instale e ative o módulo Bageo e reinicie.</string>
 
     <!-- Header -->
     <string name="header_version">Versão %1$s (%2$d)</string>
@@ -24,30 +24,30 @@
     <string name="st_ai_on_d">O telefone fica em silêncio.</string>
     <string name="st_normal">Modo telefone normal</string>
     <string name="st_offline">Ainda não está conectado ao computador</string>
-    <string name="st_offline_d">Confirme que o Bageo está aberto no computador e conectado por USB ou pelo mesmo Wi-Fi.</string>
+    <string name="st_offline_d">Abra o Bageo no computador e conecte por USB ou pelo mesmo Wi-Fi.</string>
     <string name="st_steps">Etapas de configuração pendentes: %1$d</string>
-    <string name="st_service_off">Serviço parado</string>
+    <string name="st_service_off">Serviço não está em execução</string>
     <string name="btn_start">Iniciar</string>
     <string name="st_switching">Alternando…</string>
     <string name="mode_switch_label">A IA atende minhas chamadas</string>
     <string name="confirm_ai_title">Deixar a IA atender?</string>
-    <string name="confirm_ai_body">As chamadas não vão tocar e irão para a IA, com Não perturbe ligado e o app de telefone desativado.</string>
+    <string name="confirm_ai_body">As chamadas não vão tocar; o Não perturbe liga e o app de telefone é desativado.</string>
     <string name="confirm_normal_title">Usar como telefone normal?</string>
-    <string name="confirm_normal_body">As chamadas vão tocar como sempre e a IA deixa de atender.</string>
+    <string name="confirm_normal_body">As chamadas vão tocar e você atende.</string>
     <string name="btn_switch">Alternar</string>
     <string name="mode_failed">Falha ao mudar: %1$s</string>
     <string name="mode_err_in_call">Há uma chamada em andamento; desligue primeiro.</string>
     <string name="mode_err_busy">Mudança em andamento, aguarde.</string>
-    <string name="mode_err_no_root">O módulo não está em execução. Ative-o no Magisk ou KernelSU e reinicie.</string>
+    <string name="mode_err_no_root">O módulo Bageo Uplink não está em execução; ative-o no Magisk ou KernelSU e reinicie.</string>
     <string name="mode_err_save">Não foi possível salvar o modo.</string>
     <string name="mode_err_dialer">Não foi possível trocar o app de telefone padrão.</string>
     <string name="mode_err_screening">Não foi possível alterar a triagem de chamadas.</string>
     <string name="mode_err_dnd">Não foi possível alterar o Não perturbe.</string>
     <string name="mode_err_dnd_mode">Não perturbe ainda está ligado; desative “%1$s” em Configurações → Modos.</string>
-    <string name="mode_err_volume">Aumente o toque com os botões de volume.</string>
-    <string name="mode_err_other">Erro inesperado.</string>
+    <string name="mode_err_volume">O volume do toque continuou baixo; aumente com os botões de volume.</string>
+    <string name="mode_err_other">Erro inesperado, tente de novo.</string>
     <string name="btn_console">Abrir o console web</string>
-    <string name="msg_no_browser">Nenhum app de navegador encontrado.</string>
+    <string name="msg_no_browser">Nenhum app de navegador; instale um navegador primeiro.</string>
     <string name="st_legacy_off">Após a atualização, a IA atende; desligue o interruptor acima para o modo telefone normal.</string>
 
     <!-- Setup steps (AI mode) -->
@@ -67,11 +67,11 @@
     <string name="step_dnd_title">Permitir que o Bageo controle o Não perturbe</string>
     <string name="step_dnd_desc">Mantém o telefone em silêncio durante chamadas da IA.</string>
     <string name="step_battery_title">Não deixar o Android pôr o Bageo para dormir</string>
-    <string name="step_battery_desc">Impede o Android de parar o Bageo em segundo plano.</string>
+    <string name="step_battery_desc">Impede o Android de parar o Bageo para não perder chamadas.</string>
     <string name="step_pair_title">Conectar ao computador por USB na primeira vez</string>
     <string name="step_pair_ok">Pareado; a conexão Wi-Fi está pronta.</string>
-    <string name="step_pair_missing">Ative a depuração USB e conecte por USB para parear.</string>
-    <string name="step_pair_ip">Sem USB, toque em “Conectar por endereço IP”.</string>
+    <string name="step_pair_missing">Ative a depuração USB e conecte por USB ao computador em que o Bageo está em execução.</string>
+    <string name="step_pair_ip">Sem USB, pegue um código de pareamento no console web (mesma rede) e toque em “Conectar por endereço IP”.</string>
     <string name="ip_connect_btn">Conectar por endereço IP</string>
     <string name="ip_addr_label">Endereço IP do Bageo</string>
     <string name="ip_addr_hint">Por exemplo, 192.168.1.20</string>
@@ -80,18 +80,18 @@
     <string name="ip_connect">Conectar</string>
     <string name="ip_connecting">Conectando…</string>
     <string name="ip_connected">Conectado ao Bageo</string>
-    <string name="ip_err_address">Digite um endereço IP válido.</string>
+    <string name="ip_err_address">Digite o endereço IP do Bageo.</string>
     <string name="ip_err_code_format">O código de pareamento tem 6 dígitos.</string>
     <string name="ip_err_unreachable">Não foi possível conectar. Confirme que você está na mesma rede que o Bageo.</string>
-    <string name="ip_err_code">O código está errado ou expirou. Gere outro.</string>
+    <string name="ip_err_code">O código de pareamento está errado ou expirou; gere outro no console web.</string>
     <string name="ip_err_busy">Códigos errados demais. Tente de novo em 1 minuto.</string>
     <string name="ip_err_wifi_off">Primeiro ative “Conectar celulares também por Wi-Fi” no console web.</string>
     <string name="ip_err_old_host">Atualize primeiro o Bageo no computador.</string>
     <string name="btn_allow">Permitir</string>
     <string name="btn_set">Definir</string>
     <string name="btn_open_settings">Abrir configurações</string>
-    <string name="grant_perms">Permita as permissões primeiro e inicie de novo.</string>
-    <string name="msg_perm_settings">Permita as permissões que faltam nas configurações do app no sistema.</string>
+    <string name="grant_perms">Permita as permissões e toque de novo em “Iniciar serviço”.</string>
+    <string name="msg_perm_settings">Permita as permissões nas configurações do app Bageo no sistema.</string>
 
     <!-- Advanced: service -->
     <string name="advanced">Avançado</string>
@@ -107,7 +107,7 @@
     <string name="section_details">Verificações detalhadas</string>
     <string name="check_priv_title">Instalado como app privilegiado do sistema</string>
     <string name="check_priv_ok">Instalado em %1$s</string>
-    <string name="check_priv_missing">Instalado como app normal (%1$s). Grave o módulo no Magisk ou KernelSU e desinstale qualquer APK manual.</string>
+    <string name="check_priv_missing">Grave o módulo Bageo no Magisk ou KernelSU, reinicie e desinstale qualquer APK manual (%1$s).</string>
     <string name="check_privperm_title">Permissões privilegiadas</string>
     <string name="perm_capture_audio_output">Capturar o áudio da chamada</string>
     <string name="perm_modify_phone_state">Enviar a voz da IA para a chamada</string>
@@ -121,8 +121,8 @@
     <string name="perm_post_notifications">Notificações</string>
     <string name="check_uplink_title">Injeção da voz da IA na chamada</string>
     <string name="check_uplink_ok">Saída de áudio pronta.</string>
-    <string name="check_uplink_idle">Verificado durante as chamadas (avisa se falhar).</string>
-    <string name="check_uplink_missing">Permissão do módulo ausente</string>
+    <string name="check_uplink_idle">Ainda não detectado; em alguns telefones só aparece durante uma chamada.</string>
+    <string name="check_uplink_missing">Permissão do módulo ausente; confirme que o módulo Bageo está ativado.</string>
 
     <!-- Advanced: connection -->
     <string name="section_connection">Conexão</string>
@@ -130,21 +130,21 @@
     <string name="btn_save">Salvar</string>
     <string name="btn_reset_usb">Restaurar padrão USB</string>
     <string name="btn_test">Testar conexão</string>
-    <string name="msg_url_invalid">O endereço deve começar com ws:// ou wss://.</string>
+    <string name="msg_url_invalid">Digite um endereço que comece com ws:// ou wss:// e inclua um host.</string>
     <string name="msg_url_saved">Salvo.</string>
     <string name="msg_url_saved_restarted">Salvo e serviço reiniciado.</string>
-    <string name="msg_url_saved_pending">Salvo. Reinicie o serviço depois da chamada.</string>
+    <string name="msg_url_saved_pending">Salvo. Depois da chamada, toque em “Parar serviço” e depois em “Iniciar serviço”.</string>
     <string name="test_running">Conectando…</string>
     <string name="test_ok">Conectado</string>
     <string name="test_failed">Falha: %1$s</string>
     <string name="test_fail_timeout">tempo esgotado</string>
-    <string name="test_fail_refused">recusada. Confirme que o Bageo está em execução e o USB conectado.</string>
+    <string name="test_fail_refused">conexão recusada; confirme que o Bageo está em execução ou verifique o USB</string>
     <string name="test_fail_host">endereço não encontrado</string>
-    <string name="test_fail_network">inacessível. Confirme que os dois aparelhos estão na mesma rede.</string>
-    <string name="test_fail_auth">token ausente ou incorreto</string>
-    <string name="test_fail_plain_no_key">ainda sem parear. Pareie antes por USB ou “Conectar por endereço IP”.</string>
+    <string name="test_fail_network">inacessível; confirme que o telefone e o computador estão na mesma rede</string>
+    <string name="test_fail_auth">token ausente ou incorreto; verifique o token no endereço do Bageo</string>
+    <string name="test_fail_plain_no_key">ainda sem parear; conecte por USB ou toque em “Conectar por endereço IP”</string>
     <string name="test_fail_tls">a conexão segura (wss) falhou</string>
-    <string name="test_fail_rejected">conexão recusada ou não é o Bageo.</string>
+    <string name="test_fail_rejected">não foi possível alcançar o Bageo; verifique o endereço do Bageo</string>
     <string name="test_fail_other">não foi possível conectar</string>
     <string name="test_details">Detalhes</string>
 
@@ -156,12 +156,12 @@
     <string name="wifi_ready">Reserva Wi-Fi pronta.</string>
     <string name="wifi_not_ready">Reserva Wi-Fi não definida (conecte o USB uma vez).</string>
     <string name="btn_forget_wifi">Esquecer conexão Wi-Fi</string>
-    <string name="msg_wifi_forgotten">Conexão Wi-Fi apagada.</string>
+    <string name="msg_wifi_forgotten">Conexão Wi-Fi apagada; conecte o USB uma vez para configurar de novo.</string>
     <!-- Call audio: how well this phone carries the AI's voice into calls -->
-    <string name="fit_untested">Áudio da chamada não testado: ligue para este telefone e fale 20 s.</string>
+    <string name="fit_untested">Áudio da chamada não testado: ligue de outro telefone e fale com a IA por cerca de 20 s.</string>
     <string name="fit_adjusted">O áudio das chamadas foi ajustado automaticamente</string>
-    <string name="fit_problem">Problema no áudio de chamadas da IA; não há outro ajuste. Veja o guia.</string>
+    <string name="fit_problem">O áudio das chamadas da IA falha; veja “Primeiro uso em um telefone novo” no guia.</string>
     <string name="fit_unsupported">Saída de áudio de chamadas da IA não suportada neste telefone</string>
-    <string name="fit_retest">Ajuste de áudio alterado; ligue de novo para testar.</string>
+    <string name="fit_retest">Configurações de áudio alteradas; ligue de novo para este telefone para testar.</string>
     <string name="fit_noted">Problema de áudio da chamada anotado</string>
 </resources>

@@ -6,13 +6,13 @@
 
     <!-- Notifications -->
     <string name="notification_title">Bageo</string>
-    <string name="notification_text_armed">準備完了。着信は AI が受けます。</string>
+    <string name="notification_text_armed">AI が電話に出る準備ができています。</string>
     <string name="notification_text_in_call">AI が通話に応対しています。</string>
     <string name="notification_text_normal">通常の電話モード</string>
     <string name="channel_service">Bageo サービス</string>
     <string name="channel_info">Bageo のお知らせ</string>
     <string name="uplink_missing_title">相手に AI の声が届いていません</string>
-    <string name="uplink_missing_text">通話の音声が使えません。Bageo モジュールを有効にして再起動してください。</string>
+    <string name="uplink_missing_text">Bageo モジュールをインストールして有効にし、再起動してください。</string>
 
     <!-- Header -->
     <string name="header_version">バージョン %1$s (%2$d)</string>
@@ -24,30 +24,30 @@
     <string name="st_ai_on_d">着信音は鳴りません。</string>
     <string name="st_normal">通常の電話モード</string>
     <string name="st_offline">まだパソコンにつながっていません</string>
-    <string name="st_offline_d">パソコンで Bageo を開き、USB か同じ Wi-Fi でつないでください。</string>
+    <string name="st_offline_d">パソコンで Bageo を開いてから、USB か同じ Wi-Fi で接続してください。</string>
     <string name="st_steps">未完了の設定ステップ：%1$d</string>
-    <string name="st_service_off">サービス停止</string>
+    <string name="st_service_off">サービスは動いていません</string>
     <string name="btn_start">開始</string>
     <string name="st_switching">切り替え中…</string>
     <string name="mode_switch_label">AI が電話に出る</string>
     <string name="confirm_ai_title">AI が電話に出るようにしますか？</string>
-    <string name="confirm_ai_body">着信は鳴らなくなり AI が受けます。サイレント モードがオンになり、電話アプリは無効になります。</string>
+    <string name="confirm_ai_body">着信は鳴りません。サイレント モードがオンになり、電話アプリは無効になります。</string>
     <string name="confirm_normal_title">通常のスマホに戻しますか？</string>
-    <string name="confirm_normal_body">着信はいつも通り鳴り、AI は出なくなります。</string>
+    <string name="confirm_normal_body">着信は鳴り、自分で受けます。</string>
     <string name="btn_switch">切り替える</string>
     <string name="mode_failed">切り替え失敗: %1$s</string>
     <string name="mode_err_in_call">通話中は切り替えられません。先に電話を切ってください。</string>
     <string name="mode_err_busy">切り替え中です。しばらくお待ちください。</string>
-    <string name="mode_err_no_root">モジュールが動いていません。Magisk か KernelSU で有効にして再起動してください。</string>
+    <string name="mode_err_no_root">Bageo Uplink モジュールが動いていません。Magisk か KernelSU で有効にして再起動してください。</string>
     <string name="mode_err_save">モードを保存できませんでした。</string>
     <string name="mode_err_dialer">デフォルトの電話アプリを変更できませんでした。</string>
     <string name="mode_err_screening">着信フィルタの設定を変更できませんでした。</string>
     <string name="mode_err_dnd">サイレント モードを変更できませんでした。</string>
     <string name="mode_err_dnd_mode">サイレント モードがまだオンです。設定 → モードで「%1$s」をオフにしてください。</string>
-    <string name="mode_err_volume">音量ボタンで着信音を大きくしてください。</string>
-    <string name="mode_err_other">予期しないエラーです。</string>
+    <string name="mode_err_volume">着信音量が低いままです。音量ボタンで大きくしてください。</string>
+    <string name="mode_err_other">予期しないエラーです。もう一度試してください。</string>
     <string name="btn_console">Web コンソールを開く</string>
-    <string name="msg_no_browser">ブラウザアプリが見つかりません。</string>
+    <string name="msg_no_browser">ブラウザアプリがありません。先にブラウザを入れてください。</string>
     <string name="st_legacy_off">更新後は AI が電話に出ます。通常の電話にするには上のスイッチをオフにしてください。</string>
 
     <!-- Setup steps (AI mode) -->
@@ -67,11 +67,11 @@
     <string name="step_dnd_title">Bageo にサイレント モードの操作を許可</string>
     <string name="step_dnd_desc">AI の通話中はスマホを無音にします。</string>
     <string name="step_battery_title">Bageo をスリープさせない</string>
-    <string name="step_battery_desc">Android がバックグラウンドで Bageo を止めないようにします。</string>
+    <string name="step_battery_desc">Android が Bageo を止めず、電話を取りこぼさないようにします。</string>
     <string name="step_pair_title">最初はパソコンに USB でつないでペアリング</string>
     <string name="step_pair_ok">ペアリング済み。Wi-Fi 接続の準備ができています。</string>
-    <string name="step_pair_missing">USB デバッグをオンにし、USB でつないでペアリングします。</string>
-    <string name="step_pair_ip">USB が使えないときは「IP アドレスで接続」をタップします。</string>
+    <string name="step_pair_missing">USB デバッグをオンにし、Bageo が動いているパソコンに USB でつなぎます。</string>
+    <string name="step_pair_ip">USB が使えないときは、同じネットワークの Web コンソールでペアリングコードを取り、「IP アドレスで接続」をタップします。</string>
     <string name="ip_connect_btn">IP アドレスで接続</string>
     <string name="ip_addr_label">Bageo の IP アドレス</string>
     <string name="ip_addr_hint">例：192.168.1.20</string>
@@ -80,18 +80,18 @@
     <string name="ip_connect">接続</string>
     <string name="ip_connecting">接続しています…</string>
     <string name="ip_connected">Bageo につながりました</string>
-    <string name="ip_err_address">有効な IP アドレスを入力してください。</string>
+    <string name="ip_err_address">Bageo の IP アドレスを入力してください。</string>
     <string name="ip_err_code_format">ペアリングコードは 6 桁の数字です。</string>
     <string name="ip_err_unreachable">接続できません。Bageo と同じネットワークか確認してください。</string>
-    <string name="ip_err_code">コードが違うか、期限切れです。新しく作ってください。</string>
+    <string name="ip_err_code">ペアリングコードが違うか期限切れです。Web コンソールで新しく作ってください。</string>
     <string name="ip_err_busy">誤ったコードが多すぎます。1 分後にもう一度試してください。</string>
     <string name="ip_err_wifi_off">先に Web コンソールで「スマホを Wi-Fi でもつなぐ」をオンにしてください。</string>
     <string name="ip_err_old_host">先にパソコンの Bageo を更新してください。</string>
     <string name="btn_allow">許可</string>
     <string name="btn_set">設定する</string>
     <string name="btn_open_settings">設定を開く</string>
-    <string name="grant_perms">先に権限を許可してから、もう一度起動してください。</string>
-    <string name="msg_perm_settings">システムのアプリ設定で、足りない権限を許可してください。</string>
+    <string name="grant_perms">権限を許可してから、もう一度「サービスを開始」をタップしてください。</string>
+    <string name="msg_perm_settings">システムの Bageo アプリ設定で権限を許可してください。</string>
 
     <!-- Advanced: service -->
     <string name="advanced">詳細設定</string>
@@ -107,7 +107,7 @@
     <string name="section_details">詳しいチェック</string>
     <string name="check_priv_title">特権システムアプリとしてインストール済み</string>
     <string name="check_priv_ok">インストール先: %1$s</string>
-    <string name="check_priv_missing">通常のアプリとして入っています（%1$s）。Magisk か KernelSU でモジュールを入れ、手動の APK は削除してください。</string>
+    <string name="check_priv_missing">Magisk か KernelSU で Bageo モジュールを入れ、再起動し、手動の APK は削除してください（%1$s）。</string>
     <string name="check_privperm_title">特権権限</string>
     <string name="perm_capture_audio_output">通話音声を取得する</string>
     <string name="perm_modify_phone_state">AI の音声を通話に送り込む</string>
@@ -121,8 +121,8 @@
     <string name="perm_post_notifications">通知</string>
     <string name="check_uplink_title">AI 音声の通話への注入</string>
     <string name="check_uplink_ok">音声出力の準備ができています。</string>
-    <string name="check_uplink_idle">通話中に確認します（失敗したら通知します）。</string>
-    <string name="check_uplink_missing">モジュールの権限がありません</string>
+    <string name="check_uplink_idle">まだ見つかっていません。一部のスマホでは通話中にだけ出ます。</string>
+    <string name="check_uplink_missing">モジュールの権限がありません。Bageo モジュールが有効か確認してください。</string>
 
     <!-- Advanced: connection -->
     <string name="section_connection">接続</string>
@@ -130,21 +130,21 @@
     <string name="btn_save">保存</string>
     <string name="btn_reset_usb">USB の既定値に戻す</string>
     <string name="btn_test">接続テスト</string>
-    <string name="msg_url_invalid">アドレスは ws:// か wss:// で始めてください。</string>
+    <string name="msg_url_invalid">ホストを含む、ws:// か wss:// で始まるアドレスを入力してください。</string>
     <string name="msg_url_saved">保存しました。</string>
     <string name="msg_url_saved_restarted">保存し、サービスを再起動しました。</string>
-    <string name="msg_url_saved_pending">保存しました。通話のあとでサービスを再起動してください。</string>
+    <string name="msg_url_saved_pending">保存しました。通話のあと「サービスを停止」、次に「サービスを開始」をタップしてください。</string>
     <string name="test_running">接続中…</string>
     <string name="test_ok">接続しました</string>
     <string name="test_failed">失敗: %1$s</string>
     <string name="test_fail_timeout">時間切れ</string>
-    <string name="test_fail_refused">拒否されました。Bageo が動いていて、USB がつながっているか確認してください。</string>
+    <string name="test_fail_refused">拒否されました。Bageo が動いているか、USB 接続を確認してください</string>
     <string name="test_fail_host">このアドレスが見つかりません</string>
-    <string name="test_fail_network">届きません。両方の端末が同じネットワークか確認してください。</string>
-    <string name="test_fail_auth">token がないか、違います</string>
-    <string name="test_fail_plain_no_key">まだペアリングしていません。先に USB か「IP アドレスで接続」でペアリングしてください。</string>
+    <string name="test_fail_network">届きません。スマホとパソコンが同じネットワークか確認してください</string>
+    <string name="test_fail_auth">token がないか違います。Bageo のアドレスの token を確認してください</string>
+    <string name="test_fail_plain_no_key">まだペアリングしていません。USB でつなぐか「IP アドレスで接続」をタップしてください</string>
     <string name="test_fail_tls">暗号化接続（wss）に失敗しました</string>
-    <string name="test_fail_rejected">接続が拒否されたか、相手が Bageo ではありません。</string>
+    <string name="test_fail_rejected">Bageo に届きません。Bageo のアドレスを確認してください</string>
     <string name="test_fail_other">接続できませんでした</string>
     <string name="test_details">詳細</string>
 
@@ -156,12 +156,12 @@
     <string name="wifi_ready">Wi-Fi の予備は準備完了。</string>
     <string name="wifi_not_ready">Wi-Fi の予備は未設定（USB を一度挿してください）。</string>
     <string name="btn_forget_wifi">Wi-Fi 接続を削除</string>
-    <string name="msg_wifi_forgotten">Wi-Fi 接続を消去しました。</string>
+    <string name="msg_wifi_forgotten">Wi-Fi 接続を消去しました。設定し直すには USB を一度挿してください。</string>
     <!-- Call audio: how well this phone carries the AI's voice into calls -->
-    <string name="fit_untested">通話音声は未確認です。このスマホにかけ、20 秒話してください。</string>
+    <string name="fit_untested">通話音声は未確認です。別の電話からかけ、AI と約 20 秒話してください。</string>
     <string name="fit_adjusted">通話の音声を自動で調整しました</string>
-    <string name="fit_problem">AI 通話の音声に問題があります。他の設定は使えません。ガイドを見てください。</string>
+    <string name="fit_problem">AI 通話の音声が途切れます。ガイドの「新しいスマホでの初回」を見てください。</string>
     <string name="fit_unsupported">このスマホは AI 通話の音声出力に対応していません</string>
-    <string name="fit_retest">音声設定を切り替えました。もう一度かけて確認してください。</string>
+    <string name="fit_retest">音声設定を切り替えました。このスマホにもう一度かけて確認してください。</string>
     <string name="fit_noted">通話音声の問題を記録しました</string>
 </resources>
