@@ -93,6 +93,73 @@ class CallSafetyTest {
         }
     }
 
+    // ------------------------------------------------------------- an hour after an emergency call
+
+    private class MemoryStore : EmergencyPauseState.Store {
+        override var dialedAt: Long? = null
+    }
+
+    private val minute = 60_000L
+    private val dialedAt = 1_800_000_000_000L
+
+    /** An ordinary incoming call (no callback mark) while [state] says paused or not. */
+    private fun ordinaryCallIsOwners(state: EmergencyPauseState, now: Long): Boolean =
+        CallSafety.isOwnersOnly(
+            outgoing = false,
+            dialedEmergencyNumber = false,
+            emergencyCallbackMode = false,
+            networkEmergency = false,
+            afterEmergencyDial = state.isPaused(now),
+        )
+
+    @Test
+    fun an_ordinary_call_59_minutes_after_an_emergency_call_rings_the_owner() {
+        val state = EmergencyPauseState(MemoryStore())
+        assertFalse(ordinaryCallIsOwners(state, dialedAt))
+        state.onEmergencyDialed(dialedAt)
+        assertTrue(ordinaryCallIsOwners(state, dialedAt + 59 * minute))
+        assertEquals(dialedAt + 60 * minute, state.endsAt(dialedAt + 59 * minute))
+        // Calls the owner dials meanwhile stay as before (only an emergency number is the owner's own).
+        assertFalse(
+            CallSafety.isOwnersOnly(outgoing = true, dialedEmergencyNumber = false, emergencyCallbackMode = false, networkEmergency = false, afterEmergencyDial = true),
+        )
+    }
+
+    @Test
+    fun the_ai_answers_again_61_minutes_after_an_emergency_call() {
+        val state = EmergencyPauseState(MemoryStore())
+        state.onEmergencyDialed(dialedAt)
+        assertFalse(ordinaryCallIsOwners(state, dialedAt + 61 * minute))
+        assertNull(state.endsAt(dialedAt + 61 * minute))
+        // The emergency callback mark still counts on its own.
+        assertTrue(
+            CallSafety.isOwnersOnly(outgoing = false, dialedEmergencyNumber = false, emergencyCallbackMode = true, networkEmergency = false, afterEmergencyDial = false),
+        )
+    }
+
+    @Test
+    fun resume_ai_answering_ends_the_pause_at_once() {
+        val state = EmergencyPauseState(MemoryStore())
+        state.onEmergencyDialed(dialedAt)
+        assertTrue(state.isPaused(dialedAt + 5 * minute))
+        state.resume()
+        assertFalse(ordinaryCallIsOwners(state, dialedAt + 5 * minute + 1))
+        assertNull(state.endsAt(dialedAt + 5 * minute + 1))
+    }
+
+    @Test
+    fun the_pause_keeps_its_time_over_a_restart_of_the_app_or_the_phone() {
+        val store = MemoryStore()
+        EmergencyPauseState(store).onEmergencyDialed(dialedAt)
+        // A new process (or a phone that started again) reads the same wall-clock time.
+        val afterRestart = EmergencyPauseState(store)
+        assertTrue(ordinaryCallIsOwners(afterRestart, dialedAt + 30 * minute))
+        assertEquals(dialedAt + 60 * minute, afterRestart.endsAt(dialedAt + 30 * minute))
+        // A phone that was off past the hour: over.
+        assertFalse(ordinaryCallIsOwners(EmergencyPauseState(store), dialedAt + 75 * minute))
+        assertNull(store.dialedAt)
+    }
+
     // ------------------------------------------------------------- internet calls
 
     @Test

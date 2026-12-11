@@ -168,6 +168,8 @@ class CallAudioService : Service() {
             // and the AI's own dial come back before the call is looked at.
             CallStateStore.restoreOnce(this) { adoptRestoredState(it) }
             CallStateStore.takeRestoredDial()?.let { adoptRestoredDial(it) }
+            // After an emergency call: the notice comes back after a restart while the pause lasts.
+            EmergencyPause.showNotice(this)
         }
         if (isStandaloneQuietNormal()) {
             // A normal phone with nothing to do: the start that created the service most
@@ -919,9 +921,13 @@ class CallAudioService : Service() {
                     endCallSession()
                     if (caller.isNotBlank()) Prefs.setLastCallerId(this, caller)
                 }
-                if (BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
-                    // An emergency service calls back: it rings for the owner (SilentInCallService), never the AI.
-                    Log.i(TAG, "RINGING ignored (emergency callback — the owner's call)")
+                if (BuildConfig.STANDALONE &&
+                    (SilentInCallService.ringingCallIsOwnersOnly() || EmergencyPause.isActive(this))
+                ) {
+                    // An emergency service calls back, or any call within an hour of the
+                    // owner's emergency call: it rings for the owner (SilentInCallService),
+                    // never the AI, and Bageo's lists do not see it.
+                    Log.i(TAG, "RINGING ignored (emergency callback or within an hour of an emergency call — the owner's call)")
                     return
                 }
                 if (BuildConfig.STANDALONE && isOwnerOnInternetCall()) {

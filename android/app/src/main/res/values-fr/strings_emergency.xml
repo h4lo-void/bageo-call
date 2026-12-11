@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Appel d\'urgence passé : l\'IA ne répond plus jusqu\'à %1$s</string>
+    <string name="emergency_pause_text">En attendant, tous les appels sonnent sur votre téléphone pour que les secours puissent vous rappeler.</string>
+    <string name="emergency_pause_resume">Réactiver la réponse par l\'IA</string>
+    <string name="emergency_pause_channel">IA en pause après un appel d\'urgence</string>
+</resources>

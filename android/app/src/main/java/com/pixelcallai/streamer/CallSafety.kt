@@ -42,22 +42,33 @@ internal object CallSafety {
 
     /**
      * The owner's own call whatever else is going on: an emergency number dialed from
-     * this phone, a call the network says is an emergency call, or an incoming call while
-     * the phone is in emergency callback mode.
+     * this phone, a call the network says is an emergency call, an incoming call while
+     * the phone is in emergency callback mode, or any incoming call within an hour of an
+     * emergency call the owner dialed ([afterEmergencyDial], [EmergencyPause]): on 4G/5G
+     * the emergency service often calls back as an ordinary call, without the mark.
      */
     fun isOwnersOnly(
         outgoing: Boolean,
         dialedEmergencyNumber: Boolean,
         emergencyCallbackMode: Boolean,
         networkEmergency: Boolean,
-    ): Boolean = (outgoing && dialedEmergencyNumber) || emergencyCallbackMode || networkEmergency
+        afterEmergencyDial: Boolean = false,
+    ): Boolean =
+        (outgoing && dialedEmergencyNumber) || emergencyCallbackMode || networkEmergency ||
+            (!outgoing && afterEmergencyDial)
 
     /** A call placed for the agent's `place_call`; an emergency call never is one. */
     fun isAgentCallback(outgoing: Boolean, agentDialPending: Boolean, ownersOnly: Boolean): Boolean =
         outgoing && agentDialPending && !ownersOnly
 
     /** Android lookups for [isOwnersOnly]; any failure counts as "not an emergency" for that fact only. */
-    fun ownersOnlyCall(context: Context, call: Call, outgoing: Boolean, number: String): Boolean {
+    fun ownersOnlyCall(
+        context: Context,
+        call: Call,
+        outgoing: Boolean,
+        number: String,
+        afterEmergencyDial: Boolean = false,
+    ): Boolean {
         val details = try {
             call.details
         } catch (_: Exception) {
@@ -74,7 +85,7 @@ internal object CallSafety {
             false
         }
         val dialed = outgoing && number.isNotBlank() && isEmergencyNumber(context, number)
-        return isOwnersOnly(outgoing, dialed, callback, network)
+        return isOwnersOnly(outgoing, dialed, callback, network, afterEmergencyDial)
     }
 
     /** The phone's own emergency list first (SIM, network, country); the fallback list when it cannot answer. */

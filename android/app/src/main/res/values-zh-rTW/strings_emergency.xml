@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">剛撥過緊急電話，AI 接聽暫停到 %1$s</string>
+    <string name="emergency_pause_text">這段時間所有來電都直接響給你，方便緊急單位回撥。</string>
+    <string name="emergency_pause_resume">恢復 AI 接聽</string>
+    <string name="emergency_pause_channel">撥過緊急電話後暫停 AI</string>
+</resources>

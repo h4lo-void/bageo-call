@@ -77,7 +77,10 @@ class SilentInCallService : InCallService() {
         activeService = this
         // Started again during a call (the app's process was stopped): who has the call
         // comes back before Telecom hands the calls over.
-        if (BuildConfig.STANDALONE) CallStateStore.restoreOnce(this) { CallAudioService.adoptRestoredState(it) }
+        if (BuildConfig.STANDALONE) {
+            CallStateStore.restoreOnce(this) { CallAudioService.adoptRestoredState(it) }
+            EmergencyPause.showNotice(this)
+        }
     }
 
     override fun onDestroy() {
@@ -114,7 +117,11 @@ class SilentInCallService : InCallService() {
             false
         }
         // An emergency call, or an emergency service calling back: the owner's, always.
-        val ownersOnly = CallSafety.ownersOnlyCall(this, call, outgoing, handleOf(call))
+        // Within an hour of an emergency call the owner dialed, every incoming call is
+        // (the callback often comes as an ordinary call).
+        val afterEmergencyDial = BuildConfig.STANDALONE && !outgoing && EmergencyPause.isActive(this)
+        val ownersOnly = CallSafety.ownersOnlyCall(this, call, outgoing, handleOf(call), afterEmergencyDial)
+        if (BuildConfig.STANDALONE && outgoing && ownersOnly) EmergencyPause.onEmergencyDialed(this)
         val job = addJob
         val madeByMerge = job != null && job.continuesCall() && isMergeMadeCall(call)
         if (!madeByMerge && !ownersOnly && Prefs.isAiCallEnabled(this) && isWaitingCall(call)) {
@@ -146,9 +153,11 @@ class SilentInCallService : InCallService() {
             if (BuildConfig.STANDALONE && ownersOnly && !outgoing &&
                 (state == Call.STATE_RINGING || state == Call.STATE_NEW)
             ) {
-                // The emergency service calls back: it rings for the owner, past Do Not
-                // Disturb and the silent AI mode.
-                OwnerRing.handToOwner(this, instanceId, info.callerId, aiMissed = false, why = "emergency callback", important = true)
+                // The emergency service calls back (or any call within an hour of the
+                // owner's emergency call): it rings for the owner, past Do Not Disturb and
+                // the silent AI mode.
+                val why = if (afterEmergencyDial) "within an hour of an emergency call" else "emergency callback"
+                OwnerRing.handToOwner(this, instanceId, info.callerId, aiMissed = false, why = why, important = true)
             } else if (BuildConfig.STANDALONE && ownCall && Prefs.isAiCallEnabled(this)) {
                 // Standalone: a call the owner dials (from Bageo's dial pad, contacts, a
                 // browser, maps…) gets the call screen right away. Calls the agent dials are

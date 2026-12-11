@@ -129,6 +129,12 @@
             </intent-filter>
         </service>
 
+        <!-- "Resume AI answering" on the notice shown after an emergency call. -->
+        <receiver
+            android:name=".EmergencyPauseReceiver"
+            android:exported="false"
+            android:directBootAware="true" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true"

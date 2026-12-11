@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Llamaste a emergencias: la IA no contesta hasta las %1$s</string>
+    <string name="emergency_pause_text">Mientras tanto todas las llamadas suenan en tu teléfono, para que emergencias pueda devolverte la llamada.</string>
+    <string name="emergency_pause_resume">Volver a contestar con IA</string>
+    <string name="emergency_pause_channel">IA en pausa tras una llamada de emergencia</string>
+</resources>
