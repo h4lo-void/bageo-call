@@ -5669,7 +5669,7 @@ function tsMountExtArt(code, art) {
   }
 }
 function tsLoadArt(code) {
-  if (!code || TS_REGIONS[code] || TS_EXT_ART[code] || TS_EXT_LOADING[code] || TS_EXT_MISS[code]) return;
+  if (!code || code === "default" || TS_EXT_ART[code] || TS_EXT_LOADING[code] || TS_EXT_MISS[code]) return;
   TS_EXT_LOADING[code] = rawFetch(basePath + "/extras/art/art-" + encodeURIComponent(code) + ".json", { cache: "no-store" }, REQ_TIMEOUT_MS)
     .then(async (res) => res.ok ? res.json() : null)
     .then((d) => {
@@ -5680,21 +5680,25 @@ function tsLoadArt(code) {
     .catch(() => {})
     .finally(() => { delete TS_EXT_LOADING[code]; });
 }
-const tsLook = (code) => TS_REGIONS[code] || (TS_EXT_ART[code] && TS_EXT_ART[code].look) || TS_REGIONS["default"];
+const tsLook = (code) => (TS_EXT_ART[code] && TS_EXT_ART[code].look) || TS_REGIONS[code] || TS_REGIONS["default"];
 // The drawings to try for a country, best first: its own, then its region's.
 const tsArtKeys = (cc, r) => (cc && cc !== r.code ? [cc, r.code] : [r.code]);
-// The art shown: the country's own, else its region's, each asked for in turn;
-// the plain one while loading or when neither has any.
+// The art shown: the country's own, else its region's, each asked for in turn; a region
+// the page draws itself (TS_REGIONS) uses that drawing once none was found for it.
+// The plain one while loading or when nothing has any.
 function tsRegion() {
   const cc = homeCountryNow();
   const r = regionOfCountry(cc);
   if (!r) return "default";
   for (const k of tsArtKeys(cc, r)) {
-    if (TS_REGIONS[k] || TS_EXT_ART[k]) return k;
+    if (TS_EXT_ART[k]) return k;
     if (!TS_EXT_MISS[k]) { tsLoadArt(k); return "default"; }
+    if (TS_REGIONS[k]) return k;
   }
   return "default";
 }
+// The page's own drawing of a region steps aside for the one that was loaded.
+const tsPageOwn = (el) => !(el.parentElement && el.parentElement.id.startsWith("bts-ext-"));
 function tsSkyNow() { const hr = new Date().getHours(); return hr >= 6 && hr < 17 ? "day" : hr >= 17 && hr < 19 ? "dusk" : "night"; }
 const tsLangBase = (l) => {
   const b = String(l || "").toLowerCase().split(/[-_]/)[0];
@@ -5744,10 +5748,11 @@ function tsRender(animate) {
   svg.setAttribute("data-level", String(level));
   for (const key of Object.keys(TS_BASE)) svg.style.setProperty("--bts-" + key, r.pal[key] || TS_BASE[key]);
   box.querySelectorAll(".bts-outfit").forEach((el) => el.classList.toggle("bts-on", el.getAttribute("data-l") === String(level)));
-  box.querySelectorAll(".bts-item").forEach((el) => { el.style.display = el.getAttribute("data-r") === code ? "" : "none"; });
+  const ext = !!TS_EXT_ART[code];
+  box.querySelectorAll(".bts-item").forEach((el) => { el.style.display = el.getAttribute("data-r") === code && (!ext || !tsPageOwn(el)) ? "" : "none"; });
   box.querySelectorAll(".bts-print").forEach((el) => { el.style.display = el.getAttribute("data-p") === r.print ? "" : "none"; });
   box.querySelectorAll(".bts-acc").forEach((el) => {
-    el.style.display = tsListed(el.getAttribute("data-r"), code) && tsListed(el.getAttribute("data-l"), String(level)) ? "" : "none";
+    el.style.display = tsListed(el.getAttribute("data-r"), code) && tsListed(el.getAttribute("data-l"), String(level)) && (!ext || !tsPageOwn(el)) ? "" : "none";
   });
   tsSceneShown = tsScene >= 0 ? tsScene : Math.max(0, r.scenes.findIndex((s) => s[0] === tsSkyNow()));
   const sc = r.scenes[tsSceneShown] || r.scenes[0];

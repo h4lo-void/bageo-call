@@ -480,6 +480,28 @@ fn packs_check_takes_country_drawings_without_a_language_file() {
 }
 
 #[test]
+fn a_taiwan_drawing_passes_the_check_and_goes_into_the_bundle() {
+    // The page still draws tw itself; a drawing of tw in art/ is used before it.
+    let (art, langs) = more_art(&[("tw", "cmn")]);
+    assert_eq!(art_homes(&art, &langs, &BTreeMap::new()).0["tw"], ArtHome::Builtin);
+    let (gz, keys) = build_art_bundle(&art, &langs, &BTreeMap::new(), VERSION, COMMIT, BUILT).unwrap_or_else(|e| panic!("{}", show(&e)));
+    assert!(keys.contains(&"tw".to_string()));
+    let (bundle, issues) = parse_art_bundle(&gz).unwrap();
+    assert!(issues.is_empty(), "{}", show(&issues));
+    assert_eq!(bundle.art["tw"]["region"], "tw");
+    let d = tmp("check-tw-art");
+    copy_tree(&fixture("extras"), &d);
+    fs::write(d.join("regions/tw.json"), r#"{"code": "tw", "lang": "cmn", "countries": ["tw"]}"#).unwrap();
+    let mut v: Value = serde_json::from_slice(&art_sources()["it"]).unwrap();
+    v["region"] = json!("tw");
+    fs::write(d.join("art/tw.json"), serde_json::to_vec(&v).unwrap()).unwrap();
+    let (n, issues) = check_art_sources(&d, &sources());
+    assert!(issues.is_empty(), "{}", show(&issues));
+    assert_eq!(n, 3);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
 fn the_bundle_holds_a_drawing_for_every_country_up_to_its_limit() {
     // About 250 listed countries plus the regions not named after one country: room for them all.
     const { assert!(MAX_BUNDLE_ART >= 250) };

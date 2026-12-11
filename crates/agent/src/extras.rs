@@ -19,7 +19,8 @@
 //!   ([bageo_packs::extras::check_art]), checked one by one when a pack is
 //!   read; a bad one is left out and the language still installs. The
 //!   drawings of every region in bageo-packs `art/` are built in
-//!   ([bageo_packs::extras::ART_BUNDLE_FILE]; tw is drawn into the page), so
+//!   ([bageo_packs::extras::ART_BUNDLE_FILE]; tw is also drawn into the page,
+//!   which uses that drawing only while the built-in file has no tw), so
 //!   no region needs a pack to show its drawing. A country may have its own
 //!   built-in drawing too; the page asks for the country's first and falls
 //!   back to its region's. A language pack still
@@ -65,12 +66,14 @@ fn valid_code(s: &str) -> bool {
     !s.is_empty() && s.len() <= 24 && s.split('-').all(|p| p.len() >= 2 && p.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
-/// Regions whose mascot art is drawn into `calls.html` itself.
+/// Regions whose mascot art is drawn into `calls.html` itself: the page shows
+/// it only when the built-in drawings have none for the region, and a
+/// language pack never brings one.
 pub(crate) const PAGE_ART_REGIONS: [&str; 1] = ["tw"];
 
-/// The drawings of every region except the page's own, and of the countries
-/// that have one of their own, so no region needs a language pack to show its
-/// mascot; built by `packs build-art` from bageo-packs.
+/// The drawings of the regions and of the countries that have one of their
+/// own, so no region needs a language pack to show its mascot; built by
+/// `packs build-art` from bageo-packs.
 const BUILTIN_ART: &[u8] = include_bytes!("../data/packs/bageo-art.json.gz");
 
 type ArtTexts = std::collections::BTreeMap<String, String>;
@@ -531,14 +534,15 @@ pub(crate) fn clear_index_cooldown() {
 
 /// A region's or a country's drawing (key): from builtin, else a region's
 /// from a downloaded language pack of table (packs carry no country
-/// drawings). The region drawn into the page itself and `default` have none
-/// here. A country without a drawing of its own has none either: the page
-/// then asks for its region's.
+/// drawings). `default` has none here, and a region drawn into the page has
+/// only a built-in one (the page uses its own when this says not found). A
+/// country without a drawing of its own has none either: the page then asks
+/// for its region's.
 fn art_text_from(builtin: &ArtTexts, table: &LocaleTable, key: &str) -> Option<String> {
-    if !valid_code(key) || key == "default" || PAGE_ART_REGIONS.contains(&key) {
+    if !valid_code(key) || key == "default" {
         return None;
     }
-    builtin.get(key).cloned().or_else(|| locales_store::region_art_in(table, key))
+    builtin.get(key).cloned().or_else(|| if PAGE_ART_REGIONS.contains(&key) { None } else { locales_store::region_art_in(table, key) })
 }
 
 fn art_text_in(table: &LocaleTable, key: &str) -> Option<String> {
@@ -782,8 +786,8 @@ mod tests {
         assert!(locales_store::region_art_in(&table, "mm").is_none());
         let body: Value = serde_json::from_str(&art_text_in(&table, "la").unwrap()).unwrap();
         assert_eq!(body["region"], "la");
-        // Regions drawn into the page, default and odd names are never served here.
-        for file in ["art-tw.json", "art-default.json", "art-TH.json", "th.json", "art-../x.json"] {
+        // default and odd names are never served here.
+        for file in ["art-default.json", "art-TH.json", "th.json", "art-../x.json"] {
             assert_eq!(serve_art_in(&table, file, &HeaderMap::new()).status(), StatusCode::NOT_FOUND, "{file}");
         }
 
@@ -829,7 +833,7 @@ mod tests {
         let countries = &crate::packs_store::builtin().countries;
         let (have, own): (Vec<&str>, Vec<&str>) = builtin_art().keys().map(String::as_str).partition(|k| want.contains(k));
         assert_eq!(have, want);
-        for key in own {
+        for key in own.into_iter().filter(|k| !PAGE_ART_REGIONS.contains(k)) {
             assert!(countries.contains_key(key), "{key}: neither a region nor a country a region lists");
         }
         let table = locales_store::builtin();
@@ -841,9 +845,16 @@ mod tests {
             assert_eq!(v["region"], region);
             assert!(check_art(&format!("art-{region}.json"), text.as_bytes(), region).is_empty(), "{region}");
         }
+        // A region the page draws is served only if the built-in file has one; else the page uses its own.
         for region in PAGE_ART_REGIONS {
-            assert!(!builtin_art().contains_key(region), "{region} is drawn into the page");
-            assert!(art_text_in(&table, region).is_none(), "{region}");
+            let resp = serve_art_in(&table, &format!("art-{region}.json"), &HeaderMap::new());
+            match builtin_art().get(region) {
+                Some(text) => {
+                    assert_eq!(resp.status(), StatusCode::OK, "{region}");
+                    assert!(check_art(&format!("art-{region}.json"), text.as_bytes(), region).is_empty(), "{region}");
+                }
+                None => assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{region}"),
+            }
         }
         // A region of an extra language needs no language pack either.
         assert!(art_text_in(&table, "pl").is_some());
@@ -878,6 +889,22 @@ mod tests {
         wrong["region"] = json!("cl");
         let mixed = art_texts_of(&bundle_gz(json!({ "latam": sample_art("latam", 2026121101), "pe": wrong })));
         assert_eq!(mixed.keys().collect::<Vec<_>>(), ["latam"]);
+    }
+
+    #[test]
+    fn the_page_drawn_region_is_served_only_from_the_built_in_drawings() {
+        assert!(PAGE_ART_REGIONS.contains(&"tw"));
+        let table = locales_store::builtin();
+        let with = art_texts_of(&bundle_gz(json!({ "tw": sample_art("tw", 2026121101), "jp": sample_art("jp", 2026121101) })));
+        let resp = serve_art_from(&with, &table, "art-tw.json", &HeaderMap::new());
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+        let body: Value = serde_json::from_str(&art_text_from(&with, &table, "tw").unwrap()).unwrap();
+        assert_eq!(body["region"], "tw");
+        // A bundle without tw: not found, so the page uses the drawing it carries.
+        let without = art_texts_of(&bundle_gz(json!({ "jp": sample_art("jp", 2026121101) })));
+        assert_eq!(serve_art_from(&without, &table, "art-tw.json", &HeaderMap::new()).status(), StatusCode::NOT_FOUND);
+        assert_eq!(serve_art_from(&without, &table, "art-jp.json", &HeaderMap::new()).status(), StatusCode::OK);
     }
 
     #[test]

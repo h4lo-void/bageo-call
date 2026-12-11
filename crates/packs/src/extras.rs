@@ -1130,10 +1130,10 @@ pub fn build_extras(
 
 // ---- the drawings built into Bageo -----------------------------------------------------------
 
-/// bageo-art.json.gz: the drawing of every region and country in art/ (the
-/// page draws tw itself and Bageo skips it), so Bageo shows any region
-/// without a language download. A Bageo that does not know country drawings
-/// never asks for those keys.
+/// bageo-art.json.gz: the drawing of every region and country in art/ (tw
+/// too: the page draws tw itself only until art/tw.json is built in), so
+/// Bageo shows any region without a language download. A Bageo that does not
+/// know country drawings never asks for those keys.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtBundle {
     pub format: u32,
