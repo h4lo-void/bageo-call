@@ -760,6 +760,14 @@ fn waiting() -> &'static Waiting {
     W.get_or_init(Default::default)
 }
 
+/// A new attempt id, unique in this process: two phones dialing in the same
+/// millisecond must not share one, or [register] would drop the other's receiver.
+pub fn new_attempt_id(prefix: &str) -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    format!("{prefix}-{}-{n}", chrono::Utc::now().timestamp_millis())
+}
+
 /// Results for attempt id arrive on the returned receiver until unregister.
 pub fn register(id: &str) -> mpsc::UnboundedReceiver<Report> {
     let (tx, rx) = mpsc::unbounded_channel();
@@ -959,6 +967,23 @@ mod tests {
         rt.whitelist_mode = mode.to_string();
         rt.whitelist_forward_number = number.to_string();
         rt
+    }
+
+    /// Two attempts started in the same millisecond keep their own results.
+    #[test]
+    fn attempts_in_the_same_millisecond_get_their_own_id() {
+        let ids: Vec<String> = (0..50).map(|_| new_attempt_id("urgent")).collect();
+        let unique: std::collections::HashSet<&String> = ids.iter().collect();
+        assert_eq!(unique.len(), ids.len());
+        let (a, b) = (new_attempt_id("urgent"), new_attempt_id("urgent"));
+        let mut ra = register(&a);
+        let mut rb = register(&b);
+        assert!(deliver(&json!({"type": "add_call_result", "id": a, "status": "dialing"})));
+        assert!(deliver(&json!({"type": "add_call_result", "id": b, "status": "dialing"})));
+        assert!(ra.try_recv().is_ok() && rb.try_recv().is_ok());
+        unregister(&a);
+        assert!(deliver(&json!({"type": "add_call_result", "id": b, "status": "dialing"})));
+        unregister(&b);
     }
 
     /// A saved number tells of an emergency (the owner would be dialed). Asked

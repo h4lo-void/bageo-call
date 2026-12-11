@@ -259,7 +259,7 @@ pub(crate) async fn run_local_urgent_prompt(
         return;
     }
     ctl.pause();
-    let id = format!("urgent-local-{}", chrono::Utc::now().timestamp_millis());
+    let id = urgent_call::new_attempt_id("urgent-local");
     let mut rx = urgent_call::register(&id);
     info!("Standalone urgent call prompt id={id} serial={serial} caller={}", urgent_call::masked(&caller_num));
     let payload = urgent_call::local_urgent_prompt_payload(&id, &caller_num, &caller_name, &reason);
@@ -410,7 +410,7 @@ pub(crate) async fn run_urgent_call(
     ctl.pause();
     // Any new media hello / ring on this phone is the merge at work, not a new call.
     urgent_call::mark_owner_on_call(&canonical_device_serial(&serial));
-    let id = format!("urgent-{}", chrono::Utc::now().timestamp_millis());
+    let id = urgent_call::new_attempt_id("urgent");
     let mut rx = urgent_call::register(&id);
     let mut tracker = urgent_call::Tracker::default();
     info!(
