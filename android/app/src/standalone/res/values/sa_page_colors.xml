@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- The app page's own colours (standalone.html): white, greys and one blue. -->
+    <color name="sa_page">#FFFFFF</color>
+    <color name="sa_text">#1C1C1E</color>
+    <color name="sa_muted">#6E6E73</color>
+    <color name="sa_accent">#3A5BD9</color>
+</resources>

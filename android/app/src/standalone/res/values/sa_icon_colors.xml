@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- App icon choices (Settings > Look, backup & language). -->
+    <color name="sa_icon_white_bg">#FFFFFF</color>
+    <color name="sa_icon_black_bg">#1C1C1E</color>
+    <color name="sa_icon_line_bg">#F2F2F7</color>
+    <color name="sa_icon_blue_bg">#3A5BD9</color>
+    <color name="sa_icon_theme_bg">#D9E2FF</color>
+    <color name="sa_icon_theme_fg">#24396E</color>
+</resources>

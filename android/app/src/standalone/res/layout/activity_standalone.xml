@@ -6,20 +6,20 @@
     android:id="@+id/saRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_page">
+    android:background="@color/sa_page">
 
     <WebView
         android:id="@+id/saWebView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/bg_page"
+        android:background="@color/sa_page"
         android:overScrollMode="never" />
 
     <LinearLayout
         android:id="@+id/saLoading"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/bg_page"
+        android:background="@color/sa_page"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center"
@@ -27,8 +27,8 @@
         android:padding="32dp">
 
         <ImageView
-            android:layout_width="80dp"
-            android:layout_height="80dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:contentDescription="Bageo"
             android:src="@drawable/ic_bageo_bird" />
 
@@ -38,7 +38,7 @@
             android:layout_marginTop="14dp"
             android:letterSpacing="-0.02"
             android:text="Bageo"
-            android:textColor="@color/bg_text"
+            android:textColor="@color/sa_text"
             android:textSize="24sp"
             android:textStyle="bold" />
 
@@ -48,7 +48,7 @@
             android:layout_marginTop="6dp"
             android:gravity="center"
             android:text="@string/sa_starting_title"
-            android:textColor="@color/bg_muted"
+            android:textColor="@color/sa_muted"
             android:textSize="14sp" />
 
         <ProgressBar
@@ -56,6 +56,6 @@
             android:layout_height="28dp"
             android:layout_marginTop="20dp"
             android:indeterminate="true"
-            android:indeterminateTint="@color/bg_accent" />
+            android:indeterminateTint="@color/sa_accent" />
     </LinearLayout>
 </FrameLayout>
