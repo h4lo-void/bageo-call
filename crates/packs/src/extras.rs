@@ -33,6 +33,12 @@
 //! region needs a download to show its drawing; an extra language's file keeps
 //! carrying its own regions' drawings for Bageo versions that read them there.
 //!
+//! A drawing may also be one country's (art/<country>.json, the country listed
+//! in some regions/<code>.json countries): the page shows it before its
+//! region's. Only Bageo carries it ([ArtHome::Country]); language files and
+//! art-<code>.json stay region drawings only, so older Bageo versions see
+//! nothing new.
+//!
 //! art in a language file needs no new format number: a Bageo that does not
 //! know the field ignores it (unknown fields are ignored), and one that does
 //! checks each drawing on its own and leaves out only the ones that fail.
@@ -76,9 +82,9 @@ pub const MAX_LANG_ART: usize = 16;
 /// The drawings built into Bageo (crates/agent/data/packs/ in bageo-call).
 pub const ART_BUNDLE_FILE: &str = "bageo-art.json.gz";
 /// The built-in drawings, packed and unpacked, may not be larger than this
-/// or hold more than [MAX_BUNDLE_ART] regions.
-pub const MAX_ART_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
-pub const MAX_BUNDLE_ART: usize = 128;
+/// or hold more than [MAX_BUNDLE_ART] drawings (regions and countries).
+pub const MAX_ART_BUNDLE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_BUNDLE_ART: usize = 320;
 /// How far a language file's text goes, lowest first. basic: names and
 /// whatever text there is; notify: at least [READY_PERCENT] percent of the
 /// notification keys; console: notify plus console text. Only for the menu;
@@ -116,8 +122,9 @@ pub mod arule {
     pub const VALUE: &str = "A05-value";
     /// A look.pal entry with an unknown key or a colour outside #hex and var(--bts-xx).
     pub const PALETTE: &str = "A06-palette";
-    /// A drawing with no regions/<code>.json, whose region's main language is
-    /// not on the official list, or whose language has no text to carry it.
+    /// A drawing that is neither a region's (regions/<code>.json) nor a
+    /// country's some region lists, whose region's main language is not on
+    /// the official list, or whose language has no text to carry it.
     pub const HOME: &str = "A07-home";
 }
 
@@ -457,6 +464,10 @@ pub enum ArtHome {
     /// The extra language (primary code: ar, nb …) whose file carries it
     /// (and, like every drawing, [ART_BUNDLE_FILE]).
     Lang(String),
+    /// A country's own drawing; the region (code) that lists the country.
+    /// Only [ART_BUNDLE_FILE] carries it, never a language file or an
+    /// art-<code>.json, whatever the region's main language.
+    Country(String),
 }
 
 /// Where the drawing of a region whose main language is region_lang (lang in
@@ -494,34 +505,94 @@ pub fn load_region_langs(dir: &Path) -> (BTreeMap<String, String>, Vec<Issue>) {
     (langs, out)
 }
 
-/// Where each drawing of art ships: built in for [BUILTIN_ART_REGIONS],
-/// else [art_home]. A drawing without a regions/<code>.json, or whose
-/// region's main language is not on the official list, is an issue.
-pub fn art_homes(art: &BTreeMap<String, Vec<u8>>, region_langs: &BTreeMap<String, String>) -> (BTreeMap<String, ArtHome>, Vec<Issue>) {
+/// Each country listed in a regions/<code>.json (countries), to that region.
+/// No regions folder is no countries. Only that field is read here: the
+/// region rules (a country in one region only, lower-case ISO codes) are
+/// check_sources'.
+pub fn load_region_countries(dir: &Path) -> BTreeMap<String, String> {
+    let mut countries = BTreeMap::new();
+    let Ok(paths) = sorted_paths(&dir.join("regions")) else { return countries };
+    for p in paths.iter().filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json")) {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let region = name.trim_end_matches(".json");
+        let Some(v) = fs::read(p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+        for c in v.get("countries").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            if c.len() == 2 && c.bytes().all(|b| b.is_ascii_lowercase()) {
+                countries.entry(c.to_string()).or_insert_with(|| region.to_string());
+            }
+        }
+    }
+    countries
+}
+
+/// Where each drawing of art ships. A region's: built in for
+/// [BUILTIN_ART_REGIONS], else [art_home]. A key that is no region but a
+/// country of countries (country -> region, [load_region_countries]):
+/// [ArtHome::Country]. A drawing that is neither, a region code some other
+/// region lists as its country, or one whose region's main language is not
+/// on the official list, is an issue.
+pub fn art_homes(
+    art: &BTreeMap<String, Vec<u8>>,
+    region_langs: &BTreeMap<String, String>,
+    countries: &BTreeMap<String, String>,
+) -> (BTreeMap<String, ArtHome>, Vec<Issue>) {
     let mut homes = BTreeMap::new();
     let mut out = Vec::new();
-    for region in art.keys() {
-        let file = format!("art/{region}.json");
-        match region_langs.get(region) {
-            None => push(&mut out, &file, "region", arule::HOME, format!("there is no regions/{region}.json; every drawing belongs to a region")),
-            Some(lang) => match art_home(lang) {
-                None => push(&mut out, &file, "region", arule::HOME, format!("regions/{region}.json: main language \"{}\" is not on the official list", short(lang))),
-                Some(_) if BUILTIN_ART_REGIONS.contains(&region.as_str()) => {
-                    homes.insert(region.clone(), ArtHome::Builtin);
-                }
-                Some(h) => {
-                    homes.insert(region.clone(), h);
-                }
-            },
+    for key in art.keys() {
+        let file = format!("art/{key}.json");
+        let (region, country) = match (region_langs.contains_key(key), countries.get(key)) {
+            (true, Some(other)) if other != key => {
+                push(&mut out, &file, "region", arule::HOME, format!("{key} is a region, and also a country of regions/{other}.json; rename the region"));
+                continue;
+            }
+            (true, _) => (key, false),
+            (false, Some(region)) => (region, true),
+            (false, None) => {
+                push(
+                    &mut out,
+                    &file,
+                    "region",
+                    arule::HOME,
+                    format!("there is no regions/{key}.json and no region lists {key} in its countries; every drawing belongs to a region or one of its countries"),
+                );
+                continue;
+            }
+        };
+        match region_langs.get(region).map(|lang| (lang, art_home(lang))) {
+            None => push(&mut out, &file, "region", arule::HOME, format!("its region {region} has no regions/{region}.json main language")),
+            Some((lang, None)) => {
+                push(&mut out, &file, "region", arule::HOME, format!("regions/{region}.json: main language \"{}\" is not on the official list", short(lang)))
+            }
+            Some(_) if country => {
+                homes.insert(key.clone(), ArtHome::Country(region.clone()));
+            }
+            Some(_) if BUILTIN_ART_REGIONS.contains(&key.as_str()) => {
+                homes.insert(key.clone(), ArtHome::Builtin);
+            }
+            Some((_, Some(h))) => {
+                homes.insert(key.clone(), h);
+            }
         }
     }
     (homes, out)
 }
 
+/// art without the countries' own drawings (keys that are no region but a
+/// country of countries): what [build_extras] takes, since only Bageo
+/// ([ART_BUNDLE_FILE]) carries a country's drawing.
+pub fn region_art_only(
+    art: &BTreeMap<String, Vec<u8>>,
+    region_langs: &BTreeMap<String, String>,
+    countries: &BTreeMap<String, String>,
+) -> BTreeMap<String, Vec<u8>> {
+    art.iter().filter(|(k, _)| region_langs.contains_key(*k) || !countries.contains_key(*k)).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
 /// What packs check runs on art/: every drawing passes the art rules and
-/// belongs to a region, and a region of an extra language has that
-/// language's notify or console text to ride in (a language file is built
-/// only then), and all of them fit the built-in bundle ([MAX_BUNDLE_ART]).
+/// belongs to a region or to a country a region lists, and a region of an
+/// extra language has that language's notify or console text to ride in (a
+/// language file is built only then; a country's drawing rides in none), and
+/// all of them fit the built-in bundle ([MAX_BUNDLE_ART]).
 /// Returns the number of drawings and the issues.
 pub fn check_art_sources(dir: &Path, locales: &LocaleSources) -> (usize, Vec<Issue>) {
     let art = match load_art(dir) {
@@ -532,6 +603,7 @@ pub fn check_art_sources(dir: &Path, locales: &LocaleSources) -> (usize, Vec<Iss
         return (0, Vec::new());
     }
     let (region_langs, mut out) = load_region_langs(dir);
+    let countries = load_region_countries(dir);
     for (region, src) in &art {
         if let Err(issues) = read_art_source(&format!("art/{region}.json"), src, region) {
             out.extend(issues);
@@ -540,7 +612,7 @@ pub fn check_art_sources(dir: &Path, locales: &LocaleSources) -> (usize, Vec<Iss
     if art.len() > MAX_BUNDLE_ART {
         push(&mut out, "art", "", arule::SIZE, format!("{} drawings, the built-in bundle holds at most {MAX_BUNDLE_ART}", art.len()));
     }
-    let (homes, issues) = art_homes(&art, &region_langs);
+    let (homes, issues) = art_homes(&art, &region_langs, &countries);
     out.extend(issues);
     for (region, home) in &homes {
         let ArtHome::Lang(code) = home else { continue };
@@ -812,8 +884,9 @@ struct ArtOut {
     draw: Value,
 }
 
-/// The art sources under dir/art (art/<region>.json), by region; no art
-/// folder is no art. A file that is too big or wrongly named is an issue.
+/// The art sources under dir/art (art/<region>.json or art/<country>.json),
+/// by key; no art folder is no art. A file that is too big or wrongly named
+/// is an issue.
 pub fn load_art(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, Vec<Issue>> {
     let mut art = BTreeMap::new();
     let mut out = Vec::new();
@@ -823,7 +896,7 @@ pub fn load_art(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, Vec<Issue>> {
         let file = format!("art/{name}");
         let region = name.strip_suffix(".json").unwrap_or("");
         if !p.is_file() || !valid_code(region) {
-            push(&mut out, &file, "", arule::FORMAT, "art files are art/<region>.json with a region code as the name");
+            push(&mut out, &file, "", arule::FORMAT, "art files are art/<region>.json or art/<country>.json, named with a region or country code");
             continue;
         }
         match fs::metadata(&p) {
@@ -877,7 +950,9 @@ fn ship_art(region: &str, src: &[u8], version: u64) -> Result<(Value, Vec<u8>), 
 /// carrying the drawings of the regions whose main language it is
 /// (region_langs: region to lang of regions/<code>.json); one art file for
 /// every entry of art (region to source bytes), for Bageo versions that
-/// download drawings one by one; and the index. Nothing is returned unless
+/// download drawings one by one; and the index. art holds region drawings
+/// only ([region_art_only]): a country's drawing here is refused like any
+/// drawing without a region. Nothing is returned unless
 /// every rule passed, every drawing of an extra language found its language
 /// file, and every file reads back through the same door Bageo uses.
 pub fn build_extras(
@@ -914,7 +989,7 @@ pub fn build_extras(
     let mut files = BTreeMap::new();
     let mut index = ExtrasIndex { format: EXTRAS_FORMAT, version, langs: Vec::new(), art: Vec::new() };
 
-    let (homes, home_issues) = art_homes(art, region_langs);
+    let (homes, home_issues) = art_homes(art, region_langs, &BTreeMap::new());
     out.extend(home_issues);
     let mut drawings: BTreeMap<String, (Value, Vec<u8>)> = BTreeMap::new();
     for (region, src) in art {
@@ -1055,9 +1130,10 @@ pub fn build_extras(
 
 // ---- the drawings built into Bageo -----------------------------------------------------------
 
-/// bageo-art.json.gz: the drawing of every region in art/ (the page draws tw
-/// itself and Bageo skips it), so Bageo shows any region without a language
-/// download.
+/// bageo-art.json.gz: the drawing of every region and country in art/ (tw
+/// too: the page draws tw itself only until art/tw.json is built in), so
+/// Bageo shows any region without a language download. A Bageo that does not
+/// know country drawings never asks for those keys.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtBundle {
     pub format: u32,
@@ -1065,18 +1141,20 @@ pub struct ArtBundle {
     pub version: u64,
     pub built_at: String,
     pub source_commit: String,
-    /// Region -> the same object as art-<region>.json.
+    /// Region or country -> the same object as art-<region>.json.
     #[serde(default)]
     pub art: BTreeMap<String, Value>,
 }
 
-/// Builds the built-in drawings from the sources: every drawing of art
-/// ([art_homes] only checks each belongs to a region). Returns the gzipped
-/// file and the regions in it. Every drawing must pass and belong to a region, and
-/// the file reads back through [parse_art_bundle].
+/// Builds the built-in drawings from the sources: every drawing of art,
+/// regions' and countries' ([art_homes] only checks each belongs to a region
+/// or to a country of countries). Returns the gzipped file and the keys in
+/// it. Every drawing must pass and belong somewhere, and the file reads
+/// back through [parse_art_bundle].
 pub fn build_art_bundle(
     art: &BTreeMap<String, Vec<u8>>,
     region_langs: &BTreeMap<String, String>,
+    countries: &BTreeMap<String, String>,
     version: u64,
     commit: &str,
     built_at: &str,
@@ -1095,7 +1173,7 @@ pub fn build_art_bundle(
     if !out.is_empty() {
         return Err(out);
     }
-    let (homes, issues) = art_homes(art, region_langs);
+    let (homes, issues) = art_homes(art, region_langs, countries);
     out.extend(issues);
     let mut bundle = ArtBundle { format: EXTRAS_FORMAT, version, built_at: built_at.to_string(), source_commit: commit.to_string(), art: BTreeMap::new() };
     for (region, src) in art {

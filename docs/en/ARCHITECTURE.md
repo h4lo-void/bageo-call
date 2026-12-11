@@ -174,7 +174,7 @@ Prompts and call data are in the built-in `bageo-core.vpk` (built at compile tim
 
 *Restore the built-in version* deletes the downloaded update and goes back to the built-in copy.
 
-Region illustrations are built in (`bageo-art.json.gz`). The console's nine languages are built in. Other languages are `lang-<code>.json.gz`, downloaded when they are used.
+Region illustrations are built in (`bageo-art.json.gz`): a country with its own illustration shows that one, any other country shows its region's. The console's nine languages are built in. Other languages are `lang-<code>.json.gz`, downloaded when they are used.
 
 ## Design choices
 

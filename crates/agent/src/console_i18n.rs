@@ -406,6 +406,16 @@ mod tests {
             assert!(TEMPLATE.contains(&format!("id=\"{slot}\"")), "missing {slot}");
         }
         assert!(TEMPLATE.contains("tsLoadArt") && TEMPLATE.contains("/calls/extras/art/art-"));
+        // A country's own drawing first, then its region's.
+        assert!(TEMPLATE.contains("const tsArtKeys = (cc, r) => (cc && cc !== r.code ? [cc, r.code] : [r.code]);"));
+        // A region the page draws asks for the built-in drawing first and keeps its own only on not found.
+        assert!(TEMPLATE.contains("if (!code || code === \"default\" || TS_EXT_ART[code] ||"));
+        assert!(TEMPLATE.contains("const tsLook = (code) => (TS_EXT_ART[code] && TS_EXT_ART[code].look) || TS_REGIONS[code] || TS_REGIONS[\"default\"];"));
+        let order = ["if (TS_EXT_ART[k]) return k;", "if (!TS_EXT_MISS[k]) { tsLoadArt(k); return \"default\"; }", "if (TS_REGIONS[k]) return k;"];
+        let at: Vec<usize> = order.iter().map(|s| TEMPLATE.find(s).unwrap_or_else(|| panic!("missing {s}"))).collect();
+        assert!(at[0] < at[1] && at[1] < at[2]);
+        // The page's own items and accessories give way to the loaded drawing's.
+        assert!(TEMPLATE.matches("(!ext || !tsPageOwn(el))").count() == 2);
     }
 
     #[test]
