@@ -12,4 +12,5 @@
     <string name="emergency_pause_resume">Resume AI answering</string>
     <string name="emergency_pause_channel">AI paused after an emergency call</string>
     <string name="owner_answer_failed">Couldn\'t answer the call. Try again.</string>
+    <string name="owner_ring_ai_unavailable">AI can\'t answer now, ringing you</string>
 </resources>

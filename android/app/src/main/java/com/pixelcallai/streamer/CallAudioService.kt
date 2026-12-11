@@ -3687,8 +3687,11 @@ class CallAudioService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val display = callerName.ifBlank { callerId }.ifBlank { "來電" }
+        // The AI cannot take calls now: the call just rings for the owner (no "important call", no "hand to AI").
+        val aiUnavailable = mode != "urgent_prompt" && CallScreenRules.isAiUnavailable(reason)
         val titlePrefix = when {
             mode == "urgent_prompt" -> standaloneString("sa_notif_urgent_title", "緊急來電")
+            aiUnavailable -> getString(R.string.owner_ring_ai_unavailable)
             else -> standaloneString("sa_notif_whitelist_title", "重要來電")
         }
         val title = "$titlePrefix: $display"
@@ -3722,13 +3725,23 @@ class CallAudioService : Service() {
             b.addAction(
                 android.R.drawable.ic_menu_call,
                 standaloneString("sa_btn_answer", "接聽"),
-                OwnerRing.callScreenAction(this, 203, OwnerRing.DO_ANSWER_WHITELIST, callerId, callerName, instanceId = instanceId),
+                OwnerRing.callScreenAction(
+                    this,
+                    203,
+                    OwnerRing.DO_ANSWER_WHITELIST,
+                    callerId,
+                    callerName,
+                    instanceId = instanceId,
+                    reason = reason,
+                ),
             )
-            b.addAction(
-                android.R.drawable.ic_menu_manage,
-                standaloneString("sa_btn_hand_ai", "交給 AI"),
-                serviceActionPi(ACTION_WHITELIST_HAND_AI, 204, instanceId = instanceId),
-            )
+            if (!aiUnavailable) {
+                b.addAction(
+                    android.R.drawable.ic_menu_manage,
+                    standaloneString("sa_btn_hand_ai", "交給 AI"),
+                    serviceActionPi(ACTION_WHITELIST_HAND_AI, 204, instanceId = instanceId),
+                )
+            }
             b.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 standaloneString("sa_btn_hangup", "掛斷"),

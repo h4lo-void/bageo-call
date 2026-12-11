@@ -7,4 +7,5 @@
     <string name="emergency_pause_resume">Réactiver la réponse par l\'IA</string>
     <string name="emergency_pause_channel">IA en pause après un appel d\'urgence</string>
     <string name="owner_answer_failed">Impossible de répondre à l\'appel. Réessayez.</string>
+    <string name="owner_ring_ai_unavailable">L\'IA ne peut pas répondre, l\'appel sonne pour vous</string>
 </resources>

@@ -7,4 +7,5 @@
     <string name="emergency_pause_resume">Voltar a atender com a IA</string>
     <string name="emergency_pause_channel">IA pausada após uma chamada de emergência</string>
     <string name="owner_answer_failed">Não foi possível atender a chamada. Tente de novo.</string>
+    <string name="owner_ring_ai_unavailable">A IA não pode atender agora, está tocando para você</string>
 </resources>

@@ -15,6 +15,15 @@ internal object CallScreenRules {
     /** After "answer", the call must be up within this time, else the owner is told it failed. */
     const val ANSWER_WAIT_MS = 6_000L
 
+    /**
+     * The agent's `answer_plan` reason when the AI cannot take calls now (no key, AI off,
+     * warm-up failed): the call rings for the owner as such, not as an important caller.
+     */
+    const val REASON_AI_UNAVAILABLE = "ai_unavailable"
+
+    /** An owner pickup ([REASON_AI_UNAVAILABLE]) because the AI cannot answer, not a whitelist caller. */
+    fun isAiUnavailable(reason: String): Boolean = reason.trim() == REASON_AI_UNAVAILABLE
+
     /** What the in-call service knows of the screen's call. */
     enum class Seen {
         /** The in-call service is not bound (yet): nothing is known, so nothing changes. */

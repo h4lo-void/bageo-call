@@ -529,6 +529,7 @@ object OwnerRing {
         urgentId: String = "",
         aiMissed: Boolean = false,
         instanceId: Long = 0L,
+        reason: String = "",
     ): PendingIntent {
         val i = Intent().apply {
             setClassName(context, "com.pixelcallai.streamer.OwnerCallActivity")
@@ -546,7 +547,7 @@ object OwnerRing {
             putExtra(EXTRA_CALL, instanceId)
             putExtra("caller_id", callerId)
             putExtra("caller_name", callerName)
-            putExtra("reason", "")
+            putExtra("reason", reason)
             putExtra("urgent_id", urgentId)
             putExtra("ai_missed", aiMissed)
             putExtra(EXTRA_DO, doWhat)

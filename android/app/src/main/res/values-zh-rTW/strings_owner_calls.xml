@@ -7,4 +7,5 @@
     <string name="emergency_pause_resume">恢復 AI 接聽</string>
     <string name="emergency_pause_channel">撥過緊急電話後暫停 AI</string>
     <string name="owner_answer_failed">沒接起來，請再按一次接聽。</string>
+    <string name="owner_ring_ai_unavailable">AI 現在接不了，直接響給你</string>
 </resources>

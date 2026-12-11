@@ -282,6 +282,15 @@ class CallSafetyTest {
     }
 
     @Test
+    fun a_ring_because_the_ai_cannot_answer_is_not_shown_as_an_important_call() {
+        assertTrue(CallScreenRules.isAiUnavailable("ai_unavailable"))
+        assertTrue(CallScreenRules.isAiUnavailable(" ai_unavailable "))
+        // A whitelist caller (reason "whitelist") or none: the important-call screen as before.
+        assertFalse(CallScreenRules.isAiUnavailable("whitelist"))
+        assertFalse(CallScreenRules.isAiUnavailable(""))
+    }
+
+    @Test
     fun the_screen_shows_the_call_controls_only_once_the_call_is_up() {
         val sent = 10_000L
         assertEquals(CallScreenRules.AnswerWait.WAITING, CallScreenRules.answerWait(sent, sent + 500, Call.STATE_RINGING))

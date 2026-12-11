@@ -522,14 +522,16 @@ class OwnerCallActivity : Activity() {
                 avatarText.text = avatarGlyph(callerName, callerId)
                 // A call that rings for the owner (the AI could not take it, or a normal
                 // phone) rings here the same way, without "hand to AI".
+                val aiUnavailable = currentMode == MODE_INCOMING_WL && CallScreenRules.isAiUnavailable(reason)
                 badgeText.text = getString(
                     when {
                         aiMissed -> R.string.sa_ai_missed_title
+                        aiUnavailable -> R.string.owner_ring_ai_unavailable
                         currentMode == MODE_INCOMING -> R.string.sa_incoming_title
                         else -> R.string.sa_badge_whitelist
                     },
                 )
-                val handAi = currentMode == MODE_INCOMING_WL && !aiMissed
+                val handAi = currentMode == MODE_INCOMING_WL && !aiMissed && !aiUnavailable
                 findViewById<Button>(R.id.ocBtnWlHandAi).visibility = if (handAi) View.VISIBLE else View.GONE
                 titleText.text = displayTitle
                 subtitleText.text = callerId.takeIf { callerName.isNotBlank() }.orEmpty()
