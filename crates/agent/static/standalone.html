@@ -584,6 +584,7 @@ dialog::backdrop{background:rgba(0,0,0,.32);animation:fade .3s}
 dialog form{max-height:86dvh;overflow:auto;overscroll-behavior:contain;padding:20px var(--pad) 0}
 dialog h2{font-size:20px;font-weight:700;line-height:1.3;margin-bottom:6px}
 dialog p{color:var(--muted);font-size:14px;line-height:1.45}
+#dlgBody{white-space:pre-line}
 dialog .dlg-btns{position:sticky;bottom:0;z-index:2;display:flex;gap:10px;margin:18px calc(var(--pad) * -1) 0;padding:12px var(--pad) calc(12px + env(safe-area-inset-bottom));background:var(--sheet)}
 dialog .dlg-btns .btn{flex:1 1 0;min-height:48px}
 dialog .terms{margin:10px 0 0;padding-inline-start:1.2em;color:var(--muted);font-size:14px}
@@ -2100,6 +2101,8 @@ function openDialog(o) {
     $("dlgOk").textContent = o.ok || t("ok");
     $("dlgOk").className = "btn " + (o.danger ? "danger" : "primary");
     $("dlgCancel").textContent = t("cancel");
+    // Only something to read: one button.
+    $("dlgCancel").hidden = !!o.info;
     let done = false;
     const finish = (v) => {
       if (done) return;
@@ -7385,6 +7388,10 @@ async function bkFinish(p) {
   const d = await api("/backup/apply", jsonBody("POST", { token: p.token, items: r.items }));
   toast(t("bk_done_apply", { name: d.before_import || "" }));
   await loadSettings();
+  // What the owner should know after a restore (text keys from Bageo, e.g. a Telegram chat
+  // that no longer takes commands here); a key this page has no words for is left out.
+  const notes = (Array.isArray(d.notices) ? d.notices : []).map(String).filter(hasText).map((k) => t(k));
+  if (notes.length) await ask({ title: t("bk_done_apply", { name: d.before_import || "" }), body: notes.join("\n\n"), ok: t("ok"), info: true });
 }
 async function bkGuard(work, phase) {
   if (bkBusy) return;

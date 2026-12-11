@@ -12,6 +12,15 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- A call that rings for the owner vibrates when the phone's ringer says so. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!--
+      A scheduled AI errand starts the app again on time (WakeAlarm, exact alarm). Android 13+:
+      USE_EXACT_ALARM, granted with the install, nothing for the owner to allow. Android 12:
+      SCHEDULE_EXACT_ALARM, on by default there.
+    -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
 
     <application>
         <meta-data android:name="xposedmodule" tools:node="remove" />

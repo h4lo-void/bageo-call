@@ -1602,7 +1602,7 @@
     "m_sg_g_more": "Weiteres",
     "imp_who": "Wer ist wichtig",
     "imp_how": "Wenn sie anrufen",
-    "m_wl_forward_h": "Die KI nimmt ab, ruft dieses Telefon an und verbindet alle in einem Gespräch.",
+    "m_wl_forward_h": "Bei Dringendem ruft die KI diese Nummer an und verbindet alle in einem Gespräch.",
     "imp_fwd_num": "Telefon für die Weiterleitung",
     "imp_fwd_need": "Gib die Nummer für die Weiterleitung ein.",
     "imp_fwd_bad": "Das ist keine Telefonnummer: nur Ziffern, bei Bedarf mit + davor.",

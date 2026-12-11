@@ -1602,7 +1602,7 @@
     "m_sg_g_more": "Mais",
     "imp_who": "Quem é importante",
     "imp_how": "Quando ligarem",
-    "m_wl_forward_h": "A IA atende, liga para esse telefone e junta todos na mesma chamada.",
+    "m_wl_forward_h": "Se for urgente, a IA liga para este número e junta todos na mesma chamada.",
     "imp_fwd_num": "Telefone para onde passar",
     "imp_fwd_need": "Digite o número para onde passar as chamadas.",
     "imp_fwd_bad": "Isso não é um número de telefone: só dígitos, com + na frente se precisar.",

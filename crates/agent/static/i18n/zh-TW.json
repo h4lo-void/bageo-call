@@ -1602,7 +1602,7 @@
     "m_sg_g_more": "其他",
     "imp_who": "誰算重要的人",
     "imp_how": "他們打來時",
-    "m_wl_forward_h": "AI 先接起，再撥給那支電話，三方一起講。",
+    "m_wl_forward_h": "有急事時 AI 撥這支號碼，三方一起講。",
     "imp_fwd_num": "轉到哪支電話",
     "imp_fwd_need": "請填要轉過去的電話號碼。",
     "imp_fwd_bad": "號碼格式不對：只能有數字，可以用 + 開頭。",
