@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="lp_who_caller">Anrufer</string>
+    <string name="lp_who_ai">KI</string>
+    <string name="lp_who_owner_note">Du hast der KI gesagt</string>
+    <string name="lp_who_carrier">Ansage des Netzbetreibers</string>
+    <string name="lp_btn_reject">Ablehnen</string>
+    <string name="lp_btn_ai">KI annehmen lassen</string>
+    <string name="lp_btn_me">Selbst annehmen</string>
+    <string name="lp_btn_hangup">Auflegen</string>
+    <string name="lp_btn_minimize">Minimieren</string>
+    <string name="lp_btn_take_over">Übernehmen</string>
+    <string name="lp_btn_view">Anruf ansehen</string>
+    <string name="lp_btn_send">Senden</string>
+    <string name="lp_btn_tell_ai">Der KI sagen</string>
+    <string name="lp_translate">Übersetzen</string>
+    <string name="lp_note_hint">Sag der KI, was los ist, z. B.: Ich bin heute zu Hause</string>
+    <string name="lp_note_hint_reply">Was soll die KI wissen?</string>
+    <string name="lp_ring_unknown">Unbekannte Nummer</string>
+    <string name="lp_kind_mobile">Mobil</string>
+    <string name="lp_kind_landline">Festnetz</string>
+    <string name="lp_kind_toll_free">Gebührenfreie Nummer</string>
+    <string name="lp_kind_premium">Mehrwertnummer</string>
+    <string name="lp_kind_hidden">Unterdrückte Nummer</string>
+    <string name="lp_last_none">Keine früheren Anrufe</string>
+    <string name="lp_locked_hint">Entsperren, um den Anruf zu sehen</string>
+    <string name="lp_ai_listening">KI hört zu</string>
+    <string name="lp_ai_speaking">KI spricht</string>
+    <string name="lp_note_dropped_other">Nicht an die KI weitergegeben.</string>
+    <string name="lp_note_send_failed">Nicht gesendet. Bitte erneut versuchen.</string>
+    <string name="lp_evt_ai_live">KI am Telefon</string>
+</resources>
