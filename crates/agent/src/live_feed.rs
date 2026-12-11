@@ -239,14 +239,15 @@ pub(crate) fn last_call(records: &[CallRecord], number: &str, sim: Option<&str>)
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    let judged = r.scam.as_ref().filter(|j| j.stands()).map(|j| j.kind.as_str());
+    let judged = r
+        .scam
+        .as_ref()
+        .filter(|j| j.stands() && matches!(j.kind.as_str(), "scam" | "sales"))
+        .map(|j| j.kind.as_str());
     let flag = match r.scam_feedback.as_deref().and_then(crate::calls::parse_scam_verdict) {
         Some("safe") => "normal",
         Some(k) => k,
-        None => match judged {
-            Some(k @ ("scam" | "sales")) => k,
-            _ => "normal",
-        },
+        None => judged.unwrap_or("normal"),
     };
     Some(json!({"at": r.started_at, "text": clip(&text, LAST_MAX_CHARS, LAST_MAX_BYTES), "flag": flag}))
 }
