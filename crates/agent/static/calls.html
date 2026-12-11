@@ -8217,9 +8217,45 @@ function renderSystem() {
     const keepDays = health.retention_days ?? health.calls_retention_days;
     if (keepDays != null) row(t("ab_retention"), t("ab_days", { n: keepDays }));
   } else row(t("ab_settings"), storagePath, true);
-  $("sysRaw").textContent = health ? JSON.stringify(health, null, 2) : t("err_network");
+  $("sysRaw").textContent = health ? JSON.stringify(debugInfo(health), null, 2) : t("err_network");
 }
 $("btnSysRefresh").addEventListener("click", loadSystem);
+
+// What the debug box shows: only the fields that describe how calls run today.
+// The full /health still carries old switchboard-menu (IVR), TRTC and local-model
+// fields that nothing uses; showing them only misleads. No phone serials or
+// local paths either, so the box can be copied into a bug report as it is.
+function debugInfo(health) {
+  const keys = [
+    "version", "build", "runtime", "local_time", "language", "notify_language",
+    "gemini_live_enabled", "gemini_live_ready", "gemini_live_model", "gemini_live_model_effective",
+    "gemini_thinking_level", "gemini_voice_name", "gemini_persona_mode", "gemini_server_vad", "gemini_barge_in",
+    "gemini_stall_model", "answer_unknown_callers", "answer_ring_ms", "gemini_ring_prewarm", "ring_prewarm_pending",
+    "ai_reply_latency_last_ms", "ai_reply_latency_avg_ms", "ai_reply_latency_count",
+    "persona_stall_spam", "scam_review_without_keywords", "persona_stall_max_min", "persona_normal_max_min",
+    "reject_mode", "reject_voice", "reject_clip_ready", "blacklist_len", "ambience_kind", "ambience_level",
+    "owner_status_enabled", "owner_status_active", "summary_ready",
+    "call_notify", "call_notify_configured", "notify_primary_backend", "setup_missing",
+    "calls_record", "retention_days", "calls_ui_token_set",
+    "control_idle_clients", "callback_sessions", "active_call_count",
+  ];
+  const out = {};
+  for (const k of keys) if (health[k] !== undefined) out[k] = health[k];
+  const wifi = health.phone_wifi;
+  if (wifi && typeof wifi === "object") out.phone_wifi = { on: wifi.on, port: wifi.port, wifi_phones: wifi.wifi_phones };
+  if (Array.isArray(health.normal_mode_serials)) out.normal_mode_phones = health.normal_mode_serials.length;
+  const usb = health.usb_bridge;
+  if (usb && typeof usb === "object") {
+    out.usb_bridge = {
+      enabled: usb.enabled,
+      adb_found: usb.adb_found,
+      error: usb.error,
+      phones: (usb.phones || []).map((p) => ({ model: p.model, state: p.state, reverse: p.reverse, app_installed: p.app_installed })),
+    };
+  }
+  if (Array.isArray(health.active_calls)) out.active_calls = health.active_calls.map((c) => ({ status: c.status, started_at: c.started_at }));
+  return out;
+}
 
 // One connected phone: its name, app version, what it does with calls now, and the
 // switch between "the AI answers" and "normal phone" (apps that report their mode).
