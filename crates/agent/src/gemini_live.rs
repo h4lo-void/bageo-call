@@ -3377,12 +3377,25 @@ const STAGE_CUES: &[&str] = &[
     "ждёт", "ждет", "เงียบ", "चुप",
 ];
 
+/// A parenthesis that contains a cue word but is still speech: a request, a
+/// duration, or an object ("請保持安靜", "等待時間約十分鐘", "pause for the bill").
+const NOT_A_STAGE_DIRECTION: &[&str] = &[
+    "請", "请", "please", "por favor", "bitte", "s'il vous plaît", "時間", "时间", "分鐘", "分钟", "小時", "小时", "秒", "鐘", "钟",
+    "minute", "minutes", "hour", "hours", "second", "seconds", "bill", "帳單", "账单", "帳", "账", "invoice", "factura", "rechnung",
+    "fatura", "費", "费", "fee", "dollar", "元",
+];
+
 fn is_stage_direction(inner: &str) -> bool {
     let t = inner.trim().trim_matches(|c: char| c.is_whitespace() || is_stage_punct(c));
     if t.is_empty() || t.chars().count() > 48 || t.chars().any(|c| c.is_ascii_digit()) {
         return false;
     }
     let lower = t.to_lowercase();
+    // A cue word inside a real remark is not a stage direction. Only a
+    // parenthesis that is itself the direction ("安靜等待對方說明來意") goes.
+    if NOT_A_STAGE_DIRECTION.iter().any(|w| lower.contains(w)) {
+        return false;
+    }
     STAGE_CUES.iter().any(|cue| lower.contains(cue))
 }
 
@@ -3433,6 +3446,12 @@ mod stage_direction_tests {
         }
         assert_eq!(strip_stage_directions("……（安靜等待…）"), "");
         assert_eq!(strip_stage_directions("喂，你好（安靜等待）"), "喂，你好");
+        // A duration, a request or an object in parentheses is speech, not a direction.
+        let kept_speech = ["（等待時間約十分鐘）", "（請保持安靜）", "(pause for the bill)"];
+        for s in kept_speech {
+            assert_eq!(strip_stage_directions(s), s, "{s}");
+        }
+        assert_eq!(strip_stage_directions("……（安靜等待對方說明來意）"), "");
         // Speech in parentheses stays, including digits, readings and clarifications.
         let kept = [
             "請打 (02) 1234-5678",
@@ -3452,6 +3471,19 @@ mod stage_direction_tests {
         for s in kept {
             assert_eq!(strip_stage_directions(s), s, "{s}");
         }
+    }
+
+    /// A stage direction split across snippets is not speech once the line is
+    /// joined. A parenthesis that is a duration, a request or an object stays.
+    #[test]
+    fn a_stage_direction_split_across_snippets_is_not_speech() {
+        use super::merge_dialogue_fragments;
+        assert_eq!(merge_dialogue_fragments("接聽：（安靜\n接聽：等待\n接聽：…）"), "");
+        assert_eq!(merge_dialogue_fragments("接聽： (quietly\n接聽： waits)"), "");
+        assert_eq!(merge_dialogue_fragments("接聽：喂，你好\n接聽：（安靜\n接聽：等待）"), "接聽：喂，你好");
+        assert!(merge_dialogue_fragments("接聽：請等（等待時間約十分鐘）").contains("等待時間約十分鐘"));
+        assert_eq!(merge_dialogue_fragments("接聽：（請保持安靜）"), "接聽：（請保持安靜）");
+        assert_eq!(merge_dialogue_fragments("接聽：(pause for the bill)"), "接聽：(pause for the bill)");
     }
 }
 
@@ -3609,7 +3641,10 @@ pub(crate) fn dialogue_runs(transcript: &str) -> Vec<DialogueRun> {
     for (l, t, from) in runs {
         // The model's own narration after its last line is not something it said.
         let t = strip_stt_markers(&t);
-        let t = if l == "接聽" { without_narration(&t) } else { t.as_str() };
+        // Stage directions split across snippets ("（安靜" "等待" "…）") are whole
+        // only once the line is joined. A parenthesis that is speech stays.
+        let staged = if l == "接聽" { strip_stage_directions(&t) } else { t.clone() };
+        let t = if l == "接聽" { without_narration(&staged) } else { staged.as_str() };
         let t = crate::locale::for_owner(t);
         if t.is_empty() {
             continue;

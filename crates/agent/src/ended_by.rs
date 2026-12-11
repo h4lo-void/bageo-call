@@ -161,7 +161,8 @@ fn from_disconnect_cause(cause: &str, ours: Option<&str>, events: &[String]) -> 
         "REMOTE" => (REMOTE, None),
         "LOCAL" => (OWNER, None),
         "REJECTED" if has("reject_list_declined") || has("call_waiting_rejected") => (BAGEO, Some("rejected")),
-        "REJECTED" => (REMOTE, None),
+        // A local reject with no event of ours is not the other side hanging up.
+        "REJECTED" => (UNKNOWN, None),
         _ => (UNKNOWN, None),
     }
 }
@@ -263,6 +264,8 @@ mod tests {
         assert_eq!(close("local", None, &[]), (OWNER, None));
         assert_eq!(close("LOCAL", Some("gemini_live_goodbye"), &[]), (BAGEO, Some("wrap_up")));
         assert_eq!(close("REJECTED", None, &["reject_list_declined"]), (BAGEO, Some("rejected")));
+        assert_eq!(close("REJECTED", None, &[]), (UNKNOWN, None), "a local reject is not the other side");
+        assert_eq!(close("rejected", None, &["ai_segment_end"]), (UNKNOWN, None));
         assert_eq!(close("BUSY", None, &[]), (UNKNOWN, None));
         assert_eq!(close("ERROR", None, &[]), (UNKNOWN, None));
         assert_eq!(close("not a cause!", None, &[]), (REMOTE, None), "a value that is not a code is ignored");
