@@ -112,6 +112,7 @@ class MainActivity : Activity() {
 
     /** Null = open while a step is missing, closed when all are done. Tapping the title decides. */
     private var stepsOpen: Boolean? = null
+    private val expandedSteps = mutableSetOf<Int>()
     private var advancedOpen = false
 
     /** The status card's button: what it does ([StatusLine.action]). */
@@ -123,7 +124,7 @@ class MainActivity : Activity() {
     private class StatusLine(
         val state: CheckState,
         val headline: String,
-        val detail: String,
+        val detail: String? = null,
         val action: Int = 0,
     )
 
@@ -868,19 +869,16 @@ class MainActivity : Activity() {
             switching -> StatusLine(
                 CheckState.CHECK,
                 getString(R.string.st_switching),
-                getString(R.string.st_switching_d),
             )
-            !ai -> StatusLine(CheckState.OK, getString(R.string.st_normal), getString(R.string.st_normal_d))
+            !ai -> StatusLine(CheckState.OK, getString(R.string.st_normal))
             missingSteps > 0 -> StatusLine(
                 CheckState.MISSING,
                 getString(R.string.st_steps, missingSteps),
-                getString(R.string.st_steps_d),
             )
             !isServiceRunning() -> StatusLine(
                 CheckState.MISSING,
                 getString(R.string.st_service_off),
-                getString(R.string.st_service_off_d),
-                R.string.btn_start,
+                action = R.string.btn_start,
             )
             !AgentControlClient.isAgentConnected() -> StatusLine(
                 CheckState.MISSING,
@@ -892,7 +890,13 @@ class MainActivity : Activity() {
         }
         statusHeadline.text = line.headline
         statusHeadline.setTextColor(stateColor(line.state))
-        statusDetail.text = line.detail
+        if (line.detail.isNullOrEmpty()) {
+            statusDetail.text = ""
+            statusDetail.visibility = View.GONE
+        } else {
+            statusDetail.text = line.detail
+            statusDetail.visibility = View.VISIBLE
+        }
         // Upgraded from a version whose "AI answering" switch was off: it now answers.
         legacyHint.visibility = if (ai && !switching && Prefs.legacyAiSwitchOff(this)) View.VISIBLE else View.GONE
         statusAction = line.action
@@ -986,18 +990,21 @@ class MainActivity : Activity() {
             state = stepState(module),
             title = getString(R.string.step_module_title),
             detail = getString(if (module) R.string.step_module_ok else R.string.step_module_missing),
+            collapsible = true,
         )
         row(R.id.stepPerms).bind(
             state = stepState(perms),
             title = getString(R.string.step_perms_title),
             detail = getString(R.string.step_perms_desc),
             actionLabel = if (perms) 0 else R.string.btn_allow,
+            collapsible = true,
         ) { requestMissingRuntimePermissions() }
         row(R.id.stepDialer).bind(
             state = stepState(dialer),
             title = getString(R.string.step_dialer_title),
             detail = getString(R.string.step_dialer_desc),
             actionLabel = if (dialer) 0 else R.string.btn_set,
+            collapsible = true,
         ) {
             DialerRoleHelper.requestDialerRole(this)
             refresh()
@@ -1007,18 +1014,21 @@ class MainActivity : Activity() {
             title = getString(R.string.step_screening_title),
             detail = getString(R.string.step_screening_desc),
             actionLabel = if (screening) 0 else R.string.btn_set,
+            collapsible = true,
         ) { requestScreeningRole() }
         row(R.id.stepDnd).bind(
             state = stepState(dnd),
             title = getString(R.string.step_dnd_title),
             detail = getString(R.string.step_dnd_desc),
             actionLabel = if (dnd) 0 else R.string.btn_open_settings,
+            collapsible = true,
         ) { launch(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
         row(R.id.stepBattery).bind(
             state = stepState(battery),
             title = getString(R.string.step_battery_title),
             detail = getString(R.string.step_battery_desc),
             actionLabel = if (battery) 0 else R.string.btn_allow,
+            collapsible = true,
         ) { requestBatteryExemption() }
         row(R.id.stepPair).bind(
             state = stepState(paired),
@@ -1029,6 +1039,7 @@ class MainActivity : Activity() {
                 getString(R.string.step_pair_missing) + "\n" + getString(R.string.step_pair_ip)
             },
             actionLabel = if (paired) 0 else R.string.ip_connect_btn,
+            collapsible = true,
         ) { showIpConnect() }
 
         val steps = listOf(module, perms, dialer, screening, dnd, battery, paired)
@@ -1120,6 +1131,7 @@ class MainActivity : Activity() {
         title: String,
         detail: String,
         actionLabel: Int = 0,
+        collapsible: Boolean = false,
         onAction: (() -> Unit)? = null,
     ) {
         val color = stateColor(state)
@@ -1129,7 +1141,6 @@ class MainActivity : Activity() {
             CheckState.CHECK -> "!"
         }
         this.icon.setTextColor(color)
-        this.title.text = title
         this.status.setText(
             when (state) {
                 CheckState.OK -> R.string.status_ok
@@ -1139,6 +1150,27 @@ class MainActivity : Activity() {
         )
         this.status.setTextColor(color)
         this.detail.text = detail
+        if (collapsible) {
+            val open = this.root.id in expandedSteps
+            this.title.text = foldTitle(title, open)
+            this.detail.visibility = if (open) View.VISIBLE else View.GONE
+            this.root.isClickable = true
+            this.root.isFocusable = true
+            this.root.setOnClickListener {
+                if (!expandedSteps.add(this.root.id)) {
+                    expandedSteps.remove(this.root.id)
+                }
+                val nowOpen = this.root.id in expandedSteps
+                this.title.text = foldTitle(title, nowOpen)
+                this.detail.visibility = if (nowOpen) View.VISIBLE else View.GONE
+            }
+        } else {
+            this.title.text = title
+            this.detail.visibility = View.VISIBLE
+            this.root.setOnClickListener(null)
+            this.root.isClickable = false
+            this.root.isFocusable = false
+        }
         if (actionLabel != 0 && onAction != null) {
             this.action.setText(actionLabel)
             this.action.setOnClickListener { onAction() }

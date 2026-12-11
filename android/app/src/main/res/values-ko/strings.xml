@@ -18,24 +18,18 @@
     <string name="header_version">버전 %1$s(%2$d)</string>
     <string name="header_version_diff">Bageo는 %1$s(버전이 다릅니다)</string>
     <string name="header_device">%1$s · Android %2$s(API %3$d)</string>
-    <string name="header_compat">Google Pixel과 Redmi K60 Ultra에서 테스트했습니다. root 한 다른 폰도 지원하지만 직접 테스트해 보세요. 다른 전화로 걸어 AI와 20초 정도 이야기하면 됩니다.</string>
 
     <!-- Status card and the switch between AI mode and normal phone -->
     <string name="st_ai_on">AI가 전화를 받고 있습니다</string>
     <string name="st_ai_on_d">걸려 오는 전화는 AI가 받습니다. 휴대전화은 울리지 않습니다.</string>
     <string name="st_normal">일반 휴대전화: 전화가 평소처럼 울립니다</string>
-    <string name="st_normal_d">AI가 전화를 받지 않습니다. 일반 휴대전화처럼 직접 받으면 됩니다. 아래 스위치를 켜면 다시 AI가 받습니다.</string>
     <string name="st_offline">아직 컴퓨터에 연결되지 않았습니다</string>
     <string name="st_offline_d">컴퓨터에서 Bageo가 실행 중이고, 휴대전화가 USB로 연결되어 있거나 같은 Wi-Fi에 있는지 확인하세요(처음에는 USB로 한 번 연결해 페어링해야 합니다).</string>
     <string name="st_steps">남은 설정 단계: %1$d개</string>
-    <string name="st_steps_d">AI가 전화를 받을 수 있도록 아래 설정 단계를 마치세요.</string>
     <string name="st_service_off">응답 서비스가 실행되고 있지 않습니다</string>
-    <string name="st_service_off_d">\'시작\'을 누르면 다시 실행됩니다.</string>
     <string name="btn_start">시작</string>
     <string name="st_switching">전환 중…</string>
-    <string name="st_switching_d">보통 몇 초면 끝납니다.</string>
     <string name="mode_switch_label">AI가 내 전화 받기</string>
-    <string name="mode_switch_hint">끄면 일반 휴대전화으로 돌아갑니다. 전화가 울리고 직접 받을 수 있습니다.</string>
     <string name="confirm_ai_title">AI가 전화를 받도록 바꿀까요?</string>
     <string name="confirm_ai_body">이 휴대전화은 AI 전용이 됩니다. 전화가 울리지 않고 AI가 받습니다. Google 전화 앱은 꺼지고 방해 금지 모드가 켜집니다.</string>
     <string name="confirm_normal_title">일반 휴대전화으로 바꿀까요?</string>
@@ -115,7 +109,6 @@
     <string name="check_priv_ok">설치 위치: %1$s</string>
     <string name="check_priv_missing">일반 앱으로 설치되어 있습니다(%1$s). Magisk 또는 KernelSU에서 Bageo 모듈을 설치하고 다시 시작하세요. APK를 직접 설치한 적이 있다면 그 앱은 제거하세요.</string>
     <string name="check_privperm_title">시스템 전용 권한</string>
-    <string name="check_privperm_desc">부팅할 때 모듈이 부여합니다. 이 화면에서는 부여할 수 없습니다.</string>
     <string name="perm_capture_audio_output">통화 오디오 캡처</string>
     <string name="perm_modify_phone_state">AI 음성을 통화에 전달</string>
     <string name="perm_control_incall">통화 화면 대체</string>
@@ -134,8 +127,6 @@
     <!-- Advanced: connection -->
     <string name="section_connection">연결</string>
     <string name="agent_url_label">에이전트 주소</string>
-    <string name="connection_hint_usb">USB(기본값, 권장): ws://127.0.0.1:8765를 그대로 두세요. PC 프로그램이 adb reverse로 이 포트를 USB 케이블을 통해 자동으로 전달합니다.</string>
-    <string name="connection_hint_wifi">Wi-Fi: \'IP 주소로 연결\'을 누르고 Bageo 주소와 웹 콘솔의 페어링 코드를 입력하세요. 휴대전화와 PC가 같은 네트워크에 있어야 합니다.</string>
     <string name="btn_save">저장</string>
     <string name="btn_reset_usb">USB 기본값으로 재설정</string>
     <string name="btn_test">연결 테스트</string>
@@ -158,10 +149,6 @@
     <string name="test_details">자세히</string>
 
     <!-- About and safety -->
-    <string name="section_about">정보 및 안전</string>
-    <string name="about_dedicated">AI 모드에서는 모듈이 전화 앱을 넘겨받고 벨소리를 끄며 방해 금지 모드를 켭니다. 그래서 남는 휴대전화을 쓰는 것이 좋습니다. 잠시 일반 휴대전화으로 쓰려면 맨 위의 스위치를 끄세요.</string>
-    <string name="about_rollback">Bageo를 완전히 없애려면 먼저 맨 위의 스위치를 끄고(일반 휴대전화으로 되돌림) Magisk 또는 KernelSU에서 모듈을 끄거나 삭제한 뒤 다시 시작하세요.</string>
-    <string name="about_legal">통화 녹음과, 상대방에게 AI와 통화 중임을 알려야 하는지에 관한 법률은 국가와 지역마다 다릅니다. 법규 준수는 사용자의 책임입니다.</string>
     <!-- Connection route and Wi-Fi backup -->
     <string name="route_usb">USB로 연결되어 있습니다.</string>
     <string name="route_wifi">Wi-Fi로 연결되어 있습니다.</string>

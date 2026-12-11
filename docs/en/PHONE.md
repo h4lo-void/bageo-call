@@ -56,7 +56,7 @@ If you do not want that, switch the phone to a [normal phone](#normal-phone-mode
 1. Root the phone with Magisk or KernelSU (not covered here).
 2. If this app was ever installed as an ordinary APK, uninstall it first.
 3. Copy the install file to the phone. In Magisk or KernelSU, under Modules, choose install from local storage, pick that zip, then restart.
-4. Open **Bageo**. The card at the top says, in one line, what the phone is doing now. *Setup steps* below lists what is not done yet. Each step has a button:
+4. Open **Bageo**. The card at the top says, in one line, what the phone is doing now. *Setup steps* below lists what is not done yet (tap a step to see its details). Each step has a button:
 
    | Step | What to do |
    |---|---|
@@ -85,7 +85,7 @@ Install the new zip over the old module the same way, then restart. The mode, th
 2. Connect the phone to the computer running Bageo.
 3. When the phone asks "Allow USB debugging?", tap Allow, and tick Always allow.
 
-That is all. Bageo finds the phone, maps the app's local address (`ws://127.0.0.1:8765`) to the computer over the USB cable, and starts the app's service. By default it checks every 15 seconds, so unplugging and plugging back in, or a restart on either side, recovers by itself.
+That is all. Bageo finds the phone, forwards the app's default local address (`ws://127.0.0.1:8765`) over the USB cable automatically with `adb reverse`, and starts the app's service. By default it checks every 15 seconds, so unplugging and plugging back in, or a restart on either side, recovers by itself.
 
 One computer can take several phones. Each answers its own number.
 
@@ -153,7 +153,7 @@ The phone has two modes. You can switch at any time except during a call:
 | *AI answers my calls* (the default) | The state described under [Use a spare phone](#use-a-spare-phone). |
 | Normal phone | Calls ring as usual, and you answer them yourself. The AI does not answer, nothing is muted, and Google's phone app is back. |
 
-**Switch on the phone:** open Bageo and turn the *AI answers my calls* switch at the top off or on. Wait a few seconds. The card shows *Normal phone: calls ring as usual*, or that the AI is answering again.
+**Switch on the phone:** open Bageo and turn the *AI answers my calls* switch at the top off or on. Wait a few seconds. The card shows *Normal phone mode*, or that the AI is answering again.
 
 **Switch from the console:** on the *Phones* card of the *System* page, each connected phone shows its current mode and a button: *Switch to normal phone* (a confirmation comes first) or *Let the AI answer again*. A phone whose app is too old shows *Update the Bageo app on this phone to switch it from here*.
 

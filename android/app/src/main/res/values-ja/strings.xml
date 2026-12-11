@@ -18,24 +18,18 @@
     <string name="header_version">バージョン %1$s (%2$d)</string>
     <string name="header_version_diff">Bageo は %1$s（バージョンが異なります）</string>
     <string name="header_device">%1$s · Android %2$s (API %3$d)</string>
-    <string name="header_compat">Google Pixel と Redmi K60 Ultra で動作確認済みです。root 化した他の機種にも対応していますが未確認なので、別の電話からかけて AI と 20 秒ほど話し、ご自身で試してください。</string>
 
     <!-- Status card and the switch between AI mode and normal phone -->
     <string name="st_ai_on">AI が電話に出ています</string>
     <string name="st_ai_on_d">着信には AI が出ます。スマホは鳴りません。</string>
     <string name="st_normal">通常のスマホ：着信音が普通に鳴ります</string>
-    <string name="st_normal_d">AI は電話に出ません。普通のスマホと同じように自分で出られます。下のスイッチをオンにすると、また AI が出るようになります。</string>
     <string name="st_offline">まだパソコンにつながっていません</string>
     <string name="st_offline_d">パソコンで Bageo が動いていて、スマホが USB でつながっているか、同じ Wi-Fi にあるか確認してください（最初は一度 USB でつないでペアリングが必要です）。</string>
     <string name="st_steps">未完了の設定ステップ：%1$d</string>
-    <string name="st_steps_d">AI が電話に出られるように、下の設定ステップを済ませてください。</string>
     <string name="st_service_off">応答サービスが動いていません</string>
-    <string name="st_service_off_d">「開始」をタップすると再開します。</string>
     <string name="btn_start">開始</string>
     <string name="st_switching">切り替え中…</string>
-    <string name="st_switching_d">ふつうは数秒で終わります。</string>
     <string name="mode_switch_label">AI が電話に出る</string>
-    <string name="mode_switch_hint">オフにすると通常のスマホに戻ります。着信音が鳴り、自分で出られます。</string>
     <string name="confirm_ai_title">AI が電話に出るようにしますか？</string>
     <string name="confirm_ai_body">このスマホは AI 専用になります。着信音は鳴らず、AI が電話に出ます。Google の電話アプリは無効になり、サイレント モードがオンになります。</string>
     <string name="confirm_normal_title">通常のスマホに戻しますか？</string>
@@ -115,7 +109,6 @@
     <string name="check_priv_ok">インストール先: %1$s</string>
     <string name="check_priv_missing">通常のアプリとしてインストールされています（%1$s）。Magisk または KernelSU で Bageo モジュールをインストールし、再起動してください。APK を手動でもインストールした場合は、そちらをアンインストールしてください。</string>
     <string name="check_privperm_title">特権権限</string>
-    <string name="check_privperm_desc">起動時にモジュールが付与します。この画面からは付与できません。</string>
     <string name="perm_capture_audio_output">通話音声を取得する</string>
     <string name="perm_modify_phone_state">AI の音声を通話に送り込む</string>
     <string name="perm_control_incall">通話画面を置き換える</string>
@@ -134,8 +127,6 @@
     <!-- Advanced: connection -->
     <string name="section_connection">接続</string>
     <string name="agent_url_label">エージェントのアドレス</string>
-    <string name="connection_hint_usb">USB（既定・推奨）: ws://127.0.0.1:8765 のままにしてください。PC 側のプログラムが adb reverse を使い、USB ケーブル経由でこのポートを自動的に転送します。</string>
-    <string name="connection_hint_wifi">Wi-Fi: 「IP アドレスで接続」をタップし、Bageo のアドレスと Web コンソールのペアリングコードを入力してください。端末と PC は同じネットワーク上にある必要があります。</string>
     <string name="btn_save">保存</string>
     <string name="btn_reset_usb">USB の既定値に戻す</string>
     <string name="btn_test">接続テスト</string>
@@ -158,10 +149,6 @@
     <string name="test_details">詳細</string>
 
     <!-- About and safety -->
-    <string name="section_about">このアプリについて・安全上の注意</string>
-    <string name="about_dedicated">AI モードでは、モジュールが電話アプリを引き継ぎ、着信音を消してサイレント モードをオンにします。予備のスマホでの利用をおすすめします。しばらく普通に使いたいときは、一番上のスイッチをオフにしてください。</string>
-    <string name="about_rollback">Bageo を完全に外すには、まず一番上のスイッチをオフにして（通常のスマホに戻す）、Magisk か KernelSU でモジュールを無効化または削除し、再起動してください。</string>
-    <string name="about_legal">通話の録音や、相手が AI と話していることを知らせる義務に関する法律は、国や地域によって異なります。法令の遵守は利用者ご自身の責任です。</string>
     <!-- Connection route and Wi-Fi backup -->
     <string name="route_usb">USB で接続しています。</string>
     <string name="route_wifi">Wi-Fi で接続しています。</string>

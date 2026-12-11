@@ -18,24 +18,18 @@
     <string name="header_version">Version %1$s (%2$d)</string>
     <string name="header_version_diff">Bageo ist %1$s (andere Version)</string>
     <string name="header_device">%1$s · Android %2$s (API %3$d)</string>
-    <string name="header_compat">Getestet auf Google Pixel und Redmi K60 Ultra. Andere gerootete Telefone werden ebenfalls unterstützt, teste deins aber selbst: Ruf es von einem anderen Telefon an und sprich etwa 20 Sekunden mit der KI.</string>
 
     <!-- Status card and the switch between AI mode and normal phone -->
     <string name="st_ai_on">Die KI nimmt deine Anrufe an</string>
     <string name="st_ai_on_d">Eingehende Anrufe nimmt die KI an. Das Telefon bleibt stumm.</string>
     <string name="st_normal">Normales Telefon: Anrufe klingeln wie gewohnt</string>
-    <string name="st_normal_d">Die KI nimmt nicht ab. Du nimmst Anrufe selbst an, wie bei jedem Telefon. Schalte den Schalter unten ein, damit die KI wieder annimmt.</string>
     <string name="st_offline">Noch nicht mit dem Computer verbunden</string>
     <string name="st_offline_d">Prüfe, ob Bageo auf dem Computer läuft und das Telefon per USB angeschlossen oder im selben WLAN ist (zum ersten Koppeln einmal per USB anschließen).</string>
     <string name="st_steps">Offene Einrichtungsschritte: %1$d</string>
-    <string name="st_steps_d">Erledige die Schritte unten, damit die KI Anrufe annehmen kann.</string>
     <string name="st_service_off">Der Annahmedienst läuft nicht</string>
-    <string name="st_service_off_d">Tippe auf „Starten“, um ihn wieder zu starten.</string>
     <string name="btn_start">Starten</string>
     <string name="st_switching">Wird umgestellt…</string>
-    <string name="st_switching_d">Das dauert meist nur ein paar Sekunden.</string>
     <string name="mode_switch_label">KI nimmt meine Anrufe an</string>
-    <string name="mode_switch_hint">Ausschalten, um es als normales Telefon zu nutzen: Anrufe klingeln und du nimmst selbst ab.</string>
     <string name="confirm_ai_title">Soll die KI Anrufe annehmen?</string>
     <string name="confirm_ai_body">Dieses Telefon wird zum KI-Telefon: Anrufe klingeln nicht mehr und die KI nimmt ab. Google Telefon wird deaktiviert und „Bitte nicht stören“ eingeschaltet.</string>
     <string name="confirm_normal_title">Als normales Telefon nutzen?</string>
@@ -115,7 +109,6 @@
     <string name="check_priv_ok">Installiert unter %1$s</string>
     <string name="check_priv_missing">Als normale App installiert (%1$s). Installiere das Bageo-Modul in Magisk oder KernelSU und starte neu. Falls du die APK zusätzlich von Hand installiert hast, deinstalliere diese Kopie.</string>
     <string name="check_privperm_title">Privilegierte Berechtigungen</string>
-    <string name="check_privperm_desc">Werden beim Start vom Modul erteilt. Auf diesem Bildschirm lassen sie sich nicht erteilen.</string>
     <string name="perm_capture_audio_output">Audio des Anrufs erfassen</string>
     <string name="perm_modify_phone_state">KI-Stimme in den Anruf einspeisen</string>
     <string name="perm_control_incall">Anrufbildschirm ersetzen</string>
@@ -134,8 +127,6 @@
     <!-- Advanced: connection -->
     <string name="section_connection">Verbindung</string>
     <string name="agent_url_label">Agent-Adresse</string>
-    <string name="connection_hint_usb">USB (Standard, empfohlen): Lass ws://127.0.0.1:8765 stehen. Das PC-Programm leitet diesen Port automatisch per adb reverse über das USB-Kabel weiter.</string>
-    <string name="connection_hint_wifi">WLAN: Tippe auf „Per IP-Adresse verbinden“ und gib die Adresse von Bageo und den Kopplungscode aus der Webkonsole ein. Telefon und PC müssen im selben Netzwerk sein.</string>
     <string name="btn_save">Speichern</string>
     <string name="btn_reset_usb">Auf USB-Standard zurücksetzen</string>
     <string name="btn_test">Verbindung testen</string>
@@ -158,10 +149,6 @@
     <string name="test_details">Details</string>
 
     <!-- About and safety -->
-    <string name="section_about">Info und Sicherheit</string>
-    <string name="about_dedicated">Im KI-Modus übernimmt das Modul die Telefon-App, schaltet den Klingelton stumm und aktiviert „Bitte nicht stören“. Am besten nimmst du ein Zweittelefon. Um es eine Zeit lang normal zu nutzen, schalte den Schalter oben aus.</string>
-    <string name="about_rollback">Um Bageo ganz zu entfernen, schalte zuerst den Schalter oben aus (zurück zum normalen Telefon), deaktiviere oder entferne dann das Modul in Magisk oder KernelSU und starte neu.</string>
-    <string name="about_legal">Die Gesetze zum Aufzeichnen von Anrufen und zur Pflicht, Anrufer auf eine KI hinzuweisen, unterscheiden sich je nach Land. Für die Einhaltung bist du selbst verantwortlich.</string>
     <!-- Connection route and Wi-Fi backup -->
     <string name="route_usb">Über USB verbunden.</string>
     <string name="route_wifi">Über WLAN verbunden.</string>

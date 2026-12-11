@@ -18,24 +18,18 @@
     <string name="header_version">Version %1$s (%2$d)</string>
     <string name="header_version_diff">Bageo est en %1$s (version différente)</string>
     <string name="header_device">%1$s · Android %2$s (API %3$d)</string>
-    <string name="header_compat">Testé sur Google Pixel et Redmi K60 Ultra. D\'autres téléphones rootés sont aussi pris en charge, mais testez le vôtre : appelez-le depuis un autre téléphone et parlez à l\'IA environ 20 secondes.</string>
 
     <!-- Status card and the switch between AI mode and normal phone -->
     <string name="st_ai_on">L\'IA répond à vos appels</string>
     <string name="st_ai_on_d">L\'IA répond aux appels entrants. Le téléphone ne sonne pas.</string>
     <string name="st_normal">Téléphone normal : les appels sonnent comme d\'habitude</string>
-    <string name="st_normal_d">L\'IA ne répond pas. Vous répondez vous-même, comme sur n\'importe quel téléphone. Activez l\'interrupteur ci-dessous pour que l\'IA réponde de nouveau.</string>
     <string name="st_offline">Pas encore connecté à l\'ordinateur</string>
     <string name="st_offline_d">Vérifiez que Bageo tourne sur l\'ordinateur et que le téléphone est branché en USB ou sur le même Wi-Fi (branchez-le d\'abord une fois en USB pour l\'associer).</string>
     <string name="st_steps">Étapes de configuration restantes : %1$d</string>
-    <string name="st_steps_d">Terminez les étapes ci-dessous pour que l\'IA puisse répondre.</string>
     <string name="st_service_off">Le service de réponse ne tourne pas</string>
-    <string name="st_service_off_d">Touchez Démarrer pour le relancer.</string>
     <string name="btn_start">Démarrer</string>
     <string name="st_switching">Changement en cours…</string>
-    <string name="st_switching_d">Cela prend en général quelques secondes.</string>
     <string name="mode_switch_label">L\'IA répond à mes appels</string>
-    <string name="mode_switch_hint">Désactivez-le pour en faire un téléphone normal : les appels sonnent et vous répondez vous-même.</string>
     <string name="confirm_ai_title">Laisser l\'IA répondre ?</string>
     <string name="confirm_ai_body">Ce téléphone devient réservé à l\'IA : les appels ne sonnent plus et l\'IA décroche. Téléphone de Google est désactivé et Ne pas déranger est activé.</string>
     <string name="confirm_normal_title">Repasser en téléphone normal ?</string>
@@ -115,7 +109,6 @@
     <string name="check_priv_ok">Installée dans %1$s</string>
     <string name="check_priv_missing">Installée comme application normale (%1$s). Installez le module Bageo dans Magisk ou KernelSU, puis redémarrez. Si vous avez aussi installé l\'APK à la main, désinstallez cette copie.</string>
     <string name="check_privperm_title">Autorisations privilégiées</string>
-    <string name="check_privperm_desc">Accordées par le module au démarrage. Elles ne peuvent pas être accordées depuis cet écran.</string>
     <string name="perm_capture_audio_output">Capturer l\'audio de l\'appel</string>
     <string name="perm_modify_phone_state">Envoyer la voix de l\'IA dans l\'appel</string>
     <string name="perm_control_incall">Remplacer l\'écran d\'appel</string>
@@ -134,8 +127,6 @@
     <!-- Advanced: connection -->
     <string name="section_connection">Connexion</string>
     <string name="agent_url_label">Adresse de l\'agent</string>
-    <string name="connection_hint_usb">USB (par défaut, recommandé) : gardez ws://127.0.0.1:8765. Le programme du PC redirige automatiquement ce port via le câble USB avec adb reverse.</string>
-    <string name="connection_hint_wifi">Wi-Fi : touchez « Connexion par adresse IP » et saisissez l\'adresse de Bageo et le code d\'association de la console web. Le téléphone et le PC doivent être sur le même réseau.</string>
     <string name="btn_save">Enregistrer</string>
     <string name="btn_reset_usb">Rétablir le réglage USB</string>
     <string name="btn_test">Tester la connexion</string>
@@ -158,10 +149,6 @@
     <string name="test_details">Détails</string>
 
     <!-- About and safety -->
-    <string name="section_about">À propos et sécurité</string>
-    <string name="about_dedicated">En mode IA, le module prend la place de l\'application Téléphone, coupe la sonnerie et active Ne pas déranger : mieux vaut un téléphone de secours. Pour l\'utiliser normalement un moment, désactivez l\'interrupteur en haut.</string>
-    <string name="about_rollback">Pour retirer complètement Bageo, désactivez d\'abord l\'interrupteur en haut (retour au téléphone normal), puis désactivez ou supprimez le module dans Magisk ou KernelSU et redémarrez.</string>
-    <string name="about_legal">Les lois sur l\'enregistrement des appels et sur l\'obligation d\'informer l\'interlocuteur qu\'il parle à une IA varient selon les pays. Leur respect relève de votre responsabilité.</string>
     <!-- Connection route and Wi-Fi backup -->
     <string name="route_usb">Connecté par USB.</string>
     <string name="route_wifi">Connecté par Wi-Fi.</string>
