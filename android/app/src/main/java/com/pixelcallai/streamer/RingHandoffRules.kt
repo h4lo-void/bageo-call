@@ -51,7 +51,11 @@ internal object RingHandoffRules {
 
     enum class Ringer { NORMAL, VIBRATE, SILENT }
 
-    class Alert(val sound: Boolean, val vibrate: Boolean)
+    /**
+     * [forced]: the sound has to get past what silences the phone (Do Not Disturb, or the
+     * silent AI mode's zero ring volume), so it plays as an alarm that may pass them.
+     */
+    class Alert(val sound: Boolean, val vibrate: Boolean, val forced: Boolean = false)
 
     /**
      * The phone's own settings decide: Do Not Disturb that does not let this call through
@@ -62,6 +66,25 @@ internal object RingHandoffRules {
         !dndAllowsCall -> Alert(sound = false, vibrate = false)
         ringer == Ringer.SILENT -> Alert(sound = false, vibrate = false)
         ringer == Ringer.VIBRATE -> Alert(sound = false, vibrate = true)
+        else -> Alert(sound = true, vibrate = vibrateWhenRinging)
+    }
+
+    /**
+     * An important person ringing the owner directly, an urgent call asking for the
+     * owner, or an emergency service calling back: the owner always notices. The silent
+     * AI mode ([aiQuiet]: Bageo turned the ringer, the ring volume and Do Not Disturb
+     * down, not the owner) rings and vibrates; a phone set to vibrate or silent vibrates;
+     * Do Not Disturb that would hold the call back does not; otherwise as [alertFor].
+     */
+    fun importantAlertFor(
+        ringer: Ringer,
+        dndAllowsCall: Boolean,
+        vibrateWhenRinging: Boolean,
+        aiQuiet: Boolean,
+    ): Alert = when {
+        aiQuiet -> Alert(sound = true, vibrate = true, forced = true)
+        ringer != Ringer.NORMAL -> Alert(sound = false, vibrate = true)
+        !dndAllowsCall -> Alert(sound = true, vibrate = true, forced = true)
         else -> Alert(sound = true, vibrate = vibrateWhenRinging)
     }
 }

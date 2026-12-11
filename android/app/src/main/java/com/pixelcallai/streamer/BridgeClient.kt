@@ -313,13 +313,11 @@ class BridgeClient(
         )
     }
 
-    fun sendCallEnd(serial: String, callerId: String) {
-        sendJson(
-            JSONObject()
-                .put("type", "call_end")
-                .put("serial", serial)
-                .put("caller_id", callerId),
-        )
+    /** `call_end`; [disconnectCause] is Telecom's cause name (contract B), left out when unknown. */
+    fun sendCallEnd(serial: String, callerId: String, disconnectCause: String? = null) {
+        val end = JSONObject()
+        for ((key, value) in callEndFields(serial, callerId, disconnectCause)) end.put(key, value)
+        sendJson(end)
     }
 
     fun close() {
@@ -372,6 +370,20 @@ class BridgeClient(
             )
             if (simSubId != null) hello["sim_sub_id"] = simSubId
             return hello
+        }
+
+        /**
+         * Fields of the media `call_end`. `disconnect_cause` (contract B: `LOCAL`, `REMOTE`,
+         * `REJECTED`, `MISSED`, `BUSY`, `ERROR`, `OTHER`…) only when it is known.
+         */
+        internal fun callEndFields(serial: String, callerId: String, disconnectCause: String?): LinkedHashMap<String, Any> {
+            val end = linkedMapOf<String, Any>(
+                "type" to "call_end",
+                "serial" to serial,
+                "caller_id" to callerId,
+            )
+            if (!disconnectCause.isNullOrBlank()) end["disconnect_cause"] = disconnectCause
+            return end
         }
 
         /** The media `hello`. `direction` and `call_id` are always present. */
