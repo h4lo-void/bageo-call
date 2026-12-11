@@ -37,6 +37,10 @@
 .ph.offline .st{color:var(--warn)}
 .note{color:var(--muted);font-size:.9rem}
 .note .btn{margin-top:8px}
+.found-row{display:flex;align-items:center;gap:8px}
+.found-row .btn{margin-top:0}
+.tip-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:.78rem;font-weight:600;cursor:pointer;transition:background .14s,border-color .14s,color .14s}
+.tip-btn:hover{background:var(--surface2);border-color:var(--line-strong);color:var(--text)}
 .btn:disabled{opacity:.5;cursor:default}
 
 .foot{display:flex;align-items:center;gap:2px;padding:7px 8px 7px 16px;border-top:1px solid var(--line)}
@@ -108,8 +112,11 @@
 
     <div class="sec" id="secFound" hidden>
       <div class="note">
-        <div data-i18n="found_hint"></div>
-        <button type="button" class="btn primary" id="btnConnect" data-i18n="connect"></button>
+        <div class="found-row">
+          <button type="button" class="btn primary" id="btnConnect" data-i18n="connect"></button>
+          <button type="button" class="tip-btn" id="btnFoundTip" aria-expanded="false" aria-controls="foundHint">?</button>
+        </div>
+        <div class="hint" id="foundHint" data-i18n="found_hint" hidden></div>
       </div>
     </div>
 
@@ -129,8 +136,6 @@
         <button type="button" class="btn" id="btnLegacy" data-i18n="legacy_send"></button>
       </div>
     </div>
-
-    <div class="sec" id="secLang" hidden><span class="hint" data-i18n="lang_unreviewed"></span></div>
 
     <footer class="foot">
       <span class="ver grow" id="ver">Bageo</span>
@@ -153,7 +158,6 @@
           <input type="password" id="fPw" spellcheck="false" autocomplete="off" />
           <button type="button" class="btn ghost" id="btnPwClear" data-i18n="pw_clear" hidden></button>
         </span>
-        <span class="hint" data-i18n="set_pw_hint"></span>
       </label>
       <label class="check">
         <input type="checkbox" id="fAuto" />
@@ -223,7 +227,6 @@
     document.documentElement.lang = lang;
     document.documentElement.dir = ["ar", "he", "fa", "ur", "ps", "sd"].includes(lang) ? "rtl" : "ltr";
     document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
-    $("secLang").hidden = !EXT.has(lang);
   }
   function reasonText(s) {
     switch (s.reason) {
@@ -379,6 +382,11 @@
   $("btnSet").addEventListener("click", showSettings);
   $("btnConnect").addEventListener("click", () => {
     if (snap && snap.candidate) invoke("confirm_address", { address: snap.candidate }).catch(() => {});
+  });
+  $("btnFoundTip").addEventListener("click", () => {
+    const h = $("foundHint");
+    h.hidden = !h.hidden;
+    $("btnFoundTip").setAttribute("aria-expanded", String(!h.hidden));
   });
   $("btnPw").addEventListener("click", showSettings);
   $("btnLegacy").addEventListener("click", () => {
