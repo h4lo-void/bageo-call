@@ -151,6 +151,62 @@ class NotificationEnhancersTest {
     }
 
     @Test
+    fun miui_follows_template_12_and_island_template_6() {
+        val json = MiuiFocus.param(MiuiFocus.Content("陳大文先生來電", "", "AI 正在聽", 1L, 2L, 1, null))
+        val v2 = (LiveJson.parse(json) as LiveJson.Obj).map["param_v2"] as LiveJson.Obj
+        val island = v2.map["param_island"] as LiveJson.Obj
+        val big = island.map["bigIslandArea"] as LiveJson.Obj
+        val left = big.map["imageTextInfoLeft"] as LiveJson.Obj
+        assertEquals("1", (left.map["type"] as LiveJson.Num).raw)
+        val text = left.map["textInfo"] as LiveJson.Obj
+        // About four Chinese characters on each side of the island.
+        assertEquals("陳大文先", (text.map["title"] as LiveJson.Str).value)
+        val digits = big.map["sameWidthDigitInfo"] as LiveJson.Obj
+        val timer = digits.map["timerInfo"] as LiveJson.Obj
+        assertEquals("1", (timer.map["timerType"] as LiveJson.Num).raw)
+        assertNotNull((island.map["smallIslandArea"] as LiveJson.Obj).map["picInfo"])
+        // Template 12: IM component (avatar, title, and content or a timer) plus buttons.
+        val chat = v2.map["chatInfo"] as LiveJson.Obj
+        assertEquals("陳大文先生來電", (chat.map["title"] as LiveJson.Str).value)
+        assertNull(chat.map["content"])
+        assertNotNull(chat.map["timerInfo"])
+        assertEquals(1, (v2.map["actions"] as LiveJson.Arr).items.size)
+
+        val latin = MiuiFocus.param(MiuiFocus.Content("Unknown number", "x", "x", 1L, 2L, 0, null))
+        val lv2 = (LiveJson.parse(latin) as LiveJson.Obj).map["param_v2"] as LiveJson.Obj
+        val lbig = (lv2.map["param_island"] as LiveJson.Obj).map["bigIslandArea"] as LiveJson.Obj
+        val ltext = (lbig.map["imageTextInfoLeft"] as LiveJson.Obj).map["textInfo"] as LiveJson.Obj
+        assertEquals("Unknown", (ltext.map["title"] as LiveJson.Str).value)
+        assertNull(lv2.map["actions"])
+    }
+
+    @Test
+    fun island_width_counts_wide_characters_twice() {
+        assertEquals("王小明打", Graphemes.takeWidth("王小明打來了", 8))
+        assertEquals("김민준님", Graphemes.takeWidth("김민준님 전화", 8))
+        assertEquals("宅配です", Graphemes.takeWidth("宅配ですよ", 8))
+        assertEquals("Alexande", Graphemes.takeWidth("Alexander", 8))
+        assertEquals("محمد عبد", Graphemes.takeWidth("محمد عبدالله", 8))
+        assertEquals("👨\u200D👩\u200D👧ab", Graphemes.takeWidth("👨\u200D👩\u200D👧abcdefg", 4))
+        assertEquals("王小明a", Graphemes.takeWidth("王小明a王", 8))
+        assertEquals("", Graphemes.takeWidth("王", 1))
+        assertEquals("ab", Graphemes.takeWidth("ab", 8))
+        for (s in listOf("สวัสดีครับ", "नमस्ते", "e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301", "🇹🇼🇯🇵🇰🇷🇺🇸🇫🇷")) {
+            val cut = Graphemes.takeWidth(s, 8)
+            assertTrue(s, s.startsWith(cut))
+            assertWholeGraphemes(s, cut)
+        }
+    }
+
+    @Test
+    fun tell_ai_reply_box_matches_the_native_receiver() {
+        assertEquals("com.pixelcallai.streamer.live.LiveNoteReceiver", TellAiAction.RECEIVER_CLASS)
+        assertEquals("live_do", TellAiAction.EXTRA_DO)
+        assertEquals("note", TellAiAction.DO_NOTE)
+        assertEquals("live_note", TellAiAction.KEY_NOTE)
+    }
+
+    @Test
     fun graphemes_are_cut_whole_in_many_scripts() {
         val cases = listOf(
             "e\u0301e\u0301e\u0301",
@@ -198,7 +254,7 @@ class NotificationEnhancersTest {
 
     @Test
     fun vivo_extras_follow_the_document_keys() {
-        val first = VivoSuperx.extras(VivoSuperx.Content(true, 1, "0912345678", "AI 正在聽", true, CapsuleTint.NORMAL.argb))
+        val first = VivoSuperx.extras(VivoSuperx.Content(true, 1, "0912-345-678", "AI 正在聽", true, CapsuleTint.NORMAL.argb))
         assertEquals(0, first["notification.superx.operation"])
         assertEquals(1, first["notification.superx.template"])
         assertEquals(VivoSuperx.SCENE, first["notification.superx.scene"])
@@ -208,13 +264,16 @@ class NotificationEnhancersTest {
             assertTrue(k, first["notification.superx.$k"] is Map<*, *>)
         }
         val base = first["notification.superx.baseInfos"] as Map<*, *>
-        assertEquals("0912345678", base["notification.superx.baseInfos.title"])
+        assertEquals("0912-345-678", base["notification.superx.baseInfos.title"])
         val capsule = first["notification.superx.capsule"] as Map<*, *>
         assertEquals(1, capsule["notification.superx.capsule.state"])
         val island = first["notification.superx.island"] as Map<*, *>
         assertEquals(1, island["island.superx.leftTemplate"])
         assertEquals(1, island["island.superx.rightTemplate"])
         assertEquals(1, (island["island.superx.rightInfo"] as Map<*, *>)["island.superx.rightInfo.waveState"])
+        // clickResp only works with islandClick 1; it opens Bageo's card.
+        assertEquals(1, island["island.superx.islandClick"])
+        assertEquals(VivoSuperx.ClickRef, island["island.superx.clickResp"])
         for (key in first.keys) assertTrue(key, key.startsWith("notification.superx."))
 
         val next = VivoSuperx.extras(VivoSuperx.Content(false, 2, "+1 555 0100", "x", false, CapsuleTint.SCAM.argb))

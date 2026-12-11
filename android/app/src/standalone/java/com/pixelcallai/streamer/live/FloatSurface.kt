@@ -47,6 +47,10 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.pixelcallai.streamer.BuildConfig
 import com.pixelcallai.streamer.R
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -72,6 +76,7 @@ object FloatSurface : LiveSurface {
     private const val MORPH_MS = 400L
     private const val FADE_MS = 250L
     private const val NO_CALL_GRACE_MS = 3_000L
+    private const val EVENT_WAIT_MS = 700L
 
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null
@@ -847,6 +852,7 @@ object FloatSurface : LiveSurface {
                 // The end event can be lost (socket gone, Bageo restarted): no call on the phone, no window.
                 cardOpen = false
                 hide()
+                closeEventIfCallBound()
                 return
             }
         } else {
@@ -961,10 +967,7 @@ object FloatSurface : LiveSurface {
     )
 
     private fun postEvent(ctx: Context, e: FloatEventCard): Boolean {
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { postEvent(ctx, e) }
-            return Settings.canDrawOverlays(ctx) && !locked(ctx)
-        }
+        if (Looper.myLooper() != Looper.getMainLooper()) return postEventFromWorker(ctx, e)
         if (app == null) app = ctx.applicationContext ?: ctx
         val a = app ?: return false
         if (!Settings.canDrawOverlays(a) || locked(a) || resumed > 0) return false
@@ -1038,6 +1041,35 @@ object FloatSurface : LiveSurface {
             main.postDelayed({ if (event?.view === shown) hideEvent() }, ms)
         }
         return true
+    }
+
+    /**
+     * Off the main thread the answer is what addView on the main thread did, so a card that
+     * was not drawn still gets its banner. A main thread too busy to start in time drops the
+     * card (never drawn late) and the caller shows the banner.
+     */
+    private fun postEventFromWorker(ctx: Context, e: FloatEventCard): Boolean {
+        // 0 waiting, 1 running on the main thread, 2 the caller stopped waiting.
+        val stage = AtomicInteger(0)
+        val shown = AtomicBoolean(false)
+        val done = CountDownLatch(1)
+        val queued = main.post {
+            if (stage.compareAndSet(0, 1)) {
+                try {
+                    shown.set(postEvent(ctx, e))
+                } catch (ex: Exception) {
+                    Log.w(TAG, "event card failed: ${ex.javaClass.simpleName}")
+                } finally {
+                    done.countDown()
+                }
+            }
+        }
+        if (!queued) return false
+        if (done.await(EVENT_WAIT_MS, TimeUnit.MILLISECONDS)) return shown.get()
+        if (stage.compareAndSet(0, 2)) return false
+        // Already running on the main thread, which never waits for this one.
+        done.await()
+        return shown.get()
     }
 
     private fun send(pi: PendingIntent) {

@@ -21,4 +21,6 @@
     <string name="ov_note_failed">Nicht gesendet. Bitte erneut versuchen.</string>
     <string name="ov_note_dropped">Nicht weitergegeben</string>
     <string name="ov_capsule_desc">Bageo-Anruf. Tippen zum Öffnen, ziehen zum Verschieben.</string>
+    <string name="ov_btn_tell_ai">Der KI sagen</string>
+    <string name="ov_note_hint_reply">Was soll die KI wissen?</string>
 </resources>

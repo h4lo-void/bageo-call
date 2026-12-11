@@ -21,4 +21,6 @@
     <string name="ov_note_failed">送信できませんでした。もう一度お試しください。</string>
     <string name="ov_note_dropped">伝えられませんでした</string>
     <string name="ov_capsule_desc">Bageoの通話。タップで開く、ドラッグで移動。</string>
+    <string name="ov_btn_tell_ai">AI に伝える</string>
+    <string name="ov_note_hint_reply">AI に伝えることを入力</string>
 </resources>

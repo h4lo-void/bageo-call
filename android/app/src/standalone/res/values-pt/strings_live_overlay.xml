@@ -21,4 +21,6 @@
     <string name="ov_note_failed">Não enviado. Tente de novo.</string>
     <string name="ov_note_dropped">Não repassado</string>
     <string name="ov_capsule_desc">Chamada do Bageo. Toque para abrir, arraste para mover.</string>
+    <string name="ov_btn_tell_ai">Avisar a IA</string>
+    <string name="ov_note_hint_reply">O que a IA precisa saber?</string>
 </resources>

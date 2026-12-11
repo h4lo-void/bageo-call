@@ -22,4 +22,6 @@
     <string name="ov_note_failed">Not sent. Try again.</string>
     <string name="ov_note_dropped">Not passed on</string>
     <string name="ov_capsule_desc">Bageo call. Tap to open, drag to move.</string>
+    <string name="ov_btn_tell_ai">Tell the AI</string>
+    <string name="ov_note_hint_reply">What should the AI know?</string>
 </resources>

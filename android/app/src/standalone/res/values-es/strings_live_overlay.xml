@@ -21,4 +21,6 @@
     <string name="ov_note_failed">No se envió. Inténtalo de nuevo.</string>
     <string name="ov_note_dropped">No se transmitió</string>
     <string name="ov_capsule_desc">Llamada de Bageo. Toca para abrir, arrastra para mover.</string>
+    <string name="ov_btn_tell_ai">Decirle a la IA</string>
+    <string name="ov_note_hint_reply">¿Qué debe saber la IA?</string>
 </resources>

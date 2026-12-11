@@ -21,4 +21,6 @@
     <string name="ov_note_failed">没发送出去，请再试一次。</string>
     <string name="ov_note_dropped">没转达</string>
     <string name="ov_capsule_desc">Bageo 通话。点一下展开，可拖动。</string>
+    <string name="ov_btn_tell_ai">告诉 AI</string>
+    <string name="ov_note_hint_reply">输入要告诉 AI 的情况</string>
 </resources>

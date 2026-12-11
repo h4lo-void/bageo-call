@@ -19,6 +19,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.pixelcallai.streamer.BuildConfig
 import java.text.BreakIterator
@@ -182,6 +183,40 @@ object Graphemes {
         return text.substring(0, end)
     }
 
+    /**
+     * Cuts to [columns] half-width columns: Han, kana, Hangul, fullwidth forms and emoji take
+     * two, everything else one. Four Chinese characters fit in eight columns.
+     */
+    fun takeWidth(text: String, columns: Int): String {
+        var used = 0
+        var end = 0
+        var n = 0
+        while (used < columns) {
+            val next = take(text, ++n)
+            if (next.length == end) break
+            val w = width(next.codePointAt(end))
+            if (used + w > columns) break
+            used += w
+            end = next.length
+        }
+        return text.substring(0, end).trimEnd()
+    }
+
+    private val wideScripts = setOf(
+        Character.UnicodeScript.HAN,
+        Character.UnicodeScript.HIRAGANA,
+        Character.UnicodeScript.KATAKANA,
+        Character.UnicodeScript.HANGUL,
+        Character.UnicodeScript.BOPOMOFO,
+        Character.UnicodeScript.YI,
+    )
+
+    private fun width(cp: Int): Int {
+        val wide = Character.UnicodeScript.of(cp) in wideScripts ||
+            cp in 0x3000..0x303F || cp in 0xFF01..0xFF60 || cp in 0xFFE0..0xFFE6 || cp >= 0x1F000
+        return if (wide) 2 else 1
+    }
+
     fun count(text: String): Int {
         val it = BreakIterator.getCharacterInstance()
         it.setText(text)
@@ -219,9 +254,18 @@ object Graphemes {
     private fun isRegional(cp: Int): Boolean = cp in 0x1F1E6..0x1F1FF
 }
 
-/** Xiaomi HyperOS focus notification / super island (`miui.focus.param`, param_v2). */
+/**
+ * Xiaomi HyperOS focus notification / super island (`miui.focus.param`, param_v2).
+ * Developer guide pId=2131 for the top-level keys; Xiaomi's island template
+ * library (linked from it) for the rest. Expanded view: template 12 for phone
+ * calls, the IM component `chatInfo` plus button component 1 `actions`. Island:
+ * summary template 6, `imageTextInfoLeft` (A) and `sameWidthDigitInfo` with a
+ * count-up timer (B). Island text is about four Chinese characters per side
+ * (Q&A pId=2146), so A gets [ISLAND_COLUMNS].
+ */
 object MiuiFocus {
     const val MAX_BYTES = 3072
+    const val ISLAND_COLUMNS = 8
     const val KEY_PARAM = "miui.focus.param"
     const val KEY_PICS = "miui.focus.pics"
     const val KEY_ACTIONS = "miui.focus.actions"
@@ -252,7 +296,7 @@ object MiuiFocus {
     }
 
     private fun build(c: Content, title: String, content: String, aod: String): String {
-        val island = Graphemes.take(title, 6)
+        val island = Graphemes.takeWidth(title, ISLAND_COLUMNS)
         val timer = obj(
             "timerType" to num(1),
             "timerWhen" to num(c.startMs),
@@ -374,11 +418,26 @@ object VivoSuperx {
                 "island.superx.rightInfo" to linkedMapOf<String, Any>(
                     "island.superx.rightInfo.waveState" to if (c.speaking) 1 else 0,
                 ),
-                "island.superx.islandClick" to 0,
+                // 1 = go to clickResp (Bageo's card); 0 would open vivo's own card and ignore clickResp.
+                "island.superx.islandClick" to 1,
                 "island.superx.clickResp" to ClickRef,
             ),
         )
     }
+}
+
+/**
+ * The "Tell the AI" reply box (RemoteInput) on the call notification, the way to
+ * type from the shade and the lock screen. Same keys as the native block's
+ * `LiveIntents` and `LiveNoteReceiver`: an explicit broadcast to the receiver,
+ * [EXTRA_DO] = [DO_NOTE], the typed text under [KEY_NOTE].
+ */
+object TellAiAction {
+    const val RECEIVER_CLASS = "com.pixelcallai.streamer.live.LiveNoteReceiver"
+    const val EXTRA_DO = "live_do"
+    const val DO_NOTE = "note"
+    const val KEY_NOTE = "live_note"
+    const val REQUEST_CODE = 7104
 }
 
 /**
@@ -431,6 +490,7 @@ object IslandEnhancers {
             return Enhanced(false, null)
         }
         ensureReceiver(ctx)
+        addTellAi(ctx, b, s)
         val settings = NotifyPolicy.settings(ctx)
         val vendor = IslandRoute.vendorOf(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty())
         val plan = IslandRoute.plan(
@@ -492,6 +552,36 @@ object IslandEnhancers {
         val key = if (s.aiSpeaking) "ai_speaking" else "ai_listening"
         return s.labels[key] ?: res(ctx, if (s.aiSpeaking) "ov_ai_speaking" else "ov_ai_listening")
     }
+
+    /** Added once; the notification may already carry the native block's own reply box. */
+    @SuppressLint("RestrictedApi")
+    private fun addTellAi(ctx: Context, b: NotificationCompat.Builder, s: LiveState) {
+        val present = b.mActions.any { a -> a.remoteInputs?.any { it.resultKey == TellAiAction.KEY_NOTE } == true }
+        if (present) return
+        val intent = Intent()
+            .setClassName(ctx, TellAiAction.RECEIVER_CLASS)
+            .putExtra(TellAiAction.EXTRA_DO, TellAiAction.DO_NOTE)
+        // Mutable: the system writes the typed text into this intent.
+        val pi = PendingIntent.getBroadcast(
+            ctx,
+            TellAiAction.REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        val input = RemoteInput.Builder(TellAiAction.KEY_NOTE)
+            .setLabel(label(ctx, s, "note_hint_reply"))
+            .build()
+        val action = NotificationCompat.Action.Builder(android.R.drawable.ic_menu_edit, label(ctx, s, "btn_tell_ai"), pi)
+            .addRemoteInput(input)
+            .setAllowGeneratedReplies(false)
+            .setShowsUserInterface(false)
+            .build()
+        b.addAction(action)
+    }
+
+    /** Bageo's label in the owner's language, then the app's nine languages. */
+    private fun label(ctx: Context, s: LiveState, key: String): String =
+        s.labels[key]?.takeIf { it.isNotBlank() } ?: res(ctx, "lp_$key").ifEmpty { res(ctx, "ov_$key") }
 
     @SuppressLint("RestrictedApi")
     private fun addMiui(ctx: Context, b: NotificationCompat.Builder, s: LiveState, who: String, status: String, tint: CapsuleTint) {

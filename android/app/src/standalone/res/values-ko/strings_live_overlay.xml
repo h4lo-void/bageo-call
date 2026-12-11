@@ -21,4 +21,6 @@
     <string name="ov_note_failed">보내지 못했어요. 다시 시도해 주세요.</string>
     <string name="ov_note_dropped">전달하지 못함</string>
     <string name="ov_capsule_desc">Bageo 통화. 탭하면 열리고 끌어서 옮길 수 있어요.</string>
+    <string name="ov_btn_tell_ai">AI에게 알리기</string>
+    <string name="ov_note_hint_reply">AI에게 알릴 내용 입력</string>
 </resources>
