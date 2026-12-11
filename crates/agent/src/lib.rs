@@ -7439,7 +7439,13 @@ fn start_gemini_session_core(
             Some(key) => urgent_call::CallCtl::limited(key),
             None => urgent_call::CallCtl::default(),
         };
-        Arc::new(if local_urgent_mode { ctl.taken_over_here() } else { ctl })
+        Arc::new(if local_urgent_mode {
+            ctl.taken_over_here()
+        } else if urgent_call::forward_at_once(rt, embedded) {
+            ctl.dialed_at_once()
+        } else {
+            ctl
+        })
     });
     let stall_cfg = (persona && !is_callback).then(|| {
         let serial_for_ctx = serial.to_string();
@@ -15957,6 +15963,145 @@ mod call_flow_b_tests {
         )
         .await;
         (sink, phone)
+    }
+
+    /// The phone's "put it through to my other phone", both times
+    /// (`forward_when`) × the other phone answers or not. The session is live
+    /// until the test ends it; the test plays the model (its audio and its
+    /// hold-on line) and the phone (its add_call reports).
+    async fn forward_case(tag: &str, at_once: bool, answered: bool) {
+        use gemini_live::SessionEndReason;
+        let (state, root) = agent(tag);
+        // Outside the phone app the number comes from `whitelist_mode` emergency;
+        // what follows the hold-on line is the same.
+        state
+            .settings_store
+            .apply_patch(&json!({"whitelist_mode": "emergency", "whitelist_forward_number": "+15550001111"}))
+            .unwrap();
+        let serial = serial(tag);
+        let slot = opened_call(&state, &serial, "0200008888").await;
+        let ctl = Arc::new(if at_once { urgent_call::CallCtl::default().dialed_at_once() } else { urgent_call::CallCtl::default() });
+        let (dl_tx, dl_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (end_tx, end_rx) = tokio::sync::oneshot::channel::<anyhow::Result<SessionEndReason>>();
+        let mut core = ended_session(Ok(SessionEndReason::Goodbye));
+        core.session = tokio::spawn(async move { end_rx.await.unwrap_or(Ok(SessionEndReason::Cancelled)) });
+        core.dl_rx = dl_rx;
+        core.urgent_call = Some(ctl.clone());
+        let delivered = core.delivered_bytes.clone();
+        let (sink, mut phone) = test_socket::phone_socket().await;
+        let guard = current_guard().await;
+        let run = run_gemini_session_to_end(
+            core,
+            sink.clone(),
+            state.clone(),
+            serial.clone(),
+            slot.clone(),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::Mutex::new(None)),
+            Arc::new(std::sync::Mutex::new(String::new())),
+            None,
+            16_000,
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(std::sync::Mutex::new(None)),
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicBool::new(false)),
+            false,
+            None,
+            0,
+            guard,
+            true,
+        );
+        let rt = state.settings_store.snapshot();
+        let drive = async move {
+            let take_say = |wait: Duration| {
+                let ctl = ctl.clone();
+                async move {
+                    let until = tokio::time::Instant::now() + wait;
+                    while tokio::time::Instant::now() < until {
+                        if let Some(t) = ctl.take_say() {
+                            return Some(t);
+                        }
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    None
+                }
+            };
+            // The AI's greeting.
+            dl_tx.send(vec![0u8; 1280]).unwrap();
+            if at_once {
+                // Put through at once: the AI is asked for its hold-on line.
+                let turn = take_say(Duration::from_secs(8)).await.expect("hold-on line asked for");
+                assert_eq!(turn, urgent_call::put_through_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name));
+            } else {
+                // Only on an urgent matter: nothing is dialed meanwhile.
+                let quiet_until = tokio::time::Instant::now() + Duration::from_millis(6_500);
+                loop {
+                    let left = quiet_until.saturating_duration_since(tokio::time::Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    if let Some(msg) = test_socket::next_json(&mut phone, left).await {
+                        assert_ne!(msg["type"], "add_call", "dialed without an urgent matter");
+                    }
+                }
+                assert!(ctl.take_say().is_none());
+                // The caller says it is urgent; the AI says its hold-on line.
+                ctl.note_hold_line_from(delivered.load(Ordering::Relaxed));
+            }
+            // The hold-on line plays; the phone then dials the other phone.
+            dl_tx.send(vec![0u8; 1280]).unwrap();
+            let add = loop {
+                let msg = test_socket::next_json(&mut phone, Duration::from_secs(15)).await.expect("add_call");
+                if msg["type"] == "add_call" {
+                    break msg;
+                }
+            };
+            assert_eq!(add["number"], "+15550001111");
+            assert_eq!(add["merge"], true);
+            let id = add["id"].as_str().unwrap().to_string();
+            assert!(urgent_call::deliver(&json!({"type": "add_call_result", "id": id, "status": "dialing"})));
+            if answered {
+                assert!(urgent_call::deliver(&json!({"type": "add_call_result", "id": id, "status": "merged"})));
+                let until = tokio::time::Instant::now() + Duration::from_secs(5);
+                while !ctl.is_handed() && tokio::time::Instant::now() < until {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                assert!(ctl.is_handed(), "merged: the call is the two of theirs");
+                let _ = end_tx.send(Ok(SessionEndReason::Handed));
+            } else {
+                assert!(urgent_call::deliver(&json!({"type": "add_call_result", "id": id, "status": "failed", "reason": "no_answer"})));
+                // The AI comes back and says the owner will call back.
+                let turn = take_say(Duration::from_secs(5)).await.expect("the AI is back");
+                assert_eq!(turn, urgent_call::not_answered_turn(rt.lang(), rt.is_assistant_style(), &rt.owner_name));
+                assert!(!ctl.is_handed() && !ctl.is_paused());
+                let _ = end_tx.send(Ok(SessionEndReason::Goodbye));
+            }
+            drop(dl_tx);
+        };
+        tokio::join!(run, drive);
+        assert!(has(&slot, if answered { "whitelist_urgent_call_merged" } else { "whitelist_urgent_call_failed:no_answer" }).await);
+        urgent_call::clear_owner_on_call(&canonical_device_serial(&serial));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn forward_at_once_the_other_phone_answers() {
+        forward_case("fwd-ring-yes", true, true).await;
+    }
+
+    #[tokio::test]
+    async fn forward_at_once_the_other_phone_does_not_answer() {
+        forward_case("fwd-ring-no", true, false).await;
+    }
+
+    #[tokio::test]
+    async fn forward_when_urgent_the_other_phone_answers() {
+        forward_case("fwd-urgent-yes", false, true).await;
+    }
+
+    #[tokio::test]
+    async fn forward_when_urgent_the_other_phone_does_not_answer() {
+        forward_case("fwd-urgent-no", false, false).await;
     }
 
     /// A session that delivered audio and said goodbye hangs up. No voicemail.
