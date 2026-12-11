@@ -130,7 +130,7 @@ class SilentInCallService : InCallService() {
         }
         val job = addJob
         val madeByMerge = job != null && job.continuesCall() && isMergeMadeCall(call)
-        if (!madeByMerge && !ownersOnly && Prefs.isAiCallEnabled(this) && isWaitingCall(call)) {
+        if (CallSafety.rejectsAsCallWaiting(madeByMerge, ownersOnly, Prefs.isAiCallEnabled(this)) { isWaitingCall(call) }) {
             rejectWaitingCall(call, instanceId)
             return
         }
@@ -832,6 +832,28 @@ class SilentInCallService : InCallService() {
             if (activeService == null) return NO_CALL_INSTANCE
             val call = ringingCall() ?: return NO_CALL_INSTANCE
             return callInstances[call] ?: NO_CALL_INSTANCE
+        }
+
+        /**
+         * Every incoming call that rings now (also next to a call that is up) and was
+         * stored when it was added. Empty without the in-call service.
+         */
+        fun ringingIncomingCalls(): List<CallInfo> {
+            if (activeService == null) return emptyList()
+            return liveCalls.filter(::isRingingIncoming).mapNotNull { call ->
+                callInstances[call]?.let { callInfos[it] }
+            }
+        }
+
+        /**
+         * The only call that rings now is call [instanceId], so a key press that answers
+         * "the ringing call" reaches that call. Null without the in-call service.
+         */
+        fun isOnlyRingingCall(instanceId: Long): Boolean? {
+            if (activeService == null) return null
+            if (instanceId == NO_CALL_INSTANCE) return false
+            val ringing = liveCalls.filter(::isRingingIncoming).map { callInstances[it] ?: NO_CALL_INSTANCE }
+            return ringing == listOf(instanceId)
         }
 
         /** Call [instanceId] still rings. Null without the in-call service (nothing known). */
@@ -1718,6 +1740,25 @@ class SilentInCallService : InCallService() {
             } catch (e: Exception) {
                 Log.w(TAG, "answerForOwner failed: ${e.message}")
                 false
+            }
+        }
+
+        /**
+         * The owner's second call ended and the call put on hold for it is the only call
+         * left: take it off hold. Its instance; 0 when there is no such call.
+         */
+        fun resumeHeldCallForOwner(): Long {
+            if (activeService == null) return NO_CALL_INSTANCE
+            val open = liveCalls.filter { it.state != Call.STATE_DISCONNECTED && it.state != Call.STATE_DISCONNECTING }
+            val held = open.singleOrNull()?.takeIf { it.state == Call.STATE_HOLDING } ?: return NO_CALL_INSTANCE
+            val id = callInstances[held] ?: NO_CALL_INSTANCE
+            return try {
+                held.unhold()
+                Log.i(TAG, "held call taken off hold for the owner instance=$id")
+                id
+            } catch (e: Exception) {
+                Log.w(TAG, "unhold for the owner failed: ${e.message}")
+                NO_CALL_INSTANCE
             }
         }
 

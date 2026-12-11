@@ -101,4 +101,76 @@ internal object RingHandoffRules {
         ringer == Ringer.VIBRATE -> Alert(sound = false, vibrate = true)
         else -> Alert(sound = true, vibrate = vibrateWhenRinging)
     }
+
+    enum class Sound { NONE, RINGTONE, CALL_WAITING_TONE }
+
+    /**
+     * The sound of a call handed to the owner: the ringtone, or the call-waiting tone in
+     * the earpiece while another call is up ([otherCallUp]), as the phone app does.
+     */
+    fun soundFor(alert: Alert, otherCallUp: Boolean): Sound = when {
+        !alert.sound -> Sound.NONE
+        otherCallUp -> Sound.CALL_WAITING_TONE
+        else -> Sound.RINGTONE
+    }
+}
+
+/**
+ * The calls handed to the owner ([OwnerRing]) while they are there, and which one alerts.
+ * Usually one; during the hour after an emergency call a second call (perhaps the
+ * emergency service calling back) may ring next to one that rings or is up, and it must
+ * alert too. Plain Kotlin, tested on a computer; main thread.
+ */
+internal class HandedCalls {
+    /** One handed call ([instanceId] 0 = not known). [settled]: the owner answered or declined it, or it went up. */
+    class Handed(val instanceId: Long, val caller: String, val aiMissed: Boolean, val emergency: Boolean) {
+        var settled = false
+            internal set
+    }
+
+    private val calls = ArrayList<Handed>()
+
+    val isEmpty: Boolean get() = calls.isEmpty()
+
+    /** The call the alert, the ring notice and the call screen are about: the newest one still ringing. */
+    fun alerting(): Handed? = calls.lastOrNull { !it.settled }
+
+    /**
+     * Call [instanceId] is handed over: true when it is added (it alerts now). The same
+     * call again adds nothing; a call not known (0) is added only when none is handed (it
+     * may be one already handed). Next to a call that still rings for the owner only an
+     * [emergency] call is added; next to calls the owner answered or declined, any call.
+     */
+    fun add(instanceId: Long, caller: String, aiMissed: Boolean, emergency: Boolean): Handed? {
+        if (calls.isNotEmpty()) {
+            if (instanceId == 0L) return null
+            if (calls.any { it.instanceId == instanceId }) return null
+            if (!emergency && calls.any { !it.settled }) return null
+        }
+        val h = Handed(instanceId, caller, aiMissed, emergency)
+        calls += h
+        return h
+    }
+
+    /** Handed call [instanceId]; 0 = the one that alerts. A call handed as unknown (0) stands for any call. */
+    fun find(instanceId: Long): Handed? =
+        if (instanceId == 0L) {
+            alerting()
+        } else {
+            calls.firstOrNull { it.instanceId == instanceId } ?: calls.firstOrNull { it.instanceId == 0L }
+        }
+
+    /** Call [instanceId] (0 = the one that alerts) was answered or declined, or went up: it alerts no more. */
+    fun settle(instanceId: Long): Handed? = find(instanceId)?.also { it.settled = true }
+
+    /** Call [instanceId] ended ([noCallsLeft]: every call did): the handed calls that went with it. */
+    fun remove(instanceId: Long, noCallsLeft: Boolean): List<Handed> {
+        val gone = if (noCallsLeft) {
+            calls.toList()
+        } else {
+            calls.filter { it.instanceId == 0L || (instanceId != 0L && it.instanceId == instanceId) }
+        }
+        calls.removeAll(gone.toSet())
+        return gone
+    }
 }

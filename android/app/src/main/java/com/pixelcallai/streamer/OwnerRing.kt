@@ -12,6 +12,7 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -87,6 +88,8 @@ object OwnerRing {
     /** AudioAttributes.FLAG_BYPASS_INTERRUPTION_POLICY (a system flag; privileged apps may set it). */
     private const val FLAG_BYPASS_INTERRUPTION_POLICY = 1 shl 6
     private val RING_RECHECK_MS = longArrayOf(300L, 1_000L)
+    /** ToneGenerator volume (0 to 100) of the call-waiting tone. */
+    private const val WAITING_TONE_VOLUME = 80
     /** A ring volume raised from zero for an alert, kept until it is put back (device-protected). */
     private const val RAISE_PREFS = "bageo_ring_raise"
     private const val KEY_RAISED_FROM = "from"
@@ -95,29 +98,35 @@ object OwnerRing {
 
     private val main = Handler(Looper.getMainLooper())
 
-    /** Call instance handed to the owner (0 = instance unknown); null when there is none. */
+    /** The calls handed to the owner and not ended yet (main thread). */
+    private val calls = HandedCalls()
+    /** Some call was handed to the owner and has not ended yet (read from any thread). */
     @Volatile
-    private var handed: Long? = null
-    private var caller = ""
-    private var aiMissed = false
-    /** The owner answered or declined: no missed-call notice. */
-    private var settled = false
+    private var anyHanded = false
+    /** The handed call the alert is for now; null when no handed call alerts. */
+    private var alertFor: HandedCalls.Handed? = null
+    /** The alert plays the call-waiting tone (another call was up when it started). */
+    private var alertWaiting = false
     /** [CallAudioService]'s owner flag was set here; cleared once no call is left. */
     private var ownerFlagSet = false
     private var ringtone: Ringtone? = null
+    private var waitingTone: ToneGenerator? = null
     private var vibrator: Vibrator? = null
     /** Ring volume before an alert raised it from zero; put back when the alert stops. */
     private var ringVolumeBefore: Int? = null
 
     /** A ringing call was handed to the owner and has not ended yet. */
-    fun isHandedToOwner(): Boolean = handed != null
+    fun isHandedToOwner(): Boolean = anyHanded
 
     /**
      * Ring the owner for the ringing call [instanceId]. [aiMissed]: the phone is in AI mode
      * and the AI did not take the call (the screen and notices say so). [emergency]: an
      * emergency service calling back (or any call within an hour of an emergency call),
      * which alerts past Do Not Disturb and silence ([RingHandoffRules.Kind.EMERGENCY]). A
-     * second hand-over of the same ring does nothing.
+     * second hand-over of the same ring does nothing. Another call handed while the owner
+     * is on a call (or, for an emergency, while one still rings) alerts too: its own ring
+     * notice and screen, and the call-waiting tone in the earpiece while a call is up
+     * ([HandedCalls.add]).
      */
     fun handToOwner(
         context: Context,
@@ -133,14 +142,12 @@ object OwnerRing {
             main.post { handToOwner(ctx, instanceId, callerId, aiMissed, why, emergency) }
             return
         }
-        if (handed != null) {
+        val h = calls.add(instanceId, callerId, aiMissed, emergency)
+        if (h == null) {
             Log.i(TAG, "call already rings for the owner ($why) instance=$instanceId")
             return
         }
-        handed = instanceId
-        caller = callerId
-        this.aiMissed = aiMissed
-        settled = false
+        anyHanded = true
         // The AI stays off this call, also when the owner answers it.
         ownerFlagSet = true
         CallAudioService.setOwnerHandlingCall(true)
@@ -151,10 +158,44 @@ object OwnerRing {
             guard.restoreForOwnCall()
         }
         SilentInCallService.unmuteOwnCall()
-        startAlert(ctx, callerId, if (emergency) RingHandoffRules.Kind.EMERGENCY else RingHandoffRules.Kind.ORDINARY)
-        postRingNotification(ctx)
-        openCallScreen(ctx, SCREEN_INCOMING)
-        Log.w(TAG, "ringing call handed to the owner ($why) instance=$instanceId ai_missed=$aiMissed emergency=$emergency")
+        alertHanded(ctx, h)
+        openCallScreen(ctx, SCREEN_INCOMING, h)
+        Log.w(
+            TAG,
+            "ringing call handed to the owner ($why) instance=$instanceId ai_missed=$aiMissed " +
+                "emergency=$emergency waiting=$alertWaiting",
+        )
+    }
+
+    /** Alert for handed call [h]: ring (or the call-waiting tone), vibration and its ring notice. */
+    private fun alertHanded(ctx: Context, h: HandedCalls.Handed) {
+        val waiting = SilentInCallService.hasEstablishedCall() == true
+        startAlert(
+            ctx,
+            h.caller,
+            if (h.emergency) RingHandoffRules.Kind.EMERGENCY else RingHandoffRules.Kind.ORDINARY,
+            otherCallUp = waiting,
+        )
+        val fresh = alertFor != null && alertFor !== h
+        alertFor = h
+        alertWaiting = waiting
+        postRingNotification(ctx, h, fresh)
+    }
+
+    /**
+     * The handed calls changed: alert for the one that still rings (another one than before,
+     * or the same one now that no other call is up: the ringtone instead of the call-waiting
+     * tone), or stop when none rings.
+     */
+    private fun refreshAlert(ctx: Context) {
+        val now = calls.alerting()
+        if (now == null) {
+            if (alertFor != null) stopAlert(ctx)
+            alertFor = null
+            return
+        }
+        val waiting = SilentInCallService.hasEstablishedCall() == true
+        if (now !== alertFor || waiting != alertWaiting) alertHanded(ctx, now)
     }
 
     /**
@@ -183,13 +224,15 @@ object OwnerRing {
     fun answer(context: Context, openScreen: Boolean = true, instanceId: Long = 0L) {
         val ctx = context.applicationContext
         onMain {
-            val ok = SilentInCallService.answerForOwner(instanceId)
+            // A button that names no call: the call the ring notice and screen are about.
+            val target = instanceId.takeIf { it != 0L } ?: calls.alerting()?.instanceId ?: 0L
+            val ok = SilentInCallService.answerForOwner(target)
+            val h = if (ok) calls.settle(target) else calls.find(target)
             if (ok) {
-                stopAlert(ctx)
-                if (handed != null) settled = true
+                if (anyHanded) refreshAlert(ctx) else stopAlert(ctx)
             }
-            Log.i(TAG, "owner answered instance=$instanceId ok=$ok")
-            if (openScreen) openCallScreen(ctx, SCREEN_IN_CALL)
+            Log.i(TAG, "owner answered instance=$target ok=$ok")
+            if (openScreen) openCallScreen(ctx, SCREEN_IN_CALL, h)
         }
     }
 
@@ -197,40 +240,57 @@ object OwnerRing {
     fun decline(context: Context, instanceId: Long = 0L) {
         val ctx = context.applicationContext
         onMain {
-            val ok = SilentInCallService.rejectRinging(byOwner = true, instanceId = instanceId)
-            if (ok || handed == null) stopAlert(ctx)
-            if (ok && handed != null) settled = true
-            Log.i(TAG, "owner declined instance=$instanceId ok=$ok")
+            val target = instanceId.takeIf { it != 0L } ?: calls.alerting()?.instanceId ?: 0L
+            val ok = SilentInCallService.rejectRinging(byOwner = true, instanceId = target)
+            if (anyHanded) {
+                if (ok) {
+                    calls.settle(target)
+                    refreshAlert(ctx)
+                }
+            } else {
+                stopAlert(ctx)
+            }
+            Log.i(TAG, "owner declined instance=$target ok=$ok")
         }
     }
 
-    /** Call [instanceId] is up (answered here, on a headset, or by Telecom): stop ringing. */
+    /** Call [instanceId] is up (answered here, on a headset, or by Telecom): it rings no more. */
     fun onCallActive(context: Context, instanceId: Long) {
-        val h = handed ?: return
-        if (h != instanceId && h != 0L) return
-        stopAlert(context.applicationContext)
-        settled = true
+        if (!anyHanded) return
+        calls.settle(instanceId.takeIf { it != 0L } ?: return) ?: return
+        refreshAlert(context.applicationContext)
     }
 
     /**
-     * Call [instanceId] ended. The one that rang for the owner and was neither answered
-     * nor declined gets a missed-call notice. With [noCallsLeft] the owner flag goes, and
-     * an AI phone gets its call service back (it mutes the phone again).
+     * Call [instanceId] ended. A handed call that was neither answered nor declined gets a
+     * missed-call notice; another handed call that still rings alerts on (the ringtone once
+     * no other call is up). A call the owner answered next to another one ended: the call
+     * put on hold for it comes back. With [noCallsLeft] the owner flag goes, and an AI
+     * phone gets its call service back (it mutes the phone again).
      */
     fun onCallRemoved(context: Context, instanceId: Long, noCallsLeft: Boolean) {
         if (!BuildConfig.STANDALONE) return
         val ctx = context.applicationContext
-        val h = handed
-        if (h != null && (h == instanceId || h == 0L || noCallsLeft)) {
-            stopAlert(ctx)
-            if (!settled) {
-                showMissed(ctx, caller, aiMissed)
-                Log.i(TAG, "call that rang for the owner was not taken instance=$h")
+        val gone = calls.remove(instanceId, noCallsLeft)
+        for (h in gone) {
+            if (!h.settled) {
+                showMissed(ctx, h.caller, h.aiMissed)
+                Log.i(TAG, "call that rang for the owner was not taken instance=${h.instanceId}")
             }
-            handed = null
-            caller = ""
-            aiMissed = false
-            settled = false
+        }
+        anyHanded = !calls.isEmpty
+        if (gone.isNotEmpty() || alertFor != null) {
+            if (calls.alerting() == null) {
+                stopAlert(ctx)
+                alertFor = null
+            } else {
+                refreshAlert(ctx)
+            }
+        }
+        if (!noCallsLeft && calls.alerting() == null && gone.any { it.settled }) {
+            // The owner answered a second call (the first one went on hold) and it ended.
+            val back = SilentInCallService.resumeHeldCallForOwner()
+            if (back != 0L) openCallScreen(ctx, SCREEN_IN_CALL, calls.find(back)?.takeIf { it.instanceId == back }, back)
         }
         if (noCallsLeft && ownerFlagSet) {
             ownerFlagSet = false
@@ -245,7 +305,12 @@ object OwnerRing {
 
     // ------------------------------------------------------------- ring and vibrate
 
-    private fun startAlert(ctx: Context, callerId: String, kind: RingHandoffRules.Kind) {
+    /**
+     * [otherCallUp]: another call is up, so the sound is the call-waiting tone in the
+     * earpiece ([RingHandoffRules.soundFor]); a ring volume Bageo set to zero is still
+     * raised for an alert that passes silence (the ringtone once that call ends).
+     */
+    private fun startAlert(ctx: Context, callerId: String, kind: RingHandoffRules.Kind, otherCallUp: Boolean = false) {
         stopAlert(ctx, keepNotification = true)
         val ringer = when (ringerMode(ctx)) {
             AudioManager.RINGER_MODE_SILENT -> RingHandoffRules.Ringer.SILENT
@@ -264,10 +329,32 @@ object OwnerRing {
         Log.i(
             TAG,
             "owner ring: kind=$kind ringer=$ringer dnd_allows=$dndAllows ai_quiet=$aiQuiet " +
-                "sound=${alert.sound} vibrate=${alert.vibrate} pass_silence=${alert.passSilence}",
+                "sound=${alert.sound} vibrate=${alert.vibrate} pass_silence=${alert.passSilence} other_call_up=$otherCallUp",
         )
-        if (alert.sound) playRingtone(ctx, alert.passSilence)
+        when (RingHandoffRules.soundFor(alert, otherCallUp)) {
+            RingHandoffRules.Sound.RINGTONE -> playRingtone(ctx, alert.passSilence)
+            RingHandoffRules.Sound.CALL_WAITING_TONE -> {
+                if (alert.passSilence) raiseRingVolume(ctx)
+                playWaitingTone()
+            }
+            RingHandoffRules.Sound.NONE -> {}
+        }
         if (alert.vibrate) vibrate(ctx, alert.passSilence)
+    }
+
+    /** The call-waiting tone in the earpiece, repeated until the alert stops (as the phone app does). */
+    private fun playWaitingTone() {
+        try {
+            val tone = ToneGenerator(AudioManager.STREAM_VOICE_CALL, WAITING_TONE_VOLUME)
+            if (tone.startTone(ToneGenerator.TONE_SUP_CALL_WAITING)) {
+                waitingTone = tone
+            } else {
+                tone.release()
+                Log.w(TAG, "call-waiting tone did not start")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "call-waiting tone failed: ${e.message}")
+        }
     }
 
     private fun isAiQuiet(ctx: Context): Boolean =
@@ -313,6 +400,14 @@ object OwnerRing {
             }
         }
         ringtone = null
+        waitingTone?.let { t ->
+            try {
+                t.stopTone()
+                t.release()
+            } catch (_: Exception) {
+            }
+        }
+        waitingTone = null
         ringVolumeBefore?.let { before ->
             ringVolumeBefore = null
             try {
@@ -426,7 +521,7 @@ object OwnerRing {
             // the saved (zero) volume back just after this: raise it again if so.
             for (delayMs in RING_RECHECK_MS) {
                 main.postDelayed({
-                    if (ringtone != null && ringVolumeBefore != null) {
+                    if ((ringtone != null || waitingTone != null) && ringVolumeBefore != null) {
                         try {
                             if (am.getStreamVolume(AudioManager.STREAM_RING) == 0) {
                                 am.setStreamVolume(AudioManager.STREAM_RING, target, 0)
@@ -489,15 +584,21 @@ object OwnerRing {
         fallback
     }
 
-    private fun callScreenIntent(ctx: Context, screen: String): Intent = Intent().apply {
+    /** The call screen for handed call [h] (call [instanceId]; 0 = not known). */
+    private fun callScreenIntent(
+        ctx: Context,
+        screen: String,
+        h: HandedCalls.Handed?,
+        instanceId: Long = h?.instanceId ?: 0L,
+    ): Intent = Intent().apply {
         setClassName(ctx, "com.pixelcallai.streamer.OwnerCallActivity")
         putExtra("mode", screen)
-        putExtra("caller_id", caller)
+        putExtra("caller_id", h?.caller.orEmpty())
         putExtra("caller_name", "")
         putExtra("reason", "")
         putExtra("urgent_id", "")
-        putExtra("ai_missed", aiMissed)
-        putExtra(EXTRA_CALL, handed ?: 0L)
+        putExtra("ai_missed", h?.aiMissed == true)
+        putExtra(EXTRA_CALL, instanceId)
         addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -505,9 +606,14 @@ object OwnerRing {
         )
     }
 
-    private fun openCallScreen(ctx: Context, screen: String) {
+    private fun openCallScreen(
+        ctx: Context,
+        screen: String,
+        h: HandedCalls.Handed?,
+        instanceId: Long = h?.instanceId ?: 0L,
+    ) {
         try {
-            ctx.startActivity(callScreenIntent(ctx, screen))
+            ctx.startActivity(callScreenIntent(ctx, screen, h, instanceId))
         } catch (e: Exception) {
             // The notification's full-screen intent still shows the call.
             Log.w(TAG, "call screen failed: ${e.message}")
@@ -565,15 +671,18 @@ object OwnerRing {
         )
     }
 
-    private fun actionIntent(ctx: Context, action: String, code: Int): PendingIntent =
+    private fun actionIntent(ctx: Context, action: String, code: Int, instanceId: Long): PendingIntent =
         PendingIntent.getBroadcast(
             ctx,
             code,
-            Intent(ctx, OwnerRingActionReceiver::class.java).setAction(action).putExtra(EXTRA_CALL, handed ?: 0L),
+            Intent(ctx, OwnerRingActionReceiver::class.java).setAction(action).putExtra(EXTRA_CALL, instanceId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    private fun postRingNotification(ctx: Context) {
+    /** The ring notice of handed call [h]; [fresh]: another call's notice is replaced (it alerts anew). */
+    private fun postRingNotification(ctx: Context, h: HandedCalls.Handed, fresh: Boolean) {
+        val caller = h.caller
+        val aiMissed = h.aiMissed
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(
             RING_CHANNEL_ID,
@@ -587,7 +696,7 @@ object OwnerRing {
         val screen = PendingIntent.getActivity(
             ctx,
             210,
-            callScreenIntent(ctx, SCREEN_INCOMING),
+            callScreenIntent(ctx, SCREEN_INCOMING, h),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val display = caller.ifBlank { text(ctx, "sa_call_unknown", "Unknown caller") }
@@ -610,14 +719,16 @@ object OwnerRing {
             .addAction(
                 android.R.drawable.ic_menu_call,
                 text(ctx, "sa_btn_answer", "Answer"),
-                callScreenAction(ctx, 211, DO_ANSWER_RING, caller, aiMissed = aiMissed, instanceId = handed ?: 0L),
+                callScreenAction(ctx, 211, DO_ANSWER_RING, caller, aiMissed = aiMissed, instanceId = h.instanceId),
             )
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 text(ctx, "sa_btn_hangup", "Hang up"),
-                actionIntent(ctx, ACTION_DECLINE, 212),
+                actionIntent(ctx, ACTION_DECLINE, 212, h.instanceId),
             )
         try {
+            // A new post, so the system shows it (and its full-screen screen) again.
+            if (fresh) nm.cancel(NOTIF_RING_ID)
             nm.notify(NOTIF_RING_ID, b.build())
         } catch (e: Exception) {
             Log.w(TAG, "call notification failed: ${e.message}")

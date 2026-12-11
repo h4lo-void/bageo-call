@@ -903,6 +903,22 @@ class CallAudioService : Service() {
                     startCallStateWatchdog()
                 }
                 wakeController?.onCallActive("ringing")
+                if (BuildConfig.STANDALONE &&
+                    (SilentInCallService.ringingCallIsOwnersOnly() || EmergencyPause.isActive(this))
+                ) {
+                    // An emergency service calls back, or any call within an hour of the
+                    // owner's emergency call: every one rings for the owner, also a second
+                    // call next to one that rings or is up (call waiting), never the AI, and
+                    // Bageo's lists do not see it. Checked before anything that ignores a
+                    // ring, so a second call is never left silent.
+                    Log.i(TAG, "RINGING for the owner (emergency callback or within an hour of an emergency call)")
+                    if (callActive && SilentInCallService.hasEstablishedCall() == false) {
+                        Log.w(TAG, "RINGING with stale local session — tear down")
+                        endCallSession()
+                    }
+                    ringEveryCallForOwner()
+                    return
+                }
                 if (BuildConfig.STANDALONE && ownerHandlingCallFlag) {
                     Log.i(TAG, "RINGING ignored (owner handling incoming call)")
                     return
@@ -931,15 +947,6 @@ class CallAudioService : Service() {
                     Log.w(TAG, "RINGING with stale local session — tear down before answer")
                     endCallSession()
                     if (caller.isNotBlank()) Prefs.setLastCallerId(this, caller)
-                }
-                if (BuildConfig.STANDALONE &&
-                    (SilentInCallService.ringingCallIsOwnersOnly() || EmergencyPause.isActive(this))
-                ) {
-                    // An emergency service calls back, or any call within an hour of the
-                    // owner's emergency call: it rings for the owner (SilentInCallService),
-                    // never the AI, and Bageo's lists do not see it.
-                    Log.i(TAG, "RINGING ignored (emergency callback or within an hour of an emergency call — the owner's call)")
-                    return
                 }
                 answerScheduled = true
                 answerIssuedFor = null
@@ -1350,10 +1357,22 @@ class CallAudioService : Service() {
                     acceptViaTelecomManager()
                 }
                 if (attempt == 2) {
-                    // KEYCODE_CALL: the system answers the ringing call. (`cmd telecom` has no
-                    // command that answers a call.)
-                    val cmdOk = RootShell.run("input keyevent 5", 5).ok
-                    Log.i(TAG, "root answer fallback attempt=$attempt ok=$cmdOk")
+                    // KEYCODE_CALL: the system answers whatever call rings (`cmd telecom` has
+                    // no command that answers a call), so only while that is surely this call.
+                    val allowed = withContext(Dispatchers.Main) {
+                        keyAnswerAllowed(
+                            target,
+                            SilentInCallService.isOnlyRingingCall(target),
+                            SilentInCallService.ringingCallIsOwnersOnly() || (BuildConfig.STANDALONE && EmergencyPause.isActive(this@CallAudioService)),
+                        )
+                    }
+                    if (allowed) {
+                        val cmdOk = RootShell.run("input keyevent 5", 5).ok
+                        Log.i(TAG, "root answer fallback attempt=$attempt ok=$cmdOk")
+                    } else {
+                        Log.w(TAG, "root answer fallback skipped: call instance=$target is not surely the call that rings — state checked again")
+                        catchUpCallState(reason = "answer-key-skipped")
+                    }
                 }
             }
             if (!BuildConfig.STANDALONE) return@launch
@@ -1408,6 +1427,27 @@ class CallAudioService : Service() {
             return true
         }
         return false
+    }
+
+    /**
+     * Standalone, an emergency callback or within an hour of an emergency call: every
+     * incoming call that rings goes to the owner ([OwnerRing], once per call), also one
+     * that rings next to a call that is up. SilentInCallService hands each over when it
+     * is added; this makes sure of it when the ring shows up here.
+     */
+    private fun ringEveryCallForOwner() {
+        val emergencyPause = EmergencyPause.isActive(this)
+        for (info in SilentInCallService.ringingIncomingCalls()) {
+            if (!info.ownersOnly && !emergencyPause) continue
+            OwnerRing.handToOwner(
+                this,
+                info.instanceId,
+                info.callerId,
+                aiMissed = false,
+                why = "ring during an emergency callback or the hour after an emergency call",
+                emergency = true,
+            )
+        }
     }
 
     /**
@@ -3422,11 +3462,16 @@ class CallAudioService : Service() {
      * the AI is on it, else none (0).
      */
     private fun aiCallTargetFor(buttonInstance: Long): Long {
-        if (!callActive || ownerHandlingCallFlag) return NO_CALL_INSTANCE
-        val media = mediaCallInstance.get().takeIf { it != NO_CALL_INSTANCE }
-            ?: SilentInCallService.currentActiveCallInstanceId()
+        val media = aiCallNow()
         if (!CallScreenRules.buttonTargets(buttonInstance, media)) return NO_CALL_INSTANCE
         return if (SilentInCallService.isLiveCallInstance(media) == false) NO_CALL_INSTANCE else media
+    }
+
+    /** The call the AI is on now (0 = none, or not known). */
+    private fun aiCallNow(): Long {
+        if (!callActive || ownerHandlingCallFlag) return NO_CALL_INSTANCE
+        return mediaCallInstance.get().takeIf { it != NO_CALL_INSTANCE }
+            ?: SilentInCallService.currentActiveCallInstanceId()
     }
 
     /**
@@ -3444,14 +3489,14 @@ class CallAudioService : Service() {
         OwnerRing.callScreenAction(this, code, OwnerRing.DO_TAKEOVER, callerId, callerName, urgentId, instanceId = instanceId)
 
     /**
-     * The owner takes the AI's call [buttonInstance] over (0 = the AI's call now). Only
-     * while the AI is still on that very call. [fromScreen]: the call screen asked, so it
-     * is not opened again.
+     * The owner takes the AI's call [buttonInstance] over, only while the AI is still on
+     * that very call; a button that names no call (0) takes nothing. [fromScreen]: the call
+     * screen asked, so it is not opened again.
      */
     private fun performOwnerTakeover(urgentId: String?, buttonInstance: Long = NO_CALL_INSTANCE, fromScreen: Boolean = false) {
         val aiOnCall = callActive && !ownerHandlingCallFlag
         val target = aiCallTargetFor(buttonInstance)
-        if (!aiOnCall || (target == NO_CALL_INSTANCE && buttonInstance != NO_CALL_INSTANCE)) {
+        if (!aiOnCall || target == NO_CALL_INSTANCE) {
             Log.i(TAG, "take over: call instance=$buttonInstance is not the AI's call now — nothing taken")
             return
         }
@@ -3919,6 +3964,15 @@ class CallAudioService : Service() {
             if (pauseUntil != null) "incoming_call" else null
 
         /**
+         * The last answer retry, a key press that answers whatever call rings, goes out only
+         * when that is surely call [target]: a known call, the only one that rings
+         * ([onlyTargetRings]; null = the in-call service cannot tell), and not the owner's
+         * (an emergency callback, or the hour after an emergency call: [ownersOnlyRings]).
+         */
+        internal fun keyAnswerAllowed(target: Long, onlyTargetRings: Boolean?, ownersOnlyRings: Boolean): Boolean =
+            target != NO_CALL_INSTANCE && onlyTargetRings == true && !ownersOnlyRings
+
+        /**
          * Standalone: Telecom has no call left ([SilentInCallService]): nobody has a call any
          * more, also when this service is not running to see IDLE. A call that rings for the
          * owner through [OwnerRing] is cleared there.
@@ -4094,6 +4148,11 @@ class CallAudioService : Service() {
                 if (fromScreen) putExtra(EXTRA_FROM_SCREEN, true)
             }
 
+        /**
+         * The owner takes call [instanceId] over. The app's own live call view names no call
+         * (0, not [fromScreen]): it shows the AI's call at the moment of the tap, so that is
+         * the call. A call screen or notice that names no call takes nothing over.
+         */
         fun requestOwnerTakeover(
             ctx: Context,
             urgentId: String? = null,
@@ -4101,7 +4160,12 @@ class CallAudioService : Service() {
             fromScreen: Boolean = false,
         ) {
             if (!BuildConfig.STANDALONE) return
-            val i = screenAction(ctx, ACTION_OWNER_TAKEOVER, instanceId, fromScreen)
+            val target = if (instanceId == NO_CALL_INSTANCE && !fromScreen) {
+                instance?.aiCallNow() ?: NO_CALL_INSTANCE
+            } else {
+                instanceId
+            }
+            val i = screenAction(ctx, ACTION_OWNER_TAKEOVER, target, fromScreen)
             if (!urgentId.isNullOrBlank()) i.putExtra(EXTRA_URGENT_ID, urgentId)
             startCallServiceCompat(ctx, i)
         }

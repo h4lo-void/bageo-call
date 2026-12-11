@@ -87,12 +87,136 @@ class CallSafetyTest {
 
     @Test
     fun the_fallback_emergency_list_covers_common_short_numbers_only() {
-        for (n in listOf("112", "911", "999", "000", "110", "119", "1 1 2", "11-2", "+112")) {
+        // Written with separators, or with full-width or Arabic-Indic digits: the same number.
+        for (n in listOf("112", "911", "999", "000", "110", "119", "1 1 2", "11-2", "+112", "(119)", "1.1.0", "11２", "１１２", "١١٢", "۹۱۱")) {
             assertTrue(n, CallSafety.isCommonEmergencyNumber(n))
         }
-        for (n in listOf("", "1", "1234", "0912345678", "+886912345678", "*112#", "112#", "11２", "１１２")) {
+        for (n in listOf("", "1", "1234", "0912345678", "+886912345678", "*112#", "112#", "112a", "11 2,1", "１２３４")) {
             assertFalse(n, CallSafety.isCommonEmergencyNumber(n))
         }
+    }
+
+    @Test
+    fun an_emergency_number_the_phones_list_misses_still_starts_the_pause() {
+        // The phone's list says no (no SIM, list not loaded, written with spaces): the
+        // fallback list still counts, so the hour after the call is kept for the owner.
+        assertTrue(CallSafety.isEmergencyDial(phoneSays = false, number = "119"))
+        assertTrue(CallSafety.isEmergencyDial(phoneSays = false, number = "1 1 2"))
+        assertTrue(CallSafety.isEmergencyDial(phoneSays = null, number = "911"))
+        // The phone's own list (a local number the fallback list does not have).
+        assertTrue(CallSafety.isEmergencyDial(phoneSays = true, number = "1999"))
+        // An ordinary number stays an ordinary call.
+        assertFalse(CallSafety.isEmergencyDial(phoneSays = false, number = "0912345678"))
+        assertFalse(CallSafety.isEmergencyDial(phoneSays = null, number = "*119#"))
+        // And an emergency call dialed here is the owner's call.
+        assertTrue(
+            CallSafety.isOwnersOnly(
+                outgoing = true,
+                dialedEmergencyNumber = CallSafety.isEmergencyDial(phoneSays = false, number = "112"),
+                emergencyCallbackMode = false,
+                networkEmergency = false,
+            ),
+        )
+    }
+
+    // ------------------------------------------------------------- a second call during the pause
+
+    @Test
+    fun a_second_call_during_the_pause_is_never_declined_as_call_waiting() {
+        // The owner is on a call; a second call rings an hour after an emergency call (it is
+        // the owner's: ownersOnly). AI mode does not decline it.
+        val ownersOnly = CallSafety.isOwnersOnly(
+            outgoing = false,
+            dialedEmergencyNumber = false,
+            emergencyCallbackMode = false,
+            networkEmergency = false,
+            afterEmergencyDial = true,
+        )
+        assertTrue(ownersOnly)
+        assertFalse(CallSafety.rejectsAsCallWaiting(madeByMerge = false, ownersOnly = ownersOnly, aiMode = true) { true })
+        // Outside the pause an AI phone declines call waiting as before.
+        assertTrue(CallSafety.rejectsAsCallWaiting(madeByMerge = false, ownersOnly = false, aiMode = true) { true })
+        assertFalse(CallSafety.rejectsAsCallWaiting(madeByMerge = false, ownersOnly = false, aiMode = false) { true })
+    }
+
+    @Test
+    fun a_second_call_rings_after_the_owner_answered_the_first_during_the_pause() {
+        val calls = HandedCalls()
+        // The first call during the pause rings for the owner, who answers it.
+        val first = calls.add(instanceId = 3L, caller = "+15550100", aiMissed = false, emergency = true)
+        assertTrue(first != null)
+        assertTrue(calls.alerting() === first)
+        calls.settle(3L)
+        assertNull(calls.alerting())
+        // The emergency service calls back while the owner talks: it is handed over too and alerts.
+        val second = calls.add(instanceId = 4L, caller = "119", aiMissed = false, emergency = true)
+        assertTrue(second != null)
+        assertTrue(calls.alerting() === second)
+        // Another call is up: the call-waiting tone (ring, vibration and its own notice and screen).
+        val alert = RingHandoffRules.alertFor(RingHandoffRules.Kind.EMERGENCY, Ringer.SILENT, false, vibrateWhenRinging = false, aiQuiet = true)
+        assertTrue(alert.vibrate)
+        assertTrue(alert.passSilence)
+        assertEquals(RingHandoffRules.Sound.CALL_WAITING_TONE, RingHandoffRules.soundFor(alert, otherCallUp = true))
+        // The first call ends: the second rings on, now as a ringtone.
+        assertTrue(calls.remove(3L, noCallsLeft = false).single() === first)
+        assertTrue(calls.alerting() === second)
+        assertEquals(RingHandoffRules.Sound.RINGTONE, RingHandoffRules.soundFor(alert, otherCallUp = false))
+        // Not taken: it ends unanswered and gets a missed-call notice.
+        val gone = calls.remove(4L, noCallsLeft = true)
+        assertFalse(gone.single().settled)
+        assertTrue(calls.isEmpty)
+    }
+
+    @Test
+    fun a_second_call_rings_next_to_one_that_still_rings_during_the_pause() {
+        val calls = HandedCalls()
+        val first = calls.add(instanceId = 3L, caller = "", aiMissed = false, emergency = true)
+        val second = calls.add(instanceId = 4L, caller = "119", aiMissed = false, emergency = true)
+        assertTrue(second != null)
+        // The newest one alerts; the owner declines it and the first one alerts again.
+        assertTrue(calls.alerting() === second)
+        calls.settle(4L)
+        assertTrue(calls.alerting() === first)
+        // The same call handed over again (SilentInCallService, then the call service) adds nothing.
+        assertNull(calls.add(instanceId = 3L, caller = "", aiMissed = false, emergency = true))
+        // A call not known (0) is not added next to handed calls (it may be one of them).
+        assertNull(calls.add(instanceId = 0L, caller = "", aiMissed = true, emergency = false))
+    }
+
+    @Test
+    fun outside_the_pause_a_second_ordinary_ring_next_to_a_ringing_one_adds_nothing() {
+        val calls = HandedCalls()
+        calls.add(instanceId = 3L, caller = "", aiMissed = true, emergency = false)
+        assertNull(calls.add(instanceId = 4L, caller = "", aiMissed = true, emergency = false))
+        // Once the owner answered the first one, a later ring is handed over (call waiting).
+        calls.settle(3L)
+        assertTrue(calls.add(instanceId = 4L, caller = "", aiMissed = false, emergency = false) != null)
+        // A call handed as not known (0) stands for any call, as before.
+        val unknown = HandedCalls()
+        val h = unknown.add(instanceId = 0L, caller = "", aiMissed = true, emergency = false)
+        assertTrue(unknown.settle(9L) === h)
+        assertTrue(unknown.remove(9L, noCallsLeft = false).single() === h)
+    }
+
+    @Test
+    fun no_sound_when_the_alert_has_none() {
+        val buzz = RingHandoffRules.alertFor(Ringer.VIBRATE, dndAllowsCall = true, vibrateWhenRinging = true)
+        assertEquals(RingHandoffRules.Sound.NONE, RingHandoffRules.soundFor(buzz, otherCallUp = true))
+        assertEquals(RingHandoffRules.Sound.NONE, RingHandoffRules.soundFor(buzz, otherCallUp = false))
+    }
+
+    // ------------------------------------------------------------- the AI's last answer retry
+
+    @Test
+    fun the_answer_key_press_goes_out_only_for_the_one_call_that_rings() {
+        assertTrue(CallAudioService.keyAnswerAllowed(target = 5L, onlyTargetRings = true, ownersOnlyRings = false))
+        // Another call rings too (or instead): the key press could answer that one.
+        assertFalse(CallAudioService.keyAnswerAllowed(target = 5L, onlyTargetRings = false, ownersOnlyRings = false))
+        // The call is not known, or the in-call service cannot tell.
+        assertFalse(CallAudioService.keyAnswerAllowed(target = 0L, onlyTargetRings = true, ownersOnlyRings = false))
+        assertFalse(CallAudioService.keyAnswerAllowed(target = 5L, onlyTargetRings = null, ownersOnlyRings = false))
+        // An emergency callback (or the hour after an emergency call) rings: never.
+        assertFalse(CallAudioService.keyAnswerAllowed(target = 5L, onlyTargetRings = true, ownersOnlyRings = true))
     }
 
     // ------------------------------------------------------------- an hour after an emergency call
@@ -297,8 +421,9 @@ class CallSafetyTest {
         assertTrue(CallScreenRules.buttonTargets(buttonInstance = 4L, targetInstance = 4L))
         // Nothing rings (or the AI has no call): nothing to act on.
         assertFalse(CallScreenRules.buttonTargets(buttonInstance = 3L, targetInstance = 0L))
-        // A button that names no call (an older notice) acts on the call there is.
-        assertTrue(CallScreenRules.buttonTargets(buttonInstance = 0L, targetInstance = 4L))
+        // A button that names no call (an older notice) acts on nothing, not on the call there is now.
+        assertFalse(CallScreenRules.buttonTargets(buttonInstance = 0L, targetInstance = 4L))
+        assertFalse(CallScreenRules.buttonTargets(buttonInstance = 0L, targetInstance = 0L))
     }
 
     @Test
@@ -360,6 +485,19 @@ class CallSafetyTest {
         // Too old.
         assertNull(CallStateStore.decode(text, now = 600_000L + CallStateStore.MAX_AGE_MS + 1, boot = boot))
         assertEquals(owner, CallStateStore.decode(text, now = 600_000L + CallStateStore.MAX_AGE_MS, boot = boot))
+    }
+
+    @Test
+    fun a_call_telecom_hands_back_late_still_gets_its_state() {
+        val readAt = 100_000L
+        // Telecom hands the call over 20 s or 59 s after the restart (a busy phone): still matched.
+        assertTrue(CallStateStore.stillWaiting(readAt, readAt + 20_000L))
+        assertTrue(CallStateStore.stillWaiting(readAt, readAt + 59_000L))
+        assertTrue(CallStateStore.MATCH_WINDOW_MS >= 60_000L)
+        // Much later: that call did not come back; the state is dropped.
+        assertFalse(CallStateStore.stillWaiting(readAt, readAt + CallStateStore.MATCH_WINDOW_MS + 1))
+        // A time since boot before the read (another boot): not waiting.
+        assertFalse(CallStateStore.stillWaiting(readAt, readAt - 1))
     }
 
     @Test

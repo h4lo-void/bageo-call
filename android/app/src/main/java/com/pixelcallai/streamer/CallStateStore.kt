@@ -34,8 +34,11 @@ internal object CallStateStore {
     private const val VERSION = "2"
     /** No call lasts this long; an older state is a leftover. */
     const val MAX_AGE_MS = 12L * 60 * 60 * 1000
-    /** Telecom hands the calls over right after the restart: a state not matched by then is dropped. */
-    const val MATCH_WINDOW_MS = 15_000L
+    /**
+     * Telecom hands the calls over again after the restart, usually at once but later on a
+     * busy phone: a state its call did not come back for within this time is dropped.
+     */
+    const val MATCH_WINDOW_MS = 60_000L
     /** Boot times (wall clock minus time since boot) of one boot may differ this much (clock set by the network). */
     const val SAME_BOOT_SLACK_MS = 2L * 60 * 1000
 
@@ -109,7 +112,8 @@ internal object CallStateStore {
         try {
             val edit = prefs(ctx).edit()
             if (next.isEmpty) edit.remove(KEY) else edit.putString(KEY, encode(next, SystemClock.elapsedRealtime(), bootStamp(ctx)))
-            edit.apply()
+            // Written at once: the app may be stopped right after (that is what this is for).
+            edit.commit()
         } catch (e: Exception) {
             Log.w(TAG, "call state not saved: ${e.message}")
         }
@@ -147,7 +151,7 @@ internal object CallStateStore {
      */
     fun matchCall(callKey: String?): Saved? {
         val p = pending ?: return null
-        if (SystemClock.elapsedRealtime() - pendingSince > MATCH_WINDOW_MS) {
+        if (!stillWaiting(pendingSince, SystemClock.elapsedRealtime())) {
             pending = null
             appContext?.let { dropStored(it) }
             Log.i(TAG, "saved call state dropped: its call did not come back")
@@ -185,6 +189,9 @@ internal object CallStateStore {
         ctx.createDeviceProtectedStorageContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     // ------------------------------------------------------------- rules (tested on a computer)
+
+    /** A state read back at [since] still waits for its call at [now] (both time since boot). */
+    fun stillWaiting(since: Long, now: Long): Boolean = now >= since && now - since <= MATCH_WINDOW_MS
 
     /** The saved state [saved] applies to the call handed over as [callKey] only when it is that call. */
     fun stateFor(saved: Saved, callKey: String?): Saved? =

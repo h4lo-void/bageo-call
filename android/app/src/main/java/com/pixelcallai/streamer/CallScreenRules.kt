@@ -44,10 +44,12 @@ internal object CallScreenRules {
     /**
      * A button of the screen of call [buttonInstance] acts on call [targetInstance] (the
      * call that rings now, or the AI's call now) only when it is the same call. A button
-     * that names no call (0, an older notice) acts on the call there is.
+     * that names no call (0, an older notice) acts on nothing: the call there is now may be
+     * another one than the button was shown for. Callers that know which call a screen
+     * shows pass that call instead.
      */
     fun buttonTargets(buttonInstance: Long, targetInstance: Long): Boolean =
-        targetInstance != 0L && (buttonInstance == 0L || buttonInstance == targetInstance)
+        targetInstance != 0L && buttonInstance != 0L && buttonInstance == targetInstance
 
     enum class AnswerWait { WAITING, CONNECTED, FAILED }
 

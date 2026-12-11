@@ -24,18 +24,44 @@ internal object CallSafety {
     private const val TAG = "CallSafety"
 
     /**
-     * Short numbers that reach emergency services in many countries. Only used when the
-     * phone's own emergency list cannot be read.
+     * Short numbers that reach emergency services in many countries. Checked as well as
+     * the phone's own emergency list, which can miss one (no SIM, a number written with
+     * spaces, a list not loaded yet).
      */
     private val COMMON_EMERGENCY = setOf(
         "000", "08", "100", "101", "102", "108", "110", "112", "118", "119", "120", "122", "911", "999",
     )
 
-    /** [number] is on the fallback list (`+`, spaces and dashes ignored; service codes never are). */
-    fun isCommonEmergencyNumber(number: String): Boolean {
-        if (number.any { !(it in '0'..'9' || it == '+' || it == ' ' || it == '-') }) return false
-        return number.filter { it in '0'..'9' } in COMMON_EMERGENCY
+    /** Written between the digits of a number, ignored when it is checked. */
+    private val SEPARATORS = setOf(' ', '\u00A0', '-', '.', '(', ')', '+')
+
+    /**
+     * The digits of [number] as 0–9 (full-width, Arabic-Indic and other digits too),
+     * separators left out; null when it holds anything else (`*`, `#`, letters: a service
+     * code or not a number).
+     */
+    fun dialDigits(number: String): String? {
+        val out = StringBuilder()
+        for (c in number) {
+            when {
+                Character.isDigit(c) -> out.append(Character.digit(c, 10))
+                c in SEPARATORS -> {}
+                else -> return null
+            }
+        }
+        return out.toString()
     }
+
+    /** [number] is on the fallback list (written any way [dialDigits] reads; service codes never are). */
+    fun isCommonEmergencyNumber(number: String): Boolean = dialDigits(number)?.let { it in COMMON_EMERGENCY } == true
+
+    /**
+     * A dialed number is an emergency number: the phone's own list says so ([phoneSays];
+     * null = it could not tell), or it is on the fallback list. The phone saying "no"
+     * does not overrule the list.
+     */
+    fun isEmergencyDial(phoneSays: Boolean?, number: String): Boolean =
+        phoneSays == true || isCommonEmergencyNumber(number)
 
     /**
      * The owner's own call whatever else is going on: an emergency number dialed from
@@ -53,6 +79,18 @@ internal object CallSafety {
     ): Boolean =
         (outgoing && dialedEmergencyNumber) || emergencyCallbackMode || networkEmergency ||
             (!outgoing && afterEmergencyDial)
+
+    /**
+     * AI mode declines a second call that rings while another is up ([waiting]), but never
+     * one the owner must get ([ownersOnly]: an emergency callback, or any call in the hour
+     * after an emergency call) and never a call the whitelist merge makes.
+     */
+    inline fun rejectsAsCallWaiting(
+        madeByMerge: Boolean,
+        ownersOnly: Boolean,
+        aiMode: Boolean,
+        waiting: () -> Boolean,
+    ): Boolean = !madeByMerge && !ownersOnly && aiMode && waiting()
 
     /** A call placed for the agent's `place_call`; an emergency call never is one. */
     fun isAgentCallback(outgoing: Boolean, agentDialPending: Boolean, ownersOnly: Boolean): Boolean =
@@ -85,15 +123,22 @@ internal object CallSafety {
         return isOwnersOnly(outgoing, dialed, callback, network, afterEmergencyDial)
     }
 
-    /** The phone's own emergency list first (SIM, network, country); the fallback list when it cannot answer. */
+    /** The phone's own emergency list (SIM, network, country), and the fallback list ([isEmergencyDial]). */
     fun isEmergencyNumber(context: Context, number: String): Boolean {
-        try {
+        val phoneSays = try {
             val tm = context.getSystemService(TelephonyManager::class.java)
-            if (tm != null) return tm.isEmergencyNumber(number)
+            if (tm == null) {
+                null
+            } else {
+                // Also as plain digits: the list may not know a number written with spaces.
+                tm.isEmergencyNumber(number) ||
+                    dialDigits(number)?.takeIf { it.isNotEmpty() && it != number }?.let { tm.isEmergencyNumber(it) } == true
+            }
         } catch (e: Exception) {
             Log.w(TAG, "emergency number check failed: ${e.message}")
+            null
         }
-        return isCommonEmergencyNumber(number)
+        return isEmergencyDial(phoneSays, number)
     }
 
     /**
