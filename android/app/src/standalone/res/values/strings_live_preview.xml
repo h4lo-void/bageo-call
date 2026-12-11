@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Caller</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">You told the AI</string>
+    <string name="lp_who_carrier">Carrier message</string>
+    <string name="lp_btn_reject">Decline</string>
+    <string name="lp_btn_ai">Let AI answer</string>
+    <string name="lp_btn_me">Answer</string>
+    <string name="lp_btn_hangup">Hang up</string>
+    <string name="lp_btn_minimize">Minimize</string>
+    <string name="lp_btn_take_over">Take over</string>
+    <string name="lp_btn_view">View call</string>
+    <string name="lp_btn_send">Send</string>
+    <string name="lp_btn_tell_ai">Tell the AI</string>
+    <string name="lp_translate">Translate</string>
+    <string name="lp_note_hint">Tell the AI what\'s going on, e.g. I\'m home today</string>
+    <string name="lp_note_hint_reply">What should the AI know?</string>
+    <string name="lp_ring_unknown">Unknown number</string>
+    <string name="lp_kind_mobile">Mobile</string>
+    <string name="lp_kind_landline">Landline</string>
+    <string name="lp_kind_toll_free">Toll-free</string>
+    <string name="lp_kind_premium">Premium-rate</string>
+    <string name="lp_kind_hidden">Hidden number</string>
+    <string name="lp_last_none">No earlier calls</string>
+    <string name="lp_locked_hint">Unlock to see the call</string>
+    <string name="lp_ai_listening">AI is listening</string>
+    <string name="lp_ai_speaking">AI is speaking</string>
+    <string name="lp_note_dropped_other">Not passed on to the AI.</string>
+    <string name="lp_note_send_failed">Not sent. Try again.</string>
+    <string name="lp_evt_ai_live">AI answering</string>
+    <string name="lp_reject_failed">Couldn\'t decline. The AI will answer.</string>
+</resources>

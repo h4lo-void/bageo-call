@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="lp_who_caller">Appelant</string>
+    <string name="lp_who_ai">IA</string>
+    <string name="lp_who_owner_note">Vous avez dit à l\'IA</string>
+    <string name="lp_who_carrier">Message de l\'opérateur</string>
+    <string name="lp_btn_reject">Refuser</string>
+    <string name="lp_btn_ai">Laisser l\'IA répondre</string>
+    <string name="lp_btn_me">Répondre</string>
+    <string name="lp_btn_hangup">Raccrocher</string>
+    <string name="lp_btn_minimize">Réduire</string>
+    <string name="lp_btn_take_over">Prendre l\'appel</string>
+    <string name="lp_btn_view">Voir l\'appel</string>
+    <string name="lp_btn_send">Envoyer</string>
+    <string name="lp_btn_tell_ai">Dire à l\'IA</string>
+    <string name="lp_translate">Traduire</string>
+    <string name="lp_note_hint">Dites à l\'IA ce qui se passe, p. ex. : je suis chez moi aujourd\'hui</string>
+    <string name="lp_note_hint_reply">Que doit savoir l\'IA ?</string>
+    <string name="lp_ring_unknown">Numéro inconnu</string>
+    <string name="lp_kind_mobile">Mobile</string>
+    <string name="lp_kind_landline">Fixe</string>
+    <string name="lp_kind_toll_free">Numéro gratuit</string>
+    <string name="lp_kind_premium">Numéro surtaxé</string>
+    <string name="lp_kind_hidden">Numéro masqué</string>
+    <string name="lp_last_none">Aucun appel précédent</string>
+    <string name="lp_locked_hint">Déverrouillez pour voir l\'appel</string>
+    <string name="lp_ai_listening">L\'IA écoute</string>
+    <string name="lp_ai_speaking">L\'IA parle</string>
+    <string name="lp_note_dropped_other">Non transmis à l\'IA.</string>
+    <string name="lp_note_send_failed">Non envoyé. Réessayez.</string>
+    <string name="lp_evt_ai_live">IA en ligne</string>
+    <string name="lp_reject_failed">Refus impossible. L\'IA va répondre.</string>
+</resources>

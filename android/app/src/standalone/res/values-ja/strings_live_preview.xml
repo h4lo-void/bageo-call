@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="lp_who_caller">相手</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">AI に伝えたこと</string>
+    <string name="lp_who_carrier">通信会社の音声</string>
+    <string name="lp_btn_reject">拒否</string>
+    <string name="lp_btn_ai">AI に任せる</string>
+    <string name="lp_btn_me">自分で出る</string>
+    <string name="lp_btn_hangup">切る</string>
+    <string name="lp_btn_minimize">最小化</string>
+    <string name="lp_btn_take_over">代わって出る</string>
+    <string name="lp_btn_view">通話を見る</string>
+    <string name="lp_btn_send">送信</string>
+    <string name="lp_btn_tell_ai">AI に伝える</string>
+    <string name="lp_translate">翻訳</string>
+    <string name="lp_note_hint">この電話について AI に伝えること（例：今日は家にいます）</string>
+    <string name="lp_note_hint_reply">AI に伝えることを入力</string>
+    <string name="lp_ring_unknown">不明な番号</string>
+    <string name="lp_kind_mobile">携帯電話</string>
+    <string name="lp_kind_landline">固定電話</string>
+    <string name="lp_kind_toll_free">フリーダイヤル</string>
+    <string name="lp_kind_premium">有料番号</string>
+    <string name="lp_kind_hidden">非通知</string>
+    <string name="lp_last_none">過去の通話はありません</string>
+    <string name="lp_locked_hint">ロックを解除すると内容が見られます</string>
+    <string name="lp_ai_listening">AI が聞いています</string>
+    <string name="lp_ai_speaking">AI が話しています</string>
+    <string name="lp_note_dropped_other">AI に伝えられませんでした。</string>
+    <string name="lp_note_send_failed">送信できませんでした。もう一度お試しください。</string>
+    <string name="lp_evt_ai_live">AI 応答中</string>
+    <string name="lp_reject_failed">拒否できませんでした。AI が応答します。</string>
+</resources>
