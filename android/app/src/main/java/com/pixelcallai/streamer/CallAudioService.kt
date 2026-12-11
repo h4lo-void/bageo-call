@@ -160,6 +160,7 @@ class CallAudioService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        WakeAlarm.watch(this)
         audioGuard = LocalAudioGuard(this)
         telephonyManager = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
         PhoneModeManager.addListener(modeListener)

@@ -458,6 +458,11 @@ pub struct RuntimeSettings {
     /// `ai_only` (AI answers normally).
     #[serde(default = "default_standalone_whitelist_action")]
     pub standalone_whitelist_action: String,
+    /// The phone's `forward_number`: when the other phone is dialed. `urgent`
+    /// (default: the AI answers and dials it only when the caller says it is
+    /// urgent) or `ring` (the AI asks the caller to hold on at once and dials it).
+    #[serde(default = "default_forward_when")]
+    pub forward_when: String,
     /// Old switch for the urgent call. Kept so older settings files and backups still
     /// load; it no longer changes anything. With `whitelist_mode` emergency and a
     /// forwarding number, an urgent Whitelist caller is put on hold, the phone dials
@@ -803,6 +808,58 @@ pub fn sanitize_standalone_whitelist_action(s: &str) -> String {
         "ai_only" | "off" => "ai_only".to_string(),
         _ => default_standalone_whitelist_action(),
     }
+}
+
+fn default_forward_when() -> String {
+    "urgent".to_string()
+}
+
+/// `urgent` / `ring`; anything else is `urgent`.
+pub fn sanitize_forward_when(s: &str) -> String {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "ring" | "at_once" | "always" => "ring".to_string(),
+        _ => default_forward_when(),
+    }
+}
+
+/// The phone's `ai_only` of older versions ("the AI answers everyone") becomes,
+/// once, nobody counted as important: the three `transfer_*` switches off and
+/// the action `ring_phone`. Only on the phone's built-in Bageo (`embedded`): a
+/// computer reading such a file keeps its own switches. True when it changed
+/// something.
+fn migrate_ai_only(ov: &mut Overrides, embedded: bool) -> bool {
+    let old = ov
+        .standalone_whitelist_action
+        .as_deref()
+        .is_some_and(|v| sanitize_standalone_whitelist_action(v) == "ai_only");
+    if !embedded || !old {
+        return false;
+    }
+    ov.transfer_whitelist = Some(false);
+    ov.transfer_contacts = Some(false);
+    ov.transfer_others = Some(false);
+    ov.standalone_whitelist_action = Some("ring_phone".to_string());
+    info!("settings: important callers 'ai_only' -> nobody counted, action ring_phone (once)");
+    true
+}
+
+/// The phone's `forward_number` of older versions had its time under
+/// `whitelist_mode`: `direct` ("put it through, the AI stays quiet") becomes,
+/// once, `forward_when` `ring`; anything else is `urgent`, the default. Only
+/// on the phone's built-in Bageo (`embedded`) and only while `forward_when`
+/// was never saved. True when it changed something.
+fn migrate_forward_when(ov: &mut Overrides, embedded: bool) -> bool {
+    let forwarding = ov
+        .standalone_whitelist_action
+        .as_deref()
+        .is_some_and(|v| sanitize_standalone_whitelist_action(v) == "forward_number");
+    let direct = ov.whitelist_mode.as_deref().is_some_and(|v| sanitize_whitelist_mode(v) == "direct");
+    if !embedded || !forwarding || !direct || ov.forward_when.is_some() {
+        return false;
+    }
+    ov.forward_when = Some("ring".to_string());
+    info!("settings: forward_number with whitelist_mode direct -> forward_when ring (once)");
+    true
 }
 
 /// `off` / `direct` / `emergency`; anything else is `off`.
@@ -1250,9 +1307,10 @@ pub const CONNECTION_FIELDS: [&str; 25] = [
 /// unknown callers. A restore that changes one says so in its preview
 /// ([`SettingsStore::trust_change`]); the forwarding number itself is a
 /// connection ([`CONNECTION_FIELDS`]).
-pub const TRUST_FIELDS: [&str; 7] = [
+pub const TRUST_FIELDS: [&str; 8] = [
     "whitelist_mode",
     "standalone_whitelist_action",
+    "forward_when",
     "transfer_whitelist",
     "transfer_contacts",
     "transfer_others",
@@ -1264,8 +1322,9 @@ pub const TRUST_FIELDS: [&str; 7] = [
 /// (a test checks every setting against the two lists above and this one):
 /// `public_url` is this computer's own address and never leaves it nor comes
 /// from a backup; `ui_password_prompted` only says the password hint was shown;
-/// `spam_keywords` and `scam_review_without_keywords` are about words callers say.
-pub const KEY_LOOKALIKES: [&str; 4] = ["public_url", "ui_password_prompted", "spam_keywords", "scam_review_without_keywords"];
+/// `spam_keywords` and `scam_review_without_keywords` are about words callers say;
+/// `forward_when` is only when the forwarding number is dialed (a trust setting).
+pub const KEY_LOOKALIKES: [&str; 5] = ["public_url", "ui_password_prompted", "spam_keywords", "scam_review_without_keywords", "forward_when"];
 
 /// Settings that make Bageo delete things on its own: how many days calls,
 /// recordings, texts, to-do items and AI calls are kept (`retention_days`; the
@@ -1649,6 +1708,7 @@ impl RuntimeSettings {
                 "STANDALONE_WHITELIST_ACTION",
                 "urgent_prompt",
             )),
+            forward_when: sanitize_forward_when(&env_or("FORWARD_WHEN", "urgent")),
             whitelist_urgent_call: env_bool("WHITELIST_URGENT_CALL", false),
             transfer_whitelist: env_bool("TRANSFER_WHITELIST", true),
             transfer_contacts: env_bool("TRANSFER_CONTACTS", false),
@@ -2138,6 +2198,7 @@ impl RuntimeSettings {
             whitelist_mode,
             whitelist_forward_number,
             standalone_whitelist_action,
+            forward_when,
             ui_password,
         );
         // A model name from a file that is none (a path, an address, too long)
@@ -2250,6 +2311,7 @@ impl RuntimeSettings {
         self.whitelist_mode = sanitize_whitelist_mode(&self.whitelist_mode);
         self.whitelist_forward_number = self.whitelist_forward_number.trim().chars().filter(|c| !c.is_control()).take(32).collect();
         self.standalone_whitelist_action = sanitize_standalone_whitelist_action(&self.standalone_whitelist_action);
+        self.forward_when = sanitize_forward_when(&self.forward_when);
         self.country_code = digits_only(&self.country_code);
         self.home_country = sanitize_home_country(&self.home_country);
         // Cantonese as the language's region: Traditional Chinese, Hong Kong or Macau.
@@ -2783,6 +2845,8 @@ struct Overrides {
     #[serde(skip_serializing_if = "Option::is_none")]
     standalone_whitelist_action: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    forward_when: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     whitelist_urgent_call: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     transfer_whitelist: Option<bool>,
@@ -2947,6 +3011,14 @@ struct StoreState {
     current: Arc<RuntimeSettings>,
 }
 
+/// The Telegram chats that may give commands at one moment: the ids of the
+/// Telegram channels with "take commands" on, and the environment's bot.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TelegramCommands {
+    pub channels: Vec<String>,
+    pub env: bool,
+}
+
 pub struct SettingsStore {
     base: Settings,
     path: PathBuf,
@@ -3024,6 +3096,8 @@ impl SettingsStore {
         if crate::config::is_embedded() {
             overrides.gemini_live_enabled = Some(true);
         }
+        let ai_only_moved = migrate_ai_only(&mut overrides, crate::config::is_embedded());
+        let forward_moved = migrate_forward_when(&mut overrides, crate::config::is_embedded());
         let mut rt = RuntimeSettings::from_base(base);
         let live_moved = migrate_live_models(&mut overrides, &rt.gemini_live_model, &rt.gemini_stall_model);
         let summary_provider = overrides
@@ -3105,7 +3179,7 @@ impl SettingsStore {
                 "settings: a saved key could not be read (missing .settings.key or BAGEO_MASTER_KEY?); path={} is left as it is until it can",
                 path.display()
             );
-        } else if old_key_moved || filled || prompt_split || had_plain_secrets || live_moved {
+        } else if old_key_moved || filled || prompt_split || had_plain_secrets || live_moved || ai_only_moved || forward_moved {
             if let Err(e) = write_overrides(path, &overrides) {
                 warn!("settings from an older version not saved yet: {e:#}");
             }
@@ -3197,6 +3271,51 @@ impl SettingsStore {
         Ok(rt)
     }
 
+    /// The Telegram chats that may give commands now ([`Self::quiet_new_telegram_commands`]).
+    pub fn telegram_commands(&self) -> TelegramCommands {
+        let rt = self.snapshot();
+        TelegramCommands {
+            channels: rt
+                .notify_channels
+                .iter()
+                .filter(|c| c.kind == "telegram" && c.control)
+                .map(|c| c.id.clone())
+                .collect(),
+            env: rt.telegram_control,
+        }
+    }
+
+    /// After a restore on the phone's built-in Bageo: a Telegram chat that
+    /// takes commands now but did not `before` came from the backup, so most
+    /// likely from a computer that still polls the same bot (two pollers fight
+    /// over one bot's messages). Its "take commands" is switched off; the owner
+    /// turns it on again where it should be. How many were switched off.
+    pub fn quiet_new_telegram_commands(&self, before: &TelegramCommands) -> Result<usize> {
+        let mut st = self.state.write().unwrap_or_else(|e| e.into_inner());
+        let mut ov = st.overrides.clone();
+        let mut quieted = 0;
+        if let Some(list) = ov.notify_channels.as_mut() {
+            for c in list.iter_mut().filter(|c| c.kind == "telegram" && c.control && !before.channels.contains(&c.id)) {
+                c.control = false;
+                quieted += 1;
+            }
+        }
+        if st.current.telegram_control && !before.env {
+            ov.telegram_control = Some(false);
+            quieted += 1;
+        }
+        if quieted == 0 {
+            return Ok(0);
+        }
+        let mut rt = RuntimeSettings::from_base(&self.base);
+        rt.apply(&ov);
+        write_overrides(&self.path, &ov)?;
+        st.overrides = ov;
+        st.current = Arc::new(rt);
+        info!("restore: Telegram commands switched off for {quieted} chat(s) that came with the backup");
+        Ok(quieted)
+    }
+
     fn swap_in(&self, st: &mut StoreState, ov: Overrides, moved: bool) -> Result<Arc<RuntimeSettings>> {
         let (ov, rt) = Self::settle_overrides(&self.base, &self.path, ov, moved, false, false);
         write_overrides(&self.path, &ov)?;
@@ -3261,6 +3380,7 @@ impl SettingsStore {
         if crate::config::is_embedded() {
             ov.gemini_live_enabled = Some(true);
         }
+        migrate_ai_only(&mut ov, crate::config::is_embedded());
         withhold_moved_secrets(&self.base, &st.current, &mut ov, |k| gives_secret(patch, k));
         let mut rt = RuntimeSettings::from_base(&self.base);
         mark_live_models_set(&mut ov, patch, &rt.gemini_live_model, &rt.gemini_stall_model);
@@ -4055,6 +4175,10 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     if let Some(v) = ov.standalone_whitelist_action.take() {
         ov.standalone_whitelist_action = Some(sanitize_standalone_whitelist_action(&v));
     }
+    p_string(patch, "forward_when", &mut ov.forward_when);
+    if let Some(v) = ov.forward_when.take() {
+        ov.forward_when = Some(sanitize_forward_when(&v));
+    }
     p_bool(patch, "whitelist_urgent_call", &mut ov.whitelist_urgent_call);
     p_bool(patch, "transfer_whitelist", &mut ov.transfer_whitelist);
     p_bool(patch, "transfer_contacts", &mut ov.transfer_contacts);
@@ -4709,6 +4833,123 @@ mod tests {
         assert_eq!(transfer_who(&again, Some("whitelist"), false), None);
         assert_eq!(transfer_who(&again, None, false), Some(TransferWho::Stranger));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A restore on the phone: Telegram chats that take commands only because
+    /// the backup had them are switched off; the phone's own stay as they were.
+    #[test]
+    fn telegram_commands_that_came_with_a_backup_are_switched_off() {
+        let dir = std::env::temp_dir().join(format!("bageo-tg-quiet-{}-{}", std::process::id(), uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        let ch = |id: &str, kind: &str, control: bool| {
+            json!({"id": id, "kind": kind, "name": id, "enabled": true, "token": format!("test-token-{id}"), "target": "1000", "control": control})
+        };
+        std::fs::write(
+            dir.join("config").join("settings.json"),
+            json!({"notify_channels": [ch("own", "telegram", true), ch("quiet", "telegram", false)]}).to_string(),
+        )
+        .unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        let before = store.telegram_commands();
+        assert_eq!(before, TelegramCommands { channels: vec!["own".into()], env: false });
+        let restored = json!({
+            "notify_channels": [ch("own", "telegram", true), ch("quiet", "telegram", false), ch("pc", "telegram", true), ch("dc", "discord", true)],
+            "telegram_control": true,
+        });
+        store.replace_from_text(&restored.to_string()).unwrap();
+        assert_eq!(store.quiet_new_telegram_commands(&before).unwrap(), 2);
+        let check = |rt: &RuntimeSettings| {
+            let on: Vec<(&str, bool)> = rt.notify_channels.iter().map(|c| (c.id.as_str(), c.control)).collect();
+            assert_eq!(on, vec![("own", true), ("quiet", false), ("pc", false), ("dc", true)]);
+            assert!(!rt.telegram_control);
+        };
+        check(&store.snapshot());
+        // Kept on disk; a second look changes nothing.
+        check(&SettingsStore::load(base).snapshot());
+        assert_eq!(store.quiet_new_telegram_commands(&before).unwrap(), 0);
+        // Nothing new: nothing switched off.
+        assert_eq!(store.quiet_new_telegram_commands(&store.telegram_commands()).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `forward_when`: `urgent` (default) or `ring`, anything else read as
+    /// `urgent`; saved by a patch; the phone's old forward_number with
+    /// `whitelist_mode` direct becomes `ring` once, nothing else moves.
+    #[test]
+    fn forward_when_is_kept_checked_and_moved_once() {
+        assert_eq!(sanitize_forward_when("ring"), "ring");
+        assert_eq!(sanitize_forward_when(" RING "), "ring");
+        assert_eq!(sanitize_forward_when("urgent"), "urgent");
+        assert_eq!(sanitize_forward_when("bogus"), "urgent");
+        assert_eq!(sanitize_forward_when(""), "urgent");
+        let mut ov = Overrides::default();
+        patch_overrides(&mut ov, &json!({"forward_when": "ring"}));
+        assert_eq!(ov.forward_when.as_deref(), Some("ring"));
+        patch_overrides(&mut ov, &json!({"forward_when": "whenever"}));
+        assert_eq!(ov.forward_when.as_deref(), Some("urgent"));
+        let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+        assert_eq!(rt.forward_when, "urgent");
+        patch_overrides(&mut ov, &json!({"forward_when": "ring"}));
+        rt.apply(&ov);
+        assert_eq!(rt.forward_when, "ring");
+        let old = |action: &str, mode: &str, when: Option<&str>| -> Overrides {
+            let mut v = json!({"standalone_whitelist_action": action, "whitelist_mode": mode});
+            if let Some(w) = when {
+                v["forward_when"] = json!(w);
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let mut moved = old("forward_number", "direct", None);
+        assert!(migrate_forward_when(&mut moved, true));
+        assert_eq!(moved.forward_when.as_deref(), Some("ring"));
+        assert!(!migrate_forward_when(&mut moved, true), "once");
+        for (action, mode, when, embedded) in [
+            ("forward_number", "emergency", None, true),
+            ("forward_number", "direct", Some("urgent"), true),
+            ("ring_phone", "direct", None, true),
+            ("forward_number", "direct", None, false),
+        ] {
+            let mut ov = old(action, mode, when);
+            assert!(!migrate_forward_when(&mut ov, embedded), "{action} {mode} {when:?} {embedded}");
+            assert_eq!(ov.forward_when.as_deref(), when);
+        }
+    }
+
+    /// The phone's old `ai_only` is nobody counted as important, once: three
+    /// switches off, action `ring_phone`; any other action, and a computer, keep theirs.
+    #[test]
+    fn the_phones_old_ai_only_moves_once_to_nobody_counted() {
+        for old in ["ai_only", "off", " AI_ONLY "] {
+            let mut ov: Overrides =
+                serde_json::from_value(json!({ "standalone_whitelist_action": old, "transfer_whitelist": true, "transfer_others": true }))
+                    .unwrap();
+            assert!(migrate_ai_only(&mut ov, true), "{old}");
+            assert_eq!(ov.standalone_whitelist_action.as_deref(), Some("ring_phone"));
+            assert_eq!((ov.transfer_whitelist, ov.transfer_contacts, ov.transfer_others), (Some(false), Some(false), Some(false)));
+            let mut rt = RuntimeSettings::from_base(&Settings::from_env());
+            rt.apply(&ov);
+            for kind in [Some("whitelist"), Some(""), None] {
+                assert_eq!(crate::urgent_call::transfer_who_in(&rt, kind, false, true), None, "{old} {kind:?}");
+            }
+            // Done: a second read changes nothing.
+            assert!(!migrate_ai_only(&mut ov, true), "{old}");
+            // A computer keeps the file as it is.
+            let mut desk: Overrides = serde_json::from_value(json!({ "standalone_whitelist_action": old, "transfer_whitelist": true })).unwrap();
+            assert!(!migrate_ai_only(&mut desk, false), "{old}");
+            assert_eq!(desk.transfer_whitelist, Some(true));
+        }
+        for kept in ["ring_phone", "urgent_prompt", "forward_number"] {
+            let mut ov: Overrides =
+                serde_json::from_value(json!({ "standalone_whitelist_action": kept, "transfer_whitelist": true })).unwrap();
+            assert!(!migrate_ai_only(&mut ov, true), "{kept}");
+            assert_eq!(ov.standalone_whitelist_action.as_deref(), Some(kept));
+            assert_eq!(ov.transfer_whitelist, Some(true));
+        }
+        let mut none = Overrides::default();
+        assert!(!migrate_ai_only(&mut none, true));
+        assert_eq!(none.transfer_whitelist, None);
     }
 
     #[test]
