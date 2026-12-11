@@ -4780,6 +4780,9 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                         }
                                     }
                                     maybe_notify_voicemail(&state, &call, &vm_notified);
+                                    if let Some(cause) = disconnect_cause_of(&parsed) {
+                                        ended_by::note_disconnect_cause(&serial, cause);
+                                    }
                                     call.note_ended(ended_by::LineEnd::PhoneSaid);
                                     let appointment_book = call.appointment_book();
                                     let snap = call.snap();
@@ -10129,9 +10132,41 @@ fn scam_topic(j: &calls::ScamJudgement) -> Option<String> {
     Some(format!("{label}{}{}", locale::words(lang).sep, t.name(lang)))
 }
 
+/// The phone's `call_end` `disconnect_cause`, when it sent a non-empty string.
+fn disconnect_cause_of(msg: &serde_json::Value) -> Option<&str> {
+    msg.get("disconnect_cause").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// What the summary is told when the owner took the call over. The Chinese
+/// sentence is the one the summary prompt names; other languages get English,
+/// which that prompt also names.
+fn owner_takeover_line(lang: locale::Lang) -> String {
+    const ZH: &str = "AI 中途停止，主人接手（之後的話不在紀錄裡）";
+    match lang {
+        locale::Lang::ZhTw => ZH.to_string(),
+        locale::Lang::ZhCn => crate::zh_convert::to_cn(ZH),
+        _ => "The AI stopped midway and the owner took over (nothing said after that is in this record).".to_string(),
+    }
+}
+
 /// One short line for the summary model about how the call ended, from the
 /// record events and how the call was judged (in the owner's language, like the summary).
 fn summary_end_hint(events: &[String], scam: Option<&calls::ScamJudgement>) -> String {
+    let base = summary_end_hint_body(events, scam);
+    if !events.iter().any(|e| e == "owner_takeover") {
+        return base;
+    }
+    let line = owner_takeover_line(locale::notify_lang());
+    if base.trim().is_empty() {
+        line
+    } else if base.contains(&line) {
+        base
+    } else {
+        format!("{base} {line}")
+    }
+}
+
+fn summary_end_hint_body(events: &[String], scam: Option<&calls::ScamJudgement>) -> String {
     let has = |e: &str| events.iter().any(|x| x == e);
     let topic = scam.and_then(scam_topic);
     let w = locale::notify_words();
@@ -13026,6 +13061,29 @@ mod ai_fail_announce_tests {
         let ev = |e: &[&str]| e.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert_eq!(summary_end_hint(&ev(&["persona_ai_fail_hangup", "ai_fail_announced"]), None), w.h_ai_fail_announced);
         assert_eq!(summary_end_hint(&ev(&["persona_ai_fail_hangup", "ai_fail_quota"]), None), w.h_ai_fail_hangup);
+    }
+
+    /// The owner taking over is a fact of the summary input, in the language
+    /// the summary is written in, and it is not dropped when another end hint
+    /// is already there.
+    #[test]
+    fn an_owner_takeover_is_named_in_the_summary_hint() {
+        let ev = |e: &[&str]| e.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let zh = owner_takeover_line(locale::Lang::ZhTw);
+        let cn = owner_takeover_line(locale::Lang::ZhCn);
+        let en = owner_takeover_line(locale::Lang::En);
+        assert!(zh.contains("AI 中途停止，主人接手") && zh.contains("之後的話不在紀錄裡"));
+        assert_eq!(cn, crate::zh_convert::to_cn(&zh));
+        assert_ne!(cn, zh);
+        assert!(en.contains("stopped midway") && en.contains("nothing said after that"));
+        let only = summary_end_hint(&ev(&["owner_takeover"]), None);
+        assert!(only.contains(&owner_takeover_line(locale::notify_lang())), "{only}");
+        let with = summary_end_hint(&ev(&["persona_stall_spam", "owner_takeover"]), None);
+        assert!(with.contains(&owner_takeover_line(locale::notify_lang())) && with.contains("陪"), "{with}");
+        assert!(disconnect_cause_of(&json!({"type": "call_end", "disconnect_cause": " LOCAL "})).is_some());
+        assert_eq!(disconnect_cause_of(&json!({"type": "call_end", "disconnect_cause": "LOCAL"})), Some("LOCAL"));
+        assert!(disconnect_cause_of(&json!({"type": "call_end"})).is_none());
+        assert!(disconnect_cause_of(&json!({"disconnect_cause": "  "})).is_none());
     }
 }
 
