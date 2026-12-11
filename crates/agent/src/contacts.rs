@@ -134,7 +134,7 @@ pub struct Contact {
     /// `manual`, `vcf`, `csv`, `text` or `ai` (read by Gemini).
     #[serde(default)]
     pub source: String,
-    /// `""` (normal contact), `"whitelist"`, `"blacklist"` or `"stall"`.
+    /// `""` or `"contact"` (normal contact), `"whitelist"`, `"blacklist"` or `"stall"`.
     #[serde(default)]
     pub kind: String,
     /// RFC 3339, UTC.
@@ -587,19 +587,20 @@ fn merge_into(c: &mut Contact, d: &Draft, region: Option<&str>) -> bool {
 }
 
 /// The phone's contact sync: `c`'s list for a phone contact that is `starred`
-/// or not. A star puts a normal contact on the Whitelist (and says so); a
-/// Blacklist or Stall list contact, and one put on the Whitelist by hand, stay
-/// as they are. Without the star, a contact only the star put there goes back
-/// to a normal one. True when `c` changed.
+/// or not. A star puts a normal contact (kind `""` or `"contact"`) on the
+/// Whitelist (and says so); a Blacklist or Stall list contact, and one put on
+/// the Whitelist by hand, stay as they are. Without the star, a contact only
+/// the star put there goes back to a normal one (`"contact"`). True when `c`
+/// changed.
 fn star_kind(c: &mut Contact, starred: bool) -> bool {
     match (starred, c.kind.as_str()) {
-        (true, "") => {
+        (true, "" | "contact") => {
             c.kind = "whitelist".into();
             c.star_whitelist = true;
             true
         }
         (false, "whitelist") if c.star_whitelist => {
-            c.kind = String::new();
+            c.kind = "contact".into();
             c.star_whitelist = false;
             true
         }
@@ -4281,8 +4282,8 @@ mod tests {
         assert_eq!(list("0912000001"), ("blacklist".to_string(), false));
         assert_eq!(list("0912000002"), ("stall".to_string(), false));
         assert_eq!(list("0912000003"), ("whitelist".to_string(), false), "set by hand stays");
-        assert_eq!(list("0912000004"), (String::new(), false));
-        assert_eq!(list("0912000005"), (String::new(), false));
+        assert_eq!(list("0912000004"), ("contact".to_string(), false));
+        assert_eq!(list("0912000005"), ("contact".to_string(), false));
         // A star, then the owner moves the contact by hand: the star no longer decides.
         s.write_batch_with(&phone(true), true, true).await.unwrap();
         let id = s.lookup("0912000004", None).unwrap().id;
@@ -4298,6 +4299,56 @@ mod tests {
         let saved = std::fs::read_to_string(&s.path).unwrap();
         assert_eq!(saved.matches("star_whitelist").count(), 1, "{saved}");
         let _ = std::fs::remove_dir_all(s.path.parent().unwrap());
+    }
+
+    /// A contact synced before as a normal one (kind `contact`, as the phone
+    /// sends it) is starred later: the next sync puts it on the Whitelist and
+    /// marks it as the star's; the star taken away makes it `contact` again.
+    /// The other lists stay as they are.
+    #[tokio::test]
+    async fn a_star_added_later_to_a_synced_contact_puts_it_on_the_whitelist() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("contacts.json");
+        let list = vec![
+            json!({"id": "c1", "name": "Émile", "phones": ["0912-000-301"], "kind": "contact"}),
+            json!({"id": "c2", "name": "王小明", "phones": ["0912-000-302"], "kind": ""}),
+            json!({"id": "b1", "name": "Pest", "phones": ["0912-000-303"], "kind": "blacklist"}),
+            json!({"id": "s1", "name": "سارة", "phones": ["0912-000-304"], "kind": "stall"}),
+            json!({"id": "w1", "name": "佐藤", "phones": ["0912-000-305"], "kind": "whitelist"}),
+        ];
+        std::fs::write(&path, json!({ "contacts": list }).to_string()).unwrap();
+        let s = ContactStore::open_with(path, Box::new(|| Some("tw".to_string())));
+        let phone = |starred: bool| {
+            let k = if starred { "whitelist" } else { "contact" };
+            [("Émile", "0912000301"), ("王小明", "0912000302"), ("Pest", "0912000303"), ("سارة", "0912000304"), ("佐藤", "0912000305")]
+                .into_iter()
+                .map(|(n, p)| Draft { kind: k.into(), ..draft(n, &[p], "") })
+                .collect::<Vec<_>>()
+        };
+        let list = |n: &str| s.lookup(n, None).map(|c| (c.kind, c.star_whitelist)).unwrap();
+        // Synced without a star: nothing moves.
+        let r = s.write_batch_with(&phone(false), true, true).await.unwrap();
+        assert_eq!((r.added, r.merged), (0, 5));
+        assert_eq!(list("0912000301"), ("contact".to_string(), false));
+        // Starred on the phone, synced again.
+        s.write_batch_with(&phone(true), true, true).await.unwrap();
+        assert_eq!(list("0912000301"), ("whitelist".to_string(), true), "kind contact");
+        assert_eq!(list("0912000302"), ("whitelist".to_string(), true), "kind empty");
+        assert_eq!(list("0912000303"), ("blacklist".to_string(), false));
+        assert_eq!(list("0912000304"), ("stall".to_string(), false));
+        assert_eq!(list("0912000305"), ("whitelist".to_string(), false), "set by hand");
+        assert!(s.is_whitelist("0912000301", TW).is_some());
+        // The star taken away: back to a normal contact, `contact`.
+        s.write_batch_with(&phone(false), true, true).await.unwrap();
+        assert_eq!(list("0912000301"), ("contact".to_string(), false));
+        assert_eq!(list("0912000302"), ("contact".to_string(), false));
+        assert_eq!(list("0912000303"), ("blacklist".to_string(), false));
+        assert_eq!(list("0912000304"), ("stall".to_string(), false));
+        assert_eq!(list("0912000305"), ("whitelist".to_string(), false), "set by hand stays");
+        assert!(s.is_whitelist("0912000301", TW).is_none());
+        assert!(s.is_trusted_contact("0912000301", TW), "still a contact");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

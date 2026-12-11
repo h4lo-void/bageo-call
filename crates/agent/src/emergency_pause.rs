@@ -10,12 +10,18 @@
 //! while the pause lasts, also when it starts, is ended early or runs out. A
 //! `status` without the field ends it. Waits for a phone are not counted while
 //! it was paused ([`paused_ms_between`]) and nothing is dialed on it meanwhile.
+//! The phone's built-in Bageo keeps them in [`FILE`] ([`keep_in`]): Android may
+//! close the app, and Bageo with it, during a pause.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
-use tracing::info;
+use tracing::{info, warn};
+
+/// The pauses kept over a restart, in the data folder ([`keep_in`]).
+pub const FILE: &str = "emergency_pause.json";
 
 /// A pause never reaches further ahead than this (the phone's is an hour).
 const MAX_AHEAD_MS: i64 = 2 * 60 * 60 * 1000;
@@ -41,6 +47,57 @@ fn book() -> &'static Mutex<HashMap<String, Windows>> {
 
 fn key(serial: &str) -> String {
     crate::canonical_device_serial(serial).to_ascii_lowercase()
+}
+
+/// Where [`keep_in`] keeps the pauses; not set: in memory only.
+fn kept_at() -> &'static OnceLock<PathBuf> {
+    static F: OnceLock<PathBuf> = OnceLock::new();
+    &F
+}
+
+/// Keep the pauses in [`FILE`] in `dir` from now on, and take back the ones
+/// the last run kept there.
+pub fn keep_in(dir: &Path) {
+    let path = dir.join(FILE);
+    let kept = load(&path, now_ms());
+    if !kept.is_empty() {
+        info!("emergency pauses kept by the last run: {} phone(s)", kept.len());
+    }
+    let mut b = book().lock().unwrap_or_else(|e| e.into_inner());
+    for (k, w) in kept {
+        b.entry(k).or_insert(w);
+    }
+    let _ = kept_at().set(path);
+}
+
+/// The pauses in `path` that still count at `now`; none when it is missing
+/// or unreadable.
+fn load(path: &Path, now: i64) -> HashMap<String, Windows> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return HashMap::new();
+    };
+    let mut kept: HashMap<String, Windows> = serde_json::from_slice(&bytes).unwrap_or_default();
+    for w in kept.values_mut() {
+        w.retain(|(from, to)| from < to && *to + KEEP_MS > now);
+    }
+    kept.retain(|_, w| !w.is_empty());
+    kept
+}
+
+/// Write `b` to `path`.
+fn save_to(path: &Path, b: &HashMap<String, Windows>) {
+    let tmp = path.with_file_name(format!(".{FILE}.tmp"));
+    let bytes = serde_json::to_vec(b).unwrap_or_default();
+    if let Err(e) = crate::private_file::write_atomic(path, &tmp, &bytes) {
+        warn!("emergency pauses not saved {}: {e}", path.display());
+    }
+}
+
+/// Write `b` where [`keep_in`] said, if it did.
+fn save(b: &HashMap<String, Windows>) {
+    if let Some(path) = kept_at().get() {
+        save_to(path, b);
+    }
 }
 
 pub fn now_ms() -> i64 {
@@ -80,6 +137,7 @@ pub fn pause_at(serial: &str, until: i64, now: i64) -> Change {
         }
         _ => w.push((now, until)),
     }
+    save(&b);
     info!("emergency pause serial={serial} until_in_s={}", (until - now) / 1000);
     Change::Paused
 }
@@ -94,18 +152,20 @@ pub fn resume_at(serial: &str, now: i64) -> Change {
         return Change::None;
     };
     let mut t = told().lock().unwrap_or_else(|e| e.into_inner());
-    if t.get(&k) == Some(&last.0) {
+    let from = last.0;
+    if t.get(&k) == Some(&from) {
         return Change::None;
     }
     if last.1 > now {
         last.1 = now;
+        save(&b);
         info!("emergency pause over early serial={serial}");
     } else if last.1 + OVER_NOTICE_MS < now {
         return Change::None;
     } else {
         info!("emergency pause over serial={serial}");
     }
-    t.insert(k, last.0);
+    t.insert(k, from);
     Change::Resumed
 }
 
@@ -222,5 +282,27 @@ mod tests {
         pause_at(s, t0 + 60 * MIN, t0);
         assert_eq!(resume_at(s, t0 + 60 * MIN + 10 * MIN), Change::None, "long over: nothing to tell");
         clear(s);
+    }
+
+    /// The app closed during a pause: the next run reads the pauses back
+    /// (those still counted), so a wait across them still leaves them out.
+    #[test]
+    fn pauses_are_read_back_after_a_restart() {
+        let dir = std::env::temp_dir().join(format!("bageo-pause-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        let t0 = 1_800_000_000_000;
+        let mut b: HashMap<String, Windows> = HashMap::new();
+        b.insert("pixel-keep".into(), vec![(t0 - 9 * 60 * MIN, t0 - 8 * 60 * MIN), (t0, t0 + 60 * MIN)]);
+        b.insert("pixel-old".into(), vec![(t0 - 9 * 60 * MIN, t0 - 8 * 60 * MIN)]);
+        save_to(&path, &b);
+        let back = load(&path, t0 + 30 * MIN);
+        assert_eq!(back.get("pixel-keep"), Some(&vec![(t0, t0 + 60 * MIN)]), "the ones older than the longest wait are dropped");
+        assert!(!back.contains_key("pixel-old"));
+        // Missing or unreadable: none.
+        assert!(load(&dir.join("missing.json"), t0).is_empty());
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(load(&path, t0).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

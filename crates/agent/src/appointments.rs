@@ -2394,7 +2394,8 @@ fn appointment_callback(task: &TaskRecord, appt: &Appointment, confirmed: bool, 
 }
 
 /// A call-back older than this when Bageo comes back is not dialed any more:
-/// the owner calls back himself ([`recover_callbacks`]).
+/// the owner calls back himself ([`recover_callbacks`]). The time its phone
+/// was paused after an emergency call is not counted ([`crate::emergency_pause`]).
 pub const CALLBACK_LATE_MAX: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// What becomes of a call-back that was under way when Bageo stopped (the
@@ -2423,13 +2424,28 @@ fn orphan_of(task: &TaskRecord, now: chrono::DateTime<chrono::Utc>) -> Orphan {
     }
     let age = chrono::DateTime::parse_from_rfc3339(&task.updated_at)
         .ok()
-        .and_then(|t| (now - t.with_timezone(&chrono::Utc)).to_std().ok())
+        .and_then(|t| {
+            let since = t.with_timezone(&chrono::Utc);
+            let age = (now - since).to_std().ok()?;
+            let paused = crate::emergency_pause::paused_ms_between(&task.serial, since.timestamp_millis(), now.timestamp_millis());
+            Some(age.saturating_sub(Duration::from_millis(paused.max(0) as u64)))
+        })
         .unwrap_or(Duration::ZERO);
     if age > CALLBACK_LATE_MAX {
         Orphan::Missed
     } else {
         Orphan::Redial
     }
+}
+
+/// [`recover_callbacks`] on the phone's built-in Bageo only (`embedded`), the
+/// one Android may close: the computer's Bageo leaves its call-backs as they
+/// are. `None` when it did not run.
+pub async fn recover_callbacks_on_phone(embedded: bool, ctx: &CallbackCtx<'_>, rt: &RuntimeSettings) -> Option<usize> {
+    if !embedded {
+        return None;
+    }
+    Some(recover_callbacks(ctx, rt).await)
 }
 
 /// At start: the appointment call-backs the last run left under way (its
@@ -5770,6 +5786,72 @@ mod tests {
             callbacks_remove(id);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The computer's Bageo leaves a call-back under way as it is: only the
+    /// phone's built-in one looks at them at start.
+    #[tokio::test]
+    async fn only_the_phones_bageo_takes_up_call_backs_left_under_way() {
+        let _book = callback_tests().acquire().await.unwrap();
+        let (root, store, _calls) = stores();
+        let mut settings = crate::config::Settings::from_env();
+        settings.call_notify = false;
+        let rt = RuntimeSettings::from_base(&settings);
+        let http = Client::new();
+        let control = ControlRegistry::default();
+        let ctx = CallbackCtx { http: &http, settings: &settings, tasks: store.as_ref(), control: &control, errands: None };
+        let long_ago = (chrono::Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
+        for (id, updated) in [("desk-redial", String::new()), ("desk-old", long_ago)] {
+            let mut a = testing_appointment();
+            a.status = CONFIRMED.into();
+            a.reply = "call".into();
+            a.call = "dialing".into();
+            let mut t = task_for("0912000710", &a);
+            t.id = id.into();
+            t.updated_at = updated.clone();
+            t.created_at = updated;
+            store.create(t).await.unwrap();
+        }
+        assert_eq!(recover_callbacks_on_phone(false, &ctx, &rt).await, None);
+        for id in ["desk-redial", "desk-old"] {
+            assert!(callbacks_stage(id).is_none(), "{id}");
+            let t = store.get(id).await.unwrap();
+            assert_eq!(t.appointment.unwrap().call, "dialing", "{id}");
+            assert!(!t.events.iter().any(|e| e == "callback_recovered"), "{id}");
+        }
+        assert_eq!(recover_callbacks_on_phone(true, &ctx, &rt).await, Some(1));
+        assert_eq!(callbacks_stage("desk-redial"), Some(CallbackStage::Queued));
+        assert_eq!(store.get("desk-old").await.unwrap().appointment.unwrap().call, "missed");
+        callbacks_remove("desk-redial");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The two hours after which a call-back left under way is not dialed any
+    /// more leave out the time its phone was paused after an emergency call.
+    #[tokio::test]
+    async fn the_late_limit_leaves_out_an_emergency_pause() {
+        let serial = format!("pixel-pause-{}", uuid::Uuid::new_v4().simple());
+        crate::emergency_pause::clear(&serial);
+        let now = chrono::Utc::now();
+        let task = |serial: &str, ago: chrono::Duration| {
+            let mut a = testing_appointment();
+            a.status = CONFIRMED.into();
+            a.reply = "call".into();
+            a.call = "dialing".into();
+            let mut t = task_for("0912000711", &a);
+            t.serial = serial.into();
+            t.updated_at = (now - ago).to_rfc3339();
+            t
+        };
+        let two_and_a_half = chrono::Duration::minutes(150);
+        assert_eq!(orphan_of(&task(&serial, two_and_a_half), now), Orphan::Missed, "no pause");
+        // Paused for an hour of it: an hour and a half counts.
+        let from = (now - chrono::Duration::minutes(140)).timestamp_millis();
+        crate::emergency_pause::pause_at(&serial, from + 60 * 60 * 1000, from);
+        assert_eq!(orphan_of(&task(&serial, two_and_a_half), now), Orphan::Redial);
+        assert_eq!(orphan_of(&task("pixel-other", two_and_a_half), now), Orphan::Missed, "another phone's pause");
+        assert_eq!(orphan_of(&task(&serial, chrono::Duration::minutes(200)), now), Orphan::Missed, "still too long");
+        crate::emergency_pause::clear(&serial);
     }
 
     #[test]

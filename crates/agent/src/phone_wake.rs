@@ -9,7 +9,8 @@
 //! scheduled errand's first dial or next try, or a call-back still waiting to
 //! be dialed (due now). The file holds that one time only.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chrono::{DateTime, Utc};
@@ -34,20 +35,28 @@ pub fn body(at: Option<DateTime<Utc>>) -> String {
     json!({ "at_ms": at.map(|t| t.timestamp_millis()) }).to_string()
 }
 
-/// Write `at` to [`FILE`] in `dir` when it is not what was written last.
+/// The phone's built-in Bageo only (`embedded`): [`write`] the next wake time
+/// ([`next_wake`]). The computer's Bageo has no phone app to wake and writes
+/// nothing. True when the file was written.
+pub fn update(embedded: bool, dir: &Path, errand_due: Option<DateTime<Utc>>, callback_waiting: bool, now: DateTime<Utc>) -> bool {
+    embedded && write(dir, next_wake(errand_due, callback_waiting, now))
+}
+
+/// Write `at` to [`FILE`] in `dir` when it is not what was written last there.
 /// True when the file was written.
 pub fn write(dir: &Path, at: Option<DateTime<Utc>>) -> bool {
-    static LAST: Mutex<Option<Option<i64>>> = Mutex::new(None);
+    static LAST: Mutex<Option<HashMap<PathBuf, Option<i64>>>> = Mutex::new(None);
     let ms = at.map(|t| t.timestamp_millis());
+    let path = dir.join(FILE);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if *last == Some(ms) {
+    let last = last.get_or_insert_with(HashMap::new);
+    if last.get(&path) == Some(&ms) {
         return false;
     }
-    let path = dir.join(FILE);
     let tmp = dir.join(format!(".{FILE}.tmp"));
     match crate::private_file::write_atomic(&path, &tmp, body(at).as_bytes()) {
         Ok(()) => {
-            *last = Some(ms);
+            last.insert(path, ms);
             true
         }
         Err(e) => {
@@ -85,6 +94,24 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), body(Some(at)));
         assert!(write(&dir, None));
         assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), body(None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only the phone's built-in Bageo writes the wake time; the computer's
+    /// writes nothing, and the sooner time is the one written.
+    #[test]
+    fn only_the_phones_bageo_writes_the_wake_time() {
+        let now = Utc::now();
+        let later = now + chrono::Duration::hours(2);
+        let dir = std::env::temp_dir().join(format!("bageo-wake-desk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!update(false, &dir, Some(later), true, now));
+        assert!(!dir.join(FILE).exists(), "the computer's Bageo writes no wake time");
+        assert!(update(true, &dir, Some(later), false, now));
+        assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), body(Some(later)));
+        // A call-back waits now: the sooner time takes the file's place.
+        assert!(update(true, &dir, Some(later), true, now));
+        assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), body(Some(now)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
