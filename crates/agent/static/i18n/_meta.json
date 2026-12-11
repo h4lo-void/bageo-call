@@ -1069,7 +1069,7 @@
     "placeholders": []
   },
   "bk_tg_commands_off": {
-    "where": "a label or sentence in the console. English: “Take commands from this chat” was turned off for Telegram: the device the backup came from may still use the same bot. To give commands on this phone, turn it back on in the notification settings.",
+    "where": "a label or sentence in the console. English: “Take commands from this chat” was turned off for Telegram: the device the backup came from may still use the same bot. To give commands on this phone, turn it back on in “Channels”.",
     "who": "the owner",
     "placeholders": []
   },

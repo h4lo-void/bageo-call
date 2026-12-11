@@ -1253,7 +1253,7 @@
     "bk_dlg_note": "還原前，Bageo 會先把現在的設定另外存一份。",
     "bk_dlg_ok": "還原",
     "bk_done_run": "已備份：{name}",
-    "bk_tg_commands_off": "已關掉 Telegram 的「允許在這個聊天室下指令」：備份來源的裝置可能還在用同一個機器人。要在這支手機下指令，請到通知設定重新打開。",
+    "bk_tg_commands_off": "已關掉 Telegram 的「允許在這個聊天室下指令」：備份來源的裝置可能還在用同一個機器人。要在這支手機下指令，請到「通知管道」重新打開。",
     "bk_done_apply": "已還原，原本的設定另存成 {name}。",
     "bk_done_restart": "請重新開啟 Bageo，全部設定才會生效。",
     "err_backup_dir_unwritable": "這個資料夾存不進去，請換一個資料夾，並填完整路徑。",

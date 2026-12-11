@@ -1253,7 +1253,7 @@
     "bk_dlg_note": "Antes de restaurar, o Bageo salva suas configurações atuais em outro arquivo.",
     "bk_dlg_ok": "Restaurar",
     "bk_done_run": "Backup salvo: {name}",
-    "bk_tg_commands_off": "“Aceitar comandos deste chat” foi desligado no Telegram: o aparelho de onde veio o backup pode ainda usar o mesmo bot. Para dar comandos neste celular, ligue de novo nas configurações de notificação.",
+    "bk_tg_commands_off": "“Aceitar comandos deste chat” foi desligado no Telegram: o aparelho de onde veio o backup pode ainda usar o mesmo bot. Para dar comandos neste celular, ligue de novo em “Canais”.",
     "bk_done_apply": "Restaurado. Suas configurações anteriores foram salvas em {name}.",
     "bk_done_restart": "Abra o Bageo de novo para tudo valer.",
     "err_backup_dir_unwritable": "Não dá para salvar nessa pasta. Escolha outra e digite o caminho completo.",

@@ -1253,7 +1253,7 @@
     "bk_dlg_note": "Before restoring, Bageo saves your current settings to a separate file.",
     "bk_dlg_ok": "Restore",
     "bk_done_run": "Backup saved: {name}",
-    "bk_tg_commands_off": "“Take commands from this chat” was turned off for Telegram: the device the backup came from may still use the same bot. To give commands on this phone, turn it back on in the notification settings.",
+    "bk_tg_commands_off": "“Take commands from this chat” was turned off for Telegram: the device the backup came from may still use the same bot. To give commands on this phone, turn it back on in “Channels”.",
     "bk_done_apply": "Restored. Your previous settings were saved as {name}.",
     "bk_done_restart": "Reopen Bageo for everything to take effect.",
     "err_backup_dir_unwritable": "Can't save to that folder. Pick another folder and type its full path.",

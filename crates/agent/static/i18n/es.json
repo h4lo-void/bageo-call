@@ -1253,7 +1253,7 @@
     "bk_dlg_note": "Antes de restaurar, Bageo guarda tus ajustes actuales en otro archivo.",
     "bk_dlg_ok": "Restaurar",
     "bk_done_run": "Copia guardada: {name}",
-    "bk_tg_commands_off": "Se desactivó «Aceptar comandos de este chat» en Telegram: el dispositivo del que viene la copia puede seguir usando el mismo bot. Para dar comandos desde este teléfono, vuelve a activarlo en los ajustes de notificaciones.",
+    "bk_tg_commands_off": "Se desactivó «Aceptar comandos de este chat» en Telegram: el dispositivo del que viene la copia puede seguir usando el mismo bot. Para dar comandos desde este teléfono, vuelve a activarlo en «Canales».",
     "bk_done_apply": "Restaurado. Tus ajustes anteriores se guardaron en {name}.",
     "bk_done_restart": "Vuelve a abrir Bageo para que todo surta efecto.",
     "err_backup_dir_unwritable": "No se puede guardar en esa carpeta. Elige otra y escribe su ruta completa.",
