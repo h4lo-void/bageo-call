@@ -3046,7 +3046,7 @@ function renderHero() {
   const ai = !!native.ai_enabled;
   const sw = $("heroAiSwitch");
   $("heroCard").classList.toggle("ai-on", ai);
-  sw.checked = ai;
+  if (!native.switching) sw.checked = ai;
   sw.disabled = !!native.switching || !!native.call_busy;
 
   // Only while it switches: the switch itself shows on or off. The ring is made once and
