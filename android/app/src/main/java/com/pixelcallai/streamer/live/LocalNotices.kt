@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import com.pixelcallai.streamer.BageoStatusIcon
 import com.pixelcallai.streamer.BuildConfig
 import com.pixelcallai.streamer.MainActivity
 import org.json.JSONObject
@@ -78,7 +79,7 @@ object LocalNotices {
             }
         }
         val builder = NotificationCompat.Builder(ctx, chId)
-            .setSmallIcon(android.R.drawable.sym_action_chat)
+            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx))
             .setContentTitle(title)
             .setContentText(firstLine)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

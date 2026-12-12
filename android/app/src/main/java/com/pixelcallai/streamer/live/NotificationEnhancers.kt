@@ -21,6 +21,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import com.pixelcallai.streamer.BageoStatusIcon
 import com.pixelcallai.streamer.BuildConfig
 import java.text.BreakIterator
 
@@ -804,7 +805,7 @@ object IslandEnhancers {
 
     private fun iconRes(ctx: Context, name: String = "ov_ic_island"): Int {
         val id = ctx.resources.getIdentifier(name, "drawable", ctx.packageName)
-        return if (id != 0) id else android.R.drawable.ic_lock_silent_mode
+        return if (id != 0) id else BageoStatusIcon.NORMAL
     }
 
     private fun res(ctx: Context, name: String): String = try {

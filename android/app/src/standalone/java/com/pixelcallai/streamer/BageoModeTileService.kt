@@ -66,7 +66,7 @@ class BageoModeTileService : TileService() {
                 if (isAi) R.string.sa_tile_sub_ai else R.string.sa_tile_sub_normal,
             )
         }
-        tile.icon = Icon.createWithResource(this, android.R.drawable.stat_sys_phone_call)
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_stat_bageo)
         tile.updateTile()
     }
 }

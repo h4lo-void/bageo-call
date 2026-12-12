@@ -9,6 +9,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import com.pixelcallai.streamer.BageoStatusIcon
 import com.pixelcallai.streamer.BuildConfig
 import com.pixelcallai.streamer.Prefs
 
@@ -391,7 +392,8 @@ object NotifyPolicy {
         val built = b.build()
         val title = built.extras.getCharSequence(Notification.EXTRA_TITLE)
         val pb = NotificationCompat.Builder(ctx, built.channelId ?: NotifyRules.legacyChannelId(e))
-            .setSmallIcon(if (built.icon != 0) built.icon else android.R.drawable.sym_action_chat)
+            .setSmallIcon(if (built.icon != 0) built.icon else BageoStatusIcon.NORMAL)
+            .setColor(BageoStatusIcon.accent(ctx))
             .setContentText(eventName(ctx, kv, e))
         if (!title.isNullOrBlank()) pb.setContentTitle(title)
         return pb.build()

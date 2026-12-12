@@ -155,7 +155,7 @@ object DedicatedDndManager {
             .setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
             .setManualInvocationAllowed(true)
             .setTriggerDescription(ctx.getString(R.string.sa_dnd_rule_trigger))
-            .setIconResId(R.drawable.ic_bageo_mode)
+            .setIconResId(R.drawable.ic_stat_bageo)
             .setConfigurationActivity(ComponentName(ctx, MainActivity::class.java))
             .setEnabled(true)
             .build()
