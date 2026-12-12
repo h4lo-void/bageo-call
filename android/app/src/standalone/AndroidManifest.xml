@@ -17,6 +17,13 @@
     <!-- Android 16: a live call notification the system may promote to a status-bar chip. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!--
+      Android 16 QPR2: lets a notification ask for the small icon instead of the app icon at the
+      start of the card (BageoStatusIcon.extras), so it follows the icon the owner picked.
+      Privileged, granted through the module's allow-list. The app declares no package-verifier
+      receiver, so Android never asks it to verify installs.
+    -->
+    <uses-permission android:name="android.permission.PACKAGE_VERIFICATION_AGENT" />
+    <!--
       A scheduled AI errand starts the app again on time (WakeAlarm, exact alarm). Android 13+:
       USE_EXACT_ALARM, granted with the install, nothing for the owner to allow. Android 12:
       SCHEDULE_EXACT_ALARM, on by default there.

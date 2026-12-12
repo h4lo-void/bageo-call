@@ -166,7 +166,7 @@ object EmergencyPause {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val n = NotificationCompat.Builder(ctx, CHANNEL_ID)
-                .setSmallIcon(BageoStatusIcon.ALERT).setColor(BageoStatusIcon.accent(ctx)).setLargeIcon(BageoStatusIcon.largeIcon(ctx))
+                .setSmallIcon(BageoStatusIcon.ALERT).setColor(BageoStatusIcon.accent(ctx)).addExtras(BageoStatusIcon.extras())
                 .setContentTitle(ctx.getString(R.string.emergency_pause_title, until))
                 .setContentText(ctx.getString(R.string.emergency_pause_text))
                 .setStyle(NotificationCompat.BigTextStyle().bigText(ctx.getString(R.string.emergency_pause_text)))

@@ -406,6 +406,7 @@ Do not disable `com.android.phone`: that is the telephony stack itself.
 | `CAPTURE_AUDIO_OUTPUT` | Record the call audio (`VOICE_DOWNLINK` / `VOICE_CALL` sources). |
 | `MODIFY_PHONE_STATE` | Play the AI's audio into the call through the `TYPE_TELEPHONY` output. |
 | `CONTROL_INCALL_EXPERIENCE` | Run the app's invisible in-call service. |
+| `PACKAGE_VERIFICATION_AGENT` | Standalone app only. On Android 16 QPR2 and later, show the Bageo bird in the icon colour the owner picked at the start of each notification, instead of the original app icon. The app has no package-verifier receiver and never verifies installs. |
 
 **Granted on the setup screen.**
 
