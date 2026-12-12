@@ -1364,7 +1364,7 @@
     "ph_app_ver_diff": "Version weicht vom Host ab ({v})",
     "m_ai_title": "KI-Anrufannahme",
     "m_ai_off_desc": "Anrufe klingeln normal.",
-    "m_ai_on_desc": "Anrufe nimmt zuerst die KI an.",
+    "m_ai_on_desc": "Die KI nimmt Anrufe zuerst an.",
     "m_open_phone": "Telefon-App öffnen",
     "m_dial": "Anrufen",
     "m_takeover": "Übernehmen",

@@ -2926,21 +2926,22 @@ function renderHeader() {
 
 // "Save" shows only while something on the page differs from what is saved.
 function hasPendingChanges() {
-  if (!S || populating) return false;
+  if (!S || populating || saveLoopPromise) return false;
+  const base = serverS || S;
   for (const el of fieldEls()) {
     const k = el.dataset.k;
     if (!k || el.dataset.t === "secret") continue;
     if (k === "gemini_persona_prompt") {
       syncPromptDraft();
-      if (promptDraft.persona.trim() !== String(S.gemini_persona_prompt || "")) return true;
-      if (promptDraft.assistant.trim() !== String(S.gemini_assistant_prompt || "")) return true;
+      if (promptDraft.persona.trim() !== String(base.gemini_persona_prompt || "")) return true;
+      if (promptDraft.assistant.trim() !== String(base.gemini_assistant_prompt || "")) return true;
       continue;
     }
-    if (!isNumberInputValid(el)) { const typed = curValue(el); if (typed !== null && JSON.stringify(typed) !== JSON.stringify(S[k])) return true; continue; }
+    if (!isNumberInputValid(el)) { const typed = curValue(el); if (typed !== null && JSON.stringify(typed) !== JSON.stringify(base[k])) return true; continue; }
     const val = curValue(el);
     if (val === null || ((k === "language" || k === "notify_language") && val === "__more__")) continue;
-    if (k === "forward_when" && !(k in S) && val === fwdWhen()) continue;
-    if (JSON.stringify(val) !== JSON.stringify(S[k])) return true;
+    if (k === "forward_when" && !(k in base) && val === fwdWhen()) continue;
+    if (JSON.stringify(val) !== JSON.stringify(base[k])) return true;
   }
   for (const box of document.querySelectorAll("[data-secret]")) {
     if (box._parts && box._parts.input.value.trim()) return true;
@@ -5697,6 +5698,7 @@ async function savePatch(patch, quietToast) {
       return false;
     } finally {
       saveLoopPromise = null;
+      updateSaveBtn();
     }
   })();
   return await saveLoopPromise;
@@ -5834,6 +5836,7 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
     hadDirtyChans = true;
   }
 
+  const simSaves = [];
   if (settingsSub === "adv") {
     const serial = native.serial || (devices && (devices.connected || [])[0]) || "";
     if (serial) {
@@ -5843,7 +5846,7 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
         if (key in simDraft) {
           const nextNum = String(simDraft[key] || "").trim();
           const curNum = String(sim.effective_number || "").trim();
-          if (nextNum !== curNum) saveSimNumber(serial, subId, sim.country, nextNum);
+          if (nextNum !== curNum) simSaves.push(saveSimNumber(serial, subId, sim.country, nextNum));
         }
       }
     }
@@ -5855,8 +5858,9 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
     if (saveBtn) saveBtn.disabled = true;
   }
   try {
-    const ok = await savePatch(patch, true);
-    if (ok) {
+    const [patchOk, ...simOk] = await Promise.all([savePatch(patch, true), ...simSaves]);
+    const ok = patchOk && simOk.every(Boolean);
+    if (patchOk) {
       for (const box of clearedSecrets) {
         box._parts.input.value = "";
         box._parts.saveBtn.hidden = true;
@@ -5866,8 +5870,8 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
         chansFromSettings();
         renderChannels();
       }
-      if (explicitClick) toast(t("saved"));
     }
+    if (ok && explicitClick) toast(t("saved"));
     return ok;
   } finally {
     if (explicitClick && saveBtn) saveBtn.disabled = false;
@@ -7862,8 +7866,9 @@ function pickAppIcon(id) {
 const simEdit = {}, simDraft = {}, simBusy = {};
 async function saveSimNumber(serial, subId, country, rawVal) {
   const key = `${serial}:${subId}`;
-  if (simBusy[key] || !serial) return;
+  if (simBusy[key] || !serial) return true;
   simBusy[key] = true;
+  let saved = false;
   renderAdvPermsAndSims();
   try {
     const r = await api("/devices/" + encodeURIComponent(serial) + "/sim-number",
@@ -7874,8 +7879,10 @@ async function saveSimNumber(serial, subId, country, rawVal) {
     delete simDraft[key];
     toast(t("ph_sim_saved"));
     erRenderSimField();
+    saved = true;
   } catch (e) { if (e.status !== 401) toast(e.message, true); }
-  finally { delete simBusy[key]; renderAdvPermsAndSims(); }
+  finally { delete simBusy[key]; renderAdvPermsAndSims(); updateSaveBtn(); }
+  return saved;
 }
 
 function renderAdvPermsAndSims() {
