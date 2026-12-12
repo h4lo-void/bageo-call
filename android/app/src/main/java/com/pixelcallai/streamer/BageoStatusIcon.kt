@@ -13,12 +13,12 @@ import androidx.core.app.NotificationCompat
  * that follows the app icon the owner picked (the standalone app remembers it in `standalone_ui`).
  */
 object BageoStatusIcon {
-    @DrawableRes
-    const val NORMAL: Int = R.drawable.ic_stat_bageo
+    @get:DrawableRes
+    val NORMAL: Int get() = R.drawable.ic_stat_bageo
 
     /** The myna with a "!" badge: missed calls and warnings. */
-    @DrawableRes
-    const val ALERT: Int = R.drawable.ic_stat_bageo_alert
+    @get:DrawableRes
+    val ALERT: Int get() = R.drawable.ic_stat_bageo_alert
 
     private const val PREFS = "standalone_ui"
     private const val KEY_APP_ICON = "app_icon"
