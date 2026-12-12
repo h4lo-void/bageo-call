@@ -72,7 +72,7 @@
 :root{
   color-scheme:light;
   --bg:#fcfcff;--fill:#eff0f7;--fill2:#e2e2ea;--line:#c6c6d0;--line-strong:#767680;
-  --text:#1b1b21;--muted:#45464f;--faint:#6b6c76;
+  --text:#1b1b21;--muted:#45464f;--faint:#62636d;
   --accent:#3a5bd9;--on-accent:#ffffff;--accent-c:#dde1ff;--on-accent-c:#101a43;--red:#ba1a1a;--green:#2e7d32;
   --call-red:#d93025;--call-green:#1e8e3e;
   --press:rgba(27,27,33,.1);--nav:#eff0f7;--sheet:#fcfcff;--pop:#fcfcff;--sw-off:#e2e2ea;--toast-err:#ffb4ab;
@@ -90,7 +90,7 @@
 :root[data-theme=dark]{
   color-scheme:dark;
   --bg:#121318;--fill:#1f1f25;--fill2:#34343b;--line:#46464f;--line-strong:#90909a;
-  --text:#e4e1e9;--muted:#c6c6d0;--faint:#9a9aa4;
+  --text:#e4e1e9;--muted:#c6c6d0;--faint:#aaaab4;
   --accent:#b6c4ff;--on-accent:#00287d;--accent-c:#3c4364;--on-accent-c:#dde1ff;--red:#ffb4ab;--green:#7fd88a;
   --press:rgba(228,225,233,.1);--nav:#1f1f25;--sheet:#1f1f25;--pop:#292a2f;--sw-off:#34343b;--toast-err:#93000a;
   --inverse:#e4e1e9;--on-inverse:#303036;
@@ -151,7 +151,7 @@ body.subpage-open main{padding-bottom:calc(56px + var(--inset-bottom))}
 body::after{content:"";position:fixed;inset-inline:0;bottom:0;z-index:34;height:var(--inset-bottom);background:var(--bg);pointer-events:none}
 .tabbar{position:fixed;inset-inline:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0 calc(4px + var(--inset-right)) var(--inset-bottom) calc(4px + var(--inset-left));background:var(--nav);transition:transform .3s var(--ease);view-transition-name:tabbar}
 body.subpage-open .tabbar{transform:translateY(calc(100% + 1px));transition-timing-function:var(--ease-out);transition-duration:.2s;pointer-events:none}
-body:has(:is(textarea,input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=submit],[type=file])):focus) .tabbar{transform:translateY(calc(100% + 1px))}
+html.kb-up .tabbar{transform:translateY(calc(100% + 1px))}
 .tabbar button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:var(--tab-h);padding:6px 2px;border:0;background:transparent;color:var(--muted);font-size:12px;font-weight:500;line-height:1.2;cursor:pointer}
 .tabbar button>span:not(.tab-pill):not(.tab-badge):not(.tab-dot){max-width:100%;text-align:center;overflow-wrap:anywhere}
 /* the picked tab: a pill grows behind its icon */
@@ -350,10 +350,15 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 #heroCard.ai-warn .ai-row:active{background-color:color-mix(in srgb,var(--text) 6%,transparent)}
 #heroCard.ai-warn .hero-desc{color:var(--red)}
 #heroCard .hero-desc.err{color:var(--red)}
+.chk-row.tap{width:100%;border:0;border-bottom:.5px solid var(--line);background:none;font:inherit;color:inherit;text-align:start;cursor:pointer;min-height:56px}
+.chk-row.tap:active{background-color:var(--press)}
+.chk-go{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:flex-end;min-width:48px;min-height:48px;color:var(--accent);font-size:15px;font-weight:500}
 .hero-miss .chk-row{min-height:44px;padding-block:6px;border-bottom:0}
 .hero-miss .chk-row .grow small{display:none}
 .banner.warn{background:color-mix(in srgb,var(--red) 14%,var(--fill))}
 .bk-warn{color:var(--red)}
+body:has(dialog[open]){overflow:hidden}
+dialog::before{touch-action:none}
 .kb-open dialog{max-height:100dvh}
 .kb-open dialog form{max-height:calc(100dvh - 28px)}
 @media (orientation:landscape) and (max-height:520px){
@@ -483,6 +488,13 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .srow{width:calc(100% + 2 * var(--pad));border-top:0;border-inline:0;background:transparent;font:inherit;font-size:16px;text-align:start;gap:10px}
 .srow .sl{flex:0 1 auto;min-width:0}
 .srow .sv{flex:1 1 auto;min-width:3em;text-align:end;color:var(--faint);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* title on top, its summary under it (wraps instead of being cut off at large text sizes) */
+.smenu>.srow{display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"l d i" "v v i";align-items:center;column-gap:10px;row-gap:0;padding-block:12px}
+.smenu>.srow .sl{grid-area:l}
+.smenu>.srow .smenu-dot{grid-area:d;justify-self:start}
+.smenu>.srow .ic{grid-area:i}
+.smenu>.srow .sv{grid-area:v;text-align:start;white-space:normal;overflow:visible;overflow-wrap:anywhere;font-size:14px;line-height:1.35}
+.smenu>.srow .sv:empty{display:none}
 .srow .ic{width:16px;height:16px;color:var(--faint);stroke-width:2}
 .smenu-dot{width:7px;height:7px;border-radius:50%;background:var(--red);flex:0 0 auto}
 .spage{display:block}
@@ -847,6 +859,23 @@ dialog .nset-sys{display:flex;margin-top:12px}
 .nset-st .mini-ban{position:absolute;top:10px;inset-inline:6px;height:18px;border-radius:6px;background:var(--bg);box-shadow:0 2px 5px rgba(0,0,0,.14)}
 .nset-st .mini-tray{position:absolute;bottom:10px;inset-inline:6px;height:14px;border-radius:4px;background:var(--bg);opacity:.92;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .nset-st .mini-tray+.mini-tray{bottom:27px;opacity:.6}
+/* previews drawn like the real thing on a wallpaper; both themes keep a clear edge */
+.nset-st .mini{width:min(72px,100%);height:128px;border-color:var(--line-strong);background:var(--fill2)}
+.nset-st .mini-full{background:var(--bg);gap:7px}
+.nset-st .mini-full b{height:6px;background:var(--text);opacity:.75}
+.nset-st .mini-full i{width:24px;height:24px}
+.nset-st .mini-full::after{content:"";width:34px;height:10px;border-radius:5px;background:linear-gradient(90deg,var(--call-green) 0 48%,transparent 48% 52%,var(--call-red) 52%)}
+.nset-st .mini-float{top:10px;inset-inline:8px;height:20px;border-radius:10px;background:var(--text)}
+.nset-st .mini-float::before{content:"";position:absolute;top:5px;inset-inline-start:5px;width:10px;height:10px;border-radius:50%;background:var(--call-green)}
+.nset-st .mini-float::after{content:"";position:absolute;top:8px;inset-inline:20px 8px;height:4px;border-radius:2px;background:var(--bg);opacity:.85}
+.nset-st .mini-ban{top:10px;inset-inline:5px;height:34px;border-radius:8px;background:var(--bg);box-shadow:0 0 0 1px var(--line-strong),0 3px 6px rgba(0,0,0,.2)}
+.nset-st .mini-ban::before{content:"";position:absolute;top:8px;inset-inline-start:6px;width:12px;height:12px;border-radius:4px;background:var(--accent)}
+.nset-st .mini-ban::after{content:"";position:absolute;top:8px;inset-inline:24px 6px;height:14px;background:linear-gradient(var(--text) 0 4px,transparent 4px 9px,var(--faint) 9px 12px);opacity:.8}
+.nset-st .mini-tray{bottom:10px;inset-inline:5px;height:24px;border-radius:6px;background:var(--bg);opacity:1;box-shadow:0 0 0 1px var(--line-strong)}
+.nset-st .mini-tray::after{content:"";position:absolute;top:8px;inset-inline:7px;height:8px;background:linear-gradient(var(--text) 0 3px,transparent 3px 5px,var(--faint) 5px 8px);opacity:.75}
+.nset-st .mini-tray+.mini-tray{bottom:38px;opacity:.85}
+.nset-st[aria-checked=true] .mini{border-color:var(--accent);box-shadow:0 0 0 2.5px var(--accent);background:color-mix(in srgb,var(--accent) 24%,var(--fill2))}
+.nset-st[aria-checked=true]{color:var(--accent);font-weight:700}
 .nset-st .rd{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--faint);position:relative;transition:border-color .2s}
 .nset-st .rd::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--accent);transform:scale(0);transition:transform .35s var(--spring)}
 .nset-st[aria-checked=true] .rd{border-color:var(--accent)}
@@ -943,8 +972,9 @@ dialog .nset-sys{display:flex;margin-top:12px}
 
       <!-- Things to set up (hidden once ready) -->
       <div id="setupCard" hidden>
-        <h2 class="gl" data-i18n="m_setup_title"></h2>
+        <h2 class="gl" id="setupTitle"></h2>
         <div id="setupList"></div>
+        <button type="button" class="link" id="setupMore" hidden></button>
       </div>
 
       <!-- Bookings waiting for the owner -->
@@ -957,7 +987,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
         <input type="search" id="fQ" autocomplete="off" dir="auto" data-i18n-ph="search_ph" data-i18n-aria="search_ph" />
       </div>
       <div class="chip-bar" id="fChips" role="tablist" data-i18n-aria="filter_label">
-        <button type="button" class="fchip" role="tab" data-kind="" aria-selected="true" data-i18n="f_all"></button>
+        <button type="button" class="fchip" role="tab" data-kind="" aria-selected="true" data-i18n="m_f_all"></button>
         <button type="button" class="fchip" role="tab" data-kind="ai" aria-selected="false" data-i18n="f_ai"></button>
         <button type="button" class="fchip" role="tab" data-kind="spam" aria-selected="false" data-i18n="f_spam"></button>
         <button type="button" class="fchip" role="tab" data-kind="blocked" aria-selected="false" data-i18n="f_blocked"></button>
@@ -2850,6 +2880,7 @@ const screenKey = () => view + (view === "calls" && detail.id ? "/call" : settin
 const isSubScreen = () => (view === "calls" && !!detail.id) || (view === "settings" && !!settingsSub);
 const lessMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 let navReady = false;
+let skipNavAnim = false;
 let activeTransition = null;
 function navigate(update) {
   const fromKey = screenKey(), fromSub = isSubScreen(), fromView = view;
@@ -2873,7 +2904,7 @@ function navigate(update) {
     activeTransition = null;
     delete root.dataset.vt;
   }
-  if (!navReady || lessMotion()) { apply(); return; }
+  if (!navReady || lessMotion() || skipNavAnim) { apply(); return; }
   if (typeof document.startViewTransition === "function") {
     const tr = document.startViewTransition(() => {
       const kind = apply();
@@ -2925,7 +2956,7 @@ function renderHeader() {
   const sub = inDetail || inSubpage;
   document.body.classList.toggle("subpage-open", sub);
   $("appBack").hidden = !sub;
-  $("appBackLabel").textContent = sub ? t(inDetail ? "tab_calls" : "tab_settings") : "";
+  $("appBackLabel").textContent = sub ? t(inDetail || backTo ? "tab_calls" : "tab_settings") : "";
 
   let title = "";
   if (inDetail) {
@@ -3005,6 +3036,7 @@ function showTab(name, sub) {
   }
   view = TABS.includes(name) ? name : "calls";
   settingsSub = view === "settings" && sub && SUBPAGES[sub] ? sub : "";
+  if (!settingsSub) backTo = "";
 
   document.querySelectorAll("[data-view]").forEach((sec) => { sec.hidden = sec.dataset.view !== view; });
   document.querySelectorAll("#tabBar button[data-tab]").forEach((b) => {
@@ -3046,6 +3078,7 @@ $("tabBar").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tab]");
   if (!b) return;
   haptic("tap");
+  backTo = "";
   // The tab already open: back to its top.
   if (b.dataset.tab === view && !isSubScreen()) { window.scrollTo({ top: 0, behavior: lessMotion() ? "auto" : "smooth" }); return; }
   setHash(b.dataset.tab);
@@ -3069,15 +3102,24 @@ $("moreDlg").addEventListener("click", (e) => {
 function updateMoreBtn() {
   $("hdrMore").hidden = !(view === "calls" && detail.id) || ($("btnBlock").hidden && $("btnDeleteCall").hidden);
 }
+$("setupMore").addEventListener("click", () => { setupOpen = !setupOpen; haptic("tap"); renderSetup(); });
 $("setMenu").addEventListener("click", (e) => {
+  backTo = "";
   const b = e.target.closest("button[data-sub]");
   if (!b) return;
   haptic("tap");
   setHash("settings/" + b.dataset.sub);
 });
+function goBackOne() {
+  if (view === "calls" && detail.id) setHash("calls");
+  else if (view === "settings" && settingsSub && backTo) { const to = backTo; backTo = ""; setHash(to); }
+  else if (view === "settings" && settingsSub) setHash("settings");
+  else setHash("calls");
+}
 $("appBack").addEventListener("click", () => {
   haptic("tap");
   if (view === "calls" && detail.id) setHash("calls");
+  else if (view === "settings" && settingsSub && backTo) { const to = backTo; backTo = ""; setHash(to); }
   else if (view === "settings" && settingsSub) setHash("settings");
   else setHash("calls");
 });
@@ -3357,30 +3399,38 @@ function buildMissingChecks() {
     list.push({ ok: false, title: t("m_chk_battery"), desc: t("m_chk_battery_d"), act: "battery", btn: t("m_btn_set") });
   }
   if (S && !S.gemini_api_key_set) {
-    list.push({ ok: false, block: true, title: t("f_key_phone"), desc: t("chk_key_bad"), href: "settings/basics", btn: t("chk_fix") });
+    list.push({ ok: false, block: true, title: t("f_key_phone"), desc: t("chk_key_bad"), href: "settings/basics", focus: '[data-secret="gemini_api_key"]', btn: t("chk_fix") });
   }
   if (S && !String(S.owner_name || "").trim()) {
-    list.push({ ok: false, title: t("chk_owner"), desc: t("chk_owner_bad"), href: "settings/prompt", btn: t("chk_fix") });
+    list.push({ ok: false, title: t("chk_owner"), desc: t("chk_owner_bad"), href: "settings/prompt", focus: "#f-owner_name", btn: t("chk_fix") });
   }
   return list;
 }
 
+function focusField(sel) {
+  const host = document.querySelector(sel);
+  if (!host) return;
+  try { host.scrollIntoView({ block: "center", behavior: "auto" }); } catch (_) {}
+  const f = host.matches("input,textarea,select,button") ? host : host.querySelector("input,textarea,select,button");
+  if (f) { try { f.focus({ preventScroll: true }); } catch (_) {} }
+}
+let backTo = "";
+function runSetupItem(it) {
+  if (it.act) { if (window.BageoAndroid) window.BageoAndroid.runSetupAction(it.act); return; }
+  if (!it.href) return;
+  backTo = "calls";
+  setHash(it.href);
+  if (it.focus) { setTimeout(() => focusField(it.focus), 60); setTimeout(() => focusField(it.focus), 420); }
+}
+// The whole row is the button (at least 48 high); the words at its end say what it does.
 function setupRow(it) {
-  let btn = null;
-  if (it.act) {
-    btn = h("button", {
-      type: "button", class: "link", text: it.btn,
-      onclick: () => { if (window.BageoAndroid) window.BageoAndroid.runSetupAction(it.act); },
-    });
-  } else if (it.href) {
-    btn = h("button", { type: "button", class: "link", text: it.btn, onclick: () => setHash(it.href) });
-  }
-  return h("div", { class: "chk-row" },
-    h("div", { class: "grow" }, h("b", { text: it.title }), h("small", { text: it.desc })),
-    btn);
+  const body = [h("div", { class: "grow" }, h("b", { text: it.title }), h("small", { text: it.desc }))];
+  if (!it.act && !it.href) return h("div", { class: "chk-row" }, ...body);
+  body.push(h("span", { class: "chk-go", text: it.btn }));
+  return h("button", { type: "button", class: "chk-row tap", onclick: () => runSetupItem(it) }, ...body);
 }
 
-function renderSetup() {
+let setupOpen = false;function renderSetup() {
   const missing = buildMissingChecks();
   const card = $("setupCard");
   const box = clear($("setupList"));
@@ -3388,7 +3438,13 @@ function renderSetup() {
   const inHero = native.ai_enabled && !native.switching ? (it) => !!it.block : () => false;
   const shown = missing.filter((it) => !inHero(it));
   card.hidden = !shown.length;
-  for (const it of shown) box.append(setupRow(it));
+  // One card: how many steps are left and the next one; the rest opens on request.
+  const many = shown.length > 1;
+  $("setupTitle").textContent = many ? t("m_setup_left", { n: shown.length }) : t("m_setup_title");
+  for (const it of (many && !setupOpen ? shown.slice(0, 1) : shown)) box.append(setupRow(it));
+  const more = $("setupMore");
+  more.hidden = !many;
+  more.textContent = t(setupOpen ? "m_setup_less" : "m_setup_all");
   const needBasics = !!(S && !S.gemini_api_key_set);
   const needAbout = !!(S && !String(S.owner_name || "").trim());
   const needImp = !!(S && wlAction() === "forward_number" && !fwdNumberOk(S.whitelist_forward_number));
@@ -3640,7 +3696,7 @@ function renderCalls() {
         h("h3", { text: t("empty_filtered") }),
         h("p", {}, h("button", { type: "button", class: "link", text: t("empty_clear"), onclick: () => { $("fQ").value = ""; $("searchRow").hidden = true; setKindFilter(""); } }))));
     } else {
-      box.append(h("div", { class: "empty" }, h("h3", { text: t("empty_title") }), h("p", { text: t("m_empty_calls") })));
+      box.append(h("div", { class: "empty" }, h("h3", { text: t("m_empty_calls_t") }), h("p", { text: t("m_empty_calls") })));
     }
   } else {
     let lastDay = null;
@@ -5722,7 +5778,6 @@ async function savePatch(patch, quietToast) {
         if (notKept.length) toast(t("set_not_kept"), true);
         else {
           flashSavedBadge();
-          if (!quietToast) toast(t("m_autosaved"));
         }
         renderSetup();
         renderHero();
@@ -5922,7 +5977,6 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
         renderChannels();
       }
     }
-    if (ok && explicitClick) toast(t("saved"));
     return ok;
   } finally {
     if (explicitClick && saveBtn) saveBtn.disabled = false;
@@ -5981,6 +6035,17 @@ function refreshSecret(key) {
 // Searchable Combos & Language Selectors
 const foldText = (s) => String(s == null ? "" : s).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
   .replace(/ı/g, "i").replace(/ß/g, "ss").replace(/ø/g, "o").replace(/ł/g, "l").replace(/đ/g, "d").trim();
+function quietSearch(input, isOpen) {
+  input.inputMode = "none";
+  let was = false;
+  input.addEventListener("pointerdown", () => { was = isOpen(); });
+  input.addEventListener("pointerup", () => {
+    if (!was || input.inputMode !== "none") return;
+    input.inputMode = "text";
+    input.blur();
+    setTimeout(() => input.focus(), 0);
+  });
+}
 function makeCombo(box, opts) {
   const listId = box.id + "List";
   const input = h("input", { type: "text", id: box.id + "In", class: "cb-input", autocomplete: "off",
@@ -6026,6 +6091,7 @@ function makeCombo(box, opts) {
   function close() {
     list.hidden = true;
     input.setAttribute("aria-expanded", "false");
+    input.inputMode = "none";
     input.value = labelOf(value);
   }
   function pick(o) {
@@ -6033,7 +6099,8 @@ function makeCombo(box, opts) {
     close();
     if (opts && opts.onPick) opts.onPick(value);
   }
-  input.addEventListener("focus", () => input.select());
+  // Tapping only opens the list; the keyboard comes when the box is tapped again to search.
+  quietSearch(input, () => !list.hidden);
   input.addEventListener("click", () => { if (list.hidden) open(false); });
   input.addEventListener("input", () => open(true));
   input.addEventListener("blur", close);
@@ -7100,6 +7167,24 @@ $("btnChanAdd").addEventListener("click", () => {
 
 // Previews (Voice, Ambience, Reject)
 const pvSeq = new WeakMap();
+// The words under a player follow the player: playing, paused, finished.
+const pvMeta = new WeakMap();
+for (const id of ["pvVoiceAudio", "pvAmbAudio", "pvRejectAudio"]) {
+  const au = $(id);
+  const say = (key) => { const m = pvMeta.get(au); if (m && !au.hidden) { m.statusEl.className = "pv-status"; m.statusEl.textContent = t(key, { what: m.what }); } };
+  au.addEventListener("playing", () => say("pv_playing"));
+  au.addEventListener("pause", () => { if (!au.ended) say("pv_paused"); });
+  au.addEventListener("ended", () => say("pv_ended"));
+}
+// "Background only" has nothing to play while no background sound is chosen: it is off and says why.
+function ambPvSync() {
+  const off = ($("f-ambience_kind").value || "off") === "off";
+  const bed = $("btnPvBed");
+  if (!$("btnPvBoth").disabled) bed.disabled = off;
+  const st = $("pvAmbStatus");
+  if (off && !st.textContent) { st.className = "pv-status"; st.textContent = t("pv_bed_off"); }
+  else if (!off && st.textContent === t("pv_bed_off")) st.textContent = "";
+}
 // Nothing is made on its own: a preview that is not there yet shows a button
 // that makes it once with the owner's saved Gemini key (none saved: the button
 // cannot be pressed and says why).
@@ -7134,6 +7219,7 @@ async function playPreview(params, statusEl, audioEl, what, buttons) {
     audioEl.dataset.url = URL.createObjectURL(blob);
     audioEl.src = audioEl.dataset.url;
     audioEl.hidden = false;
+    pvMeta.set(audioEl, { statusEl, what });
     audioEl.play().catch(() => {});
     statusEl.textContent = t("pv_playing", { what });
   } catch (e) {
@@ -7145,6 +7231,7 @@ async function playPreview(params, statusEl, audioEl, what, buttons) {
     statusEl.textContent = t("pv_failed", { msg: e.message });
   } finally {
     if (pvSeq.get(audioEl) === seq) buttons.forEach((b) => { b.disabled = false; });
+    if (audioEl === $("pvAmbAudio")) ambPvSync();
     if (params.clip === "reject" && params.make) refreshRejectWords();
   }
 }
@@ -7550,6 +7637,11 @@ function syncDynamicSettingsUi() {
   $("sumOwn").hidden = $("f-summary_provider").value !== "custom";
   // How the caller hears back only matters when bookings are on.
   $("apptReplyBox").hidden = $("f-appointment_mode").value === "off";
+  ambPvSync();
+  // The longest chat only means something while "Keep them talking" is on.
+  const stallOn = !!document.querySelector('[data-k="persona_stall_spam"]').checked;
+  $("f-persona_stall_max_min").disabled = !stallOn;
+  $("f-persona_stall_max_min").closest(".field").style.opacity = stallOn ? "" : ".5";
   // Texting off: only the AI call-back is left, so the choice between text and call goes away.
   const apptSms = !!$("apptReplyBox").querySelector('[data-k="appointment_sms"]').checked;
   $("apptReplyField").hidden = !apptSms;
@@ -7580,7 +7672,9 @@ function renderSetMenuSummaries() {
   const act = wlAction();
   $("subImp").textContent = !importantAnyone() ? t("imp_all_ai") : t(act === "ring_phone" ? "m_wl_ring" : act === "forward_number" ? "m_wl_forward" : "m_wl_urgent");
 
-  $("subScam").textContent = S.persona_stall_spam ? t("sv_stall_on") : t("off");
+  // What really happens: checking every call and what follows it (keep talking, or hang up).
+  const stall = !!S.persona_stall_spam, review = !!S.scam_review_without_keywords;
+  $("subScam").textContent = t(stall ? (review ? "sv_spam_check_stall" : "sv_stall_on") : (review ? "sv_spam_check_hangup" : "sv_spam_hangup"));
 
   const lvl = Number(S.talk_style_level) || 3;
   $("subStyle").textContent = t("ts_" + lvl);
@@ -7670,6 +7764,7 @@ function relabelSettings() {
   renderRejectWords();
   syncDynamicSettingsUi();
   renderSetMenuSummaries();
+  renderSetup();
 }
 
 async function loadSettings() {
@@ -8591,16 +8686,88 @@ function exOpen(sel) {
   applyI18n(d);
   $("exLangSearch").value = "";
   $("exLangErr").hidden = true;
+  $("exLangSearch").inputMode = "none";
   d.showModal();
   if (exInfo) exRender();
   api("/extras").then((res) => { exInfo = res; exRender(); lpRender(); }).catch(() => {});
 }
 $("btnExManage").addEventListener("click", () => exOpen(null));
 $("exLangSearch").addEventListener("input", exRender);
+quietSearch($("exLangSearch"), () => true);
 $("exLangClose").addEventListener("click", () => $("exLangDlg").close());
 $("exLangDlg").addEventListener("close", lpRender);
 
-// ---------------------------------------------------------------- Timers & Android Predictive Back
+// ---------------------------------------------------------------- Predictive back
+// The app (Android 13+) hands the back gesture over: __bageoBack("start", 0, edge) says whether this
+// page has a screen to go back from (false: the system takes the gesture), "progress" follows the
+// finger (the screen shrinks to 0.9, leans toward the gesture side, rounds its corners, and the
+// screen below shows), "cancel" springs back, "commit" finishes the going back.
+// edge is where the gesture began: 0 left, 1 right (as the phone is held, so right to left pages
+// lean the other way with no extra work). With less motion only the screen fades.
+(function () {
+  "use strict";
+  let g = null;
+  function targets() {
+    if (document.querySelector("dialog[open]")) return null;
+    if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu") };
+    if (view === "calls" && detail.id) return { top: $("detailView"), under: $("callsHome") };
+    return null;
+  }
+  function restore() {
+    if (!g) return;
+    g.top.style.cssText = g.topCss;
+    g.under.style.cssText = g.underCss;
+    g.under.hidden = g.underHidden;
+    g = null;
+  }
+  const clamp = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+  function pose(p) {
+    const s = g.top.style;
+    if (g.calm) { s.opacity = String(1 - 0.5 * p); return; }
+    const k = 1 - 0.1 * p;
+    s.transform = "translateX(" + (g.dir * p * innerWidth * 0.05) + "px) scale(" + k + ")";
+    s.borderRadius = (28 * p) + "px";
+  }
+  window.__bageoBack = function (phase, progress, edge) {
+    if (phase === "start") {
+      if (g) restore();
+      const tg = targets();
+      if (!tg) return false;
+      g = { ...tg, topCss: tg.top.style.cssText, underCss: tg.under.style.cssText, underHidden: tg.under.hidden,
+        calm: lessMotion(), dir: edge === 1 ? -1 : edge === 0 ? 1 : (document.documentElement.dir === "rtl" ? -1 : 1) };
+      if (!g.calm) {
+        const bar = "calc(var(--top-h) + var(--inset-top))";
+        tg.under.hidden = false;
+        tg.under.style.cssText += ";position:fixed;inset-inline:0;top:" + bar + ";bottom:0;overflow:hidden;z-index:1;padding-inline:calc(var(--pad) + var(--inset-left)) calc(var(--pad) + var(--inset-right))";
+        tg.top.style.cssText += ";position:relative;z-index:2;min-height:calc(100dvh - " + bar + ");background:var(--bg);box-shadow:0 0 24px rgba(0,0,0,.2);will-change:transform;transform-origin:" + (g.dir > 0 ? "100%" : "0%") + " 50%";
+      }
+      return true;
+    }
+    if (!g) return false;
+    if (phase === "progress") { pose(clamp(progress)); return true; }
+    const cur = g;
+    cur.top.style.transition = cur.calm ? "opacity .2s linear" : "transform .22s var(--ease), opacity .22s var(--ease), border-radius .22s var(--ease)";
+    if (phase === "cancel") {
+      if (cur.calm) cur.top.style.opacity = "1"; else { cur.top.style.transform = ""; cur.top.style.borderRadius = ""; }
+      setTimeout(() => { if (g === cur) restore(); }, 240);
+      return true;
+    }
+    if (phase === "commit") {
+      if (cur.calm) cur.top.style.opacity = "0";
+      else { cur.top.style.transform = "translateX(" + (cur.dir * innerWidth * 0.3) + "px) scale(.9)"; cur.top.style.opacity = "0"; }
+      setTimeout(() => {
+        if (g !== cur) return;
+        restore();
+        skipNavAnim = true;
+        try { goBackOne(); } finally { skipNavAnim = false; }
+      }, cur.calm ? 200 : 220);
+      return true;
+    }
+    return false;
+  };
+})();
+
+// ---------------------------------------------------------------- Timers
 const visible = () => document.visibilityState === "visible";
 let ticks = 0;
 setInterval(() => {
@@ -9385,8 +9552,8 @@ window.__bageoHandleBack = function () {
         window.BageoLive.setNotifySetting(ev, field, String(value));
       } catch (_) {}
     }
-    flashSavedBadge();
     const dlgSaved = $("nsetDlgSaved");
+    if (!($("nsetDlg") && $("nsetDlg").open)) flashSavedBadge();
     if (dlgSaved && $("nsetDlg").open) {
       dlgSaved.textContent = t("m_autosaved");
       clearTimeout(dlgSavedTimer);
@@ -9652,9 +9819,72 @@ window.__bageoHandleBack = function () {
     outTimer = setTimeout(() => { if (!isText(document.activeElement)) root.classList.remove("kb-open"); }, 120);
   });
   const vv = window.visualViewport;
-  const again = () => { const el = document.activeElement; if (isText(el)) center(el); };
+  // The bottom bar steps aside only while the keyboard is really up: the visible height is much
+  // smaller than the largest height seen at this width, or the app says so (an input in focus is not enough).
+  let ime = null, base = 0, baseW = 0;
+  function measure() {
+    const hh = vv ? vv.height : innerHeight;
+    if (innerWidth !== baseW) { baseW = innerWidth; base = 0; }
+    base = Math.max(base, hh, innerHeight);
+    root.classList.toggle("kb-up", ime === null ? base - hh > 120 : ime);
+  }
+  window.__onBageoIme = (visible) => { ime = visible == null ? null : !!visible; measure(); };
+  const again = () => { measure(); const el = document.activeElement; if (isText(el)) center(el); };
   if (vv) vv.addEventListener("resize", again);
   window.addEventListener("resize", again);
+  measure();
+})();
+
+// ---------------------------------------------------------------- Sheets
+// Every bottom sheet closes by pulling it down: from its handle, or from anywhere on it while its
+// content is at the top. Far enough or quick enough closes it; otherwise it springs back. The page
+// behind does not scroll meanwhile.
+(function () {
+  "use strict";
+  let d = null, form = null, y0 = 0, x0 = 0, t0 = 0, dy = 0, handle = false, drag = false;
+  document.addEventListener("touchstart", (e) => {
+    d = null; drag = false;
+    if (e.touches.length !== 1) return;
+    const dlg = e.target.closest && e.target.closest("dialog[open]");
+    if (!dlg || e.target.closest("textarea,input[type=range],select,.cb,.nset-styles")) return;
+    d = dlg;
+    form = dlg.querySelector("form");
+    const tch = e.touches[0];
+    y0 = tch.clientY; x0 = tch.clientX; t0 = e.timeStamp; dy = 0;
+    handle = y0 - dlg.getBoundingClientRect().top < 48;
+  }, { passive: true });
+  document.addEventListener("touchmove", (e) => {
+    if (!d) return;
+    const tch = e.touches[0];
+    dy = tch.clientY - y0;
+    if (!drag) {
+      const dx = Math.abs(tch.clientX - x0);
+      if (dy > 10 && dy > dx * 1.2 && (handle || !form || form.scrollTop <= 0)) {
+        drag = true;
+        d.style.transition = "none";
+        if (form) form.style.overflow = "hidden";
+      } else return;
+    }
+    if (e.cancelable) e.preventDefault();
+    d.style.transform = "translateY(" + Math.max(0, dy) + "px)";
+  }, { passive: false });
+  function release(e) {
+    if (!d || !drag) { d = null; return; }
+    const dlg = d, f = form, dt = Math.max(1, e.timeStamp - t0), fast = dy / dt > 0.6;
+    d = null; drag = false;
+    const done = () => { dlg.style.transition = ""; dlg.style.transform = ""; if (f) f.style.overflow = ""; };
+    if (dy > 120 || fast) {
+      dlg.style.transition = "transform .18s var(--ease-out)";
+      dlg.style.transform = "translateY(100%)";
+      setTimeout(() => { try { dlg.close(); } catch (_) {} done(); }, lessMotion() ? 0 : 180);
+    } else {
+      dlg.style.transition = "transform .25s var(--ease)";
+      dlg.style.transform = "";
+      setTimeout(done, 260);
+    }
+  }
+  document.addEventListener("touchend", release, { passive: true });
+  document.addEventListener("touchcancel", release, { passive: true });
 })();
 
 // ---------------------------------------------------------------- Boot
