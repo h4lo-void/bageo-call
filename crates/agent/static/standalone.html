@@ -8728,6 +8728,11 @@ $("exLangDlg").addEventListener("close", lpRender);
     s.transform = "translateX(" + (g.dir * p * innerWidth * 0.05) + "px) scale(" + k + ")";
     s.borderRadius = (28 * p) + "px";
   }
+  // Native asks before each back gesture: false only on the calls home with nothing open, so
+  // Android can show its own back-to-home preview there.
+  window.__bageoCanBack = function () {
+    return !!document.querySelector("dialog[open]") || !(view === "calls" && !detail.id);
+  };
   window.__bageoBack = function (phase, progress, edge) {
     if (phase === "start") {
       if (g) restore();
