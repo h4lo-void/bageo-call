@@ -563,6 +563,9 @@ class OwnerCallActivity : Activity() {
                 subtitleText.text = ""
             }
         }
+        if (currentMode != MODE_IN_CALL) inCallDtmfGrid.visibility = View.GONE
+        // Landscape with large text: the avatar goes, so the name and the buttons keep the room.
+        if (isLandscape() && resources.configuration.fontScale > 1.15f) avatarWrap.visibility = View.GONE
         updateLiveState()
     }
 
