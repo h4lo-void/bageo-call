@@ -4956,3 +4956,93 @@ async fn replay_owner_note_while_the_caller_talks_waits_for_the_answer() {
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }
+
+/// The AI's turn ends on a goodbye whose words come in only after its end
+/// (the transcript trails the audio), with the caller long quiet: the note
+/// does not go in between — the caller has heard the goodbye, and the AI does
+/// not speak again. English, Japanese, Spanish, Arabic.
+#[tokio::test]
+async fn replay_owner_note_is_not_said_after_a_goodbye_whose_words_come_late() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let cases = [
+        ("Okay, bye.", "I'll be back at 8 pm"),
+        ("はい、それでは失礼いたします。", "今夜8時に戻ります"),
+        ("Vale, adiós.", "Vuelvo a casa a las ocho"),
+        ("حسناً، مع السلامة.", "سأعود إلى البيت الساعة الثامنة"),
+    ];
+    for (n, (bye, note)) in cases.iter().enumerate() {
+        assert!(looks_like_persona_closing(bye), "a goodbye: {bye}");
+        reset_refused_flags();
+        let (go, wait) = tokio::sync::oneshot::channel();
+        let mut s = opened();
+        s.extend([
+            Step::Await("realtimeInput.activityEnd", 1),
+            Step::Send(in_text("I wanted to ask about your opening hours.")),
+            Step::Send(model_audio(400)),
+            Step::AwaitSignal(wait),
+            Step::Send(model_audio(400)),
+            Step::Send(turn_complete()),
+            Step::Pause(300),
+            Step::Send(out_text(bye)),
+        ]);
+        let fake = Fake::start(vec![s]).await;
+        let (call, opening) = call_with_caller_turn(&fake).await;
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > opening).await, "the AI is talking");
+        owner_types(&format!("g{n}"), note);
+        // The caller is quiet by the time the AI's turn ends.
+        tokio::time::sleep(crate::owner_note::CALLER_QUIET + Duration::from_millis(300)).await;
+        let _ = go.send(());
+        assert!(wait_until(|| fake.sent() >= 8).await, "the goodbye's words came in");
+        tokio::time::sleep(LATE_TRANSCRIPT_TAIL + Duration::from_millis(500)).await;
+        let turns = note_turns(&fake, note);
+        let passed = owner_notes_passed_on();
+        let (r, force) = call.hang_up().await;
+        report("owner_note_late_goodbye", &fake, &r, force);
+        assert!(turns.is_empty(), "{bye}: not said after the goodbye the caller heard: {turns:?}");
+        assert!(passed.is_empty(), "{bye}: {passed:?}");
+        assert_eq!(r.unwrap(), SessionEndReason::Goodbye, "{bye}: the late goodbye closes the call");
+        assert!(force);
+    }
+}
+
+/// A call-back takes the owner's note once the callee has picked up: typed
+/// while it rings, it goes after the AI has given its answer and the callee
+/// is quiet, and the reply it asks for is heard (it needs no words of the
+/// callee first). Japanese.
+#[tokio::test]
+async fn replay_owner_note_on_a_call_back_goes_once_the_callee_picked_up() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let note = "今夜8時に戻ります";
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(300)),
+        Step::Send(out_text("Thursday at three works.")),
+        Step::Send(turn_complete()),
+        Step::Await("clientContent", 2),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+    ]])
+    .await;
+    let call = Call::start(Opts { persona: true, callback: true, ..Opts::default() });
+    assert!(wait_until(|| call.setup_ready.load(Ordering::Relaxed)).await, "setup");
+    owner_types("cb1", note);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let ringing = note_turns(&fake, note);
+    call.say(caller_turn(400));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "the answer plays after pickup");
+    let after_answer = call.downlink.load(Ordering::Relaxed);
+    let said = wait_until(|| !note_turns(&fake, note).is_empty()).await;
+    let heard = said && wait_until(|| call.downlink.load(Ordering::Relaxed) > after_answer).await;
+    let (r, force) = call.hang_up().await;
+    report("owner_note_call_back", &fake, &r, force);
+    assert!(ringing.is_empty(), "not while it rings: {ringing:?}");
+    assert!(said, "once the callee picked up, not held for the whole call");
+    let turns = note_turns(&fake, note);
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_eq!(turns[0]["clientContent"]["turnComplete"], true, "{}", turns[0]);
+    assert_eq!(owner_notes_passed_on(), ["cb1"]);
+    assert!(heard, "the reply it asks for is on the line, not held for the callee's words");
+}
