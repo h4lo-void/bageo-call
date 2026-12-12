@@ -5,9 +5,10 @@
 //! [`crate::live_feed`]): the turn the Live model gets for it, and when a
 //! call that came in may take one.
 //!
-//! The note goes in the first pause: the AI's turn is over (its last words may
-//! still be playing, so it carries straight on), the caller is quiet and
-//! nothing else is owed. It asks the model to speak now, in the call's
+//! The note goes in the first pause: the AI's turn is over and has played out,
+//! its late words are in (the transcript trails the audio: a goodbye that comes
+//! in then closes the call, and nothing is said after it), the caller is quiet
+//! and nothing else is owed. It asks the model to speak now, in the call's
 //! language and its own words, so the caller hears it without having to ask
 //! again. A note sent as context only (no reply asked for) sat unsaid until
 //! the caller spoke twice more.
@@ -57,6 +58,10 @@ pub struct Pause {
     /// The AI's turn is not over: it is still coming, or its end
     /// (`turnComplete`) has not come yet. A turn asked for then cuts it off.
     pub ai_turn_open: bool,
+    /// The AI's turn has just ended: its words still play, or their late
+    /// transcript may still come in. A goodbye there ("Okay, bye.") would
+    /// have the AI speak again after the caller heard it.
+    pub ai_turn_settling: bool,
     /// The caller is talking, or was a moment ago ([`CALLER_QUIET`]).
     pub caller_talking: bool,
     /// The caller has not said a word yet: the AI has only picked up.
@@ -67,7 +72,9 @@ pub struct Pause {
     pub ivr: bool,
     /// The line is someone else's for now: the caller asked to hold, the
     /// carrier's recording plays, an urgent call keeps the AI quiet, a
-    /// call-back waits for its callee, a stalling hold-on is due.
+    /// call-back waits for its callee (or holds a reply until they speak), a
+    /// stalling hold-on is due. A call-back the callee picked up takes notes
+    /// like any call.
     pub held: bool,
 }
 
@@ -78,6 +85,7 @@ pub fn may_send(p: Pause) -> bool {
         && !p.tool_pending
         && !p.model_turn_pending
         && !p.ai_turn_open
+        && !p.ai_turn_settling
         && !p.caller_talking
         && !p.before_caller
         && !p.goodbye_pending

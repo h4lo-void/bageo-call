@@ -30,6 +30,7 @@ fn a_note_goes_in_the_first_pause() {
     assert!(!may_send(Pause { caller_talking: true, ..pause() }), "the caller is talking");
     assert!(!may_send(Pause { model_turn_pending: true, ..pause() }), "the caller just finished: the model answers");
     assert!(!may_send(Pause { ai_turn_open: true, ..pause() }), "the AI's turn is not over: a turn asked for would cut it off");
+    assert!(!may_send(Pause { ai_turn_settling: true, ..pause() }), "its words still play or come in: a goodbye may be in them");
     assert!(!may_send(Pause { before_caller: true, ..pause() }), "the AI only picked up: the caller speaks first");
     assert!(!may_send(Pause { tool_pending: true, ..pause() }));
     assert!(!may_send(Pause { goodbye_pending: true, ..pause() }));
@@ -50,6 +51,17 @@ fn the_caller_a_moment_ago_still_counts_as_talking() {
     assert!(!caller_talking(false, Some(CALLER_QUIET)));
     assert!(!caller_talking(false, Some(Duration::from_secs(5))));
     assert!(!caller_talking(false, None), "not heard at all yet");
+}
+
+/// A call-back the callee picked up: the reply a note asks for plays without
+/// the callee speaking first, that one only; the next waits for them again.
+#[test]
+fn a_call_back_plays_the_reply_a_note_asks_for() {
+    let mut f = super::CallbackFloor { picked: true, replies: 1, ..Default::default() };
+    f.owner_turn();
+    assert!(f.model_audio(), "the note's reply is on the line");
+    f.turn_over(tokio::time::Instant::now());
+    assert!(!f.model_audio(), "a reply to nobody is held again");
 }
 
 fn open(hub: &Hub, t0: Instant) -> String {

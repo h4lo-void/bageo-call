@@ -1215,6 +1215,8 @@ struct CallbackFloor {
     held: Option<Option<tokio::time::Instant>>,
     /// Replies that reached the line (the first one is the answer).
     replies: u32,
+    /// The owner's note asked for the next reply ([`Self::owner_turn`]).
+    asked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1266,11 +1268,18 @@ impl CallbackFloor {
     }
 
     fn may_reply(&self) -> bool {
-        self.picked && self.replies < CALLBACK_REPLIES_MAX && self.callee.spoke()
+        self.picked && (self.asked || (self.replies < CALLBACK_REPLIES_MAX && self.callee.spoke()))
+    }
+
+    /// The owner's note was sent: the reply it asks for goes on the line
+    /// without the callee speaking first (it answers no line noise).
+    fn owner_turn(&mut self) {
+        self.asked = true;
     }
 
     fn start_reply(&mut self) {
         self.on_line = true;
+        self.asked = false;
         self.replies += 1;
         self.callee = CalleeHeard::default();
     }
@@ -8086,23 +8095,28 @@ pub async fn run_session(
                 .await;
         }
         // What the owner told the AI from the phone (live_feed): in the first
-        // pause, a turn the AI speaks now — right after its own turn (its last
-        // words may still be playing), or on a quiet line — never over the
-        // caller nor before the answer they are owed. One at a time, in order;
-        // an errand passes them on as they come (owner_wake).
+        // pause, a turn the AI speaks now — once its own turn has played out
+        // and its late words are in (a goodbye in them closes the call), or on
+        // a quiet line — never over the caller nor before the answer they are
+        // owed. One at a time, in order; an errand passes them on as they come
+        // (owner_wake).
         let owner_pause = crate::owner_note::Pause {
             persona,
             errand: errand.is_some(),
             tool_pending: !tool_open.is_empty() || errand_asking,
             model_turn_pending,
             ai_turn_open: model_generating || ai_turn_open,
+            ai_turn_settling: last_turn_complete_at.is_some_and(|t| t.elapsed() < LATE_TRANSCRIPT_TAIL)
+                || play_head.ai_audible(Duration::ZERO),
             caller_talking: crate::owner_note::caller_talking(activity_open, last_caller_voice_at.map(|t| t.elapsed())),
-            before_caller: !caller_had_voice || first_downlink_at.is_none(),
+            // A call-back is picked up by the callee's voice (CallbackFloor),
+            // which does not count as the caller's.
+            before_caller: !(caller_had_voice || (callback && !callback_waiting)) || first_downlink_at.is_none(),
             goodbye_pending: goodbye_pending || wrap_up_sent || end_call_pending.is_some(),
             ivr: ivr_since.is_some(),
             held: caller_hold
-                || cb_once
                 || callback_waiting
+                || (cb_once && cb_floor.held.is_some())
                 || carrier_prompt_until.is_some()
                 || stall_keep_due.is_some()
                 || urgent_ctl.as_ref().is_some_and(|c| c.ai_quiet()),
@@ -8124,6 +8138,9 @@ pub async fn run_session(
                     Ok(()) => {
                         owner_note_retry_at = None;
                         model_turn_pending = true;
+                        if cb_once {
+                            cb_floor.owner_turn();
+                        }
                         reply_clock.disarm();
                         // Asked for: the turn it brings is no repeat.
                         repeat_guard.clear();
