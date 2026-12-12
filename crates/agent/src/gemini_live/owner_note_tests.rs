@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! "Tell the AI" on a call that came in: a note goes only in the pause after
-//! the AI's turn (never over the caller, never while the model answers), one
-//! at a time, in order; and what the Live model gets for it.
+//! "Tell the AI" on a call that came in: a note goes in the first pause —
+//! right after the AI's turn or on a quiet line, never over the caller, never
+//! into the AI's turn nor before the answer the caller is owed — one at a
+//! time, in order; and what the Live model gets for it: a turn it speaks now.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::live_feed::Hub;
-use crate::owner_note::{client_content, may_send, Pause};
+use crate::owner_note::{caller_talking, client_content, may_send, Pause, CALLER_QUIET};
 
 const PHONE: &str = "pixel-owner-note";
 
@@ -19,19 +20,36 @@ fn pause() -> Pause {
     Pause { persona: true, ..Pause::default() }
 }
 
-/// The pause after the AI's turn is the only moment: not while the caller
-/// talks, nor once the caller finished and the model works on its reply,
-/// nor with a function call owed, a goodbye under way or a voice menu.
+/// The first pause is the moment: not while the caller talks, nor once the
+/// caller finished and the model works on its reply, nor into the AI's own
+/// turn, nor before the caller has said a word; not with a function call
+/// owed, a goodbye under way, a voice menu or someone else holding the line.
 #[test]
-fn a_note_goes_only_in_the_pause_after_the_ais_turn() {
+fn a_note_goes_in_the_first_pause() {
     assert!(may_send(pause()));
     assert!(!may_send(Pause { caller_talking: true, ..pause() }), "the caller is talking");
     assert!(!may_send(Pause { model_turn_pending: true, ..pause() }), "the caller just finished: the model answers");
+    assert!(!may_send(Pause { ai_turn_open: true, ..pause() }), "the AI's turn is not over: a turn asked for would cut it off");
+    assert!(!may_send(Pause { before_caller: true, ..pause() }), "the AI only picked up: the caller speaks first");
     assert!(!may_send(Pause { tool_pending: true, ..pause() }));
     assert!(!may_send(Pause { goodbye_pending: true, ..pause() }));
     assert!(!may_send(Pause { ivr: true, ..pause() }));
+    assert!(!may_send(Pause { held: true, ..pause() }), "the caller asked to hold, the carrier's recording…");
     assert!(!may_send(Pause { errand: true, ..pause() }), "an errand passes notes on its own way");
     assert!(!may_send(Pause { persona: false, ..pause() }));
+}
+
+/// A breath between the caller's sentences is no pause: their voice a moment
+/// ago still counts as talking.
+#[test]
+fn the_caller_a_moment_ago_still_counts_as_talking() {
+    assert!(caller_talking(true, None));
+    assert!(caller_talking(true, Some(Duration::from_secs(30))));
+    assert!(caller_talking(false, Some(Duration::from_millis(300))));
+    assert!(caller_talking(false, Some(CALLER_QUIET - Duration::from_millis(1))));
+    assert!(!caller_talking(false, Some(CALLER_QUIET)));
+    assert!(!caller_talking(false, Some(Duration::from_secs(5))));
+    assert!(!caller_talking(false, None), "not heard at all yet");
 }
 
 fn open(hub: &Hub, t0: Instant) -> String {
@@ -48,8 +66,9 @@ fn note(call: &str, nid: &str, text: &str) -> Value {
     json!({"type": "owner_note", "v": 1, "call": call, "nid": nid, "text": text, "at": 1735000012000u64})
 }
 
-/// What on_turn_complete does at the end of each AI turn, on a pretend call:
-/// the caller's state at that moment decides, one note per pause.
+/// What the session's loop does at each pause, on a pretend call: the
+/// caller's state at that moment decides, one note per pause (the note asks
+/// for a turn, so the next waits for its end); each passed on shows as sent.
 #[test]
 fn notes_wait_for_pauses_and_go_one_a_pause_in_order() {
     let hub = Hub::new();
@@ -84,6 +103,17 @@ fn notes_wait_for_pauses_and_go_one_a_pause_in_order() {
     }
     assert_eq!(passed, ["我今天在家", "今日は夜8時まで家にいません", "I'll be back at 8 pm"], "in order, none replaced");
     assert_eq!(hub.next_note(PHONE, t0 + Duration::from_secs(60)), None);
+    let mut sent = Vec::new();
+    for s in 0..10 {
+        let (out, _) = hub.poll(t0 + Duration::from_secs(61 + s));
+        sent.extend(
+            out.iter()
+                .map(|(_, e)| e)
+                .filter(|e| e["t"] == "owner_note_ack" && e["status"] == "sent")
+                .map(|e| e["nid"].as_str().unwrap_or("").to_string()),
+        );
+    }
+    assert_eq!(sent, ["n0", "n1", "n2"], "the phone shows each passed on, not waiting");
 }
 
 /// Stalling a scam caller does not hold the owner's words back (the owner's
