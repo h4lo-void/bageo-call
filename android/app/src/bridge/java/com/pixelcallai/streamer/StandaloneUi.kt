@@ -27,5 +27,6 @@ class StandaloneUi(private val activity: Activity) {
 
     companion object {
         const val ENABLED = false
+        fun wrapContext(base: android.content.Context): android.content.Context = base
     }
 }

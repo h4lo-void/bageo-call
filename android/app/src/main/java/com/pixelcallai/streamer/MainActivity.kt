@@ -9,6 +9,7 @@ import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.NotificationManager
 import android.app.role.RoleManager
+import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -294,6 +295,10 @@ class MainActivity : Activity() {
             return
         }
         handleLaunchIntent(intent)
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(StandaloneUi.wrapContext(newBase))
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

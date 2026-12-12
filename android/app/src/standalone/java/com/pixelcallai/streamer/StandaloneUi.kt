@@ -139,6 +139,14 @@ class StandaloneUi(private val activity: Activity) {
         }
     }
 
+    private val backPollRunnable = object : Runnable {
+        override fun run() {
+            if (activity.isDestroyed) return
+            refreshBackCapability()
+            handler.postDelayed(this, 400L)
+        }
+    }
+
     private val runtimePermissions: List<String> by lazy {
         val items = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
@@ -214,6 +222,7 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     fun onStop() {
+        syncLook()
         finishAppIconSwitch()
         LocalAudioGuard(activity).setConsolePreviewAllowed(false)
         CallAudioService.onConsoleHidden(activity)
@@ -240,6 +249,8 @@ class StandaloneUi(private val activity: Activity) {
         }
         handler.removeCallbacks(pollRunnable)
         handler.post(pollRunnable)
+        handler.removeCallbacks(backPollRunnable)
+        handler.post(backPollRunnable)
         // Back in the app (say, from downloading a translation language): the page
         // does not get a visibility change from the WebView, so tell it.
         if (::webView.isInitialized) webView.evaluateJavascript("if(window.__bageoResumed)window.__bageoResumed();", null)
@@ -249,6 +260,7 @@ class StandaloneUi(private val activity: Activity) {
         PhoneModeManager.removeListener(modeListener)
         PhoneModeManager.removeResultListener(resultListener)
         handler.removeCallbacks(pollRunnable)
+        handler.removeCallbacks(backPollRunnable)
     }
 
     fun onDestroy() {
@@ -256,6 +268,7 @@ class StandaloneUi(private val activity: Activity) {
         liveBridge?.detach()
         liveBridge = null
         handler.removeCallbacks(pollRunnable)
+        handler.removeCallbacks(backPollRunnable)
         httpExecutor.shutdown()
         fileUploadCallback?.onReceiveValue(null)
         fileUploadCallback = null
@@ -264,7 +277,84 @@ class StandaloneUi(private val activity: Activity) {
         }
     }
 
+    /** Android 14+: the back gesture is forwarded to the page as it moves (see [PageBackCallback]). */
+    private var backRegistered = false
+    private var backInProgress = false
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private inner class PageBackCallback : android.window.OnBackAnimationCallback {
+        private fun edgeName(e: android.window.BackEvent) =
+            if (e.swipeEdge == android.window.BackEvent.EDGE_RIGHT) "right" else "left"
+
+        private fun send(phase: String, progress: Float, edge: String) {
+            if (!consoleLoaded || !::webView.isInitialized) return
+            webView.evaluateJavascript(
+                "(function(){try{if(window.__bageoBack)window.__bageoBack('$phase',$progress,'$edge');}catch(e){}})()",
+                null,
+            )
+        }
+
+        private var edge = "left"
+
+        override fun onBackStarted(backEvent: android.window.BackEvent) {
+            backInProgress = true
+            edge = edgeName(backEvent)
+            send("start", backEvent.progress, edge)
+        }
+
+        override fun onBackProgressed(backEvent: android.window.BackEvent) {
+            edge = edgeName(backEvent)
+            send("progress", backEvent.progress, edge)
+        }
+
+        override fun onBackCancelled() {
+            backInProgress = false
+            send("cancel", 0f, edge)
+        }
+
+        override fun onBackInvoked() {
+            backInProgress = false
+            send("commit", 1f, edge)
+            if (!handleBack()) activity.finish()
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun setPageBackRegistered(on: Boolean) {
+        val cb = backCallback as? PageBackCallback ?: return
+        if (on == backRegistered) return
+        try {
+            if (on) {
+                activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+            } else {
+                activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+            }
+            backRegistered = on
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * The page may define window.__bageoCanBack(): true while it has a screen to go back to. With
+     * nothing to go back to the callback is taken off, so the system shows its own back-to-home
+     * animation; a page without that function keeps the callback on (back is always the page's).
+     */
+    private fun refreshBackCapability() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        if (!::webView.isInitialized || !consoleLoaded || backInProgress) return
+        webView.evaluateJavascript(
+            "(function(){try{return window.__bageoCanBack?(window.__bageoCanBack()?1:0):-1}catch(e){return -1}})()",
+        ) { raw ->
+            if (!backInProgress && !activity.isDestroyed) setPageBackRegistered(raw?.trim() != "0")
+        }
+    }
+
     private fun registerBackNavigation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            backCallback = PageBackCallback()
+            setPageBackRegistered(true)
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val cb = OnBackInvokedCallback {
                 if (!handleBack()) {
@@ -280,6 +370,11 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     private fun unregisterBackNavigation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            setPageBackRegistered(false)
+            backCallback = null
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             (backCallback as? OnBackInvokedCallback)?.let {
                 try {
@@ -449,6 +544,7 @@ class StandaloneUi(private val activity: Activity) {
                     hideSplash()
                     pushNativeState()
                     injectInsets()
+                    syncLook()
                 }
             }
 
@@ -1062,6 +1158,7 @@ class StandaloneUi(private val activity: Activity) {
                 val dark = theme == "dark"
                 applySystemBarTheme(dark)
                 if (::webView.isInitialized) webView.setBackgroundColor(pageColor(dark))
+                syncLook()
             }
         }
 
@@ -1824,6 +1921,26 @@ class StandaloneUi(private val activity: Activity) {
      * answers env(safe-area-inset-*) with the display cutout only, so the page prefers these.
      * Sent on every insets change and again once the page has loaded.
      */
+    /**
+     * Copies the page's theme choice (pca.theme_mode) and language (pca.lang, else the language
+     * the server chose) into [Prefs], so the call screens and the next start's splash screen
+     * look like the app. The page is the owner of both; this only reads them.
+     */
+    private fun syncLook() {
+        if (!::webView.isInitialized) return
+        val js = "(function(){try{return (localStorage.getItem('pca.theme_mode')||'auto')+'|'+" +
+            "(localStorage.getItem('pca.lang')||localStorage.getItem('pca.srvlang')||'')}catch(e){return ''}})()"
+        webView.evaluateJavascript(js) { raw ->
+            val s = raw?.trim('"').orEmpty()
+            if (!s.contains('|')) return@evaluateJavascript
+            val mode = s.substringBefore('|')
+            val lang = s.substringAfter('|')
+            Prefs.setAppThemeMode(activity, mode)
+            Prefs.setAppLanguage(activity, lang)
+            AppLook.applySplashTheme(activity)
+        }
+    }
+
     private fun injectInsets() {
         val bars = lastBars ?: return
         if (!::webView.isInitialized) return
@@ -1863,6 +1980,9 @@ class StandaloneUi(private val activity: Activity) {
 
     companion object {
         const val ENABLED = true
+
+        /** The app's language and theme on a screen's base context (see [AppLook]). */
+        fun wrapContext(base: Context): Context = AppLook.wrap(base)
         private const val TAG = "StandaloneUi"
 
         /**

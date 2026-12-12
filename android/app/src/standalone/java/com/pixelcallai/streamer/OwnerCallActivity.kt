@@ -4,6 +4,7 @@
 package com.pixelcallai.streamer
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -91,6 +92,10 @@ class OwnerCallActivity : Activity() {
             updateLiveState()
             handler.postDelayed(this, 500L)
         }
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLook.wrap(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
