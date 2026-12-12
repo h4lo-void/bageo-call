@@ -25,3 +25,21 @@
 {"type":"live_event","v":1,"call":"lc_1735000000500","seq":4,"t":"end","record_id":"rec_demo_th","reason":"caller_hangup","duration_ms":7000}
 {"type":"live_event","v":1,"call":"lc_1735000000600","seq":1,"t":"ring","caller":{"number":"+1-555-0199","name":"","region":"us","kind":"unknown"},"last":null,"ai_after_ms":6000,"lang":"en","dir":"ltr","ui":{"btn_reject":"Decline","btn_ai":"Let AI answer","btn_me":"I'll answer"}}
 {"type":"live_event","v":1,"call":"lc_1735000000600","seq":2,"t":"ring_cancel","reason":"caller_hangup"}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":1,"t":"ring","caller":{"number":"0912345678","name":"","region":"tw","kind":"mobile"},"last":null,"ai_after_ms":3000,"lang":"zh-TW","dir":"ltr","ui":{"btn_reject":"拒接","btn_ai":"給 AI 接","btn_me":"我接","ring_unknown":"未知號碼","kind_mobile":"手機","last_none":"以前沒有通話紀錄","locked_hint":"解鎖後可看通話內容"}}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":2,"t":"ring_update","last":{"at":"2026-12-11T09:30:00+08:00","text":"對方：物流 事情：包裹改到明天送","flag":"normal"}}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":3,"t":"open","record_id":"rec_demo_7","started_at":"2026-12-12T14:00:03+08:00","mode":"incoming","caller":{"number":"0912345678","name":"","region":"tw","kind":"mobile"},"lang":"zh-TW","dir":"ltr","ui":{"who_caller":"對方","who_ai":"AI","who_owner_note":"你告訴 AI","who_carrier":"電信語音","btn_hangup":"掛斷","btn_send":"送出"}}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":4,"t":"line","id":"l1","who":"carrier","text":"您撥的是國際電話，請小心詐騙","final":true}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":5,"t":"line","id":"l2","who":"caller","text":"喂，你好","final":false}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":6,"t":"speak","who":"ai","on":true}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":7,"t":"speak","who":"ai","on":false}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":8,"t":"line","id":"n1","who":"owner","text":"我今天晚上 8 點才到家","final":true,"nid":"a1b2c3d4"}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":9,"t":"owner_note_ack","nid":"a1b2c3d4","status":"queued","why":null}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":10,"t":"owner_note_ack","nid":"a1b2c3d4","status":"sent","why":null}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":11,"t":"verdict","kind":"scam","scenario":"","typology":"","confidence":"medium","urgent":false,"released":false,"headline":"疑似詐騙","advice":"先留意一下"}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":12,"t":"verdict","kind":"scenario","scenario":"delivery","typology":"","confidence":"high","urgent":false,"released":true,"headline":"看起來是送貨通知","advice":"不用急著接"}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":13,"t":"snapshot","open":{"record_id":"rec_demo_7","started_at":"2026-12-12T14:00:03+08:00","mode":"incoming","caller":{"number":"0912345678","name":"","region":"tw","kind":"mobile"},"lang":"zh-TW","dir":"ltr","ui":{"who_caller":"對方","who_ai":"AI","who_owner_note":"你告訴 AI"}},"lines":[{"id":"l2","who":"caller","text":"喂，你好","final":true},{"id":"n1","who":"owner","text":"我今天晚上 8 點才到家","final":true,"nid":"a1b2c3d4"}],"verdict":{"kind":"scenario","scenario":"delivery","typology":"","confidence":"high","urgent":false,"released":true,"headline":"看起來是送貨通知","advice":"不用急著接"},"speaking":false}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":14,"t":"state","state":"owner_took_over"}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":15,"t":"owner_note_ack","nid":"e5f6a7b8","status":"dropped","why":"not_live"}
+{"type":"live_event","v":1,"call":"lc_1735000000700","seq":16,"t":"end","record_id":"rec_demo_7","reason":"owner_takeover","duration_ms":52000}
+{"type":"live_event","v":1,"call":"lc_1735000000800","seq":1,"t":"ring","caller":{"number":"","name":"","region":"","kind":"hidden"},"last":null,"ai_after_ms":3000,"lang":"de","dir":"ltr","ui":{"btn_reject":"Ablehnen","btn_ai":"KI annehmen lassen","btn_me":"Selbst annehmen"}}
+{"type":"live_event","v":1,"call":"lc_1735000000800","seq":2,"t":"ring_cancel","reason":"rejected"}

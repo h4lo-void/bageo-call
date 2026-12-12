@@ -442,6 +442,44 @@ pub fn normalize(caller_id: &str, region: Option<&str>) -> Option<CallerNumber> 
     })
 }
 
+/// What kind of line a caller's number is, for the call screens: `mobile`,
+/// `toll_free`, `premium`, `hidden` or `unknown`, read with the rules this
+/// program already has (the mobile prefixes of the countries whose mobiles
+/// can be told apart, and the +1 toll-free and premium codes). Nothing is
+/// looked up anywhere: a number those rules do not place is `unknown`.
+pub fn number_kind(number: &str, region: Option<&str>) -> &'static str {
+    use crate::core_pack::words::appointments::{MOBILE_NUMBERS, NANP_NO_TEXT};
+    if crate::is_unknown_or_hidden_caller(number) {
+        return "hidden";
+    }
+    let Some(n) = normalize(number, region) else {
+        return "unknown";
+    };
+    let Some(code) = calling_code(n.country) else {
+        return "unknown";
+    };
+    let Some(national) = n.e164.strip_prefix('+').and_then(|d| d.strip_prefix(code)) else {
+        return "unknown";
+    };
+    // `+886 0912…`: the trunk 0 written after the country code (Italy keeps its 0).
+    let national = if code == "39" { national } else { national.trim_start_matches('0') };
+    if code == "1" {
+        return match national.get(..3) {
+            Some("900") if national.len() == 10 => "premium",
+            Some(area) if national.len() == 10 && NANP_NO_TEXT.contains(&area) => "toll_free",
+            _ => "unknown",
+        };
+    }
+    match MOBILE_NUMBERS.iter().find(|(c, ..)| *c == n.country) {
+        Some((_, prefixes, min, max))
+            if (*min..=*max).contains(&national.len()) && prefixes.iter().any(|p| national.starts_with(p)) =>
+        {
+            "mobile"
+        }
+        _ => "unknown",
+    }
+}
+
 /// Phone (canonical serial) → the SIM country it reported last.
 fn last_sims() -> &'static Mutex<BTreeMap<String, String>> {
     static M: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
@@ -745,6 +783,32 @@ mod tests {
             let got = normalize(raw, region);
             let want = want.map(|(e, c)| CallerNumber { e164: e.to_string(), country: c });
             assert_eq!(got, want, "raw={raw:?} region={region:?}");
+        }
+    }
+
+    /// Mobiles where the rules tell them apart, +1 toll-free and premium
+    /// codes, hidden numbers; anything else is not guessed.
+    #[test]
+    fn number_kind_uses_only_the_rules_it_has() {
+        let cases: &[(&str, Option<&str>, &str)] = &[
+            ("0912345678", Some("tw"), "mobile"),
+            ("+886 912 345 678", None, "mobile"),
+            ("+886 0912 345 678", None, "mobile"),
+            ("0223456789", Some("tw"), "unknown"),
+            ("09012345678", Some("jp"), "mobile"),
+            ("0312345678", Some("jp"), "unknown"),
+            ("+82 10 1234 5678", None, "mobile"),
+            ("+1 800 555 0100", None, "toll_free"),
+            ("(888) 555-0100", Some("us"), "toll_free"),
+            ("+1 900 555 0100", None, "premium"),
+            ("+1 555 0100", None, "unknown"),
+            ("+1 202 555 0143", None, "unknown"),
+            ("", Some("tw"), "hidden"),
+            ("anonymous", None, "hidden"),
+            ("Private", Some("us"), "hidden"),
+        ];
+        for &(number, region, want) in cases {
+            assert_eq!(number_kind(number, region), want, "{number:?} {region:?}");
         }
     }
 }

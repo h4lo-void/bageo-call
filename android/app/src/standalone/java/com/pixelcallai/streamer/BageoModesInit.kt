@@ -8,15 +8,22 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
 import android.util.Log
+import com.pixelcallai.streamer.live.FloatSurface
 
 /**
- * Runs once when the app's process starts (it serves no data): makes Bageo's own mode
- * once Bageo has Do Not Disturb access, and keeps it in step with every mode switch
- * ([DedicatedDndManager.onModeApplied]). Standalone only.
+ * Runs once when the app's process starts (it serves no data): starts the floating call
+ * window ([FloatSurface.install]), makes Bageo's own mode once Bageo has Do Not Disturb
+ * access, and keeps it in step with every mode switch ([DedicatedDndManager.onModeApplied]).
+ * Standalone only.
  */
 class BageoModesInit : ContentProvider() {
     override fun onCreate(): Boolean {
         val ctx = context?.applicationContext ?: return true
+        try {
+            FloatSurface.install(ctx)
+        } catch (t: Throwable) {
+            Log.w("BageoModesInit", "floating call window set-up failed: ${t.javaClass.simpleName}")
+        }
         PhoneModeManager.addListener { mode -> DedicatedDndManager.onModeApplied(ctx, mode) }
         Thread({
             try {

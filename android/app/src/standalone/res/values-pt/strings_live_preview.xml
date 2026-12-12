@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="lp_who_caller">Chamador</string>
+    <string name="lp_who_ai">IA</string>
+    <string name="lp_who_owner_note">Você disse à IA</string>
+    <string name="lp_who_carrier">Mensagem da operadora</string>
+    <string name="lp_btn_reject">Recusar</string>
+    <string name="lp_btn_ai">Deixar a IA atender</string>
+    <string name="lp_btn_me">Atender</string>
+    <string name="lp_btn_hangup">Desligar</string>
+    <string name="lp_btn_minimize">Minimizar</string>
+    <string name="lp_btn_take_over">Assumir</string>
+    <string name="lp_btn_view">Ver chamada</string>
+    <string name="lp_btn_send">Enviar</string>
+    <string name="lp_btn_tell_ai">Avisar a IA</string>
+    <string name="lp_translate">Traduzir</string>
+    <string name="lp_note_hint">Conte à IA o que está acontecendo, ex.: hoje estou em casa</string>
+    <string name="lp_note_hint_reply">O que a IA precisa saber?</string>
+    <string name="lp_ring_unknown">Número desconhecido</string>
+    <string name="lp_kind_mobile">Celular</string>
+    <string name="lp_kind_landline">Fixo</string>
+    <string name="lp_kind_toll_free">Número gratuito</string>
+    <string name="lp_kind_premium">Tarifa especial</string>
+    <string name="lp_kind_hidden">Número oculto</string>
+    <string name="lp_last_none">Nenhuma chamada anterior</string>
+    <string name="lp_locked_hint">Desbloqueie para ver a chamada</string>
+    <string name="lp_ai_listening">A IA está ouvindo</string>
+    <string name="lp_ai_speaking">A IA está falando</string>
+    <string name="lp_note_dropped_other">Não foi passado à IA.</string>
+    <string name="lp_note_send_failed">Não enviado. Tente de novo.</string>
+    <string name="lp_evt_ai_live">IA atendendo</string>
+    <string name="lp_reject_failed">Não foi possível recusar. A IA vai atender.</string>
+    <string name="lp_answer_failed">Não foi possível atender. Tente de novo.</string>
+</resources>

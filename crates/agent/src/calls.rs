@@ -176,6 +176,12 @@ pub struct CallNotes {
     /// Empty: no line's start is known, or a record from before they were kept.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dialogue_starts_ms: Vec<Option<u64>>,
+    /// What the owner told the AI from the phone during the call ("Tell the
+    /// AI", [`crate::live_feed`]), in order: the owner's own words, kept apart
+    /// from `dialogue` (the caller never heard them as said). Empty: none, or
+    /// a record from before they were kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owner_notes: Vec<crate::live_feed::OwnerNote>,
     /// Whisper of the caller track (backup; empty for sales / scam stalling calls).
     #[serde(default)]
     pub recording_text: String,

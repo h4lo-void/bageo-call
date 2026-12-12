@@ -178,6 +178,8 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "contacts_urgent_intro_contact_self",
                 "contacts_urgent_intro_contact_assistant",
                 "stall_review_system_prompt",
+                "owner_note_persona",
+                "owner_note_assistant",
             ][..],
         ),
         ("ja", &hold[..]),

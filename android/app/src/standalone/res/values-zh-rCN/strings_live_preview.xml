@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="lp_who_caller">对方</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">你告诉 AI</string>
+    <string name="lp_who_carrier">电信语音</string>
+    <string name="lp_btn_reject">拒接</string>
+    <string name="lp_btn_ai">让 AI 接</string>
+    <string name="lp_btn_me">我接</string>
+    <string name="lp_btn_hangup">挂断</string>
+    <string name="lp_btn_minimize">缩小</string>
+    <string name="lp_btn_take_over">我来接</string>
+    <string name="lp_btn_view">看通话</string>
+    <string name="lp_btn_send">发送</string>
+    <string name="lp_btn_tell_ai">告诉 AI</string>
+    <string name="lp_translate">翻译</string>
+    <string name="lp_note_hint">告诉 AI 这通电话的情况，例如：我今天在家</string>
+    <string name="lp_note_hint_reply">输入要告诉 AI 的情况</string>
+    <string name="lp_ring_unknown">未知号码</string>
+    <string name="lp_kind_mobile">手机</string>
+    <string name="lp_kind_landline">固定电话</string>
+    <string name="lp_kind_toll_free">免费电话</string>
+    <string name="lp_kind_premium">付费电话</string>
+    <string name="lp_kind_hidden">未显示号码</string>
+    <string name="lp_last_none">以前没有通话记录</string>
+    <string name="lp_locked_hint">解锁后可看通话内容</string>
+    <string name="lp_ai_listening">AI 正在听</string>
+    <string name="lp_ai_speaking">AI 正在说话</string>
+    <string name="lp_note_dropped_other">这句没有转给 AI。</string>
+    <string name="lp_note_send_failed">没发出，请再试一次。</string>
+    <string name="lp_evt_ai_live">AI 接听中</string>
+    <string name="lp_reject_failed">没能拒接，AI 会接听。</string>
+    <string name="lp_answer_failed">没能接起，请再试一次。</string>
+</resources>

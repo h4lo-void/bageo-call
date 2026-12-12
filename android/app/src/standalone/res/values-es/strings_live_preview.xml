@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="lp_who_caller">Llamante</string>
+    <string name="lp_who_ai">IA</string>
+    <string name="lp_who_owner_note">Le dijiste a la IA</string>
+    <string name="lp_who_carrier">Mensaje del operador</string>
+    <string name="lp_btn_reject">Rechazar</string>
+    <string name="lp_btn_ai">Que conteste la IA</string>
+    <string name="lp_btn_me">Contestar</string>
+    <string name="lp_btn_hangup">Colgar</string>
+    <string name="lp_btn_minimize">Minimizar</string>
+    <string name="lp_btn_take_over">Tomar la llamada</string>
+    <string name="lp_btn_view">Ver llamada</string>
+    <string name="lp_btn_send">Enviar</string>
+    <string name="lp_btn_tell_ai">Decirle a la IA</string>
+    <string name="lp_translate">Traducir</string>
+    <string name="lp_note_hint">Cuéntale a la IA qué pasa, p. ej.: hoy estoy en casa</string>
+    <string name="lp_note_hint_reply">¿Qué debe saber la IA?</string>
+    <string name="lp_ring_unknown">Número desconocido</string>
+    <string name="lp_kind_mobile">Móvil</string>
+    <string name="lp_kind_landline">Fijo</string>
+    <string name="lp_kind_toll_free">Número gratuito</string>
+    <string name="lp_kind_premium">Tarificación especial</string>
+    <string name="lp_kind_hidden">Número oculto</string>
+    <string name="lp_last_none">Sin llamadas anteriores</string>
+    <string name="lp_locked_hint">Desbloquea para ver la llamada</string>
+    <string name="lp_ai_listening">La IA está escuchando</string>
+    <string name="lp_ai_speaking">La IA está hablando</string>
+    <string name="lp_note_dropped_other">No se pasó a la IA.</string>
+    <string name="lp_note_send_failed">No se envió. Inténtalo de nuevo.</string>
+    <string name="lp_evt_ai_live">IA contestando</string>
+    <string name="lp_reject_failed">No se pudo rechazar. La IA contestará.</string>
+    <string name="lp_answer_failed">No se pudo contestar. Inténtalo de nuevo.</string>
+</resources>

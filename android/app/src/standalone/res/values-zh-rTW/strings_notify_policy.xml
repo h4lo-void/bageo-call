@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI 接聽中</string>
+    <string name="np_evt_important_call">重要的人打來</string>
+    <string name="np_evt_urgent">有急事要你接</string>
+    <string name="np_evt_scam">疑似詐騙</string>
+    <string name="np_evt_summary">通話摘要</string>
+    <string name="np_evt_errand_result">AI 代打結果</string>
+    <string name="np_evt_ai_question">AI 問你問題</string>
+    <string name="np_evt_reminder">待處理提醒</string>
+</resources>

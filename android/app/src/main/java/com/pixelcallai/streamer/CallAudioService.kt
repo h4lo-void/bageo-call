@@ -27,6 +27,12 @@ import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.pixelcallai.streamer.live.LiveCallHub
+import com.pixelcallai.streamer.live.LiveIntents
+import com.pixelcallai.streamer.live.LivePhase
+import com.pixelcallai.streamer.live.LiveState
+import com.pixelcallai.streamer.live.LiveText
+import com.pixelcallai.streamer.live.LocalNotices
+import com.pixelcallai.streamer.live.NotificationEnhancers
 import com.pixelcallai.streamer.live.NotifyEvent
 import com.pixelcallai.streamer.live.NotifyPolicy
 import kotlinx.coroutines.CompletableDeferred
@@ -119,6 +125,8 @@ class CallAudioService : Service() {
     private var answerRetryJob: Job? = null
     private var callStateWatchdogJob: Job? = null
     @Volatile private var answerScheduled = false
+    /** Ring preview "Answer" on this call could not pick it up after the AI's answer was called off ([performLiveAnswer]). */
+    @Volatile private var liveAnswerRetry = NO_CALL_INSTANCE
     @Volatile private var lastRingingSignalAt = 0L
     /** [ensureHeavyInit] ran. */
     private var heavyInitDone = false
@@ -128,6 +136,9 @@ class CallAudioService : Service() {
     @Volatile private var ringGivenUp = false
     /** The agent's `answer_plan` said `reject` for the call that is ringing. */
     @Volatile private var answerRejected = false
+
+    /** The agent's `answer_plan` declined this ring (for the `incoming_cancel` reason only). */
+    @Volatile private var ringDeclinedByPlan = false
     /** OFFHOOK left without AI: a call dialed by hand, or its direction stayed unknown. */
     @Volatile private var offhookWithoutAi = false
     private var offhookRecheckJob: Job? = null
@@ -157,6 +168,12 @@ class CallAudioService : Service() {
     private val modeListener = PhoneModeManager.Listener { mode ->
         mainHandler.post { onPhoneModeChanged(mode) }
     }
+    /** "Let AI answer" on the ring preview: the ring wait ends now. A new one for each ring. */
+    @Volatile private var answerNowSignal = CompletableDeferred<Unit>()
+    /** Live call notice: rebuilt at most once a second while the hub's state changes. */
+    private var liveNoticeAt = 0L
+    private var liveNoticePosted = false
+    private val liveListener: (LiveState?) -> Unit = { onLiveStateChanged() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -178,6 +195,7 @@ class CallAudioService : Service() {
             // lasts, and the agent hears when it ends.
             EmergencyPause.showNotice(this)
             scheduleEmergencyPauseEnd()
+            LiveCallHub.addListener(liveListener)
         }
         if (isStandaloneQuietNormal()) {
             // A normal phone with nothing to do: the start that created the service most
@@ -955,7 +973,9 @@ class CallAudioService : Service() {
                 answerScheduled = true
                 answerIssuedFor = null
                 answerRejected = false
+                ringDeclinedByPlan = false
                 offhookWithoutAi = false
+                answerNowSignal = CompletableDeferred()
                 Log.i(TAG, "RINGING — wait agent CONTROL_IDLE (max ${AGENT_READY_TIMEOUT_MS}ms) then answer")
                 audioGuard?.silenceRingingCall()
                 audioGuard?.startHoldLoop()
@@ -997,7 +1017,7 @@ class CallAudioService : Service() {
                     var plan = start.plan
                     if (applyRingDecision(plan, details)) return@launch
                     val late = start.late
-                    var waitMs = plan.delayMs - (SystemClock.elapsedRealtime() - ringAt)
+                    val waitMs = plan.delayMs - (SystemClock.elapsedRealtime() - ringAt)
                     if (late != null) {
                         // No decision yet: ring the usual time, and follow the agent's
                         // decision (reject, owner pickup, ring time) if it comes meanwhile.
@@ -1014,19 +1034,18 @@ class CallAudioService : Service() {
                                 "late answer_plan applied while ringing reject=${plan.reject} owner_pickup=${plan.ownerPickup}",
                             )
                             if (applyRingDecision(plan, details)) return@launch
-                            waitMs = plan.delayMs - (SystemClock.elapsedRealtime() - ringAt)
-                            if (waitMs > 0) delay(waitMs)
+                            waitBeforeAnswer(ringAt, plan.delayMs)
                         }
-                    } else if (waitMs > 0) {
-                        Log.i(TAG, "ring ${plan.delayMs}ms before answer — wait ${waitMs}ms more")
-                        delay(waitMs)
+                    } else {
+                        if (waitMs > 0) Log.i(TAG, "ring ${plan.delayMs}ms before answer — wait ${waitMs}ms more")
+                        waitBeforeAnswer(ringAt, plan.delayMs)
                     }
                     if (callActive) return@launch
                     if (BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
                         // An emergency service calls back: never answered or declined by the AI.
                         Log.i(TAG, "not answering: emergency callback (the owner's call)")
                         answerScheduled = false
-                        sendIncomingCancel()
+                        sendIncomingCancel(CANCEL_OWNER_ANSWERED)
                         return@launch
                     }
                     if (answerRejected) {
@@ -1036,7 +1055,7 @@ class CallAudioService : Service() {
                     if (BuildConfig.STANDALONE && OwnerRing.isHandedToOwner()) {
                         // The call already rings for the owner (OwnerRing): nothing more to do.
                         answerScheduled = false
-                        sendIncomingCancel()
+                        sendIncomingCancel(CANCEL_OWNER_ANSWERED)
                         return@launch
                     }
                     if (BuildConfig.STANDALONE && ownerHandlingCallFlag) {
@@ -1172,8 +1191,13 @@ class CallAudioService : Service() {
                 }
                 wakeController?.onCallIdle()
                 Log.i(TAG, "IDLE — end call session")
-                if (answerScheduled && !callActive) sendIncomingCancel()
+                // A ring the agent's plan declined ended because of that decline.
+                if ((answerScheduled || liveAnswerRetry != NO_CALL_INSTANCE) && !callActive) {
+                    sendIncomingCancel(if (answerRejected || ringDeclinedByPlan) CANCEL_REJECTED else CANCEL_CALLER_HANGUP)
+                }
+                ringDeclinedByPlan = false
                 answerScheduled = false
+                liveAnswerRetry = NO_CALL_INSTANCE
                 answerIssuedFor = null
                 whitelistInstance = NO_CALL_INSTANCE
                 lastRingingSignalAt = 0L
@@ -1200,6 +1224,15 @@ class CallAudioService : Service() {
                 }
                 audioGuard?.refreshConsolePreview()
                 updateNotification()
+                // The call's notice is now the idle one (or gone): a held `ai_live` change and the
+                // old channels still in use can be settled. Each catch-up of IDLE comes through here.
+                if (BuildConfig.STANDALONE) {
+                    try {
+                        NotifyPolicy.onCallEnded(this)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "notify settings not settled after the call: ${e.javaClass.simpleName}")
+                    }
+                }
                 if (BuildConfig.STANDALONE && !Prefs.isAiCallEnabled(this)) scheduleConsoleLinkCheck()
             }
         }
@@ -1403,6 +1436,8 @@ class CallAudioService : Service() {
      */
     private fun applyRingDecision(plan: AnswerPlan, details: AgentCallDetails): Boolean {
         if (plan.reject || answerRejected) {
+            // IDLE then tells the agent the ring ended because it was declined.
+            ringDeclinedByPlan = true
             rejectRingingCall()
             return true
         }
@@ -1496,7 +1531,7 @@ class CallAudioService : Service() {
         audioGuard?.stopHoldLoop()
         // Only an agent that took the ring hears that it ended (a queued message would
         // reach a later call otherwise).
-        if (tellAgent) sendIncomingCancel()
+        if (tellAgent) sendIncomingCancel(CANCEL_ERROR)
         OwnerRing.handToOwner(
             this,
             ringing?.instanceId ?: currentCallInstanceForTelephony(),
@@ -1530,7 +1565,7 @@ class CallAudioService : Service() {
         offhookWithoutAi = true
         ownerHandlingCallFlag = true
         if (activeTakeoverCaller.isBlank()) activeTakeoverCaller = currentCallerId()
-        if (wasScheduled) sendIncomingCancel()
+        if (wasScheduled) sendIncomingCancel(CANCEL_OWNER_ANSWERED)
         stopLocalRingtone()
         cancelOwnerCallNotification()
         audioGuard?.stopHoldLoop()
@@ -1613,14 +1648,113 @@ class CallAudioService : Service() {
         return AnswerPlanStart(answer.copy(delayMs = answer.delayMs.coerceIn(0L, MAX_ANSWER_RING_MS)), null)
     }
 
-    /** Agent `answer_plan` `reject`: decline the ringing call; IDLE then sends `incoming_cancel`. */
-    private fun rejectRingingCall(retryOnFail: Boolean = true) {
-        if (BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
-            Log.w(TAG, "answer_plan reject ignored: an emergency service calls back (the owner's call)")
-            return
+    /**
+     * Ring until the AI answers: [agentDelayMs] from the agent, or the ring preview's time while
+     * the preview shows this call ([LiveCallHub.ringMs], looked at again as the ring goes on, since
+     * the preview's ring comes moments after `answer_plan`). "Let AI answer" ends it at once.
+     */
+    private suspend fun waitBeforeAnswer(ringAt: Long, agentDelayMs: Long) {
+        val now = answerNowSignal
+        while (true) {
+            val target = LiveCallHub.ringMs(this, agentDelayMs).coerceIn(0L, MAX_ANSWER_RING_MS)
+            val left = target - (SystemClock.elapsedRealtime() - ringAt)
+            if (left <= 0) return
+            if (withTimeoutOrNull(minOf(left, RING_WAIT_STEP_MS)) { now.await() } != null) {
+                Log.i(TAG, "ring preview: the owner let the AI answer now")
+                return
+            }
         }
-        var ok = SilentInCallService.rejectRinging()
-        if (!ok) {
+    }
+
+    /**
+     * Ring preview "Decline": the owner declines the call that rings for the AI (that very call
+     * only), the same way as the agent's reject (endCall fallback, one retry). Declined: the AI's
+     * answer is called off and the agent drops the session it warmed up. Not declined: nothing
+     * changes, the AI answers as planned. True when the call was declined now.
+     */
+    private fun performLiveReject(buttonInstance: Long): Boolean {
+        val target = ringingTargetFor(buttonInstance.takeIf { it != NO_CALL_INSTANCE } ?: SilentInCallService.ringingCallInstanceId())
+        if (target == NO_CALL_INSTANCE || !ringsForPreview(target)) {
+            Log.i(TAG, "ring preview decline: call instance=$buttonInstance is not ringing for the AI — nothing declined")
+            return false
+        }
+        val ok = rejectRingingCall(target = target, byOwner = true) {
+            Log.i(TAG, "ring preview: call declined by the owner on the retry instance=$target")
+            ownerDeclinedRing()
+        }
+        if (ok) ownerDeclinedRing()
+        Log.i(TAG, "ring preview: owner decline instance=$target ok=$ok${if (ok) "" else " — the AI answers as planned"}")
+        return ok
+    }
+
+    /** The owner's decline went out: the AI does not answer, the agent drops its warmed-up session. */
+    private fun ownerDeclinedRing() {
+        answerJob?.cancel()
+        answerJob = null
+        answerRetryJob?.cancel()
+        answerRetryJob = null
+        pendingAnswerPlan?.cancel()
+        pendingAnswerPlan = null
+        answerScheduled = false
+        liveAnswerRetry = NO_CALL_INSTANCE
+        ringGivenUp = true
+        answerRejected = true
+        ownerHandlingCallFlag = true
+        offhookWithoutAi = true
+        sendIncomingCancel(CANCEL_REJECTED)
+    }
+
+    /**
+     * Ring preview "Answer": the owner picks up the call that rang for the AI, at once. True when
+     * it was picked up. Not ringing for the AI: nothing changes, the AI answers as planned. The
+     * pick-up itself failed: the AI's answer is already called off, so the call stays the owner's
+     * and the next "Answer" or "Decline" on it is taken ([liveAnswerRetry]); the agent hears
+     * `owner_answered` only once the call is picked up (or the usual cancel when it ends ringing).
+     */
+    private fun performLiveAnswer(buttonInstance: Long): Boolean {
+        val target = ringingTargetFor(buttonInstance.takeIf { it != NO_CALL_INSTANCE } ?: SilentInCallService.ringingCallInstanceId())
+        if (target == NO_CALL_INSTANCE || !ringsForPreview(target)) {
+            Log.i(TAG, "ring preview answer: call instance=$buttonInstance is not ringing for the AI — nothing answered")
+            return false
+        }
+        activeTakeoverCaller = SilentInCallService.ringingCallInfo()?.callerId.orEmpty().ifBlank { currentCallerId() }
+        activeTakeoverCallerName = LiveCallHub.state()?.callerName.orEmpty()
+        activeUrgentReason = ""
+        val ok = performWhitelistAnswer(target, openUiOnlyIfAnswered = true)
+        if (ok) {
+            liveAnswerRetry = NO_CALL_INSTANCE
+            sendIncomingCancel(CANCEL_OWNER_ANSWERED)
+        } else {
+            liveAnswerRetry = target
+        }
+        Log.i(TAG, "ring preview: owner answer instance=$target ok=$ok")
+        return ok
+    }
+
+    /** Call [target] rings for the ring preview: the AI's answer is planned, or the owner's pick-up of it just failed. */
+    private fun ringsForPreview(target: Long): Boolean =
+        answerScheduled || (target != NO_CALL_INSTANCE && target == liveAnswerRetry)
+
+    /**
+     * Decline the ringing call: the in-call service first, then Telecom's endCall, and once more
+     * after [REJECT_RETRY_MS] while it still rings. Agent `answer_plan` `reject`: IDLE then sends
+     * `incoming_cancel`. [target]: that call only (0 = the call that rings). [byOwner]: the owner's
+     * own decline (ring preview), which may decline an emergency service calling back.
+     * [onLateDecline] runs when only the retry went out. True when the first try went out.
+     */
+    private fun rejectRingingCall(
+        retryOnFail: Boolean = true,
+        target: Long = NO_CALL_INSTANCE,
+        byOwner: Boolean = false,
+        onLateDecline: (() -> Unit)? = null,
+    ): Boolean {
+        if (!byOwner && BuildConfig.STANDALONE && SilentInCallService.ringingCallIsOwnersOnly()) {
+            Log.w(TAG, "answer_plan reject ignored: an emergency service calls back (the owner's call)")
+            return false
+        }
+        var ok = SilentInCallService.rejectRinging(byOwner = byOwner, instanceId = target)
+        // endCall declines whatever rings: for one call only while it is surely that call.
+        if (!ok && (target == NO_CALL_INSTANCE || SilentInCallService.isOnlyRingingCall(target) != false)) {
             try {
                 val telecom = getSystemService(TELECOM_SERVICE) as TelecomManager
                 @Suppress("DEPRECATION")
@@ -1629,24 +1763,30 @@ class CallAudioService : Service() {
                 Log.w(TAG, "endCall for reject failed: ${e.message}")
             }
         }
-        Log.i(TAG, "answer_plan reject: ringing call declined ok=$ok (not answered)")
+        Log.i(TAG, "${if (byOwner) "owner decline" else "answer_plan reject"}: ringing call declined ok=$ok (not answered)")
         if (!ok) {
-            sendControlOrQueue(
-                org.json.JSONObject()
-                    .put("type", "reject_failed")
-                    .put("serial", deviceSerial()),
-            )
+            if (!byOwner) {
+                sendControlOrQueue(
+                    org.json.JSONObject()
+                        .put("type", "reject_failed")
+                        .put("serial", deviceSerial()),
+                )
+            }
             if (retryOnFail) {
                 mainHandler.postDelayed(
                     {
-                        if (!callActive && effectiveCallState() == TelephonyManager.CALL_STATE_RINGING) {
-                            rejectRingingCall(retryOnFail = false)
+                        if (!callActive && effectiveCallState() == TelephonyManager.CALL_STATE_RINGING &&
+                            (target == NO_CALL_INSTANCE || stillRingsForAnswer(target)) &&
+                            rejectRingingCall(retryOnFail = false, target = target, byOwner = byOwner)
+                        ) {
+                            onLateDecline?.invoke()
                         }
                     },
                     REJECT_RETRY_MS,
                 )
             }
         }
+        return ok
     }
 
     /**
@@ -1724,14 +1864,19 @@ class CallAudioService : Service() {
         }
     }
 
-    /** The call ended while it rang (never answered): the agent drops the AI session it warmed up. */
-    private fun sendIncomingCancel() {
+    /**
+     * The call ended while it rang (never answered by the AI): the agent drops the AI session it
+     * warmed up and closes the ring preview. [reason]: one of `caller_hangup`, `rejected`,
+     * `owner_answered`, `error` (the agent reads anything else as `caller_hangup`).
+     */
+    private fun sendIncomingCancel(reason: String) {
         sendControlOrQueue(
             org.json.JSONObject()
                 .put("type", "incoming_cancel")
-                .put("serial", deviceSerial()),
+                .put("serial", deviceSerial())
+                .put("reason", reason),
         )
-        Log.i(TAG, "incoming_cancel sent (ended before answer)")
+        Log.i(TAG, "incoming_cancel sent (ended before answer) reason=$reason")
     }
 
     /**
@@ -2232,7 +2377,7 @@ class CallAudioService : Service() {
             "uplink_fit" -> handleUplinkFit(obj)
             "live_event", "ui_labels" -> LiveCallHub.onAgentFrame(this, obj)
             "send_sms" -> smsSender?.handle(obj)
-            "local_notice" -> if (BuildConfig.STANDALONE) showStandaloneSummaryNotification(this, obj)
+            "local_notice" -> if (BuildConfig.STANDALONE) LocalNotices.show(this, obj)
             "agent_info" -> {
                 Prefs.setConsoleUrl(this, obj.optString("console_url"))
                 Prefs.setAgentVersion(this, obj.optString("agent_version"))
@@ -3060,7 +3205,8 @@ class CallAudioService : Service() {
         oldMediaLostJob?.cancel()
         oldOutboundExpiry?.let { mainHandler.removeCallbacks(it) }
         if (outboundCallId != null) saveAgentDial()
-        if (rangUnanswered) sendIncomingCancel()
+        // IDLE clears the ring before it gets here: this is a session torn down while it still rang.
+        if (rangUnanswered) sendIncomingCancel(CANCEL_ERROR)
         if (wasIdle) {
             Log.i(TAG, "endCallSession invalidated idle generation=$invalidatedGeneration")
             return
@@ -3212,6 +3358,8 @@ class CallAudioService : Service() {
         wakeController = null
         stopWatchingSimChanges()
         PhoneModeManager.removeListener(modeListener)
+        LiveCallHub.removeListener(liveListener)
+        mainHandler.removeCallbacks(liveNoticeUpdate)
         smsSender?.close()
         smsSender = null
         cancelPendingServiceStop("service destroyed")
@@ -3225,6 +3373,23 @@ class CallAudioService : Service() {
         // Allow an already queued injector stop to finish, but reject future work.
         injectorStopExecutor.shutdown()
         super.onDestroy()
+    }
+
+    private val liveNoticeUpdate = Runnable {
+        liveNoticePosted = false
+        liveNoticeAt = SystemClock.elapsedRealtime()
+        updateNotification()
+    }
+
+    /**
+     * Main thread, from [LiveCallHub]: a new line, verdict or note state. The AI's call notice
+     * shows the newest line; it is rebuilt at most once a second (Android limits updates).
+     */
+    private fun onLiveStateChanged() {
+        if (!callActive || ownerHandlingCallFlag || liveNoticePosted) return
+        val wait = (liveNoticeAt + LIVE_NOTICE_GAP_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        liveNoticePosted = true
+        mainHandler.postDelayed(liveNoticeUpdate, wait)
     }
 
     private fun updateNotification(text: String? = null) {
@@ -3317,7 +3482,16 @@ class CallAudioService : Service() {
         val persistentIdle = Prefs.isStandalonePersistentNotif(this)
         // The call this notice is about: its buttons act on that call only.
         val noticeInstance = if (live) currentCallInstanceForTelephony() else NO_CALL_INSTANCE
-        val contentPi = if (ownerOnCall) {
+        // The AI's call as the live preview sees it: newest line, verdict, "tell the AI".
+        val liveState = if (inAiCall && NotifyPolicy.isOn(this, NotifyEvent.AI_LIVE)) {
+            LiveCallHub.state()?.takeIf { it.phase == LivePhase.AI_ANSWERING && !LiveCallHub.isReplay() }
+        } else {
+            null
+        }
+        val liveLine = liveState?.let { s -> LiveText.newestLine(s)?.let { LiveText.shownText(s, it) } }
+        val contentPi = if (liveState != null) {
+            LiveIntents.previewPi(this, 302)
+        } else if (ownerOnCall) {
             PendingIntent.getActivity(
                 this,
                 300,
@@ -3357,16 +3531,19 @@ class CallAudioService : Service() {
                 .setImportant(true)
                 .build()
             builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, hangupPi))
-            // The caller is already the call style's title; the line under it says who is talking.
-            builder.setContentText(title)
+            // The caller is already the call style's title; the line under it says who is talking
+            // (with the live preview: the newest line, translated when translating is on).
+            builder.setContentText(liveLine ?: title)
             if (inAiCall) {
                 builder.addAction(
                     android.R.drawable.ic_menu_call,
                     standaloneString("sa_btn_takeover", "我來接聽"),
                     takeoverScreenPi(101, "", callerKnown, noticeInstance),
                 )
+                liveState?.let { addLiveActions(builder, it) }
             }
         } else if (inAiCall) {
+            if (liveLine != null) builder.setContentText(liveLine)
             builder.addAction(
                 android.R.drawable.ic_menu_call,
                 standaloneString("sa_btn_takeover", "我來接聽"),
@@ -3377,6 +3554,7 @@ class CallAudioService : Service() {
                 standaloneString("sa_btn_hangup", "掛斷"),
                 hangupPi,
             )
+            liveState?.let { addLiveActions(builder, it) }
         } else if (ownerOnCall) {
             builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
@@ -3391,7 +3569,40 @@ class CallAudioService : Service() {
             )
         }
         if (live) NotifyPolicy.decorate(this, builder, NotifyEvent.AI_LIVE)
+        if (liveState != null) {
+            try {
+                LiveCallHub.onEnhanced(NotificationEnhancers.enhance(this, builder, liveState))
+            } catch (e: Exception) {
+                Log.w(TAG, "live notice enhance failed: ${e.javaClass.simpleName}")
+            }
+        }
         return builder.build()
+    }
+
+    /**
+     * The live preview's parts of the AI's call notice: the verdict under the line, "Tell the
+     * AI" (a reply box, also on the lock screen once unlocked) and "View call".
+     */
+    private fun addLiveActions(builder: NotificationCompat.Builder, s: LiveState) {
+        LiveText.verdictLine(s.verdict).takeIf { it.isNotBlank() }?.let { builder.setSubText(it) }
+        val reply = androidx.core.app.RemoteInput.Builder(LiveIntents.KEY_NOTE)
+            .setLabel(LiveCallHub.label(this, "note_hint_reply"))
+            .build()
+        val tell = NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_edit,
+            LiveCallHub.label(this, "btn_tell_ai"),
+            LiveIntents.receiverPi(this, LiveIntents.DO_NOTE, 104, mutable = true),
+        )
+            .addRemoteInput(reply)
+            .setAllowGeneratedReplies(false)
+            .setShowsUserInterface(false)
+            .build()
+        builder.addAction(tell)
+        builder.addAction(
+            android.R.drawable.ic_menu_view,
+            LiveCallHub.label(this, "btn_view"),
+            LiveIntents.previewPi(this, 105),
+        )
     }
 
     /** Channel of the notification while a call is in progress: high importance, silent. */
@@ -3556,11 +3767,15 @@ class CallAudioService : Service() {
      * while that very call still rings. [fromScreen]: the call screen asked; it shows the
      * call controls itself once the call is up, so it is not opened again.
      */
-    private fun performWhitelistAnswer(buttonInstance: Long = NO_CALL_INSTANCE, fromScreen: Boolean = false) {
+    private fun performWhitelistAnswer(
+        buttonInstance: Long = NO_CALL_INSTANCE,
+        fromScreen: Boolean = false,
+        openUiOnlyIfAnswered: Boolean = false,
+    ): Boolean {
         val target = ringingTargetFor(buttonInstance.takeIf { it != NO_CALL_INSTANCE } ?: whitelistInstance)
         if (target == NO_CALL_INSTANCE) {
             Log.i(TAG, "whitelist answer: call instance=$buttonInstance no longer rings — nothing answered")
-            return
+            return false
         }
         answerJob?.cancel()
         answerJob = null
@@ -3578,7 +3793,7 @@ class CallAudioService : Service() {
         val ok = SilentInCallService.answerForOwner(target)
         Log.i(TAG, "whitelist answer instance=$target ok=$ok")
         updateNotification()
-        if (!fromScreen) {
+        if (!fromScreen && (ok || !openUiOnlyIfAnswered)) {
             launchOwnerCallUi(
                 mode = "in_call",
                 callerId = activeTakeoverCaller.ifBlank { currentCallerId() },
@@ -3588,6 +3803,7 @@ class CallAudioService : Service() {
                 instanceId = target,
             )
         }
+        return ok
     }
 
     /** The owner gives the whitelist call [buttonInstance] to the AI: only while that very call still rings. */
@@ -3804,7 +4020,8 @@ class CallAudioService : Service() {
             )
         }
         NotifyPolicy.decorate(this, b, ownerEvent)
-        nm.notify(NOTIF_OWNER_CALL_ID, b.build())
+        // "Notify me" off for this event: no notice; the call screen still opens so the call can be answered.
+        if (NotifyPolicy.isOn(this, ownerEvent)) nm.notify(NOTIF_OWNER_CALL_ID, b.build())
         launchOwnerCallUi(mode, callerId, callerName, reason, urgentId, instanceId)
     }
 
@@ -3862,8 +4079,10 @@ class CallAudioService : Service() {
         internal const val CONSOLE_LINK_LINGER_MS = 120_000L
         /** Console gone but the link still needed (AI call in progress): look again this often. */
         private const val CONSOLE_LINK_RECHECK_MS = 15_000L
-        private const val NOTIF_SUMMARY_BASE_ID = 1000
-        private val nextSummaryNotifId = java.util.concurrent.atomic.AtomicInteger(0)
+        /** The AI's call notice with the newest line: rebuilt at most this often. */
+        private const val LIVE_NOTICE_GAP_MS = 1_000L
+        /** The ring wait looks again this often whether the ring preview's time applies. */
+        private const val RING_WAIT_STEP_MS = 250L
 
         @Volatile
         private var instance: CallAudioService? = null
@@ -4200,52 +4419,58 @@ class CallAudioService : Service() {
             }
         }
 
-        fun showStandaloneSummaryNotification(ctx: Context, notice: org.json.JSONObject) {
-            if (!BuildConfig.STANDALONE || !Prefs.isStandaloneCallSummaryNotif(ctx)) return
-            val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-            val chId = NotifyPolicy.channel(ctx, NotifyEvent.SUMMARY)
-            val callId = notice.optString("call_id").trim()
-            val callerId = notice.optString("caller_id").trim()
-            val title = notice.optString("title").ifBlank { callerId.ifBlank { "AI 通話摘要" } }
-            val body = notice.optString("body").trim()
-            if (body.isBlank()) return
-            val notifId = NOTIF_SUMMARY_BASE_ID + (nextSummaryNotifId.getAndIncrement() % 200)
-            val openIntent = Intent(ctx, MainActivity::class.java).apply {
-                if (callId.isNotBlank()) putExtra("open_call_id", callId)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        /**
+         * Ring preview "Decline" ([LiveCallHub]): only while call [instanceId] still rings for the AI.
+         * False when nothing was declined (the service is not running, the phone refused): the
+         * preview stays. Off the main thread (the web page's bridge) the service's thread declines
+         * it, and a decline that did not work brings the preview back ([LiveCallHub.rejectFailed]).
+         */
+        fun liveReject(ctx: Context, instanceId: Long): Boolean {
+            if (!BuildConfig.STANDALONE) return false
+            val svc = instance ?: return false
+            if (!svc.answerScheduled && svc.liveAnswerRetry == NO_CALL_INSTANCE) return false
+            if (Looper.myLooper() == Looper.getMainLooper()) return svc.performLiveReject(instanceId)
+            return svc.mainHandler.post {
+                if (!svc.performLiveReject(instanceId)) LiveCallHub.rejectFailed(svc, instanceId)
             }
-            val openPi = PendingIntent.getActivity(
-                ctx,
-                notifId,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            val builder = NotificationCompat.Builder(ctx, chId)
-                .setSmallIcon(android.R.drawable.sym_action_chat)
-                .setContentTitle(title)
-                .setContentText(body.lineSequence().firstOrNull().orEmpty())
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setContentIntent(openPi)
-                .setAutoCancel(true)
-            if (callerId.isNotBlank()) {
-                val callbackLabelId = ctx.resources.getIdentifier("sa_btn_callback", "string", ctx.packageName)
-                val callbackLabel = if (callbackLabelId != 0) ctx.getString(callbackLabelId) else "回撥"
-                val dialIntent = Intent().apply {
-                    setClassName(ctx, "com.pixelcallai.streamer.OwnerCallActivity")
-                    putExtra("mode", "dialer")
-                    putExtra("dial_number", callerId)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                }
-                val dialPi = PendingIntent.getActivity(
-                    ctx,
-                    notifId + 10_000,
-                    dialIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                builder.addAction(android.R.drawable.ic_menu_call, callbackLabel, dialPi)
+        }
+
+        /**
+         * Ring preview "Answer": the owner picks call [instanceId] up now. Like [liveReject]: false
+         * when it was not picked up (the preview stays and says so); off the main thread a pick-up
+         * that did not work brings the preview back ([LiveCallHub.answerFailed]).
+         */
+        fun liveAnswer(ctx: Context, instanceId: Long): Boolean {
+            if (!BuildConfig.STANDALONE) return false
+            val svc = instance ?: return false
+            if (!svc.answerScheduled && svc.liveAnswerRetry == NO_CALL_INSTANCE) return false
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return svc.performLiveAnswer(instanceId).also { svc.armWatcher() }
             }
-            NotifyPolicy.decorate(ctx, builder, NotifyEvent.SUMMARY)
-            nm.notify(notifId, builder.build())
+            return svc.mainHandler.post {
+                if (!svc.performLiveAnswer(instanceId)) LiveCallHub.answerFailed(svc, instanceId)
+                svc.armWatcher()
+            }
+        }
+
+        /** Ring preview "Let AI answer": the ring wait ends now. False when no ring is waiting. */
+        fun liveAnswerNow(): Boolean {
+            if (!BuildConfig.STANDALONE) return false
+            val svc = instance ?: return false
+            if (!svc.answerScheduled || svc.callActive) return false
+            svc.answerNowSignal.complete(Unit)
+            return true
+        }
+
+        /** A live message for the agent (`owner_note`) on the control connection. False when it is not open. */
+        fun sendLiveControl(json: String): Boolean {
+            if (!BuildConfig.STANDALONE) return false
+            val client = instance?.controlClient ?: return false
+            return try {
+                client.sendEvent(org.json.JSONObject(json))
+            } catch (_: Exception) {
+                false
+            }
         }
         private const val TAG = "CallAudioService"
         /**
@@ -4271,6 +4496,12 @@ class CallAudioService : Service() {
         /** Media connection down this long during a call → the call is ended. */
         private const val MEDIA_LOST_HANGUP_MS = 3_000L
         private const val REJECT_RETRY_MS = 3_000L
+
+        /** `incoming_cancel` reasons the agent knows (its `ring_cancel` reasons). */
+        private const val CANCEL_CALLER_HANGUP = "caller_hangup"
+        private const val CANCEL_REJECTED = "rejected"
+        private const val CANCEL_OWNER_ANSWERED = "owner_answered"
+        private const val CANCEL_ERROR = "error"
         /** Longest wait for Telecom's disconnect cause before `call_end` goes without it. */
         private const val DISCONNECT_CAUSE_WAIT_MS = 600L
         private const val DISCONNECT_CAUSE_POLL_MS = 50L

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="lp_who_caller">상대</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">AI에게 전한 말</string>
+    <string name="lp_who_carrier">통신사 안내</string>
+    <string name="lp_btn_reject">거절</string>
+    <string name="lp_btn_ai">AI가 받기</string>
+    <string name="lp_btn_me">직접 받기</string>
+    <string name="lp_btn_hangup">끊기</string>
+    <string name="lp_btn_minimize">최소화</string>
+    <string name="lp_btn_take_over">내가 받기</string>
+    <string name="lp_btn_view">통화 보기</string>
+    <string name="lp_btn_send">보내기</string>
+    <string name="lp_btn_tell_ai">AI에게 알리기</string>
+    <string name="lp_translate">번역</string>
+    <string name="lp_note_hint">이 통화에 대해 AI에게 알려 주세요 (예: 오늘은 집에 있어요)</string>
+    <string name="lp_note_hint_reply">AI에게 알릴 내용 입력</string>
+    <string name="lp_ring_unknown">알 수 없는 번호</string>
+    <string name="lp_kind_mobile">휴대전화</string>
+    <string name="lp_kind_landline">일반전화</string>
+    <string name="lp_kind_toll_free">수신자 부담 번호</string>
+    <string name="lp_kind_premium">유료 번호</string>
+    <string name="lp_kind_hidden">발신번호 표시 제한</string>
+    <string name="lp_last_none">이전 통화 기록 없음</string>
+    <string name="lp_locked_hint">잠금을 해제하면 통화 내용을 볼 수 있어요</string>
+    <string name="lp_ai_listening">AI가 듣는 중</string>
+    <string name="lp_ai_speaking">AI가 말하는 중</string>
+    <string name="lp_note_dropped_other">AI에게 전하지 못했어요.</string>
+    <string name="lp_note_send_failed">보내지 못했어요. 다시 시도해 주세요.</string>
+    <string name="lp_evt_ai_live">AI 응답 중</string>
+    <string name="lp_reject_failed">거절하지 못했어요. AI가 받아요.</string>
+    <string name="lp_answer_failed">받지 못했어요. 다시 시도해 주세요.</string>
+</resources>

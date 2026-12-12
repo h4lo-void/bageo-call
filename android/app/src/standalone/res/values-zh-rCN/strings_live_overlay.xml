@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="ov_who_caller">对方</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">你告诉 AI</string>
+    <string name="ov_who_carrier">运营商语音</string>
+    <string name="ov_btn_hangup">挂断</string>
+    <string name="ov_btn_take_over">我来接</string>
+    <string name="ov_btn_collapse">收起</string>
+    <string name="ov_btn_send">发送</string>
+    <string name="ov_btn_close">关闭</string>
+    <string name="ov_note_hint">告诉 AI 这通电话的情况，例如：我今天在家</string>
+    <string name="ov_translate">翻译</string>
+    <string name="ov_ai_speaking">AI 正在说话</string>
+    <string name="ov_ai_listening">AI 正在听</string>
+    <string name="ov_ring_unknown">未知号码</string>
+    <string name="ov_note_waiting">等待中</string>
+    <string name="ov_note_sent">已转达</string>
+    <string name="ov_note_failed">没发送出去，请再试一次。</string>
+    <string name="ov_note_dropped">没转达</string>
+    <string name="ov_capsule_desc">Bageo 通话。点一下展开，可拖动。</string>
+    <string name="ov_btn_tell_ai">告诉 AI</string>
+    <string name="ov_note_hint_reply">输入要告诉 AI 的情况</string>
+</resources>

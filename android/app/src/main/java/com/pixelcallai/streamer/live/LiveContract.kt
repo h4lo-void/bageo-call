@@ -796,26 +796,6 @@ internal object LiveJson {
     }
 }
 
-object LiveCallHub {
-    fun onAgentFrame(ctx: Context, frame: JSONObject) {
-        if (!BuildConfig.STANDALONE) return
-        try {
-            LiveFrames.ingest(frame.toString(), SeqCursor())
-        } catch (_: Exception) {
-        }
-    }
-
-    fun state(): LiveState? = null
-
-    fun addListener(l: (LiveState?) -> Unit) {}
-
-    fun removeListener(l: (LiveState?) -> Unit) {}
-
-    fun act(ctx: Context, a: LiveAction): Boolean = false
-
-    fun surfaceShown(kind: SurfaceKind, shown: Boolean) {}
-}
-
 interface LiveSurface {
     val kind: SurfaceKind
     fun render(ctx: Context, s: LiveState?)
@@ -833,84 +813,5 @@ object LiveSurfaces {
 
 object NotificationEnhancers {
     fun enhance(ctx: Context, b: NotificationCompat.Builder, s: LiveState): Enhanced =
-        Enhanced(promoted = false, vendor = null)
-}
-
-/**
- * Shell. Returns the channel id and importance the app uses today.
- * Call sites move onto [channel] and [decorate] in this step; creating the
- * channel stays in those call sites until they are rewired, then this object
- * creates the same channel. The notify-policy block replaces the body.
- */
-object NotifyPolicy {
-    fun channel(ctx: Context, e: NotifyEvent): String {
-        val id = currentChannelId(e)
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return id
-        val channel = NotificationChannel(id, channelName(ctx, e), currentImportance(e))
-        if (e == NotifyEvent.AI_LIVE) {
-            channel.setSound(null, null)
-            channel.enableVibration(false)
-            channel.setShowBadge(false)
-            channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        }
-        nm.createNotificationChannel(channel)
-        return id
-    }
-
-    /** Channels the app has today that are not one of the eight events (ring, missed, pause, service). */
-    fun legacyChannel(
-        ctx: Context,
-        id: String,
-        name: String,
-        importance: Int,
-        silent: Boolean = false,
-    ): String {
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return id
-        val channel = NotificationChannel(id, name, importance)
-        if (silent) {
-            channel.setSound(null, null)
-            channel.enableVibration(false)
-        }
-        nm.createNotificationChannel(channel)
-        return id
-    }
-
-    private fun channelName(ctx: Context, e: NotifyEvent): String = when (currentChannelId(e)) {
-        "bageo_live_call" -> resString(ctx, "sa_channel_live_call", "通話中")
-        "bageo_owner_calls" -> resString(ctx, "sa_channel_owner_calls", "重要來電與急事接聽")
-        else -> resString(ctx, "sa_channel_summaries", "AI 通話摘要")
-    }
-
-    private fun resString(ctx: Context, name: String, fallback: String): String = try {
-        val id = ctx.resources.getIdentifier(name, "string", ctx.packageName)
-        if (id != 0) ctx.getString(id) else fallback
-    } catch (_: Exception) {
-        fallback
-    }
-
-    fun decorate(
-        ctx: Context,
-        b: NotificationCompat.Builder,
-        e: NotifyEvent,
-    ): NotificationCompat.Builder = b
-
-    fun settings(ctx: Context): NotifySettings = NotifyDefaults.settings()
-
-    /** Same id the app already creates for this event. Not a new hashed id. */
-    fun currentChannelId(e: NotifyEvent): String = when (e) {
-        NotifyEvent.AI_LIVE -> "bageo_live_call"
-        NotifyEvent.IMPORTANT_CALL, NotifyEvent.URGENT -> "bageo_owner_calls"
-        NotifyEvent.SCAM,
-        NotifyEvent.SUMMARY,
-        NotifyEvent.ERRAND_RESULT,
-        NotifyEvent.AI_QUESTION,
-        NotifyEvent.REMINDER,
-        -> "bageo_call_summaries"
-    }
-
-    /** Same importance as the channel id above. Unused events share the summary channel. */
-    fun currentImportance(e: NotifyEvent): Int = when (currentChannelId(e)) {
-        "bageo_live_call", "bageo_owner_calls" -> NotificationManager.IMPORTANCE_HIGH
-        else -> NotificationManager.IMPORTANCE_DEFAULT
-    }
+        IslandEnhancers.enhance(ctx, b, s)
 }

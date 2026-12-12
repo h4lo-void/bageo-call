@@ -2409,6 +2409,12 @@ pub(crate) async fn notify_errand_question(
     question: &crate::errands::OwnerQuestion,
     delivered: oneshot::Sender<()>,
 ) {
+    // The phone's own notification too (built-in Bageo only), whatever the channels.
+    {
+        let p = locale::notify_words();
+        let body = errand_question_message(&p, question, "").body;
+        crate::live_feed::local_notice("ai_question", "", &p.n_errand_ask_title, &body);
+    }
     if settings.call_notify {
         let link = crate::errands::errand_question_url(settings, &question.errand_id);
         let msg = errand_question_message(&locale::notify_words(), question, &link);
@@ -2451,6 +2457,8 @@ pub async fn notify_ai_errand(
     headline: &str,
     body: &str,
 ) -> bool {
+    // The phone's own notification too (built-in Bageo only), whatever the channels.
+    crate::live_feed::local_notice("errand_result", number, headline, body);
     if !settings.call_notify {
         return false;
     }
