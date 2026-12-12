@@ -345,7 +345,25 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .ai-row .state{display:inline-flex;align-items:center;gap:6px;margin-inline-start:8px;color:var(--muted);font-size:13px;transition:opacity .35s var(--ease);animation:fade .4s var(--ease)}
 /* the switch is done: "Switching…" fades away instead of vanishing */
 #heroCard .ai-row .state.out,#heroCard.ai-on .ai-row .state.out{opacity:0}
-.hero-err:not([hidden]){animation:rise .3s var(--ease)}
+#heroCard.ai-warn{border-radius:28px;background:color-mix(in srgb,var(--red) 14%,var(--fill));padding-bottom:8px}
+#heroCard.ai-warn .ai-row{background:transparent;color:var(--text)}
+#heroCard.ai-warn .ai-row:active{background-color:color-mix(in srgb,var(--text) 6%,transparent)}
+#heroCard.ai-warn .hero-desc{color:var(--red)}
+#heroCard .hero-desc.err{color:var(--red)}
+.hero-miss .chk-row{min-height:44px;padding-block:6px;border-bottom:0}
+.hero-miss .chk-row .grow small{display:none}
+.banner.warn{background:color-mix(in srgb,var(--red) 14%,var(--fill))}
+.bk-warn{color:var(--red)}
+.kb-open dialog{max-height:100dvh}
+.kb-open dialog form{max-height:calc(100dvh - 28px)}
+@media (orientation:landscape) and (max-height:520px){
+  .kb-open .ptitle{display:none}
+  .kb-open .app-bar .app-title{opacity:1;transform:none}
+}
+.banner.warn b{color:var(--red);font-weight:500}
+.smenu.nset-off{opacity:.5}
+#nsetDlgForm>.row:first-child{position:sticky;top:0;z-index:2;margin-inline:calc(var(--pad) * -1);padding:4px var(--pad) 8px;background:var(--sheet)}
+.hero-miss .chk-row .grow b{font-size:15px;font-weight:500}
 .hero-desc{display:block;margin-top:2px;color:var(--muted);font-size:13px;transition:opacity .18s}
 .hero-err,.hero-fit{font-size:14px;margin-top:2px;line-height:1.45}
 .hero-err{color:var(--red)}
@@ -641,7 +659,8 @@ input[type=range]:disabled{opacity:.38;cursor:default}
 .ts-wave{position:relative;margin-block:4px 0}
 .ts-wave canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none}
 .ts-wave.ready canvas{display:block}
-.ts-wave.ready .ts-range{display:block;height:64px;min-height:64px;opacity:0;margin:0;padding:0;border:0;cursor:pointer;touch-action:pan-y}
+.ts-wave.ready{touch-action:pan-y}
+.ts-wave.ready .ts-range{display:block;height:64px;min-height:64px;opacity:0;margin:0;padding:0;border:0;cursor:pointer;touch-action:pan-y;pointer-events:none}
 .ts-wave.ready .ts-range::-webkit-slider-thumb,.ts-wave.ready .ts-range:active::-webkit-slider-thumb{width:28px;height:44px}
 .ts-wave.ready .ts-range::-moz-range-thumb{width:28px;height:44px;border:0}
 .ts-wave.ready .ts-range:disabled{cursor:default}
@@ -899,7 +918,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
           <span><b><span data-i18n="m_ai_title"></span><span class="state" id="heroBadge" hidden></span></b><small class="hero-desc" id="heroDesc"></small></span>
           <input type="checkbox" class="hero-sw" id="heroAiSwitch" checked data-i18n-aria="m_ai_title" />
         </label>
-        <div class="hero-err" id="heroErr" hidden role="alert"></div>
+        <div class="hero-miss" id="heroMiss" hidden></div>
         <div class="hero-fit" id="heroFit" hidden></div>
         <div class="hero-note" id="heroNoteBar" hidden role="button" tabindex="0">
           <b data-i18n="note_on"></b>
@@ -1585,6 +1604,10 @@ dialog .nset-sys{display:flex;margin-top:12px}
       <div class="spage" id="sp-notify" data-sp="notify" hidden>
         <!-- batch4:notify -->
         <div id="nsetRoot" hidden>
+          <div class="banner warn" id="nsetOffBanner" hidden role="alert">
+            <span class="grow"><b data-i18n="m_nset_off"></b></span>
+            <span class="banner-acts"><button type="button" class="link" id="nsetOffGo" data-i18n="m_nset_open_set"></button></span>
+          </div>
           <div class="banner" id="nsetPermBanner" hidden role="status">
             <span class="grow"><b id="nsetPermT"></b><small id="nsetPermD" style="display:block;color:var(--muted);margin-top:2px"></small></span>
             <span class="banner-acts">
@@ -1615,12 +1638,12 @@ dialog .nset-sys{display:flex;margin-top:12px}
           </div>
           <div id="apptReplyBox">
             <label class="sw" style="margin-top:8px"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><input type="checkbox" data-k="appointment_sms" data-t="bool" /></label>
-            <div class="field">
+            <div class="field" id="apptReplyField">
               <label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
               <select id="f-appointment_reply" data-k="appointment_reply" data-t="text">
                 <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option>
               </select>
-              <div class="help" data-i18n="f_appt_reply_h"></div>
+              <div class="help" id="apptReplyHelp" data-i18n="f_appt_reply_h"></div>
             </div>
           </div>
         </div>
@@ -2044,6 +2067,8 @@ dialog .nset-sys{display:flex;margin-top:12px}
   <form method="dialog" id="bkExpForm">
     <h2 id="bkExpTitle" data-i18n="bk_exp_title"></h2>
     <div id="bkExpItems"></div>
+    <p class="help" id="bkExpHas"></p>
+    <p class="help bk-warn" id="bkExpWarn" hidden data-i18n="bk_exp_plain"></p>
     <label class="sw"><span><b data-i18n="bk_exp_enc"></b></span><input type="checkbox" id="bkExpEnc" /></label>
     <div id="bkExpPwBox" hidden>
       <div class="field"><label for="bkExpPw" data-i18n="bk_exp_pw"></label><input type="password" id="bkExpPw" autocomplete="new-password" spellcheck="false" /></div>
@@ -2205,7 +2230,8 @@ window.__onBageoNativeState = function (st) {
   if (prevSwitching && !native.switching) {
     if (prevAi !== native.ai_enabled) {
       haptic("confirm");
-      toast(t(native.ai_enabled ? "ph_now_ai" : "ph_now_normal"));
+      const stuck = native.ai_enabled && buildMissingChecks().some((x) => x.block);
+      toast(t(stuck ? "m_ai_warn_desc" : native.ai_enabled ? "ph_now_ai" : "ph_now_normal"));
     } else haptic("reject");
   }
   renderHero();
@@ -2216,6 +2242,7 @@ window.__onBageoNativeState = function (st) {
   erRenderSimField();
   renderSetMenuSummaries();
   renderAppIcons();
+  if (window.__nsetRefresh) window.__nsetRefresh();
 };
 
 window.__onBageoContactsSynced = function (res) {
@@ -3137,7 +3164,10 @@ function openExternal(url) {
 function renderHero() {
   const ai = !!native.ai_enabled;
   const sw = $("heroAiSwitch");
-  $("heroCard").classList.toggle("ai-on", ai);
+  const blockers = ai && !native.switching ? buildMissingChecks().filter((x) => x.block) : [];
+  const warn = blockers.length > 0;
+  $("heroCard").classList.toggle("ai-on", ai && !warn);
+  $("heroCard").classList.toggle("ai-warn", warn);
   if (!native.switching) sw.checked = ai;
   sw.disabled = !!native.switching || !!native.call_busy;
 
@@ -3158,17 +3188,24 @@ function renderHero() {
     badge.outTimer = setTimeout(() => { badge.hidden = true; badge.classList.remove("out"); }, lessMotion() ? 0 : 360);
   }
 
-  const desc = t(ai ? "m_ai_on_desc" : "m_ai_off_desc");
+  // The failure reason takes the place of the line under the title, so the card keeps its height.
+  const err = String(native.mode_error || "").trim();
+  const desc = err ? err : t(warn ? "m_ai_warn_desc" : ai ? "m_ai_on_desc" : "m_ai_off_desc");
   const de = $("heroDesc");
+  de.classList.toggle("err", !!err);
   if (de.textContent && de.textContent !== desc && !lessMotion()) {
     de.style.opacity = "0";
     setTimeout(() => { de.textContent = desc; de.style.opacity = ""; }, 180);
   } else de.textContent = desc;
   $("heroDialLabel").textContent = t("m_dial");
 
-  const err = String(native.mode_error || "").trim();
-  $("heroErr").textContent = err;
-  $("heroErr").hidden = !err;
+  const miss = $("heroMiss");
+  const missSig = blockers.map((x) => x.title + "|" + (x.act || x.href)).join(",") + lang;
+  if (miss.dataset.sig !== missSig) {
+    miss.dataset.sig = missSig;
+    clear(miss).append(...blockers.map(setupRow));
+  }
+  miss.hidden = !warn;
 
   // How well the phone carries the AI's voice into calls: a line only when the owner
   // needs to know or act (nothing when it works).
@@ -3299,10 +3336,10 @@ function buildMissingChecks() {
   const ai = !!native.ai_enabled;
   const list = [];
   if (ch.module_ok === false) {
-    list.push({ ok: false, title: t("m_chk_module"), desc: t("m_chk_module_d") });
+    list.push({ ok: false, block: true, title: t("m_chk_module"), desc: t("m_chk_module_d") });
   }
   if (ch.perms_ok === false) {
-    list.push({ ok: false, title: t("m_chk_perms"), desc: t("m_chk_perms_d"), act: "perms", btn: t("m_btn_allow") });
+    list.push({ ok: false, block: true, title: t("m_chk_perms"), desc: t("m_chk_perms_d"), act: "perms", btn: t("m_btn_allow") });
   }
   if (S && S.appointment_sms && ch.sms_ok === false) {
     list.push({ ok: false, title: t("m_chk_sms"), desc: t("m_chk_sms_d"), act: "sms", btn: t("m_btn_allow") });
@@ -3311,16 +3348,16 @@ function buildMissingChecks() {
     list.push({ ok: false, title: t("m_chk_dnd"), desc: t("m_chk_dnd_d"), act: "dnd", btn: t("m_btn_allow") });
   }
   if (ai && ch.dialer_ok === false) {
-    list.push({ ok: false, title: t("m_chk_dialer"), desc: t("m_chk_dialer_d"), act: "dialer", btn: t("m_btn_set") });
+    list.push({ ok: false, block: true, title: t("m_chk_dialer"), desc: t("m_chk_dialer_d"), act: "dialer", btn: t("m_btn_set") });
   }
   if (ai && ch.screening_ok === false) {
-    list.push({ ok: false, title: t("m_chk_screening"), desc: t("m_chk_screening_d"), act: "screening", btn: t("m_btn_set") });
+    list.push({ ok: false, block: true, title: t("m_chk_screening"), desc: t("m_chk_screening_d"), act: "screening", btn: t("m_btn_set") });
   }
   if (ch.battery_ok === false) {
     list.push({ ok: false, title: t("m_chk_battery"), desc: t("m_chk_battery_d"), act: "battery", btn: t("m_btn_set") });
   }
   if (S && !S.gemini_api_key_set) {
-    list.push({ ok: false, title: t("f_key_phone"), desc: t("chk_key_bad"), href: "settings/basics", btn: t("chk_fix") });
+    list.push({ ok: false, block: true, title: t("f_key_phone"), desc: t("chk_key_bad"), href: "settings/basics", btn: t("chk_fix") });
   }
   if (S && !String(S.owner_name || "").trim()) {
     list.push({ ok: false, title: t("chk_owner"), desc: t("chk_owner_bad"), href: "settings/prompt", btn: t("chk_fix") });
@@ -3328,25 +3365,30 @@ function buildMissingChecks() {
   return list;
 }
 
+function setupRow(it) {
+  let btn = null;
+  if (it.act) {
+    btn = h("button", {
+      type: "button", class: "link", text: it.btn,
+      onclick: () => { if (window.BageoAndroid) window.BageoAndroid.runSetupAction(it.act); },
+    });
+  } else if (it.href) {
+    btn = h("button", { type: "button", class: "link", text: it.btn, onclick: () => setHash(it.href) });
+  }
+  return h("div", { class: "chk-row" },
+    h("div", { class: "grow" }, h("b", { text: it.title }), h("small", { text: it.desc })),
+    btn);
+}
+
 function renderSetup() {
   const missing = buildMissingChecks();
   const card = $("setupCard");
   const box = clear($("setupList"));
-  card.hidden = !missing.length;
-  for (const it of missing) {
-    let btn = null;
-    if (it.act) {
-      btn = h("button", {
-        type: "button", class: "link", text: it.btn,
-        onclick: () => { if (window.BageoAndroid) window.BageoAndroid.runSetupAction(it.act); },
-      });
-    } else if (it.href) {
-      btn = h("button", { type: "button", class: "link", text: it.btn, onclick: () => setHash(it.href) });
-    }
-    box.append(h("div", { class: "chk-row" },
-      h("div", { class: "grow" }, h("b", { text: it.title }), h("small", { text: it.desc })),
-      btn));
-  }
+  // What keeps the AI from answering shows in the AI card itself, not twice.
+  const inHero = native.ai_enabled && !native.switching ? (it) => !!it.block : () => false;
+  const shown = missing.filter((it) => !inHero(it));
+  card.hidden = !shown.length;
+  for (const it of shown) box.append(setupRow(it));
   const needBasics = !!(S && !S.gemini_api_key_set);
   const needAbout = !!(S && !String(S.owner_name || "").trim());
   const needImp = !!(S && wlAction() === "forward_number" && !fwdNumberOk(S.whitelist_forward_number));
@@ -6436,24 +6478,63 @@ function initStyleWave(input) {
     if (!frame && pointer === null) pos = goal = tsLevel() - 1;
     paint();
   }
-  function move(e) {
-    if (pointer !== e.pointerId || width <= 28) return;
+  // The page owns vertical swipes: a finger only starts to drag the scale once it moves
+  // sideways clearly (more than 8px and under about 30 degrees from the horizontal). A tap
+  // picks the nearest step. The value is saved once, when the finger lifts.
+  let cand = null, from = null, startValue = "";
+  function levelAt(e) {
     const x = e.clientX - input.getBoundingClientRect().x;
-    follow(4 * ((rtl ? width - x : x) - 14) / (width - 28));
+    return Math.min(4, Math.max(0, 4 * ((rtl ? width - x : x) - 14) / (width - 28)));
   }
-  function end(e) {
-    if (pointer !== e.pointerId) return;
-    pointer = null;
-    sync();
+  function setLevel(v, live) {
+    const next = String(Math.round(v) + 1);
+    if (input.value !== next) { input.value = next; input.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (live) follow(v);
   }
-  input.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || pointer !== null || input.disabled) return;
-    pointer = e.pointerId;
-    input.setPointerCapture(pointer);
-    move(e);
-  });
-  input.addEventListener("pointermove", move);
-  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) input.addEventListener(ev, end);
+  function down(e) {
+    if (e.button !== 0 || cand !== null || pointer !== null || input.disabled || width <= 28) return;
+    cand = e.pointerId;
+    from = { x: e.clientX, y: e.clientY };
+    startValue = input.value;
+  }
+  function move(e) {
+    if (width <= 28) return;
+    if (pointer === e.pointerId) { setLevel(levelAt(e), true); return; }
+    if (cand !== e.pointerId) return;
+    const dx = Math.abs(e.clientX - from.x), dy = Math.abs(e.clientY - from.y);
+    if (dx > 8 && dx >= dy * 1.73) {
+      pointer = cand;
+      cand = null;
+      try { wrap.setPointerCapture(pointer); } catch (_) {}
+      setLevel(levelAt(e), true);
+    } else if (dy > 8) cand = null;
+  }
+  function up(e) {
+    if (pointer === e.pointerId) {
+      pointer = null;
+      if (input.value !== startValue) input.dispatchEvent(new Event("change", { bubbles: true }));
+      sync();
+    } else if (cand === e.pointerId) {
+      cand = null;
+      if (Math.abs(e.clientX - from.x) <= 8 && Math.abs(e.clientY - from.y) <= 8) {
+        setLevel(levelAt(e), false);
+        if (input.value !== startValue) input.dispatchEvent(new Event("change", { bubbles: true }));
+        sync();
+      }
+    }
+  }
+  function cancel(e) {
+    if (cand === e.pointerId) cand = null;
+    if (pointer === e.pointerId) {
+      pointer = null;
+      if (input.value !== startValue) { input.value = startValue; input.dispatchEvent(new Event("input", { bubbles: true })); }
+      sync();
+    }
+  }
+  wrap.addEventListener("pointerdown", down);
+  wrap.addEventListener("pointermove", move);
+  wrap.addEventListener("pointerup", up);
+  wrap.addEventListener("pointercancel", cancel);
   wrap.classList.add("ready");
   new ResizeObserver(resize).observe(wrap);
   new MutationObserver(resize).observe(document.documentElement, { attributes: true, attributeFilter: ["dir", "data-theme"] });
@@ -7469,6 +7550,10 @@ function syncDynamicSettingsUi() {
   $("sumOwn").hidden = $("f-summary_provider").value !== "custom";
   // How the caller hears back only matters when bookings are on.
   $("apptReplyBox").hidden = $("f-appointment_mode").value === "off";
+  // Texting off: only the AI call-back is left, so the choice between text and call goes away.
+  const apptSms = !!$("apptReplyBox").querySelector('[data-k="appointment_sms"]').checked;
+  $("apptReplyField").hidden = !apptSms;
+  $("apptReplyHelp").hidden = $("f-appointment_reply").value !== "auto";
   renderImportant();
   tsRender(false);
   refreshLangCombos();
@@ -7953,7 +8038,7 @@ function renderAdvPermsAndSims() {
 
 // ---------------------------------------------------------------- Backup, Packs, Voices & Extra Languages
 const BK_ORDER = ["settings", "keys", "contacts", "numbers", "phones", "errands", "calls", "tasks"];
-const BK_EXPORT_ON = new Set(["settings", "keys", "contacts", "numbers", "phones", "errands"]);
+const BK_EXPORT_ON = new Set(["settings", "contacts", "numbers", "phones", "errands"]);
 const BK_BIG = new Set(["calls", "tasks"]);
 const BK_MAX_IMPORT = 200 * 1024 * 1024;
 let bk = null, bkBusy = false, bkPhase = "", bkAll = false;
@@ -8017,8 +8102,14 @@ const bkTicked = (host) => Array.from(host.querySelectorAll("input:checked"), (b
 function bkExportAsk() {
   return new Promise((resolve) => {
     const d = $("bkExpDlg"), host = $("bkExpItems"), enc = $("bkExpEnc"), pw = $("bkExpPw"), pw2 = $("bkExpPw2"), err = $("bkExpPwErr");
-    enc.checked = false; pw.value = ""; pw2.value = "";
+    enc.checked = false; enc.disabled = false; pw.value = ""; pw2.value = "";
     const sync = () => {
+      const ticked = bkTicked(host);
+      // Keys and passwords never leave without a password on the file.
+      if (ticked.includes("keys")) enc.checked = true;
+      enc.disabled = ticked.includes("keys");
+      $("bkExpHas").textContent = ticked.length ? t("bk_exp_has", { list: ticked.map(bkName).join(t("list_sep")) }) : "";
+      $("bkExpWarn").hidden = enc.checked || !ticked.some((id) => id !== "settings");
       $("bkExpPwBox").hidden = !enc.checked;
       const a = pw.value.trim(), b = pw2.value.trim();
       let why = "";
@@ -9255,6 +9346,10 @@ window.__bageoHandleBack = function () {
   let permDismissKey = "";
   let dlgSavedTimer = 0;
 
+  function notifBlocked() {
+    return !!(native && native.checks && native.checks.notif_ok === false);
+  }
+
   function hasNotifyBridge() {
     return !!(window.BageoLive && typeof window.BageoLive.getNotifySettings === "function");
   }
@@ -9302,6 +9397,7 @@ window.__bageoHandleBack = function () {
 
   // The row's grey line: how it notifies now, in a few words ("Banner · Sound").
   function styleSummary(evCfg) {
+    if (notifBlocked()) return t("m_nset_blocked");
     if (!evCfg || !evCfg.on) return t("off");
     const parts = [t("m_nset_st_" + (STYLES.includes(evCfg.style) ? evCfg.style : "tray"))];
     if (evCfg.sound) parts.push(t("m_nset_sound"));
@@ -9395,6 +9491,9 @@ window.__bageoHandleBack = function () {
   function nsetRender() {
     if ($("nsetRoot").hidden) return;
     renderPermBanner();
+    const off = notifBlocked();
+    $("nsetOffBanner").hidden = !off;
+    for (const id of ["nsetCallsTop", "nsetOtherList"]) $(id).classList.toggle("nset-off", off);
     $("nsetRingOn").checked = !!nset.ring_preview_on;
     $("nsetRingSecsBox").hidden = !nset.ring_preview_on;
     fillRingSecsSelect();
@@ -9444,6 +9543,14 @@ window.__bageoHandleBack = function () {
     } catch (_) {}
   }
   $("nsetSys").addEventListener("click", openSystemNotifySettings);
+  $("nsetOffGo").addEventListener("click", () => {
+    haptic("tap");
+    try {
+      if (window.BageoLive && typeof window.BageoLive.openNotificationSettings === "function") window.BageoLive.openNotificationSettings();
+      else if (window.BageoAndroid && typeof window.BageoAndroid.runSetupAction === "function") window.BageoAndroid.runSetupAction("app_settings");
+    } catch (_) {}
+  });
+  window.__nsetRefresh = () => { if (hasNotifyBridge()) nsetRender(); };
   $("nsetDlgSys").addEventListener("click", openSystemNotifySettings);
 
   function openEventDlg(evKey) {
@@ -9455,6 +9562,7 @@ window.__bageoHandleBack = function () {
     $("nsetDlgSaved").textContent = "";
     syncEventDlg();
     d.showModal();
+    $("nsetDlgForm").scrollTop = 0;
   }
 
   $("nsetPermGo").addEventListener("click", () => {
@@ -9522,6 +9630,32 @@ window.__bageoHandleBack = function () {
   nsetLoad();
 })();
 // <!-- /batch4:notify -->
+
+// ---------------------------------------------------------------- Keyboard
+// A text field in focus brings the keyboard: the field is kept in view (centred once the page has
+// settled to the smaller space), sheets use the whole height, and in landscape the big title folds.
+(function () {
+  "use strict";
+  const root = document.documentElement;
+  const isText = (el) => !!el && el.matches && el.matches("textarea,input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=submit],[type=file])");
+  let outTimer = 0;
+  const center = (el) => { if (el.isConnected && document.activeElement === el) { try { el.scrollIntoView({ block: "center", behavior: "auto" }); } catch (_) {} } };
+  document.addEventListener("focusin", (e) => {
+    if (!isText(e.target)) return;
+    clearTimeout(outTimer);
+    root.classList.add("kb-open");
+    setTimeout(() => center(e.target), 80);
+    setTimeout(() => center(e.target), 350);
+  });
+  document.addEventListener("focusout", () => {
+    clearTimeout(outTimer);
+    outTimer = setTimeout(() => { if (!isText(document.activeElement)) root.classList.remove("kb-open"); }, 120);
+  });
+  const vv = window.visualViewport;
+  const again = () => { const el = document.activeElement; if (isText(el)) center(el); };
+  if (vv) vv.addEventListener("resize", again);
+  window.addEventListener("resize", again);
+})();
 
 // ---------------------------------------------------------------- Boot
 (async function boot() {

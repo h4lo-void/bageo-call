@@ -1660,6 +1660,11 @@
     "ct_imp_formats": "vCard, CSV, Excel, Word, Text, PDF oder Bilder, bis 10 MB.",
     "m_nset_sys": "Benachrichtigungseinstellungen des Systems öffnen",
     "m_nset_silent": "Lautlos",
-    "m_nset_g_cal": "Kalender & Termine"
+    "m_nset_g_cal": "Kalender & Termine",
+    "m_ai_warn_desc": "Eingeschaltet, kann aber noch nicht antworten.",
+    "m_nset_off": "Benachrichtigungen sind auf dem Handy aus, die Einstellungen unten wirken nicht.",
+    "m_nset_blocked": "Ohne Wirkung",
+    "bk_exp_has": "Die Datei enthält: {list}.",
+    "bk_exp_plain": "Ohne Passwort kann jeder die Datei lesen, der sie hat."
   }
 }

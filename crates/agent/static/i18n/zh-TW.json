@@ -1660,6 +1660,11 @@
     "ct_imp_formats": "vCard、CSV、Excel、Word、文字檔、PDF 或圖片，最大 10 MB。",
     "m_nset_sys": "開啟系統通知設定",
     "m_nset_silent": "靜音",
-    "m_nset_g_cal": "行事曆與預約"
+    "m_nset_g_cal": "行事曆與預約",
+    "m_ai_warn_desc": "已開啟，但還不能接聽。",
+    "m_nset_off": "手機的通知權限已關閉，下面設定不會生效。",
+    "m_nset_blocked": "不會生效",
+    "bk_exp_has": "檔案會包含：{list}。",
+    "bk_exp_plain": "沒加密的話，拿到這個檔案的人都能讀取內容。"
   }
 }

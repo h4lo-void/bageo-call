@@ -1660,6 +1660,11 @@
     "ct_imp_formats": "vCard, CSV, Excel, Word, texte, PDF ou images, 10 Mo maximum.",
     "m_nset_sys": "Ouvrir les paramètres de notification du système",
     "m_nset_silent": "Silencieux",
-    "m_nset_g_cal": "Agenda et rendez-vous"
+    "m_nset_g_cal": "Agenda et rendez-vous",
+    "m_ai_warn_desc": "Activé, mais ne peut pas encore répondre.",
+    "m_nset_off": "Les notifications du téléphone sont désactivées : les réglages ci-dessous n’auront aucun effet.",
+    "m_nset_blocked": "Sans effet",
+    "bk_exp_has": "Le fichier contiendra : {list}.",
+    "bk_exp_plain": "Sans mot de passe, toute personne ayant ce fichier peut le lire."
   }
 }

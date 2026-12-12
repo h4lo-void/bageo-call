@@ -1660,6 +1660,11 @@
     "ct_imp_formats": "vCard, CSV, Excel, Word, 텍스트, PDF, 이미지, 최대 10MB.",
     "m_nset_sys": "시스템 알림 설정 열기",
     "m_nset_silent": "무음",
-    "m_nset_g_cal": "캘린더 및 예약"
+    "m_nset_g_cal": "캘린더 및 예약",
+    "m_ai_warn_desc": "켜져 있지만 아직 받을 수 없어요.",
+    "m_nset_off": "휴대폰 알림이 꺼져 있어 아래 설정이 적용되지 않아요.",
+    "m_nset_blocked": "적용되지 않음",
+    "bk_exp_has": "파일에 포함되는 내용: {list}.",
+    "bk_exp_plain": "비밀번호가 없으면 이 파일을 가진 사람은 누구나 내용을 읽을 수 있어요."
   }
 }

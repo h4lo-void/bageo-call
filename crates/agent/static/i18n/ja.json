@@ -1660,6 +1660,11 @@
     "ct_imp_formats": "vCard・CSV・Excel・Word・テキスト・PDF・画像、最大 10 MB。",
     "m_nset_sys": "システムの通知設定を開く",
     "m_nset_silent": "サイレント",
-    "m_nset_g_cal": "カレンダーと予約"
+    "m_nset_g_cal": "カレンダーと予約",
+    "m_ai_warn_desc": "オンですが、まだ応答できません。",
+    "m_nset_off": "スマホの通知がオフのため、以下の設定は反映されません。",
+    "m_nset_blocked": "反映されません",
+    "bk_exp_has": "ファイルの内容：{list}。",
+    "bk_exp_plain": "パスワードなしだと、このファイルを持つ人は誰でも中身を読めます。"
   }
 }
