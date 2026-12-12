@@ -705,7 +705,7 @@ object OwnerRing {
             text(ctx, "sa_incoming_title", "Incoming call")
         }
         val b = NotificationCompat.Builder(ctx, RING_CHANNEL_ID)
-            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx))
+            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx)).setLargeIcon(BageoStatusIcon.largeIcon(ctx))
             .setContentTitle(display)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -759,7 +759,7 @@ object OwnerRing {
             text(ctx, "sa_missed_title", "Missed call")
         }
         val b = NotificationCompat.Builder(ctx, channelId)
-            .setSmallIcon(BageoStatusIcon.ALERT).setColor(BageoStatusIcon.accent(ctx))
+            .setSmallIcon(BageoStatusIcon.ALERT).setColor(BageoStatusIcon.accent(ctx)).setLargeIcon(BageoStatusIcon.largeIcon(ctx))
             .setContentTitle(title)
             .setContentText(number.ifBlank { text(ctx, "sa_call_unknown", "Unknown caller") })
             .setContentIntent(open)

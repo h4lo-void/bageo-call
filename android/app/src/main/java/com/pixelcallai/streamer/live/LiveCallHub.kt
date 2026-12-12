@@ -341,7 +341,7 @@ object LiveCallHub {
         val who = LiveText.callerTitle(ctx, s)
         val sub = LiveText.callerSubtitle(ctx, s)
         val b = NotificationCompat.Builder(ctx, channel)
-            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx))
+            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx)).setLargeIcon(BageoStatusIcon.largeIcon(ctx))
             .setContentTitle(who)
             .setContentText(s.noteNotice?.let { label(ctx, it) } ?: sub.ifBlank { label(ctx, "ai_listening") })
             .setCategory(NotificationCompat.CATEGORY_CALL)

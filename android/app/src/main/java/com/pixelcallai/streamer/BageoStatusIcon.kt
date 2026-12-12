@@ -4,6 +4,8 @@
 package com.pixelcallai.streamer
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
 import androidx.core.app.NotificationCompat
@@ -43,7 +45,43 @@ object BageoStatusIcon {
         FALLBACK
     }
 
-    /** Small icon and colour in one call; [alert] picks the badge version. */
+    /** Small icon, colour and large icon in one call; [alert] picks the badge version. */
     fun apply(ctx: Context, b: NotificationCompat.Builder, alert: Boolean = false): NotificationCompat.Builder =
-        b.setSmallIcon(if (alert) ALERT else NORMAL).setColor(accent(ctx))
+        b.setSmallIcon(if (alert) ALERT else NORMAL).setColor(accent(ctx)).setLargeIcon(largeIcon(ctx))
+
+    private fun launcherName(icon: String?): String? = when (icon) {
+        "blue", "black", "white", "line", "theme" -> "sa_launcher_$icon"
+        else -> null
+    }
+
+    private var cachedIcon: String? = null
+    private var cachedBitmap: Bitmap? = null
+
+    /** The logo the owner picked as a large notification icon; null when none was picked. */
+    @Synchronized
+    fun largeIcon(ctx: Context): Bitmap? = try {
+        val icon = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_APP_ICON, null)
+        val name = launcherName(icon)
+        if (name == null) {
+            null
+        } else if (cachedIcon == icon && cachedBitmap != null) {
+            cachedBitmap
+        } else {
+            val id = ctx.resources.getIdentifier(name, "mipmap", ctx.packageName)
+            val d = if (id != 0) ctx.getDrawable(id) else null
+            if (d == null) {
+                null
+            } else {
+                val size = (ctx.resources.displayMetrics.density * 64).toInt().coerceAtLeast(96)
+                val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                d.setBounds(0, 0, size, size)
+                d.draw(Canvas(bmp))
+                cachedIcon = icon
+                cachedBitmap = bmp
+                bmp
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
 }

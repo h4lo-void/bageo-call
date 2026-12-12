@@ -79,7 +79,7 @@ object LocalNotices {
             }
         }
         val builder = NotificationCompat.Builder(ctx, chId)
-            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx))
+            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx)).setLargeIcon(BageoStatusIcon.largeIcon(ctx))
             .setContentTitle(title)
             .setContentText(firstLine)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

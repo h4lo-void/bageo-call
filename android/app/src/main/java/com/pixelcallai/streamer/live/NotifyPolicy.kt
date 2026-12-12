@@ -393,7 +393,7 @@ object NotifyPolicy {
         val title = built.extras.getCharSequence(Notification.EXTRA_TITLE)
         val pb = NotificationCompat.Builder(ctx, built.channelId ?: NotifyRules.legacyChannelId(e))
             .setSmallIcon(if (built.icon != 0) built.icon else BageoStatusIcon.NORMAL)
-            .setColor(BageoStatusIcon.accent(ctx))
+            .setColor(BageoStatusIcon.accent(ctx)).setLargeIcon(BageoStatusIcon.largeIcon(ctx))
             .setContentText(eventName(ctx, kv, e))
         if (!title.isNullOrBlank()) pb.setContentTitle(title)
         return pb.build()

@@ -1838,10 +1838,11 @@ class StandaloneUi(private val activity: Activity) {
             // (env(safe-area-inset-top / -bottom)), like the system apps: its header
             // and tab bar run to the screen edges and a sheet's dimming covers the
             // status bar too. Padding here as well left empty strips. Only the
-            // keyboard pushes the page up.
+            // keyboard pushes the page up. The sides (landscape bars and cutout) go to
+            // the page as --bageo-inset-left/-right too.
             lastBars = bars
             injectInsets()
-            view.setPadding(bars.left, 0, bars.right, (ime.bottom - bars.bottom).coerceAtLeast(0))
+            view.setPadding(0, 0, 0, (ime.bottom - bars.bottom).coerceAtLeast(0))
             insets
         }
     }
