@@ -13,6 +13,7 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -293,6 +294,11 @@ class MainActivity : Activity() {
             return
         }
         handleLaunchIntent(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (StandaloneUi.ENABLED) standaloneUi.onConfigurationChanged()
     }
 
     private fun handleLaunchIntent(intent: Intent?) {

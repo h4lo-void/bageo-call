@@ -191,6 +191,17 @@ class StandaloneUi(private val activity: Activity) {
         handleLaunchIntent(intent)
     }
 
+    /**
+     * Rotation and window resizes do not re-create the activity (manifest configChanges), so the
+     * page and its unsaved draft stay. Android sends fresh insets after a rotation; the page is
+     * also told again once the new size has settled.
+     */
+    fun onConfigurationChanged() {
+        if (!::webView.isInitialized) return
+        webView.requestApplyInsets()
+        webView.post { injectInsets() }
+    }
+
     fun onStart() {
         LocalAudioGuard(activity).setConsolePreviewAllowed(true)
         // In normal-phone mode the app's call link is up only while the console shows (AI errands).
@@ -1840,9 +1851,12 @@ class StandaloneUi(private val activity: Activity) {
             // status bar too. Padding here as well left empty strips. Only the
             // keyboard pushes the page up. The sides (landscape bars and cutout) go to
             // the page as --bageo-inset-left/-right too.
-            lastBars = bars
+            // The keyboard covers the gesture bar too (its inset includes it), so the page is lifted
+            // by the whole keyboard and its bottom inset is 0 meanwhile: the bar is not counted twice.
+            val keyboardUp = insets.isVisible(WindowInsetsCompat.Type.ime()) && ime.bottom > 0
+            lastBars = androidx.core.graphics.Insets.of(bars.left, bars.top, bars.right, if (keyboardUp) 0 else bars.bottom)
             injectInsets()
-            view.setPadding(0, 0, 0, (ime.bottom - bars.bottom).coerceAtLeast(0))
+            view.setPadding(0, 0, 0, if (keyboardUp) ime.bottom else 0)
             insets
         }
     }

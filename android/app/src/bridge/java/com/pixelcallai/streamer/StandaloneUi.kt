@@ -15,6 +15,7 @@ import android.os.Bundle
 class StandaloneUi(private val activity: Activity) {
     fun onCreate(savedInstanceState: Bundle?) {}
     fun onNewIntent(intent: Intent) {}
+    fun onConfigurationChanged() {}
     fun onStart() {}
     fun onStop() {}
     fun onResume() {}

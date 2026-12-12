@@ -5,6 +5,7 @@ package com.pixelcallai.streamer
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,6 +19,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -62,6 +64,7 @@ class OwnerCallActivity : Activity() {
     private lateinit var dialSimContainer: LinearLayout
     private lateinit var btnDialPlace: Button
 
+    private lateinit var dialGrid: GridLayout
     private var currentMode = MODE_IN_CALL
     private var callerId = ""
     private var callerName = ""
@@ -112,6 +115,7 @@ class OwnerCallActivity : Activity() {
         inCallPanel = findViewById(R.id.ocPanelInCall)
         dialerPanel = findViewById(R.id.ocPanelDialer)
         inCallDtmfGrid = findViewById(R.id.ocDtmfGrid)
+        dialGrid = findViewById(R.id.ocDialGrid)
 
         btnSpeaker = findViewById(R.id.ocBtnSpeaker)
         btnMute = findViewById(R.id.ocBtnMute)
@@ -134,8 +138,9 @@ class OwnerCallActivity : Activity() {
 
     private fun applyEdgeToEdgeInsets() {
         val padH = dp(20)
-        val baseTop = dp(18)
-        val baseBottom = dp(20)
+        val landscape = isLandscape()
+        val baseTop = dp(if (landscape) 8 else 18)
+        val baseBottom = dp(if (landscape) 8 else 20)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
             rootLayout.setOnApplyWindowInsetsListener { v, insets ->
@@ -328,7 +333,6 @@ class OwnerCallActivity : Activity() {
             "0" to "+",
             "#" to "",
         )
-        val dialGrid = findViewById<GridLayout>(R.id.ocDialGrid)
         dialGrid.removeAllViews()
         inCallDtmfGrid.removeAllViews()
         for ((digit, sub) in keys) {
@@ -370,14 +374,14 @@ class OwnerCallActivity : Activity() {
             )
         }
         text = ssb
-        textSize = 22f
+        setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (isLandscape()) 18f else 22f)
         setTextColor(getColor(R.color.bg_text))
         setLineSpacing(0f, 0.85f)
         layoutParams = GridLayout.LayoutParams().apply {
             width = 0
-            height = dp(58)
+            height = dp(if (isLandscape()) 48 else 58)
             columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-            val m = dp(5)
+            val m = dp(if (isLandscape()) 3 else 5)
             setMargins(m, m, m, m)
         }
         setOnClickListener { v ->
@@ -508,6 +512,7 @@ class OwnerCallActivity : Activity() {
         urgentPromptPanel.visibility = if (currentMode == MODE_URGENT) View.VISIBLE else View.GONE
         inCallPanel.visibility = if (currentMode == MODE_IN_CALL) View.VISIBLE else View.GONE
         dialerPanel.visibility = if (currentMode == MODE_DIALER) View.VISIBLE else View.GONE
+        dialGrid.visibility = if (currentMode == MODE_DIALER) View.VISIBLE else View.GONE
         reasonCard.visibility = if (currentMode == MODE_URGENT && reason.isNotBlank()) View.VISIBLE else View.GONE
         reasonText.text = reason
 
@@ -634,6 +639,9 @@ class OwnerCallActivity : Activity() {
         val secs = elapsedSec % 60L
         return String.format("%02d:%02d", mins, secs)
     }
+
+    private fun isLandscape(): Boolean =
+        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 

@@ -47,6 +47,7 @@
         <activity
             android:name=".MainActivity"
             android:enableOnBackInvokedCallback="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density"
             android:excludeFromRecents="false"
             android:windowSoftInputMode="adjustResize"
             tools:replace="android:excludeFromRecents"

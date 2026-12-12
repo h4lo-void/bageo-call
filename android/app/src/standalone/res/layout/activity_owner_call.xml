@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Portrait. The top block (who is calling) scrolls; the buttons below it never do, so answer,
+  hang up and the keys stay on screen at any font size. layout-land has the same ids with
+  the info on the left and the keypad on the right.
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/ocRoot"
     android:layout_width="match_parent"
@@ -13,83 +18,94 @@
     android:paddingEnd="20dp"
     android:paddingBottom="24dp">
 
-    <TextView
-        android:id="@+id/ocBadge"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/bg_badge_accent"
-        android:paddingStart="14dp"
-        android:paddingTop="5dp"
-        android:paddingEnd="14dp"
-        android:paddingBottom="5dp"
-        android:fontFamily="sans-serif-medium"
-        android:textColor="@color/bg_on_accent_soft"
-        android:textSize="14sp" />
-
-    <FrameLayout
-        android:id="@+id/ocAvatarWrap"
-        android:layout_width="88dp"
-        android:layout_height="88dp"
-        android:layout_marginTop="18dp"
-        android:background="@drawable/bg_avatar_circle">
-
-        <TextView
-            android:id="@+id/ocAvatarText"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:fontFamily="sans-serif-medium"
-            android:textColor="@color/bg_on_accent_soft"
-            android:textSize="32sp" />
-    </FrameLayout>
-
-    <TextView
-        android:id="@+id/ocTitle"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
-        android:ellipsize="end"
-        android:gravity="center"
-        android:maxLines="2"
-        android:fontFamily="sans-serif-medium"
-        android:textColor="@color/bg_text"
-        android:textSize="28sp" />
-
-    <TextView
-        android:id="@+id/ocSubtitle"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:fontFamily="sans-serif-medium"
-        android:gravity="center"
-        android:textColor="@color/bg_muted"
-        android:textSize="15sp" />
-
-    <LinearLayout
-        android:id="@+id/ocReasonCard"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
-        android:background="@drawable/bg_card"
-        android:orientation="vertical"
-        android:padding="20dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/ocReasonText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:lineSpacingMultiplier="1.25"
-            android:textColor="@color/bg_text"
-            android:textSize="15sp" />
-    </LinearLayout>
-
-    <View
-        android:id="@+id/ocTopSpacer"
+    <ScrollView
+        android:id="@+id/ocInfoScroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_weight="1"
+        android:fillViewport="true"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/ocBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_badge_accent"
+                android:paddingStart="14dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="5dp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/bg_on_accent_soft"
+                android:textSize="14sp" />
+
+            <FrameLayout
+                android:id="@+id/ocAvatarWrap"
+                android:layout_width="88dp"
+                android:layout_height="88dp"
+                android:layout_marginTop="18dp"
+                android:background="@drawable/bg_avatar_circle">
+
+                <TextView
+                    android:id="@+id/ocAvatarText"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/bg_on_accent_soft"
+                    android:textSize="32sp" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/ocTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="2"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/bg_text"
+                android:textSize="28sp" />
+
+            <TextView
+                android:id="@+id/ocSubtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:textColor="@color/bg_muted"
+                android:textSize="15sp" />
+
+            <LinearLayout
+                android:id="@+id/ocReasonCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="20dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/ocReasonText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingMultiplier="1.25"
+                    android:textColor="@color/bg_text"
+                    android:textSize="15sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
 
     <!--
       Mode 1: Whitelist Direct Incoming. Answer and hang up are the call's buttons; "hand to
@@ -106,8 +122,10 @@
         <Button
             android:id="@+id/ocBtnWlAnswer"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
             android:background="@drawable/bg_btn_accent"
+            android:minHeight="56dp"
             android:stateListAnimator="@null"
             android:text="@string/sa_btn_answer"
             android:textAllCaps="false"
@@ -118,9 +136,10 @@
         <Button
             android:id="@+id/ocBtnWlReject"
             android:layout_width="match_parent"
-            android:layout_height="50dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:background="@drawable/bg_btn_danger"
+            android:minHeight="50dp"
             android:stateListAnimator="@null"
             android:text="@string/sa_btn_hangup"
             android:textAllCaps="false"
@@ -131,11 +150,12 @@
         <Button
             android:id="@+id/ocBtnWlHandAi"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
+            android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
-            android:layout_marginTop="32dp"
+            android:layout_marginTop="24dp"
             android:background="@android:color/transparent"
             android:minWidth="0dp"
+            android:minHeight="48dp"
             android:paddingStart="16dp"
             android:paddingEnd="16dp"
             android:stateListAnimator="@null"
@@ -157,8 +177,10 @@
         <Button
             android:id="@+id/ocBtnUrgentTake"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
             android:background="@drawable/bg_btn_accent"
+            android:minHeight="56dp"
             android:stateListAnimator="@null"
             android:text="@string/sa_btn_takeover_now"
             android:textAllCaps="false"
@@ -169,9 +191,10 @@
         <Button
             android:id="@+id/ocBtnUrgentDecline"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:background="@drawable/bg_btn_secondary"
+            android:minHeight="52dp"
             android:stateListAnimator="@null"
             android:text="@string/sa_btn_let_ai_handle"
             android:textAllCaps="false"
@@ -192,6 +215,7 @@
             android:id="@+id/ocDtmfGrid"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
             android:layout_marginBottom="12dp"
             android:columnCount="3"
             android:visibility="gone" />
@@ -199,15 +223,17 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
             android:orientation="horizontal">
 
             <Button
                 android:id="@+id/ocBtnSpeaker"
                 android:layout_width="0dp"
-                android:layout_height="50dp"
+                android:layout_height="wrap_content"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_btn_secondary"
+                android:minHeight="50dp"
                 android:stateListAnimator="@null"
                 android:text="@string/sa_btn_speaker_off"
                 android:textAllCaps="false"
@@ -218,10 +244,11 @@
             <Button
                 android:id="@+id/ocBtnMute"
                 android:layout_width="0dp"
-                android:layout_height="50dp"
+                android:layout_height="wrap_content"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_btn_secondary"
+                android:minHeight="50dp"
                 android:stateListAnimator="@null"
                 android:text="@string/sa_btn_mute"
                 android:textAllCaps="false"
@@ -232,9 +259,10 @@
             <Button
                 android:id="@+id/ocBtnKeypad"
                 android:layout_width="0dp"
-                android:layout_height="50dp"
+                android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:background="@drawable/bg_btn_secondary"
+                android:minHeight="50dp"
                 android:stateListAnimator="@null"
                 android:text="@string/sa_btn_keypad"
                 android:textAllCaps="false"
@@ -246,9 +274,10 @@
         <Button
             android:id="@+id/ocBtnInCallHangup"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:background="@drawable/bg_btn_danger"
+            android:minHeight="56dp"
             android:stateListAnimator="@null"
             android:text="@string/sa_btn_hangup"
             android:textAllCaps="false"
@@ -274,6 +303,7 @@
             android:gravity="center"
             android:hint="@string/sa_dial_hint"
             android:inputType="phone"
+            android:maxLines="1"
             android:paddingStart="16dp"
             android:paddingEnd="16dp"
             android:textColor="@color/bg_text"
@@ -305,10 +335,11 @@
             <Button
                 android:id="@+id/ocBtnDialClose"
                 android:layout_width="0dp"
-                android:layout_height="54dp"
+                android:layout_height="wrap_content"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="0.9"
                 android:background="@drawable/bg_btn_secondary"
+                android:minHeight="54dp"
                 android:stateListAnimator="@null"
                 android:text="@string/sa_btn_close"
                 android:textAllCaps="false"
@@ -319,10 +350,11 @@
             <Button
                 android:id="@+id/ocBtnDialPlace"
                 android:layout_width="0dp"
-                android:layout_height="54dp"
+                android:layout_height="wrap_content"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1.5"
                 android:background="@drawable/bg_btn_accent"
+                android:minHeight="54dp"
                 android:stateListAnimator="@null"
                 android:text="@string/sa_btn_dial"
                 android:textAllCaps="false"
@@ -333,9 +365,10 @@
             <Button
                 android:id="@+id/ocBtnDialBack"
                 android:layout_width="0dp"
-                android:layout_height="54dp"
+                android:layout_height="wrap_content"
                 android:layout_weight="0.9"
                 android:background="@drawable/bg_btn_secondary"
+                android:minHeight="54dp"
                 android:stateListAnimator="@null"
                 android:text="@string/sa_btn_backspace"
                 android:textAllCaps="false"
