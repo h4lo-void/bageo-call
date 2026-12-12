@@ -112,15 +112,30 @@ fn a_note_is_passed_on_while_stalling_too() {
 
 fn note_text(payload: &str) -> String {
     let v: Value = serde_json::from_str(payload).expect("JSON");
-    assert_eq!(v["clientContent"]["turnComplete"], false, "asks for no reply now");
-    v["clientContent"]["turns"][0]["parts"][0]["text"].as_str().expect("text").to_string()
+    // A note that asked for no reply sat unsaid until the caller spoke twice more.
+    assert_eq!(v["clientContent"]["turnComplete"], true, "the AI passes it on now, nobody has to ask again");
+    let turns = v["clientContent"]["turns"].as_array().expect("turns");
+    assert_eq!(turns.len(), 1, "{payload}");
+    assert_eq!(turns[0]["role"], "user", "{payload}");
+    turns[0]["parts"][0]["text"].as_str().expect("text").to_string()
 }
 
 /// The note carries the owner's words once, on one line, marked as not said
 /// by the caller; answering as the assistant it may say the owner told it.
 #[test]
 fn the_note_carries_the_owners_words_in_any_language() {
-    for text in ["我今天在家", "今日は家にいます", "오늘 집에 있어요", "Estoy en casa", "Je suis à la maison", "أنا في البيت اليوم", "วันนี้อยู่บ้าน"] {
+    for text in [
+        "我今天在家",
+        "I'll be home at 8 pm",
+        "今日は家にいます",
+        "오늘 집에 있어요",
+        "Estoy en casa",
+        "Je suis à la maison",
+        "أنا في البيت اليوم",
+        "วันนี้อยู่บ้าน",
+        "मैं आज घर पर हूँ",
+        "Я сегодня дома",
+    ] {
         for assistant in [false, true] {
             let got = note_text(&client_content(text, crate::locale::Lang::En, assistant));
             assert_eq!(got.matches(text).count(), 1, "{text}: {got}");

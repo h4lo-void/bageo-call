@@ -10995,6 +10995,23 @@ pub async fn run_session(
     .await
 }
 
+/// What the owner told the AI from the phone, next to pass on on `serial`'s
+/// call (`nid`, text): [`crate::live_feed`], a replay's own in tests.
+fn owner_note_next(serial: &str) -> Option<(String, String)> {
+    #[cfg(test)]
+    if let Some(n) = replay_tests::owner_note_next(serial) {
+        return Some(n);
+    }
+    crate::live_feed::next_note(serial)
+}
+
+/// The owner's note `nid` reached the AI: the phone shows it passed on.
+fn owner_note_sent(serial: &str, nid: &str) {
+    #[cfg(test)]
+    replay_tests::owner_note_sent(serial, nid);
+    crate::live_feed::note_sent(serial, nid);
+}
+
 struct TurnCompleteCtx<'a> {
     serial: &'a str,
     sink: &'a mut LiveSink,
@@ -11491,7 +11508,7 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
         goodbye_pending: *ctx.goodbye_pending,
         ivr: ctx.ivr_active,
     });
-    let owner_next = if owner_can_tell { crate::live_feed::next_note(serial) } else { None };
+    let owner_next = if owner_can_tell { owner_note_next(serial) } else { None };
     if let Some((nid, text)) = owner_next {
         let payload = in_spoken(
             crate::owner_note::client_content(&text, ctx.prompt_lang, crate::locale::active().assistant),
@@ -11506,7 +11523,7 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
         .await
         {
             Ok(()) => {
-                crate::live_feed::note_sent(serial, &nid);
+                owner_note_sent(serial, &nid);
                 info!("owner_note sent serial={serial} chars={}", text.chars().count());
             }
             Err(e) => warn!("Owner note send failed serial={serial}: {e:#}"),

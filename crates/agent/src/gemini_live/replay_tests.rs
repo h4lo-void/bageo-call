@@ -64,6 +64,46 @@ fn take_measured() -> Vec<(u64, &'static str)> {
     MEASURED.lock().unwrap().drain(..).collect()
 }
 
+/// What the owner typed on a replay's call, standing in for
+/// [`crate::live_feed`] (its hub lives on the phone only): `(serial, nid,
+/// text)`, the first one next. One replay at a time.
+static OWNER_NOTES: StdMutex<Vec<(String, String, String)>> = StdMutex::new(Vec::new());
+/// The `nid`s passed on to the AI, in order.
+static OWNER_NOTES_SENT: StdMutex<Vec<String>> = StdMutex::new(Vec::new());
+
+/// The note to pass on next on `serial`'s call, if a replay typed one.
+pub(super) fn owner_note_next(serial: &str) -> Option<(String, String)> {
+    let g = OWNER_NOTES.lock().ok()?;
+    g.iter().find(|(s, _, _)| s == serial).map(|(_, nid, text)| (nid.clone(), text.clone()))
+}
+
+/// Note `nid` reached the AI.
+pub(super) fn owner_note_sent(serial: &str, nid: &str) {
+    let Ok(mut g) = OWNER_NOTES.lock() else { return };
+    if let Some(i) = g.iter().position(|(s, n, _)| s == serial && n == nid) {
+        g.remove(i);
+        OWNER_NOTES_SENT.lock().unwrap().push(nid.to_string());
+    }
+}
+
+/// The owner types `text` on the replay's call.
+fn owner_types(nid: &str, text: &str) {
+    OWNER_NOTES.lock().unwrap().push(("replay-serial".into(), nid.into(), text.into()));
+}
+
+fn owner_notes_passed_on() -> Vec<String> {
+    OWNER_NOTES_SENT.lock().unwrap().clone()
+}
+
+fn clear_owner_notes() {
+    if let Ok(mut g) = OWNER_NOTES.lock() {
+        g.clear();
+    }
+    if let Ok(mut g) = OWNER_NOTES_SENT.lock() {
+        g.clear();
+    }
+}
+
 type SendPlan = Vec<(&'static str, u32)>;
 type SendLog = Vec<(String, bool)>;
 
@@ -386,6 +426,7 @@ impl Drop for Fake {
         fail_sends(&[]);
         clear_ws_end();
         release_tools();
+        clear_owner_notes();
         if let Ok(mut v) = MEASURED.lock() {
             v.clear();
         }
@@ -4790,4 +4831,128 @@ async fn replay_l2_closing_repeat_guard_mutes_extra_ai_turn() {
     report("l2_repeat_guard", &fake, &r, force);
     assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
     assert!(force);
+}
+
+// ------------------------------------------------------------ "Tell the AI"
+
+/// The turns sent on the first connection that carry the owner's `text`.
+fn note_turns(fake: &Fake, text: &str) -> Vec<Value> {
+    fake.of(0, "clientContent")
+        .into_iter()
+        .filter(|v| v.pointer("/clientContent/turns/0/parts/0/text").and_then(Value::as_str).is_some_and(|t| t.contains(text)))
+        .collect()
+}
+
+/// A persona call that has opened and played its first words, then the
+/// caller's turn, up to its end; with the AI's audio count before it.
+async fn call_with_caller_turn(fake: &Fake) -> (Call, u64) {
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let opening = call.downlink.load(Ordering::Relaxed);
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await, "the caller's turn ends");
+    (call, opening)
+}
+
+/// What the owner types while the line is quiet goes at once, as a turn the AI
+/// speaks now: the caller hears it without asking again, and the phone hears
+/// it was passed on. Thai: no spaces between words.
+#[tokio::test]
+async fn replay_owner_note_on_a_quiet_line_is_said_without_waiting() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let note = "วันนี้กลับถึงบ้านสองทุ่ม";
+    let mut s = opened();
+    s.extend([Step::Await("realtimeInput.activityEnd", 1), Step::Send(model_audio(400)), Step::Send(turn_complete())]);
+    let fake = Fake::start(vec![s]).await;
+    let (call, opening) = call_with_caller_turn(&fake).await;
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > opening).await, "the AI answers");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    owner_types("q1", note);
+    let said = wait_until(|| !note_turns(&fake, note).is_empty()).await;
+    let (r, force) = call.hang_up().await;
+    report("owner_note_quiet_line", &fake, &r, force);
+    assert!(said, "passed on while nobody talks, not on the caller's next words");
+    let turns = note_turns(&fake, note);
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_eq!(turns[0]["clientContent"]["turnComplete"], true, "the AI says it now: {}", turns[0]);
+    assert_eq!(owner_notes_passed_on(), ["q1"]);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Typed while the AI is still talking: nothing cuts into its turn; right
+/// after it ends the AI carries on with it. Arabic: right to left.
+#[tokio::test]
+async fn replay_owner_note_while_the_ai_talks_follows_its_turn() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let note = "سأعود إلى البيت الساعة الثامنة مساءً";
+    let (go, wait) = tokio::sync::oneshot::channel();
+    let mut s = opened();
+    s.extend([
+        Step::Await("realtimeInput.activityEnd", 1),
+        Step::Send(model_audio(400)),
+        Step::AwaitSignal(wait),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+    ]);
+    let fake = Fake::start(vec![s]).await;
+    let (call, opening) = call_with_caller_turn(&fake).await;
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > opening).await, "the AI is talking");
+    owner_types("a1", note);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mid_turn = note_turns(&fake, note);
+    let _ = go.send(());
+    let said = wait_until(|| !note_turns(&fake, note).is_empty()).await;
+    let (r, force) = call.hang_up().await;
+    report("owner_note_ai_talking", &fake, &r, force);
+    assert!(mid_turn.is_empty(), "not into the AI's turn: {mid_turn:?}");
+    assert!(said, "right after the AI's turn");
+    let turns = note_turns(&fake, note);
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_eq!(turns[0]["clientContent"]["turnComplete"], true, "the AI carries on with it now: {}", turns[0]);
+    assert_eq!(owner_notes_passed_on(), ["a1"]);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Typed while the caller talks: it waits for them and for the AI's answer to
+/// them, then the AI says it in its next turn. Spanish.
+#[tokio::test]
+async fn replay_owner_note_while_the_caller_talks_waits_for_the_answer() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let note = "Hoy llego a casa a las ocho de la noche";
+    let (go, wait) = tokio::sync::oneshot::channel();
+    let mut s = opened();
+    s.extend([
+        Step::Await("realtimeInput.activityEnd", 1),
+        Step::AwaitSignal(wait),
+        Step::Send(model_audio(400)),
+        Step::Send(turn_complete()),
+    ]);
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityStart") == 1).await, "the caller talks");
+    owner_types("c1", note);
+    assert!(wait_until(|| fake.count(0, "realtimeInput.activityEnd") == 1).await, "the caller's turn ends");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let before_answer = note_turns(&fake, note);
+    let _ = go.send(());
+    let said = wait_until(|| !note_turns(&fake, note).is_empty()).await;
+    let (r, force) = call.hang_up().await;
+    report("owner_note_caller_talking", &fake, &r, force);
+    assert!(before_answer.is_empty(), "not over the caller, nor before the answer they are owed: {before_answer:?}");
+    assert!(said, "in the AI's next turn");
+    let turns = note_turns(&fake, note);
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_eq!(turns[0]["clientContent"]["turnComplete"], true, "{}", turns[0]);
+    assert_eq!(owner_notes_passed_on(), ["c1"]);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
 }
