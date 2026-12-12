@@ -514,8 +514,6 @@
     "f_stall": "Manter a pessoa falando",
     "f_stall_h": "Não passa dados nem promete nada. Desligado: recusa e desliga.",
     "f_stall_max": "Duração máxima dessas chamadas",
-    "f_stall_model": "Modelo para manter a pessoa falando",
-    "f_stall_model_h": "Vazio usa o mesmo modelo das chamadas normais.",
     "g_prompt_d": "Tudo é opcional.",
     "f_prompt": "Seu próprio prompt",
     "f_prompt_ph": "Em branco: o prompt padrão é usado",

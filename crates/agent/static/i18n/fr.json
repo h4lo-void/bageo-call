@@ -514,8 +514,6 @@
     "f_stall": "Les faire parler",
     "f_stall_h": "Ne donne rien et ne promet rien. Désactivé : refuse et raccroche.",
     "f_stall_max": "Durée maximale de ces appels",
-    "f_stall_model": "Modèle pour les faire parler",
-    "f_stall_model_h": "Vide : le même modèle que les appels normaux.",
     "g_prompt_d": "Tout est facultatif.",
     "f_prompt": "Votre propre prompt",
     "f_prompt_ph": "Vide : le prompt intégré est utilisé",

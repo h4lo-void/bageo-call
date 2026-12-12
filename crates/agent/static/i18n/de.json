@@ -514,8 +514,6 @@
     "f_stall": "Anrufer hinhalten",
     "f_stall_h": "Gibt nichts preis und verspricht nichts. Aus: lehnt ab und legt auf.",
     "f_stall_max": "Längster Anruf dieser Art",
-    "f_stall_model": "Modell zum Hinhalten",
-    "f_stall_model_h": "Leer nutzt dasselbe Modell wie normale Anrufe.",
     "g_prompt_d": "Alles optional.",
     "f_prompt": "Eigener Prompt",
     "f_prompt_ph": "Leer: Der eingebaute Prompt wird verwendet",

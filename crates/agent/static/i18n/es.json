@@ -514,8 +514,6 @@
     "f_stall": "Entretenerlos",
     "f_stall_h": "No da datos ni promete nada. Apagado: rechaza y cuelga.",
     "f_stall_max": "Duración máxima de estas llamadas",
-    "f_stall_model": "Modelo para entretenerlos",
-    "f_stall_model_h": "Vacío usa el modelo normal.",
     "g_prompt_d": "Todo es opcional.",
     "f_prompt": "Tu propio prompt",
     "f_prompt_ph": "Vacío: se usa el prompt integrado",

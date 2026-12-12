@@ -3943,16 +3943,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "f_stall_model": {
-    "where": "a label or sentence in the console. English: Model for keeping them talking",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_stall_model_h": {
-    "where": "a label or sentence in the console. English: Empty uses the normal model.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "f_status": {
     "where": "a label or sentence in the console. English: Status note",
     "who": "the owner",

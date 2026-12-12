@@ -116,7 +116,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 
 欄位名稱在 `crates/agent/src/settings_store.rs`。畫面上的說明見 [設定參考](SETTINGS.md)。
 
-通話模型是 `gemini-4-live`。存檔裡的 `gemini-3.8-live` 和 `gemini-3.8-live-extended-thinking` 會自動改成這個；再送舊名字也會改過去。拖延用的模型留空，就跟這通電話用同一個。
+通話模型是 `gemini-4-live`。存檔裡的 `gemini-3.8-live` 和 `gemini-3.8-live-extended-thinking` 會自動改成這個；再送舊名字也會改過去。`gemini_stall_model` 留空，拖延時就跟這通電話用同一個模型。
 
 ## 語音
 

@@ -514,8 +514,6 @@
     "f_stall": "Keep them talking",
     "f_stall_h": "Gives nothing and agrees to nothing. Off: declines and hangs up.",
     "f_stall_max": "Longest such call",
-    "f_stall_model": "Model for keeping them talking",
-    "f_stall_model_h": "Empty uses the normal model.",
     "g_prompt_d": "All optional.",
     "f_prompt": "Your own prompt",
     "f_prompt_ph": "Empty: the built-in prompt is used",

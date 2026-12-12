@@ -514,8 +514,6 @@
     "f_stall": "陪他聊、拖时间",
     "f_stall_h": "不透露信息、不答应。关闭则婉拒挂断。",
     "f_stall_max": "这类电话最长",
-    "f_stall_model": "拖延用的模型",
-    "f_stall_model_h": "留空则同一般通话。",
     "g_prompt_d": "都可以不填。",
     "f_prompt": "自定义提示词",
     "f_prompt_ph": "留空：使用内置提示词",
