@@ -143,8 +143,8 @@ class StandaloneUi(private val activity: Activity) {
     private val backPollRunnable = object : Runnable {
         override fun run() {
             if (activity.isDestroyed) return
-            refreshBackCapability()
-            handler.postDelayed(this, 400L)
+            if (!canBackPushed) refreshBackCapability()
+            handler.postDelayed(this, 2000L)
         }
     }
 
@@ -280,6 +280,10 @@ class StandaloneUi(private val activity: Activity) {
 
     /** Android 14+: the back gesture is forwarded to the page as it moves (see [PageBackCallback]). */
     private var backRegistered = false
+
+    /** The page has pushed its back state (setCanBack) since it loaded; the poll then stands by. */
+    @Volatile
+    private var canBackPushed = false
     private var backInProgress = false
 
     /**
@@ -554,6 +558,11 @@ class StandaloneUi(private val activity: Activity) {
                 val req = request ?: return null
                 if (!isLocalConsoleUri(req.url)) return null
                 return serveConsoleRequest(req)
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                canBackPushed = false
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -1183,6 +1192,31 @@ class StandaloneUi(private val activity: Activity) {
                 applySystemBarTheme(dark)
                 if (::webView.isInitialized) webView.setBackgroundColor(pageColor(dark))
                 syncLook()
+            }
+        }
+
+        /**
+         * The page's theme choice ("light" | "dark" | "auto") and language code, pushed as soon as
+         * it applies them. Written to [Prefs] at once; the localStorage read stays as a fallback.
+         */
+        @JavascriptInterface
+        fun setLook(themeMode: String, lang: String) {
+            activity.runOnUiThread {
+                if (activity.isDestroyed) return@runOnUiThread
+                Prefs.setAppThemeMode(activity, themeMode)
+                Prefs.setAppLanguage(activity, lang)
+                AppLook.applySplashTheme(activity)
+            }
+        }
+
+        /** True while the page has a screen to go back to; takes effect at once. */
+        @JavascriptInterface
+        fun setCanBack(can: Boolean) {
+            activity.runOnUiThread {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !backInProgress && !activity.isDestroyed) {
+                    canBackPushed = true
+                    setPageBackRegistered(can)
+                }
             }
         }
 

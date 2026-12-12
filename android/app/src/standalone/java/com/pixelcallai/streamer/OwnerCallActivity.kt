@@ -24,6 +24,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
@@ -135,10 +136,40 @@ class OwnerCallActivity : Activity() {
         applyEdgeToEdgeInsets()
         wireButtons()
         setupDialpads()
-        applyIntent(intent)
+        if (savedInstanceState != null) restoreState(savedInstanceState)
+        applyIntent(intent, restored = savedInstanceState != null)
+        if (savedInstanceState != null) {
+            // The mode, caller and waiting state this screen had reached (answered, taken over,
+            // dialled) win over the intent that first opened it; the live call snapshot
+            // (updateLiveState) then corrects whatever changed while it was being re-created.
+            currentMode = savedInstanceState.getString(STATE_MODE) ?: currentMode
+            callerId = savedInstanceState.getString(STATE_CALLER_ID) ?: callerId
+            callerName = savedInstanceState.getString(STATE_CALLER_NAME) ?: callerName
+            if (answerSentAt != 0L) findViewById<Button>(R.id.ocBtnWlAnswer).isEnabled = false
+            populateSimChips()
+            renderMode()
+        }
         // A notification button that opened this screen: answer or take over now. Not again
         // when the screen is only re-created (rotation).
         if (savedInstanceState == null) doRequested(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_MODE, currentMode)
+        outState.putString(STATE_CALLER_ID, callerId)
+        outState.putString(STATE_CALLER_NAME, callerName)
+        outState.putBoolean(STATE_DTMF, showDtmfPad)
+        outState.putLong(STATE_CALL, shownCall)
+        outState.putLong(STATE_ANSWER_AT, answerSentAt)
+        outState.putInt(STATE_SUB, selectedSubId ?: -1)
+    }
+
+    private fun restoreState(s: Bundle) {
+        showDtmfPad = s.getBoolean(STATE_DTMF, false)
+        shownCall = s.getLong(STATE_CALL, 0L)
+        answerSentAt = s.getLong(STATE_ANSWER_AT, 0L)
+        selectedSubId = s.getInt(STATE_SUB, -1).takeIf { it >= 0 }
     }
 
     private fun applyEdgeToEdgeInsets() {
@@ -215,7 +246,7 @@ class OwnerCallActivity : Activity() {
         super.onPause()
     }
 
-    private fun applyIntent(i: Intent) {
+    private fun applyIntent(i: Intent, restored: Boolean = false) {
         currentMode = i.getStringExtra("mode")?.takeIf { it.isNotBlank() } ?: MODE_IN_CALL
         val call = i.getLongExtra(OwnerRing.EXTRA_CALL, 0L)
         if (call != 0L && call != shownCall) {
@@ -232,7 +263,7 @@ class OwnerCallActivity : Activity() {
         urgentId = i.getStringExtra("urgent_id").orEmpty()
         aiMissed = i.getBooleanExtra("ai_missed", false)
         val dialPrefill = dialableNumber(i.getStringExtra("dial_number"))
-        if (currentMode == MODE_DIALER && dialPrefill.isNotBlank()) {
+        if (!restored && currentMode == MODE_DIALER && dialPrefill.isNotBlank()) {
             dialInput.setText(dialPrefill)
             dialInput.setSelection(dialPrefill.length)
         }
@@ -293,6 +324,7 @@ class OwnerCallActivity : Activity() {
             showDtmfPad = !showDtmfPad
             inCallDtmfGrid.visibility = if (showDtmfPad) View.VISIBLE else View.GONE
             styleToggleButton(btnKeypad, showDtmfPad)
+            placeActions()
         }
         val backBtn = findViewById<Button>(R.id.ocBtnDialBack)
         backBtn.setOnClickListener { v ->
@@ -571,7 +603,26 @@ class OwnerCallActivity : Activity() {
         if (currentMode != MODE_IN_CALL) inCallDtmfGrid.visibility = View.GONE
         // Landscape with large text: the avatar goes, so the name and the buttons keep the room.
         if (isLandscape() && resources.configuration.fontScale > 1.15f) avatarWrap.visibility = View.GONE
+        placeActions()
         updateLiveState()
+    }
+
+    /**
+     * Landscape: with a keypad on screen the buttons sit under the caller (left) and the keypad
+     * is on the right; without one the caller stays left and the buttons move to the right
+     * column, so the screen is two columns and no button runs across it.
+     */
+    private fun placeActions() {
+        val actions = findViewById<ViewGroup?>(R.id.ocActions) ?: return
+        val left = findViewById<ViewGroup>(R.id.ocLeftCol)
+        val right = findViewById<ViewGroup>(R.id.ocRightCol)
+        val keypad = dialGrid.visibility == View.VISIBLE || inCallDtmfGrid.visibility == View.VISIBLE
+        val target = if (keypad) left else right
+        right.visibility = if (keypad) View.GONE else View.VISIBLE
+        if (actions.parent !== target) {
+            (actions.parent as? ViewGroup)?.removeView(actions)
+            target.addView(actions)
+        }
     }
 
     private fun updateLiveState() {
@@ -654,6 +705,13 @@ class OwnerCallActivity : Activity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 
     companion object {
+        private const val STATE_MODE = "oc_mode"
+        private const val STATE_CALLER_ID = "oc_caller_id"
+        private const val STATE_CALLER_NAME = "oc_caller_name"
+        private const val STATE_DTMF = "oc_dtmf"
+        private const val STATE_CALL = "oc_call"
+        private const val STATE_ANSWER_AT = "oc_answer_at"
+        private const val STATE_SUB = "oc_sub"
         const val MODE_INCOMING_WL = "incoming_whitelist"
         const val MODE_INCOMING = OwnerRing.SCREEN_INCOMING
         const val MODE_URGENT = "urgent_prompt"

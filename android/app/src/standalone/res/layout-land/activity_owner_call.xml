@@ -19,6 +19,7 @@
     android:paddingBottom="8dp">
 
     <LinearLayout
+        android:id="@+id/ocLeftCol"
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_weight="1"
@@ -112,6 +113,12 @@
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
+
+        <LinearLayout
+            android:id="@+id/ocActions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
         <LinearLayout
             android:id="@+id/ocPanelIncomingWhitelist"
@@ -359,7 +366,18 @@
                     android:fontFamily="sans-serif-medium" />
             </LinearLayout>
         </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/ocRightCol"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="16dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:visibility="gone" />
 
     <GridLayout
         android:id="@+id/ocDialGrid"
