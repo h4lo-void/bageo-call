@@ -4,6 +4,7 @@
 package com.pixelcallai.streamer
 
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
@@ -53,10 +54,14 @@ object BageoStatusIcon {
 
     /**
      * Since Android 16 the circle at the start of a notification card shows the app's own icon
-     * (`<application android:icon>`, the original yellow one), not the alias the owner picked.
-     * This asks for the small icon there instead, tinted with [accent]. Android 16 QPR2 keeps
-     * the request only for apps holding PACKAGE_VERIFICATION_AGENT (the standalone app, a
-     * priv-app on the module's allow-list); older versions ignore it.
+     * (`<application android:icon>`, the Bageo bird in the standalone app), not the alias the
+     * owner picked. From Android 17 any app may ask for the small icon there instead, tinted
+     * with [accent], so it follows the picked colour. Android 16 QPR2 only allows that for
+     * holders of PACKAGE_VERIFICATION_AGENT, which Bageo does not ask for (too broad for an icon).
      */
-    fun extras(): Bundle = Bundle().apply { putBoolean(EXTRA_PREFER_SMALL_ICON, true) }
+    fun extras(): Bundle = Bundle().apply {
+        if (Build.VERSION.SDK_INT >= ANDROID_17) putBoolean(EXTRA_PREFER_SMALL_ICON, true)
+    }
+
+    private const val ANDROID_17 = 37
 }
