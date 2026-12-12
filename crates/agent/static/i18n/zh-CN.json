@@ -1657,6 +1657,9 @@
     "wl_call_terms_full": "完整条款",
     "cal_hint_ics": "其他日历 App：下载后自己导入",
     "n_ctl_users_h_telegram": "用户 ID 可以问 @userinfobot。",
-    "ct_imp_formats": "vCard、CSV、Excel、Word、文本文件、PDF 或图片，最大 10 MB。"
+    "ct_imp_formats": "vCard、CSV、Excel、Word、文本文件、PDF 或图片，最大 10 MB。",
+    "m_nset_sys": "打开系统通知设置",
+    "m_nset_silent": "静音",
+    "m_nset_g_cal": "日历与预约"
   }
 }

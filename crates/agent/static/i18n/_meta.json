@@ -8636,5 +8636,20 @@
     "where": "the line in the console's Import contacts drop area: which files work and the size limit. English: vCard, CSV, Excel, Word, text, PDF or pictures, up to 10 MB.",
     "who": "the owner",
     "placeholders": []
+  },
+  "m_nset_sys": {
+    "where": "Phone app, Settings > Notifications & calendar, under the list of moments and in each moment's sheet: a link that opens Android's own notification settings for this app (sound choice and the rest). English: Open system notification settings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_silent": {
+    "where": "Phone app, Settings > Notifications & calendar: the grey line under a moment says how it notifies, e.g. \"Banner · Silent\"; this word means neither sound nor vibration. One word. English: Silent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_g_cal": {
+    "where": "Phone app, Settings > Notifications & calendar: heading over the calendar suggestions and appointment booking settings. Short. English: Calendar & appointments",
+    "who": "the owner",
+    "placeholders": []
   }
 }

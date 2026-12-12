@@ -1657,6 +1657,9 @@
     "wl_call_terms_full": "利用条件の全文",
     "cal_hint_ics": "ほかのカレンダーアプリ：ダウンロードして読み込み",
     "n_ctl_users_h_telegram": "ユーザー ID は @userinfobot で確認できます。",
-    "ct_imp_formats": "vCard・CSV・Excel・Word・テキスト・PDF・画像、最大 10 MB。"
+    "ct_imp_formats": "vCard・CSV・Excel・Word・テキスト・PDF・画像、最大 10 MB。",
+    "m_nset_sys": "システムの通知設定を開く",
+    "m_nset_silent": "サイレント",
+    "m_nset_g_cal": "カレンダーと予約"
   }
 }

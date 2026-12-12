@@ -1657,6 +1657,9 @@
     "wl_call_terms_full": "Termos completos",
     "cal_hint_ics": "Qualquer outro app de agenda: importe o arquivo",
     "n_ctl_users_h_telegram": "Seu ID: o @userinfobot informa.",
-    "ct_imp_formats": "vCard, CSV, Excel, Word, texto, PDF ou imagens, até 10 MB."
+    "ct_imp_formats": "vCard, CSV, Excel, Word, texto, PDF ou imagens, até 10 MB.",
+    "m_nset_sys": "Abrir configurações de notificação do sistema",
+    "m_nset_silent": "Silencioso",
+    "m_nset_g_cal": "Agenda e compromissos"
   }
 }

@@ -1657,6 +1657,9 @@
     "wl_call_terms_full": "Conditions complètes",
     "cal_hint_ics": "Toute autre application d'agenda : importez le fichier",
     "n_ctl_users_h_telegram": "Votre ID : demandez-le à @userinfobot.",
-    "ct_imp_formats": "vCard, CSV, Excel, Word, texte, PDF ou images, 10 Mo maximum."
+    "ct_imp_formats": "vCard, CSV, Excel, Word, texte, PDF ou images, 10 Mo maximum.",
+    "m_nset_sys": "Ouvrir les paramètres de notification du système",
+    "m_nset_silent": "Silencieux",
+    "m_nset_g_cal": "Agenda et rendez-vous"
   }
 }

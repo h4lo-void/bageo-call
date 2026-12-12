@@ -1657,6 +1657,9 @@
     "wl_call_terms_full": "完整條款",
     "cal_hint_ics": "其他行事曆 App：下載後自己匯入",
     "n_ctl_users_h_telegram": "使用者 ID 可以問 @userinfobot。",
-    "ct_imp_formats": "vCard、CSV、Excel、Word、文字檔、PDF 或圖片，最大 10 MB。"
+    "ct_imp_formats": "vCard、CSV、Excel、Word、文字檔、PDF 或圖片，最大 10 MB。",
+    "m_nset_sys": "開啟系統通知設定",
+    "m_nset_silent": "靜音",
+    "m_nset_g_cal": "行事曆與預約"
   }
 }

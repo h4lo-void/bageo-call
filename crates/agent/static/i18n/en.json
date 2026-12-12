@@ -1657,6 +1657,9 @@
     "wl_call_terms_full": "Full terms",
     "cal_hint_ics": "Any other calendar app: import the file",
     "n_ctl_users_h_telegram": "Your user ID: ask @userinfobot.",
-    "ct_imp_formats": "vCard, CSV, Excel, Word, text, PDF or pictures, up to 10 MB."
+    "ct_imp_formats": "vCard, CSV, Excel, Word, text, PDF or pictures, up to 10 MB.",
+    "m_nset_sys": "Open system notification settings",
+    "m_nset_silent": "Silent",
+    "m_nset_g_cal": "Calendar & appointments"
   }
 }

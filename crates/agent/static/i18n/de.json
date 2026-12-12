@@ -1657,6 +1657,9 @@
     "wl_call_terms_full": "Vollständige Bedingungen",
     "cal_hint_ics": "Jede andere Kalender-App: Datei importieren",
     "n_ctl_users_h_telegram": "Deine Nutzer-ID nennt dir @userinfobot.",
-    "ct_imp_formats": "vCard, CSV, Excel, Word, Text, PDF oder Bilder, bis 10 MB."
+    "ct_imp_formats": "vCard, CSV, Excel, Word, Text, PDF oder Bilder, bis 10 MB.",
+    "m_nset_sys": "Benachrichtigungseinstellungen des Systems öffnen",
+    "m_nset_silent": "Lautlos",
+    "m_nset_g_cal": "Kalender & Termine"
   }
 }

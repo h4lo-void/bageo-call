@@ -771,6 +771,15 @@ dialog.acts form{padding:8px 0 0}
 .nset-row .sl{flex:0 1 auto;min-width:0}
 .nset-row .sv{flex:1 1 auto;min-width:3em;text-align:end;color:var(--faint);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nset-row .ic{width:16px;height:16px;color:var(--faint);stroke-width:2}
+/* a moment: its name, and under it how it notifies now */
+.nset-row .nset-txt{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;color:var(--text)}
+.nset-row .nset-txt b{font-weight:400;font-size:16px}
+.nset-row .nset-txt small{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.nset-sys{margin-top:8px}
+dialog .nset-sys{display:flex;margin-top:12px}
+.nset-adv{margin-top:20px}
+.nset-adv>.card{margin-top:4px}
+.nset-adv>.card+.card{margin-top:20px}
 .nset-styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
 .nset-st{display:flex;flex-direction:column;align-items:center;gap:7px;padding:4px 0;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;line-height:1.25;text-align:center;cursor:pointer}
 .nset-st .mini{width:min(66px,100%);height:114px;border-radius:14px;border:1.5px solid var(--line);background:var(--fill);position:relative;overflow:hidden;transition:box-shadow .2s var(--ease),border-color .2s var(--ease),transform .25s var(--ease)}
@@ -1527,8 +1536,7 @@ dialog.acts form{padding:8px 0 0}
       <div class="spage" id="sp-phone" data-sp="phone" hidden>
         <div class="card pad">
           <label class="sw"><span><b data-i18n="m_daily_sound"></b><small data-i18n="m_daily_sound_h"></small></span><input type="checkbox" id="mpDailySound" /></label>
-          <label class="sw"><span><b data-i18n="m_summary_notif"></b></span><input type="checkbox" id="mpSummaryNotif" /></label>
-          <label class="sw"><span><b data-i18n="m_persist_notif"></b></span><input type="checkbox" id="mpPersistNotif" /></label>
+          <label class="sw" id="mpSummaryRow"><span><b data-i18n="m_summary_notif"></b></span><input type="checkbox" id="mpSummaryNotif" /></label>
         </div>
 
         <div class="card pad">
@@ -1552,57 +1560,17 @@ dialog.acts form{padding:8px 0 0}
             </span>
           </div>
 
-          <div class="card pad nset-card">
-            <label class="sw">
-              <span><b data-i18n="m_nset_ring_preview"></b></span>
-              <input type="checkbox" id="nsetRingOn" />
-            </label>
-            <div class="field nset-sub" id="nsetRingSecsBox" hidden>
-              <label for="nsetRingSecs" data-i18n="m_nset_ring_secs"></label>
-              <select id="nsetRingSecs"></select>
-            </div>
-          </div>
-
-          <div class="card pad nset-card">
-            <h3 class="gl" data-i18n="m_nset_g_calls"></h3>
-            <div class="smenu" id="nsetCallsTop"></div>
-            <div class="field nset-sub" id="nsetLiveTrRow">
-              <label for="nsetLiveTr" data-i18n="m_nset_live_tr"></label>
-              <select id="nsetLiveTr">
-                <option value="auto" data-i18n="m_nset_live_tr_auto"></option>
-                <option value="off" data-i18n="off"></option>
-              </select>
-              <div class="help" data-i18n="m_nset_live_tr_h"></div>
-            </div>
-            <div class="smenu" id="nsetCallsRest"></div>
-            <h3 class="gl" data-i18n="m_nset_g_other"></h3>
-            <div class="smenu" id="nsetOtherList"></div>
-            <details class="fold" style="margin-top:12px">
-              <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
-              <label class="sw">
-                <span><b data-i18n="m_nset_vendor_island"></b><small data-i18n="m_nset_vendor_island_h"></small></span>
-                <input type="checkbox" id="nsetVendorIsland" />
-              </label>
-            </details>
-          </div>
-
-          <h3 class="gl" data-i18n="m_nset_g_channels"></h3>
-
+          <!-- One row per moment: its name and how it notifies now; the details open in a sheet -->
+          <h3 class="gl" data-i18n="m_nset_g_calls"></h3>
+          <div class="smenu" id="nsetCallsTop"></div>
+          <div class="smenu" id="nsetCallsRest"></div>
+          <h3 class="gl" data-i18n="m_nset_g_other"></h3>
+          <div class="smenu" id="nsetOtherList"></div>
+          <button type="button" class="link nset-sys" id="nsetSys" data-i18n="m_nset_sys"></button>
         </div>
         <!-- /batch4:notify -->
 
-        <div class="card pad">
-          <label class="sw"><span><b data-i18n="f_notify_on"></b></span><input type="checkbox" data-k="call_notify" data-t="bool" /></label>
-          <div class="field">
-            <div class="lbl" data-i18n="n_channels"></div>
-            <div class="rows" id="chanRows"></div>
-            <div class="addrow">
-              <select id="chanKind" data-i18n-aria="n_pick"></select>
-              <button type="button" class="btn sm" id="btnChanAdd" data-i18n="n_add"></button>
-            </div>
-          </div>
-        </div>
-
+        <h3 class="gl" data-i18n="m_nset_g_cal"></h3>
         <div class="card pad">
           <label class="sw"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><input type="checkbox" data-k="calendar_suggest" data-t="bool" /></label>
           <div class="field">
@@ -1612,34 +1580,67 @@ dialog.acts form{padding:8px 0 0}
             </select>
             <div class="help" data-i18n="f_appt_mode_h"></div>
           </div>
-          <label class="sw" style="margin-top:8px"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><input type="checkbox" data-k="appointment_sms" data-t="bool" /></label>
-          <div class="field">
-            <label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
-            <select id="f-appointment_reply" data-k="appointment_reply" data-t="text">
-              <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option>
-            </select>
-            <div class="help" data-i18n="f_appt_reply_h"></div>
+          <div id="apptReplyBox">
+            <label class="sw" style="margin-top:8px"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><input type="checkbox" data-k="appointment_sms" data-t="bool" /></label>
+            <div class="field">
+              <label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
+              <select id="f-appointment_reply" data-k="appointment_reply" data-t="text">
+                <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option>
+              </select>
+              <div class="help" data-i18n="f_appt_reply_h"></div>
+            </div>
           </div>
         </div>
 
-        <div class="card pad">
-          <h3 class="gl"><span data-i18n="g_summary"></span><span class="tag" id="sumReady"></span></h3>
-          <div class="field">
-            <label for="f-summary_provider" data-i18n="f_sum_provider"></label>
-            <select id="f-summary_provider" data-k="summary_provider" data-t="text">
-              <option value="gemini" data-i18n="sp_gemini_phone"></option><option value="custom" data-i18n="sp_custom"></option>
-            </select>
-            <div class="help" data-i18n="f_sum_provider_h_phone"></div>
+        <!-- Advanced: what few people change -->
+        <details class="fold more nset-adv" id="nsetAdv">
+          <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="adv_opts"></span></summary>
+          <div class="card pad" id="nsetAdvPhone" hidden>
+            <label class="sw">
+              <span><b data-i18n="m_nset_ring_preview"></b></span>
+              <input type="checkbox" id="nsetRingOn" />
+            </label>
+            <div class="field nset-sub" id="nsetRingSecsBox" hidden>
+              <label for="nsetRingSecs" data-i18n="m_nset_ring_secs"></label>
+              <select id="nsetRingSecs"></select>
+            </div>
+            <label class="sw">
+              <span><b data-i18n="m_nset_vendor_island"></b><small data-i18n="m_nset_vendor_island_h"></small></span>
+              <input type="checkbox" id="nsetVendorIsland" />
+            </label>
+            <label class="sw"><span><b data-i18n="m_persist_notif"></b></span><input type="checkbox" id="mpPersistNotif" /></label>
           </div>
-          <div id="sumOwn" hidden>
-            <div class="field"><label for="f-summary_api_base" data-i18n="f_sum_base"></label>
-              <input type="url" id="f-summary_api_base" data-k="summary_api_base" data-t="text" spellcheck="false" placeholder="https://api.openai.com/v1" /></div>
-            <div class="field"><label for="f-summary_model" data-i18n="f_sum_model"></label>
-              <input type="text" id="f-summary_model" data-k="summary_model" data-t="text" spellcheck="false" dir="ltr" /></div>
-            <div class="field"><label for="f-summary_api_key"><span data-i18n="f_sum_key"></span><span class="tag" data-flag="summary_api_key"></span></label>
-              <div data-secret="summary_api_key"></div></div>
+
+          <h3 class="gl" data-i18n="m_nset_g_channels"></h3>
+          <div class="card pad">
+            <label class="sw"><span><b data-i18n="f_notify_on"></b></span><input type="checkbox" data-k="call_notify" data-t="bool" /></label>
+            <div class="field">
+              <div class="rows" id="chanRows"></div>
+              <div class="addrow">
+                <select id="chanKind" data-i18n-aria="n_pick"></select>
+                <button type="button" class="btn sm" id="btnChanAdd" data-i18n="n_add"></button>
+              </div>
+            </div>
           </div>
-        </div>
+
+          <div class="card pad">
+            <div class="field">
+              <label for="f-summary_provider"><span data-i18n="f_sum_provider"></span><span class="tag" id="sumReady"></span></label>
+              <select id="f-summary_provider" data-k="summary_provider" data-t="text">
+                <option value="gemini" data-i18n="sp_gemini_phone"></option><option value="custom" data-i18n="sp_custom"></option>
+              </select>
+              <div class="help" data-i18n="f_sum_provider_h_phone"></div>
+            </div>
+            <div id="sumOwn" hidden>
+              <div class="field"><label for="f-summary_api_base" data-i18n="f_sum_base"></label>
+                <input type="url" id="f-summary_api_base" data-k="summary_api_base" data-t="text" spellcheck="false" placeholder="https://api.openai.com/v1" /></div>
+              <div class="field"><label for="f-summary_model" data-i18n="f_sum_model"></label>
+                <input type="text" id="f-summary_model" data-k="summary_model" data-t="text" spellcheck="false" dir="ltr" /></div>
+              <div class="field"><label for="f-summary_api_key"><span data-i18n="f_sum_key"></span><span class="tag" data-flag="summary_api_key"></span></label>
+                <div data-secret="summary_api_key"></div></div>
+            </div>
+          </div>
+        </details>
       </div>
 
       <!-- Subpage: look, app icon, languages, backup and packs -->
@@ -1929,7 +1930,16 @@ dialog.acts form{padding:8px 0 0}
           <option value="hidden" data-i18n="m_nset_lock_hidden"></option>
         </select>
       </div>
+      <div class="field" id="nsetLiveTrRow" hidden>
+        <label for="nsetLiveTr" data-i18n="m_nset_live_tr"></label>
+        <select id="nsetLiveTr">
+          <option value="auto" data-i18n="m_nset_live_tr_auto"></option>
+          <option value="off" data-i18n="off"></option>
+        </select>
+        <div class="help" data-i18n="m_nset_live_tr_h"></div>
+      </div>
     </div>
+    <button type="button" class="link nset-sys" id="nsetDlgSys" data-i18n="m_nset_sys"></button>
     <div class="dlg-btns">
       <button type="button" class="btn primary" id="nsetDlgClose" data-i18n="close"></button>
     </div>
@@ -7243,6 +7253,8 @@ function syncDynamicSettingsUi() {
   $("statusCount").textContent = String($("f-owner_status_text").value.length);
   $("abExtraCount").textContent = String($("f-about_extra").value.length);
   $("sumOwn").hidden = $("f-summary_provider").value !== "custom";
+  // How the caller hears back only matters when bookings are on.
+  $("apptReplyBox").hidden = $("f-appointment_mode").value === "off";
   renderImportant();
   tsRender(false);
   refreshLangCombos();
@@ -9028,6 +9040,10 @@ window.__bageoHandleBack = function () {
     if (!root) return;
     const supported = hasNotifyBridge();
     root.hidden = !supported;
+    $("nsetAdvPhone").hidden = !supported;
+    // "Phone alerts" had its own switch for the summary notification: the same setting as
+    // the "Call summary" row here, so only this one is shown.
+    $("mpSummaryRow").hidden = supported;
     if (!supported) return;
     try {
       const raw = window.BageoLive.getNotifySettings();
@@ -9060,9 +9076,14 @@ window.__bageoHandleBack = function () {
     nsetLoad();
   }
 
+  // The row's grey line: how it notifies now, in a few words ("Banner · Sound").
   function styleSummary(evCfg) {
     if (!evCfg || !evCfg.on) return t("off");
-    return t("m_nset_st_" + (STYLES.includes(evCfg.style) ? evCfg.style : "tray"));
+    const parts = [t("m_nset_st_" + (STYLES.includes(evCfg.style) ? evCfg.style : "tray"))];
+    if (evCfg.sound) parts.push(t("m_nset_sound"));
+    if (evCfg.vibrate) parts.push(t("m_nset_vibrate"));
+    if (!evCfg.sound && !evCfg.vibrate) parts.push(t("m_nset_silent"));
+    return parts.join(" · ");
   }
 
   function makeEventRow(evKey) {
@@ -9079,8 +9100,9 @@ window.__bageoHandleBack = function () {
       class: "nset-row",
       onclick: () => openEventDlg(evKey),
     },
-      h("span", { class: "sl", text: t("m_nset_evt_" + evKey) }),
-      h("span", { class: "sv", text: styleSummary(cfg) }),
+      h("span", { class: "nset-txt" },
+        h("b", { text: t("m_nset_evt_" + evKey) }),
+        h("small", { text: styleSummary(cfg) })),
       chev);
   }
 
@@ -9129,12 +9151,11 @@ window.__bageoHandleBack = function () {
     $("nsetRingSecsBox").hidden = !nset.ring_preview_on;
     fillRingSecsSelect();
 
+    // Every moment of a call in one list (the translation choice moved into "AI answering").
     const top = clear($("nsetCallsTop"));
-    top.append(makeEventRow("ai_live"));
+    for (const k of CALL_EVENTS) top.append(makeEventRow(k));
+    clear($("nsetCallsRest"));
     $("nsetLiveTr").value = nset.live_translate === "off" ? "off" : "auto";
-
-    const rest = clear($("nsetCallsRest"));
-    for (const k of CALL_EVENTS.slice(1)) rest.append(makeEventRow(k));
 
     const other = clear($("nsetOtherList"));
     for (const k of OTHER_EVENTS) other.append(makeEventRow(k));
@@ -9158,7 +9179,23 @@ window.__bageoHandleBack = function () {
     $("nsetDlgSound").checked = !!cfg.sound;
     $("nsetDlgVibrate").checked = !!cfg.vibrate;
     $("nsetDlgLock").value = ["system", "full", "hidden"].includes(cfg.lock) ? cfg.lock : "system";
+    $("nsetLiveTrRow").hidden = activeEvent !== "ai_live";
+    $("nsetLiveTr").value = nset.live_translate === "off" ? "off" : "auto";
   }
+
+  // The sound itself and the rest Android keeps for every app: its own notification settings.
+  function openSystemNotifySettings() {
+    haptic("tap");
+    const L = window.BageoLive;
+    if (!L) return;
+    try {
+      if (typeof L.openNotificationSettings === "function") L.openNotificationSettings();
+      else if (Number(nset.sdk_int) < 36 && typeof L.openPromotionSettings === "function") L.openPromotionSettings();
+      else if (window.BageoAndroid && typeof window.BageoAndroid.runSetupAction === "function") window.BageoAndroid.runSetupAction("app_settings");
+    } catch (_) {}
+  }
+  $("nsetSys").addEventListener("click", openSystemNotifySettings);
+  $("nsetDlgSys").addEventListener("click", openSystemNotifySettings);
 
   function openEventDlg(evKey) {
     haptic("tap");
