@@ -128,7 +128,8 @@ object DedicatedDndManager {
             val addedId = nm.addAutomaticZenRule(rule).orEmpty()
             if (addedId.isNotBlank()) {
                 Prefs.setStandaloneDndRuleId(ctx, addedId)
-                Prefs.setStandaloneDndRuleVersion(ctx, RULE_VERSION, mirrors = modeRule)
+                // Before Android 15 the rule is the old kind: version 1, so Android 15 rebuilds it as a mode.
+                Prefs.setStandaloneDndRuleVersion(ctx, if (modeRule) RULE_VERSION else 1, mirrors = modeRule)
                 Log.i(TAG, "created dedicated zen rule id=$addedId mode=$modeRule")
             }
             addedId
@@ -146,15 +147,17 @@ object DedicatedDndManager {
     @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
     private fun upgradeRule(ctx: Context, nm: NotificationManager, id: String, current: AutomaticZenRule?) {
         try {
-            val updated = if (Prefs.standaloneDndRuleVersion(ctx) < 2 || current == null) {
-                buildModeRule(ctx)
-            } else {
+            val iconOnly = current != null && Prefs.standaloneDndRuleVersion(ctx) >= 2
+            val mirrors = if (iconOnly) Prefs.standaloneDndRuleMirrors(ctx) else true
+            val updated = if (current != null && iconOnly) {
                 AutomaticZenRule.Builder(current).setIconResId(R.drawable.ic_bageo_mode).build()
+            } else {
+                buildModeRule(ctx)
             }
             nm.updateAutomaticZenRule(id, updated)
             val readBack = nm.getAutomaticZenRule(id)
             if (readBack?.iconResId == R.drawable.ic_bageo_mode) {
-                Prefs.setStandaloneDndRuleVersion(ctx, RULE_VERSION, mirrors = true)
+                Prefs.setStandaloneDndRuleVersion(ctx, RULE_VERSION, mirrors = mirrors)
                 Log.i(TAG, "updated dedicated zen rule id=$id to version $RULE_VERSION")
             } else {
                 Log.w(TAG, "zen rule id=$id still has another icon after the update; will retry at next start")
