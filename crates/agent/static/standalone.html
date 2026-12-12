@@ -5664,6 +5664,15 @@ async function savePatch(patch, quietToast) {
           $("f-reject_text").value = serverS.reject_text;
           rejectTextCount();
         }
+        // Text Bageo tidied (for example a number cut to its limit): show what it kept,
+        // unless the field was edited again while this was on its way.
+        for (const k of Object.keys(send)) {
+          const kept = serverS && serverS[k];
+          if (typeof kept !== "string" || typeof send[k] !== "string" || kept === send[k] || k in pendingPatch) continue;
+          for (const el of form.querySelectorAll(`input[data-k="${k}"]:not([type="checkbox"]):not([type="radio"]), textarea[data-k="${k}"]`)) {
+            if (el.value.trim() === send[k].trim()) el.value = kept;
+          }
+        }
         if (Object.keys(pendingPatch).length) applyOptimisticPatch(pendingPatch);
         refreshRejectWords();
         const srv = matchLang(S.notify_language || S.language);
@@ -7866,8 +7875,15 @@ function pickAppIcon(id) {
 const simEdit = {}, simDraft = {}, simBusy = {};
 async function saveSimNumber(serial, subId, country, rawVal) {
   const key = `${serial}:${subId}`;
-  if (simBusy[key] || !serial) return true;
+  if (!serial) return true;
+  // A save already on its way: wait for its result instead of reporting success early.
+  if (simBusy[key]) return simBusy[key];
   simBusy[key] = true;
+  const run = saveSimNumberNow(key, serial, subId, country, rawVal);
+  simBusy[key] = run;
+  return run;
+}
+async function saveSimNumberNow(key, serial, subId, country, rawVal) {
   let saved = false;
   renderAdvPermsAndSims();
   try {
