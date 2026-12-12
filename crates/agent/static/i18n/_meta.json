@@ -8651,5 +8651,32 @@
     "where": "Phone app, Settings > Notifications & calendar: heading over the calendar suggestions and appointment booking settings. Short. English: Calendar & appointments",
     "who": "the owner",
     "placeholders": []
+  },
+  "bk_exp_has": {
+    "where": "a label or sentence in the console. English: The file will contain: {list}.",
+    "who": "the owner",
+    "placeholders": [
+      "{list}"
+    ]
+  },
+  "bk_exp_plain": {
+    "where": "a label or sentence in the console. English: Without a password, anyone with this file can read it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_ai_warn_desc": {
+    "where": "a label or sentence in the console. English: On, but it can't answer yet.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_blocked": {
+    "where": "a label or sentence in the console. English: Not in effect",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_off": {
+    "where": "a label or sentence in the console. English: Phone notifications are off, so these settings won't work.",
+    "who": "the owner",
+    "placeholders": []
   }
 }
