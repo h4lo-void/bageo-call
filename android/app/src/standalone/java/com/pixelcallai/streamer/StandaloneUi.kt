@@ -921,6 +921,7 @@ class StandaloneUi(private val activity: Activity) {
                     if (!hasRequiredPerms()) {
                         pendingAutoAiAfterPerms = true
                         requestMissingRuntimePermissions()
+                        pushNativeState()
                         return@runOnUiThread
                     }
                     startModeSwitch(Prefs.PHONE_MODE_AI)
