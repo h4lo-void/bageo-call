@@ -49,18 +49,14 @@ class BageoModeTileService : TileService() {
             }
             refreshTile()
         }
-        refreshTile(switching = true)
     }
 
-    private fun refreshTile(switching: Boolean = false) {
+    /** The tile keeps its state while a switch runs (no greyed-out flash); it flips once the switch is done. */
+    private fun refreshTile() {
         val tile = qsTile ?: return
         val isAi = Prefs.isAiCallEnabled(this)
         tile.label = getString(if (isAi) R.string.sa_tile_ai_on else R.string.sa_tile_normal)
-        tile.state = when {
-            switching -> Tile.STATE_UNAVAILABLE
-            isAi -> Tile.STATE_ACTIVE
-            else -> Tile.STATE_INACTIVE
-        }
+        tile.state = if (isAi) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = getString(
                 if (isAi) R.string.sa_tile_sub_ai else R.string.sa_tile_sub_normal,

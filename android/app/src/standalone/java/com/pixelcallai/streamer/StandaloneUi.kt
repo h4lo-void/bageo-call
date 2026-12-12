@@ -88,6 +88,12 @@ class StandaloneUi(private val activity: Activity) {
     private var embeddedSettingsSynced = false
     private var consoleLoaded = false
     private var pageReady = false
+
+    /** The system bars as last reported, and which sides this screen pads (see [probePageInsets]). */
+    private var lastBars: androidx.core.graphics.Insets? = null
+    private var insetProbeDone = false
+    private var padTop = false
+    private var padBottom = false
     private var grantRequestedAt = 0L
     private var grantRationaleBefore: Map<String, Boolean> = emptyMap()
     private var contactsRationaleBefore = false
@@ -432,6 +438,7 @@ class StandaloneUi(private val activity: Activity) {
                     pageReady = true
                     hideSplash()
                     pushNativeState()
+                    probePageInsets()
                 }
             }
 
@@ -1768,9 +1775,11 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     /** The page's own two colours (white, black) for the window round it and the system bars. */
-    private fun pageColor(dark: Boolean): Int = if (dark) PAGE_DARK else PAGE_LIGHT
+    private fun pageColor(dark: Boolean): Int =
+        activity.getColor(if (dark) R.color.sa_page_dark else R.color.sa_page_light)
 
-    private fun navColor(dark: Boolean): Int = if (dark) NAV_DARK else NAV_LIGHT
+    private fun navColor(dark: Boolean): Int =
+        activity.getColor(if (dark) R.color.sa_nav_dark else R.color.sa_nav_light)
 
     private fun syncSystemBarsWithSystemNightMode() {
         applySystemBarTheme(isSystemNight())
@@ -1791,7 +1800,36 @@ class StandaloneUi(private val activity: Activity) {
             val ctrl = WindowCompat.getInsetsController(activity.window, rootView)
             ctrl.isAppearanceLightStatusBars = !isDark
             ctrl.isAppearanceLightNavigationBars = !isDark
+            // Gesture and button bars stay clear (the page colour shows through) instead of a grey scrim.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                activity.window.isNavigationBarContrastEnforced = false
+            }
         } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * The page asks for the bar heights with env(safe-area-inset-*), but a WebView answers with the
+     * display cutout only: on a phone with gesture navigation the bottom value is 0 and the last row
+     * hides under the gesture bar. Once the page has loaded, ask it what it got (before this screen
+     * pads anything) and pad the side that comes back short, so the page is never covered.
+     */
+    private fun probePageInsets() {
+        if (insetProbeDone || !::webView.isInitialized) return
+        insetProbeDone = true
+        val js = "(function(){var d=document.createElement('div');" +
+            "d.style.cssText='position:fixed;visibility:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) 0';" +
+            "document.body.appendChild(d);var s=getComputedStyle(d);" +
+            "var r=parseFloat(s.paddingTop)+','+parseFloat(s.paddingBottom);d.remove();return r;})()"
+        webView.evaluateJavascript(js) { raw ->
+            val parts = raw?.trim('"')?.split(',').orEmpty()
+            val top = parts.getOrNull(0)?.toFloatOrNull() ?: return@evaluateJavascript
+            val bottom = parts.getOrNull(1)?.toFloatOrNull() ?: return@evaluateJavascript
+            val density = activity.resources.displayMetrics.density
+            val bars = lastBars
+            padTop = bars != null && top * density < bars.top - 1f
+            padBottom = bars != null && bottom * density < bars.bottom - 1f
+            if (padTop || padBottom) rootView.requestApplyInsets()
         }
     }
 
@@ -1808,7 +1846,9 @@ class StandaloneUi(private val activity: Activity) {
             // and tab bar run to the screen edges and a sheet's dimming covers the
             // status bar too. Padding here as well left empty strips. Only the
             // keyboard pushes the page up.
-            view.setPadding(bars.left, 0, bars.right, (ime.bottom - bars.bottom).coerceAtLeast(0))
+            lastBars = bars
+            val bottom = if (padBottom) maxOf(ime.bottom, bars.bottom) else (ime.bottom - bars.bottom).coerceAtLeast(0)
+            view.setPadding(bars.left, if (padTop) bars.top else 0, bars.right, bottom)
             insets
         }
     }
@@ -1849,10 +1889,6 @@ class StandaloneUi(private val activity: Activity) {
         private const val POLL_READY_MS = 200L
         private const val TICK_MS = 2_500L
         private const val INSTANT_DENIAL_MS = 350L
-        private const val PAGE_LIGHT = 0xFFFFFFFF.toInt()
-        private const val PAGE_DARK = 0xFF000000.toInt()
-        private const val NAV_LIGHT = 0xFFFAFAFC.toInt()
-        private const val NAV_DARK = 0xFF121214.toInt()
 
         /** The app icons the owner can pick: id (as the page names it) to its launcher alias. */
         private val APP_ICONS = linkedMapOf(

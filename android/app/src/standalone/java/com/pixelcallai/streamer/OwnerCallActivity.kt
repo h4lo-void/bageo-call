@@ -139,7 +139,7 @@ class OwnerCallActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
             rootLayout.setOnApplyWindowInsetsListener { v, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 v.setPadding(padH + bars.left, baseTop + bars.top, padH + bars.right, baseBottom + bars.bottom)
                 insets
             }

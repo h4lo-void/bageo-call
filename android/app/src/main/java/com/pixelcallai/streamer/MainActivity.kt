@@ -219,6 +219,8 @@ class MainActivity : Activity() {
             // switch is confirmed and done.
             bindingSwitch = true
             switchAi.isChecked = !isChecked
+            // No thumb sliding out and straight back while the owner confirms.
+            switchAi.jumpDrawablesToCurrentState()
             bindingSwitch = false
             confirmModeSwitch(if (isChecked) Prefs.PHONE_MODE_AI else Prefs.PHONE_MODE_NORMAL)
         }
