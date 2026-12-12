@@ -4512,6 +4512,16 @@
     "who": "the owner",
     "placeholders": []
   },
+  "m_ai_on_desc": {
+    "where": "Mobile app hero card subtitle when AI answering is on. English: Calls go to AI first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_persist": {
+    "where": "Notifications page, Other list row that opens the ongoing notification switch. English: Ongoing notification",
+    "who": "the owner",
+    "placeholders": []
+  },
   "m_ai_off_desc": {
     "where": "Mobile app hero card subtitle when AI answering is off. English: Calls ring as usual.",
     "who": "the owner",

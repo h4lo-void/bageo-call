@@ -79,7 +79,7 @@
   --inverse:#303036;--on-inverse:#f2f0f7;
   /* Material motion: standard, emphasized (enter), emphasized (leave) */
   --ease:cubic-bezier(.2,0,0,1);--ease-in:cubic-bezier(.05,.7,.1,1);--ease-out:cubic-bezier(.3,0,.8,.15);--spring:cubic-bezier(.2,0,0,1);
-  --inset-top:var(--bageo-inset-top,env(safe-area-inset-top,0px));--inset-bottom:var(--bageo-inset-bottom,env(safe-area-inset-bottom,0px));
+  --inset-left:var(--bageo-inset-left,env(safe-area-inset-left,0px));--inset-right:var(--bageo-inset-right,env(safe-area-inset-right,0px));--inset-top:var(--bageo-inset-top,env(safe-area-inset-top,0px));--inset-bottom:var(--bageo-inset-bottom,env(safe-area-inset-bottom,0px));
   --dir:1;--pad:20px;--top-h:56px;--tab-h:64px;
   --font:system-ui,-apple-system,Roboto,"Noto Sans","Noto Sans TC","Noto Sans SC","Noto Sans JP","Noto Sans KR","Noto Sans Arabic",sans-serif;
   --mono:ui-monospace,"SF Mono","Roboto Mono",Consolas,monospace;
@@ -123,7 +123,7 @@ h1,h2,h3,p{margin:0}
 @keyframes sheet-up{from{transform:translateY(100%)}}
 
 /* ---------- top bar: the page colour, a shade darker once the page scrolls under it ---------- */
-.app-bar{position:sticky;top:0;z-index:35;display:flex;align-items:center;gap:4px;min-height:calc(var(--top-h) + var(--inset-top));padding:var(--inset-top) 4px 0;background:var(--bg)}
+.app-bar{position:sticky;top:0;z-index:35;display:flex;align-items:center;gap:4px;min-height:calc(var(--top-h) + var(--inset-top));padding:var(--inset-top) calc(4px + var(--inset-right)) 0 calc(4px + var(--inset-left));background:var(--bg)}
 .app-bar::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--nav);opacity:0;transition:opacity .2s var(--ease)}
 .app-bar.solid::before{opacity:1}
 .app-back{position:relative;display:inline-grid;place-items:center;flex:0 0 auto;width:48px;height:48px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--text);cursor:pointer}
@@ -145,11 +145,11 @@ h1,h2,h3,p{margin:0}
 .ptitle{font-size:30px;font-weight:500;letter-spacing:0;line-height:1.25;margin:8px 0 6px;overflow-wrap:anywhere}
 
 /* ---------- page and bottom tabs ---------- */
-main{max-width:680px;margin-inline:auto;padding:0 var(--pad) calc(var(--tab-h) + 40px + var(--inset-bottom))}
+main{max-width:680px;margin-inline:auto;padding:0 calc(var(--pad) + var(--inset-right)) calc(var(--tab-h) + 40px + var(--inset-bottom)) calc(var(--pad) + var(--inset-left))}
 body.subpage-open main{padding-bottom:calc(56px + var(--inset-bottom))}
 /* The strip under the gesture bar stays the page colour: nothing is read through it */
 body::after{content:"";position:fixed;inset-inline:0;bottom:0;z-index:34;height:var(--inset-bottom);background:var(--bg);pointer-events:none}
-.tabbar{position:fixed;inset-inline:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0 4px var(--inset-bottom);background:var(--nav);transition:transform .3s var(--ease);view-transition-name:tabbar}
+.tabbar{position:fixed;inset-inline:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0 calc(4px + var(--inset-right)) var(--inset-bottom) calc(4px + var(--inset-left));background:var(--nav);transition:transform .3s var(--ease);view-transition-name:tabbar}
 body.subpage-open .tabbar{transform:translateY(calc(100% + 1px));transition-timing-function:var(--ease-out);transition-duration:.2s;pointer-events:none}
 body:has(:is(textarea,input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=submit],[type=file])):focus) .tabbar{transform:translateY(calc(100% + 1px))}
 .tabbar button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:var(--tab-h);padding:6px 2px;border:0;background:transparent;color:var(--muted);font-size:12px;font-weight:500;line-height:1.2;cursor:pointer}
@@ -368,7 +368,10 @@ input[type=search]{border-radius:12px;padding-inline:14px}
 /* underlined tabs; the line springs to the tab picked */
 .chip-bar{position:relative;display:flex;gap:22px;margin-top:16px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;border-bottom:.5px solid var(--line)}
 .chip-bar::-webkit-scrollbar{display:none}
-.fchip{flex:0 0 auto;min-height:0;padding:4px 0 10px;border:0;background:none;color:var(--muted);font-size:15px;white-space:nowrap;cursor:pointer}
+.chip-bar.fade-r{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent)}
+.chip-bar.fade-l{-webkit-mask-image:linear-gradient(to left,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to left,#000 calc(100% - 36px),transparent)}
+.chip-bar.fade-l.fade-r{-webkit-mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent)}
+.fchip{flex:0 0 auto;display:inline-flex;align-items:center;min-height:48px;padding:0 0 4px;border:0;background:none;color:var(--muted);font-size:15px;white-space:nowrap;cursor:pointer}
 .fchip[aria-selected=true]{color:var(--accent);font-weight:600}
 .chip-bar .ind{position:absolute;bottom:0;width:100px;height:3px;border-radius:3px 3px 0 0;background:var(--accent);transform-origin:0 50%;transition:transform .4s var(--spring);pointer-events:none}
 .chip-bar.still .ind{transition:none}
@@ -472,6 +475,7 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .icon-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 10px;margin-top:12px}
 .icon-opt{display:flex;flex-direction:column;align-items:center;gap:8px;padding:0;border:0;background:none;color:var(--muted);font-size:13px;cursor:pointer}
 .icon-opt .ii{position:relative;display:grid;place-items:center;width:64px;height:64px;border-radius:16px;transition:transform .35s var(--spring)}
+:root[data-theme=dark] .icon-opt .ii{outline:1px solid var(--line)}
 .icon-opt .ii::after{content:"";position:absolute;inset:-5px;border-radius:20px;box-shadow:0 0 0 2px var(--accent);opacity:0;transform:scale(.9);transition:opacity .2s,transform .35s var(--spring)}
 .icon-opt:active .ii{transform:scale(.9);transition-duration:.08s}
 .icon-opt[aria-checked=true]{color:var(--text);font-weight:600}
@@ -653,8 +657,9 @@ input[type=range]:disabled{opacity:.38;cursor:default}
   --bts-bird:light-dark(#2a2c33,#3f434e);--bts-bird-edge:light-dark(#2a2c33,#717786);--bts-bubble:light-dark(#ffffff,#343945);
   background:var(--bts-stage);border-radius:14px;padding:12px 10px 0;overflow:hidden}
 #tsBox .bts-bubble b{display:block;font-weight:650;font-size:13.5px}
-#tsBox .bts-bubble span{display:block;font-size:12px;line-height:1.35;color:var(--bts-sub)}
-#tsBox .bts-bubble-wrap{display:flex;justify-content:center;margin-inline-start:26%;margin-inline-end:8%;min-height:44px;align-items:flex-end}
+#tsBox .bts-bubble span{display:block;font-size:12px;line-height:1.35;color:var(--bts-sub);text-wrap:balance}
+#tsBox .bts-bubble b{text-wrap:balance}
+#tsBox .bts-bubble-wrap{display:flex;justify-content:center;margin-inline-start:20%;margin-inline-end:8%;min-height:44px;align-items:flex-end}
 #tsBox .bts-bubble{position:relative;background:var(--bts-bubble);color:var(--bts-ink);border:1px solid var(--bts-line);border-radius:14px;padding:7px 11px;text-align:center;max-width:100%}
 #tsBox .bts-bubble::after{content:"";position:absolute;inset-inline-start:50%;bottom:-7px;width:12px;height:12px;margin-inline-start:-6px;background:var(--bts-bubble);border-right:1px solid var(--bts-line);border-bottom:1px solid var(--bts-line);transform:rotate(45deg)} /* ltr-ok: symmetric rotated speech tail */
 #tsBox .bts-bubble.bts-pop{animation:bts-pop .28s ease-out}
@@ -2903,9 +2908,11 @@ function renderHeader() {
   } else if (inSubpage) {
     title = t(SUBPAGES[settingsSub] || "tab_settings");
   }
+  const homeTitled = view === "settings" && !sub;
+  if (homeTitled) title = t("tab_settings");
   $("appTitle").textContent = title;
   $("pageTitle").textContent = title;
-  $("pageTitle").hidden = !sub;
+  $("pageTitle").hidden = !sub && !homeTitled;
 
   $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands");
   $("hdrSearch").hidden = sub || view !== "calls";
@@ -2913,9 +2920,54 @@ function renderHeader() {
   $("hdrCallback").hidden = !canCallBack;
   updateMoreBtn();
   $("hdrAddContact").hidden = sub || view !== "contacts";
-  $("hdrSave").hidden = !inSubpage || !SAVE_SUBPAGES.has(settingsSub);
+  updateSaveBtn();
   onScroll();
 }
+
+// "Save" shows only while something on the page differs from what is saved.
+function hasPendingChanges() {
+  if (!S || populating) return false;
+  for (const el of fieldEls()) {
+    const k = el.dataset.k;
+    if (!k || el.dataset.t === "secret") continue;
+    if (k === "gemini_persona_prompt") {
+      syncPromptDraft();
+      if (promptDraft.persona.trim() !== String(S.gemini_persona_prompt || "")) return true;
+      if (promptDraft.assistant.trim() !== String(S.gemini_assistant_prompt || "")) return true;
+      continue;
+    }
+    if (!isNumberInputValid(el)) { const typed = curValue(el); if (typed !== null && JSON.stringify(typed) !== JSON.stringify(S[k])) return true; continue; }
+    const val = curValue(el);
+    if (val === null || ((k === "language" || k === "notify_language") && val === "__more__")) continue;
+    if (k === "forward_when" && !(k in S) && val === fwdWhen()) continue;
+    if (JSON.stringify(val) !== JSON.stringify(S[k])) return true;
+  }
+  for (const box of document.querySelectorAll("[data-secret]")) {
+    if (box._parts && box._parts.input.value.trim()) return true;
+  }
+  if (chans.some((c) => c.dirty || !c.id)) return true;
+  if (settingsSub === "adv") {
+    const serial = native.serial || (devices && (devices.connected || [])[0]) || "";
+    if (serial) {
+      for (const sim of currentPhoneSims()) {
+        const key = `${serial}:${Number.isFinite(sim.sub_id) ? sim.sub_id : -1}`;
+        if (key in simDraft && String(simDraft[key] || "").trim() !== String(sim.effective_number || "").trim()) return true;
+      }
+    }
+  }
+  return false;
+}
+function updateSaveBtn() {
+  const btn = $("hdrSave");
+  if (!btn) return;
+  const inSubpage = view === "settings" && !!settingsSub;
+  let pending = false;
+  try { pending = inSubpage && SAVE_SUBPAGES.has(settingsSub) && hasPendingChanges(); } catch (_) { pending = false; }
+  btn.hidden = !pending;
+}
+let saveBtnTimer = 0;
+const queueSaveBtn = () => { clearTimeout(saveBtnTimer); saveBtnTimer = setTimeout(updateSaveBtn, 0); };
+["input", "change", "click", "keyup"].forEach((ev) => document.addEventListener(ev, () => { if (view === "settings" && settingsSub) queueSaveBtn(); }, true));
 
 function showTab(name, sub) {
   const prevView = view;
@@ -3105,13 +3157,13 @@ function renderHero() {
     badge.outTimer = setTimeout(() => { badge.hidden = true; badge.classList.remove("out"); }, lessMotion() ? 0 : 360);
   }
 
-  const desc = ai ? "" : t("m_ai_off_desc");
+  const desc = t(ai ? "m_ai_on_desc" : "m_ai_off_desc");
   const de = $("heroDesc");
   if (de.textContent && de.textContent !== desc && !lessMotion()) {
     de.style.opacity = "0";
     setTimeout(() => { de.textContent = desc; de.style.opacity = ""; }, 180);
   } else de.textContent = desc;
-  $("heroDialLabel").textContent = t(ai ? "m_dial" : "m_open_phone");
+  $("heroDialLabel").textContent = t("m_dial");
 
   const err = String(native.mode_error || "").trim();
   $("heroErr").textContent = err;
@@ -3579,8 +3631,20 @@ function placeTabLine(bar, still) {
   ind.style.transform = `translateX(${on.offsetLeft}px) scaleX(${on.offsetWidth / 100})`;
   if (still) { void ind.offsetWidth; bar.classList.remove("still"); }
   // Keep the tab picked in sight when the tabs scroll sideways.
-  if (!still && bar.scrollWidth > bar.clientWidth) on.scrollIntoView({ block: "nearest", inline: "nearest", behavior: lessMotion() ? "auto" : "smooth" });
+  if (bar.scrollWidth > bar.clientWidth) on.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still || lessMotion() ? "auto" : "smooth" });
+  tabFade(bar);
 }
+// Fade the end that has more tabs behind it (left and right are screen sides, also when right to left).
+function tabFade(bar) {
+  const max = bar.scrollWidth - bar.clientWidth;
+  const x = bar.scrollLeft;
+  const rtl = getComputedStyle(bar).direction === "rtl";
+  const atLeft = rtl ? -x >= max - 1 : x <= 1;
+  const atRight = rtl ? -x <= 1 : x >= max - 1;
+  bar.classList.toggle("fade-l", max > 1 && !atLeft);
+  bar.classList.toggle("fade-r", max > 1 && !atRight);
+}
+["fChips", "ctTabs"].forEach((id) => { const b = $(id); if (b) b.addEventListener("scroll", () => tabFade(b), { passive: true }); });
 function placeTabLines() {
   placeTabLine($("fChips"), true);
   placeTabLine($("ctTabs"), true);
@@ -5807,6 +5871,7 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
     return ok;
   } finally {
     if (explicitClick && saveBtn) saveBtn.disabled = false;
+    updateSaveBtn();
   }
 }
 
@@ -9242,6 +9307,30 @@ window.__bageoHandleBack = function () {
       chev);
   }
 
+  // The always-there "AI answering is on" notification has its own switch under "more options".
+  function makePersistRow() {
+    const chev = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    chev.setAttribute("class", "ic flip");
+    chev.setAttribute("viewBox", "0 0 24 24");
+    chev.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M9.5 6 15.5 12l-6 6");
+    chev.appendChild(path);
+    return h("button", {
+      type: "button",
+      class: "nset-row",
+      onclick: () => {
+        haptic("tap");
+        $("nsetAdv").open = true;
+        const sw = $("mpPersistNotif");
+        sw.scrollIntoView({ block: "center", behavior: lessMotion() ? "auto" : "smooth" });
+        try { sw.focus({ preventScroll: true }); } catch (_) {}
+      },
+    },
+      h("span", { class: "nset-txt" }, h("b", { text: t("m_nset_persist") })),
+      chev);
+  }
+
   function renderPermBanner() {
     const banner = $("nsetPermBanner");
     const evs = Object.values(nset.events || {});
@@ -9295,6 +9384,7 @@ window.__bageoHandleBack = function () {
 
     const other = clear($("nsetOtherList"));
     for (const k of OTHER_EVENTS) other.append(makeEventRow(k));
+    other.append(makePersistRow());
 
     $("nsetVendorIsland").checked = nset.vendor_island !== "off";
     if ($("nsetDlg").open && activeEvent) syncEventDlg();
