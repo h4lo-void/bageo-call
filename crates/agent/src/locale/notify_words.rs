@@ -337,15 +337,15 @@ mod tests {
     /// `n_errand_ask_` labels for questions during a call. Update the hashes
     /// here when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "4c1000248ca2e46f5f97e8d347f43bfb1bfae880c05338e5c324644760ba9421", 169),
-        ("zh-TW", "b0122b5d46aad22a0612492923be53efd81ba5922013f9728aca3d3cf8034f99", 169),
-        ("zh-CN", "e69fb45596ab329de0b3ce82d85c5c8d607208fa6fa901ac84d519ebba7152d2", 169),
-        ("ja", "ac6408e75f6561c8799fd4241c5b05a338301139c034719f2dae77762bb5254b", 169),
-        ("ko", "315a41701543b8c68b54d0cd9c4c543e047268f582ae0fc26e9428903a9eee9a", 169),
-        ("es", "75b14f1486ae3cf16a7cad6f73578927695e712ab94cbf1ea4e5ba65c7d82445", 169),
-        ("fr", "6f7803db56e3d953612acea3fd3cbea37febda5f0800b8acf3c29b6f4dcf8226", 169),
-        ("de", "d0bb487d668c0fe975862ee6cd6c9c60cf8c2b5d8ef03ad3cc7de2551d65cac7", 169),
-        ("pt", "39d5eaa371913274074132c733e44c44f20f54d909658f5b970c1d989033ef45", 169),
+        ("en", "4224cd0b39edce3320dafd3271006edc8cfbcdc0f5285671736101c5f2b57aa0", 169),
+        ("zh-TW", "870410082e4766f4f5bc0f9791ff73c0ea643899dd1bc4c3a58e7bb8dafded6e", 169),
+        ("zh-CN", "26d2a92fc88c2fcb97aa1eebfaa09a048070eec6acaf5c7385e05c9a0d16a304", 169),
+        ("ja", "365e4b9239d330989f415e1d28349c43394ad765418b2854f7765a95829df336", 169),
+        ("ko", "69854de1408d0a119616671a01678b4ffc10297badf2e1e879b6de64343e4cb6", 169),
+        ("es", "65af2e10bbd18f50420fb58eb458242705b856fef00c01229f92048d96fbf943", 169),
+        ("fr", "37a4b018f1baa608991f717df3c1441079e5f613c9886cb4eddb1044cb5f2ff0", 169),
+        ("de", "91870057bb5cf862d0099e609be8f08d84b4a28588ed071e04894733b4c24994", 169),
+        ("pt", "ddca6ffd5e3032ae70618dede53d5b49d6a348590399caf93f60d9cc19b18324", 169),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");
@@ -356,13 +356,13 @@ mod tests {
     const OLD_LINES: &[(&str, &str, &str)] = &[
         ("n_named_number", "{number}（{name}）", "{number} ({name})"),
         ("n_cw_headline", "通話中插播未接：{caller}（{device}）", "Missed while on another call: {caller} ({device})"),
-        ("n_blocked_declined", "響鈴時直接拒接，沒有接起來，沒有用 AI", "Declined while it rang: not picked up, no AI"),
-        ("cw_matter", "通話中插播，手機忙線拒接{sim}", "came in during another call; the phone turned it away as busy{sim}"),
-        ("cw_end_hint", "通話中插播：手機忙線拒接（沒有用 AI）", "call waiting: the phone was on another call and turned it away (no AI)"),
-        ("s_call_back_if_needed", "要聯絡的話自己回電", "call back if needed"),
-        ("bl_declined_reply", "響鈴時直接拒接，沒有接起來（沒用 AI）", "declined while it rang: not picked up (no AI)"),
-        ("bl_declined_hint", "黑名單：響鈴時直接拒接（沒有用 AI）", "blocked number: declined while it rang (no AI)"),
-        ("bl_announced_hint", "黑名單：播無法接通語音後掛斷（沒有用 AI）", "blocked number: the announcement was played, then hung up (no AI)"),
+        ("n_blocked_declined", "已直接拒接", "Declined"),
+        ("cw_matter", "通話中插播，已拒接{sim}", "Missed during another call; declined{sim}"),
+        ("cw_end_hint", "通話中插播，已拒接", "Missed during another call; declined"),
+        ("s_call_back_if_needed", "有需要請回電", "Call back if needed"),
+        ("bl_declined_reply", "已直接拒接", "Declined"),
+        ("bl_declined_hint", "黑名單已拒接", "Blocked number declined"),
+        ("bl_announced_hint", "黑名單已播語音掛斷", "Blocked number: announcement played, then hung up"),
         ("h_clip_mark", "…（中間省略）…", "… (middle left out) …"),
         ("h_ai_fail_hangup", "AI 連不上，系統直接掛斷，對方沒聽到任何回應", "the AI could not connect; the system hung up and the caller heard nothing"),
         ("h_ai_fail_voicemail", "AI 失敗，改走語音留言", "the AI failed; the call went to voicemail"),
