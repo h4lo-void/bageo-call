@@ -152,11 +152,12 @@ object DedicatedDndManager {
             val updated = if (current != null && iconOnly) {
                 AutomaticZenRule.Builder(current).setIconResId(R.drawable.ic_bageo_mode).build()
             } else {
-                buildModeRule(ctx)
+                buildModeRule(ctx, enabled = current?.isEnabled ?: true)
             }
             nm.updateAutomaticZenRule(id, updated)
             val readBack = nm.getAutomaticZenRule(id)
-            if (readBack?.iconResId == R.drawable.ic_bageo_mode) {
+            val filterOk = iconOnly || readBack?.interruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
+            if (readBack?.iconResId == R.drawable.ic_bageo_mode && filterOk) {
                 Prefs.setStandaloneDndRuleVersion(ctx, RULE_VERSION, mirrors = mirrors)
                 Log.i(TAG, "updated dedicated zen rule id=$id to version $RULE_VERSION")
             } else {
@@ -172,7 +173,7 @@ object DedicatedDndManager {
      * does not silence anything: Bageo's AI mode does the silencing it needs itself.
      */
     @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
-    private fun buildModeRule(ctx: Context): AutomaticZenRule =
+    private fun buildModeRule(ctx: Context, enabled: Boolean = true): AutomaticZenRule =
         AutomaticZenRule.Builder(ctx.getString(R.string.sa_dnd_rule_name), conditionUri)
             .setType(AutomaticZenRule.TYPE_OTHER)
             .setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
@@ -180,7 +181,7 @@ object DedicatedDndManager {
             .setTriggerDescription(ctx.getString(R.string.sa_dnd_rule_trigger))
             .setIconResId(R.drawable.ic_bageo_mode)
             .setConfigurationActivity(ComponentName(ctx, MainActivity::class.java))
-            .setEnabled(true)
+            .setEnabled(enabled)
             .build()
 
     /** Android 14 and older: the rule as earlier versions made it. */
