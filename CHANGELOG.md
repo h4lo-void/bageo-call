@@ -1,8 +1,31 @@
-# Unreleased
+# Bageo v2.6.2
+
+## Phones · 手機 · 手机
+
+- **Follow a call as it happens in the phone-only edition.** You can turn on a full-screen preview while a call rings: it shows who is calling, the number type and earlier calls, with Decline, Let AI answer and Answer. While the AI talks, a floating capsule shows the call, or the phone's own top display when it has one. Tap it to read along, tell the AI what's going on in your own words, or take over. A new notification settings page sets how each kind of alert shows up.
+- **手機獨立版可以即時看通話。** 可以打開響鈴時的全螢幕預覽：顯示是誰、號碼類型和之前的來電，能拒接、給 AI 接或自己接。AI 講話時，上方會有懸浮膠囊顯示這通電話；手機有自己的頂部顯示就用它。點開能看對話、用自己的話告訴 AI 狀況，或自己接手。新的通知設定頁可以設定每種提醒怎麼出現。
+- **手机独立版可以实时看通话。** 可以打开响铃时的全屏预览：显示是谁、号码类型和之前的来电，能拒接、交给 AI 接或自己接。AI 讲话时，上方会有悬浮胶囊显示这通电话；手机有自己的顶部显示就用它。点开能看对话、用自己的话告诉 AI 情况，或自己接手。新的通知设置页可以设置每种提醒怎么出现。
+- **New look for the phone app, and steadier call handling.** The app has a new layout and icon. After you call an emergency number, every call rings for you for the next 60 minutes. In the phone-only edition, recordings play to the end instead of stopping around 30 seconds, and settings show each SIM card's own number.
+- **手機 App 換新版面，接電話更穩。** App 有新版面和新圖示。撥過緊急電話後的 60 分鐘內，所有來電都會響給你接。手機獨立版的錄音能播到最後，不會在 30 秒左右停住；設定裡會顯示每張 SIM 卡自己的號碼。
+- **手机 App 换新界面，接电话更稳。** App 有新界面和新图标。拨过紧急电话后的 60 分钟内，所有来电都会响给你接。手机独立版的录音能播到最后，不会在 30 秒左右停住；设置里会显示每张 SIM 卡自己的号码。
+
+## AI errands · AI 代打 · AI 代打
 
 - **AI errands know today's date and stay on your side of the call.** The AI gets your local date, the weekdays ahead and, when the place is in another time zone, the time there, so it no longer guesses the weekday. It speaks as the customer to the end, asks the place what only the place can answer, asks again when it didn't catch a reply, and reads "定位" with a time or party size as a table booking.
 - **AI 代打知道今天的日期，也會一直站在你這邊。** AI 會拿到你當地的日期、接下來幾天是星期幾，對方在別的時區時也會知道當地時間，不再自己猜星期幾。它會以客人身分講到最後，只有店家知道的事就問店家，沒聽清楚就請對方再說一次；「定位」後面接時間或人數時會當成訂位。
 - **AI 代打知道今天的日期，也会一直站在你这边。** AI 会拿到你当地的日期、接下来几天是星期几，对方在别的时区时也会知道当地时间，不再自己猜星期几。它会以客人身份讲到最后，只有店家知道的事就问店家，没听清楚就请对方再说一遍；“定位”后面接时间或人数时会当成订位。
+
+## Console and text · 控制台與文字 · 控制台与文字
+
+- **Shorter text everywhere.** The console, notifications, chat replies, the desktop app and the phone app say what happened and what to do in fewer words. Setup guides for each notification channel fold under "How to set it up".
+- **文字全面變短。** 控制台、通知、聊天室回覆、電腦小程式和手機 App 都用更少的字講發生什麼、要怎麼做。各通知管道的設定步驟收進「怎麼設定？」裡。
+- **文字全面变短。** 控制台、通知、聊天室回复、电脑小程序和手机 App 都用更少的字讲发生了什么、要怎么做。各通知渠道的设置步骤收进“怎么设置？”里。
+- **Each country has its own mascot drawing** instead of sharing one with its whole region.
+- **每個國家都有自己的小鳥插圖**，不再整個地區共用一張。
+- **每个国家都有自己的小鸟插图**，不再整个地区共用一张。
+- **"Technical details" lists only what calls use today.** Phone serials, local paths and caller numbers are left out, so you can paste it into a bug report as is.
+- **「技術資料」只列通話現在用到的欄位。** 不含手機序號、本機路徑和來電號碼，可以直接貼進問題回報。
+- **“技术资料”只列通话现在用到的字段。** 不含手机序列号、本机路径和来电号码，可以直接贴进问题反馈。
 - **Smoother screen changes in the console and the phone app.** In the console the highlight slides to the tab you pick and the page fades in; the talk-style slider is now a scale that follows your finger. In the phone app tabs slide in from their side, opening and going back are quicker, and tapping fast no longer stacks animations. Nothing moves when your device asks for less motion.
 - **控制台和手機 App 換畫面更順。** 控制台切分頁時，底色會滑到你點的分頁，內容淡入；「講話風格」滑桿改成會跟著手指的刻度。手機 App 的分頁從所在的那一側滑入，打開和返回更快，連點也不會疊動畫。裝置設定減少動態效果時都不會動。
 - **控制台和手机 App 切换画面更顺。** 控制台切换标签页时，底色会滑到你点的标签页，内容淡入；“讲话风格”滑块改成会跟着手指的刻度。手机 App 的标签页从所在的那一侧滑入，打开和返回更快，连点也不会叠动画。设备设置减少动态效果时都不会动。

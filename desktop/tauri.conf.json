@@ -1,6 +1,6 @@
 {
   "productName": "Bageo Status",
-  "version": "2.6.1",
+  "version": "2.6.2",
   "identifier": "app.bageo.status",
   "build": {
     "frontendDist": "./ui"
