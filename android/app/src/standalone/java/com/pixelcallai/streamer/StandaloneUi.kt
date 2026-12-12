@@ -89,11 +89,9 @@ class StandaloneUi(private val activity: Activity) {
     private var consoleLoaded = false
     private var pageReady = false
 
-    /** The system bars as last reported, and which sides this screen pads (see [probePageInsets]). */
+    /** The system bars as last reported; the page gets them as --bageo-inset-* (see [injectInsets]). */
     private var lastBars: androidx.core.graphics.Insets? = null
-    private var insetProbeDone = false
-    private var padTop = false
-    private var padBottom = false
+    private val themeBridge by lazy { ThemeBridge(activity) }
     private var grantRequestedAt = 0L
     private var grantRationaleBefore: Map<String, Boolean> = emptyMap()
     private var contactsRationaleBefore = false
@@ -418,6 +416,7 @@ class StandaloneUi(private val activity: Activity) {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         webView.addJavascriptInterface(MobileAppJsBridge(), "BageoAndroid")
+        webView.addJavascriptInterface(themeBridge, "BageoTheme")
         val bridge = LiveJsBridge(activity) { if (::webView.isInitialized) webView else null }
         liveBridge = bridge
         bridge.attach()
@@ -438,7 +437,7 @@ class StandaloneUi(private val activity: Activity) {
                     pageReady = true
                     hideSplash()
                     pushNativeState()
-                    probePageInsets()
+                    injectInsets()
                 }
             }
 
@@ -1775,11 +1774,9 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     /** The page's own two colours (white, black) for the window round it and the system bars. */
-    private fun pageColor(dark: Boolean): Int =
-        activity.getColor(if (dark) R.color.sa_page_dark else R.color.sa_page_light)
+    private fun pageColor(dark: Boolean): Int = themeBridge.pageColor(dark)
 
-    private fun navColor(dark: Boolean): Int =
-        activity.getColor(if (dark) R.color.sa_nav_dark else R.color.sa_nav_light)
+    private fun navColor(dark: Boolean): Int = themeBridge.navColor(dark)
 
     private fun syncSystemBarsWithSystemNightMode() {
         applySystemBarTheme(isSystemNight())
@@ -1809,28 +1806,21 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     /**
-     * The page asks for the bar heights with env(safe-area-inset-*), but a WebView answers with the
-     * display cutout only: on a phone with gesture navigation the bottom value is 0 and the last row
-     * hides under the gesture bar. Once the page has loaded, ask it what it got (before this screen
-     * pads anything) and pad the side that comes back short, so the page is never covered.
+     * Hands the page the system bar heights (CSS px) as --bageo-inset-top/-bottom/-left/-right: a WebView
+     * answers env(safe-area-inset-*) with the display cutout only, so the page prefers these.
+     * Sent on every insets change and again once the page has loaded.
      */
-    private fun probePageInsets() {
-        if (insetProbeDone || !::webView.isInitialized) return
-        insetProbeDone = true
-        val js = "(function(){var d=document.createElement('div');" +
-            "d.style.cssText='position:fixed;visibility:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) 0';" +
-            "document.body.appendChild(d);var s=getComputedStyle(d);" +
-            "var r=parseFloat(s.paddingTop)+','+parseFloat(s.paddingBottom);d.remove();return r;})()"
-        webView.evaluateJavascript(js) { raw ->
-            val parts = raw?.trim('"')?.split(',').orEmpty()
-            val top = parts.getOrNull(0)?.toFloatOrNull() ?: return@evaluateJavascript
-            val bottom = parts.getOrNull(1)?.toFloatOrNull() ?: return@evaluateJavascript
-            val density = activity.resources.displayMetrics.density
-            val bars = lastBars
-            padTop = bars != null && top * density < bars.top - 1f
-            padBottom = bars != null && bottom * density < bars.bottom - 1f
-            if (padTop || padBottom) rootView.requestApplyInsets()
-        }
+    private fun injectInsets() {
+        val bars = lastBars ?: return
+        if (!::webView.isInitialized) return
+        val d = activity.resources.displayMetrics.density
+        fun px(v: Int) = "${v / d}px"
+        val js = "(function(){var s=document.documentElement.style;" +
+            "s.setProperty('--bageo-inset-top','${px(bars.top)}');" +
+            "s.setProperty('--bageo-inset-bottom','${px(bars.bottom)}');" +
+            "s.setProperty('--bageo-inset-left','${px(bars.left)}');" +
+            "s.setProperty('--bageo-inset-right','${px(bars.right)}');})()"
+        webView.evaluateJavascript(js, null)
     }
 
     private fun applySystemBarInsets(root: View) {
@@ -1847,8 +1837,8 @@ class StandaloneUi(private val activity: Activity) {
             // status bar too. Padding here as well left empty strips. Only the
             // keyboard pushes the page up.
             lastBars = bars
-            val bottom = if (padBottom) maxOf(ime.bottom, bars.bottom) else (ime.bottom - bars.bottom).coerceAtLeast(0)
-            view.setPadding(bars.left, if (padTop) bars.top else 0, bars.right, bottom)
+            injectInsets()
+            view.setPadding(bars.left, 0, bars.right, (ime.bottom - bars.bottom).coerceAtLeast(0))
             insets
         }
     }
