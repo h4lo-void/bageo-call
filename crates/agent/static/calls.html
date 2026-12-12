@@ -740,11 +740,26 @@ dialog form{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflo
 }
 /* ---------- talk style: slider + myna (art from docs/call_style_research/mascot/base.html) ---------- */
 .ts{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:8px 24px;align-items:center;margin-top:12px}
-.ts-slider{margin:0}
-.ts-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-weight:550}
-.ts-head output{font-weight:600;color:var(--accent-ink)}
+.ts-slider{margin:0;min-width:0;--wave:#505156;--wave-dim:#c4c4c4;--wave-peak:#1c1d20}
+:root[data-theme=dark] .ts-slider{--wave:#c8c9cc;--wave-dim:#55565a;--wave-peak:#f2f2f2}
+.ts-head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 12px;font-weight:550;overflow-wrap:anywhere}
+.ts-head output{font-weight:600;color:var(--accent-ink);margin-inline-start:auto}
 .ts-range{width:100%;margin:10px 0 2px;min-height:28px;accent-color:var(--accent)}
 .ts-range:disabled{opacity:.5}
+.ts-wave{position:relative;margin-block:4px 0}
+.ts-wave canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none}
+.ts-wave.ready canvas{display:block}
+.ts-wave.ready .ts-range{display:block;appearance:none;-webkit-appearance:none;height:64px;opacity:0;margin:0;padding:0;border:0;cursor:pointer;touch-action:pan-y}
+.ts-wave.ready .ts-range::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:28px;height:44px}
+.ts-wave.ready .ts-range::-moz-range-thumb{width:28px;height:44px;border:0}
+.ts-wave.ready .ts-range:disabled{cursor:default}
+.ts-wave.ready .ts-range:disabled+canvas{opacity:.5}
+.ts-wave.ready .ts-range:focus-visible+canvas{outline:2px solid var(--wave);outline-offset:2px;border-radius:8px}
+@media (forced-colors:active){
+  .ts-wave.ready canvas{display:none}
+  .ts-wave.ready .ts-range{appearance:auto;-webkit-appearance:auto;opacity:1}
+  .ts-wave.ready .ts-range::-webkit-slider-thumb{-webkit-appearance:auto}
+}
 .ts-ends{display:flex;justify-content:space-between;font-size:.8rem;color:var(--muted)}
 .ts.off #tsBox{opacity:.55}
 #tsBox{
@@ -864,6 +879,19 @@ dialog form{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflo
 [dir=rtl] #tsBox .bts-svg text{transform:scaleX(-1);transform-box:fill-box;transform-origin:center}
 [dir=rtl] .sw input,[dir=rtl] .trsw input,[dir=rtl] input[type=range]{direction:rtl}
 html[data-embed="android"] .brand .word{display:none}
+/* Motion only: the look stays as it is. The current-tab background slides to the tab picked. */
+:root{--q-ease:cubic-bezier(.2,.7,.2,1)}
+@media (min-width:981px){.nav{position:relative}}
+.nav a{z-index:1}
+.nav.has-ind a[aria-current=page]{background:transparent}
+.nav-ind{position:absolute;top:0;left:0;z-index:0;width:0;height:0;border-radius:var(--radius-sm);background:var(--nav-active-bg);pointer-events:none;opacity:0} /* ltr-ok: moved by translate() from measured screen positions, the same in both directions */
+.nav-ind[data-ready]{transition:transform .24s var(--q-ease),width .24s var(--q-ease),height .24s var(--q-ease),opacity .18s}
+.btn{transition:background .16s,border-color .16s,color .16s,opacity .16s,transform .12s}
+.btn:not(:disabled):active{transform:scale(.97)}
+[data-view]:not([hidden]){animation:q-in .22s var(--q-ease)}
+@keyframes q-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
+@keyframes q-fade{from{opacity:0}to{opacity:1}}
 </style>
 </head>
 <body>
@@ -1411,7 +1439,10 @@ html[data-embed="android"] .brand .word{display:none}
             </div>
             <div class="field ts-slider">
               <div class="ts-head"><label for="f-talk_style_level" data-i18n="f_talk_style"></label><output id="tsName" for="f-talk_style_level"></output></div>
-              <input type="range" class="ts-range" id="f-talk_style_level" data-k="talk_style_level" data-t="int" min="1" max="5" step="1" aria-describedby="tsBubbleDesc" />
+              <div class="ts-wave">
+                <input type="range" class="ts-range" id="f-talk_style_level" data-k="talk_style_level" data-t="int" min="1" max="5" step="1" aria-describedby="tsBubbleDesc" />
+                <canvas aria-hidden="true"></canvas>
+              </div>
               <div class="ts-ends" aria-hidden="true"><span data-i18n="ts_casual"></span><span data-i18n="ts_formal"></span></div>
               <div class="help" id="tsCustomNote" data-i18n="ts_custom" hidden></div>
             </div>
@@ -2666,6 +2697,33 @@ function showView(name) {
   if (name === "errands") showErrands();
   if (name === "sms") showSms();
   if (changed) window.scrollTo(0, 0);
+  navInd();
+}
+// The current-tab background slides to the tab picked.
+function navInd() {
+  const nav = $("nav");
+  let bar = nav.querySelector(".nav-ind");
+  if (!bar) bar = nav.insertBefore(h("span", { class: "nav-ind", attr: { "aria-hidden": "true" } }), nav.firstChild);
+  const a = nav.querySelector("a[aria-current=page]");
+  if (!a || a.hidden || !a.offsetWidth) {
+    bar.style.opacity = "0";
+    nav.classList.remove("has-ind");
+    return;
+  }
+  const r = a.getBoundingClientRect(), n = nav.getBoundingClientRect();
+  bar.style.width = r.width + "px";
+  bar.style.height = r.height + "px";
+  bar.style.transform = `translate(${r.left - n.left - nav.clientLeft + nav.scrollLeft}px,${r.top - n.top - nav.clientTop + nav.scrollTop}px)`;
+  bar.style.opacity = "1";
+  nav.classList.add("has-ind");
+  if (!bar.dataset.ready) requestAnimationFrame(() => { bar.dataset.ready = "1"; });
+}
+if (window.ResizeObserver) {
+  const ro = new ResizeObserver(() => navInd());
+  ro.observe($("nav"));
+  $("nav").querySelectorAll("a").forEach((a) => ro.observe(a));
+} else {
+  window.addEventListener("resize", navInd);
 }
 function setHash(hash, replace) {
   if (location.hash.slice(1) === hash) return route();
@@ -7368,7 +7426,100 @@ function tsSampleLine(rCode, level, asMe, callLang) {
   return Array.isArray(lines) ? String(lines[level - 1] || lines[2] || "") : "";
 }
 const tsLevel = () => { const n = Math.round(Number($("f-talk_style_level").value)); return n >= 1 && n <= 5 ? n : 3; };
+// The native range owns input, keyboard, accessibility and persistence. Its
+// decorative scale follows the pointer, then settles on the chosen level.
+function initStyleWave(input) {
+  const wrap = input.parentElement, canvas = wrap.querySelector("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !window.ResizeObserver) return () => {};
+  let pos = tsLevel() - 1, goal = pos, lift = 0, pointer = null;
+  let frame = 0, last = 0, width = 0, height = 0, rtl = false;
+  let ink, dim, peak;
+  function paint() {
+    if (width <= 28 || !height) return;
+    const span = width - 28, count = 4 * Math.max(5, Math.round(span / 28));
+    const center = span * pos / 4;
+    ctx.clearRect(0, 0, width, height);
+    ctx.lineCap = "round";
+    function bar(offset, half, color, weight) {
+      const x = rtl ? width - 14 - offset : 14 + offset;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = weight;
+      ctx.beginPath();
+      ctx.moveTo(x, height / 2 - half);
+      ctx.lineTo(x, height / 2 + half);
+      ctx.stroke();
+    }
+    for (let i = 0; i <= count; i++) {
+      const x = span * i / count, dist = x - center;
+      if (Math.abs(dist) < 3) continue;
+      const major = i % (count / 4) === 0;
+      const swell = Math.exp(-Math.pow(dist / (22 + lift * 11), 2));
+      const half = (major ? 10 : 4) + swell * (12 + lift * 6) * (i % 2 ? .7 : 1);
+      bar(x, half, dist < 0 || swell > .28 ? ink : dim, major ? 3 : 2);
+    }
+    bar(center, 22 + 4 * lift, peak, 3.5);
+  }
+  function tick(now) {
+    frame = 0;
+    const dt = Math.min(48, now - last), pressed = pointer !== null;
+    last = now;
+    const blend = tsReduced.matches ? 1 : 1 - Math.exp(-dt / (pressed ? 27 : 51));
+    pos += (goal - pos) * blend;
+    lift += (Number(pressed) - lift) * blend;
+    if (Math.abs(goal - pos) + Math.abs(Number(pressed) - lift) < .002) {
+      pos = goal;
+      lift = Number(pressed);
+    } else frame = requestAnimationFrame(tick);
+    paint();
+  }
+  function follow(value) {
+    goal = Math.min(4, Math.max(0, value));
+    if (frame || !width || (pos === goal && lift === Number(pointer !== null))) return;
+    last = performance.now();
+    frame = requestAnimationFrame(tick);
+  }
+  function sync() { if (pointer === null) follow(tsLevel() - 1); }
+  function resize() {
+    const style = getComputedStyle(wrap), ratio = Math.min(3, window.devicePixelRatio || 1);
+    rtl = style.direction === "rtl";
+    ink = style.getPropertyValue("--wave").trim();
+    dim = style.getPropertyValue("--wave-dim").trim();
+    peak = style.getPropertyValue("--wave-peak").trim();
+    width = wrap.clientWidth;
+    height = wrap.clientHeight;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (!frame && pointer === null) pos = goal = tsLevel() - 1;
+    paint();
+  }
+  function move(e) {
+    if (pointer !== e.pointerId || width <= 28) return;
+    const x = e.clientX - input.getBoundingClientRect().x;
+    follow(4 * ((rtl ? width - x : x) - 14) / (width - 28));
+  }
+  function end(e) {
+    if (pointer !== e.pointerId) return;
+    pointer = null;
+    sync();
+  }
+  input.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || pointer !== null || input.disabled) return;
+    pointer = e.pointerId;
+    input.setPointerCapture(pointer);
+    move(e);
+  });
+  input.addEventListener("pointermove", move);
+  for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) input.addEventListener(event, end);
+  wrap.classList.add("ready");
+  new ResizeObserver(resize).observe(wrap);
+  new MutationObserver(resize).observe(document.documentElement, { attributes: true, attributeFilter: ["dir", "data-theme"] });
+  return sync;
+}
+const syncStyleWave = initStyleWave($("f-talk_style_level"));
 function tsRender(animate) {
+  syncStyleWave();
   const box = $("tsBox");
   const code = tsRegion();
   if (code !== tsRegionShown) { tsRegionShown = code; tsScene = -1; }
