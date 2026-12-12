@@ -604,11 +604,11 @@ fn every_result_reads_in_traditional_chinese_and_english() {
         (Outcome::Errands { errands: vec![] }, "還沒有 AI 代打的電話。", "No AI calls yet."),
         (Outcome::ModeFailed { phone: "Pixel 7a".into(), reason: "in_call".into() }, "Pixel 7a 沒有切換：手機通話中", "Pixel 7a was not switched: it is in a call"),
         (Outcome::ModeSet { phone: "Pixel 7a".into(), mode: "ai".into() }, "Pixel 7a：AI 接聽", "Pixel 7a: AI answers"),
-        (Outcome::TooMany { limit: 5 }, "這個聊天室一小時內已叫 AI 打了 5 通，到上限了。晚點再試，或到網頁控制台操作。", "This chat has started 5 AI calls in the last hour, the limit. Try later or use the web console."),
+        (Outcome::TooMany { limit: 5 }, "每小時上限 5 通，請稍後再試或改用控制台。", "Hourly limit (5 calls) reached. Try later or use the console."),
         (Outcome::Failed { code: "not_allowed".into() }, "緊急、短碼和加值付費號碼一律不撥。", "Emergency, short and premium-rate numbers are never dialed."),
         (Outcome::Failed { code: "weird".into() }, "沒有成功（weird）。", "That didn't work (weird)."),
         (Outcome::Contacts { contacts: vec![ContactLine { name: "王小明".into(), phones: vec!["0912345678".into()] }] }, "聯絡人\n1. 王小明 — 0912345678", "Contacts\n1. 王小明 — 0912345678"),
-        (Outcome::Confirm { code: "AB12CD".into(), summary: "把 Pixel 9 切到「一般手機」？".into() }, "把 Pixel 9 切到「一般手機」？\n\n2 分鐘內回覆 1 執行、2 取消（確認碼 AB12CD）。", "把 Pixel 9 切到「一般手機」？\n\nReply 1 to go ahead or 2 to drop it, within 2 minutes (code AB12CD)."),
+        (Outcome::Confirm { code: "AB12CD".into(), summary: "把 Pixel 9 切到「一般手機」？".into() }, "把 Pixel 9 切到「一般手機」？\n\n2 分鐘內回 1 執行、2 取消（AB12CD）。", "把 Pixel 9 切到「一般手機」？\n\nReply 1 to go ahead, 2 to drop (AB12CD, 2 min)."),
     ];
     for (o, zh, en) in cases {
         assert_eq!(words::render(&o, words(Lang::ZhTw)), zh, "{o:?}");
@@ -619,6 +619,8 @@ fn every_result_reads_in_traditional_chinese_and_english() {
     assert_eq!(words::ask_mode(words(Lang::En), "Pixel 9", "normal"), "Switch Pixel 9 to “normal phone”?");
     let help = words::render(&Outcome::Help, words(Lang::En));
     assert!(help.contains("/errand <number or contact> <what to get done> — Have the AI make a call for you"), "{help}");
+    assert!(help.contains("CHAT_COMMANDS.md"), "{help}");
+    assert!(!help.contains("\n/block "), "{help}");
 }
 
 #[test]
@@ -633,6 +635,7 @@ fn every_language_has_a_menu_telegram_takes() {
             assert!(t.contains("{1}"), "{lang:?}: {t}");
         }
         assert!(!w.untranslated.trim().is_empty() && !w.untranslated.contains('{'), "{lang:?}: {}", w.untranslated);
+        assert!(!w.help_more.trim().is_empty() && w.help_more.contains("CHAT_COMMANDS.md"), "{lang:?}: {}", w.help_more);
         assert!(w.ask_errand.contains("{2}") && w.question.contains("{2}"), "{lang:?}");
     }
 }

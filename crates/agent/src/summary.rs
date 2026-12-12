@@ -2012,7 +2012,7 @@ mod tests {
         let fr = fallback_summary_in(Lang::Fr, "", "Caller: Bonjour, c'est Paul.");
         assert!(fr.starts_with("Objet : « Bonjour, c'est Paul. »"), "{fr}");
         assert!(empty_transcript_summary(Lang::ZhCn).starts_with("对方：没说是谁"));
-        assert_eq!(empty_transcript_summary(Lang::De), "Anliegen: (Keine Zusammenfassung – siehe Transkript in der Web-Konsole.)");
+        assert_eq!(empty_transcript_summary(Lang::De), "Anliegen: Keine Zusammenfassung. Transkript ansehen.");
         assert!(!is_fallback_summary("事情：明天中午吃飯"));
     }
 

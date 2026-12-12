@@ -56,7 +56,7 @@ If you do not want that, switch the phone to a [normal phone](#normal-phone-mode
 1. Root the phone with Magisk or KernelSU (not covered here).
 2. If this app was ever installed as an ordinary APK, uninstall it first.
 3. Copy the install file to the phone. In Magisk or KernelSU, under Modules, choose install from local storage, pick that zip, then restart.
-4. Open **Bageo**. The card at the top says, in one line, what the phone is doing now. *Setup steps* below lists what is not done yet. Each step has a button:
+4. Open **Bageo**. The card at the top says, in one line, what the phone is doing now. *Setup steps* below lists what is not done yet (tap a step to see its details). Each step has a button:
 
    | Step | What to do |
    |---|---|
@@ -85,7 +85,7 @@ Install the new zip over the old module the same way, then restart. The mode, th
 2. Connect the phone to the computer running Bageo.
 3. When the phone asks "Allow USB debugging?", tap Allow, and tick Always allow.
 
-That is all. Bageo finds the phone, maps the app's local address (`ws://127.0.0.1:8765`) to the computer over the USB cable, and starts the app's service. By default it checks every 15 seconds, so unplugging and plugging back in, or a restart on either side, recovers by itself.
+That is all. Bageo finds the phone, forwards the app's default local address (`ws://127.0.0.1:8765`) over the USB cable automatically with `adb reverse`, and starts the app's service. By default it checks every 15 seconds, so unplugging and plugging back in, or a restart on either side, recovers by itself.
 
 One computer can take several phones. Each answers its own number.
 
@@ -108,6 +108,8 @@ Once the phone has been connected over USB, it is paired. After that, unplug the
 
 The phone remembers the address and connects again after a restart. Five wrong tries from the same device means waiting for a new pairing code. Getting another one replaces the old code. *Phones can also connect over Wi-Fi* has to be on.
 
+Pairing by IP address needs phone app 2.5.2 or later. If an older app enters the code, someone on the same network may see it, so that code stops working at once. Update the app, then get a new pairing code.
+
 ## First use on a new phone: test the call audio
 
 Phones differ in how the app plays sound into a call. Call the new phone from another phone and talk to the AI for about 20 seconds. Bageo finds a setting that works. A new phone sends one notification the first time it connects, and another with the result when the test is done.
@@ -116,15 +118,15 @@ The console's *System* page and the app show the result:
 
 | What it shows | What it means | What to do |
 |---|---|---|
-| *Call audio not tested yet* | There has not been a long enough call. | Make the test call above. |
+| *Call this phone for about 20 seconds to tune audio.* | There has not been a long enough call. | Make the test call above. |
 | Nothing shown | The first setting was fine for the whole call. | Nothing to do. |
 | *Call audio was adjusted automatically* | The sound dropped. Bageo changed the setting, and the new one is fine. | Nothing to do. |
-| *Other call audio settings are ready* | You said you did not hear it. Bageo switched to another set. | Make another test call. |
-| *Noted: this phone's call audio has a problem* | You said you did not hear it on a Google Pixel, and it has no other set to try. | Report the phone (see "Report the phone" below). |
-| *The AI's voice kept cutting out during a call, and this phone has no other settings left to try* | The AI's voice dropped, and there is no other set of settings to switch to (Google Pixel only measures and does not switch; other phones have tried every set). | Make another test call; if it is still the same, report the phone (see "Report the phone" below). |
-| *This phone cannot send the AI's voice into calls* | This phone does not allow it. | Report the phone (see "Report the phone" below). |
+| *Audio settings changed. Call again to test.* | You said you did not hear it. Bageo switched to another set. | Make another test call. |
+| *Call audio problem noted.* | You said you did not hear it on a Google Pixel, and it has no other set to try. | Report the phone (see "Report the phone" below). |
+| *Audio problem. See “First use on a new phone”.* | The AI's voice dropped, and there is no other set of settings to switch to (Google Pixel only measures and does not switch; other phones have tried every set). | Make another test call; if it is still the same, report the phone (see "Report the phone" below). |
+| *This phone can't play AI audio on calls.* | This phone does not allow it. | Report the phone (see "Report the phone" below). |
 
-After the test call, this phone's card on the *System* page asks *Did you hear the AI's voice on the last call?* Press *Yes* and it does not ask again. Press *No*, and Bageo switches to another set. Make another test call.
+After the test call, this phone's card on the *System* page asks *Did you hear the AI on that call?* Press *Yes* and it does not ask again. Press *No*, and Bageo switches to another set. Make another test call.
 
 A notification is sent only in these cases: a new phone that has not been tested, the result of a test, and the sound becoming a problem or unsupported. A known-good Google Pixel does not get one.
 
@@ -153,9 +155,9 @@ The phone has two modes. You can switch at any time except during a call:
 | *AI answers my calls* (the default) | The state described under [Use a spare phone](#use-a-spare-phone). |
 | Normal phone | Calls ring as usual, and you answer them yourself. The AI does not answer, nothing is muted, and Google's phone app is back. |
 
-**Switch on the phone:** open Bageo and turn the *AI answers my calls* switch at the top off or on. Wait a few seconds. The card shows *Normal phone: calls ring as usual*, or that the AI is answering again.
+**Switch on the phone:** open Bageo and turn the *AI answers my calls* switch at the top off or on. Wait a few seconds. The card shows *Normal phone mode*, or that the AI is answering again.
 
-**Switch from the console:** on the *Phones* card of the *System* page, each connected phone shows its current mode and a button: *Switch to normal phone* (a confirmation comes first) or *Let the AI answer again*. A phone whose app is too old shows *Update the Bageo app on this phone to switch it from here*.
+**Switch from the console:** on the *Phones* card of the *System* page, each connected phone shows its current mode and a button: *Switch to normal phone* (a confirmation comes first) or *Let the AI answer again*. A phone whose app is too old shows *Update the phone app to switch modes.*.
 
 ### What a switch changes
 
@@ -205,7 +207,7 @@ If something seems wrong, run it as root (`adb shell su -c '…'`). The program 
 
 ## Putting the phone back
 
-1. Switch the phone to a [normal phone](#normal-phone-mode) first. That restores Google Phone, the ringer and the volumes, and turns Do Not Disturb off.
+1. In the Bageo app, turn off the *AI answers my calls* switch at the top to switch back to a [normal phone](#normal-phone-mode) first. That restores Google Phone, the ringer and the volumes, and turns Do Not Disturb off.
 2. In Magisk or KernelSU, disable or remove the Bageo module, then restart.
 
    If the phone will not boot, use the root manager's safe mode, or from recovery, as root: for the computer edition, `touch /data/adb/modules/pixelcallai_uplink/disable`. For the phone-only edition, `touch /data/adb/modules/bageo_ai_call_agent/disable`.

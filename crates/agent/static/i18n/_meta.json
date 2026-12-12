@@ -1,11 +1,11 @@
 {
   "a2hs_android": {
-    "where": "a label or sentence in the console. English: Android: Chrome menu ⋮ → Add to Home screen.",
+    "where": "a label or sentence in the console. English: Android: Chrome ⋮ → Add to Home screen",
     "who": "the owner",
     "placeholders": []
   },
   "a2hs_desktop": {
-    "where": "a label or sentence in the console. English: Computer: the install icon at the right of the address bar (Chrome, Edge).",
+    "where": "a label or sentence in the console. English: Desktop: the install icon in the address bar",
     "who": "the owner",
     "placeholders": []
   },
@@ -15,12 +15,12 @@
     "placeholders": []
   },
   "a2hs_ios": {
-    "where": "a label or sentence in the console. English: iPhone and iPad: Share → Add to Home Screen (Safari).",
+    "where": "a label or sentence in the console. English: iOS: Safari Share → Add to Home Screen",
     "who": "the owner",
     "placeholders": []
   },
   "a2hs_title": {
-    "where": "a label or sentence in the console. English: Add this page to your home screen. Next time, just tap the icon.",
+    "where": "a label or sentence in the console. English: Add to Home Screen",
     "who": "the owner",
     "placeholders": []
   },
@@ -129,7 +129,7 @@
     "placeholders": []
   },
   "ab_say_h": {
-    "where": "the About you section. English: Press Enter or add a comma after each phrase. The AI uses your phrases now and then and avoids the others.",
+    "where": "the About you section. English: Press Enter or a comma to add.",
     "who": "the owner",
     "placeholders": []
   },
@@ -144,7 +144,7 @@
     "placeholders": []
   },
   "ab_suggested": {
-    "where": "the About you section. English: Talk style set to “{level}” to match. You can change it.",
+    "where": "the About you section. English: Talk style set to “{level}”.",
     "who": "the owner",
     "placeholders": [
       "{level}"
@@ -196,7 +196,7 @@
     "placeholders": []
   },
   "amb_del_b": {
-    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: The sound file is deleted. If it's in use, the background sound turns off.",
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: If in use, background sound turns off.",
     "who": "the owner",
     "placeholders": []
   },
@@ -268,7 +268,7 @@
     "placeholders": []
   },
   "amb_up_done": {
-    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: Added “{name}”. Use the buttons above to listen. ({name} is the name the owner gave the sound.)",
+    "where": "the background sound section of the settings, where the owner uploads sound files of their own to play behind the AI's voice. English: Added “{name}”.",
     "who": "the owner",
     "placeholders": [
       "{name}"
@@ -294,13 +294,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "ap_already": {
-    "where": "a label or sentence in the console. English: Already handled",
-    "who": "the owner",
-    "placeholders": []
-  },
   "ap_call_answered": {
-    "where": "a label or sentence in the console. English: The AI's call-back got through and the caller was told",
+    "where": "a label or sentence in the console. English: Called back and told them",
     "who": "the owner",
     "placeholders": []
   },
@@ -320,7 +315,7 @@
     "placeholders": []
   },
   "ap_call_done": {
-    "where": "a label or sentence in the console. English: The AI's call-back has ended",
+    "where": "a label or sentence in the console. English: Call-back ended",
     "who": "the owner",
     "placeholders": []
   },
@@ -335,32 +330,32 @@
     "placeholders": []
   },
   "ap_call_no_answer": {
-    "where": "a label or sentence in the console. English: The AI called back; nobody answered",
+    "where": "a label or sentence in the console. English: Call-back, no answer",
     "who": "the owner",
     "placeholders": []
   },
   "ap_call_no_number": {
-    "where": "a label or sentence in the console. English: Hidden number: no call-back possible",
+    "where": "a label or sentence in the console. English: Hidden number, can't call back",
     "who": "the owner",
     "placeholders": []
   },
   "ap_call_no_phone": {
-    "where": "a label or sentence in the console. English: No call-back: no phone is connected to place it",
+    "where": "a label or sentence in the console. English: No call-back: no phone connected",
     "who": "the owner",
     "placeholders": []
   },
   "ap_call_not_callable": {
-    "where": "a label or sentence in the console. English: No call-back: this number can't be called back (abroad, toll-free, premium or a short c...",
+    "where": "a label or sentence in the console. English: This number can't be called back",
     "who": "the owner",
     "placeholders": []
   },
   "ap_call_queued": {
-    "where": "a label or sentence in the console. English: The AI calls once its earlier call-back to the same number has ended",
+    "where": "a label or sentence in the console. English: Queued until the earlier call-back ends",
     "who": "the owner",
     "placeholders": []
   },
   "ap_call_send_failed": {
-    "where": "a label or sentence in the console. English: No call-back: the phone didn't get the request",
+    "where": "a label or sentence in the console. English: No call-back: the phone didn't get it",
     "who": "the owner",
     "placeholders": []
   },
@@ -425,7 +420,7 @@
     "placeholders": []
   },
   "ap_res_hidden": {
-    "where": "a label or sentence in the console. English: Hidden number: the caller can't be told",
+    "where": "a label or sentence in the console. English: Hidden number, can't notify them",
     "who": "the owner",
     "placeholders": []
   },
@@ -435,7 +430,7 @@
     "placeholders": []
   },
   "ap_res_no_sent": {
-    "where": "a label or sentence in the console. English: Declined, and the caller got a text",
+    "where": "a label or sentence in the console. English: Declined, text sent",
     "who": "the owner",
     "placeholders": []
   },
@@ -452,7 +447,7 @@
     ]
   },
   "ap_res_sms_none": {
-    "where": "a label or sentence in the console. English: This number can't take texts, so call them back yourself",
+    "where": "a label or sentence in the console. English: Can't text them. Call them yourself.",
     "who": "the owner",
     "placeholders": []
   },
@@ -467,7 +462,7 @@
     "placeholders": []
   },
   "ap_res_yes_sent": {
-    "where": "a label or sentence in the console. English: Accepted, and the caller got a text",
+    "where": "a label or sentence in the console. English: Accepted, text sent",
     "who": "the owner",
     "placeholders": []
   },
@@ -489,12 +484,12 @@
     ]
   },
   "ap_time_unconfirmed": {
-    "where": "a label or sentence in the console. English: The caller never confirmed this time read back; check it with them before you answer",
+    "where": "a label or sentence in the console. English: The caller didn't confirm this time; check it with them before you reply",
     "who": "the owner",
     "placeholders": []
   },
   "ap_working": {
-    "where": "a label or sentence in the console. English: Working… (up to about 90 seconds when a text is sent)",
+    "where": "a label or sentence in the console. English: Working…",
     "who": "the owner",
     "placeholders": []
   },
@@ -524,7 +519,7 @@
     "placeholders": []
   },
   "b_help": {
-    "where": "a label or sentence in the console. English: End a number with * to block every number that starts the same way, e.g. 0800* (at leas...",
+    "where": "a label or sentence in the console. English: End with * to block every number that starts the same way, e.g. 0800* (at least 3 digits before *, l...",
     "who": "the owner",
     "placeholders": []
   },
@@ -596,7 +591,7 @@
     "placeholders": []
   },
   "bk_del_need_password": {
-    "where": "a label or sentence in the console. English: To delete it, open the console on the computer that runs Bageo, or set a console passwo...",
+    "where": "a label or sentence in the console. English: Set a console password, or delete on this computer.",
     "who": "the owner",
     "placeholders": []
   },
@@ -611,7 +606,7 @@
     "placeholders": []
   },
   "bk_dir_h": {
-    "where": "a label or sentence in the console. English: Leave empty to use the default location. Otherwise type the full path of a folder.",
+    "where": "a label or sentence in the console. English: Blank uses the default. A custom folder needs a full path.",
     "who": "the owner",
     "placeholders": []
   },
@@ -641,7 +636,7 @@
     "placeholders": []
   },
   "bk_dlg_note": {
-    "where": "a label or sentence in the console. English: Before restoring, Bageo saves your current settings to a separate file.",
+    "where": "a label or sentence in the console. English: Current settings are saved first.",
     "who": "the owner",
     "placeholders": []
   },
@@ -658,7 +653,7 @@
     ]
   },
   "bk_dlg_title": {
-    "where": "a label or sentence in the console. English: Restore from this backup?",
+    "where": "a label or sentence in the console. English: Restore this backup?",
     "who": "the owner",
     "placeholders": []
   },
@@ -690,7 +685,7 @@
     "placeholders": []
   },
   "bk_done_restart": {
-    "where": "a label or sentence in the console. English: Reopen Bageo for everything to take effect.",
+    "where": "a label or sentence in the console. English: Reopen Bageo to apply all settings.",
     "who": "the owner",
     "placeholders": []
   },
@@ -707,22 +702,17 @@
     "placeholders": []
   },
   "bk_encrypt_h": {
-    "where": "a label or sentence in the console. English: Protects the copies you keep on an external drive, in a cloud folder or on a network fo...",
+    "where": "a label or sentence in the console. English: Turn on for cloud or external drives.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_encrypt_h_phone": {
-    "where": "help under the backup encryption switch in the phone app. English: Protects the copies you save to the cloud or send elsewhere.",
+    "where": "help under the backup encryption switch in the phone app. English: Turn on for cloud or shared copies.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_encrypted": {
     "where": "a label or sentence in the console. English: Encrypted",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "bk_err_backup_password_short": {
-    "where": "a label or sentence in the console. English: The password needs at least 8 characters.",
     "who": "the owner",
     "placeholders": []
   },
@@ -732,77 +722,67 @@
     "placeholders": []
   },
   "bk_err_bad_request": {
-    "where": "a label or sentence in the console. English: Something is wrong with the file or the request. Choose the file again and retry.",
+    "where": "a label or sentence in the console. English: Couldn't read it. Choose the file again.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_busy": {
-    "where": "a label or sentence in the console. English: A backup or restore is already under way. Try again when it finishes.",
+    "where": "a label or sentence in the console. English: A backup or restore is running. Try later.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_call_active": {
-    "where": "a label or sentence in the console. English: A call is in progress. Try again when it ends.",
+    "where": "a label or sentence in the console. English: Wait until the call ends.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_damaged": {
-    "where": "a label or sentence in the console. English: This backup file is damaged. Try another one.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "bk_err_dir_unwritable": {
-    "where": "a label or sentence in the console. English: Can't save to the backup folder. Pick another folder.",
+    "where": "a label or sentence in the console. English: Backup file is damaged. Use another.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_disk_full": {
-    "where": "a label or sentence in the console. English: The disk is full. Free up some space or pick another folder.",
+    "where": "a label or sentence in the console. English: Disk is full. Free some space.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_expired": {
-    "where": "a label or sentence in the console. English: This took too long. Choose the file again.",
+    "where": "a label or sentence in the console. English: Timed out. Choose the file again.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_io": {
-    "where": "a label or sentence in the console. English: The backup didn't work. Try again in a moment.",
+    "where": "a label or sentence in the console. English: Backup failed. Try again later.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_need_password": {
-    "where": "a label or sentence in the console. English: To download this, open the console on the computer that runs Bageo, or set a console pa...",
+    "where": "a label or sentence in the console. English: Set a console password, or download on this computer.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_not_backup": {
-    "where": "a label or sentence in the console. English: This isn't a Bageo backup file. Pick another file.",
+    "where": "a label or sentence in the console. English: Not a Bageo backup. Pick another file.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_not_found": {
-    "where": "a label or sentence in the console. English: That backup file is no longer there. Reload the page and pick another one.",
+    "where": "a label or sentence in the console. English: Backup not found. Reload the page.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_not_local": {
-    "where": "a label or sentence in the console. English: The folder can only be opened on the computer that runs Bageo.",
+    "where": "a label or sentence in the console. English: Open it on the computer running Bageo.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_too_large": {
-    "where": "a label or sentence in the console. English: The file is over 200 MB. Use a settings-only backup instead.",
+    "where": "a label or sentence in the console. English: Over 200 MB. Use a settings-only backup.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_err_too_new": {
-    "where": "a label or sentence in the console. English: This backup comes from a newer Bageo than this one. Install the newer version first.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "bk_err_wrong_password": {
-    "where": "a label or sentence in the console. English: Wrong password. Try again.",
+    "where": "a label or sentence in the console. English: Update Bageo before restoring.",
     "who": "the owner",
     "placeholders": []
   },
@@ -965,7 +945,7 @@
     "placeholders": []
   },
   "bk_pw_h": {
-    "where": "a label or sentence in the console. English: If you forget the password, these backups can't be opened, and Bageo can't recover them...",
+    "where": "a label or sentence in the console. English: A lost password can't be recovered.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1032,7 +1012,7 @@
     "placeholders": []
   },
   "bk_st_fail": {
-    "where": "a label or sentence in the console. English: Last backup failed ({time}). {why}",
+    "where": "a label or sentence in the console. English: Last backup failed ({time}): {why}",
     "who": "the owner",
     "placeholders": [
       "{time}",
@@ -1052,7 +1032,7 @@
     "placeholders": []
   },
   "bk_st_ok": {
-    "where": "a label or sentence in the console. English: Last backup: {time}, done.",
+    "where": "a label or sentence in the console. English: Last backup: {time}",
     "who": "the owner",
     "placeholders": [
       "{time}"
@@ -1084,43 +1064,43 @@
     "placeholders": []
   },
   "bk_unlock_t": {
-    "where": "a label or sentence in the console. English: This backup is encrypted. Enter its password.",
+    "where": "a label or sentence in the console. English: Enter the backup password.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_warn_connections": {
-    "where": "a label or sentence in the console. English: Where notifications go and who can control Bageo remotely will change to what this file...",
+    "where": "a label or sentence in the console. English: Notification channels and remote access will change.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_warn_keys_kept": {
-    "where": "a label or sentence in the console. English: The keys, passwords and connections on this computer stay as they are.",
+    "where": "a label or sentence in the console. English: Current keys, password, and connections stay.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_warn_new_blacklist": {
-    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers, not contacts. English: Numbers this file adds to the Blacklist: {n}. Their calls won't reach you.",
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers, not contacts. English: Adds {n} to the Blacklist. Those calls are rejected.",
     "who": "the owner",
     "placeholders": [
       "{n}"
     ]
   },
   "bk_warn_new_contacts": {
-    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked and the owner's settings give saved contacts more than strangers (put through, contacts-only notes); {n} counts phone numbers. English: Numbers this file adds as contacts: {n}. With your settings, contacts can be put through to you or hear notes meant for contacts.",
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked and the owner's settings give saved contacts more than strangers (put through, contacts-only notes); {n} counts phone numbers. English: Adds {n} contacts. Confirm you know them.",
     "who": "the owner",
     "placeholders": [
       "{n}"
     ]
   },
   "bk_warn_new_whitelist": {
-    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers, not contacts. English: Numbers this file adds to the Whitelist: {n}. Restore only if you know them.",
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers, not contacts. English: Adds {n} to the Whitelist. Confirm you know them.",
     "who": "the owner",
     "placeholders": [
       "{n}"
     ]
   },
   "bk_warn_newer_version": {
-    "where": "a label or sentence in the console. English: This backup comes from a newer Bageo. Some settings may not work here.",
+    "where": "a label or sentence in the console. English: From a newer Bageo. Some settings may not apply.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1130,17 +1110,17 @@
     "placeholders": []
   },
   "bk_warn_plain_settings_file": {
-    "where": "a label or sentence in the console. English: This is a plain settings file, so only settings are restored.",
+    "where": "a label or sentence in the console. English: Old format. Only settings are restored.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_warn_trust": {
-    "where": "a warning in the console's restore dialog, shown when the Settings item is ticked. English: Who can be put through to you, and which callers hear notes meant only for contacts, will change to what this file says.",
+    "where": "a warning in the console's restore dialog, shown when the Settings item is ticked. English: Who gets transferred, and contact access, will change.",
     "who": "the owner",
     "placeholders": []
   },
   "bk_warn_unlisted": {
-    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers now on the Blacklist or the Stall list that the restored contacts no longer list. English: Numbers that come off the Blacklist or the Stall list with this file: {n}. Their calls will be answered as usual.",
+    "where": "a warning in the console's restore dialog, shown when the Contacts item is ticked; {n} counts phone numbers now on the Blacklist or the Stall list that the restored contacts no longer list. English: Removes {n} from the Blacklist or the Stall list.",
     "who": "the owner",
     "placeholders": [
       "{n}"
@@ -1208,23 +1188,13 @@
     "who": "the owner",
     "placeholders": []
   },
-  "cal_hint_ics": {
-    "where": "a label or sentence in the console. English: Any other calendar app: import the file",
-    "who": "the owner",
-    "placeholders": []
-  },
   "cal_hint_office365": {
-    "where": "a label or sentence in the console. English: Outlook with a work or school account",
+    "where": "a label or sentence in the console. English: Work or school account",
     "who": "the owner",
     "placeholders": []
   },
   "cal_hint_outlook": {
-    "where": "a label or sentence in the console. English: Personal Microsoft account (Outlook.com, Hotmail)",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "cal_pick_body": {
-    "where": "a label or sentence in the console. English: Your choice is remembered. Press “Change” to pick another.",
+    "where": "a label or sentence in the console. English: Personal account",
     "who": "the owner",
     "placeholders": []
   },
@@ -1239,12 +1209,12 @@
     "placeholders": []
   },
   "calls_clear_b": {
-    "where": "a label or sentence in the console. English: All finished calls and their recordings will be permanently deleted. Calls in progress ...",
+    "where": "a label or sentence in the console. English: Can't undo. Calls in progress stay.",
     "who": "the owner",
     "placeholders": []
   },
   "calls_clear_t": {
-    "where": "a label or sentence in the console. English: Delete all call history?",
+    "where": "a label or sentence in the console. English: Delete all call records?",
     "who": "the owner",
     "placeholders": []
   },
@@ -1276,7 +1246,7 @@
     "placeholders": []
   },
   "chk_all": {
-    "where": "a label or sentence in the console. English: Everything is ready. Call your phone's number to try it.",
+    "where": "a label or sentence in the console. English: Ready. Call the phone to try it.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1292,7 +1262,7 @@
     "placeholders": []
   },
   "chk_key_bad": {
-    "where": "a label or sentence in the console. English: Add your key so the AI can talk.",
+    "where": "a label or sentence in the console. English: Not filled in.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1302,7 +1272,7 @@
     "placeholders": []
   },
   "chk_notify_bad": {
-    "where": "a label or sentence in the console. English: Add a channel to get call summaries on your phone.",
+    "where": "a label or sentence in the console. English: No channel yet.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1312,7 +1282,7 @@
     "placeholders": []
   },
   "chk_owner_bad": {
-    "where": "a label or sentence in the console. English: Tell the AI what callers call you.",
+    "where": "a label or sentence in the console. English: Not filled in.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1332,7 +1302,7 @@
     "placeholders": []
   },
   "chk_prompt_bad": {
-    "where": "a label or sentence in the console. English: Answer a few questions in “About you” so the AI sounds more like you.",
+    "where": "a label or sentence in the console. English: Optional. Helps the AI sound like you.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1342,7 +1312,7 @@
     "placeholders": []
   },
   "chk_summary_bad": {
-    "where": "a label or sentence in the console. English: Needs a Gemini key or another summary service.",
+    "where": "a label or sentence in the console. English: Needs a Gemini key or another service.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1377,7 +1347,7 @@
     "placeholders": []
   },
   "ct_bad_prefix": {
-    "where": "a label or sentence in the console. English: Only Blacklist numbers can end with *, with at least 3 digits before it, not counting l...",
+    "where": "a label or sentence in the console. English: Only Blacklist numbers can end with *, with at least 3 digits before * (leading zeros don't count).",
     "who": "the owner",
     "placeholders": []
   },
@@ -1387,7 +1357,7 @@
     "placeholders": []
   },
   "ct_delete_body": {
-    "where": "a label or sentence in the console. English: Calls from these numbers will show only the number again.",
+    "where": "a label or sentence in the console. English: Later calls show only the number.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1411,7 +1381,7 @@
     "placeholders": []
   },
   "ct_empty_body": {
-    "where": "a label or sentence in the console. English: Add people yourself, or import contacts from your phone, Google or Outlook. When they c...",
+    "where": "a label or sentence in the console. English: Add or import contacts to see names on calls.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1443,7 +1413,7 @@
     "placeholders": []
   },
   "ct_imp_by_ai": {
-    "where": "a label or sentence in the console. English: Gemini read this file: check the names and numbers before you import.",
+    "where": "a label or sentence in the console. English: Read by AI. Check the names and numbers before you import.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1457,7 +1427,7 @@
     ]
   },
   "ct_imp_drop": {
-    "where": "a label or sentence in the console. English: Drop a file here, or click to choose one",
+    "where": "a label or sentence in the console. English: Drop a file here, or click to choose",
     "who": "the owner",
     "placeholders": []
   },
@@ -1480,11 +1450,6 @@
       "{name}"
     ]
   },
-  "ct_imp_formats": {
-    "where": "a label or sentence in the console. English: vCard, CSV, Excel, Word and text files all work. PDFs and pictures are read by Gemini, ...",
-    "who": "the owner",
-    "placeholders": []
-  },
   "ct_imp_found": {
     "where": "a label or sentence in the console. English: Found {n} in {file}.",
     "who": "the owner",
@@ -1501,7 +1466,7 @@
     ]
   },
   "ct_imp_merge": {
-    "where": "a label or sentence in the console. English: Merge (add new numbers and notes)",
+    "where": "a label or sentence in the console. English: Merge (add what's new)",
     "who": "the owner",
     "placeholders": []
   },
@@ -1511,7 +1476,7 @@
     "placeholders": []
   },
   "ct_imp_none": {
-    "where": "a label or sentence in the console. English: No contacts with a phone number were found in this file.",
+    "where": "a label or sentence in the console. English: No contacts with a phone number.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1566,18 +1531,13 @@
     "who": "the owner",
     "placeholders": []
   },
-  "ct_kind_help": {
-    "where": "a label or sentence in the console. English: How calls from this number are handled.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "ct_kind_stall": {
-    "where": "a label or sentence in the console. English: Stall list (the AI wastes their time from the start)",
+    "where": "a label or sentence in the console. English: Stall list",
     "who": "the owner",
     "placeholders": []
   },
   "ct_kind_whitelist": {
-    "where": "a label or sentence in the console. English: Whitelist (family and friends; can be put through to you)",
+    "where": "a label or sentence in the console. English: Whitelist (can transfer)",
     "who": "the owner",
     "placeholders": []
   },
@@ -1607,7 +1567,7 @@
     "placeholders": []
   },
   "ct_note_help": {
-    "where": "a label or sentence in the console. English: The AI sees this when they call, e.g. “my sister”, “landlord”, “colleague”.",
+    "where": "a label or sentence in the console. English: The AI sees this, e.g. “landlord”.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1692,17 +1652,17 @@
     "placeholders": []
   },
   "cu_ip": {
-    "where": "a label or sentence in the console. English: Phones that cannot open .local addresses (some older Android phones) use:",
+    "where": "a label or sentence in the console. English: Backup IP address:",
     "who": "the owner",
     "placeholders": []
   },
   "cu_lan": {
-    "where": "a label or sentence in the console. English: Phones and computers on the same Wi-Fi can open the console at this address.",
+    "where": "a label or sentence in the console. English: Any device on this Wi-Fi can open it.",
     "who": "the owner",
     "placeholders": []
   },
   "cu_lan_nopw": {
-    "where": "a label or sentence in the console. English: Phones and computers on the same Wi-Fi can use this address. Set a console password bef...",
+    "where": "a label or sentence in the console. English: Set a console password before other devices can open it.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1713,11 +1673,6 @@
   },
   "cu_qr_alt": {
     "where": "a label or sentence in the console. English: QR code of the console address",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "cu_qr_h": {
-    "where": "a label or sentence in the console. English: Scan the code with your phone's camera to open the console there.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1756,18 +1711,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "d_appt_sms_failed": {
-    "where": "a label or sentence in the console. English: text not sent ({code})",
-    "who": "the owner",
-    "placeholders": [
-      "{code}"
-    ]
-  },
-  "d_appt_sms_none": {
-    "where": "a label or sentence in the console. English: number can't take texts",
-    "who": "the owner",
-    "placeholders": []
-  },
   "d_appt_sms_sent": {
     "where": "a label or sentence in the console. English: text sent",
     "who": "the owner",
@@ -1775,11 +1718,6 @@
   },
   "d_block": {
     "where": "a label or sentence in the console. English: Block this number",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "d_block_body": {
-    "where": "a label or sentence in the console. English: Calls from this number will be turned away. The AI will not answer them.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1840,7 +1778,7 @@
     "placeholders": []
   },
   "d_del_call_b": {
-    "where": "a label or sentence in the console. English: Its summary, transcript, and recording will be permanently deleted.",
+    "where": "a label or sentence in the console. English: Summary, transcript and recording go too. Can't undo.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1850,7 +1788,7 @@
     "placeholders": []
   },
   "d_del_call_t": {
-    "where": "a label or sentence in the console. English: Delete this call?",
+    "where": "a label or sentence in the console. English: Delete this call record?",
     "who": "the owner",
     "placeholders": []
   },
@@ -1885,17 +1823,17 @@
     "placeholders": []
   },
   "d_fb_done": {
-    "where": "a label or sentence in the console. English: Marked. This number's next calls are judged with it.",
+    "where": "a label or sentence in the console. English: Marked.",
     "who": "the owner",
     "placeholders": []
   },
   "d_fb_done_hidden": {
-    "where": "a label or sentence in the console. English: Marked. A hidden number is not remembered.",
+    "where": "a label or sentence in the console. English: Marked, but hidden numbers aren't remembered.",
     "who": "the owner",
     "placeholders": []
   },
   "d_fb_q": {
-    "where": "a label or sentence in the console. English: Was this right? Your answer is used for this number's next calls.",
+    "where": "a label or sentence in the console. English: Was this right?",
     "who": "the owner",
     "placeholders": []
   },
@@ -1945,7 +1883,7 @@
     "placeholders": []
   },
   "d_live": {
-    "where": "a label or sentence in the console. English: The call is still going. The summary and the conversation appear after it ends.",
+    "where": "a label or sentence in the console. English: The summary appears after the call.",
     "who": "the owner",
     "placeholders": []
   },
@@ -1960,12 +1898,12 @@
     "placeholders": []
   },
   "d_notfound": {
-    "where": "a label or sentence in the console. English: This call was not found. It may be older than the time recordings are kept.",
+    "where": "a label or sentence in the console. English: Call not found. It may already have been deleted.",
     "who": "the owner",
     "placeholders": []
   },
   "d_pending": {
-    "where": "a label or sentence in the console. English: Writing the summary… this takes about half a minute after the call.",
+    "where": "a label or sentence in the console. English: Writing the summary…",
     "who": "the owner",
     "placeholders": []
   },
@@ -1985,12 +1923,12 @@
     "placeholders": []
   },
   "d_scam_none": {
-    "where": "a label or sentence in the console. English: Not judged a sales or scam call",
+    "where": "a label or sentence in the console. English: Not judged sales or scam",
     "who": "the owner",
     "placeholders": []
   },
   "d_scam_released": {
-    "where": "a label or sentence in the console. English: Judged a sales or scam call at first, then let go as an ordinary call",
+    "where": "a label or sentence in the console. English: First judged sales or scam, then corrected.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2015,7 +1953,7 @@
     "placeholders": []
   },
   "d_live_wait": {
-    "where": "shown on a live call's page before anyone has spoken. English: Once the AI picks up, what both sides say shows up here.",
+    "where": "shown on a live call's page before anyone has spoken. English: After the AI picks up, the conversation shows up here.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2030,7 +1968,7 @@
     "placeholders": []
   },
   "d_tr_need": {
-    "where": "on a call's page when the phone needs a language pack to translate on its own; {langs} is the language names. English: This phone has no offline translation for {langs} yet. Download it to translate on the phone without using quota.",
+    "where": "on a call's page when the phone needs a language pack to translate on its own; {langs} is the language names. English: Download offline translation for {langs}.",
     "who": "the owner",
     "placeholders": [
       "{langs}"
@@ -2041,28 +1979,23 @@
     "who": "the owner",
     "placeholders": []
   },
-  "d_live_phone": {
-    "where": "a call's summary box while the call goes on, in the phone app (the conversation already shows live). English: The call is still going. The summary appears after it ends.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "d_tr_busy": {
     "where": "the translate button while it works. English: Translating…",
     "who": "the owner",
     "placeholders": []
   },
   "d_tr_fail": {
-    "where": "error when a call's dialogue could not be translated. English: Couldn't translate: the phone has no offline translation for this language and the summary service didn't answer.",
+    "where": "error when a call's dialogue could not be translated. English: Couldn't translate: download offline translation or try again.",
     "who": "the owner",
     "placeholders": []
   },
   "d_src_fallback": {
-    "where": "a label or sentence in the console. English: The summary service did not answer, so this is only a rough note.",
+    "where": "a label or sentence in the console. English: No summary, only a rough note.",
     "who": "the owner",
     "placeholders": []
   },
   "d_src_quota": {
-    "where": "note under a call's summary in the console when the summary service's quota ran out; Bageo writes the summary again by itself once the quota is back. English: The summary service ran out of quota. The summary will be added automatically once it is back ({time}).",
+    "where": "note under a call's summary in the console when the summary service's quota ran out; Bageo writes the summary again by itself once the quota is back. English: Out of quota. Added automatically after {time}.",
     "who": "the owner",
     "placeholders": ["{time}"]
   },
@@ -2092,7 +2025,7 @@
     "placeholders": []
   },
   "empty_body": {
-    "where": "a label or sentence in the console. English: Plug in your phone and call its number. The call shows up here with a summary and the r...",
+    "where": "a label or sentence in the console. English: Connect your phone and call its number. The call shows up here.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2112,12 +2045,12 @@
     "placeholders": []
   },
   "end_ai_fail": {
-    "where": "a label or sentence in the console. English: The AI could not connect, so the call was hung up.",
+    "where": "a label or sentence in the console. English: The AI couldn't connect. Call ended.",
     "who": "the owner",
     "placeholders": []
   },
   "end_blocked": {
-    "where": "a label or sentence in the console. English: Blocked number: the “not available” announcement was played and the call ended. The AI ...",
+    "where": "a label or sentence in the console. English: Blacklist. Refusal played, then hung up.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2145,22 +2078,22 @@
     "placeholders": []
   },
   "end_call_waiting": {
-    "where": "a label or sentence in the console. English: It came in during another call, and the phone turned it away as busy (no AI).",
+    "where": "a label or sentence in the console. English: Came in during a call. Turned away as busy.",
     "who": "the owner",
     "placeholders": []
   },
   "end_hidden": {
-    "where": "a label or sentence in the console. English: Hidden number: a refusal announcement was played and the call ended. The AI did not ans...",
+    "where": "a label or sentence in the console. English: Hidden number. Refusal played, then hung up.",
     "who": "the owner",
     "placeholders": []
   },
   "end_normal": {
-    "where": "a label or sentence in the console. English: The AI answered and talked, and the call ended normally.",
+    "where": "a label or sentence in the console. English: The AI answered. Call ended normally.",
     "who": "the owner",
     "placeholders": []
   },
   "end_spam": {
-    "where": "a label or sentence in the console. English: Judged a sales or scam call, so the AI kept the caller talking to waste their time.",
+    "where": "a label or sentence in the console. English: Sales or scam. The AI stalled them.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2235,7 +2168,7 @@
     "placeholders": []
   },
   "er_at_h": {
-    "where": "a hint under the date field in the console; {zone} is the time zone of the computer Bageo runs on, such as Taipei Standard Time (GMT+8). English: In the time zone of Bageo's computer: {zone}. Up to {days} days ahead.",
+    "where": "a hint under the date field in the console; {zone} is the time zone of the computer Bageo runs on, such as Taipei Standard Time (GMT+8). English: Time zone: {zone} (within {days} days)",
     "who": "the owner",
     "placeholders": [
       "{zone}",
@@ -2275,7 +2208,7 @@
     "placeholders": []
   },
   "er_delete_b": {
-    "where": "a label or sentence in the console. English: It leaves this list. The call records stay.",
+    "where": "a label or sentence in the console. English: The call record stays.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2291,11 +2224,6 @@
   },
   "er_details": {
     "where": "a label or sentence in the console. English: Details",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "er_empty_body": {
-    "where": "a label or sentence in the console. English: Write above what needs doing. The AI calls, handles it and tells you the result.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2323,7 +2251,7 @@
     "placeholders": []
   },
   "er_err_busy": {
-    "where": "a label or sentence in the console. English: This call is still queued or on the line. Try again after it ends.",
+    "where": "a label or sentence in the console. English: The call isn't over. Try again later.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2333,7 +2261,7 @@
     "placeholders": []
   },
   "er_err_line_reserved": {
-    "where": "a label or sentence in the console. English: That phone is booked soon for “{who}” ({when}). Pick another phone.",
+    "where": "a label or sentence in the console. English: Soon used for “{who}” ({when}). Pick another phone.",
     "who": "the owner",
     "placeholders": [
       "{who}",
@@ -2341,7 +2269,7 @@
     ]
   },
   "er_err_line_taken": {
-    "where": "a label or sentence in the console. English: That phone is already booked then by “{who}” ({when}). Pick another phone or time.",
+    "where": "a label or sentence in the console. English: “{who}” ({when}) has this slot. Pick another phone or time.",
     "who": "the owner",
     "placeholders": [
       "{who}",
@@ -2349,7 +2277,7 @@
     ]
   },
   "er_err_need_line": {
-    "where": "a label or sentence in the console. English: A scheduled call needs a line to call from.",
+    "where": "a label or sentence in the console. English: A scheduled call needs a line.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2364,7 +2292,7 @@
     "placeholders": []
   },
   "er_err_no_phone": {
-    "where": "a label or sentence in the console. English: No AI phone is available right now (none connected, or all in normal phone mode).",
+    "where": "a label or sentence in the console. English: No AI phone is free. Check the connection and mode.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2374,12 +2302,12 @@
     "placeholders": []
   },
   "er_err_not_scheduled": {
-    "where": "a label or sentence in the console. English: This call has already started or ended, so its time can't change.",
+    "where": "a label or sentence in the console. English: Already started or ended. Time can't change.",
     "who": "the owner",
     "placeholders": []
   },
   "er_err_number_taken": {
-    "where": "a label or sentence in the console. English: “{who}” ({when}) is already redialing that number then. Pick another time.",
+    "where": "a label or sentence in the console. English: “{who}” ({when}) is already calling that number. Pick another time.",
     "who": "the owner",
     "placeholders": [
       "{who}",
@@ -2387,7 +2315,7 @@
     ]
   },
   "er_err_past_time": {
-    "where": "a label or sentence in the console. English: That time has passed. Pick a later one.",
+    "where": "a label or sentence in the console. English: Pick a later time.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2397,12 +2325,12 @@
     "placeholders": []
   },
   "er_abroad_title": {
-    "where": "the title of a warning window shown before the AI calls a number of another country than the SIM picked. English: This is an international call",
+    "where": "the title of a warning window shown before the AI calls a number of another country than the SIM picked. English: Place an international call?",
     "who": "the owner",
     "placeholders": []
   },
   "er_abroad_body": {
-    "where": "the text of that warning window. English: The SIM you picked is from {sim}, but the number is in {dest}. Your carrier may charge for an international call.",
+    "where": "the text of that warning window. English: From {sim} to {dest}. International charges may apply.",
     "who": "the owner",
     "placeholders": [
       "{sim}",
@@ -2420,17 +2348,17 @@
     "placeholders": []
   },
   "er_err_not_allowed": {
-    "where": "a label or sentence in the console. English: The AI can't call this number (emergency, special or premium-rate number).",
+    "where": "a label or sentence in the console. English: Can't dial emergency, short, or premium numbers.",
     "who": "the owner",
     "placeholders": []
   },
   "er_err_not_found": {
-    "where": "a label or sentence in the console. English: That errand or contact no longer exists.",
+    "where": "a label or sentence in the console. English: That errand or contact is gone.",
     "who": "the owner",
     "placeholders": []
   },
   "er_err_not_on_call": {
-    "where": "a label or sentence in the console. English: The call has ended, so the AI can't pass this on.",
+    "where": "a label or sentence in the console. English: The call has ended. The AI can't hear this.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2440,12 +2368,12 @@
     "placeholders": []
   },
   "er_err_sim_unknown": {
-    "where": "a label or sentence in the console. English: This phone hasn't taken a call yet, so the system doesn't know which SIMs it has. Call ...",
+    "where": "a label or sentence in the console. English: No line yet. Call this phone once, then try again.",
     "who": "the owner",
     "placeholders": []
   },
   "er_err_task_too_long": {
-    "where": "a label or sentence in the console. English: That's too long: at most 1,000 characters.",
+    "where": "a label or sentence in the console. English: 1,000 characters at most.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2455,7 +2383,7 @@
     "placeholders": []
   },
   "er_err_time_skipped": {
-    "where": "a label or sentence in the console. English: That time doesn't exist: the clock skips it for summer time. Pick another time.",
+    "where": "a label or sentence in the console. English: That time is skipped for daylight saving. Pick another.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2467,7 +2395,7 @@
     ]
   },
   "er_err_too_many_open": {
-    "where": "a label or sentence in the console. English: {max} AI calls aren't over yet. Cancel some or wait for them to end.",
+    "where": "a label or sentence in the console. English: Limit reached ({max}). Try again later.",
     "who": "the owner",
     "placeholders": [
       "{max}"
@@ -2482,13 +2410,6 @@
     "where": "a label or sentence in the console. English: Have the AI call",
     "who": "the owner",
     "placeholders": []
-  },
-  "er_fu_h": {
-    "where": "a label or sentence in the console. English: The AI calls {who} again and replies with this.",
-    "who": "the owner",
-    "placeholders": [
-      "{who}"
-    ]
   },
   "er_fu_title": {
     "where": "a label or sentence in the console. English: Reply, and have the AI call again",
@@ -2506,7 +2427,7 @@
     "placeholders": []
   },
   "er_hangup_b": {
-    "where": "a label or sentence in the console. English: The AI ends the call right away. The errand may not be done yet.",
+    "where": "a label or sentence in the console. English: The task may not be finished.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2546,11 +2467,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "er_id_assistant_d": {
-    "where": "a label or sentence in the console. English: The AI says it is calling for you, as your assistant.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "er_id_opt_assistant": {
     "where": "a label or sentence in the console. English: Your assistant",
     "who": "the owner",
@@ -2573,11 +2489,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "er_id_owner_d": {
-    "where": "a label or sentence in the console. English: The AI speaks as you.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "er_identity": {
     "where": "a label or sentence in the console. English: Call as",
     "who": "the owner",
@@ -2589,7 +2500,7 @@
     "placeholders": []
   },
   "er_line_held": {
-    "where": "a label or sentence in the console. English: {name} (phone booked by “{who}”, {when})",
+    "where": "a label or sentence in the console. English: {name} (booked {when})",
     "who": "the owner",
     "placeholders": [
       "{name}",
@@ -2646,7 +2557,7 @@
     "placeholders": []
   },
   "er_need_pick": {
-    "where": "a label or sentence in the console. English: Pick a contact from the list, or type a phone number.",
+    "where": "a label or sentence in the console. English: Pick a contact or type a number.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2655,13 +2566,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "er_new_d": {
-    "where": "a label or sentence in the console. English: The AI calls, takes care of it and tells you how it went. During the call you can read ...",
-    "who": "the owner",
-    "placeholders": []
-  },
   "er_no_match": {
-    "where": "a label or sentence in the console. English: No contact by that name. You can also type the number.",
+    "where": "a label or sentence in the console. English: No contact by that name. You can type a number.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2706,7 +2612,7 @@
     "placeholders": []
   },
   "er_options": {
-    "where": "a label or sentence in the console. English: Their options. Pick one and the AI calls back with it:",
+    "where": "a label or sentence in the console. English: Pick one for the AI to call back about:",
     "who": "the owner",
     "placeholders": []
   },
@@ -2716,17 +2622,17 @@
     "placeholders": []
   },
   "er_phone_auto": {
-    "where": "a label or sentence in the console. English: Automatic (a free line that can call this number)",
+    "where": "a label or sentence in the console. English: Auto (free line that can dial)",
     "who": "the owner",
     "placeholders": []
   },
   "er_phone_h": {
-    "where": "a label or sentence in the console. English: A phone in normal phone mode can't make AI calls. Switch it back to AI answering on the...",
+    "where": "a label or sentence in the console. English: In System, let the AI answer again.",
     "who": "the owner",
     "placeholders": []
   },
   "er_phone_normal": {
-    "where": "a label or sentence in the console. English: {name} (normal phone mode, the AI can't use it)",
+    "where": "a label or sentence in the console. English: {name} (normal phone, unavailable)",
     "who": "the owner",
     "placeholders": [
       "{name}"
@@ -2737,13 +2643,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "er_pre_d": {
-    "where": "a label or sentence in the console. English: Add them so the AI doesn't have to stop and ask during the call.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "er_pre_go": {
-    "where": "a label or sentence in the console. English: Skip, ask during the call",
+    "where": "a label or sentence in the console. English: Skip and call",
     "who": "the owner",
     "placeholders": []
   },
@@ -2790,7 +2691,7 @@
     ]
   },
   "er_q_over": {
-    "where": "a label or sentence in the console. English: Time's up, the AI will decide",
+    "where": "a label or sentence in the console. English: Timed out. The AI will decide.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2820,7 +2721,7 @@
     "placeholders": []
   },
   "er_redial_h": {
-    "where": "a label or sentence in the console. English: If it doesn't get through (no answer, busy, voicemail), it redials {gap} s later until someone answers, for up to {min} minutes.",
+    "where": "a label or sentence in the console. English: If unanswered, redial every {gap} s, up to {min} min.",
     "who": "the owner",
     "placeholders": [
       "{gap}",
@@ -2835,7 +2736,7 @@
     ]
   },
   "er_redial_wait": {
-    "where": "a label or sentence in the console. English: Redial until answered: try {n} didn't get through, calling again at {time}",
+    "where": "a label or sentence in the console. English: Try {n} missed. Redial at {time}",
     "who": "the owner",
     "placeholders": [
       "{n}",
@@ -2871,7 +2772,7 @@
     ]
   },
   "er_scheduled_ok": {
-    "where": "a label or sentence in the console. English: Scheduled. It dials by itself at that time.",
+    "where": "a label or sentence in the console. English: Scheduled. It will dial then.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2941,12 +2842,12 @@
     "placeholders": []
   },
   "er_task_h": {
-    "where": "a label or sentence in the console. English: Say what you want done and what you can accept. If the AI is unsure during the call, it...",
+    "where": "a label or sentence in the console. English: The AI asks you here if it isn't sure.",
     "who": "the owner",
     "placeholders": []
   },
   "er_task_ph": {
-    "where": "a label or sentence in the console. English: e.g. Book a table for 4 tomorrow at 7 pm under Lee, non-smoking; if 7 is full, 7:30 to ...",
+    "where": "a label or sentence in the console. English: Example: tomorrow 7 pm, party of 4, name Lee",
     "who": "the owner",
     "placeholders": []
   },
@@ -2971,7 +2872,7 @@
     "placeholders": []
   },
   "er_to_ph": {
-    "where": "a label or sentence in the console. English: Type a name to find a contact, or a phone number",
+    "where": "a label or sentence in the console. English: Contact name or phone number",
     "who": "the owner",
     "placeholders": []
   },
@@ -2987,11 +2888,6 @@
       "{phone}"
     ]
   },
-  "er_watching": {
-    "where": "a label or sentence in the console. English: You're watching: when unsure, the AI asks you first.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "er_when": {
     "where": "a label or sentence in the console. English: When to call",
     "who": "the owner",
@@ -2999,11 +2895,6 @@
   },
   "er_when_later": {
     "where": "a label or sentence in the console. English: At a set date and time",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "er_when_later_d": {
-    "where": "a label or sentence in the console. English: It dials at that time. Pick the line to call from.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3044,7 +2935,7 @@
     "placeholders": []
   },
   "err_amb_bad_file": {
-    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: This file can't be read as sound. Save it as MP3 or WAV and try again.",
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: Can't read this. Use MP3 or WAV.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3054,37 +2945,37 @@
     "placeholders": []
   },
   "err_amb_format": {
-    "where": "an error the console shows when the owner uploads a background sound file of their own in another format. English: Only MP3, WAV and FLAC files work. Save it as MP3 and upload it again.",
+    "where": "an error the console shows when the owner uploads a background sound file of their own in another format. English: Use MP3, WAV, or FLAC.",
     "who": "the owner",
     "placeholders": []
   },
   "err_amb_full": {
-    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: You have 10 sounds already. Delete one to add another.",
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: 10 sounds already. Delete one first.",
     "who": "the owner",
     "placeholders": []
   },
   "err_amb_name": {
-    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: Give it a name of up to 40 characters.",
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: Use a name of 40 characters or fewer.",
     "who": "the owner",
     "placeholders": []
   },
   "err_amb_name_taken": {
-    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: A sound with this name already exists. Pick another name.",
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: That name is taken. Pick another.",
     "who": "the owner",
     "placeholders": []
   },
   "err_amb_save_failed": {
-    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: The sound couldn't be saved. Check there is free space and try again.",
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: Couldn't save. Check disk space.",
     "who": "the owner",
     "placeholders": []
   },
   "err_amb_silent": {
-    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: This file has no sound. Pick another one.",
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: This file has no sound. Pick another.",
     "who": "the owner",
     "placeholders": []
   },
   "err_amb_too_big": {
-    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: This file is larger than 20 MB. Pick a shorter one or save it as MP3.",
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: Over 20 MB. Shorten it or use MP3.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3099,7 +2990,7 @@
     "placeholders": []
   },
   "err_amb_too_slow": {
-    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: This file takes too long to read. Save it as MP3 and try again.",
+    "where": "an error the console shows when the owner uploads or deletes a background sound file of their own. English: Took too long to read. Use MP3.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3114,17 +3005,12 @@
     "placeholders": []
   },
   "err_backup_dir_unwritable": {
-    "where": "an error the console shows. English: Can't save to that folder. Pick another folder and type its full path.",
+    "where": "an error the console shows. English: Can't write there. Enter another full path.",
     "who": "the owner",
     "placeholders": []
   },
   "err_backup_password_missing": {
     "where": "an error the console shows. English: Set a backup password before you turn on encryption.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "err_backup_password_short": {
-    "where": "an error the console shows. English: The backup password needs at least 8 characters.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3148,7 +3034,7 @@
     ]
   },
   "err_blocked_address": {
-    "where": "an error the console shows. English: Bageo won't send to this address. Enter your notification service's own address.",
+    "where": "an error the console shows. English: That address won't work. Use the service's own URL.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3158,32 +3044,27 @@
     "placeholders": []
   },
   "err_call_in_progress": {
-    "where": "an error the console shows. English: Wait until the call ends before deleting it.",
+    "where": "an error the console shows. English: Wait until the call ends.",
     "who": "the owner",
     "placeholders": []
   },
   "err_contact_exists": {
-    "where": "an error the console shows. English: This number is already saved for another contact.",
+    "where": "an error the console shows. English: This number is already another contact.",
     "who": "the owner",
     "placeholders": []
   },
   "err_contact_not_found": {
-    "where": "an error the console shows. English: This contact no longer exists.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "err_contacts_save_failed": {
-    "where": "an error the console shows. English: The contacts couldn't be saved. Please try again.",
+    "where": "an error the console shows. English: This contact wasn't found.",
     "who": "the owner",
     "placeholders": []
   },
   "err_device_in_call": {
-    "where": "an error the console shows. English: Wait until the call on this phone ends.",
+    "where": "an error the console shows. English: Wait until the call ends.",
     "who": "the owner",
     "placeholders": []
   },
   "err_device_online": {
-    "where": "an error the console shows. English: Disconnect this phone first before deleting it.",
+    "where": "an error the console shows. English: Disconnect it first, then delete.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3203,7 +3084,7 @@
     "placeholders": []
   },
   "err_fulfill_failed": {
-    "where": "an error the console shows. English: The task could not be carried out.",
+    "where": "an error the console shows. English: Couldn't do it. Try again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3223,7 +3104,7 @@
     "placeholders": []
   },
   "err_invalid_id": {
-    "where": "an error the console shows. English: That item wasn't found. Reload the page and try again.",
+    "where": "an error the console shows. English: Item not found. Refresh the page.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3233,7 +3114,7 @@
     "placeholders": []
   },
   "err_load": {
-    "where": "an error the console shows. English: Couldn't load this. Reload the page and try again.",
+    "where": "an error the console shows. English: Couldn't load. Reload the page.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3245,7 +3126,7 @@
     ]
   },
   "err_need_gemini_key": {
-    "where": "an error the console shows. English: This kind of file is read by Gemini: add the Gemini API key in Settings first.",
+    "where": "an error the console shows. English: Add a Gemini key in Settings first.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3289,11 +3170,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "mcp_tok_short": {
-    "where": "a warning under the MCP token field, shown when the saved token is short. English: This token is short and easy to guess. Replace it with one of at least 24 characters.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "err_password_too_short": {
     "where": "an error the console shows. English: The password needs at least 8 characters.",
     "who": "the owner",
@@ -3305,22 +3181,22 @@
     "placeholders": []
   },
   "err_tls_unavailable": {
-    "where": "an error the console shows when \"Get a pairing code\" is clicked but Bageo has no certificate for the encrypted phone connection. English: Pairing by code is unavailable: Bageo could not set up the encrypted connection for phones. Restart Bageo; if it happens again, check its log.",
+    "where": "an error the console shows when \"Get a pairing code\" is clicked but Bageo has no certificate for the encrypted phone connection. English: Pairing failed. Restart Bageo and try again.",
     "who": "the owner",
     "placeholders": []
   },
   "err_preview_failed": {
-    "where": "an error the console shows. English: The sample could not be made. Check the Gemini API key and try again.",
+    "where": "an error the console shows. English: Couldn't preview. Check \"Gemini API key\".",
     "who": "the owner",
     "placeholders": []
   },
   "err_room_encrypted": {
-    "where": "an error the console shows. English: This room is encrypted, and Bageo cannot read encrypted rooms. Use a room without encry...",
+    "where": "an error the console shows. English: Encrypted rooms aren't supported. Use one that isn't.",
     "who": "the owner",
     "placeholders": []
   },
   "err_save_failed": {
-    "where": "an error the console shows. English: The settings couldn't be saved. Please try again.",
+    "where": "an error the console shows. English: Couldn't save. Try again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3340,12 +3216,12 @@
     "placeholders": []
   },
   "err_sms_not_retryable": {
-    "where": "an error the console shows. English: This text can't be sent again: the appointment isn't decided yet, or the text already w...",
+    "where": "an error the console shows. English: Can't resend: the booking is undecided, or the text already went out.",
     "who": "the owner",
     "placeholders": []
   },
   "err_task_not_found": {
-    "where": "an error the console shows. English: This task no longer exists.",
+    "where": "an error the console shows. English: That to-do is gone.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3355,7 +3231,7 @@
     "placeholders": []
   },
   "err_too_many_rows": {
-    "where": "an error the console shows. English: This file is too big (at most 100,000 rows). Split it, or keep only the contact columns.",
+    "where": "an error the console shows. English: Over 100,000 rows. Split the file and import again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3375,7 +3251,7 @@
     "placeholders": []
   },
   "err_unknown_channel": {
-    "where": "an error the console shows. English: Bageo does not know this notification service.",
+    "where": "an error the console shows. English: This notification service isn't supported.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3385,7 +3261,7 @@
     "placeholders": []
   },
   "err_unsupported_file": {
-    "where": "an error the console shows. English: This kind of file cannot be read. Save it as .xlsx, .csv, .vcf or PDF and try again.",
+    "where": "an error the console shows. English: Use Excel, CSV, vCard, or PDF.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3615,7 +3491,7 @@
     "placeholders": []
   },
   "ev_whitelist_urgent_call_ai_ended": {
-    "where": "a call-event name in the record. English: Urgent: the AI dropped off while calling you",
+    "where": "a call-event name in the record. English: Urgent transfer stopped (AI left first)",
     "who": "the owner",
     "placeholders": []
   },
@@ -3640,7 +3516,7 @@
     "placeholders": []
   },
   "ex_desc": {
-    "where": "a label or sentence in the console. English: All 63 languages work for calls right away. Download a language pack to also ...",
+    "where": "a label or sentence in the console. English: A pack changes the console, not calls.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3685,7 +3561,7 @@
     "placeholders": []
   },
   "ex_r_in_use": {
-    "where": "a label or sentence in the console. English: Can't delete while selected in settings.",
+    "where": "a label or sentence in the console. English: In use. Switch language before deleting.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3693,13 +3569,6 @@
     "where": "a label or sentence in the console. English: Search language",
     "who": "the owner",
     "placeholders": []
-  },
-  "ex_switched": {
-    "where": "a label or sentence in the console. English: Switched console to {lang}.",
-    "who": "the owner",
-    "placeholders": [
-      "{lang}"
-    ]
   },
   "ex_title": {
     "where": "a label or sentence in the console. English: Other languages",
@@ -3731,11 +3600,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "f_amb_h": {
-    "where": "a label or sentence in the console. English: Adds a quiet room sound behind the AI's voice, so it sounds like a real person answering.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "f_amb_level": {
     "where": "a label or sentence in the console. English: Background volume",
     "who": "the owner",
@@ -3747,7 +3611,7 @@
     "placeholders": []
   },
   "f_appt_mode_h": {
-    "where": "a label or sentence in the console. English: When a caller wants to set a time, the AI does not agree on the spot; it says it will c...",
+    "where": "a label or sentence in the console. English: With “Ask me first”, decide under “To do” on the Calls page or in the notification.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3757,7 +3621,7 @@
     "placeholders": []
   },
   "f_appt_reply_h": {
-    "where": "a label or sentence in the console. English: Automatic: a text to a mobile, an AI call-back to a landline. Hidden numbers and number...",
+    "where": "a label or sentence in the console. English: Texts a mobile; the AI calls back a landline.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3767,7 +3631,7 @@
     "placeholders": []
   },
   "f_appt_sms_h": {
-    "where": "a label or sentence in the console. English: After you decide, the phone that took the call texts the caller (mobile numbers only). ...",
+    "where": "a label or sentence in the console. English: Mobile numbers only. Off: the AI calls back.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3777,7 +3641,7 @@
     "placeholders": []
   },
   "f_barge_h": {
-    "where": "a label or sentence in the console. English: The AI stops and listens when the caller talks over it. Not every phone can do this; Ba...",
+    "where": "a label or sentence in the console. English: The AI stops and listens when the caller talks over it. If the phone can't do this, Bageo turns inte...",
     "who": "the owner",
     "placeholders": []
   },
@@ -3792,7 +3656,7 @@
     "placeholders": []
   },
   "f_cal_suggest_h": {
-    "where": "a label or sentence in the console. English: When a call settles a date (a delivery, an appointment), the summary comes with an “add...",
+    "where": "a label or sentence in the console. English: When a call settles a date, the summary gets a calendar link.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3802,7 +3666,7 @@
     "placeholders": []
   },
   "f_enabled_h": {
-    "where": "a label or sentence in the console. English: Off: calls are picked up and ended at once. To let the phone ring as usual, use “Switch...",
+    "where": "a label or sentence in the console. English: Off: calls are picked up and ended. To let it ring, use “Switch to normal phone” on the System page...",
     "who": "the owner",
     "placeholders": []
   },
@@ -3812,17 +3676,12 @@
     "placeholders": []
   },
   "f_er_identity_h": {
-    "where": "a label or sentence in the console. English: Who the AI says it is when it calls for you. Each errand can still pick its own.",
+    "where": "a label or sentence in the console. English: You can still change it for each errand.",
     "who": "the owner",
     "placeholders": []
   },
   "f_extras_auto": {
     "where": "a label or sentence in the console. English: Download matching languages automatically",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_extras_auto_h": {
-    "where": "a label or sentence in the console. English: Downloads your browser or SIM languages and local artwork straight from GitHu...",
     "who": "the owner",
     "placeholders": []
   },
@@ -3842,7 +3701,7 @@
     "placeholders": []
   },
   "f_home_country_h": {
-    "where": "a label or sentence in the console. English: The AI follows this region's speaking style and everyday habits, such as where parcels go.",
+    "where": "a label or sentence in the console. English: Answers in the local style. Automatic by default.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3852,23 +3711,18 @@
     "placeholders": []
   },
   "f_keep_h": {
-    "where": "a label or sentence in the console. English: Calls and recordings, texts, errands and to-dos older than this are deleted automatically.",
+    "where": "a label or sentence in the console. English: Older calls, texts, errands and to-dos are deleted.",
     "who": "the owner",
     "placeholders": []
   },
   "f_keep_h_phone": {
-    "where": "help under how many days records are kept, on the phone app (the phone keeps no texts). English: Calls and recordings, errands and to-dos older than this are deleted automatically.",
+    "where": "help under how many days records are kept, on the phone app (the phone keeps no texts). English: Older calls, recordings, errands and to-dos are deleted.",
     "who": "the owner",
     "placeholders": []
   },
   "f_key": {
     "same_ok": true,
     "where": "a label or sentence in the console. English: Gemini API key",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_key_h": {
-    "where": "a label or sentence in the console. English: Needed for the AI voice.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3883,7 +3737,7 @@
     "placeholders": []
   },
   "f_knowledge_h": {
-    "where": "a label or sentence in the console. English: Facts callers may ask about, one per line. The AI must not make up anything that is not...",
+    "where": "a label or sentence in the console. English: One fact per line. Nothing else is invented.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3898,7 +3752,7 @@
     "placeholders": []
   },
   "f_language_h": {
-    "where": "a label or sentence in the console. English: The language the AI speaks with callers.",
+    "where": "a label or sentence in the console. English: Language the AI speaks.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3913,17 +3767,12 @@
     "placeholders": []
   },
   "f_mdns_name_h": {
-    "where": "a label or sentence in the console. English: Devices on the same network can open the console at http://name.local. Letters, digits ...",
+    "where": "a label or sentence in the console. English: Open the console at http://name.local on your network. Letters, digits and hyphens only; empty = off.",
     "who": "the owner",
     "placeholders": []
   },
   "f_model": {
     "where": "a label or sentence in the console. English: Live model",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_model_h": {
-    "where": "a label or sentence in the console. English: The model the AI talks with. You rarely need to change it.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3933,7 +3782,7 @@
     "placeholders": []
   },
   "f_normal_max_h": {
-    "where": "a label or sentence in the console. English: 3 to 30. Shortly before the limit the AI wraps up politely and hangs up.",
+    "where": "a label or sentence in the console. English: Wraps up near the limit.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3943,17 +3792,12 @@
     "placeholders": []
   },
   "f_notify_lang_h": {
-    "where": "a label or sentence in the console. English: The language of the notifications and summaries you read. It does not change the langua...",
+    "where": "a label or sentence in the console. English: Does not change the call language.",
     "who": "the owner",
     "placeholders": []
   },
   "f_notify_on": {
     "where": "a label or sentence in the console. English: Send notifications",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_notify_on_h": {
-    "where": "a label or sentence in the console. English: Off: nothing is sent to any channel.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3968,7 +3812,7 @@
     "placeholders": []
   },
   "f_owner_aliases_h": {
-    "where": "a label or sentence in the console. English: An English name, a nickname and so on. One per line, up to 10. The AI knows they mean you.",
+    "where": "a label or sentence in the console. English: One per line, up to 10.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3978,7 +3822,7 @@
     "placeholders": []
   },
   "f_owner_h": {
-    "where": "a label or sentence in the console. English: The name callers use for you. The AI uses it when it talks about you.",
+    "where": "a label or sentence in the console. English: What the AI calls you.",
     "who": "the owner",
     "placeholders": []
   },
@@ -3993,17 +3837,12 @@
     "placeholders": []
   },
   "f_phone_wifi_h": {
-    "where": "a label or sentence in the console. English: On: a phone plugged in by USB once keeps working over Wi-Fi after you unplug it. Off: p...",
+    "where": "a label or sentence in the console. English: After one USB connection, Wi-Fi works.",
     "who": "the owner",
     "placeholders": []
   },
   "f_prewarm": {
     "where": "a label or sentence in the console. English: Get the AI ready while the phone rings",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_prewarm_h": {
-    "where": "a label or sentence in the console. English: Recommended: the AI speaks the moment it picks up. Off: callers wait 1 to 3 seconds.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4013,7 +3852,7 @@
     "placeholders": []
   },
   "f_prompt_h": {
-    "where": "a label or sentence in the console. English: Filled in, it replaces the talk style and local habits. Each answer style keeps its own...",
+    "where": "a label or sentence in the console. English: Replaces the default. Write {owner} for your name.",
     "who": "the owner",
     "placeholders": [
       "{owner}"
@@ -4030,7 +3869,7 @@
     "placeholders": []
   },
   "f_public_url_h": {
-    "where": "a label or sentence in the console. English: Links in notifications use this address. When you open Bageo from outside your home, enter an address that works from there.",
+    "where": "a label or sentence in the console. English: Use an address that works away from home.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4039,13 +3878,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "f_reject_voice_h": {
-    "where": "a label or sentence in the console. English: The announcement is spoken in the language chosen above. After picking a voice, press “Save changes”.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "f_repair_h": {
-    "where": "a label or sentence in the console. English: Use this if a phone was lost or someone else used it.",
+    "where": "a label or sentence in the console. English: Use if a phone was lost or given away.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4055,7 +3889,7 @@
     "placeholders": []
   },
   "f_reply_lang_h": {
-    "where": "a label or sentence in the console. English: The AI switches only when the caller clearly speaks another language in full sentences. A quick “hello” or unclear words don't count.",
+    "where": "a label or sentence in the console. English: Switches only after a full sentence.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4065,7 +3899,7 @@
     "placeholders": []
   },
   "f_ring_h": {
-    "where": "a label or sentence in the console. English: Rings a little before answering, like a person would. 0 = at once.",
+    "where": "a label or sentence in the console. English: 0 means answer at once.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4075,7 +3909,7 @@
     "placeholders": []
   },
   "f_scam_blind_h": {
-    "where": "a label or sentence in the console. English: On: new tricks are caught too, for a little more usage. Off: only calls with common sal...",
+    "where": "a label or sentence in the console. English: Also catches new tricks. Uses a bit more quota.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4085,7 +3919,7 @@
     "placeholders": []
   },
   "f_simlang_h": {
-    "where": "a label or sentence in the console. English: Calls to this SIM start in the main language; a call from abroad uses the second language set for its region, else its country's language. Needs the phone app 1.0 or newer.",
+    "where": "a label or sentence in the console. English: Local and hidden numbers get the main language. A number from abroad gets the second language when i...",
     "who": "the owner",
     "placeholders": []
   },
@@ -4100,17 +3934,12 @@
     "placeholders": []
   },
   "f_stall_h": {
-    "where": "a label or sentence in the console. English: The AI acts interested and keeps asking for details to waste their time. It gives out n...",
+    "where": "a label or sentence in the console. English: Gives nothing and agrees to nothing. Off: declines and hangs up.",
     "who": "the owner",
     "placeholders": []
   },
   "f_stall_max": {
     "where": "a label or sentence in the console. English: Longest such call",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_stall_max_h": {
-    "where": "a label or sentence in the console. English: 3 to 360 (6 hours). Longer calls use more of your Gemini quota.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4120,7 +3949,7 @@
     "placeholders": []
   },
   "f_stall_model_h": {
-    "where": "a label or sentence in the console. English: Empty = the same model as normal calls.",
+    "where": "a label or sentence in the console. English: Empty uses the normal model.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4130,7 +3959,7 @@
     "placeholders": []
   },
   "f_status_h": {
-    "where": "a label or sentence in the console. English: A note about right now, such as where a courier should leave a parcel. The AI mentions ...",
+    "where": "a label or sentence in the console. English: Mentioned only when it fits.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4140,12 +3969,12 @@
     "placeholders": []
   },
   "f_stay_owner": {
-    "where": "a switch in the console's Advanced settings, shown when the AI answers or calls as the owner. On: asked whether it is the owner or an AI, it still says it is the owner. English: Say it's you even when asked if it's AI",
+    "where": "a switch in the console's Advanced settings, shown when the AI answers or calls as the owner. On: asked whether it is the owner or an AI, it still says it is the owner. English: If asked, don't say it's an AI",
     "who": "the owner",
     "placeholders": []
   },
   "f_stay_owner_h": {
-    "where": "the note under that switch; quote the two option names as the console shows them in your language. English: Only for “As me” and “You in person”. Off: asked if it's you or an AI, it says it's an AI on the phone for you.",
+    "where": "the note under that switch; quote the two option names as the console shows them in your language. English: Only for \"You in person\".",
     "who": "the owner",
     "placeholders": []
   },
@@ -4166,7 +3995,7 @@
     "placeholders": []
   },
   "f_sum_base_h": {
-    "where": "a label or sentence in the console. English: Any OpenAI-compatible service works, e.g. https://api.openai.com/v1.",
+    "where": "a label or sentence in the console. English: Any OpenAI-compatible service.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4181,18 +4010,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "f_sum_model_h": {
-    "where": "a label or sentence in the console. English: e.g. gpt-4o-mini.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "f_sum_provider": {
     "where": "a label or sentence in the console. English: Summary service",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_sum_provider_h": {
-    "where": "a label or sentence in the console. English: Uses your Gemini key by default. To use another service, choose “Another service”.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4207,7 +4026,7 @@
     "placeholders": []
   },
   "f_think_h": {
-    "where": "a label or sentence in the console. English: Only for models with “thinking” in their name. Low answers fastest.",
+    "where": "a label or sentence in the console. English: Thinking models only. Low is fastest.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4217,7 +4036,7 @@
     "placeholders": []
   },
   "f_ui_pw_h": {
-    "where": "a label or sentence in the console. English: The console asks for it, then not again for 30 days in that browser. You can change it h...",
+    "where": "a label or sentence in the console. English: Remembered 30 days in this browser, and it can't be removed.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4227,27 +4046,22 @@
     "placeholders": []
   },
   "f_unknown_h": {
-    "where": "a label or sentence in the console. English: On: callers without a caller ID get the AI like everyone else. Off: they hear a short “...",
+    "where": "a label or sentence in the console. English: Off plays the reject announcement, then hangs up.",
     "who": "the owner",
     "placeholders": []
   },
   "f_vad": {
-    "where": "a label or sentence in the console. English: Let Gemini decide when the caller has finished",
+    "where": "a label or sentence in the console. English: Let Gemini tell when they finish",
     "who": "the owner",
     "placeholders": []
   },
   "f_vad_h": {
-    "where": "a label or sentence in the console. English: Recommended. Off: loudness alone decides instead.",
+    "where": "a label or sentence in the console. English: Off: volume decides instead.",
     "who": "the owner",
     "placeholders": []
   },
   "f_voice": {
     "where": "a label or sentence in the console. English: Voice",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_voice_h": {
-    "where": "a label or sentence in the console. English: The preview plays three sample lines in the language chosen above.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4257,17 +4071,12 @@
     "placeholders": []
   },
   "f_wl_mode_h_emergency": {
-    "where": "a label or sentence in the console. English: The AI answers first; if it's urgent, it asks the caller to hold and calls you, and onc...",
+    "where": "a label or sentence in the console. English: Without your number, you only get a notification.",
     "who": "the owner",
     "placeholders": []
   },
   "f_wl_num": {
     "where": "a label or sentence in the console. English: Your own phone number",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_wl_num_h": {
-    "where": "a label or sentence in the console. English: The number the phone calls when something is urgent.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4286,18 +4095,13 @@
     "who": "the owner",
     "placeholders": []
   },
-  "f_wl_who_h": {
-    "where": "a label or sentence in the console. English: People on the Blacklist or the Stall list are never forwarded.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "f_wl_who_others": {
     "where": "a label or sentence in the console. English: Numbers not in your contacts",
     "who": "the owner",
     "placeholders": []
   },
   "f_wl_who_others_h": {
-    "where": "a label or sentence in the console. English: Includes hidden numbers. A stranger saying it's urgent may be a scam; turn this on only...",
+    "where": "a label or sentence in the console. English: Includes hidden numbers. Watch for scams.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4322,17 +4126,12 @@
     "placeholders": []
   },
   "g_backup_d": {
-    "where": "a label or sentence in the console. English: Backup files hold your keys and passwords. Keep them where only you can get them.",
+    "where": "a label or sentence in the console. English: Backups hold keys and passwords. Keep them private.",
     "who": "the owner",
     "placeholders": []
   },
   "g_basics": {
     "where": "a label or sentence in the console. English: Basics",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "g_basics_d": {
-    "where": "a label or sentence in the console. English: The few things the AI needs before it can answer your phone.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4342,17 +4141,12 @@
     "placeholders": []
   },
   "g_blocked_d": {
-    "where": "a label or sentence in the console. English: Played when a call from the Blacklist or a hidden number is turned away. Manage the Bla...",
+    "where": "a label or sentence in the console. English: Played when a call from the Blacklist or a hidden number is turned away. Manage the Blacklist in “Contacts”.",
     "who": "the owner",
     "placeholders": []
   },
   "g_notify": {
     "where": "a label or sentence in the console. English: Notifications",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "g_notify_d": {
-    "where": "a label or sentence in the console. English: Get a message when a call comes in, and the summary when it ends.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4362,7 +4156,7 @@
     "placeholders": []
   },
   "g_prompt_d": {
-    "where": "a label or sentence in the console. English: A few short answers help the AI sound like you. All optional.",
+    "where": "a label or sentence in the console. English: All optional.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4371,28 +4165,13 @@
     "who": "the owner",
     "placeholders": []
   },
-  "g_region_d": {
-    "where": "a label or sentence in the console. English: Most people never need these.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "g_spam": {
     "where": "a label or sentence in the console. English: Sales & scam calls",
     "who": "the owner",
     "placeholders": []
   },
-  "g_spam_d": {
-    "where": "a label or sentence in the console. English: What the AI does when the caller is clearly selling something or running a scam.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "g_summary": {
     "where": "a label or sentence in the console. English: Summary & calendar",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "g_summary_d": {
-    "where": "a label or sentence in the console. English: After each call the AI writes a short summary. There is normally nothing to set up here.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4412,162 +4191,162 @@
     "placeholders": []
   },
   "hint_apprise": {
-    "where": "a short hint under a setting. English: The notify URL of your Apprise API server, e.g. http://host:8000/notify/KEY. A tag limi...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: The notify URL of your Apprise API server, e.g. http://host:8000/notify/KEY. A tag limits which of i...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_bark": {
-    "where": "a short hint under a setting. English: Open the Bark app on your iPhone and copy the device key from the sample URL. Leave the...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Open the Bark app on your iPhone and copy the device key from the sample URL. Leave the server empty...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_chanify": {
-    "where": "a short hint under a setting. English: In the Chanify app, create a token for this sender and copy it. Leave the server empty ...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In the Chanify app, create a token for this sender and copy it. Leave the server empty to use the public one.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_dingtalk": {
-    "where": "a short hint under a setting. English: Group settings → Bots → add a custom bot and copy the webhook URL. If you chose “Sign” ...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Group settings → Bots → add a custom bot and copy the webhook URL. If you chose “Sign” as its securi...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_discord": {
-    "where": "a short hint under a setting. English: Notifications: fill in a Webhook URL (channel settings → Integrations → Webhooks → New ...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Notifications: fill in a Webhook URL (channel settings → Integrations → Webhooks → New Webhook → Cop...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_feishu": {
-    "where": "a short hint under a setting. English: Group settings → Bots → Add bot → Custom bot, then copy the webhook URL. Do not turn on...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Group settings → Bots → Add bot → Custom bot, then copy the webhook URL. Do not turn on signature ve...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_gmail": {
-    "where": "a short hint under a setting. English: Your Gmail address and an app password (Google Account → Security → 2-Step Verification...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Your Gmail address and an app password (Google Account → Security → 2-Step Verification → App passwo...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_googlechat": {
-    "where": "a short hint under a setting. English: In Google Chat: open the space → Apps & integrations → Webhooks → Add webhook, then cop...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In Google Chat: open the space → Apps & integrations → Webhooks → Add webhook, then copy its URL. Ne...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_gotify": {
-    "where": "a short hint under a setting. English: In Gotify: Apps → Create application, then copy its token. The server URL is the addres...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In Gotify: Apps → Create application, then copy its token. The server URL is the address of your Got...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_homeassistant": {
-    "where": "a short hint under a setting. English: Your Home Assistant address, a long-lived access token (Profile → Security) and the not...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Your Home Assistant address, a long-lived access token (Profile → Security) and the notify service,...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_ifttt": {
-    "where": "a short hint under a setting. English: ifttt.com/maker_webhooks → Documentation shows your key. Create an applet “If Webhooks:...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: ifttt.com/maker_webhooks → Documentation shows your key. Create an applet “If Webhooks: Receive a we...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_line": {
-    "where": "a short hint under a setting. English: LINE Developers console → your Messaging API channel: issue a channel access token and ...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: LINE Developers console → your Messaging API channel: issue a channel access token and copy your use...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_matrix": {
-    "where": "a short hint under a setting. English: Your homeserver (e.g. https://matrix.org), an access token of the sending account, and ...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Your homeserver (e.g. https://matrix.org), an access token of the sending account, and the ID of a r...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_nextcloud": {
-    "where": "a short hint under a setting. English: Your Nextcloud address, your user name and an app password (Settings → Security) writte...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Your Nextcloud address, your user name and an app password (Settings → Security) written as user:pas...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_ntfy": {
-    "where": "a short hint under a setting. English: Pick a topic name that is hard to guess and subscribe to it in the ntfy app. Leave the ...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Pick a topic name that is hard to guess and subscribe to it in the ntfy app. Leave the server empty...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_pushbullet": {
-    "where": "a short hint under a setting. English: pushbullet.com → Settings → Account → Create Access Token. Leave the target empty to pu...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: pushbullet.com → Settings → Account → Create Access Token. Leave the target empty to push to all you...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_pushdeer": {
-    "where": "a short hint under a setting. English: Open the PushDeer app, add a key and copy it. Leave the server empty to use the public ...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Open the PushDeer app, add a key and copy it. Leave the server empty to use the public one.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_pushover": {
-    "where": "a short hint under a setting. English: Create an application at pushover.net to get the API token. Your user key is on the Pus...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Create an application at pushover.net to get the API token. Your user key is on the Pushover dashboard.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_pushplus": {
-    "where": "a short hint under a setting. English: Log in at pushplus.plus and copy your token. A group code sends to that group; empty se...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Log in at pushplus.plus and copy your token. A group code sends to that group; empty sends only to you.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_rocketchat": {
-    "where": "a short hint under a setting. English: Administration → Workspace → Integrations → New → Incoming: turn it on, pick the channe...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Administration → Workspace → Integrations → New → Incoming: turn it on, pick the channel and copy th...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_serverchan": {
-    "where": "a short hint under a setting. English: Copy your SendKey from the ServerChan website.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Copy your SendKey from the ServerChan website.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_signal": {
-    "where": "a short hint under a setting. English: Needs your own signal-cli-rest-api server with a registered number. Enter the server ad...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Needs your own signal-cli-rest-api server with a registered number. Enter the server address, the re...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_slack": {
-    "where": "a short hint under a setting. English: Notifications: copy an Incoming Webhook URL (Mattermost too) or fill in the bot token w...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Notifications: copy an Incoming Webhook URL (Mattermost too) or fill in the bot token with the chann...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_smtp": {
-    "where": "a short hint under a setting. English: Any mail server with TLS: smtp://you@example.com@smtp.example.com:587 (STARTTLS) or smt...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Any mail server with TLS: smtp://you@example.com@smtp.example.com:587 (STARTTLS) or smtps://…:465. T...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_synology": {
-    "where": "a short hint under a setting. English: In Synology Chat: Integration → Incoming Webhooks → Create, then copy the webhook URL. ...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In Synology Chat: Integration → Incoming Webhooks → Create, then copy the webhook URL. On your own n...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_teams": {
-    "where": "a short hint under a setting. English: In Teams: the channel's … menu → Workflows → “Post to a channel when a webhook request ...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In Teams: the channel's … menu → Workflows → “Post to a channel when a webhook request is received”,...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_telegram": {
-    "where": "a short hint under a setting. English: Create a bot with @BotFather and paste its token. Chat ID: @userinfobot tells you yours...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Create a bot with @BotFather and paste its token. Chat ID: @userinfobot tells you yours; for a group...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_webex": {
-    "where": "a short hint under a setting. English: Create a bot at developer.webex.com and copy its access token. Add the bot to a space a...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Create a bot at developer.webex.com and copy its access token. Add the bot to a space and enter the...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_webhook": {
-    "where": "a short hint under a setting. English: Paste the address that service gives you and notifications go there. Handy for n8n, Home Assistant or your own scripts.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Paste the address that service gives you and notifications go there. Handy for n8n, Home Assistant o...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_wecom": {
-    "where": "a short hint under a setting. English: In the WeCom group: add a group bot, then copy its webhook URL.",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: In the WeCom group: add a group bot, then copy its webhook URL.",
     "who": "the owner",
     "placeholders": []
   },
   "hint_wxpusher": {
-    "where": "a short hint under a setting. English: Simplest: a simple push token (SPT_…) from the WxPusher website, with no target. Or you...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Simplest: a simple push token (SPT_…) from the WxPusher website, with no target. Or your app's appTo...",
     "who": "the owner",
     "placeholders": []
   },
   "hint_zulip": {
-    "where": "a short hint under a setting. English: Personal settings → Bots → Add a new bot (Incoming webhook or Generic) and enter its em...",
+    "where": "setup steps inside the 'How to set it up' fold of a notification channel card in the console. English: Personal settings → Bots → Add a new bot (Incoming webhook or Generic) and enter its email and API k...",
     "who": "the owner",
     "placeholders": []
   },
@@ -4587,22 +4366,17 @@
     "placeholders": []
   },
   "ippair_docker": {
-    "where": "a label or sentence in the console. English: Enter the IP of the Docker host",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "ippair_h": {
-    "where": "a label or sentence in the console. English: Use this when Bageo runs in Docker or on another computer and the phone can't be plugge...",
+    "where": "a label or sentence in the console. English: Enter the host IP",
     "who": "the owner",
     "placeholders": []
   },
   "ippair_need_password": {
-    "where": "a label or sentence in the console. English: To get a pairing code from another device, set a console password first, or open the co...",
+    "where": "a label or sentence in the console. English: Set a console password, or generate the code here.",
     "who": "the owner",
     "placeholders": []
   },
   "ippair_step": {
-    "where": "a label or sentence in the console. English: In the Bageo app on the phone, tap \"Connect by IP address\" and enter:",
+    "where": "a label or sentence in the console. English: In the phone app, tap “Connect by IP address” and enter:",
     "who": "the owner",
     "placeholders": []
   },
@@ -4671,38 +4445,23 @@
     "who": "the owner",
     "placeholders": []
   },
-  "lang_fallback": {
-    "where": "the language menu and its notes. English: This language isn't available right now, so calls will be in English for now.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "lang_help_fix": {
-    "where": "a link next to the line above that opens the public page where anyone can correct this language. English: Help fix it",
-    "who": "the owner",
-    "placeholders": []
-  },
   "lang_label": {
     "where": "the language menu and its notes. English: Language of this page",
     "who": "the owner",
     "placeholders": []
   },
   "lang_load_failed": {
-    "where": "the language menu and its notes. English: Couldn't load that language. Staying in the current one.",
+    "where": "the language menu and its notes. English: Couldn't load it. Staying on the current language.",
     "who": "the owner",
     "placeholders": []
   },
   "lang_partial": {
-    "where": "the language menu and its notes. English: Some features don't support this language yet: stalling sales and scam calls, call scen...",
+    "where": "the language menu and its notes. English: Not yet: stall, scenario hints, and samples.",
     "who": "the owner",
     "placeholders": []
   },
   "lang_unreviewed": {
     "where": "the language menu and its notes. English: (not yet checked by a native speaker)",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "lang_unreviewed_note": {
-    "where": "a line at the bottom of every page, shown when the console is in a language no native speaker has checked yet. English: This language has not been checked by a native speaker yet.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4764,12 +4523,7 @@
     "placeholders": []
   },
   "m_ai_off_desc": {
-    "where": "Mobile app hero card subtitle when AI answering is off. English: Original phone mode restored; calls ring normally.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_ai_on_desc": {
-    "where": "Mobile app hero card subtitle when AI answering is on. English: Incoming calls are answered and screened by AI.",
+    "where": "Mobile app hero card subtitle when AI answering is off. English: Calls ring as usual.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4814,7 +4568,7 @@
     "placeholders": []
   },
   "m_chk_dialer_d": {
-    "where": "Setup item description for default phone app role. English: Set to Bageo while AI answers; restored automatically when off.",
+    "where": "Setup item description for default phone app role. English: Switches when AI answering is on.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4824,7 +4578,7 @@
     "placeholders": []
   },
   "m_chk_dnd_d": {
-    "where": "Setup item description for Do Not Disturb access. English: Lets Bageo restore your ringer cleanly when switching modes.",
+    "where": "Setup item description for Do Not Disturb access. English: Controls the ringer when switching.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4834,7 +4588,7 @@
     "placeholders": []
   },
   "m_chk_module_d": {
-    "where": "Setup item description when system module is inactive. English: Enable the Bageo module in Magisk or KernelSU and reboot.",
+    "where": "Setup item description when system module is inactive. English: Enable the Bageo module and reboot.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4844,7 +4598,7 @@
     "placeholders": []
   },
   "m_chk_perms_d": {
-    "where": "Setup item description for phone and microphone permissions. English: Needed to answer calls, read caller ID, and show notifications.",
+    "where": "Setup item description for phone and microphone permissions. English: Needed to answer and show calls.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4854,7 +4608,7 @@
     "placeholders": []
   },
   "m_chk_screening_d": {
-    "where": "Setup item description for call screening role. English: Keeps incoming calls silent while AI answers.",
+    "where": "Setup item description for call screening role. English: Silent while AI answers.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4864,7 +4618,7 @@
     "placeholders": []
   },
   "m_daily_sound_h": {
-    "where": "Daily sound mode switch help text. English: Keep message, media, and alarm sounds audible; mute calls only.",
+    "where": "Daily sound mode switch help text. English: Mute calls only. Keep other sounds.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4879,12 +4633,12 @@
     "placeholders": []
   },
   "m_dnd_auto": {
-    "where": "Auto-switch AI with Do Not Disturb switch title. English: Auto-switch AI with Do Not Disturb",
+    "where": "Auto-switch AI with Do Not Disturb switch title. English: Switch AI with Do Not Disturb",
     "who": "the owner",
     "placeholders": []
   },
   "m_dnd_auto_h": {
-    "where": "Auto-switch AI with Do Not Disturb switch help text. English: Turn AI answering on with Do Not Disturb and off when DND ends.",
+    "where": "Auto-switch AI with Do Not Disturb switch help text. English: Do Not Disturb on: AI. Off: normal phone.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4894,12 +4648,7 @@
     "placeholders": []
   },
   "m_empty_calls": {
-    "where": "Empty call list description on the single-phone mobile app. English: When calls come in, summaries, transcripts, and recordings appear here.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "m_er_need_ai": {
-    "where": "Notice in AI Errands when AI answering mode is currently off. English: Turn on AI answering first so Bageo can place this call.",
+    "where": "Empty call list description on the single-phone mobile app. English: Calls will show up here.",
     "who": "the owner",
     "placeholders": []
   },
@@ -4948,11 +4697,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_sg_adv_d": {
-    "where": "Settings menu item 8 subtitle. English: Permissions check, SIM cards, Wi-Fi console, and version",
-    "who": "the owner",
-    "placeholders": []
-  },
   "m_sg_basics": {
     "where": "Phone app, settings home row. English: Voice & language",
     "who": "the owner",
@@ -4993,18 +4737,13 @@
     "who": "the owner",
     "placeholders": []
   },
-  "m_summary_notif_h": {
-    "where": "Local call summary notification switch help text. English: Show a notification on this phone with the summary and call-back button.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "m_sync_btn": {
     "where": "Button to start phone contacts sync. English: Sync contacts",
     "who": "the owner",
     "placeholders": []
   },
   "m_sync_desc": {
-    "where": "Phone contacts sync card description. English: Import contacts from this phone so caller names show up automatically.",
+    "where": "Phone contacts sync card description. English: Import contacts to show caller names.",
     "who": "the owner",
     "placeholders": []
   },
@@ -5022,7 +4761,7 @@
     "placeholders": []
   },
   "m_sync_starred": {
-    "where": "Checkbox label when syncing phone contacts. English: Add starred contacts to Whitelist",
+    "where": "Checkbox label when syncing phone contacts. English: Starred contacts join the Whitelist",
     "who": "the owner",
     "placeholders": []
   },
@@ -5077,12 +4816,7 @@
     "placeholders": []
   },
   "mcp_calls_h": {
-    "where": "a label or sentence in the console. English: “Ask me first” needs a chat that takes commands.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "mcp_desc": {
-    "where": "a label or sentence in the console. English: Lets AI tools such as Claude or ChatGPT look up your calls and to-dos. Leave it off if ...",
+    "where": "a label or sentence in the console. English: Turn on chat commands first.",
     "who": "the owner",
     "placeholders": []
   },
@@ -5092,7 +4826,7 @@
     "placeholders": []
   },
   "mcp_errands_h": {
-    "where": "a label or sentence in the console. English: All AI tools together, 0 to 30.",
+    "where": "a label or sentence in the console. English: All tools share this limit.",
     "who": "the owner",
     "placeholders": []
   },
@@ -5102,7 +4836,7 @@
     "placeholders": []
   },
   "mcp_on_h": {
-    "where": "a label or sentence in the console. English: Works only when this is on and the token below is set. The address is the console addre...",
+    "where": "a label or sentence in the console. English: Set the token below. The address is the console address plus /mcp.",
     "who": "the owner",
     "placeholders": []
   },
@@ -5112,7 +4846,7 @@
     "placeholders": []
   },
   "mcp_origins_h": {
-    "where": "a label or sentence in the console. English: Only for AI tools that run in a web page: one address per line, e.g. https://app.exampl...",
+    "where": "a label or sentence in the console. English: Web tools only. One address per line.",
     "who": "the owner",
     "placeholders": []
   },
@@ -5152,17 +4886,12 @@
     "placeholders": []
   },
   "n_ctl_h": {
-    "where": "a label or sentence in the console. English: Check calls, have the AI call someone and handle to-dos right from this chat. Send /hel...",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "n_ctl_h_matrix": {
-    "where": "a label or sentence in the console. English: Check calls, have the AI call someone and handle to-dos right from this chat. Send \"@yo...",
+    "where": "a label or sentence in the console. English: Send /help for commands.",
     "who": "the owner",
     "placeholders": []
   },
   "n_ctl_h_slack": {
-    "where": "a label or sentence in the console. English: Check calls, have the AI call someone and handle to-dos right from this chat. Send \"@yo...",
+    "where": "a label or sentence in the console. English: Send \"@your bot /help\" for the commands.",
     "who": "the owner",
     "placeholders": []
   },
@@ -5172,22 +4901,22 @@
     "placeholders": []
   },
   "n_ctl_users_h": {
-    "where": "a label or sentence in the console. English: In a group, list who may give commands, or nobody can. In a private chat you can leave ...",
+    "where": "the line under who may give commands from a chat (one line, always shown). English: In a group, list who may give commands. A private chat can stay empty.",
     "who": "the owner",
     "placeholders": []
   },
   "n_ctl_users_h_discord": {
-    "where": "a label or sentence in the console. English: In a server channel, list who may give commands, or nobody can. In a private message yo...",
+    "where": "inside the 'How to set it up' fold under who may give commands, for this chat service: how to find your own ID. English: Your ID: turn on Developer Mode, then right-click your name → Copy User ID.",
     "who": "the owner",
     "placeholders": []
   },
   "n_ctl_users_h_matrix": {
-    "where": "a label or sentence in the console. English: In a room with other people, list who may give commands, or nobody can. A room with onl...",
+    "where": "inside the 'How to set it up' fold under who may give commands, for this chat service: how to find your own ID. English: A Matrix ID looks like @name:matrix.org.",
     "who": "the owner",
     "placeholders": []
   },
   "n_ctl_users_h_slack": {
-    "where": "a label or sentence in the console. English: In a channel, list who may give commands, or nobody can. In a direct message you can le...",
+    "where": "inside the 'How to set it up' fold under who may give commands, for this chat service: how to find your own ID. English: Your member ID: open your profile → ⋮ → Copy member ID.",
     "who": "the owner",
     "placeholders": []
   },
@@ -5199,19 +4928,19 @@
   },
   "n_ctl_users_ph_discord": {
     "same_ok": true,
-    "where": "a label or sentence in the console. English: Discord user IDs, e.g. 123456789012345678",
+    "where": "a label or sentence in the console. English: Example: 123456789012345678",
     "who": "the owner",
     "placeholders": []
   },
   "n_ctl_users_ph_matrix": {
     "same_ok": true,
-    "where": "a label or sentence in the console. English: Matrix IDs, e.g. @lee:example.org",
+    "where": "a label or sentence in the console. English: Example: @lee:example.org",
     "who": "the owner",
     "placeholders": []
   },
   "n_ctl_users_ph_slack": {
     "same_ok": true,
-    "where": "a label or sentence in the console. English: Slack member IDs, e.g. U0123ABCD",
+    "where": "a label or sentence in the console. English: Example: U0123ABCD",
     "who": "the owner",
     "placeholders": []
   },
@@ -5221,7 +4950,7 @@
     "placeholders": []
   },
   "n_empty": {
-    "where": "a label or sentence in the console. English: No channels yet. Add one to get call summaries on your phone.",
+    "where": "a label or sentence in the console. English: No channels yet.",
     "who": "the owner",
     "placeholders": []
   },
@@ -5290,7 +5019,7 @@
   },
   "nf_apprise_url": {
     "same_ok": true,
-    "where": "a notification-service name or field. English: Notify URL (…/notify/KEY)",
+    "where": "a notification-service name or field. English: Notify URL",
     "who": "the owner",
     "placeholders": []
   },
@@ -5682,7 +5411,7 @@
   },
   "nf_slack_app_token": {
     "same_ok": true,
-    "where": "a notification-service name or field. English: App-level token (for chat commands)",
+    "where": "a notification-service name or field. English: App token (commands)",
     "who": "the owner",
     "placeholders": []
   },
@@ -5722,7 +5451,7 @@
   },
   "nf_smtp_url": {
     "same_ok": true,
-    "where": "a notification-service name or field. English: SMTP URL (smtp://login@host:port)",
+    "where": "a notification-service name or field. English: smtp://user@host",
     "who": "the owner",
     "placeholders": []
   },
@@ -5746,7 +5475,7 @@
   },
   "nf_teams_url": {
     "same_ok": true,
-    "where": "a notification-service name or field. English: Workflow webhook URL",
+    "where": "a notification-service name or field. English: Workflow URL",
     "who": "the owner",
     "placeholders": []
   },
@@ -5827,7 +5556,7 @@
   },
   "nf_wxpusher_token": {
     "same_ok": true,
-    "where": "a notification-service name or field. English: appToken (AT_…) or SPT",
+    "where": "a notification-service name or field. English: appToken or SPT",
     "who": "the owner",
     "placeholders": []
   },
@@ -5869,7 +5598,7 @@
     "placeholders": []
   },
   "notify_follows_ui": {
-    "where": "a label or sentence in the console. English: Notifications are now in {lang} too (settings: Notification language).",
+    "where": "a label or sentence in the console. English: Notification language is now {lang}.",
     "who": "the owner",
     "placeholders": [
       "{lang}"
@@ -5896,7 +5625,7 @@
     "placeholders": []
   },
   "p_builtin_h": {
-    "where": "a label or sentence in the console. English: For the saved language, answer style and name. Save first if you just changed them.",
+    "where": "a label or sentence in the console. English: Save first if you just changed it.",
     "who": "the owner",
     "placeholders": []
   },
@@ -5910,18 +5639,13 @@
     "who": "the owner",
     "placeholders": []
   },
-  "p_replace_body": {
-    "where": "a label or sentence in the console. English: The editor already has text. It will be replaced by the built-in prompt.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "p_replace_ok": {
     "where": "a label or sentence in the console. English: Replace",
     "who": "the owner",
     "placeholders": []
   },
   "p_replace_title": {
-    "where": "a label or sentence in the console. English: Replace your prompt?",
+    "where": "a label or sentence in the console. English: Replace what you wrote with the built-in prompt?",
     "who": "the owner",
     "placeholders": []
   },
@@ -5933,7 +5657,7 @@
     ]
   },
   "ph_app_ver_diff": {
-    "where": "a short note next to the phone app version when it differs from Bageo's version. English: Differs from Bageo {v}",
+    "where": "a short note next to the phone app version when it differs from Bageo's version. English: Version differs from host ({v})",
     "who": "the owner",
     "placeholders": [
       "{v}"
@@ -5945,12 +5669,12 @@
     "placeholders": []
   },
   "ph_forget_b": {
-    "where": "a label or sentence in the console. English: Removes this offline phone from the list. Past call records stay.",
+    "where": "a label or sentence in the console. English: Removed from the list only. Call records stay.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_forget_t": {
-    "where": "a label or sentence in the console. English: Delete “{name}”?",
+    "where": "a label or sentence in the console. English: Delete \"{name}\"?",
     "who": "the owner",
     "placeholders": [
       "{name}"
@@ -5981,12 +5705,7 @@
     ]
   },
   "ph_link_bad": {
-    "where": "a label or sentence in the console. English: The USB link is not set up yet. Wait a few seconds.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "ph_link_ok": {
-    "where": "a label or sentence in the console. English: USB link is up and the app is installed",
+    "where": "a label or sentence in the console. English: USB link still starting. Wait a moment.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6008,12 +5727,12 @@
     ]
   },
   "ph_mode_normal": {
-    "where": "a label or sentence in the console. English: Normal phone: calls ring, the AI does not answer",
+    "where": "a label or sentence in the console. English: Normal phone (AI doesn't answer)",
     "who": "the owner",
     "placeholders": []
   },
   "ph_need_update": {
-    "where": "a label or sentence in the console. English: Update the Bageo app on this phone to switch it from here",
+    "where": "a label or sentence in the console. English: Update the phone app to switch modes.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6038,7 +5757,7 @@
     "placeholders": []
   },
   "ph_offline": {
-    "where": "a label or sentence in the console. English: Offline: unplug the cable and plug it in again.",
+    "where": "a label or sentence in the console. English: Offline. Unplug the USB cable and plug it in again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6048,7 +5767,7 @@
     "placeholders": []
   },
   "ph_seen": {
-    "where": "a label or sentence in the console. English: Seen earlier, not connected now",
+    "where": "a label or sentence in the console. English: Offline now",
     "who": "the owner",
     "placeholders": []
   },
@@ -6100,7 +5819,7 @@
     "placeholders": []
   },
   "ph_to_normal_b": {
-    "where": "a label or sentence in the console. English: Calls to this phone will no longer be answered by the AI. It rings like a normal phone ...",
+    "where": "a label or sentence in the console. English: Calls will ring. You answer them.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6112,12 +5831,12 @@
     ]
   },
   "ph_unauth": {
-    "where": "a label or sentence in the console. English: Waiting for permission: unlock the phone and accept the “Allow USB debugging?” prompt.",
+    "where": "a label or sentence in the console. English: Unlock the phone and allow USB debugging.",
     "who": "the owner",
     "placeholders": []
   },
   "pill_all_normal": {
-    "where": "the status pill in the top bar. English: All phones are normal phones",
+    "where": "the status pill in the top bar. English: All normal phones",
     "who": "the owner",
     "placeholders": []
   },
@@ -6158,11 +5877,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "pk_h": {
-    "where": "a label or sentence in the console. English: Downloaded straight from GitHub, never through us.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "pk_r_bad_pack": {
     "where": "a label or sentence in the console. English: Something is wrong with this data, so it wasn't used.",
     "who": "the owner",
@@ -6174,7 +5888,7 @@
     "placeholders": []
   },
   "pk_r_io": {
-    "where": "a label or sentence in the console. English: Can't save it. Check there is free disk space.",
+    "where": "a label or sentence in the console. English: Can't save. Check free disk space.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6184,7 +5898,7 @@
     "placeholders": []
   },
   "pk_r_restart": {
-    "where": "a label or sentence in the console. English: Restart Bageo, then check again.",
+    "where": "a label or sentence in the console. English: Restart Bageo, then try again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6194,7 +5908,7 @@
     "placeholders": []
   },
   "pk_r_stale": {
-    "where": "a label or sentence in the console, after Check for updates when the update list on GitHub is past its expiry. English: The update list has expired, so it wasn't used. Try again later or update Bageo.",
+    "where": "a label or sentence in the console, after Check for updates when the update list on GitHub is past its expiry. English: Update list expired. Try later or update Bageo.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6242,11 +5956,6 @@
       "{date}"
     ]
   },
-  "pm_err_bad_request": {
-    "where": "a label or sentence in the console. English: the request was not understood",
-    "who": "the owner",
-    "placeholders": []
-  },
   "pm_err_busy": {
     "where": "a label or sentence in the console. English: the phone is still finishing the previous switch",
     "who": "the owner",
@@ -6263,7 +5972,7 @@
     "placeholders": []
   },
   "pm_err_failed": {
-    "where": "a label or sentence in the console. English: something went wrong on the phone",
+    "where": "a label or sentence in the console. English: The phone hit an error. Try again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6278,12 +5987,12 @@
     "placeholders": []
   },
   "pm_err_network": {
-    "where": "a label or sentence in the console. English: Bageo could not be reached",
+    "where": "a label or sentence in the console. English: Can't reach Bageo. Check that it's still running.",
     "who": "the owner",
     "placeholders": []
   },
   "pm_err_no_root": {
-    "where": "a label or sentence in the console. English: the Bageo module is not running on the phone. In Magisk or KernelSU, check that Bageo U...",
+    "where": "a label or sentence in the console. English: The module is off. Turn it on, then restart.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6357,12 +6066,7 @@
     "placeholders": []
   },
   "pw_setup_body": {
-    "where": "a label or sentence in the console. English: The console can be used once it has a password. You can change it later in Settings.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "pw_setup_help": {
-    "where": "a label or sentence in the console. English: This browser stays logged in for 30 days.",
+    "where": "a label or sentence in the console. English: Set a password before you can use it.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6392,7 +6096,7 @@
     "placeholders": []
   },
   "range_err": {
-    "where": "a label or sentence in the console. English: {label}: enter a value from {lo} to {hi}",
+    "where": "a label or sentence in the console. English: {label}: enter {lo} to {hi}",
     "who": "the owner",
     "placeholders": [
       "{label}",
@@ -6411,12 +6115,12 @@
     "placeholders": []
   },
   "rc_env": {
-    "where": "a label or sentence in the console. English: Take commands in the Telegram chat set by environment variables",
+    "where": "a label or sentence in the console. English: Allow commands in the env chat",
     "who": "the owner",
     "placeholders": []
   },
   "rc_env_h": {
-    "where": "a label or sentence in the console. English: This bot was set up when Bageo was started. To change it, change it there.",
+    "where": "a label or sentence in the console. English: Cannot change it here. Change the startup setting.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6426,17 +6130,12 @@
     "placeholders": []
   },
   "rc_errands_h": {
-    "where": "a label or sentence in the console. English: 0 = no AI calls from chats. At most 30.",
+    "where": "a label or sentence in the console. English: 0 means no AI calls.",
     "who": "the owner",
     "placeholders": []
   },
   "rc_msgs": {
     "where": "a label or sentence in the console. English: Messages per chat per minute",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "rc_msgs_h": {
-    "where": "a label or sentence in the console. English: Past this, that chat gets no more answers for the rest of the minute.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6461,7 +6160,7 @@
     "placeholders": []
   },
   "repair_b": {
-    "where": "a label or sentence in the console. English: Phones on Wi-Fi are disconnected. Plug each one in by USB once more to connect it again.",
+    "where": "a label or sentence in the console. English: Wi-Fi phones disconnect. Plug in USB again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6471,7 +6170,7 @@
     "placeholders": []
   },
   "repair_done": {
-    "where": "a label or sentence in the console. English: Phones paired again. Plug each Wi-Fi phone in by USB once.",
+    "where": "a label or sentence in the console. English: Pairing reset. Plug in USB to connect.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6487,11 +6186,6 @@
   },
   "rv_same": {
     "where": "a label or sentence in the console. English: Same as the AI's voice",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "s_meta": {
-    "where": "a label or sentence in the console. English: Changes apply from the next call.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6513,7 +6207,7 @@
     "placeholders": []
   },
   "save_failed": {
-    "where": "the save bar. English: Couldn't save. Please try again.",
+    "where": "the save bar. English: Couldn't save. Try again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6528,7 +6222,7 @@
     "placeholders": []
   },
   "saved": {
-    "where": "a label or sentence in the console. English: Saved. Applies from the next call.",
+    "where": "a label or sentence in the console. English: Saved. Applies on the next call.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6563,7 +6257,7 @@
     "placeholders": []
   },
   "setup_1_d": {
-    "where": "a label or sentence in the console. English: Add your Gemini API key and your name.",
+    "where": "a label or sentence in the console. English: Add your Gemini key and name.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6573,7 +6267,7 @@
     "placeholders": []
   },
   "setup_2_d": {
-    "where": "a label or sentence in the console. English: Plug in the phone with the app installed by USB and wait until it shows “Ready for call...",
+    "where": "a label or sentence in the console. English: Plug in by USB, open the app, and wait until it says “Ready for calls”.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6583,7 +6277,7 @@
     "placeholders": []
   },
   "setup_3_d": {
-    "where": "a label or sentence in the console. English: Choose where call summaries go, such as Telegram or Discord.",
+    "where": "a label or sentence in the console. English: Choose a notification channel for summaries.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6593,7 +6287,7 @@
     "placeholders": []
   },
   "setup_title": {
-    "where": "a label or sentence in the console. English: Welcome! Three steps and your phone answers itself",
+    "where": "a label or sentence in the console. English: Three steps to start",
     "who": "the owner",
     "placeholders": []
   },
@@ -6628,7 +6322,7 @@
     "placeholders": []
   },
   "sl_empty": {
-    "where": "a label or sentence in the console. English: Nothing set: every call starts in the language above.",
+    "where": "a label or sentence in the console. English: Not set. Every call uses the default.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6718,12 +6412,12 @@
     "placeholders": []
   },
   "sms_c_generic_failure": {
-    "where": "the text-message page. English: the carrier did not take the text",
+    "where": "the text-message page. English: the carrier didn't take it",
     "who": "the owner",
     "placeholders": []
   },
   "sms_c_no_permission": {
-    "where": "the text-message page. English: the phone app may not send texts",
+    "where": "the text-message page. English: the app can't send texts",
     "who": "the owner",
     "placeholders": []
   },
@@ -6743,7 +6437,7 @@
     "placeholders": []
   },
   "sms_c_radio_off": {
-    "where": "the text-message page. English: the phone's radio is off (airplane mode)",
+    "where": "the text-message page. English: mobile network is off",
     "who": "the owner",
     "placeholders": []
   },
@@ -6812,7 +6506,7 @@
     "placeholders": []
   },
   "sms_empty_d": {
-    "where": "the text-message page. English: Texts your phones receive show up here once the SMS forwarder is running.",
+    "where": "the text-message page. English: Texts the phone receives show up here.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6842,12 +6536,12 @@
     "placeholders": []
   },
   "sms_err_old_app": {
-    "where": "the text-message page. English: This phone's app is too old to send texts.",
+    "where": "the text-message page. English: Update the phone app to send texts.",
     "who": "the owner",
     "placeholders": []
   },
   "sms_err_permission": {
-    "where": "the text-message page. English: The phone's app may not send texts. Allow it on the phone.",
+    "where": "the text-message page. English: Allow texts for the app on the phone.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6891,18 +6585,13 @@
     "who": "the owner",
     "placeholders": []
   },
-  "sms_pick": {
-    "where": "the text-message page. English: Pick a conversation, or press “New message”.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "sms_receive": {
     "where": "Settings, Advanced, a switch. English: Receive texts from the phone",
     "who": "the owner",
     "placeholders": []
   },
   "sms_receive_h": {
-    "where": "Settings, Advanced, the note under the switch. English: Off: texts the phone gets are not saved or notified. Texts Bageo sends for you, such as booking replies, still go out.",
+    "where": "Settings, Advanced, the note under the switch. English: Off: incoming texts aren't saved. Booking replies still go out.",
     "who": "the owner",
     "placeholders": []
   },
@@ -6954,7 +6643,7 @@
     "placeholders": []
   },
   "sms_unsure": {
-    "where": "the text-message page. English: Not confirmed yet",
+    "where": "the text-message page. English: Send status unknown",
     "who": "the owner",
     "placeholders": []
   },
@@ -7009,7 +6698,7 @@
     "placeholders": []
   },
   "style_persona_d": {
-    "where": "a label or sentence in the console. English: Answers as if it were you, without agreeing to anything on your behalf.",
+    "where": "a label or sentence in the console. English: Speaks as you, and agrees to nothing.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7112,11 +6801,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "token_body": {
-    "where": "a label or sentence in the console. English: This console is protected by a password.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "token_label": {
     "where": "a label or sentence in the console. English: Password",
     "who": "the owner",
@@ -7142,18 +6826,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "tr_listen_h": {
-    "where": "a label or sentence in the console. English: The whole call: the caller and the AI together.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "tr_remote": {
     "where": "a label or sentence in the console. English: Caller",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "tr_remote_h": {
-    "where": "a label or sentence in the console. English: Only the caller's side.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7163,18 +6837,8 @@
     "placeholders": [],
     "max": 18
   },
-  "tr_tts_h": {
-    "where": "a label or sentence in the console. English: Only what the AI said.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "tr_vm": {
     "where": "a label or sentence in the console. English: Voicemail",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "tr_vm_h": {
-    "where": "a label or sentence in the console. English: Only the message the caller left.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7184,7 +6848,7 @@
     "placeholders": []
   },
   "ts_1_d": {
-    "where": "a label or sentence in the console. English: Like a close friend: warm, relaxed and chatty.",
+    "where": "a label or sentence in the console. English: Warm and relaxed, like a friend.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7204,7 +6868,7 @@
     "placeholders": []
   },
   "ts_3_d": {
-    "where": "a label or sentence in the console. English: Like most people on the phone: not too casual, not stiff.",
+    "where": "a label or sentence in the console. English: Natural. Not too casual or stiff.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7214,7 +6878,7 @@
     "placeholders": []
   },
   "ts_4_d": {
-    "where": "a label or sentence in the console. English: Polite and careful, as with someone you don't know well.",
+    "where": "a label or sentence in the console. English: Polite and careful.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7299,7 +6963,7 @@
     "placeholders": []
   },
   "urg_why_scam_words": {
-    "where": "a label or sentence in the console. English: the caller sounded like a scam, so you were not called",
+    "where": "a label or sentence in the console. English: Looked like a scam, so you weren't called",
     "who": "the owner",
     "placeholders": []
   },
@@ -7309,7 +6973,7 @@
     "placeholders": []
   },
   "usb_noadb": {
-    "where": "a label or sentence in the console. English: This computer can't set up phones plugged in by USB yet",
+    "where": "a label or sentence in the console. English: USB tool not installed",
     "who": "the owner",
     "placeholders": []
   },
@@ -7320,16 +6984,6 @@
   },
   "usb_none": {
     "where": "a label or sentence in the console. English: No phone found on USB",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "usb_off": {
-    "where": "a label or sentence in the console. English: The USB helper is turned off",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "usb_off_d": {
-    "where": "a label or sentence in the console. English: Phones connect to Bageo over the network instead.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7829,48 +7483,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "vp_r_bad_pack": {
-    "where": "the voice downloads section. English: Something is wrong with this file, so it wasn't used.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_r_busy": {
-    "where": "the voice downloads section. English: Still working on it. Try again in a moment.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_r_installed": {
-    "where": "the voice downloads section. English: Downloaded. Previews use it now.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_r_io": {
-    "where": "the voice downloads section. English: Can't save it. Check there is free disk space.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_r_not_listed": {
-    "where": "the voice downloads section. English: This isn't a voice file Bageo knows.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_r_offline": {
-    "where": "the voice downloads section. English: Can't connect. Try again later.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "vp_r_removed": {
     "where": "the voice downloads section. English: Deleted.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_r_stale": {
-    "where": "the voice downloads section and the extra language downloads, when the download list on GitHub is past its expiry. English: The download list has expired, so nothing was downloaded. Try again later or update Bageo.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "vp_r_update_bageo": {
-    "where": "the voice downloads section. English: Update Bageo first.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7890,28 +7504,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "wl_call_terms_1": {
-    "where": "a label or sentence in the console. English: The AI can get it wrong: it may not call you about something truly urgent, or may call ...",
-    "who": "the owner",
-    "placeholders": []
-  },
   "wl_call_terms_2": {
-    "where": "a label or sentence in the console. English: This does not replace emergency services. If a life is at risk, the caller should call ...",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "wl_call_terms_3": {
-    "where": "a label or sentence in the console. English: The call to you is made from this phone's SIM. Your carrier charges as usual; internati...",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "wl_call_terms_4": {
-    "where": "a label or sentence in the console. English: After you are put through, the call is recorded according to your settings. You are res...",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "wl_call_terms_5": {
-    "where": "a label or sentence in the console. English: The call to you may not get through. You use this at your own risk; Bageo and its devel...",
+    "where": "a label or sentence in the console. English: Not a substitute for emergency services.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7926,12 +7520,7 @@
     "placeholders": []
   },
   "wl_call_terms_title": {
-    "where": "a label or sentence in the console. English: Before you turn this on",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "wl_desc": {
-    "where": "a label or sentence in the console. English: Choose who can reach you and when. This does not replace emergency services.",
+    "where": "a label or sentence in the console. English: Turn on transfer?",
     "who": "the owner",
     "placeholders": []
   },
@@ -7961,12 +7550,12 @@
     "placeholders": []
   },
   "m_chk_sms_d": {
-    "where": "the phone app's permissions card, under the label above. English: Lets Bageo text callers whether their booking went through.",
+    "where": "the phone app's permissions card, under the label above. English: Used to text appointment results.",
     "who": "the owner",
     "placeholders": []
   },
   "er_need_phone": {
-    "where": "the AI errand form in the phone app, when the phone cannot place calls yet. English: Your phone isn't ready yet. Wait a few seconds; if this stays, reopen the app.",
+    "where": "the AI errand form in the phone app, when the phone cannot place calls yet. English: Phone isn't ready. Wait, or reopen the app.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7976,12 +7565,12 @@
     "placeholders": []
   },
   "bk_app_note": {
-    "where": "under the backup buttons, only in the phone app. “Download” is the button next to each backup. English: Backups are kept inside Bageo and are deleted with the app. To keep one, tap “Download” to save it on your phone.",
+    "where": "under the backup buttons, only in the phone app. “Download” is the button next to each backup. English: Removing the app deletes backups. Tap “Download” to keep one.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_fit_untested": {
-    "where": "line on a connected phone's card in the console, and on the phone app's main screen, when its call audio has not been tested. English: Call audio not tested yet: call this phone from another phone and talk to the AI for about 20 seconds. Bageo then adjusts it by itself.",
+    "where": "line on a connected phone's card in the console, and on the phone app's main screen, when its call audio has not been tested. English: Call this phone for about 20 seconds to tune audio.",
     "who": "the owner",
     "placeholders": []
   },
@@ -7991,17 +7580,17 @@
     "placeholders": []
   },
   "ph_fit_problem": {
-    "where": "line on a connected phone's card in the console, and on the phone app's main screen, when the AI's voice dropped and there is no other set of settings left to try (phones that switch settings have tried every set; Google Pixel only measures and does not switch). It points to the guide section First use on a new phone, which exists in English, Traditional and Simplified Chinese. English: The AI's voice kept cutting out during a call, and this phone has no other settings left to try. See “First use on a new phone” in the guide.",
+    "where": "line on a connected phone's card in the console, and on the phone app's main screen, when the AI's voice dropped and there is no other set of settings left to try (phones that switch settings have tried every set; Google Pixel only measures and does not switch). It points to the guide section First use on a new phone, which exists in English, Traditional and Simplified Chinese. English: Audio problem. See “First use on a new phone”.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_fit_unsupported": {
-    "where": "line on a connected phone's card in the console, and on the phone app's main screen, when the phone cannot send the AI's voice into calls. English: This phone cannot send the AI's voice into calls",
+    "where": "line on a connected phone's card in the console, and on the phone app's main screen, when the phone cannot send the AI's voice into calls. English: This phone can't play AI audio on calls.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_fit_ask": {
-    "where": "question on a phone's card after its latest call with the AI, with the two buttons Yes and No. The owner talked to the AI from another phone. English: Did you hear the AI's voice on the last call?",
+    "where": "question on a phone's card after its latest call with the AI, with the two buttons Yes and No. The owner talked to the AI from another phone. English: Did you hear the AI on that call?",
     "who": "the owner",
     "placeholders": []
   },
@@ -8016,32 +7605,22 @@
     "placeholders": []
   },
   "ph_fit_retest": {
-    "where": "line on a phone's card after the owner said they heard no AI voice: Bageo switched the phone to other call audio settings and the next call is the test. English: Other call audio settings are ready. Call this phone again to test them.",
+    "where": "line on a phone's card after the owner said they heard no AI voice: Bageo switched the phone to other call audio settings and the next call is the test. English: Audio settings changed. Call again to test.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_fit_noted": {
-    "where": "line on a phone's card and on the phone app's main screen after the owner said they heard no AI voice on a phone that cannot switch call audio settings (Google Pixel): the report is only kept, no other settings are tried, so it must not say settings were changed. English: Noted: this phone's call audio has a problem",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "ippair_new_app": {
-    "where": "a help line under the pairing code in the console, read before the owner types the code in the phone app: the lowest app version that pairs this way (keep the number as is), and the risk of typing the code in an older app (\"it\" is the code). English: The phone needs Bageo app 2.5.2 or later. If an older app enters this code, someone on the same network may get it.",
+    "where": "line on a phone's card and on the phone app's main screen after the owner said they heard no AI voice on a phone that cannot switch call audio settings (Google Pixel): the report is only kept, no other settings are tried, so it must not say settings were changed. English: Call audio problem noted.",
     "who": "the owner",
     "placeholders": []
   },
   "ippair_old_app": {
-    "where": "a warning under the pairing code in the console, shown when a phone with an app too old for this pairing tried to pair while the code was in use. English: The Bageo app on this phone is too old. Update the app first, then pair.",
+    "where": "a warning under the pairing code in the console, shown when a phone with an app too old for this pairing tried to pair while the code was in use. English: Update the phone app, then pair.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_link_unchecked": {
-    "where": "a line under a connected phone in the console's System view. English: Connection not verified: update the Bageo app on this phone",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "bl_mode_h": {
-    "where": "a label or sentence in the console. English: Applies right away; no need to press “Save changes”.",
+    "where": "a line under a connected phone in the console's System view. English: Connection not verified. Update the phone app.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8081,7 +7660,7 @@
     "placeholders": []
   },
   "signout_h": {
-    "where": "a sentence under the two log-out buttons in the console's settings. English: You stay logged in for 30 days. A new password logs out every device.",
+    "where": "a sentence under the two log-out buttons in the console's settings. English: A new password signs out every device.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8091,7 +7670,7 @@
     "placeholders": []
   },
   "signout_all_b": {
-    "where": "the sentence of the dialog that asks before logging out everywhere. English: Every phone and computer, this one too, will need the password again.",
+    "where": "the sentence of the dialog that asks before logging out everywhere. English: Every device, including this one, must sign in again.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8101,7 +7680,7 @@
     "placeholders": []
   },
   "pw_setup_code_h": {
-    "where": "a sentence under the setup code field: where the owner finds the code (Bageo Status fills it in; else a file in Bageo's data folder, which the start log names; console-setup-code.txt is a file name, keep it). English: Opened from the Bageo icon, it is filled in for you. Otherwise it is in the file console-setup-code.txt in Bageo's data folder (the log where Bageo started names the folder).",
+    "where": "a sentence under the setup code field: where the owner finds the code (Bageo Status fills it in; else a file in Bageo's data folder, which the start log names; console-setup-code.txt is a file name, keep it). English: Filled in from the Bageo icon. Otherwise see console-setup-code.txt.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8111,32 +7690,27 @@
     "placeholders": []
   },
   "err_wrong_setup_code": {
-    "where": "an error in the first-password dialog when the setup code is wrong. English: That setup code is not right. After 5 wrong tries Bageo puts a new one in the same file.",
+    "where": "an error in the first-password dialog when the setup code is wrong. English: Wrong setup code. A new one after 5 tries.",
     "who": "the owner",
     "placeholders": []
   },
   "err_password_required": {
-    "where": "an error when the owner tries to remove the console password, which the console must keep. English: The console needs a password: change it instead of removing it.",
+    "where": "an error when the owner tries to remove the console password, which the console must keep. English: The console password can't be removed, only changed.",
     "who": "the owner",
     "placeholders": []
   },
   "cur_pw_title": {
-    "where": "the title of a dialog that asks for the console password again before a sensitive change (password, keys, where backups and notifications go, a backup with the keys, signing out everywhere), although the owner is signed in. English: Enter your current password",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "cur_pw_body": {
-    "where": "the text of that dialog: what needs the password itself and why a sign-in is not enough. English: Changing the password or keys, where backups and notifications go, a backup with the keys, or signing out everywhere needs the console password itself, not only this sign-in.",
+    "where": "the title of a dialog that asks for the console password again before a sensitive change (password, keys, where backups and notifications go, a backup with the keys, signing out everywhere), although the owner is signed in. English: Confirm it's you",
     "who": "the owner",
     "placeholders": []
   },
   "cur_pw_ok": {
-    "where": "the button of that dialog that sends the password and goes on with the change. English: Continue",
+    "where": "the button of that dialog that sends the password and goes on with the change. English: Confirm",
     "who": "the owner",
     "placeholders": []
   },
   "err_current_password": {
-    "where": "an error when the owner closed that dialog without the password, so the change was not made. English: This needs your current console password.",
+    "where": "an error when the owner closed that dialog without the password, so the change was not made. English: Enter your current password.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8160,48 +7734,38 @@
     "who": "the owner",
     "placeholders": []
   },
-  "ph_sms_r_ok": {
-    "where": "reason under the state Right away (even when locked). English: Texts go out as they arrive, even before the first unlock after a restart.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "ph_sms_r_no_locked_hook": {
-    "where": "reason under Only after unlocking: the phone's system has no place where Bageo can take a text before the unlock. English: This phone's system doesn't pass texts to Bageo while locked, so they go out after you unlock it.",
+    "where": "reason under Only after unlocking: the phone's system has no place where Bageo can take a text before the unlock. English: Can't read texts while locked. Forwards after unlock.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_sms_r_block_unknown": {
-    "where": "reason under Only after unlocking: on Android 10 and 11 Bageo checks the phone's own blocked numbers itself before the unlock, and here it could not read them, so it waits rather than forward a blocked sender. English: While locked, the phone's blocked numbers can't be checked, so texts wait for the unlock.",
+    "where": "reason under Only after unlocking: on Android 10 and 11 Bageo checks the phone's own blocked numbers itself before the unlock, and here it could not read them, so it waits rather than forward a blocked sender. English: Can't check the block list while locked. Forwards after unlock.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_sms_r_no_hook": {
-    "where": "reason under Only after unlocking: the phone module's SMS part did not load this time (old module, or not turned on in LSPosed, the Xposed framework app; keep the name LSPosed). The inbox is read after the unlock instead. English: Bageo's SMS part didn't load on this phone, so texts go out from the inbox after unlocking. Update the phone module and turn Bageo on in LSPosed.",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "ph_sms_r_no_hook_point": {
-    "where": "reason under Only after unlocking: Bageo found none of the places where Android hands over an incoming text. English: Bageo couldn't find where this phone's system receives texts, so they go out from the inbox after unlocking.",
+    "where": "reason under Only after unlocking: the phone module's SMS part did not load this time (old module, or not turned on in LSPosed, the Xposed framework app; keep the name LSPosed). The inbox is read after the unlock instead. English: Update the module and turn Bageo on in LSPosed.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_sms_r_hook_failed": {
-    "where": "reason under Only after unlocking: the SMS part of the phone module stopped with an error when the phone started. English: Bageo's SMS part hit an error on this phone, so texts go out from the inbox after unlocking.",
+    "where": "reason under Only after unlocking: the SMS part of the phone module stopped with an error when the phone started. English: Live forwarding failed. Forwards after unlock.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_sms_r_queue": {
-    "where": "reason under Only after unlocking: the folder on the phone where texts wait for the computer cannot be written; the module fixes it at the next start of the phone. English: The phone couldn't save texts for Bageo. Restart the phone to fix it.",
+    "where": "reason under Only after unlocking: the folder on the phone where texts wait for the computer cannot be written; the module fixes it at the next start of the phone. English: Couldn't store texts. Restart the phone.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_sms_r_no_root": {
-    "where": "reason under Only after unlocking: the computer cannot run root commands on the phone, so it only reads the inbox, after the unlock. Keep the word root. English: The computer has no root access on this phone, so texts go out from the inbox after unlocking.",
+    "where": "reason under Only after unlocking: the computer cannot run root commands on the phone, so it only reads the inbox, after the unlock. Keep the word root. English: No root. Forwards after unlock.",
     "who": "the owner",
     "placeholders": []
   },
   "ph_sms_r_inbox": {
-    "where": "reason under Off: the phone is unlocked but its inbox cannot be read either. English: The phone's inbox can't be read, so no texts are forwarded.",
+    "where": "reason under Off: the phone is unlocked but its inbox cannot be read either. English: Can't read the inbox. Forwarding is off.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8211,7 +7775,7 @@
     "placeholders": []
   },
   "ph_sms_r_stale": {
-    "where": "reason under Off: the SMS forwarder on the computer has not reported for 15 minutes. English: The SMS forwarder on the computer isn't running.",
+    "where": "reason under Off: the SMS forwarder on the computer has not reported for 15 minutes. English: The forwarder isn't running. Restart Bageo.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8225,13 +7789,8 @@
     "who": "the owner",
     "placeholders": []
   },
-  "vs_hint": {
-    "where": "the help line under the title of the console's voice search box. English: The menu shows only the voices suggested for your region. Type here to find any other.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "vs_ph": {
-    "where": "the placeholder of the search field in the console's voice search box. English: Voice name, language or place",
+    "where": "the placeholder of the console's voice search box (also its label for screen readers). English: Search other voices by name, language or place",
     "who": "the owner",
     "placeholders": []
   },
@@ -8246,17 +7805,17 @@
     "placeholders": []
   },
   "pv_make_h": {
-    "where": "the line next to the “Make a preview” button (pv_make) in the console; names that button. English: No preview yet. “Make a preview” uses your Gemini key once; after that it plays right away.",
+    "where": "the line next to the “Make a preview” button (pv_make) in the console; names that button. English: Uses your Gemini key once.",
     "who": "the owner",
     "placeholders": []
   },
   "pv_make_nokey": {
-    "where": "shown in the console instead of making a preview while no Gemini key is saved; names the “Save changes” button. English: Add your Gemini key and press “Save changes” first to make a preview.",
+    "where": "shown in the console instead of making a preview while no Gemini key is saved; names the “Save changes” button. English: Add your Gemini key and press “Save changes” first.",
     "who": "the owner",
     "placeholders": []
   },
   "pv_making": {
-    "where": "status in the console while a voice preview or announcement is being made. English: Making it, this takes a few seconds…",
+    "where": "status in the console while a voice preview or announcement is being made. English: Making it…",
     "who": "the owner",
     "placeholders": []
   },
@@ -8266,7 +7825,7 @@
     "placeholders": []
   },
   "f_reject_text_h": {
-    "where": "help under the announcement text field (f_reject_text) in the console. English: Leave empty for the built-in sentence. All SIMs share it; a change is recorded again with your Gemini key.",
+    "where": "help under the announcement text field (f_reject_text) in the console. English: Empty uses the built-in line. A change is recorded again with your Gemini key.",
     "who": "the owner",
     "placeholders": []
   },
@@ -9040,6 +8599,41 @@
   },
   "m_nset_later": {
     "where": "Phone app, Settings > Notifications permission banner: dismiss button. Short. English: Not now",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_wl_mode_h_direct": {
+    "where": "the line under \"Forward to your phone\" when calls go straight to the owner. English: Switch to “Normal phone” and dial **67*your number#.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "fold_how": {
+    "where": "the title of a fold that holds setup steps (click to open), in the console and the phone app. English: How to set it up",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "fold_info": {
+    "where": "the title of a fold that holds a rare detail about the setting above it (click to open), in the console and the phone app. English: Details",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "wl_call_terms_full": {
+    "where": "link after the one line of the \"Turn on transfer?\" dialog; opens the full terms in the docs. English: Full terms",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "cal_hint_ics": {
+    "where": "the small line under the .ics choice in the console's calendar picker. English: Any other calendar app: import the file",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "n_ctl_users_h_telegram": {
+    "where": "inside the 'How to set it up' fold under who may give commands, for this chat service: how to find your own ID. English: Your user ID: ask @userinfobot.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ct_imp_formats": {
+    "where": "the line in the console's Import contacts drop area: which files work and the size limit. English: vCard, CSV, Excel, Word, text, PDF or pictures, up to 10 MB.",
     "who": "the owner",
     "placeholders": []
   }

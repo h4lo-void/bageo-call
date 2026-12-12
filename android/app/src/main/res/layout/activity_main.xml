@@ -109,11 +109,6 @@
                 android:textSize="20sp"
                 android:textStyle="bold" />
 
-            <TextView
-                style="@style/PcaBody"
-                android:layout_marginTop="0dp"
-                android:text="@string/mode_switch_hint" />
-
             <LinearLayout
                 android:id="@+id/switchProgress"
                 android:layout_width="match_parent"
@@ -226,10 +221,6 @@
                 android:id="@+id/headerDevice"
                 style="@style/PcaBody" />
 
-            <TextView
-                style="@style/PcaBody"
-                android:text="@string/header_compat" />
-
             <!-- Service -->
             <TextView
                 style="@style/PcaSectionTitle"
@@ -308,21 +299,11 @@
                 style="@style/PcaBody"
                 android:visibility="gone" />
 
-            <TextView
-                style="@style/PcaBody"
-                android:layout_marginTop="10dp"
-                android:text="@string/connection_hint_usb" />
-
-            <TextView
-                style="@style/PcaBody"
-                android:layout_marginTop="6dp"
-                android:text="@string/connection_hint_wifi" />
-
             <Button
                 android:id="@+id/btnIpConnect"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="10dp"
                 android:text="@string/ip_connect_btn" />
 
             <TextView
@@ -383,10 +364,6 @@
                 style="@style/PcaSubTitle"
                 android:text="@string/check_privperm_title" />
 
-            <TextView
-                style="@style/PcaBody"
-                android:text="@string/check_privperm_desc" />
-
             <include
                 android:id="@+id/rowPermCapture"
                 layout="@layout/item_check" />
@@ -430,26 +407,6 @@
             <include
                 android:id="@+id/rowUplink"
                 layout="@layout/item_check" />
-
-            <!-- About / safety -->
-            <TextView
-                style="@style/PcaSectionTitle"
-                android:text="@string/section_about" />
-
-            <TextView
-                style="@style/PcaBody"
-                android:layout_marginTop="8dp"
-                android:text="@string/about_dedicated" />
-
-            <TextView
-                style="@style/PcaBody"
-                android:layout_marginTop="8dp"
-                android:text="@string/about_rollback" />
-
-            <TextView
-                style="@style/PcaBody"
-                android:layout_marginTop="8dp"
-                android:text="@string/about_legal" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

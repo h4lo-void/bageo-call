@@ -1922,7 +1922,7 @@ fn build_app(state: AppState, calls_state: CallsState, remote: Arc<control::Cont
         // A phone proves the console's pairing code for the pairing key (no sign-in).
         .route(PAIRING_START_PATH, post(phone_pairing_start))
         .route(PAIRING_FINISH_PATH, post(phone_pairing_finish))
-        .route(PAIRING_CLAIM_PATH, post(phone_pairing_old))
+        .route(PAIRING_CLAIM_PATH, phone_pairing_old_route())
         // MCP tool interface (crate::mcp): off and silent until enabled with a token.
         .merge(mcp::router(remote))
         .nest_service("/calls", calls_router(calls_state))
@@ -2347,12 +2347,65 @@ const PAIRING_CLAIM_PATH: &str = "/api/phone-pairing/claim";
 const PAIRING_START_PATH: &str = "/api/phone-pairing/v2/start";
 const PAIRING_FINISH_PATH: &str = "/api/phone-pairing/v2/finish";
 
-/// `POST /api/phone-pairing/claim`, the way older apps paired: always
-/// `old_app` (HTTP 410), whatever was sent. While a code is in use the
-/// console tells the owner to update the app ([`phone_wifi::PairCodes::note_old_app`]).
-async fn phone_pairing_old(ConnectInfo(peer): ConnectInfo<SocketAddr>) -> axum::response::Response {
-    phone_wifi::codes().note_old_app(std::time::Instant::now());
-    warn!("phone pairing: the app at {} is too old to pair; it needs an update", peer.ip());
+/// The largest request the old way of pairing reads (the apps sent a few
+/// hundred bytes).
+const PAIRING_CLAIM_BODY_MAX: usize = 4096;
+
+/// [`phone_pairing_old`], reading at most [`PAIRING_CLAIM_BODY_MAX`].
+fn phone_pairing_old_route() -> axum::routing::MethodRouter<AppState> {
+    post(phone_pairing_old).layer(axum::extract::DefaultBodyLimit::max(PAIRING_CLAIM_BODY_MAX))
+}
+
+/// `POST /api/phone-pairing/claim`, the way older apps paired (no sign-in):
+/// always `old_app` (HTTP 410), whatever was sent. Only when the request
+/// carries the code in use (`{"code"}`, or `{"cnonce", "code_mac"}` made with
+/// it) does that code stop working and the console tell the owner to update
+/// the app ([`phone_wifi::PairCodes::note_old_app`]); any other request voids
+/// nothing, so nobody without the code can end it this way. Only requests in
+/// the form the apps sent are checked, at most
+/// [`phone_wifi::OLD_APP_MAX_TRIES`] on a code, and none with phones over
+/// Wi-Fi off.
+async fn phone_pairing_old(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(state): State<AppState>,
+    body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+) -> axum::response::Response {
+    let on = state.settings_store.snapshot().phone_wifi;
+    let pin = wifi_tls::cert_pin_sha256();
+    // Too large (past PAIRING_CLAIM_BODY_MAX) or unreadable: the same answer, nothing checked.
+    let body = body.unwrap_or_default();
+    phone_pairing_old_with(on, peer, &body, pin.as_deref(), phone_wifi::codes(), std::time::Instant::now())
+}
+
+fn phone_pairing_old_with(
+    phone_wifi_on: bool,
+    peer: SocketAddr,
+    body: &[u8],
+    cert_pin: Option<&str>,
+    codes: &phone_wifi::PairCodes,
+    now: std::time::Instant,
+) -> axum::response::Response {
+    let sent = (phone_wifi_on && body.len() <= PAIRING_CLAIM_BODY_MAX)
+        .then(|| serde_json::from_slice::<Value>(body).ok())
+        .flatten();
+    let field = |name: &str| {
+        sent.as_ref()
+            .and_then(|v| v.get(name))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+    };
+    // Checked for its form here, before the codes are touched.
+    let tried = match (field("code"), field("cnonce"), field("code_mac"), cert_pin) {
+        (Some(code), ..) => phone_wifi::OldTry::code(code),
+        (None, Some(cnonce), Some(mac), Some(pin)) => phone_wifi::OldTry::mac(cnonce, mac, pin),
+        _ => None,
+    };
+    let voided = tried.is_some_and(|t| codes.note_old_app(&t, now));
+    warn!(
+        "phone pairing: the app at {} is too old to pair; it needs an update{}",
+        peer.ip(),
+        if voided { " (the code it sent no longer works)" } else { "" }
+    );
     old_app_answer()
 }
 
@@ -2602,7 +2655,7 @@ fn spawn_phone_wifi(state: AppState, main_addr: SocketAddr) {
                             Router::new()
                                 .route(PAIRING_START_PATH, post(phone_pairing_start))
                                 .route(PAIRING_FINISH_PATH, post(phone_pairing_finish))
-                                .route(PAIRING_CLAIM_PATH, post(phone_pairing_old))
+                                .route(PAIRING_CLAIM_PATH, phone_pairing_old_route())
                                 .with_state(state.clone()),
                         );
                         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -13781,13 +13834,154 @@ mod access_and_whitelist_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The way older apps paired answers `old_app` whatever was sent.
+    /// The way older apps paired answers `old_app` whatever was sent, a
+    /// request too large to read too.
     #[tokio::test]
     async fn the_old_way_of_pairing_is_refused_for_good() {
-        let peer: SocketAddr = "192.168.1.30:40000".parse().unwrap();
-        let (s, b) = pairing_answer(phone_pairing_old(ConnectInfo(peer)).await).await;
+        let (state, root) = crate::health_access_tests::make_test_app_state("old-pairing");
+        let app = Router::new().route(PAIRING_CLAIM_PATH, phone_pairing_old_route()).with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
+        });
+        let too_large = json!({"code": "123456", "pad": "x".repeat(PAIRING_CLAIM_BODY_MAX)}).to_string();
+        for body in [String::new(), json!({"code": "123456"}).to_string(), too_large] {
+            let res = reqwest::Client::new()
+                .post(format!("http://{addr}{PAIRING_CLAIM_PATH}"))
+                .header("content-type", "application/json")
+                .body(body.clone())
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status().as_u16(), 410, "{} bytes", body.len());
+            let b: Value = res.json().await.unwrap();
+            assert_eq!(b["code"], "old_app");
+            assert!(b.get("token").is_none() && b.get("link_key").is_none());
+        }
+        server.abort();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Only the form the old apps sent is checked, at most
+    /// [`phone_wifi::OLD_APP_MAX_TRIES`] times a code and only with phones
+    /// over Wi-Fi on: nothing else voids the code or uses up a try.
+    #[tokio::test]
+    async fn the_old_way_checks_only_what_old_apps_sent() {
+        let pin = "a1".repeat(32);
+        let peer: SocketAddr = "192.168.1.31:40000".parse().unwrap();
+        let now = std::time::Instant::now();
+        let mac = |code: &str, cnonce: &str| {
+            use hmac::Mac as _;
+            let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(code.as_bytes()).unwrap();
+            m.update(format!("bageo-claim-req-v1:{cnonce}:{pin}").as_bytes());
+            pair_v2::hex(&m.finalize().into_bytes())
+        };
+        let old = |on: bool, codes: &phone_wifi::PairCodes, body: &str| {
+            let res = phone_pairing_old_with(on, peer, body.as_bytes(), Some(&pin), codes, now);
+            assert_eq!(res.status().as_u16(), 410, "{body}");
+        };
+
+        let codes = phone_wifi::PairCodes::new();
+        let code = codes.issue(now);
+        let wrong = if code == "000000" { "000001" } else { "000000" };
+        let long_cnonce = "c".repeat(phone_wifi::OLD_APP_MAX_CNONCE + 1);
+        let right_mac = mac(&code, "cd");
+        for body in [
+            json!({"code": code, "pad": "x".repeat(PAIRING_CLAIM_BODY_MAX)}).to_string(),
+            json!({"cnonce": long_cnonce, "code_mac": mac(&code, &long_cnonce)}).to_string(),
+            json!({"cnonce": "cd", "code_mac": &right_mac[..62]}).to_string(),
+            json!({"cnonce": "cd", "code_mac": format!("{right_mac}00")}).to_string(),
+            json!({"cnonce": "cd", "code_mac": format!("g{}", &right_mac[1..])}).to_string(),
+            json!({"code": &code[..5]}).to_string(),
+            json!({"code": format!("{code}0")}).to_string(),
+            json!({"code": format!("{}x", &code[..5])}).to_string(),
+        ] {
+            old(true, &codes, &body);
+        }
+        old(false, &codes, &json!({"code": code}).to_string());
+        assert_eq!(codes.status(now), (true, false), "nothing voided");
+        for _ in 1..phone_wifi::OLD_APP_MAX_TRIES {
+            old(true, &codes, &json!({"code": wrong}).to_string());
+        }
+        // An empty code is no code: the MAC beside it is what is checked.
+        old(true, &codes, &json!({"code": " ", "cnonce": "cd", "code_mac": right_mac}).to_string());
+        assert_eq!(codes.status(now), (false, true), "none of the above used up a try: the fifth voids it");
+
+        let codes = phone_wifi::PairCodes::new();
+        let code = codes.issue(now);
+        for _ in 0..phone_wifi::OLD_APP_MAX_TRIES {
+            old(true, &codes, &json!({"code": wrong}).to_string());
+        }
+        old(true, &codes, &json!({"code": code}).to_string());
+        assert_eq!(codes.status(now), (true, false), "the sixth try is not checked, even with the code");
+        let code = codes.issue(now);
+        old(true, &codes, &json!({"code": code}).to_string());
+        assert_eq!(codes.status(now), (false, true), "a new code is checked again");
+    }
+
+    /// Anyone can reach the old way without signing in: a request without the
+    /// code in use gets the same `old_app` answer and voids nothing, and the
+    /// code still pairs the new way.
+    #[tokio::test]
+    async fn the_old_way_with_a_wrong_code_voids_nothing() {
+        let codes = phone_wifi::PairCodes::new();
+        let headers = pairing_json_headers();
+        let pin = "a1".repeat(32);
+        let from: std::net::IpAddr = "192.168.1.30".parse().unwrap();
+        let now = std::time::Instant::now();
+        let code = codes.issue(now);
+        let wrong = if code == "000000" { "000001" } else { "000000" };
+        let peer: SocketAddr = "192.168.1.31:40000".parse().unwrap();
+        let mac_of_wrong = {
+            use hmac::Mac as _;
+            let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(wrong.as_bytes()).unwrap();
+            m.update(format!("bageo-claim-req-v1:{}:{pin}", "ab".repeat(16)).as_bytes());
+            pair_v2::hex(&m.finalize().into_bytes())
+        };
+        for body in [
+            json!({"code": wrong}).to_string(),
+            json!({"cnonce": "ab".repeat(16), "code_mac": mac_of_wrong}).to_string(),
+            json!({}).to_string(),
+            String::new(),
+            "not json".to_string(),
+        ] {
+            let (s, b) = pairing_answer(phone_pairing_old_with(true, peer, body.as_bytes(), Some(&pin), &codes, now)).await;
+            assert_eq!((s, b["code"].as_str()), (410, Some("old_app")), "{body}");
+        }
+        assert_eq!(codes.status(now), (true, false), "still in use; the console says nothing");
+        let phone = pair_v2::PhoneSide::start(&code, &pin);
+        let body = json!({"pA": pair_v2::hex(phone.share())}).to_string();
+        let res = pairing_start_answer(true, &headers, body.as_bytes(), from, &codes, Some(&pin), true, now);
+        let (s, b) = pairing_answer(res).await;
+        assert_eq!(s, 200, "the code still pairs the new way: {b}");
+        assert!(b.get("pB").is_some() && b.get("session").is_some());
+    }
+
+    /// An old app sent the code in use: that code no longer pairs, not even
+    /// the new way, and the console keeps saying so until a new code is made.
+    #[tokio::test]
+    async fn a_code_an_old_app_tried_no_longer_pairs() {
+        let codes = phone_wifi::PairCodes::new();
+        let headers = pairing_json_headers();
+        let pin = "a1".repeat(32);
+        let from: std::net::IpAddr = "192.168.1.30".parse().unwrap();
+        let now = std::time::Instant::now();
+        let code = codes.issue(now);
+        let peer: SocketAddr = "192.168.1.31:40000".parse().unwrap();
+        let body = json!({"code": code}).to_string();
+        let (s, b) = pairing_answer(phone_pairing_old_with(true, peer, body.as_bytes(), Some(&pin), &codes, now)).await;
         assert_eq!((s, b["code"].as_str()), (410, Some("old_app")));
         assert!(b.get("token").is_none() && b.get("link_key").is_none());
+        assert_eq!(codes.status(now), (false, true), "voided; the console still shows why");
+        let phone = pair_v2::PhoneSide::start(&code, &pin);
+        let body = json!({"pA": pair_v2::hex(phone.share())}).to_string();
+        let res = pairing_start_answer(true, &headers, body.as_bytes(), from, &codes, Some(&pin), true, now);
+        let (s, b) = pairing_answer(res).await;
+        assert_eq!((s, b["code"].as_str()), (403, Some("no_code")), "the same code, the new way: {b}");
+        assert!(b.get("pB").is_none() && b.get("session").is_none());
+        codes.issue(now);
+        assert_eq!(codes.status(now), (true, false), "a new code starts clean");
     }
 
     #[test]

@@ -229,7 +229,7 @@ mod tests {
         assert_eq!(t("it", "quit"), "Esci");
         assert_eq!(t("ja", "quit"), base()["ja"]["quit"]);
         // A key the extra language lacks falls back to English.
-        assert_eq!(t("it", "lang_unreviewed"), t("en", "lang_unreviewed"));
+        assert_eq!(t("it", "settings"), t("en", "settings"));
         let payload = serde_json::json!({
             "schema": 1,
             "lang": "it",
@@ -243,9 +243,31 @@ mod tests {
     }
 
     #[test]
-    fn every_built_in_language_says_its_text_waits_for_a_native_speaker() {
+    fn every_built_in_language_has_same_keys_and_placeholders() {
+        let en = &base()["en"];
+        let en_keys: std::collections::BTreeSet<&String> = en.keys().collect();
+        let placeholders = |s: &str| -> std::collections::BTreeSet<String> {
+            let mut set = std::collections::BTreeSet::new();
+            let mut rest = s;
+            while let Some(start) = rest.find('{') {
+                if let Some(end) = rest[start + 1..].find('}') {
+                    set.insert(rest[start..=start + 1 + end].to_string());
+                    rest = &rest[start + 2 + end..];
+                } else {
+                    break;
+                }
+            }
+            set
+        };
         for lang in LANGS {
-            assert!(base()[lang].get("lang_unreviewed").is_some_and(|s| !s.is_empty()), "{lang}");
+            let map = &base()[lang];
+            let keys: std::collections::BTreeSet<&String> = map.keys().collect();
+            assert_eq!(keys, en_keys, "{lang} key mismatch");
+            for k in &en_keys {
+                let v = &map[*k];
+                assert!(!v.is_empty(), "{lang}.{k} is empty");
+                assert_eq!(placeholders(v), placeholders(&en[*k]), "{lang}.{k} placeholder mismatch");
+            }
         }
     }
 }
