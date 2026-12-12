@@ -78,12 +78,14 @@ Before the `*`, apart from a leading 0, there must be at least 3 digits, for exa
 | The phone has no signal, is in airplane mode, or the carrier did not accept it | Sort that out on the phone, then press *Send the text again*. |
 | A landline, a toll-free number or a hidden number has no *Text* | Those numbers cannot receive a text. You can have the AI call back instead, or choose not to tell them. See [Summary & calendar](SETTINGS.md#summary--calendar). |
 
+If texts wait for unlock because Bageo could not find where the phone receives them: there is no place to attach, so they are not forwarded while locked. They go out from the inbox after unlock.
+
 ## AI errands
 
 | What the console shows | How to fix it |
 |---|---|
 | *No phone has a SIM that can call this country's numbers.* | Write a number abroad as `+` plus the country code, or pick the number to dial from. A number with no `+` is treated as a home number. |
-| *This is an international call* | This SIM and the number are not in the same country. Continue only if you mean to call. Cancel and it does not call. |
+| *Place an international call?* | This SIM and the number are not in the same country. Continue only if you mean to call. Cancel and it does not call. |
 | *The AI can't call this number (emergency, special or premium-rate number).* | Emergency numbers, short codes and premium-rate numbers are not dialed. Call it yourself. |
 | *No AI phone is available right now (none connected, or all in normal phone mode).* | The phone is not connected, or they are all normal phones. Under *System → Phones*, switch one back so the AI answers. |
 | The question the AI asked does not appear on the screen | You see it only while that errand is open, and it waits 40 seconds. If it was not answered, the result is *Your decision needed*, with the options. |

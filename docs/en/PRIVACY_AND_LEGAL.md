@@ -58,7 +58,7 @@ Business use has further rules.
 ## Letting an AI talk to people
 
 - The ***AI assistant*** style says, in the first line, that the other person is talking to an AI. That is the default, and the one to use.
-- The ***As me*** style speaks as you, and does not say on its own that it is an AI, so the caller thinks they are talking to you. With *Say it's you even when asked if it's AI* on, it does not admit it when asked either. Turn that off, and if someone asks in earnest, it says it is an AI.
+- The ***As me*** style speaks as you, and does not say on its own that it is an AI, so the caller thinks they are talking to you. With *If asked, don't say it's an AI* on, it does not admit it when asked either. Turn that off, and if someone asks in earnest, it says it is an AI.
 - While *Keep them talking* is keeping a sales or scam caller talking, *AI assistant* still admits it is an AI if asked, then keeps talking. *As me* admits it only when that switch is off and someone asks in earnest, and it keeps talking after it says so. With the switch on, it does not admit it is an AI, and it does not switch to claiming it is a real person.
 - Laws on bot and AI transparency are increasing, for example California's bot-disclosure rules for commercial and election settings, and the transparency duties the EU Artificial Intelligence Act (AI Act) sets for systems that interact with people.
 - Use *As me* only where you are sure it is lawful, and never on a business call.
@@ -69,7 +69,7 @@ Business use has further rules.
 
 An AI errand and an AI call-back are calls a machine places in your name.
 
-- *Call as* can be the assistant or you. As the assistant, the opening says it is an assistant, and if asked whether it is an AI it says it is an AI assistant. As you, it speaks as you, and says it is an AI only when *Say it's you even when asked if it's AI* is off and someone asks in earnest. Where the law requires a call to say at the start that it is autodialed, check that you comply before you use it.
+- *Call as* can be the assistant or you. As the assistant, the opening says it is an assistant, and if asked whether it is an AI it says it is an AI assistant. As you, it speaks as you, and says it is an AI only when *If asked, don't say it's an AI* is off and someone asks in earnest. Where the law requires a call to say at the start that it is autodialed, check that you comply before you use it.
 - Neither style gives out personal details beyond the task, and neither agrees to a payment, a deposit or a transfer. Something outside the task is asked of you. It is not agreed on its own.
 - Rules on autodialed calls and synthetic-voice calls are stricter than the rules for answering your own phone. In the United States, for example, the FCC treats an AI-generated voice as an "artificial voice" under the Telephone Consumer Protection Act (TCPA). Calling a mobile number that way needs the other person's prior consent.
 - Use errands for ordinary private matters (a booking, a question for a shop, a time with a friend). Never use them for marketing, for dialing in bulk, or for calling someone who would not expect a call from you.
@@ -117,5 +117,7 @@ Roaming and premium-rate numbers follow their usual rules. A text the AI sends f
 Bageo is self-hosted software, provided "AS IS" and without any warranty. The original author (**h4lo-void**) does not operate any server or call-relay service, and the software does not send your calls, recordings, texts or keys back to the original author. The person who deploys it is responsible for complying with local rules on recording calls, disclosing an AI, telephone marketing and personal-data protection, and bears the risk of flashing hardware and of carrier and API bills.
 
 Before you turn it on, read the [**legal disclaimer and notes on use (`LEGAL.md`)**](../../LEGAL.md), the [**dual license and extra terms (`LICENSING.md`)**](../../LICENSING.md) ([`AGPL-3.0-only`](../../LICENSE) for the community / the [**commercial license (`COMMERCIAL_LICENSE.md`)**](../../COMMERCIAL_LICENSE.md)), and the AI-assisted internal review notes [**`AUDIT_REPORT.md`**](../../AUDIT_REPORT.md) (for `v1.0`, `gemini-4-carbon`, not a third-party audit).
+
+**Before you turn on transfer:** The AI can get it wrong. It may miss a real emergency, or call you when it is not one. This does not replace emergency services. If a life is at risk, the caller should call the local emergency number. The call to you uses this phone's SIM. Your carrier charges as usual; international or roaming calls may cost more. After you are put through, the call is recorded under your settings. Follow local law on telling people they are recorded. The call may not get through. You use this at your own risk. Bageo and its developers are not liable for any loss.
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->

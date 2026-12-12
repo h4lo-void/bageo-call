@@ -186,7 +186,7 @@ Most people never need the settings here.
 |---|---|
 | Language of notifications and summaries | The notices and summaries you read use this language. It does not change the language the AI speaks to callers. The default is the same as Language. |
 | AI calls: call as | **Your assistant** or **You in person**. Each errand can still pick its own. |
-| Say it's you even when asked if it's AI | Applies only when As me is selected. Off: asked whether it is you, or whether it is AI, it says plainly that it is an AI speaking for you. |
+| If asked, don't say it's an AI | Applies only when As me is selected. Off: asked whether it is you, or whether it is AI, it says plainly that it is an AI speaking for you. |
 | Languages for each SIM | Press Add a SIM region. Pick a region and a main language for each SIM, and add up to two more languages. A call to that SIM starts in the main language. A number from abroad is judged by its country code, and uses the extra language when that region is one of them. The phone app needs to be 1.0 or newer. |
 | Receive texts from the phone | Off: texts the phone receives are not stored, and you are not notified. A text Bageo sends for you (for example an appointment reply) still goes out. |
 
@@ -199,7 +199,7 @@ Most people never need the settings here.
 | Model for keeping them talking | Empty = the same model as a normal call. |
 | Get the AI ready while the phone rings | Recommended on: the AI speaks the moment it picks up. Off: the caller waits 1 to 3 seconds. |
 | Let the caller interrupt | The AI stops and listens when the caller talks over it. Some phones cannot do this; Bageo decides by itself. |
-| Let Gemini decide when the caller has finished | Recommended on. Off: loudness alone decides instead. |
+| Let Gemini tell when they finish | Recommended on. Off: loudness alone decides instead. |
 | Your own prompt | Filled in, it replaces the talk style and local habits. Each answer style keeps its own. Write the name as `{owner}`. Empty uses the built-in prompt. Press Show the built-in prompt to read it. |
 
 ### Commands from chat

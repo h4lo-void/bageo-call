@@ -29,7 +29,7 @@ What each app needs first is below.
 
 In a group, the bot pays attention only to commands (`/calls` or `/calls@your-bot`) and to replies to its own messages.
 
-If the bot was set with environment variables when Bageo started, *Commands from chat* under *Settings* → *Advanced* has one more switch: *Take commands in the Telegram chat set by environment variables*. Who may give commands is set with `TELEGRAM_CONTROL_USERS`, several IDs separated by commas. `TELEGRAM_CONTROL=true` can stand in for the switch.
+If the bot was set with environment variables when Bageo started, *Commands from chat* under *Settings* → *Advanced* has one more switch: *Allow commands in the env chat*. Who may give commands is set with `TELEGRAM_CONTROL_USERS`, several IDs separated by commas. `TELEGRAM_CONTROL=true` can stand in for the switch.
 
 ### Discord
 
@@ -53,7 +53,7 @@ Only Slack can take commands. Mattermost cannot.
 5. Under OAuth & Permissions, in Bot Token Scopes, add `chat:write`, `channels:history` and `im:history`.
 6. Press Install to Workspace, and copy the bot token (it starts with `xoxb-`).
 7. Add the app to the channel you will use: in the channel, open Integrations → Add apps.
-8. Set up the Slack notification channel ([Notifications → Slack / Mattermost](NOTIFICATIONS.md#slack--mattermost)), and fill in *Bot token*, *App-level token (for chat commands)* and *Channel ID*.
+8. Set up the Slack notification channel ([Notifications → Slack / Mattermost](NOTIFICATIONS.md#slack--mattermost)), and fill in *Bot token*, *App token (commands)* and *Channel ID*.
 9. To find a channel ID: open the channel details. It is at the bottom, and starts with `C`.
 10. To find a member ID: the profile → ⋮ → Copy member ID.
 
@@ -156,7 +156,7 @@ The result of an AI errand is still sent as an ordinary notification.
 |---|---|---|---|
 | The channel's *Take commands from this chat* | `control` | — | off |
 | The channel's *Who may give commands* | `control_users` | — | a group with nobody listed means nobody; a private chat does not need it |
-| *Take commands in the Telegram chat set by environment variables* | `telegram_control` | `TELEGRAM_CONTROL` | off |
+| *Allow commands in the env chat* | `telegram_control` | `TELEGRAM_CONTROL` | off |
 | (only the Telegram bot set by environment variables) | `telegram_control_users` | `TELEGRAM_CONTROL_USERS` | a group with nobody listed means nobody |
 | *AI calls per chat per hour* | `control_errands_per_hour` | `CONTROL_ERRANDS_PER_HOUR` | 5 (0 to 30) |
 | *Messages per chat per minute* | `control_commands_per_minute` | `CONTROL_COMMANDS_PER_MINUTE` | 20 (1 to 120) |

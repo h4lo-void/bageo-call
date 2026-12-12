@@ -146,7 +146,7 @@ Pick an app you already look at every day:
 | [Telegram](#telegram) | Bot token, Chat ID | General use; the appointment card exists only here |
 | [Discord](#discord) | Webhook URL, or Bot token and Channel ID | A Discord server |
 | [Slack / Mattermost](#slack--mattermost) | Incoming webhook URL, or Bot token and Channel ID | A work group |
-| [Microsoft Teams](#microsoft-teams) | Workflow webhook URL | A company on Microsoft 365 |
+| [Microsoft Teams](#microsoft-teams) | Workflow URL | A company on Microsoft 365 |
 | [Google Chat](#google-chat) | Webhook URL | Google Workspace |
 | [Rocket.Chat](#rocketchat) | Webhook URL | Self-hosted team chat |
 | [Zulip](#zulip) | Server URL, bot email and API key, channel | Open-source team chat |
@@ -230,7 +230,7 @@ You can leave the webhook empty and fill in Bot token and Channel ID instead. To
 | Field | What to enter |
 |---|---|
 | Bot token | A token that starts with `xoxb-` |
-| App-level token (for chat commands) | A token that starts with `xapp-` |
+| App token (commands) | A token that starts with `xapp-` |
 | Channel ID | The channel's ID |
 
 ### Microsoft Teams
@@ -243,7 +243,7 @@ The old Office 365 connector (a URL starting with `webhook.office.com`) is retir
 
 | Field | What to enter |
 |---|---|
-| Workflow webhook URL | The URL from step 3 |
+| Workflow URL | The URL from step 3 |
 
 ### Google Chat
 
@@ -482,7 +482,7 @@ Two ways, both at <https://wxpusher.zjiekou.com>.
 
 | Field | What to enter |
 |---|---|
-| appToken (AT_…) or SPT | `SPT_…` or `AT_…` |
+| appToken or SPT | `SPT_…` or `AT_…` |
 | UIDs or topic IDs | Only for an appToken: `UID_…` and topic numbers, separated by commas |
 
 ### Chanify
@@ -540,7 +540,7 @@ smtps://you@example.com@smtp.example.com:465    TLS from the first byte
 
 | Field | What to enter |
 |---|---|
-| SMTP URL (smtp://login@host:port) | As above |
+| smtp://user@host | As above |
 | Password | The account password, or the app password or authorization code the mail service requires |
 | Send to (empty = the login) | The recipient |
 
@@ -564,7 +564,7 @@ Sent through Home Assistant's **notify** action, for example to the Companion ap
 1. Connect Webhooks at <https://ifttt.com/maker_webhooks>. Documentation shows your **key**.
 2. Create an applet: *If* Webhooks → Receive a web request, with an event name such as `bageo_call`, *Then* whatever you want done.
 
-In the applet, `{{Value1}}` is the title, `{{Value2}}` is the body, and `{{Value3}}` is the event (`summary`, `incoming`, and so on).
+In the applet, `{{Value1}}` is the title, `{{Value2}}` is the body, and `{{Value3}}` is the event (`summary`, `incoming`, and so on). The event name must match the applet.
 
 | Field | What to enter |
 |---|---|
@@ -577,7 +577,7 @@ If you already run [Apprise API](https://github.com/caronc/apprise-api), it can 
 
 | Field | What to enter |
 |---|---|
-| Notify URL (…/notify/KEY) | `http://apprise.local:8000/notify/<your config key>` |
+| Notify URL | `http://apprise.local:8000/notify/<your config key>` |
 | Tag (optional) | The tag to send to |
 
 ### Webhook (JSON)
