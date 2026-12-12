@@ -27,7 +27,9 @@ object BageoStatusIcon {
     /** The colour resource that carries each app icon's main colour (the original icon is yellow). */
     private fun colorName(icon: String?): String = when (icon) {
         "blue" -> "sa_icon_blue_bg"
-        "black", "white", "line" -> "sa_icon_black_bg"
+        "black" -> "sa_icon_black_bg"
+        "white" -> "sa_icon_notif_white"
+        "line" -> "sa_icon_notif_line"
         "theme" -> "sa_icon_theme_fg"
         else -> "ic_launcher_background"
     }

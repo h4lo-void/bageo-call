@@ -1245,6 +1245,8 @@ class StandaloneUi(private val activity: Activity) {
             return false
         }
         iconPrefs().edit().putString(KEY_APP_ICON, id).apply()
+        // The ongoing notification takes its tint from the pick: post it again now.
+        CallAudioService.refreshNotification(activity)
         return true
     }
 
