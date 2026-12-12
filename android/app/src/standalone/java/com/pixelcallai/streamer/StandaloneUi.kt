@@ -91,6 +91,7 @@ class StandaloneUi(private val activity: Activity) {
 
     /** The system bars as last reported; the page gets them as --bageo-inset-* (see [injectInsets]). */
     private var lastBars: androidx.core.graphics.Insets? = null
+    private var lastImeUp = false
     private val themeBridge by lazy { ThemeBridge(activity) }
     private var grantRequestedAt = 0L
     private var grantRationaleBefore: Map<String, Boolean> = emptyMap()
@@ -281,44 +282,62 @@ class StandaloneUi(private val activity: Activity) {
     private var backRegistered = false
     private var backInProgress = false
 
+    /**
+     * The page owns the gesture's picture (window.__bageoBack, see the page's "Predictive back"):
+     * "start" answers whether it has a screen to go back from, "progress" follows the finger,
+     * "cancel" springs back, "commit" plays the finish and then goes back itself. A page that
+     * answers false (or a back key, which has no gesture) gets the old back handling.
+     */
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private inner class PageBackCallback : android.window.OnBackAnimationCallback {
-        private fun edgeName(e: android.window.BackEvent) =
-            if (e.swipeEdge == android.window.BackEvent.EDGE_RIGHT) "right" else "left"
+        private var gestureActive = false
 
-        private fun send(phase: String, progress: Float, edge: String) {
-            if (!consoleLoaded || !::webView.isInitialized) return
+        private fun edgeOf(e: android.window.BackEvent) =
+            if (e.swipeEdge == android.window.BackEvent.EDGE_RIGHT) 1 else 0
+
+        private fun call(phase: String, progress: Float, edge: Int, onResult: ((Boolean) -> Unit)? = null) {
+            if (!consoleLoaded || !::webView.isInitialized) {
+                onResult?.invoke(false)
+                return
+            }
             webView.evaluateJavascript(
-                "(function(){try{if(window.__bageoBack)window.__bageoBack('$phase',$progress,'$edge');}catch(e){}})()",
-                null,
-            )
+                "(function(){try{return window.__bageoBack?!!window.__bageoBack('$phase',$progress,$edge):false}catch(e){return false}})()",
+            ) { raw -> onResult?.invoke(raw == "true") }
         }
 
-        private var edge = "left"
+        private var edge = 0
 
         override fun onBackStarted(backEvent: android.window.BackEvent) {
             backInProgress = true
-            edge = edgeName(backEvent)
-            send("start", backEvent.progress, edge)
+            gestureActive = true
+            edge = edgeOf(backEvent)
+            call("start", backEvent.progress, edge)
         }
 
         override fun onBackProgressed(backEvent: android.window.BackEvent) {
-            edge = edgeName(backEvent)
-            send("progress", backEvent.progress, edge)
+            edge = edgeOf(backEvent)
+            call("progress", backEvent.progress, edge)
         }
 
         override fun onBackCancelled() {
             backInProgress = false
-            send("cancel", 0f, edge)
+            gestureActive = false
+            call("cancel", 0f, edge)
         }
 
         override fun onBackInvoked() {
             backInProgress = false
-            send("commit", 1f, edge)
-            if (!handleBack()) activity.finish()
+            val wasGesture = gestureActive
+            gestureActive = false
+            if (!wasGesture) {
+                if (!handleBack()) activity.finish()
+                return
+            }
+            call("commit", 1f, edge) { taken ->
+                if (!taken && !activity.isDestroyed && !handleBack()) activity.finish()
+            }
         }
     }
-
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun setPageBackRegistered(on: Boolean) {
         val cb = backCallback as? PageBackCallback ?: return
@@ -861,6 +880,7 @@ class StandaloneUi(private val activity: Activity) {
             .put("contacts_perm", contactsPerm)
             .put("uplink_ok", canInject && telephonyOut)
             .put("sms_ok", isGranted(Manifest.permission.SEND_SMS))
+            .put("notif_ok", androidx.core.app.NotificationManagerCompat.from(activity).areNotificationsEnabled())
 
         val prefs = JSONObject()
             .put("daily_sound", Prefs.isStandaloneDailySound(activity))
@@ -1076,6 +1096,10 @@ class StandaloneUi(private val activity: Activity) {
                         }
                     }
                     "battery" -> requestBatteryExemption()
+                    "notif_settings" -> launch(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName),
+                    )
                     "app_settings" -> launch(
                         Intent(
                             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -1971,6 +1995,12 @@ class StandaloneUi(private val activity: Activity) {
             // The keyboard covers the gesture bar too (its inset includes it), so the page is lifted
             // by the whole keyboard and its bottom inset is 0 meanwhile: the bar is not counted twice.
             val keyboardUp = insets.isVisible(WindowInsetsCompat.Type.ime()) && ime.bottom > 0
+            if (keyboardUp != lastImeUp) {
+                lastImeUp = keyboardUp
+                if (::webView.isInitialized) {
+                    webView.evaluateJavascript("window.__onBageoIme && window.__onBageoIme($keyboardUp)", null)
+                }
+            }
             lastBars = androidx.core.graphics.Insets.of(bars.left, bars.top, bars.right, if (keyboardUp) 0 else bars.bottom)
             injectInsets()
             view.setPadding(0, 0, 0, if (keyboardUp) ime.bottom else 0)
