@@ -66,6 +66,54 @@ pub async fn favicon() -> Response {
     static_file(FAVICON, "image/x-icon")
 }
 
+/// Beer CSS 5.0.3 (static/vendor/beercss, MIT): the Material 3 parts of the
+/// phone page, and the shape its loading indicator turns through. Name, type, text.
+const BEERCSS: [(&str, &str, &str); 2] = [
+    ("beer.scoped.min.css", "text/css; charset=utf-8", include_str!("../static/vendor/beercss/beer.scoped.min.css")),
+    ("loading-indicator.svg", "image/svg+xml", include_str!("../static/vendor/beercss/loading-indicator.svg")),
+];
+/// The release's stylesheet, unchanged (its README has the checksum of every file).
+#[cfg(test)]
+const BEERCSS_CSS_SHA256: &str = "8e8fd47f20bb3580f2d4f00ab57e172896995c276230c41db1ada24c9613aa14";
+
+/// The stylesheet without its `@font-face` rules: the icon fonts they name are not
+/// shipped (the page draws its own icons), and their fallback address is another
+/// site, which the page's policy refuses with an error in the console.
+fn without_font_faces(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(at) = rest.find("@font-face{") {
+        out.push_str(&rest[..at]);
+        match rest[at..].find('}') {
+            Some(end) => rest = &rest[at + end + 1..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `GET /calls/vendor/beercss/<file>`: one of [`BEERCSS`]. Public like the page.
+async fn beercss_file(Path(file): Path<String>, headers: HeaderMap) -> Response {
+    static ASSETS: std::sync::OnceLock<Vec<crate::console_i18n::Asset>> = std::sync::OnceLock::new();
+    let Some(i) = BEERCSS.iter().position(|f| f.0 == file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let assets = ASSETS.get_or_init(|| {
+        BEERCSS
+            .iter()
+            .map(|f| {
+                let text = if f.0.ends_with(".css") { without_font_faces(f.2) } else { f.2.to_string() };
+                crate::console_i18n::asset_of(text)
+            })
+            .collect()
+    });
+    asset_response(&headers, &assets[i], BEERCSS[i].1, "Accept-Encoding")
+}
+
 fn accepts_gzip(headers: &HeaderMap) -> bool {
     headers
         .get(header::ACCEPT_ENCODING)
@@ -4937,6 +4985,50 @@ pub(crate) mod tests {
         assert!(script_hashes("<p>no scripts</p><script>unclosed").is_empty());
     }
 
+    /// The phone page's Beer CSS comes from this agent, as released, under the
+    /// page's own policy (styles and images from here, no script, no other site).
+    #[tokio::test]
+    async fn beer_css_is_served_from_here_unchanged() {
+        use sha2::Digest as _;
+        use std::io::Read as _;
+        let css = BEERCSS[0].2;
+        let digest: String = sha2::Sha256::digest(css.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(digest, BEERCSS_CSS_SHA256);
+        assert!(include_str!("../static/vendor/beercss/README.md").contains(BEERCSS_CSS_SHA256));
+        let res = beercss_file(Path("beer.scoped.min.css".to_string()), HeaderMap::new()).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "text/css; charset=utf-8");
+        let body = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let served = std::str::from_utf8(&body).unwrap();
+        // The release's text, less its four icon-font rules (fonts not shipped, fallback on another site).
+        assert_eq!(css.matches("@font-face{").count(), 4);
+        assert!(!served.contains("@font-face") && !served.contains("jsdelivr") && !served.contains("https://"));
+        assert!(css.len() - served.len() < 2000 && served.contains(":is(.beer,beer-css) *{all:revert}"));
+        assert_eq!(without_font_faces("a{x:1}@font-face{src:url(f)}b{y:2}@font-face{z}"), "a{x:1}b{y:2}");
+        assert_eq!(without_font_faces("a{}@font-face{open"), "a{}");
+        let mut h = HeaderMap::new();
+        h.insert(header::ACCEPT_ENCODING, "gzip".parse().unwrap());
+        let res = beercss_file(Path("loading-indicator.svg".to_string()), h).await;
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "image/svg+xml");
+        assert_eq!(res.headers()[header::CONTENT_ENCODING], "gzip");
+        let gz = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let mut svg = String::new();
+        flate2::read::GzDecoder::new(&gz[..]).read_to_string(&mut svg).unwrap();
+        assert_eq!(svg, BEERCSS[1].2);
+        for bad in ["beer.min.js", "beer.min.css", "../calls.html", "README.md", "LICENSE", ""] {
+            let res = beercss_file(Path(bad.to_string()), HeaderMap::new()).await;
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{bad}");
+        }
+        let page = crate::console_i18n::mobile_page("en");
+        assert!(page.body.contains(r#"<link rel="stylesheet" href="/calls/vendor/beercss/beer.scoped.min.css" />"#));
+        assert!(!page.body.contains("beer.min.js"));
+        let csp = console_csp(&page.body);
+        for part in ["style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:"] {
+            assert!(csp.contains(part), "{part}");
+        }
+        assert!(!csp.contains("jsdelivr") && !csp.contains("https:"));
+    }
+
     /// A mark reads the scam data of the request's own snapshot from start to
     /// end, whatever is published meanwhile.
     #[tokio::test]
@@ -7739,6 +7831,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/mobile", get(mobile_ui))
         .route("/mobile/", get(mobile_ui))
         .route("/i18n/{file}", get(i18n_file))
+        .route("/vendor/beercss/{file}", get(beercss_file))
         .route("/manifest.webmanifest", get(|| async { static_file(MANIFEST, "application/manifest+json") }))
         .route("/icon-192.png", get(|| async { static_file(ICON_192, "image/png") }))
         .route("/icon-512.png", get(|| async { static_file(ICON_512, "image/png") }))
