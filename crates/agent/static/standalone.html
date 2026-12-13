@@ -918,6 +918,11 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 /* a field's name sits close over it, so with big type the two still fit in the strip */
 html.kb-tight .beer .bfld,html.kb-tight .beer dialog .bfld{padding-block:4px}
 html.kb-tight .beer .bfld>:is(label,.lbl){margin-block-end:2px}
+/* Keep the whole name field together during the WebView's keyboard pan.
+   The card and field each have 4px of padding above the label. */
+html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
+  position:sticky;inset-block-start:calc(var(--inset-top) - 8px);z-index:1
+}
 </style>
 </head>
 <body>
@@ -10240,9 +10245,9 @@ window.__bageoHandleBack = function () {
   };
   // The field and its name above it are both kept in view: the name's top edge goes to the top of
   // what is left (under the top bar, clear of the status bar in a sheet). When the two do not fit
-  // above the keyboard, the field itself comes first.
+  // above the keyboard, keep the name and the start of the field visible.
   const center = (el) => {
-    if (!el.isConnected || document.activeElement !== el) return;
+    if (ownerMoved || !el.isConnected || document.activeElement !== el) return;
     try {
       const lab = el.labels && el.labels[0];
       const lr = lab ? lab.getBoundingClientRect() : null;
@@ -10287,24 +10292,35 @@ window.__bageoHandleBack = function () {
     if (under > 0) scrollIn(box, -under);
   };
   // Once the owner moves the page with a finger or the wheel, where it goes is theirs until the next field.
-  let keepTimer = 0, ownerMoved = false;
-  const ownerMoves = () => { if (isText(document.activeElement)) ownerMoved = true; };
+  let keepFrame = 0, ownerMoved = false;
+  const ownerMoves = () => {
+    if (!isText(document.activeElement)) return;
+    ownerMoved = true;
+    root.classList.add("kb-manual");
+    cancelAnimationFrame(keepFrame);
+    keepFrame = 0;
+  };
   document.addEventListener("touchmove", ownerMoves, { capture: true, passive: true });
   document.addEventListener("wheel", ownerMoves, { capture: true, passive: true });
-  const keepSoon = (wait) => {
-    if (ownerMoved || !root.classList.contains("kb-tight")) return;
-    const el = document.activeElement;
-    if (!isText(el)) return;
-    clearTimeout(keepTimer);
-    keepTimer = setTimeout(() => keepName(el), wait);
+  // The bar can shrink after the last scroll as the keyboard opens. Check the
+  // resulting layout before paint, even when there is no further scroll event.
+  const keepSoon = () => {
+    if (keepFrame || ownerMoved || !root.classList.contains("kb-tight")) return;
+    keepFrame = requestAnimationFrame(() => {
+      keepFrame = 0;
+      const el = document.activeElement;
+      if (!ownerMoved && root.classList.contains("kb-tight") && isText(el)) keepName(el);
+    });
   };
-  // Put back as soon as the move has ended (scrollend), or a moment after the last scroll where that event is missing.
-  const hasScrollEnd = "onscrollend" in window;
-  document.addEventListener("scroll", () => keepSoon(hasScrollEnd ? 150 : 40), true);
-  if (hasScrollEnd) document.addEventListener("scrollend", () => keepSoon(0), true);
+  document.addEventListener("scroll", keepSoon, true);
+  if (typeof ResizeObserver !== "undefined") {
+    const bar = document.getElementById("appBar");
+    if (bar) new ResizeObserver(keepSoon).observe(bar);
+  }
   document.addEventListener("focusin", (e) => {
     if (!isText(e.target)) return;
     ownerMoved = false;
+    root.classList.remove("kb-manual");
     clearTimeout(outTimer);
     root.classList.add("kb-open");
     measure();
@@ -10334,6 +10350,7 @@ window.__bageoHandleBack = function () {
   function place() {
     root.style.setProperty("--vv-h", Math.round(vv ? vv.height : innerHeight) + "px");
     root.style.setProperty("--vv-top", Math.round(vv ? vv.offsetTop : 0) + "px");
+    keepSoon();
   }
   if (vv) vv.addEventListener("scroll", place);
   window.__onBageoIme = (visible) => { ime = visible == null ? null : !!visible; measure(); };
