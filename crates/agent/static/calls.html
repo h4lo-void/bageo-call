@@ -2852,11 +2852,17 @@ function phoneModel(serial) {
   const p = serial ? list.find((x) => x.serial === serial) : null;
   return p && p.model ? String(p.model).trim() : "";
 }
-// The owner's name for a phone, else the model it reported, else its id (pixel-<number>).
-const devBase = (serial) => labels[serial] || phoneModel(serial) || serial || "";
+// The owner's name for a phone, else the model it reported (now, or kept with the call
+// record: `recorded`), else its id (pixel-<number>).
+const devBase = (serial, recorded) => labels[serial] || phoneModel(serial) || String(recorded || "").trim() || keptModel(serial) || serial || "";
+// An older record without a model: the one a newer call on the same phone kept.
+function keptModel(serial) {
+  const c = serial && Array.isArray(calls) ? calls.find((x) => x.serial === serial && x.phone_model) : null;
+  return c ? String(c.phone_model).trim() : "";
+}
 // Shown name: two phones with the same name get the end of their id behind it.
-function devName(serial) {
-  const base = devBase(serial);
+function devName(serial, recorded) {
+  const base = devBase(serial, recorded);
   if (!serial || base === serial) return base;
   const others = new Set([...Object.keys(labels), ...((devices && devices.phones) || []).map((p) => p.serial)]);
   others.delete(serial);
@@ -2866,9 +2872,10 @@ function devName(serial) {
 function phoneSims(serial) {
   return (serial && devices && devices.sims && Array.isArray(devices.sims[serial])) ? devices.sims[serial] : [];
 }
-// Phone name + the SIM's own number (or country badge on dual-SIM when unset).
-function phoneLineLabel(serial, subId, country) {
-  const name = devName(serial);
+// Phone name + the SIM's own number (or country badge on dual-SIM when unset). `model`: the
+// phone's model kept with a call record, for a phone this computer no longer knows.
+function phoneLineLabel(serial, subId, country, model) {
+  const name = devName(serial, model);
   const sims = phoneSims(serial);
   let sim = null;
   if (subId != null) sim = sims.find((x) => x.sub_id === subId);
@@ -2934,7 +2941,7 @@ function renderLive() {
     const who = contactOf(c);
     const caller = who ? `${who.name}（${c.caller_id}）` : (c.caller_id || t("hidden_number"));
     const parts = [t(c.status === "ringing" ? "k_ringing" : "live_active"), caller];
-    const line = phoneLineLabel(c.serial, c.sim_sub_id, c.sim_country);
+    const line = phoneLineLabel(c.serial, c.sim_sub_id, c.sim_country, c.phone_model);
     if (line) parts.push(t("live_to", { line }));
     $("liveText").textContent = parts.join(" · ");
   }
@@ -3201,7 +3208,7 @@ function callRow(c) {
       h("div", { class: "sub" },
         who ? h("span", { class: "mono", text: c.caller_id }) : null,
         h("span", { class: "tag " + k.tag, text: t(k.label) }),
-        phoneLineLabel(c.serial, c.sim_sub_id, c.sim_country) ? h("span", { text: phoneLineLabel(c.serial, c.sim_sub_id, c.sim_country) }) : null),
+        phoneLineLabel(c.serial, c.sim_sub_id, c.sim_country, c.phone_model) ? h("span", { text: phoneLineLabel(c.serial, c.sim_sub_id, c.sim_country, c.phone_model) }) : null),
       gist ? h("div", { class: "gist", text: gist }) : null),
     h("span", { class: "when" },
       h("span", { text: fmtWhen(c.started_at) }),
@@ -3607,7 +3614,7 @@ function renderDetail() {
   meta.append(h("span", { text: fmtFull(c.started_at) }));
   if (!isLive(c) && c.duration_ms) meta.append(h("span", {}, "· ", fmtDur(c.duration_ms)));
   else if (liveDurEl(c)) meta.append(h("span", {}, "· ", liveDurEl(c)));
-  const detailLine = phoneLineLabel(c.serial, c.sim_sub_id, c.sim_country);
+  const detailLine = phoneLineLabel(c.serial, c.sim_sub_id, c.sim_country, c.phone_model);
   if (detailLine) meta.append(h("span", {}, "· ", detailLine));
 
   // Summary
@@ -3718,7 +3725,7 @@ function renderDetail() {
   $("btnDeleteCall").hidden = isLive(c);
   const kv = clear($("dKv"));
   const row = (label, value, mono) => { kv.append(h("dt", { text: label }), h("dd", { class: mono ? "mono" : "", text: value })); };
-  row(t("d_phone"), devName(c.serial));
+  row(t("d_phone"), devName(c.serial, c.phone_model));
   row(t("d_started"), fmtFull(c.started_at, true));
   row(t("d_ended_at"), c.ended_at ? fmtFull(c.ended_at, true) : t(k.label));
   row(t("d_id"), c.id, true);

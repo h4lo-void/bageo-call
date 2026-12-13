@@ -98,6 +98,11 @@ pub struct CallRecord {
     /// That SIM's Android subscription id, when the phone app said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sim_sub_id: Option<i64>,
+    /// The model of the phone that took the call, as the phone reported it in its
+    /// hello (`Pixel 7a`). None: not reported, or a record from before it was kept
+    /// (the console then names the phone from its list of phones, else by `serial`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_model: Option<String>,
     /// How the call was judged as sales / scam, when it was (kind of call,
     /// confidence, let go again) — whether or not the AI kept them talking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -354,6 +359,8 @@ pub struct ActiveCall {
     /// The SIM the call came in on: country and Android subscription id.
     sim_country: Option<String>,
     sim_sub_id: Option<i64>,
+    /// The phone's model, from its hello ([`crate::notify::device_model`]) when the call started.
+    phone_model: Option<String>,
     /// How the call was judged as sales / scam (set while it goes on).
     scam: Option<ScamJudgement>,
     /// Who ended it and why ([`crate::ended_by`]), set as it ends.
@@ -2559,6 +2566,9 @@ impl CallStore {
                 events,
             );
             call.set_sim(rec.sim_country.clone(), rec.sim_sub_id);
+            if rec.phone_model.is_some() {
+                call.phone_model = rec.phone_model.clone();
+            }
             call.scam = rec.scam.clone();
             // In progress again (the call list and /live show it so).
             rec.status = "active".to_string();
@@ -2653,6 +2663,7 @@ impl CallStore {
             appointments: None,
             sim_country: None,
             sim_sub_id: None,
+            phone_model: crate::notify::device_model(&crate::canonical_device_serial(serial)).or_else(|| crate::notify::device_model(serial)),
             scam: None,
             ended_by: None,
             snap: crate::call_snap::for_this_call(),
@@ -2736,6 +2747,9 @@ impl CallStore {
                 if final_record.ended_by.is_none() {
                     final_record.ended_by = slot.ended_by.take();
                     final_record.ended_why = slot.ended_why.take();
+                }
+                if final_record.phone_model.is_none() {
+                    final_record.phone_model = slot.phone_model.take();
                 }
                 *slot = final_record.clone();
             } else {
@@ -3265,6 +3279,7 @@ impl ActiveCall {
             appointment: self.appointments.as_ref().and_then(|b| b.outcome()),
             sim_country: self.sim_country.clone(),
             sim_sub_id: self.sim_sub_id,
+            phone_model: self.phone_model.clone(),
             scam: self.scam.clone(),
             scam_feedback: None,
             ended_by: self.ended_by.map(|(by, _)| by.to_string()),
@@ -3665,6 +3680,7 @@ mod tests {
             appointments: None,
             sim_country: None,
             sim_sub_id: None,
+            phone_model: None,
             scam: None,
             ended_by: None,
             snap: crate::call_snap::for_this_call(),
@@ -4483,6 +4499,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_call_record_keeps_the_model_the_phone_reported() {
+        let dir = std::env::temp_dir().join(format!("bageo-calls-model-{}", Uuid::new_v4()));
+        let serial = format!("pixel-model-{}", &Uuid::new_v4().simple().to_string()[..8]);
+        crate::notify::remember_device(&serial, " Pixel 7a ");
+        let store = CallStore::new(dir.clone(), true, false);
+        let call = store.start(&serial, "0912345678", 16000, "active").await.unwrap();
+        let id = call.id.clone();
+        assert_eq!(store.live_calls().await.iter().find(|c| c.id == id).and_then(|c| c.phone_model.clone()).as_deref(), Some("Pixel 7a"));
+        let rec = store.finalize(call, "ended").await;
+        assert_eq!(rec.phone_model.as_deref(), Some("Pixel 7a"));
+        // Kept on disk, so a later start (the phone not seen since) still names it.
+        crate::notify::forget_device(&serial);
+        let again = CallStore::new(dir.clone(), true, false);
+        assert_eq!(again.get(&id).await.unwrap().phone_model.as_deref(), Some("Pixel 7a"));
+        // A phone that never said its model: no key at all, as records were before.
+        let unknown = store.start("pixel-model-none", "0922222222", 16000, "active").await.unwrap();
+        let rec = store.finalize(unknown, "ended").await;
+        assert!(serde_json::to_value(&rec).unwrap().get("phone_model").is_none());
+        // An old record without the key still reads.
+        let old: CallRecord = serde_json::from_value(serde_json::json!({
+            "id": "old", "started_at": "2026-01-01T00:00:00Z", "ended_at": null, "serial": "pixel-10341", "caller_id": "",
+            "duration_ms": 0, "status": "ended", "audio_path": null, "tts_audio_path": null, "uplink_bytes": 0, "tts_bytes": 0,
+            "sample_rate": 16000, "events": []
+        }))
+        .unwrap();
+        assert_eq!(old.phone_model, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn a_declined_call_picked_up_after_all_keeps_one_record() {
         let dir = std::env::temp_dir().join(format!("bageo-calls-resume-{}", Uuid::new_v4()));
         let store = CallStore::new(dir.clone(), true, false);
@@ -4540,6 +4586,7 @@ mod tests {
             appointment: None,
             sim_country: None,
             sim_sub_id: None,
+            phone_model: None,
             scam: None,
             scam_feedback: None,
             ended_by: None,

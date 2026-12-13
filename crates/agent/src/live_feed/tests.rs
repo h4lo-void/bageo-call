@@ -670,6 +670,7 @@ fn the_last_call_with_the_number_is_shown_short() {
         appointment: None,
         sim_country: Some("tw".into()),
         sim_sub_id: None,
+        phone_model: None,
         scam: None,
         scam_feedback: None,
         ended_by: None,
