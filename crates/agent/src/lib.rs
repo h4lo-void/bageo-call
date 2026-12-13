@@ -115,6 +115,7 @@ mod trtc_bridge;
 mod urgent_call;
 mod urgency;
 mod update_pack;
+mod update_program;
 mod update_trust;
 mod updates;
 mod uplink_health;
@@ -1414,6 +1415,11 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
     // what an unfinished download or removal left goes.
     voice_preview::remove_downloaded_packs(&packs_store::data_dir().join("voices"), &config::assets_dir().join("voices"));
     extras::clear_unfinished(&extras::extras_root());
+    // A program update: what an unfinished download or setup left goes, and
+    // its note once this Bageo is the version it was for.
+    if let Some(app_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf)) {
+        update_program::clear_at_start(std::path::Path::new(&settings.calls_data_dir), &app_dir);
+    }
     // Calls the owner has the AI make (errands), and the SIMs each phone has
     // reported (an errand dials from a SIM of the number's country).
     let phone_sims = errands::SimBook::open(PathBuf::from(&settings.calls_data_dir).join("phone_sims.json"));

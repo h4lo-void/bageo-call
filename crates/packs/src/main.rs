@@ -30,6 +30,10 @@
 //!             (signing key in BAGEO_PACKS_SIGNING_KEY; writes the .sig and the stamped .sig2 next to it)
 //! packs sign-keys <bageo-keys.json> --key-file <backup key file> [--out <bageo-keys.json>.sig]
 //!             (adds this backup key's signature to the key list's .sig; run once with each of the two keys)
+//! packs sign-file <file> --version <x.y.z> --key-env <variable> [--valid-days <days>] [--out <file>.sig2]
+//!             (a file of Bageo's own release, e.g. SHA256SUMS.txt: its stamped .sig2, signed with the
+//!             program key in the environment variable named; release number from --version; valid
+//!             366 days unless told otherwise)
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -68,7 +72,9 @@ const USAGE: &str = "usage:
   packs sign-index <index file> --seq <YYYYMMDDNN> [--valid-days <days>] [--prev-seq <previous release>] [--out <index file>.sig]
       (signing key in BAGEO_PACKS_SIGNING_KEY; writes the .sig and the stamped .sig2 next to it)
   packs sign-keys <bageo-keys.json> --key-file <backup key file> [--out <bageo-keys.json>.sig]
-      (adds this backup key's signature; run once with each of the two keys)";
+      (adds this backup key's signature; run once with each of the two keys)
+  packs sign-file <file> --version <x.y.z> --key-env <variable> [--valid-days <days>] [--out <file>.sig2]
+      (Bageo's own release file, e.g. SHA256SUMS.txt; the program key in the variable named)";
 
 /// Plain `x.y.z` from `CARGO_PKG_VERSION` (stripping `-beta`, `-rc.1`, `+build`).
 fn default_min_bageo() -> String {
@@ -108,6 +114,7 @@ fn main() -> ExitCode {
         Some("new-signing-key") => cmd_new_signing_key(&args[1..]),
         Some("sign-index") => cmd_sign_index(&args[1..]),
         Some("sign-keys") => cmd_sign_keys(&args[1..]),
+        Some("sign-file") => cmd_sign_file(&args[1..]),
         _ => usage(),
     }
 }
@@ -1127,4 +1134,124 @@ fn cmd_sign_keys(args: &[String]) -> ExitCode {
         println!("trusted: {}", signing::to_hex(k));
     }
     ExitCode::SUCCESS
+}
+
+/// An environment variable's name as `--key-env` takes it.
+fn env_name_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && !s.starts_with(|c: char| c.is_ascii_digit()) && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// sign-file: the stamped .sig2 of one file of Bageo's own release (its
+/// SHA256SUMS.txt): release number from --version (x.y.z), signed now, valid
+/// for --valid-days (366 unless told otherwise). Made with the program key in
+/// the environment variable --key-env names, never the data's key, and never
+/// printed. What is written is checked the way Bageo checks it.
+fn cmd_sign_file(args: &[String]) -> ExitCode {
+    let Some(a) = parse_args(args, &["--out", "--version", "--key-env", "--valid-days"], &[]) else { return usage() };
+    let ([file], Some(version), Some(key_env)) = (a.pos.as_slice(), a.opts.get("--version"), a.opts.get("--key-env")) else { return usage() };
+    let out = a.opts.get("--out").cloned().unwrap_or_else(|| format!("{file}{}", signing::SIG2_SUFFIX));
+    let Some(name) = Path::new(file).file_name().and_then(|n| n.to_str()) else { return usage() };
+    if !env_name_ok(key_env) {
+        return fail(format!("--key-env {key_env} is not a variable name (A-Z, 0-9, _); nothing signed"));
+    }
+    if key_env == SIGNING_KEY_ENV {
+        return fail(format!("{SIGNING_KEY_ENV} holds the data's key; Bageo's own files take the program key; nothing signed"));
+    }
+    let days = match a.opts.get("--valid-days").map(|d| d.parse::<u32>().ok().filter(|d| (1..=signing::MAX_VALID_DAYS).contains(d))) {
+        None => signing::MAX_VALID_DAYS,
+        Some(Some(d)) => d,
+        Some(None) => return fail(format!("--valid-days is 1 to {}; nothing signed", signing::MAX_VALID_DAYS)),
+    };
+    let now = bageo_packs::util::now_secs();
+    let stamp = match signing::program_stamp(version, now, days) {
+        Ok(s) => s,
+        Err(_) => return fail(format!("--version {version} is not x.y.z (each 0 to 999), or this computer's clock cannot be used; nothing signed")),
+    };
+    let seed = match env::var(key_env) {
+        Ok(v) if !v.trim().is_empty() => match signing::parse_seed(&v) {
+            Some(s) => s,
+            None => return fail(format!("{key_env} is not a signing key (64 hex characters); nothing signed")),
+        },
+        _ => return fail(format!("{key_env} is not set; nothing signed")),
+    };
+    let body = match fs::read(file) {
+        Ok(b) => b,
+        Err(e) => return fail(format!("cannot read {file}: {e}")),
+    };
+    let (sig2, public) = match (signing::sign_program_file(&seed, name, &body, &stamp), signing::public_key_of(&seed)) {
+        (Ok(s), Ok(p)) => (s, p),
+        (Err(e), _) | (_, Err(e)) => return fail(format!("cannot sign {name}: {e}")),
+    };
+    let checked = signing::verify_program_file(name, &body, sig2.as_bytes(), &[public]).and_then(|s| signing::check_program_stamp(&s, now, s.seq));
+    if let Err(e) = checked {
+        return fail(format!("cannot sign {name}: {e}"));
+    }
+    if let Err(e) = fs::write(&out, sig2.as_bytes()) {
+        let _ = fs::remove_file(&out);
+        return fail(format!("cannot write {out}: {e}"));
+    }
+    println!(
+        "signed {name} into {out} (Bageo {version}, release number {}, valid for {days} days, public key {})",
+        stamp.seq,
+        signing::to_hex(&public)
+    );
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Dir(std::path::PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// sign-file signs with the key in the variable named, only a program
+    /// stamp, and nothing at all without a usable key, version or variable.
+    #[test]
+    fn sign_file_signs_bageo_files_with_the_program_key() {
+        let d = Dir(std::env::temp_dir().join(format!("bageo-sign-file-{}", std::process::id())));
+        fs::create_dir_all(&d.0).unwrap();
+        let sums = d.0.join("SHA256SUMS.txt");
+        let body = b"0123  bageo-call-2.7.0-windows-x64-setup.exe\n";
+        fs::write(&sums, body).unwrap();
+        let file = sums.to_string_lossy().into_owned();
+        let sig = d.0.join("SHA256SUMS.txt.sig2");
+        let var = format!("BAGEO_TEST_PROGRAM_KEY_{}", std::process::id());
+        let seed = signing::new_seed().unwrap();
+        let public = signing::public_key_of(&seed).unwrap();
+        // No key in the variable, a variable name that is not one, the data's
+        // variable, a version that is not x.y.z: nothing written.
+        for bad in [
+            args(&[&file, "--version", "2.7.0", "--key-env", &var]),
+            args(&[&file, "--version", "2.7.0", "--key-env", "lower"]),
+            args(&[&file, "--version", "2.7.0", "--key-env", SIGNING_KEY_ENV]),
+        ] {
+            assert_ne!(cmd_sign_file(&bad), ExitCode::SUCCESS, "{bad:?}");
+            assert!(!sig.exists(), "{bad:?}");
+        }
+        std::env::set_var(&var, format!("{}\n", signing::to_hex(&seed)));
+        for v in ["2.7", "2.7.0-beta", "v2.7.0", "02.7.0", "0.0.0", "1000.0.0"] {
+            assert_ne!(cmd_sign_file(&args(&[&file, "--version", v, "--key-env", &var])), ExitCode::SUCCESS, "{v}");
+            assert!(!sig.exists(), "{v}");
+        }
+        assert_eq!(cmd_sign_file(&args(&[&file, "--version", "2.7.0", "--key-env", &var])), ExitCode::SUCCESS);
+        std::env::remove_var(&var);
+        let written = fs::read(&sig).unwrap();
+        let stamp = signing::verify_program_file("SHA256SUMS.txt", body, &written, &[public]).unwrap();
+        assert_eq!(stamp.seq, 2_007_000);
+        assert_eq!(stamp.expires - stamp.issued, i64::from(signing::MAX_VALID_DAYS) * 86_400);
+        assert_eq!(signing::check_program_stamp(&stamp, bageo_packs::util::now_secs(), 2_007_000), Ok(()));
+        // A program signature is not an index signature, under any name.
+        assert!(signing::verify_index_v2("SHA256SUMS.txt", body, &written, &[public]).is_err());
+        assert_eq!(signing::verify_program_file("SHA256SUMS2.txt", body, &written, &[public]), Err(signing::SigError::Mismatch));
+    }
 }
