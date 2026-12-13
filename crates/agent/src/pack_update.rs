@@ -181,7 +181,7 @@ const fn backup_keys_apart() -> bool {
 /// two, never one of the data's or the backup keys. Empty (none made yet):
 /// Bageo never updates itself, it only links to the release
 /// ([crate::update_program]). A key list's revocations hold for them too.
-pub(crate) const PROGRAM_KEYS: &[PublicKey] = &[];
+pub(crate) const PROGRAM_KEYS: &[PublicKey] = &[signing::public_key("62ccb4b50dac32b81965d4cbd93b967d0054a04a7106151d6f8187a33ac5881d")];
 const _: () = assert!(PROGRAM_KEYS.len() <= 2, "at most two program keys");
 const _: () = assert!(program_keys_apart(), "a program key must not be a data, backup or revoked key");
 
