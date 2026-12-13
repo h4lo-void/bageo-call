@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Hringjandi</string>
+    <string name="ov_who_ai">Gervigreind</string>
+    <string name="ov_who_owner_note">Þú sagðir gervigreindinni</string>
+    <string name="ov_who_carrier">Skilaboð frá símafyrirtæki</string>
+    <string name="ov_btn_hangup">Leggja á</string>
+    <string name="ov_btn_take_over">Ég tek það</string>
+    <string name="ov_btn_collapse">Draga saman</string>
+    <string name="ov_btn_send">Senda</string>
+    <string name="ov_btn_close">Loka</string>
+    <string name="ov_note_hint">Segðu gervigreindinni hvað er í gangi, t.d. ég er heima í dag</string>
+    <string name="ov_translate">Þýða</string>
+    <string name="ov_ai_speaking">Gervigreind talar</string>
+    <string name="ov_ai_listening">Gervigreind hlustar</string>
+    <string name="ov_ring_unknown">Óþekkt númer</string>
+    <string name="ov_note_waiting">Bíður</string>
+    <string name="ov_note_sent">Komið áleiðis</string>
+    <string name="ov_note_failed">Ekki sent. Reyndu aftur.</string>
+    <string name="ov_note_dropped">Ekki komið áleiðis</string>
+    <string name="ov_capsule_desc">Bageo-símtal. Ýttu til að opna, dragðu til að færa.</string>
+    <string name="ov_btn_tell_ai">Segja gervigreindinni</string>
+    <string name="ov_note_hint_reply">Hvað á gervigreindin að vita?</string>
+</resources>

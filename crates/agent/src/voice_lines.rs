@@ -121,11 +121,13 @@ mod tests {
     fn gemini_is_given_official_codes_only() {
         assert_eq!(for_region("tw").map(|r| r.gemini_lang.as_str()), Some("cmn"));
         assert_eq!(for_region("us").map(|r| r.gemini_lang.as_str()), Some("en-US"));
+        assert_eq!(for_region("pt").map(|r| r.gemini_lang.as_str()), Some("pt-PT"));
+        assert_eq!(for_region("br").map(|r| r.gemini_lang.as_str()), Some("pt-BR"));
         // What a query returned or the settings use is not on the list.
-        for bad in ["cmn-TW", "zh-TW", "zh-HK", "yue", "nan", "es-ES", "pt-PT", "en-GB", "cmn-CN"] {
+        for bad in ["cmn-TW", "zh-TW", "zh-HK", "yue", "nan", "es-ES", "en-GB", "cmn-CN"] {
             assert!(!bageo_packs::data::is_official_lang(bad), "{bad}");
         }
-        for good in ["cmn", "en-US", "es-US", "pt-BR", "ja-JP", "ko-KR", "de-DE", "fr-FR"] {
+        for good in ["cmn", "en-US", "es-US", "pt-BR", "pt-PT", "ja-JP", "ko-KR", "de-DE", "fr-FR"] {
             assert!(bageo_packs::data::is_official_lang(good), "{good}");
         }
     }
@@ -140,7 +142,7 @@ mod tests {
             assert!(id.len() <= 40 && id.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'), "{id}");
             assert!(ids.insert(id.clone()), "{id} is made twice");
         }
-        for id in ["es-mx", "es-es", "en-us", "en-gb-ie", "pt-br", "zh-cn-cn", "zh-tw-tw"] {
+        for id in ["es-mx", "es-es", "en-us", "en-gb-ie", "pt-br", "pt-pt", "zh-cn-cn", "zh-tw-tw"] {
             assert!(ids.contains(id), "{id}");
         }
         // Same language and Gemini code, different lines.

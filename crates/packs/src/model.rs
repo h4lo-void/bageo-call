@@ -179,6 +179,8 @@ pub struct RegionData {
     pub habits: Text,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stall_local: Option<Text>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrap_up: Vec<Text>,
     pub talk_style: TalkStyle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phrases: Option<PhraseSet>,

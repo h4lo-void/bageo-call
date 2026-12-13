@@ -147,12 +147,16 @@ fn official(code: &str) -> Option<&'static str> {
 
 /// The speech-to-text code for `lang` in `region`: the region's own code for
 /// its main language when that is `lang` and on Gemini Live's list (English in
-/// India en-IN, Spanish anywhere es-US), else the language's ([crate::locale::phrases]).
+/// India en-IN, European Portuguese in Portugal pt-PT, Spanish anywhere es-US),
+/// else the language's ([crate::locale::phrases]).
 /// Chinese keeps its own codes: they set the script the words come back in.
 pub fn stt_in(region: Option<Region>, lang: Lang) -> &'static str {
     let own = crate::locale::phrases(lang).stt;
     if lang.is_zh() {
         return own;
+    }
+    if lang == Lang::Pt && region.is_some_and(|r| r.code() == "pt") {
+        return "pt-PT";
     }
     let key = bageo_packs::check::lang_key;
     region
@@ -499,6 +503,18 @@ pub fn stall_block(region: Region, lang: Lang) -> String {
     format!("{fraud}{}", stall_line(region, lang))
 }
 
+/// The region's own reasons for wrapping up a long stalling call, in the
+/// instruction language of `lang`'s prompts.
+pub fn wrap_up_reasons(region: Region, lang: Lang) -> Vec<String> {
+    region.with(Vec::new(), |d| {
+        d.wrap_up
+            .iter()
+            .map(|t| pick(t, lang).trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    })
+}
+
 /// The speech-to-text code a country's region names (ISO 3166 alpha-2, any
 /// case); None where the region gives none or the pack does not list the country.
 pub fn stt_of_country(iso: &str) -> Option<&'static str> {
@@ -622,6 +638,13 @@ mod tests {
         assert_eq!(resolve_with(None, None, Lang::ZhTw), Some(r("tw")));
         assert_eq!(resolve_with(None, None, Lang::Es), Some(r("mx")));
         assert_eq!(resolve_with(None, None, Lang::Pt), Some(r("br")));
+        assert_eq!(stt_in(Some(r("pt")), Lang::Pt), "pt-PT");
+        assert_eq!(stt_in(Some(r("br")), Lang::Pt), "pt-BR");
+        assert_eq!(stt_in(Some(r("ao-mz-gw-cv-st")), Lang::Pt), "pt-BR");
+        assert_eq!(stt_in(Some(r("tl")), Lang::Pt), "pt-BR");
+        assert_eq!(stt_in(None, Lang::Pt), "pt-BR");
+        assert!(is_home(r("br"), Lang::Pt));
+        assert!(!is_home(r("pt"), Lang::Pt));
         // A country the pack does not list: its default region; not a country: none.
         assert_eq!(resolve_with(Some("aq"), None, Lang::ZhTw), Some(r("default")));
         assert_eq!(resolve_with(Some("zz"), None, Lang::ZhTw), None);
@@ -958,5 +981,26 @@ mod tests {
             }
         }
         assert!(checked > 1000, "{checked}");
+    }
+
+    #[test]
+    fn wrap_up_reasons_pick_and_convert_language() {
+        // Regions in the built-in pack without wrap_up return an empty list.
+        assert!(wrap_up_reasons(r("tw"), Lang::ZhTw).is_empty());
+
+        let items = vec![
+            bageo_packs::Text { en: "someone is at the door".into(), zh: "有人按門鈴".into() },
+            bageo_packs::Text { en: "pot on the stove".into(), zh: "爐子上還在煮東西".into() },
+            bageo_packs::Text { en: "delivery arrived".into(), zh: "快遞送到樓下".into() },
+        ];
+        let mut snap = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+        snap.regions = crate::packs_store::table_with_region_wrap_up("tw", items);
+        crate::call_snap::sync_scope(std::sync::Arc::new(snap), || {
+            let tw = r("tw");
+            assert_eq!(wrap_up_reasons(tw, Lang::ZhTw), ["有人按門鈴", "爐子上還在煮東西", "快遞送到樓下"]);
+            assert_eq!(wrap_up_reasons(tw, Lang::ZhCn), ["有人按门铃", "炉子上还在煮东西", "快递送到楼下"]);
+            assert_eq!(wrap_up_reasons(tw, Lang::En), ["someone is at the door", "pot on the stove", "delivery arrived"]);
+            assert_eq!(wrap_up_reasons(tw, Lang::Ja), ["someone is at the door", "pot on the stove", "delivery arrived"]);
+        });
     }
 }

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">زنګ وهونکی</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">تاسو AI ته وویل</string>
+    <string name="ov_who_carrier">د شبکې پیغام</string>
+    <string name="ov_btn_hangup">بند کړئ</string>
+    <string name="ov_btn_take_over">زه یې اخلم</string>
+    <string name="ov_btn_collapse">راټولول</string>
+    <string name="ov_btn_send">لېږل</string>
+    <string name="ov_btn_close">تړل</string>
+    <string name="ov_note_hint">AI ته ووایاست څه پیښ دي، لکه نن زه په کور کې یم</string>
+    <string name="ov_translate">ژباړل</string>
+    <string name="ov_ai_speaking">AI خبرې کوي</string>
+    <string name="ov_ai_listening">AI اوري</string>
+    <string name="ov_ring_unknown">نامعلومه شمېره</string>
+    <string name="ov_note_waiting">انتظار</string>
+    <string name="ov_note_sent">ورسول شو</string>
+    <string name="ov_note_failed">نه دی لېږل شوی. بیا هڅه وکړئ.</string>
+    <string name="ov_note_dropped">نه دی رسول شوی</string>
+    <string name="ov_capsule_desc">د Bageo زنګ. د خلاصولو لپاره ټچ کړئ، د حرکت لپاره وکاږئ.</string>
+    <string name="ov_btn_tell_ai">AI ته ووایاست</string>
+    <string name="ov_note_hint_reply">AI باید څه پوه شي؟</string>
+</resources>

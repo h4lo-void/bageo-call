@@ -703,6 +703,13 @@
         // Non-setting target country adds its BCP-47 hint for the callee side.
         let in_cfg = Outbound::Errand.other_side_stt_for(None, None, Some("hi-IN"), &me);
         assert_eq!(in_cfg["languageCodes"], json!(["zh-TW", "hi-IN"]));
+        // Portugal errand uses pt-PT; Brazil errand keeps pt-BR.
+        let pt_owner = Active { owner: "Alex".into(), lang: Lang::Pt, notify_lang: Lang::Pt, home_country: Some("pt".into()), ..Default::default() };
+        let pt_cfg = Outbound::Errand.other_side_stt_in(None, None, None, crate::country_profile::Region::of_code("pt"), &pt_owner);
+        assert_eq!(pt_cfg["languageCodes"], json!(["pt-PT"]));
+        let br_owner = Active { owner: "Alex".into(), lang: Lang::Pt, notify_lang: Lang::Pt, home_country: Some("br".into()), ..Default::default() };
+        let br_cfg = Outbound::Errand.other_side_stt_in(None, None, None, crate::country_profile::Region::of_code("br"), &br_owner);
+        assert_eq!(br_cfg["languageCodes"], json!(["pt-BR"]));
     }
 
     #[test]
@@ -3124,7 +3131,7 @@
         let bodies = |lang: Lang| -> Vec<String> {
             vec![
                 persona_wrap_up_in(lang),
-                persona_stall_wrap_up_in(lang),
+                persona_stall_wrap_up_in(lang, None),
                 persona_stall_keep_in(true, lang),
                 persona_stall_keep_in(false, lang),
                 persona_resume_in(lang),
@@ -4974,6 +4981,12 @@
         assert_eq!(stt_ai_config(Some(Lang::En), None)["languageCodes"], json!(["en-US", "zh-TW"]));
         assert_eq!(stt_ai_config(Some(Lang::Ja), None)["languageCodes"], json!(["ja-JP", "zh-TW"]));
         assert_eq!(stt_ai_config(Some(Lang::ZhTw), None)["languageCodes"], json!(["zh-TW"]));
+        assert_eq!(stt_ai_config_in(crate::country_profile::Region::of_code("pt"), Some(Lang::Pt), None)["languageCodes"], json!(["pt-PT", "zh-TW"]));
+        assert_eq!(stt_ai_config_in(crate::country_profile::Region::of_code("br"), Some(Lang::Pt), None)["languageCodes"], json!(["pt-BR", "zh-TW"]));
+        let pt_plan = call_lang_plan("+351210000099", Some("pt"), Lang::Pt, "351", &Default::default());
+        assert_eq!(pt_plan.caller_stt.as_deref(), Some(["pt-PT", "en-US"].as_slice()));
+        let br_plan = call_lang_plan("+5511912345678", Some("br"), Lang::Pt, "55", &Default::default());
+        assert_eq!(br_plan.caller_stt.as_deref(), Some(["pt-BR", "en-US"].as_slice()));
         let codes: &[&'static str] = &["en-US", "zh-TW"];
         let hinted = stt_caller_config(Some(codes));
         assert_eq!(hinted["languageCodes"], json!(["en-US", "zh-TW"]));
@@ -6640,4 +6653,151 @@
                 }
             }
         }
+    }
+
+    fn wrap_up_text(payload: &str) -> String {
+        let v: Value = serde_json::from_str(payload).unwrap();
+        v.pointer("/clientContent/turns/0/parts/0/text")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn seeded_rng(mut seed: u64) -> impl FnMut(usize) -> usize {
+        move |len| {
+            // Deterministic xorshift64* for reproducible test picks.
+            seed ^= seed >> 12;
+            seed ^= seed << 25;
+            seed ^= seed >> 27;
+            let r = seed.wrapping_mul(0x2545_F491_4F6C_DD1D);
+            (r as usize) % len
+        }
+    }
+
+    #[test]
+    fn stall_wrap_up_prefers_region_and_falls_back_below_three() {
+        use crate::locale::Lang;
+
+        let local_items = vec![
+            bageo_packs::Text { en: "local courier downstairs".into(), zh: "在地外送員到了樓下".into() },
+            bageo_packs::Text { en: "local water truck outside".into(), zh: "在地水車剛好來按喇叭".into() },
+            bageo_packs::Text { en: "local neighbour knocking".into(), zh: "在地鄰居來敲門".into() },
+        ];
+        let short_items = vec![
+            bageo_packs::Text { en: "only one local excuse".into(), zh: "只有一條的地區理由".into() },
+            bageo_packs::Text { en: "only two local excuses".into(), zh: "只有兩條的地區理由".into() },
+        ];
+
+        // 0 items in built-in region -> falls back to generic list.
+        let tw = crate::country_profile::Region::of_code("tw");
+        let mut recent = RecentWrapUpReasons::default();
+        let mut rng = seeded_rng(0x9E37_79B9_7F4A_7C15);
+        let generic_msg = wrap_up_text(&persona_stall_wrap_up_with(Lang::ZhTw, tw, &mut recent, &mut rng));
+        assert!(!generic_msg.contains("{reason}") && !generic_msg.contains('{') && !generic_msg.contains('}'));
+        assert!(crate::prompts::pack(Lang::ZhTw).stall_wrap_up_reasons.iter().any(|r| generic_msg.contains(r)), "{generic_msg}");
+
+        // < 3 items (2 items) -> falls back to generic list.
+        let mut snap_short = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+        snap_short.regions = crate::packs_store::table_with_region_wrap_up("tw", short_items);
+        crate::call_snap::sync_scope(Arc::new(snap_short), || {
+            let tw = crate::country_profile::Region::of_code("tw");
+            let mut recent = RecentWrapUpReasons::default();
+            for i in 0..4u64 {
+                let msg = wrap_up_text(&persona_stall_wrap_up_with(Lang::ZhTw, tw, &mut recent, seeded_rng(100 + i)));
+                assert!(!msg.contains("只有一條") && !msg.contains("只有兩條"), "{msg}");
+                assert!(crate::prompts::pack(Lang::ZhTw).stall_wrap_up_reasons.iter().any(|r| msg.contains(r)), "{msg}");
+            }
+        });
+
+        // >= 3 items -> uses regional list preferentially.
+        let mut snap_local = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+        snap_local.regions = crate::packs_store::table_with_region_wrap_up("tw", local_items);
+        crate::call_snap::sync_scope(Arc::new(snap_local), || {
+            let tw = crate::country_profile::Region::of_code("tw");
+            let mut recent = RecentWrapUpReasons::default();
+            let mut rng = seeded_rng(0x1234_5678_9ABC_DEF1);
+            let msg = wrap_up_text(&persona_stall_wrap_up_with(Lang::ZhTw, tw, &mut recent, &mut rng));
+            assert!(
+                ["在地外送員到了樓下", "在地水車剛好來按喇叭", "在地鄰居來敲門"].iter().any(|r| msg.contains(r)),
+                "expected local reason, got: {msg}"
+            );
+            assert!(!msg.contains("{reason}") && !msg.contains('{') && !msg.contains('}'), "{msg}");
+        });
+    }
+
+    #[test]
+    fn stall_wrap_up_avoids_last_three_across_four_picks() {
+        use crate::locale::Lang;
+        use std::collections::HashSet;
+
+        // Generic list (14 items): 4 consecutive picks are all unique, and over 8 picks no item repeats within last 3.
+        let generic = &crate::prompts::pack(Lang::En).stall_wrap_up_reasons;
+        assert!(generic.len() >= 12);
+        let mut recent = RecentWrapUpReasons::default();
+        let mut rng = seeded_rng(0xCAFE_BABE_1234_5678);
+        let mut history: Vec<String> = Vec::new();
+        for step in 0..8 {
+            let picked = recent.pick(generic, &mut rng);
+            let prev3_start = history.len().saturating_sub(3);
+            assert!(
+                !history[prev3_start..].contains(&picked),
+                "step {step} repeated one of last 3: {picked:?} in {:?}",
+                &history[prev3_start..]
+            );
+            history.push(picked);
+        }
+        assert_eq!(history[..3].iter().collect::<HashSet<_>>().len(), 3);
+        assert_eq!(history[..4].iter().collect::<HashSet<_>>().len(), 4);
+
+        // 3-item regional list: consecutive 4 picks have the first 3 distinct, and 4th never repeats immediately previous.
+        let three = vec![
+            "reason alpha".to_string(),
+            "reason beta".to_string(),
+            "reason gamma".to_string(),
+        ];
+        let mut recent = RecentWrapUpReasons::default();
+        let mut rng = seeded_rng(0xDEAD_BEEF_0000_0001);
+        let picks: Vec<String> = (0..4).map(|_| recent.pick(&three, &mut rng)).collect();
+        assert_eq!(picks[..3].iter().collect::<HashSet<_>>().len(), 3, "{picks:?}");
+        assert_ne!(picks[3], picks[2], "{picks:?}");
+        assert_ne!(picks[3], picks[1], "{picks:?}");
+    }
+
+    #[test]
+    fn stall_wrap_up_fills_reason_and_converts_zh_cn() {
+        use crate::locale::Lang;
+
+        let items = vec![
+            bageo_packs::Text { en: "doorbell is ringing".into(), zh: "門鈴響了有人來".into() },
+            bageo_packs::Text { en: "pot is boiling over".into(), zh: "爐子上的湯快滾出來了".into() },
+            bageo_packs::Text { en: "phone battery low".into(), zh: "手機電量快耗盡了".into() },
+        ];
+        let mut snap = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+        snap.regions = crate::packs_store::table_with_region_wrap_up("tw", items);
+        crate::call_snap::sync_scope(Arc::new(snap), || {
+            let tw = crate::country_profile::Region::of_code("tw");
+            for (lang, expected_reasons, expected_bye) in [
+                (Lang::ZhTw, vec!["門鈴響了有人來", "爐子上的湯快滾出來了", "手機電量快耗盡了"], "掰掰"),
+                (Lang::ZhCn, vec!["门铃响了有人来", "炉子上的汤快滚出来了", "手机电量快耗尽了"], "拜拜"),
+                (Lang::En, vec!["doorbell is ringing", "pot is boiling over", "phone battery low"], "Bye"),
+                (Lang::Ja, vec!["doorbell is ringing", "pot is boiling over", "phone battery low"], "失礼します"),
+            ] {
+                let mut recent = RecentWrapUpReasons::default();
+                let mut rng = seeded_rng(42);
+                let msg = wrap_up_text(&persona_stall_wrap_up_with(lang, tw, &mut recent, &mut rng));
+                assert!(!msg.contains("{reason}") && !msg.contains('{') && !msg.contains('}'), "{lang:?}: {msg}");
+                assert!(expected_reasons.iter().any(|r| msg.contains(r)), "{lang:?}: {msg}");
+                assert!(msg.contains(expected_bye), "{lang:?}: {msg}");
+            }
+        });
+
+        // Generic zh-CN list is also converted to Simplified Chinese.
+        let cn_reasons = &crate::prompts::pack(Lang::ZhCn).stall_wrap_up_reasons;
+        assert!(cn_reasons.iter().any(|r| r.contains("门铃")), "{cn_reasons:?}");
+        assert!(cn_reasons.iter().any(|r| r.contains("没电")), "{cn_reasons:?}");
+        let mut recent = RecentWrapUpReasons::default();
+        let cn_msg = wrap_up_text(&persona_stall_wrap_up_with(Lang::ZhCn, None, &mut recent, |_| 0));
+        assert!(cn_reasons.iter().any(|r| cn_msg.contains(r)), "{cn_msg}");
+        assert!(cn_msg.contains("拜拜") && cn_msg.contains("改天再打"), "{cn_msg}");
     }

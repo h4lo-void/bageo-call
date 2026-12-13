@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo ಸಿಸ್ಟಂ ಮಾಡ್ಯೂಲ್ ಚಾಲನೆಯಲ್ಲಿಲ್ಲ. ಫೋನ್ ಮರುಪ್ರಾರಂಭಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.</string>
+    <string name="sa_mode_err_in_call">ನೀವು ಕರೆಯಲ್ಲಿದ್ದೀರಿ. ಕರೆ ಕಡಿತಗೊಳಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.</string>
+    <string name="sa_mode_err_busy">ಇನ್ನೂ ಬದಲಾಯಿಸಲಾಗುತ್ತಿದೆ. ಸ್ವಲ್ಪ ಕಾಯಿರಿ.</string>
+    <string name="sa_mode_err_save">ಬದಲಾವಣೆಯನ್ನು ಉಳಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.</string>
+    <string name="sa_mode_err_dialer">Bageo ಅನ್ನು ಡೀಫಾಲ್ಟ್ ಫೋನ್ ಆ್ಯಪ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.</string>
+    <string name="sa_mode_err_screening">Bageo ಅನ್ನು ಕರೆ ಸ್ಕ್ರೀನಿಂಗ್ ಆ್ಯಪ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.</string>
+    <string name="sa_mode_err_dnd">ಅಡಚಣೆ ಮಾಡಬೇಡಿ ಬದಲಾಯಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">ಸೆಟ್ಟಿಂಗ್‌ಗಳು → ಮೋಡ್‌ಗಳಲ್ಲಿ “%1$s” ಆಫ್ ಮಾಡಿ, ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.</string>
+    <string name="sa_mode_err_volume">ರಿಂಗ್ ವಾಲ್ಯೂಮ್ ಇನ್ನೂ ಕಡಿಮೆ ಇದೆ. ವಾಲ್ಯೂಮ್ ಬಟನ್‌ಗಳಿಂದ ಹೆಚ್ಚಿಸಿ.</string>
+    <string name="sa_mode_err_other">ಬದಲಾಯಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.</string>
+</resources>

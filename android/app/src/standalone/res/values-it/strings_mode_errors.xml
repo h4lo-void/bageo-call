@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Il modulo di sistema di Bageo non è in esecuzione. Riavvia il telefono e riprova.</string>
+    <string name="sa_mode_err_in_call">Sei in chiamata. Termina la chiamata e riprova.</string>
+    <string name="sa_mode_err_busy">Cambio ancora in corso. Attendi un momento.</string>
+    <string name="sa_mode_err_save">Impossibile salvare la modifica. Riprova.</string>
+    <string name="sa_mode_err_dialer">Impossibile impostare Bageo come app telefono predefinita. Riprova.</string>
+    <string name="sa_mode_err_screening">Impossibile impostare Bageo come app di filtro chiamate. Riprova.</string>
+    <string name="sa_mode_err_dnd">Impossibile modificare Non disturbare. Riprova.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Disattiva «%1$s» in Impostazioni → Modalità, poi riprova.</string>
+    <string name="sa_mode_err_volume">Il volume della suoneria è ancora basso. Alzalo con i tasti del volume.</string>
+    <string name="sa_mode_err_other">Impossibile cambiare. Riprova.</string>
+</resources>

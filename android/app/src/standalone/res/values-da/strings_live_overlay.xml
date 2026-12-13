@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Opkalder</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">Du sagde til AI</string>
+    <string name="ov_who_carrier">Besked fra udbyder</string>
+    <string name="ov_btn_hangup">Læg på</string>
+    <string name="ov_btn_take_over">Jeg tager den</string>
+    <string name="ov_btn_collapse">Skjul</string>
+    <string name="ov_btn_send">Send</string>
+    <string name="ov_btn_close">Luk</string>
+    <string name="ov_note_hint">Fortæl AI, hvad der foregår, fx Jeg er hjemme i dag</string>
+    <string name="ov_translate">Oversæt</string>
+    <string name="ov_ai_speaking">AI taler</string>
+    <string name="ov_ai_listening">AI lytter</string>
+    <string name="ov_ring_unknown">Ukendt nummer</string>
+    <string name="ov_note_waiting">Venter</string>
+    <string name="ov_note_sent">Givet videre</string>
+    <string name="ov_note_failed">Ikke sendt. Prøv igen.</string>
+    <string name="ov_note_dropped">Ikke givet videre</string>
+    <string name="ov_capsule_desc">Bageo-opkald. Tryk for at åbne, træk for at flytte.</string>
+    <string name="ov_btn_tell_ai">Fortæl det til AI</string>
+    <string name="ov_note_hint_reply">Hvad skal AI vide?</string>
+</resources>

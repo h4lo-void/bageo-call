@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">დამრეკი</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">თქვენ უთხარით AI-ს</string>
+    <string name="ov_who_carrier">ოპერატორის შეტყობინება</string>
+    <string name="ov_btn_hangup">გათიშვა</string>
+    <string name="ov_btn_take_over">მე ავიღებ</string>
+    <string name="ov_btn_collapse">ჩაკეცვა</string>
+    <string name="ov_btn_send">გაგზავნა</string>
+    <string name="ov_btn_close">დახურვა</string>
+    <string name="ov_note_hint">უთხარით AI-ს, რა ხდება, მაგ. დღეს სახლში ვარ</string>
+    <string name="ov_translate">თარგმნა</string>
+    <string name="ov_ai_speaking">AI ლაპარაკობს</string>
+    <string name="ov_ai_listening">AI უსმენს</string>
+    <string name="ov_ring_unknown">უცნობი ნომერი</string>
+    <string name="ov_note_waiting">მოლოდინი</string>
+    <string name="ov_note_sent">გადაეცა</string>
+    <string name="ov_note_failed">არ გაიგზავნა. სცადეთ ხელახლა.</string>
+    <string name="ov_note_dropped">არ გადაეცა</string>
+    <string name="ov_capsule_desc">Bageo ზარი. გასახსნელად შეეხეთ, გადასაადგილებლად გადაათრიეთ.</string>
+    <string name="ov_btn_tell_ai">AI-ს უთხარით</string>
+    <string name="ov_note_hint_reply">რა უნდა იცოდეს AI-მ?</string>
+</resources>

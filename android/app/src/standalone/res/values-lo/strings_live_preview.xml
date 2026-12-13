@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">ຜູ້ໂທ</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">ທ່ານບອກ AI</string>
+    <string name="lp_who_carrier">ຂໍ້ຄວາມຈາກຜູ້ໃຫ້ບໍລິການ</string>
+    <string name="lp_btn_reject">ປະຕິເສດ</string>
+    <string name="lp_btn_ai">ໃຫ້ AI ຕອບ</string>
+    <string name="lp_btn_me">ຮັບສາຍ</string>
+    <string name="lp_btn_hangup">ວາງສາຍ</string>
+    <string name="lp_btn_minimize">ຫຍໍ້ລົງ</string>
+    <string name="lp_btn_take_over">ຮັບສາຍແທນ</string>
+    <string name="lp_btn_view">ເບິ່ງສາຍ</string>
+    <string name="lp_btn_send">ສົ່ງ</string>
+    <string name="lp_btn_tell_ai">ບອກ AI</string>
+    <string name="lp_translate">ແປ</string>
+    <string name="lp_note_hint">ບອກ AI ວ່າມີຫຍັງເກີດຂຶ້ນ, ເຊັ່ນ ມື້ນີ້ຂ້ອຍຢູ່ເຮືອນ</string>
+    <string name="lp_note_hint_reply">AI ຄວນຮູ້ຫຍັງ?</string>
+    <string name="lp_ring_unknown">ເບີທີ່ບໍ່ຮູ້ຈັກ</string>
+    <string name="lp_kind_mobile">ມືຖື</string>
+    <string name="lp_kind_landline">ໂທລະສັບບ້ານ</string>
+    <string name="lp_kind_toll_free">ໂທຟຣີ</string>
+    <string name="lp_kind_premium">ອັດຕາພິເສດ</string>
+    <string name="lp_kind_hidden">ເບີທີ່ເຊື່ອງໄວ້</string>
+    <string name="lp_last_none">ບໍ່ມີສາຍກ່ອນໜ້າ</string>
+    <string name="lp_locked_hint">ປົດລັອກເພື່ອເບິ່ງສາຍ</string>
+    <string name="lp_ai_listening">AI ກຳລັງຟັງ</string>
+    <string name="lp_ai_speaking">AI ກຳລັງເວົ້າ</string>
+    <string name="lp_note_dropped_other">ບໍ່ໄດ້ສົ່ງຕໍ່ໃຫ້ AI.</string>
+    <string name="lp_note_send_failed">ສົ່ງບໍ່ສຳເລັດ. ລອງໃໝ່.</string>
+    <string name="lp_evt_ai_live">AI ກຳລັງຕອບສາຍ</string>
+    <string name="lp_reject_failed">ປະຕິເສດບໍ່ສຳເລັດ. AI ຈະຕອບສາຍ.</string>
+    <string name="lp_answer_failed">ຮັບສາຍບໍ່ສຳເລັດ. ລອງໃໝ່.</string>
+</resources>

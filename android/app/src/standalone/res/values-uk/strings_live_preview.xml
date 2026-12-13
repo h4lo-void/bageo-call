@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Абонент</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">Ви сказали AI</string>
+    <string name="lp_who_carrier">Повідомлення оператора</string>
+    <string name="lp_btn_reject">Відхилити</string>
+    <string name="lp_btn_ai">Нехай відповість AI</string>
+    <string name="lp_btn_me">Відповісти</string>
+    <string name="lp_btn_hangup">Завершити</string>
+    <string name="lp_btn_minimize">Згорнути</string>
+    <string name="lp_btn_take_over">Перехопити</string>
+    <string name="lp_btn_view">Переглянути дзвінок</string>
+    <string name="lp_btn_send">Надіслати</string>
+    <string name="lp_btn_tell_ai">Сказати AI</string>
+    <string name="lp_translate">Перекласти</string>
+    <string name="lp_note_hint">Скажіть AI, що відбувається, напр. Сьогодні я вдома</string>
+    <string name="lp_note_hint_reply">Що має знати AI?</string>
+    <string name="lp_ring_unknown">Невідомий номер</string>
+    <string name="lp_kind_mobile">Мобільний</string>
+    <string name="lp_kind_landline">Стаціонарний</string>
+    <string name="lp_kind_toll_free">Безкоштовний</string>
+    <string name="lp_kind_premium">Платний номер</string>
+    <string name="lp_kind_hidden">Прихований номер</string>
+    <string name="lp_last_none">Немає попередніх дзвінків</string>
+    <string name="lp_locked_hint">Розблокуйте, щоб побачити дзвінок</string>
+    <string name="lp_ai_listening">AI слухає</string>
+    <string name="lp_ai_speaking">AI говорить</string>
+    <string name="lp_note_dropped_other">Не передано AI.</string>
+    <string name="lp_note_send_failed">Не надіслано. Спробуйте ще раз.</string>
+    <string name="lp_evt_ai_live">AI відповідає</string>
+    <string name="lp_reject_failed">Не вдалося відхилити. Відповість AI.</string>
+    <string name="lp_answer_failed">Не вдалося відповісти. Спробуйте ще раз.</string>
+</resources>

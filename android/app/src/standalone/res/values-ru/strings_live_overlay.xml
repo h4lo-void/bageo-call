@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Звонящий</string>
+    <string name="ov_who_ai">ИИ</string>
+    <string name="ov_who_owner_note">Вы сказали ИИ</string>
+    <string name="ov_who_carrier">Сообщение оператора</string>
+    <string name="ov_btn_hangup">Завершить</string>
+    <string name="ov_btn_take_over">Отвечу сам</string>
+    <string name="ov_btn_collapse">Свернуть</string>
+    <string name="ov_btn_send">Отправить</string>
+    <string name="ov_btn_close">Закрыть</string>
+    <string name="ov_note_hint">Расскажите ИИ, что происходит, например: сегодня я дома</string>
+    <string name="ov_translate">Перевести</string>
+    <string name="ov_ai_speaking">ИИ говорит</string>
+    <string name="ov_ai_listening">ИИ слушает</string>
+    <string name="ov_ring_unknown">Неизвестный номер</string>
+    <string name="ov_note_waiting">Ожидание</string>
+    <string name="ov_note_sent">Передано</string>
+    <string name="ov_note_failed">Не отправлено. Повторите попытку.</string>
+    <string name="ov_note_dropped">Не передано</string>
+    <string name="ov_capsule_desc">Звонок Bageo. Нажмите, чтобы открыть, перетащите, чтобы переместить.</string>
+    <string name="ov_btn_tell_ai">Сказать ИИ</string>
+    <string name="ov_note_hint_reply">Что должен знать ИИ?</string>
+</resources>

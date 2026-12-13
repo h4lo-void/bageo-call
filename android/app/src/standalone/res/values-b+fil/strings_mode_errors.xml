@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Hindi tumatakbo ang system module ng Bageo. I-restart ang telepono at subukan muli.</string>
+    <string name="sa_mode_err_in_call">Nasa tawag ka. Ibaba ito at subukan muli.</string>
+    <string name="sa_mode_err_busy">Nagpapalit pa rin. Maghintay sandali.</string>
+    <string name="sa_mode_err_save">Hindi na-save ang pagbabago. Subukan muli.</string>
+    <string name="sa_mode_err_dialer">Hindi magawang default na phone app ang Bageo. Subukan muli.</string>
+    <string name="sa_mode_err_screening">Hindi magawang call screening app ang Bageo. Subukan muli.</string>
+    <string name="sa_mode_err_dnd">Hindi mabago ang Do Not Disturb. Subukan muli.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">I-off ang “%1$s” sa Settings → Modes, saka subukan muli.</string>
+    <string name="sa_mode_err_volume">Mahina pa rin ang volume ng ring. Lakasan gamit ang mga volume button.</string>
+    <string name="sa_mode_err_other">Hindi nakapagpalit. Subukan muli.</string>
+</resources>

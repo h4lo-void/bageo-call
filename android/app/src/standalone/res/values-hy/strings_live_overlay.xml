@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Զանգող</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">Դուք ասացիք AI-ին</string>
+    <string name="ov_who_carrier">Օպերատորի հաղորդագրություն</string>
+    <string name="ov_btn_hangup">Անջատել</string>
+    <string name="ov_btn_take_over">Ես կպատասխանեմ</string>
+    <string name="ov_btn_collapse">Ծալել</string>
+    <string name="ov_btn_send">Ուղարկել</string>
+    <string name="ov_btn_close">Փակել</string>
+    <string name="ov_note_hint">Պատմեք AI-ին, թե ինչ է կատարվում, օրինակ՝ այսօր տանն եմ</string>
+    <string name="ov_translate">Թարգմանել</string>
+    <string name="ov_ai_speaking">AI-ն խոսում է</string>
+    <string name="ov_ai_listening">AI-ն լսում է</string>
+    <string name="ov_ring_unknown">Անհայտ համար</string>
+    <string name="ov_note_waiting">Սպասվում է</string>
+    <string name="ov_note_sent">Փոխանցվեց</string>
+    <string name="ov_note_failed">Չուղարկվեց։ Նորից փորձեք։</string>
+    <string name="ov_note_dropped">Չփոխանցվեց</string>
+    <string name="ov_capsule_desc">Bageo զանգ։ Հպեք բացելու համար, քաշեք տեղափոխելու համար։</string>
+    <string name="ov_btn_tell_ai">Ասել AI-ին</string>
+    <string name="ov_note_hint_reply">Ի՞նչ պետք է իմանա AI-ն։</string>
+</resources>

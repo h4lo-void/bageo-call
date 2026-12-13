@@ -311,6 +311,17 @@ pub(crate) fn table_of(json: &str) -> Arc<Table> {
     Arc::new(Table::new(b, skipped))
 }
 
+/// A copy of the built-in table with one region's `wrap_up` reasons set,
+/// without running the bundle check (tests both valid lists and `< 3` fallback).
+#[cfg(test)]
+pub(crate) fn table_with_region_wrap_up(code: &str, wrap_up: Vec<bageo_packs::Text>) -> Arc<Table> {
+    let (mut b, skipped) = parse_from(builtin_json(), Origin::Builtin, 0).unwrap_or_else(|i| panic!("{}", i[0]));
+    if let Some(r) = b.regions.get_mut(code) {
+        r.wrap_up = wrap_up;
+    }
+    Arc::new(Table::new(b, skipped))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +343,10 @@ mod tests {
 
     #[test]
     fn a_region_in_a_language_bageo_lacks_is_left_out_alone() {
+        let pt = builtin_with(|v| v["regions"]["pt"]["lang"] = "pt-PT".into());
+        let (b, skipped) = parse(&pt).unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(b.regions["pt"].lang, "pt-PT");
         let json = builtin_with(|v| v["regions"]["jp"]["lang"] = "tlh".into());
         let (b, skipped) = parse(&json).unwrap();
         assert_eq!(skipped, vec!["jp".to_string()]);

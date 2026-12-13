@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo\'nun sistem modülü çalışmıyor. Telefonu yeniden başlatıp tekrar deneyin.</string>
+    <string name="sa_mode_err_in_call">Şu an görüşmedesiniz. Kapatıp tekrar deneyin.</string>
+    <string name="sa_mode_err_busy">Hâlâ geçiş yapılıyor. Biraz bekleyin.</string>
+    <string name="sa_mode_err_save">Değişiklik kaydedilemedi. Tekrar deneyin.</string>
+    <string name="sa_mode_err_dialer">Bageo varsayılan telefon uygulaması yapılamadı. Tekrar deneyin.</string>
+    <string name="sa_mode_err_screening">Bageo arama filtreleme uygulaması yapılamadı. Tekrar deneyin.</string>
+    <string name="sa_mode_err_dnd">Rahatsız Etme değiştirilemedi. Tekrar deneyin.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Ayarlar → Modlar\'dan “%1$s” modunu kapatıp tekrar deneyin.</string>
+    <string name="sa_mode_err_volume">Zil sesi hâlâ kısık. Ses tuşlarıyla yükseltin.</string>
+    <string name="sa_mode_err_other">Geçiş yapılamadı. Tekrar deneyin.</string>
+</resources>

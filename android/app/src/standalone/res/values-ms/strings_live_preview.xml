@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Pemanggil</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">Anda beritahu AI</string>
+    <string name="lp_who_carrier">Mesej pembawa</string>
+    <string name="lp_btn_reject">Tolak</string>
+    <string name="lp_btn_ai">Biar AI jawab</string>
+    <string name="lp_btn_me">Jawab</string>
+    <string name="lp_btn_hangup">Tamatkan</string>
+    <string name="lp_btn_minimize">Kecilkan</string>
+    <string name="lp_btn_take_over">Ambil alih</string>
+    <string name="lp_btn_view">Lihat panggilan</string>
+    <string name="lp_btn_send">Hantar</string>
+    <string name="lp_btn_tell_ai">Beritahu AI</string>
+    <string name="lp_translate">Terjemah</string>
+    <string name="lp_note_hint">Beritahu AI apa yang berlaku, cth. saya di rumah hari ini</string>
+    <string name="lp_note_hint_reply">Apa yang AI perlu tahu?</string>
+    <string name="lp_ring_unknown">Nombor tidak dikenali</string>
+    <string name="lp_kind_mobile">Mudah alih</string>
+    <string name="lp_kind_landline">Talian tetap</string>
+    <string name="lp_kind_toll_free">Bebas tol</string>
+    <string name="lp_kind_premium">Kadar premium</string>
+    <string name="lp_kind_hidden">Nombor tersembunyi</string>
+    <string name="lp_last_none">Tiada panggilan terdahulu</string>
+    <string name="lp_locked_hint">Buka kunci untuk melihat panggilan</string>
+    <string name="lp_ai_listening">AI sedang mendengar</string>
+    <string name="lp_ai_speaking">AI sedang bercakap</string>
+    <string name="lp_note_dropped_other">Tidak disampaikan kepada AI.</string>
+    <string name="lp_note_send_failed">Tidak dihantar. Cuba lagi.</string>
+    <string name="lp_evt_ai_live">AI menjawab</string>
+    <string name="lp_reject_failed">Tidak dapat menolak. AI akan menjawab.</string>
+    <string name="lp_answer_failed">Tidak dapat menjawab. Cuba lagi.</string>
+</resources>

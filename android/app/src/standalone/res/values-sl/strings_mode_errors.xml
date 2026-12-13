@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Sistemski modul Bageo ne deluje. Znova zaženite telefon in poskusite znova.</string>
+    <string name="sa_mode_err_in_call">Trenutno ste v klicu. Prekinite in poskusite znova.</string>
+    <string name="sa_mode_err_busy">Še vedno preklaplja. Počakajte trenutek.</string>
+    <string name="sa_mode_err_save">Spremembe ni bilo mogoče shraniti. Poskusite znova.</string>
+    <string name="sa_mode_err_dialer">Bageo ni bilo mogoče nastaviti kot privzete aplikacije za telefon. Poskusite znova.</string>
+    <string name="sa_mode_err_screening">Bageo ni bilo mogoče nastaviti kot aplikacije za preverjanje klicev. Poskusite znova.</string>
+    <string name="sa_mode_err_dnd">Načina Ne moti ni bilo mogoče spremeniti. Poskusite znova.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Izklopite »%1$s« v Nastavitve → Načini in poskusite znova.</string>
+    <string name="sa_mode_err_volume">Glasnost zvonjenja je še vedno nizka. Povečajte jo z gumbi za glasnost.</string>
+    <string name="sa_mode_err_other">Preklop ni uspel. Poskusite znova.</string>
+</resources>

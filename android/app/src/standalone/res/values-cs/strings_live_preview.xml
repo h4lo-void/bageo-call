@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Volající</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">Řekli jste AI</string>
+    <string name="lp_who_carrier">Zpráva od operátora</string>
+    <string name="lp_btn_reject">Odmítnout</string>
+    <string name="lp_btn_ai">Nechat odpovědět AI</string>
+    <string name="lp_btn_me">Přijmout</string>
+    <string name="lp_btn_hangup">Zavěsit</string>
+    <string name="lp_btn_minimize">Minimalizovat</string>
+    <string name="lp_btn_take_over">Převzít</string>
+    <string name="lp_btn_view">Zobrazit hovor</string>
+    <string name="lp_btn_send">Odeslat</string>
+    <string name="lp_btn_tell_ai">Říct AI</string>
+    <string name="lp_translate">Přeložit</string>
+    <string name="lp_note_hint">Řekněte AI, co se děje, např. Dnes jsem doma</string>
+    <string name="lp_note_hint_reply">Co má AI vědět?</string>
+    <string name="lp_ring_unknown">Neznámé číslo</string>
+    <string name="lp_kind_mobile">Mobilní</string>
+    <string name="lp_kind_landline">Pevná linka</string>
+    <string name="lp_kind_toll_free">Bezplatné</string>
+    <string name="lp_kind_premium">Zvýšená sazba</string>
+    <string name="lp_kind_hidden">Skryté číslo</string>
+    <string name="lp_last_none">Žádné dřívější hovory</string>
+    <string name="lp_locked_hint">Odemkněte a uvidíte hovor</string>
+    <string name="lp_ai_listening">AI poslouchá</string>
+    <string name="lp_ai_speaking">AI mluví</string>
+    <string name="lp_note_dropped_other">AI to nebylo předáno.</string>
+    <string name="lp_note_send_failed">Neodesláno. Zkuste to znovu.</string>
+    <string name="lp_evt_ai_live">AI odpovídá</string>
+    <string name="lp_reject_failed">Odmítnutí se nezdařilo. Hovor přijme AI.</string>
+    <string name="lp_answer_failed">Hovor se nepodařilo přijmout. Zkuste to znovu.</string>
+</resources>

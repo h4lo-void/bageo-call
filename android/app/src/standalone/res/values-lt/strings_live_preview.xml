@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Skambintojas</string>
+    <string name="lp_who_ai">DI</string>
+    <string name="lp_who_owner_note">Jūs pasakėte DI</string>
+    <string name="lp_who_carrier">Operatoriaus žinutė</string>
+    <string name="lp_btn_reject">Atmesti</string>
+    <string name="lp_btn_ai">Leisti DI atsiliepti</string>
+    <string name="lp_btn_me">Atsiliepti</string>
+    <string name="lp_btn_hangup">Padėti ragelį</string>
+    <string name="lp_btn_minimize">Sumažinti</string>
+    <string name="lp_btn_take_over">Perimti</string>
+    <string name="lp_btn_view">Peržiūrėti skambutį</string>
+    <string name="lp_btn_send">Siųsti</string>
+    <string name="lp_btn_tell_ai">Pasakyti DI</string>
+    <string name="lp_translate">Išversti</string>
+    <string name="lp_note_hint">Papasakokite DI, kas vyksta, pvz., šiandien esu namie</string>
+    <string name="lp_note_hint_reply">Ką DI turėtų žinoti?</string>
+    <string name="lp_ring_unknown">Nežinomas numeris</string>
+    <string name="lp_kind_mobile">Mobilusis</string>
+    <string name="lp_kind_landline">Stacionarusis</string>
+    <string name="lp_kind_toll_free">Nemokamas</string>
+    <string name="lp_kind_premium">Padidinto tarifo</string>
+    <string name="lp_kind_hidden">Paslėptas numeris</string>
+    <string name="lp_last_none">Ankstesnių skambučių nėra</string>
+    <string name="lp_locked_hint">Atrakinkite, kad pamatytumėte skambutį</string>
+    <string name="lp_ai_listening">DI klausosi</string>
+    <string name="lp_ai_speaking">DI kalba</string>
+    <string name="lp_note_dropped_other">DI neperduota.</string>
+    <string name="lp_note_send_failed">Neišsiųsta. Bandykite dar kartą.</string>
+    <string name="lp_evt_ai_live">DI atsiliepia</string>
+    <string name="lp_reject_failed">Nepavyko atmesti. Atsilieps DI.</string>
+    <string name="lp_answer_failed">Nepavyko atsiliepti. Bandykite dar kartą.</string>
+</resources>

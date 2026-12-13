@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Zvanītājs</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">Tu pateici AI</string>
+    <string name="ov_who_carrier">Operatora ziņa</string>
+    <string name="ov_btn_hangup">Beigt zvanu</string>
+    <string name="ov_btn_take_over">Atbildēšu pats</string>
+    <string name="ov_btn_collapse">Sakļaut</string>
+    <string name="ov_btn_send">Sūtīt</string>
+    <string name="ov_btn_close">Aizvērt</string>
+    <string name="ov_note_hint">Pastāsti AI, kas notiek, piem., šodien esmu mājās</string>
+    <string name="ov_translate">Tulkot</string>
+    <string name="ov_ai_speaking">AI runā</string>
+    <string name="ov_ai_listening">AI klausās</string>
+    <string name="ov_ring_unknown">Nezināms numurs</string>
+    <string name="ov_note_waiting">Gaida</string>
+    <string name="ov_note_sent">Nodots</string>
+    <string name="ov_note_failed">Nav nosūtīts. Mēģini vēlreiz.</string>
+    <string name="ov_note_dropped">Nav nodots</string>
+    <string name="ov_capsule_desc">Bageo zvans. Pieskaries, lai atvērtu, velc, lai pārvietotu.</string>
+    <string name="ov_btn_tell_ai">Pastāstīt AI</string>
+    <string name="ov_note_hint_reply">Kas AI jāzina?</string>
+</resources>

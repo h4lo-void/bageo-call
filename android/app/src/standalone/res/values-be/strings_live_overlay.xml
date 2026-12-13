@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Абанент</string>
+    <string name="ov_who_ai">ШІ</string>
+    <string name="ov_who_owner_note">Вы сказалі ШІ</string>
+    <string name="ov_who_carrier">Паведамленне аператара</string>
+    <string name="ov_btn_hangup">Завяршыць</string>
+    <string name="ov_btn_take_over">Я адкажу</string>
+    <string name="ov_btn_collapse">Згарнуць</string>
+    <string name="ov_btn_send">Адправіць</string>
+    <string name="ov_btn_close">Закрыць</string>
+    <string name="ov_note_hint">Раскажыце ШІ, што адбываецца, напрыклад: Я сёння дома</string>
+    <string name="ov_translate">Перакласці</string>
+    <string name="ov_ai_speaking">ШІ гаворыць</string>
+    <string name="ov_ai_listening">ШІ слухае</string>
+    <string name="ov_ring_unknown">Невядомы нумар</string>
+    <string name="ov_note_waiting">Чакае</string>
+    <string name="ov_note_sent">Перададзена</string>
+    <string name="ov_note_failed">Не адпраўлена. Паспрабуйце яшчэ раз.</string>
+    <string name="ov_note_dropped">Не перададзена</string>
+    <string name="ov_capsule_desc">Выклік Bageo. Націсніце, каб адкрыць, перацягніце, каб перамясціць.</string>
+    <string name="ov_btn_tell_ai">Сказаць ШІ</string>
+    <string name="ov_note_hint_reply">Што павінен ведаць ШІ?</string>
+</resources>

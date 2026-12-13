@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">O módulo de sistema de Bageo non está en execución. Reinicia o teléfono e téntao de novo.</string>
+    <string name="sa_mode_err_in_call">Estás nunha chamada. Colga e téntao de novo.</string>
+    <string name="sa_mode_err_busy">Aínda se está cambiando. Agarda un momento.</string>
+    <string name="sa_mode_err_save">Non se puido gardar o cambio. Téntao de novo.</string>
+    <string name="sa_mode_err_dialer">Non se puido establecer Bageo como aplicación de teléfono predeterminada. Téntao de novo.</string>
+    <string name="sa_mode_err_screening">Non se puido establecer Bageo como aplicación de filtrado de chamadas. Téntao de novo.</string>
+    <string name="sa_mode_err_dnd">Non se puido cambiar Non molestar. Téntao de novo.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Desactiva «%1$s» en Configuración → Modos e téntao de novo.</string>
+    <string name="sa_mode_err_volume">O volume do timbre aínda é baixo. Súbeo cos botóns de volume.</string>
+    <string name="sa_mode_err_other">Non se puido cambiar. Téntao de novo.</string>
+</resources>

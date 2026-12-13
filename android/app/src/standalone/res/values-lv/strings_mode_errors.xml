@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo sistēmas modulis nedarbojas. Restartē tālruni un mēģini vēlreiz.</string>
+    <string name="sa_mode_err_in_call">Tu runā pa tālruni. Beidz zvanu un mēģini vēlreiz.</string>
+    <string name="sa_mode_err_busy">Joprojām pārslēdzas. Uzgaidi brīdi.</string>
+    <string name="sa_mode_err_save">Neizdevās saglabāt izmaiņas. Mēģini vēlreiz.</string>
+    <string name="sa_mode_err_dialer">Neizdevās iestatīt Bageo kā noklusējuma tālruņa lietotni. Mēģini vēlreiz.</string>
+    <string name="sa_mode_err_screening">Neizdevās iestatīt Bageo kā zvanu pārbaudes lietotni. Mēģini vēlreiz.</string>
+    <string name="sa_mode_err_dnd">Neizdevās mainīt režīmu „Netraucēt”. Mēģini vēlreiz.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Izslēdz „%1$s” sadaļā Iestatījumi → Režīmi un mēģini vēlreiz.</string>
+    <string name="sa_mode_err_volume">Zvana skaļums joprojām ir zems. Palielini to ar skaļuma pogām.</string>
+    <string name="sa_mode_err_other">Neizdevās pārslēgt. Mēģini vēlreiz.</string>
+</resources>

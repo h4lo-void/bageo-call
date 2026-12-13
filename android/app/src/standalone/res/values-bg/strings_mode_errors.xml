@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Системният модул на Bageo не работи. Рестартирайте телефона и опитайте отново.</string>
+    <string name="sa_mode_err_in_call">В разговор сте. Затворете и опитайте отново.</string>
+    <string name="sa_mode_err_busy">Превключването още тече. Изчакайте малко.</string>
+    <string name="sa_mode_err_save">Промяната не можа да се запази. Опитайте отново.</string>
+    <string name="sa_mode_err_dialer">Bageo не можа да стане приложение за телефон по подразбиране. Опитайте отново.</string>
+    <string name="sa_mode_err_screening">Bageo не можа да стане приложение за филтриране на обаждания. Опитайте отново.</string>
+    <string name="sa_mode_err_dnd">„Не безпокойте“ не можа да се промени. Опитайте отново.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Изключете „%1$s“ от Настройки → Режими и опитайте отново.</string>
+    <string name="sa_mode_err_volume">Звукът на звънене още е нисък. Усилете го с бутоните за сила на звука.</string>
+    <string name="sa_mode_err_other">Превключването не успя. Опитайте отново.</string>
+</resources>

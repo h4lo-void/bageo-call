@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo හි පද්ධති මොඩියුලය ක්‍රියා නොකරයි. දුරකථනය නැවත ආරම්භ කර නැවත උත්සාහ කරන්න.</string>
+    <string name="sa_mode_err_in_call">ඔබ ඇමතුමක සිටී. ඇමතුම නවත්වා නැවත උත්සාහ කරන්න.</string>
+    <string name="sa_mode_err_busy">තවමත් මාරු වෙමින්. මොහොතක් රැඳී සිටින්න.</string>
+    <string name="sa_mode_err_save">වෙනස සුරැකීමට නොහැකි විය. නැවත උත්සාහ කරන්න.</string>
+    <string name="sa_mode_err_dialer">Bageo පෙරනිමි දුරකථන යෙදුම කළ නොහැකි විය. නැවත උත්සාහ කරන්න.</string>
+    <string name="sa_mode_err_screening">Bageo ඇමතුම් පෙරීමේ යෙදුම කළ නොහැකි විය. නැවත උත්සාහ කරන්න.</string>
+    <string name="sa_mode_err_dnd">බාධා නොකරන්න වෙනස් කළ නොහැකි විය. නැවත උත්සාහ කරන්න.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">සැකසුම් → ප්‍රකාර තුළ “%1$s” ක්‍රියාවිරහිත කර, නැවත උත්සාහ කරන්න.</string>
+    <string name="sa_mode_err_volume">නාද ශබ්දය තවමත් අඩුයි. ශබ්ද බොත්තම්වලින් වැඩි කරන්න.</string>
+    <string name="sa_mode_err_other">මාරු කළ නොහැකි විය. නැවත උත්සාහ කරන්න.</string>
+</resources>

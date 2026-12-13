@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">ผู้โทร</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">คุณบอก AI</string>
+    <string name="ov_who_carrier">ข้อความจากผู้ให้บริการ</string>
+    <string name="ov_btn_hangup">วางสาย</string>
+    <string name="ov_btn_take_over">ฉันรับเอง</string>
+    <string name="ov_btn_collapse">ย่อ</string>
+    <string name="ov_btn_send">ส่ง</string>
+    <string name="ov_btn_close">ปิด</string>
+    <string name="ov_note_hint">บอก AI ว่าเกิดอะไรขึ้น เช่น วันนี้ฉันอยู่บ้าน</string>
+    <string name="ov_translate">แปล</string>
+    <string name="ov_ai_speaking">AI กำลังพูด</string>
+    <string name="ov_ai_listening">AI กำลังฟัง</string>
+    <string name="ov_ring_unknown">ไม่ทราบเบอร์</string>
+    <string name="ov_note_waiting">รอ</string>
+    <string name="ov_note_sent">ส่งต่อแล้ว</string>
+    <string name="ov_note_failed">ยังไม่ได้ส่ง ลองอีกครั้ง</string>
+    <string name="ov_note_dropped">ไม่ได้ส่งต่อ</string>
+    <string name="ov_capsule_desc">สาย Bageo แตะเพื่อเปิด ลากเพื่อย้าย</string>
+    <string name="ov_btn_tell_ai">บอก AI</string>
+    <string name="ov_note_hint_reply">AI ควรรู้อะไร?</string>
+</resources>

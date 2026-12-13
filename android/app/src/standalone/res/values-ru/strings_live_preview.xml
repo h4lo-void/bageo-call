@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Звонящий</string>
+    <string name="lp_who_ai">ИИ</string>
+    <string name="lp_who_owner_note">Вы сказали ИИ</string>
+    <string name="lp_who_carrier">Сообщение оператора</string>
+    <string name="lp_btn_reject">Отклонить</string>
+    <string name="lp_btn_ai">Пусть ответит ИИ</string>
+    <string name="lp_btn_me">Ответить</string>
+    <string name="lp_btn_hangup">Завершить</string>
+    <string name="lp_btn_minimize">Свернуть</string>
+    <string name="lp_btn_take_over">Перехватить</string>
+    <string name="lp_btn_view">Показать звонок</string>
+    <string name="lp_btn_send">Отправить</string>
+    <string name="lp_btn_tell_ai">Сказать ИИ</string>
+    <string name="lp_translate">Перевести</string>
+    <string name="lp_note_hint">Расскажите ИИ, что происходит, например: сегодня я дома</string>
+    <string name="lp_note_hint_reply">Что должен знать ИИ?</string>
+    <string name="lp_ring_unknown">Неизвестный номер</string>
+    <string name="lp_kind_mobile">Мобильный</string>
+    <string name="lp_kind_landline">Городской</string>
+    <string name="lp_kind_toll_free">Бесплатный</string>
+    <string name="lp_kind_premium">Платный номер</string>
+    <string name="lp_kind_hidden">Скрытый номер</string>
+    <string name="lp_last_none">Нет прежних звонков</string>
+    <string name="lp_locked_hint">Разблокируйте, чтобы увидеть звонок</string>
+    <string name="lp_ai_listening">ИИ слушает</string>
+    <string name="lp_ai_speaking">ИИ говорит</string>
+    <string name="lp_note_dropped_other">Не передано ИИ.</string>
+    <string name="lp_note_send_failed">Не отправлено. Повторите попытку.</string>
+    <string name="lp_evt_ai_live">Отвечает ИИ</string>
+    <string name="lp_reject_failed">Не удалось отклонить. Ответит ИИ.</string>
+    <string name="lp_answer_failed">Не удалось ответить. Повторите попытку.</string>
+</resources>

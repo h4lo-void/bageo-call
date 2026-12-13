@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">تماس‌گیرنده</string>
+    <string name="ov_who_ai">هوش مصنوعی</string>
+    <string name="ov_who_owner_note">شما به هوش مصنوعی گفتید</string>
+    <string name="ov_who_carrier">پیام اپراتور</string>
+    <string name="ov_btn_hangup">قطع</string>
+    <string name="ov_btn_take_over">خودم جواب می‌دهم</string>
+    <string name="ov_btn_collapse">جمع کردن</string>
+    <string name="ov_btn_send">ارسال</string>
+    <string name="ov_btn_close">بستن</string>
+    <string name="ov_note_hint">به هوش مصنوعی بگویید چه خبر است، مثلاً امروز خانه‌ام</string>
+    <string name="ov_translate">ترجمه</string>
+    <string name="ov_ai_speaking">هوش مصنوعی صحبت می‌کند</string>
+    <string name="ov_ai_listening">هوش مصنوعی گوش می‌دهد</string>
+    <string name="ov_ring_unknown">شمارهٔ ناشناس</string>
+    <string name="ov_note_waiting">در انتظار</string>
+    <string name="ov_note_sent">منتقل شد</string>
+    <string name="ov_note_failed">ارسال نشد. دوباره تلاش کنید.</string>
+    <string name="ov_note_dropped">منتقل نشد</string>
+    <string name="ov_capsule_desc">تماس Bageo. برای باز کردن لمس کنید، برای جابه‌جایی بکشید.</string>
+    <string name="ov_btn_tell_ai">به هوش مصنوعی بگو</string>
+    <string name="ov_note_hint_reply">هوش مصنوعی باید چه بداند؟</string>
+</resources>

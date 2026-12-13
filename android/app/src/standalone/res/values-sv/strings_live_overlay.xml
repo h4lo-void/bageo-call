@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Uppringare</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">Du sa till AI</string>
+    <string name="ov_who_carrier">Operatörsmeddelande</string>
+    <string name="ov_btn_hangup">Lägg på</string>
+    <string name="ov_btn_take_over">Jag tar det</string>
+    <string name="ov_btn_collapse">Minimera</string>
+    <string name="ov_btn_send">Skicka</string>
+    <string name="ov_btn_close">Stäng</string>
+    <string name="ov_note_hint">Berätta för AI vad som händer, t.ex. Jag är hemma idag</string>
+    <string name="ov_translate">Översätt</string>
+    <string name="ov_ai_speaking">AI talar</string>
+    <string name="ov_ai_listening">AI lyssnar</string>
+    <string name="ov_ring_unknown">Okänt nummer</string>
+    <string name="ov_note_waiting">Väntar</string>
+    <string name="ov_note_sent">Vidarebefordrat</string>
+    <string name="ov_note_failed">Inte skickat. Försök igen.</string>
+    <string name="ov_note_dropped">Inte vidarebefordrat</string>
+    <string name="ov_capsule_desc">Bageo-samtal. Tryck för att öppna, dra för att flytta.</string>
+    <string name="ov_btn_tell_ai">Berätta för AI</string>
+    <string name="ov_note_hint_reply">Vad ska AI veta?</string>
+</resources>

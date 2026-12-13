@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Moduli ya mfumo ya Bageo haifanyi kazi. Washa upya simu kisha ujaribu tena.</string>
+    <string name="sa_mode_err_in_call">Uko kwenye simu. Kata kisha ujaribu tena.</string>
+    <string name="sa_mode_err_busy">Bado inabadilisha. Subiri kidogo.</string>
+    <string name="sa_mode_err_save">Imeshindwa kuhifadhi mabadiliko. Jaribu tena.</string>
+    <string name="sa_mode_err_dialer">Imeshindwa kuifanya Bageo programu chaguomsingi ya simu. Jaribu tena.</string>
+    <string name="sa_mode_err_screening">Imeshindwa kuifanya Bageo programu ya kuchuja simu. Jaribu tena.</string>
+    <string name="sa_mode_err_dnd">Imeshindwa kubadilisha Usisumbue. Jaribu tena.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Zima “%1$s” katika Mipangilio → Hali, kisha ujaribu tena.</string>
+    <string name="sa_mode_err_volume">Sauti ya mlio bado ni ndogo. Iongeze kwa vitufe vya sauti.</string>
+    <string name="sa_mode_err_other">Imeshindwa kubadilisha. Jaribu tena.</string>
+</resources>

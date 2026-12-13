@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Modul sistem Bageo tidak berjalan. Mulakan semula telefon anda dan cuba lagi.</string>
+    <string name="sa_mode_err_in_call">Anda sedang dalam panggilan. Tamatkan dan cuba lagi.</string>
+    <string name="sa_mode_err_busy">Masih menukar. Tunggu sebentar.</string>
+    <string name="sa_mode_err_save">Tidak dapat menyimpan perubahan. Cuba lagi.</string>
+    <string name="sa_mode_err_dialer">Tidak dapat menjadikan Bageo apl telefon lalai. Cuba lagi.</string>
+    <string name="sa_mode_err_screening">Tidak dapat menjadikan Bageo apl saringan panggilan. Cuba lagi.</string>
+    <string name="sa_mode_err_dnd">Tidak dapat mengubah Jangan Ganggu. Cuba lagi.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Matikan “%1$s” dalam Tetapan → Mod, kemudian cuba lagi.</string>
+    <string name="sa_mode_err_volume">Kelantangan deringan masih rendah. Naikkan dengan butang kelantangan.</string>
+    <string name="sa_mode_err_other">Tidak dapat menukar. Cuba lagi.</string>
+</resources>

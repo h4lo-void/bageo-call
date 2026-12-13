@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Helistaja</string>
+    <string name="lp_who_ai">TI</string>
+    <string name="lp_who_owner_note">Sina ütlesid TI-le</string>
+    <string name="lp_who_carrier">Operaatori sõnum</string>
+    <string name="lp_btn_reject">Keeldu</string>
+    <string name="lp_btn_ai">Lase TI-l vastata</string>
+    <string name="lp_btn_me">Vasta</string>
+    <string name="lp_btn_hangup">Lõpeta</string>
+    <string name="lp_btn_minimize">Minimeeri</string>
+    <string name="lp_btn_take_over">Võta üle</string>
+    <string name="lp_btn_view">Vaata kõnet</string>
+    <string name="lp_btn_send">Saada</string>
+    <string name="lp_btn_tell_ai">Ütle TI-le</string>
+    <string name="lp_translate">Tõlgi</string>
+    <string name="lp_note_hint">Ütle TI-le, mis toimub, nt Täna olen kodus</string>
+    <string name="lp_note_hint_reply">Mida peaks TI teadma?</string>
+    <string name="lp_ring_unknown">Tundmatu number</string>
+    <string name="lp_kind_mobile">Mobiil</string>
+    <string name="lp_kind_landline">Lauatelefon</string>
+    <string name="lp_kind_toll_free">Tasuta</string>
+    <string name="lp_kind_premium">Kõrgema tariifiga</string>
+    <string name="lp_kind_hidden">Peidetud number</string>
+    <string name="lp_last_none">Varasemaid kõnesid pole</string>
+    <string name="lp_locked_hint">Kõne nägemiseks avage lukk</string>
+    <string name="lp_ai_listening">TI kuulab</string>
+    <string name="lp_ai_speaking">TI räägib</string>
+    <string name="lp_note_dropped_other">TI-le ei edastatud.</string>
+    <string name="lp_note_send_failed">Ei saadetud. Proovige uuesti.</string>
+    <string name="lp_evt_ai_live">TI vastab</string>
+    <string name="lp_reject_failed">Keeldumine ebaõnnestus. TI vastab.</string>
+    <string name="lp_answer_failed">Vastamine ebaõnnestus. Proovige uuesti.</string>
+</resources>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">የBageo የሲስተም ሞጁል እየሠራ አይደለም። ስልክዎን እንደገና ያስጀምሩና ይሞክሩ።</string>
+    <string name="sa_mode_err_in_call">በጥሪ ላይ ነዎት። ጥሪውን ዘግተው እንደገና ይሞክሩ።</string>
+    <string name="sa_mode_err_busy">አሁንም በመቀየር ላይ ነው። ትንሽ ይጠብቁ።</string>
+    <string name="sa_mode_err_save">ለውጡን ማስቀመጥ አልተቻለም። እንደገና ይሞክሩ።</string>
+    <string name="sa_mode_err_dialer">Bageoን ነባሪ የስልክ መተግበሪያ ማድረግ አልተቻለም። እንደገና ይሞክሩ።</string>
+    <string name="sa_mode_err_screening">Bageoን የጥሪ ማጣሪያ መተግበሪያ ማድረግ አልተቻለም። እንደገና ይሞክሩ።</string>
+    <string name="sa_mode_err_dnd">አትረብሽን መቀየር አልተቻለም። እንደገና ይሞክሩ።</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">በቅንብሮች ← ሁነታዎች ውስጥ “%1$s”ን ያጥፉና እንደገና ይሞክሩ።</string>
+    <string name="sa_mode_err_volume">የጥሪ ድምጽ አሁንም ዝቅተኛ ነው። በድምጽ ቁልፎች ያሳድጉት።</string>
+    <string name="sa_mode_err_other">መቀየር አልተቻለም። እንደገና ይሞክሩ።</string>
+</resources>

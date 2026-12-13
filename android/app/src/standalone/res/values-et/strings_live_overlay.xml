@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Helistaja</string>
+    <string name="ov_who_ai">TI</string>
+    <string name="ov_who_owner_note">Sina ütlesid TI-le</string>
+    <string name="ov_who_carrier">Operaatori sõnum</string>
+    <string name="ov_btn_hangup">Lõpeta</string>
+    <string name="ov_btn_take_over">Võtan ise</string>
+    <string name="ov_btn_collapse">Ahenda</string>
+    <string name="ov_btn_send">Saada</string>
+    <string name="ov_btn_close">Sulge</string>
+    <string name="ov_note_hint">Ütle TI-le, mis toimub, nt Täna olen kodus</string>
+    <string name="ov_translate">Tõlgi</string>
+    <string name="ov_ai_speaking">TI räägib</string>
+    <string name="ov_ai_listening">TI kuulab</string>
+    <string name="ov_ring_unknown">Tundmatu number</string>
+    <string name="ov_note_waiting">Ootel</string>
+    <string name="ov_note_sent">Edastatud</string>
+    <string name="ov_note_failed">Ei saadetud. Proovige uuesti.</string>
+    <string name="ov_note_dropped">Ei edastatud</string>
+    <string name="ov_capsule_desc">Bageo kõne. Avamiseks puudutage, teisaldamiseks lohistage.</string>
+    <string name="ov_btn_tell_ai">Ütle TI-le</string>
+    <string name="ov_note_hint_reply">Mida peaks TI teadma?</string>
+</resources>

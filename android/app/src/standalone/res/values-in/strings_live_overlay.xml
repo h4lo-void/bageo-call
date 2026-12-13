@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Penelepon</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">Anda memberi tahu AI</string>
+    <string name="ov_who_carrier">Pesan operator</string>
+    <string name="ov_btn_hangup">Tutup telepon</string>
+    <string name="ov_btn_take_over">Saya yang jawab</string>
+    <string name="ov_btn_collapse">Ciutkan</string>
+    <string name="ov_btn_send">Kirim</string>
+    <string name="ov_btn_close">Tutup</string>
+    <string name="ov_note_hint">Beri tahu AI situasinya, mis. hari ini saya di rumah</string>
+    <string name="ov_translate">Terjemahkan</string>
+    <string name="ov_ai_speaking">AI sedang berbicara</string>
+    <string name="ov_ai_listening">AI sedang mendengarkan</string>
+    <string name="ov_ring_unknown">Nomor tidak dikenal</string>
+    <string name="ov_note_waiting">Menunggu</string>
+    <string name="ov_note_sent">Diteruskan</string>
+    <string name="ov_note_failed">Tidak terkirim. Coba lagi.</string>
+    <string name="ov_note_dropped">Tidak diteruskan</string>
+    <string name="ov_capsule_desc">Panggilan Bageo. Ketuk untuk membuka, seret untuk memindahkan.</string>
+    <string name="ov_btn_tell_ai">Beri tahu AI</string>
+    <string name="ov_note_hint_reply">Apa yang perlu diketahui AI?</string>
+</resources>

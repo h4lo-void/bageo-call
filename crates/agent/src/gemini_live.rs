@@ -818,9 +818,9 @@ pub use lang_plan::{
 #[allow(unused_imports)]
 pub use lang_plan::{call_lang_plan, call_lang_plan_for, other_lang_stt_of_country};
 pub(crate) use lang_plan::dialogue_in_other_language;
-use lang_plan::{call_language_for, carrier_note_due, stt_codes, turn_tells_language};
+use lang_plan::{call_language_for, carrier_note_due, turn_tells_language};
 #[cfg(test)]
-use lang_plan::opening_lang_for;
+use lang_plan::{opening_lang_for, stt_codes};
 pub use carrier::{expects_carrier_intl_prompt, IntlPromptCheck};
 pub(crate) use carrier::looks_like_carrier_intl_prompt;
 use carrier::{
@@ -1594,9 +1594,20 @@ impl Outbound {
         extra_other: Option<&'static str>,
         active: &crate::locale::Active,
     ) -> Value {
+        self.other_side_stt_in(langs, opening, extra_other, None, active)
+    }
+
+    fn other_side_stt_in(
+        self,
+        langs: Option<&[&'static str]>,
+        opening: Option<crate::locale::Lang>,
+        extra_other: Option<&'static str>,
+        region: Option<crate::country_profile::Region>,
+        active: &crate::locale::Active,
+    ) -> Value {
         match self {
             Self::CallBack => stt_callee_config(langs),
-            Self::Errand => stt_errand_config_with(opening, extra_other, active),
+            Self::Errand => stt_errand_config_with_region(opening, extra_other, region, active),
             Self::Incoming => stt_caller_config_for(langs, active),
         }
     }
@@ -1883,7 +1894,26 @@ fn stt_errand_config_with(
     extra_other: Option<&'static str>,
     active: &crate::locale::Active,
 ) -> Value {
-    let mut langs = stt_codes(&[opening.unwrap_or(active.lang), active.notify_lang]);
+    stt_errand_config_with_region(opening, extra_other, None, active)
+}
+
+fn stt_errand_config_with_region(
+    opening: Option<crate::locale::Lang>,
+    extra_other: Option<&'static str>,
+    region: Option<crate::country_profile::Region>,
+    active: &crate::locale::Active,
+) -> Value {
+    let open_lang = opening.unwrap_or(active.lang);
+    let notify_region = crate::country_profile::resolve_with(None, active.home_country.as_deref(), active.notify_lang);
+    let mut langs: Vec<&'static str> = Vec::new();
+    for code in [
+        crate::country_profile::stt_in(region, open_lang),
+        crate::country_profile::stt_in(notify_region, active.notify_lang),
+    ] {
+        if !langs.contains(&code) {
+            langs.push(code);
+        }
+    }
     if let Some(code) = extra_other {
         if !langs.contains(&code) {
             langs.push(code);
@@ -1891,7 +1921,8 @@ fn stt_errand_config_with(
     }
     let mut cfg = json!({ "languageCodes": langs });
     let owner = active.owner.trim();
-    if !owner.is_empty() && langs.contains(&crate::locale::phrases(active.lang).stt) {
+    let owner_region = crate::country_profile::resolve_with(None, active.home_country.as_deref(), active.lang);
+    if !owner.is_empty() && langs.contains(&crate::country_profile::stt_in(owner_region, active.lang)) {
         cfg["customVocabulary"] = json!([owner.chars().take(40).collect::<String>()]);
     }
     cfg
@@ -1906,14 +1937,31 @@ fn stt_errand_config_with(
 /// ([`CallLangPlan::caller_other_stt`]): the AI answers in it, and its goodbye in
 /// Thai, Russian, Arabic or Hindi must come back in that script to be noticed.
 fn stt_ai_config(opening: Option<crate::locale::Lang>, extra: Option<&'static str>) -> Value {
-    json!({ "languageCodes": stt_ai_codes(opening, extra) })
+    stt_ai_config_in(None, opening, extra)
+}
+
+fn stt_ai_config_in(
+    region: Option<crate::country_profile::Region>,
+    opening: Option<crate::locale::Lang>,
+    extra: Option<&'static str>,
+) -> Value {
+    json!({ "languageCodes": stt_ai_codes_in(region, opening, extra) })
 }
 
 /// The codes of [`stt_ai_config`].
-fn stt_ai_codes(opening: Option<crate::locale::Lang>, extra: Option<&'static str>) -> Vec<&'static str> {
+fn stt_ai_codes_in(
+    region: Option<crate::country_profile::Region>,
+    opening: Option<crate::locale::Lang>,
+    extra: Option<&'static str>,
+) -> Vec<&'static str> {
     let own = crate::locale::current();
-    let langs: Vec<crate::locale::Lang> = opening.into_iter().chain([own]).collect();
-    let mut codes = stt_codes(&langs);
+    let mut codes: Vec<&'static str> = Vec::new();
+    for l in opening.into_iter().chain([own]) {
+        let code = crate::country_profile::stt_in(region, l);
+        if !codes.contains(&code) {
+            codes.push(code);
+        }
+    }
     if let Some(e) = extra.filter(|e| !codes.contains(e)) {
         codes.push(e);
     }
@@ -2348,12 +2396,97 @@ fn turn_ends_with_closing(text: &str) -> bool {
         || crate::closing::ai_says_translated_farewell(text)
 }
 
-fn persona_stall_wrap_up_client_content() -> String {
-    persona_stall_wrap_up_in(crate::locale::current())
+const STALL_WRAP_UP_MIN_REGION_REASONS: usize = 3;
+const STALL_WRAP_UP_RECENT_LIMIT: usize = 3;
+
+#[derive(Default)]
+struct RecentWrapUpReasons {
+    recent: std::collections::VecDeque<String>,
 }
 
-fn persona_stall_wrap_up_in(lang: crate::locale::Lang) -> String {
-    crate::prompts::client_turn(&crate::prompts::pack(lang).kick_stall_wrap_up)
+impl RecentWrapUpReasons {
+    fn pick(&mut self, candidates: &[String], rand_index: impl FnOnce(usize) -> usize) -> String {
+        if candidates.is_empty() {
+            return String::new();
+        }
+        // Avoid the last 3 used reasons; if every candidate was used recently
+        // (e.g. a 3-item regional list on its 4th call), drop older entries
+        // from the exclusion window first so the immediate previous one stays excluded.
+        let mut chosen: Option<&String> = None;
+        for exclude_count in (0..=self.recent.len()).rev() {
+            let skip = self.recent.len() - exclude_count;
+            let pool: Vec<&String> = candidates
+                .iter()
+                .filter(|c| !self.recent.iter().skip(skip).any(|r| r == *c))
+                .collect();
+            if !pool.is_empty() {
+                let idx = rand_index(pool.len()) % pool.len();
+                chosen = Some(pool[idx]);
+                break;
+            }
+        }
+        let picked = chosen.unwrap_or(&candidates[0]).clone();
+        if self.recent.len() >= STALL_WRAP_UP_RECENT_LIMIT {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(picked.clone());
+        picked
+    }
+}
+
+fn stall_wrap_up_candidates(
+    lang: crate::locale::Lang,
+    region: Option<crate::country_profile::Region>,
+) -> Vec<String> {
+    if let Some(r) = region {
+        let local = crate::country_profile::wrap_up_reasons(r, lang);
+        if local.len() >= STALL_WRAP_UP_MIN_REGION_REASONS {
+            return local;
+        }
+    }
+    crate::prompts::pack(lang).stall_wrap_up_reasons.clone()
+}
+
+fn persona_stall_wrap_up_with(
+    lang: crate::locale::Lang,
+    region: Option<crate::country_profile::Region>,
+    recent: &mut RecentWrapUpReasons,
+    rand_index: impl FnOnce(usize) -> usize,
+) -> String {
+    let p = crate::prompts::pack(lang);
+    let candidates = stall_wrap_up_candidates(lang, region);
+    let reason = recent.pick(&candidates, rand_index);
+    let text = crate::prompt_book::fill_in(&p.kick_stall_wrap_up, &[("reason", &reason)]);
+    crate::prompts::client_turn(&text)
+}
+
+fn random_reason_index(len: usize) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let mut buf = [0u8; 8];
+    if getrandom::getrandom(&mut buf).is_ok() {
+        (u64::from_le_bytes(buf) as usize) % len
+    } else {
+        0
+    }
+}
+
+static RECENT_STALL_WRAP_UP: std::sync::OnceLock<std::sync::Mutex<RecentWrapUpReasons>> =
+    std::sync::OnceLock::new();
+
+fn persona_stall_wrap_up_client_content() -> String {
+    persona_stall_wrap_up_in(crate::locale::current(), None)
+}
+
+fn persona_stall_wrap_up_in(
+    lang: crate::locale::Lang,
+    region: Option<crate::country_profile::Region>,
+) -> String {
+    let lock = RECENT_STALL_WRAP_UP
+        .get_or_init(|| std::sync::Mutex::new(RecentWrapUpReasons::default()));
+    let mut recent = lock.lock().unwrap_or_else(|e| e.into_inner());
+    persona_stall_wrap_up_with(lang, region, &mut recent, random_reason_index)
 }
 
 /// Sales / scam stalling: the caller is trying to leave and the model is told
@@ -5788,13 +5921,14 @@ pub async fn run_session(
                 // and stall / carrier-prompt / bye detection all read this STT; a caller
                 // from abroad gets their own language first (or auto-detect).
                 // An appointment's call-back: no vocabulary for its callee (Outbound::other_side_stt).
-                "inputAudioTranscription": with_cantonese_stt(outbound.other_side_stt_for(
+                "inputAudioTranscription": with_cantonese_stt(outbound.other_side_stt_in(
                     lang_plan.caller_stt.as_deref(),
                     lang_plan.opening,
                     lang_plan.caller_other_stt,
+                    lang_plan.region,
                     &crate::locale::active(),
                 ), cantonese),
-                "outputAudioTranscription": with_cantonese_stt(stt_ai_config(opening_lang, lang_plan.caller_other_stt), cantonese),
+                "outputAudioTranscription": with_cantonese_stt(stt_ai_config_in(lang_plan.region, opening_lang, lang_plan.caller_other_stt), cantonese),
                 "realtimeInputConfig": realtime_input_config(server_vad)
             }
         });
@@ -6435,7 +6569,7 @@ pub async fn run_session(
     let mut lang_notes = LangNoteState::default();
     // Hints for the AI's own voice. A caller found to speak Thai, Russian, Arabic or
     // Hindi adds theirs; the next rotated session carries it (`ai_stt_grown`).
-    let mut ai_stt_codes = stt_ai_codes(opening_lang, lang_plan.caller_other_stt);
+    let mut ai_stt_codes = stt_ai_codes_in(lang_plan.region, opening_lang, lang_plan.caller_other_stt);
     if cantonese {
         ai_stt_codes.retain(|c| *c != CANTONESE_STT);
         ai_stt_codes.insert(0, CANTONESE_STT);
@@ -7836,7 +7970,7 @@ pub async fn run_session(
                 wrap_up_sent = true;
                 repeat_guard.clear();
                 let nudge = if stall_on {
-                    in_spoken_language(persona_stall_wrap_up_in(kick_lang), Some(call_language.spoken()))
+                    in_spoken_language(persona_stall_wrap_up_in(kick_lang, scope_region), Some(call_language.spoken()))
                 } else if errand.is_some() {
                     crate::errands::wrap_up_client_content()
                 } else {

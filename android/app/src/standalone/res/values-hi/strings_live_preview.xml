@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">कॉलर</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">आपने AI को बताया</string>
+    <string name="lp_who_carrier">ऑपरेटर का संदेश</string>
+    <string name="lp_btn_reject">अस्वीकार करें</string>
+    <string name="lp_btn_ai">AI को जवाब देने दें</string>
+    <string name="lp_btn_me">उठाएँ</string>
+    <string name="lp_btn_hangup">कॉल काटें</string>
+    <string name="lp_btn_minimize">छोटा करें</string>
+    <string name="lp_btn_take_over">कॉल लें</string>
+    <string name="lp_btn_view">कॉल देखें</string>
+    <string name="lp_btn_send">भेजें</string>
+    <string name="lp_btn_tell_ai">AI को बताएँ</string>
+    <string name="lp_translate">अनुवाद करें</string>
+    <string name="lp_note_hint">AI को बताएँ क्या चल रहा है, जैसे आज मैं घर पर हूँ</string>
+    <string name="lp_note_hint_reply">AI को क्या पता होना चाहिए?</string>
+    <string name="lp_ring_unknown">अज्ञात नंबर</string>
+    <string name="lp_kind_mobile">मोबाइल</string>
+    <string name="lp_kind_landline">लैंडलाइन</string>
+    <string name="lp_kind_toll_free">टोल-फ़्री</string>
+    <string name="lp_kind_premium">प्रीमियम-रेट</string>
+    <string name="lp_kind_hidden">छिपा हुआ नंबर</string>
+    <string name="lp_last_none">पहले कोई कॉल नहीं</string>
+    <string name="lp_locked_hint">कॉल देखने के लिए अनलॉक करें</string>
+    <string name="lp_ai_listening">AI सुन रहा है</string>
+    <string name="lp_ai_speaking">AI बोल रहा है</string>
+    <string name="lp_note_dropped_other">AI तक नहीं पहुँचाया गया।</string>
+    <string name="lp_note_send_failed">भेजा नहीं गया। फिर कोशिश करें।</string>
+    <string name="lp_evt_ai_live">AI जवाब दे रहा है</string>
+    <string name="lp_reject_failed">अस्वीकार नहीं हो सकी। AI जवाब देगा।</string>
+    <string name="lp_answer_failed">कॉल नहीं उठ सकी। फिर कोशिश करें।</string>
+</resources>

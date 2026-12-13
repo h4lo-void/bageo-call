@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">المتصل</string>
+    <string name="ov_who_ai">الذكاء الاصطناعي</string>
+    <string name="ov_who_owner_note">أخبرتَ الذكاء الاصطناعي</string>
+    <string name="ov_who_carrier">رسالة المشغّل</string>
+    <string name="ov_btn_hangup">إنهاء</string>
+    <string name="ov_btn_take_over">سأرد أنا</string>
+    <string name="ov_btn_collapse">طي</string>
+    <string name="ov_btn_send">إرسال</string>
+    <string name="ov_btn_close">إغلاق</string>
+    <string name="ov_note_hint">أخبر الذكاء الاصطناعي بما يجري، مثل: أنا في البيت اليوم</string>
+    <string name="ov_translate">ترجمة</string>
+    <string name="ov_ai_speaking">الذكاء الاصطناعي يتحدث</string>
+    <string name="ov_ai_listening">الذكاء الاصطناعي يستمع</string>
+    <string name="ov_ring_unknown">رقم غير معروف</string>
+    <string name="ov_note_waiting">في الانتظار</string>
+    <string name="ov_note_sent">تم التمرير</string>
+    <string name="ov_note_failed">لم يُرسل. حاول مرة أخرى.</string>
+    <string name="ov_note_dropped">لم يتم التمرير</string>
+    <string name="ov_capsule_desc">مكالمة Bageo. انقر للفتح، واسحب للتحريك.</string>
+    <string name="ov_btn_tell_ai">أخبر الذكاء الاصطناعي</string>
+    <string name="ov_note_hint_reply">ماذا ينبغي أن يعرف الذكاء الاصطناعي؟</string>
+</resources>

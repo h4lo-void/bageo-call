@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo-യുടെ സിസ്റ്റം മൊഡ്യൂൾ പ്രവർത്തിക്കുന്നില്ല. ഫോൺ റീസ്റ്റാർട്ട് ചെയ്ത് വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="sa_mode_err_in_call">നിങ്ങൾ കോളിലാണ്. കട്ട് ചെയ്ത് വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="sa_mode_err_busy">ഇപ്പോഴും മാറുകയാണ്. അല്പം കാത്തിരിക്കുക.</string>
+    <string name="sa_mode_err_save">മാറ്റം സേവ് ചെയ്യാനായില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="sa_mode_err_dialer">Bageo-യെ ഡിഫോൾട്ട് ഫോൺ ആപ്പാക്കാനായില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="sa_mode_err_screening">Bageo-യെ കോൾ സ്ക്രീനിംഗ് ആപ്പാക്കാനായില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="sa_mode_err_dnd">ശല്യപ്പെടുത്തരുത് മാറ്റാനായില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">ക്രമീകരണം → മോഡുകളിൽ “%1$s” ഓഫാക്കി വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="sa_mode_err_volume">റിങ് വോളിയം ഇപ്പോഴും കുറവാണ്. വോളിയം ബട്ടണുകൾ കൊണ്ട് കൂട്ടുക.</string>
+    <string name="sa_mode_err_other">മാറ്റാനായില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
+</resources>

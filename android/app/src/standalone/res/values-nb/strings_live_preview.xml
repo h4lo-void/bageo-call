@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Anroper</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">Du sa til AI</string>
+    <string name="lp_who_carrier">Melding fra operatøren</string>
+    <string name="lp_btn_reject">Avvis</string>
+    <string name="lp_btn_ai">La AI svare</string>
+    <string name="lp_btn_me">Svar</string>
+    <string name="lp_btn_hangup">Legg på</string>
+    <string name="lp_btn_minimize">Minimer</string>
+    <string name="lp_btn_take_over">Ta over</string>
+    <string name="lp_btn_view">Vis anrop</string>
+    <string name="lp_btn_send">Send</string>
+    <string name="lp_btn_tell_ai">Si det til AI</string>
+    <string name="lp_translate">Oversett</string>
+    <string name="lp_note_hint">Fortell AI hva som skjer, f.eks. jeg er hjemme i dag</string>
+    <string name="lp_note_hint_reply">Hva bør AI vite?</string>
+    <string name="lp_ring_unknown">Ukjent nummer</string>
+    <string name="lp_kind_mobile">Mobil</string>
+    <string name="lp_kind_landline">Fasttelefon</string>
+    <string name="lp_kind_toll_free">Gratisnummer</string>
+    <string name="lp_kind_premium">Betalingsnummer</string>
+    <string name="lp_kind_hidden">Skjult nummer</string>
+    <string name="lp_last_none">Ingen tidligere anrop</string>
+    <string name="lp_locked_hint">Lås opp for å se anropet</string>
+    <string name="lp_ai_listening">AI lytter</string>
+    <string name="lp_ai_speaking">AI snakker</string>
+    <string name="lp_note_dropped_other">Ikke videreformidlet til AI.</string>
+    <string name="lp_note_send_failed">Ikke sendt. Prøv igjen.</string>
+    <string name="lp_evt_ai_live">AI svarer</string>
+    <string name="lp_reject_failed">Kunne ikke avvise. AI svarer.</string>
+    <string name="lp_answer_failed">Kunne ikke svare. Prøv igjen.</string>
+</resources>

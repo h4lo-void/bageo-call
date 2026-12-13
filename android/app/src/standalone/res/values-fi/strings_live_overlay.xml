@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Soittaja</string>
+    <string name="ov_who_ai">Tekoäly</string>
+    <string name="ov_who_owner_note">Kerroit tekoälylle</string>
+    <string name="ov_who_carrier">Operaattorin viesti</string>
+    <string name="ov_btn_hangup">Lopeta puhelu</string>
+    <string name="ov_btn_take_over">Otan puhelun</string>
+    <string name="ov_btn_collapse">Pienennä</string>
+    <string name="ov_btn_send">Lähetä</string>
+    <string name="ov_btn_close">Sulje</string>
+    <string name="ov_note_hint">Kerro tekoälylle tilanne, esim. olen tänään kotona</string>
+    <string name="ov_translate">Käännä</string>
+    <string name="ov_ai_speaking">Tekoäly puhuu</string>
+    <string name="ov_ai_listening">Tekoäly kuuntelee</string>
+    <string name="ov_ring_unknown">Tuntematon numero</string>
+    <string name="ov_note_waiting">Odottaa</string>
+    <string name="ov_note_sent">Välitetty</string>
+    <string name="ov_note_failed">Ei lähetetty. Yritä uudelleen.</string>
+    <string name="ov_note_dropped">Ei välitetty</string>
+    <string name="ov_capsule_desc">Bageo-puhelu. Avaa napauttamalla, siirrä vetämällä.</string>
+    <string name="ov_btn_tell_ai">Kerro tekoälylle</string>
+    <string name="ov_note_hint_reply">Mitä tekoälyn pitäisi tietää?</string>
+</resources>

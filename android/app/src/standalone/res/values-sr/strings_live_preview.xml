@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Позивалац</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">Рекли сте AI-ју</string>
+    <string name="lp_who_carrier">Порука оператера</string>
+    <string name="lp_btn_reject">Одбиј</string>
+    <string name="lp_btn_ai">Нека се јави AI</string>
+    <string name="lp_btn_me">Јави се</string>
+    <string name="lp_btn_hangup">Прекини</string>
+    <string name="lp_btn_minimize">Умањи</string>
+    <string name="lp_btn_take_over">Преузми</string>
+    <string name="lp_btn_view">Прикажи позив</string>
+    <string name="lp_btn_send">Пошаљи</string>
+    <string name="lp_btn_tell_ai">Реци AI-ју</string>
+    <string name="lp_translate">Преведи</string>
+    <string name="lp_note_hint">Реците AI-ју шта се дешава, нпр. Данас сам код куће</string>
+    <string name="lp_note_hint_reply">Шта AI треба да зна?</string>
+    <string name="lp_ring_unknown">Непознат број</string>
+    <string name="lp_kind_mobile">Мобилни</string>
+    <string name="lp_kind_landline">Фиксни</string>
+    <string name="lp_kind_toll_free">Бесплатан број</string>
+    <string name="lp_kind_premium">Број са повећаном тарифом</string>
+    <string name="lp_kind_hidden">Сакривен број</string>
+    <string name="lp_last_none">Нема претходних позива</string>
+    <string name="lp_locked_hint">Откључајте да видите позив</string>
+    <string name="lp_ai_listening">AI слуша</string>
+    <string name="lp_ai_speaking">AI говори</string>
+    <string name="lp_note_dropped_other">Није прослеђено AI-ју.</string>
+    <string name="lp_note_send_failed">Није послато. Покушајте поново.</string>
+    <string name="lp_evt_ai_live">AI се јавља</string>
+    <string name="lp_reject_failed">Одбијање није успело. AI ће се јавити.</string>
+    <string name="lp_answer_failed">Јављање није успело. Покушајте поново.</string>
+</resources>

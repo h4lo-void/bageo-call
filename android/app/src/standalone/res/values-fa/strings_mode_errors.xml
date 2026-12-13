@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">ماژول سیستمی Bageo اجرا نمی‌شود. گوشی را راه‌اندازی مجدد کنید و دوباره تلاش کنید.</string>
+    <string name="sa_mode_err_in_call">در تماس هستید. قطع کنید و دوباره تلاش کنید.</string>
+    <string name="sa_mode_err_busy">تغییر هنوز در جریان است. کمی صبر کنید.</string>
+    <string name="sa_mode_err_save">تغییر ذخیره نشد. دوباره تلاش کنید.</string>
+    <string name="sa_mode_err_dialer">Bageo برنامهٔ پیش‌فرض تلفن نشد. دوباره تلاش کنید.</string>
+    <string name="sa_mode_err_screening">Bageo برنامهٔ غربال تماس نشد. دوباره تلاش کنید.</string>
+    <string name="sa_mode_err_dnd">تغییر حالت مزاحم نشوید ممکن نشد. دوباره تلاش کنید.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">«%1$s» را در تنظیمات ← حالت‌ها خاموش کنید و دوباره تلاش کنید.</string>
+    <string name="sa_mode_err_volume">صدای زنگ هنوز کم است. با دکمه‌های صدا آن را زیاد کنید.</string>
+    <string name="sa_mode_err_other">تغییر ممکن نشد. دوباره تلاش کنید.</string>
+</resources>
