@@ -27,8 +27,8 @@
 //! - `POST /api/updates/apply` installs the data and language packs through
 //!   the downloads that already exist ([pack_update::check_now],
 //!   [extras::download_now]); a data update needs `backup_ack` until the
-//!   owner has once been reminded to back up. On a Windows setup install with
-//!   a program key ([crate::update_program::offered]) a newer Bageo is
+//!   owner has once been reminded to back up. On a Windows setup install or a
+//!   Mac app, with a program key ([crate::update_program::offered]), a newer Bageo is
 //!   `update` too: it always needs `backup_ack` and goes last
 //!   ([crate::update_program]); anywhere else it stays a link or a how-to.
 
@@ -389,7 +389,7 @@ fn bageo_item(latest: &str, kind: InstallKind, program: bool) -> Option<Value> {
     }
     let id = format!("bageo@{latest}");
     Some(match kind {
-        InstallKind::WindowsSetup if program => json!({ "id": id, "kind": "bageo", "version": latest, "action": "update" }),
+        InstallKind::WindowsSetup | InstallKind::MacosApp if program => json!({ "id": id, "kind": "bageo", "version": latest, "action": "update" }),
         InstallKind::Docker | InstallKind::Linux => {
             let howto = if kind == InstallKind::Docker { "docker" } else { "linux" };
             json!({ "id": id, "kind": "bageo", "version": latest, "action": "howto", "howto": howto })
@@ -1136,15 +1136,18 @@ mod tests {
             let key = if action == "howto" { "howto" } else { "url" };
             assert_eq!(it[key], extra, "{kind:?}");
             assert!(it.get(if action == "howto" { "url" } else { "howto" }).is_none(), "{kind:?}");
-            // With a program key only the Windows setup updates itself.
-            if kind != InstallKind::WindowsSetup {
+            // With a program key only the Windows setup and the Mac app update themselves.
+            if !matches!(kind, InstallKind::WindowsSetup | InstallKind::MacosApp) {
                 assert_eq!(bageo_item(ver, kind, true), Some(it), "{kind:?}");
             }
         }
-        assert_eq!(
-            bageo_item(ver, InstallKind::WindowsSetup, true),
-            Some(json!({ "id": "bageo@99.2.3", "kind": "bageo", "version": "99.2.3", "action": "update" }))
-        );
+        for kind in [InstallKind::WindowsSetup, InstallKind::MacosApp] {
+            assert_eq!(
+                bageo_item(ver, kind, true),
+                Some(json!({ "id": "bageo@99.2.3", "kind": "bageo", "version": "99.2.3", "action": "update" })),
+                "{kind:?}"
+            );
+        }
     }
 
     /// The phone app on a computer's Bageo gets the phone module (when its

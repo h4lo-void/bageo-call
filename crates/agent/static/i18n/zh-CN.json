@@ -1725,6 +1725,8 @@
     "up_r_unsigned": "新版本没有通过安全检查",
     "up_r_stale": "版本信息已过期，请稍后再试",
     "up_r_no_space": "磁盘空间不足",
+    "up_r_translocated": "请先把 Bageo 拖到“应用程序”",
+    "up_r_not_writable": "Bageo 所在的位置无法自动更新，请下载新版",
     "up_r_slow": "Bageo 还没重新打开，请稍后刷新页面"
   }
 }

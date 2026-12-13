@@ -1725,6 +1725,8 @@
     "up_r_unsigned": "La nouvelle version n’a pas passé le contrôle de sécurité.",
     "up_r_stale": "Les infos de version ont expiré. Réessayez plus tard.",
     "up_r_no_space": "Espace disque insuffisant.",
+    "up_r_translocated": "Déplacez d’abord Bageo dans « Applications ».",
+    "up_r_not_writable": "Bageo ne peut pas se mettre à jour là où il se trouve. Téléchargez la nouvelle version.",
     "up_r_slow": "Bageo n’a pas encore redémarré. Rechargez la page plus tard."
   }
 }

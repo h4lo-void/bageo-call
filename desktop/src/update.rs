@@ -19,6 +19,9 @@
 //! keeps Bageo, which then removes its note, and this program stays. Only a
 //! note written since this program started counts: the one the setup started
 //! it after is older.
+//!
+//! On a Mac the previous version is the whole `Bageo.app.old` beside the app
+//! ([put_back_app]): the two are swapped by renaming, never copied over.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -197,6 +200,66 @@ pub fn program_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
 }
 
+/// The Mac app `dir` (`<…>.app/Contents/MacOS`) belongs to, when the one
+/// from before its last update is beside it (`<name>.old`): both.
+pub fn app_with_old(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let contents = dir.parent()?;
+    let app = contents.parent()?;
+    let is_app = dir.file_name()? == "MacOS" && contents.file_name()? == "Contents" && app.extension().is_some_and(|e| e == "app");
+    let old = app.parent()?.join(format!("{}.old", app.file_name()?.to_string_lossy()));
+    (is_app && old.is_dir()).then(|| (app.to_path_buf(), old))
+}
+
+/// Puts the Mac app `old` back as `app`: the app now is renamed aside, `old`
+/// renamed into its place and checked with `verify`; anything that fails
+/// puts both back as they were. The app set aside is then removed (this
+/// program, running from it, keeps running). The data is not in the app.
+pub fn put_back_app(app: &Path, old: &Path, verify: impl Fn(&Path) -> bool) -> Result<usize, String> {
+    let name = app.file_name().ok_or("no app")?.to_string_lossy().into_owned();
+    let aside = app.with_file_name(format!(".{name}.bad"));
+    let _ = fs::remove_dir_all(&aside);
+    fs::rename(app, &aside).map_err(|e| format!("{name} cannot be set aside: {e}"))?;
+    if let Err(e) = fs::rename(old, app) {
+        let _ = fs::rename(&aside, app);
+        return Err(format!("{name}.old cannot be put back: {e}"));
+    }
+    if !verify(app) {
+        let _ = fs::rename(app, old);
+        let _ = fs::rename(&aside, app);
+        return Err(format!("{name}.old does not check out"));
+    }
+    let _ = fs::remove_dir_all(&aside);
+    Ok(1)
+}
+
+/// The app's code signature checks out (`codesign`, as the update checks it).
+#[cfg(target_os = "macos")]
+fn signature_ok(app: &Path) -> bool {
+    use std::process::{Command, Stdio};
+    Command::new("/usr/bin/codesign")
+        .args(["--verify", "--deep", "--strict"])
+        .arg(app)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn signature_ok(_app: &Path) -> bool {
+    true
+}
+
+/// Puts the previous version back: the whole app on a Mac, else the
+/// program files kept in `rollback`.
+pub fn restore(dir: &Path) -> Result<usize, String> {
+    match app_with_old(dir) {
+        Some((app, old)) => put_back_app(&app, &old, signature_ok),
+        None => put_back(dir),
+    }
+}
+
 /// The question after an update that did not come up: title, then text.
 pub fn texts(lang: &str) -> (&'static str, &'static str) {
     match lang {
@@ -231,7 +294,42 @@ fn ask(title: &str, text: &str) -> bool {
     unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) == IDYES }
 }
 
-#[cfg(not(windows))]
+/// The two answers of that question: yes, then no.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn answers(lang: &str) -> (&'static str, &'static str) {
+    match lang {
+        "zh-TW" | "zh-CN" => ("是", "否"),
+        "ja" => ("はい", "いいえ"),
+        "ko" => ("예", "아니요"),
+        "es" => ("Sí", "No"),
+        "fr" => ("Oui", "Non"),
+        "de" => ("Ja", "Nein"),
+        "pt" => ("Sim", "Não"),
+        _ => ("Yes", "No"),
+    }
+}
+
+/// Asks yes or no in a dialog of the Mac's (its words passed as arguments);
+/// false when there is none.
+#[cfg(target_os = "macos")]
+fn ask(title: &str, text: &str) -> bool {
+    use std::process::{Command, Stdio};
+    let lang = crate::status::resolve_lang(None, &sys_locale::get_locale().unwrap_or_default());
+    let (yes, no) = answers(&lang);
+    let mut cmd = Command::new("/usr/bin/osascript");
+    for line in [
+        "on run argv",
+        "display dialog (item 2 of argv) with title (item 1 of argv) buttons {item 4 of argv, item 3 of argv} default button 2 with icon caution",
+        "return button returned of result",
+        "end run",
+    ] {
+        cmd.arg("-e").arg(line);
+    }
+    cmd.args([title, text, yes, no]).stdin(Stdio::null()).stderr(Stdio::null());
+    cmd.output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == yes)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn ask(_title: &str, _text: &str) -> bool {
     false
 }
@@ -239,7 +337,7 @@ fn ask(_title: &str, _text: &str) -> bool {
 /// Puts the previous version back before Bageo starts (`--rollback`).
 pub fn rollback_now(app: &AppHandle) -> Result<usize, String> {
     let dir = program_dir().ok_or("no program folder")?;
-    let n = put_back(&dir)?;
+    let n = restore(&dir)?;
     if let Some(local) = app.state::<Shared>().local.as_ref() {
         clear_pending(local.data_dir());
     }
@@ -276,7 +374,7 @@ pub async fn watch(app: AppHandle) {
     }
     let Some(dir) = program_dir() else { return };
     let handle = app.clone();
-    let done = tauri::async_runtime::spawn_blocking(move || local::restart_with(&handle, || put_back(&dir))).await;
+    let done = tauri::async_runtime::spawn_blocking(move || local::restart_with(&handle, || restore(&dir))).await;
     if matches!(done, Ok(Ok(_))) {
         clear_pending(&data_dir);
     }
@@ -329,6 +427,66 @@ mod tests {
         fs::create_dir_all(app.join(ROLLBACK_DIR)).unwrap();
         assert!(put_back(app).is_err());
         assert_eq!(fs::read_to_string(app.join("agent.exe")).unwrap(), "old agent");
+    }
+
+    /// A Mac app with `Bageo.app.old` beside it, Bageo's data elsewhere.
+    fn mac_apps(d: &Dir) -> (PathBuf, PathBuf, PathBuf) {
+        let apps = d.0.join("Applications");
+        let app = apps.join("Bageo.app");
+        let old = apps.join("Bageo.app.old");
+        for (dir, what) in [(&app, "new agent"), (&old, "old agent")] {
+            fs::create_dir_all(dir.join("Contents").join("MacOS")).unwrap();
+            fs::write(dir.join("Contents").join("MacOS").join("agent"), what).unwrap();
+        }
+        let data = d.0.join("Library").join("Bageo").join("data").join("calls");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("settings.json"), "{}").unwrap();
+        (app, old, data)
+    }
+
+    fn agent_of(app: &Path) -> String {
+        fs::read_to_string(app.join("Contents").join("MacOS").join("agent")).unwrap()
+    }
+
+    /// On a Mac the whole app from before comes back by renaming: the newer
+    /// one goes, the data stays. One that does not check out changes nothing.
+    #[test]
+    fn the_mac_app_from_before_is_put_back_whole() {
+        let d = tmp("mac-app");
+        let (app, old, data) = mac_apps(&d);
+        let macos = app.join("Contents").join("MacOS");
+        assert_eq!(app_with_old(&macos), Some((app.clone(), old.clone())));
+        assert_eq!(put_back_app(&app, &old, |_| false), Err("Bageo.app.old does not check out".into()));
+        assert_eq!((agent_of(&app), agent_of(&old)), ("new agent".into(), "old agent".into()), "nothing changed");
+        let checked = std::cell::RefCell::new(Vec::new());
+        assert_eq!(
+            put_back_app(&app, &old, |a| {
+                checked.borrow_mut().push(a.to_path_buf());
+                true
+            }),
+            Ok(1)
+        );
+        assert_eq!(checked.borrow().as_slice(), std::slice::from_ref(&app));
+        assert_eq!(agent_of(&app), "old agent");
+        assert!(!old.exists());
+        let left: Vec<String> = fs::read_dir(app.parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(left, ["Bageo.app"], "the newer app is gone");
+        assert_eq!(fs::read_to_string(data.join("settings.json")).unwrap(), "{}");
+        // Nothing from before: no Mac app to put back, and restore changes nothing.
+        assert_eq!(app_with_old(&macos), None);
+        assert!(restore(&macos).is_err());
+        assert_eq!(agent_of(&app), "old agent");
+        assert_eq!(app_with_old(&d.0), None);
+        assert_eq!(app_with_old(&d.0.join("Applications").join("Bageo").join("Contents").join("MacOS")), None);
+    }
+
+    #[test]
+    fn the_answers_are_in_each_language() {
+        for lang in ["en", "zh-TW", "zh-CN", "ja", "ko", "es", "fr", "de", "pt"] {
+            let (yes, no) = answers(lang);
+            assert!(!yes.is_empty() && !no.is_empty() && yes != no, "{lang}");
+        }
+        assert_eq!(answers("th"), answers("en"));
     }
 
     #[test]
