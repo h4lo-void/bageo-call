@@ -541,8 +541,16 @@ pub(crate) async fn run<B: std::future::Future<Output = bool>>(
 #[cfg_attr(not(windows), allow(dead_code))]
 fn setup_args(log: &Path) -> Vec<std::ffi::OsString> {
     let mut log_arg = std::ffi::OsString::from("/LOG=");
-    log_arg.push(log);
+    log_arg.push(whole_path(log));
     SETUP_ARGS.iter().map(std::ffi::OsString::from).chain([log_arg]).collect()
+}
+
+/// `p` from the root: the data folder is often given relative to Bageo's
+/// folder (`data/calls`), and the setup runs in a folder of its own, where a
+/// relative `/LOG=` names a folder that is not there (the setup then fails
+/// at once with exit code 1).
+fn whole_path(p: &Path) -> PathBuf {
+    std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// Starts the setup on its own: it outlives Bageo and waits for it to close.
@@ -551,7 +559,8 @@ pub(crate) fn launch_setup(exe: &Path, log: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    let mut cmd = std::process::Command::new(exe);
+    let exe = whole_path(exe);
+    let mut cmd = std::process::Command::new(&exe);
     cmd.args(setup_args(log))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -604,7 +613,7 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
     let task = tokio::spawn(async move {
         let gate = Gate { kind: crate::updates::install_kind(), password_set: crate::updates::password_set(&state) };
         let app_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
-        let place = Place { data_dir: PathBuf::from(&state.settings.calls_data_dir), app_dir, max_bytes: MAX_SETUP_BYTES };
+        let place = Place { data_dir: whole_path(Path::new(&state.settings.calls_data_dir)), app_dir, max_bytes: MAX_SETUP_BYTES };
         let busy = || {
             let state = state.clone();
             async move { crate::calls_http::busy_with_calls(&state).await || dial_soon(&state) }
@@ -613,7 +622,7 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
     });
     let answer = task.await.unwrap_or_else(|_| Answer::of(Outcome::Failed));
     if answer.outcome == Outcome::Started {
-        let updates = PathBuf::from(&after.settings.calls_data_dir).join(UPDATES_DIR);
+        let updates = whole_path(Path::new(&after.settings.calls_data_dir)).join(UPDATES_DIR);
         tokio::spawn(async move {
             tokio::time::sleep(CLOSE_AFTER).await;
             let ended = setup_ended();
@@ -839,6 +848,12 @@ mod tests {
             setup_args(&log),
             ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/BAGEORELAUNCH=1"].map(std::ffi::OsString::from).into_iter().chain([want_log]).collect::<Vec<_>>()
         );
+        // A data folder given relative to Bageo's folder: the setup, which
+        // runs in a folder of its own, still gets its log's whole path.
+        let relative = Path::new("data").join("calls").join(UPDATES_DIR).join("setup-x.log");
+        let mut whole = std::ffi::OsString::from("/LOG=");
+        whole.push(std::env::current_dir().unwrap().join(&relative));
+        assert_eq!(setup_args(&relative).last(), Some(&whole));
         assert!(!closing(), "only start() closes Bageo, after the answer");
         // Pressed again right away: the setup may still be running.
         let (again, launched) = press(&windows(), &src(&good(&k), &[&k], &t.trust), &t.place, false).await;
