@@ -341,10 +341,15 @@ dialog::before{touch-action:none}
 }
 /* the keyboard leaves only a strip (a phone on its side): nothing stays put over the field
    (the sheets' part is after this layer, over the shared look) */
-html.kb-tight{scroll-padding-block:8px}
-.kb-tight .app-bar{display:none}
-.kb-tight .tabbar{transform:translateY(calc(100% + 1px))}/* a back gesture in progress: each screen shows its own big title, the bar's own fades out */
+html.kb-tight{scroll-padding-block:calc(8px + var(--inset-top)) 8px}
+/* the top bar folds to the status bar's own strip, so nothing slides under the clock and icons */
+.kb-tight .app-bar{min-height:0;height:var(--inset-top);overflow:hidden}
+.kb-tight .app-bar>*{display:none}
+.kb-tight .tabbar{transform:translateY(calc(100% + 1px))}
+/* a back gesture in progress: the screen going away carries its own big title, the bar shows
+   the title of the screen below (never two big titles over each other) */
 .pback .app-bar :is(.app-title,.app-back){opacity:0!important;transition:opacity .15s var(--ease)}
+.pback.pback-under .app-bar .app-title{opacity:1!important;transform:none}
 .banner.warn b{color:var(--red);font-weight:500}
 #nsetDlgForm>.row:first-child{position:sticky;top:0;z-index:2;margin-inline:calc(var(--pad) * -1);padding:4px var(--pad) 8px;background:var(--sheet)}
 .hero-desc{display:block;margin-top:2px;color:var(--muted);font-size:13px;transition:opacity .18s}
@@ -789,6 +794,25 @@ dialog.acts form{padding:8px 0 0}
 .live-mini-acts{display:flex;gap:8px;margin-top:10px}
 .live-mini-acts button{flex:1 1 0;min-width:0;min-height:36px;padding:6px 10px;border:0;border-radius:10px;background:var(--fill);color:var(--accent);font-size:14px;font-weight:500;cursor:pointer}
 .live-mini-acts button:active{background:var(--press)}
+/* a phone on its side: who calls on one side with the call buttons under it, what is said and the
+   box to the AI on the other; each side scrolls on its own, the buttons always show */
+@media (orientation:landscape) and (max-height:560px){
+  .live-ov{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);grid-template-rows:minmax(0,1fr) auto auto;grid-template-areas:"top feed" "top err" "acts ask";padding:var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left)}
+  .live-ov-top{grid-area:top;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;justify-content:safe center;padding:12px 20px 8px;scrollbar-width:none}
+  .live-ov-top::-webkit-scrollbar{display:none}
+  .live-ov-who{font-size:24px}
+  .live-ov-feed{grid-area:feed;padding:52px 20px 8px}
+  .live-ov-err{grid-area:err;margin:4px 16px 0}
+  .live-ov-ask{grid-area:ask;align-self:end;margin:8px 16px 12px}
+  .live-ov-acts{grid-area:acts;align-self:end;gap:8px;padding:8px 12px 12px}
+  .live-ov-ab .ic-ring{width:52px;height:52px}
+}
+/* the keyboard leaves only a strip: only what is said and the box being typed in, in the space
+   above the keyboard (--vv-h, --vv-top: the visible part, set by the keyboard script) */
+.kb-tight .live-ov{display:flex;flex-direction:column;inset:auto 0;top:var(--vv-top,0px);height:var(--vv-h,100dvh);padding-bottom:0}
+.kb-tight .live-ov :is(.live-ov-top,.live-ov-acts,.live-ov-tr){display:none}
+.kb-tight .live-ov-feed{padding-block:4px}
+.kb-tight .live-ov-ask{align-self:stretch;margin:6px 12px 8px}
 /* <!-- /batch4:live --> */
 
 /* <!-- batch4:notify --> */
@@ -881,10 +905,11 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 #heroCard .bsw.ai-row>span>b{font-size:18px;font-weight:500}
 #heroCard.ai-warn .bsw.ai-row{background:transparent;color:var(--text)}
 #heroCard.ai-warn .bsw.ai-row:active{background-color:color-mix(in srgb,var(--text) 6%,transparent)}
-/* the keyboard leaves only a strip: a sheet takes the whole height, without its handle, and its title and buttons scroll with it */
-.kb-tight .beer dialog.bottom{max-block-size:100dvh;border-start-start-radius:0;border-start-end-radius:0}
+/* the keyboard leaves only a strip: a sheet takes the whole height below the status bar, without its
+   handle, and its title and buttons scroll with it */
+.kb-tight .beer dialog.bottom{max-block-size:calc(100dvh - var(--inset-top));border-start-start-radius:0;border-start-end-radius:0}
 .kb-tight .beer dialog.bottom::before{display:none}
-.kb-tight .beer dialog.bottom>form{max-block-size:100dvh}
+.kb-tight .beer dialog.bottom>form{max-block-size:calc(100dvh - var(--inset-top))}
 .kb-tight .beer dialog.bottom :is(.dlg-btns,.dlg-head){position:static}
 </style>
 </head>
@@ -1151,11 +1176,11 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
   <!-- ======================= TAB 3: CONTACTS ======================= -->
   <section id="view-contacts" data-view="contacts" hidden>
     <div class="chip-bar" id="ctTabs" role="tablist" style="margin-top:4px">
-      <button type="button" class="fchip" role="tab" data-kind="all" aria-selected="true"><span data-i18n="ct_tab_all"></span> <span id="ctCntAll"></span></button>
-      <button type="button" class="fchip" role="tab" data-kind="contact" aria-selected="false"><span data-i18n="ct_tab_contact"></span> <span id="ctCntContact"></span></button>
-      <button type="button" class="fchip" role="tab" data-kind="whitelist" aria-selected="false"><span data-i18n="ct_tab_whitelist"></span> <span id="ctCntWhitelist"></span></button>
-      <button type="button" class="fchip" role="tab" data-kind="blacklist" aria-selected="false"><span data-i18n="ct_tab_blacklist"></span> <span id="ctCntBlacklist"></span></button>
-      <button type="button" class="fchip" role="tab" data-kind="stall" aria-selected="false"><span data-i18n="ct_tab_stall"></span> <span id="ctCntStall"></span></button>
+      <button type="button" class="fchip" role="tab" data-kind="all" aria-selected="true"><span dir="auto"><span data-i18n="ct_tab_all"></span> <bdi id="ctCntAll" dir="ltr"></bdi></span></button>
+      <button type="button" class="fchip" role="tab" data-kind="contact" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_contact"></span> <bdi id="ctCntContact" dir="ltr"></bdi></span></button>
+      <button type="button" class="fchip" role="tab" data-kind="whitelist" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_whitelist"></span> <bdi id="ctCntWhitelist" dir="ltr"></bdi></span></button>
+      <button type="button" class="fchip" role="tab" data-kind="blacklist" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_blacklist"></span> <bdi id="ctCntBlacklist" dir="ltr"></bdi></span></button>
+      <button type="button" class="fchip" role="tab" data-kind="stall" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_stall"></span> <bdi id="ctCntStall" dir="ltr"></bdi></span></button>
       <i class="ind" aria-hidden="true"></i>
     </div>
 
@@ -1523,7 +1548,7 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
           </label>
           <div class="bfld">
             <textarea id="f-owner_status_text" data-k="owner_status_text" data-t="text" rows="3" maxlength="400" dir="auto" data-i18n-ph="f_status_ph" data-i18n-aria="f_status"></textarea>
-            <div class="help"><span id="statusCount">0</span> / 400</div>
+            <div class="help"><bdi dir="ltr"><span id="statusCount">0</span> / 400</bdi></div>
           </div>
         </div>
 
@@ -1558,7 +1583,7 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
             <input type="text" id="f-about_parcel" data-k="about_parcel" data-t="text" maxlength="80" dir="auto" /></div>
           <div class="bfld"><label for="f-about_extra" data-i18n="ab_extra"></label>
             <textarea id="f-about_extra" data-k="about_extra" data-t="text" rows="3" maxlength="300" dir="auto"></textarea>
-            <div class="help"><span id="abExtraCount">0</span> / 300</div></div>
+            <div class="help"><bdi dir="ltr"><span id="abExtraCount">0</span> / 300</bdi></div></div>
         </div>
 
         <div class="bcard">
@@ -1802,7 +1827,7 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
             <div data-secret="backup_password"></div>
             <div class="help" data-i18n="bk_pw_h"></div></div>
           <div class="subbox" id="bkFilesBox">
-            <h3 class="gl"><span data-i18n="bk_files"></span> <span id="bkCount"></span></h3>
+            <h3 class="gl"><span dir="auto"><span data-i18n="bk_files"></span> <bdi id="bkCount" dir="ltr"></bdi></span></h3>
             <div id="bkList"></div>
             <button type="button" class="link" id="btnBkAll" hidden></button>
           </div>
@@ -2122,7 +2147,7 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
     <h2 id="bkExpTitle" data-i18n="bk_exp_title"></h2>
     <div id="bkExpItems"></div>
     <p class="help" id="bkExpHas"></p>
-    <label class="bsw"><span><b data-i18n="bk_exp_enc"></b></span><span class="switch icon"><input type="checkbox" id="bkExpEnc" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+    <label class="bsw"><span><b data-i18n="bk_exp_enc"></b><small data-i18n="bk_exp_enc_h"></small></span><span class="switch icon"><input type="checkbox" id="bkExpEnc" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
     <div id="bkExpPwBox" hidden>
       <div class="bfld"><label for="bkExpPw" data-i18n="bk_exp_pw"></label><input type="password" id="bkExpPw" autocomplete="new-password" spellcheck="false" /></div>
       <div class="bfld"><label for="bkExpPw2" data-i18n="bk_exp_pw2"></label><input type="password" id="bkExpPw2" autocomplete="new-password" spellcheck="false" /></div>
@@ -2246,6 +2271,8 @@ let native = {
   ai_enabled: true,
   switching: false,
   mode_error: "",
+  mode_error_code: "",
+  mode_error_dnd: "",
   audio_fit: "",
   audio_fit_note: "",
   live_ai_call: false,
@@ -2349,7 +2376,7 @@ window.__onBageoContactsSynced = function (res) {
     toast(t("m_sync_done", { added: res.added || 0, merged: res.merged || 0 }));
     contactsChanged();
   } else if (res.error && res.error !== "no_permission") {
-    toast(errCodeText(res.error), true);
+    toast(nativeErrText(res.error), true);
   }
 };
 
@@ -2665,6 +2692,36 @@ function errCodeText(code) {
   const key = phoneKey("err_" + String(code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_"));
   return hasText(key) ? t(key) : t("err_try_again");
 }
+// The app's own failures come as codes (the same codes the app uses), worded here in the page's
+// language: a mode switch (native.mode_error_code, with native.mode_error_dnd naming a Do Not
+// Disturb mode that stays on), a contacts sync. A code not in the table reads "That didn't work".
+const NATIVE_ERR = {
+  in_call: "ph_nerr_in_call",
+  busy: "ph_nerr_busy",
+  no_root: "ph_nerr_no_root",
+  save_failed: "ph_nerr_save_failed",
+  dialer_failed: "ph_nerr_dialer_failed",
+  screening_failed: "ph_nerr_screening_failed",
+  dnd_failed: "ph_nerr_dnd_failed",
+  volume_failed: "ph_nerr_volume_failed",
+  volume: "ph_nerr_volume_failed",
+  invalid_mode: "ph_nerr_failed",
+  failed: "ph_nerr_failed",
+  agent_not_ready: "ph_nerr_agent_not_ready",
+  sync_failed: "ph_nerr_sync_failed",
+};
+function nativeErrText(code, vars) {
+  const c = String(code || "").trim().toLowerCase();
+  if (c === "dnd_failed" && vars && String(vars.mode || "").trim()) return t("ph_nerr_dnd_mode", { mode: String(vars.mode).trim() });
+  return NATIVE_ERR[c] ? t(NATIVE_ERR[c]) : errCodeText(c);
+}
+// Why the last switch did not go through: the app's code in words; an older app sends its own
+// sentence (in the phone's language), shown as it is.
+function modeErrorText() {
+  const code = String(native.mode_error_code || "").trim();
+  if (code) return nativeErrText(code, { mode: native.mode_error_dnd });
+  return String(native.mode_error || "").trim();
+}
 // Codes worded by another code's sentence.
 const ERR_SAME_AS = { contacts_save_failed: "save_failed", backup_password_short: "password_too_short" };
 function apiErrorText(data, status) {
@@ -2914,6 +2971,7 @@ function setLang(l) {
   if (detail.call) renderDetail();
   renderAppts();
   relabelSettings();
+  if ($("f-ambience_kind")) ambPvSync();
   renderErrands();
   renderContacts();
   renderImport();
@@ -3035,18 +3093,23 @@ function renderHeader() {
   $("appBack").hidden = !sub;
   $("appBackLabel").textContent = sub ? t(inDetail || backTo ? "tab_calls" : "tab_settings") : "";
 
-  let title = "";
+  let title = "", isNumber = false;
   if (inDetail) {
     const c = detail.call;
     const who = contactOf(c);
-    title = who ? who.name : c ? (String(c.caller_id || "").trim() || t("hidden_number")) : t("d_label");
+    const num = c ? String(c.caller_id || "").trim() : "";
+    title = who ? who.name : c ? (num || t("hidden_number")) : t("d_label");
+    isNumber = !who && !!num;
   } else if (inSubpage) {
     title = t(SUBPAGES[settingsSub] || "tab_settings");
   }
   const homeTitled = view === "settings" && !sub;
   if (homeTitled) title = t("tab_settings");
-  $("appTitle").textContent = title;
-  $("pageTitle").textContent = title;
+  // A number reads left to right in every language.
+  for (const el of [$("appTitle"), $("pageTitle")]) {
+    if (isNumber) clear(el).append(h("bdi", { dir: "ltr", text: title }));
+    else el.textContent = title;
+  }
   $("pageTitle").hidden = !sub && !homeTitled;
 
   $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands");
@@ -3308,7 +3371,7 @@ function renderHero() {
   }
 
   // The failure reason takes the place of the line under the title, so the card keeps its height.
-  const err = String(native.mode_error || "").trim();
+  const err = modeErrorText();
   const desc = err ? err : t(warn ? "m_ai_warn_desc" : ai ? "m_ai_on_desc" : "m_ai_off_desc");
   const de = $("heroDesc");
   de.classList.toggle("err", !!err);
@@ -3734,9 +3797,10 @@ function callRow(c) {
     onclick: () => { haptic("tap"); setHash("call=" + c.id); },
   },
     h("span", { class: "call-top" },
-      h("span", { class: "call-who", text: who ? who.name : (c.caller_id || t("hidden_number")) }),
+      who || !c.caller_id ? h("span", { class: "call-who", text: who ? who.name : t("hidden_number") })
+        : h("span", { class: "call-who" }, h("bdi", { dir: "ltr", text: c.caller_id })),
       simBadge ? h("span", { class: "call-sim", text: simBadge }) : null,
-      h("span", { class: "call-when", text: fmtClockTime(new Date(c.started_at)) })),
+      h("span", { class: "call-when", dir: "auto", text: fmtClockTime(new Date(c.started_at)) })),
     sub.length ? h("span", { class: "call-sub" }, sub) : null);
 }
 
@@ -4259,7 +4323,7 @@ function renderDetail() {
   const meta = clear($("dMeta"));
   const st = callMark(c, k);
   const parts = [];
-  if (who && c.caller_id) parts.push(h("bdi", { text: c.caller_id }));
+  if (who && c.caller_id) parts.push(h("bdi", { dir: "ltr", text: c.caller_id }));
   if (st) parts.push(h("span", { class: st.cls, text: st.text }));
   parts.push(document.createTextNode(fmtFull(c.started_at)));
   const dur = isLive(c) ? liveDurEl(c) : c.duration_ms ? document.createTextNode(fmtDur(c.duration_ms)) : null;
@@ -5559,7 +5623,7 @@ function errandCard(e) {
       h("span", { class: "tag", text: t(e.identity === "owner" ? "er_as_owner" : "er_as_assistant") }),
       e.redial ? h("span", { class: "tag", text: t("er_redial_min", { min: Number(e.grab_min) || (er.grab && Number(er.grab.window_min)) || 30 }) }) : null,
       simBadge ? h("span", { class: "tag", text: simBadge }) : null,
-      h("span", { text: fmtWhen(e.created_at) }))));
+      h("span", { dir: "auto", text: fmtWhen(e.created_at) }))));
   const task = String(e.task || "");
   const long = task.length > 140 || task.split("\n").length > 3;
   const open = erExpanded.has(e.id);
@@ -7260,13 +7324,20 @@ function pvPlayFailed(au) {
   m.statusEl.textContent = t("pv_failed", { msg: t("err_try_again") });
 }
 // "Background only" has nothing to play while no background sound is chosen: it is off and says why.
+// The line says so by a flag (data-bed-off, "err" after a press), not by its words, so it is
+// worded again in a new language and goes once a sound is chosen.
+function ambBedOff(st, err) {
+  st.dataset.bedOff = err ? "err" : "1";
+  st.className = "pv-status" + (err ? " err" : "");
+  st.textContent = t("pv_bed_off");
+}
 function ambPvSync() {
   const off = ($("f-ambience_kind").value || "off") === "off";
   const bed = $("btnPvBed");
   if (!$("btnPvBoth").disabled) bed.disabled = off;
   const st = $("pvAmbStatus");
-  if (off && !st.textContent) { st.className = "pv-status"; st.textContent = t("pv_bed_off"); }
-  else if (!off && st.textContent === t("pv_bed_off")) st.textContent = "";
+  if (off && (st.dataset.bedOff || !st.textContent)) ambBedOff(st, st.dataset.bedOff === "err");
+  else if (!off && st.dataset.bedOff) { delete st.dataset.bedOff; st.className = "pv-status"; st.textContent = ""; }
 }
 // Nothing is made on its own: a preview that is not there yet shows a button
 // that makes it once with the owner's saved Gemini key (none saved: the button
@@ -7281,6 +7352,7 @@ function pvOfferMake(params, statusEl, audioEl, what, buttons) {
 async function playPreview(params, statusEl, audioEl, what, buttons) {
   const seq = (pvSeq.get(audioEl) || 0) + 1;
   pvSeq.set(audioEl, seq);
+  delete statusEl.dataset.bedOff;
   buttons.forEach((b) => { b.disabled = true; });
   statusEl.className = "pv-status";
   clear(statusEl).append(h("span", { class: "spin", style: "vertical-align:-3px;margin-inline-end:8px" }), t(params.make ? "pv_making" : "pv_preparing"));
@@ -7334,7 +7406,7 @@ $("btnPvBoth").addEventListener("click", () => {
 });
 $("btnPvBed").addEventListener("click", () => {
   const kind = $("f-ambience_kind").value || "off";
-  if (kind === "off") { $("pvAmbStatus").className = "pv-status err"; $("pvAmbStatus").textContent = t("pv_bed_off"); return; }
+  if (kind === "off") { ambBedOff($("pvAmbStatus"), true); return; }
   playPreview({ voice: "none", ambience: kind, level: $("f-ambience_level").value || "2", lang: pvLang() }, $("pvAmbStatus"), $("pvAmbAudio"), selText($("f-ambience_kind")), [$("btnPvBoth"), $("btnPvBed")]);
 });
 
@@ -8830,27 +8902,31 @@ $("exLangDlg").addEventListener("close", lpRender);
     titlesBack(x);
     if (same) x.under.hidden = x.underHidden;
   }
-  // While the gesture lasts, each screen carries its own big title (the top one's moves with it, the
-  // one below shows its own) and the bar's title and back arrow fade out, so no two titles overlap.
+  // While the gesture lasts, the screen going away carries its own big title at its top edge (it
+  // stays in sight there, over what scrolled under it, and moves with that screen), and the bar,
+  // above both screens, shows the title of the screen below in place of its own and of the back
+  // arrow: the two titles never meet, in any language or text size.
   function titlesOn(x) {
     const pt = $("pageTitle");
+    const bar = "calc(var(--top-h) + var(--inset-top))";
     if (!pt.hidden) {
-      x.topTitle = h("h2", { class: "ptitle", "aria-hidden": "true", text: pt.textContent });
+      x.topTitle = pt.cloneNode(true);
+      x.topTitle.removeAttribute("id");
+      x.topTitle.setAttribute("aria-hidden", "true");
+      x.topTitle.style.cssText = "position:sticky;top:" + bar + ";z-index:3;margin-top:0;padding-top:8px;background:var(--bg)";
       x.top.prepend(x.topTitle);
       pt.hidden = true;
       x.ptHidden = true;
     }
-    if (x.underTitle) {
-      x.underTitleEl = h("h2", { class: "ptitle", "aria-hidden": "true", text: x.underTitle });
-      x.under.prepend(x.underTitleEl);
-    }
+    $("appTitle").textContent = x.underTitle || "";
     document.documentElement.classList.add("pback");
+    document.documentElement.classList.toggle("pback-under", !!x.underTitle);
   }
   function titlesBack(x) {
     if (x.topTitle) { x.topTitle.remove(); x.topTitle = null; }
-    if (x.underTitleEl) { x.underTitleEl.remove(); x.underTitleEl = null; }
-    if (x.ptHidden) { x.ptHidden = false; renderHeader(); }
-    document.documentElement.classList.remove("pback");
+    x.ptHidden = false;
+    document.documentElement.classList.remove("pback", "pback-under");
+    renderHeader();
   }
   // A going back that was committed happens once: when its animation ends, or at once when
   // something else comes first (a new gesture). It is skipped when the page already moved on.
@@ -8891,9 +8967,14 @@ $("exLangDlg").addEventListener("close", lpRender);
       if (!g.calm) {
         const bar = "calc(var(--top-h) + var(--inset-top))";
         tg.under.hidden = false;
-        tg.under.style.cssText += ";position:fixed;inset-inline:0;top:" + bar + ";bottom:0;overflow:hidden;z-index:1;padding-inline:calc(var(--pad) + var(--inset-left)) calc(var(--pad) + var(--inset-right))";
-        tg.top.style.cssText += ";position:relative;z-index:2;min-height:calc(100dvh - " + bar + ");background:var(--bg);box-shadow:0 0 24px rgba(0,0,0,.2);will-change:transform;transform-origin:" + (g.dir > 0 ? "100%" : "0%") + " 50%";
+        // The screen below shows dimmed, so what peeks out beside the shrinking one never reads as part of it.
+        tg.under.style.cssText += ";position:fixed;inset-inline:0;top:" + bar + ";bottom:0;overflow:hidden;z-index:1;opacity:.4;padding-inline:calc(var(--pad) + var(--inset-left)) calc(var(--pad) + var(--inset-right))";
+        tg.top.style.cssText += ";position:relative;z-index:2;min-height:calc(100dvh - " + bar + ");background:var(--bg);box-shadow:0 0 0 1px var(--line),0 0 24px rgba(0,0,0,.2);will-change:transform";
         titlesOn(g);
+        // It shrinks toward the edge under the bar, so its top (and its title) never slides down
+        // to show the screen below behind it.
+        const edge = Math.max(0, $("appBar").getBoundingClientRect().bottom - tg.top.getBoundingClientRect().top);
+        tg.top.style.transformOrigin = (g.dir > 0 ? "100%" : "0%") + " " + Math.round(edge) + "px";
       }
       return true;
     }
@@ -8911,7 +8992,10 @@ $("exLangDlg").addEventListener("close", lpRender);
     if (phase === "commit") {
       cur.committed = true;
       if (cur.calm) cur.top.style.opacity = "0";
-      else { cur.top.style.transform = "translateX(" + (cur.dir * innerWidth * 0.3) + "px) scale(.9)"; cur.top.style.opacity = "0"; }
+      else {
+        cur.top.style.transform = "translateX(" + (cur.dir * innerWidth * 0.3) + "px) scale(.9)"; cur.top.style.opacity = "0";
+        cur.under.style.transition = "opacity .22s var(--ease)"; cur.under.style.opacity = "1";
+      }
       cur.timer = setTimeout(() => finish(cur), cur.calm ? 200 : 220);
       return true;
     }
@@ -9874,6 +9958,22 @@ window.__bageoHandleBack = function () {
     $("nsetDlgForm").scrollTop = 0;
   }
 
+  // The four styles side by side, or two to a row when a name does not fit its column (large
+  // text, a long word): a word is never broken in the middle.
+  const stylesBox = $("nsetDlgStyles");
+  let stylesW = -1;
+  function fitStyles() {
+    const w = stylesBox.clientWidth;
+    // Out of sight (the sheet closed): measured again when it shows, in the language then.
+    if (!w) { stylesW = -1; return; }
+    if (w === stylesW) return;
+    stylesW = w;
+    stylesBox.classList.remove("two");
+    const long = [...stylesBox.querySelectorAll(".nset-st>span:last-child")].some((s) => s.getBoundingClientRect().width > s.parentElement.clientWidth + 1);
+    stylesBox.classList.toggle("two", long);
+  }
+  if (typeof ResizeObserver === "function") new ResizeObserver(fitStyles).observe(stylesBox);
+
   $("nsetPermGo").addEventListener("click", () => {
     if (!window.BageoLive) return;
     if (permAction === "overlay" && typeof window.BageoLive.openOverlaySettings === "function") window.BageoLive.openOverlaySettings();
@@ -9974,7 +10074,14 @@ window.__bageoHandleBack = function () {
     const up = ime === null ? base - hh > 120 : ime;
     root.classList.toggle("kb-up", up);
     root.classList.toggle("kb-tight", root.classList.contains("kb-open") && hh < 320);
+    place();
   }
+  // The part above the keyboard, for what has to stay in it (the live call's box to the AI).
+  function place() {
+    root.style.setProperty("--vv-h", Math.round(vv ? vv.height : innerHeight) + "px");
+    root.style.setProperty("--vv-top", Math.round(vv ? vv.offsetTop : 0) + "px");
+  }
+  if (vv) vv.addEventListener("scroll", place);
   window.__onBageoIme = (visible) => { ime = visible == null ? null : !!visible; measure(); };
   const again = () => { measure(); const el = document.activeElement; if (isText(el)) center(el); };
   if (vv) vv.addEventListener("resize", again);

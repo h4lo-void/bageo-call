@@ -1675,6 +1675,19 @@
     "sv_spam_check_hangup": "모든 통화 검사, 끊기",
     "sv_spam_hangup": "감지하면 바로 끊기",
     "pv_paused": "일시정지됨",
-    "pv_ended": "재생 완료"
+    "pv_ended": "재생 완료",
+    "ph_nerr_in_call": "통화 중에는 전환할 수 없습니다. 먼저 통화를 끊으세요.",
+    "ph_nerr_busy": "전환 중입니다. 잠시 기다려 주세요.",
+    "ph_nerr_no_root": "Bageo Uplink가 실행되고 있지 않습니다. Magisk 또는 KernelSU에서 켠 뒤 휴대폰을 다시 시작하세요.",
+    "ph_nerr_save_failed": "모드를 저장하지 못했습니다. 다시 시도하세요.",
+    "ph_nerr_dialer_failed": "기본 전화 앱을 바꾸지 못했습니다. 다시 시도하세요.",
+    "ph_nerr_screening_failed": "통화 스크리닝을 바꾸지 못했습니다. 다시 시도하세요.",
+    "ph_nerr_dnd_failed": "방해 금지 모드를 바꾸지 못했습니다. 다시 시도하세요.",
+    "ph_nerr_dnd_mode": "방해 금지 모드가 아직 켜져 있습니다. '설정' → '모드'에서 '{mode}'을(를) 끄세요.",
+    "ph_nerr_volume_failed": "벨소리 음량이 작습니다. 음량 버튼으로 키우세요.",
+    "ph_nerr_failed": "전환하지 못했습니다. 다시 시도하세요.",
+    "ph_nerr_agent_not_ready": "Bageo가 아직 시작 중입니다. 잠시 후 다시 시도하세요.",
+    "ph_nerr_sync_failed": "연락처를 동기화하지 못했습니다. 다시 시도하세요.",
+    "bk_exp_enc_h": "이름과 나에 관한 메모는 암호화한 파일에만 들어갑니다."
   }
 }

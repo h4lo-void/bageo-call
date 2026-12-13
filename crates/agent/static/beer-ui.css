@@ -175,8 +175,11 @@
   .beer dialog.bottom.acts .a:active{background-color:var(--b-press)}
   .beer dialog.bottom.acts .a.neg{color:var(--error)}
   .beer dialog.bottom.acts .a.bold{font-weight:600}
+  /* a name too long for a quarter (large text, a long word): two to a row (the page sets .two),
+     words wrap whole and are never cut or hyphenated */
   .beer .nset-styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-block-start:12px}
-  .beer .nset-st{all:unset;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:7px;padding:4px 0;color:var(--on-surface-variant);font-size:13px;line-height:1.25;text-align:center;cursor:pointer;overflow-wrap:anywhere}
+  .beer .nset-styles.two{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:16px}
+  .beer .nset-st{all:unset;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:7px;padding:4px 0;color:var(--on-surface-variant);font-size:13px;line-height:1.25;text-align:center;cursor:pointer;overflow-wrap:break-word;word-break:normal;hyphens:manual}
   .beer .nset-st::after{display:none}
   .beer .nset-st[aria-checked=true]{color:var(--primary);font-weight:700}
   .beer .nset-st .mini{display:block;position:relative;inline-size:min(72px,100%);block-size:128px;border-radius:14px;border:1.5px solid var(--outline);background:var(--surface-container-highest);overflow:hidden;transition:box-shadow .2s var(--b-ease),border-color .2s var(--b-ease),transform .25s var(--b-ease)}

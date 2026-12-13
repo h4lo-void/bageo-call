@@ -1135,7 +1135,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
         <div class="er-pick" id="erPick" hidden></div></div>
       <div class="bfld"><label for="erTask" data-i18n="er_task"></label>
         <textarea id="erTask" rows="4" maxlength="1000" data-i18n-ph="er_task_ph"></textarea>
-        <div class="help row"><span class="grow" data-i18n="er_task_h"></span><span class="er-count" id="erTaskCount">0 / 1000</span></div></div>
+        <div class="help row"><span class="grow" data-i18n="er_task_h"></span><span class="er-count" id="erTaskCount" dir="ltr">0 / 1000</span></div></div>
       <div class="bfld"><div class="lbl" id="lbl-er-id" data-i18n="er_identity"></div>
         <div class="choice" role="radiogroup" aria-labelledby="lbl-er-id">
           <label><input type="radio" name="er_identity" value="assistant" checked /><span><b id="erIdAssistant"></b></span></label>
@@ -1185,11 +1185,11 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
   <section id="view-contacts" data-view="contacts" hidden>
     <h1 class="view-title" data-i18n="tab_contacts"></h1>
     <div class="seg" id="ctTabs" role="tablist" style="margin-bottom:14px;flex-wrap:wrap">
-      <button type="button" role="tab" data-kind="all" aria-selected="true"><span data-i18n="ct_tab_all"></span> <span class="muted small" id="ctCntAll"></span></button>
-      <button type="button" role="tab" data-kind="contact" aria-selected="false"><span data-i18n="ct_tab_contact"></span> <span class="muted small" id="ctCntContact"></span></button>
-      <button type="button" role="tab" data-kind="whitelist" aria-selected="false"><span data-i18n="ct_tab_whitelist"></span> <span class="muted small" id="ctCntWhitelist"></span></button>
-      <button type="button" role="tab" data-kind="blacklist" aria-selected="false"><span data-i18n="ct_tab_blacklist"></span> <span class="muted small" id="ctCntBlacklist"></span></button>
-      <button type="button" role="tab" data-kind="stall" aria-selected="false"><span data-i18n="ct_tab_stall"></span> <span class="muted small" id="ctCntStall"></span></button>
+      <button type="button" role="tab" data-kind="all" aria-selected="true"><span dir="auto"><span data-i18n="ct_tab_all"></span> <bdi class="muted small" id="ctCntAll" dir="ltr"></bdi></span></button>
+      <button type="button" role="tab" data-kind="contact" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_contact"></span> <bdi class="muted small" id="ctCntContact" dir="ltr"></bdi></span></button>
+      <button type="button" role="tab" data-kind="whitelist" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_whitelist"></span> <bdi class="muted small" id="ctCntWhitelist" dir="ltr"></bdi></span></button>
+      <button type="button" role="tab" data-kind="blacklist" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_blacklist"></span> <bdi class="muted small" id="ctCntBlacklist" dir="ltr"></bdi></span></button>
+      <button type="button" role="tab" data-kind="stall" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_stall"></span> <bdi class="muted small" id="ctCntStall" dir="ltr"></bdi></span></button>
     </div>
     <div class="bcard" id="ctBlackCard" style="margin-bottom:14px" hidden>
       <div class="bfld" style="margin:0"><label for="blQuickMode" data-i18n="bl_mode"></label>
@@ -1576,7 +1576,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
             <input type="text" id="f-about_parcel" data-k="about_parcel" data-t="text" maxlength="80" /></div>
           <div class="bfld"><label for="f-about_extra" data-i18n="ab_extra"></label>
             <textarea id="f-about_extra" data-k="about_extra" data-t="text" rows="3" maxlength="300"></textarea>
-            <div class="help"><span id="abExtraCount">0</span> / 300</div></div>
+            <div class="help"><bdi dir="ltr"><span id="abExtraCount">0</span> / 300</bdi></div></div>
           <div class="hr"></div>
           <div class="bfld"><label for="f-owner_aliases" data-i18n="f_owner_aliases"></label>
             <textarea id="f-owner_aliases" data-k="owner_aliases" data-t="lines" rows="2" spellcheck="false" data-i18n-ph="f_owner_aliases_ph"></textarea>
@@ -1585,7 +1585,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
             <label class="bsw"><span><b data-i18n="f_status"></b><small data-i18n="f_status_h"></small></span><span class="switch icon"><input type="checkbox" data-k="owner_status_enabled" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <div class="bfld" style="margin-top:4px">
               <textarea id="f-owner_status_text" data-k="owner_status_text" data-t="text" rows="2" maxlength="400" data-i18n-ph="f_status_ph" data-i18n-aria="f_status"></textarea>
-              <div class="help"><span id="statusCount">0</span> / 400</div></div>
+              <div class="help"><bdi dir="ltr"><span id="statusCount">0</span> / 400</bdi></div></div>
           </div>
           <div class="bfld"><label for="f-knowledge_notes" data-i18n="f_knowledge"></label>
             <textarea id="f-knowledge_notes" data-k="knowledge_notes" data-t="text" rows="5" maxlength="6000" data-i18n-ph="f_knowledge_ph"></textarea>
@@ -1688,7 +1688,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
             <input type="file" id="bkFile" hidden accept=".zip,.json,.bageo,application/zip,application/json" />
           </div>
           <div class="subbox" id="bkFilesBox" style="padding-top:14px;margin-top:14px">
-            <div><b data-i18n="bk_files"></b><span id="bkCount"></span></div>
+            <div><span dir="auto"><b data-i18n="bk_files"></b><bdi id="bkCount" dir="ltr"></bdi></span></div>
             <div class="bk-list" id="bkList"></div>
             <button type="button" class="btn sm ghost" id="btnBkAll" hidden></button>
           </div>
@@ -1987,7 +1987,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
   <form method="dialog" id="bkExpForm">
     <h2 id="bkExpTitle" data-i18n="bk_exp_title"></h2>
     <div class="bk-items" id="bkExpItems"></div>
-    <label class="bsw" id="bkExpEncRow"><span><b data-i18n="bk_exp_enc"></b></span><span class="switch icon"><input type="checkbox" id="bkExpEnc" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+    <label class="bsw" id="bkExpEncRow"><span><b data-i18n="bk_exp_enc"></b><small data-i18n="bk_exp_enc_h"></small></span><span class="switch icon"><input type="checkbox" id="bkExpEnc" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
     <div id="bkExpPwBox" hidden>
       <div class="bfld"><label for="bkExpPw" data-i18n="bk_exp_pw"></label>
         <input type="password" id="bkExpPw" autocomplete="new-password" spellcheck="false" /></div>

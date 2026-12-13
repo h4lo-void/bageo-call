@@ -1675,6 +1675,19 @@
     "sv_spam_check_hangup": "全通話をチェックし、切る",
     "sv_spam_hangup": "検出したら切る",
     "pv_paused": "一時停止中",
-    "pv_ended": "再生終了"
+    "pv_ended": "再生終了",
+    "ph_nerr_in_call": "通話中は切り替えられません。先に通話を終了してください。",
+    "ph_nerr_busy": "切り替え中です。しばらくお待ちください。",
+    "ph_nerr_no_root": "Bageo Uplink が動いていません。Magisk か KernelSU で有効にして、スマホを再起動してください。",
+    "ph_nerr_save_failed": "モードを保存できませんでした。もう一度お試しください。",
+    "ph_nerr_dialer_failed": "標準の電話アプリを変更できませんでした。もう一度お試しください。",
+    "ph_nerr_screening_failed": "着信のふるい分けを変更できませんでした。もう一度お試しください。",
+    "ph_nerr_dnd_failed": "サイレントモードを変更できませんでした。もう一度お試しください。",
+    "ph_nerr_dnd_mode": "サイレントモードがまだオンです。「設定」→「モード」で「{mode}」をオフにしてください。",
+    "ph_nerr_volume_failed": "着信音が小さくなっています。音量ボタンで上げてください。",
+    "ph_nerr_failed": "切り替えられませんでした。もう一度お試しください。",
+    "ph_nerr_agent_not_ready": "Bageo を起動中です。少ししてからもう一度お試しください。",
+    "ph_nerr_sync_failed": "連絡先を同期できませんでした。もう一度お試しください。",
+    "bk_exp_enc_h": "名前とあなたについてのメモは、暗号化したファイルにだけ入ります。"
   }
 }

@@ -121,6 +121,35 @@ const STORE_ITEMS: [&str; 5] = ["keys", "contacts", "numbers", "phones", "errand
 /// The parts with credentials or personal data (people, their numbers and notes,
 /// SIMs, errands, calls, texts, to-dos): an export of any of them needs a password.
 const SEALED_ITEMS: [&str; 8] = ["keys", "contacts", "numbers", "phones", "errands", "calls", "sms", "tasks"];
+/// Settings of the item `settings` that are about the owner or other people:
+/// the owner's names, the desk note, what the AI is told about the owner, the
+/// owner's own prompts and spoken texts (they can hold the name), numbers and
+/// names. An export without a password leaves them out ([`without_personal`]);
+/// restoring a file without them keeps this computer's.
+const PERSONAL_SETTINGS: [&str; 22] = [
+    "owner_name",
+    "owner_aliases",
+    "owner_status_text",
+    "about_work",
+    "about_say",
+    "about_avoid",
+    "about_parcel",
+    "about_extra",
+    "knowledge_notes",
+    "contact_knowledge_notes",
+    "gemini_system_prompt",
+    "gemini_persona_prompt",
+    "gemini_assistant_prompt",
+    "reject_text",
+    "shaming_template",
+    "ivr_goodbye_text",
+    "ivr_vm_intro_text",
+    "ivr_vm_confirm_text",
+    "vm_reply_ack_text",
+    "spam_blocklist",
+    "name_corrections",
+    "gmail_from_name",
+];
 
 /// `items` as the parts they name (in [`ITEMS`] order); None when the list is
 /// empty or names something else.
@@ -422,6 +451,35 @@ fn settings_for(full: &[u8], want: &[&str]) -> (Option<Vec<u8>>, Vec<&'static st
         items.push("keys");
     }
     (serde_json::to_vec_pretty(&part).ok(), items)
+}
+
+/// The settings file `full` without [`PERSONAL_SETTINGS`] (a file that is not
+/// JSON stays as it is).
+fn without_personal(full: &[u8]) -> Vec<u8> {
+    let Ok(Value::Object(mut m)) = serde_json::from_slice::<Value>(full) else {
+        return full.to_vec();
+    };
+    m.retain(|k, _| !PERSONAL_SETTINGS.contains(&k.as_str()));
+    serde_json::to_vec(&Value::Object(m)).unwrap_or_else(|_| full.to_vec())
+}
+
+/// The settings file of a backup `text`, with this computer's value (`cur`) of
+/// each [`PERSONAL_SETTINGS`] field the file does not have.
+fn keep_personal(text: &str, cur: &[u8]) -> Option<String> {
+    let Ok(Value::Object(mut inc)) = serde_json::from_str::<Value>(text) else {
+        return None;
+    };
+    let Ok(Value::Object(cur)) = serde_json::from_slice::<Value>(cur) else {
+        return None;
+    };
+    let mut kept = false;
+    for f in PERSONAL_SETTINGS {
+        if let (false, Some(v)) = (inc.contains_key(f), cur.get(f)) {
+            inc.insert(f.to_string(), v.clone());
+            kept = true;
+        }
+    }
+    kept.then(|| Value::Object(inc).to_string())
 }
 
 // ---------------------------------------------------------------- the zip file
@@ -1756,11 +1814,13 @@ pub(crate) async fn run_backup_of(state: &CallsState, kind: Kind, items: Option<
 }
 
 /// The file "Export" downloads, of the parts `want` (encrypted with
-/// `password` when there is one): written to a temporary file (it can hold
+/// `password` when there is one; without one, the settings leave
+/// [`PERSONAL_SETTINGS`] out): written to a temporary file (it can hold
 /// every recording); its download name and that file.
 pub(crate) async fn export_file(state: &CallsState, want: Vec<&'static str>, password: Option<String>) -> Result<(String, PathBuf), RunErr> {
     let lay = Layout::of(state);
     let settings_json = state.settings_store.overrides_json();
+    let settings_json = if password.is_some() { settings_json } else { without_personal(&settings_json) };
     let now = Local::now();
     tokio::task::spawn_blocking(move || -> Result<(String, PathBuf), RunErr> {
         let stage = staging_dir(&lay.data);
@@ -2704,6 +2764,9 @@ async fn install(
     if (s || k) && staged_settings.is_file() {
         let text = std::fs::read_to_string(&staged_settings).context("read the settings of the backup")?;
         let text = text.trim_start_matches('\u{feff}');
+        // A file exported without a password has no personal settings: these stay.
+        let kept = (s && way == SettingsWay::Mix).then(|| keep_personal(text, &state.settings_store.overrides_json())).flatten();
+        let text = kept.as_deref().unwrap_or(text);
         let days_before = state.settings_store.snapshot().retention_days;
         let commands_before = state.settings_store.telegram_commands();
         let mut rt = match way {
@@ -3687,8 +3750,9 @@ mod tests {
         let done = apply(&b, &token, &["settings", "keys", "contacts"]).await.unwrap();
         assert_eq!(done["ok"], true);
         let rt = b.settings_store.snapshot();
-        // Fewer automatic backups kept (7 there, 10 here) only from the console.
-        assert_eq!((rt.owner_name.as_str(), rt.backup_keep, rt.gemini_api_key.as_str()), ("Sam Example", 10, FAKE_GEMINI));
+        // Fewer automatic backups kept (7 there, 10 here) only from the console. A file
+        // without a password leaves the owner's name out (it comes with an encrypted one).
+        assert_eq!((rt.owner_name.as_str(), rt.backup_keep, rt.gemini_api_key.as_str()), ("", 10, FAKE_GEMINI));
         assert_eq!(rt.public_url, "", "the address of this computer stays");
         assert_eq!(rt.notify_channels.len(), 1);
         assert_eq!(rt.notify_channels[0].token, FAKE_CHANNEL);
@@ -3696,7 +3760,7 @@ mod tests {
         assert_eq!((contacts.len(), contacts[0].name.as_str()), (1, "Alex Example"));
         assert_eq!(std::fs::read_to_string(rb.join(crate::phone_wifi::KEY_FILE)).unwrap(), FAKE_PAIRING);
         let saved = std::fs::read_to_string(rb.join("config").join("settings.json")).unwrap();
-        assert!(saved.contains("Sam Example"));
+        assert!(!saved.contains("Sam Example"));
 
         // A before_import copy came first: every part but the call records.
         let before = done["before_import"].as_str().unwrap();
@@ -3809,7 +3873,8 @@ mod tests {
         let a = keyed_state(&ra, "Sam Example").await;
         let (_, bytes) = export_bytes(&a, &["settings"]).await;
         let plain = unpacked(&bytes);
-        assert!(has(&plain, "Sam Example"), "the settings are there");
+        assert!(has(&plain, "backup_keep"), "the settings are there");
+        assert!(!has(&plain, "Sam Example"), "the owner's name only goes with a password");
         for secret in [FAKE_GEMINI, FAKE_SUMMARY, FAKE_CHANNEL, FAKE_PAIRING, "ntfy.example", "Test channel", "fake-topic", "fake-chat-a", "+15555550188", "summary-a.example"] {
             assert!(!has(&plain, secret), "{secret} leaked");
         }
@@ -3827,6 +3892,41 @@ mod tests {
         assert_eq!(manifest_items(&bytes), ["contacts"]);
         assert!(!has(&unpacked(&bytes), FAKE_GEMINI));
         let _ = std::fs::remove_dir_all(&ra);
+    }
+
+    #[tokio::test]
+    async fn a_plain_settings_export_leaves_personal_data_out_and_an_import_keeps_it_here() {
+        let (ra, rb) = (temp_root("pers-a"), temp_root("pers-b"));
+        let a = keyed_state(&ra, "Sam Example").await;
+        a.settings_store
+            .apply_patch(&json!({
+                "owner_aliases": ["Sammy Example", "王小明", "سامي مثال"],
+                "owner_status_text": "Fake desk note",
+                "about_work": "Fake bakery work",
+                "about_extra": "Fake extra about Sam",
+                "knowledge_notes": "Fake opening hours",
+                "talk_style_level": 4,
+            }))
+            .unwrap();
+        let (name, bytes) = export_bytes(&a, &["settings"]).await;
+        let plain = unpacked(&bytes);
+        assert!(has(&plain, "talk_style_level"), "the other settings are there");
+        for field in PERSONAL_SETTINGS {
+            assert!(!has(&plain, &format!("\"{field}\"")), "{field} left in");
+        }
+        for text in ["Sam Example", "Sammy Example", "王小明", "سامي مثال", "Fake desk note", "Fake bakery work", "Fake extra about Sam", "Fake opening hours"] {
+            assert!(!has(&plain, text), "{text} leaked");
+        }
+
+        // Put back elsewhere: the settings come, the personal ones there stay.
+        let b = keyed_state(&rb, "Bob Example").await;
+        b.settings_store.apply_patch(&json!({"owner_status_text": "Bob's fake note", "talk_style_level": 2})).unwrap();
+        let p = preview_upload(&b, &name, Bytes::from(bytes)).await.unwrap();
+        apply(&b, p["token"].as_str().unwrap(), &["settings"]).await.unwrap();
+        let rt = b.settings_store.snapshot();
+        assert_eq!((rt.owner_name.as_str(), rt.owner_status_text.as_str(), rt.talk_style_level), ("Bob Example", "Bob's fake note", 4));
+        let _ = std::fs::remove_dir_all(&ra);
+        let _ = std::fs::remove_dir_all(&rb);
     }
 
     #[tokio::test]
@@ -3854,7 +3954,7 @@ mod tests {
         assert_eq!(code(apply(&b, preview["token"].as_str().unwrap(), &["keys"]).await), "bad_items");
         apply(&b, preview["token"].as_str().unwrap(), &["settings"]).await.unwrap();
         let rt = b.settings_store.snapshot();
-        assert_eq!(rt.owner_name, "Sam Example");
+        assert_eq!(rt.owner_name, rb_owner, "the file has no name: the one here stays");
         assert_eq!((rt.gemini_api_key.as_str(), rt.summary_api_key.as_str()), ("test-fake-b-key-0005", FAKE_SUMMARY));
         assert_eq!(rt.backup_keep, 7, "the other settings come from the file");
         // Its own connections stay whole.
@@ -4745,7 +4845,7 @@ mod tests {
         a.settings_store.apply_patch(&json!({"backup_encrypt": true, "backup_password": FAKE_BACKUP_PW})).unwrap();
         let (_, bytes) = export_bytes(&a, &["settings"]).await;
         let plain = unpacked(&bytes);
-        assert!(has(&plain, "backup_encrypt") && has(&plain, "Sam Example"));
+        assert!(has(&plain, "backup_encrypt") && !has(&plain, "Sam Example"));
         assert!(!has(&plain, FAKE_BACKUP_PW) && !has(&plain, "backup_password"));
         let (_, bytes) = export_bytes(&a, &["keys"]).await;
         assert!(has(&unpacked(&bytes), FAKE_BACKUP_PW), "it is one of the keys");

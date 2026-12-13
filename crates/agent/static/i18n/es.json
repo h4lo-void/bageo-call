@@ -1675,6 +1675,19 @@
     "sv_spam_check_hangup": "Revisar cada llamada y colgar",
     "sv_spam_hangup": "Colgar si es estafa",
     "pv_paused": "En pausa",
-    "pv_ended": "Terminado"
+    "pv_ended": "Terminado",
+    "ph_nerr_in_call": "No se puede cambiar durante una llamada. Cuelga primero.",
+    "ph_nerr_busy": "Cambiando. Espera un momento.",
+    "ph_nerr_no_root": "Bageo Uplink no está en marcha. Actívalo en Magisk o KernelSU y reinicia el teléfono.",
+    "ph_nerr_save_failed": "No se guardó el modo. Inténtalo de nuevo.",
+    "ph_nerr_dialer_failed": "No se pudo cambiar la app de teléfono predeterminada. Inténtalo de nuevo.",
+    "ph_nerr_screening_failed": "No se pudo cambiar el filtro de llamadas. Inténtalo de nuevo.",
+    "ph_nerr_dnd_failed": "No se pudo cambiar «No molestar». Inténtalo de nuevo.",
+    "ph_nerr_dnd_mode": "«No molestar» sigue activado. Desactiva «{mode}» en Ajustes → Modos.",
+    "ph_nerr_volume_failed": "El timbre está bajo. Súbelo con los botones de volumen.",
+    "ph_nerr_failed": "No se pudo cambiar. Inténtalo de nuevo.",
+    "ph_nerr_agent_not_ready": "Bageo aún se está iniciando. Inténtalo en un momento.",
+    "ph_nerr_sync_failed": "No se pudieron sincronizar los contactos. Inténtalo de nuevo.",
+    "bk_exp_enc_h": "Solo un archivo cifrado incluye tu nombre y tus notas personales."
   }
 }
