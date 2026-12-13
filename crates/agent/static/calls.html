@@ -6077,7 +6077,7 @@ function bkExpMode(title, ok, withPassword) {
   $("bkExpTitle").textContent = title;
   $("bkExpOk").textContent = ok;
   $("bkExpEncRow").hidden = !withPassword;
-  if (!withPassword) { $("bkExpEnc").checked = false; $("bkExpPwBox").hidden = true; }
+  if (!withPassword) { $("bkExpEnc").checked = false; $("bkExpEnc").disabled = false; $("bkExpPwBox").hidden = true; }
 }
 // The same dialog to pick items only: resolves the ticked ids on the button, null otherwise.
 function bkItemsAsk(title, ok, on) {
@@ -6097,13 +6097,18 @@ function bkItemsAsk(title, ok, on) {
 function bkExportAsk() {
   return new Promise((resolve) => {
     const d = $("bkExpDlg"), host = $("bkExpItems");
-    if (typeof d.showModal !== "function") { resolve({ items: Array.from(BK_EXPORT_ON) }); return; }
+    if (typeof d.showModal !== "function") { resolve({ items: Array.from(BK_EXPORT_ON).filter((id) => id !== "keys") }); return; }
     bkExpMode(t("bk_exp_title"), t("bk_exp_ok"), true);
     const enc = $("bkExpEnc"), pw = $("bkExpPw"), pw2 = $("bkExpPw2"), err = $("bkExpPwErr");
     enc.checked = false;
+    enc.disabled = false;
     pw.value = "";
     pw2.value = "";
     const sync = () => {
+      // Keys and passwords never leave without a password on the file.
+      const hasKeys = bkTicked(host).includes("keys");
+      if (hasKeys) enc.checked = true;
+      enc.disabled = hasKeys;
       $("bkExpPwBox").hidden = !enc.checked;
       const a = pw.value.trim(), b = pw2.value.trim();
       let why = "";

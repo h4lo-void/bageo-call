@@ -368,6 +368,7 @@ dialog::before{touch-action:none}
 }
 .banner.warn b{color:var(--red);font-weight:500}
 .smenu.nset-off{opacity:.5}
+.sw:has(input:disabled){opacity:.5}
 #nsetDlgForm>.row:first-child{position:sticky;top:0;z-index:2;margin-inline:calc(var(--pad) * -1);padding:4px var(--pad) 8px;background:var(--sheet)}
 .hero-miss .chk-row .grow b{font-size:15px;font-weight:500}
 .hero-desc{display:block;margin-top:2px;color:var(--muted);font-size:13px;transition:opacity .18s}
@@ -945,6 +946,9 @@ dialog .nset-sys{display:flex;margin-top:12px}
 .beer .bsw b{display:block;font-weight:400;font-size:16px;line-height:1.4}
 .beer .bsw small{display:block;margin-top:2px;color:var(--muted);font-size:14px;line-height:1.4}
 .beer .bsw .switch{flex:0 0 auto}
+.beer .bsw:has(input:disabled){opacity:.5;cursor:default}
+.beer .bsw:has(input:disabled) .switch>input+span{opacity:1}
+.beer .list.bgroup>button:disabled{cursor:default}
 .beer .switch>span::after{background-color:var(--fill2)}
 .beer .switch>span>i>svg{inset:4px;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
 .beer .bfld{padding-block:14px}
@@ -1721,6 +1725,10 @@ dialog .nset-sys{display:flex;margin-top:12px}
 
       <!-- Subpage: the phone's own notifications and do-not-disturb -->
       <div class="spage" id="sp-phone" data-sp="phone" hidden>
+        <div class="banner warn" id="nsetOffBanner2" hidden role="alert">
+          <span class="grow"><b data-i18n="m_nset_off"></b></span>
+          <span class="banner-acts"><button type="button" class="link" id="nsetOffGo2" data-i18n="m_nset_open_set"></button></span>
+        </div>
         <div class="card pad">
           <label class="sw"><span><b data-i18n="m_daily_sound"></b><small data-i18n="m_daily_sound_h"></small></span><input type="checkbox" id="mpDailySound" /></label>
           <label class="sw" id="mpSummaryRow"><span><b data-i18n="m_summary_notif"></b></span><input type="checkbox" id="mpSummaryNotif" /></label>
@@ -1738,11 +1746,13 @@ dialog .nset-sys{display:flex;margin-top:12px}
       <!-- Subpage: notification channels, bookings and the summary service -->
       <div class="spage" id="sp-notify" data-sp="notify" hidden>
         <!-- batch4:notify -->
-        <div id="nsetRoot" class="beer" hidden>
+        <div class="beer">
           <div class="banner warn" id="nsetOffBanner" hidden role="alert">
             <span class="grow"><b data-i18n="m_nset_off"></b></span>
             <span class="banner-acts"><button type="button" class="link" id="nsetOffGo" data-i18n="m_nset_open_set"></button></span>
           </div>
+        </div>
+        <div id="nsetRoot" class="beer" hidden>
           <div class="banner" id="nsetPermBanner" hidden role="status">
             <span class="grow"><b id="nsetPermT"></b><small id="nsetPermD" style="display:block;color:var(--muted);margin-top:2px"></small></span>
             <span class="banner-acts">
@@ -2371,6 +2381,45 @@ function readInitialNativeState() {
   } catch (_) {}
 }
 
+// The app is told whether Back still has something to close on this page (a sheet, the opened
+// search, the live call card, a sub-screen), whenever that changes.
+let lastCanBack = null, canBackTimer = 0;
+function syncCanBack() {
+  canBackTimer = 0;
+  if (typeof window.__bageoCanBack !== "function") return;
+  let can;
+  try { can = !!window.__bageoCanBack(); } catch (_) { return; }
+  if (can === lastCanBack) return;
+  lastCanBack = can;
+  try { if (window.BageoAndroid && typeof window.BageoAndroid.setCanBack === "function") window.BageoAndroid.setCanBack(can); } catch (_) {}
+}
+function queueCanBack() { if (!canBackTimer) canBackTimer = setTimeout(syncCanBack, 0); }
+new MutationObserver(queueCanBack).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["open", "hidden"] });
+
+function notifBlocked() {
+  return !!(native && native.checks && native.checks.notif_ok === false);
+}
+const NOTIF_PREFS = ["daily_sound", "summary_notif", "persistent_notif"];
+function openNotifSettings() {
+  haptic("tap");
+  try {
+    if (window.BageoAndroid && typeof window.BageoAndroid.runSetupAction === "function") window.BageoAndroid.runSetupAction("notif_settings");
+  } catch (_) {}
+}
+// With notifications off in Android, every notification control is really disabled (not only
+// grey) and its writes are refused; the button to open the system settings stays.
+function applyNotifOff() {
+  const off = notifBlocked();
+  const banner = $("nsetOffBanner");
+  if (banner) banner.hidden = !off;
+  const banner2 = $("nsetOffBanner2");
+  if (banner2) banner2.hidden = !off;
+  const ids = ["mpDailySound", "mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetRingSecs", "nsetVendorIsland", "nsetLiveTr",
+    "nsetDlgOn", "nsetDlgSound", "nsetDlgVibrate", "nsetDlgLock"];
+  for (const id of ids) { const el = $(id); if (el) el.disabled = off; }
+  document.querySelectorAll("#nsetDlgStyles .nset-st, #nsetCallsTop .nset-row, #nsetOtherList .nset-row").forEach((b) => { b.disabled = off; });
+}
+
 window.__onBageoNativeState = function (st) {
   if (!st || typeof st !== "object") return;
   const prevAi = native.ai_enabled;
@@ -2920,7 +2969,16 @@ function applyThemeMode(mode) {
       window.BageoAndroid.syncTheme(isDark ? "dark" : "light");
     }
   } catch (_) {}
+  syncLook();
   renderSetMenuSummaries();
+}
+// What the app needs to match the page: the theme choice and the language now shown.
+function syncLook() {
+  try {
+    if (window.BageoAndroid && typeof window.BageoAndroid.setLook === "function") {
+      window.BageoAndroid.setLook(document.documentElement.dataset.themeMode || "auto", lang);
+    }
+  } catch (_) {}
 }
 $("themeSeg").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tm]");
@@ -2953,6 +3011,7 @@ function setLang(l) {
   document.documentElement.lang = HTML_LANG[lang] || lang;
   document.documentElement.dir = RTL_LANGS.includes(lang.split("-")[0]) || new URLSearchParams(location.search).get("dir") === "rtl" ? "rtl" : "ltr";
   if ($("langSel")) $("langSel").value = lang;
+  syncLook();
   paintRanges();
   applyI18n();
   refreshLangCombos();
@@ -3500,6 +3559,13 @@ $("liveTakeoverBtn").addEventListener("click", () => {
   }
 });
 
+// What answering a call needs: the phone and microphone permissions. A newer app reports them
+// apart from the notification permission; an older one only has perms_ok.
+function callPermsOk(ch) {
+  ch = ch || native.checks || {};
+  if (typeof ch.call_perms_ok === "boolean") return ch.call_perms_ok;
+  return ch.perms_ok !== false;
+}
 function buildMissingChecks() {
   const ch = native.checks || {};
   const ai = !!native.ai_enabled;
@@ -3507,7 +3573,7 @@ function buildMissingChecks() {
   if (ch.module_ok === false) {
     list.push({ ok: false, block: true, title: t("m_chk_module"), desc: t("m_chk_module_d") });
   }
-  if (ch.perms_ok === false) {
+  if (!callPermsOk(ch)) {
     list.push({ ok: false, block: true, title: t("m_chk_perms"), desc: t("m_chk_perms_d"), act: "perms", btn: t("m_btn_allow") });
   }
   if (S && S.appointment_sms && ch.sms_ok === false) {
@@ -6674,7 +6740,7 @@ function initStyleWave(input) {
   }
   // The page owns vertical swipes: a finger only starts to drag the scale once it moves
   // sideways clearly (more than 8px and under about 30 degrees from the horizontal). A tap
-  // picks the nearest step. The value is saved once, when the finger lifts.
+  // changes nothing. The value is saved once, when the finger lifts after a drag.
   let cand = null, from = null, startValue = "";
   function levelAt(e) {
     const x = e.clientX - input.getBoundingClientRect().x;
@@ -6710,11 +6776,6 @@ function initStyleWave(input) {
       sync();
     } else if (cand === e.pointerId) {
       cand = null;
-      if (Math.abs(e.clientX - from.x) <= 8 && Math.abs(e.clientY - from.y) <= 8) {
-        setLevel(levelAt(e), false);
-        if (input.value !== startValue) input.dispatchEvent(new Event("change", { bubbles: true }));
-        sync();
-      }
     }
   }
   function cancel(e) {
@@ -7299,9 +7360,19 @@ const pvMeta = new WeakMap();
 for (const id of ["pvVoiceAudio", "pvAmbAudio", "pvRejectAudio"]) {
   const au = $(id);
   const say = (key) => { const m = pvMeta.get(au); if (m && !au.hidden) { m.statusEl.className = "pv-status"; m.statusEl.textContent = t(key, { what: m.what }); } };
-  au.addEventListener("playing", () => say("pv_playing"));
-  au.addEventListener("pause", () => { if (!au.ended) say("pv_paused"); });
+  au.addEventListener("playing", () => { const m = pvMeta.get(au); if (m) m.failed = false; say("pv_playing"); });
+  au.addEventListener("pause", () => { const m = pvMeta.get(au); if (!au.ended && !(m && m.failed)) say("pv_paused"); });
   au.addEventListener("ended", () => say("pv_ended"));
+  // A sample that cannot be played (the file is damaged, or the phone refuses it) says so,
+  // not "paused".
+  au.addEventListener("error", () => pvPlayFailed(au));
+}
+function pvPlayFailed(au) {
+  const m = pvMeta.get(au);
+  if (!m || au.hidden || !au.dataset.url) return;
+  m.failed = true;
+  m.statusEl.className = "pv-status err";
+  m.statusEl.textContent = t("pv_failed", { msg: t("err_try_again") });
 }
 // "Background only" has nothing to play while no background sound is chosen: it is off and says why.
 function ambPvSync() {
@@ -7346,9 +7417,13 @@ async function playPreview(params, statusEl, audioEl, what, buttons) {
     audioEl.dataset.url = URL.createObjectURL(blob);
     audioEl.src = audioEl.dataset.url;
     audioEl.hidden = false;
-    pvMeta.set(audioEl, { statusEl, what });
-    audioEl.play().catch(() => {});
-    statusEl.textContent = t("pv_playing", { what });
+    pvMeta.set(audioEl, { statusEl, what, failed: false });
+    statusEl.className = "pv-status";
+    statusEl.textContent = t("pv_preparing");
+    // "Playing" only once the player says so (its playing event).
+    audioEl.play().catch((e) => {
+      if (pvSeq.get(audioEl) === seq && !(e && e.name === "AbortError")) pvPlayFailed(audioEl);
+    });
   } catch (e) {
     if (pvSeq.get(audioEl) !== seq) return;
     // The player still holds the last sample, of another voice: not this one.
@@ -7937,6 +8012,12 @@ form.addEventListener("change", (e) => {
     $("defaultPrompt").textContent = curDefaultPrompt();
   }
   syncDynamicSettingsUi();
+  // Texting switched off while the reply is "always a text": it becomes the AI call-back.
+  const replySel = $("f-appointment_reply");
+  if (tEl.dataset && tEl.dataset.k === "appointment_sms" && !tEl.checked && replySel.value === "sms") {
+    replySel.value = "call";
+    queueFieldAutoSave(replySel, true);
+  }
   const holder = tEl.closest("[data-k]");
   if (!holder) return;
   if (["bool", "radio", "multi", "simlangs"].includes(holder.dataset.t) || tEl.tagName === "SELECT" || tEl.type === "range") {
@@ -8027,6 +8108,7 @@ function renderMobilePrefs() {
   $("mpDndAny").checked = p.dnd_any !== false;
   $("mpDndExtra").hidden = !p.dnd_auto;
   renderImportant();
+  applyNotifOff();
 }
 
 // "Important callers" reads and writes four settings only: who counts
@@ -8099,6 +8181,7 @@ async function migrateAiOnly() {
 }
 
 function setMobilePref(k, v) {
+  if (notifBlocked() && NOTIF_PREFS.includes(k)) return;
   if (window.BageoAndroid && typeof window.BageoAndroid.setMobilePref === "function") {
     window.BageoAndroid.setMobilePref(k, String(v));
     flashSavedBadge();
@@ -8214,7 +8297,7 @@ function renderAdvPermsAndSims() {
     const ch = native.checks || {};
     const rows = [
       { ok: ch.module_ok !== false, title: t("m_chk_module"), desc: t("m_chk_module_d") },
-      { ok: ch.perms_ok !== false, title: t("m_chk_perms"), desc: t("m_chk_perms_d"), act: "perms", btn: t("m_btn_allow") },
+      { ok: callPermsOk(ch), title: t("m_chk_perms"), desc: t("m_chk_perms_d"), act: "perms", btn: t("m_btn_allow") },
       { ok: ch.sms_ok !== false, title: t("m_chk_sms"), desc: t("m_chk_sms_d"), act: "sms", btn: t("m_btn_allow") },
       { ok: !native.ai_enabled || ch.dialer_ok !== false, title: t("m_chk_dialer"), desc: t("m_chk_dialer_d"), act: "dialer", btn: t("m_btn_set") },
       { ok: !native.ai_enabled || ch.screening_ok !== false, title: t("m_chk_screening"), desc: t("m_chk_screening_d"), act: "screening", btn: t("m_btn_set") },
@@ -8834,19 +8917,43 @@ $("exLangDlg").addEventListener("close", lpRender);
 (function () {
   "use strict";
   let g = null;
-  function targets() {
-    if (document.querySelector("dialog[open]")) return null;
+  function pageTargets() {
     if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu") };
     if (view === "calls" && detail.id) return { top: $("detailView"), under: $("callsHome") };
     return null;
   }
+  function targets() {
+    return document.querySelector("dialog[open]") ? null : pageTargets();
+  }
+  // Still the page the gesture began on.
+  function samePage(x) {
+    const now = pageTargets();
+    return !!now && now.top === x.top && now.under === x.under;
+  }
+  // The gesture's styles always go; the screen below is hidden again only while it is the same page
+  // (after a page change the new page decides what shows).
   function restore() {
     if (!g) return;
-    g.top.style.cssText = g.topCss;
-    g.under.style.cssText = g.underCss;
-    g.under.hidden = g.underHidden;
+    const x = g, same = samePage(x);
     g = null;
+    clearTimeout(x.timer);
+    x.top.style.cssText = x.topCss;
+    x.under.style.cssText = x.underCss;
+    if (same) x.under.hidden = x.underHidden;
   }
+  // A going back that was committed happens once: when its animation ends, or at once when
+  // something else comes first (a new gesture). It is skipped when the page already moved on.
+  function finish(x) {
+    if (x.done) return;
+    x.done = true;
+    const same = samePage(x);
+    if (g === x) restore();
+    else { clearTimeout(x.timer); x.top.style.cssText = x.topCss; x.under.style.cssText = x.underCss; }
+    if (!same) return;
+    skipNavAnim = true;
+    try { goBackOne(); } finally { skipNavAnim = false; }
+  }
+  window.addEventListener("hashchange", () => { if (g && !g.committed) restore(); });
   const clamp = (v) => Math.min(1, Math.max(0, Number(v) || 0));
   function pose(p) {
     const s = g.top.style;
@@ -8858,11 +8965,14 @@ $("exLangDlg").addEventListener("close", lpRender);
   // Native asks before each back gesture: false only on the calls home with nothing open, so
   // Android can show its own back-to-home preview there.
   window.__bageoCanBack = function () {
-    return !!document.querySelector("dialog[open]") || !(view === "calls" && !detail.id);
+    if (document.querySelector("dialog[open]")) return true;
+    if (view === "calls" && !detail.id && !$("searchRow").hidden) return true;
+    return !(view === "calls" && !detail.id);
   };
   window.__bageoBack = function (phase, progress, edge) {
+    if (g && !g.committed && !samePage(g)) restore();
     if (phase === "start") {
-      if (g) restore();
+      if (g) { if (g.committed) finish(g); else restore(); }
       const tg = targets();
       if (!tg) return false;
       g = { ...tg, topCss: tg.top.style.cssText, underCss: tg.under.style.cssText, underHidden: tg.under.hidden,
@@ -8876,23 +8986,21 @@ $("exLangDlg").addEventListener("close", lpRender);
       return true;
     }
     if (!g) return false;
+    // Once committed, nothing but its own end changes it.
+    if (g.committed) return phase === "commit";
     if (phase === "progress") { pose(clamp(progress)); return true; }
     const cur = g;
     cur.top.style.transition = cur.calm ? "opacity .2s linear" : "transform .22s var(--ease), opacity .22s var(--ease), border-radius .22s var(--ease)";
     if (phase === "cancel") {
       if (cur.calm) cur.top.style.opacity = "1"; else { cur.top.style.transform = ""; cur.top.style.borderRadius = ""; }
-      setTimeout(() => { if (g === cur) restore(); }, 240);
+      cur.timer = setTimeout(() => { if (g === cur) restore(); }, 240);
       return true;
     }
     if (phase === "commit") {
+      cur.committed = true;
       if (cur.calm) cur.top.style.opacity = "0";
       else { cur.top.style.transform = "translateX(" + (cur.dir * innerWidth * 0.3) + "px) scale(.9)"; cur.top.style.opacity = "0"; }
-      setTimeout(() => {
-        if (g !== cur) return;
-        restore();
-        skipNavAnim = true;
-        try { goBackOne(); } finally { skipNavAnim = false; }
-      }, cur.calm ? 200 : 220);
+      cur.timer = setTimeout(() => finish(cur), cur.calm ? 200 : 220);
       return true;
     }
     return false;
@@ -8923,7 +9031,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") trResumed();
 });
 // Back from downloading a translation language: try the lines left again.
-window.__bageoResumed = () => { followSystemTheme(); trResumed(); };
+window.__bageoResumed = () => { followSystemTheme(); trResumed(); lastCanBack = null; syncCanBack(); };
 function trResumed() {
   if (detail.trBack && detail.id) {
     detail.trBack = false;
@@ -9466,6 +9574,7 @@ window.__bageoHandleBack = function () {
     if (!active) {
       ov.classList.remove("show");
       ov.hidden = true;
+      queueCanBack();
       renderLiveMini(null, false);
       ensureClockTimer(false);
       setBridgePreviewVisible(false);
@@ -9475,6 +9584,7 @@ window.__bageoHandleBack = function () {
     const minimized = minimizedCallId === s.call;
     ov.hidden = minimized;
     ov.classList.toggle("show", !minimized);
+    queueCanBack();
     renderLiveMini(s, minimized);
     ensureClockTimer(true);
     setBridgePreviewVisible(!minimized);
@@ -9579,6 +9689,12 @@ window.__bageoHandleBack = function () {
     }, true);
   }
 
+  // Back closes the call card first, so the page counts as having somewhere to go back to.
+  const prevCanBack = window.__bageoCanBack;
+  window.__bageoCanBack = function () {
+    if (liveOvOpen() && liveState && liveState.phase === "ai_answering") return true;
+    return prevCanBack ? prevCanBack() : true;
+  };
   const prevBack = window.__bageoHandleBack;
   window.__bageoHandleBack = function () {
     if (liveOvOpen() && liveState && liveState.phase === "ai_answering") {
@@ -9645,10 +9761,6 @@ window.__bageoHandleBack = function () {
   let permDismissKey = "";
   let dlgSavedTimer = 0;
 
-  function notifBlocked() {
-    return !!(native && native.checks && native.checks.notif_ok === false);
-  }
-
   function hasNotifyBridge() {
     return !!(window.BageoLive && typeof window.BageoLive.getNotifySettings === "function");
   }
@@ -9678,6 +9790,7 @@ window.__bageoHandleBack = function () {
   }
 
   function nsetWrite(ev, field, value) {
+    if (notifBlocked()) return;
     haptic("toggle");
     if (hasNotifyBridge() && typeof window.BageoLive.setNotifySetting === "function") {
       try {
@@ -9791,7 +9904,6 @@ window.__bageoHandleBack = function () {
     if ($("nsetRoot").hidden) return;
     renderPermBanner();
     const off = notifBlocked();
-    $("nsetOffBanner").hidden = !off;
     for (const id of ["nsetCallsTop", "nsetOtherList"]) $(id).classList.toggle("nset-off", off);
     $("nsetRingOn").checked = !!nset.ring_preview_on;
     $("nsetRingSecsBox").hidden = !nset.ring_preview_on;
@@ -9809,6 +9921,7 @@ window.__bageoHandleBack = function () {
 
     $("nsetVendorIsland").checked = nset.vendor_island !== "off";
     if ($("nsetDlg").open && activeEvent) syncEventDlg();
+    applyNotifOff();
   }
 
   function syncEventDlg() {
@@ -9831,26 +9944,11 @@ window.__bageoHandleBack = function () {
   }
 
   // The sound itself and the rest Android keeps for every app: its own notification settings.
-  function openSystemNotifySettings() {
-    haptic("tap");
-    const L = window.BageoLive;
-    if (!L) return;
-    try {
-      if (typeof L.openNotificationSettings === "function") L.openNotificationSettings();
-      else if (Number(nset.sdk_int) < 36 && typeof L.openPromotionSettings === "function") L.openPromotionSettings();
-      else if (window.BageoAndroid && typeof window.BageoAndroid.runSetupAction === "function") window.BageoAndroid.runSetupAction("app_settings");
-    } catch (_) {}
-  }
-  $("nsetSys").addEventListener("click", openSystemNotifySettings);
-  $("nsetOffGo").addEventListener("click", () => {
-    haptic("tap");
-    try {
-      if (window.BageoLive && typeof window.BageoLive.openNotificationSettings === "function") window.BageoLive.openNotificationSettings();
-      else if (window.BageoAndroid && typeof window.BageoAndroid.runSetupAction === "function") window.BageoAndroid.runSetupAction("app_settings");
-    } catch (_) {}
-  });
+  $("nsetSys").addEventListener("click", openNotifSettings);
+  $("nsetOffGo").addEventListener("click", openNotifSettings);
+  $("nsetOffGo2").addEventListener("click", openNotifSettings);
   window.__nsetRefresh = () => { if (hasNotifyBridge()) nsetRender(); };
-  $("nsetDlgSys").addEventListener("click", openSystemNotifySettings);
+  $("nsetDlgSys").addEventListener("click", openNotifSettings);
 
   function openEventDlg(evKey) {
     haptic("tap");
@@ -10000,12 +10098,13 @@ window.__bageoHandleBack = function () {
     if (e.cancelable) e.preventDefault();
     d.style.transform = "translateY(" + Math.max(0, dy) + "px)";
   }, { passive: false });
+  // Only a lifted finger can close the sheet; a cancelled touch just springs it back.
   function release(e) {
     if (!d || !drag) { d = null; return; }
-    const dlg = d, f = form, dt = Math.max(1, e.timeStamp - t0), fast = dy / dt > 0.6;
+    const dlg = d, f = form, dt = Math.max(1, e.timeStamp - t0), fast = e.type === "touchend" && dy / dt > 0.6;
     d = null; drag = false;
     const done = () => { dlg.style.transition = ""; dlg.style.transform = ""; if (f) f.style.overflow = ""; };
-    if (dy > 120 || fast) {
+    if (e.type === "touchend" && (dy > 120 || fast)) {
       dlg.style.transition = "transform .18s var(--ease-out)";
       dlg.style.transform = "translateY(100%)";
       setTimeout(() => { try { dlg.close(); } catch (_) {} done(); }, lessMotion() ? 0 : 180);
