@@ -48,7 +48,10 @@ UninstallDisplayName=Bageo
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
-; Bageo and Bageo Status may be running during an update or removal.
+; Bageo and Bageo Status may be running during an update or removal. Setup
+; closes both before it replaces a file (Restart Manager, forced when they do
+; not answer). There is no AppMutex: with one, a silent update started by
+; Bageo itself would stop at once because Bageo is still running.
 CloseApplications=force
 RestartApplications=no
 ShowLanguageDialog=no
@@ -97,8 +100,18 @@ pt.SetConsolePassword=Abrir o Bageo e definir a senha do console
 ; is set with the setup code Bageo writes to its data folder (never shown here).
 Filename: "{app}\bageo-status.exe"; Parameters: "--set-password"; WorkingDir: "{app}"; Description: "{cm:SetConsolePassword}"; Flags: nowait postinstall skipifsilent; Check: NeedsConsolePassword
 Filename: "{app}\bageo-status.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Bageo}"; Flags: nowait postinstall skipifsilent; Check: not NeedsConsolePassword
+; The update Bageo starts itself (/VERYSILENT /BAGEORELAUNCH=1): Bageo Status
+; comes back and checks that Bageo answers as the new version, or offers to
+; put the previous one back. A failed setup gets here not at all.
+Filename: "{app}\bageo-status.exe"; Parameters: "--after-update"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: RelaunchRequested
 
 [Code]
+{ Started by Bageo's own update: /BAGEORELAUNCH=1. }
+function RelaunchRequested(): Boolean;
+begin
+  Result := ExpandConstant('{param:BAGEORELAUNCH|0}') = '1';
+end;
+
 { The value of Key in Bageo's .env, without quotes; empty when it is not set. }
 function EnvValue(const Key: String): String;
 var

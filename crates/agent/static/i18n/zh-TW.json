@@ -1715,6 +1715,15 @@
     "up_docker": "要用新版：重新下載映像並重啟（docker compose pull）",
     "up_linux": "要用新版：下載後覆蓋原資料夾，資料資料夾不動",
     "up_phone_dl": "下載",
-    "up_phone_how": "下載後，在 KernelSU 選這個檔安裝"
+    "up_phone_how": "下載後，在 KernelSU 選這個檔安裝",
+    "up_restarting": "正在更新，Bageo 會自動重新開啟",
+    "up_busy_call": "通話中，結束後再更新",
+    "up_busy": "另一個更新正在進行",
+    "up_r_no_password": "請先設定密碼",
+    "up_r_unsupported": "這裡無法自動更新",
+    "up_r_unsigned": "新版沒有通過安全檢查",
+    "up_r_stale": "版本資訊過期，稍後再試",
+    "up_r_no_space": "磁碟空間不夠",
+    "up_r_slow": "Bageo 還沒重新開啟，稍後再重新整理頁面"
   }
 }

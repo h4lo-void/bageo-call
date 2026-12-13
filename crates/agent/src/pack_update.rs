@@ -18,7 +18,8 @@
 //!   bageo-packs) or Bageo itself ([Source::program], bageo-call, only the
 //!   latest release's version). On github.com a download stays inside its
 //!   own repository's releases, so neither can fetch the other's files, and
-//!   the program's has no index key.
+//!   the program's has no index key: only its SHA256SUMS.txt is checked,
+//!   with the program's own keys ([PROGRAM_KEYS], [crate::update_program]).
 //! - Every index is signed: right after it comes in, before it is read, its
 //!   `<index>.sig2` from the same release (at most
 //!   [signing::MAX_SIG2_BYTES], same hosts and redirects) must be an Ed25519
@@ -174,6 +175,44 @@ const fn backup_keys_apart() -> bool {
     true
 }
 
+/// The Ed25519 keys Bageo's own release may sign its SHA256SUMS.txt with
+/// ([bageo_packs::signing::sign_program_file]; `packs new-signing-key` prints
+/// one, 64 hex characters, written in with [signing::public_key]): at most
+/// two, never one of the data's or the backup keys. Empty (none made yet):
+/// Bageo never updates itself, it only links to the release
+/// ([crate::update_program]). A key list's revocations hold for them too.
+pub(crate) const PROGRAM_KEYS: &[PublicKey] = &[signing::public_key("62ccb4b50dac32b81965d4cbd93b967d0054a04a7106151d6f8187a33ac5881d")];
+const _: () = assert!(PROGRAM_KEYS.len() <= 2, "at most two program keys");
+const _: () = assert!(program_keys_apart(), "a program key must not be a data, backup or revoked key");
+
+const fn program_keys_apart() -> bool {
+    let mut i = 0;
+    while i < PROGRAM_KEYS.len() {
+        let k = &PROGRAM_KEYS[i];
+        if in_keys(k, PUBLIC_KEYS) || in_keys(k, BACKUP_KEYS) || in_keys(k, REVOKED_KEYS) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// A build for trying the program update end to end on a test computer:
+/// `BAGEO_UPDATE_TESTSERVER=http://<host>:<port>` and
+/// `BAGEO_UPDATE_TESTSERVER_KEY=<public key>` at build time make
+/// [Source::program] read that server's releases (plain http allowed), signed
+/// with that key alone. A release build with either stops ([RELEASE_BUILD]).
+const TEST_SERVER: Option<&str> = option_env!("BAGEO_UPDATE_TESTSERVER");
+const TEST_SERVER_KEY: Option<PublicKey> = match option_env!("BAGEO_UPDATE_TESTSERVER_KEY") {
+    Some(hex) => Some(signing::public_key(hex)),
+    None => None,
+};
+const _: () = assert!(
+    !RELEASE_BUILD || (TEST_SERVER.is_none() && TEST_SERVER_KEY.is_none()),
+    "BAGEO_UPDATE_TESTSERVER is for test builds only; a release build cannot have it"
+);
+const _: () = assert!(TEST_SERVER.is_none() == TEST_SERVER_KEY.is_none(), "set BAGEO_UPDATE_TESTSERVER and BAGEO_UPDATE_TESTSERVER_KEY together");
+
 /// The value is exactly "1".
 const fn is_one(v: Option<&str>) -> bool {
     match v {
@@ -309,6 +348,12 @@ impl Repo {
 pub(crate) struct Source {
     repo: Repo,
     releases: String,
+    /// A test build's own server for Bageo's releases ([TEST_SERVER]): its
+    /// scheme, host and port.
+    test_server: Option<Url>,
+    /// Tests: the keys the local server's program files are signed with.
+    #[cfg(test)]
+    test_program_keys: Vec<PublicKey>,
     /// Tests: the local server that plays GitHub (plain http on 127.0.0.1).
     #[cfg(test)]
     test_port: Option<u16>,
@@ -331,9 +376,15 @@ impl Source {
         Self::of(Repo::Packs, RELEASES)
     }
 
-    /// Bageo's own releases (bageo-call): only which version is the latest.
-    /// No index key: no index from here is ever used.
+    /// Bageo's own releases (bageo-call): which version is the latest, and
+    /// its SHA256SUMS.txt signed with a program key ([PROGRAM_KEYS]). No
+    /// index key: no index from here is ever used. A test build reads its
+    /// own server instead ([TEST_SERVER]).
     pub(crate) fn program() -> Self {
+        if let Some(server) = TEST_SERVER.and_then(|s| Url::parse(s).ok()) {
+            let releases = format!("{}{PROGRAM_REPO_PATH}/releases", server.origin().ascii_serialization());
+            return Source { test_server: Some(server), ..Self::of(Repo::Program, &releases) };
+        }
         Self::of(Repo::Program, PROGRAM_RELEASES)
     }
 
@@ -341,6 +392,9 @@ impl Source {
         Source {
             repo,
             releases: releases.to_string(),
+            test_server: None,
+            #[cfg(test)]
+            test_program_keys: Vec::new(),
             #[cfg(test)]
             test_port: None,
             #[cfg(test)]
@@ -360,6 +414,8 @@ impl Source {
         Source {
             repo: Repo::Packs,
             releases: format!("http://127.0.0.1:{port}{REPO_PATH}/releases"),
+            test_server: None,
+            test_program_keys: Vec::new(),
             test_port: Some(port),
             test_keys: vec![tests::test_key().public],
             test_backup_keys: Vec::new(),
@@ -383,6 +439,42 @@ impl Source {
     pub(crate) fn with_keys(mut self, keys: Vec<PublicKey>) -> Self {
         self.test_keys = keys;
         self
+    }
+
+    /// The local server, its program files signed with these keys.
+    #[cfg(test)]
+    pub(crate) fn with_program_keys(mut self, keys: Vec<PublicKey>) -> Self {
+        self.test_program_keys = keys;
+        self
+    }
+
+    /// The keys a program file's signature may be made with: [PROGRAM_KEYS]
+    /// (a test build's: its server's key alone), less the ones the program or
+    /// the kept key list revoke. None for the data's releases. A key list
+    /// never adds a program key.
+    pub(crate) fn program_keys(&self, statement: Option<&KeyStatement>) -> Vec<PublicKey> {
+        if self.repo != Repo::Program {
+            return Vec::new();
+        }
+        #[cfg(test)]
+        let built_in: Vec<PublicKey> = if self.test_port.is_some() { self.test_program_keys.clone() } else { PROGRAM_KEYS.to_vec() };
+        #[cfg(not(test))]
+        let built_in: Vec<PublicKey> = match (&self.test_server, TEST_SERVER_KEY) {
+            (Some(_), Some(k)) => vec![k],
+            _ => PROGRAM_KEYS.to_vec(),
+        };
+        let revoked_by_list = statement.map(|s| s.revoked.as_slice()).unwrap_or_default();
+        built_in.into_iter().filter(|k| !self.revoked().contains(k) && !revoked_by_list.contains(k)).collect()
+    }
+
+    /// The program's [Source::trust_path].
+    pub(crate) fn trust_file(&self) -> PathBuf {
+        self.trust_path()
+    }
+
+    /// Bageo's own releases.
+    pub(crate) fn is_program(&self) -> bool {
+        self.repo == Repo::Program
     }
 
     /// The local server, with these backup keys and revoked keys.
@@ -473,6 +565,10 @@ impl Source {
                 }
             }
         }
+        if let Some(server) = &self.test_server {
+            let path_ok = u.path().starts_with(&format!("{}/releases/", self.repo.path()));
+            return u.origin() == server.origin() && u.username().is_empty() && u.password().is_none() && path_ok;
+        }
         hop_allowed(u, self.repo.path())
     }
 
@@ -536,7 +632,7 @@ pub(crate) fn client_with(total: Duration) -> reqwest::Result<reqwest::Client> {
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(total)
         .user_agent(concat!("Bageo/", env!("CARGO_PKG_VERSION")))
-        .https_only(!cfg!(test));
+        .https_only(!cfg!(test) && TEST_SERVER.is_none());
     #[cfg(test)]
     let b = b.no_proxy();
     b.build()
@@ -643,7 +739,7 @@ fn trust_fail(e: crate::update_trust::TrustError) -> Fail {
 
 /// The file `file` of the release the index `index_name` came from (`hops`),
 /// at most `cap` bytes; None when the release has no such file.
-async fn fetch_release_file(client: &reqwest::Client, src: &Source, hops: &[Url], index_name: &str, file: &str, cap: u64) -> Result<Option<Vec<u8>>, Fail> {
+pub(crate) async fn fetch_release_file(client: &reqwest::Client, src: &Source, hops: &[Url], index_name: &str, file: &str, cap: u64) -> Result<Option<Vec<u8>>, Fail> {
     let url = src.release_file_url(hops, index_name, file).ok_or_else(|| bad(format!("{file}: not a file name")))?;
     let not_found = format!("HTTP {}", reqwest::StatusCode::NOT_FOUND);
     let mut resp = match open(client, src, url).await {
@@ -719,7 +815,7 @@ impl Staged {
         &self.path
     }
 
-    fn write(&mut self, bytes: &[u8]) -> Result<(), Fail> {
+    pub(crate) fn write(&mut self, bytes: &[u8]) -> Result<(), Fail> {
         let file = self.file.as_mut().ok_or_else(|| Fail::Io("the pack file is closed".into()))?;
         file.write_all(bytes).map_err(|e| Fail::Io(format!("cannot write the pack: {e}")))
     }

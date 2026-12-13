@@ -1715,6 +1715,15 @@
     "up_docker": "Para atualizar: baixe a nova imagem e reinicie (docker compose pull)",
     "up_linux": "Para atualizar: baixe e substitua a pasta do programa; mantenha a pasta de dados",
     "up_phone_dl": "Baixar",
-    "up_phone_how": "Após baixar, instale o arquivo no KernelSU"
+    "up_phone_how": "Após baixar, instale o arquivo no KernelSU",
+    "up_restarting": "Atualizando. O Bageo vai reiniciar sozinho.",
+    "up_busy_call": "Há uma chamada em andamento. Atualize quando terminar.",
+    "up_busy": "Outra atualização está em andamento.",
+    "up_r_no_password": "Crie uma senha primeiro.",
+    "up_r_unsupported": "Não é possível atualizar automaticamente aqui.",
+    "up_r_unsigned": "A nova versão não passou na verificação de segurança.",
+    "up_r_stale": "As informações da versão expiraram. Tente mais tarde.",
+    "up_r_no_space": "Não há espaço suficiente no disco.",
+    "up_r_slow": "O Bageo ainda não reiniciou. Recarregue a página mais tarde."
   }
 }

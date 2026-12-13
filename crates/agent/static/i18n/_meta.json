@@ -8944,5 +8944,50 @@
     "where": "one-line instruction shown under the row in the phone app updates panel after tapping Download; keep KernelSU unchanged. English: After it downloads, install the file in KernelSU",
     "who": "the owner",
     "placeholders": []
+  },
+  "up_restarting": {
+    "where": "one line under the Bageo row in the updates panel after Update was pressed: the program update started and Bageo will close and open again by itself. English: Updating. Bageo will restart on its own.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_busy_call": {
+    "where": "one line under an update row: it was not updated because a call is going on; update after the call. English: On a call. Update after it ends.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_busy": {
+    "where": "one line under an update row: another update is already running, so this one did not start. English: Another update is running.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_no_password": {
+    "where": "one line under the Bageo row, next to a Download button: Bageo updates itself only when the console has a password. English: Set a password first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_unsupported": {
+    "where": "one line under the Bageo row, next to a Download button: this install cannot update itself, download it instead. English: Can't update automatically here.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_unsigned": {
+    "where": "one line under the Bageo row, next to a Download button: the downloaded new version failed its signature check and was not installed. English: The new version didn't pass the safety check.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_stale": {
+    "where": "one line under the Bageo row, next to a Download button: the signed version information is too old to trust; try later. English: Version info expired. Try again later.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_no_space": {
+    "where": "one line under the Bageo row, next to a Download button: not enough free disk space for the update. English: Not enough disk space.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_slow": {
+    "where": "one line under the Bageo row when Bageo has not come back after its update for a long time; the owner reloads the page later. English: Bageo hasn't restarted yet. Reload the page later.",
+    "who": "the owner",
+    "placeholders": []
   }
 }

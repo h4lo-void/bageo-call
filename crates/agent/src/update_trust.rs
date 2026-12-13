@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
 //! What Bageo remembers about update signatures ([crate::pack_update]): the
-//! highest release number it has used for each index, and the newest key list
+//! highest release number it has used for each index and for Bageo's own
+//! signed release files ([PROGRAM]), and the newest key list
 //! signed with an offline backup key ([bageo_packs::signing::KeyStatement]).
 //!
 //! Kept in [FILE] at the top of the data folder: never in a backup
@@ -26,6 +27,10 @@ use serde::{Deserialize, Serialize};
 
 /// The file, at the top of the data folder.
 pub(crate) const FILE: &str = "update-trust.json";
+/// The name Bageo's own signed SHA256SUMS.txt is counted under: its release
+/// number is the version ([bageo_packs::signing::program_seq]), never mixed
+/// with an index's.
+pub(crate) const PROGRAM: &str = "bageo-program";
 /// A larger file is not read.
 const MAX_BYTES: u64 = 64 * 1024;
 
@@ -191,6 +196,12 @@ mod tests {
         assert_eq!(t.seen("bageo-pack-index.json"), 2026120502);
         assert_eq!(t.seen("bageo-voices-index.json"), 2026120301);
         assert_eq!(t.seen("bageo-extras-index.json"), 0);
+        assert_eq!(t.seen(PROGRAM), 0);
+        update(&path, |t| t.see(PROGRAM, 2_007_000)).unwrap();
+        update(&path, |t| t.see(PROGRAM, 2_006_002)).unwrap();
+        let t = load(&path).unwrap();
+        assert_eq!(t.seen(PROGRAM), 2_007_000, "Bageo's own number only goes up too");
+        assert_eq!(t.seen("bageo-pack-index.json"), 2026120502, "and stays apart from the indexes'");
         assert!(std::fs::read_dir(&d.0).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")));
     }
 

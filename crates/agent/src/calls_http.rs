@@ -2873,6 +2873,18 @@ async fn sms_retry(
         .into_response()
 }
 
+/// A call is going on: one Bageo handles, one a connected phone reports
+/// ringing or up, or an outbound call (a call-back or an errand) dialing.
+/// What must wait for the line to be free (a program update) asks this.
+pub(crate) async fn busy_with_calls(state: &CallsState) -> bool {
+    if !state.store.live_calls().await.is_empty() || state.phones.any_in_call() {
+        return true;
+    }
+    let mut serials = state.control.connected_serials().await;
+    serials.extend(state.phones.serials());
+    serials.iter().any(|s| crate::appointments::outbound_busy_on(s))
+}
+
 /// Phones: what is plugged in (USB), what is connected to the agent, and the
 /// models the connected ones reported.
 async fn devices(
@@ -3364,6 +3376,16 @@ impl PhoneDevices {
         self.phones()
             .get(serial)
             .is_some_and(|p| p.sink.is_some() && p.hello.in_call)
+    }
+
+    /// Some connected phone said a call rings or is up on it.
+    pub fn any_in_call(&self) -> bool {
+        self.phones().values().any(|p| p.sink.is_some() && p.hello.in_call)
+    }
+
+    /// Every phone seen since the agent started.
+    pub fn serials(&self) -> Vec<String> {
+        self.phones().keys().cloned().collect()
     }
 
     /// Whether the phone currently holds an open control connection here.

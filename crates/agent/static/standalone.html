@@ -8864,6 +8864,8 @@ let upBusy = false;
 let upAutoOnce = false;
 let upDoneTimer = 0;
 let lpBusy = false;
+// The Bageo row whose setup started: Bageo closes and opens again.
+let upRestartId = "";
 const upManualLangs = new Set();
 const upUpdatingIds = new Set();
 const upDoneIds = new Set();
@@ -8964,16 +8966,20 @@ function upRenderPanel() {
       h("div", { class: "up-row-name" }, upItemNode(it)),
       h("div", { class: "up-row-sub" }, upItemSubNode(it)));
     const act = h("div", { class: "up-row-act" });
+    const note = upRowErr.get(id);
+    const noteUrl = note && typeof note === "object" ? upSafeUrl(note.url) : "";
     if (upDoneIds.has(id)) {
       act.append(h("span", { class: "up-row-done", text: t("up_done") }));
-    } else if (upUpdatingIds.has(id)) {
+    } else if (upUpdatingIds.has(id) || upRestartId === id) {
       const btnLabel = t(it.action === "download" ? "up_phone_dl" : "up_btn");
       act.append(h("button", { type: "button", class: "up-row-btn", disabled: true, "aria-label": t("up_updating") },
         h("span", { class: "spin sm", attr: { "aria-hidden": "true" } }),
         h("span", { text: btnLabel })));
+    } else if (noteUrl) {
+      act.append(h("button", { type: "button", class: "up-row-btn", text: t("up_phone_dl"), onclick: () => { openExternal(noteUrl); } }));
     } else if (it.action === "update" || it.action === "download") {
       const btnLabel = t(it.action === "download" ? "up_phone_dl" : "up_btn");
-      act.append(h("button", { type: "button", class: "up-row-btn", disabled: upBusy || lpBusy, text: btnLabel, onclick: () => upApply([it]) }));
+      act.append(h("button", { type: "button", class: "up-row-btn", disabled: upBusy || lpBusy || !!upRestartId, text: btnLabel, onclick: () => upApply([it]) }));
     } else if (it.action === "link" && upSafeUrl(it.url)) {
       const safeUrl = upSafeUrl(it.url);
       act.append(h("button", {
@@ -8989,8 +8995,10 @@ function upRenderPanel() {
     }
     main.append(txt, act);
     row.append(main);
-    if (upRowErr.has(id)) {
-      row.append(h("div", { class: "up-row-detail err", role: "alert", text: upRowErr.get(id) }));
+    if (upRestartId === id) {
+      row.append(h("div", { class: "up-row-detail", role: "status", text: t("up_restarting") }));
+    } else if (upRowErr.has(id)) {
+      row.append(h("div", { class: "up-row-detail err", role: "alert", text: typeof note === "object" ? note.text : note }));
     } else if (upPhoneHowIds.has(id) && it.action === "link" && upSafeUrl(it.url)) {
       row.append(h("div", { class: "up-row-detail", text: t("up_phone_how") }));
     } else if (upHowIds.has(id) && it.action === "howto" && it.howto) {
@@ -9002,9 +9010,9 @@ function upRenderPanel() {
   }
   const applyItems = items.filter((it) => (it.action === "update" || it.action === "download") && !upDoneIds.has(it.id));
   if (applyItems.length >= 2) {
-    foot.append(h("button", { type: "button", class: "up-all-btn", disabled: upBusy || lpBusy, text: t("up_all"), onclick: () => upApply(applyItems) }));
+    foot.append(h("button", { type: "button", class: "up-all-btn", disabled: upBusy || lpBusy || !!upRestartId, text: t("up_all"), onclick: () => upApply(applyItems) }));
   }
-  foot.append(h("button", { type: "button", class: "up-skip-btn", disabled: upBusy, text: t("up_skip"), onclick: upDismiss }));
+  foot.append(h("button", { type: "button", class: "up-skip-btn", disabled: upBusy || !!upRestartId, text: t("up_skip"), onclick: upDismiss }));
 }
 function upRender(skipNotice) {
   const pill = $("upPill");
@@ -9049,6 +9057,7 @@ async function upRefresh() {
   } catch (_) {}
 }
 async function upLoad() {
+  upSayDoneAfterRestart();
   try {
     const d = await api("/updates" + upAppQuery());
     if (d && d.ok) {
@@ -9121,8 +9130,68 @@ function upBkAsk() {
     d.showModal();
   });
 }
+// One line for an apply result that did not go through; Bageo's own come with
+// its release page to download from instead.
+const UP_REASON = {
+  busy_call: "up_busy_call", busy: "up_busy", up_to_date: "pk_r_up_to_date", no_password: "up_r_no_password",
+  unsupported: "up_r_unsupported", unsigned: "up_r_unsigned", stale: "up_r_stale", offline: "pk_r_offline", no_space: "up_r_no_space",
+};
+const UP_NO_DOWNLOAD = new Set(["busy_call", "busy", "up_to_date"]);
+function upResultNote(r) {
+  const code = String((r && r.result) || "");
+  const text = t(UP_REASON[code] || "up_failed");
+  const url = UP_NO_DOWNLOAD.has(code) ? "" : upSafeUrl(r && r.url);
+  return url ? { text, url } : text;
+}
+// After Bageo starts its setup it closes and opens again: /health every 3 s
+// for up to 10 minutes. A new version reloads the page, which then says
+// "Updated" once; back at the old one after a gap, the setup did not go through.
+const UP_RESTART_EVERY_MS = 3000;
+const UP_RESTART_MAX_MS = 10 * 60 * 1000;
+const UP_DONE_KEY = "bageo_up_done";
+const UP_RELEASES = "https://github.com/h4lo-void/bageo-call/releases/latest";
+async function upHealthVersion() {
+  try {
+    const r = await fetch(basePath.replace(/\/calls$/, "") + "/health", { cache: "no-store", credentials: "same-origin" });
+    if (!r.ok) return "";
+    const d = await r.json();
+    return String((d && d.version) || "");
+  } catch (_) {
+    return "";
+  }
+}
+async function upWaitRestart(id, target) {
+  upRestartId = id;
+  upRowErr.delete(id);
+  upRender(true);
+  const end = Date.now() + UP_RESTART_MAX_MS;
+  let from = "";
+  let gone = false;
+  let note = t("up_r_slow");
+  while (Date.now() < end) {
+    await new Promise((res) => setTimeout(res, UP_RESTART_EVERY_MS));
+    const v = await upHealthVersion();
+    if (!v) { gone = true; continue; }
+    if (v === target || (from && v !== from)) {
+      try { sessionStorage.setItem(UP_DONE_KEY, "1"); } catch (_) {}
+      location.reload();
+      return;
+    }
+    if (gone) { note = { text: t("up_failed"), url: UP_RELEASES }; break; }
+    from = v;
+  }
+  upRestartId = "";
+  upRowErr.set(id, note);
+  upRender(true);
+}
+// Once after the reload that follows a Bageo update.
+function upSayDoneAfterRestart() {
+  let done = false;
+  try { done = sessionStorage.getItem(UP_DONE_KEY) === "1"; sessionStorage.removeItem(UP_DONE_KEY); } catch (_) {}
+  if (done) toast(t("up_done"));
+}
 async function upApply(applyItems) {
-  if (upBusy || !applyItems.length) return;
+  if (upBusy || upRestartId || !applyItems.length) return;
   if (upDoneTimer) {
     clearTimeout(upDoneTimer);
     upDoneTimer = 0;
@@ -9131,9 +9200,11 @@ async function upApply(applyItems) {
   }
   const ids = applyItems.map((it) => it.id).filter(Boolean);
   if (!ids.length) return;
-  const hasData = applyItems.some((it) => it.kind !== "lang");
+  // Bageo itself: the backup reminder every time; the data: until it was seen once.
+  const hasBageo = applyItems.some((it) => it.kind === "bageo");
+  const hasData = applyItems.some((it) => it.kind !== "lang" && it.kind !== "bageo");
   let backupAck = false;
-  if (hasData && !(S && S.update_backup_hint_seen)) {
+  if (hasBageo || (hasData && !(S && S.update_backup_hint_seen))) {
     const go = await upBkAsk();
     if (!go) return;
     backupAck = true;
@@ -9165,10 +9236,16 @@ async function upApply(applyItems) {
     }
     const results = Array.isArray(res && res.results) ? res.results : [];
     updatedIds = new Set(results.filter((r) => r.result === "updated").map((r) => r.id));
-    const failedIds = new Set(results.filter((r) => r.result && r.result !== "updated" && r.result !== "skipped").map((r) => r.id));
+    const started = results.find((r) => r.result === "started");
+    const failed = results.filter((r) => r.result && r.result !== "updated" && r.result !== "skipped" && r.result !== "started");
+    const failedIds = new Set(failed.map((r) => r.id));
     for (const id of ids) upUpdatingIds.delete(id);
     for (const id of updatedIds) upDoneIds.add(id);
-    for (const id of failedIds) upRowErr.set(id, t("up_failed"));
+    for (const r of failed) upRowErr.set(r.id, upResultNote(r));
+    if (started) {
+      const it = applyItems.find((x) => x.id === started.id);
+      upWaitRestart(String(started.id), String(started.version || (it && it.version) || ""));
+    }
     const didData = applyItems.some((it) => it.kind === "data" && updatedIds.has(it.id));
     const didLang = applyItems.some((it) => it.kind === "lang" && updatedIds.has(it.id));
     if (didData) {
@@ -9197,7 +9274,7 @@ async function upApply(applyItems) {
   } catch (e) {
     for (const id of ids) upUpdatingIds.delete(id);
     if (!e || e.status !== 401) {
-      for (const id of ids) upRowErr.set(id, t("up_failed"));
+      for (const id of ids) upRowErr.set(id, t(e && e.status === 409 ? "up_busy" : "up_failed"));
     }
   } finally {
     upBusy = false;

@@ -1715,6 +1715,15 @@
     "up_docker": "Zum Aktualisieren: neues Image laden und neu starten (docker compose pull)",
     "up_linux": "Zum Aktualisieren: herunterladen und den Programmordner ersetzen; Datenordner behalten",
     "up_phone_dl": "Laden",
-    "up_phone_how": "Nach dem Laden diese Datei in KernelSU installieren"
+    "up_phone_how": "Nach dem Laden diese Datei in KernelSU installieren",
+    "up_restarting": "Wird aktualisiert. Bageo startet automatisch neu.",
+    "up_busy_call": "Gerade läuft ein Anruf. Aktualisiere danach.",
+    "up_busy": "Ein anderes Update läuft gerade.",
+    "up_r_no_password": "Leg zuerst ein Passwort fest.",
+    "up_r_unsupported": "Hier ist kein automatisches Update möglich.",
+    "up_r_unsigned": "Die neue Version hat die Sicherheitsprüfung nicht bestanden.",
+    "up_r_stale": "Die Versionsinfo ist abgelaufen. Versuch es später noch mal.",
+    "up_r_no_space": "Nicht genug Speicherplatz.",
+    "up_r_slow": "Bageo ist noch nicht neu gestartet. Lade die Seite später neu."
   }
 }

@@ -1715,6 +1715,15 @@
     "up_docker": "Pour l’obtenir : récupérez la nouvelle image et redémarrez (docker compose pull)",
     "up_linux": "Pour l’obtenir : téléchargez et remplacez le dossier du programme ; gardez le dossier des données",
     "up_phone_dl": "Télécharger",
-    "up_phone_how": "Une fois téléchargé, installez ce fichier dans KernelSU"
+    "up_phone_how": "Une fois téléchargé, installez ce fichier dans KernelSU",
+    "up_restarting": "Mise à jour en cours. Bageo va redémarrer automatiquement.",
+    "up_busy_call": "Appel en cours. Mettez à jour une fois l’appel terminé.",
+    "up_busy": "Une autre mise à jour est en cours.",
+    "up_r_no_password": "Définissez d’abord un mot de passe.",
+    "up_r_unsupported": "La mise à jour automatique n’est pas possible ici.",
+    "up_r_unsigned": "La nouvelle version n’a pas passé le contrôle de sécurité.",
+    "up_r_stale": "Les infos de version ont expiré. Réessayez plus tard.",
+    "up_r_no_space": "Espace disque insuffisant.",
+    "up_r_slow": "Bageo n’a pas encore redémarré. Rechargez la page plus tard."
   }
 }

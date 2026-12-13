@@ -1715,6 +1715,15 @@
     "up_docker": "새 버전을 쓰려면 새 이미지를 받아 다시 시작하세요 (docker compose pull)",
     "up_linux": "새 버전을 쓰려면 다운로드 후 프로그램 폴더를 덮어쓰세요 (데이터 폴더는 그대로 두기)",
     "up_phone_dl": "다운로드",
-    "up_phone_how": "다운로드한 뒤 KernelSU에서 이 파일을 선택해 설치하세요"
+    "up_phone_how": "다운로드한 뒤 KernelSU에서 이 파일을 선택해 설치하세요",
+    "up_restarting": "업데이트하고 있어요. Bageo가 자동으로 다시 시작돼요",
+    "up_busy_call": "통화 중이에요. 끝난 뒤에 업데이트하세요",
+    "up_busy": "다른 업데이트가 진행 중이에요",
+    "up_r_no_password": "먼저 비밀번호를 설정하세요",
+    "up_r_unsupported": "여기서는 자동으로 업데이트할 수 없어요",
+    "up_r_unsigned": "새 버전이 안전 검사를 통과하지 못했어요",
+    "up_r_stale": "버전 정보가 만료됐어요. 잠시 후 다시 시도하세요",
+    "up_r_no_space": "디스크 공간이 부족해요",
+    "up_r_slow": "Bageo가 아직 다시 시작되지 않았어요. 잠시 후 페이지를 새로고침하세요"
   }
 }

@@ -1715,6 +1715,15 @@
     "up_docker": "To get it: pull the new image and restart (docker compose pull)",
     "up_linux": "To get it: download and replace the program folder; keep the data folder",
     "up_phone_dl": "Download",
-    "up_phone_how": "After it downloads, install the file in KernelSU"
+    "up_phone_how": "After it downloads, install the file in KernelSU",
+    "up_restarting": "Updating. Bageo will restart on its own.",
+    "up_busy_call": "On a call. Update after it ends.",
+    "up_busy": "Another update is running.",
+    "up_r_no_password": "Set a password first.",
+    "up_r_unsupported": "Can't update automatically here.",
+    "up_r_unsigned": "The new version didn't pass the safety check.",
+    "up_r_stale": "Version info expired. Try again later.",
+    "up_r_no_space": "Not enough disk space.",
+    "up_r_slow": "Bageo hasn't restarted yet. Reload the page later."
   }
 }

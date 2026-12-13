@@ -24,10 +24,13 @@
 //!   ones) that are not downloaded yet or have a newer pack. The phone app
 //!   on a computer's Bageo gets only a newer phone module and the language
 //!   packs. Notices the owner closed stay closed (`POST /api/updates/dismiss`).
-//! - `POST /api/updates/apply` installs the data and language packs only,
-//!   through the downloads that already exist ([pack_update::check_now],
+//! - `POST /api/updates/apply` installs the data and language packs through
+//!   the downloads that already exist ([pack_update::check_now],
 //!   [extras::download_now]); a data update needs `backup_ack` until the
-//!   owner has once been reminded to back up.
+//!   owner has once been reminded to back up. On a Windows setup install with
+//!   a program key ([crate::update_program::offered]) a newer Bageo is
+//!   `update` too: it always needs `backup_ack` and goes last
+//!   ([crate::update_program]); anywhere else it stays a link or a how-to.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -368,6 +371,8 @@ enum Asker<'a> {
 /// What decides the notices besides the cache.
 struct View<'a> {
     kind: InstallKind,
+    /// This Bageo updates itself ([crate::update_program::offered]).
+    program: bool,
     asker: Asker<'a>,
     rt: &'a RuntimeSettings,
     /// The data versions the next call reads.
@@ -376,13 +381,15 @@ struct View<'a> {
     installed: &'a dyn Fn(Ext) -> u64,
 }
 
-/// A newer Bageo: a link to the release, or how to update.
-fn bageo_item(latest: &str, kind: InstallKind) -> Option<Value> {
+/// A newer Bageo: updated here (`program`: [crate::update_program::offered]),
+/// else a link to the release, or how to update.
+fn bageo_item(latest: &str, kind: InstallKind, program: bool) -> Option<Value> {
     if !plain_version(latest) || pack_update::bageo_at_least(latest) {
         return None;
     }
     let id = format!("bageo@{latest}");
     Some(match kind {
+        InstallKind::WindowsSetup if program => json!({ "id": id, "kind": "bageo", "version": latest, "action": "update" }),
         InstallKind::Docker | InstallKind::Linux => {
             let howto = if kind == InstallKind::Docker { "docker" } else { "linux" };
             json!({ "id": id, "kind": "bageo", "version": latest, "action": "howto", "howto": howto })
@@ -448,7 +455,7 @@ fn offered(c: &Cache, v: &View) -> Vec<Value> {
     let mut out = Vec::new();
     match v.asker {
         Asker::Console => {
-            out.extend(c.bageo.as_deref().and_then(|ver| bageo_item(ver, v.kind)));
+            out.extend(c.bageo.as_deref().and_then(|ver| bageo_item(ver, v.kind, v.program)));
             out.extend(c.data.as_ref().and_then(|d| data_item(d, v.in_use)));
         }
         Asker::PhoneApp(app) => out.extend(phone_item(c.bageo.as_deref(), app)),
@@ -494,7 +501,7 @@ fn now_secs() -> i64 {
 }
 
 /// A console password is set.
-fn password_set(state: &CallsState) -> bool {
+pub(crate) fn password_set(state: &CallsState) -> bool {
     !crate::settings_store::active_ui_token(&state.settings.calls_ui_token).trim().is_empty()
 }
 
@@ -515,7 +522,8 @@ fn with_view<R>(state: &CallsState, ext: &Extensions, app: Option<&str>, f: impl
     let in_app = crate::lan::in_app(ext);
     let root = extras::extras_root();
     let installed = |e: Ext| crate::locales_store::single_extra_version(&root, e);
-    let view = View { kind, asker: asker_of(kind, in_app, app), rt: &rt, in_use: update_pack::versions_in_use(), installed: &installed };
+    let program = crate::update_program::offered(kind);
+    let view = View { kind, program, asker: asker_of(kind, in_app, app), rt: &rt, in_use: update_pack::versions_in_use(), installed: &installed };
     f(&view, in_app || password_set(state))
 }
 
@@ -620,10 +628,12 @@ enum Job {
     Data,
     /// An extra language's pack (`lang-<code>` or `lang-<code>@<version>`).
     Lang(Ext),
+    /// Bageo itself (`bageo@<x.y.z>`), where it updates itself.
+    Bageo,
 }
 
-/// The job of a notice's id; None for anything else (Bageo itself and the
-/// phone module are never installed here, a core language has no pack).
+/// The job of a notice's id; None for anything else (the phone module is
+/// never installed here, a core language has no pack).
 fn job_of(id: &str) -> Option<Job> {
     let digits = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit());
     if !crate::settings_store::dismissed_update_id_ok(id) {
@@ -631,6 +641,9 @@ fn job_of(id: &str) -> Option<Job> {
     }
     if let Some(v) = id.strip_prefix("data@") {
         return digits(v).then_some(Job::Data);
+    }
+    if let Some(v) = id.strip_prefix("bageo@") {
+        return plain_version(v).then_some(Job::Bageo);
     }
     let rest = id.strip_prefix("lang-")?;
     let code = match rest.split_once('@') {
@@ -641,30 +654,33 @@ fn job_of(id: &str) -> Option<Job> {
     Ext::from_code(code).map(Job::Lang)
 }
 
-/// An apply request taken apart: the data once, each language once, in that
+/// An apply request taken apart: the data once, each language once, Bageo
+/// itself once and last (only where it updates itself, `program`), in that
 /// order; everything else, and anything the cache does not offer, is skipped.
 struct Plan {
     data: Option<String>,
     langs: Vec<(String, Ext)>,
+    bageo: Option<String>,
     skipped: Vec<String>,
 }
 
-fn plan_of(ids: &[String], offered: &[String]) -> Plan {
-    let mut p = Plan { data: None, langs: Vec::new(), skipped: Vec::new() };
+fn plan_of(ids: &[String], offered: &[String], program: bool) -> Plan {
+    let mut p = Plan { data: None, langs: Vec::new(), bageo: None, skipped: Vec::new() };
     for id in ids {
         match job_of(id).filter(|_| offered.contains(id)) {
             Some(Job::Data) if p.data.is_none() => p.data = Some(id.clone()),
             Some(Job::Lang(e)) if !p.langs.iter().any(|(_, x)| *x == e) => p.langs.push((id.clone(), e)),
+            Some(Job::Bageo) if program && p.bageo.is_none() => p.bageo = Some(id.clone()),
             _ => p.skipped.push(id.clone()),
         }
     }
     p
 }
 
-/// A data update waits for the owner to have seen the backup reminder once;
-/// language packs alone never do.
+/// Bageo itself always waits for the backup reminder; a data update until
+/// the owner has seen it once; language packs alone never do.
 fn needs_backup_ack(p: &Plan, hint_seen: bool) -> bool {
-    p.data.is_some() && !hint_seen
+    p.bageo.is_some() || (p.data.is_some() && !hint_seen)
 }
 
 fn data_result(o: pack_update::Outcome) -> &'static str {
@@ -702,17 +718,20 @@ fn backup_ack_required() -> Response {
     api_error(StatusCode::BAD_REQUEST, "backup_ack_required", "backup_ack_required")
 }
 
-/// Installs what `req` names among `offered` with `data` and `lang` (the
-/// data first, then each language), after the backup reminder when it is
-/// needed; the first data update that goes through marks the reminder as seen.
-async fn apply_with(
+/// Installs what `req` names among `offered` with `data`, `lang` and `bageo`
+/// (the data first, then each language, Bageo last: it closes Bageo), after
+/// the backup reminder when it is needed; the first data update that goes
+/// through marks the reminder as seen. `program`: this Bageo updates itself.
+async fn apply_with<B: std::future::Future<Output = Value>>(
     store: &crate::settings_store::SettingsStore,
     req: &ApplyRequest,
     offered: &[String],
+    program: bool,
     data: impl AsyncFn() -> &'static str,
     lang: impl AsyncFn(Ext) -> &'static str,
+    bageo: impl FnOnce(String) -> B,
 ) -> Result<Vec<Value>, Response> {
-    let plan = plan_of(&req.items, offered);
+    let plan = plan_of(&req.items, offered, program);
     if needs_backup_ack(&plan, store.snapshot().update_backup_hint_seen) && !req.backup_ack {
         return Err(backup_ack_required());
     }
@@ -729,15 +748,20 @@ async fn apply_with(
     for (id, e) in &plan.langs {
         results.push(json!({ "id": id, "result": lang(*e).await }));
     }
+    if let Some(id) = &plan.bageo {
+        results.push(bageo(id.clone()).await);
+    }
     results.extend(plan.skipped.iter().map(|id| json!({ "id": id, "result": "skipped" })));
     Ok(results)
 }
 
 /// `POST /api/updates/apply {"items":[…],"backup_ack":true}`: installs the
 /// data and the language packs named that the last check offers, through the
-/// existing downloads; Bageo itself and anything else is `skipped`, all of it
-/// while the check is off. 400 `backup_ack_required` when a data update needs
-/// the backup reminder first; 409 `busy` while another apply runs.
+/// existing downloads, and last Bageo itself where it updates itself (its
+/// result says `started` or why not, with the release page); anything else is
+/// `skipped`, all of it with nothing offered (no password). 400
+/// `backup_ack_required` when Bageo or a data update needs the backup
+/// reminder first; 409 `busy` while another apply runs.
 async fn apply(State(state): State<CallsState>, headers: HeaderMap, ext: Extensions, Query(q): Query<UpdatesQuery>, body: Bytes) -> Response {
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();
@@ -753,13 +777,18 @@ async fn apply(State(state): State<CallsState>, headers: HeaderMap, ext: Extensi
         return api_error(StatusCode::CONFLICT, "busy", "busy");
     };
     let cached = load(&cache_path(Path::new(&state.settings.calls_data_dir)));
-    let offered = with_view(&state, &ext, q.app.as_deref(), |view, open| appliable(&cached, view, open));
+    let (offered, program) = with_view(&state, &ext, q.app.as_deref(), |view, open| (appliable(&cached, view, open), view.program));
     let results = apply_with(
         &state.settings_store,
         &req,
         &offered,
+        program,
         async || data_result(pack_update::check_now().await),
         async |e: Ext| lang_result(extras::download_now(e).await),
+        |id: String| {
+            let state = state.clone();
+            async move { crate::update_program::start(&state).await.result_json(&id) }
+        },
     )
     .await;
     match results {
@@ -914,7 +943,7 @@ mod tests {
     }
 
     fn view<'a>(kind: InstallKind, asker: Asker<'a>, rt: &'a RuntimeSettings, installed: &'a dyn Fn(Ext) -> u64) -> View<'a> {
-        View { kind, asker, rt, in_use: v0(), installed }
+        View { kind, program: false, asker, rt, in_use: v0(), installed }
     }
 
     /// The ids, sorted (the languages come in the official list's order).
@@ -1007,7 +1036,7 @@ mod tests {
     }
 
     fn items_of(c: &Cache, rt: &RuntimeSettings, installed: &dyn Fn(Ext) -> u64) -> Vec<Value> {
-        items(c, &View { kind: InstallKind::Docker, asker: Asker::Console, rt, in_use: v0(), installed })
+        items(c, &View { kind: InstallKind::Docker, program: false, asker: Asker::Console, rt, in_use: v0(), installed })
             .into_iter()
             .filter(|i| i["kind"] != "bageo")
             .collect()
@@ -1081,7 +1110,7 @@ mod tests {
         assert!(data_item(&DataSeen { versions: nv(), min_bageo: "1.0.0".into() }, v0()).is_some());
         let this = env!("CARGO_PKG_VERSION");
         for latest in [this, "0.1.0", "99.0.0-beta", "99.0", "v99.0.0", "99.0.0/x", ""] {
-            assert!(bageo_item(latest, InstallKind::WindowsSetup).is_none(), "{latest}");
+            assert!(bageo_item(latest, InstallKind::WindowsSetup, true).is_none(), "{latest}");
         }
     }
 
@@ -1102,12 +1131,20 @@ mod tests {
                 json!("https://github.com/h4lo-void/bageo-call/releases/download/v99.2.3/bageo-phone-standalone-99.2.3.zip"),
             ),
         ] {
-            let it = bageo_item(ver, kind).unwrap();
+            let it = bageo_item(ver, kind, false).unwrap();
             assert_eq!((it["id"].as_str(), it["action"].as_str()), (Some("bageo@99.2.3"), Some(action)), "{kind:?}");
             let key = if action == "howto" { "howto" } else { "url" };
             assert_eq!(it[key], extra, "{kind:?}");
             assert!(it.get(if action == "howto" { "url" } else { "howto" }).is_none(), "{kind:?}");
+            // With a program key only the Windows setup updates itself.
+            if kind != InstallKind::WindowsSetup {
+                assert_eq!(bageo_item(ver, kind, true), Some(it), "{kind:?}");
+            }
         }
+        assert_eq!(
+            bageo_item(ver, InstallKind::WindowsSetup, true),
+            Some(json!({ "id": "bageo@99.2.3", "kind": "bageo", "version": "99.2.3", "action": "update" }))
+        );
     }
 
     /// The phone app on a computer's Bageo gets the phone module (when its
@@ -1220,7 +1257,9 @@ mod tests {
             ("lang-hi", Some(Job::Lang(ext("hi")))),
             ("lang-ja", None),
             ("lang-en@2026121301", None),
-            ("bageo@2.7.0", None),
+            ("bageo@2.7.0", Some(Job::Bageo)),
+            ("bageo@2.7", None),
+            ("bageo@2.7.0-beta", None),
             ("phone@2.7.0", None),
             ("lang-th@x", None),
             ("lang-th@", None),
@@ -1232,14 +1271,24 @@ mod tests {
         ] {
             assert!(job_of(id) == want, "{id}");
         }
-        let asked = ["bageo@2.7.0", "lang-th@2026121302", "data@2026121301", "lang-ar", "data@2026121302", "lang-th", "x"].map(String::from);
-        let p = plan_of(&asked, &asked);
+        let asked = ["bageo@2.7.0", "lang-th@2026121302", "data@2026121301", "lang-ar", "data@2026121302", "lang-th", "bageo@2.7.1", "x"].map(String::from);
+        let p = plan_of(&asked, &asked, false);
         assert_eq!(p.data.as_deref(), Some("data@2026121301"));
         assert_eq!(p.langs.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["lang-th@2026121302", "lang-ar"]);
-        assert_eq!(p.skipped, ["bageo@2.7.0", "data@2026121302", "lang-th", "x"]);
+        assert_eq!(p.bageo, None, "Bageo does not update itself here");
+        assert_eq!(p.skipped, ["bageo@2.7.0", "data@2026121302", "lang-th", "bageo@2.7.1", "x"]);
         assert!(needs_backup_ack(&p, false) && !needs_backup_ack(&p, true));
         let langs = ["lang-ar".to_string(), "lang-th@2026121302".to_string()];
-        assert!(!needs_backup_ack(&plan_of(&langs, &langs), false), "language packs alone never");
+        assert!(!needs_backup_ack(&plan_of(&langs, &langs, true), false), "language packs alone never");
+        // Where it updates itself: Bageo once, and always after the backup reminder.
+        let p = plan_of(&asked, &asked, true);
+        assert_eq!(p.bageo.as_deref(), Some("bageo@2.7.0"));
+        assert_eq!(p.skipped, ["data@2026121302", "lang-th", "bageo@2.7.1", "x"]);
+        let one = ["bageo@2.7.0".to_string()];
+        assert!(needs_backup_ack(&plan_of(&one, &one, true), true), "every time");
+        // A Bageo the check does not offer is skipped, even where it updates itself.
+        let p = plan_of(&one, &["bageo@2.6.9".to_string()], true);
+        assert_eq!((p.bageo, p.skipped), (None, one.to_vec()));
         assert_eq!(data_result(pack_update::Outcome::Updated(1)), "updated");
         assert_eq!((data_result(pack_update::Outcome::UpToDate), data_result(pack_update::Outcome::Offline)), ("skipped", "failed"));
         assert_eq!(data_result(pack_update::Outcome::Busy), "busy");
@@ -1254,14 +1303,14 @@ mod tests {
     fn only_what_the_check_offers_is_applied() {
         let offered = ["data@2026121301", "lang-ar", "lang-th@2026121302"].map(String::from);
         let asked = ["data@2026121399", "lang-ar", "lang-th@2026121309", "lang-th@2026121302", "lang-it", "lang-en", "lang-ja"].map(String::from);
-        let p = plan_of(&asked, &offered);
+        let p = plan_of(&asked, &offered, true);
         assert_eq!(p.data, None);
         assert_eq!(p.langs, [("lang-ar".to_string(), ext("ar")), ("lang-th@2026121302".to_string(), ext("th"))]);
         assert_eq!(p.skipped, ["data@2026121399", "lang-th@2026121309", "lang-it", "lang-en", "lang-ja"]);
         // A core language never reads as a job, offered or not.
         let core = ["lang-en".to_string()];
-        assert!(plan_of(&core, &core).langs.is_empty());
-        assert!(plan_of(&asked, &[]).langs.is_empty() && plan_of(&asked, &[]).skipped.len() == asked.len());
+        assert!(plan_of(&core, &core, true).langs.is_empty());
+        assert!(plan_of(&asked, &[], true).langs.is_empty() && plan_of(&asked, &[], true).skipped.len() == asked.len());
     }
 
     /// With nothing offered (no password) an apply has nothing to install;
@@ -1373,22 +1422,26 @@ mod tests {
             ran.lock().unwrap().push(e.code().into());
             if e == ext("ar") { "failed" } else { "updated" }
         };
+        let bageo = |id: String| {
+            ran.lock().unwrap().push("bageo".into());
+            std::future::ready(json!({ "id": id, "result": "started" }))
+        };
         let req = |items: &[&str], backup_ack: bool| ApplyRequest { items: items.iter().map(|s| s.to_string()).collect(), backup_ack };
         let offered = ["bageo@99.1.0", "data@2026121301", "data@2026121302", "lang-ar", "lang-hi", "lang-th@2026121302"].map(String::from);
         assert!(!store.snapshot().update_backup_hint_seen);
         // Without backup_ack: 400 backup_ack_required, nothing ran.
-        let Err(r) = apply_with(store, &req(&["lang-th@2026121302", "data@2026121301"], false), &offered, &data, &lang).await else { panic!("refused") };
+        let Err(r) = apply_with(store, &req(&["lang-th@2026121302", "data@2026121301"], false), &offered, false, &data, &lang, &bageo).await else { panic!("refused") };
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
         let body: Value = serde_json::from_str(&crate::calls_http::tests::body_text(r).await).unwrap();
         assert_eq!((body["ok"].as_bool(), body["error"].as_str()), (Some(false), Some("backup_ack_required")));
         assert!(ran.lock().unwrap().is_empty());
         // Language packs alone: no backup_ack needed.
-        let got = apply_with(store, &req(&["lang-ar", "lang-th@2026121302"], false), &offered, &data, &lang).await.ok().unwrap();
+        let got = apply_with(store, &req(&["lang-ar", "lang-th@2026121302"], false), &offered, true, &data, &lang, &bageo).await.ok().unwrap();
         assert_eq!(got, vec![json!({ "id": "lang-ar", "result": "failed" }), json!({ "id": "lang-th@2026121302", "result": "updated" })]);
         assert!(!store.snapshot().update_backup_hint_seen, "no data went through");
-        // With backup_ack: data first, then the language, Bageo skipped.
+        // With backup_ack: data first, then the language, Bageo skipped where it does not update itself.
         ran.lock().unwrap().clear();
-        let got = apply_with(store, &req(&["bageo@99.1.0", "lang-hi", "data@2026121301"], true), &offered, &data, &lang).await.ok().unwrap();
+        let got = apply_with(store, &req(&["bageo@99.1.0", "lang-hi", "data@2026121301"], true), &offered, false, &data, &lang, &bageo).await.ok().unwrap();
         assert_eq!(*ran.lock().unwrap(), ["data", "hi"]);
         assert_eq!(
             got,
@@ -1396,7 +1449,20 @@ mod tests {
         );
         assert!(store.snapshot().update_backup_hint_seen);
         // From then on a data update needs no backup_ack.
-        assert!(apply_with(store, &req(&["data@2026121302"], false), &offered, &data, &lang).await.is_ok());
+        assert!(apply_with(store, &req(&["data@2026121302"], false), &offered, false, &data, &lang, &bageo).await.is_ok());
+        // Where Bageo updates itself it needs backup_ack every time, and goes last.
+        ran.lock().unwrap().clear();
+        let Err(r) = apply_with(store, &req(&["bageo@99.1.0"], false), &offered, true, &data, &lang, &bageo).await else { panic!("refused") };
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert!(ran.lock().unwrap().is_empty());
+        let got = apply_with(store, &req(&["bageo@99.1.0", "lang-hi", "data@2026121301"], true), &offered, true, &data, &lang, &bageo).await.ok().unwrap();
+        assert_eq!(*ran.lock().unwrap(), ["data", "hi", "bageo"]);
+        assert_eq!(got[2], json!({ "id": "bageo@99.1.0", "result": "started" }));
+        // One the check does not offer is skipped and nothing starts.
+        ran.lock().unwrap().clear();
+        let got = apply_with(store, &req(&["bageo@99.2.0"], true), &offered, true, &data, &lang, &bageo).await.ok().unwrap();
+        assert_eq!(got, vec![json!({ "id": "bageo@99.2.0", "result": "skipped" })]);
+        assert!(ran.lock().unwrap().is_empty());
     }
 
     /// Closing: `lang-<code>` joins the console's language pack offers,
@@ -1450,7 +1516,7 @@ mod tests {
     }
 
     fn ids_shown(c: &Cache, rt: &RuntimeSettings, installed: &dyn Fn(Ext) -> u64) -> Vec<String> {
-        ids(&items(c, &View { kind: InstallKind::WindowsSetup, asker: Asker::Console, rt, in_use: v0(), installed }))
+        ids(&items(c, &View { kind: InstallKind::WindowsSetup, program: false, asker: Asker::Console, rt, in_use: v0(), installed }))
     }
 
     #[tokio::test]
