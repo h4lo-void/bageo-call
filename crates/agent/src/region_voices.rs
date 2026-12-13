@@ -367,6 +367,13 @@ mod tests {
         assert_eq!(for_country("cn").len(), PER_REGION + 2);
         assert_eq!(for_country("hk").len(), PER_REGION);
         assert_eq!(for_country("hk")[0], "yue-hk-advisor-1");
+        // Portugal offers pt-PT voices; Brazil offers pt-BR voices.
+        let pt = for_country("pt");
+        assert_eq!(pt.len(), PER_REGION);
+        assert!(pt.iter().all(|v| v.starts_with("pt-pt-") && language_of(v) == Some("pt-PT")));
+        let br = for_country("br");
+        assert_eq!(br.len(), PER_REGION);
+        assert!(br.iter().all(|v| v.starts_with("pt-br-") && language_of(v) == Some("pt-BR")));
         // Anywhere else, and in any case.
         let general: Vec<&str> = file().general.iter().map(String::as_str).collect();
         for cc in ["nz", "th", "", "zz"] {

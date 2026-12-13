@@ -818,9 +818,9 @@ pub use lang_plan::{
 #[allow(unused_imports)]
 pub use lang_plan::{call_lang_plan, call_lang_plan_for, other_lang_stt_of_country};
 pub(crate) use lang_plan::dialogue_in_other_language;
-use lang_plan::{call_language_for, carrier_note_due, stt_codes, turn_tells_language};
+use lang_plan::{call_language_for, carrier_note_due, turn_tells_language};
 #[cfg(test)]
-use lang_plan::opening_lang_for;
+use lang_plan::{opening_lang_for, stt_codes};
 pub use carrier::{expects_carrier_intl_prompt, IntlPromptCheck};
 pub(crate) use carrier::looks_like_carrier_intl_prompt;
 use carrier::{
@@ -1594,9 +1594,20 @@ impl Outbound {
         extra_other: Option<&'static str>,
         active: &crate::locale::Active,
     ) -> Value {
+        self.other_side_stt_in(langs, opening, extra_other, None, active)
+    }
+
+    fn other_side_stt_in(
+        self,
+        langs: Option<&[&'static str]>,
+        opening: Option<crate::locale::Lang>,
+        extra_other: Option<&'static str>,
+        region: Option<crate::country_profile::Region>,
+        active: &crate::locale::Active,
+    ) -> Value {
         match self {
             Self::CallBack => stt_callee_config(langs),
-            Self::Errand => stt_errand_config_with(opening, extra_other, active),
+            Self::Errand => stt_errand_config_with_region(opening, extra_other, region, active),
             Self::Incoming => stt_caller_config_for(langs, active),
         }
     }
@@ -1883,7 +1894,26 @@ fn stt_errand_config_with(
     extra_other: Option<&'static str>,
     active: &crate::locale::Active,
 ) -> Value {
-    let mut langs = stt_codes(&[opening.unwrap_or(active.lang), active.notify_lang]);
+    stt_errand_config_with_region(opening, extra_other, None, active)
+}
+
+fn stt_errand_config_with_region(
+    opening: Option<crate::locale::Lang>,
+    extra_other: Option<&'static str>,
+    region: Option<crate::country_profile::Region>,
+    active: &crate::locale::Active,
+) -> Value {
+    let open_lang = opening.unwrap_or(active.lang);
+    let notify_region = crate::country_profile::resolve_with(None, active.home_country.as_deref(), active.notify_lang);
+    let mut langs: Vec<&'static str> = Vec::new();
+    for code in [
+        crate::country_profile::stt_in(region, open_lang),
+        crate::country_profile::stt_in(notify_region, active.notify_lang),
+    ] {
+        if !langs.contains(&code) {
+            langs.push(code);
+        }
+    }
     if let Some(code) = extra_other {
         if !langs.contains(&code) {
             langs.push(code);
@@ -1891,7 +1921,8 @@ fn stt_errand_config_with(
     }
     let mut cfg = json!({ "languageCodes": langs });
     let owner = active.owner.trim();
-    if !owner.is_empty() && langs.contains(&crate::locale::phrases(active.lang).stt) {
+    let owner_region = crate::country_profile::resolve_with(None, active.home_country.as_deref(), active.lang);
+    if !owner.is_empty() && langs.contains(&crate::country_profile::stt_in(owner_region, active.lang)) {
         cfg["customVocabulary"] = json!([owner.chars().take(40).collect::<String>()]);
     }
     cfg
@@ -1906,14 +1937,31 @@ fn stt_errand_config_with(
 /// ([`CallLangPlan::caller_other_stt`]): the AI answers in it, and its goodbye in
 /// Thai, Russian, Arabic or Hindi must come back in that script to be noticed.
 fn stt_ai_config(opening: Option<crate::locale::Lang>, extra: Option<&'static str>) -> Value {
-    json!({ "languageCodes": stt_ai_codes(opening, extra) })
+    stt_ai_config_in(None, opening, extra)
+}
+
+fn stt_ai_config_in(
+    region: Option<crate::country_profile::Region>,
+    opening: Option<crate::locale::Lang>,
+    extra: Option<&'static str>,
+) -> Value {
+    json!({ "languageCodes": stt_ai_codes_in(region, opening, extra) })
 }
 
 /// The codes of [`stt_ai_config`].
-fn stt_ai_codes(opening: Option<crate::locale::Lang>, extra: Option<&'static str>) -> Vec<&'static str> {
+fn stt_ai_codes_in(
+    region: Option<crate::country_profile::Region>,
+    opening: Option<crate::locale::Lang>,
+    extra: Option<&'static str>,
+) -> Vec<&'static str> {
     let own = crate::locale::current();
-    let langs: Vec<crate::locale::Lang> = opening.into_iter().chain([own]).collect();
-    let mut codes = stt_codes(&langs);
+    let mut codes: Vec<&'static str> = Vec::new();
+    for l in opening.into_iter().chain([own]) {
+        let code = crate::country_profile::stt_in(region, l);
+        if !codes.contains(&code) {
+            codes.push(code);
+        }
+    }
     if let Some(e) = extra.filter(|e| !codes.contains(e)) {
         codes.push(e);
     }
@@ -5873,13 +5921,14 @@ pub async fn run_session(
                 // and stall / carrier-prompt / bye detection all read this STT; a caller
                 // from abroad gets their own language first (or auto-detect).
                 // An appointment's call-back: no vocabulary for its callee (Outbound::other_side_stt).
-                "inputAudioTranscription": with_cantonese_stt(outbound.other_side_stt_for(
+                "inputAudioTranscription": with_cantonese_stt(outbound.other_side_stt_in(
                     lang_plan.caller_stt.as_deref(),
                     lang_plan.opening,
                     lang_plan.caller_other_stt,
+                    lang_plan.region,
                     &crate::locale::active(),
                 ), cantonese),
-                "outputAudioTranscription": with_cantonese_stt(stt_ai_config(opening_lang, lang_plan.caller_other_stt), cantonese),
+                "outputAudioTranscription": with_cantonese_stt(stt_ai_config_in(lang_plan.region, opening_lang, lang_plan.caller_other_stt), cantonese),
                 "realtimeInputConfig": realtime_input_config(server_vad)
             }
         });
@@ -6520,7 +6569,7 @@ pub async fn run_session(
     let mut lang_notes = LangNoteState::default();
     // Hints for the AI's own voice. A caller found to speak Thai, Russian, Arabic or
     // Hindi adds theirs; the next rotated session carries it (`ai_stt_grown`).
-    let mut ai_stt_codes = stt_ai_codes(opening_lang, lang_plan.caller_other_stt);
+    let mut ai_stt_codes = stt_ai_codes_in(lang_plan.region, opening_lang, lang_plan.caller_other_stt);
     if cantonese {
         ai_stt_codes.retain(|c| *c != CANTONESE_STT);
         ai_stt_codes.insert(0, CANTONESE_STT);

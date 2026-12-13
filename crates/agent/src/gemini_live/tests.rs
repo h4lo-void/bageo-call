@@ -703,6 +703,13 @@
         // Non-setting target country adds its BCP-47 hint for the callee side.
         let in_cfg = Outbound::Errand.other_side_stt_for(None, None, Some("hi-IN"), &me);
         assert_eq!(in_cfg["languageCodes"], json!(["zh-TW", "hi-IN"]));
+        // Portugal errand uses pt-PT; Brazil errand keeps pt-BR.
+        let pt_owner = Active { owner: "Alex".into(), lang: Lang::Pt, notify_lang: Lang::Pt, home_country: Some("pt".into()), ..Default::default() };
+        let pt_cfg = Outbound::Errand.other_side_stt_in(None, None, None, crate::country_profile::Region::of_code("pt"), &pt_owner);
+        assert_eq!(pt_cfg["languageCodes"], json!(["pt-PT"]));
+        let br_owner = Active { owner: "Alex".into(), lang: Lang::Pt, notify_lang: Lang::Pt, home_country: Some("br".into()), ..Default::default() };
+        let br_cfg = Outbound::Errand.other_side_stt_in(None, None, None, crate::country_profile::Region::of_code("br"), &br_owner);
+        assert_eq!(br_cfg["languageCodes"], json!(["pt-BR"]));
     }
 
     #[test]
@@ -4974,6 +4981,12 @@
         assert_eq!(stt_ai_config(Some(Lang::En), None)["languageCodes"], json!(["en-US", "zh-TW"]));
         assert_eq!(stt_ai_config(Some(Lang::Ja), None)["languageCodes"], json!(["ja-JP", "zh-TW"]));
         assert_eq!(stt_ai_config(Some(Lang::ZhTw), None)["languageCodes"], json!(["zh-TW"]));
+        assert_eq!(stt_ai_config_in(crate::country_profile::Region::of_code("pt"), Some(Lang::Pt), None)["languageCodes"], json!(["pt-PT", "zh-TW"]));
+        assert_eq!(stt_ai_config_in(crate::country_profile::Region::of_code("br"), Some(Lang::Pt), None)["languageCodes"], json!(["pt-BR", "zh-TW"]));
+        let pt_plan = call_lang_plan("+351210000099", Some("pt"), Lang::Pt, "351", &Default::default());
+        assert_eq!(pt_plan.caller_stt.as_deref(), Some(["pt-PT", "en-US"].as_slice()));
+        let br_plan = call_lang_plan("+5511912345678", Some("br"), Lang::Pt, "55", &Default::default());
+        assert_eq!(br_plan.caller_stt.as_deref(), Some(["pt-BR", "en-US"].as_slice()));
         let codes: &[&'static str] = &["en-US", "zh-TW"];
         let hinted = stt_caller_config(Some(codes));
         assert_eq!(hinted["languageCodes"], json!(["en-US", "zh-TW"]));

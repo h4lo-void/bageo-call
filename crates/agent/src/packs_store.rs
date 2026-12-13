@@ -343,6 +343,10 @@ mod tests {
 
     #[test]
     fn a_region_in_a_language_bageo_lacks_is_left_out_alone() {
+        let pt = builtin_with(|v| v["regions"]["pt"]["lang"] = "pt-PT".into());
+        let (b, skipped) = parse(&pt).unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(b.regions["pt"].lang, "pt-PT");
         let json = builtin_with(|v| v["regions"]["jp"]["lang"] = "tlh".into());
         let (b, skipped) = parse(&json).unwrap();
         assert_eq!(skipped, vec!["jp".to_string()]);

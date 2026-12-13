@@ -234,7 +234,7 @@ fn art_home_reads_region_languages_like_the_language_checks() {
     for (lang, code) in [("ar-EG", "ar"), ("nl-NL", "nl"), ("ru-RU", "ru"), ("bn-BD", "bn"), ("nb", "nb"), ("pl-PL", "pl"), ("th-TH", "th"), ("sq", "sq")] {
         assert_eq!(art_home(lang), Some(ArtHome::Lang(code.into())), "{lang}");
     }
-    for lang in ["cmn", "en-US", "en-IN", "es-US", "pt-BR", "de-DE", "fr-FR", "ja-JP", "ko-KR", "zh-TW"] {
+    for lang in ["cmn", "en-US", "en-IN", "es-US", "pt-BR", "pt-PT", "de-DE", "fr-FR", "ja-JP", "ko-KR", "zh-TW"] {
         assert_eq!(art_home(lang), Some(ArtHome::Builtin), "{lang}");
     }
     for lang in ["xx", "", "klingon"] {
