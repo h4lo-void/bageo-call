@@ -351,6 +351,8 @@ fn main() {
             }
             poll::spawn(handle.clone());
             tauri::async_runtime::spawn(update::watch(handle.clone()));
+            // When Bageo closes itself for its update, this program closes too.
+            tauri::async_runtime::spawn(update::close_for_update(handle.clone()));
             // `--set-password`: the installer's last page, while Bageo has no console
             // password yet. The window then asks for it as soon as Bageo is up.
             if !existed || std::env::args().any(|a| a == SET_PASSWORD_ARG) {

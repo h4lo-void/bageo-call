@@ -1274,14 +1274,15 @@ pub async fn cli_main() -> Result<()> {
     } else {
         info!("web console: http://{}:{}/", if listen.ip().is_unspecified() { "localhost".to_string() } else { listen.ip().to_string() }, listen.port());
     }
-    wifi_tls::serve_dual(
-        listener,
-        app,
-        wifi_tls::current(),
-        false,
-        std::future::pending(),
-    )
-    .await?;
+    // The console stops when Bageo closes for its own update.
+    wifi_tls::serve_dual(listener, app, wifi_tls::current(), false, update_program::closed()).await?;
+    if update_program::closing() {
+        // What Bageo keeps is written as it changes; nothing is left to save.
+        // Ending here does not wait for background work the setup would only
+        // wait for in turn.
+        info!("closed for the update of Bageo itself");
+        std::process::exit(0);
+    }
     Ok(())
 }
 

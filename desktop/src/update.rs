@@ -11,6 +11,12 @@
 //! check runs whenever the note is there, so it also runs at the next start
 //! after a setup that failed (that one starts nothing). `--rollback` puts the
 //! previous version back before Bageo starts.
+//!
+//! Before that, while the setup waits: Bageo closes itself and writes
+//! `closing.json` first ([read_closing]). This program then lets it close
+//! without stopping it or starting it again, and closes too ([close_for_update]),
+//! so that the setup can replace both. Only a note written since this
+//! program started counts: the one the setup started it after is older.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,6 +33,15 @@ use crate::state::Shared;
 pub const ROLLBACK_ARG: &str = "--rollback";
 const UPDATES_DIR: &str = "updates";
 const PENDING_FILE: &str = "pending.json";
+/// Written by Bageo once the setup of its update runs (`CLOSING_FILE` in
+/// crates/agent/src/update_program.rs); the setup removes it.
+const CLOSING_FILE: &str = "closing.json";
+/// A `closing.json` older than this is left over, not heeded.
+const CLOSING_FRESH_SECS: i64 = 120;
+/// How long Bageo gets to close itself before this program closes anyway
+/// (Bageo is then left running and the setup gives up).
+const LET_CLOSE_FOR: Duration = Duration::from_secs(60);
+const CLOSING_EVERY: Duration = Duration::from_secs(1);
 const INCOMING_PREFIX: &str = "incoming-";
 const ROLLBACK_DIR: &str = "rollback";
 /// A program file set aside while the previous one is put back (one still
@@ -68,6 +83,42 @@ pub fn clear_pending(data_dir: &Path) {
 /// Bageo's `/health` says it is version `to`.
 pub fn is_version(health: &Value, to: &str) -> bool {
     health.get("version").and_then(Value::as_str) == Some(to)
+}
+
+/// The version Bageo is closing for, when `data_dir` holds a `closing.json`
+/// written since `since` and within [CLOSING_FRESH_SECS] of `now` (seconds
+/// since 1970).
+pub fn read_closing(data_dir: &Path, since: i64, now: i64) -> Option<String> {
+    let bytes = fs::read(data_dir.join(UPDATES_DIR).join(CLOSING_FILE)).ok()?;
+    if bytes.len() > 4096 {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&bytes).ok()?;
+    let at = v.get("at").and_then(Value::as_i64)?;
+    let to = v.get("to").and_then(Value::as_str)?;
+    (at >= since && (0..=CLOSING_FRESH_SECS).contains(&(now - at))).then(|| to.to_string())
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
+/// Waits for Bageo to say it closes for its update; then lets it close (it
+/// is neither stopped nor started again), gives it [LET_CLOSE_FOR] and
+/// closes this program, so that the setup can replace both.
+pub async fn close_for_update(app: AppHandle) {
+    let Some(data_dir) = app.state::<Shared>().local.as_ref().map(|l| l.data_dir().to_path_buf()) else { return };
+    let since = now_secs();
+    while read_closing(&data_dir, since, now_secs()).is_none() {
+        tokio::time::sleep(CLOSING_EVERY).await;
+    }
+    if let Some(mut child) = local::let_go(&app) {
+        let deadline = Instant::now() + LET_CLOSE_FOR;
+        while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+    app.exit(0);
 }
 
 /// Puts the program files kept in `app/rollback` back into `app`: each one
@@ -272,6 +323,44 @@ mod tests {
         assert_eq!(left, ["setup-2.7.0.log"], "the setup's log stays for a look");
         fs::write(dir.join(PENDING_FILE), "{not json").unwrap();
         assert_eq!(read_pending(&d.0), None);
+    }
+
+    /// Bageo's note that it closes for its update counts only when written
+    /// since this program started and not long ago, and when it reads.
+    #[test]
+    fn only_a_fresh_closing_note_closes_this_program() {
+        let d = tmp("closing");
+        let dir = d.0.join(UPDATES_DIR);
+        let (start, now) = (1_000_000, 1_000_050);
+        assert_eq!(read_closing(&d.0, start, now), None);
+        fs::create_dir_all(&dir).unwrap();
+        let write = |at: i64| fs::write(dir.join(CLOSING_FILE), format!(r#"{{"to":"2.7.0","at":{at}}}"#)).unwrap();
+        write(now - 2);
+        assert_eq!(read_closing(&d.0, start, now), Some("2.7.0".into()));
+        for (what, at) in [("before this program started", start - 1), ("too old", now - CLOSING_FRESH_SECS - 1), ("from the future", now + 5)] {
+            write(at);
+            assert_eq!(read_closing(&d.0, start - 10 * CLOSING_FRESH_SECS, now).is_some(), what == "before this program started", "{what}");
+            assert_eq!(read_closing(&d.0, start, now), None, "{what}");
+        }
+        fs::write(dir.join(CLOSING_FILE), r#"{"to":"2.7.0"}"#).unwrap();
+        assert_eq!(read_closing(&d.0, start, now), None, "no time");
+        fs::write(dir.join(CLOSING_FILE), "{not json").unwrap();
+        assert_eq!(read_closing(&d.0, start, now), None, "not json");
+    }
+
+    /// The setup closes nothing by force and has no AppMutex: Bageo closes
+    /// itself and the setup waits for it, with a limit, before it replaces a
+    /// file; stopped, it replaces nothing and starts the status app again.
+    #[test]
+    fn the_setup_waits_for_bageo_instead_of_closing_it() {
+        let iss = include_str!("../installer/bageo.iss");
+        let code: Vec<&str> = iss.lines().map(str::trim).filter(|l| !l.starts_with(';')).collect();
+        assert!(!code.iter().any(|l| l.starts_with("CloseApplications=force")));
+        assert!(!code.iter().any(|l| l.starts_with("AppMutex")));
+        assert!(code.contains(&"CloseApplications=yes"));
+        for part in ["function PrepareToInstall(", "CloseWaitSeconds", "agent.exe", "bageo-status.exe", "closing.json", "procedure DeinitializeSetup()"] {
+            assert!(iss.contains(part), "{part}");
+        }
     }
 
     #[test]

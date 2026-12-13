@@ -31,7 +31,12 @@
 //! - Then the program files next to Bageo are copied to `{app}\rollback\`
 //!   (the status app puts them back when the new version does not come up),
 //!   `{data}/updates/pending.json` says what is being installed, and the setup
-//!   starts on its own ([SETUP_ARGS]): it closes Bageo and its status app,
+//!   starts on its own ([SETUP_ARGS]). Bageo closes itself, as VS Code does:
+//!   [CLOSING_FILE] tells the status app to let it close and to close too,
+//!   and a moment later ([CLOSE_AFTER], so the answer reaches the page) the
+//!   server stops and the program ends ([closed]). The setup closes nothing:
+//!   it waits for both to be gone (at most two minutes, else it stops with
+//!   nothing replaced and the reason in its log, desktop/installer/bageo.iss),
 //!   replaces the program files (the data folder is not part of it) and
 //!   starts the status app with `--after-update`, which checks the version.
 //! - At start-up ([clear_at_start]) unfinished downloads and setups go;
@@ -73,10 +78,17 @@ pub(crate) const PENDING_FILE: &str = "pending.json";
 /// In the program folder: the program files as they were before the setup.
 pub(crate) const ROLLBACK_DIR: &str = "rollback";
 const INCOMING_PREFIX: &str = "incoming-";
+/// In the data folder's `updates`, once the setup runs: the status app lets
+/// Bageo close and closes too (desktop/src/update.rs); the setup removes it
+/// once both are gone.
+pub(crate) const CLOSING_FILE: &str = "closing.json";
+/// How long Bageo stays after the setup started: the answer reaches the page.
+const CLOSE_AFTER: Duration = Duration::from_secs(3);
 /// How the setup is started: no window or question, no restart of Windows,
-/// Bageo and its status app closed, the status app started again after
-/// (`RelaunchRequested` in desktop/installer/bageo.iss). `/LOG=` follows.
-pub(crate) const SETUP_ARGS: [&str; 5] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/BAGEORELAUNCH=1"];
+/// nothing closed by the setup (Bageo closes itself and the setup waits for
+/// it), the status app started again after (`RelaunchRequested` in
+/// desktop/installer/bageo.iss). `/LOG=` follows.
+pub(crate) const SETUP_ARGS: [&str; 5] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/BAGEORELAUNCH=1"];
 const BAGEO_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How a press of "update" for Bageo itself ended ([Outcome::code]).
@@ -347,6 +359,32 @@ fn write_pending(dir: &Path, p: &Pending) -> std::io::Result<()> {
     done
 }
 
+/// What [CLOSING_FILE] holds: the version coming and when (seconds since
+/// 1970); the status app heeds only a fresh one.
+fn write_closing(dir: &Path, to: &str, now: i64) -> std::io::Result<()> {
+    let tmp = dir.join(format!(".{CLOSING_FILE}.tmp"));
+    let done = std::fs::write(&tmp, json!({ "to": to, "at": now }).to_string()).and_then(|_| std::fs::rename(&tmp, dir.join(CLOSING_FILE)));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// Bageo is closing for its update.
+pub(crate) fn closing() -> bool {
+    CLOSING.load(Ordering::SeqCst)
+}
+
+/// Ends once Bageo is to close for its update: the server stops with it
+/// (`cli_main`), then the program ends.
+pub(crate) async fn closed() {
+    while !closing() {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 /// A program file of the folder: a program or a library, never the
 /// uninstaller (the setup keeps its own).
 fn program_file(name: &str) -> bool {
@@ -472,6 +510,12 @@ pub(crate) async fn run<B: std::future::Future<Output = bool>>(
         write_pending(&place.updates(), &pending).map_err(|e| fail_after(stop(Outcome::Failed, format!("cannot write {PENDING_FILE}: {e}"))))?;
         let log = place.updates().join(format!("setup-{version}.log"));
         launch(&setup, &log).map_err(|e| fail_after(stop(Outcome::Failed, format!("the setup did not start: {e}"))))?;
+        // The setup runs and waits for Bageo: from here Bageo closes, even
+        // when the status app cannot be told (it then starts Bageo again, the
+        // setup gives up and nothing is replaced).
+        if let Err(e) = write_closing(&place.updates(), &version, now) {
+            tracing::warn!("program update: cannot write {CLOSING_FILE}: {e}");
+        }
         Ok::<String, Stop>(version)
     }
     .await;
@@ -487,7 +531,7 @@ pub(crate) async fn run<B: std::future::Future<Output = bool>>(
     }
 }
 
-/// Starts the setup on its own: it outlives Bageo, which it closes.
+/// Starts the setup on its own: it outlives Bageo and waits for it to close.
 #[cfg(windows)]
 pub(crate) fn launch_setup(exe: &Path, log: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
@@ -544,11 +588,20 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
         };
         run(&gate, &Source::program(), &place, chrono::Utc::now().timestamp(), busy, launch_setup).await
     });
-    task.await.unwrap_or_else(|_| Answer::of(Outcome::Failed))
+    let answer = task.await.unwrap_or_else(|_| Answer::of(Outcome::Failed));
+    if answer.outcome == Outcome::Started {
+        tokio::spawn(async {
+            tokio::time::sleep(CLOSE_AFTER).await;
+            tracing::info!("program update: Bageo closes for its setup");
+            CLOSING.store(true, Ordering::SeqCst);
+        });
+    }
+    answer
 }
 
-/// At start-up: unfinished downloads and setups go, and so does a copy to
-/// roll back to that was never finished; `pending.json` goes once this
+/// At start-up: unfinished downloads and setups go, and so do a copy to
+/// roll back to that was never finished and a [CLOSING_FILE] left over (a
+/// status app started later must not close); `pending.json` goes once this
 /// Bageo is the version it named (else the status app offers to roll back).
 pub(crate) fn clear_at_start(data_dir: &Path, app_dir: &Path) {
     let dir = data_dir.join(UPDATES_DIR);
@@ -564,7 +617,7 @@ pub(crate) fn clear_at_start(data_dir: &Path, app_dir: &Path) {
     let Ok(rd) = std::fs::read_dir(&dir) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with(INCOMING_PREFIX) || name == format!(".{PENDING_FILE}.tmp") {
+        if name.starts_with(INCOMING_PREFIX) || [format!(".{PENDING_FILE}.tmp"), CLOSING_FILE.to_string(), format!(".{CLOSING_FILE}.tmp")].contains(&name) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -721,6 +774,12 @@ mod tests {
         assert_eq!(update_trust::load(&t.trust).unwrap().seen(PROGRAM), signing::program_seq(NEW).unwrap());
         assert_eq!(s.asked(".exe"), 1);
         assert_eq!(a.result_json("bageo@99.1.0"), json!({ "id": "bageo@99.1.0", "result": "started", "version": NEW }));
+        // The status app is told to let Bageo close: the setup closes nothing.
+        let closing: Value = serde_json::from_slice(&std::fs::read(t.place.updates().join(CLOSING_FILE)).unwrap()).unwrap();
+        assert_eq!(closing["to"], NEW);
+        assert!((now() - closing["at"].as_i64().unwrap()).abs() < 60);
+        assert!(SETUP_ARGS.contains(&"/NOCLOSEAPPLICATIONS") && !SETUP_ARGS.contains(&"/CLOSEAPPLICATIONS"));
+        assert!(SETUP_ARGS.contains(&"/BAGEORELAUNCH=1") && SETUP_ARGS.contains(&"/VERYSILENT"));
         // Pressed again right away: the setup may still be running.
         let (again, launched) = press(&windows(), &src(&good(&k), &[&k], &t.trust), &t.place, false).await;
         assert_eq!(again.outcome, Outcome::Busy);
@@ -908,7 +967,7 @@ mod tests {
         let dir = t.place.updates();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::create_dir_all(t.place.app_dir.join("rollback.new")).unwrap();
-        for f in ["incoming-99.1.0.exe.part", "incoming-99.1.0.exe", "setup-99.1.0.log"] {
+        for f in ["incoming-99.1.0.exe.part", "incoming-99.1.0.exe", "setup-99.1.0.log", CLOSING_FILE, ".closing.json.tmp"] {
             std::fs::write(dir.join(f), "x").unwrap();
         }
         let p = Pending { from: "2.6.2".into(), to: "99.1.0".into(), at: 1, sha256: sha(SETUP), file: setup_name("99.1.0") };

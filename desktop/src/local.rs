@@ -647,6 +647,17 @@ pub fn restart_with<R>(app: &AppHandle, between: impl FnOnce() -> R) -> R {
     r
 }
 
+/// Bageo closes itself (for its update): it is no longer watched, started
+/// again or stopped when this program ends. The process, when this program
+/// started it.
+pub fn let_go(app: &AppHandle) -> Option<Child> {
+    let shared = app.state::<Shared>();
+    let mut sup = lock(&shared.sup);
+    sup.quitting = true;
+    sup.restart_at = None;
+    sup.child.take()
+}
+
 /// Stops the Bageo this program started, waiting up to 3 seconds. Safe to call twice.
 pub fn stop(app: &AppHandle) {
     let Some(shared) = app.try_state::<Shared>() else { return };
