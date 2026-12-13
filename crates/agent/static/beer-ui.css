@@ -27,6 +27,8 @@
   .beer :is(address,article,blockquote,code,.field,fieldset,form,.grid,h1,h2,h3,h4,h5,h6,nav,ol,p,pre,.row,section,aside,table,.tabs,ul){margin-block-start:0}
   .beer :is(a,button),.beer :is(a,button)::after{all:revert}
   .beer svg{fill:revert}
+  /* Beer rounds every element like its parent: a clipped line in a rounded row would lose its first letter */
+  .beer *:where(:not(.switch,.switch *)){border-radius:revert}
   /* Beer draws an <i> as an icon of the font it is not given; only the switch's own handle stays one */
   .beer i:not(.switch i){display:revert;inline-size:revert;block-size:revert;min-inline-size:revert;min-block-size:revert;font:revert;line-height:revert;vertical-align:revert;overflow:revert}
   .beer .row{white-space:revert;gap:revert}
