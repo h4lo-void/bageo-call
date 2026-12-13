@@ -9656,6 +9656,14 @@ window.__bageoHandleBack = function () {
         lineEls.delete(id);
       }
     }
+    // A line filled in later (a reconnect brings back one that was missed) goes where the call has it, not at the end.
+    let prevEl = null;
+    for (const line of s.lines || []) {
+      const rec = lineEls.get(String(line.id || ""));
+      if (!rec) continue;
+      if (prevEl && rec.el.previousElementSibling !== prevEl) feed.insertBefore(rec.el, prevEl.nextSibling);
+      prevEl = rec.el;
+    }
 
     const waveHidden = !(s.phase === "ai_answering" && s.ai_speaking);
     if (wave.hidden !== waveHidden) { wave.hidden = waveHidden; grew = true; }
@@ -10255,20 +10263,37 @@ window.__bageoHandleBack = function () {
       const bottom = box ? Math.min(vBottom, box.getBoundingClientRect().bottom) : vBottom;
       // Moving the field up only as far as its name stays whole: when the two cannot both fit, the
       // name stays readable and the field shows from its top (where the typing is).
-      const inDialog = !!(box && box.closest("dialog"));
-      const bar = document.getElementById("appBar");
-      // The first line nothing covers: below the status bar and the top bar, or a sheet's clipping edge.
-      const edge = inDialog
-        ? Math.max(vTop + Math.max(parseFloat(getComputedStyle(bar).paddingTop) || 0, safeTop()), clipTop(lab))
-        : Math.max(vTop + safeTop(), bar ? bar.getBoundingClientRect().bottom : 0, box ? box.getBoundingClientRect().top : 0);
-      const scrollBy = (dy) => { if (!dy) return; if (box) box.scrollTop += dy; else window.scrollBy(0, dy); };
+      const edge = nameEdge(lab, box, vTop);
       const over = el.getBoundingClientRect().bottom - bottom;
-      if (over > 0) scrollBy(Math.min(over, Math.max(0, Math.floor(lab.getBoundingClientRect().top - edge))));
-      // Whatever the steps above did, the name is never left under that edge.
-      const under = Math.ceil(edge - lab.getBoundingClientRect().top);
-      if (under > 0) scrollBy(-under);
+      if (over > 0) scrollIn(box, Math.min(over, Math.max(0, Math.floor(lab.getBoundingClientRect().top - edge))));
+      keepName(el);
     } catch (_) {}
   };
+  const scrollIn = (box, dy) => { if (!dy) return; if (box) box.scrollTop += dy; else window.scrollBy(0, dy); };
+  // The first line nothing covers: below the status bar and the top bar, or a sheet's clipping edge.
+  const nameEdge = (lab, box, vTop) => {
+    const bar = document.getElementById("appBar");
+    if (box && box.closest("dialog")) return Math.max(vTop + Math.max(parseFloat(getComputedStyle(bar).paddingTop) || 0, safeTop()), clipTop(lab));
+    return Math.max(vTop + safeTop(), bar ? bar.getBoundingClientRect().bottom : 0, box ? box.getBoundingClientRect().top : 0);
+  };
+  // Whatever moved the page (the steps above, or the browser bringing the field into view as the keyboard
+  // settles), the name of the field being typed in is never left under that edge.
+  const keepName = (el) => {
+    if (!el.isConnected || document.activeElement !== el) return;
+    const lab = el.labels && el.labels[0];
+    if (!lab || !lab.getBoundingClientRect().height) return;
+    const box = scroller(el);
+    const under = Math.ceil(nameEdge(lab, box, vv ? vv.offsetTop : 0) - lab.getBoundingClientRect().top);
+    if (under > 0) scrollIn(box, -under);
+  };
+  let keepTimer = 0;
+  document.addEventListener("scroll", () => {
+    if (!root.classList.contains("kb-tight")) return;
+    const el = document.activeElement;
+    if (!isText(el)) return;
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(() => keepName(el), 120);
+  }, true);
   document.addEventListener("focusin", (e) => {
     if (!isText(e.target)) return;
     clearTimeout(outTimer);
