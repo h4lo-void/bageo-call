@@ -163,6 +163,11 @@ class StandaloneUi(private val activity: Activity) {
         items
     }
 
+    /** What answering a call needs: [runtimePermissions] without the notification permission. */
+    private val callPermissions: List<String> by lazy {
+        runtimePermissions.filter { it != Manifest.permission.POST_NOTIFICATIONS }
+    }
+
     private val privilegedPermissions = listOf(
         "android.permission.CAPTURE_AUDIO_OUTPUT",
         "android.permission.MODIFY_PHONE_STATE",
@@ -882,6 +887,7 @@ class StandaloneUi(private val activity: Activity) {
         val checks = JSONObject()
             .put("module_ok", moduleOk)
             .put("perms_ok", permsOk)
+            .put("call_perms_ok", callPermissions.all { isGranted(it) })
             .put("dialer_ok", dialerOk)
             .put("screening_ok", screeningOk)
             .put("dnd_ok", dndOk)
