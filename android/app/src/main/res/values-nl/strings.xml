@@ -92,6 +92,7 @@
     <string name="route_custom">Verbonden met het adres dat je hebt ingevoerd.</string>
     <string name="route_usb">Verbonden via de USB-kabel.</string>
     <string name="route_wifi">Verbonden via wifi.</string>
+    <string name="sa_update_channel">Updates</string>
     <string name="section_connection">Verbinding</string>
     <string name="section_details">Gedetailleerde controles</string>
     <string name="section_runtime_perms">App-machtigingen</string>

@@ -92,6 +92,7 @@
     <string name="route_custom">متصل بالعنوان الذي أدخلته.</string>
     <string name="route_usb">متصل عبر كابل USB.</string>
     <string name="route_wifi">متصل عبر Wi-Fi.</string>
+    <string name="sa_update_channel">التحديثات</string>
     <string name="section_connection">الاتصال</string>
     <string name="section_details">فحوصات مفصلة</string>
     <string name="section_runtime_perms">صلاحيات التطبيق</string>

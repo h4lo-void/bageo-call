@@ -92,6 +92,7 @@
     <string name="route_custom">Повезано са адресом коју сте унели.</string>
     <string name="route_usb">Повезано USB каблом.</string>
     <string name="route_wifi">Повезано преко Wi-Fi мреже.</string>
+    <string name="sa_update_channel">Ажурирања</string>
     <string name="section_connection">Повезивање</string>
     <string name="section_details">Детаљне провере</string>
     <string name="section_runtime_perms">Дозволе апликације</string>

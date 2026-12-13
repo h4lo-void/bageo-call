@@ -92,6 +92,7 @@
     <string name="route_custom">Imeunganishwa kwenye anwani uliyoweka.</string>
     <string name="route_usb">Imeunganishwa kwa kebo ya USB.</string>
     <string name="route_wifi">Imeunganishwa kwa Wi-Fi.</string>
+    <string name="sa_update_channel">Masasisho</string>
     <string name="section_connection">Muunganisho</string>
     <string name="section_details">Ukaguzi wa kina</string>
     <string name="section_runtime_perms">Ruhusa za programu</string>

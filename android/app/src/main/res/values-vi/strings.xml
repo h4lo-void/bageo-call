@@ -92,6 +92,7 @@
     <string name="route_custom">Đã kết nối tới địa chỉ bạn nhập.</string>
     <string name="route_usb">Đã kết nối bằng cáp USB.</string>
     <string name="route_wifi">Đã kết nối bằng Wi-Fi.</string>
+    <string name="sa_update_channel">Cập nhật</string>
     <string name="section_connection">Kết nối</string>
     <string name="section_details">Kiểm tra chi tiết</string>
     <string name="section_runtime_perms">Quyền của ứng dụng</string>

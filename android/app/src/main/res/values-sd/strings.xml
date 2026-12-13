@@ -92,6 +92,7 @@
     <string name="route_custom">توهان جي ڏنل پتي سان ڳنڍجي ويو۔</string>
     <string name="route_usb">USB ڪيبل ذريعي ڳنڍجي ويو۔</string>
     <string name="route_wifi">Wi-Fi ذريعي ڳنڍجي ويو۔</string>
+    <string name="sa_update_channel">اپڊيٽس</string>
     <string name="section_connection">ڪنيڪشن</string>
     <string name="section_details">تفصيلي چڪاس</string>
     <string name="section_runtime_perms">ايپ اجازتون</string>

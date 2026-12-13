@@ -11,6 +11,7 @@
     <string name="notification_text_normal">Modo teléfono normal</string>
     <string name="channel_service">Servicio de Bageo</string>
     <string name="channel_info">Avisos de Bageo</string>
+    <string name="sa_update_channel">Actualizaciones</string>
     <string name="uplink_missing_title">La otra persona no puede oír a la IA</string>
     <string name="uplink_missing_text">Instala y activa el módulo Bageo, y luego reinicia.</string>
 

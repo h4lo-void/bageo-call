@@ -92,6 +92,7 @@
     <string name="route_custom">Nyambung menyang alamat sing dilebokaké.</string>
     <string name="route_usb">Nyambung liwat kabel USB.</string>
     <string name="route_wifi">Nyambung liwat Wi-Fi.</string>
+    <string name="sa_update_channel">Panganyaran</string>
     <string name="section_connection">Sambungan</string>
     <string name="section_details">Priksa rinci</string>
     <string name="section_runtime_perms">Idin aplikasi</string>
