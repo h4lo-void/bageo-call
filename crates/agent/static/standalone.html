@@ -916,22 +916,31 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 .kb-tight .beer dialog.bottom::before{display:none}
 .kb-tight .beer dialog.bottom>form{max-block-size:calc(100dvh - var(--inset-top))}
 .kb-tight .beer dialog.bottom :is(.dlg-btns,.dlg-head){position:static}
-.up-slot{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows 150ms ease-out,opacity 150ms ease-out}
-.up-slot.up-shut{grid-template-rows:0fr;opacity:0;pointer-events:none}
-.up-slot>.up-in{min-height:0;overflow:hidden;padding:0;margin:0;border:0}
-.up-slot .up-wrap{padding-top:4px;padding-bottom:4px}
-.beer .up-bar{margin:0;padding:10px 14px;border-radius:20px;background:var(--surface-container);color:var(--on-surface);font-size:14px;line-height:1.45;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
-.beer .up-bar .up-msg{flex:1 1 12rem;min-width:0;font-weight:400;overflow-wrap:break-word}
-.beer .up-bar .up-acts{display:flex;align-items:center;gap:8px;margin-inline-start:auto;flex:0 0 auto}
-.beer .up-bar .up-act-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:6px 14px;border-radius:999px;border:1px solid var(--outline-variant);background:var(--surface);color:var(--on-surface);font:inherit;font-size:14px;font-weight:400;cursor:pointer}
-.beer .up-bar .up-act-btn:disabled{opacity:.38;cursor:default}
-.beer .up-bar .up-act-btn::after{content:"";position:absolute;inset:-5px -2px}
+.up-hdr-btn{gap:4px;padding:0 10px;min-width:48px;min-height:48px}
+.up-hdr-btn .up-badge{display:inline-grid;place-items:center;min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:var(--fill2);color:var(--text);font-size:12px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}
+.beer .up-list{display:flex;flex-direction:column}
+.beer .up-row{padding:12px 0;border-block-end:1px solid var(--b-divider)}
+.beer .up-row:last-child{border-block-end:0}
+.beer .up-row-main{display:flex;align-items:center;gap:12px}
+.beer .up-row-txt{flex:1 1 auto;min-width:0}
+.beer .up-row-name{font-size:16px;font-weight:500;line-height:1.35;color:var(--on-surface);overflow-wrap:break-word}
+.beer .up-row-sub{font-size:13.5px;color:var(--on-surface-variant);line-height:1.35;margin-block-start:2px;overflow-wrap:break-word}
+.beer .up-row-act{flex:0 0 auto;display:flex;align-items:center}
+.beer .up-row-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:6px 14px;border-radius:999px;border:1px solid var(--outline-variant);background:var(--surface);color:var(--on-surface);font:inherit;font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap}
+.beer .up-row-btn::after{content:"";position:absolute;inset:-4px 0}
+.beer .up-row-btn:disabled{opacity:.45;cursor:default}
+.beer .up-row-done{font-size:14px;font-weight:500;color:var(--green);white-space:nowrap}
+.beer .up-row-detail{margin-block-start:8px;font-size:13.5px;color:var(--on-surface-variant);line-height:1.45;overflow-wrap:break-word}
+.beer .up-row-detail.err{color:var(--error)}
+.beer .up-row-detail code{font-family:var(--mono);font-size:.9em;padding:1px 5px;border-radius:4px;background:var(--surface-container-highest);color:var(--on-surface)}
+.beer dialog.bottom .up-sheet-foot{position:sticky;inset-block-end:0;z-index:11;display:flex;align-items:center;gap:10px;margin:12px calc(var(--b-pad) * -1) 0;padding:12px var(--b-pad) calc(12px + var(--b-inset-bottom));background:var(--b-sheet);border-block-start:1px solid var(--b-divider)}
+.beer dialog.bottom .up-sheet-foot .up-all-btn{display:inline-flex;align-items:center;justify-content:center;min-block-size:44px;padding:10px 18px;border:0;border-radius:22px;background:var(--secondary-container);color:var(--on-secondary-container);font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+.beer dialog.bottom .up-sheet-foot .up-all-btn:disabled{opacity:.38;cursor:default}
+.beer dialog.bottom .up-sheet-foot .up-skip-btn{margin-inline-start:auto;min-block-size:44px;padding:8px 12px;border:0;border-radius:20px;background:transparent;color:var(--on-surface-variant);font:inherit;font-size:15px;font-weight:500;cursor:pointer}
+.beer dialog.bottom .up-sheet-foot .up-skip-btn:disabled{opacity:.38;cursor:default}
 .beer .up-x{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:34px;min-height:34px;padding:0 8px;border:0;border-radius:999px;background:transparent;color:var(--on-surface-variant);font:inherit;font-size:16px;line-height:1;cursor:pointer}
 .beer .up-x:disabled{opacity:.38;cursor:default}
 .beer .up-x::after{content:"";position:absolute;inset:-5px}
-.beer .up-bar .up-detail{flex:1 0 100%;font-size:13px;color:var(--on-surface-variant);padding-top:2px;overflow-wrap:break-word}
-.beer .up-bar .up-detail.err{color:var(--error)}
-.beer .up-bar .up-detail code{font-family:var(--mono);font-size:.9em;padding:1px 5px;border-radius:4px;background:var(--surface-container-highest);color:var(--on-surface)}
 .beer .sl-pack .btn{position:relative;background:var(--surface);color:var(--on-surface);border:1px solid var(--outline-variant);font-weight:400}
 .beer .sl-pack .btn::after{content:"";position:absolute;inset:-5px -2px}
 .beer .sl-pack .up-x::after{inset:-5px}
@@ -948,6 +957,10 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
   </button>
   <h1 class="app-title" id="appTitleBox"><span id="appTitle"></span></h1>
   <div class="app-actions" id="appActions">
+    <button type="button" class="icon-btn up-hdr-btn" id="upPill" aria-haspopup="dialog" aria-expanded="false" aria-controls="upDlg" hidden>
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16V8M8.5 11.5 12 8l3.5 3.5"/></svg>
+      <span class="up-badge nums" id="upCount"></span>
+    </button>
     <button type="button" class="icon-btn" id="hdrSearch" data-i18n-aria="search_ph" hidden>
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.8 17.6a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6zM15.8 15.8 20 20"/></svg>
     </button>
@@ -976,20 +989,6 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
   <!-- ======================= TAB 1: CALLS ======================= -->
   <section id="view-calls" data-view="calls">
     <div id="callsHome">
-      <div class="up-slot" id="upSlot" hidden>
-        <div class="up-in">
-          <div class="up-wrap">
-            <div class="up-bar" id="upBar" role="status">
-              <span class="up-msg" id="upMsg"></span>
-              <span class="up-acts" id="upActs">
-                <button type="button" class="up-act-btn" id="upActBtn" hidden></button>
-                <button type="button" class="up-x" id="upCloseBtn" data-i18n-aria="up_close" data-i18n-title="up_close"><span aria-hidden="true">✕</span></button>
-              </span>
-              <div class="up-detail" id="upDetail" hidden></div>
-            </div>
-          </div>
-        </div>
-      </div>
       <!-- AI answering on or off -->
       <div id="heroCard">
         <label class="bsw ai-row">
@@ -2145,6 +2144,17 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
   </form>
 </dialog>
 
+<dialog id="upDlg" class="bottom" aria-labelledby="upPanelTitle">
+  <form method="dialog" id="upDlgForm">
+    <div class="dlg-head">
+      <h2 id="upPanelTitle" data-i18n="up_panel_title"></h2>
+      <button type="button" class="up-x" id="upPanelClose" data-i18n-aria="up_close" data-i18n-title="up_close"><span aria-hidden="true">✕</span></button>
+    </div>
+    <div class="up-list" id="upList"></div>
+    <div class="up-sheet-foot" id="upPanelFoot"></div>
+  </form>
+</dialog>
+
 <dialog id="upBkDlg" class="bottom" aria-labelledby="upBkTitle">
   <form method="dialog" id="upBkForm">
     <div class="dlg-head">
@@ -3207,6 +3217,7 @@ function renderHeader() {
 
   $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands");
   $("hdrSearch").hidden = sub || view !== "calls";
+  if ($("upPill")) $("upPill").hidden = sub || !(Array.isArray(upState.items) && upState.items.length);
   const canCallBack = inDetail && detail.call && String(detail.call.caller_id || "").trim().length > 0;
   $("hdrCallback").hidden = !canCallBack;
   updateMoreBtn();
@@ -8831,13 +8842,16 @@ $("btnBgCheck").addEventListener("click", async () => {
 // Extra Languages
 let exInfo = null, exBusy = "", exBusyAct = "", exTargetSel = null, exAutoOnce = false;
 const exFailed = {};
+const upFmtCount = (n) => {
+  try { return new Intl.NumberFormat(loc()).format(n); } catch (_) { return String(n); }
+};
 // A download's size as people read it ("40 KB", "3 MB").
 const packSize = (b) => {
   const n = Number(b) || 0;
-  return n > 0 && n < 5e5 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
+  return n > 0 && n < 5e5 ? `${upFmtCount(Math.max(1, Math.round(n / 1024)))} KB` : `${upFmtCount(Math.max(1, Math.round(n / 1e6)))} MB`;
 };
 
-// ----- update bar (#upSlot / #upBar) & in-place language pack offers
+// ----- update pill (#upPill / #upDlg) & in-place language pack offers
 // A language pack's name in a language: "Italiano", "Italian".
 function lpName(p, inLang) {
   let ln = "";
@@ -8848,12 +8862,14 @@ function lpName(p, inLang) {
 let upState = { kind: "", items: [] };
 let upBusy = false;
 let upAutoOnce = false;
-let upHowOpen = false;
-let upPhoneHowShown = false;
-let upErrMsg = "";
-let upDismissTimer = 0;
+let upDoneTimer = 0;
 let lpBusy = false;
 const upManualLangs = new Set();
+const upUpdatingIds = new Set();
+const upDoneIds = new Set();
+const upRowErr = new Map();
+const upHowIds = new Set();
+const upPhoneHowIds = new Set();
 
 function upLangName(code) {
   const row = exInfo && Array.isArray(exInfo.langs) ? exInfo.langs.find((r) => r.code === code) : null;
@@ -8904,96 +8920,124 @@ function upRenderLine(el, items) {
   });
   upFormatInto(el, t("up_line"), { list: frag });
 }
-function upSlotSetVisible(show) {
-  const slot = $("upSlot");
-  if (!slot) return;
-  clearTimeout(upDismissTimer);
-  const reduced = lessMotion() || !(window.CSS && CSS.supports && CSS.supports("grid-template-rows", "0fr"));
-  if (!show) {
-    if (slot.hidden) { slot.classList.remove("up-shut"); return; }
-    if (reduced) { slot.classList.remove("up-shut"); slot.hidden = true; return; }
-    const done = () => {
-      clearTimeout(upDismissTimer);
-      slot.removeEventListener("transitionend", onEnd);
-      if (slot.classList.contains("up-shut")) {
-        slot.hidden = true;
-        slot.classList.remove("up-shut");
-      }
-    };
-    const onEnd = (e) => {
-      if (e.target === slot && e.propertyName === "grid-template-rows") done();
-    };
-    slot.addEventListener("transitionend", onEnd);
-    upDismissTimer = setTimeout(done, 220);
-    slot.classList.add("up-shut");
-    return;
+function upItemSubNode(it) {
+  const span = document.createElement("span");
+  const stKey = it.kind === "lang" && it.action === "download" ? "up_st_dl" : "up_st_new";
+  span.append(document.createTextNode(t(stKey)));
+  if (Number(it.bytes) > 0) {
+    span.append(document.createTextNode(" · "), h("bdi", { dir: "ltr", text: packSize(it.bytes) }));
   }
-  const wasHidden = slot.hidden || slot.classList.contains("up-shut");
-  slot.hidden = false;
-  if (!wasHidden) return;
-  const activeTag = document.activeElement ? document.activeElement.tagName : "";
-  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(activeTag);
-  if (reduced || window.scrollY > 0 || typing) {
-    slot.classList.remove("up-shut");
-    return;
+  return span;
+}
+function upOpenSheet() {
+  const items = Array.isArray(upState.items) ? upState.items : [];
+  if (!items.length) return;
+  const d = $("upDlg");
+  if (!d || typeof d.showModal !== "function") return;
+  applyI18n(d);
+  upRenderPanel();
+  if (!d.open) d.showModal();
+  $("upPill").setAttribute("aria-expanded", "true");
+  const first = d.querySelector("#upList button:not(:disabled), #upPanelFoot button:not(:disabled), #upPanelClose");
+  if (first) first.focus();
+}
+function upCloseSheet() {
+  const d = $("upDlg");
+  if (d && d.open) d.close();
+}
+function upRenderPanel() {
+  const list = $("upList");
+  const foot = $("upPanelFoot");
+  if (!list || !foot) return;
+  const title = $("upPanelTitle");
+  if (title) title.textContent = t("up_panel_title");
+  clear(list);
+  clear(foot);
+  const items = Array.isArray(upState.items) ? upState.items : [];
+  for (const it of items) {
+    const id = String(it.id || "");
+    const row = h("div", { class: "up-row" });
+    const main = h("div", { class: "up-row-main" });
+    const txt = h("div", { class: "up-row-txt" },
+      h("div", { class: "up-row-name" }, upItemNode(it)),
+      h("div", { class: "up-row-sub" }, upItemSubNode(it)));
+    const act = h("div", { class: "up-row-act" });
+    if (upDoneIds.has(id)) {
+      act.append(h("span", { class: "up-row-done", text: t("up_done") }));
+    } else if (upUpdatingIds.has(id)) {
+      const btnLabel = t(it.action === "download" ? "up_phone_dl" : "up_btn");
+      act.append(h("button", { type: "button", class: "up-row-btn", disabled: true, "aria-label": t("up_updating") },
+        h("span", { class: "spin sm", attr: { "aria-hidden": "true" } }),
+        h("span", { text: btnLabel })));
+    } else if (it.action === "update" || it.action === "download") {
+      const btnLabel = t(it.action === "download" ? "up_phone_dl" : "up_btn");
+      act.append(h("button", { type: "button", class: "up-row-btn", disabled: upBusy || lpBusy, text: btnLabel, onclick: () => upApply([it]) }));
+    } else if (it.action === "link" && upSafeUrl(it.url)) {
+      const safeUrl = upSafeUrl(it.url);
+      act.append(h("button", {
+        type: "button", class: "up-row-btn", text: t("up_phone_dl"),
+        onclick: () => { openExternal(safeUrl); upPhoneHowIds.add(id); upRenderPanel(); },
+      }));
+    } else if (it.action === "howto" && it.howto) {
+      const expanded = upHowIds.has(id);
+      act.append(h("button", {
+        type: "button", class: "up-row-btn", attr: { "aria-expanded": expanded ? "true" : "false" }, text: t("up_how"),
+        onclick: () => { if (upHowIds.has(id)) upHowIds.delete(id); else upHowIds.add(id); upRenderPanel(); },
+      }));
+    }
+    main.append(txt, act);
+    row.append(main);
+    if (upRowErr.has(id)) {
+      row.append(h("div", { class: "up-row-detail err", role: "alert", text: upRowErr.get(id) }));
+    } else if (upPhoneHowIds.has(id) && it.action === "link" && upSafeUrl(it.url)) {
+      row.append(h("div", { class: "up-row-detail", text: t("up_phone_how") }));
+    } else if (upHowIds.has(id) && it.action === "howto" && it.howto) {
+      const dEl = h("div", { class: "up-row-detail" });
+      upRenderHowto(dEl, it.howto);
+      row.append(dEl);
+    }
+    list.append(row);
   }
-  slot.classList.add("up-shut");
-  void slot.offsetHeight;
-  requestAnimationFrame(() => { slot.classList.remove("up-shut"); });
+  const applyItems = items.filter((it) => (it.action === "update" || it.action === "download") && !upDoneIds.has(it.id));
+  if (applyItems.length >= 2) {
+    foot.append(h("button", { type: "button", class: "up-all-btn", disabled: upBusy || lpBusy, text: t("up_all"), onclick: () => upApply(applyItems) }));
+  }
+  foot.append(h("button", { type: "button", class: "up-skip-btn", disabled: upBusy, text: t("up_skip"), onclick: upDismiss }));
 }
 function upRender(skipNotice) {
-  const slot = $("upSlot");
-  if (!slot) return;
+  const pill = $("upPill");
+  if (!pill) return;
   const items = Array.isArray(upState.items) ? upState.items : [];
   if (!skipNotice) upSyncAndroidNotice(items);
   if (!items.length) {
-    upHowOpen = false;
-    upPhoneHowShown = false;
-    upErrMsg = "";
-    upSlotSetVisible(false);
+    clearTimeout(upDoneTimer);
+    upDoneTimer = 0;
+    upDoneIds.clear();
+    upUpdatingIds.clear();
+    upHowIds.clear();
+    upPhoneHowIds.clear();
+    upRowErr.clear();
+    upCloseSheet();
+    pill.setAttribute("aria-expanded", "false");
+    pill.hidden = true;
+    fitBarTitle();
     return;
   }
-  upRenderLine($("upMsg"), items);
-  const applyItems = items.filter((it) => it.action === "update" || it.action === "download");
-  const linkItem = items.find((it) => it.action === "link" && upSafeUrl(it.url));
-  const howtoItem = items.find((it) => it.action === "howto" && it.howto);
-  const actBtn = $("upActBtn");
-  if (applyItems.length) {
-    actBtn.hidden = false;
-    actBtn.textContent = t("up_btn");
-  } else if (linkItem) {
-    actBtn.hidden = false;
-    actBtn.textContent = t("up_phone_dl");
-  } else if (howtoItem) {
-    actBtn.hidden = false;
-    actBtn.textContent = t("up_how");
-  } else {
-    actBtn.hidden = true;
-  }
-  actBtn.disabled = upBusy || lpBusy;
-  $("upCloseBtn").disabled = upBusy;
-  const detail = $("upDetail");
-  clear(detail);
-  if (upErrMsg) {
-    detail.className = "up-detail err";
-    detail.textContent = upErrMsg;
-    detail.hidden = false;
-  } else if (upPhoneHowShown && linkItem) {
-    detail.className = "up-detail";
-    detail.textContent = t("up_phone_how");
-    detail.hidden = false;
-  } else if (upHowOpen && !applyItems.length && !linkItem && howtoItem) {
-    detail.className = "up-detail";
-    upRenderHowto(detail, howtoItem.howto);
-    detail.hidden = false;
-  } else {
-    detail.hidden = true;
-  }
-  upSlotSetVisible(true);
+  const cnt = upFmtCount(items.length);
+  $("upCount").textContent = cnt;
+  pill.setAttribute("aria-label", t("up_pill_aria", { n: cnt }));
+  pill.hidden = isSubScreen();
+  fitBarTitle();
+  if ($("upDlg") && $("upDlg").open) upRenderPanel();
 }
 function upApplyState(d, skipNotice) {
   if (!d || d.ok === false) return;
-  upState = { kind: String(d.kind || ""), items: Array.isArray(d.items) ? d.items : [] };
+  const next = Array.isArray(d.items) ? d.items : [];
+  const keep = new Set(next.map((it) => String(it.id || "")));
+  for (const k of [...upHowIds]) if (!keep.has(k)) upHowIds.delete(k);
+  for (const k of [...upPhoneHowIds]) if (!keep.has(k)) upPhoneHowIds.delete(k);
+  for (const k of [...upRowErr.keys()]) if (!keep.has(k)) upRowErr.delete(k);
+  upState = { kind: String(d.kind || ""), items: next };
   upRender(skipNotice);
 }
 async function upRefresh() {
@@ -9077,6 +9121,12 @@ function upBkAsk() {
 }
 async function upApply(applyItems) {
   if (upBusy || !applyItems.length) return;
+  if (upDoneTimer) {
+    clearTimeout(upDoneTimer);
+    upDoneTimer = 0;
+    upState.items = (Array.isArray(upState.items) ? upState.items : []).filter((it) => !upDoneIds.has(it.id));
+    upDoneIds.clear();
+  }
   const ids = applyItems.map((it) => it.id).filter(Boolean);
   if (!ids.length) return;
   const hasData = applyItems.some((it) => it.kind !== "lang");
@@ -9087,8 +9137,9 @@ async function upApply(applyItems) {
     backupAck = true;
   }
   upBusy = true;
-  upErrMsg = "";
+  for (const id of ids) { upUpdatingIds.add(id); upRowErr.delete(id); }
   upRender(true);
+  let updatedIds = new Set();
   try {
     const send = (ack) => api("/updates/apply", jsonBody("POST", ack ? { items: ids, backup_ack: true } : { items: ids }));
     let res;
@@ -9098,10 +9149,12 @@ async function upApply(applyItems) {
       const errCode = e && e.data && (e.data.error || e.data.code);
       if (e && e.status === 400 && errCode === "backup_ack_required" && !backupAck) {
         upBusy = false;
+        for (const id of ids) upUpdatingIds.delete(id);
         upRender(true);
         const go = await upBkAsk();
         if (!go) return;
         upBusy = true;
+        for (const id of ids) upUpdatingIds.add(id);
         upRender(true);
         res = await send(true);
       } else {
@@ -9109,9 +9162,11 @@ async function upApply(applyItems) {
       }
     }
     const results = Array.isArray(res && res.results) ? res.results : [];
-    const anyUpdated = results.some((r) => r.result === "updated");
-    const anyFailed = results.some((r) => r.result === "failed");
-    const updatedIds = new Set(results.filter((r) => r.result === "updated").map((r) => r.id));
+    updatedIds = new Set(results.filter((r) => r.result === "updated").map((r) => r.id));
+    const failedIds = new Set(results.filter((r) => r.result && r.result !== "updated" && r.result !== "skipped").map((r) => r.id));
+    for (const id of ids) upUpdatingIds.delete(id);
+    for (const id of updatedIds) upDoneIds.add(id);
+    for (const id of failedIds) upRowErr.set(id, t("up_failed"));
     const didData = applyItems.some((it) => it.kind === "data" && updatedIds.has(it.id));
     const didLang = applyItems.some((it) => it.kind === "lang" && updatedIds.has(it.id));
     if (didData) {
@@ -9125,18 +9180,33 @@ async function upApply(applyItems) {
       await exSyncMenus();
       tsArtReset();
     }
-    if (anyUpdated && !anyFailed) toast(t("up_done"));
-    if (anyFailed) upErrMsg = t("up_failed");
-    await upRefresh();
+    if (updatedIds.size && !failedIds.size) toast(t("up_done"));
+    if (updatedIds.size) {
+      const doneList = [...updatedIds];
+      const delay = lessMotion() ? 250 : 750;
+      upDoneTimer = setTimeout(async () => {
+        upDoneTimer = 0;
+        for (const id of doneList) upDoneIds.delete(id);
+        upState.items = (Array.isArray(upState.items) ? upState.items : []).filter((it) => !doneList.includes(it.id));
+        upRender();
+        await upRefresh();
+      }, delay);
+    }
   } catch (e) {
-    if (!e || e.status !== 401) upErrMsg = t("up_failed");
+    for (const id of ids) upUpdatingIds.delete(id);
+    if (!e || e.status !== 401) {
+      for (const id of ids) upRowErr.set(id, t("up_failed"));
+    }
   } finally {
     upBusy = false;
-    upRender();
+    upRender(updatedIds.size > 0);
   }
 }
 async function upDismiss() {
   if (upBusy) return;
+  clearTimeout(upDoneTimer);
+  upDoneTimer = 0;
+  upDoneIds.clear();
   const items = Array.isArray(upState.items) ? upState.items : [];
   const ids = items.map((it) => it.id).filter(Boolean);
   for (const it of items) {
@@ -9146,30 +9216,20 @@ async function upDismiss() {
     }
   }
   upState = { ...upState, items: [] };
-  upHowOpen = false;
-  upPhoneHowShown = false;
-  upErrMsg = "";
   upRender();
   lpRender();
+  if ($("hdrRefresh") && !$("hdrRefresh").hidden) $("hdrRefresh").focus();
   if (ids.length) {
     try { await api("/updates/dismiss", jsonBody("POST", { ids })); } catch (_) {}
   }
 }
-$("upActBtn").addEventListener("click", () => {
-  const items = Array.isArray(upState.items) ? upState.items : [];
-  const applyItems = items.filter((it) => it.action === "update" || it.action === "download");
-  if (applyItems.length) { upApply(applyItems); return; }
-  const linkItem = items.find((it) => it.action === "link" && upSafeUrl(it.url));
-  if (linkItem) {
-    openExternal(upSafeUrl(linkItem.url));
-    upPhoneHowShown = true;
-    upRender(true);
-    return;
-  }
-  const howtoItem = items.find((it) => it.action === "howto" && it.howto);
-  if (howtoItem) { upHowOpen = !upHowOpen; upRender(true); }
+$("upPill").addEventListener("click", () => { haptic("tap"); upOpenSheet(); });
+$("upPanelClose").addEventListener("click", upCloseSheet);
+$("upDlg").addEventListener("click", (e) => { if (e.target === $("upDlg")) upCloseSheet(); });
+$("upDlg").addEventListener("close", () => {
+  $("upPill").setAttribute("aria-expanded", "false");
+  if (!$("upPill").hidden && !document.querySelector("dialog[open]")) $("upPill").focus();
 });
-$("upCloseBtn").addEventListener("click", upDismiss);
 
 // The language pack a language needs here; null when it has none or it is here already.
 function exFirstPackFor(raw) {
