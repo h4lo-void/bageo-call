@@ -4326,7 +4326,7 @@ fn readback_for_clock(readback: &str, lang: Lang, clock: Option<&CallClock>) -> 
         return readback.to_string();
     };
     if clock.day_unknown {
-        return swap_day_word(readback, lang, false, true);
+        return swap_day_word(readback, lang, false, Some(clock.owner.date_naive()));
     }
     readback_as_there(readback, lang, day_shift(Some(clock)))
 }
@@ -4335,48 +4335,87 @@ fn readback_as_there(readback: &str, lang: Lang, shift: i64) -> String {
     if shift == 0 {
         return readback.to_string();
     }
-    swap_day_word(readback, lang, shift > 0, false)
+    swap_day_word(readback, lang, shift > 0, None)
+}
+
+/// The owner's `day` as the example says it in `lang`: its weekday and date,
+/// the same day wherever the other side is ("Saturday the 12th").
+fn weekday_and_date(lang: Lang, day: chrono::NaiveDate) -> Option<String> {
+    use chrono::Datelike;
+    let w = day.weekday().num_days_from_sunday() as usize;
+    let d = day.day();
+    Some(match lang {
+        Lang::ZhTw | Lang::ZhCn => format!("星期{}{d}號", ["日", "一", "二", "三", "四", "五", "六"][w]),
+        Lang::En => {
+            let th = match (d % 10, d % 100) {
+                (_, 11..=13) => "th",
+                (1, _) => "st",
+                (2, _) => "nd",
+                (3, _) => "rd",
+                _ => "th",
+            };
+            format!("{} the {d}{th}", day.format("%A"))
+        }
+        Lang::Ja => format!("{d}日{}曜日", ["日", "月", "火", "水", "木", "金", "土"][w]),
+        Lang::Ko => format!("{d}일 {}요일", ["일", "월", "화", "수", "목", "금", "토"][w]),
+        Lang::Es => format!("el {} {d}", ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"][w]),
+        Lang::Fr => format!("{} {d}", ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"][w]),
+        Lang::De => format!("am {}, dem {d}.,", ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"][w]),
+        Lang::Pt => format!(
+            "{}, dia {d},",
+            ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"][w]
+        ),
+        Lang::Ext(_) => return None,
+    })
 }
 
 /// `tomorrow`: the owner's today is tomorrow there. `unknown`: the day could
-/// not be told, so the example names a weekday and a date and does not say today.
-fn swap_day_word(readback: &str, lang: Lang, tomorrow: bool, unknown: bool) -> String {
-    let pair = match (lang, unknown, tomorrow) {
-        (Lang::ZhTw | Lang::ZhCn, true, _) => Some(("今天", "星期六十二號")),
-        (Lang::ZhTw | Lang::ZhCn, false, true) => Some(("今天", "明天")),
-        (Lang::ZhTw | Lang::ZhCn, false, false) => Some(("今天", "昨天")),
-        (Lang::En, true, _) => Some(("today", "Saturday the 12th")),
-        (Lang::En, false, true) => Some(("today", "tomorrow")),
-        (Lang::En, false, false) => Some(("today", "yesterday")),
-        (Lang::Ja, true, _) => Some(("今日", "12日土曜日")),
-        (Lang::Ja, false, true) => Some(("今日", "明日")),
-        (Lang::Ja, false, false) => Some(("今日", "昨日")),
-        (Lang::Ko, true, _) => Some(("오늘", "12일 토요일")),
-        (Lang::Ko, false, true) => Some(("오늘", "내일")),
-        (Lang::Ko, false, false) => Some(("오늘", "어제")),
-        (Lang::Es, true, _) => Some(("hoy", "el sábado 12")),
-        (Lang::Es, false, true) => Some(("hoy", "mañana")),
-        (Lang::Es, false, false) => Some(("hoy", "ayer")),
-        (Lang::Fr, true, _) => Some(("aujourd'hui", "samedi 12")),
-        (Lang::Fr, false, true) => Some(("aujourd'hui", "demain")),
-        (Lang::Fr, false, false) => Some(("aujourd'hui", "hier")),
-        (Lang::De, true, _) => Some(("heute", "am Samstag, dem 12.,")),
-        (Lang::De, false, true) => Some(("heute", "morgen")),
-        (Lang::De, false, false) => Some(("heute", "gestern")),
-        (Lang::Pt, true, _) => Some(("hoje", "sábado, dia 12,")),
-        (Lang::Pt, false, true) => Some(("hoje", "amanhã")),
-        (Lang::Pt, false, false) => Some(("hoje", "ontem")),
-        (Lang::Ext(_), _, _) => None,
+/// not be told, so the example names the owner's day (`Some`) by its weekday
+/// and date and does not say today.
+fn swap_day_word(readback: &str, lang: Lang, tomorrow: bool, unknown: Option<chrono::NaiveDate>) -> String {
+    let today = match lang {
+        Lang::ZhTw | Lang::ZhCn => Some("今天"),
+        Lang::En => Some("today"),
+        Lang::Ja => Some("今日"),
+        Lang::Ko => Some("오늘"),
+        Lang::Es => Some("hoy"),
+        Lang::Fr => Some("aujourd'hui"),
+        Lang::De => Some("heute"),
+        Lang::Pt => Some("hoje"),
+        Lang::Ext(_) => None,
     };
-    match pair.and_then(|(from, to)| readback.find(from).map(|i| (i, from.len(), to))) {
+    let shifted = match (lang, tomorrow) {
+        (Lang::ZhTw | Lang::ZhCn, true) => "明天",
+        (Lang::ZhTw | Lang::ZhCn, false) => "昨天",
+        (Lang::En, true) => "tomorrow",
+        (Lang::En, false) => "yesterday",
+        (Lang::Ja, true) => "明日",
+        (Lang::Ja, false) => "昨日",
+        (Lang::Ko, true) => "내일",
+        (Lang::Ko, false) => "어제",
+        (Lang::Es, true) => "mañana",
+        (Lang::Es, false) => "ayer",
+        (Lang::Fr, true) => "demain",
+        (Lang::Fr, false) => "hier",
+        (Lang::De, true) => "morgen",
+        (Lang::De, false) => "gestern",
+        (Lang::Pt, true) => "amanhã",
+        (Lang::Pt, false) => "ontem",
+        (Lang::Ext(_), _) => "",
+    };
+    let to = match unknown {
+        Some(day) => weekday_and_date(lang, day),
+        None => Some(shifted.to_string()),
+    };
+    match today.zip(to).and_then(|(from, to)| readback.find(from).map(|i| (i, from.len(), to))) {
         Some((i, n, to)) => {
             let mut s = String::with_capacity(readback.len() + to.len());
             s.push_str(&readback[..i]);
-            s.push_str(to);
+            s.push_str(&to);
             s.push_str(&readback[i + n..]);
             s
         }
-        None if unknown => format!("{readback} Name the day by its weekday and date, not as today or tomorrow."),
+        None if unknown.is_some() => format!("{readback} Name the day by its weekday and date, not as today or tomorrow."),
         None => readback.to_string(),
     }
 }
@@ -4448,10 +4487,12 @@ mod zones {
         let parsed = crate::phone_region::normalize(number, Some(home));
         let e164 = parsed.as_ref().map(|n| n.e164.as_str()).unwrap_or("");
         if let Some(placed) = crate::tz_rules::prefix_rule(e164) {
-            return match placed {
-                Some(rule) => rule_hit(&rule, t),
-                None => Hit::Unknown,
-            };
+            match placed {
+                Some(rule) => return rule_hit(&rule, t),
+                // A +1 code of a one-clock island (Jamaica 876) still goes by its country.
+                None if !parsed.as_ref().is_some_and(|n| !crate::tz_rules::is_multizone(n.country)) => return Hit::Unknown,
+                None => {}
+            }
         }
         let Some(country) = parsed.as_ref().map(|n| n.country) else {
             return Hit::Unset;
@@ -8700,6 +8741,28 @@ mod tests {
         assert!(de.contains("am Samstag, dem 12.") && !de.contains("Also heute"), "{de}");
         let note = report_day_note(&clock);
         assert!(note.contains("could not be told") && note.contains("Saturday 2026-12-12"), "{note}");
+        // On another day the example names that day, not a fixed one.
+        let later = CallClock::for_number_at(clock_at("2027-03-03T09:00:00+08:00"), "+19995550100", "tw");
+        assert!(later.day_unknown, "{later:?}");
+        let en = prompt_at(Lang::En, task, &later);
+        assert!(en.contains("Wednesday the 3rd") && !en.contains("the 12th"), "{en}");
+        let zh = prompt_at(Lang::ZhTw, task, &later);
+        assert!(zh.contains("星期三3號") && !zh.contains("十二號"), "{zh}");
+        let ja = prompt_at(Lang::Ja, task, &later);
+        assert!(ja.contains("3日水曜日"), "{ja}");
+    }
+
+    /// A one-clock island on +1 goes by its country; a country a fixed rule
+    /// gets wrong (Morocco, Cuba) is left unknown where no zoneinfo says.
+    #[test]
+    fn a_caribbean_number_keeps_its_clock_and_a_moving_rule_is_not_built_in() {
+        let owner = clock_at("2026-12-12T01:00:00+08:00");
+        let jm = CallClock::for_number_at(owner, "+18765550100", "tw");
+        assert!(!jm.day_unknown, "{jm:?}");
+        assert!(clock_block(&jm, "王小明").contains("Friday 2026-12-11 (today)"), "{jm:?}");
+        for cc in ["ma", "eh", "cu"] {
+            assert!(crate::tz_rules::single_rule(cc).is_none(), "{cc}");
+        }
     }
 
     /// The script says whose side the AI speaks from, to the goodbye: the one

@@ -3,7 +3,9 @@
 //
 // One clock per country: IANA zone and its POSIX rule, for machines with no
 // system zoneinfo (a Windows install). Countries whose zones disagree are not
-// here; a number there is placed by its area code, or left unknown.
+// here; a number there is placed by its area code, or left unknown. So are
+// countries a fixed POSIX rule gets wrong (Morocco and Western Sahara change
+// for Ramadan; Cuba's summer time end moves): left unknown, not guessed.
 
 pub(crate) const SINGLE: &[(&str, &str, &str)] = &[
     ("ad", "Europe/Andorra", "CET-1CEST,M3.5.0,M10.5.0/3"),
@@ -48,7 +50,6 @@ pub(crate) const SINGLE: &[(&str, &str, &str)] = &[
     ("cm", "Africa/Douala", "WAT-1"),
     ("co", "America/Bogota", "<-05>5"),
     ("cr", "America/Costa_Rica", "CST6"),
-    ("cu", "America/Havana", "CST5CDT,M3.2.0/0,M11.1.0/1"),
     ("cv", "Atlantic/Cape_Verde", "<-01>1"),
     ("cw", "America/Curacao", "AST4"),
     ("cx", "Indian/Christmas", "<+07>-7"),
@@ -62,7 +63,6 @@ pub(crate) const SINGLE: &[(&str, &str, &str)] = &[
     ("dz", "Africa/Algiers", "CET-1"),
     ("ee", "Europe/Tallinn", "EET-2EEST,M3.5.0/3,M10.5.0/4"),
     ("eg", "Africa/Cairo", "EET-2EEST,M4.5.5/0,M10.5.4/24"),
-    ("eh", "Africa/El_Aaiun", "<+00>0"),
     ("er", "Africa/Asmara", "EAT-3"),
     ("et", "Africa/Addis_Ababa", "EAT-3"),
     ("fi", "Europe/Helsinki", "EET-2EEST,M3.5.0/3,M10.5.0/4"),
@@ -127,7 +127,6 @@ pub(crate) const SINGLE: &[(&str, &str, &str)] = &[
     ("lu", "Europe/Luxembourg", "CET-1CEST,M3.5.0,M10.5.0/3"),
     ("lv", "Europe/Riga", "EET-2EEST,M3.5.0/3,M10.5.0/4"),
     ("ly", "Africa/Tripoli", "EET-2"),
-    ("ma", "Africa/Casablanca", "<+00>0"),
     ("mc", "Europe/Monaco", "CET-1CEST,M3.5.0,M10.5.0/3"),
     ("md", "Europe/Chisinau", "EET-2EEST,M3.5.0/3,M10.5.0/4"),
     ("me", "Europe/Podgorica", "CET-1CEST,M3.5.0,M10.5.0/3"),
