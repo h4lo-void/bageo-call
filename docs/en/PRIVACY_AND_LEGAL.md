@@ -24,7 +24,7 @@ This page covers three things: which data leaves that folder, what to watch for 
 | Backup files | `data/calls/backups/` (or a folder you name). Automatic and manual backups include keys, passwords and connections, unless you leave those unticked on export or encrypt the file with a password (`.bageo`). | Nobody else. The file stays on your computer. |
 | Log files | Call content is not written by default (`LOG_CALL_TEXT` off; only a character count). The caller's number is masked. | Nobody else, unless you show the log to someone. |
 | Bageo Status (Windows / macOS) | Connects only to the Bageo console address you set. The console password is kept in the system keychain. It downloads `adb` from Google only when you press *Download*. | Nobody else. |
-| The *Updates* page | Asks GitHub (`h4lo-void/bageo-packs`, `h4lo-void/bageo-call`) for a file only when you press *Check for data updates* or *Check for a new Bageo*, or when you download an extra language. A data update is `bageo-update.vpk`. | GitHub can see your IP, and which file you downloaded. |
+| The *Updates* page | When the console or the app opens, asks GitHub (`h4lo-void/bageo-call`, `h4lo-void/bageo-packs`) at most once a day whether there is a new version, by downloading a small list. It is not done in the background. Turn it off with *Updates* → *More options* → *Check for updates automatically* (in Docker or a closed network, `BAGEO_NO_UPDATE_CHECK=1` also turns it off). An update is downloaded only when you press *Update*, *Check for data updates* or *Check for a new Bageo*, or when you download an extra language. A data update is `bageo-update.vpk`. | GitHub can see your IP, and which file you downloaded. |
 
 Detail on a few rows:
 
@@ -37,7 +37,7 @@ Detail on a few rows:
 - **The reply to an appointment:** the text is sent from your phone. The audio of an AI call-back goes to Gemini Live, like any other call. Both go out from your own SIM and number.
 - **Calendar links:** the key on a link in a notification can open only that one file.
 
-Nothing else is contacted: no telemetry, no check for updates on its own (it checks only when you press *Check for data updates* or *Check for a new Bageo*), and no account is required. The start script downloads `adb` from Google only if you agree.
+Nothing else is contacted: no telemetry, no update installed on its own (Bageo checks for updates only as described above, and installs one only when you press *Update*), and no account is required. The start script downloads `adb` from Google only if you agree.
 
 **Your callers did not choose any of this, and neither did the people the AI calls for you.** Their voice is sent to Google, and what they say is sent to the services above.
 
