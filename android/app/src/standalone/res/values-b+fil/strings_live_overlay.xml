@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Tumatawag</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">Sinabi mo sa AI</string>
+    <string name="ov_who_carrier">Mensahe ng carrier</string>
+    <string name="ov_btn_hangup">Ibaba</string>
+    <string name="ov_btn_take_over">Ako na</string>
+    <string name="ov_btn_collapse">I-collapse</string>
+    <string name="ov_btn_send">Ipadala</string>
+    <string name="ov_btn_close">Isara</string>
+    <string name="ov_note_hint">Sabihin sa AI ang nangyayari, hal. Nasa bahay ako ngayon</string>
+    <string name="ov_translate">Isalin</string>
+    <string name="ov_ai_speaking">Nagsasalita ang AI</string>
+    <string name="ov_ai_listening">Nakikinig ang AI</string>
+    <string name="ov_ring_unknown">Hindi kilalang numero</string>
+    <string name="ov_note_waiting">Naghihintay</string>
+    <string name="ov_note_sent">Naipasa na</string>
+    <string name="ov_note_failed">Hindi naipadala. Subukan muli.</string>
+    <string name="ov_note_dropped">Hindi naipasa</string>
+    <string name="ov_capsule_desc">Tawag sa Bageo. I-tap para buksan, i-drag para ilipat.</string>
+    <string name="ov_btn_tell_ai">Sabihin sa AI</string>
+    <string name="ov_note_hint_reply">Ano ang dapat malaman ng AI?</string>
+</resources>

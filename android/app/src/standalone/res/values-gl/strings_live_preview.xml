@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Chamante</string>
+    <string name="lp_who_ai">IA</string>
+    <string name="lp_who_owner_note">Díchesllo á IA</string>
+    <string name="lp_who_carrier">Mensaxe da operadora</string>
+    <string name="lp_btn_reject">Rexeitar</string>
+    <string name="lp_btn_ai">Que atenda a IA</string>
+    <string name="lp_btn_me">Responder</string>
+    <string name="lp_btn_hangup">Colgar</string>
+    <string name="lp_btn_minimize">Minimizar</string>
+    <string name="lp_btn_take_over">Tomar o control</string>
+    <string name="lp_btn_view">Ver chamada</string>
+    <string name="lp_btn_send">Enviar</string>
+    <string name="lp_btn_tell_ai">Dicirlle á IA</string>
+    <string name="lp_translate">Traducir</string>
+    <string name="lp_note_hint">Cóntalle á IA o que pasa, p. ex. hoxe estou na casa</string>
+    <string name="lp_note_hint_reply">Que debería saber a IA?</string>
+    <string name="lp_ring_unknown">Número descoñecido</string>
+    <string name="lp_kind_mobile">Móbil</string>
+    <string name="lp_kind_landline">Fixo</string>
+    <string name="lp_kind_toll_free">Gratuíto</string>
+    <string name="lp_kind_premium">Tarifa especial</string>
+    <string name="lp_kind_hidden">Número oculto</string>
+    <string name="lp_last_none">Sen chamadas anteriores</string>
+    <string name="lp_locked_hint">Desbloquea para ver a chamada</string>
+    <string name="lp_ai_listening">A IA está escoitando</string>
+    <string name="lp_ai_speaking">A IA está falando</string>
+    <string name="lp_note_dropped_other">Non se transmitiu á IA.</string>
+    <string name="lp_note_send_failed">Non se enviou. Téntao de novo.</string>
+    <string name="lp_evt_ai_live">A IA está atendendo</string>
+    <string name="lp_reject_failed">Non se puido rexeitar. A IA atenderá.</string>
+    <string name="lp_answer_failed">Non se puido atender. Téntao de novo.</string>
+</resources>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">අමතන්නා</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">ඔබ AI හට කීවේ</string>
+    <string name="ov_who_carrier">වාහක පණිවිඩය</string>
+    <string name="ov_btn_hangup">ඇමතුම නවත්වන්න</string>
+    <string name="ov_btn_take_over">මම ගන්නම්</string>
+    <string name="ov_btn_collapse">හකුළන්න</string>
+    <string name="ov_btn_send">යවන්න</string>
+    <string name="ov_btn_close">වසන්න</string>
+    <string name="ov_note_hint">මොකද වෙන්නේ කියා AI හට කියන්න, උදා: මම අද ගෙදර</string>
+    <string name="ov_translate">පරිවර්තනය</string>
+    <string name="ov_ai_speaking">AI කතා කරයි</string>
+    <string name="ov_ai_listening">AI ඇහුම්කන් දෙයි</string>
+    <string name="ov_ring_unknown">නොදන්නා අංකය</string>
+    <string name="ov_note_waiting">රැඳී සිටී</string>
+    <string name="ov_note_sent">යැවිණි</string>
+    <string name="ov_note_failed">යැවුණේ නැත. නැවත උත්සාහ කරන්න.</string>
+    <string name="ov_note_dropped">යැවුණේ නැත</string>
+    <string name="ov_capsule_desc">Bageo ඇමතුම. විවෘත කිරීමට තට්ටු කරන්න, ගෙන යාමට ඇදගෙන යන්න.</string>
+    <string name="ov_btn_tell_ai">AI හට කියන්න</string>
+    <string name="ov_note_hint_reply">AI දැනගත යුත්තේ කුමක්ද?</string>
+</resources>

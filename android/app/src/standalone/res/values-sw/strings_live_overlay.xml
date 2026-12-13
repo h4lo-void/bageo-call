@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Mpigaji</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">Uliiambia AI</string>
+    <string name="ov_who_carrier">Ujumbe wa mtoa huduma</string>
+    <string name="ov_btn_hangup">Kata simu</string>
+    <string name="ov_btn_take_over">Nitapokea mimi</string>
+    <string name="ov_btn_collapse">Kunja</string>
+    <string name="ov_btn_send">Tuma</string>
+    <string name="ov_btn_close">Funga</string>
+    <string name="ov_note_hint">Iambie AI kinachoendelea, mfano: Leo niko nyumbani</string>
+    <string name="ov_translate">Tafsiri</string>
+    <string name="ov_ai_speaking">AI inazungumza</string>
+    <string name="ov_ai_listening">AI inasikiliza</string>
+    <string name="ov_ring_unknown">Namba isiyojulikana</string>
+    <string name="ov_note_waiting">Inasubiri</string>
+    <string name="ov_note_sent">Imewasilishwa</string>
+    <string name="ov_note_failed">Haikutumwa. Jaribu tena.</string>
+    <string name="ov_note_dropped">Haikuwasilishwa</string>
+    <string name="ov_capsule_desc">Simu ya Bageo. Gusa kufungua, buruta kusogeza.</string>
+    <string name="ov_btn_tell_ai">Iambie AI</string>
+    <string name="ov_note_hint_reply">AI ijue nini?</string>
+</resources>

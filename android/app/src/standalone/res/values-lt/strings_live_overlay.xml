@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Skambintojas</string>
+    <string name="ov_who_ai">DI</string>
+    <string name="ov_who_owner_note">Jūs pasakėte DI</string>
+    <string name="ov_who_carrier">Operatoriaus žinutė</string>
+    <string name="ov_btn_hangup">Padėti ragelį</string>
+    <string name="ov_btn_take_over">Atsiliepsiu aš</string>
+    <string name="ov_btn_collapse">Sutraukti</string>
+    <string name="ov_btn_send">Siųsti</string>
+    <string name="ov_btn_close">Uždaryti</string>
+    <string name="ov_note_hint">Papasakokite DI, kas vyksta, pvz., šiandien esu namie</string>
+    <string name="ov_translate">Išversti</string>
+    <string name="ov_ai_speaking">DI kalba</string>
+    <string name="ov_ai_listening">DI klausosi</string>
+    <string name="ov_ring_unknown">Nežinomas numeris</string>
+    <string name="ov_note_waiting">Laukiama</string>
+    <string name="ov_note_sent">Perduota</string>
+    <string name="ov_note_failed">Neišsiųsta. Bandykite dar kartą.</string>
+    <string name="ov_note_dropped">Neperduota</string>
+    <string name="ov_capsule_desc">„Bageo“ skambutis. Palieskite, kad atidarytumėte, vilkite, kad perkeltumėte.</string>
+    <string name="ov_btn_tell_ai">Pasakyti DI</string>
+    <string name="ov_note_hint_reply">Ką DI turėtų žinoti?</string>
+</resources>

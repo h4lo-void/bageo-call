@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">අමතන්නා</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">ඔබ AI හට කීවේ</string>
+    <string name="lp_who_carrier">වාහක පණිවිඩය</string>
+    <string name="lp_btn_reject">ප්‍රතික්ෂේප කරන්න</string>
+    <string name="lp_btn_ai">AI පිළිතුරු දීමට දෙන්න</string>
+    <string name="lp_btn_me">පිළිතුරු දෙන්න</string>
+    <string name="lp_btn_hangup">ඇමතුම නවත්වන්න</string>
+    <string name="lp_btn_minimize">කුඩා කරන්න</string>
+    <string name="lp_btn_take_over">භාර ගන්න</string>
+    <string name="lp_btn_view">ඇමතුම බලන්න</string>
+    <string name="lp_btn_send">යවන්න</string>
+    <string name="lp_btn_tell_ai">AI හට කියන්න</string>
+    <string name="lp_translate">පරිවර්තනය</string>
+    <string name="lp_note_hint">මොකද වෙන්නේ කියා AI හට කියන්න, උදා: මම අද ගෙදර</string>
+    <string name="lp_note_hint_reply">AI දැනගත යුත්තේ කුමක්ද?</string>
+    <string name="lp_ring_unknown">නොදන්නා අංකය</string>
+    <string name="lp_kind_mobile">ජංගම</string>
+    <string name="lp_kind_landline">ස්ථාවර</string>
+    <string name="lp_kind_toll_free">නොමිලේ ඇමතුම්</string>
+    <string name="lp_kind_premium">ප්‍රිමියම් ගාස්තු</string>
+    <string name="lp_kind_hidden">සඟවා ඇති අංකය</string>
+    <string name="lp_last_none">කලින් ඇමතුම් නැත</string>
+    <string name="lp_locked_hint">ඇමතුම බැලීමට අගුළු හරින්න</string>
+    <string name="lp_ai_listening">AI ඇහුම්කන් දෙයි</string>
+    <string name="lp_ai_speaking">AI කතා කරයි</string>
+    <string name="lp_note_dropped_other">AI හට නොයැවිණි.</string>
+    <string name="lp_note_send_failed">යැවුණේ නැත. නැවත උත්සාහ කරන්න.</string>
+    <string name="lp_evt_ai_live">AI පිළිතුරු දෙයි</string>
+    <string name="lp_reject_failed">ප්‍රතික්ෂේප කළ නොහැකි විය. AI පිළිතුරු දෙයි.</string>
+    <string name="lp_answer_failed">ඇමතුම ගත නොහැකි විය. නැවත උත්සාහ කරන්න.</string>
+</resources>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Apelant</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">I-ai spus AI-ului</string>
+    <string name="ov_who_carrier">Mesaj de la operator</string>
+    <string name="ov_btn_hangup">Închide</string>
+    <string name="ov_btn_take_over">Răspund eu</string>
+    <string name="ov_btn_collapse">Restrânge</string>
+    <string name="ov_btn_send">Trimite</string>
+    <string name="ov_btn_close">Închide</string>
+    <string name="ov_note_hint">Spune-i AI-ului ce se întâmplă, de ex. azi sunt acasă</string>
+    <string name="ov_translate">Traduce</string>
+    <string name="ov_ai_speaking">AI vorbește</string>
+    <string name="ov_ai_listening">AI ascultă</string>
+    <string name="ov_ring_unknown">Număr necunoscut</string>
+    <string name="ov_note_waiting">În așteptare</string>
+    <string name="ov_note_sent">Transmis</string>
+    <string name="ov_note_failed">Netrimis. Încearcă din nou.</string>
+    <string name="ov_note_dropped">Netransmis</string>
+    <string name="ov_capsule_desc">Apel Bageo. Atinge pentru a deschide, trage pentru a muta.</string>
+    <string name="ov_btn_tell_ai">Spune-i AI-ului</string>
+    <string name="ov_note_hint_reply">Ce ar trebui să știe AI-ul?</string>
+</resources>

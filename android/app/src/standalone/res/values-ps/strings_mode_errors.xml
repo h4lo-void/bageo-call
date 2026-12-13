@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">د Bageo سیستم موډیول نه چلېږي. ټیلیفون بیا چالان کړئ او بیا هڅه وکړئ.</string>
+    <string name="sa_mode_err_in_call">تاسو په زنګ کې یاست. بند یې کړئ او بیا هڅه وکړئ.</string>
+    <string name="sa_mode_err_busy">لا هم بدلېږي. لږ انتظار وکړئ.</string>
+    <string name="sa_mode_err_save">بدلون خوندي نه شو. بیا هڅه وکړئ.</string>
+    <string name="sa_mode_err_dialer">Bageo د ډیفالټ ټیلیفون اپ نه شو جوړ کړای. بیا هڅه وکړئ.</string>
+    <string name="sa_mode_err_screening">Bageo د زنګ چاڼولو اپ نه شو جوړ کړای. بیا هڅه وکړئ.</string>
+    <string name="sa_mode_err_dnd">مه ځورئ نه شو بدلولای. بیا هڅه وکړئ.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">په تنظیماتو → حالتونو کې «%1$s» بند کړئ، بیا هڅه وکړئ.</string>
+    <string name="sa_mode_err_volume">د زنګ غږ لا هم ټیټ دی. د غږ تڼیو سره یې لوړ کړئ.</string>
+    <string name="sa_mode_err_other">نه شو بدلولای. بیا هڅه وکړئ.</string>
+</resources>

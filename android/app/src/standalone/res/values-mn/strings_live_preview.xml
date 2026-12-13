@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Залгагч</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">Та AI-д хэлсэн</string>
+    <string name="lp_who_carrier">Оператор компанийн мессеж</string>
+    <string name="lp_btn_reject">Татгалзах</string>
+    <string name="lp_btn_ai">AI хариулах</string>
+    <string name="lp_btn_me">Хариулах</string>
+    <string name="lp_btn_hangup">Таслах</string>
+    <string name="lp_btn_minimize">Жижигрүүлэх</string>
+    <string name="lp_btn_take_over">Авах</string>
+    <string name="lp_btn_view">Дуудлагыг харах</string>
+    <string name="lp_btn_send">Илгээх</string>
+    <string name="lp_btn_tell_ai">AI-д хэлэх</string>
+    <string name="lp_translate">Орчуулах</string>
+    <string name="lp_note_hint">AI-д юу болж байгааг хэлээрэй, жишээ нь өнөөдөр гэртээ байна</string>
+    <string name="lp_note_hint_reply">AI юу мэдэх ёстой вэ?</string>
+    <string name="lp_ring_unknown">Үл мэдэгдэх дугаар</string>
+    <string name="lp_kind_mobile">Гар утас</string>
+    <string name="lp_kind_landline">Суурин утас</string>
+    <string name="lp_kind_toll_free">Үнэгүй дугаар</string>
+    <string name="lp_kind_premium">Нэмэлт төлбөртэй дугаар</string>
+    <string name="lp_kind_hidden">Нуугдмал дугаар</string>
+    <string name="lp_last_none">Өмнөх дуудлага алга</string>
+    <string name="lp_locked_hint">Дуудлагыг харахын тулд түгжээг тайлна уу</string>
+    <string name="lp_ai_listening">AI сонсож байна</string>
+    <string name="lp_ai_speaking">AI ярьж байна</string>
+    <string name="lp_note_dropped_other">AI-д дамжуулаагүй.</string>
+    <string name="lp_note_send_failed">Илгээгдсэнгүй. Дахин оролдоно уу.</string>
+    <string name="lp_evt_ai_live">AI хариулж байна</string>
+    <string name="lp_reject_failed">Татгалзаж чадсангүй. AI хариулна.</string>
+    <string name="lp_answer_failed">Хариулж чадсангүй. Дахин оролдоно уу.</string>
+</resources>

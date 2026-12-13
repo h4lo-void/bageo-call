@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">కాలర్</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">మీరు AIకి చెప్పింది</string>
+    <string name="ov_who_carrier">క్యారియర్ సందేశం</string>
+    <string name="ov_btn_hangup">కట్ చేయి</string>
+    <string name="ov_btn_take_over">నేను తీసుకుంటా</string>
+    <string name="ov_btn_collapse">కుదించు</string>
+    <string name="ov_btn_send">పంపు</string>
+    <string name="ov_btn_close">మూసివేయి</string>
+    <string name="ov_note_hint">ఏం జరుగుతోందో AIకి చెప్పండి, ఉదా. నేను ఈ రోజు ఇంట్లో ఉన్నాను</string>
+    <string name="ov_translate">అనువదించు</string>
+    <string name="ov_ai_speaking">AI మాట్లాడుతోంది</string>
+    <string name="ov_ai_listening">AI వింటోంది</string>
+    <string name="ov_ring_unknown">తెలియని నంబర్</string>
+    <string name="ov_note_waiting">వేచి ఉంది</string>
+    <string name="ov_note_sent">అందజేశాం</string>
+    <string name="ov_note_failed">పంపలేదు. మళ్లీ ప్రయత్నించండి.</string>
+    <string name="ov_note_dropped">అందజేయలేదు</string>
+    <string name="ov_capsule_desc">Bageo కాల్. తెరవడానికి నొక్కండి, కదిలించడానికి లాగండి.</string>
+    <string name="ov_btn_tell_ai">AIకి చెప్పండి</string>
+    <string name="ov_note_hint_reply">AIకి ఏం తెలియాలి?</string>
+</resources>

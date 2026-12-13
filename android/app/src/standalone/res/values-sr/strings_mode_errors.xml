@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Системски модул Bageo не ради. Поново покрените телефон и покушајте поново.</string>
+    <string name="sa_mode_err_in_call">У позиву сте. Прекините и покушајте поново.</string>
+    <string name="sa_mode_err_busy">Промена је још у току. Сачекајте мало.</string>
+    <string name="sa_mode_err_save">Промену није могуће сачувати. Покушајте поново.</string>
+    <string name="sa_mode_err_dialer">Bageo није постављен као подразумевана апликација за телефон. Покушајте поново.</string>
+    <string name="sa_mode_err_screening">Bageo није постављен као апликација за проверу позива. Покушајте поново.</string>
+    <string name="sa_mode_err_dnd">Режим Не узнемиравај није промењен. Покушајте поново.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Искључите „%1$s“ у Подешавања → Режими, па покушајте поново.</string>
+    <string name="sa_mode_err_volume">Јачина звона је још ниска. Појачајте је дугмадима за јачину звука.</string>
+    <string name="sa_mode_err_other">Пребацивање није успело. Покушајте поново.</string>
+</resources>

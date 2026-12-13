@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo-ի համակարգային մոդուլը չի աշխատում։ Վերագործարկեք հեռախոսը և նորից փորձեք։</string>
+    <string name="sa_mode_err_in_call">Դուք զանգի մեջ եք։ Անջատեք և նորից փորձեք։</string>
+    <string name="sa_mode_err_busy">Փոխարկումը դեռ ընթանում է։ Մի փոքր սպասեք։</string>
+    <string name="sa_mode_err_save">Չհաջողվեց պահել փոփոխությունը։ Նորից փորձեք։</string>
+    <string name="sa_mode_err_dialer">Չհաջողվեց Bageo-ն դարձնել հեռախոսի լռելյայն հավելված։ Նորից փորձեք։</string>
+    <string name="sa_mode_err_screening">Չհաջողվեց Bageo-ն դարձնել զանգերի զտման հավելված։ Նորից փորձեք։</string>
+    <string name="sa_mode_err_dnd">Չհաջողվեց փոխել «Չանհանգստացնել» ռեժիմը։ Նորից փորձեք։</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Անջատեք «%1$s»-ը՝ Կարգավորումներ → Ռեժիմներ բաժնում, ապա նորից փորձեք։</string>
+    <string name="sa_mode_err_volume">Զանգի ձայնը դեռ ցածր է։ Բարձրացրեք ձայնի կոճակներով։</string>
+    <string name="sa_mode_err_other">Չհաջողվեց փոխարկել։ Նորից փորձեք։</string>
+</resources>

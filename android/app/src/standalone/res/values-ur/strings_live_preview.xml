@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">کالر</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">آپ نے AI کو بتایا</string>
+    <string name="lp_who_carrier">کیریئر کا پیغام</string>
+    <string name="lp_btn_reject">مسترد کریں</string>
+    <string name="lp_btn_ai">AI کو جواب دینے دیں</string>
+    <string name="lp_btn_me">جواب دیں</string>
+    <string name="lp_btn_hangup">کال ختم کریں</string>
+    <string name="lp_btn_minimize">چھوٹا کریں</string>
+    <string name="lp_btn_take_over">سنبھالیں</string>
+    <string name="lp_btn_view">کال دیکھیں</string>
+    <string name="lp_btn_send">بھیجیں</string>
+    <string name="lp_btn_tell_ai">AI کو بتائیں</string>
+    <string name="lp_translate">ترجمہ</string>
+    <string name="lp_note_hint">AI کو بتائیں کیا ہو رہا ہے، مثلاً: آج میں گھر پر ہوں</string>
+    <string name="lp_note_hint_reply">AI کو کیا معلوم ہونا چاہیے؟</string>
+    <string name="lp_ring_unknown">نامعلوم نمبر</string>
+    <string name="lp_kind_mobile">موبائل</string>
+    <string name="lp_kind_landline">لینڈ لائن</string>
+    <string name="lp_kind_toll_free">ٹول فری</string>
+    <string name="lp_kind_premium">پریمیم ریٹ</string>
+    <string name="lp_kind_hidden">چھپا ہوا نمبر</string>
+    <string name="lp_last_none">پہلے کوئی کال نہیں</string>
+    <string name="lp_locked_hint">کال دیکھنے کے لیے ان لاک کریں</string>
+    <string name="lp_ai_listening">AI سن رہا ہے</string>
+    <string name="lp_ai_speaking">AI بول رہا ہے</string>
+    <string name="lp_note_dropped_other">AI کو نہیں پہنچایا گیا۔</string>
+    <string name="lp_note_send_failed">بھیجا نہیں گیا۔ دوبارہ کوشش کریں۔</string>
+    <string name="lp_evt_ai_live">AI جواب دے رہا ہے</string>
+    <string name="lp_reject_failed">مسترد نہیں ہو سکی۔ AI جواب دے گا۔</string>
+    <string name="lp_answer_failed">کال اٹھائی نہیں جا سکی۔ دوبارہ کوشش کریں۔</string>
+</resources>

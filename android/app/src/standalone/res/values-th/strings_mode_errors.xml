@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">โมดูลระบบของ Bageo ไม่ทำงาน รีสตาร์ตโทรศัพท์แล้วลองอีกครั้ง</string>
+    <string name="sa_mode_err_in_call">คุณกำลังอยู่ในสาย วางสายแล้วลองอีกครั้ง</string>
+    <string name="sa_mode_err_busy">ยังสลับอยู่ รอสักครู่</string>
+    <string name="sa_mode_err_save">บันทึกการเปลี่ยนแปลงไม่ได้ ลองอีกครั้ง</string>
+    <string name="sa_mode_err_dialer">ตั้ง Bageo เป็นแอปโทรศัพท์เริ่มต้นไม่ได้ ลองอีกครั้ง</string>
+    <string name="sa_mode_err_screening">ตั้ง Bageo เป็นแอปคัดกรองสายไม่ได้ ลองอีกครั้ง</string>
+    <string name="sa_mode_err_dnd">เปลี่ยนโหมดห้ามรบกวนไม่ได้ ลองอีกครั้ง</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">ปิด “%1$s” ใน การตั้งค่า → โหมด แล้วลองอีกครั้ง</string>
+    <string name="sa_mode_err_volume">ระดับเสียงเรียกเข้ายังต่ำ เพิ่มด้วยปุ่มปรับเสียง</string>
+    <string name="sa_mode_err_other">สลับไม่ได้ ลองอีกครั้ง</string>
+</resources>

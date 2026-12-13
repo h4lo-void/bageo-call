@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Modulul de sistem Bageo nu rulează. Repornește telefonul și încearcă din nou.</string>
+    <string name="sa_mode_err_in_call">Ești într-un apel. Închide și încearcă din nou.</string>
+    <string name="sa_mode_err_busy">Se comută încă. Așteaptă puțin.</string>
+    <string name="sa_mode_err_save">Nu s-a putut salva modificarea. Încearcă din nou.</string>
+    <string name="sa_mode_err_dialer">Nu s-a putut seta Bageo ca aplicație telefon implicită. Încearcă din nou.</string>
+    <string name="sa_mode_err_screening">Nu s-a putut seta Bageo ca aplicație de filtrare a apelurilor. Încearcă din nou.</string>
+    <string name="sa_mode_err_dnd">Nu s-a putut modifica Nu deranja. Încearcă din nou.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Dezactivează „%1$s” din Setări → Moduri, apoi încearcă din nou.</string>
+    <string name="sa_mode_err_volume">Volumul soneriei este încă mic. Mărește-l din butoanele de volum.</string>
+    <string name="sa_mode_err_other">Nu s-a putut comuta. Încearcă din nou.</string>
+</resources>

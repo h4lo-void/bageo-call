@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">ໂມດູນລະບົບຂອງ Bageo ບໍ່ໄດ້ເຮັດວຽກ. ເລີ່ມໂທລະສັບໃໝ່ ແລ້ວລອງອີກຄັ້ງ.</string>
+    <string name="sa_mode_err_in_call">ທ່ານກຳລັງໂທຢູ່. ວາງສາຍ ແລ້ວລອງອີກຄັ້ງ.</string>
+    <string name="sa_mode_err_busy">ກຳລັງສະຫຼັບຢູ່. ລໍຖ້າຊັກຄູ່.</string>
+    <string name="sa_mode_err_save">ບໍ່ສາມາດບັນທຶກການປ່ຽນແປງໄດ້. ລອງໃໝ່.</string>
+    <string name="sa_mode_err_dialer">ບໍ່ສາມາດຕັ້ງ Bageo ເປັນແອັບໂທລະສັບຫຼັກໄດ້. ລອງໃໝ່.</string>
+    <string name="sa_mode_err_screening">ບໍ່ສາມາດຕັ້ງ Bageo ເປັນແອັບກັ່ນຕອງສາຍໄດ້. ລອງໃໝ່.</string>
+    <string name="sa_mode_err_dnd">ບໍ່ສາມາດປ່ຽນຫ້າມລົບກວນໄດ້. ລອງໃໝ່.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">ປິດ “%1$s” ໃນການຕັ້ງຄ່າ → ໂໝດ ແລ້ວລອງອີກຄັ້ງ.</string>
+    <string name="sa_mode_err_volume">ລະດັບສຽງຣິງຍັງຕ່ຳຢູ່. ເພີ່ມດ້ວຍປຸ່ມສຽງ.</string>
+    <string name="sa_mode_err_other">ບໍ່ສາມາດສະຫຼັບໄດ້. ລອງໃໝ່.</string>
+</resources>

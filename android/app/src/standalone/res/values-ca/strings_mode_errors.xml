@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">El mòdul del sistema de Bageo no s\'està executant. Reinicieu el telèfon i torneu-ho a provar.</string>
+    <string name="sa_mode_err_in_call">Esteu en una trucada. Penjeu i torneu-ho a provar.</string>
+    <string name="sa_mode_err_busy">Encara s\'està canviant. Espereu un moment.</string>
+    <string name="sa_mode_err_save">No s\'ha pogut desar el canvi. Torneu-ho a provar.</string>
+    <string name="sa_mode_err_dialer">No s\'ha pogut fer de Bageo l\'aplicació de telèfon predeterminada. Torneu-ho a provar.</string>
+    <string name="sa_mode_err_screening">No s\'ha pogut fer de Bageo l\'aplicació de filtratge de trucades. Torneu-ho a provar.</string>
+    <string name="sa_mode_err_dnd">No s\'ha pogut canviar el No molesteu. Torneu-ho a provar.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Desactiveu «%1$s» a Configuració → Modes i torneu-ho a provar.</string>
+    <string name="sa_mode_err_volume">El volum del to encara és baix. Pugeu-lo amb els botons de volum.</string>
+    <string name="sa_mode_err_other">No s\'ha pogut canviar. Torneu-ho a provar.</string>
+</resources>

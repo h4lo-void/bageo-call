@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Tumatawag</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">Sinabi mo sa AI</string>
+    <string name="lp_who_carrier">Mensahe ng carrier</string>
+    <string name="lp_btn_reject">Tanggihan</string>
+    <string name="lp_btn_ai">Hayaang sumagot ang AI</string>
+    <string name="lp_btn_me">Sagutin</string>
+    <string name="lp_btn_hangup">Ibaba</string>
+    <string name="lp_btn_minimize">I-minimize</string>
+    <string name="lp_btn_take_over">Akuin</string>
+    <string name="lp_btn_view">Tingnan ang tawag</string>
+    <string name="lp_btn_send">Ipadala</string>
+    <string name="lp_btn_tell_ai">Sabihin sa AI</string>
+    <string name="lp_translate">Isalin</string>
+    <string name="lp_note_hint">Sabihin sa AI ang nangyayari, hal. Nasa bahay ako ngayon</string>
+    <string name="lp_note_hint_reply">Ano ang dapat malaman ng AI?</string>
+    <string name="lp_ring_unknown">Hindi kilalang numero</string>
+    <string name="lp_kind_mobile">Mobile</string>
+    <string name="lp_kind_landline">Landline</string>
+    <string name="lp_kind_toll_free">Toll-free</string>
+    <string name="lp_kind_premium">Premium-rate</string>
+    <string name="lp_kind_hidden">Nakatagong numero</string>
+    <string name="lp_last_none">Walang naunang tawag</string>
+    <string name="lp_locked_hint">I-unlock para makita ang tawag</string>
+    <string name="lp_ai_listening">Nakikinig ang AI</string>
+    <string name="lp_ai_speaking">Nagsasalita ang AI</string>
+    <string name="lp_note_dropped_other">Hindi naipasa sa AI.</string>
+    <string name="lp_note_send_failed">Hindi naipadala. Subukan muli.</string>
+    <string name="lp_evt_ai_live">Sumasagot ang AI</string>
+    <string name="lp_reject_failed">Hindi natanggihan. Sasagot ang AI.</string>
+    <string name="lp_answer_failed">Hindi nasagot. Subukan muli.</string>
+</resources>

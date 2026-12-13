@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">ຜູ້ໂທ</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">ທ່ານບອກ AI</string>
+    <string name="ov_who_carrier">ຂໍ້ຄວາມຈາກຜູ້ໃຫ້ບໍລິການ</string>
+    <string name="ov_btn_hangup">ວາງສາຍ</string>
+    <string name="ov_btn_take_over">ຂ້ອຍຮັບເອງ</string>
+    <string name="ov_btn_collapse">ຫຍໍ້ລົງ</string>
+    <string name="ov_btn_send">ສົ່ງ</string>
+    <string name="ov_btn_close">ປິດ</string>
+    <string name="ov_note_hint">ບອກ AI ວ່າມີຫຍັງເກີດຂຶ້ນ, ເຊັ່ນ ມື້ນີ້ຂ້ອຍຢູ່ເຮືອນ</string>
+    <string name="ov_translate">ແປ</string>
+    <string name="ov_ai_speaking">AI ກຳລັງເວົ້າ</string>
+    <string name="ov_ai_listening">AI ກຳລັງຟັງ</string>
+    <string name="ov_ring_unknown">ເບີທີ່ບໍ່ຮູ້ຈັກ</string>
+    <string name="ov_note_waiting">ກຳລັງລໍຖ້າ</string>
+    <string name="ov_note_sent">ສົ່ງຕໍ່ແລ້ວ</string>
+    <string name="ov_note_failed">ສົ່ງບໍ່ສຳເລັດ. ລອງໃໝ່.</string>
+    <string name="ov_note_dropped">ບໍ່ໄດ້ສົ່ງຕໍ່</string>
+    <string name="ov_capsule_desc">ສາຍ Bageo. ແຕະເພື່ອເປີດ, ລາກເພື່ອຍ້າຍ.</string>
+    <string name="ov_btn_tell_ai">ບອກ AI</string>
+    <string name="ov_note_hint_reply">AI ຄວນຮູ້ຫຍັງ?</string>
+</resources>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Zvanītājs</string>
+    <string name="lp_who_ai">AI</string>
+    <string name="lp_who_owner_note">Tu pateici AI</string>
+    <string name="lp_who_carrier">Operatora ziņa</string>
+    <string name="lp_btn_reject">Noraidīt</string>
+    <string name="lp_btn_ai">Lai atbild AI</string>
+    <string name="lp_btn_me">Atbildēt</string>
+    <string name="lp_btn_hangup">Beigt zvanu</string>
+    <string name="lp_btn_minimize">Samazināt</string>
+    <string name="lp_btn_take_over">Pārņemt</string>
+    <string name="lp_btn_view">Skatīt zvanu</string>
+    <string name="lp_btn_send">Sūtīt</string>
+    <string name="lp_btn_tell_ai">Pastāstīt AI</string>
+    <string name="lp_translate">Tulkot</string>
+    <string name="lp_note_hint">Pastāsti AI, kas notiek, piem., šodien esmu mājās</string>
+    <string name="lp_note_hint_reply">Kas AI jāzina?</string>
+    <string name="lp_ring_unknown">Nezināms numurs</string>
+    <string name="lp_kind_mobile">Mobilais</string>
+    <string name="lp_kind_landline">Fiksētais</string>
+    <string name="lp_kind_toll_free">Bezmaksas</string>
+    <string name="lp_kind_premium">Maksas numurs</string>
+    <string name="lp_kind_hidden">Slēpts numurs</string>
+    <string name="lp_last_none">Nav iepriekšēju zvanu</string>
+    <string name="lp_locked_hint">Atslēdz, lai redzētu zvanu</string>
+    <string name="lp_ai_listening">AI klausās</string>
+    <string name="lp_ai_speaking">AI runā</string>
+    <string name="lp_note_dropped_other">Nav nodots AI.</string>
+    <string name="lp_note_send_failed">Nav nosūtīts. Mēģini vēlreiz.</string>
+    <string name="lp_evt_ai_live">AI atbild</string>
+    <string name="lp_reject_failed">Neizdevās noraidīt. Atbildēs AI.</string>
+    <string name="lp_answer_failed">Neizdevās atbildēt. Mēģini vēlreiz.</string>
+</resources>

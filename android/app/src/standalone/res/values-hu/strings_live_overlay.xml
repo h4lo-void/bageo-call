@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">Hívó</string>
+    <string name="ov_who_ai">MI</string>
+    <string name="ov_who_owner_note">Ezt mondta az MI-nek</string>
+    <string name="ov_who_carrier">Szolgáltatói üzenet</string>
+    <string name="ov_btn_hangup">Letevés</string>
+    <string name="ov_btn_take_over">Átveszem</string>
+    <string name="ov_btn_collapse">Összecsukás</string>
+    <string name="ov_btn_send">Küldés</string>
+    <string name="ov_btn_close">Bezárás</string>
+    <string name="ov_note_hint">Mondja el az MI-nek, mi a helyzet, pl. ma otthon vagyok</string>
+    <string name="ov_translate">Fordítás</string>
+    <string name="ov_ai_speaking">Az MI beszél</string>
+    <string name="ov_ai_listening">Az MI hallgat</string>
+    <string name="ov_ring_unknown">Ismeretlen szám</string>
+    <string name="ov_note_waiting">Várakozás</string>
+    <string name="ov_note_sent">Továbbítva</string>
+    <string name="ov_note_failed">Nem sikerült elküldeni. Próbálja újra.</string>
+    <string name="ov_note_dropped">Nincs továbbítva</string>
+    <string name="ov_capsule_desc">Bageo-hívás. Koppintson a megnyitáshoz, húzza az áthelyezéshez.</string>
+    <string name="ov_btn_tell_ai">Szóljon az MI-nek</string>
+    <string name="ov_note_hint_reply">Mit kell tudnia az MI-nek?</string>
+</resources>

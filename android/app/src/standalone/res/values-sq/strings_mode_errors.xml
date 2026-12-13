@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Moduli i sistemit të Bageo nuk është aktiv. Rinise telefonin dhe provo përsëri.</string>
+    <string name="sa_mode_err_in_call">Je në një thirrje. Mbylle dhe provo përsëri.</string>
+    <string name="sa_mode_err_busy">Ende po ndërrohet. Prit pak.</string>
+    <string name="sa_mode_err_save">Ndryshimi nuk u ruajt. Provo përsëri.</string>
+    <string name="sa_mode_err_dialer">Bageo nuk u bë aplikacioni parazgjedhur i telefonit. Provo përsëri.</string>
+    <string name="sa_mode_err_screening">Bageo nuk u bë aplikacioni i filtrimit të thirrjeve. Provo përsëri.</string>
+    <string name="sa_mode_err_dnd">Mos shqetëso nuk u ndryshua. Provo përsëri.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Fike “%1$s” te Cilësimet → Mënyrat, pastaj provo përsëri.</string>
+    <string name="sa_mode_err_volume">Volumi i zilës është ende i ulët. Rrite me butonat e volumit.</string>
+    <string name="sa_mode_err_other">Nuk u ndërrua. Provo përsëri.</string>
+</resources>

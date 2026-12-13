@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!--
+  Fallback words of the ring and live preview. Bageo sends the owner's language with each call
+  (keys n_live_* without the prefix); these are used only when a word did not come.
+-->
+<resources>
+    <string name="lp_who_caller">Hívó</string>
+    <string name="lp_who_ai">MI</string>
+    <string name="lp_who_owner_note">Ezt mondta az MI-nek</string>
+    <string name="lp_who_carrier">Szolgáltatói üzenet</string>
+    <string name="lp_btn_reject">Elutasítás</string>
+    <string name="lp_btn_ai">Az MI fogadja</string>
+    <string name="lp_btn_me">Fogadás</string>
+    <string name="lp_btn_hangup">Letevés</string>
+    <string name="lp_btn_minimize">Kicsinyítés</string>
+    <string name="lp_btn_take_over">Átvétel</string>
+    <string name="lp_btn_view">Hívás megtekintése</string>
+    <string name="lp_btn_send">Küldés</string>
+    <string name="lp_btn_tell_ai">Szóljon az MI-nek</string>
+    <string name="lp_translate">Fordítás</string>
+    <string name="lp_note_hint">Mondja el az MI-nek, mi a helyzet, pl. ma otthon vagyok</string>
+    <string name="lp_note_hint_reply">Mit kell tudnia az MI-nek?</string>
+    <string name="lp_ring_unknown">Ismeretlen szám</string>
+    <string name="lp_kind_mobile">Mobil</string>
+    <string name="lp_kind_landline">Vezetékes</string>
+    <string name="lp_kind_toll_free">Ingyenes</string>
+    <string name="lp_kind_premium">Emelt díjas</string>
+    <string name="lp_kind_hidden">Rejtett szám</string>
+    <string name="lp_last_none">Nincsenek korábbi hívások</string>
+    <string name="lp_locked_hint">Oldja fel a hívás megtekintéséhez</string>
+    <string name="lp_ai_listening">Az MI hallgat</string>
+    <string name="lp_ai_speaking">Az MI beszél</string>
+    <string name="lp_note_dropped_other">Nem lett továbbítva az MI-nek.</string>
+    <string name="lp_note_send_failed">Nem sikerült elküldeni. Próbálja újra.</string>
+    <string name="lp_evt_ai_live">Az MI fogadja a hívást</string>
+    <string name="lp_reject_failed">Az elutasítás nem sikerült. Az MI fogadja a hívást.</string>
+    <string name="lp_answer_failed">A hívás fogadása nem sikerült. Próbálja újra.</string>
+</resources>

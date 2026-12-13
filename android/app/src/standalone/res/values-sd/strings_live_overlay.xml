@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<!-- Floating call capsule and card. Fallback only: the labels Bageo sends in the owner's language win. -->
+<resources>
+    <string name="ov_who_caller">ڪالر</string>
+    <string name="ov_who_ai">AI</string>
+    <string name="ov_who_owner_note">توهان AI کي ٻڌايو</string>
+    <string name="ov_who_carrier">ڪيريئر پيغام</string>
+    <string name="ov_btn_hangup">ڪال ختم ڪريو</string>
+    <string name="ov_btn_take_over">مان کڻان ٿو</string>
+    <string name="ov_btn_collapse">ننڍو ڪريو</string>
+    <string name="ov_btn_send">موڪليو</string>
+    <string name="ov_btn_close">بند ڪريو</string>
+    <string name="ov_note_hint">AI کي ٻڌايو ڇا ٿي رهيو آهي، مثلاً: مان اڄ گهر تي آهيان</string>
+    <string name="ov_translate">ترجمو</string>
+    <string name="ov_ai_speaking">AI ڳالهائي رهيو آهي</string>
+    <string name="ov_ai_listening">AI ٻڌي رهيو آهي</string>
+    <string name="ov_ring_unknown">نامعلوم نمبر</string>
+    <string name="ov_note_waiting">انتظار</string>
+    <string name="ov_note_sent">پهچايو ويو</string>
+    <string name="ov_note_failed">موڪليو نه ويو. ٻيهر ڪوشش ڪريو.</string>
+    <string name="ov_note_dropped">پهچايو نه ويو</string>
+    <string name="ov_capsule_desc">Bageo ڪال. کولڻ لاءِ ٽيپ ڪريو، هلائڻ لاءِ ڇڪيو.</string>
+    <string name="ov_btn_tell_ai">AI کي ٻڌايو</string>
+    <string name="ov_note_hint_reply">AI کي ڇا ڄاڻڻ گهرجي؟</string>
+</resources>
