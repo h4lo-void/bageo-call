@@ -109,6 +109,7 @@ pub struct Pack {
     pub kick_open_abroad: String,
     pub kick_wrap_up: String,
     pub kick_stall_wrap_up: String,
+    pub stall_wrap_up_reasons: Vec<String>,
     /// `{lead}` = one of the two leads below.
     pub kick_stall_keep: String,
     pub kick_stall_keep_lead_bye: String,
@@ -155,6 +156,10 @@ fn swap_pairs(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+fn parse_reasons(text: &str) -> Vec<String> {
+    text.lines().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
+}
+
 impl Pack {
     /// The hard lines that close a prompt of this identity and stage.
     pub fn guard(&self, assistant: bool, stall: StallPrompt) -> &str {
@@ -190,6 +195,7 @@ crate::prompt_book::prompt_texts! {
     ZH_IN_CALLER_LANGUAGE = "zh-TW/in_caller_language";
     ZH_KICK_WRAP_UP = "zh-TW/kick_wrap_up";
     ZH_KICK_STALL_WRAP_UP = "zh-TW/kick_stall_wrap_up";
+    ZH_STALL_WRAP_UP_REASONS = "zh-TW/stall_wrap_up_reasons";
     ZH_KICK_STALL_KEEP = "zh-TW/kick_stall_keep";
     ZH_KICK_STALL_KEEP_LEAD_BYE = "zh-TW/kick_stall_keep_lead_bye";
     ZH_KICK_STALL_KEEP_LEAD = "zh-TW/kick_stall_keep_lead";
@@ -286,6 +292,7 @@ crate::prompt_book::prompt_texts! {
     EN_IN_CALLER_LANGUAGE = "en/in_caller_language";
     EN_KICK_WRAP_UP = "en/kick_wrap_up";
     EN_KICK_STALL_WRAP_UP = "en/kick_stall_wrap_up";
+    EN_STALL_WRAP_UP_REASONS = "en/stall_wrap_up_reasons";
     EN_KICK_STALL_KEEP = "en/kick_stall_keep";
     EN_KICK_STALL_KEEP_LEAD_BYE = "en/kick_stall_keep_lead_bye";
     EN_KICK_STALL_KEEP_LEAD = "en/kick_stall_keep_lead";
@@ -475,6 +482,7 @@ fn zh_tw_pack() -> Pack {
         kick_open_abroad: ZH_KICK_OPEN_ABROAD.get().to_string(),
         kick_wrap_up: in_caller_language(&ZH_KICK_WRAP_UP.get()),
         kick_stall_wrap_up: in_caller_language(&ZH_KICK_STALL_WRAP_UP.get()),
+        stall_wrap_up_reasons: parse_reasons(&ZH_STALL_WRAP_UP_REASONS.get()),
         kick_stall_keep: in_caller_language(&ZH_KICK_STALL_KEEP.get()),
         kick_stall_keep_lead_bye: ZH_KICK_STALL_KEEP_LEAD_BYE.get().to_string(),
         kick_stall_keep_lead: ZH_KICK_STALL_KEEP_LEAD.get().to_string(),
@@ -544,6 +552,7 @@ fn zh_cn_pack() -> Pack {
         kick_open_abroad: to_cn(&p.kick_open_abroad),
         kick_wrap_up: to_cn(&p.kick_wrap_up),
         kick_stall_wrap_up: to_cn(&p.kick_stall_wrap_up),
+        stall_wrap_up_reasons: p.stall_wrap_up_reasons.iter().map(|r| to_cn(r)).collect(),
         kick_stall_keep: to_cn(&p.kick_stall_keep),
         kick_stall_keep_lead_bye: to_cn(&p.kick_stall_keep_lead_bye),
         kick_stall_keep_lead: to_cn(&p.kick_stall_keep_lead),
@@ -762,6 +771,7 @@ fn generic_pack(lang: Lang) -> Pack {
         kick_open_abroad: EN_KICK_OPEN_ABROAD.get().to_string(),
         kick_wrap_up: in_caller_language(&EN_KICK_WRAP_UP.get()),
         kick_stall_wrap_up: in_caller_language(&EN_KICK_STALL_WRAP_UP.get()),
+        stall_wrap_up_reasons: parse_reasons(&EN_STALL_WRAP_UP_REASONS.get()),
         kick_stall_keep: in_caller_language(&EN_KICK_STALL_KEEP.get()),
         kick_stall_keep_lead_bye: fill(&EN_KICK_STALL_KEEP_LEAD_BYE.get()),
         kick_stall_keep_lead: fill(&EN_KICK_STALL_KEEP_LEAD.get()),
@@ -2523,7 +2533,6 @@ mod tests {
                 &p.kick_open_persona,
                 &p.kick_open_assistant,
                 &p.kick_wrap_up,
-                &p.kick_stall_wrap_up,
                 &p.kick_resume,
                 &p.kick_repeat,
                 &p.kick_stall_idle,
@@ -2538,7 +2547,17 @@ mod tests {
             ] {
                 assert!(!kick.contains('{'), "{lang:?}: {kick}");
             }
-            assert!(p.kick_stall_keep.contains("{lead}") && p.read_line.contains("{line}"));
+            assert!(
+                p.kick_stall_keep.contains("{lead}")
+                    && p.read_line.contains("{line}")
+                    && p.kick_stall_wrap_up.contains("{reason}"),
+                "{lang:?}: {}",
+                p.kick_stall_wrap_up
+            );
+            assert!(p.stall_wrap_up_reasons.len() >= 12, "{lang:?}: {}", p.stall_wrap_up_reasons.len());
+            for r in &p.stall_wrap_up_reasons {
+                assert!(!r.is_empty() && !r.contains('{') && !r.contains('}'), "{lang:?}: {r}");
+            }
         }
     }
 

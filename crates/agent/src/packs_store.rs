@@ -311,6 +311,17 @@ pub(crate) fn table_of(json: &str) -> Arc<Table> {
     Arc::new(Table::new(b, skipped))
 }
 
+/// A copy of the built-in table with one region's `wrap_up` reasons set,
+/// without running the bundle check (tests both valid lists and `< 3` fallback).
+#[cfg(test)]
+pub(crate) fn table_with_region_wrap_up(code: &str, wrap_up: Vec<bageo_packs::Text>) -> Arc<Table> {
+    let (mut b, skipped) = parse_from(builtin_json(), Origin::Builtin, 0).unwrap_or_else(|i| panic!("{}", i[0]));
+    if let Some(r) = b.regions.get_mut(code) {
+        r.wrap_up = wrap_up;
+    }
+    Arc::new(Table::new(b, skipped))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

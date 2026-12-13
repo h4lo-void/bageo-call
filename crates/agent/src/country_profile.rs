@@ -499,6 +499,18 @@ pub fn stall_block(region: Region, lang: Lang) -> String {
     format!("{fraud}{}", stall_line(region, lang))
 }
 
+/// The region's own reasons for wrapping up a long stalling call, in the
+/// instruction language of `lang`'s prompts.
+pub fn wrap_up_reasons(region: Region, lang: Lang) -> Vec<String> {
+    region.with(Vec::new(), |d| {
+        d.wrap_up
+            .iter()
+            .map(|t| pick(t, lang).trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    })
+}
+
 /// The speech-to-text code a country's region names (ISO 3166 alpha-2, any
 /// case); None where the region gives none or the pack does not list the country.
 pub fn stt_of_country(iso: &str) -> Option<&'static str> {
@@ -958,5 +970,26 @@ mod tests {
             }
         }
         assert!(checked > 1000, "{checked}");
+    }
+
+    #[test]
+    fn wrap_up_reasons_pick_and_convert_language() {
+        // Regions in the built-in pack without wrap_up return an empty list.
+        assert!(wrap_up_reasons(r("tw"), Lang::ZhTw).is_empty());
+
+        let items = vec![
+            bageo_packs::Text { en: "someone is at the door".into(), zh: "有人按門鈴".into() },
+            bageo_packs::Text { en: "pot on the stove".into(), zh: "爐子上還在煮東西".into() },
+            bageo_packs::Text { en: "delivery arrived".into(), zh: "快遞送到樓下".into() },
+        ];
+        let mut snap = crate::call_snap::CallSnap::clone(&crate::call_snap::for_this_call());
+        snap.regions = crate::packs_store::table_with_region_wrap_up("tw", items);
+        crate::call_snap::sync_scope(std::sync::Arc::new(snap), || {
+            let tw = r("tw");
+            assert_eq!(wrap_up_reasons(tw, Lang::ZhTw), ["有人按門鈴", "爐子上還在煮東西", "快遞送到樓下"]);
+            assert_eq!(wrap_up_reasons(tw, Lang::ZhCn), ["有人按门铃", "炉子上还在煮东西", "快递送到楼下"]);
+            assert_eq!(wrap_up_reasons(tw, Lang::En), ["someone is at the door", "pot on the stove", "delivery arrived"]);
+            assert_eq!(wrap_up_reasons(tw, Lang::Ja), ["someone is at the door", "pot on the stove", "delivery arrived"]);
+        });
     }
 }
