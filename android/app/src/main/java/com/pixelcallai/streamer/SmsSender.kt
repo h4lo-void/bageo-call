@@ -21,28 +21,18 @@ import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
-import java.text.BreakIterator
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /**
- * True when [text] is longer than [maxLetters] letters as a person counts them
- * (a letter with its marks, or an emoji made of several parts, is one), or when
- * it has more than [charsPerLetter] code points per letter. The console and the
- * agent use the same bound ([maxLetters] 500, 16 code points per letter).
+ * True when [text] has more than [charsPerLetter] code points per allowed letter.
+ * The agent already refuses more than [maxLetters] letters as a person counts
+ * them (and more than 16 code points per letter); the phone only keeps this loose
+ * bound, which is never stricter than the agent's, because letter counting differs
+ * between the JVM and Android.
  */
-internal fun smsTextOverLimit(text: String, maxLetters: Int, charsPerLetter: Int = 16): Boolean {
-    if (maxLetters < 0 || text.codePointCount(0, text.length) > maxLetters * charsPerLetter) return true
-    val breaks = BreakIterator.getCharacterInstance(Locale.ROOT)
-    breaks.setText(text)
-    var letters = 0
-    while (breaks.next() != BreakIterator.DONE) {
-        letters++
-        if (letters > maxLetters) return true
-    }
-    return false
-}
+internal fun smsTextOverLimit(text: String, maxLetters: Int, charsPerLetter: Int = 16): Boolean =
+    maxLetters < 0 || text.codePointCount(0, text.length) > maxLetters * charsPerLetter
 
 /**
  * Agent `send_sms` (control connection): sends a text message from the phone's own

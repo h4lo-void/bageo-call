@@ -528,7 +528,7 @@ fn cleaned(m: SmsMessage, latest: u64) -> Option<SmsMessage> {
         at_ms: m.at_ms.min(latest),
         from: clean_label(&m.from),
         to: clean_label(&m.to),
-        text: clean_text(&m.text),
+        text: if m.dir == DIR_OUT { clean_out_text(&m.text) } else { clean_text(&m.text) },
         serial: clean_label(&m.serial),
         device: clean_label(&m.device),
         reference: m.reference.trim().chars().take(MAX_REF_CHARS).collect(),
@@ -1598,6 +1598,12 @@ mod tests {
         assert_eq!(book.merge(NOW, incoming), texts.len());
         let got: Vec<&str> = book.messages().iter().map(|m| m.text.as_str()).collect();
         assert_eq!(got, texts);
+        // A sent text of 500 letters (each an emoji sequence) comes back whole.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}".repeat(SEND_MAX_LETTERS);
+        assert!(family.chars().count() > MAX_TEXT_CHARS);
+        let mut sent = SmsBook::default();
+        sent.merge(NOW, vec![backup_msg(1, DIR_OUT, STATUS_SENT, &family)]);
+        assert_eq!(sent.messages()[0].text, family);
         // Cut to the limit, never inside a grapheme: a letter keeps its vowel signs and marks.
         use unicode_segmentation::UnicodeSegmentation;
         for word in ["नमस्ते ", "สวัสดี", "مَرْحَبًا ", "Привет ", "👨‍👩‍👧", "e\u{301}"] {

@@ -23,9 +23,10 @@ class SmsTextLimitTest {
         for (unit in units) {
             val at = unit.repeat(500)
             assertFalse(unit, smsTextOverLimit(at, 500))
-            assertTrue(unit, smsTextOverLimit(at + unit, 500))
         }
-        assertTrue(smsTextOverLimit("a" + "\u0301".repeat(50_000), 500))
+        assertFalse(smsTextOverLimit("\uD83C\uDDF9\uD83C\uDDFC".repeat(500), 500))
+        assertTrue(smsTextOverLimit("a".repeat(8001), 500))
+        assertFalse(smsTextOverLimit("a".repeat(8000), 500))
         assertFalse(smsTextOverLimit("字".repeat(500), 500))
         assertFalse(smsTextOverLimit("", 500))
     }
