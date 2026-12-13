@@ -147,12 +147,16 @@ fn official(code: &str) -> Option<&'static str> {
 
 /// The speech-to-text code for `lang` in `region`: the region's own code for
 /// its main language when that is `lang` and on Gemini Live's list (English in
-/// India en-IN, Spanish anywhere es-US), else the language's ([crate::locale::phrases]).
+/// India en-IN, European Portuguese in Portugal pt-PT, Spanish anywhere es-US),
+/// else the language's ([crate::locale::phrases]).
 /// Chinese keeps its own codes: they set the script the words come back in.
 pub fn stt_in(region: Option<Region>, lang: Lang) -> &'static str {
     let own = crate::locale::phrases(lang).stt;
     if lang.is_zh() {
         return own;
+    }
+    if lang == Lang::Pt && region.is_some_and(|r| r.code() == "pt") {
+        return "pt-PT";
     }
     let key = bageo_packs::check::lang_key;
     region
@@ -622,6 +626,13 @@ mod tests {
         assert_eq!(resolve_with(None, None, Lang::ZhTw), Some(r("tw")));
         assert_eq!(resolve_with(None, None, Lang::Es), Some(r("mx")));
         assert_eq!(resolve_with(None, None, Lang::Pt), Some(r("br")));
+        assert_eq!(stt_in(Some(r("pt")), Lang::Pt), "pt-PT");
+        assert_eq!(stt_in(Some(r("br")), Lang::Pt), "pt-BR");
+        assert_eq!(stt_in(Some(r("ao-mz-gw-cv-st")), Lang::Pt), "pt-BR");
+        assert_eq!(stt_in(Some(r("tl")), Lang::Pt), "pt-BR");
+        assert_eq!(stt_in(None, Lang::Pt), "pt-BR");
+        assert!(is_home(r("br"), Lang::Pt));
+        assert!(!is_home(r("pt"), Lang::Pt));
         // A country the pack does not list: its default region; not a country: none.
         assert_eq!(resolve_with(Some("aq"), None, Lang::ZhTw), Some(r("default")));
         assert_eq!(resolve_with(Some("zz"), None, Lang::ZhTw), None);

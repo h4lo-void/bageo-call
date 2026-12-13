@@ -591,7 +591,7 @@ impl VoicePreviews {
         }
         let mut mark = UnmadeOnDrop { previews: self, path: path.clone(), ok: false };
         let system = EN_REJECT_OWN_WORDS_SYSTEM.get();
-        let code_in = official_stt(lang);
+        let code_in = official_stt_in(crate::country_profile::resolve(None, lang), lang);
         let gap = vec![0u8; sample_rate as usize * PIECE_GAP_MS / 1000 * 2];
         let t0 = std::time::Instant::now();
         let mut pcm: Vec<u8> = Vec::new();
@@ -1143,6 +1143,18 @@ fn official_stt(lang: Lang) -> &'static str {
         Lang::Pt => "pt-BR",
         Lang::Ext(e) => e.official(),
     }
+}
+
+/// [`official_stt`] in `region`: Portugal uses `pt-PT`, while Brazil and other
+/// Portuguese-speaking places keep `pt-BR`.
+fn official_stt_in(region: Option<crate::country_profile::Region>, lang: Lang) -> &'static str {
+    if lang.is_zh() {
+        return "cmn";
+    }
+    if matches!(lang, Lang::Ext(_)) {
+        return official_stt(lang);
+    }
+    crate::country_profile::stt_in(region, lang)
 }
 
 /// The instruction a region's preview lines are recorded with: the language's own
@@ -1708,6 +1720,11 @@ mod tests {
             assert!(bageo_packs::data::is_official_lang(official_stt(l)), "{l:?}");
         }
         assert_eq!((official_stt(Lang::ZhTw), official_stt(Lang::Es)), ("cmn", "es-US"));
+        assert_eq!(official_stt(Lang::Pt), "pt-BR");
+        assert_eq!(official_stt_in(crate::country_profile::Region::of_code("pt"), Lang::Pt), "pt-PT");
+        assert_eq!(official_stt_in(crate::country_profile::Region::of_code("br"), Lang::Pt), "pt-BR");
+        assert_eq!(official_stt_in(None, Lang::Pt), "pt-BR");
+        assert!(bageo_packs::data::is_official_lang(official_stt_in(crate::country_profile::Region::of_code("pt"), Lang::Pt)));
         let ring = KeyRing::new(vec!["k-one".into(), "k-two".into(), "k-three".into()]);
         let order: Vec<usize> = (0..4).map(|_| ring.pick().unwrap().0).collect();
         assert_eq!(order, [0, 1, 2, 0]);
