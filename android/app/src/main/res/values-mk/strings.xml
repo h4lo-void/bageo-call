@@ -92,6 +92,7 @@
     <string name="route_custom">Поврзано со адресата што ја внесовте.</string>
     <string name="route_usb">Поврзано со USB кабел.</string>
     <string name="route_wifi">Поврзано преку Wi-Fi.</string>
+    <string name="sa_update_channel">Ажурирања</string>
     <string name="section_connection">Врска</string>
     <string name="section_details">Детални проверки</string>
     <string name="section_runtime_perms">Дозволи на апликацијата</string>

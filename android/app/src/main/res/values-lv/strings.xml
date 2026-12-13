@@ -92,6 +92,7 @@
     <string name="route_custom">Savienots ar jūsu ievadīto adresi.</string>
     <string name="route_usb">Savienots ar USB kabeli.</string>
     <string name="route_wifi">Savienots caur Wi-Fi.</string>
+    <string name="sa_update_channel">Atjauninājumi</string>
     <string name="section_connection">Savienojums</string>
     <string name="section_details">Detalizētas pārbaudes</string>
     <string name="section_runtime_perms">Lietotnes atļaujas</string>

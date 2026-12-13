@@ -92,6 +92,7 @@
     <string name="route_custom">ଆପଣ ଦେଇଥିବା ଠିକଣା ସହ ଯୋଡ଼ି ହେଲା।</string>
     <string name="route_usb">USB କେବଲ୍ ଦ୍ୱାରା ଯୋଡ଼ି ହେଲା।</string>
     <string name="route_wifi">Wi-Fi ଦ୍ୱାରା ଯୋଡ଼ି ହେଲା।</string>
+    <string name="sa_update_channel">ଅପଡେଟ୍</string>
     <string name="section_connection">ସଂଯୋଗ</string>
     <string name="section_details">ସବିଶେଷ ଯାଞ୍ଚ</string>
     <string name="section_runtime_perms">ଆପ୍ ଅନୁମତି</string>

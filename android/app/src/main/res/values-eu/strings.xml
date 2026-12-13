@@ -92,6 +92,7 @@
     <string name="route_custom">Sartu duzun helbidera konektatuta.</string>
     <string name="route_usb">USB kable bidez konektatuta.</string>
     <string name="route_wifi">Wi-Fi bidez konektatuta.</string>
+    <string name="sa_update_channel">Eguneratzeak</string>
     <string name="section_connection">Konexioa</string>
     <string name="section_details">Egiaztapen xehatuak</string>
     <string name="section_runtime_perms">Aplikazioaren baimenak</string>

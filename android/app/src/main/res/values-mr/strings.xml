@@ -92,6 +92,7 @@
     <string name="route_custom">तुम्ही टाकलेल्या पत्त्याशी जोडले.</string>
     <string name="route_usb">USB केबलने जोडले.</string>
     <string name="route_wifi">Wi-Fi ने जोडले.</string>
+    <string name="sa_update_channel">अपडेट्स</string>
     <string name="section_connection">कनेक्शन</string>
     <string name="section_details">सविस्तर तपासणी</string>
     <string name="section_runtime_perms">ॲप परवानग्या</string>

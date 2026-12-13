@@ -92,6 +92,7 @@
     <string name="route_custom">तपाईंले राख्नुभएको ठेगानामा जोडिएको।</string>
     <string name="route_usb">USB केबलबाट जोडिएको।</string>
     <string name="route_wifi">Wi-Fi बाट जोडिएको।</string>
+    <string name="sa_update_channel">अपडेटहरू</string>
     <string name="section_connection">जडान</string>
     <string name="section_details">विस्तृत जाँचहरू</string>
     <string name="section_runtime_perms">एपका अनुमतिहरू</string>

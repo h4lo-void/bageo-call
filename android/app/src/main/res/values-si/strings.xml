@@ -92,6 +92,7 @@
     <string name="route_custom">ඔබ ඇතුළත් කළ ලිපිනයට සම්බන්ධයි.</string>
     <string name="route_usb">USB කේබලය මගින් සම්බන්ධයි.</string>
     <string name="route_wifi">Wi-Fi මගින් සම්බන්ධයි.</string>
+    <string name="sa_update_channel">යාවත්කාලීන</string>
     <string name="section_connection">සබැඳුම</string>
     <string name="section_details">සවිස්තර පරීක්ෂා</string>
     <string name="section_runtime_perms">යෙදුම් අවසර</string>
