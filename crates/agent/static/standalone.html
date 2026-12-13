@@ -18,8 +18,44 @@
     var sp = new URLSearchParams(location.search);
     pref = sp.get("theme") || localStorage.getItem("pca.theme_mode") || localStorage.getItem("pca.theme") || "auto";
   } catch (e) {}
-  var dark = pref === "dark" || (pref !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  // The phone says whether it is dark (window.BageoTheme), and hands over its colours: the
+  // web view's own idea of dark can be wrong. The colours become the page's, light and dark.
+  var root = document.documentElement;
+  var sys = null;
+  try {
+    if (window.BageoTheme && typeof window.BageoTheme.colors === "function") {
+      var c = JSON.parse(window.BageoTheme.colors() || "null");
+      if (c && typeof c.dark === "boolean") sys = c.dark;
+      var p = c && c.palette;
+      if (p && p.a1 && p.n1) {
+        var a1 = p.a1, a2 = p.a2 || p.a1, n1 = p.n1, n2 = p.n2 || p.n1;
+        var v = function (o) {
+          var s = "";
+          for (var k in o) if (o[k]) s += "--" + k + ":" + o[k] + ";";
+          return s;
+        };
+        var css = ":root[data-pal]:not([data-theme=dark]){" + v({
+          bg: n1["10"], fill: n1["50"], fill2: n1["100"], line: n2["200"], "line-strong": n2["500"],
+          text: n1["900"], muted: n2["700"], faint: n2["600"],
+          accent: a1["600"], "on-accent": a1["0"], "accent-c": a2["100"], "on-accent-c": a2["900"],
+          nav: n1["50"], sheet: n1["10"], pop: n1["10"], "sw-off": n2["100"], inverse: n1["800"], "on-inverse": n1["50"],
+        }) + "}:root[data-pal][data-theme=dark]{" + v({
+          bg: n1["900"], fill: n1["800"], fill2: n1["700"], line: n2["700"], "line-strong": n2["400"],
+          text: n1["100"], muted: n2["200"], faint: n2["400"],
+          accent: a1["200"], "on-accent": a1["800"], "accent-c": a2["700"], "on-accent-c": a2["100"],
+          nav: n1["800"], sheet: n1["800"], pop: n1["700"], "sw-off": n2["700"], inverse: n1["100"], "on-inverse": n1["800"],
+        }) + "}";
+        var st = document.createElement("style");
+        st.id = "phoneColors";
+        st.textContent = css;
+        document.head.appendChild(st);
+        root.dataset.pal = "1";
+      }
+    }
+  } catch (e) {}
+  if (sys === null) sys = matchMedia("(prefers-color-scheme: dark)").matches;
+  var dark = pref === "dark" || (pref !== "light" && sys);
+  root.dataset.theme = dark ? "dark" : "light";
   document.documentElement.dataset.themeMode = (pref === "light" || pref === "dark") ? pref : "auto";
   try {
     if (window.BageoAndroid && typeof window.BageoAndroid.syncTheme === "function") {
@@ -29,17 +65,22 @@
 })();
 </script>
 <style>
-/* Bageo phone app. Black, greys and one blue; thin lines, no colour blocks.
-   Motion: transform and opacity only, 0.2-0.5 s; springs only on switches, ticks, the tab underline and press-back.
+/* Bageo phone app, drawn like Android 16 (Material 3 Expressive): the phone's colours when it
+   gives them (window.BageoTheme), else Bageo's blue; pill buttons, Material switches and sliders.
+   Motion: transform and opacity only, 0.15-0.45 s on Material curves; nothing moves when the phone asks for less motion.
    Logical properties throughout (start/end), so the page turns round under dir="rtl". */
 :root{
   color-scheme:light;
-  --bg:#ffffff;--fill:#f4f4f6;--fill2:#e9e9ee;--line:rgba(60,60,67,.16);--line-strong:rgba(60,60,67,.34);
-  --text:#1c1c1e;--muted:#6e6e73;--faint:#a1a1a6;
-  --accent:#3a5bd9;--on-accent:#ffffff;--red:#d1453b;--green:#34c759;
-  --press:rgba(0,0,0,.06);--nav:rgba(250,250,252,.88);--sheet:#ffffff;--pop:#ffffff;--sw-off:#e3e3e8;--toast-err:#ff8a80;
-  --ease:cubic-bezier(.22,.9,.24,1);--spring:cubic-bezier(.34,1.56,.64,1);
-  --dir:1;--pad:20px;--top-h:48px;--tab-h:56px;
+  --bg:#fcfcff;--fill:#eff0f7;--fill2:#e2e2ea;--line:#c6c6d0;--line-strong:#767680;
+  --text:#1b1b21;--muted:#45464f;--faint:#62636d;
+  --accent:#3a5bd9;--on-accent:#ffffff;--accent-c:#dde1ff;--on-accent-c:#101a43;--red:#ba1a1a;--green:#2e7d32;
+  --call-red:#d93025;--call-green:#1e8e3e;
+  --press:rgba(27,27,33,.1);--nav:#eff0f7;--sheet:#fcfcff;--pop:#fcfcff;--sw-off:#e2e2ea;--toast-err:#ffb4ab;
+  --inverse:#303036;--on-inverse:#f2f0f7;
+  /* Material motion: standard, emphasized (enter), emphasized (leave) */
+  --ease:cubic-bezier(.2,0,0,1);--ease-in:cubic-bezier(.05,.7,.1,1);--ease-out:cubic-bezier(.3,0,.8,.15);--spring:cubic-bezier(.2,0,0,1);
+  --inset-left:var(--bageo-inset-left,env(safe-area-inset-left,0px));--inset-right:var(--bageo-inset-right,env(safe-area-inset-right,0px));--inset-top:var(--bageo-inset-top,env(safe-area-inset-top,0px));--inset-bottom:var(--bageo-inset-bottom,env(safe-area-inset-bottom,0px));
+  --dir:1;--pad:20px;--top-h:56px;--tab-h:64px;
   --font:system-ui,-apple-system,Roboto,"Noto Sans","Noto Sans TC","Noto Sans SC","Noto Sans JP","Noto Sans KR","Noto Sans Arabic",sans-serif;
   --mono:ui-monospace,"SF Mono","Roboto Mono",Consolas,monospace;
   /* names the scripts and older rules still use */
@@ -48,14 +89,15 @@
 }
 :root[data-theme=dark]{
   color-scheme:dark;
-  --bg:#000000;--fill:#1c1c1e;--fill2:#2c2c2e;--line:rgba(84,84,88,.6);--line-strong:rgba(120,120,128,.6);
-  --text:#f5f5f7;--muted:#98989f;--faint:#6c6c70;
-  --accent:#7d95ff;--on-accent:#000000;--red:#ff6b61;--green:#30d158;
-  --press:rgba(255,255,255,.08);--nav:rgba(18,18,20,.88);--sheet:#1c1c1e;--pop:#2c2c2e;--sw-off:#39393d;--toast-err:#c0392b;
+  --bg:#121318;--fill:#1f1f25;--fill2:#34343b;--line:#46464f;--line-strong:#90909a;
+  --text:#e4e1e9;--muted:#c6c6d0;--faint:#aaaab4;
+  --accent:#b6c4ff;--on-accent:#00287d;--accent-c:#3c4364;--on-accent-c:#dde1ff;--red:#ffb4ab;--green:#7fd88a;
+  --press:rgba(228,225,233,.1);--nav:#1f1f25;--sheet:#1f1f25;--pop:#292a2f;--sw-off:#34343b;--toast-err:#93000a;
+  --inverse:#e4e1e9;--on-inverse:#303036;
 }
 [dir=rtl]{--dir:-1}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html{-webkit-text-size-adjust:100%;scroll-padding-top:calc(var(--top-h) + env(safe-area-inset-top) + 12px);scroll-padding-bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 12px)}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:calc(var(--top-h) + var(--inset-top) + 12px);scroll-padding-bottom:calc(var(--tab-h) + var(--inset-bottom) + 12px)}
 html,body{margin:0;background:var(--bg);color:var(--text);font:400 16px/1.45 var(--font);-webkit-font-smoothing:antialiased;overscroll-behavior-y:none}
 body{min-height:100dvh;overflow-wrap:break-word;user-select:none}
 input,textarea,.selectable,.sum,.bub,.mono,.er-sum,.er-task,pre.block{user-select:text}
@@ -78,42 +120,49 @@ h1,h2,h3,p{margin:0}
 @keyframes fade{from{opacity:0}}
 @keyframes ping{0%{transform:scale(1);opacity:.6}100%{transform:scale(3);opacity:0}}
 @keyframes skel{to{opacity:.4}}
-@keyframes spin{to{transform:rotate(360deg)}}
 @keyframes sheet-up{from{transform:translateY(100%)}}
 
-/* ---------- top bar: clear over the page, frosted once the page scrolls under it ---------- */
-.app-bar{position:sticky;top:0;z-index:35;display:flex;align-items:center;gap:4px;min-height:calc(var(--top-h) + env(safe-area-inset-top));padding:env(safe-area-inset-top) 8px 0}
-.app-bar::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--nav);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);box-shadow:0 .5px 0 var(--line);opacity:0;transition:opacity .25s}
+/* ---------- top bar: the page colour, a shade darker once the page scrolls under it ---------- */
+.app-bar{position:sticky;top:0;z-index:35;display:flex;align-items:center;gap:4px;min-height:calc(var(--top-h) + var(--inset-top));padding:var(--inset-top) calc(4px + var(--inset-right)) 0 calc(4px + var(--inset-left));background:var(--bg)}
+.app-bar::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--nav);opacity:0;transition:opacity .2s var(--ease)}
 .app-bar.solid::before{opacity:1}
-.app-back{display:inline-flex;align-items:center;gap:2px;min-height:44px;padding:0 6px 0 2px;border:0;border-radius:10px;background:transparent;color:var(--accent);font-size:16px;cursor:pointer;max-width:45%;transition:opacity .15s}
-.app-back:active{opacity:.4;transition-duration:0s}
-.app-back .ic{stroke-width:2.2}
-.app-back span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.app-title{position:absolute;inset-inline:96px;bottom:0;height:var(--top-h);display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:600;overflow:hidden;white-space:nowrap;opacity:0;transform:translateY(6px);transition:opacity .2s,transform .25s var(--ease);pointer-events:none}
-.app-title>span{overflow:hidden;text-overflow:ellipsis}
+.app-back{position:relative;display:inline-grid;place-items:center;flex:0 0 auto;width:48px;height:48px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--text);cursor:pointer}
+.app-back::after,.icon-btn::after{content:"";position:absolute;inset:4px;border-radius:999px;background:currentColor;opacity:0;transition:opacity .15s var(--ease)}
+.app-back:active::after,.icon-btn:active::after{opacity:.12;transition-duration:0s}
+.app-back .ic{stroke-width:2}
+.app-back span{display:none}
+.app-title{position:absolute;inset-inline-start:56px;inset-inline-end:104px;bottom:0;height:var(--top-h);display:flex;align-items:center;font-size:20px;font-weight:500;overflow:hidden;white-space:nowrap;opacity:0;transform:translateY(8px);transition:opacity .2s var(--ease),transform .3s var(--ease);pointer-events:none}
+.app-title>span{overflow:hidden;text-overflow:ellipsis;unicode-bidi:plaintext}
 .app-bar.titled .app-title{opacity:1;transform:none}
 .app-actions{display:flex;align-items:center;gap:2px;margin-inline-start:auto}
-.icon-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:44px;min-height:44px;padding:0 8px;border:0;border-radius:10px;background:transparent;color:var(--accent);font-size:16px;cursor:pointer;transition:opacity .15s}
-.icon-btn:active,#hdrSave:active{opacity:.4;transition-duration:0s}
-#hdrSave{min-height:44px;padding:0 10px;border:0;background:transparent;color:var(--accent);font-size:16px;font-weight:600}
-#hdrSave:disabled{opacity:.4}
+.icon-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:48px;min-height:48px;padding:0 12px;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:15px;font-weight:500;cursor:pointer}
+#hdrSave{min-height:40px;margin-inline-end:4px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--accent);font-size:15px;font-weight:600;transition:background-color .15s var(--ease)}
+#hdrSave:active{background-color:var(--press);transition-duration:0s}
+#hdrSave:disabled{opacity:.38}
 /* "Saved": drops in from the top */
-.app-saved{position:fixed;top:calc(env(safe-area-inset-top) + 8px);inset-inline:0;margin-inline:auto;width:max-content;max-width:calc(100vw - 32px);padding:8px 16px;border-radius:20px;background:var(--text);color:var(--bg);font-size:13.5px;font-weight:500;z-index:96;opacity:0;transform:translateY(-30px);transition:transform .45s var(--spring),opacity .25s;pointer-events:none}
+.app-saved{position:fixed;top:calc(var(--inset-top) + 8px);inset-inline:0;margin-inline:auto;width:max-content;max-width:calc(100vw - 32px);padding:8px 16px;border-radius:12px;background:var(--inverse);color:var(--on-inverse);font-size:14px;font-weight:500;z-index:96;opacity:0;transform:translateY(-24px);transition:transform .35s var(--ease-in),opacity .2s var(--ease);pointer-events:none}
 .app-saved.show{opacity:1;transform:none}
-.ptitle{font-size:28px;font-weight:700;letter-spacing:-.4px;line-height:1.2;margin:4px 0 2px;overflow-wrap:anywhere;transition:opacity .15s}
+.ptitle{font-size:30px;font-weight:500;letter-spacing:0;line-height:1.25;margin:8px 0 6px;overflow-wrap:anywhere}
 
 /* ---------- page and bottom tabs ---------- */
-main{max-width:680px;margin-inline:auto;padding:0 var(--pad) calc(var(--tab-h) + 40px + env(safe-area-inset-bottom))}
-body.subpage-open main{padding-bottom:calc(48px + env(safe-area-inset-bottom))}
-.tabbar{position:fixed;inset-inline:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:2px 6px env(safe-area-inset-bottom);background:var(--nav);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);box-shadow:0 -.5px 0 var(--line);transition:transform .28s var(--ease);view-transition-name:tabbar}
-body.subpage-open .tabbar{transform:translateY(calc(100% + 1px));pointer-events:none}
-body:has(:is(textarea,input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=submit],[type=file])):focus) .tabbar{transform:translateY(calc(100% + 1px))}
-.tabbar button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:var(--tab-h);padding:4px 2px;border:0;background:transparent;color:var(--faint);font-size:11px;font-weight:500;line-height:1.2;cursor:pointer}
+main{max-width:680px;margin-inline:auto;padding:0 calc(var(--pad) + var(--inset-right)) calc(var(--tab-h) + 40px + var(--inset-bottom)) calc(var(--pad) + var(--inset-left))}
+body.subpage-open main{padding-bottom:calc(56px + var(--inset-bottom))}
+/* The strip under the gesture bar stays the page colour: nothing is read through it */
+body::after{content:"";position:fixed;inset-inline:0;bottom:0;z-index:34;height:var(--inset-bottom);background:var(--bg);pointer-events:none}
+.tabbar{position:fixed;inset-inline:0;bottom:0;z-index:40;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0 calc(4px + var(--inset-right)) var(--inset-bottom) calc(4px + var(--inset-left));background:var(--nav);transition:transform .3s var(--ease);view-transition-name:tabbar}
+body.subpage-open .tabbar{transform:translateY(calc(100% + 1px));transition-timing-function:var(--ease-out);transition-duration:.2s;pointer-events:none}
+html.kb-up .tabbar{transform:translateY(calc(100% + 1px))}
+.tabbar button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:var(--tab-h);padding:6px 2px;border:0;background:transparent;color:var(--muted);font-size:12px;font-weight:500;line-height:1.2;cursor:pointer}
 .tabbar button>span:not(.tab-pill):not(.tab-badge):not(.tab-dot){max-width:100%;text-align:center;overflow-wrap:anywhere}
-.tabbar .tab-pill{display:grid;place-items:center;width:30px;height:26px;transition:transform .21s var(--ease)}
-.tabbar button:active .tab-pill{transform:scale(.92);transition-duration:.065s}
-.tabbar button[aria-current=page]{color:var(--accent)}
-.tabbar .tab-badge{position:absolute;top:4px;inset-inline-end:calc(50% - 24px);min-width:17px;height:17px;padding-inline:4px;border-radius:999px;background:var(--red);color:#fff;font-size:11px;font-weight:600;display:grid;place-items:center}
+/* the picked tab: a pill grows behind its icon */
+.tabbar .tab-pill{position:relative;display:grid;place-items:center;width:56px;height:32px;border-radius:16px}
+.tabbar .tab-pill::before{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--accent-c);opacity:0;transform:scaleX(.5);transition:transform .3s var(--ease),opacity .15s var(--ease)}
+.tabbar .tab-pill .ic{position:relative}
+.tabbar button:active .tab-pill::before{opacity:.6}
+.tabbar button[aria-current=page]{color:var(--text);font-weight:600}
+.tabbar button[aria-current=page] .tab-pill{color:var(--on-accent-c)}
+.tabbar button[aria-current=page] .tab-pill::before{opacity:1;transform:none}
+.tabbar .tab-badge{position:absolute;top:4px;inset-inline-end:calc(50% - 24px);min-width:17px;height:17px;padding-inline:4px;border-radius:999px;background:var(--call-red);color:#fff;font-size:11px;font-weight:600;display:grid;place-items:center}
 .tabbar .tab-dot{position:absolute;top:8px;inset-inline-end:calc(50% - 18px);width:7px;height:7px;border-radius:50%;background:var(--red)}
 @media (orientation:landscape) and (max-height:520px){
   :root{--tab-h:44px;--top-h:44px}
@@ -122,42 +171,48 @@ body:has(:is(textarea,input:not([type=checkbox],[type=radio],[type=range],[type=
 
 /* ---------- push / back / tab change (View Transitions; the old screen is a snapshot) ---------- */
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
-:root[data-vt=push]::view-transition-new(root){animation:vt-in .28s var(--ease) both}
-:root[data-vt=push]::view-transition-old(root){animation:vt-under .28s var(--ease) both}
-:root[data-vt=pop]::view-transition-old(root){animation:vt-out .28s var(--ease) both;z-index:2}
-:root[data-vt=pop]::view-transition-new(root){animation:vt-back .28s var(--ease) both}
-:root[data-vt=tab]::view-transition-old(root){animation:vt-fadeout .12s ease-out both}
-:root[data-vt=tab]::view-transition-new(root){animation:vt-tabin .19s var(--ease) both}
-:root[data-vt=push]::view-transition-old(tabbar){animation:vt-down .28s var(--ease) both}
-:root[data-vt=pop]::view-transition-new(tabbar){animation:vt-up .28s var(--ease) both}
-::view-transition-group(tabbar){animation-duration:.28s}
-:root[data-vt=tab]::view-transition-group(tabbar){animation-duration:.14s}
+/* Material "shared axis": the screen on top comes in from the end side and fades in, the one
+   below moves a little the other way and fades out; back reverses it. */
+:root[data-vt=push]::view-transition-new(root){animation:vt-in .35s var(--ease-in) .05s both}
+:root[data-vt=push]::view-transition-old(root){animation:vt-under .2s var(--ease-out) both}
+:root[data-vt=pop]::view-transition-old(root){animation:vt-out .2s var(--ease-out) both;z-index:2}
+:root[data-vt=pop]::view-transition-new(root){animation:vt-back .35s var(--ease-in) .05s both}
+:root[data-vt=tab]::view-transition-old(root){animation:vt-fadeout .1s var(--ease-out) both}
+:root[data-vt=tab]::view-transition-new(root){animation:vt-tabin .25s var(--ease-in) .05s both}
+:root[data-vt=push]::view-transition-old(tabbar){animation:vt-down .2s var(--ease-out) both}
+:root[data-vt=pop]::view-transition-new(tabbar){animation:vt-up .35s var(--ease-in) both}
+::view-transition-group(tabbar){animation-duration:.3s}
+:root[data-vt=tab]::view-transition-group(tabbar){animation-duration:.15s}
 :root[data-vt=push] .tabbar,:root[data-vt=pop] .tabbar{transition:none}
-@keyframes vt-in{from{transform:translateX(calc(100% * var(--dir)))}}
-@keyframes vt-under{to{transform:translateX(calc(-14% * var(--dir)));opacity:.86}}
-@keyframes vt-out{to{transform:translateX(calc(100% * var(--dir)))}}
-@keyframes vt-back{from{transform:translateX(calc(-14% * var(--dir)));opacity:.86}}
+@keyframes vt-in{from{opacity:0;transform:translateX(calc(48px * var(--dir)))}}
+@keyframes vt-under{to{opacity:0;transform:translateX(calc(-24px * var(--dir)))}}
+@keyframes vt-out{to{opacity:0;transform:translateX(calc(48px * var(--dir)))}}
+@keyframes vt-back{from{opacity:0;transform:translateX(calc(-24px * var(--dir)))}}
 @keyframes vt-fadeout{to{opacity:0}}
-@keyframes vt-tabin{from{opacity:0;transform:translateX(calc(12px * var(--tab-step,1) * var(--dir)))}}
+@keyframes vt-tabin{from{opacity:0;transform:translateY(12px)}}
 @keyframes vt-down{to{transform:translateY(100%)}}
 @keyframes vt-up{from{transform:translateY(100%)}}
-/* No View Transitions in this web view: the new screen still slides in */
-main.nav-push{animation:vt-in .28s var(--ease) both}
-main.nav-pop{animation:vt-back .28s var(--ease) both}
-main.nav-tab{animation:vt-tabin .19s var(--ease) both}
+/* No View Transitions in this web view: the new screen still comes in */
+main.nav-push{animation:vt-in .35s var(--ease-in) both}
+main.nav-pop{animation:vt-back .35s var(--ease-in) both}
+main.nav-tab{animation:vt-tabin .25s var(--ease-in) both}
 
 /* ---------- buttons, links, fields ---------- */
-.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:10px 18px;border:0;border-radius:12px;background:var(--fill);color:var(--accent);font-size:15px;font-weight:500;line-height:1.25;text-align:center;text-decoration:none;cursor:pointer;text-wrap:balance;transition:transform .2s var(--ease),opacity .15s}
-.btn:active:not(:disabled){transform:scale(.96);transition-duration:.06s}
-.btn:disabled{opacity:.4;cursor:default}
-.btn.primary,.btn.accent{background:var(--text);color:var(--bg);font-weight:600}
-.btn.danger{color:var(--red)}
-.btn.ghost{background:transparent;padding-inline:8px}
-.btn.sm{min-height:40px;padding:8px 14px}
-.btn.xs{min-height:34px;padding:6px 12px;font-size:14px;border-radius:10px}
+/* Material buttons: tonal by default, filled for the main action; pill shaped, the corners
+   tighten a little while pressed (Expressive) */
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:10px 20px;border:0;border-radius:999px;background:var(--accent-c);color:var(--on-accent-c);font-size:15px;font-weight:500;line-height:1.25;text-align:center;text-decoration:none;cursor:pointer;text-wrap:balance;transition:border-radius .2s var(--ease),transform .2s var(--ease),opacity .15s}
+.btn::before{content:"";position:absolute;inset:0;border-radius:inherit;background:currentColor;opacity:0;transition:opacity .15s var(--ease);pointer-events:none}
+.btn:active:not(:disabled){border-radius:12px;transform:scale(.98);transition-duration:.1s}
+.btn:active:not(:disabled)::before{opacity:.1;transition-duration:0s}
+.btn:disabled{opacity:.38;cursor:default}
+.btn.primary,.btn.accent{background:var(--accent);color:var(--on-accent);font-weight:600}
+.btn.danger{background:var(--fill);color:var(--red)}
+.btn.ghost{background:transparent;color:var(--accent);padding-inline:12px}
+.btn.sm{min-height:40px;padding:8px 16px}
+.btn.xs{min-height:34px;padding:6px 14px;font-size:14px}
 .btn.xs::after,.btn.sm::after{content:"";position:absolute;inset:-5px 0}
-.btn.block{width:100%;min-height:50px;border-radius:14px;font-size:16px}
-.btn.on{box-shadow:inset 0 0 0 1.5px var(--accent)}
+.btn.block{width:100%;min-height:52px;font-size:16px}
+.btn.on{box-shadow:inset 0 0 0 2px var(--accent)}
 .link{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0;border:0;background:none;color:var(--accent);font-size:16px;cursor:pointer;transition:opacity .15s}
 .link:active{opacity:.4;transition-duration:0s}
 .link:disabled{opacity:.4}
@@ -179,7 +234,20 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:0;border
 .pulse{position:relative;width:8px;height:8px;border-radius:50%;background:var(--green);flex:0 0 auto}
 .pulse::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--green);animation:ping 1.6s var(--ease) infinite}
 .skel{height:56px;margin-top:8px;border-radius:12px;background:var(--fill);animation:skel 1s ease-in-out infinite alternate}
-.spin{width:15px;height:15px;border-radius:50%;border:2px solid currentColor;border-inline-end-color:transparent;animation:spin .8s linear infinite;display:inline-block;flex:0 0 auto;vertical-align:-2px}
+/* waiting, everywhere on the page: a Material 3 Expressive loading indicator. A soft shape
+   turns slowly (one turn in 3 s, easing in and out but never quite still) while it melts into
+   the next shape every 2 s (burst, pentagon, clover, oval). With less motion it stands still
+   and only fades in and out. All shapes share the same 48 points so they morph point by point. */
+.spin{position:relative;display:inline-block;flex:0 0 auto;width:18px;height:18px;vertical-align:-4px;animation:spin 3s cubic-bezier(.4,.12,.6,.88) infinite}
+.spin::before{content:"";position:absolute;inset:0;background:currentColor;clip-path:polygon(50% 0%,56.2% 2.7%,61.2% 8.3%,65.7% 12.2%,71.6% 12.6%,79.1% 12.1%,85.4% 14.6%,87.9% 20.9%,87.4% 28.4%,87.8% 34.3%,91.7% 38.8%,97.3% 43.8%,100% 50%,97.3% 56.2%,91.7% 61.2%,87.8% 65.7%,87.4% 71.6%,87.9% 79.1%,85.4% 85.4%,79.1% 87.9%,71.6% 87.4%,65.7% 87.8%,61.2% 91.7%,56.2% 97.3%,50% 100%,43.8% 97.3%,38.8% 91.7%,34.3% 87.8%,28.4% 87.4%,20.9% 87.9%,14.6% 85.4%,12.1% 79.1%,12.6% 71.6%,12.2% 65.7%,8.3% 61.2%,2.7% 56.2%,0% 50%,2.7% 43.8%,8.3% 38.8%,12.2% 34.3%,12.6% 28.4%,12.1% 20.9%,14.6% 14.6%,20.9% 12.1%,28.4% 12.6%,34.3% 12.2%,38.8% 8.3%,43.8% 2.7%);animation:spin-morph 8s cubic-bezier(.45,0,.55,1) infinite}
+.spin.sm{width:16px;height:16px;vertical-align:-3px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes spin-morph{
+  25%{clip-path:polygon(50% 2%,56.1% 3.4%,61.5% 7%,65.9% 11.7%,69.6% 16.1%,73.5% 19.4%,78.2% 21.8%,83.8% 24.1%,89.5% 27.2%,94% 31.8%,96.2% 37.6%,95.7% 44%,93.2% 50%,90% 55.3%,87.3% 60%,85.9% 64.9%,85.4% 70.4%,84.8% 76.7%,83% 83%,79.2% 88%,73.7% 91%,67.2% 91.6%,60.9% 90.6%,55.2% 89.1%,50% 88.5%,44.8% 89.1%,39.1% 90.6%,32.8% 91.6%,26.3% 91%,20.8% 88%,17% 83%,15.2% 76.7%,14.6% 70.4%,14.1% 64.9%,12.7% 60%,10% 55.3%,6.8% 50%,4.3% 44%,3.8% 37.6%,6% 31.8%,10.5% 27.2%,16.2% 24.1%,21.8% 21.8%,26.5% 19.4%,30.4% 16.1%,34.1% 11.7%,38.5% 7%,43.9% 3.4%)}
+  50%{clip-path:polygon(50% 0%,56.4% 1.3%,62% 5%,66.5% 10.2%,69.8% 15.7%,72.6% 20.5%,75.6% 24.4%,79.5% 27.4%,84.3% 30.2%,89.8% 33.5%,95% 38%,98.7% 43.6%,100% 50%,98.7% 56.4%,95% 62%,89.8% 66.5%,84.3% 69.8%,79.5% 72.6%,75.6% 75.6%,72.6% 79.5%,69.8% 84.3%,66.5% 89.8%,62% 95%,56.4% 98.7%,50% 100%,43.6% 98.7%,38% 95%,33.5% 89.8%,30.2% 84.3%,27.4% 79.5%,24.4% 75.6%,20.5% 72.6%,15.7% 69.8%,10.2% 66.5%,5% 62%,1.3% 56.4%,0% 50%,1.3% 43.6%,5% 38%,10.2% 33.5%,15.7% 30.2%,20.5% 27.4%,24.4% 24.4%,27.4% 20.5%,30.2% 15.7%,33.5% 10.2%,38% 5%,43.6% 1.3%)}
+  75%{clip-path:polygon(50% 9.5%,55.5% 8.1%,61.4% 7.4%,67.6% 7.5%,73.8% 8.8%,79.6% 11.4%,84.6% 15.4%,88.6% 20.4%,91.2% 26.2%,92.5% 32.4%,92.6% 38.6%,91.9% 44.5%,90.5% 50%,88.6% 55.1%,86.3% 59.7%,83.8% 64%,81.1% 67.9%,78.1% 71.6%,74.9% 74.9%,71.6% 78.1%,67.9% 81.1%,64% 83.8%,59.7% 86.3%,55.1% 88.6%,50% 90.5%,44.5% 91.9%,38.6% 92.6%,32.4% 92.5%,26.2% 91.2%,20.4% 88.6%,15.4% 84.6%,11.4% 79.6%,8.8% 73.8%,7.5% 67.6%,7.4% 61.4%,8.1% 55.5%,9.5% 50%,11.4% 44.9%,13.7% 40.3%,16.2% 36%,18.9% 32.1%,21.9% 28.4%,25.1% 25.1%,28.4% 21.9%,32.1% 18.9%,36% 16.2%,40.3% 13.7%,44.9% 11.4%)}
+}
+@keyframes breathe{50%{opacity:.35}}
 details>summary{cursor:pointer}
 details.fold>summary{list-style:none;display:flex;align-items:center;gap:6px;min-height:44px;color:var(--muted);font-size:15px;width:fit-content}
 details.fold>summary::-webkit-details-marker{display:none}
@@ -200,26 +268,29 @@ pre.block.prose{font:inherit;font-size:14px}
 .sw>span,.choice label>span,.opt>span{flex:1 1 auto;min-width:0}
 .sw b,.choice b,.opt b{display:block;font-weight:400;font-size:16px}
 .sw small,.choice small,.opt small{display:block;margin-top:2px;color:var(--muted);font-size:13px;line-height:1.4}
-/* switch: the thumb springs, the green fades in */
-.sw input,.hero-sw{appearance:none;-webkit-appearance:none;position:relative;flex:0 0 auto;order:2;width:51px;height:31px;min-height:0;margin:0;padding:0;border:0;border-radius:16px;background:var(--sw-off);cursor:pointer}
-.sw input::before,.hero-sw::before{content:"";position:absolute;inset:0;border-radius:16px;background:var(--green);opacity:0;transition:opacity .25s var(--ease)}
-.sw input::after,.hero-sw::after{content:"";position:absolute;top:2px;inset-inline-start:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.18),0 0 1px rgba(0,0,0,.2);transition:transform .38s var(--spring)}
-.sw input:checked::before,.hero-sw:checked::before{opacity:1}
-.sw input:checked::after,.hero-sw:checked::after{transform:translateX(calc(20px * var(--dir)))}
-.sw input:active::after,.hero-sw:active::after{transform:scale(1.1);transition-duration:.12s}
-.sw input:checked:active::after,.hero-sw:checked:active::after{transform:translateX(calc(20px * var(--dir))) scale(1.1)}
-.sw input:disabled,.hero-sw:disabled{opacity:.45}
-/* tick box: the blue square pops, then the tick */
-input.ck{appearance:none;-webkit-appearance:none;position:relative;flex:0 0 auto;width:22px;height:22px;min-height:0;margin:0;padding:0;border:1.5px solid var(--faint);border-radius:6px;background:transparent;cursor:pointer}
-input.ck::before{content:"";position:absolute;inset:-1.5px;border-radius:6px;background:var(--accent);opacity:0;transform:scale(.5);transition:opacity .15s,transform .3s var(--spring)}
-input.ck::after{content:"";position:absolute;top:3px;inset-inline-start:6.5px;width:5px;height:10px;border:solid var(--on-accent);border-width:0 2.4px 2.4px 0;transform:rotate(45deg) scale(0);transition:transform .32s var(--spring) .05s}
-input.ck:checked{border-color:transparent}
+/* Material switch: an outlined track with a small grey thumb when off; filled with the
+   accent and a large thumb when on; the thumb grows while held */
+.sw input,.hero-sw{appearance:none;-webkit-appearance:none;position:relative;flex:0 0 auto;order:2;width:52px;height:32px;min-height:0;margin:0;padding:0;border:0;border-radius:16px;background:var(--sw-off);box-shadow:inset 0 0 0 2px var(--line-strong);cursor:pointer;transition:background-color .3s var(--ease),box-shadow .3s var(--ease),opacity .3s var(--ease)}
+.sw input::before,.hero-sw::before{content:"";position:absolute;top:-4px;inset-inline-start:-4px;width:40px;height:40px;border-radius:50%;background:var(--text);opacity:0;transition:transform .3s var(--ease),opacity .15s var(--ease)}
+.sw input::after,.hero-sw::after{content:"";position:absolute;top:4px;inset-inline-start:4px;width:24px;height:24px;border-radius:50%;background:var(--line-strong);transform:scale(.667);transition:transform .3s var(--ease),background-color .2s var(--ease)}
+.sw input:checked,.hero-sw:checked{background:var(--accent);box-shadow:inset 0 0 0 2px var(--accent)}
+.sw input:checked::after,.hero-sw:checked::after{background:var(--on-accent);transform:translateX(calc(20px * var(--dir)))}
+.sw input:checked::before,.hero-sw:checked::before{background:var(--accent);transform:translateX(calc(20px * var(--dir)))}
+.sw input:active::after,.hero-sw:active::after{background:var(--muted);transform:scale(1.167);transition-duration:.15s}
+.sw input:checked:active::after,.hero-sw:checked:active::after{background:var(--accent-c);transform:translateX(calc(20px * var(--dir))) scale(1.167)}
+.sw input:active::before,.hero-sw:active::before{opacity:.12;transition-duration:0s}
+.sw input:disabled,.hero-sw:disabled{opacity:.38}
+/* tick box (Material): the square fills, then the tick draws in */
+input.ck{appearance:none;-webkit-appearance:none;position:relative;flex:0 0 auto;width:18px;height:18px;min-height:0;margin:3px;padding:0;border:2px solid var(--muted);border-radius:2px;background:transparent;cursor:pointer;transition:border-color .15s var(--ease)}
+input.ck::before{content:"";position:absolute;inset:-2px;border-radius:2px;background:var(--accent);opacity:0;transform:scale(.6);transition:opacity .15s var(--ease),transform .2s var(--ease)}
+input.ck::after{content:"";position:absolute;top:0;inset-inline-start:4px;width:4px;height:9px;border:solid var(--on-accent);border-width:0 2px 2px 0;transform:rotate(45deg) scale(0);transition:transform .2s var(--ease) .05s}
+input.ck:checked{border-color:var(--accent)}
 input.ck:checked::before{opacity:1;transform:none}
 input.ck:checked::after{transform:rotate(45deg) scale(1)}
-/* round choice: the dot springs in */
+/* round choice (Material): the dot grows in */
 .choice{display:flex;flex-direction:column}
-.choice input{appearance:none;-webkit-appearance:none;position:relative;flex:0 0 auto;width:22px;height:22px;min-height:0;margin:0;padding:0;border:1.5px solid var(--faint);border-radius:50%;background:transparent;cursor:pointer}
-.choice input::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--accent);transform:scale(0);transition:transform .35s var(--spring)}
+.choice input{appearance:none;-webkit-appearance:none;position:relative;flex:0 0 auto;width:20px;height:20px;min-height:0;margin:2px;padding:0;border:2px solid var(--muted);border-radius:50%;background:transparent;cursor:pointer;transition:border-color .15s var(--ease)}
+.choice input::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--accent);transform:scale(0);transition:transform .25s var(--ease)}
 .choice input:checked{border-color:var(--accent)}
 .choice input:checked::after{transform:scale(1)}
 .field{margin-top:18px}
@@ -242,10 +313,10 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .seg{display:flex;gap:18px;flex-wrap:wrap}
 .seg button{min-height:36px;padding:4px 0;border:0;background:none;color:var(--muted);font-size:14px;cursor:pointer}
 .seg button[aria-selected=true]{color:var(--text);font-weight:600}
-.seg.full{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);gap:2px;padding:2px;border-radius:10px;background:var(--fill)}
-.seg.full button{min-height:36px;padding:0 10px;border-radius:8px;text-align:center}
-.seg.full button[aria-selected=true]{background:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.12)}
-:root[data-theme=dark] .seg.full button[aria-selected=true]{background:var(--fill2)}
+.seg.full{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr);gap:0;padding:0;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line-strong);overflow:hidden}
+.seg.full button{min-height:40px;padding:0 12px;border-radius:0;text-align:center;color:var(--text);font-weight:500;transition:background-color .2s var(--ease)}
+.seg.full button+button{border-inline-start:1px solid var(--line-strong)}
+.seg.full button[aria-selected=true]{background:var(--accent-c);color:var(--on-accent-c)}
 .chips{display:flex;flex-wrap:wrap;gap:4px 12px}
 .actions{display:flex;gap:10px;flex-wrap:wrap}
 .btn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -262,8 +333,43 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .meta-line{margin-top:14px;text-align:center;font-size:13px;color:var(--faint);font-variant-numeric:tabular-nums}
 
 /* ---------- calls home ---------- */
-.ai-row{border-bottom:0}
-.ai-row .state{display:inline-flex;align-items:center;gap:6px;margin-inline-start:8px;color:var(--muted);font-size:13px}
+/* AI answering: the main switch, a large rounded block (light accent while on) */
+#heroCard{margin-top:8px}
+#heroCard .ai-row{margin-inline:0;min-height:76px;padding:16px 20px;border:0;border-radius:28px;background:var(--fill);transition:background-color .3s var(--ease),color .3s var(--ease)}
+#heroCard .ai-row:active{background-color:color-mix(in srgb,var(--text) 10%,var(--fill))}
+#heroCard.ai-on .ai-row{background:var(--accent-c);color:var(--on-accent-c)}
+#heroCard.ai-on .ai-row:active{background-color:color-mix(in srgb,var(--on-accent-c) 10%,var(--accent-c))}
+#heroCard .ai-row>span>b{font-size:18px;font-weight:500}
+#heroCard.ai-on .hero-desc,#heroCard.ai-on .ai-row .state{color:inherit;opacity:.8}
+#heroCard>:not(.ai-row){padding-inline:20px}
+.ai-row .state{display:inline-flex;align-items:center;gap:6px;margin-inline-start:8px;color:var(--muted);font-size:13px;transition:opacity .35s var(--ease);animation:fade .4s var(--ease)}
+/* the switch is done: "Switching…" fades away instead of vanishing */
+#heroCard .ai-row .state.out,#heroCard.ai-on .ai-row .state.out{opacity:0}
+#heroCard.ai-warn{border-radius:28px;background:color-mix(in srgb,var(--red) 14%,var(--fill));padding-bottom:8px}
+#heroCard.ai-warn .ai-row{background:transparent;color:var(--text)}
+#heroCard.ai-warn .ai-row:active{background-color:color-mix(in srgb,var(--text) 6%,transparent)}
+#heroCard.ai-warn .hero-desc{color:var(--red)}
+#heroCard .hero-desc.err{color:var(--red)}
+.chk-row.tap{width:100%;border:0;border-bottom:.5px solid var(--line);background:none;font:inherit;color:inherit;text-align:start;cursor:pointer;min-height:56px}
+.chk-row.tap:active{background-color:var(--press)}
+.chk-go{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:flex-end;min-width:48px;min-height:48px;color:var(--accent);font-size:15px;font-weight:500}
+.hero-miss .chk-row{min-height:44px;padding-block:6px;border-bottom:0}
+.hero-miss .chk-row .grow small{display:none}
+.banner.warn{background:color-mix(in srgb,var(--red) 14%,var(--fill))}
+.bk-warn{color:var(--red)}
+body:has(dialog[open]){overflow:hidden}
+dialog::before{touch-action:none}
+.kb-open dialog{max-height:100dvh}
+.kb-open dialog form{max-height:calc(100dvh - 28px)}
+@media (orientation:landscape) and (max-height:520px){
+  .kb-open .ptitle{display:none}
+  .kb-open .app-bar .app-title{opacity:1;transform:none}
+}
+.banner.warn b{color:var(--red);font-weight:500}
+.smenu.nset-off{opacity:.5}
+.sw:has(input:disabled){opacity:.5}
+#nsetDlgForm>.row:first-child{position:sticky;top:0;z-index:2;margin-inline:calc(var(--pad) * -1);padding:4px var(--pad) 8px;background:var(--sheet)}
+.hero-miss .chk-row .grow b{font-size:15px;font-weight:500}
 .hero-desc{display:block;margin-top:2px;color:var(--muted);font-size:13px;transition:opacity .18s}
 .hero-err,.hero-fit{font-size:14px;margin-top:2px;line-height:1.45}
 .hero-err{color:var(--red)}
@@ -286,9 +392,12 @@ input[type=search]{border-radius:12px;padding-inline:14px}
 /* underlined tabs; the line springs to the tab picked */
 .chip-bar{position:relative;display:flex;gap:22px;margin-top:16px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;border-bottom:.5px solid var(--line)}
 .chip-bar::-webkit-scrollbar{display:none}
-.fchip{flex:0 0 auto;min-height:0;padding:4px 0 10px;border:0;background:none;color:var(--muted);font-size:15px;white-space:nowrap;cursor:pointer}
-.fchip[aria-selected=true]{color:var(--text);font-weight:600}
-.chip-bar .ind{position:absolute;bottom:0;width:100px;height:2px;border-radius:1px;background:var(--text);transform-origin:0 50%;transition:transform .4s var(--spring);pointer-events:none}
+.chip-bar.fade-r{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent)}
+.chip-bar.fade-l{-webkit-mask-image:linear-gradient(to left,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to left,#000 calc(100% - 36px),transparent)}
+.chip-bar.fade-l.fade-r{-webkit-mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent)}
+.fchip{flex:0 0 auto;display:inline-flex;align-items:center;min-height:48px;padding:0 0 4px;border:0;background:none;color:var(--muted);font-size:15px;white-space:nowrap;cursor:pointer}
+.fchip[aria-selected=true]{color:var(--accent);font-weight:600}
+.chip-bar .ind{position:absolute;bottom:0;width:100px;height:3px;border-radius:3px 3px 0 0;background:var(--accent);transform-origin:0 50%;transition:transform .4s var(--spring);pointer-events:none}
 .chip-bar.still .ind{transition:none}
 .day{margin:20px 0 0;font-size:13px;font-weight:500;color:var(--faint)}
 .call{display:block;width:calc(100% + 2 * var(--pad));margin-inline:calc(var(--pad) * -1);padding:12px var(--pad);border:0;border-bottom:.5px solid var(--line);background:transparent;color:inherit;font:inherit;text-align:start;cursor:pointer;transition:background-color .2s}
@@ -325,13 +434,13 @@ input[type=search]{border-radius:12px;padding-inline:14px}
 .cal-list .btn small{color:var(--muted);font-weight:400;font-size:13px}
 /* the recording: one button, a line, the time */
 .player{display:flex;align-items:center;gap:12px;margin-top:4px;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
-.pl{display:grid;place-items:center;flex:0 0 auto;width:38px;height:38px;padding:0;border:0;border-radius:50%;background:var(--text);color:var(--bg);cursor:pointer;transition:transform .25s var(--spring)}
+.pl{display:grid;place-items:center;flex:0 0 auto;width:38px;height:38px;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--on-accent);cursor:pointer;transition:transform .25s var(--spring)}
 .pl:active{transform:scale(.88);transition-duration:.06s}
 .pl svg{width:16px;height:16px;fill:currentColor}
 .ptrack{position:relative;flex:1 1 auto;height:24px;cursor:pointer;touch-action:none}
 .ptrack::before,.ptrack>b{content:"";position:absolute;inset-inline:0;top:10px;height:4px;border-radius:2px}
-.ptrack::before{background:var(--line)}
-.ptrack>b{background:var(--text);transform:scaleX(0);transform-origin:0 50%}
+.ptrack::before{background:var(--accent-c)}
+.ptrack>b{background:var(--accent);transform:scaleX(0);transform-origin:0 50%}
 [dir=rtl] .ptrack>b{transform-origin:100% 50%}
 .ptime{flex:0 0 auto;min-width:6.5em;text-align:end;white-space:nowrap}
 #dAudio{display:none}
@@ -353,7 +462,7 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .msg.seek{cursor:pointer}
 .msg.seek:focus-visible{outline:2px solid var(--accent);outline-offset:0}
 .chat.timed{padding-bottom:12px}
-.follow-now{position:sticky;bottom:calc(16px + env(safe-area-inset-bottom));z-index:3;display:flex;margin:8px auto 0;width:max-content;background:var(--text);color:var(--bg);box-shadow:0 4px 14px rgba(0,0,0,.18);animation:rise .3s var(--ease)}
+.follow-now{position:sticky;bottom:calc(16px + var(--inset-bottom));z-index:3;display:flex;margin:8px auto 0;width:max-content;background:var(--text);color:var(--bg);box-shadow:0 4px 14px rgba(0,0,0,.18);animation:rise .3s var(--ease)}
 .msg .bub,.msg .bub .tr,.call-who,.call-sub,.ct-row .who,.ct-row .gist,.sum .plain,.sum .todo,.er-sum,.er-task,.er-head .who,.ptitle{unicode-bidi:plaintext}
 .trsw{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--muted);cursor:pointer}
 
@@ -372,10 +481,21 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .appt-one+.appt-one{margin-top:12px;padding-top:12px;border-top:.5px solid var(--line)}
 
 /* ---------- settings menu ---------- */
-.smenu{display:flex;flex-direction:column}
+/* Android 16 settings: each group is a rounded block, its rows split by thin gaps */
+.smenu{display:flex;flex-direction:column;gap:2px;border-radius:24px;overflow:hidden}
+.smenu:empty{display:none}
+.smenu>:is(.srow,.nset-row){width:100%;margin-inline:0;padding-inline:20px;min-height:60px;border:0;border-radius:4px;background:var(--fill)}
+.smenu>:is(.srow,.nset-row):active{background-color:color-mix(in srgb,var(--text) 10%,var(--fill))}
 .srow{width:calc(100% + 2 * var(--pad));border-top:0;border-inline:0;background:transparent;font:inherit;font-size:16px;text-align:start;gap:10px}
 .srow .sl{flex:0 1 auto;min-width:0}
 .srow .sv{flex:1 1 auto;min-width:3em;text-align:end;color:var(--faint);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* title on top, its summary under it (wraps instead of being cut off at large text sizes) */
+.smenu>.srow{display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"l d i" "v v i";align-items:center;column-gap:10px;row-gap:0;padding-block:12px}
+.smenu>.srow .sl{grid-area:l}
+.smenu>.srow .smenu-dot{grid-area:d;justify-self:start}
+.smenu>.srow .ic{grid-area:i}
+.smenu>.srow .sv{grid-area:v;text-align:start;white-space:normal;overflow:visible;overflow-wrap:anywhere;font-size:14px;line-height:1.35}
+.smenu>.srow .sv:empty{display:none}
 .srow .ic{width:16px;height:16px;color:var(--faint);stroke-width:2}
 .smenu-dot{width:7px;height:7px;border-radius:50%;background:var(--red);flex:0 0 auto}
 .spage{display:block}
@@ -386,6 +506,7 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .icon-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 10px;margin-top:12px}
 .icon-opt{display:flex;flex-direction:column;align-items:center;gap:8px;padding:0;border:0;background:none;color:var(--muted);font-size:13px;cursor:pointer}
 .icon-opt .ii{position:relative;display:grid;place-items:center;width:64px;height:64px;border-radius:16px;transition:transform .35s var(--spring)}
+:root[data-theme=dark] .icon-opt .ii{outline:1px solid var(--line)}
 .icon-opt .ii::after{content:"";position:absolute;inset:-5px;border-radius:20px;box-shadow:0 0 0 2px var(--accent);opacity:0;transform:scale(.9);transition:opacity .2s,transform .35s var(--spring)}
 .icon-opt:active .ii{transform:scale(.9);transition-duration:.08s}
 .icon-opt[aria-checked=true]{color:var(--text);font-weight:600}
@@ -429,6 +550,8 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .sim-line .btn{flex:0 0 auto;white-space:nowrap}
 .sim-num{font-family:var(--mono);font-size:15px;flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
 .sim-in{flex:1 1 auto;min-width:0;min-height:40px;padding:6px 12px;font-family:var(--mono)}
+/* a hint in words keeps the normal font (Arabic letters come apart in a monospace one) */
+.sim-in::placeholder,.mono::placeholder,input[type=tel]::placeholder{font-family:var(--font);letter-spacing:0}
 
 /* ---------- AI errands ---------- */
 .er-intro{color:var(--muted);font-size:15px;line-height:1.5;margin-top:6px}
@@ -529,16 +652,46 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .ts{display:flex;flex-direction:column;gap:12px}
 .ts-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:16px}
 .ts-head output{font-weight:600;color:var(--accent)}
-.ts-range{width:100%;margin-block:8px 2px;min-height:44px;accent-color:var(--accent)}
+/* Material 3 Expressive slider: a thick track split by a gap round a tall handle, a dot at
+   each step; the handle thins while held. The track is painted by paintRange() (--trk). */
+input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:44px;min-height:44px;margin-block:8px 2px;padding:0;background:transparent;cursor:pointer;touch-action:pan-y}
+input[type=range]:focus-visible{outline:0}
+input[type=range]::-webkit-slider-runnable-track{height:16px;border-radius:8px;background:var(--trk,var(--accent-c))}
+input[type=range]::-moz-range-track{height:16px;border-radius:8px;background:var(--trk,var(--accent-c))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:4px;height:44px;margin-top:-14px;border:0;border-radius:2px;background:var(--accent);transition:width .15s var(--ease),box-shadow .15s var(--ease)}
+input[type=range]::-moz-range-thumb{width:4px;height:44px;border:0;border-radius:2px;background:var(--accent)}
+input[type=range]:active::-webkit-slider-thumb{width:2px}
+input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--accent)}
+input[type=range]:disabled{opacity:.38;cursor:default}
 .ts-ends{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+/* Speaking style: the same wave scale as the computer console (calls.html). The range stays on
+   top, unseen, and keeps touch, keys, screen readers and saving; the canvas under it draws the
+   bars, which swell round the finger while it is held and settle on the chosen step. */
+.ts-slider{min-width:0;--wave:#505156;--wave-dim:#c4c4c4;--wave-peak:#1c1d20}
+:root[data-theme=dark] .ts-slider{--wave:#c8c9cc;--wave-dim:#55565a;--wave-peak:#f2f2f2}
+.ts-wave{position:relative;margin-block:4px 0}
+.ts-wave canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none}
+.ts-wave.ready canvas{display:block}
+.ts-wave.ready{touch-action:pan-y}
+.ts-wave.ready .ts-range{display:block;height:64px;min-height:64px;opacity:0;margin:0;padding:0;border:0;cursor:pointer;touch-action:pan-y;pointer-events:none}
+.ts-wave.ready .ts-range::-webkit-slider-thumb,.ts-wave.ready .ts-range:active::-webkit-slider-thumb{width:28px;height:44px}
+.ts-wave.ready .ts-range::-moz-range-thumb{width:28px;height:44px;border:0}
+.ts-wave.ready .ts-range:disabled{cursor:default}
+.ts-wave.ready .ts-range:disabled+canvas{opacity:.5}
+.ts-wave.ready .ts-range:focus-visible+canvas{outline:2px solid var(--wave);outline-offset:2px;border-radius:8px}
+@media (forced-colors:active){
+  .ts-wave.ready canvas{display:none}
+  .ts-wave.ready .ts-range{opacity:1}
+}
 #tsBox{
   --bts-ink:var(--text);--bts-sub:var(--muted);--bts-line:var(--line);
   --bts-stage:light-dark(#f3f6fc,#272b34);--bts-desk:light-dark(#e6d9c6,#4a4034);--bts-desk-edge:light-dark(#cdbba1,#5f5344);
   --bts-bird:light-dark(#2a2c33,#3f434e);--bts-bird-edge:light-dark(#2a2c33,#717786);--bts-bubble:light-dark(#ffffff,#343945);
   background:var(--bts-stage);border-radius:14px;padding:12px 10px 0;overflow:hidden}
 #tsBox .bts-bubble b{display:block;font-weight:650;font-size:13.5px}
-#tsBox .bts-bubble span{display:block;font-size:12px;line-height:1.35;color:var(--bts-sub)}
-#tsBox .bts-bubble-wrap{display:flex;justify-content:center;margin-inline-start:26%;margin-inline-end:8%;min-height:44px;align-items:flex-end}
+#tsBox .bts-bubble span{display:block;font-size:12px;line-height:1.35;color:var(--bts-sub);text-wrap:balance}
+#tsBox .bts-bubble b{text-wrap:balance}
+#tsBox .bts-bubble-wrap{display:flex;justify-content:center;margin-inline-start:20%;margin-inline-end:8%;min-height:44px;align-items:flex-end}
 #tsBox .bts-bubble{position:relative;background:var(--bts-bubble);color:var(--bts-ink);border:1px solid var(--bts-line);border-radius:14px;padding:7px 11px;text-align:center;max-width:100%}
 #tsBox .bts-bubble::after{content:"";position:absolute;inset-inline-start:50%;bottom:-7px;width:12px;height:12px;margin-inline-start:-6px;background:var(--bts-bubble);border-right:1px solid var(--bts-line);border-bottom:1px solid var(--bts-line);transform:rotate(45deg)} /* ltr-ok: symmetric rotated speech tail */
 #tsBox .bts-bubble.bts-pop{animation:bts-pop .28s ease-out}
@@ -575,29 +728,36 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 @keyframes bts-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
 
 /* ---------- toast and bottom sheets ---------- */
-#toast{position:fixed;inset-inline:16px;bottom:calc(var(--tab-h) + 16px + env(safe-area-inset-bottom));z-index:95;margin-inline:auto;width:fit-content;max-width:calc(100vw - 32px);padding:10px 18px;border-radius:20px;background:var(--text);color:var(--bg);font-size:14px;font-weight:500;text-align:center;box-shadow:0 6px 20px rgba(0,0,0,.18);opacity:0;transform:translateY(14px) scale(.96);transition:transform .4s var(--spring),opacity .2s;pointer-events:none}
+/* snackbar */
+#toast{position:fixed;inset-inline:16px;bottom:calc(var(--tab-h) + 16px + var(--inset-bottom));z-index:95;margin-inline:auto;width:fit-content;max-width:calc(100vw - 32px);padding:12px 18px;border-radius:12px;background:var(--inverse);color:var(--on-inverse);font-size:14px;font-weight:500;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,.2);opacity:0;transform:translateY(16px);transition:transform .3s var(--ease-in),opacity .2s var(--ease);pointer-events:none}
 #toast.show{opacity:1;transform:none}
 #toast.err{color:var(--toast-err)}
-body.subpage-open #toast{bottom:calc(16px + env(safe-area-inset-bottom))}
-dialog{width:100%;max-width:600px;margin:auto auto 0;padding:0;border:0;border-start-start-radius:16px;border-start-end-radius:16px;background:var(--sheet);color:var(--text);box-shadow:0 -8px 40px rgba(0,0,0,.16)}
-dialog[open]{animation:sheet-up .45s var(--ease)}
-dialog::backdrop{background:rgba(0,0,0,.32);animation:fade .3s}
-dialog form{max-height:86dvh;overflow:auto;overscroll-behavior:contain;padding:20px var(--pad) 0}
-dialog h2{font-size:20px;font-weight:700;line-height:1.3;margin-bottom:6px}
+body.subpage-open #toast{bottom:calc(16px + var(--inset-bottom))}
+/* bottom sheet (Material): large top corners, a handle, slides up; slides down when closed */
+dialog{width:100%;max-width:640px;max-height:calc(100dvh - var(--inset-top) - 24px);margin:auto auto 0;padding:0;border:0;border-start-start-radius:28px;border-start-end-radius:28px;background:var(--sheet);color:var(--text);box-shadow:0 -2px 16px rgba(0,0,0,.14);overflow:hidden;transform:translateY(100%);transition:transform .25s var(--ease-out),overlay .25s allow-discrete,display .25s allow-discrete}
+dialog[open]{transform:none;transition:transform .4s var(--ease-in),overlay .4s allow-discrete,display .4s allow-discrete}
+@starting-style{dialog[open]{transform:translateY(100%)}}
+dialog::before{content:"";display:block;width:32px;height:4px;margin:16px auto 0;border-radius:2px;background:var(--line-strong);opacity:.6}
+dialog::backdrop{background:rgba(0,0,0,0);transition:background-color .25s var(--ease),overlay .25s allow-discrete,display .25s allow-discrete}
+dialog[open]::backdrop{background:rgba(0,0,0,.32)}
+@starting-style{dialog[open]::backdrop{background:rgba(0,0,0,0)}}
+dialog form{max-height:calc(100dvh - var(--inset-top) - 60px);overflow:auto;overscroll-behavior:contain;padding:12px var(--pad) 0}
+dialog :is(input[type=text],input[type=search],input[type=password],input[type=number],input[type=url],input[type=tel],select,textarea){background-color:color-mix(in srgb,var(--text) 7%,var(--sheet))}
+dialog h2{font-size:22px;font-weight:500;line-height:1.3;margin-bottom:6px}
 dialog p{color:var(--muted);font-size:14px;line-height:1.45}
 #dlgBody{white-space:pre-line}
-dialog .dlg-btns{position:sticky;bottom:0;z-index:2;display:flex;gap:10px;margin:18px calc(var(--pad) * -1) 0;padding:12px var(--pad) calc(12px + env(safe-area-inset-bottom));background:var(--sheet)}
+dialog .dlg-btns{position:sticky;bottom:0;z-index:2;display:flex;gap:10px;margin:18px calc(var(--pad) * -1) 0;padding:12px var(--pad) calc(12px + var(--inset-bottom));background:var(--sheet)}
 dialog .dlg-btns .btn{flex:1 1 0;min-height:48px}
 dialog .terms{margin:10px 0 0;padding-inline-start:1.2em;color:var(--muted);font-size:14px}
 dialog .terms li+li{margin-top:7px}
 .dlg-err{color:var(--red);font-size:14px;margin-top:8px}
 /* action sheet: grouped choices and a separate cancel */
-dialog.acts{background:transparent;box-shadow:none;padding:0 8px calc(8px + env(safe-area-inset-bottom))}
-dialog.acts form{padding:0;overflow:visible;max-height:none}
-.acts .grp{overflow:hidden;margin-bottom:8px;border-radius:16px;background:var(--sheet)}
-.acts .tt{padding:14px 16px 12px;border-bottom:.5px solid var(--line);color:var(--muted);font-size:13px;text-align:center}
-.acts .a{display:block;width:100%;min-height:54px;padding:14px 16px;border:0;border-bottom:.5px solid var(--line);background:transparent;color:var(--accent);font-size:17px;text-align:center;cursor:pointer;transition:background-color .2s}
-.acts .a:last-child{border-bottom:0}
+dialog.acts{padding:0 0 calc(8px + var(--inset-bottom))}
+dialog.acts form{padding:8px 0 0}
+.acts .grp{overflow:hidden;background:transparent}
+.acts .grp+.grp{margin-top:4px;border-top:1px solid var(--line)}
+.acts .tt{padding:8px 24px 12px;color:var(--muted);font-size:14px;text-align:start}
+.acts .a{display:block;width:100%;min-height:56px;padding:16px 24px;border:0;background:transparent;color:var(--text);font-size:16px;text-align:start;cursor:pointer;transition:background-color .2s}
 .acts .a:active{background-color:var(--press);transition-duration:0s}
 .acts .a.red{color:var(--red)}
 .acts .a.bold{font-weight:600}
@@ -611,9 +771,9 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 [dir=rtl] .sw input,[dir=rtl] .hero-sw,[dir=rtl] input[type=range]{direction:rtl}
 
 /* <!-- batch4:live --> */
-.live-ov{position:fixed;inset:0;z-index:80;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);opacity:0;transform:translateY(100%);pointer-events:none;transition:transform .42s var(--ease),opacity .25s var(--ease)}
+.live-ov{position:fixed;inset:0;z-index:80;background:var(--bg);display:flex;flex-direction:column;padding-top:var(--inset-top);padding-bottom:var(--inset-bottom);opacity:0;transform:translateY(100%);pointer-events:none;transition:transform .42s var(--ease),opacity .25s var(--ease)}
 .live-ov.show{opacity:1;transform:none;pointer-events:auto}
-.live-ov-tr{position:absolute;top:calc(env(safe-area-inset-top) + 12px);inset-inline-end:16px;z-index:2;min-height:36px;padding:6px 14px;border:0;border-radius:18px;background:var(--fill);color:var(--muted);font-size:14px;font-weight:500;cursor:pointer;opacity:0;transform:scale(.9);pointer-events:none;transition:opacity .25s,transform .35s var(--spring),background-color .2s,color .2s}
+.live-ov-tr{position:absolute;top:calc(var(--inset-top) + 12px);inset-inline-end:16px;z-index:2;min-height:36px;padding:6px 14px;border:0;border-radius:18px;background:var(--fill);color:var(--muted);font-size:14px;font-weight:500;cursor:pointer;opacity:0;transform:scale(.9);pointer-events:none;transition:opacity .25s,transform .35s var(--spring),background-color .2s,color .2s}
 .live-ov-tr.vis{opacity:1;transform:none;pointer-events:auto}
 .live-ov-tr.on{background:var(--accent);color:var(--on-accent)}
 .live-ov-tr:active{transform:scale(.94)}
@@ -658,10 +818,10 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 .live-ov-ab .ic-ring{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;transition:transform .25s var(--spring),opacity .15s}
 .live-ov-ab:active .ic-ring{transform:scale(.9)}
 .live-ov-ab svg{width:26px;height:26px}
-.live-ov-ab.red .ic-ring{background:var(--red);color:#fff}
-.live-ov-ab.green .ic-ring{background:var(--green);color:#fff}
+.live-ov-ab.red .ic-ring{background:var(--call-red);color:#fff}
+.live-ov-ab.green .ic-ring{background:var(--call-green);color:#fff}
 .live-ov-ab.gray .ic-ring{background:var(--fill);color:var(--text)}
-.live-mini{position:fixed;top:calc(env(safe-area-inset-top) + 8px);inset-inline:12px;z-index:75;background:var(--nav);-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);border-radius:18px;padding:12px 14px;box-shadow:0 8px 28px rgba(0,0,0,.16);transform:translateY(-140%);opacity:0;pointer-events:none;transition:transform .42s var(--spring),opacity .25s}
+.live-mini{position:fixed;top:calc(var(--inset-top) + 8px);inset-inline:12px;z-index:75;background:var(--nav);-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);border-radius:18px;padding:12px 14px;box-shadow:0 8px 28px rgba(0,0,0,.16);transform:translateY(-140%);opacity:0;pointer-events:none;transition:transform .42s var(--spring),opacity .25s}
 .live-mini.show{transform:none;opacity:1;pointer-events:auto}
 .live-mini-top{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 .live-mini-who{font-size:15px;font-weight:600;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}
@@ -678,12 +838,21 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 .nset-row .sl{flex:0 1 auto;min-width:0}
 .nset-row .sv{flex:1 1 auto;min-width:3em;text-align:end;color:var(--faint);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nset-row .ic{width:16px;height:16px;color:var(--faint);stroke-width:2}
+/* a moment: its name, and under it how it notifies now */
+.nset-row .nset-txt{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;color:var(--text)}
+.nset-row .nset-txt b{font-weight:400;font-size:16px}
+.nset-row .nset-txt small{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.nset-sys{margin-top:8px}
+dialog .nset-sys{display:flex;margin-top:12px}
+.nset-adv{margin-top:20px}
+.nset-adv>.card{margin-top:4px}
+.nset-adv>.card+.card{margin-top:20px}
 .nset-styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
 .nset-st{display:flex;flex-direction:column;align-items:center;gap:7px;padding:4px 0;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;line-height:1.25;text-align:center;cursor:pointer}
-.nset-st .mini{width:66px;height:114px;border-radius:13px;background:var(--fill);position:relative;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line);transition:box-shadow .2s,transform .3s var(--spring)}
+.nset-st .mini{width:min(66px,100%);height:114px;border-radius:14px;border:1.5px solid var(--line);background:var(--fill);position:relative;overflow:hidden;transition:box-shadow .2s var(--ease),border-color .2s var(--ease),transform .25s var(--ease)}
 .nset-st:active .mini{transform:scale(.95)}
 .nset-st[aria-checked=true]{color:var(--text);font-weight:600}
-.nset-st[aria-checked=true] .mini{box-shadow:0 0 0 2.5px var(--accent)}
+.nset-st[aria-checked=true] .mini{border-color:var(--accent);box-shadow:0 0 0 1.5px var(--accent)}
 .nset-st .mini-full{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
 .nset-st .mini-full b{width:30px;height:5px;border-radius:3px;background:var(--line-strong)}
 .nset-st .mini-full i{width:18px;height:18px;border-radius:50%;background:var(--green)}
@@ -691,6 +860,23 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 .nset-st .mini-ban{position:absolute;top:10px;inset-inline:6px;height:18px;border-radius:6px;background:var(--bg);box-shadow:0 2px 5px rgba(0,0,0,.14)}
 .nset-st .mini-tray{position:absolute;bottom:10px;inset-inline:6px;height:14px;border-radius:4px;background:var(--bg);opacity:.92;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .nset-st .mini-tray+.mini-tray{bottom:27px;opacity:.6}
+/* previews drawn like the real thing on a wallpaper; both themes keep a clear edge */
+.nset-st .mini{width:min(72px,100%);height:128px;border-color:var(--line-strong);background:var(--fill2)}
+.nset-st .mini-full{background:var(--bg);gap:7px}
+.nset-st .mini-full b{height:6px;background:var(--text);opacity:.75}
+.nset-st .mini-full i{width:24px;height:24px}
+.nset-st .mini-full::after{content:"";width:34px;height:10px;border-radius:5px;background:linear-gradient(90deg,var(--call-green) 0 48%,transparent 48% 52%,var(--call-red) 52%)}
+.nset-st .mini-float{top:10px;inset-inline:8px;height:20px;border-radius:10px;background:var(--text)}
+.nset-st .mini-float::before{content:"";position:absolute;top:5px;inset-inline-start:5px;width:10px;height:10px;border-radius:50%;background:var(--call-green)}
+.nset-st .mini-float::after{content:"";position:absolute;top:8px;inset-inline:20px 8px;height:4px;border-radius:2px;background:var(--bg);opacity:.85}
+.nset-st .mini-ban{top:10px;inset-inline:5px;height:34px;border-radius:8px;background:var(--bg);box-shadow:0 0 0 1px var(--line-strong),0 3px 6px rgba(0,0,0,.2)}
+.nset-st .mini-ban::before{content:"";position:absolute;top:8px;inset-inline-start:6px;width:12px;height:12px;border-radius:4px;background:var(--accent)}
+.nset-st .mini-ban::after{content:"";position:absolute;top:8px;inset-inline:24px 6px;height:14px;background:linear-gradient(var(--text) 0 4px,transparent 4px 9px,var(--faint) 9px 12px);opacity:.8}
+.nset-st .mini-tray{bottom:10px;inset-inline:5px;height:24px;border-radius:6px;background:var(--bg);opacity:1;box-shadow:0 0 0 1px var(--line-strong)}
+.nset-st .mini-tray::after{content:"";position:absolute;top:8px;inset-inline:7px;height:8px;background:linear-gradient(var(--text) 0 3px,transparent 3px 5px,var(--faint) 5px 8px);opacity:.75}
+.nset-st .mini-tray+.mini-tray{bottom:38px;opacity:.85}
+.nset-st[aria-checked=true] .mini{border-color:var(--accent);box-shadow:0 0 0 2.5px var(--accent);background:color-mix(in srgb,var(--accent) 24%,var(--fill2))}
+.nset-st[aria-checked=true]{color:var(--accent);font-weight:700}
 .nset-st .rd{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--faint);position:relative;transition:border-color .2s}
 .nset-st .rd::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--accent);transform:scale(0);transition:transform .35s var(--spring)}
 .nset-st[aria-checked=true] .rd{border-color:var(--accent)}
@@ -702,6 +888,11 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}
   ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
+  /* Endless motion cut to a hundredth of a millisecond turns into a frantic flicker: the
+     waiting shape stands still and only fades in and out, the decorative loops stand still. */
+  .spin{animation:breathe 2.4s ease-in-out infinite!important}
+  .spin::before{animation:none!important}
+  .skel,.pulse::after,.live-ov-wave i,#tsBox .bts-eyes{animation:none!important}
 }
 </style>
 </head>
@@ -709,7 +900,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 
 <header class="app-bar" id="appBar">
   <button type="button" class="app-back" id="appBack" hidden data-i18n-aria="back">
-    <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+    <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12h-15M11 5.5 4.5 12l6.5 6.5"/></svg>
     <span id="appBackLabel"></span>
   </button>
   <h1 class="app-title" id="appTitleBox"><span id="appTitle"></span></h1>
@@ -757,7 +948,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
           <span><b><span data-i18n="m_ai_title"></span><span class="state" id="heroBadge" hidden></span></b><small class="hero-desc" id="heroDesc"></small></span>
           <input type="checkbox" class="hero-sw" id="heroAiSwitch" checked data-i18n-aria="m_ai_title" />
         </label>
-        <div class="hero-err" id="heroErr" hidden role="alert"></div>
+        <div class="hero-miss" id="heroMiss" hidden></div>
         <div class="hero-fit" id="heroFit" hidden></div>
         <div class="hero-note" id="heroNoteBar" hidden role="button" tabindex="0">
           <b data-i18n="note_on"></b>
@@ -782,8 +973,9 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 
       <!-- Things to set up (hidden once ready) -->
       <div id="setupCard" hidden>
-        <h2 class="gl" data-i18n="m_setup_title"></h2>
+        <h2 class="gl" id="setupTitle"></h2>
         <div id="setupList"></div>
+        <button type="button" class="link" id="setupMore" hidden></button>
       </div>
 
       <!-- Bookings waiting for the owner -->
@@ -796,7 +988,7 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
         <input type="search" id="fQ" autocomplete="off" dir="auto" data-i18n-ph="search_ph" data-i18n-aria="search_ph" />
       </div>
       <div class="chip-bar" id="fChips" role="tablist" data-i18n-aria="filter_label">
-        <button type="button" class="fchip" role="tab" data-kind="" aria-selected="true" data-i18n="f_all"></button>
+        <button type="button" class="fchip" role="tab" data-kind="" aria-selected="true" data-i18n="m_f_all"></button>
         <button type="button" class="fchip" role="tab" data-kind="ai" aria-selected="false" data-i18n="f_ai"></button>
         <button type="button" class="fchip" role="tab" data-kind="spam" aria-selected="false" data-i18n="f_spam"></button>
         <button type="button" class="fchip" role="tab" data-kind="blocked" aria-selected="false" data-i18n="f_blocked"></button>
@@ -1254,9 +1446,12 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
               </div>
             </div>
 
-            <div>
+            <div class="ts-slider">
               <div class="ts-head"><label for="f-talk_style_level" data-i18n="f_talk_style"></label><output id="tsName" for="f-talk_style_level"></output></div>
-              <input type="range" class="ts-range" id="f-talk_style_level" data-k="talk_style_level" data-t="int" min="1" max="5" step="1" aria-describedby="tsBubbleDesc" />
+              <div class="ts-wave">
+                <input type="range" class="ts-range" id="f-talk_style_level" data-k="talk_style_level" data-t="int" min="1" max="5" step="1" aria-describedby="tsBubbleDesc" />
+                <canvas aria-hidden="true"></canvas>
+              </div>
               <div class="ts-ends" aria-hidden="true"><span data-i18n="ts_casual"></span><span data-i18n="ts_formal"></span></div>
               <div class="help" id="tsCustomNote" data-i18n="ts_custom" hidden></div>
             </div>
@@ -1388,12 +1583,6 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
           <div class="field"><label for="f-persona_stall_max_min" data-i18n="f_stall_max"></label>
             <div class="inline"><input type="number" id="f-persona_stall_max_min" data-k="persona_stall_max_min" data-t="int" min="3" max="360" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div>
             <div class="help" data-i18n="f_stall_max_h_phone"></div></div>
-          <details class="fold" style="margin-top:10px">
-            <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
-            <div class="field"><label for="f-gemini_stall_model" data-i18n="f_stall_model"></label>
-              <input type="text" id="f-gemini_stall_model" data-k="gemini_stall_model" data-t="text" spellcheck="false" dir="ltr" />
-              <div class="help" data-i18n="f_stall_model_h"></div></div>
-          </details>
         </div>
 
         <div class="card pad">
@@ -1428,10 +1617,13 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
 
       <!-- Subpage: the phone's own notifications and do-not-disturb -->
       <div class="spage" id="sp-phone" data-sp="phone" hidden>
+        <div class="banner warn" id="nsetOffBanner2" hidden role="alert">
+          <span class="grow"><b data-i18n="m_nset_off"></b></span>
+          <span class="banner-acts"><button type="button" class="link" id="nsetOffGo2" data-i18n="m_nset_open_set"></button></span>
+        </div>
         <div class="card pad">
           <label class="sw"><span><b data-i18n="m_daily_sound"></b><small data-i18n="m_daily_sound_h"></small></span><input type="checkbox" id="mpDailySound" /></label>
-          <label class="sw"><span><b data-i18n="m_summary_notif"></b></span><input type="checkbox" id="mpSummaryNotif" /></label>
-          <label class="sw"><span><b data-i18n="m_persist_notif"></b></span><input type="checkbox" id="mpPersistNotif" /></label>
+          <label class="sw" id="mpSummaryRow"><span><b data-i18n="m_summary_notif"></b></span><input type="checkbox" id="mpSummaryNotif" /></label>
         </div>
 
         <div class="card pad">
@@ -1446,6 +1638,10 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
       <!-- Subpage: notification channels, bookings and the summary service -->
       <div class="spage" id="sp-notify" data-sp="notify" hidden>
         <!-- batch4:notify -->
+        <div class="banner warn" id="nsetOffBanner" hidden role="alert">
+          <span class="grow"><b data-i18n="m_nset_off"></b></span>
+          <span class="banner-acts"><button type="button" class="link" id="nsetOffGo" data-i18n="m_nset_open_set"></button></span>
+        </div>
         <div id="nsetRoot" hidden>
           <div class="banner" id="nsetPermBanner" hidden role="status">
             <span class="grow"><b id="nsetPermT"></b><small id="nsetPermD" style="display:block;color:var(--muted);margin-top:2px"></small></span>
@@ -1455,112 +1651,17 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
             </span>
           </div>
 
-          <div class="card pad nset-card">
-            <label class="sw">
-              <span><b data-i18n="m_nset_ring_preview"></b></span>
-              <input type="checkbox" id="nsetRingOn" />
-            </label>
-            <div class="field nset-sub" id="nsetRingSecsBox" hidden>
-              <label for="nsetRingSecs" data-i18n="m_nset_ring_secs"></label>
-              <select id="nsetRingSecs"></select>
-            </div>
-          </div>
-
-          <div class="card pad nset-card">
-            <h3 class="gl" data-i18n="m_nset_g_calls"></h3>
-            <div class="smenu" id="nsetCallsTop"></div>
-            <div class="field nset-sub" id="nsetLiveTrRow">
-              <label for="nsetLiveTr" data-i18n="m_nset_live_tr"></label>
-              <select id="nsetLiveTr">
-                <option value="auto" data-i18n="m_nset_live_tr_auto"></option>
-                <option value="off" data-i18n="off"></option>
-              </select>
-              <div class="help" data-i18n="m_nset_live_tr_h"></div>
-            </div>
-            <div class="smenu" id="nsetCallsRest"></div>
-            <h3 class="gl" data-i18n="m_nset_g_other"></h3>
-            <div class="smenu" id="nsetOtherList"></div>
-            <details class="fold" style="margin-top:12px">
-              <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
-              <label class="sw">
-                <span><b data-i18n="m_nset_vendor_island"></b><small data-i18n="m_nset_vendor_island_h"></small></span>
-                <input type="checkbox" id="nsetVendorIsland" />
-              </label>
-            </details>
-          </div>
-
-          <h3 class="gl" data-i18n="m_nset_g_channels"></h3>
-
-          <dialog id="nsetDlg" aria-labelledby="nsetDlgTitle">
-            <form method="dialog" id="nsetDlgForm">
-              <div class="row" style="justify-content:space-between;align-items:baseline">
-                <h2 id="nsetDlgTitle"></h2>
-                <span class="muted small" id="nsetDlgSaved" role="status"></span>
-              </div>
-              <p id="nsetDlgDesc"></p>
-              <label class="sw" style="margin-top:10px">
-                <span><b data-i18n="m_nset_notify_me"></b></span>
-                <input type="checkbox" id="nsetDlgOn" />
-              </label>
-              <div id="nsetDlgBody">
-                <h3 class="gl" data-i18n="m_nset_how"></h3>
-                <div class="nset-styles" id="nsetDlgStyles" role="radiogroup">
-                  <button type="button" class="nset-st" role="radio" data-st="full" aria-checked="false">
-                    <span class="mini"><span class="mini-full"><b></b><b style="width:20px"></b><i></i></span></span>
-                    <span class="rd"></span><span data-i18n="m_nset_st_full"></span>
-                  </button>
-                  <button type="button" class="nset-st" role="radio" data-st="float" aria-checked="false">
-                    <span class="mini"><span class="mini-float"></span></span>
-                    <span class="rd"></span><span data-i18n="m_nset_st_float"></span>
-                  </button>
-                  <button type="button" class="nset-st" role="radio" data-st="banner" aria-checked="false">
-                    <span class="mini"><span class="mini-ban"></span></span>
-                    <span class="rd"></span><span data-i18n="m_nset_st_banner"></span>
-                  </button>
-                  <button type="button" class="nset-st" role="radio" data-st="tray" aria-checked="false">
-                    <span class="mini"><span class="mini-tray"></span><span class="mini-tray"></span></span>
-                    <span class="rd"></span><span data-i18n="m_nset_st_tray"></span>
-                  </button>
-                </div>
-                <p class="help" id="nsetDlgStyleNote"></p>
-                <h3 class="gl" data-i18n="m_nset_alert_how"></h3>
-                <label class="sw">
-                  <span><b data-i18n="m_nset_sound"></b></span>
-                  <input type="checkbox" id="nsetDlgSound" />
-                </label>
-                <label class="sw">
-                  <span><b data-i18n="m_nset_vibrate"></b></span>
-                  <input type="checkbox" id="nsetDlgVibrate" />
-                </label>
-                <div class="field">
-                  <label for="nsetDlgLock" data-i18n="m_nset_lock"></label>
-                  <select id="nsetDlgLock">
-                    <option value="system" data-i18n="m_nset_lock_system"></option>
-                    <option value="full" data-i18n="m_nset_lock_full"></option>
-                    <option value="hidden" data-i18n="m_nset_lock_hidden"></option>
-                  </select>
-                </div>
-              </div>
-              <div class="dlg-btns">
-                <button type="button" class="btn primary" id="nsetDlgClose" data-i18n="close"></button>
-              </div>
-            </form>
-          </dialog>
+          <!-- One row per moment: its name and how it notifies now; the details open in a sheet -->
+          <h3 class="gl" data-i18n="m_nset_g_calls"></h3>
+          <div class="smenu" id="nsetCallsTop"></div>
+          <div class="smenu" id="nsetCallsRest"></div>
+          <h3 class="gl" data-i18n="m_nset_g_other"></h3>
+          <div class="smenu" id="nsetOtherList"></div>
+          <button type="button" class="link nset-sys" id="nsetSys" data-i18n="m_nset_sys"></button>
         </div>
         <!-- /batch4:notify -->
 
-        <div class="card pad">
-          <label class="sw"><span><b data-i18n="f_notify_on"></b></span><input type="checkbox" data-k="call_notify" data-t="bool" /></label>
-          <div class="field">
-            <div class="lbl" data-i18n="n_channels"></div>
-            <div class="rows" id="chanRows"></div>
-            <div class="addrow">
-              <select id="chanKind" data-i18n-aria="n_pick"></select>
-              <button type="button" class="btn sm" id="btnChanAdd" data-i18n="n_add"></button>
-            </div>
-          </div>
-        </div>
-
+        <h3 class="gl" data-i18n="m_nset_g_cal"></h3>
         <div class="card pad">
           <label class="sw"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><input type="checkbox" data-k="calendar_suggest" data-t="bool" /></label>
           <div class="field">
@@ -1570,34 +1671,67 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
             </select>
             <div class="help" data-i18n="f_appt_mode_h"></div>
           </div>
-          <label class="sw" style="margin-top:8px"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><input type="checkbox" data-k="appointment_sms" data-t="bool" /></label>
-          <div class="field">
-            <label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
-            <select id="f-appointment_reply" data-k="appointment_reply" data-t="text">
-              <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option>
-            </select>
-            <div class="help" data-i18n="f_appt_reply_h"></div>
+          <div id="apptReplyBox">
+            <label class="sw" style="margin-top:8px"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><input type="checkbox" data-k="appointment_sms" data-t="bool" /></label>
+            <div class="field" id="apptReplyField">
+              <label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
+              <select id="f-appointment_reply" data-k="appointment_reply" data-t="text">
+                <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option>
+              </select>
+              <div class="help" id="apptReplyHelp" data-i18n="f_appt_reply_h"></div>
+            </div>
           </div>
         </div>
 
-        <div class="card pad">
-          <h3 class="gl"><span data-i18n="g_summary"></span><span class="tag" id="sumReady"></span></h3>
-          <div class="field">
-            <label for="f-summary_provider" data-i18n="f_sum_provider"></label>
-            <select id="f-summary_provider" data-k="summary_provider" data-t="text">
-              <option value="gemini" data-i18n="sp_gemini_phone"></option><option value="custom" data-i18n="sp_custom"></option>
-            </select>
-            <div class="help" data-i18n="f_sum_provider_h_phone"></div>
+        <!-- Advanced: what few people change -->
+        <details class="fold more nset-adv" id="nsetAdv">
+          <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="adv_opts"></span></summary>
+          <div class="card pad" id="nsetAdvPhone" hidden>
+            <label class="sw">
+              <span><b data-i18n="m_nset_ring_preview"></b></span>
+              <input type="checkbox" id="nsetRingOn" />
+            </label>
+            <div class="field nset-sub" id="nsetRingSecsBox" hidden>
+              <label for="nsetRingSecs" data-i18n="m_nset_ring_secs"></label>
+              <select id="nsetRingSecs"></select>
+            </div>
+            <label class="sw">
+              <span><b data-i18n="m_nset_vendor_island"></b><small data-i18n="m_nset_vendor_island_h"></small></span>
+              <input type="checkbox" id="nsetVendorIsland" />
+            </label>
+            <label class="sw"><span><b data-i18n="m_persist_notif"></b></span><input type="checkbox" id="mpPersistNotif" /></label>
           </div>
-          <div id="sumOwn" hidden>
-            <div class="field"><label for="f-summary_api_base" data-i18n="f_sum_base"></label>
-              <input type="url" id="f-summary_api_base" data-k="summary_api_base" data-t="text" spellcheck="false" placeholder="https://api.openai.com/v1" /></div>
-            <div class="field"><label for="f-summary_model" data-i18n="f_sum_model"></label>
-              <input type="text" id="f-summary_model" data-k="summary_model" data-t="text" spellcheck="false" dir="ltr" /></div>
-            <div class="field"><label for="f-summary_api_key"><span data-i18n="f_sum_key"></span><span class="tag" data-flag="summary_api_key"></span></label>
-              <div data-secret="summary_api_key"></div></div>
+
+          <h3 class="gl" data-i18n="m_nset_g_channels"></h3>
+          <div class="card pad">
+            <label class="sw"><span><b data-i18n="f_notify_on"></b></span><input type="checkbox" data-k="call_notify" data-t="bool" /></label>
+            <div class="field">
+              <div class="rows" id="chanRows"></div>
+              <div class="addrow">
+                <select id="chanKind" data-i18n-aria="n_pick"></select>
+                <button type="button" class="btn sm" id="btnChanAdd" data-i18n="n_add"></button>
+              </div>
+            </div>
           </div>
-        </div>
+
+          <div class="card pad">
+            <div class="field">
+              <label for="f-summary_provider"><span data-i18n="f_sum_provider"></span><span class="tag" id="sumReady"></span></label>
+              <select id="f-summary_provider" data-k="summary_provider" data-t="text">
+                <option value="gemini" data-i18n="sp_gemini_phone"></option><option value="custom" data-i18n="sp_custom"></option>
+              </select>
+              <div class="help" data-i18n="f_sum_provider_h_phone"></div>
+            </div>
+            <div id="sumOwn" hidden>
+              <div class="field"><label for="f-summary_api_base" data-i18n="f_sum_base"></label>
+                <input type="url" id="f-summary_api_base" data-k="summary_api_base" data-t="text" spellcheck="false" placeholder="https://api.openai.com/v1" /></div>
+              <div class="field"><label for="f-summary_model" data-i18n="f_sum_model"></label>
+                <input type="text" id="f-summary_model" data-k="summary_model" data-t="text" spellcheck="false" dir="ltr" /></div>
+              <div class="field"><label for="f-summary_api_key"><span data-i18n="f_sum_key"></span><span class="tag" data-flag="summary_api_key"></span></label>
+                <div data-secret="summary_api_key"></div></div>
+            </div>
+          </div>
+        </details>
       </div>
 
       <!-- Subpage: look, app icon, languages, backup and packs -->
@@ -1837,6 +1971,72 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
   </form>
 </dialog>
 
+<!-- Notification event sheet (Settings > Notifications); kept outside the settings form -->
+<dialog id="nsetDlg" aria-labelledby="nsetDlgTitle">
+  <form method="dialog" id="nsetDlgForm">
+    <div class="row" style="justify-content:space-between;align-items:baseline">
+      <h2 id="nsetDlgTitle"></h2>
+      <span class="muted small" id="nsetDlgSaved" role="status"></span>
+    </div>
+    <p id="nsetDlgDesc"></p>
+    <label class="sw" style="margin-top:10px">
+      <span><b data-i18n="m_nset_notify_me"></b></span>
+      <input type="checkbox" id="nsetDlgOn" />
+    </label>
+    <div id="nsetDlgBody">
+      <h3 class="gl" data-i18n="m_nset_how"></h3>
+      <div class="nset-styles" id="nsetDlgStyles" role="radiogroup">
+        <button type="button" class="nset-st" role="radio" data-st="full" aria-checked="false">
+          <span class="mini"><span class="mini-full"><b></b><b style="width:20px"></b><i></i></span></span>
+          <span class="rd"></span><span data-i18n="m_nset_st_full"></span>
+        </button>
+        <button type="button" class="nset-st" role="radio" data-st="float" aria-checked="false">
+          <span class="mini"><span class="mini-float"></span></span>
+          <span class="rd"></span><span data-i18n="m_nset_st_float"></span>
+        </button>
+        <button type="button" class="nset-st" role="radio" data-st="banner" aria-checked="false">
+          <span class="mini"><span class="mini-ban"></span></span>
+          <span class="rd"></span><span data-i18n="m_nset_st_banner"></span>
+        </button>
+        <button type="button" class="nset-st" role="radio" data-st="tray" aria-checked="false">
+          <span class="mini"><span class="mini-tray"></span><span class="mini-tray"></span></span>
+          <span class="rd"></span><span data-i18n="m_nset_st_tray"></span>
+        </button>
+      </div>
+      <p class="help" id="nsetDlgStyleNote"></p>
+      <h3 class="gl" data-i18n="m_nset_alert_how"></h3>
+      <label class="sw">
+        <span><b data-i18n="m_nset_sound"></b></span>
+        <input type="checkbox" id="nsetDlgSound" />
+      </label>
+      <label class="sw">
+        <span><b data-i18n="m_nset_vibrate"></b></span>
+        <input type="checkbox" id="nsetDlgVibrate" />
+      </label>
+      <div class="field">
+        <label for="nsetDlgLock" data-i18n="m_nset_lock"></label>
+        <select id="nsetDlgLock">
+          <option value="system" data-i18n="m_nset_lock_system"></option>
+          <option value="full" data-i18n="m_nset_lock_full"></option>
+          <option value="hidden" data-i18n="m_nset_lock_hidden"></option>
+        </select>
+      </div>
+      <div class="field" id="nsetLiveTrRow" hidden>
+        <label for="nsetLiveTr" data-i18n="m_nset_live_tr"></label>
+        <select id="nsetLiveTr">
+          <option value="auto" data-i18n="m_nset_live_tr_auto"></option>
+          <option value="off" data-i18n="off"></option>
+        </select>
+        <div class="help" data-i18n="m_nset_live_tr_h"></div>
+      </div>
+    </div>
+    <button type="button" class="link nset-sys" id="nsetDlgSys" data-i18n="m_nset_sys"></button>
+    <div class="dlg-btns">
+      <button type="button" class="btn primary" id="nsetDlgClose" data-i18n="close"></button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Generic Confirm / Prompt Sheet -->
 <dialog id="dlg" aria-labelledby="dlgTitle">
   <form method="dialog" id="dlgForm">
@@ -1902,6 +2102,8 @@ dialog.acts form{padding:0;overflow:visible;max-height:none}
   <form method="dialog" id="bkExpForm">
     <h2 id="bkExpTitle" data-i18n="bk_exp_title"></h2>
     <div id="bkExpItems"></div>
+    <p class="help" id="bkExpHas"></p>
+    <p class="help bk-warn" id="bkExpWarn" hidden data-i18n="bk_exp_plain"></p>
     <label class="sw"><span><b data-i18n="bk_exp_enc"></b></span><input type="checkbox" id="bkExpEnc" /></label>
     <div id="bkExpPwBox" hidden>
       <div class="field"><label for="bkExpPw" data-i18n="bk_exp_pw"></label><input type="password" id="bkExpPw" autocomplete="new-password" spellcheck="false" /></div>
@@ -2047,6 +2249,45 @@ function readInitialNativeState() {
   } catch (_) {}
 }
 
+// The app is told whether Back still has something to close on this page (a sheet, the opened
+// search, the live call card, a sub-screen), whenever that changes.
+let lastCanBack = null, canBackTimer = 0;
+function syncCanBack() {
+  canBackTimer = 0;
+  if (typeof window.__bageoCanBack !== "function") return;
+  let can;
+  try { can = !!window.__bageoCanBack(); } catch (_) { return; }
+  if (can === lastCanBack) return;
+  lastCanBack = can;
+  try { if (window.BageoAndroid && typeof window.BageoAndroid.setCanBack === "function") window.BageoAndroid.setCanBack(can); } catch (_) {}
+}
+function queueCanBack() { if (!canBackTimer) canBackTimer = setTimeout(syncCanBack, 0); }
+new MutationObserver(queueCanBack).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["open", "hidden"] });
+
+function notifBlocked() {
+  return !!(native && native.checks && native.checks.notif_ok === false);
+}
+const NOTIF_PREFS = ["daily_sound", "summary_notif", "persistent_notif"];
+function openNotifSettings() {
+  haptic("tap");
+  try {
+    if (window.BageoAndroid && typeof window.BageoAndroid.runSetupAction === "function") window.BageoAndroid.runSetupAction("notif_settings");
+  } catch (_) {}
+}
+// With notifications off in Android, every notification control is really disabled (not only
+// grey) and its writes are refused; the button to open the system settings stays.
+function applyNotifOff() {
+  const off = notifBlocked();
+  const banner = $("nsetOffBanner");
+  if (banner) banner.hidden = !off;
+  const banner2 = $("nsetOffBanner2");
+  if (banner2) banner2.hidden = !off;
+  const ids = ["mpDailySound", "mpSummaryNotif", "mpPersistNotif", "nsetRingOn", "nsetRingSecs", "nsetVendorIsland", "nsetLiveTr",
+    "nsetDlgOn", "nsetDlgSound", "nsetDlgVibrate", "nsetDlgLock"];
+  for (const id of ids) { const el = $(id); if (el) el.disabled = off; }
+  document.querySelectorAll("#nsetDlgStyles .nset-st, #nsetCallsTop .nset-row, #nsetOtherList .nset-row").forEach((b) => { b.disabled = off; });
+}
+
 window.__onBageoNativeState = function (st) {
   if (!st || typeof st !== "object") return;
   const prevAi = native.ai_enabled;
@@ -2058,8 +2299,14 @@ window.__onBageoNativeState = function (st) {
     prefs: { ...native.prefs, ...(st.prefs || {}) },
     sims: Array.isArray(st.sims) ? st.sims : native.sims,
   };
-  if (prevSwitching && !native.switching && prevAi !== native.ai_enabled) {
-    toast(t(native.ai_enabled ? "ph_now_ai" : "ph_now_normal"));
+  // A switch that ends: one light buzz when it went through; when it did not, the switch
+  // slides back (renderHero) with a reject buzz and the reason under it (mode_error).
+  if (prevSwitching && !native.switching) {
+    if (prevAi !== native.ai_enabled) {
+      haptic("confirm");
+      const stuck = native.ai_enabled && buildMissingChecks().some((x) => x.block);
+      toast(t(stuck ? "m_ai_warn_desc" : native.ai_enabled ? "ph_now_ai" : "ph_now_normal"));
+    } else haptic("reject");
   }
   renderHero();
   renderLive();
@@ -2069,6 +2316,7 @@ window.__onBageoNativeState = function (st) {
   erRenderSimField();
   renderSetMenuSummaries();
   renderAppIcons();
+  if (window.__nsetRefresh) window.__nsetRefresh();
 };
 
 window.__onBageoContactsSynced = function (res) {
@@ -2577,10 +2825,10 @@ function applyThemeMode(mode) {
   document.documentElement.dataset.themeMode = clean;
   store.set("pca.theme_mode", clean);
   if (clean === "auto") store.set("pca.theme", null); else store.set("pca.theme", clean);
-  const isDark = clean === "dark" || (clean === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const isDark = clean === "dark" || (clean === "auto" && systemDark());
   document.documentElement.dataset.theme = isDark ? "dark" : "light";
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", isDark ? "#000000" : "#ffffff");
+  if (meta) meta.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || (isDark ? "#121318" : "#fcfcff"));
   document.querySelectorAll("#themeSeg button").forEach((b) => {
     b.setAttribute("aria-selected", String(b.dataset.tm === clean));
   });
@@ -2589,7 +2837,16 @@ function applyThemeMode(mode) {
       window.BageoAndroid.syncTheme(isDark ? "dark" : "light");
     }
   } catch (_) {}
+  syncLook();
   renderSetMenuSummaries();
+}
+// What the app needs to match the page: the theme choice and the language now shown.
+function syncLook() {
+  try {
+    if (window.BageoAndroid && typeof window.BageoAndroid.setLook === "function") {
+      window.BageoAndroid.setLook(document.documentElement.dataset.themeMode || "auto", lang);
+    }
+  } catch (_) {}
 }
 $("themeSeg").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tm]");
@@ -2597,18 +2854,33 @@ $("themeSeg").addEventListener("click", (e) => {
   haptic("toggle");
   applyThemeMode(b.dataset.tm);
 });
-const darkQuery = matchMedia("(prefers-color-scheme: dark)");
-if (darkQuery.addEventListener) {
-  darkQuery.addEventListener("change", () => {
-    if ((document.documentElement.dataset.themeMode || "auto") === "auto") applyThemeMode("auto");
-  });
+// Dark or not, as the phone says (window.BageoTheme); the web view's own answer otherwise.
+function systemDark() {
+  try {
+    if (window.BageoTheme && typeof window.BageoTheme.colors === "function") {
+      const c = JSON.parse(window.BageoTheme.colors() || "null");
+      if (c && typeof c.dark === "boolean") return c.dark;
+    }
+  } catch (_) {}
+  return matchMedia("(prefers-color-scheme: dark)").matches;
 }
+// The phone switched between light and dark while the app is open: follow at once.
+function followSystemTheme() {
+  const root = document.documentElement;
+  if ((root.dataset.themeMode || "auto") !== "auto") return;
+  if ((root.dataset.theme === "dark") !== systemDark()) applyThemeMode("auto");
+}
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+if (darkQuery.addEventListener) darkQuery.addEventListener("change", followSystemTheme);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") followSystemTheme(); });
 
 function setLang(l) {
   lang = I18N[l] ? l : "en";
   document.documentElement.lang = HTML_LANG[lang] || lang;
   document.documentElement.dir = RTL_LANGS.includes(lang.split("-")[0]) || new URLSearchParams(location.search).get("dir") === "rtl" ? "rtl" : "ltr";
   if ($("langSel")) $("langSel").value = lang;
+  syncLook();
+  paintRanges();
   applyI18n();
   refreshLangCombos();
   renderHeader();
@@ -2662,6 +2934,7 @@ const screenKey = () => view + (view === "calls" && detail.id ? "/call" : settin
 const isSubScreen = () => (view === "calls" && !!detail.id) || (view === "settings" && !!settingsSub);
 const lessMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 let navReady = false;
+let skipNavAnim = false;
 let activeTransition = null;
 function navigate(update) {
   const fromKey = screenKey(), fromSub = isSubScreen(), fromView = view;
@@ -2685,7 +2958,7 @@ function navigate(update) {
     activeTransition = null;
     delete root.dataset.vt;
   }
-  if (!navReady || lessMotion()) { apply(); return; }
+  if (!navReady || lessMotion() || skipNavAnim) { apply(); return; }
   if (typeof document.startViewTransition === "function") {
     const tr = document.startViewTransition(() => {
       const kind = apply();
@@ -2709,8 +2982,9 @@ function navigate(update) {
   m.addEventListener("animationend", () => m.classList.remove("nav-" + kind), { once: true });
 }
 
-// The bar frosts once the page scrolls under it; on a pushed screen the big title
-// fades and its name moves into the bar.
+// The bar takes a darker shade once the page scrolls under it. On a pushed screen the big
+// title fades out as it reaches the bar, and its name shows in the bar from the moment
+// a third of it has gone under: the title is never seen cut in half by the bar.
 let scrollRaf = 0;
 function onScroll() {
   scrollRaf = 0;
@@ -2718,9 +2992,15 @@ function onScroll() {
   const bar = $("appBar");
   const pt = $("pageTitle");
   const sub = !pt.hidden;
-  bar.classList.toggle("solid", y > 4);
-  bar.classList.toggle("titled", sub && y > 34);
-  pt.style.opacity = sub ? String(1 - Math.max(0, Math.min(1, y / 40))) : "";
+  let under = 0;
+  if (sub) {
+    const r = pt.getBoundingClientRect();
+    const barBottom = bar.getBoundingClientRect().bottom;
+    under = r.height > 0 ? Math.max(0, Math.min(1, (barBottom - r.top + 8) / r.height)) : 0;
+  }
+  bar.classList.toggle("solid", sub ? under >= 1 : y > 4);
+  bar.classList.toggle("titled", sub && under >= 0.34);
+  pt.style.opacity = sub ? String(1 - Math.min(1, under * 3)) : "";
 }
 addEventListener("scroll", () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(onScroll); }, { passive: true });
 
@@ -2730,7 +3010,7 @@ function renderHeader() {
   const sub = inDetail || inSubpage;
   document.body.classList.toggle("subpage-open", sub);
   $("appBack").hidden = !sub;
-  $("appBackLabel").textContent = sub ? t(inDetail ? "tab_calls" : "tab_settings") : "";
+  $("appBackLabel").textContent = sub ? t(inDetail || backTo ? "tab_calls" : "tab_settings") : "";
 
   let title = "";
   if (inDetail) {
@@ -2740,9 +3020,11 @@ function renderHeader() {
   } else if (inSubpage) {
     title = t(SUBPAGES[settingsSub] || "tab_settings");
   }
+  const homeTitled = view === "settings" && !sub;
+  if (homeTitled) title = t("tab_settings");
   $("appTitle").textContent = title;
   $("pageTitle").textContent = title;
-  $("pageTitle").hidden = !sub;
+  $("pageTitle").hidden = !sub && !homeTitled;
 
   $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands");
   $("hdrSearch").hidden = sub || view !== "calls";
@@ -2750,9 +3032,55 @@ function renderHeader() {
   $("hdrCallback").hidden = !canCallBack;
   updateMoreBtn();
   $("hdrAddContact").hidden = sub || view !== "contacts";
-  $("hdrSave").hidden = !inSubpage || !SAVE_SUBPAGES.has(settingsSub);
+  updateSaveBtn();
   onScroll();
 }
+
+// "Save" shows only while something on the page differs from what is saved.
+function hasPendingChanges() {
+  if (!S || populating || saveLoopPromise) return false;
+  const base = serverS || S;
+  for (const el of fieldEls()) {
+    const k = el.dataset.k;
+    if (!k || el.dataset.t === "secret") continue;
+    if (k === "gemini_persona_prompt") {
+      syncPromptDraft();
+      if (promptDraft.persona.trim() !== String(base.gemini_persona_prompt || "")) return true;
+      if (promptDraft.assistant.trim() !== String(base.gemini_assistant_prompt || "")) return true;
+      continue;
+    }
+    if (!isNumberInputValid(el)) { const typed = curValue(el); if (typed !== null && JSON.stringify(typed) !== JSON.stringify(base[k])) return true; continue; }
+    const val = curValue(el);
+    if (val === null || ((k === "language" || k === "notify_language") && val === "__more__")) continue;
+    if (k === "forward_when" && !(k in base) && val === fwdWhen()) continue;
+    if (JSON.stringify(val) !== JSON.stringify(base[k])) return true;
+  }
+  for (const box of document.querySelectorAll("[data-secret]")) {
+    if (box._parts && box._parts.input.value.trim()) return true;
+  }
+  if (chans.some((c) => c.dirty || !c.id)) return true;
+  if (settingsSub === "adv") {
+    const serial = native.serial || (devices && (devices.connected || [])[0]) || "";
+    if (serial) {
+      for (const sim of currentPhoneSims()) {
+        const key = `${serial}:${Number.isFinite(sim.sub_id) ? sim.sub_id : -1}`;
+        if (key in simDraft && String(simDraft[key] || "").trim() !== String(sim.effective_number || "").trim()) return true;
+      }
+    }
+  }
+  return false;
+}
+function updateSaveBtn() {
+  const btn = $("hdrSave");
+  if (!btn) return;
+  const inSubpage = view === "settings" && !!settingsSub;
+  let pending = false;
+  try { pending = inSubpage && SAVE_SUBPAGES.has(settingsSub) && hasPendingChanges(); } catch (_) { pending = false; }
+  btn.hidden = !pending;
+}
+let saveBtnTimer = 0;
+const queueSaveBtn = () => { clearTimeout(saveBtnTimer); saveBtnTimer = setTimeout(updateSaveBtn, 0); };
+["input", "change", "click", "keyup"].forEach((ev) => document.addEventListener(ev, () => { if (view === "settings" && settingsSub) queueSaveBtn(); }, true));
 
 function showTab(name, sub) {
   const prevView = view;
@@ -2762,6 +3090,7 @@ function showTab(name, sub) {
   }
   view = TABS.includes(name) ? name : "calls";
   settingsSub = view === "settings" && sub && SUBPAGES[sub] ? sub : "";
+  if (!settingsSub) backTo = "";
 
   document.querySelectorAll("[data-view]").forEach((sec) => { sec.hidden = sec.dataset.view !== view; });
   document.querySelectorAll("#tabBar button[data-tab]").forEach((b) => {
@@ -2803,6 +3132,7 @@ $("tabBar").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tab]");
   if (!b) return;
   haptic("tap");
+  backTo = "";
   // The tab already open: back to its top.
   if (b.dataset.tab === view && !isSubScreen()) { window.scrollTo({ top: 0, behavior: lessMotion() ? "auto" : "smooth" }); return; }
   setHash(b.dataset.tab);
@@ -2826,15 +3156,24 @@ $("moreDlg").addEventListener("click", (e) => {
 function updateMoreBtn() {
   $("hdrMore").hidden = !(view === "calls" && detail.id) || ($("btnBlock").hidden && $("btnDeleteCall").hidden);
 }
+$("setupMore").addEventListener("click", () => { setupOpen = !setupOpen; haptic("tap"); renderSetup(); });
 $("setMenu").addEventListener("click", (e) => {
+  backTo = "";
   const b = e.target.closest("button[data-sub]");
   if (!b) return;
   haptic("tap");
   setHash("settings/" + b.dataset.sub);
 });
+function goBackOne() {
+  if (view === "calls" && detail.id) setHash("calls");
+  else if (view === "settings" && settingsSub && backTo) { const to = backTo; backTo = ""; setHash(to); }
+  else if (view === "settings" && settingsSub) setHash("settings");
+  else setHash("calls");
+}
 $("appBack").addEventListener("click", () => {
   haptic("tap");
   if (view === "calls" && detail.id) setHash("calls");
+  else if (view === "settings" && settingsSub && backTo) { const to = backTo; backTo = ""; setHash(to); }
   else if (view === "settings" && settingsSub) setHash("settings");
   else setHash("calls");
 });
@@ -2921,26 +3260,48 @@ function openExternal(url) {
 function renderHero() {
   const ai = !!native.ai_enabled;
   const sw = $("heroAiSwitch");
-  $("heroCard").classList.toggle("ai-on", ai);
-  sw.checked = ai;
+  const blockers = ai && !native.switching ? buildMissingChecks().filter((x) => x.block) : [];
+  const warn = blockers.length > 0;
+  $("heroCard").classList.toggle("ai-on", ai && !warn);
+  $("heroCard").classList.toggle("ai-warn", warn);
+  if (!native.switching) sw.checked = ai;
   sw.disabled = !!native.switching || !!native.call_busy;
 
-  // Only while it switches: the switch itself shows on or off.
+  // Only while it switches: the switch itself shows on or off. The indicator is made once and
+  // left turning (made again on every update, it jumped back and looked frantic); when the
+  // switch is done it fades away.
   const badge = $("heroBadge");
-  badge.hidden = !native.switching;
-  if (native.switching) clear(badge).append(h("span", { class: "spin", style: "width:11px;height:11px;border-width:1.6px" }), t("ph_switching"));
+  if (native.switching) {
+    clearTimeout(badge.outTimer);
+    badge.classList.remove("out");
+    badge.hidden = false;
+    if (!badge.querySelector(".spin") || badge.dataset.lang !== lang) {
+      badge.dataset.lang = lang;
+      clear(badge).append(h("span", { class: "spin sm" }), t("ph_switching"));
+    }
+  } else if (!badge.hidden && !badge.classList.contains("out")) {
+    badge.classList.add("out");
+    badge.outTimer = setTimeout(() => { badge.hidden = true; badge.classList.remove("out"); }, lessMotion() ? 0 : 360);
+  }
 
-  const desc = ai ? "" : t("m_ai_off_desc");
+  // The failure reason takes the place of the line under the title, so the card keeps its height.
+  const err = String(native.mode_error || "").trim();
+  const desc = err ? err : t(warn ? "m_ai_warn_desc" : ai ? "m_ai_on_desc" : "m_ai_off_desc");
   const de = $("heroDesc");
+  de.classList.toggle("err", !!err);
   if (de.textContent && de.textContent !== desc && !lessMotion()) {
     de.style.opacity = "0";
     setTimeout(() => { de.textContent = desc; de.style.opacity = ""; }, 180);
   } else de.textContent = desc;
-  $("heroDialLabel").textContent = t(ai ? "m_dial" : "m_open_phone");
+  $("heroDialLabel").textContent = t("m_dial");
 
-  const err = String(native.mode_error || "").trim();
-  $("heroErr").textContent = err;
-  $("heroErr").hidden = !err;
+  const miss = $("heroMiss");
+  const missSig = blockers.map((x) => x.title + "|" + (x.act || x.href)).join(",") + lang;
+  if (miss.dataset.sig !== missSig) {
+    miss.dataset.sig = missSig;
+    clear(miss).append(...blockers.map(setupRow));
+  }
+  miss.hidden = !warn;
 
   // How well the phone carries the AI's voice into calls: a line only when the owner
   // needs to know or act (nothing when it works).
@@ -3066,15 +3427,22 @@ $("liveTakeoverBtn").addEventListener("click", () => {
   }
 });
 
+// What answering a call needs: the phone and microphone permissions. A newer app reports them
+// apart from the notification permission; an older one only has perms_ok.
+function callPermsOk(ch) {
+  ch = ch || native.checks || {};
+  if (typeof ch.call_perms_ok === "boolean") return ch.call_perms_ok;
+  return ch.perms_ok !== false;
+}
 function buildMissingChecks() {
   const ch = native.checks || {};
   const ai = !!native.ai_enabled;
   const list = [];
   if (ch.module_ok === false) {
-    list.push({ ok: false, title: t("m_chk_module"), desc: t("m_chk_module_d") });
+    list.push({ ok: false, block: true, title: t("m_chk_module"), desc: t("m_chk_module_d") });
   }
-  if (ch.perms_ok === false) {
-    list.push({ ok: false, title: t("m_chk_perms"), desc: t("m_chk_perms_d"), act: "perms", btn: t("m_btn_allow") });
+  if (!callPermsOk(ch)) {
+    list.push({ ok: false, block: true, title: t("m_chk_perms"), desc: t("m_chk_perms_d"), act: "perms", btn: t("m_btn_allow") });
   }
   if (S && S.appointment_sms && ch.sms_ok === false) {
     list.push({ ok: false, title: t("m_chk_sms"), desc: t("m_chk_sms_d"), act: "sms", btn: t("m_btn_allow") });
@@ -3083,42 +3451,61 @@ function buildMissingChecks() {
     list.push({ ok: false, title: t("m_chk_dnd"), desc: t("m_chk_dnd_d"), act: "dnd", btn: t("m_btn_allow") });
   }
   if (ai && ch.dialer_ok === false) {
-    list.push({ ok: false, title: t("m_chk_dialer"), desc: t("m_chk_dialer_d"), act: "dialer", btn: t("m_btn_set") });
+    list.push({ ok: false, block: true, title: t("m_chk_dialer"), desc: t("m_chk_dialer_d"), act: "dialer", btn: t("m_btn_set") });
   }
   if (ai && ch.screening_ok === false) {
-    list.push({ ok: false, title: t("m_chk_screening"), desc: t("m_chk_screening_d"), act: "screening", btn: t("m_btn_set") });
+    list.push({ ok: false, block: true, title: t("m_chk_screening"), desc: t("m_chk_screening_d"), act: "screening", btn: t("m_btn_set") });
   }
   if (ch.battery_ok === false) {
     list.push({ ok: false, title: t("m_chk_battery"), desc: t("m_chk_battery_d"), act: "battery", btn: t("m_btn_set") });
   }
   if (S && !S.gemini_api_key_set) {
-    list.push({ ok: false, title: t("f_key_phone"), desc: t("chk_key_bad"), href: "settings/basics", btn: t("chk_fix") });
+    list.push({ ok: false, block: true, title: t("f_key_phone"), desc: t("chk_key_bad"), href: "settings/basics", focus: '[data-secret="gemini_api_key"]', btn: t("chk_fix") });
   }
   if (S && !String(S.owner_name || "").trim()) {
-    list.push({ ok: false, title: t("chk_owner"), desc: t("chk_owner_bad"), href: "settings/prompt", btn: t("chk_fix") });
+    list.push({ ok: false, title: t("chk_owner"), desc: t("chk_owner_bad"), href: "settings/prompt", focus: "#f-owner_name", btn: t("chk_fix") });
   }
   return list;
 }
 
-function renderSetup() {
+function focusField(sel) {
+  const host = document.querySelector(sel);
+  if (!host) return;
+  try { host.scrollIntoView({ block: "center", behavior: "auto" }); } catch (_) {}
+  const f = host.matches("input,textarea,select,button") ? host : host.querySelector("input,textarea,select,button");
+  if (f) { try { f.focus({ preventScroll: true }); } catch (_) {} }
+}
+let backTo = "";
+function runSetupItem(it) {
+  if (it.act) { if (window.BageoAndroid) window.BageoAndroid.runSetupAction(it.act); return; }
+  if (!it.href) return;
+  backTo = "calls";
+  setHash(it.href);
+  if (it.focus) { setTimeout(() => focusField(it.focus), 60); setTimeout(() => focusField(it.focus), 420); }
+}
+// The whole row is the button (at least 48 high); the words at its end say what it does.
+function setupRow(it) {
+  const body = [h("div", { class: "grow" }, h("b", { text: it.title }), h("small", { text: it.desc }))];
+  if (!it.act && !it.href) return h("div", { class: "chk-row" }, ...body);
+  body.push(h("span", { class: "chk-go", text: it.btn }));
+  return h("button", { type: "button", class: "chk-row tap", onclick: () => runSetupItem(it) }, ...body);
+}
+
+let setupOpen = false;function renderSetup() {
   const missing = buildMissingChecks();
   const card = $("setupCard");
   const box = clear($("setupList"));
-  card.hidden = !missing.length;
-  for (const it of missing) {
-    let btn = null;
-    if (it.act) {
-      btn = h("button", {
-        type: "button", class: "link", text: it.btn,
-        onclick: () => { if (window.BageoAndroid) window.BageoAndroid.runSetupAction(it.act); },
-      });
-    } else if (it.href) {
-      btn = h("button", { type: "button", class: "link", text: it.btn, onclick: () => setHash(it.href) });
-    }
-    box.append(h("div", { class: "chk-row" },
-      h("div", { class: "grow" }, h("b", { text: it.title }), h("small", { text: it.desc })),
-      btn));
-  }
+  // What keeps the AI from answering shows in the AI card itself, not twice.
+  const inHero = native.ai_enabled && !native.switching ? (it) => !!it.block : () => false;
+  const shown = missing.filter((it) => !inHero(it));
+  card.hidden = !shown.length;
+  // One card: how many steps are left and the next one; the rest opens on request.
+  const many = shown.length > 1;
+  $("setupTitle").textContent = many ? t("m_setup_left", { n: shown.length }) : t("m_setup_title");
+  for (const it of (many && !setupOpen ? shown.slice(0, 1) : shown)) box.append(setupRow(it));
+  const more = $("setupMore");
+  more.hidden = !many;
+  more.textContent = t(setupOpen ? "m_setup_less" : "m_setup_all");
   const needBasics = !!(S && !S.gemini_api_key_set);
   const needAbout = !!(S && !String(S.owner_name || "").trim());
   const needImp = !!(S && wlAction() === "forward_number" && !fwdNumberOk(S.whitelist_forward_number));
@@ -3370,7 +3757,7 @@ function renderCalls() {
         h("h3", { text: t("empty_filtered") }),
         h("p", {}, h("button", { type: "button", class: "link", text: t("empty_clear"), onclick: () => { $("fQ").value = ""; $("searchRow").hidden = true; setKindFilter(""); } }))));
     } else {
-      box.append(h("div", { class: "empty" }, h("h3", { text: t("empty_title") }), h("p", { text: t("m_empty_calls") })));
+      box.append(h("div", { class: "empty" }, h("h3", { text: t("m_empty_calls_t") }), h("p", { text: t("m_empty_calls") })));
     }
   } else {
     let lastDay = null;
@@ -3404,8 +3791,20 @@ function placeTabLine(bar, still) {
   ind.style.transform = `translateX(${on.offsetLeft}px) scaleX(${on.offsetWidth / 100})`;
   if (still) { void ind.offsetWidth; bar.classList.remove("still"); }
   // Keep the tab picked in sight when the tabs scroll sideways.
-  if (!still && bar.scrollWidth > bar.clientWidth) on.scrollIntoView({ block: "nearest", inline: "nearest", behavior: lessMotion() ? "auto" : "smooth" });
+  if (bar.scrollWidth > bar.clientWidth) on.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still || lessMotion() ? "auto" : "smooth" });
+  tabFade(bar);
 }
+// Fade the end that has more tabs behind it (left and right are screen sides, also when right to left).
+function tabFade(bar) {
+  const max = bar.scrollWidth - bar.clientWidth;
+  const x = bar.scrollLeft;
+  const rtl = getComputedStyle(bar).direction === "rtl";
+  const atLeft = rtl ? -x >= max - 1 : x <= 1;
+  const atRight = rtl ? -x <= 1 : x >= max - 1;
+  bar.classList.toggle("fade-l", max > 1 && !atLeft);
+  bar.classList.toggle("fade-r", max > 1 && !atRight);
+}
+["fChips", "ctTabs"].forEach((id) => { const b = $(id); if (b) b.addEventListener("scroll", () => tabFade(b), { passive: true }); });
 function placeTabLines() {
   placeTabLine($("fChips"), true);
   placeTabLine($("ctTabs"), true);
@@ -5424,6 +5823,15 @@ async function savePatch(patch, quietToast) {
           $("f-reject_text").value = serverS.reject_text;
           rejectTextCount();
         }
+        // Text Bageo tidied (for example a number cut to its limit): show what it kept,
+        // unless the field was edited again while this was on its way.
+        for (const k of Object.keys(send)) {
+          const kept = serverS && serverS[k];
+          if (typeof kept !== "string" || typeof send[k] !== "string" || kept === send[k] || k in pendingPatch) continue;
+          for (const el of form.querySelectorAll(`input[data-k="${k}"]:not([type="checkbox"]):not([type="radio"]), textarea[data-k="${k}"]`)) {
+            if (el.value.trim() === send[k].trim()) el.value = kept;
+          }
+        }
         if (Object.keys(pendingPatch).length) applyOptimisticPatch(pendingPatch);
         refreshRejectWords();
         const srv = matchLang(S.notify_language || S.language);
@@ -5431,7 +5839,6 @@ async function savePatch(patch, quietToast) {
         if (notKept.length) toast(t("set_not_kept"), true);
         else {
           flashSavedBadge();
-          if (!quietToast) toast(t("m_autosaved"));
         }
         renderSetup();
         renderHero();
@@ -5458,6 +5865,7 @@ async function savePatch(patch, quietToast) {
       return false;
     } finally {
       saveLoopPromise = null;
+      updateSaveBtn();
     }
   })();
   return await saveLoopPromise;
@@ -5595,6 +6003,7 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
     hadDirtyChans = true;
   }
 
+  const simSaves = [];
   if (settingsSub === "adv") {
     const serial = native.serial || (devices && (devices.connected || [])[0]) || "";
     if (serial) {
@@ -5604,7 +6013,7 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
         if (key in simDraft) {
           const nextNum = String(simDraft[key] || "").trim();
           const curNum = String(sim.effective_number || "").trim();
-          if (nextNum !== curNum) saveSimNumber(serial, subId, sim.country, nextNum);
+          if (nextNum !== curNum) simSaves.push(saveSimNumber(serial, subId, sim.country, nextNum));
         }
       }
     }
@@ -5616,8 +6025,9 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
     if (saveBtn) saveBtn.disabled = true;
   }
   try {
-    const ok = await savePatch(patch, true);
-    if (ok) {
+    const [patchOk, ...simOk] = await Promise.all([savePatch(patch, true), ...simSaves]);
+    const ok = patchOk && simOk.every(Boolean);
+    if (patchOk) {
       for (const box of clearedSecrets) {
         box._parts.input.value = "";
         box._parts.saveBtn.hidden = true;
@@ -5627,11 +6037,11 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
         chansFromSettings();
         renderChannels();
       }
-      if (explicitClick) toast(t("saved"));
     }
     return ok;
   } finally {
     if (explicitClick && saveBtn) saveBtn.disabled = false;
+    updateSaveBtn();
   }
 }
 
@@ -5686,6 +6096,17 @@ function refreshSecret(key) {
 // Searchable Combos & Language Selectors
 const foldText = (s) => String(s == null ? "" : s).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
   .replace(/ı/g, "i").replace(/ß/g, "ss").replace(/ø/g, "o").replace(/ł/g, "l").replace(/đ/g, "d").trim();
+function quietSearch(input, isOpen) {
+  input.inputMode = "none";
+  let was = false;
+  input.addEventListener("pointerdown", () => { was = isOpen(); });
+  input.addEventListener("pointerup", () => {
+    if (!was || input.inputMode !== "none") return;
+    input.inputMode = "text";
+    input.blur();
+    setTimeout(() => input.focus(), 0);
+  });
+}
 function makeCombo(box, opts) {
   const listId = box.id + "List";
   const input = h("input", { type: "text", id: box.id + "In", class: "cb-input", autocomplete: "off",
@@ -5731,6 +6152,7 @@ function makeCombo(box, opts) {
   function close() {
     list.hidden = true;
     input.setAttribute("aria-expanded", "false");
+    input.inputMode = "none";
     input.value = labelOf(value);
   }
   function pick(o) {
@@ -5738,7 +6160,8 @@ function makeCombo(box, opts) {
     close();
     if (opts && opts.onPick) opts.onPick(value);
   }
-  input.addEventListener("focus", () => input.select());
+  // Tapping only opens the list; the keyboard comes when the box is tapped again to search.
+  quietSearch(input, () => !list.hidden);
   input.addEventListener("click", () => { if (list.hidden) open(false); });
   input.addEventListener("input", () => open(true));
   input.addEventListener("blur", close);
@@ -6115,6 +6538,132 @@ function pickedStyle() {
   const r = form.querySelector('input[name="answer_style"]:checked');
   return r && r.value === "persona" ? "persona" : "assistant";
 }
+// The same wave scale as the computer console (calls.html). The native range owns input, keys,
+// accessibility and saving; its drawn scale follows the finger, then settles on the chosen level.
+function initStyleWave(input) {
+  const wrap = input.parentElement, canvas = wrap.querySelector("canvas");
+  const ctx = canvas && canvas.getContext("2d");
+  if (!ctx || !window.ResizeObserver) return () => {};
+  let pos = tsLevel() - 1, goal = pos, lift = 0, pointer = null;
+  let frame = 0, last = 0, width = 0, height = 0, rtl = false;
+  let ink, dim, peak;
+  function paint() {
+    if (width <= 28 || !height) return;
+    const span = width - 28, count = 4 * Math.max(5, Math.round(span / 28));
+    const center = span * pos / 4;
+    ctx.clearRect(0, 0, width, height);
+    ctx.lineCap = "round";
+    function bar(offset, half, color, weight) {
+      const x = rtl ? width - 14 - offset : 14 + offset;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = weight;
+      ctx.beginPath();
+      ctx.moveTo(x, height / 2 - half);
+      ctx.lineTo(x, height / 2 + half);
+      ctx.stroke();
+    }
+    for (let i = 0; i <= count; i++) {
+      const x = span * i / count, dist = x - center;
+      if (Math.abs(dist) < 3) continue;
+      const major = i % (count / 4) === 0;
+      const swell = Math.exp(-Math.pow(dist / (22 + lift * 11), 2));
+      const half = (major ? 10 : 4) + swell * (12 + lift * 6) * (i % 2 ? .7 : 1);
+      bar(x, half, dist < 0 || swell > .28 ? ink : dim, major ? 3 : 2);
+    }
+    bar(center, 22 + 4 * lift, peak, 3.5);
+  }
+  function tick(now) {
+    frame = 0;
+    const dt = Math.min(48, now - last), pressed = pointer !== null;
+    last = now;
+    const blend = tsReduced.matches ? 1 : 1 - Math.exp(-dt / (pressed ? 27 : 51));
+    pos += (goal - pos) * blend;
+    lift += (Number(pressed) - lift) * blend;
+    if (Math.abs(goal - pos) + Math.abs(Number(pressed) - lift) < .002) {
+      pos = goal;
+      lift = Number(pressed);
+    } else frame = requestAnimationFrame(tick);
+    paint();
+  }
+  function follow(value) {
+    goal = Math.min(4, Math.max(0, value));
+    if (frame || !width || (pos === goal && lift === Number(pointer !== null))) return;
+    last = performance.now();
+    frame = requestAnimationFrame(tick);
+  }
+  function sync() { if (pointer === null) follow(tsLevel() - 1); }
+  function resize() {
+    const style = getComputedStyle(wrap), ratio = Math.min(3, window.devicePixelRatio || 1);
+    rtl = style.direction === "rtl";
+    ink = style.getPropertyValue("--wave").trim();
+    dim = style.getPropertyValue("--wave-dim").trim();
+    peak = style.getPropertyValue("--wave-peak").trim();
+    width = wrap.clientWidth;
+    height = wrap.clientHeight;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (!frame && pointer === null) pos = goal = tsLevel() - 1;
+    paint();
+  }
+  // The page owns vertical swipes: a finger only starts to drag the scale once it moves
+  // sideways clearly (more than 8px and under about 30 degrees from the horizontal). A tap
+  // changes nothing. The value is saved once, when the finger lifts after a drag.
+  let cand = null, from = null, startValue = "";
+  function levelAt(e) {
+    const x = e.clientX - input.getBoundingClientRect().x;
+    return Math.min(4, Math.max(0, 4 * ((rtl ? width - x : x) - 14) / (width - 28)));
+  }
+  function setLevel(v, live) {
+    const next = String(Math.round(v) + 1);
+    if (input.value !== next) { input.value = next; input.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (live) follow(v);
+  }
+  function down(e) {
+    if (e.button !== 0 || cand !== null || pointer !== null || input.disabled || width <= 28) return;
+    cand = e.pointerId;
+    from = { x: e.clientX, y: e.clientY };
+    startValue = input.value;
+  }
+  function move(e) {
+    if (width <= 28) return;
+    if (pointer === e.pointerId) { setLevel(levelAt(e), true); return; }
+    if (cand !== e.pointerId) return;
+    const dx = Math.abs(e.clientX - from.x), dy = Math.abs(e.clientY - from.y);
+    if (dx > 8 && dx >= dy * 1.73) {
+      pointer = cand;
+      cand = null;
+      try { wrap.setPointerCapture(pointer); } catch (_) {}
+      setLevel(levelAt(e), true);
+    } else if (dy > 8) cand = null;
+  }
+  function up(e) {
+    if (pointer === e.pointerId) {
+      pointer = null;
+      if (input.value !== startValue) input.dispatchEvent(new Event("change", { bubbles: true }));
+      sync();
+    } else if (cand === e.pointerId) {
+      cand = null;
+    }
+  }
+  function cancel(e) {
+    if (cand === e.pointerId) cand = null;
+    if (pointer === e.pointerId) {
+      pointer = null;
+      if (input.value !== startValue) { input.value = startValue; input.dispatchEvent(new Event("input", { bubbles: true })); }
+      sync();
+    }
+  }
+  wrap.addEventListener("pointerdown", down);
+  wrap.addEventListener("pointermove", move);
+  wrap.addEventListener("pointerup", up);
+  wrap.addEventListener("pointercancel", cancel);
+  wrap.classList.add("ready");
+  new ResizeObserver(resize).observe(wrap);
+  new MutationObserver(resize).observe(document.documentElement, { attributes: true, attributeFilter: ["dir", "data-theme"] });
+  return sync;
+}
+const syncStyleWave = initStyleWave($("f-talk_style_level"));
 function tsRender(animate) {
   const box = $("tsBox");
   if (!box) return;
@@ -6124,8 +6673,10 @@ function tsRender(animate) {
   else if (tsExtMounted) { tsMountExtArt("", null); tsExtMounted = ""; }
   const r = tsLook(code);
   const level = tsLevel();
+  syncStyleWave();
   const name = t("ts_" + level);
   const svg = $("bts-svg");
+  $("f-talk_style_level").setAttribute("aria-valuetext", name + " (" + level + "/5)");
   $("tsName").textContent = name;
   $("tsBubbleName").textContent = name;
   const rObj = regionOfCountry(homeCountryNow());
@@ -6157,7 +6708,34 @@ function tsRender(animate) {
     if (level === 1) tsReplay(wing, "bts-wave"); else wing.classList.remove("bts-wave");
   }
 }
-$("f-talk_style_level").addEventListener("input", () => { haptic("tap"); tsRender(true); });
+// While dragging the picture and the bubble follow at once; letting go saves it with one buzz
+// (the form's change handler).
+$("f-talk_style_level").addEventListener("input", () => tsRender(true));
+// The Material slider's track: the part before the handle in the accent, a gap round the
+// handle, the rest in the light accent, a dot at each step (mirrored right to left).
+function paintRange(el) {
+  if (!el || el.type !== "range") return;
+  const min = Number(el.min || 0), max = Number(el.max || 100), step = Number(el.step) || 1;
+  const span = max - min || 1;
+  const f = Math.min(1, Math.max(0, (Number(el.value) - min) / span));
+  const rtl = getComputedStyle(el).direction === "rtl";
+  const at = (x) => `calc(2px + ${x} * (100% - 4px))`;
+  const layers = [];
+  const n = Math.round(span / step);
+  if (n > 0 && n <= 20) {
+    for (let i = 0; i <= n; i++) {
+      const x = i / n;
+      if (Math.abs(x - f) < 1e-6) continue;
+      const pos = rtl ? `calc(100% - 6px - ${x} * (100% - 12px))` : `calc(6px + ${x} * (100% - 12px))`;
+      layers.push(`radial-gradient(circle at ${pos} 50%, ${x < f ? "var(--on-accent)" : "var(--on-accent-c)"} 2px, transparent 2.5px)`);
+    }
+  }
+  const c = at(f);
+  layers.push(`linear-gradient(to ${rtl ? "left" : "right"}, var(--accent) 0 calc(${c} - 8px), transparent calc(${c} - 8px) calc(${c} + 8px), var(--accent-c) calc(${c} + 8px) 100%)`);
+  el.style.setProperty("--trk", layers.join(","));
+}
+function paintRanges() { document.querySelectorAll('input[type="range"]').forEach(paintRange); }
+document.addEventListener("input", (e) => { if (e.target && e.target.type === "range") paintRange(e.target); }, true);
 $("bts-scene-btn").addEventListener("click", () => {
   haptic("tap");
   const r = tsLook(tsRegionShown);
@@ -6645,6 +7223,34 @@ $("btnChanAdd").addEventListener("click", () => {
 
 // Previews (Voice, Ambience, Reject)
 const pvSeq = new WeakMap();
+// The words under a player follow the player: playing, paused, finished.
+const pvMeta = new WeakMap();
+for (const id of ["pvVoiceAudio", "pvAmbAudio", "pvRejectAudio"]) {
+  const au = $(id);
+  const say = (key) => { const m = pvMeta.get(au); if (m && !au.hidden) { m.statusEl.className = "pv-status"; m.statusEl.textContent = t(key, { what: m.what }); } };
+  au.addEventListener("playing", () => { const m = pvMeta.get(au); if (m) m.failed = false; say("pv_playing"); });
+  au.addEventListener("pause", () => { const m = pvMeta.get(au); if (!au.ended && !(m && m.failed)) say("pv_paused"); });
+  au.addEventListener("ended", () => say("pv_ended"));
+  // A sample that cannot be played (the file is damaged, or the phone refuses it) says so,
+  // not "paused".
+  au.addEventListener("error", () => pvPlayFailed(au));
+}
+function pvPlayFailed(au) {
+  const m = pvMeta.get(au);
+  if (!m || au.hidden || !au.dataset.url) return;
+  m.failed = true;
+  m.statusEl.className = "pv-status err";
+  m.statusEl.textContent = t("pv_failed", { msg: t("err_try_again") });
+}
+// "Background only" has nothing to play while no background sound is chosen: it is off and says why.
+function ambPvSync() {
+  const off = ($("f-ambience_kind").value || "off") === "off";
+  const bed = $("btnPvBed");
+  if (!$("btnPvBoth").disabled) bed.disabled = off;
+  const st = $("pvAmbStatus");
+  if (off && !st.textContent) { st.className = "pv-status"; st.textContent = t("pv_bed_off"); }
+  else if (!off && st.textContent === t("pv_bed_off")) st.textContent = "";
+}
 // Nothing is made on its own: a preview that is not there yet shows a button
 // that makes it once with the owner's saved Gemini key (none saved: the button
 // cannot be pressed and says why).
@@ -6679,8 +7285,13 @@ async function playPreview(params, statusEl, audioEl, what, buttons) {
     audioEl.dataset.url = URL.createObjectURL(blob);
     audioEl.src = audioEl.dataset.url;
     audioEl.hidden = false;
-    audioEl.play().catch(() => {});
-    statusEl.textContent = t("pv_playing", { what });
+    pvMeta.set(audioEl, { statusEl, what, failed: false });
+    statusEl.className = "pv-status";
+    statusEl.textContent = t("pv_preparing");
+    // "Playing" only once the player says so (its playing event).
+    audioEl.play().catch((e) => {
+      if (pvSeq.get(audioEl) === seq && !(e && e.name === "AbortError")) pvPlayFailed(audioEl);
+    });
   } catch (e) {
     if (pvSeq.get(audioEl) !== seq) return;
     // The player still holds the last sample, of another voice: not this one.
@@ -6690,6 +7301,7 @@ async function playPreview(params, statusEl, audioEl, what, buttons) {
     statusEl.textContent = t("pv_failed", { msg: e.message });
   } finally {
     if (pvSeq.get(audioEl) === seq) buttons.forEach((b) => { b.disabled = false; });
+    if (audioEl === $("pvAmbAudio")) ambPvSync();
     if (params.clip === "reject" && params.make) refreshRejectWords();
   }
 }
@@ -7093,6 +7705,17 @@ function syncDynamicSettingsUi() {
   $("statusCount").textContent = String($("f-owner_status_text").value.length);
   $("abExtraCount").textContent = String($("f-about_extra").value.length);
   $("sumOwn").hidden = $("f-summary_provider").value !== "custom";
+  // How the caller hears back only matters when bookings are on.
+  $("apptReplyBox").hidden = $("f-appointment_mode").value === "off";
+  ambPvSync();
+  // The longest chat only means something while "Keep them talking" is on.
+  const stallOn = !!document.querySelector('[data-k="persona_stall_spam"]').checked;
+  $("f-persona_stall_max_min").disabled = !stallOn;
+  $("f-persona_stall_max_min").closest(".field").style.opacity = stallOn ? "" : ".5";
+  // Texting off: only the AI call-back is left, so the choice between text and call goes away.
+  const apptSms = !!$("apptReplyBox").querySelector('[data-k="appointment_sms"]').checked;
+  $("apptReplyField").hidden = !apptSms;
+  $("apptReplyHelp").hidden = $("f-appointment_reply").value !== "auto";
   renderImportant();
   tsRender(false);
   refreshLangCombos();
@@ -7119,7 +7742,9 @@ function renderSetMenuSummaries() {
   const act = wlAction();
   $("subImp").textContent = !importantAnyone() ? t("imp_all_ai") : t(act === "ring_phone" ? "m_wl_ring" : act === "forward_number" ? "m_wl_forward" : "m_wl_urgent");
 
-  $("subScam").textContent = S.persona_stall_spam ? t("sv_stall_on") : t("off");
+  // What really happens: checking every call and what follows it (keep talking, or hang up).
+  const stall = !!S.persona_stall_spam, review = !!S.scam_review_without_keywords;
+  $("subScam").textContent = t(stall ? (review ? "sv_spam_check_stall" : "sv_stall_on") : (review ? "sv_spam_check_hangup" : "sv_spam_hangup"));
 
   const lvl = Number(S.talk_style_level) || 3;
   $("subStyle").textContent = t("ts_" + lvl);
@@ -7209,6 +7834,7 @@ function relabelSettings() {
   renderRejectWords();
   syncDynamicSettingsUi();
   renderSetMenuSummaries();
+  renderSetup();
 }
 
 async function loadSettings() {
@@ -7254,6 +7880,12 @@ form.addEventListener("change", (e) => {
     $("defaultPrompt").textContent = curDefaultPrompt();
   }
   syncDynamicSettingsUi();
+  // Texting switched off while the reply is "always a text": it becomes the AI call-back.
+  const replySel = $("f-appointment_reply");
+  if (tEl.dataset && tEl.dataset.k === "appointment_sms" && !tEl.checked && replySel.value === "sms") {
+    replySel.value = "call";
+    queueFieldAutoSave(replySel, true);
+  }
   const holder = tEl.closest("[data-k]");
   if (!holder) return;
   if (["bool", "radio", "multi", "simlangs"].includes(holder.dataset.t) || tEl.tagName === "SELECT" || tEl.type === "range") {
@@ -7344,6 +7976,7 @@ function renderMobilePrefs() {
   $("mpDndAny").checked = p.dnd_any !== false;
   $("mpDndExtra").hidden = !p.dnd_auto;
   renderImportant();
+  applyNotifOff();
 }
 
 // "Important callers" reads and writes four settings only: who counts
@@ -7416,6 +8049,7 @@ async function migrateAiOnly() {
 }
 
 function setMobilePref(k, v) {
+  if (notifBlocked() && NOTIF_PREFS.includes(k)) return;
   if (window.BageoAndroid && typeof window.BageoAndroid.setMobilePref === "function") {
     window.BageoAndroid.setMobilePref(k, String(v));
     flashSavedBadge();
@@ -7499,8 +8133,16 @@ function pickAppIcon(id) {
 const simEdit = {}, simDraft = {}, simBusy = {};
 async function saveSimNumber(serial, subId, country, rawVal) {
   const key = `${serial}:${subId}`;
-  if (simBusy[key] || !serial) return;
+  if (!serial) return true;
+  // A save already on its way: wait for its result instead of reporting success early.
+  if (simBusy[key]) return simBusy[key];
   simBusy[key] = true;
+  const run = saveSimNumberNow(key, serial, subId, country, rawVal);
+  simBusy[key] = run;
+  return run;
+}
+async function saveSimNumberNow(key, serial, subId, country, rawVal) {
+  let saved = false;
   renderAdvPermsAndSims();
   try {
     const r = await api("/devices/" + encodeURIComponent(serial) + "/sim-number",
@@ -7511,8 +8153,10 @@ async function saveSimNumber(serial, subId, country, rawVal) {
     delete simDraft[key];
     toast(t("ph_sim_saved"));
     erRenderSimField();
+    saved = true;
   } catch (e) { if (e.status !== 401) toast(e.message, true); }
-  finally { delete simBusy[key]; renderAdvPermsAndSims(); }
+  finally { delete simBusy[key]; renderAdvPermsAndSims(); updateSaveBtn(); }
+  return saved;
 }
 
 function renderAdvPermsAndSims() {
@@ -7521,7 +8165,7 @@ function renderAdvPermsAndSims() {
     const ch = native.checks || {};
     const rows = [
       { ok: ch.module_ok !== false, title: t("m_chk_module"), desc: t("m_chk_module_d") },
-      { ok: ch.perms_ok !== false, title: t("m_chk_perms"), desc: t("m_chk_perms_d"), act: "perms", btn: t("m_btn_allow") },
+      { ok: callPermsOk(ch), title: t("m_chk_perms"), desc: t("m_chk_perms_d"), act: "perms", btn: t("m_btn_allow") },
       { ok: ch.sms_ok !== false, title: t("m_chk_sms"), desc: t("m_chk_sms_d"), act: "sms", btn: t("m_btn_allow") },
       { ok: !native.ai_enabled || ch.dialer_ok !== false, title: t("m_chk_dialer"), desc: t("m_chk_dialer_d"), act: "dialer", btn: t("m_btn_set") },
       { ok: !native.ai_enabled || ch.screening_ok !== false, title: t("m_chk_screening"), desc: t("m_chk_screening_d"), act: "screening", btn: t("m_btn_set") },
@@ -7567,7 +8211,7 @@ function renderAdvPermsAndSims() {
 
 // ---------------------------------------------------------------- Backup, Packs, Voices & Extra Languages
 const BK_ORDER = ["settings", "keys", "contacts", "numbers", "phones", "errands", "calls", "tasks"];
-const BK_EXPORT_ON = new Set(["settings", "keys", "contacts", "numbers", "phones", "errands"]);
+const BK_EXPORT_ON = new Set(["settings", "contacts", "numbers", "phones", "errands"]);
 const BK_BIG = new Set(["calls", "tasks"]);
 const BK_MAX_IMPORT = 200 * 1024 * 1024;
 let bk = null, bkBusy = false, bkPhase = "", bkAll = false;
@@ -7631,8 +8275,14 @@ const bkTicked = (host) => Array.from(host.querySelectorAll("input:checked"), (b
 function bkExportAsk() {
   return new Promise((resolve) => {
     const d = $("bkExpDlg"), host = $("bkExpItems"), enc = $("bkExpEnc"), pw = $("bkExpPw"), pw2 = $("bkExpPw2"), err = $("bkExpPwErr");
-    enc.checked = false; pw.value = ""; pw2.value = "";
+    enc.checked = false; enc.disabled = false; pw.value = ""; pw2.value = "";
     const sync = () => {
+      const ticked = bkTicked(host);
+      // Keys and passwords never leave without a password on the file.
+      if (ticked.includes("keys")) enc.checked = true;
+      enc.disabled = ticked.includes("keys");
+      $("bkExpHas").textContent = ticked.length ? t("bk_exp_has", { list: ticked.map(bkName).join(t("list_sep")) }) : "";
+      $("bkExpWarn").hidden = enc.checked || !ticked.some((id) => id !== "settings");
       $("bkExpPwBox").hidden = !enc.checked;
       const a = pw.value.trim(), b = pw2.value.trim();
       let why = "";
@@ -8114,21 +8764,124 @@ function exOpen(sel) {
   applyI18n(d);
   $("exLangSearch").value = "";
   $("exLangErr").hidden = true;
+  $("exLangSearch").inputMode = "none";
   d.showModal();
   if (exInfo) exRender();
   api("/extras").then((res) => { exInfo = res; exRender(); lpRender(); }).catch(() => {});
 }
 $("btnExManage").addEventListener("click", () => exOpen(null));
 $("exLangSearch").addEventListener("input", exRender);
+quietSearch($("exLangSearch"), () => true);
 $("exLangClose").addEventListener("click", () => $("exLangDlg").close());
 $("exLangDlg").addEventListener("close", lpRender);
 
-// ---------------------------------------------------------------- Timers & Android Predictive Back
+// ---------------------------------------------------------------- Predictive back
+// The app (Android 13+) hands the back gesture over: __bageoBack("start", 0, edge) says whether this
+// page has a screen to go back from (false: the system takes the gesture), "progress" follows the
+// finger (the screen shrinks to 0.9, leans toward the gesture side, rounds its corners, and the
+// screen below shows), "cancel" springs back, "commit" finishes the going back.
+// edge is where the gesture began: 0 left, 1 right (as the phone is held, so right to left pages
+// lean the other way with no extra work). With less motion only the screen fades.
+(function () {
+  "use strict";
+  let g = null;
+  function pageTargets() {
+    if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu") };
+    if (view === "calls" && detail.id) return { top: $("detailView"), under: $("callsHome") };
+    return null;
+  }
+  function targets() {
+    return document.querySelector("dialog[open]") ? null : pageTargets();
+  }
+  // Still the page the gesture began on.
+  function samePage(x) {
+    const now = pageTargets();
+    return !!now && now.top === x.top && now.under === x.under;
+  }
+  // The gesture's styles always go; the screen below is hidden again only while it is the same page
+  // (after a page change the new page decides what shows).
+  function restore() {
+    if (!g) return;
+    const x = g, same = samePage(x);
+    g = null;
+    clearTimeout(x.timer);
+    x.top.style.cssText = x.topCss;
+    x.under.style.cssText = x.underCss;
+    if (same) x.under.hidden = x.underHidden;
+  }
+  // A going back that was committed happens once: when its animation ends, or at once when
+  // something else comes first (a new gesture). It is skipped when the page already moved on.
+  function finish(x) {
+    if (x.done) return;
+    x.done = true;
+    const same = samePage(x);
+    if (g === x) restore();
+    else { clearTimeout(x.timer); x.top.style.cssText = x.topCss; x.under.style.cssText = x.underCss; }
+    if (!same) return;
+    skipNavAnim = true;
+    try { goBackOne(); } finally { skipNavAnim = false; }
+  }
+  window.addEventListener("hashchange", () => { if (g && !g.committed) restore(); });
+  const clamp = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+  function pose(p) {
+    const s = g.top.style;
+    if (g.calm) { s.opacity = String(1 - 0.5 * p); return; }
+    const k = 1 - 0.1 * p;
+    s.transform = "translateX(" + (g.dir * p * innerWidth * 0.05) + "px) scale(" + k + ")";
+    s.borderRadius = (28 * p) + "px";
+  }
+  // Native asks before each back gesture: false only on the calls home with nothing open, so
+  // Android can show its own back-to-home preview there.
+  window.__bageoCanBack = function () {
+    if (document.querySelector("dialog[open]")) return true;
+    if (view === "calls" && !detail.id && !$("searchRow").hidden) return true;
+    return !(view === "calls" && !detail.id);
+  };
+  window.__bageoBack = function (phase, progress, edge) {
+    if (g && !g.committed && !samePage(g)) restore();
+    if (phase === "start") {
+      if (g) { if (g.committed) finish(g); else restore(); }
+      const tg = targets();
+      if (!tg) return false;
+      g = { ...tg, topCss: tg.top.style.cssText, underCss: tg.under.style.cssText, underHidden: tg.under.hidden,
+        calm: lessMotion(), dir: edge === 1 ? -1 : edge === 0 ? 1 : (document.documentElement.dir === "rtl" ? -1 : 1) };
+      if (!g.calm) {
+        const bar = "calc(var(--top-h) + var(--inset-top))";
+        tg.under.hidden = false;
+        tg.under.style.cssText += ";position:fixed;inset-inline:0;top:" + bar + ";bottom:0;overflow:hidden;z-index:1;padding-inline:calc(var(--pad) + var(--inset-left)) calc(var(--pad) + var(--inset-right))";
+        tg.top.style.cssText += ";position:relative;z-index:2;min-height:calc(100dvh - " + bar + ");background:var(--bg);box-shadow:0 0 24px rgba(0,0,0,.2);will-change:transform;transform-origin:" + (g.dir > 0 ? "100%" : "0%") + " 50%";
+      }
+      return true;
+    }
+    if (!g) return false;
+    // Once committed, nothing but its own end changes it.
+    if (g.committed) return phase === "commit";
+    if (phase === "progress") { pose(clamp(progress)); return true; }
+    const cur = g;
+    cur.top.style.transition = cur.calm ? "opacity .2s linear" : "transform .22s var(--ease), opacity .22s var(--ease), border-radius .22s var(--ease)";
+    if (phase === "cancel") {
+      if (cur.calm) cur.top.style.opacity = "1"; else { cur.top.style.transform = ""; cur.top.style.borderRadius = ""; }
+      cur.timer = setTimeout(() => { if (g === cur) restore(); }, 240);
+      return true;
+    }
+    if (phase === "commit") {
+      cur.committed = true;
+      if (cur.calm) cur.top.style.opacity = "0";
+      else { cur.top.style.transform = "translateX(" + (cur.dir * innerWidth * 0.3) + "px) scale(.9)"; cur.top.style.opacity = "0"; }
+      cur.timer = setTimeout(() => finish(cur), cur.calm ? 200 : 220);
+      return true;
+    }
+    return false;
+  };
+})();
+
+// ---------------------------------------------------------------- Timers
 const visible = () => document.visibilityState === "visible";
 let ticks = 0;
 setInterval(() => {
   if (!visible()) return;
   ticks++;
+  if (ticks % 2 === 0) followSystemTheme();
   if (live.count) tickLiveClock();
   if (ticks % 4 === 0) pollLive();
   if (ticks % 30 === 0 && view === "calls") loadAppts();
@@ -8146,7 +8899,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") trResumed();
 });
 // Back from downloading a translation language: try the lines left again.
-window.__bageoResumed = () => trResumed();
+window.__bageoResumed = () => { followSystemTheme(); trResumed(); lastCanBack = null; syncCanBack(); };
 function trResumed() {
   if (detail.trBack && detail.id) {
     detail.trBack = false;
@@ -8689,6 +9442,7 @@ window.__bageoHandleBack = function () {
     if (!active) {
       ov.classList.remove("show");
       ov.hidden = true;
+      queueCanBack();
       renderLiveMini(null, false);
       ensureClockTimer(false);
       setBridgePreviewVisible(false);
@@ -8698,6 +9452,7 @@ window.__bageoHandleBack = function () {
     const minimized = minimizedCallId === s.call;
     ov.hidden = minimized;
     ov.classList.toggle("show", !minimized);
+    queueCanBack();
     renderLiveMini(s, minimized);
     ensureClockTimer(true);
     setBridgePreviewVisible(!minimized);
@@ -8802,6 +9557,12 @@ window.__bageoHandleBack = function () {
     }, true);
   }
 
+  // Back closes the call card first, so the page counts as having somewhere to go back to.
+  const prevCanBack = window.__bageoCanBack;
+  window.__bageoCanBack = function () {
+    if (liveOvOpen() && liveState && liveState.phase === "ai_answering") return true;
+    return prevCanBack ? prevCanBack() : true;
+  };
   const prevBack = window.__bageoHandleBack;
   window.__bageoHandleBack = function () {
     if (liveOvOpen() && liveState && liveState.phase === "ai_answering") {
@@ -8877,6 +9638,10 @@ window.__bageoHandleBack = function () {
     if (!root) return;
     const supported = hasNotifyBridge();
     root.hidden = !supported;
+    $("nsetAdvPhone").hidden = !supported;
+    // "Phone alerts" had its own switch for the summary notification: the same setting as
+    // the "Call summary" row here, so only this one is shown.
+    $("mpSummaryRow").hidden = supported;
     if (!supported) return;
     try {
       const raw = window.BageoLive.getNotifySettings();
@@ -8893,14 +9658,15 @@ window.__bageoHandleBack = function () {
   }
 
   function nsetWrite(ev, field, value) {
+    if (notifBlocked()) return;
     haptic("toggle");
     if (hasNotifyBridge() && typeof window.BageoLive.setNotifySetting === "function") {
       try {
         window.BageoLive.setNotifySetting(ev, field, String(value));
       } catch (_) {}
     }
-    flashSavedBadge();
     const dlgSaved = $("nsetDlgSaved");
+    if (!($("nsetDlg") && $("nsetDlg").open)) flashSavedBadge();
     if (dlgSaved && $("nsetDlg").open) {
       dlgSaved.textContent = t("m_autosaved");
       clearTimeout(dlgSavedTimer);
@@ -8909,9 +9675,15 @@ window.__bageoHandleBack = function () {
     nsetLoad();
   }
 
+  // The row's grey line: how it notifies now, in a few words ("Banner · Sound").
   function styleSummary(evCfg) {
+    if (notifBlocked()) return t("m_nset_blocked");
     if (!evCfg || !evCfg.on) return t("off");
-    return t("m_nset_st_" + (STYLES.includes(evCfg.style) ? evCfg.style : "tray"));
+    const parts = [t("m_nset_st_" + (STYLES.includes(evCfg.style) ? evCfg.style : "tray"))];
+    if (evCfg.sound) parts.push(t("m_nset_sound"));
+    if (evCfg.vibrate) parts.push(t("m_nset_vibrate"));
+    if (!evCfg.sound && !evCfg.vibrate) parts.push(t("m_nset_silent"));
+    return parts.join(" · ");
   }
 
   function makeEventRow(evKey) {
@@ -8928,8 +9700,33 @@ window.__bageoHandleBack = function () {
       class: "nset-row",
       onclick: () => openEventDlg(evKey),
     },
-      h("span", { class: "sl", text: t("m_nset_evt_" + evKey) }),
-      h("span", { class: "sv", text: styleSummary(cfg) }),
+      h("span", { class: "nset-txt" },
+        h("b", { text: t("m_nset_evt_" + evKey) }),
+        h("small", { text: styleSummary(cfg) })),
+      chev);
+  }
+
+  // The always-there "AI answering is on" notification has its own switch under "more options".
+  function makePersistRow() {
+    const chev = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    chev.setAttribute("class", "ic flip");
+    chev.setAttribute("viewBox", "0 0 24 24");
+    chev.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M9.5 6 15.5 12l-6 6");
+    chev.appendChild(path);
+    return h("button", {
+      type: "button",
+      class: "nset-row",
+      onclick: () => {
+        haptic("tap");
+        $("nsetAdv").open = true;
+        const sw = $("mpPersistNotif");
+        sw.scrollIntoView({ block: "center", behavior: lessMotion() ? "auto" : "smooth" });
+        try { sw.focus({ preventScroll: true }); } catch (_) {}
+      },
+    },
+      h("span", { class: "nset-txt" }, h("b", { text: t("m_nset_persist") })),
       chev);
   }
 
@@ -8974,22 +9771,25 @@ window.__bageoHandleBack = function () {
   function nsetRender() {
     if ($("nsetRoot").hidden) return;
     renderPermBanner();
+    const off = notifBlocked();
+    for (const id of ["nsetCallsTop", "nsetOtherList"]) $(id).classList.toggle("nset-off", off);
     $("nsetRingOn").checked = !!nset.ring_preview_on;
     $("nsetRingSecsBox").hidden = !nset.ring_preview_on;
     fillRingSecsSelect();
 
+    // Every moment of a call in one list (the translation choice moved into "AI answering").
     const top = clear($("nsetCallsTop"));
-    top.append(makeEventRow("ai_live"));
+    for (const k of CALL_EVENTS) top.append(makeEventRow(k));
+    clear($("nsetCallsRest"));
     $("nsetLiveTr").value = nset.live_translate === "off" ? "off" : "auto";
-
-    const rest = clear($("nsetCallsRest"));
-    for (const k of CALL_EVENTS.slice(1)) rest.append(makeEventRow(k));
 
     const other = clear($("nsetOtherList"));
     for (const k of OTHER_EVENTS) other.append(makeEventRow(k));
+    other.append(makePersistRow());
 
     $("nsetVendorIsland").checked = nset.vendor_island !== "off";
     if ($("nsetDlg").open && activeEvent) syncEventDlg();
+    applyNotifOff();
   }
 
   function syncEventDlg() {
@@ -9007,7 +9807,16 @@ window.__bageoHandleBack = function () {
     $("nsetDlgSound").checked = !!cfg.sound;
     $("nsetDlgVibrate").checked = !!cfg.vibrate;
     $("nsetDlgLock").value = ["system", "full", "hidden"].includes(cfg.lock) ? cfg.lock : "system";
+    $("nsetLiveTrRow").hidden = activeEvent !== "ai_live";
+    $("nsetLiveTr").value = nset.live_translate === "off" ? "off" : "auto";
   }
+
+  // The sound itself and the rest Android keeps for every app: its own notification settings.
+  $("nsetSys").addEventListener("click", openNotifSettings);
+  $("nsetOffGo").addEventListener("click", openNotifSettings);
+  $("nsetOffGo2").addEventListener("click", openNotifSettings);
+  window.__nsetRefresh = () => { if (hasNotifyBridge()) nsetRender(); };
+  $("nsetDlgSys").addEventListener("click", openNotifSettings);
 
   function openEventDlg(evKey) {
     haptic("tap");
@@ -9018,6 +9827,7 @@ window.__bageoHandleBack = function () {
     $("nsetDlgSaved").textContent = "";
     syncEventDlg();
     d.showModal();
+    $("nsetDlgForm").scrollTop = 0;
   }
 
   $("nsetPermGo").addEventListener("click", () => {
@@ -9085,6 +9895,96 @@ window.__bageoHandleBack = function () {
   nsetLoad();
 })();
 // <!-- /batch4:notify -->
+
+// ---------------------------------------------------------------- Keyboard
+// A text field in focus brings the keyboard: the field is kept in view (centred once the page has
+// settled to the smaller space), sheets use the whole height, and in landscape the big title folds.
+(function () {
+  "use strict";
+  const root = document.documentElement;
+  const isText = (el) => !!el && el.matches && el.matches("textarea,input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=submit],[type=file])");
+  let outTimer = 0;
+  const center = (el) => { if (el.isConnected && document.activeElement === el) { try { el.scrollIntoView({ block: "center", behavior: "auto" }); } catch (_) {} } };
+  document.addEventListener("focusin", (e) => {
+    if (!isText(e.target)) return;
+    clearTimeout(outTimer);
+    root.classList.add("kb-open");
+    setTimeout(() => center(e.target), 80);
+    setTimeout(() => center(e.target), 350);
+  });
+  document.addEventListener("focusout", () => {
+    clearTimeout(outTimer);
+    outTimer = setTimeout(() => { if (!isText(document.activeElement)) root.classList.remove("kb-open"); }, 120);
+  });
+  const vv = window.visualViewport;
+  // The bottom bar steps aside only while the keyboard is really up: the visible height is much
+  // smaller than the largest height seen at this width, or the app says so (an input in focus is not enough).
+  let ime = null, base = 0, baseW = 0;
+  function measure() {
+    const hh = vv ? vv.height : innerHeight;
+    if (innerWidth !== baseW) { baseW = innerWidth; base = 0; }
+    base = Math.max(base, hh, innerHeight);
+    root.classList.toggle("kb-up", ime === null ? base - hh > 120 : ime);
+  }
+  window.__onBageoIme = (visible) => { ime = visible == null ? null : !!visible; measure(); };
+  const again = () => { measure(); const el = document.activeElement; if (isText(el)) center(el); };
+  if (vv) vv.addEventListener("resize", again);
+  window.addEventListener("resize", again);
+  measure();
+})();
+
+// ---------------------------------------------------------------- Sheets
+// Every bottom sheet closes by pulling it down: from its handle, or from anywhere on it while its
+// content is at the top. Far enough or quick enough closes it; otherwise it springs back. The page
+// behind does not scroll meanwhile.
+(function () {
+  "use strict";
+  let d = null, form = null, y0 = 0, x0 = 0, t0 = 0, dy = 0, handle = false, drag = false;
+  document.addEventListener("touchstart", (e) => {
+    d = null; drag = false;
+    if (e.touches.length !== 1) return;
+    const dlg = e.target.closest && e.target.closest("dialog[open]");
+    if (!dlg || e.target.closest("textarea,input[type=range],select,.cb,.nset-styles")) return;
+    d = dlg;
+    form = dlg.querySelector("form");
+    const tch = e.touches[0];
+    y0 = tch.clientY; x0 = tch.clientX; t0 = e.timeStamp; dy = 0;
+    handle = y0 - dlg.getBoundingClientRect().top < 48;
+  }, { passive: true });
+  document.addEventListener("touchmove", (e) => {
+    if (!d) return;
+    const tch = e.touches[0];
+    dy = tch.clientY - y0;
+    if (!drag) {
+      const dx = Math.abs(tch.clientX - x0);
+      if (dy > 10 && dy > dx * 1.2 && (handle || !form || form.scrollTop <= 0)) {
+        drag = true;
+        d.style.transition = "none";
+        if (form) form.style.overflow = "hidden";
+      } else return;
+    }
+    if (e.cancelable) e.preventDefault();
+    d.style.transform = "translateY(" + Math.max(0, dy) + "px)";
+  }, { passive: false });
+  // Only a lifted finger can close the sheet; a cancelled touch just springs it back.
+  function release(e) {
+    if (!d || !drag) { d = null; return; }
+    const dlg = d, f = form, dt = Math.max(1, e.timeStamp - t0), fast = e.type === "touchend" && dy / dt > 0.6;
+    d = null; drag = false;
+    const done = () => { dlg.style.transition = ""; dlg.style.transform = ""; if (f) f.style.overflow = ""; };
+    if (e.type === "touchend" && (dy > 120 || fast)) {
+      dlg.style.transition = "transform .18s var(--ease-out)";
+      dlg.style.transform = "translateY(100%)";
+      setTimeout(() => { try { dlg.close(); } catch (_) {} done(); }, lessMotion() ? 0 : 180);
+    } else {
+      dlg.style.transition = "transform .25s var(--ease)";
+      dlg.style.transform = "";
+      setTimeout(done, 260);
+    }
+  }
+  document.addEventListener("touchend", release, { passive: true });
+  document.addEventListener("touchcancel", release, { passive: true });
+})();
 
 // ---------------------------------------------------------------- Boot
 (async function boot() {
