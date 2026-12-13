@@ -467,6 +467,18 @@ impl Source {
         built_in.into_iter().filter(|k| !self.revoked().contains(k) && !revoked_by_list.contains(k)).collect()
     }
 
+    /// The data's releases ([Source::official]), where the key list lives; a
+    /// test's local server plays them, keeping the same keys and trust file.
+    fn key_list_source(&self) -> Source {
+        #[cfg(test)]
+        {
+            if let Some(port) = self.test_port {
+                return Source { test_backup_keys: self.test_backup_keys.clone(), test_revoked: self.test_revoked.clone(), test_trust: self.test_trust.clone(), ..Source::local(port) };
+            }
+        }
+        Source::official()
+    }
+
     /// The program's [Source::trust_path].
     pub(crate) fn trust_file(&self) -> PathBuf {
         self.trust_path()
@@ -773,6 +785,30 @@ async fn fetch_key_statement(client: &reqwest::Client, src: &Source, hops: &[Url
     let st = signing::verify_key_statement(&body, &sig, backup).map_err(|e| bad(format!("{}: {e}", signing::KEYS_FILE)))?;
     bageo_packs::util::data_version(st.seq, bageo_packs::util::now_days()).map_err(|e| bad(format!("{}: {e}", signing::KEYS_FILE)))?;
     Ok(Some(st))
+}
+
+/// Before a program update: the data's latest key list, checked with the
+/// backup keys and taken into the trust file as an index check does, so a
+/// program key it revokes is refused now, not only after the next data check.
+/// No list in the release (404) changes nothing; a list that does not verify
+/// or cannot be fetched is a failure. Without both backup keys no list exists.
+pub(crate) async fn refresh_key_list(client: &reqwest::Client, program: &Source) -> Result<(), Fail> {
+    let packs = program.key_list_source();
+    let trust_path = packs.trust_path();
+    let kept = crate::update_trust::load(&trust_path).map_err(trust_fail)?;
+    let backup = packs.backup_keys(kept.statement());
+    if backup.len() < signing::KEY_LIST_SIGNERS {
+        return Ok(());
+    }
+    let Some(st) = fetch_key_statement(client, &packs, &[], INDEX_NAME, &backup).await? else {
+        return Ok(());
+    };
+    crate::update_trust::update(&trust_path, |t| {
+        if t.accept(st) {
+            tracing::warn!("update check: a new key list from the backup key is in force");
+        }
+    })
+    .map_err(trust_fail)
 }
 
 /// Downloads `url` into `staged`: it must be exactly `bytes` long with the
@@ -1254,7 +1290,7 @@ pub(crate) mod tests {
     }
 
     /// A key list and its `.sig`, signed with each of these keys as backup keys.
-    fn sign_keys_by(signers: &[&TestKey], st: &KeyStatement) -> (Vec<u8>, Vec<u8>) {
+    pub(crate) fn sign_keys_by(signers: &[&TestKey], st: &KeyStatement) -> (Vec<u8>, Vec<u8>) {
         let body = key_statement_json(st);
         let mut sig: Option<String> = None;
         for k in signers {
