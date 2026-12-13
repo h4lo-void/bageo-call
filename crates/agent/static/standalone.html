@@ -2147,7 +2147,7 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
     <h2 id="bkExpTitle" data-i18n="bk_exp_title"></h2>
     <div id="bkExpItems"></div>
     <p class="help" id="bkExpHas"></p>
-    <label class="bsw"><span><b data-i18n="bk_exp_enc"></b><small data-i18n="bk_exp_enc_h"></small></span><span class="switch icon"><input type="checkbox" id="bkExpEnc" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+    <label class="bsw"><span><b data-i18n="bk_exp_enc"></b></span><span class="switch icon"><input type="checkbox" id="bkExpEnc" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
     <div id="bkExpPwBox" hidden>
       <div class="bfld"><label for="bkExpPw" data-i18n="bk_exp_pw"></label><input type="password" id="bkExpPw" autocomplete="new-password" spellcheck="false" /></div>
       <div class="bfld"><label for="bkExpPw2" data-i18n="bk_exp_pw2"></label><input type="password" id="bkExpPw2" autocomplete="new-password" spellcheck="false" /></div>
@@ -8361,16 +8361,24 @@ function bkTicks(host, rows, onChange) {
   }
 }
 const bkTicked = (host) => Array.from(host.querySelectorAll("input:checked"), (b) => b.value);
+// Settings with the owner's name or notes in them (empty unless the owner wrote them; Bageo checks a
+// few more and says so): such settings are personal data like keys and people.
+const BK_PERSONAL = ["owner_name", "owner_aliases", "owner_status_text", "about_work", "about_say", "about_avoid", "about_parcel",
+  "about_extra", "knowledge_notes", "contact_knowledge_notes", "gemini_persona_prompt", "gemini_assistant_prompt", "reject_text",
+  "name_corrections", "spam_blocklist"];
+const bkFilled = (v) => (Array.isArray(v) ? v.length > 0 : typeof v === "string" ? v.trim() !== "" : false);
+function bkPlainRisky(items) {
+  return items.some((id) => id !== "settings") || (items.includes("settings") && !!S && BK_PERSONAL.some((k) => bkFilled(S[k])));
+}
+// A file without a password that holds keys or personal data: only when the owner says so.
+const bkPlainOk = () => ask({ title: t("bk_plain_t"), body: t("bk_plain_b"), ok: t("bk_plain_ok"), danger: true });
 function bkExportAsk() {
   return new Promise((resolve) => {
     const d = $("bkExpDlg"), host = $("bkExpItems"), enc = $("bkExpEnc"), pw = $("bkExpPw"), pw2 = $("bkExpPw2"), err = $("bkExpPwErr");
-    enc.checked = false; enc.disabled = false; pw.value = ""; pw2.value = "";
+    // Encrypted unless the owner turns it off (a plain file with keys or personal data is confirmed on export).
+    enc.checked = true; enc.disabled = false; pw.value = ""; pw2.value = "";
     const sync = () => {
       const ticked = bkTicked(host);
-      // Keys, people, numbers and calls never leave without a password on the file: only the settings may.
-      const sealed = ticked.some((id) => id !== "settings");
-      if (sealed) enc.checked = true;
-      enc.disabled = sealed;
       $("bkExpHas").textContent = ticked.length ? t("bk_exp_has", { list: ticked.map(bkName).join(t("list_sep")) }) : "";
       $("bkExpPwBox").hidden = !enc.checked;
       const a = pw.value.trim(), b = pw2.value.trim();
@@ -8466,7 +8474,19 @@ $("btnBkExport").addEventListener("click", async () => {
   if (!r || !r.items.length) return;
   const body = { items: r.items };
   if (r.password) body.password = r.password;
-  bkGuard(async () => { const d = await api("/backup/export", jsonBody("POST", body)); bkDownload(d.ticket, d.name); }, "export");
+  else if (bkPlainRisky(r.items)) { if (!(await bkPlainOk())) return; body.allow_plain = true; }
+  bkGuard(async () => {
+    let d;
+    try { d = await api("/backup/export", jsonBody("POST", body)); }
+    catch (e) {
+      // Bageo found personal data the page did not know of: asked now, then once more.
+      if (body.password || body.allow_plain || !e.data || e.data.code !== "backup_password_missing") throw e;
+      if (!(await bkPlainOk())) return;
+      body.allow_plain = true;
+      d = await api("/backup/export", jsonBody("POST", body));
+    }
+    bkDownload(d.ticket, d.name);
+  }, "export");
 });
 // In the app the phone's file picker hands the file to Bageo directly (a big backup does not
 // go through the page). The answer: {status, body} from Bageo, or {error}.

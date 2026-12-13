@@ -1688,6 +1688,8 @@
     "ph_nerr_failed": "No se pudo cambiar. Inténtalo de nuevo.",
     "ph_nerr_agent_not_ready": "Bageo aún se está iniciando. Inténtalo en un momento.",
     "ph_nerr_sync_failed": "No se pudieron sincronizar los contactos. Inténtalo de nuevo.",
-    "bk_exp_enc_h": "Solo un archivo cifrado incluye tu nombre y tus notas personales."
+    "bk_plain_t": "¿Exportar sin cifrar?",
+    "bk_plain_b": "Quien tenga el archivo podrá ver tus claves y tus datos personales.",
+    "bk_plain_ok": "Exportar sin cifrar"
   }
 }

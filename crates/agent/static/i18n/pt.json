@@ -1688,6 +1688,8 @@
     "ph_nerr_failed": "Não foi possível trocar. Tente de novo.",
     "ph_nerr_agent_not_ready": "O Bageo ainda está iniciando. Tente de novo em instantes.",
     "ph_nerr_sync_failed": "Não foi possível sincronizar os contatos. Tente de novo.",
-    "bk_exp_enc_h": "Só um arquivo criptografado inclui seu nome e suas anotações pessoais."
+    "bk_plain_t": "Exportar sem criptografia?",
+    "bk_plain_b": "Quem pegar o arquivo poderá ver suas chaves e seus dados pessoais.",
+    "bk_plain_ok": "Exportar sem criptografia"
   }
 }

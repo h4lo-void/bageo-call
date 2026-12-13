@@ -1688,6 +1688,8 @@
     "ph_nerr_failed": "切换失败，请再试一次。",
     "ph_nerr_agent_not_ready": "Bageo 还在启动，请稍后再试。",
     "ph_nerr_sync_failed": "通讯录同步失败，请再试一次。",
-    "bk_exp_enc_h": "只有加密的文件才包含你的姓名和个人资料。"
+    "bk_plain_t": "不加密导出？",
+    "bk_plain_b": "不加密的话，拿到文件的人能看到密钥和个人资料。",
+    "bk_plain_ok": "不加密导出"
   }
 }

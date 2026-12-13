@@ -8793,8 +8793,18 @@
     "who": "the owner",
     "placeholders": []
   },
-  "bk_exp_enc_h": {
-    "where": "the line under the switch \"Encrypt this file with a password\" in the export sheet: without a password, the owner's name and notes about the owner are left out of the file. English: Only an encrypted file includes your name and notes about you.",
+  "bk_plain_t": {
+    "where": "the title of the confirmation shown when the owner turned encryption off for an export that holds keys or personal data. English: Export without encryption?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_plain_b": {
+    "where": "the one line in that confirmation: the consequence. English: Anyone who gets the file can see your keys and personal data.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_plain_ok": {
+    "where": "the button in that confirmation that exports the file without encryption (the other button is Cancel). English: Export unencrypted",
     "who": "the owner",
     "placeholders": []
   }

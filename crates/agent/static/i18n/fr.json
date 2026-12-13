@@ -1688,6 +1688,8 @@
     "ph_nerr_failed": "Impossible de changer. Réessayez.",
     "ph_nerr_agent_not_ready": "Bageo démarre encore. Réessayez dans un instant.",
     "ph_nerr_sync_failed": "Impossible de synchroniser les contacts. Réessayez.",
-    "bk_exp_enc_h": "Seul un fichier chiffré contient votre nom et vos notes personnelles."
+    "bk_plain_t": "Exporter sans chiffrement ?",
+    "bk_plain_b": "Toute personne qui obtient le fichier pourra voir vos clés et vos données personnelles.",
+    "bk_plain_ok": "Exporter sans chiffrer"
   }
 }
