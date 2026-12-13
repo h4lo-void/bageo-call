@@ -359,28 +359,36 @@ class OwnerCallActivity : Activity() {
 
     private val baseTextPx = HashMap<TextView, Float>()
 
+    private fun fitWords(@Suppress("UNUSED_PARAMETER") btn: TextView) = fitCallButtons()
+
     /**
-     * Shrink [btn]'s text (down to 8sp) until its longest word fits the width, so a long label
-     * wraps between words and never in the middle of one.
+     * Shrink the three call buttons' text together (down to 8sp) until the longest word of any
+     * of them fits its button, so a long label wraps between words and never in the middle of one.
      */
-    private fun fitWords(btn: TextView) {
-        val room = btn.width - btn.paddingLeft - btn.paddingRight
-        if (room <= 0) return
-        val base = baseTextPx.getOrPut(btn) { btn.textSize }
-        val floor = minOf(base, TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 8f, resources.displayMetrics))
-        val words = btn.text.toString().split(' ', '\n').filter { it.isNotEmpty() }
-        val paint = android.graphics.Paint(btn.paint)
-        var size = base
-        while (size > floor) {
-            paint.textSize = size
-            if (words.all { paint.measureText(it) <= room }) break
-            size -= 1f
+    private fun fitCallButtons() {
+        val buttons = listOf(btnSpeaker, btnMute, btnKeypad)
+        if (buttons.any { it.width <= 0 }) return
+        val paint = android.graphics.Paint()
+        var size = Float.MAX_VALUE
+        for (btn in buttons) {
+            val base = baseTextPx.getOrPut(btn) { btn.textSize }
+            val floor = minOf(base, TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 8f, resources.displayMetrics))
+            val room = btn.width - btn.paddingLeft - btn.paddingRight - 2 * resources.displayMetrics.density * 4
+            val words = btn.text.toString().split(' ', '\n').filter { it.isNotEmpty() }
+            paint.set(btn.paint)
+            var s = base
+            while (s > floor) {
+                paint.textSize = s
+                if (words.all { paint.measureText(it) <= room }) break
+                s -= 1f
+            }
+            size = minOf(size, s)
         }
-        if (btn.textSize != size) btn.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+        for (btn in buttons) if (btn.textSize != size) btn.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
     }
 
     private fun fitWordsOnLayout(btn: TextView) {
-        btn.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) fitWords(btn) }
+        btn.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) fitCallButtons() }
     }
 
     private fun setupDialpads() {
