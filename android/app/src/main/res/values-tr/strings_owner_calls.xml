@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
 <resources>
-    <string name="emergency_pause_title">Acil arama yapıldı: yapay zekâ %1$s\'e kadar cevaplamaz</string>
+    <string name="emergency_pause_title">Acil arama yapıldı: yapay zekâ şu saate kadar cevaplamaz: %1$s</string>
     <string name="emergency_pause_text">O zamana kadar tüm aramalar telefonunuzda çalar, acil servis sizi geri arayabilsin.</string>
     <string name="emergency_pause_resume">Yapay zekâ ile cevaplamayı sürdür</string>
     <string name="emergency_pause_channel">Acil aramadan sonra yapay zekâ duraklatıldı</string>

@@ -3,8 +3,7 @@
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
 <!--
   The notice after the owner dials an emergency number, and the call screen's answer that
-  did not go through (standalone). The nine app languages only for now; the extra
-  languages show English until bageo-packs adds them.
+  did not go through (standalone).
 -->
 <resources>
     <string name="emergency_pause_title">Emergency call made: AI answering paused until %1$s</string>

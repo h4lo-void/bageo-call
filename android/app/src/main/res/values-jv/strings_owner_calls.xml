@@ -3,7 +3,7 @@
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
 <resources>
     <string name="emergency_pause_title">Wis nelpon darurat: AI ora njawab nganti %1$s</string>
-    <string name="emergency_pause_text">Sawetara iku kabeh telpon muni ing ponsel sampeyan, supaya layanan darurat bisa nelpon maneh.</string>
+    <string name="emergency_pause_text">Sajrone kuwi kabeh telpon muni ing ponsel sampeyan, supaya layanan darurat bisa nelpon maneh.</string>
     <string name="emergency_pause_resume">Terusake jawaban AI</string>
     <string name="emergency_pause_channel">AI dijeda sawise telpon darurat</string>
     <string name="owner_answer_failed">Telpon ora kejawab. Coba maneh.</string>

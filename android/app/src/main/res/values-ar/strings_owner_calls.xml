@@ -3,7 +3,7 @@
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
 <resources>
     <string name="emergency_pause_title">أجريتم مكالمة طوارئ: الذكاء الاصطناعي لا يرد حتى %1$s</string>
-    <string name="emergency_pause_text">في هذه الأثناء ترن كل المكالمات على هاتفكم، ليتمكن الطوارئ من الاتصال بكم.</string>
+    <string name="emergency_pause_text">في هذه الأثناء ترن كل المكالمات على هاتفكم، لتتمكن خدمات الطوارئ من معاودة الاتصال بكم.</string>
     <string name="emergency_pause_resume">استئناف الرد بالذكاء الاصطناعي</string>
     <string name="emergency_pause_channel">الذكاء الاصطناعي متوقف بعد اتصال طوارئ</string>
     <string name="owner_answer_failed">تعذّر الرد على المكالمة. أعيدوا المحاولة.</string>

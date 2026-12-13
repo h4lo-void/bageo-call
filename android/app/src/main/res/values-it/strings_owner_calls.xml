@@ -2,8 +2,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
 <resources>
-    <string name="emergency_pause_title">Hai chiamato l\'emergenza: l\'AI non risponde fino alle %1$s</string>
-    <string name="emergency_pause_text">Nel frattempo tutte le chiamate squillano sul tuo telefono, così l\'emergenza può richiamarti.</string>
+    <string name="emergency_pause_title">Chiamata di emergenza effettuata: l\'AI non risponde fino alle %1$s</string>
+    <string name="emergency_pause_text">Nel frattempo tutte le chiamate squillano sul tuo telefono, così i servizi di emergenza possono richiamarti.</string>
     <string name="emergency_pause_resume">Riprendi a rispondere con l\'AI</string>
     <string name="emergency_pause_channel">AI in pausa dopo una chiamata di emergenza</string>
     <string name="owner_answer_failed">Non è stato possibile rispondere alla chiamata. Riprova.</string>
