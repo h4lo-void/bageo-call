@@ -140,9 +140,6 @@ h1,h2,h3,p{margin:0}
 #hdrSave{min-height:40px;margin-inline-end:4px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--accent);font-size:15px;font-weight:600;transition:background-color .15s var(--ease)}
 #hdrSave:active{background-color:var(--press);transition-duration:0s}
 #hdrSave:disabled{opacity:.38}
-/* "Saved": drops in from the top */
-.app-saved{position:fixed;top:calc(var(--inset-top) + 8px);inset-inline:0;margin-inline:auto;width:max-content;max-width:calc(100vw - 32px);padding:8px 16px;border-radius:12px;background:var(--inverse);color:var(--on-inverse);font-size:14px;font-weight:500;z-index:96;opacity:0;transform:translateY(-24px);transition:transform .35s var(--ease-in),opacity .2s var(--ease);pointer-events:none}
-.app-saved.show{opacity:1;transform:none}
 .ptitle{font-size:30px;font-weight:500;letter-spacing:0;line-height:1.25;margin:8px 0 6px;overflow-wrap:anywhere}
 
 /* ---------- page and bottom tabs ---------- */
@@ -354,10 +351,7 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .chk-row.tap{width:100%;border:0;border-bottom:.5px solid var(--line);background:none;font:inherit;color:inherit;text-align:start;cursor:pointer;min-height:56px}
 .chk-row.tap:active{background-color:var(--press)}
 .chk-go{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:flex-end;min-width:48px;min-height:48px;color:var(--accent);font-size:15px;font-weight:500}
-.hero-miss .chk-row{min-height:44px;padding-block:6px;border-bottom:0}
-.hero-miss .chk-row .grow small{display:none}
 .banner.warn{background:color-mix(in srgb,var(--red) 14%,var(--fill))}
-.bk-warn{color:var(--red)}
 body:has(dialog[open]){overflow:hidden}
 dialog::before{touch-action:none}
 .kb-open dialog{max-height:100dvh}
@@ -366,11 +360,19 @@ dialog::before{touch-action:none}
   .kb-open .ptitle{display:none}
   .kb-open .app-bar .app-title{opacity:1;transform:none}
 }
+/* the keyboard leaves only a strip (a phone on its side): nothing stays put over the field */
+html.kb-tight{scroll-padding-block:8px}
+.kb-tight .app-bar{display:none}
+.kb-tight dialog,.kb-tight .beer dialog.bottom{max-height:100dvh;max-block-size:100dvh;border-start-start-radius:0;border-start-end-radius:0}
+.kb-tight dialog::before,.kb-tight .beer dialog.bottom::before{display:none}
+.kb-tight dialog form,.kb-tight .beer dialog.bottom>form{max-height:100dvh}
+.kb-tight dialog :is(.dlg-btns,.dlg-head),.kb-tight .beer dialog.bottom :is(.dlg-btns,.dlg-head){position:static}
+/* a back gesture in progress: each screen shows its own big title, the bar's own fades out */
+.pback .app-bar :is(.app-title,.app-back){opacity:0!important;transition:opacity .15s var(--ease)}
 .banner.warn b{color:var(--red);font-weight:500}
 .smenu.nset-off{opacity:.5}
 .sw:has(input:disabled){opacity:.5}
 #nsetDlgForm>.row:first-child{position:sticky;top:0;z-index:2;margin-inline:calc(var(--pad) * -1);padding:4px var(--pad) 8px;background:var(--sheet)}
-.hero-miss .chk-row .grow b{font-size:15px;font-weight:500}
 .hero-desc{display:block;margin-top:2px;color:var(--muted);font-size:13px;transition:opacity .18s}
 .hero-err,.hero-fit{font-size:14px;margin-top:2px;line-height:1.45}
 .hero-err{color:var(--red)}
@@ -1012,7 +1014,6 @@ dialog .nset-sys{display:flex;margin-top:12px}
     <span id="appBackLabel"></span>
   </button>
   <h1 class="app-title" id="appTitleBox"><span id="appTitle"></span></h1>
-  <span class="app-saved" id="appSaved" role="status" data-i18n="m_autosaved"></span>
   <div class="app-actions" id="appActions">
     <button type="button" class="icon-btn" id="hdrSearch" data-i18n-aria="search_ph" hidden>
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.8 17.6a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6zM15.8 15.8 20 20"/></svg>
@@ -1056,7 +1057,6 @@ dialog .nset-sys{display:flex;margin-top:12px}
           <span><b><span data-i18n="m_ai_title"></span><span class="state" id="heroBadge" hidden></span></b><small class="hero-desc" id="heroDesc"></small></span>
           <input type="checkbox" class="hero-sw" id="heroAiSwitch" checked data-i18n-aria="m_ai_title" />
         </label>
-        <div class="hero-miss" id="heroMiss" hidden></div>
         <div class="hero-fit" id="heroFit" hidden></div>
         <div class="hero-note" id="heroNoteBar" hidden role="button" tabindex="0">
           <b data-i18n="note_on"></b>
@@ -2235,7 +2235,6 @@ dialog .nset-sys{display:flex;margin-top:12px}
     <h2 id="bkExpTitle" data-i18n="bk_exp_title"></h2>
     <div id="bkExpItems"></div>
     <p class="help" id="bkExpHas"></p>
-    <p class="help bk-warn" id="bkExpWarn" hidden data-i18n="bk_exp_plain"></p>
     <label class="sw"><span><b data-i18n="bk_exp_enc"></b></span><input type="checkbox" id="bkExpEnc" /></label>
     <div id="bkExpPwBox" hidden>
       <div class="field"><label for="bkExpPw" data-i18n="bk_exp_pw"></label><input type="password" id="bkExpPw" autocomplete="new-password" spellcheck="false" /></div>
@@ -2630,13 +2629,9 @@ function toast(msg, isErr) {
   toastTimer = setTimeout(() => el.classList.remove("show"), isErr ? 4200 : 2300);
 }
 
-let savedBadgeTimer = 0;
+// "Saved": the same snackbar as every other notice, at the bottom, clear of the titles.
 function flashSavedBadge() {
-  const el = $("appSaved");
-  if (!el) return;
-  el.classList.add("show");
-  clearTimeout(savedBadgeTimer);
-  savedBadgeTimer = setTimeout(() => el.classList.remove("show"), 1500);
+  toast(t("m_autosaved"));
 }
 
 async function copyText(text) {
@@ -3427,14 +3422,6 @@ function renderHero() {
   } else de.textContent = desc;
   $("heroDialLabel").textContent = t("m_dial");
 
-  const miss = $("heroMiss");
-  const missSig = blockers.map((x) => x.title + "|" + (x.act || x.href)).join(",") + lang;
-  if (miss.dataset.sig !== missSig) {
-    miss.dataset.sig = missSig;
-    clear(miss).append(...blockers.map(setupRow));
-  }
-  miss.hidden = !warn;
-
   // How well the phone carries the AI's voice into calls: a line only when the owner
   // needs to know or act (nothing when it works).
   // The owner's report ("the caller heard nothing") comes first: other settings wait for a
@@ -3627,9 +3614,8 @@ let setupOpen = false;function renderSetup() {
   const missing = buildMissingChecks();
   const card = $("setupCard");
   const box = clear($("setupList"));
-  // What keeps the AI from answering shows in the AI card itself, not twice.
-  const inHero = native.ai_enabled && !native.switching ? (it) => !!it.block : () => false;
-  const shown = missing.filter((it) => !inHero(it));
+  // One list and one count for every step left: what answering calls needs first, then the rest.
+  const shown = [...missing.filter((it) => it.block), ...missing.filter((it) => !it.block)];
   card.hidden = !shown.length;
   // One card: how many steps are left and the next one; the rest opens on request.
   const many = shown.length > 1;
@@ -8343,7 +8329,7 @@ function renderAdvPermsAndSims() {
 
 // ---------------------------------------------------------------- Backup, Packs, Voices & Extra Languages
 const BK_ORDER = ["settings", "keys", "contacts", "numbers", "phones", "errands", "calls", "tasks"];
-const BK_EXPORT_ON = new Set(["settings", "contacts", "numbers", "phones", "errands"]);
+const BK_EXPORT_ON = new Set(["settings"]);
 const BK_BIG = new Set(["calls", "tasks"]);
 const BK_MAX_IMPORT = 200 * 1024 * 1024;
 let bk = null, bkBusy = false, bkPhase = "", bkAll = false;
@@ -8410,11 +8396,11 @@ function bkExportAsk() {
     enc.checked = false; enc.disabled = false; pw.value = ""; pw2.value = "";
     const sync = () => {
       const ticked = bkTicked(host);
-      // Keys and passwords never leave without a password on the file.
-      if (ticked.includes("keys")) enc.checked = true;
-      enc.disabled = ticked.includes("keys");
+      // Keys, people, numbers and calls never leave without a password on the file: only the settings may.
+      const sealed = ticked.some((id) => id !== "settings");
+      if (sealed) enc.checked = true;
+      enc.disabled = sealed;
       $("bkExpHas").textContent = ticked.length ? t("bk_exp_has", { list: ticked.map(bkName).join(t("list_sep")) }) : "";
-      $("bkExpWarn").hidden = enc.checked || !ticked.some((id) => id !== "settings");
       $("bkExpPwBox").hidden = !enc.checked;
       const a = pw.value.trim(), b = pw2.value.trim();
       let why = "";
@@ -8917,9 +8903,12 @@ $("exLangDlg").addEventListener("close", lpRender);
 (function () {
   "use strict";
   let g = null;
+  // The screen below is the one going back lands on: a settings page opened from the calls home
+  // (backTo) shows the calls home, not the settings list. underTitle: that screen's big title.
   function pageTargets() {
-    if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu") };
-    if (view === "calls" && detail.id) return { top: $("detailView"), under: $("callsHome") };
+    if (view === "settings" && settingsSub && backTo === "calls") return { top: $("setForm"), under: $("view-calls"), underTitle: "" };
+    if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu"), underTitle: t("tab_settings") };
+    if (view === "calls" && detail.id) return { top: $("detailView"), under: $("callsHome"), underTitle: "" };
     return null;
   }
   function targets() {
@@ -8939,7 +8928,30 @@ $("exLangDlg").addEventListener("close", lpRender);
     clearTimeout(x.timer);
     x.top.style.cssText = x.topCss;
     x.under.style.cssText = x.underCss;
+    titlesBack(x);
     if (same) x.under.hidden = x.underHidden;
+  }
+  // While the gesture lasts, each screen carries its own big title (the top one's moves with it, the
+  // one below shows its own) and the bar's title and back arrow fade out, so no two titles overlap.
+  function titlesOn(x) {
+    const pt = $("pageTitle");
+    if (!pt.hidden) {
+      x.topTitle = h("h2", { class: "ptitle", "aria-hidden": "true", text: pt.textContent });
+      x.top.prepend(x.topTitle);
+      pt.hidden = true;
+      x.ptHidden = true;
+    }
+    if (x.underTitle) {
+      x.underTitleEl = h("h2", { class: "ptitle", "aria-hidden": "true", text: x.underTitle });
+      x.under.prepend(x.underTitleEl);
+    }
+    document.documentElement.classList.add("pback");
+  }
+  function titlesBack(x) {
+    if (x.topTitle) { x.topTitle.remove(); x.topTitle = null; }
+    if (x.underTitleEl) { x.underTitleEl.remove(); x.underTitleEl = null; }
+    if (x.ptHidden) { x.ptHidden = false; renderHeader(); }
+    document.documentElement.classList.remove("pback");
   }
   // A going back that was committed happens once: when its animation ends, or at once when
   // something else comes first (a new gesture). It is skipped when the page already moved on.
@@ -8948,7 +8960,7 @@ $("exLangDlg").addEventListener("close", lpRender);
     x.done = true;
     const same = samePage(x);
     if (g === x) restore();
-    else { clearTimeout(x.timer); x.top.style.cssText = x.topCss; x.under.style.cssText = x.underCss; }
+    else { clearTimeout(x.timer); x.top.style.cssText = x.topCss; x.under.style.cssText = x.underCss; titlesBack(x); }
     if (!same) return;
     skipNavAnim = true;
     try { goBackOne(); } finally { skipNavAnim = false; }
@@ -8982,6 +8994,7 @@ $("exLangDlg").addEventListener("close", lpRender);
         tg.under.hidden = false;
         tg.under.style.cssText += ";position:fixed;inset-inline:0;top:" + bar + ";bottom:0;overflow:hidden;z-index:1;padding-inline:calc(var(--pad) + var(--inset-left)) calc(var(--pad) + var(--inset-right))";
         tg.top.style.cssText += ";position:relative;z-index:2;min-height:calc(100dvh - " + bar + ");background:var(--bg);box-shadow:0 0 24px rgba(0,0,0,.2);will-change:transform;transform-origin:" + (g.dir > 0 ? "100%" : "0%") + " 50%";
+        titlesOn(g);
       }
       return true;
     }
@@ -10041,22 +10054,27 @@ window.__bageoHandleBack = function () {
     if (!isText(e.target)) return;
     clearTimeout(outTimer);
     root.classList.add("kb-open");
+    measure();
     setTimeout(() => center(e.target), 80);
     setTimeout(() => center(e.target), 350);
   });
   document.addEventListener("focusout", () => {
     clearTimeout(outTimer);
-    outTimer = setTimeout(() => { if (!isText(document.activeElement)) root.classList.remove("kb-open"); }, 120);
+    outTimer = setTimeout(() => { if (!isText(document.activeElement)) { root.classList.remove("kb-open"); measure(); } }, 120);
   });
   const vv = window.visualViewport;
   // The bottom bar steps aside only while the keyboard is really up: the visible height is much
   // smaller than the largest height seen at this width, or the app says so (an input in focus is not enough).
+  // With very little left (a phone on its side), the bars that stay put (the top bar, a sheet's handle,
+  // title and buttons) fold away too (kb-tight), so the field being typed in is all in view.
   let ime = null, base = 0, baseW = 0;
   function measure() {
     const hh = vv ? vv.height : innerHeight;
     if (innerWidth !== baseW) { baseW = innerWidth; base = 0; }
     base = Math.max(base, hh, innerHeight);
-    root.classList.toggle("kb-up", ime === null ? base - hh > 120 : ime);
+    const up = ime === null ? base - hh > 120 : ime;
+    root.classList.toggle("kb-up", up);
+    root.classList.toggle("kb-tight", root.classList.contains("kb-open") && hh < 320);
   }
   window.__onBageoIme = (visible) => { ime = visible == null ? null : !!visible; measure(); };
   const again = () => { measure(); const el = document.activeElement; if (isText(el)) center(el); };

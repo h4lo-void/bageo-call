@@ -118,6 +118,9 @@ pub const DEFAULT_ITEMS: [&str; 6] = ["settings", "keys", "contacts", "numbers",
 pub(crate) const CALL_ITEMS: [&str; 3] = ["calls", "sms", "tasks"];
 /// The parts that are read again by their store once they are back in place.
 const STORE_ITEMS: [&str; 5] = ["keys", "contacts", "numbers", "phones", "errands"];
+/// The parts with credentials or personal data (people, their numbers and notes,
+/// SIMs, errands, calls, texts, to-dos): an export of any of them needs a password.
+const SEALED_ITEMS: [&str; 8] = ["keys", "contacts", "numbers", "phones", "errands", "calls", "sms", "tasks"];
 
 /// `items` as the parts they name (in [`ITEMS`] order); None when the list is
 /// empty or names something else.
@@ -3197,8 +3200,9 @@ async fn send_file(path: PathBuf, name: &str, remove: bool) -> Response {
 /// `POST /api/backup/export` `{items, password}`: the file of those parts
 /// (`bad_items` for an empty list or an unknown part), encrypted when a password
 /// comes (at least 8 characters, else `backup_password_short`): its name and a
-/// ticket to download it. No list: the usual parts without `keys`. `keys` asked
-/// for always needs a password (`backup_password_missing`).
+/// ticket to download it. No list: the usual parts without `keys` with a
+/// password, only the settings without one. Any of [`SEALED_ITEMS`] asked for
+/// always needs a password (`backup_password_missing`).
 async fn export(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<TokenQuery>, ext: Extensions, body: Bytes) -> Response {
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();
@@ -3209,25 +3213,26 @@ async fn export(State(state): State<CallsState>, headers: HeaderMap, Query(q): Q
     let Ok(b) = serde_json::from_slice::<ExportBody>(&body) else {
         return err_response((StatusCode::BAD_REQUEST, "bad_request"));
     };
-    let want = match &b.items {
-        None => Some(DEFAULT_ITEMS.iter().copied().filter(|i| *i != "keys").collect()),
-        Some(list) => parse_items(list),
-    };
-    let Some(want) = want else {
-        return err_response((StatusCode::BAD_REQUEST, "bad_items"));
-    };
     let password = match b.password.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         None => None,
         Some(p) if backup_crypt::password_ok(p) => Some(p.to_string()),
         Some(_) => return err_response((StatusCode::BAD_REQUEST, "backup_password_short")),
     };
+    let want = match &b.items {
+        None if password.is_some() => Some(DEFAULT_ITEMS.iter().copied().filter(|i| *i != "keys").collect()),
+        None => Some(vec!["settings"]),
+        Some(list) => parse_items(list),
+    };
+    let Some(want) = want else {
+        return err_response((StatusCode::BAD_REQUEST, "bad_items"));
+    };
     if want.contains(&"keys") {
         if let Some(refused) = keys_refused(&state, &ext, &headers, q.token.as_deref()) {
             return refused;
         }
-        if password.is_none() {
-            return err_response((StatusCode::BAD_REQUEST, "backup_password_missing"));
-        }
+    }
+    if password.is_none() && want.iter().any(|i| SEALED_ITEMS.contains(i)) {
+        return err_response((StatusCode::BAD_REQUEST, "backup_password_missing"));
     }
     match export_file(&state, want, password).await {
         Ok((name, path)) => match issue_ticket(path.clone(), name.clone(), true) {
@@ -4334,13 +4339,13 @@ mod tests {
         let ra = temp_root("expkeys");
         let a = keyed_state(&ra, "Sam Example").await;
 
-        // No list: the usual parts, without the credentials.
+        // No list, no password: the settings only, without the credentials.
         let (status, body) = call_export(&a, json!({})).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let t = take_ticket(body["ticket"].as_str().unwrap()).unwrap();
         let bytes = std::fs::read(&t.path).unwrap();
         let _ = std::fs::remove_file(&t.path);
-        assert_eq!(manifest_items(&bytes), ["settings", "contacts"], "the credentials are not in it");
+        assert_eq!(manifest_items(&bytes), ["settings"], "the credentials are not in it");
         let plain = unpacked(&bytes);
         for secret in [FAKE_GEMINI, FAKE_SUMMARY, FAKE_CHANNEL, FAKE_PAIRING] {
             assert!(!has(&plain, secret), "{secret} leaked");
@@ -4362,6 +4367,39 @@ mod tests {
         let sealed = std::fs::read(&t.path).unwrap();
         let _ = std::fs::remove_file(&t.path);
         assert!(!has(&sealed, FAKE_GEMINI), "sealed");
+        let _ = std::fs::remove_dir_all(&ra);
+    }
+
+    /// People, their numbers, SIMs, errands and calls leave only in a sealed file;
+    /// the settings alone may leave as a plain zip.
+    #[tokio::test]
+    async fn the_export_api_seals_personal_data() {
+        let ra = temp_root("expsealed");
+        let a = keyed_state(&ra, "Sam Example").await;
+        for item in ["contacts", "numbers", "phones", "errands", "calls", "sms", "tasks"] {
+            for body in [json!({"items": [item]}), json!({"items": ["settings", item], "password": "  "})] {
+                let (status, res) = call_export(&a, body.clone()).await;
+                assert_eq!((status, res["code"].clone()), (StatusCode::BAD_REQUEST, json!("backup_password_missing")), "{body}");
+            }
+        }
+        let (status, res) = call_export(&a, json!({"items": ["settings"]})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let t = take_ticket(res["ticket"].as_str().unwrap()).unwrap();
+        assert!(!is_sealed_name(&t.name), "the settings alone: a plain zip");
+        let _ = std::fs::remove_file(&t.path);
+        let (status, res) = call_export(&a, json!({"items": ["settings", "contacts"], "password": FAKE_BACKUP_PW})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let t = take_ticket(res["ticket"].as_str().unwrap()).unwrap();
+        assert!(is_sealed_name(&t.name));
+        let sealed = std::fs::read(&t.path).unwrap();
+        let _ = std::fs::remove_file(&t.path);
+        assert!(!has(&sealed, "Alex Example") && !has(&sealed, "555 0123"), "the contact is not readable in it");
+        // No list with a password: the usual parts, sealed.
+        let (status, res) = call_export(&a, json!({"password": FAKE_BACKUP_PW})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let t = take_ticket(res["ticket"].as_str().unwrap()).unwrap();
+        assert!(is_sealed_name(&t.name));
+        let _ = std::fs::remove_file(&t.path);
         let _ = std::fs::remove_dir_all(&ra);
     }
 

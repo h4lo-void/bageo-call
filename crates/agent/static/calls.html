@@ -6097,7 +6097,7 @@ function bkItemsAsk(title, ok, on) {
 function bkExportAsk() {
   return new Promise((resolve) => {
     const d = $("bkExpDlg"), host = $("bkExpItems");
-    if (typeof d.showModal !== "function") { resolve({ items: Array.from(BK_EXPORT_ON).filter((id) => id !== "keys") }); return; }
+    if (typeof d.showModal !== "function") { resolve({ items: ["settings"] }); return; }
     bkExpMode(t("bk_exp_title"), t("bk_exp_ok"), true);
     const enc = $("bkExpEnc"), pw = $("bkExpPw"), pw2 = $("bkExpPw2"), err = $("bkExpPwErr");
     enc.checked = false;
@@ -6105,10 +6105,10 @@ function bkExportAsk() {
     pw.value = "";
     pw2.value = "";
     const sync = () => {
-      // Keys and passwords never leave without a password on the file.
-      const hasKeys = bkTicked(host).includes("keys");
-      if (hasKeys) enc.checked = true;
-      enc.disabled = hasKeys;
+      // Keys, people, numbers and calls never leave without a password on the file: only the settings may.
+      const sealed = bkTicked(host).some((id) => id !== "settings");
+      if (sealed) enc.checked = true;
+      enc.disabled = sealed;
       $("bkExpPwBox").hidden = !enc.checked;
       const a = pw.value.trim(), b = pw2.value.trim();
       let why = "";
@@ -6125,7 +6125,7 @@ function bkExportAsk() {
       id,
       label: bkName(id),
       hint: bkHint(id),
-      on: BK_EXPORT_ON.has(id),
+      on: id === "settings",
     })), sync);
     sync();
     d.returnValue = "";
