@@ -1134,7 +1134,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
         </div>
         <div class="er-pick" id="erPick" hidden></div></div>
       <div class="bfld"><label for="erTask" data-i18n="er_task"></label>
-        <textarea id="erTask" rows="4" maxlength="1000" data-i18n-ph="er_task_ph"></textarea>
+        <textarea id="erTask" rows="4" data-i18n-ph="er_task_ph"></textarea>
         <div class="help row"><span class="grow" data-i18n="er_task_h"></span><span class="er-count" id="erTaskCount" dir="ltr">0 / 1000</span></div></div>
       <div class="bfld"><div class="lbl" id="lbl-er-id" data-i18n="er_identity"></div>
         <div class="choice" role="radiogroup" aria-labelledby="lbl-er-id">
@@ -1575,7 +1575,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
           <div class="bfld"><label for="f-about_parcel" data-i18n="ab_parcel"></label>
             <input type="text" id="f-about_parcel" data-k="about_parcel" data-t="text" maxlength="80" /></div>
           <div class="bfld"><label for="f-about_extra" data-i18n="ab_extra"></label>
-            <textarea id="f-about_extra" data-k="about_extra" data-t="text" rows="3" maxlength="300"></textarea>
+            <textarea id="f-about_extra" data-k="about_extra" data-t="text" rows="3"></textarea>
             <div class="help"><bdi dir="ltr"><span id="abExtraCount">0</span> / 300</bdi></div></div>
           <div class="hr"></div>
           <div class="bfld"><label for="f-owner_aliases" data-i18n="f_owner_aliases"></label>
@@ -1584,7 +1584,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
           <div class="subbox" id="statusSub">
             <label class="bsw"><span><b data-i18n="f_status"></b><small data-i18n="f_status_h"></small></span><span class="switch icon"><input type="checkbox" data-k="owner_status_enabled" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <div class="bfld" style="margin-top:4px">
-              <textarea id="f-owner_status_text" data-k="owner_status_text" data-t="text" rows="2" maxlength="400" data-i18n-ph="f_status_ph" data-i18n-aria="f_status"></textarea>
+              <textarea id="f-owner_status_text" data-k="owner_status_text" data-t="text" rows="2" data-i18n-ph="f_status_ph" data-i18n-aria="f_status"></textarea>
               <div class="help"><bdi dir="ltr"><span id="statusCount">0</span> / 400</bdi></div></div>
           </div>
           <div class="bfld"><label for="f-knowledge_notes" data-i18n="f_knowledge"></label>
@@ -2268,6 +2268,53 @@ function fmtFull(iso, seconds) {
 function fmtUnit(n, unit) {
   try { return new Intl.NumberFormat(loc(), { style: "unit", unit, unitDisplay: "short" }).format(n); } catch (_) { return `${n} ${unit[0]}`; }
 }
+// Letters as a person counts them: a letter with its marks, or an emoji made of several parts, is one.
+let graphemes = null;
+function textLen(s) {
+  s = String(s || "");
+  if (graphemes === null) graphemes = typeof Intl === "object" && Intl.Segmenter ? new Intl.Segmenter() : false;
+  if (!graphemes) return Array.from(s).length;
+  let n = 0;
+  for (const _ of graphemes.segment(s)) n++;
+  return n;
+}
+// These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
+const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300]]);
+function capGraphemes(el, max) {
+  const v = el.value;
+  if (v.length <= max) return false;
+  textLen("");
+  let n = 0;
+  let end = v.length;
+  if (graphemes) {
+    for (const g of graphemes.segment(v)) {
+      if (n === max) { end = g.index; break; }
+      n++;
+    }
+  } else {
+    let i = 0;
+    for (const ch of v) {
+      if (n === max) { end = i; break; }
+      n++;
+      i += ch.length;
+    }
+  }
+  if (end >= v.length) return false;
+  const caret = el.selectionStart;
+  el.value = v.slice(0, end);
+  if (caret != null) { const p = Math.min(caret, end); el.setSelectionRange(p, p); }
+  return true;
+}
+document.addEventListener("input", (ev) => {
+  const el = ev.target;
+  const max = el && GRAPHEME_CAPS.get(el.id);
+  if (max && !ev.isComposing) capGraphemes(el, max);
+}, true);
+document.addEventListener("compositionend", (ev) => {
+  const el = ev.target;
+  const max = el && GRAPHEME_CAPS.get(el.id);
+  if (max && capGraphemes(el, max)) el.dispatchEvent(new Event("input", { bubbles: true }));
+}, true);
 function fmtDur(ms) {
   const s = Math.max(0, Math.round((ms || 0) / 1000));
   if (s < 60) return fmtUnit(s, "second");
@@ -5681,7 +5728,7 @@ function updateDirty() {
   $("saveBar").classList.toggle("show", n > 0 && view === "settings");
   $("saveBarText").textContent = t("save_bar", { n });
   $("navDirty").hidden = n === 0;
-  $("statusCount").textContent = String($("f-owner_status_text").value.length);
+  $("statusCount").textContent = String(textLen($("f-owner_status_text").value));
   tsSync();
   refreshLangCombos();
   const cur = $("f-public_url").value.trim();
@@ -7635,7 +7682,7 @@ function tsSync() {
   $("f-talk_style_level").disabled = false;
   $("tsCustomNote").hidden = !own;
   $("tsField").classList.remove("off");
-  $("abExtraCount").textContent = String($("f-about_extra").value.length);
+  $("abExtraCount").textContent = String(textLen($("f-about_extra").value));
   tsRender(false);
 }
 $("f-talk_style_level").addEventListener("input", () => {
@@ -9371,7 +9418,7 @@ function erRenderPick() {
   } else box.append(h("b", { text: erPick.name }), h("span", { class: "mono", text: erPick.number }));
   box.append(h("button", { type: "button", class: "btn sm ghost", text: t("er_clear"), onclick: () => { erPick = null; $("erTo").value = ""; erRenderPick(); $("erTo").focus(); } }));
 }
-function erCount() { $("erTaskCount").textContent = $("erTask").value.length + " / 1000"; }
+function erCount() { $("erTaskCount").textContent = textLen($("erTask").value) + " / 1000"; }
 function erFormErr(msg, el) {
   $("erErr").textContent = msg || "";
   $("erErr").hidden = !msg;

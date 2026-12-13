@@ -1133,7 +1133,7 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 
       <div class="bfld">
         <label for="erTask" data-i18n="er_task"></label>
-        <textarea id="erTask" rows="4" maxlength="1000" dir="auto" data-i18n-ph="er_task_ph"></textarea>
+        <textarea id="erTask" rows="4" dir="auto" data-i18n-ph="er_task_ph"></textarea>
         <div class="help row"><span class="grow" data-i18n="er_task_h"></span><span id="erTaskCount" dir="ltr">0 / 1000</span></div>
       </div>
       </div>
@@ -1551,7 +1551,7 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
             <span class="switch icon"><input type="checkbox" id="f-owner_status_enabled" data-k="owner_status_enabled" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
           </label>
           <div class="bfld">
-            <textarea id="f-owner_status_text" data-k="owner_status_text" data-t="text" rows="3" maxlength="400" dir="auto" data-i18n-ph="f_status_ph" data-i18n-aria="f_status"></textarea>
+            <textarea id="f-owner_status_text" data-k="owner_status_text" data-t="text" rows="3" dir="auto" data-i18n-ph="f_status_ph" data-i18n-aria="f_status"></textarea>
             <div class="help"><bdi dir="ltr"><span id="statusCount">0</span> / 400</bdi></div>
           </div>
         </div>
@@ -1586,7 +1586,7 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
           <div class="bfld"><label for="f-about_parcel" data-i18n="ab_parcel"></label>
             <input type="text" id="f-about_parcel" data-k="about_parcel" data-t="text" maxlength="80" dir="auto" /></div>
           <div class="bfld"><label for="f-about_extra" data-i18n="ab_extra"></label>
-            <textarea id="f-about_extra" data-k="about_extra" data-t="text" rows="3" maxlength="300" dir="auto"></textarea>
+            <textarea id="f-about_extra" data-k="about_extra" data-t="text" rows="3" dir="auto"></textarea>
             <div class="help"><bdi dir="ltr"><span id="abExtraCount">0</span> / 300</bdi></div></div>
         </div>
 
@@ -2004,7 +2004,7 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
       <span class="switch icon"><input type="checkbox" id="noteDlgSw" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
     </label>
     <div class="bfld">
-      <textarea id="noteDlgText" rows="3" maxlength="400" data-i18n-ph="f_status_ph"></textarea>
+      <textarea id="noteDlgText" rows="3" data-i18n-ph="f_status_ph"></textarea>
     </div>
     <div class="dlg-btns">
       <button type="button" class="btn" id="noteDlgCancel" data-i18n="cancel"></button>
@@ -2519,6 +2519,43 @@ function textLen(s) {
   for (const _ of graphemes.segment(s)) n++;
   return n;
 }
+// These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
+const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["noteDlgText", 400]]);
+function capGraphemes(el, max) {
+  const v = el.value;
+  if (v.length <= max) return false;
+  textLen("");
+  let n = 0;
+  let end = v.length;
+  if (graphemes) {
+    for (const g of graphemes.segment(v)) {
+      if (n === max) { end = g.index; break; }
+      n++;
+    }
+  } else {
+    let i = 0;
+    for (const ch of v) {
+      if (n === max) { end = i; break; }
+      n++;
+      i += ch.length;
+    }
+  }
+  if (end >= v.length) return false;
+  const caret = el.selectionStart;
+  el.value = v.slice(0, end);
+  if (caret != null) { const p = Math.min(caret, end); el.setSelectionRange(p, p); }
+  return true;
+}
+document.addEventListener("input", (ev) => {
+  const el = ev.target;
+  const max = el && GRAPHEME_CAPS.get(el.id);
+  if (max && !ev.isComposing) capGraphemes(el, max);
+}, true);
+document.addEventListener("compositionend", (ev) => {
+  const el = ev.target;
+  const max = el && GRAPHEME_CAPS.get(el.id);
+  if (max && capGraphemes(el, max)) el.dispatchEvent(new Event("input", { bubbles: true }));
+}, true);
 function fmtDur(ms) {
   const s = Math.max(0, Math.round((ms || 0) / 1000));
   if (s < 60) return fmtUnit(s, "second");
@@ -10167,6 +10204,24 @@ window.__bageoHandleBack = function () {
     }
     return null;
   };
+  // The status bar's height (the page's --inset-top), as pixels.
+  const safeTop = () => {
+    const p = document.createElement("div");
+    p.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;padding-top:var(--inset-top,0px)";
+    document.body.appendChild(p);
+    const v = parseFloat(getComputedStyle(p).paddingTop) || 0;
+    p.remove();
+    return v;
+  };
+  // Where the sheet starts showing its content: the lowest top edge among the boxes that clip it, up to its dialog.
+  const clipTop = (el) => {
+    let top = 0;
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (getComputedStyle(p).overflowY !== "visible") top = Math.max(top, p.getBoundingClientRect().top);
+      if (p.tagName === "DIALOG") break;
+    }
+    return top;
+  };
   // The field and its name above it are both kept in view: the name's top edge goes to the top of
   // what is left (under the top bar, clear of the status bar in a sheet). When the two do not fit
   // above the keyboard, the field itself comes first.
@@ -10179,11 +10234,12 @@ window.__bageoHandleBack = function () {
       const box = scroller(el);
       const vTop = vv ? vv.offsetTop : 0;
       const vBottom = vTop + (vv ? vv.height : innerHeight);
-      // The page keeps its own room for the top bar and the status bar (scroll-padding); a sheet scrolls by itself.
-      let m = 0;
+      // The page keeps its own room for the top bar and the status bar (scroll-padding), counted from the top of the
+      // layout; when the visible part starts lower (the keyboard pushed it), that offset is added. A sheet scrolls by itself.
+      let m = Math.ceil(vTop);
       if (box && box.closest("dialog")) {
-        const insetTop = parseFloat(getComputedStyle(document.getElementById("appBar")).paddingTop) || 0;
-        m = Math.max(0, vTop + insetTop - box.getBoundingClientRect().top) + 8;
+        const insetTop = Math.max(parseFloat(getComputedStyle(document.getElementById("appBar")).paddingTop) || 0, safeTop());
+        m = Math.max(0, Math.max(vTop + insetTop, clipTop(lab)) - box.getBoundingClientRect().top) + 8;
       }
       lab.style.scrollMarginTop = m + "px";
       lab.scrollIntoView({ block: "start", behavior: "auto" });
