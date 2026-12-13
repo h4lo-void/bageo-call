@@ -7162,8 +7162,9 @@ function upBkAsk() {
 const UP_REASON = {
   busy_call: "up_busy_call", busy: "up_busy", up_to_date: "pk_r_up_to_date", no_password: "up_r_no_password",
   unsupported: "up_r_unsupported", unsigned: "up_r_unsigned", stale: "up_r_stale", offline: "pk_r_offline", no_space: "up_r_no_space",
+  translocated: "up_r_translocated", not_writable: "up_r_not_writable",
 };
-const UP_NO_DOWNLOAD = new Set(["busy_call", "busy", "up_to_date"]);
+const UP_NO_DOWNLOAD = new Set(["busy_call", "busy", "up_to_date", "translocated"]);
 function upResultNote(r) {
   const code = String((r && r.result) || "");
   const text = t(UP_REASON[code] || "up_failed");

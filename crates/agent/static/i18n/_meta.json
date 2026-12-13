@@ -8990,6 +8990,16 @@
     "who": "the owner",
     "placeholders": []
   },
+  "up_r_translocated": {
+    "where": "one line under the Bageo row on a Mac: Bageo was opened straight from its download, so it cannot update itself; the owner drags it into the Applications folder (use the name Finder shows for that folder in this language). English: Move Bageo to Applications first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_r_not_writable": {
+    "where": "one line under the Bageo row on a Mac, next to a Download button: the folder Bageo is in cannot be changed, so it cannot update itself; download the new version instead. English: Bageo can't update itself where it is. Download the new version.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "up_r_slow": {
     "where": "one line under the Bageo row when Bageo has not come back after its update for a long time; the owner reloads the page later. English: Bageo hasn't restarted yet. Reload the page later.",
     "who": "the owner",

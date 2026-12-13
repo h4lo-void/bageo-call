@@ -1725,6 +1725,8 @@
     "up_r_unsigned": "The new version didn't pass the safety check.",
     "up_r_stale": "Version info expired. Try again later.",
     "up_r_no_space": "Not enough disk space.",
+    "up_r_translocated": "Move Bageo to Applications first.",
+    "up_r_not_writable": "Bageo can't update itself where it is. Download the new version.",
     "up_r_slow": "Bageo hasn't restarted yet. Reload the page later."
   }
 }

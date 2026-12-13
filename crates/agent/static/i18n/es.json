@@ -1725,6 +1725,8 @@
     "up_r_unsigned": "La nueva versión no pasó la verificación de seguridad.",
     "up_r_stale": "La información de la versión caducó. Inténtalo más tarde.",
     "up_r_no_space": "No hay suficiente espacio en el disco.",
+    "up_r_translocated": "Primero mueve Bageo a «Aplicaciones».",
+    "up_r_not_writable": "Bageo no puede actualizarse donde está. Descarga la nueva versión.",
     "up_r_slow": "Bageo aún no se ha reiniciado. Recarga la página más tarde."
   }
 }

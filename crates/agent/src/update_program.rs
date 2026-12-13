@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! Updating Bageo itself with one press: only the Windows setup install,
-//! only when the owner asks (`POST /api/updates/apply`, [crate::updates]).
-//! Any other install, a Mac app included for now, is [Outcome::Unsupported]
-//! and keeps the link to the release.
+//! Updating Bageo itself with one press: the Windows setup install and
+//! `Bageo.app` on a Mac ([mac]), only when the owner asks
+//! (`POST /api/updates/apply`, [crate::updates]). Any other install is
+//! [Outcome::Unsupported] and keeps the link to the release.
 //!
 //! The rules, each with its test below:
 //! - Before anything is asked: a Windows setup install, a console password,
@@ -51,6 +51,9 @@ use crate::calls_http::CallsState;
 use crate::pack_update::{self, Fail, Source, BAGEO_LATEST_URL};
 use crate::update_trust::{self, PROGRAM};
 use crate::updates::InstallKind;
+
+#[path = "update_program_mac.rs"]
+mod mac;
 
 /// The checksum list of Bageo's release, signed in `<it>.sig2`.
 pub(crate) const SUMS_NAME: &str = "SHA256SUMS.txt";
@@ -104,6 +107,11 @@ pub(crate) enum Outcome {
     NoSpace,
     /// The download or the setup could not be used or started.
     Failed,
+    /// A Mac app the system runs from a temporary copy (opened from the
+    /// disk image or Downloads): it has to be in Applications first.
+    Translocated,
+    /// The folder of the Mac app cannot be written: it cannot be replaced.
+    NotWritable,
 }
 
 impl Outcome {
@@ -120,6 +128,8 @@ impl Outcome {
             Outcome::Offline => "offline",
             Outcome::NoSpace => "no_space",
             Outcome::Failed => "failed",
+            Outcome::Translocated => "translocated",
+            Outcome::NotWritable => "not_writable",
         }
     }
 }
@@ -238,6 +248,11 @@ fn setup_in_sums(text: &str) -> Result<(String, String, String), String> {
 /// The latest release's checksum list and signature, checked; the setup it
 /// names. Nothing is asked for without a program key.
 async fn fetch_signed(client: &reqwest::Client, src: &Source, now: i64) -> Result<Signed, Stop> {
+    fetch_signed_with(client, src, now, setup_in_sums).await
+}
+
+/// [fetch_signed], the file `pick` finds in the list: (version, file, sha256).
+async fn fetch_signed_with(client: &reqwest::Client, src: &Source, now: i64, pick: impl Fn(&str) -> Result<(String, String, String), String>) -> Result<Signed, Stop> {
     let trust = src.trust_file();
     let kept = update_trust::load(&trust).map_err(|e| stop(Outcome::Failed, e.to_string()))?;
     if src.program_keys(kept.statement()).is_empty() {
@@ -264,7 +279,7 @@ async fn fetch_signed(client: &reqwest::Client, src: &Source, now: i64) -> Resul
             e => stop(Outcome::Unsigned, format!("{SUMS_NAME}: {e} (release {}, highest used {})", stamp.seq, t.seen(PROGRAM))),
         })?;
         let text = std::str::from_utf8(&raw).map_err(|_| stop(Outcome::Failed, "the checksum list is not text"))?;
-        let found = setup_in_sums(text).map_err(|e| stop(Outcome::Failed, e))?;
+        let found = pick(text).map_err(|e| stop(Outcome::Failed, e))?;
         if signing::program_seq(&found.0) != Some(stamp.seq) {
             return Err(stop(Outcome::Unsigned, format!("the signature is for release {}, the list for Bageo {}", stamp.seq, found.0)));
         }
@@ -279,14 +294,16 @@ async fn fetch_signed(client: &reqwest::Client, src: &Source, now: i64) -> Resul
     Ok(Signed { version, file, sha256, url })
 }
 
-/// Downloads the setup into `{data}/updates/incoming-<ver>.exe`: counted,
+/// Downloads the setup into `{data}/updates/incoming-<ver>.exe` (a Mac's
+/// disk image: `.dmg`): counted,
 /// hashed and checked as it comes in, at most `place.max_bytes`, with three
 /// times its size free on the disk. Nothing stays behind when it fails.
 async fn download(client: &reqwest::Client, src: &Source, s: &Signed, place: &Place) -> Result<PathBuf, Stop> {
     let dir = place.updates();
     std::fs::create_dir_all(&dir).map_err(|e| stop(Outcome::Failed, format!("cannot make {UPDATES_DIR}: {e}")))?;
-    let done = dir.join(format!("{INCOMING_PREFIX}{}.exe", s.version));
-    let part = dir.join(format!("{INCOMING_PREFIX}{}.exe.part", s.version));
+    let ext = if s.file.ends_with(".dmg") { "dmg" } else { "exe" };
+    let done = dir.join(format!("{INCOMING_PREFIX}{}.{ext}", s.version));
+    let part = dir.join(format!("{INCOMING_PREFIX}{}.{ext}.part", s.version));
     let _ = std::fs::remove_file(&part);
     let mut staged = pack_update::Staged::create(part).map_err(from_fail)?;
     let (mut resp, _) = pack_update::open(client, src, s.url.clone()).await.map_err(from_fail)?;
@@ -514,10 +531,10 @@ pub(crate) fn launch_setup(_exe: &Path, _log: &Path) -> std::io::Result<()> {
     Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "only the Windows setup updates itself"))
 }
 
-/// Whether this Bageo offers to update itself: a Windows setup install with
-/// a program key that is not revoked.
+/// Whether this Bageo offers to update itself: a Windows setup install or a
+/// Mac app, with a program key that is not revoked.
 pub(crate) fn offered(kind: InstallKind) -> bool {
-    if kind != InstallKind::WindowsSetup {
+    if !matches!(kind, InstallKind::WindowsSetup | InstallKind::MacosApp) {
         return false;
     }
     let src = Source::program();
@@ -533,6 +550,9 @@ fn dial_soon(state: &CallsState) -> bool {
 /// `POST /api/updates/apply` for `bageo@…`: one program update, in a task of
 /// its own so it finishes even when the page stops waiting.
 pub(crate) async fn start(state: &CallsState) -> Answer {
+    if crate::updates::install_kind() == InstallKind::MacosApp {
+        return mac::start(state).await;
+    }
     let state = state.clone();
     let task = tokio::spawn(async move {
         let gate = Gate { kind: crate::updates::install_kind(), password_set: crate::updates::password_set(&state) };
@@ -568,6 +588,7 @@ pub(crate) fn clear_at_start(data_dir: &Path, app_dir: &Path) {
             let _ = std::fs::remove_file(e.path());
         }
     }
+    mac::clear_at_start(data_dir, app_dir, chrono::Utc::now().timestamp());
 }
 
 #[cfg(test)]
@@ -738,8 +759,9 @@ mod tests {
         assert_eq!(a.result_json("bageo@99.1.0")["url"], BAGEO_LATEST_URL);
         assert!(s.hits.lock().unwrap().is_empty(), "nothing asked");
         nothing_left(&t.place, &launched, "no key");
-        assert!(!offered(InstallKind::Other) && !offered(InstallKind::MacosApp) && !offered(InstallKind::Docker));
+        assert!(!offered(InstallKind::Other) && !offered(InstallKind::Linux) && !offered(InstallKind::Docker));
         assert_eq!(offered(InstallKind::WindowsSetup), !pack_update::PROGRAM_KEYS.is_empty());
+        assert_eq!(offered(InstallKind::MacosApp), !pack_update::PROGRAM_KEYS.is_empty());
     }
 
     /// A signature by another key, the data's index signature, a broken or
