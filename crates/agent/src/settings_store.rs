@@ -3830,11 +3830,31 @@ pub const DISMISSED_UPDATES_MAX: usize = 64;
 /// The longest id of a closed update notice.
 pub const DISMISSED_UPDATE_ID_MAX: usize = 40;
 
-/// An update notice's id as kept: 1 to [`DISMISSED_UPDATE_ID_MAX`] of `a-z`, `0-9`, `@`, `.`, `_`, `-`.
+/// An update notice's id as kept, at most [`DISMISSED_UPDATE_ID_MAX`] long:
+/// `bageo@x.y.z`, `phone@x.y.z`, `data@<digits>`, `lang-<code>` or
+/// `lang-<code>@<digits>` of an extra language ([`crate::locale::Ext`]).
 pub(crate) fn dismissed_update_id_ok(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= DISMISSED_UPDATE_ID_MAX
-        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'@' | b'.' | b'_' | b'-'))
+    let digits = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit());
+    let version = |v: &str| {
+        let parts: Vec<&str> = v.split('.').collect();
+        parts.len() == 3 && parts.iter().all(|p| p.len() <= 6 && digits(p))
+    };
+    if id.len() > DISMISSED_UPDATE_ID_MAX {
+        return false;
+    }
+    if let Some(v) = id.strip_prefix("bageo@").or_else(|| id.strip_prefix("phone@")) {
+        return version(v);
+    }
+    if let Some(v) = id.strip_prefix("data@") {
+        return digits(v);
+    }
+    let Some(rest) = id.strip_prefix("lang-") else { return false };
+    let code = match rest.split_once('@') {
+        Some((code, v)) if digits(v) => code,
+        Some(_) => return false,
+        None => rest,
+    };
+    crate::locale::Ext::from_code(code).is_some()
 }
 
 /// Closed update notices as kept: the valid ids, each once (where it first
@@ -5649,11 +5669,12 @@ mod tests {
     fn update_settings_are_cleaned_saved_and_backed_up() {
         let dir = std::env::temp_dir().join(format!("bageo-call-updates-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
-        let (forty, too_long) = ("a".repeat(DISMISSED_UPDATE_ID_MAX), "a".repeat(DISMISSED_UPDATE_ID_MAX + 1));
+        let forty = format!("data@{}", "1".repeat(DISMISSED_UPDATE_ID_MAX - 5));
+        let too_long = format!("data@{}", "1".repeat(DISMISSED_UPDATE_ID_MAX - 4));
         let saved = json!({
             "dismissed_updates": [
                 "bageo@2.7.0", "BAGEO@2.7.0", "data@2026121301", "data@2026121301", "lang-ar@2026121301",
-                "lang-th@2026121301 ", "lang-हि@1", "x/../y", "lang-ar@٢٠٢٦", "📦@1", too_long, forty,
+                "lang-th@2026121301 ", "lang-हि@1", "x/../y", "lang-ar@٢٠٢٦", "📦@1", "lang-en@2026121301", "anything-else", too_long, forty,
             ],
         });
         std::fs::write(dir.join("config").join("settings.json"), saved.to_string()).unwrap();
@@ -5678,6 +5699,22 @@ mod tests {
         assert!(update_check_off_by_env(Some("1")) && update_check_off_by_env(Some(" 1 ")));
         assert!(!update_check_off_by_env(None) && !update_check_off_by_env(Some("0")) && !update_check_off_by_env(Some("true")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only the ids a notice has: Bageo and the phone module by x.y.z, the
+    /// data by its number, an extra language with or without its pack's.
+    #[test]
+    fn only_update_notice_ids_are_kept_closed() {
+        for id in ["bageo@2.7.0", "phone@99.1.0", "data@2026121301", "lang-ar", "lang-th", "lang-ar@2026121301", "lang-th@2026121302", "lang-it"] {
+            assert!(dismissed_update_id_ok(id), "{id}");
+        }
+        for id in [
+            "", "lang-en", "lang-en@2026121301", "lang-ja", "lang-zh-tw", "lang-AR", "lang-ar@", "lang-th@x", "lang-ar@٢٠٢٦", "lang-هي", "lang-ไทย",
+            "bageo@2.7", "bageo@2.7.0.1", "bageo@v2.7.0", "bageo@1234567.0.0", "phone@2.7.0-beta", "data@", "data@1.2", "DATA@1",
+            "voice-ar", "x", "lang-", "lang-ar@1@2", "aaaaaaaaaa",
+        ] {
+            assert!(!dismissed_update_id_ok(id), "{id}");
+        }
     }
 
     /// Keep old language pack dismissals and discard old voice pack IDs.
