@@ -10286,16 +10286,25 @@ window.__bageoHandleBack = function () {
     const under = Math.ceil(nameEdge(lab, box, vv ? vv.offsetTop : 0) - lab.getBoundingClientRect().top);
     if (under > 0) scrollIn(box, -under);
   };
-  let keepTimer = 0;
-  document.addEventListener("scroll", () => {
-    if (!root.classList.contains("kb-tight")) return;
+  // Once the owner moves the page with a finger or the wheel, where it goes is theirs until the next field.
+  let keepTimer = 0, ownerMoved = false;
+  const ownerMoves = () => { if (isText(document.activeElement)) ownerMoved = true; };
+  document.addEventListener("touchmove", ownerMoves, { capture: true, passive: true });
+  document.addEventListener("wheel", ownerMoves, { capture: true, passive: true });
+  const keepSoon = (wait) => {
+    if (ownerMoved || !root.classList.contains("kb-tight")) return;
     const el = document.activeElement;
     if (!isText(el)) return;
     clearTimeout(keepTimer);
-    keepTimer = setTimeout(() => keepName(el), 120);
-  }, true);
+    keepTimer = setTimeout(() => keepName(el), wait);
+  };
+  // Put back as soon as the move has ended (scrollend), or a moment after the last scroll where that event is missing.
+  const hasScrollEnd = "onscrollend" in window;
+  document.addEventListener("scroll", () => keepSoon(hasScrollEnd ? 150 : 40), true);
+  if (hasScrollEnd) document.addEventListener("scrollend", () => keepSoon(0), true);
   document.addEventListener("focusin", (e) => {
     if (!isText(e.target)) return;
+    ownerMoved = false;
     clearTimeout(outTimer);
     root.classList.add("kb-open");
     measure();
