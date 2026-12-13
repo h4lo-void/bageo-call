@@ -95,6 +95,10 @@ class CallPreviewActivity : Activity() {
 
     private class Row(val box: LinearLayout, val who: TextView, val text: TextView, val tr: TextView, val mark: ImageView)
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(com.pixelcallai.streamer.AppLook.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {

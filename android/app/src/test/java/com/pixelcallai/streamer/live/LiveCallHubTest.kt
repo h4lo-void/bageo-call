@@ -67,6 +67,30 @@ class LiveCallHubTest {
         assertEquals(LivePhase.AI_ANSWERING, core.state?.phase)
     }
 
+    private fun talk(call: String, count: Int) {
+        core.ingest(ring(call))
+        core.ingest(open(call, 2))
+        for (i in 1..count) core.ingest(line(call, 2 + i, "l$i", "caller", "sentence $i"))
+    }
+
+    @Test
+    fun a_call_of_82_sentences_keeps_the_first_one() {
+        talk("lc_long", 82)
+        val lines = core.state!!.lines
+        assertEquals(82, lines.size)
+        assertEquals("l1", lines.first().id)
+        assertEquals("l82", lines.last().id)
+    }
+
+    @Test
+    fun past_2000_sentences_only_the_oldest_is_dropped() {
+        talk("lc_huge", 2001)
+        val lines = core.state!!.lines
+        assertEquals(LiveHubCore.MAX_LINES, lines.size)
+        assertEquals("l2", lines.first().id)
+        assertEquals("l2001", lines.last().id)
+    }
+
     @Test
     fun ring_then_ring_cancel_ends_without_open() {
         val cancelled = golden().filter { it.contains("\"lc_1735000000600\"") }

@@ -4,6 +4,12 @@
 <resources>
     <string name="sa_call_idle_title">AI 接听已开启</string>
     <string name="sa_call_idle_text">来电会先由 AI 接听</string>
+    <string name="sa_call_notready_title">AI 接听尚未就绪</string>
+    <string name="sa_call_notready_module">模块尚未运行</string>
+    <string name="sa_call_notready_perms">缺少通话权限</string>
+    <string name="sa_call_notready_dialer">Bageo 还不是默认电话 App</string>
+    <string name="sa_call_notready_screening">Bageo 还不是来电过滤 App</string>
+    <string name="sa_call_notready_key">还没填 AI 密钥</string>
     <string name="sa_channel_live_call">通话中</string>
     <string name="sa_ai_missed_title">AI 没接起来</string>
     <string name="sa_ai_missed_ringing_text">已改成响铃，请你自己接</string>

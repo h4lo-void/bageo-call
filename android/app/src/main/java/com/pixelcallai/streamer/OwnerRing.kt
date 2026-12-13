@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -68,17 +69,66 @@ object OwnerRing {
     @Volatile
     private var screenCall: Long? = null
 
-    /** OwnerCallActivity came on screen showing call [instanceId], or left it (null). */
+    /**
+     * OwnerCallActivity came on screen showing call [instanceId], or left it (null). The ring
+     * notices of that call (this one's and [CallAudioService]'s) drop their heads-up banner at
+     * once, which would cover the screen's answer button and the number, and get it back only
+     * once the screen has stayed away a moment (a rotation re-creates the screen).
+     */
     fun setCallScreenShowing(instanceId: Long?) {
+        val before = screenCall
         screenCall = instanceId
+        if (before == instanceId || !BuildConfig.STANDALONE) return
+        main.removeCallbacks(refreshScreenNotices)
+        if (instanceId != null) main.post(refreshScreenNotices) else main.postDelayed(refreshScreenNotices, SCREEN_GONE_MS)
     }
 
     /** The call screen is on screen and already shows call [instanceId] (a known one). */
     fun isCallScreenShowing(instanceId: Long): Boolean =
         instanceId != 0L && screenCall == instanceId
 
+    /** The call screen is on screen for call [instanceId], or either of them is not known yet (0). */
+    fun callScreenShows(instanceId: Long): Boolean {
+        val shown = screenCall ?: return false
+        return instanceId == 0L || shown == 0L || shown == instanceId
+    }
+
+    /** The silent channel of a ring notice while the call screen is up: in the shade, no banner. */
+    fun quietCallChannel(ctx: Context): String = NotifyPolicy.legacyChannel(
+        ctx,
+        RING_SCREEN_CHANNEL_ID,
+        text(ctx, "sa_channel_live_call", "Calls in progress"),
+        NotificationManager.IMPORTANCE_LOW,
+        silent = true,
+    )
+
+    /** The screen is on and in use: a ring notice may bring its banner back (the screen off, it stays quiet). */
+    fun screenInUse(ctx: Context): Boolean = try {
+        ctx.getSystemService(PowerManager::class.java)?.isInteractive != false
+    } catch (_: Exception) {
+        true
+    }
+
+    private val refreshScreenNotices = Runnable {
+        val ctx = appContext
+        val h = alertFor
+        if (ctx != null && h != null) {
+            val quiet = isCallScreenShowing(h.instanceId)
+            if (quiet != ringNoticeQuiet && (quiet || screenInUse(ctx))) postRingNotification(ctx, h, false)
+        }
+        CallAudioService.onCallScreenChanged()
+    }
+
+    /** The ring notice posted last is the quiet one (no banner, no full-screen screen). */
+    private var ringNoticeQuiet = false
+    private const val SCREEN_GONE_MS = 1_000L
+
     private const val TAG = "OwnerRing"
     private const val RING_CHANNEL_ID = "bageo_incoming_ring"
+    /** The ring notice while the call screen is up: in the shade, no heads-up banner. */
+    private const val RING_SCREEN_CHANNEL_ID = "bageo_incoming_ring_screen"
+    @Volatile
+    private var appContext: Context? = null
     private const val MISSED_CHANNEL_ID = "bageo_missed_calls"
     /** The channel a call the AI could not answer always used. */
     private const val AI_MISSED_CHANNEL_ID = "bageo_ai_missed"
@@ -138,6 +188,7 @@ object OwnerRing {
     ) {
         if (!BuildConfig.STANDALONE) return
         val ctx = context.applicationContext
+        appContext = ctx
         if (Looper.myLooper() != Looper.getMainLooper()) {
             main.post { handToOwner(ctx, instanceId, callerId, aiMissed, why, emergency) }
             return
@@ -579,7 +630,7 @@ object OwnerRing {
 
     private fun text(ctx: Context, name: String, fallback: String): String = try {
         val id = ctx.resources.getIdentifier(name, "string", ctx.packageName)
-        if (id != 0) ctx.getString(id) else fallback
+        if (id != 0) Prefs.localized(ctx).getString(id) else fallback
     } catch (_: Exception) {
         fallback
     }
@@ -684,14 +735,24 @@ object OwnerRing {
         val caller = h.caller
         val aiMissed = h.aiMissed
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        // The call's own screen is up: the notice stays in the shade without a heads-up banner
+        // (which would cover the screen's answer button and the number).
+        val quiet = isCallScreenShowing(h.instanceId)
         // The ring and vibration come from Bageo itself, as the phone's settings allow.
-        NotifyPolicy.legacyChannel(
-            ctx,
-            RING_CHANNEL_ID,
-            text(ctx, "sa_channel_incoming", "Incoming calls"),
-            NotificationManager.IMPORTANCE_HIGH,
-            silent = true,
-        )
+        // Banner to quiet: a new post, since an update can leave the banner up.
+        val drop = fresh || (quiet && !ringNoticeQuiet)
+        ringNoticeQuiet = quiet
+        val channelId = if (quiet) {
+            quietCallChannel(ctx)
+        } else {
+            NotifyPolicy.legacyChannel(
+                ctx,
+                RING_CHANNEL_ID,
+                text(ctx, "sa_channel_incoming", "Incoming calls"),
+                NotificationManager.IMPORTANCE_HIGH,
+                silent = true,
+            )
+        }
         val screen = PendingIntent.getActivity(
             ctx,
             210,
@@ -704,14 +765,14 @@ object OwnerRing {
         } else {
             text(ctx, "sa_incoming_title", "Incoming call")
         }
-        val b = NotificationCompat.Builder(ctx, RING_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.sym_call_incoming)
+        val b = NotificationCompat.Builder(ctx, channelId)
+            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx)).addExtras(BageoStatusIcon.extras())
             .setContentTitle(display)
             .setContentText(body)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setFullScreenIntent(screen, true)
+            .setOnlyAlertOnce(quiet)
             .setContentIntent(screen)
             .setOngoing(true)
             .setAutoCancel(false)
@@ -725,9 +786,10 @@ object OwnerRing {
                 text(ctx, "sa_btn_hangup", "Hang up"),
                 actionIntent(ctx, ACTION_DECLINE, 212, h.instanceId),
             )
+        if (!quiet) b.setFullScreenIntent(screen, true)
         try {
             // A new post, so the system shows it (and its full-screen screen) again.
-            if (fresh) nm.cancel(NOTIF_RING_ID)
+            if (drop) nm.cancel(NOTIF_RING_ID)
             nm.notify(NOTIF_RING_ID, b.build())
         } catch (e: Exception) {
             Log.w(TAG, "call notification failed: ${e.message}")
@@ -759,7 +821,7 @@ object OwnerRing {
             text(ctx, "sa_missed_title", "Missed call")
         }
         val b = NotificationCompat.Builder(ctx, channelId)
-            .setSmallIcon(android.R.drawable.stat_notify_missed_call)
+            .setSmallIcon(BageoStatusIcon.ALERT).setColor(BageoStatusIcon.accent(ctx)).addExtras(BageoStatusIcon.extras())
             .setContentTitle(title)
             .setContentText(number.ifBlank { text(ctx, "sa_call_unknown", "Unknown caller") })
             .setContentIntent(open)

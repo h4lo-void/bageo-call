@@ -42,7 +42,7 @@ object DedicatedDndManager {
     private const val RETRY_SLACK_MS = 500L
 
     /** Raise when the rule's look or behavior changes: existing rules are updated once. */
-    private const val RULE_VERSION = 2
+    private const val RULE_VERSION = 3
 
     // NotificationManager.AUTOMATIC_RULE_STATUS_* (ACTIVATED and DEACTIVATED are Android 15+).
     private const val STATUS_REMOVED = 3
@@ -114,13 +114,7 @@ object DedicatedDndManager {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
                 Prefs.standaloneDndRuleVersion(ctx) < RULE_VERSION
             ) {
-                try {
-                    nm.updateAutomaticZenRule(id, buildModeRule(ctx))
-                    Prefs.setStandaloneDndRuleVersion(ctx, RULE_VERSION, mirrors = true)
-                    Log.i(TAG, "updated dedicated zen rule id=$id to a mode that can be turned on by hand")
-                } catch (e: Exception) {
-                    Log.w(TAG, "updateAutomaticZenRule failed: ${e.message}")
-                }
+                upgradeRule(ctx, nm, id, existing[id])
             }
             return id
         }
@@ -134,7 +128,8 @@ object DedicatedDndManager {
             val addedId = nm.addAutomaticZenRule(rule).orEmpty()
             if (addedId.isNotBlank()) {
                 Prefs.setStandaloneDndRuleId(ctx, addedId)
-                Prefs.setStandaloneDndRuleVersion(ctx, RULE_VERSION, mirrors = modeRule)
+                // Before Android 15 the rule is the old kind: version 1, so Android 15 rebuilds it as a mode.
+                Prefs.setStandaloneDndRuleVersion(ctx, if (modeRule) RULE_VERSION else 1, mirrors = modeRule)
                 Log.i(TAG, "created dedicated zen rule id=$addedId mode=$modeRule")
             }
             addedId
@@ -145,11 +140,40 @@ object DedicatedDndManager {
     }
 
     /**
+     * Brings a saved rule up to [RULE_VERSION]. A rule from before version 2 is rebuilt as a mode;
+     * a newer one only gets the new icon, so what the owner changed in Settings (name, exceptions) stays.
+     * The version is saved only after the rule is read back with the new icon; otherwise the next start tries again.
+     */
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private fun upgradeRule(ctx: Context, nm: NotificationManager, id: String, current: AutomaticZenRule?) {
+        try {
+            val iconOnly = current != null && Prefs.standaloneDndRuleVersion(ctx) >= 2
+            val mirrors = if (iconOnly) Prefs.standaloneDndRuleMirrors(ctx) else true
+            val updated = if (current != null && iconOnly) {
+                AutomaticZenRule.Builder(current).setIconResId(R.drawable.ic_bageo_mode).build()
+            } else {
+                buildModeRule(ctx, enabled = current?.isEnabled ?: true)
+            }
+            nm.updateAutomaticZenRule(id, updated)
+            val readBack = nm.getAutomaticZenRule(id)
+            val filterOk = iconOnly || readBack?.interruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
+            if (readBack?.iconResId == R.drawable.ic_bageo_mode && filterOk) {
+                Prefs.setStandaloneDndRuleVersion(ctx, RULE_VERSION, mirrors = mirrors)
+                Log.i(TAG, "updated dedicated zen rule id=$id to version $RULE_VERSION")
+            } else {
+                Log.w(TAG, "zen rule id=$id still has another icon after the update; will retry at next start")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "updateAutomaticZenRule failed: ${e.message}")
+        }
+    }
+
+    /**
      * Android 15+: a mode the owner can turn on and off (status bar panel, Settings) that
      * does not silence anything: Bageo's AI mode does the silencing it needs itself.
      */
     @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
-    private fun buildModeRule(ctx: Context): AutomaticZenRule =
+    private fun buildModeRule(ctx: Context, enabled: Boolean = true): AutomaticZenRule =
         AutomaticZenRule.Builder(ctx.getString(R.string.sa_dnd_rule_name), conditionUri)
             .setType(AutomaticZenRule.TYPE_OTHER)
             .setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
@@ -157,7 +181,7 @@ object DedicatedDndManager {
             .setTriggerDescription(ctx.getString(R.string.sa_dnd_rule_trigger))
             .setIconResId(R.drawable.ic_bageo_mode)
             .setConfigurationActivity(ComponentName(ctx, MainActivity::class.java))
-            .setEnabled(true)
+            .setEnabled(enabled)
             .build()
 
     /** Android 14 and older: the rule as earlier versions made it. */

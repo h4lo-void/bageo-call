@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_mode_err_no_module">Bageo のシステム モジュールが動いていません。スマホを再起動してからもう一度お試しください。</string>
+    <string name="sa_mode_err_in_call">通話中です。通話を終えてからもう一度お試しください。</string>
+    <string name="sa_mode_err_busy">切り替え中です。少しお待ちください。</string>
+    <string name="sa_mode_err_save">変更を保存できませんでした。もう一度お試しください。</string>
+    <string name="sa_mode_err_dialer">Bageo を既定の電話アプリにできませんでした。もう一度お試しください。</string>
+    <string name="sa_mode_err_screening">Bageo を着信フィルタ アプリにできませんでした。もう一度お試しください。</string>
+    <string name="sa_mode_err_dnd">サイレント モードを変更できませんでした。もう一度お試しください。</string>
+    <string name="sa_mode_err_dnd_mode">設定 → モードで「%1$s」をオフにしてから、もう一度お試しください。</string>
+    <string name="sa_mode_err_volume">着信音の音量が小さいままです。音量ボタンで上げてください。</string>
+    <string name="sa_mode_err_other">切り替えできませんでした。もう一度お試しください。</string>
+</resources>

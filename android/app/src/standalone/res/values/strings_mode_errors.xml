@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <!-- Why switching between AI answering and a normal phone did not work (ModeErrors): what happened and what to do. -->
+    <string name="sa_mode_err_no_module">Bageo\'s system module isn\'t running. Restart your phone and try again.</string>
+    <string name="sa_mode_err_in_call">You\'re on a call. Hang up and try again.</string>
+    <string name="sa_mode_err_busy">Still switching. Wait a moment.</string>
+    <string name="sa_mode_err_save">Couldn\'t save the change. Try again.</string>
+    <string name="sa_mode_err_dialer">Couldn\'t make Bageo the default phone app. Try again.</string>
+    <string name="sa_mode_err_screening">Couldn\'t make Bageo the call screening app. Try again.</string>
+    <string name="sa_mode_err_dnd">Couldn\'t change Do Not Disturb. Try again.</string>
+    <!-- %1$s: the name of the owner's own Do Not Disturb mode that is still on. -->
+    <string name="sa_mode_err_dnd_mode">Turn off “%1$s” in Settings → Modes, then try again.</string>
+    <string name="sa_mode_err_volume">Ring volume is still low. Turn it up with the volume buttons.</string>
+    <string name="sa_mode_err_other">Couldn\'t switch. Try again.</string>
+</resources>

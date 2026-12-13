@@ -15,6 +15,7 @@ import android.os.Bundle
 class StandaloneUi(private val activity: Activity) {
     fun onCreate(savedInstanceState: Bundle?) {}
     fun onNewIntent(intent: Intent) {}
+    fun onConfigurationChanged() {}
     fun onStart() {}
     fun onStop() {}
     fun onResume() {}
@@ -26,5 +27,6 @@ class StandaloneUi(private val activity: Activity) {
 
     companion object {
         const val ENABLED = false
+        fun wrapContext(base: android.content.Context): android.content.Context = base
     }
 }

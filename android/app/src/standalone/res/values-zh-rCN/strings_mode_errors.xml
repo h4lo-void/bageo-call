@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_mode_err_no_module">Bageo 系统模块没有启动，请重启手机后再试。</string>
+    <string name="sa_mode_err_in_call">正在通话，请挂断后再试。</string>
+    <string name="sa_mode_err_busy">还在切换，请稍等。</string>
+    <string name="sa_mode_err_save">设置没有保存，请再试一次。</string>
+    <string name="sa_mode_err_dialer">没能把 Bageo 设为默认电话 App，请再试一次。</string>
+    <string name="sa_mode_err_screening">没能把 Bageo 设为来电过滤 App，请再试一次。</string>
+    <string name="sa_mode_err_dnd">没能更改勿扰模式，请再试一次。</string>
+    <string name="sa_mode_err_dnd_mode">请到“设置 → 模式”关闭“%1$s”后再试。</string>
+    <string name="sa_mode_err_volume">铃声音量还是太小，请用音量键调大。</string>
+    <string name="sa_mode_err_other">没能切换，请再试一次。</string>
+</resources>

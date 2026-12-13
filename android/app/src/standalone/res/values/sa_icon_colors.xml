@@ -7,6 +7,9 @@
     <color name="sa_icon_black_bg">#1C1C1E</color>
     <color name="sa_icon_line_bg">#F2F2F7</color>
     <color name="sa_icon_blue_bg">#3A5BD9</color>
+    <!-- Notification tint for the white and the line icon: each its own ink grey, readable on a light shade. -->
+    <color name="sa_icon_notif_white">#48484A</color>
+    <color name="sa_icon_notif_line">#636366</color>
     <color name="sa_icon_theme_bg">#D9E2FF</color>
     <color name="sa_icon_theme_fg">#24396E</color>
 </resources>

@@ -42,6 +42,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ImageView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -88,6 +89,11 @@ class StandaloneUi(private val activity: Activity) {
     private var embeddedSettingsSynced = false
     private var consoleLoaded = false
     private var pageReady = false
+
+    /** The system bars as last reported; the page gets them as --bageo-inset-* (see [injectInsets]). */
+    private var lastBars: androidx.core.graphics.Insets? = null
+    private var lastImeUp = false
+    private val themeBridge by lazy { ThemeBridge(activity) }
     private var grantRequestedAt = 0L
     private var grantRationaleBefore: Map<String, Boolean> = emptyMap()
     private var contactsRationaleBefore = false
@@ -135,6 +141,14 @@ class StandaloneUi(private val activity: Activity) {
         }
     }
 
+    private val backPollRunnable = object : Runnable {
+        override fun run() {
+            if (activity.isDestroyed) return
+            if (!canBackPushed) refreshBackCapability()
+            handler.postDelayed(this, 2000L)
+        }
+    }
+
     private val runtimePermissions: List<String> by lazy {
         val items = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
@@ -150,18 +164,16 @@ class StandaloneUi(private val activity: Activity) {
         items
     }
 
-    private val privilegedPermissions = listOf(
-        "android.permission.CAPTURE_AUDIO_OUTPUT",
-        "android.permission.MODIFY_PHONE_STATE",
-        "android.permission.CONTROL_INCALL_EXPERIENCE",
-    )
 
     @SuppressLint("SetJavaScriptEnabled")
     fun onCreate(savedInstanceState: Bundle?) {
         activity.setContentView(R.layout.activity_standalone)
+        AppLook.applySplashTheme(activity)
         rootView = activity.findViewById(R.id.saRoot)
         webView = activity.findViewById(R.id.saWebView)
         loadingOverlay = activity.findViewById(R.id.saLoading)
+        activity.findViewById<ImageView>(R.id.saLoadingIcon)
+            .setImageResource(AppLook.loadingIcon(AppLook.pickedIcon(activity)))
 
         applySystemBarInsets(rootView)
         syncSystemBarsWithSystemNightMode()
@@ -187,6 +199,17 @@ class StandaloneUi(private val activity: Activity) {
         handleLaunchIntent(intent)
     }
 
+    /**
+     * Rotation and window resizes do not re-create the activity (manifest configChanges), so the
+     * page and its unsaved draft stay. Android sends fresh insets after a rotation; the page is
+     * also told again once the new size has settled.
+     */
+    fun onConfigurationChanged() {
+        if (!::webView.isInitialized) return
+        webView.requestApplyInsets()
+        webView.post { injectInsets() }
+    }
+
     fun onStart() {
         LocalAudioGuard(activity).setConsolePreviewAllowed(true)
         // In normal-phone mode the app's call link is up only while the console shows (AI errands).
@@ -199,6 +222,7 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     fun onStop() {
+        syncLook()
         finishAppIconSwitch()
         LocalAudioGuard(activity).setConsolePreviewAllowed(false)
         CallAudioService.onConsoleHidden(activity)
@@ -225,6 +249,8 @@ class StandaloneUi(private val activity: Activity) {
         }
         handler.removeCallbacks(pollRunnable)
         handler.post(pollRunnable)
+        handler.removeCallbacks(backPollRunnable)
+        handler.post(backPollRunnable)
         // Back in the app (say, from downloading a translation language): the page
         // does not get a visibility change from the WebView, so tell it.
         if (::webView.isInitialized) webView.evaluateJavascript("if(window.__bageoResumed)window.__bageoResumed();", null)
@@ -234,6 +260,7 @@ class StandaloneUi(private val activity: Activity) {
         PhoneModeManager.removeListener(modeListener)
         PhoneModeManager.removeResultListener(resultListener)
         handler.removeCallbacks(pollRunnable)
+        handler.removeCallbacks(backPollRunnable)
     }
 
     fun onDestroy() {
@@ -241,6 +268,7 @@ class StandaloneUi(private val activity: Activity) {
         liveBridge?.detach()
         liveBridge = null
         handler.removeCallbacks(pollRunnable)
+        handler.removeCallbacks(backPollRunnable)
         httpExecutor.shutdown()
         fileUploadCallback?.onReceiveValue(null)
         fileUploadCallback = null
@@ -249,7 +277,106 @@ class StandaloneUi(private val activity: Activity) {
         }
     }
 
+    /** Android 14+: the back gesture is forwarded to the page as it moves (see [PageBackCallback]). */
+    private var backRegistered = false
+
+    /** The page has pushed its back state (setCanBack) since it loaded; the poll then stands by. */
+    @Volatile
+    private var canBackPushed = false
+    private var backInProgress = false
+
+    /**
+     * The page owns the gesture's picture (window.__bageoBack, see the page's "Predictive back"):
+     * "start" answers whether it has a screen to go back from, "progress" follows the finger,
+     * "cancel" springs back, "commit" plays the finish and then goes back itself. A page that
+     * answers false (or a back key, which has no gesture) gets the old back handling.
+     */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private inner class PageBackCallback : android.window.OnBackAnimationCallback {
+        private var gestureActive = false
+
+        private fun edgeOf(e: android.window.BackEvent) =
+            if (e.swipeEdge == android.window.BackEvent.EDGE_RIGHT) 1 else 0
+
+        private fun call(phase: String, progress: Float, edge: Int, onResult: ((Boolean) -> Unit)? = null) {
+            if (!consoleLoaded || !::webView.isInitialized) {
+                onResult?.invoke(false)
+                return
+            }
+            webView.evaluateJavascript(
+                "(function(){try{return window.__bageoBack?!!window.__bageoBack('$phase',$progress,$edge):false}catch(e){return false}})()",
+            ) { raw -> onResult?.invoke(raw == "true") }
+        }
+
+        private var edge = 0
+
+        override fun onBackStarted(backEvent: android.window.BackEvent) {
+            backInProgress = true
+            gestureActive = true
+            edge = edgeOf(backEvent)
+            call("start", backEvent.progress, edge)
+        }
+
+        override fun onBackProgressed(backEvent: android.window.BackEvent) {
+            edge = edgeOf(backEvent)
+            call("progress", backEvent.progress, edge)
+        }
+
+        override fun onBackCancelled() {
+            backInProgress = false
+            gestureActive = false
+            call("cancel", 0f, edge)
+        }
+
+        override fun onBackInvoked() {
+            backInProgress = false
+            val wasGesture = gestureActive
+            gestureActive = false
+            if (!wasGesture) {
+                if (!handleBack()) activity.finish()
+                return
+            }
+            call("commit", 1f, edge) { taken ->
+                if (!taken && !activity.isDestroyed && !handleBack()) activity.finish()
+            }
+        }
+    }
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun setPageBackRegistered(on: Boolean) {
+        val cb = backCallback as? PageBackCallback ?: return
+        if (on == backRegistered) return
+        try {
+            if (on) {
+                activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+            } else {
+                activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+            }
+            backRegistered = on
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * The page may define window.__bageoCanBack(): true while it has a screen to go back to. With
+     * nothing to go back to the callback is taken off, so the system shows its own back-to-home
+     * animation; a page without that function keeps the callback on (back is always the page's).
+     */
+    private fun refreshBackCapability() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        if (!::webView.isInitialized || !consoleLoaded || backInProgress) return
+        webView.evaluateJavascript(
+            "(function(){try{return window.__bageoCanBack?(window.__bageoCanBack()?1:0):-1}catch(e){return -1}})()",
+        ) { raw ->
+            if (!backInProgress && !activity.isDestroyed) setPageBackRegistered(raw?.trim() != "0")
+        }
+    }
+
     private fun registerBackNavigation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            backCallback = PageBackCallback()
+            setPageBackRegistered(true)
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val cb = OnBackInvokedCallback {
                 if (!handleBack()) {
@@ -265,6 +392,11 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     private fun unregisterBackNavigation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            setPageBackRegistered(false)
+            backCallback = null
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             (backCallback as? OnBackInvokedCallback)?.let {
                 try {
@@ -412,6 +544,7 @@ class StandaloneUi(private val activity: Activity) {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
         webView.addJavascriptInterface(MobileAppJsBridge(), "BageoAndroid")
+        webView.addJavascriptInterface(themeBridge, "BageoTheme")
         val bridge = LiveJsBridge(activity) { if (::webView.isInitialized) webView else null }
         liveBridge = bridge
         bridge.attach()
@@ -426,12 +559,19 @@ class StandaloneUi(private val activity: Activity) {
                 return serveConsoleRequest(req)
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                canBackPushed = false
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (!pageReady && url != null && url.contains("/calls/mobile")) {
                     pageReady = true
                     hideSplash()
                     pushNativeState()
+                    injectInsets()
+                    syncLook()
                 }
             }
 
@@ -720,12 +860,10 @@ class StandaloneUi(private val activity: Activity) {
         val ai = mode == Prefs.PHONE_MODE_AI
         val switching = PhoneModeManager.isSwitching()
 
-        val roleManager = activity.getSystemService(RoleManager::class.java)
-        val moduleOk = isPrivilegedSystemApp() && privilegedPermissions.all { isGranted(it) }
+        val moduleOk = AnswerReadiness.moduleOk(activity)
         val permsOk = runtimePermissions.all { isGranted(it) }
-        val dialerOk = DialerRoleHelper.isDefaultDialer(activity) ||
-            roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true
-        val screeningOk = roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+        val dialerOk = AnswerReadiness.dialerOk(activity)
+        val screeningOk = AnswerReadiness.screeningOk(activity)
         val dndOk = activity.getSystemService(NotificationManager::class.java)
             ?.isNotificationPolicyAccessGranted == true
         val batteryOk = activity.getSystemService(PowerManager::class.java)
@@ -741,6 +879,7 @@ class StandaloneUi(private val activity: Activity) {
         val checks = JSONObject()
             .put("module_ok", moduleOk)
             .put("perms_ok", permsOk)
+            .put("call_perms_ok", AnswerReadiness.callPermsOk(activity))
             .put("dialer_ok", dialerOk)
             .put("screening_ok", screeningOk)
             .put("dnd_ok", dndOk)
@@ -748,6 +887,7 @@ class StandaloneUi(private val activity: Activity) {
             .put("contacts_perm", contactsPerm)
             .put("uplink_ok", canInject && telephonyOut)
             .put("sms_ok", isGranted(Manifest.permission.SEND_SMS))
+            .put("notif_ok", androidx.core.app.NotificationManagerCompat.from(activity).areNotificationsEnabled())
 
         val prefs = JSONObject()
             .put("daily_sound", Prefs.isStandaloneDailySound(activity))
@@ -758,14 +898,16 @@ class StandaloneUi(private val activity: Activity) {
             .put("whitelist_action", Prefs.standaloneWhitelistAction(activity))
 
         // How the last switch went: why it failed, or a ring volume left for the owner to turn up.
+        // A code the page words itself, and a sentence in the app's language (as the page has it now).
         val last = PhoneModeManager.lastResult()
-        val errText = when {
+        val errCode = when {
             last == null || switching -> ""
-            !last.ok -> activity.getString(R.string.mode_failed, modeErrorText(last))
-            last.warning == PhoneModeManager.WARN_VOLUME && !ai && !ringIsOn() ->
-                activity.getString(R.string.mode_err_volume)
+            !last.ok -> ModeErrors.code(last.error, last.dndMode)
+            last.warning == PhoneModeManager.WARN_VOLUME && !ai && !ringIsOn() -> ModeErrors.VOLUME
             else -> ""
         }
+        val errArg = if (errCode == ModeErrors.DND_MODE) last?.dndMode.orEmpty() else ""
+        val errText = if (errCode.isEmpty()) "" else ModeErrors.text(AppLook.wrap(activity.applicationContext), errCode, errArg)
 
         val sims = try {
             SimList.read(activity) ?: JSONArray()
@@ -778,6 +920,8 @@ class StandaloneUi(private val activity: Activity) {
             .put("ai_enabled", ai)
             .put("switching", switching)
             .put("mode_error", errText)
+            .put("mode_error_code", errCode)
+            .put("mode_error_arg", errArg)
             .put("audio_fit", UplinkTuneStore.fit(activity).id)
             .put(
                 "audio_fit_note",
@@ -804,6 +948,7 @@ class StandaloneUi(private val activity: Activity) {
 
     private fun pushNativeState() {
         if (!consoleLoaded || !pageReady || !::webView.isInitialized || activity.isDestroyed) return
+        CallAudioService.recheckAnswerReadiness()
         val json = buildNativeStateJson().toString()
         webView.evaluateJavascript(
             "if(window.__onBageoNativeState)window.__onBageoNativeState($json);",
@@ -915,6 +1060,7 @@ class StandaloneUi(private val activity: Activity) {
                     if (!hasRequiredPerms()) {
                         pendingAutoAiAfterPerms = true
                         requestMissingRuntimePermissions()
+                        pushNativeState()
                         return@runOnUiThread
                     }
                     startModeSwitch(Prefs.PHONE_MODE_AI)
@@ -962,6 +1108,10 @@ class StandaloneUi(private val activity: Activity) {
                         }
                     }
                     "battery" -> requestBatteryExemption()
+                    "notif_settings" -> launch(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName),
+                    )
                     "app_settings" -> launch(
                         Intent(
                             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -1044,6 +1194,34 @@ class StandaloneUi(private val activity: Activity) {
                 val dark = theme == "dark"
                 applySystemBarTheme(dark)
                 if (::webView.isInitialized) webView.setBackgroundColor(pageColor(dark))
+                syncLook()
+            }
+        }
+
+        /**
+         * The page's theme choice ("light" | "dark" | "auto") and language code, pushed as soon as
+         * it applies them. Written to [Prefs] at once; the localStorage read stays as a fallback.
+         */
+        @JavascriptInterface
+        fun setLook(themeMode: String, lang: String) {
+            activity.runOnUiThread {
+                if (activity.isDestroyed) return@runOnUiThread
+                Prefs.setAppThemeMode(activity, themeMode)
+                val langChanged = Prefs.appLanguage(activity) != lang.trim().take(35)
+                Prefs.setAppLanguage(activity, lang)
+                AppLook.applySplashTheme(activity)
+                if (langChanged) CallAudioService.relocalizeNotices(activity)
+            }
+        }
+
+        /** True while the page has a screen to go back to; takes effect at once. */
+        @JavascriptInterface
+        fun setCanBack(can: Boolean) {
+            activity.runOnUiThread {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !backInProgress && !activity.isDestroyed) {
+                    canBackPushed = true
+                    setPageBackRegistered(can)
+                }
             }
         }
 
@@ -1239,6 +1417,9 @@ class StandaloneUi(private val activity: Activity) {
             return false
         }
         iconPrefs().edit().putString(KEY_APP_ICON, id).apply()
+        AppLook.applySplashTheme(activity)
+        // The ongoing notification takes its tint from the pick: post it again now.
+        CallAudioService.refreshNotification(activity)
         return true
     }
 
@@ -1343,25 +1524,6 @@ class StandaloneUi(private val activity: Activity) {
         (activity.getSystemService(AudioManager::class.java)?.getStreamVolume(AudioManager.STREAM_RING) ?: 0) > 0
     } catch (_: Exception) {
         false
-    }
-
-    private fun modeErrorText(result: PhoneModeManager.Result): String {
-        if (result.error == PhoneModeManager.ERR_DND && result.dndMode.isNotEmpty()) {
-            return activity.getString(R.string.mode_err_dnd_mode, result.dndMode)
-        }
-        return activity.getString(
-            when (result.error) {
-                PhoneModeManager.ERR_IN_CALL -> R.string.mode_err_in_call
-                PhoneModeManager.ERR_BUSY -> R.string.mode_err_busy
-                PhoneModeManager.ERR_NO_ROOT -> R.string.mode_err_no_root
-                PhoneModeManager.ERR_SAVE -> R.string.mode_err_save
-                PhoneModeManager.ERR_DIALER -> R.string.mode_err_dialer
-                PhoneModeManager.ERR_SCREENING -> R.string.mode_err_screening
-                PhoneModeManager.ERR_DND -> R.string.mode_err_dnd
-                PhoneModeManager.ERR_VOLUME -> R.string.mode_err_volume
-                else -> R.string.mode_err_other
-            },
-        )
     }
 
     // ---------------------------------------------------------------- Exports & File Picker
@@ -1719,12 +1881,6 @@ class StandaloneUi(private val activity: Activity) {
     private fun isGranted(perm: String): Boolean =
         ContextCompat.checkSelfPermission(activity, perm) == PackageManager.PERMISSION_GRANTED
 
-    private fun isPrivilegedSystemApp(): Boolean {
-        val info = activity.applicationInfo
-        return (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
-            info.sourceDir.orEmpty().contains("/priv-app/")
-    }
-
     private fun isServiceRunning(): Boolean = try {
         val am = activity.getSystemService(ActivityManager::class.java)
         @Suppress("DEPRECATION")
@@ -1768,9 +1924,9 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     /** The page's own two colours (white, black) for the window round it and the system bars. */
-    private fun pageColor(dark: Boolean): Int = if (dark) PAGE_DARK else PAGE_LIGHT
+    private fun pageColor(dark: Boolean): Int = themeBridge.pageColor(dark)
 
-    private fun navColor(dark: Boolean): Int = if (dark) NAV_DARK else NAV_LIGHT
+    private fun navColor(dark: Boolean): Int = themeBridge.navColor(dark)
 
     private fun syncSystemBarsWithSystemNightMode() {
         applySystemBarTheme(isSystemNight())
@@ -1791,8 +1947,50 @@ class StandaloneUi(private val activity: Activity) {
             val ctrl = WindowCompat.getInsetsController(activity.window, rootView)
             ctrl.isAppearanceLightStatusBars = !isDark
             ctrl.isAppearanceLightNavigationBars = !isDark
+            // Gesture and button bars stay clear (the page colour shows through) instead of a grey scrim.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                activity.window.isNavigationBarContrastEnforced = false
+            }
         } catch (_: Exception) {
         }
+    }
+
+    /**
+     * Hands the page the system bar heights (CSS px) as --bageo-inset-top/-bottom/-left/-right: a WebView
+     * answers env(safe-area-inset-*) with the display cutout only, so the page prefers these.
+     * Sent on every insets change and again once the page has loaded.
+     */
+    /**
+     * Copies the page's theme choice (pca.theme_mode) and language (pca.lang, else the language
+     * the server chose) into [Prefs], so the call screens and the next start's splash screen
+     * look like the app. The page is the owner of both; this only reads them.
+     */
+    private fun syncLook() {
+        if (!::webView.isInitialized) return
+        val js = "(function(){try{return (localStorage.getItem('pca.theme_mode')||'auto')+'|'+" +
+            "(localStorage.getItem('pca.lang')||localStorage.getItem('pca.srvlang')||'')}catch(e){return ''}})()"
+        webView.evaluateJavascript(js) { raw ->
+            val s = raw?.trim('"').orEmpty()
+            if (!s.contains('|')) return@evaluateJavascript
+            val mode = s.substringBefore('|')
+            val lang = s.substringAfter('|')
+            Prefs.setAppThemeMode(activity, mode)
+            Prefs.setAppLanguage(activity, lang)
+            AppLook.applySplashTheme(activity)
+        }
+    }
+
+    private fun injectInsets() {
+        val bars = lastBars ?: return
+        if (!::webView.isInitialized) return
+        val d = activity.resources.displayMetrics.density
+        fun px(v: Int) = "${v / d}px"
+        val js = "(function(){var s=document.documentElement.style;" +
+            "s.setProperty('--bageo-inset-top','${px(bars.top)}');" +
+            "s.setProperty('--bageo-inset-bottom','${px(bars.bottom)}');" +
+            "s.setProperty('--bageo-inset-left','${px(bars.left)}');" +
+            "s.setProperty('--bageo-inset-right','${px(bars.right)}');})()"
+        webView.evaluateJavascript(js, null)
     }
 
     private fun applySystemBarInsets(root: View) {
@@ -1807,14 +2005,29 @@ class StandaloneUi(private val activity: Activity) {
             // (env(safe-area-inset-top / -bottom)), like the system apps: its header
             // and tab bar run to the screen edges and a sheet's dimming covers the
             // status bar too. Padding here as well left empty strips. Only the
-            // keyboard pushes the page up.
-            view.setPadding(bars.left, 0, bars.right, (ime.bottom - bars.bottom).coerceAtLeast(0))
+            // keyboard pushes the page up. The sides (landscape bars and cutout) go to
+            // the page as --bageo-inset-left/-right too.
+            // The keyboard covers the gesture bar too (its inset includes it), so the page is lifted
+            // by the whole keyboard and its bottom inset is 0 meanwhile: the bar is not counted twice.
+            val keyboardUp = insets.isVisible(WindowInsetsCompat.Type.ime()) && ime.bottom > 0
+            if (keyboardUp != lastImeUp) {
+                lastImeUp = keyboardUp
+                if (::webView.isInitialized) {
+                    webView.evaluateJavascript("window.__onBageoIme && window.__onBageoIme($keyboardUp)", null)
+                }
+            }
+            lastBars = androidx.core.graphics.Insets.of(bars.left, bars.top, bars.right, if (keyboardUp) 0 else bars.bottom)
+            injectInsets()
+            view.setPadding(0, 0, 0, if (keyboardUp) ime.bottom else 0)
             insets
         }
     }
 
     companion object {
         const val ENABLED = true
+
+        /** The app's language and theme on a screen's base context (see [AppLook]). */
+        fun wrapContext(base: Context): Context = AppLook.wrap(base)
         private const val TAG = "StandaloneUi"
 
         /**
@@ -1849,10 +2062,6 @@ class StandaloneUi(private val activity: Activity) {
         private const val POLL_READY_MS = 200L
         private const val TICK_MS = 2_500L
         private const val INSTANT_DENIAL_MS = 350L
-        private const val PAGE_LIGHT = 0xFFFFFFFF.toInt()
-        private const val PAGE_DARK = 0xFF000000.toInt()
-        private const val NAV_LIGHT = 0xFFFAFAFC.toInt()
-        private const val NAV_DARK = 0xFF121214.toInt()
 
         /** The app icons the owner can pick: id (as the page names it) to its launcher alias. */
         private val APP_ICONS = linkedMapOf(

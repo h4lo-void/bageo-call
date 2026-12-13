@@ -3117,7 +3117,12 @@ class CallAudioService : Service() {
     private fun notifyUplinkMissing() {
         if (uplinkMissingNotified) return
         uplinkMissingNotified = true
+        postUplinkMissing()
+    }
+
+    private fun postUplinkMissing() {
         val nm = getSystemService(NotificationManager::class.java)
+        val lc = Prefs.localized(this)
         val channelId = NotifyPolicy.legacyChannel(
             this,
             "call_stream_info",
@@ -3125,9 +3130,9 @@ class CallAudioService : Service() {
             NotificationManager.IMPORTANCE_LOW,
         )
         val n = NotificationCompat.Builder(this, channelId)
-            .setContentTitle(getString(R.string.uplink_missing_title))
-            .setContentText(getString(R.string.uplink_missing_text))
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(lc.getString(R.string.uplink_missing_title))
+            .setContentText(lc.getString(R.string.uplink_missing_text))
+            .setSmallIcon(BageoStatusIcon.ALERT).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
             .setAutoCancel(true)
             .setSilent(true)
             .build()
@@ -3433,6 +3438,8 @@ class CallAudioService : Service() {
     /** How an OFFHOOK call is handled: with the AI, as the owner's own call, or not yet known. */
     internal enum class OffhookKind { AI, OWN, UNKNOWN }
 
+    private var postedGap: AnswerReadiness.Gap? = null
+
     private fun buildNotification(text: String, callStyle: Boolean = true): Notification {
         val channelId = NotifyPolicy.legacyChannel(
             this,
@@ -3451,7 +3458,7 @@ class CallAudioService : Service() {
             return NotificationCompat.Builder(this, channelId)
                 .setContentTitle(getString(R.string.notification_title))
                 .setContentText(if (enabled) text else getString(R.string.notification_text_normal))
-                .setSmallIcon(android.R.drawable.ic_lock_silent_mode)
+                .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
                 .setContentIntent(pi)
                 .setOngoing(true)
                 .setSilent(true)
@@ -3465,9 +3472,18 @@ class CallAudioService : Service() {
         // A call in progress gets its own channel: shown with the alerting notifications
         // (expanded, buttons visible) instead of the collapsed silent section. No sound.
         val live = inAiCall || ownerOnCall
+        val gap = if (enabled && !live) {
+            AnswerReadiness.refreshKey { mainHandler.post { updateNotification() } }
+            AnswerReadiness.firstGap(this)
+        } else {
+            AnswerReadiness.Gap.NONE
+        }
+        postedGap = gap
         val title = when {
             inAiCall -> standaloneString("sa_notif_ai_call_title", "AI 正在通話中")
             ownerOnCall -> standaloneString("sa_notif_owner_call_title", "通話中（本人接聽）")
+            enabled && gap != AnswerReadiness.Gap.NONE ->
+                standaloneString("sa_call_notready_title", "AI 接聽尚未就緒")
             enabled -> standaloneString("sa_call_idle_title", "AI 接聽已開啟")
             else -> getString(R.string.notification_text_normal)
         }
@@ -3476,6 +3492,13 @@ class CallAudioService : Service() {
         val callerLabel = callerKnown.ifBlank { text }
         val contentText = when {
             live -> callerLabel
+            enabled && gap != AnswerReadiness.Gap.NONE -> when (gap) {
+                AnswerReadiness.Gap.MODULE -> standaloneString("sa_call_notready_module", "模組尚未運作")
+                AnswerReadiness.Gap.PERMISSIONS -> standaloneString("sa_call_notready_perms", "缺少通話權限")
+                AnswerReadiness.Gap.DIALER -> standaloneString("sa_call_notready_dialer", "還不是預設電話 App")
+                AnswerReadiness.Gap.SCREENING -> standaloneString("sa_call_notready_screening", "還不是來電過濾 App")
+                else -> standaloneString("sa_call_notready_key", "還沒填 AI 金鑰")
+            }
             enabled -> standaloneString("sa_call_idle_text", "來電會先由 AI 接聽")
             else -> getString(R.string.notification_text_normal)
         }
@@ -3504,7 +3527,7 @@ class CallAudioService : Service() {
         val builder = NotificationCompat.Builder(this, if (live) ensureLiveCallChannel() else channelId)
             .setContentTitle(title)
             .setContentText(contentText)
-            .setSmallIcon(android.R.drawable.ic_lock_silent_mode)
+            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
             .setContentIntent(contentPi)
             .setOngoing(true)
             .setSilent(true)
@@ -3610,7 +3633,7 @@ class CallAudioService : Service() {
 
     private fun standaloneString(name: String, fallback: String): String = try {
         val id = resources.getIdentifier(name, "string", packageName)
-        if (id != 0) getString(id) else fallback
+        if (id != 0) Prefs.localized(this).getString(id) else fallback
     } catch (_: Exception) {
         fallback
     }
@@ -3939,6 +3962,21 @@ class CallAudioService : Service() {
         }
     }
 
+    /** What [notifyAndLaunchOwnerUi] showed, so the notice can be posted again quiet or with its banner. */
+    private data class OwnerNotice(
+        val mode: String,
+        val callerId: String,
+        val callerName: String,
+        val reason: String,
+        val urgentId: String,
+        val instanceId: Long,
+    )
+
+    /** The owner-call notice up now; null when none is. */
+    @Volatile private var ownerNotice: OwnerNotice? = null
+    /** [ownerNotice] was posted quiet: the call screen shows its call. */
+    @Volatile private var ownerNoticeQuiet = false
+
     private fun notifyAndLaunchOwnerUi(
         mode: String,
         callerId: String,
@@ -3947,9 +3985,50 @@ class CallAudioService : Service() {
         urgentId: String,
         instanceId: Long = NO_CALL_INSTANCE,
     ) {
+        val n = OwnerNotice(mode, callerId, callerName, reason, urgentId, instanceId)
+        val ownerEvent = if (mode == "urgent_prompt") NotifyEvent.URGENT else NotifyEvent.IMPORTANT_CALL
+        // "Notify me" off for this event: no notice; the call screen still opens so the call can be answered.
+        if (NotifyPolicy.isOn(this, ownerEvent)) {
+            ownerNotice = n
+            postOwnerNotice(n, quiet = OwnerRing.callScreenShows(instanceId))
+        }
+        launchOwnerCallUi(mode, callerId, callerName, reason, urgentId, instanceId)
+    }
+
+    /**
+     * The call screen came up or left ([OwnerRing.setCallScreenShowing]): the owner-call notice
+     * goes quiet while the screen shows its call (its banner would cover the screen's buttons)
+     * and gets the banner back once it does not (not while the screen is off).
+     */
+    private fun relocalizeNotices() {
+        if (Prefs.isAiCallEnabled(this) || callActive) updateNotification()
+        ownerNotice?.let { postOwnerNotice(it, ownerNoticeQuiet, relabel = true) }
+        val shown = try {
+            getSystemService(NotificationManager::class.java)?.activeNotifications?.any { it.id == NOTIF_INFO_ID } == true
+        } catch (_: Exception) {
+            false
+        }
+        if (uplinkMissingNotified && shown) postUplinkMissing()
+    }
+
+    private fun refreshOwnerNotice() {
+        val n = ownerNotice ?: return
+        val quiet = OwnerRing.callScreenShows(n.instanceId)
+        if (quiet == ownerNoticeQuiet || (!quiet && !OwnerRing.screenInUse(this))) return
+        postOwnerNotice(n, quiet)
+    }
+
+    /** Post the owner-call notice [n]; [quiet]: silent, in the shade only, no banner or full-screen screen. */
+    private fun postOwnerNotice(n: OwnerNotice, quiet: Boolean, relabel: Boolean = false) {
+        val mode = n.mode
+        val callerId = n.callerId
+        val callerName = n.callerName
+        val reason = n.reason
+        val urgentId = n.urgentId
+        val instanceId = n.instanceId
         val nm = getSystemService(NotificationManager::class.java)
         val ownerEvent = if (mode == "urgent_prompt") NotifyEvent.URGENT else NotifyEvent.IMPORTANT_CALL
-        val chId = NotifyPolicy.channel(this, ownerEvent)
+        val chId = if (quiet) OwnerRing.quietCallChannel(this) else NotifyPolicy.channel(this, ownerEvent)
         val intent = ownerCallIntent(mode, callerId, callerName, reason, urgentId, instanceId)
         val fullScreenPi = PendingIntent.getActivity(
             this,
@@ -3971,16 +4050,17 @@ class CallAudioService : Service() {
             else -> callerId.ifBlank { display }
         }
         val b = NotificationCompat.Builder(this, chId)
-            .setSmallIcon(android.R.drawable.sym_call_incoming)
+            .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setFullScreenIntent(fullScreenPi, true)
             .setContentIntent(fullScreenPi)
             .setAutoCancel(false)
             .setOngoing(true)
+            .setOnlyAlertOnce(quiet || relabel)
+        if (!quiet && !relabel) b.setFullScreenIntent(fullScreenPi, true)
         if (mode == "urgent_prompt") {
             b.addAction(
                 android.R.drawable.ic_menu_call,
@@ -4020,12 +4100,20 @@ class CallAudioService : Service() {
             )
         }
         NotifyPolicy.decorate(this, b, ownerEvent)
-        // "Notify me" off for this event: no notice; the call screen still opens so the call can be answered.
-        if (NotifyPolicy.isOn(this, ownerEvent)) nm.notify(NOTIF_OWNER_CALL_ID, b.build())
-        launchOwnerCallUi(mode, callerId, callerName, reason, urgentId, instanceId)
+        // Banner to quiet: a new post, since an update can leave the banner up.
+        val drop = quiet && !ownerNoticeQuiet
+        ownerNoticeQuiet = quiet
+        try {
+            if (drop) nm.cancel(NOTIF_OWNER_CALL_ID)
+            nm.notify(NOTIF_OWNER_CALL_ID, b.build())
+        } catch (e: Exception) {
+            Log.w(TAG, "owner call notice failed: ${e.message}")
+        }
     }
 
     private fun cancelOwnerCallNotification() {
+        ownerNotice = null
+        ownerNoticeQuiet = false
         try {
             getSystemService(NotificationManager::class.java)?.cancel(NOTIF_OWNER_CALL_ID)
         } catch (_: Exception) {
@@ -4272,6 +4360,20 @@ class CallAudioService : Service() {
             instance?.let { svc -> svc.mainHandler.post { svc.updateNotification() } }
         }
 
+        /** The home page's state was read again: repost the standing notice if what blocks answering changed. */
+        fun recheckAnswerReadiness() {
+            if (!BuildConfig.STANDALONE) return
+            instance?.let { svc ->
+                svc.mainHandler.post {
+                    if (Prefs.isAiCallEnabled(svc) && !svc.callActive && !ownerHandlingCallFlag &&
+                        AnswerReadiness.firstGap(svc) != svc.postedGap
+                    ) {
+                        svc.updateNotification()
+                    }
+                }
+            }
+        }
+
         fun isLiveAiCallActive(): Boolean =
             BuildConfig.STANDALONE && (instance?.let { it.callActive && !ownerHandlingCallFlag } == true)
 
@@ -4393,6 +4495,23 @@ class CallAudioService : Service() {
         fun hangupActiveCall(ctx: Context, instanceId: Long = NO_CALL_INSTANCE) {
             if (!BuildConfig.STANDALONE) return
             startCallServiceCompat(ctx, screenAction(ctx, ACTION_OWNER_HANGUP, instanceId, fromScreen = true))
+        }
+
+        /** The call screen came up or left: the owner-call notice follows ([refreshOwnerNotice]). */
+        fun onCallScreenChanged() {
+            val s = instance ?: return
+            s.mainHandler.post { s.refreshOwnerNotice() }
+        }
+
+        /** The app language changed: the notices already on screen are posted again in it. */
+        fun relocalizeNotices(ctx: Context) {
+            if (!BuildConfig.STANDALONE) return
+            val s = instance
+            if (s == null) {
+                refreshNotification(ctx)
+                return
+            }
+            s.mainHandler.post { s.relocalizeNotices() }
         }
 
         fun refreshNotification(ctx: Context) {

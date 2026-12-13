@@ -4,6 +4,12 @@
 <resources>
     <string name="sa_call_idle_title">AI 応答はオン</string>
     <string name="sa_call_idle_text">着信にはまず AI が応答します</string>
+    <string name="sa_call_notready_title">AI 応答の準備ができていません</string>
+    <string name="sa_call_notready_module">モジュールが動作していません</string>
+    <string name="sa_call_notready_perms">通話の権限がありません</string>
+    <string name="sa_call_notready_dialer">Bageo が既定の電話アプリではありません</string>
+    <string name="sa_call_notready_screening">Bageo が着信フィルタ アプリではありません</string>
+    <string name="sa_call_notready_key">AI キーが未設定です</string>
     <string name="sa_channel_live_call">通話中</string>
     <string name="sa_ai_missed_title">AI が応答できませんでした</string>
     <string name="sa_ai_missed_ringing_text">着信音を鳴らしています。ご自身で応答してください</string>

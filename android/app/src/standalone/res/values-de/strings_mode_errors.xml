@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_mode_err_no_module">Das Systemmodul von Bageo läuft nicht. Starte dein Handy neu und versuch es noch einmal.</string>
+    <string name="sa_mode_err_in_call">Du telefonierst gerade. Leg auf und versuch es noch einmal.</string>
+    <string name="sa_mode_err_busy">Der Wechsel läuft noch. Warte einen Moment.</string>
+    <string name="sa_mode_err_save">Die Änderung wurde nicht gespeichert. Versuch es noch einmal.</string>
+    <string name="sa_mode_err_dialer">Bageo konnte nicht als Standard-Telefon-App festgelegt werden. Versuch es noch einmal.</string>
+    <string name="sa_mode_err_screening">Bageo konnte nicht als App zur Anruffilterung festgelegt werden. Versuch es noch einmal.</string>
+    <string name="sa_mode_err_dnd">„Bitte nicht stören“ ließ sich nicht ändern. Versuch es noch einmal.</string>
+    <string name="sa_mode_err_dnd_mode">Schalte „%1$s“ unter Einstellungen → Modi aus und versuch es noch einmal.</string>
+    <string name="sa_mode_err_volume">Der Klingelton ist noch leise. Stell ihn mit den Lautstärketasten lauter.</string>
+    <string name="sa_mode_err_other">Wechsel nicht möglich. Versuch es noch einmal.</string>
+</resources>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_mode_err_no_module">Le module système de Bageo ne fonctionne pas. Redémarrez votre téléphone, puis réessayez.</string>
+    <string name="sa_mode_err_in_call">Vous êtes en communication. Raccrochez, puis réessayez.</string>
+    <string name="sa_mode_err_busy">Changement en cours. Patientez un instant.</string>
+    <string name="sa_mode_err_save">Impossible d\'enregistrer la modification. Réessayez.</string>
+    <string name="sa_mode_err_dialer">Impossible de définir Bageo comme app Téléphone par défaut. Réessayez.</string>
+    <string name="sa_mode_err_screening">Impossible de définir Bageo comme app de filtrage des appels. Réessayez.</string>
+    <string name="sa_mode_err_dnd">Impossible de modifier Ne pas déranger. Réessayez.</string>
+    <string name="sa_mode_err_dnd_mode">Désactivez « %1$s » dans Paramètres → Modes, puis réessayez.</string>
+    <string name="sa_mode_err_volume">Le volume de la sonnerie est toujours bas. Montez-le avec les boutons de volume.</string>
+    <string name="sa_mode_err_other">Impossible de changer de mode. Réessayez.</string>
+</resources>
