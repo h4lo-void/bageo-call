@@ -7842,11 +7842,6 @@
       "size"
     ]
   },
-  "lp_not_now": {
-    "where": "Dismisses the extra language pack offer.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "lp_installed": {
     "where": "Confirmation after downloading an extra language pack.",
     "who": "the owner",
@@ -8805,6 +8800,107 @@
   },
   "bk_plain_ok": {
     "where": "the button in that confirmation that exports the file without encryption (the other button is Cancel). English: Export unencrypted",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_line": {
+    "where": "the quiet update bar at the top of the Calls screen listing what can be updated ({list} joins items with up_i_sep). English: Updates: {list}",
+    "who": "the owner",
+    "placeholders": [
+      "{list}"
+    ]
+  },
+  "up_i_bageo": {
+    "same_ok": true,
+    "where": "an item in the update bar for a new Bageo version ({ver} is the version number). English: Bageo {ver}",
+    "who": "the owner",
+    "placeholders": [
+      "{ver}"
+    ]
+  },
+  "up_i_data": {
+    "where": "an item in the update bar for updated local call data. English: Data",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_i_lang": {
+    "same_ok": true,
+    "where": "an item in the update bar for a language pack ({name} is the language name). English: {name}",
+    "who": "the owner",
+    "placeholders": [
+      "{name}"
+    ]
+  },
+  "up_i_phone": {
+    "where": "an item in the update bar for a newer phone module ({ver} is the version number). English: Phone module {ver}",
+    "who": "the owner",
+    "placeholders": [
+      "{ver}"
+    ]
+  },
+  "up_i_sep": {
+    "same_ok": true,
+    "where": "the separator joining items in up_line (use your language's list separator, e.g. \", \" for Latin/Korean, \"、\" for Chinese/Japanese, \"، \" for Arabic/Persian/Urdu). English: , ",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_btn": {
+    "where": "the action button on the update bar to apply available updates. English: Update",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_how": {
+    "where": "the button on the update bar when Bageo runs in Docker or Linux and needs manual steps. English: How to update",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_close": {
+    "where": "accessible label for the close button (✕) on the update bar and update dialogs. English: Close",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_bk_title": {
+    "where": "title of the confirmation dialog shown before updating. English: Back up before updating",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_bk_now": {
+    "where": "button in the pre-update dialog that opens the backup export dialog. English: Back up",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_bk_go": {
+    "where": "button in the pre-update dialog that proceeds with the update. English: Continue",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_done": {
+    "where": "short confirmation after updates finish applying. English: Updated",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_failed": {
+    "where": "error shown inside the update bar when applying an update fails. English: Update failed. Nothing was changed.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_docker": {
+    "where": "one-line instruction shown inside the update bar for Docker installs; keep `docker compose pull` unchanged. English: To get it: pull the new image and restart (docker compose pull)",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_linux": {
+    "where": "one-line instruction shown inside the update bar for Linux installs. English: To get it: download and replace the program folder; keep the data folder",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_phone_dl": {
+    "where": "button on the update bar that opens the download page for Bageo or the phone module. English: Download",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "up_phone_how": {
+    "where": "one-line instruction shown under the update bar in the phone app after tapping Download; keep KernelSU unchanged. English: After it downloads, install the file in KernelSU",
     "who": "the owner",
     "placeholders": []
   }

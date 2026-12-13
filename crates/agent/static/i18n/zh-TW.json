@@ -1347,7 +1347,6 @@
     "ex_desc": "這些語言都能用於通話。下載後也能用在通知和這個 App。",
     "ex_search_ph": "搜尋語言",
     "lp_ask": "下載{name}語言包（{size}）？",
-    "lp_not_now": "先不用",
     "lp_installed": "語言包已下載。",
     "lp_removed": "語言包已刪除。",
     "lp_failed": "語言包操作失敗，請再試一次。",
@@ -1690,6 +1689,24 @@
     "ph_nerr_sync_failed": "通訊錄同步失敗，請再試一次。",
     "bk_plain_t": "不加密匯出？",
     "bk_plain_b": "不加密的話，拿到檔案的人看得到金鑰和個資。",
-    "bk_plain_ok": "不加密匯出"
+    "bk_plain_ok": "不加密匯出",
+    "up_line": "可更新：{list}",
+    "up_i_bageo": "Bageo {ver}",
+    "up_i_data": "資料",
+    "up_i_lang": "{name}",
+    "up_i_phone": "手機模組 {ver}",
+    "up_i_sep": "、",
+    "up_btn": "更新",
+    "up_how": "怎麼更新",
+    "up_close": "關閉",
+    "up_bk_title": "更新前先備份",
+    "up_bk_now": "先備份",
+    "up_bk_go": "繼續",
+    "up_done": "已更新",
+    "up_failed": "更新沒成功，已保留原來的版本",
+    "up_docker": "要用新版：重新下載映像並重啟（docker compose pull）",
+    "up_linux": "要用新版：下載後覆蓋原資料夾，資料資料夾不動",
+    "up_phone_dl": "下載",
+    "up_phone_how": "下載後，在 KernelSU 選這個檔安裝"
   }
 }
