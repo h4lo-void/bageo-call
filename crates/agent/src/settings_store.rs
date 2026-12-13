@@ -335,6 +335,19 @@ pub struct RuntimeSettings {
     /// Extra language pack offers the owner has already answered.
     #[serde(default)]
     pub dismissed_pack_prompts: Vec<String>,
+    /// Update notices the owner closed (`bageo@2.7.0`, `data@2026121301`,
+    /// `lang-it@2026121301`), oldest first, at most [`DISMISSED_UPDATES_MAX`]
+    /// ([`crate::updates`]).
+    #[serde(default)]
+    pub dismissed_updates: Vec<String>,
+    /// Look for updates when the console or the app opens, at most once a day
+    /// ([`crate::updates`]). `BAGEO_NO_UPDATE_CHECK=1` turns it off as well
+    /// ([`RuntimeSettings::update_check_on`]).
+    #[serde(default = "default_true")]
+    pub update_check: bool,
+    /// The owner has been reminded once to back up before a data update.
+    #[serde(default)]
+    pub update_backup_hint_seen: bool,
     /// OpenAI-compatible chat endpoint for the post-call summary when
     /// `summary_provider` is `custom`, e.g. `https://api.openai.com/v1`.
     /// Empty = Gemini with the Live API key, else OpenRouter.
@@ -1678,6 +1691,9 @@ impl RuntimeSettings {
             about_extra: String::new(),
             about_message_asks: crate::prompts::default_about_asks(),
             dismissed_pack_prompts: Vec::new(),
+            dismissed_updates: Vec::new(),
+            update_check: true,
+            update_backup_hint_seen: false,
             summary_api_base: base.summary_api_base.clone(),
             summary_model: env_or("SUMMARY_MODEL", ""),
             summary_provider: sanitize_summary_provider(&env_or("SUMMARY_PROVIDER", "auto")),
@@ -1725,6 +1741,12 @@ impl RuntimeSettings {
             backup_password: String::new(),
             calls_data_dir: base.calls_data_dir.clone(),
         }
+    }
+
+    /// Updates are looked for on opening: the setting `update_check`, unless
+    /// the environment says `BAGEO_NO_UPDATE_CHECK=1` (Docker, closed networks).
+    pub fn update_check_on(&self) -> bool {
+        self.update_check && !update_check_off_by_env(std::env::var("BAGEO_NO_UPDATE_CHECK").ok().as_deref())
     }
 
     /// Hand the settings the call helpers read as process-wide state to them
@@ -2177,6 +2199,7 @@ impl RuntimeSettings {
             about_extra,
             about_message_asks,
             dismissed_pack_prompts,
+            dismissed_updates,
             home_country,
             home_speak,
             summary_api_base,
@@ -2288,6 +2311,8 @@ impl RuntimeSettings {
             appointment_sms,
             ui_password_prompted,
             talk_style_level,
+            update_check,
+            update_backup_hint_seen,
         );
         self.summary_key_own = ov.summary_api_key.as_deref().is_some_and(|k| !k.trim().is_empty());
         self.summary_key_saved = self.summary_key_own
@@ -2790,6 +2815,12 @@ struct Overrides {
     about_message_asks: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_dismissed_language_packs")]
     dismissed_pack_prompts: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_dismissed_updates")]
+    dismissed_updates: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update_check: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update_backup_hint_seen: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     summary_api_base: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3789,6 +3820,41 @@ fn read_dismissed_language_packs<'de, D: serde::Deserializer<'de>>(d: D) -> std:
     Ok(Option::<Vec<String>>::deserialize(d)?.map(dismissed_language_packs))
 }
 
+/// `BAGEO_NO_UPDATE_CHECK` turns the check on opening off: exactly `1`.
+fn update_check_off_by_env(v: Option<&str>) -> bool {
+    v.is_some_and(|v| v.trim() == "1")
+}
+
+/// The most update notices kept closed ([`RuntimeSettings::dismissed_updates`]).
+pub const DISMISSED_UPDATES_MAX: usize = 64;
+/// The longest id of a closed update notice.
+pub const DISMISSED_UPDATE_ID_MAX: usize = 40;
+
+/// An update notice's id as kept: 1 to [`DISMISSED_UPDATE_ID_MAX`] of `a-z`, `0-9`, `@`, `.`, `_`, `-`.
+pub(crate) fn dismissed_update_id_ok(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= DISMISSED_UPDATE_ID_MAX
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'@' | b'.' | b'_' | b'-'))
+}
+
+/// Closed update notices as kept: the valid ids, each once (where it first
+/// comes), the oldest left out past [`DISMISSED_UPDATES_MAX`].
+pub(crate) fn dismissed_updates(list: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in list {
+        if dismissed_update_id_ok(&id) && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    let extra = out.len().saturating_sub(DISMISSED_UPDATES_MAX);
+    out.drain(..extra);
+    out
+}
+
+fn read_dismissed_updates<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec<String>>, D::Error> {
+    Ok(Option::<Vec<String>>::deserialize(d)?.map(dismissed_updates))
+}
+
 fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     fn p_string(patch: &Value, key: &str, slot: &mut Option<String>) {
         if let Some(v) = patch.get(key).and_then(|v| v.as_str()) {
@@ -4077,6 +4143,11 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     if let Some(v) = strs("dismissed_pack_prompts") {
         ov.dismissed_pack_prompts = Some(dismissed_language_packs(v));
     }
+    if let Some(v) = strs("dismissed_updates") {
+        ov.dismissed_updates = Some(dismissed_updates(v));
+    }
+    p_bool(patch, "update_check", &mut ov.update_check);
+    p_bool(patch, "update_backup_hint_seen", &mut ov.update_backup_hint_seen);
     if let Some(v) = strs("about_message_asks") {
         ov.about_message_asks = Some(crate::prompts::clean_about_asks(&v));
     }
@@ -5568,6 +5639,44 @@ mod tests {
         assert_eq!(shown["gemini_voice_name"], "Puck");
         assert_eq!(shown["region_voices"]["countries"]["hk"][0], "yue-hk-advisor-1");
         assert!(shown["region_voices"]["general"].as_array().is_some_and(|g| g.len() == 10));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Closed update notices: valid ids only, each once, the oldest left out
+    /// past 64, kept in the settings and their backup. The check on opening
+    /// is on by default; the setting or `BAGEO_NO_UPDATE_CHECK=1` turns it off.
+    #[test]
+    fn update_settings_are_cleaned_saved_and_backed_up() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-updates-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let (forty, too_long) = ("a".repeat(DISMISSED_UPDATE_ID_MAX), "a".repeat(DISMISSED_UPDATE_ID_MAX + 1));
+        let saved = json!({
+            "dismissed_updates": [
+                "bageo@2.7.0", "BAGEO@2.7.0", "data@2026121301", "data@2026121301", "lang-ar@2026121301",
+                "lang-th@2026121301 ", "lang-हि@1", "x/../y", "lang-ar@٢٠٢٦", "📦@1", too_long, forty,
+            ],
+        });
+        std::fs::write(dir.join("config").join("settings.json"), saved.to_string()).unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        let rt = store.snapshot();
+        assert_eq!(rt.dismissed_updates, ["bageo@2.7.0", "data@2026121301", "lang-ar@2026121301", forty.as_str()]);
+        assert!(rt.update_check && !rt.update_backup_hint_seen);
+        let many: Vec<String> = (0..70).map(|i| format!("data@20261213{i:02}")).collect();
+        let rt = store.apply_patch(&json!({ "dismissed_updates": many, "update_check": false, "update_backup_hint_seen": true })).unwrap();
+        assert_eq!(rt.dismissed_updates.len(), DISMISSED_UPDATES_MAX);
+        assert_eq!((rt.dismissed_updates[0].as_str(), rt.dismissed_updates[63].as_str()), ("data@2026121306", "data@2026121369"));
+        assert!(!rt.update_check && rt.update_backup_hint_seen && !rt.update_check_on());
+        let again = SettingsStore::load(base.clone()).snapshot();
+        assert_eq!((again.dismissed_updates.len(), again.update_check, again.update_backup_hint_seen), (DISMISSED_UPDATES_MAX, false, true));
+        let backup: Value = serde_json::from_slice(&store.overrides_json()).unwrap();
+        assert_eq!((backup["update_check"].as_bool(), backup["dismissed_updates"].as_array().map(Vec::len)), (Some(false), Some(DISMISSED_UPDATES_MAX)));
+        // Settings without them: the defaults.
+        let fresh = RuntimeSettings::from_base(&Settings::from_env());
+        assert!(fresh.update_check && !fresh.update_backup_hint_seen && fresh.dismissed_updates.is_empty());
+        assert!(update_check_off_by_env(Some("1")) && update_check_off_by_env(Some(" 1 ")));
+        assert!(!update_check_off_by_env(None) && !update_check_off_by_env(Some("0")) && !update_check_off_by_env(Some("true")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

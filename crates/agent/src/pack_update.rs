@@ -4,13 +4,21 @@
 //! "Check for updates" of the call data: the console's button downloads a
 //! newer data pack (bageo-update.vpk, [crate::update_pack]) from the public
 //! bageo-packs releases on GitHub, checks it and installs it for the next
-//! call. Bageo never checks on its own; nothing is sent but the downloads.
+//! call. When the console or the app opens, Bageo looks for updates at most
+//! once a day and downloads only the small indexes ([crate::updates]); never
+//! in the background, never on a schedule, and nothing is installed until the
+//! owner says so. Nothing is sent but the downloads.
 //!
 //! The rules, each with its test below:
 //! - Only the release's own files: the index at [RELEASES]/latest/download/
 //!   and the pack its `core_vpk` entry names (a plain file name) in the same
 //!   release. The address is fixed in the program; nothing in the settings or
 //!   environment changes it.
+//! - Each [Source] is one repository: the data ([Source::official],
+//!   bageo-packs) or Bageo itself ([Source::program], bageo-call, only the
+//!   latest release's version). On github.com a download stays inside its
+//!   own repository's releases, so neither can fetch the other's files, and
+//!   the program's has no index key.
 //! - Every index is signed: right after it comes in, before it is read, its
 //!   `<index>.sig2` from the same release (at most
 //!   [signing::MAX_SIG2_BYTES], same hosts and redirects) must be an Ed25519
@@ -36,7 +44,7 @@
 //!   does not read: no update is used.
 //! - Redirects are followed by hand, at most [MAX_HOPS]: every address must be
 //!   https on the default port, without a user name, on one of [HOSTS]; on
-//!   github.com only under this repository's releases ([hop_allowed]).
+//!   github.com only under the source's own repository's releases ([hop_allowed]).
 //! - The index may be [MAX_INDEX_BYTES], the pack what the index says and at
 //!   most [crate::update_pack::MAX_BYTES], counted as it comes in; 10 s to
 //!   connect, 60 s for the whole check. The pack's size and SHA-256 must
@@ -85,6 +93,10 @@ use crate::{locales_store, packs_store};
 const REPO_PATH: &str = "/h4lo-void/bageo-packs";
 /// Its releases; the index is in the latest one.
 const RELEASES: &str = "https://github.com/h4lo-void/bageo-packs/releases";
+/// Bageo's own repository on github.com.
+const PROGRAM_REPO_PATH: &str = "/h4lo-void/bageo-call";
+/// Its releases: the latest one says which Bageo is the newest.
+pub(crate) const PROGRAM_RELEASES: &str = "https://github.com/h4lo-void/bageo-call/releases";
 const INDEX_NAME: &str = "bageo-pack-index.json";
 /// The Ed25519 keys a release index may be signed with
 /// ([bageo_packs::signing::public_key], 64 hex characters each): at most two,
@@ -262,9 +274,9 @@ fn first_issue(issues: &[Issue]) -> String {
 
 /// An address a download may go to: https on the default port, no user name,
 /// a host of [HOSTS] exactly as written (the parser has already lower-cased
-/// it and turned other scripts into xn--), and on github.com only this
-/// repository's releases.
-fn hop_allowed(u: &Url) -> bool {
+/// it and turned other scripts into xn--), and on github.com only the
+/// releases of the repository at `repo` (`/owner/name`).
+fn hop_allowed(u: &Url, repo: &str) -> bool {
     if u.scheme() != "https" || !u.username().is_empty() || u.password().is_some() || u.port().is_some() {
         return false;
     }
@@ -272,11 +284,30 @@ fn hop_allowed(u: &Url) -> bool {
     if !HOSTS.contains(&host) {
         return false;
     }
-    host != "github.com" || u.path().starts_with(&format!("{REPO_PATH}/releases/"))
+    host != "github.com" || u.path().starts_with(&format!("{repo}/releases/"))
+}
+
+/// The repository a [Source] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Repo {
+    /// bageo-packs: the data and the extra languages.
+    Packs,
+    /// bageo-call: Bageo itself.
+    Program,
+}
+
+impl Repo {
+    fn path(self) -> &'static str {
+        match self {
+            Repo::Packs => REPO_PATH,
+            Repo::Program => PROGRAM_REPO_PATH,
+        }
+    }
 }
 
 /// Where the index and the bundle come from.
 pub(crate) struct Source {
+    repo: Repo,
     releases: String,
     /// Tests: the local server that plays GitHub (plain http on 127.0.0.1).
     #[cfg(test)]
@@ -295,9 +326,21 @@ pub(crate) struct Source {
 }
 
 impl Source {
+    /// The data's releases (bageo-packs).
     pub(crate) fn official() -> Self {
+        Self::of(Repo::Packs, RELEASES)
+    }
+
+    /// Bageo's own releases (bageo-call): only which version is the latest.
+    /// No index key: no index from here is ever used.
+    pub(crate) fn program() -> Self {
+        Self::of(Repo::Program, PROGRAM_RELEASES)
+    }
+
+    fn of(repo: Repo, releases: &str) -> Self {
         Source {
-            releases: RELEASES.to_string(),
+            repo,
+            releases: releases.to_string(),
             #[cfg(test)]
             test_port: None,
             #[cfg(test)]
@@ -315,12 +358,23 @@ impl Source {
     #[cfg(test)]
     pub(crate) fn local(port: u16) -> Self {
         Source {
+            repo: Repo::Packs,
             releases: format!("http://127.0.0.1:{port}{REPO_PATH}/releases"),
             test_port: Some(port),
             test_keys: vec![tests::test_key().public],
             test_backup_keys: Vec::new(),
             test_revoked: Vec::new(),
             test_trust: None,
+        }
+    }
+
+    /// The local server as Bageo's own releases.
+    #[cfg(test)]
+    pub(crate) fn local_program(port: u16) -> Self {
+        Source {
+            repo: Repo::Program,
+            releases: format!("http://127.0.0.1:{port}{PROGRAM_REPO_PATH}/releases"),
+            ..Self::local(port)
         }
     }
 
@@ -346,8 +400,12 @@ impl Source {
         self
     }
 
-    /// The keys an index's signature may be made with, as built in.
+    /// The keys an index's signature may be made with, as built in. None for
+    /// Bageo's own releases: the data's keys never vouch for a program file.
     fn keys(&self) -> &[PublicKey] {
+        if self.repo == Repo::Program {
+            return &[];
+        }
         #[cfg(test)]
         {
             if self.test_port.is_some() {
@@ -371,6 +429,9 @@ impl Source {
     /// The backup keys a key list may be signed with, less the ones the
     /// program or the kept key list revoke.
     fn backup_keys(&self, statement: Option<&KeyStatement>) -> Vec<PublicKey> {
+        if self.repo == Repo::Program {
+            return Vec::new();
+        }
         #[cfg(test)]
         let all: &[PublicKey] = if self.test_port.is_some() { &self.test_backup_keys } else { BACKUP_KEYS };
         #[cfg(not(test))]
@@ -412,7 +473,7 @@ impl Source {
                 }
             }
         }
-        hop_allowed(u)
+        hop_allowed(u, self.repo.path())
     }
 
     /// The address of `file` in the release the index `index_name` came from
@@ -454,7 +515,7 @@ fn version_parts(s: &str) -> Option<(u32, u32, u32)> {
 }
 
 /// Version have is at least need, by their x.y.z numbers.
-fn version_at_least(have: &str, need: &str) -> bool {
+pub(crate) fn version_at_least(have: &str, need: &str) -> bool {
     matches!((version_parts(have), version_parts(need)), (Some(have), Some(need)) if have >= need)
 }
 
@@ -716,6 +777,20 @@ async fn fetch_pack_index(client: &reqwest::Client, src: &Source) -> Result<Fetc
     Ok(Fetched { text, value, hops })
 }
 
+/// What the latest data release offers, from its signed index alone (checked
+/// as for a download; no pack is asked for and nothing is written but the
+/// release number seen): the data pack's versions and the oldest Bageo that
+/// takes it. None when it lists none this Bageo reads (no entry, a broken
+/// one, a newer format).
+pub(crate) async fn latest_data(client: &reqwest::Client, src: &Source) -> Result<Option<(Versions, String)>, Fail> {
+    let f = fetch_pack_index(client, src).await?;
+    if f.value.get("format").and_then(Value::as_u64).is_some_and(|n| n > u64::from(FORMAT)) {
+        return Ok(None);
+    }
+    let ix = parse_index(&f.text).map_err(|i| bad(first_issue(&i)))?;
+    Ok(ix.core_vpk.map(|r| (r.versions, r.min_bageo)))
+}
+
 /// One check: the index, then (when it names a newer data pack) the pack into
 /// `packs`, checked and installed ([update_pack::install]); its versions.
 async fn check_once(client: &reqwest::Client, src: &Source, packs: &Path, in_use: Versions) -> Result<Versions, Fail> {
@@ -946,7 +1021,6 @@ async fn update(State(state): State<CallsState>, headers: HeaderMap, Query(q): Q
     if !json_request(&headers) {
         return json_required();
     }
-    crate::extras::clear_index_cooldown();
     let outcome = check_now().await;
     state.settings_store.snapshot().apply_globals();
     let mut body = status_json();
@@ -969,21 +1043,39 @@ async fn restore_route(State(state): State<CallsState>, headers: HeaderMap, Quer
     Json(body).into_response()
 }
 
-const BAGEO_LATEST_URL: &str = "https://github.com/h4lo-void/bageo-call/releases/latest";
-const BAGEO_TAG_PREFIX: &str = "https://github.com/h4lo-void/bageo-call/releases/tag/";
+pub(crate) const BAGEO_LATEST_URL: &str = "https://github.com/h4lo-void/bageo-call/releases/latest";
 
-/// Extracts the `x.y.z` version from a GitHub release redirect `Location` URL.
-fn parse_bageo_release_location(loc: &str) -> Option<String> {
-    let base = Url::parse(BAGEO_LATEST_URL).ok()?;
+/// The version (x.y.z, a leading `v` left out) of the release tag a
+/// `releases/latest` redirect of `releases` leads to.
+fn release_tag_version(releases: &str, loc: &str) -> Option<String> {
+    let base = Url::parse(&format!("{releases}/latest")).ok()?;
     let target = base.join(loc).ok()?;
-    let tag = target.as_str().strip_prefix(BAGEO_TAG_PREFIX)?;
+    let tag = target.as_str().strip_prefix(&format!("{releases}/tag/"))?;
     let ver = tag.trim_start_matches(['v', 'V']);
     (!ver.contains('/') && !ver.contains('?') && !ver.contains('#') && version_parts(ver).is_some())
         .then(|| ver.to_string())
 }
 
+/// The version of Bageo's latest release (`src` is [Source::program]): only
+/// the address `releases/latest` redirects to is read, nothing is downloaded.
+/// GitHub answering anything but a redirect (429, 403, an error) or not at
+/// all is [Fail::Offline].
+pub(crate) async fn latest_bageo(client: &reqwest::Client, src: &Source) -> Result<String, Fail> {
+    let url = Url::parse(&format!("{}/latest", src.releases)).map_err(|e| bad(e.to_string()))?;
+    if src.repo != Repo::Program || !src.may_visit(&url) {
+        return Err(bad("not Bageo's own releases"));
+    }
+    let resp = client.get(url).send().await.map_err(offline)?;
+    let status = resp.status();
+    if !status.is_redirection() {
+        return Err(Fail::Offline(format!("HTTP {status}")));
+    }
+    let loc = resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).ok_or_else(|| bad("a redirect without an address"))?;
+    release_tag_version(&src.releases, loc).ok_or_else(|| bad("the latest release has no version tag"))
+}
+
 /// POST /api/packs/bageo-check: manual check of the latest Bageo release on GitHub.
-/// Never runs automatically; only when the user clicks "Check for updates".
+/// Only when the user clicks "Check for updates".
 async fn bageo_check(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<TokenQuery>) -> Response {
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();
@@ -991,20 +1083,10 @@ async fn bageo_check(State(state): State<CallsState>, headers: HeaderMap, Query(
     if !json_request(&headers) {
         return json_required();
     }
-    let Ok(c) = client_with(CONNECT_TIMEOUT) else {
-        return Json(json!({ "ok": true, "result": "offline", "current": BAGEO_VERSION, "url": BAGEO_LATEST_URL })).into_response();
+    let latest = match client_with(CONNECT_TIMEOUT) {
+        Ok(c) => latest_bageo(&c, &Source::program()).await.ok(),
+        Err(_) => None,
     };
-    let resp = match c.get(BAGEO_LATEST_URL).send().await {
-        Ok(r) => r,
-        Err(_) => {
-            return Json(json!({ "ok": true, "result": "offline", "current": BAGEO_VERSION, "url": BAGEO_LATEST_URL })).into_response();
-        }
-    };
-    let latest = resp
-        .headers()
-        .get(reqwest::header::LOCATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(parse_bageo_release_location);
     match latest {
         Some(ver) if !bageo_at_least(&ver) => Json(json!({
             "ok": true,
@@ -1102,7 +1184,64 @@ pub(crate) mod tests {
     }
 
     fn url_allowed(raw: &str) -> bool {
-        Url::parse(raw).is_ok_and(|u| hop_allowed(&u))
+        Url::parse(raw).is_ok_and(|u| hop_allowed(&u, REPO_PATH))
+    }
+
+    /// The data's source and Bageo's own each stay inside their repository's
+    /// releases on github.com; GitHub's download hosts serve both. The
+    /// program's source has no key for any index.
+    #[tokio::test]
+    async fn the_data_and_the_program_each_stay_in_their_own_repository() {
+        let (packs, program) = (Source::official(), Source::program());
+        let visits = |s: &Source, raw: &str| Url::parse(raw).is_ok_and(|u| s.may_visit(&u));
+        for (raw, data_ok, program_ok) in [
+            ("https://github.com/h4lo-void/bageo-packs/releases/latest/download/bageo-pack-index.json", true, false),
+            ("https://github.com/h4lo-void/bageo-packs/releases/download/v1/bageo-update.vpk", true, false),
+            ("https://github.com/h4lo-void/bageo-call/releases/latest", false, true),
+            ("https://github.com/h4lo-void/bageo-call/releases/download/v2.7.0/bageo-phone-module-2.7.0.zip", false, true),
+            ("https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.0", false, true),
+            ("https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sp=r", true, true),
+            ("https://objects.githubusercontent.com/github-production-release-asset-2e65be/1", true, true),
+            ("https://github.com/h4lo-void/other/releases/download/v1/x.zip", false, false),
+            ("https://github.com/h4lo-void/bageo-call-evil/releases/download/v1/x.zip", false, false),
+            ("https://github.com/h4lo-void/bageo-callx/releases/latest", false, false),
+            ("https://github.com/h4lo-void/bageo-call/archive/main.zip", false, false),
+            ("https://github.com/h4lo-void/bageo-call/releases/../../bageo-packs/releases/x", true, false),
+            ("https://github.com/h4lo-void/bageo-packs/releases/../../bageo-call/releases/latest", false, true),
+            ("http://github.com/h4lo-void/bageo-call/releases/latest", false, false),
+            ("https://github.com:8443/h4lo-void/bageo-call/releases/latest", false, false),
+            ("https://raw.githubusercontent.com/h4lo-void/bageo-call/main/x", false, false),
+        ] {
+            assert_eq!(visits(&packs, raw), data_ok, "data: {raw}");
+            assert_eq!(visits(&program, raw), program_ok, "program: {raw}");
+        }
+        assert!(program.keys().is_empty() && program.backup_keys(None).is_empty() && program.trusted(None).is_empty());
+        assert!(!packs.keys().is_empty());
+        // The program's source fetches no index, though the release has one signed.
+        let index = serde_json::to_vec(&index_with(None)).unwrap();
+        let s = Server::start(move |path| if path.ends_with(&format!("/{INDEX_NAME}")) { Reply::Body(index.clone()) } else { Reply::NotFound });
+        let d = tmp();
+        let src = Source::local_program(s.port).with_trust(d.0.join(crate::update_trust::FILE));
+        assert!(matches!(fetch_pack_index(&client().unwrap(), &src).await, Err(Fail::Bad(_))));
+        assert!(s.hits.lock().unwrap().is_empty(), "nothing was asked");
+        // The data's source reads no Bageo version.
+        assert!(matches!(latest_bageo(&client().unwrap(), &s.source()).await, Err(Fail::Bad(_))));
+    }
+
+    #[test]
+    fn the_latest_bageo_is_read_from_its_release_tag() {
+        for (loc, want) in [
+            ("https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.0", Some("2.7.0")),
+            ("/h4lo-void/bageo-call/releases/tag/v10.0.12", Some("10.0.12")),
+            ("tag/2.7.1", Some("2.7.1")),
+            ("https://github.com/h4lo-void/bageo-packs/releases/tag/v2.7.0", None),
+            ("https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.0/x", None),
+            ("https://github.com/h4lo-void/bageo-call/releases/tag/latest", None),
+            ("https://evil.example/h4lo-void/bageo-call/releases/tag/v2.7.0", None),
+            ("https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.0?x=1", None),
+        ] {
+            assert_eq!(release_tag_version(PROGRAM_RELEASES, loc).as_deref(), want, "{loc}");
+        }
     }
 
     pub(crate) enum Reply {

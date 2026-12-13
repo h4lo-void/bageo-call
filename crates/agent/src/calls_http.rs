@@ -7935,5 +7935,6 @@ pub fn router(state: CallsState) -> Router {
         .merge(crate::pack_update::router())
         .merge(crate::ambience_user::router())
         .merge(crate::extras::router())
+        .merge(crate::updates::router())
         .with_state(state)
 }

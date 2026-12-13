@@ -1086,9 +1086,20 @@ mod tests {
             "/calls/api/call/abc/event.ics",
             "/calls/api/extras",
             "/calls/api/extras/download",
+            "/calls/api/updates",
+            "/calls/api/updates/check",
+            "/calls/api/updates/apply",
+            "/calls/api/updates/dismiss",
             "/v1/turn",
         ] {
             assert_eq!(gate(&outside(path)), Gate::NeedPassword, "{path}");
+        }
+        // The update routes as every other: this computer without a password
+        // is asked to set one; the phone app's own console and a set password pass.
+        for path in ["/calls/api/updates", "/calls/api/updates/check", "/calls/api/updates/apply", "/calls/api/updates/dismiss"] {
+            assert_eq!(gate(&Facts { this_computer: true, ..outside(path) }), Gate::SetPassword, "{path}");
+            assert_eq!(gate(&Facts { in_app: true, ..outside(path) }), Gate::Pass, "{path}");
+            assert_eq!(gate(&Facts { password_set: true, ..outside(path) }), Gate::Pass, "{path}");
         }
         for path in [
             "/health",
