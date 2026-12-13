@@ -130,6 +130,8 @@ const OPENING_FOLLOWUP_SETTLE_WAIT: Duration = Duration::from_secs(4);
 /// Backoff before retrying a language switch or drift note whose WebSocket
 /// write failed, so a flaky send does not spin on the 20 ms loop tick.
 const LANG_NOTE_RETRY_WAIT: Duration = Duration::from_millis(200);
+/// The same for the owner's note (it stays queued; live_feed drops it after 90 s).
+const OWNER_NOTE_RETRY_WAIT: Duration = Duration::from_millis(500);
 
 /// Uplink chunk size to Gemini (~40 ms @ 16 kHz mono s16le).
 const UPLINK_CHUNK_MS: u32 = 40;
@@ -1213,6 +1215,8 @@ struct CallbackFloor {
     held: Option<Option<tokio::time::Instant>>,
     /// Replies that reached the line (the first one is the answer).
     replies: u32,
+    /// The owner's note asked for the next reply ([`Self::owner_turn`]).
+    asked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1264,11 +1268,18 @@ impl CallbackFloor {
     }
 
     fn may_reply(&self) -> bool {
-        self.picked && self.replies < CALLBACK_REPLIES_MAX && self.callee.spoke()
+        self.picked && (self.asked || (self.replies < CALLBACK_REPLIES_MAX && self.callee.spoke()))
+    }
+
+    /// The owner's note was sent: the reply it asks for goes on the line
+    /// without the callee speaking first (it answers no line noise).
+    fn owner_turn(&mut self) {
+        self.asked = true;
     }
 
     fn start_reply(&mut self) {
         self.on_line = true;
+        self.asked = false;
         self.replies += 1;
         self.callee = CalleeHeard::default();
     }
@@ -6459,6 +6470,11 @@ pub async fn run_session(
     // Barge-in: the model is still streaming this reply; after the caller cut in,
     // the rest of it is dropped (the player already flushed what was queued).
     let mut model_generating = false;
+    // An AI turn has audio and its turnComplete has not come (generationComplete
+    // ends model_generating sooner; a turn asked for before its end cuts it).
+    let mut ai_turn_open = false;
+    // A failed send of the owner's note waits this long before it is tried again.
+    let mut owner_note_retry_at: Option<tokio::time::Instant> = None;
     let mut mute_model_audio = false;
     // `audio_chunks_out` at the last barge-in: one cut per AI turn.
     let mut barged_at_chunks: Option<u64> = None;
@@ -6488,7 +6504,8 @@ pub async fn run_session(
     // (since when, and the AI's audio count then), the carrier's recording.
     let mut errand_says = errand.as_ref().and_then(|e| e.take_says());
     // What the owner tells the AI from the phone (live_feed) waits there for a
-    // pause (on_turn_complete); an errand hears of it here and passes it on at once.
+    // pause (owner_note::may_send, checked on each pass of the loop); an errand
+    // hears of it here and passes it on at once.
     let mut owner_wake = errand.as_ref().and_then(|_| crate::live_feed::attach(serial));
     let mut errand_menu_since: Option<tokio::time::Instant> = None;
     let mut errand_menu_chunks: u64 = 0;
@@ -7148,6 +7165,7 @@ pub async fn run_session(
                         // turn is still streaming, muted, being cut or held back.
                         let keep_owed = std::mem::take(&mut stall_keep_after_turn) && stall_on && !wrap_up_sent;
                         model_generating = false;
+                        ai_turn_open = false;
                         turn_audio.turn_over();
                         out_tx_turn.clear();
                         mute_model_audio = false;
@@ -8075,6 +8093,68 @@ pub async fn run_session(
             lang_notes
                 .flush(&mut sink, serial, prompt_lang, cantonese, call_region, &mut call_language, can_tell_now)
                 .await;
+        }
+        // What the owner told the AI from the phone (live_feed): in the first
+        // pause, a turn the AI speaks now — once its own turn has played out
+        // and its late words are in (a goodbye in them closes the call), or on
+        // a quiet line — never over the caller nor before the answer they are
+        // owed. One at a time, in order; an errand passes them on as they come
+        // (owner_wake).
+        let owner_pause = crate::owner_note::Pause {
+            persona,
+            errand: errand.is_some(),
+            tool_pending: !tool_open.is_empty() || errand_asking,
+            model_turn_pending,
+            ai_turn_open: model_generating || ai_turn_open,
+            ai_turn_settling: last_turn_complete_at.is_some_and(|t| t.elapsed() < LATE_TRANSCRIPT_TAIL)
+                || play_head.ai_audible(Duration::ZERO),
+            caller_talking: crate::owner_note::caller_talking(activity_open, last_caller_voice_at.map(|t| t.elapsed())),
+            // A call-back is picked up by the callee's voice (CallbackFloor),
+            // which does not count as the caller's.
+            before_caller: !(caller_had_voice || (callback && !callback_waiting)) || first_downlink_at.is_none(),
+            goodbye_pending: goodbye_pending || wrap_up_sent || end_call_pending.is_some(),
+            ivr: ivr_since.is_some(),
+            held: caller_hold
+                || callback_waiting
+                || (cb_once && cb_floor.held.is_some())
+                || carrier_prompt_until.is_some()
+                || stall_keep_due.is_some()
+                || urgent_ctl.as_ref().is_some_and(|c| c.ai_quiet()),
+        };
+        if crate::owner_note::may_send(owner_pause) && owner_note_retry_at.is_none_or(|t| tokio::time::Instant::now() >= t) {
+            if let Some((nid, text)) = owner_note_next(serial) {
+                let payload = in_spoken_language(
+                    crate::owner_note::client_content(&text, prompt_lang, crate::locale::active().assistant),
+                    Some(call_language.spoken()),
+                );
+                match send_text_before_deadline(
+                    &mut sink,
+                    payload,
+                    tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                    "gemini owner note send",
+                )
+                .await
+                {
+                    Ok(()) => {
+                        owner_note_retry_at = None;
+                        model_turn_pending = true;
+                        if cb_once {
+                            cb_floor.owner_turn();
+                        }
+                        reply_clock.disarm();
+                        // Asked for: the turn it brings is no repeat.
+                        repeat_guard.clear();
+                        stall_tx.clear();
+                        last_activity_at = tokio::time::Instant::now();
+                        owner_note_sent(serial, &nid);
+                        info!("owner_note sent serial={serial} chars={}", text.chars().count());
+                    }
+                    Err(e) => {
+                        owner_note_retry_at = Some(tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
+                        warn!("Owner note send failed serial={serial}: {e:#}");
+                    }
+                }
+            }
         }
         let idle_end_secs = if persona { quiet_end_secs } else { LIVE_IDLE_SECS };
 
@@ -9279,6 +9359,7 @@ pub async fn run_session(
                                         e.turn_done();
                                     }
                                     model_generating = false;
+                                    ai_turn_open = false;
                                     // No turnComplete for the cut turn: the next one starts its own clock.
                                     turn_audio_from = None;
                                     turn_audio.turn_over();
@@ -9320,6 +9401,7 @@ pub async fn run_session(
                                         caller_turn_text.clear();
                                     }
                                     model_generating = true;
+                                    ai_turn_open = true;
                                     play_head.set_generating(
                                         !mute_model_audio && !repeat_drop && !intl_hold && !intl_drop && !cb_hold,
                                     );
@@ -9650,6 +9732,9 @@ pub async fn run_session(
                                     .pointer("/serverContent/turnComplete")
                                     .and_then(|x| x.as_bool())
                                     == Some(true);
+                                if turn_complete {
+                                    ai_turn_open = false;
+                                }
                                 // A dropped repeat said nothing: no turn for the checks below.
                                 // Nor did one whose drop the caller's words ended after its
                                 // audio was over: its reply is asked for again.
@@ -10995,6 +11080,23 @@ pub async fn run_session(
     .await
 }
 
+/// What the owner told the AI from the phone, next to pass on on `serial`'s
+/// call (`nid`, text): [`crate::live_feed`], a replay's own in tests.
+fn owner_note_next(serial: &str) -> Option<(String, String)> {
+    #[cfg(test)]
+    if let Some(n) = replay_tests::owner_note_next(serial) {
+        return Some(n);
+    }
+    crate::live_feed::next_note(serial)
+}
+
+/// The owner's note `nid` reached the AI: the phone shows it passed on.
+fn owner_note_sent(serial: &str, nid: &str) {
+    #[cfg(test)]
+    replay_tests::owner_note_sent(serial, nid);
+    crate::live_feed::note_sent(serial, nid);
+}
+
 struct TurnCompleteCtx<'a> {
     serial: &'a str,
     sink: &'a mut LiveSink,
@@ -11479,39 +11581,9 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
             lang_can_tell,
         )
         .await;
-    // What the owner told the AI from the phone (live_feed): in this same
-    // pause, one note at a time, asking for no reply; the model brings it up
-    // in its own words when it fits. Kept for the next pause when it fails.
-    let owner_can_tell = crate::owner_note::may_send(crate::owner_note::Pause {
-        persona: ctx.persona,
-        errand: ctx.errand.is_some(),
-        tool_pending: keep.is_some(),
-        model_turn_pending: *ctx.model_turn_pending,
-        caller_talking: ctx.activity_open,
-        goodbye_pending: *ctx.goodbye_pending,
-        ivr: ctx.ivr_active,
-    });
-    let owner_next = if owner_can_tell { crate::live_feed::next_note(serial) } else { None };
-    if let Some((nid, text)) = owner_next {
-        let payload = in_spoken(
-            crate::owner_note::client_content(&text, ctx.prompt_lang, crate::locale::active().assistant),
-            Some(ctx.call_language.spoken()),
-        );
-        match send_text_before_deadline(
-            ctx.sink,
-            payload,
-            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
-            "gemini owner note send",
-        )
-        .await
-        {
-            Ok(()) => {
-                crate::live_feed::note_sent(serial, &nid);
-                info!("owner_note sent serial={serial} chars={}", text.chars().count());
-            }
-            Err(e) => warn!("Owner note send failed serial={serial}: {e:#}"),
-        }
-    }
+    // What the owner told the AI from the phone (live_feed) is passed on by
+    // the session's loop right after this, once the turn's notes are in and
+    // a closing it armed is known (owner_note::may_send).
     // The AI's turn came out in another language than the call's
     // though Bageo did not switch it: a short reminder in this
     // pause, asking for no reply (lang_lock, at most three times a call).
