@@ -597,7 +597,7 @@ pub fn sanitize_owner_status(text: &str) -> String {
         .chars()
         .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
         .collect();
-    cleaned.trim().chars().take(OWNER_STATUS_MAX_CHARS).collect()
+    crate::errands::take_graphemes(cleaned.trim(), OWNER_STATUS_MAX_CHARS)
 }
 
 /// Rewrite stored/default opening rules that tell the model to skip or paraphrase.

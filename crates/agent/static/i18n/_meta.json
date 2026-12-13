@@ -8730,5 +8730,82 @@
     "where": "a label or sentence in the console. English: Finished",
     "who": "the owner",
     "placeholders": []
+  },
+  "ph_nerr_in_call": {
+    "where": "an error the phone app shows under the AI answering switch when switching failed (app code in_call). English: Can't switch during a call. Hang up first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_nerr_busy": {
+    "where": "an error the phone app shows under the AI answering switch (app code busy). English: Still switching. Wait a moment.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_nerr_no_module": {
+    "where": "an error the phone app shows under the AI answering switch (app code no_module). Bageo Uplink, Magisk and KernelSU are names, keep them. English: Bageo Uplink isn't running. Turn it on in Magisk or KernelSU, then restart the phone.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_nerr_save_failed": {
+    "where": "an error the phone app shows under the AI answering switch (app code save_failed). English: Couldn't save the mode. Try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_nerr_dialer_failed": {
+    "where": "an error the phone app shows under the AI answering switch (app code dialer_failed). English: Couldn't change the default phone app. Try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_nerr_screening_failed": {
+    "where": "an error the phone app shows under the AI answering switch (app code screening_failed). English: Couldn't change call screening. Try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_nerr_dnd_failed": {
+    "where": "an error the phone app shows under the AI answering switch (app code dnd_failed). Use Android's name for Do Not Disturb. English: Couldn't change Do Not Disturb. Try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_nerr_dnd_mode": {
+    "where": "an error the phone app shows under the AI answering switch when a Do Not Disturb mode stays on (app code dnd_mode; {mode} is the mode's name). Use Android's names for Settings and Modes. English: Do Not Disturb is still on. Turn off “{mode}” in Settings → Modes.",
+    "who": "the owner",
+    "placeholders": [
+      "{mode}"
+    ]
+  },
+  "ph_nerr_volume_low": {
+    "where": "a line the phone app shows under the AI answering switch when the ringer stayed low (app code volume_low). English: The ringer is turned down. Turn it up with the volume buttons.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_nerr_other": {
+    "where": "an error the phone app shows under the AI answering switch for any other failure (app code other). English: Couldn't switch. Try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_nerr_agent_not_ready": {
+    "where": "an error the phone app shows when syncing contacts while Bageo is still starting (app code agent_not_ready). English: Bageo is still starting. Try again in a moment.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "ph_nerr_sync_failed": {
+    "where": "an error the phone app shows when syncing the phone's contacts failed (app code sync_failed). English: Couldn't sync contacts. Try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_plain_t": {
+    "where": "the title of the confirmation shown when the owner turned encryption off for an export that holds keys or personal data. English: Export without encryption?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_plain_b": {
+    "where": "the one line in that confirmation: the consequence. English: Anyone who gets the file can see your keys and personal data.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_plain_ok": {
+    "where": "the button in that confirmation that exports the file without encryption (the other button is Cancel). English: Export unencrypted",
+    "who": "the owner",
+    "placeholders": []
   }
 }

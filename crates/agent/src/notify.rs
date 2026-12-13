@@ -1663,6 +1663,17 @@ pub fn remember_device(serial: &str, model: &str) {
         .insert(serial.to_string(), label);
 }
 
+/// The model a phone reported in its hello (`Pixel 7a`), not the owner's own name
+/// for it; None when it has not said one.
+pub fn device_model(serial: &str) -> Option<String> {
+    DEVICES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(serial.trim()).cloned())
+        .filter(|m| !m.trim().is_empty())
+}
+
 /// Remove one phone's saved label override from the in-memory table.
 pub fn forget_device_override(serial: &str) -> bool {
     let s = serial.trim();

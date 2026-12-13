@@ -735,6 +735,34 @@ fn clip(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
+/// A text box counts what the owner sees (grapheme clusters), as the page does; a text with
+/// more than this many characters per limit unit is cut or refused whatever it looks like.
+/// Roomy enough for a field full of the longest emoji (a family of four with skin tones is 11);
+/// the page applies the same bound, so what it shows is what is kept.
+const GRAPHEME_CHARS_PER_UNIT: usize = 16;
+
+/// True when [s] has more than [max] grapheme clusters (or is far longer in characters).
+pub(crate) fn over_graphemes(s: &str, max: usize) -> bool {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    s.chars().count() > max.saturating_mul(GRAPHEME_CHARS_PER_UNIT) || s.graphemes(true).count() > max
+}
+
+/// The first [max] grapheme clusters of [s] (never cutting inside one).
+pub(crate) fn take_graphemes(s: &str, max: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let char_cap = max.saturating_mul(GRAPHEME_CHARS_PER_UNIT);
+    let mut out = String::new();
+    let mut chars = 0usize;
+    for g in s.graphemes(true).take(max) {
+        chars += g.chars().count();
+        if chars > char_cap {
+            break;
+        }
+        out.push_str(g);
+    }
+    out
+}
+
 /// A choice (to the owner, of a result) as one line, cut by [clip_words] to
 /// [OPTION_MAX_CHARS].
 fn choice_text(s: &str) -> String {
@@ -5538,7 +5566,7 @@ pub async fn create_with(env: &Env<'_>, body: &Value) -> Result<Errand, Refusal>
     if task.is_empty() {
         return Err("no_task".into());
     }
-    if task.chars().count() > TASK_MAX_CHARS {
+    if over_graphemes(&task, TASK_MAX_CHARS) {
         return Err("task_too_long".into());
     }
     let answers = crate::preflight::sanitize_answers(body.get("answers"));
@@ -6437,7 +6465,7 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
     if task.is_empty() {
         return bad("no_task");
     }
-    if task.chars().count() > TASK_MAX_CHARS {
+    if over_graphemes(&task, TASK_MAX_CHARS) {
         return bad("task_too_long");
     }
     let lang = match body_str(&body, "lang").trim() {
@@ -12449,5 +12477,51 @@ mod lang_matrix {
             assert_eq!(got.spoken, None, "{number}");
             assert_ne!(got.spoken, Some(CANTONESE), "{number}");
         }
+    }
+}
+
+#[cfg(test)]
+mod grapheme_limits {
+    use super::*;
+
+    /// One visible letter each, as several characters (the page counts these as one).
+    const GRAPHEME_UNITS: [&str; 10] = [
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+        // A family of four, each with a skin tone (11 characters).
+        "\u{1F468}\u{1F3FD}\u{200D}\u{1F469}\u{1F3FD}\u{200D}\u{1F467}\u{1F3FD}\u{200D}\u{1F466}\u{1F3FD}",
+        // A kiss with skin tones (10 characters).
+        "\u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FD}",
+        // A subdivision flag (7 characters).
+        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+        "\u{1F1F9}\u{1F1FC}",
+        "\u{0E17}\u{0E35}\u{0E48}",
+        "\u{0915}\u{093F}",
+        "\u{0645}\u{064E}",
+        "e\u{0301}",
+        "\u{4E2D}",
+    ];
+
+    #[test]
+    fn limits_count_what_the_owner_sees() {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        for unit in GRAPHEME_UNITS {
+            assert_eq!(unit.graphemes(true).count(), 1, "{unit:?}");
+            let at = unit.repeat(TASK_MAX_CHARS);
+            assert!(!over_graphemes(&at, TASK_MAX_CHARS), "{unit:?} at the limit is accepted");
+            assert!(over_graphemes(&format!("{at}{unit}"), TASK_MAX_CHARS), "{unit:?} one over is refused");
+            let cut = take_graphemes(&unit.repeat(TASK_MAX_CHARS + 7), TASK_MAX_CHARS);
+            assert_eq!(cut, at, "{unit:?}");
+            let status = crate::gemini_live::sanitize_owner_status(&unit.repeat(500));
+            assert_eq!(status, unit.repeat(crate::gemini_live::OWNER_STATUS_MAX_CHARS), "{unit:?}");
+            let extra = crate::prompts::clean_about_text(&unit.repeat(400), crate::prompts::ABOUT_EXTRA_MAX);
+            assert_eq!(extra, unit.repeat(crate::prompts::ABOUT_EXTRA_MAX), "{unit:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_of_endless_combining_marks_is_still_bounded() {
+        let zalgo = format!("a{}", "\u{0301}".repeat(50_000));
+        assert!(over_graphemes(&zalgo, 10));
+        assert!(take_graphemes(&zalgo, 10).chars().count() <= 10 * GRAPHEME_CHARS_PER_UNIT);
     }
 }

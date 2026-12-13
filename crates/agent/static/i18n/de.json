@@ -1675,6 +1675,21 @@
     "sv_spam_check_hangup": "Jeden Anruf prüfen, auflegen",
     "sv_spam_hangup": "Bei Betrug auflegen",
     "pv_paused": "Pausiert",
-    "pv_ended": "Beendet"
+    "pv_ended": "Beendet",
+    "ph_nerr_in_call": "Während eines Anrufs geht das nicht. Leg zuerst auf.",
+    "ph_nerr_busy": "Wird umgestellt. Warte einen Moment.",
+    "ph_nerr_no_module": "Bageo Uplink läuft nicht. Aktiviere es in Magisk oder KernelSU und starte das Handy neu.",
+    "ph_nerr_save_failed": "Der Modus wurde nicht gespeichert. Versuch es noch einmal.",
+    "ph_nerr_dialer_failed": "Die Standard-Telefon-App ließ sich nicht ändern. Versuch es noch einmal.",
+    "ph_nerr_screening_failed": "Die Anrufprüfung ließ sich nicht ändern. Versuch es noch einmal.",
+    "ph_nerr_dnd_failed": "„Bitte nicht stören“ ließ sich nicht ändern. Versuch es noch einmal.",
+    "ph_nerr_dnd_mode": "„Bitte nicht stören“ ist noch an. Schalte „{mode}“ unter Einstellungen → Modi aus.",
+    "ph_nerr_volume_low": "Der Klingelton ist leise. Stell ihn mit den Lautstärketasten lauter.",
+    "ph_nerr_other": "Umstellen hat nicht geklappt. Versuch es noch einmal.",
+    "ph_nerr_agent_not_ready": "Bageo startet noch. Versuch es gleich noch einmal.",
+    "ph_nerr_sync_failed": "Kontakte ließen sich nicht synchronisieren. Versuch es noch einmal.",
+    "bk_plain_t": "Ohne Verschlüsselung exportieren?",
+    "bk_plain_b": "Wer die Datei bekommt, kann deine Schlüssel und persönlichen Daten sehen.",
+    "bk_plain_ok": "Unverschlüsselt exportieren"
   }
 }

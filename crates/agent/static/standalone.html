@@ -65,10 +65,14 @@
 })();
 </script>
 <style>
+@layer beer, beer-base, page, beer-ui;
+@import url("/calls/vendor/beercss/beer.scoped.min.css") layer(beer);
+@import url("/calls/beer-ui.css");
 /* Bageo phone app, drawn like Android 16 (Material 3 Expressive): the phone's colours when it
    gives them (window.BageoTheme), else Bageo's blue; pill buttons, Material switches and sliders.
    Motion: transform and opacity only, 0.15-0.45 s on Material curves; nothing moves when the phone asks for less motion.
    Logical properties throughout (start/end), so the page turns round under dir="rtl". */
+@layer page{
 :root{
   color-scheme:light;
   --bg:#fcfcff;--fill:#eff0f7;--fill2:#e2e2ea;--line:#c6c6d0;--line-strong:#767680;
@@ -131,7 +135,8 @@ h1,h2,h3,p{margin:0}
 .app-back:active::after,.icon-btn:active::after{opacity:.12;transition-duration:0s}
 .app-back .ic{stroke-width:2}
 .app-back span{display:none}
-.app-title{position:absolute;inset-inline-start:56px;inset-inline-end:104px;bottom:0;height:var(--top-h);display:flex;align-items:center;font-size:20px;font-weight:500;overflow:hidden;white-space:nowrap;opacity:0;transform:translateY(8px);transition:opacity .2s var(--ease),transform .3s var(--ease);pointer-events:none}
+/* --title-s, --title-e: where the back arrow and the buttons really end, cut-outs included (set by fitBarTitle) */
+.app-title{position:absolute;inset-inline-start:var(--title-s,calc(56px + var(--inset-left)));inset-inline-end:var(--title-e,calc(104px + var(--inset-right)));bottom:0;height:var(--top-h);display:flex;align-items:center;font-size:20px;font-weight:500;overflow:hidden;white-space:nowrap;opacity:0;transform:translateY(8px);transition:opacity .2s var(--ease),transform .3s var(--ease);pointer-events:none}
 .app-title>span{overflow:hidden;text-overflow:ellipsis;unicode-bidi:plaintext}
 .app-bar.titled .app-title{opacity:1;transform:none}
 .app-actions{display:flex;align-items:center;gap:2px;margin-inline-start:auto}
@@ -139,9 +144,6 @@ h1,h2,h3,p{margin:0}
 #hdrSave{min-height:40px;margin-inline-end:4px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--accent);font-size:15px;font-weight:600;transition:background-color .15s var(--ease)}
 #hdrSave:active{background-color:var(--press);transition-duration:0s}
 #hdrSave:disabled{opacity:.38}
-/* "Saved": drops in from the top */
-.app-saved{position:fixed;top:calc(var(--inset-top) + 8px);inset-inline:0;margin-inline:auto;width:max-content;max-width:calc(100vw - 32px);padding:8px 16px;border-radius:12px;background:var(--inverse);color:var(--on-inverse);font-size:14px;font-weight:500;z-index:96;opacity:0;transform:translateY(-24px);transition:transform .35s var(--ease-in),opacity .2s var(--ease);pointer-events:none}
-.app-saved.show{opacity:1;transform:none}
 .ptitle{font-size:30px;font-weight:500;letter-spacing:0;line-height:1.25;margin:8px 0 6px;overflow-wrap:anywhere}
 
 /* ---------- page and bottom tabs ---------- */
@@ -216,7 +218,7 @@ main.nav-tab{animation:vt-tabin .25s var(--ease-in) both}
 .link{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0;border:0;background:none;color:var(--accent);font-size:16px;cursor:pointer;transition:opacity .15s}
 .link:active{opacity:.4;transition-duration:0s}
 .link:disabled{opacity:.4}
-.link.red{color:var(--red)}
+.link.neg{color:var(--red)}
 .links{display:flex;gap:6px 22px;flex-wrap:wrap;align-items:center;padding:10px 0 2px}
 input[type=text],input[type=search],input[type=password],input[type=number],input[type=url],input[type=tel],select,textarea{width:100%;min-height:46px;padding:11px 14px;border:1px solid transparent;border-radius:12px;background-color:var(--fill);color:var(--text);font-size:16px;text-overflow:ellipsis}
 input::placeholder,textarea::placeholder{color:var(--faint);opacity:1}
@@ -258,28 +260,14 @@ pre.block{margin:8px 0 0;max-height:280px;overflow:auto;background:var(--fill);p
 pre.block.prose{font:inherit;font-size:14px}
 
 /* ---------- rows: full width, hairline under each ---------- */
-.card{background:transparent;border:0;border-radius:0}
-.pad{padding:0}
 .stack{display:flex;flex-direction:column}
 .gl{display:flex;align-items:center;gap:8px;margin:26px 0 4px;font-size:13px;font-weight:500;color:var(--faint)}
 .gl:first-child{margin-top:8px}
-.sw,.choice label,.opt,.srow{display:flex;align-items:center;gap:14px;min-height:52px;padding-block:10px;padding-inline:var(--pad);margin-inline:calc(var(--pad) * -1);border-bottom:.5px solid var(--line);cursor:pointer;color:var(--text);transition:background-color .2s}
-.sw:active,.choice label:active,.opt:active,.srow:active{background-color:var(--press);transition-duration:0s}
-.sw>span,.choice label>span,.opt>span{flex:1 1 auto;min-width:0}
-.sw b,.choice b,.opt b{display:block;font-weight:400;font-size:16px}
-.sw small,.choice small,.opt small{display:block;margin-top:2px;color:var(--muted);font-size:13px;line-height:1.4}
-/* Material switch: an outlined track with a small grey thumb when off; filled with the
-   accent and a large thumb when on; the thumb grows while held */
-.sw input,.hero-sw{appearance:none;-webkit-appearance:none;position:relative;flex:0 0 auto;order:2;width:52px;height:32px;min-height:0;margin:0;padding:0;border:0;border-radius:16px;background:var(--sw-off);box-shadow:inset 0 0 0 2px var(--line-strong);cursor:pointer;transition:background-color .3s var(--ease),box-shadow .3s var(--ease),opacity .3s var(--ease)}
-.sw input::before,.hero-sw::before{content:"";position:absolute;top:-4px;inset-inline-start:-4px;width:40px;height:40px;border-radius:50%;background:var(--text);opacity:0;transition:transform .3s var(--ease),opacity .15s var(--ease)}
-.sw input::after,.hero-sw::after{content:"";position:absolute;top:4px;inset-inline-start:4px;width:24px;height:24px;border-radius:50%;background:var(--line-strong);transform:scale(.667);transition:transform .3s var(--ease),background-color .2s var(--ease)}
-.sw input:checked,.hero-sw:checked{background:var(--accent);box-shadow:inset 0 0 0 2px var(--accent)}
-.sw input:checked::after,.hero-sw:checked::after{background:var(--on-accent);transform:translateX(calc(20px * var(--dir)))}
-.sw input:checked::before,.hero-sw:checked::before{background:var(--accent);transform:translateX(calc(20px * var(--dir)))}
-.sw input:active::after,.hero-sw:active::after{background:var(--muted);transform:scale(1.167);transition-duration:.15s}
-.sw input:checked:active::after,.hero-sw:checked:active::after{background:var(--accent-c);transform:translateX(calc(20px * var(--dir))) scale(1.167)}
-.sw input:active::before,.hero-sw:active::before{opacity:.12;transition-duration:0s}
-.sw input:disabled,.hero-sw:disabled{opacity:.38}
+.choice label,.opt,.srow{display:flex;align-items:center;gap:14px;min-height:52px;padding-block:10px;padding-inline:var(--pad);margin-inline:calc(var(--pad) * -1);border-bottom:.5px solid var(--line);cursor:pointer;color:var(--text);transition:background-color .2s}
+.choice label:active,.opt:active,.srow:active{background-color:var(--press);transition-duration:0s}
+.choice label>span,.opt>span{flex:1 1 auto;min-width:0}
+.choice b,.opt b{display:block;font-weight:400;font-size:16px}
+.choice small,.opt small{display:block;margin-top:2px;color:var(--muted);font-size:13px;line-height:1.4}
 /* tick box (Material): the square fills, then the tick draws in */
 input.ck{appearance:none;-webkit-appearance:none;position:relative;flex:0 0 auto;width:18px;height:18px;min-height:0;margin:3px;padding:0;border:2px solid var(--muted);border-radius:2px;background:transparent;cursor:pointer;transition:border-color .15s var(--ease)}
 input.ck::before{content:"";position:absolute;inset:-2px;border-radius:2px;background:var(--accent);opacity:0;transform:scale(.6);transition:opacity .15s var(--ease),transform .2s var(--ease)}
@@ -293,9 +281,6 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .choice input::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--accent);transform:scale(0);transition:transform .25s var(--ease)}
 .choice input:checked{border-color:var(--accent)}
 .choice input:checked::after{transform:scale(1)}
-.field{margin-top:18px}
-.field>label,.field>.lbl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:13px;font-weight:500;color:var(--faint)}
-.field>.lbl+.choice,.field>.lbl+.opts{margin-top:-2px}
 .help{color:var(--muted);font-size:13px;margin-top:6px;line-height:1.45}
 .field-err{color:var(--red);font-size:13px;margin-top:6px}
 .foot{color:var(--muted);font-size:13px;margin-top:14px;line-height:1.5}
@@ -303,8 +288,8 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 .inline{display:flex;gap:10px;align-items:center}
 .inline input[type=number]{width:6.8rem;flex:0 0 auto}
 .with-btn{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}
-.with-btn>input,.with-btn>select{flex:1 1 9rem;min-width:0}
-.with-btn>.btn{flex:0 0 auto;min-height:46px}
+.with-btn>input,.with-btn>.field{flex:1 1 9rem;min-width:0}
+.with-btn>.btn{flex:0 0 auto;min-height:56px}
 .subbox{margin-top:14px}
 .pv{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .pv-status{font-size:14px;color:var(--muted);flex:1 1 10rem;min-width:0}
@@ -335,28 +320,18 @@ input.ck:checked::after{transform:rotate(45deg) scale(1)}
 /* ---------- calls home ---------- */
 /* AI answering: the main switch, a large rounded block (light accent while on) */
 #heroCard{margin-top:8px}
-#heroCard .ai-row{margin-inline:0;min-height:76px;padding:16px 20px;border:0;border-radius:28px;background:var(--fill);transition:background-color .3s var(--ease),color .3s var(--ease)}
-#heroCard .ai-row:active{background-color:color-mix(in srgb,var(--text) 10%,var(--fill))}
-#heroCard.ai-on .ai-row{background:var(--accent-c);color:var(--on-accent-c)}
-#heroCard.ai-on .ai-row:active{background-color:color-mix(in srgb,var(--on-accent-c) 10%,var(--accent-c))}
-#heroCard .ai-row>span>b{font-size:18px;font-weight:500}
 #heroCard.ai-on .hero-desc,#heroCard.ai-on .ai-row .state{color:inherit;opacity:.8}
 #heroCard>:not(.ai-row){padding-inline:20px}
 .ai-row .state{display:inline-flex;align-items:center;gap:6px;margin-inline-start:8px;color:var(--muted);font-size:13px;transition:opacity .35s var(--ease);animation:fade .4s var(--ease)}
 /* the switch is done: "Switching…" fades away instead of vanishing */
 #heroCard .ai-row .state.out,#heroCard.ai-on .ai-row .state.out{opacity:0}
 #heroCard.ai-warn{border-radius:28px;background:color-mix(in srgb,var(--red) 14%,var(--fill));padding-bottom:8px}
-#heroCard.ai-warn .ai-row{background:transparent;color:var(--text)}
-#heroCard.ai-warn .ai-row:active{background-color:color-mix(in srgb,var(--text) 6%,transparent)}
 #heroCard.ai-warn .hero-desc{color:var(--red)}
 #heroCard .hero-desc.err{color:var(--red)}
 .chk-row.tap{width:100%;border:0;border-bottom:.5px solid var(--line);background:none;font:inherit;color:inherit;text-align:start;cursor:pointer;min-height:56px}
 .chk-row.tap:active{background-color:var(--press)}
 .chk-go{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:flex-end;min-width:48px;min-height:48px;color:var(--accent);font-size:15px;font-weight:500}
-.hero-miss .chk-row{min-height:44px;padding-block:6px;border-bottom:0}
-.hero-miss .chk-row .grow small{display:none}
 .banner.warn{background:color-mix(in srgb,var(--red) 14%,var(--fill))}
-.bk-warn{color:var(--red)}
 body:has(dialog[open]){overflow:hidden}
 dialog::before{touch-action:none}
 .kb-open dialog{max-height:100dvh}
@@ -365,11 +340,19 @@ dialog::before{touch-action:none}
   .kb-open .ptitle{display:none}
   .kb-open .app-bar .app-title{opacity:1;transform:none}
 }
+/* the keyboard leaves only a strip (a phone on its side): nothing stays put over the field
+   (the sheets' part is after this layer, over the shared look) */
+html.kb-tight{scroll-padding-block:calc(8px + var(--inset-top)) 8px}
+/* the top bar folds to the status bar's own strip, so nothing slides under the clock and icons */
+.kb-tight .app-bar{min-height:0;height:var(--inset-top);overflow:hidden}
+.kb-tight .app-bar>*{display:none}
+.kb-tight .tabbar{transform:translateY(calc(100% + 1px))}
+/* a back gesture in progress: the screen going away carries its own big title, the bar shows
+   the title of the screen below (never two big titles over each other) */
+.pback .app-bar :is(.app-title,.app-back){opacity:0!important;transition:opacity .15s var(--ease)}
+.pback.pback-under .app-bar .app-title{opacity:1!important;transform:none}
 .banner.warn b{color:var(--red);font-weight:500}
-.smenu.nset-off{opacity:.5}
-.sw:has(input:disabled){opacity:.5}
 #nsetDlgForm>.row:first-child{position:sticky;top:0;z-index:2;margin-inline:calc(var(--pad) * -1);padding:4px var(--pad) 8px;background:var(--sheet)}
-.hero-miss .chk-row .grow b{font-size:15px;font-weight:500}
 .hero-desc{display:block;margin-top:2px;color:var(--muted);font-size:13px;transition:opacity .18s}
 .hero-err,.hero-fit{font-size:14px;margin-top:2px;line-height:1.45}
 .hero-err{color:var(--red)}
@@ -482,25 +465,13 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 
 /* ---------- settings menu ---------- */
 /* Android 16 settings: each group is a rounded block, its rows split by thin gaps */
-.smenu{display:flex;flex-direction:column;gap:2px;border-radius:24px;overflow:hidden}
-.smenu:empty{display:none}
-.smenu>:is(.srow,.nset-row){width:100%;margin-inline:0;padding-inline:20px;min-height:60px;border:0;border-radius:4px;background:var(--fill)}
-.smenu>:is(.srow,.nset-row):active{background-color:color-mix(in srgb,var(--text) 10%,var(--fill))}
 .srow{width:calc(100% + 2 * var(--pad));border-top:0;border-inline:0;background:transparent;font:inherit;font-size:16px;text-align:start;gap:10px}
 .srow .sl{flex:0 1 auto;min-width:0}
 .srow .sv{flex:1 1 auto;min-width:3em;text-align:end;color:var(--faint);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* title on top, its summary under it (wraps instead of being cut off at large text sizes) */
-.smenu>.srow{display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"l d i" "v v i";align-items:center;column-gap:10px;row-gap:0;padding-block:12px}
-.smenu>.srow .sl{grid-area:l}
-.smenu>.srow .smenu-dot{grid-area:d;justify-self:start}
-.smenu>.srow .ic{grid-area:i}
-.smenu>.srow .sv{grid-area:v;text-align:start;white-space:normal;overflow:visible;overflow-wrap:anywhere;font-size:14px;line-height:1.35}
-.smenu>.srow .sv:empty{display:none}
 .srow .ic{width:16px;height:16px;color:var(--faint);stroke-width:2}
 .smenu-dot{width:7px;height:7px;border-radius:50%;background:var(--red);flex:0 0 auto}
 .spage{display:block}
-.spage>.card+.card{margin-top:26px}
-.spage>.card:first-child>.field:first-child,.spage>.card:first-child>.sw:first-child{margin-top:0}
 .opts{display:flex;flex-direction:column}
 /* app icon */
 .icon-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 10px;margin-top:12px}
@@ -534,14 +505,13 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .chan-title{flex:1 1 auto;min-width:0;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
 .chan-head .kind{font-weight:500;min-width:0;overflow-wrap:break-word}
 .chan-head>.btn{flex:0 0 auto;white-space:nowrap}
-.chan-head .sw{min-height:0;padding:0;margin:0;margin-inline-start:auto;gap:8px;border:0}
-.chan-head .sw:active{background-color:transparent}
+.chan-head>.switch{margin-inline-start:auto}
 .chan-fields{display:flex;flex-direction:column;gap:2px}
 .chan-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
 .chan-foot .res{font-size:14px;flex:1 1 10rem;min-width:0}
 .chan-foot .res.err{color:var(--red)}
 .addrow{display:flex;gap:8px;align-items:center}
-.addrow select{flex:1 1 auto;min-width:0}
+.addrow>.field{flex:1 1 auto;min-width:0}
 .addrow .btn{flex:0 0 auto;white-space:nowrap}
 .sim-list{display:flex;flex-direction:column}
 .sim-row{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding-block:10px;border-bottom:.5px solid var(--line)}
@@ -729,10 +699,6 @@ input[type=range]:disabled{opacity:.38;cursor:default}
 
 /* ---------- toast and bottom sheets ---------- */
 /* snackbar */
-#toast{position:fixed;inset-inline:16px;bottom:calc(var(--tab-h) + 16px + var(--inset-bottom));z-index:95;margin-inline:auto;width:fit-content;max-width:calc(100vw - 32px);padding:12px 18px;border-radius:12px;background:var(--inverse);color:var(--on-inverse);font-size:14px;font-weight:500;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,.2);opacity:0;transform:translateY(16px);transition:transform .3s var(--ease-in),opacity .2s var(--ease);pointer-events:none}
-#toast.show{opacity:1;transform:none}
-#toast.err{color:var(--toast-err)}
-body.subpage-open #toast{bottom:calc(16px + var(--inset-bottom))}
 /* bottom sheet (Material): large top corners, a handle, slides up; slides down when closed */
 dialog{width:100%;max-width:640px;max-height:calc(100dvh - var(--inset-top) - 24px);margin:auto auto 0;padding:0;border:0;border-start-start-radius:28px;border-start-end-radius:28px;background:var(--sheet);color:var(--text);box-shadow:0 -2px 16px rgba(0,0,0,.14);overflow:hidden;transform:translateY(100%);transition:transform .25s var(--ease-out),overlay .25s allow-discrete,display .25s allow-discrete}
 dialog[open]{transform:none;transition:transform .4s var(--ease-in),overlay .4s allow-discrete,display .4s allow-discrete}
@@ -759,7 +725,7 @@ dialog.acts form{padding:8px 0 0}
 .acts .tt{padding:8px 24px 12px;color:var(--muted);font-size:14px;text-align:start}
 .acts .a{display:block;width:100%;min-height:56px;padding:16px 24px;border:0;background:transparent;color:var(--text);font-size:16px;text-align:start;cursor:pointer;transition:background-color .2s}
 .acts .a:active{background-color:var(--press);transition-duration:0s}
-.acts .a.red{color:var(--red)}
+.acts .a.neg{color:var(--red)}
 .acts .a.bold{font-weight:600}
 
 /* ---------- right-to-left ---------- */
@@ -768,7 +734,7 @@ dialog.acts form{padding:8px 0 0}
 [dir=rtl] .mono,[dir=rtl] .nums,[dir=rtl] .sim-num,[dir=rtl] .sim-in,[dir=rtl] input[type=tel],[dir=rtl] input[type=url],[dir=rtl] #ctPhones{direction:ltr;unicode-bidi:isolate;text-align:end}
 [dir=rtl] #tsBox .bts-svg{transform:scaleX(-1)}
 [dir=rtl] #tsBox .bts-svg text{transform:scaleX(-1);transform-box:fill-box;transform-origin:center}
-[dir=rtl] .sw input,[dir=rtl] .hero-sw,[dir=rtl] input[type=range]{direction:rtl}
+[dir=rtl] input[type=range]{direction:rtl}
 
 /* <!-- batch4:live --> */
 .live-ov{position:fixed;inset:0;z-index:80;background:var(--bg);display:flex;flex-direction:column;padding-top:var(--inset-top);padding-bottom:var(--inset-bottom);opacity:0;transform:translateY(100%);pointer-events:none;transition:transform .42s var(--ease),opacity .25s var(--ease)}
@@ -787,8 +753,11 @@ dialog.acts form{padding:8px 0 0}
 .live-ov-judge.urgent{color:var(--accent);font-weight:600}
 .live-ov-judge small{color:var(--muted);font-weight:400}
 .live-ov-lang{margin-top:4px;min-height:16px;font-size:12.5px;color:var(--muted)}
-.live-ov-feed{flex:1 1 auto;min-height:0;overflow-y:auto;padding:12px 24px;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;-webkit-mask-image:linear-gradient(transparent,#000 18%);mask-image:linear-gradient(transparent,#000 18%);scrollbar-width:none}
+.live-ov-feed{flex:1 1 auto;min-height:0;overflow-y:auto;padding:12px 24px;display:flex;flex-direction:column;gap:10px;-webkit-mask-image:linear-gradient(transparent,#000 18%);mask-image:linear-gradient(transparent,#000 18%);scrollbar-width:none}
 .live-ov-feed::-webkit-scrollbar{display:none}
+/* a few lines sit at the bottom; once they fill the box the first one is at its top and can be scrolled back to
+   (justify-content:flex-end would push the first lines out of reach above it) */
+.live-ov-feed>:first-child{margin-top:auto}
 .live-ov-ln{font-size:16.5px;line-height:1.5;opacity:1;transform:none}
 .live-ov-ln.new{animation:rise .25s var(--ease) both}
 .live-ov-ln .who2{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--faint)}
@@ -829,6 +798,25 @@ dialog.acts form{padding:8px 0 0}
 .live-mini-acts{display:flex;gap:8px;margin-top:10px}
 .live-mini-acts button{flex:1 1 0;min-width:0;min-height:36px;padding:6px 10px;border:0;border-radius:10px;background:var(--fill);color:var(--accent);font-size:14px;font-weight:500;cursor:pointer}
 .live-mini-acts button:active{background:var(--press)}
+/* a phone on its side: who calls on one side with the call buttons under it, what is said and the
+   box to the AI on the other; each side scrolls on its own, the buttons always show */
+@media (orientation:landscape) and (max-height:560px){
+  .live-ov{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);grid-template-rows:minmax(0,1fr) auto auto;grid-template-areas:"top feed" "top err" "acts ask";padding:var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left)}
+  .live-ov-top{grid-area:top;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;justify-content:safe center;padding:12px 20px 8px;scrollbar-width:none}
+  .live-ov-top::-webkit-scrollbar{display:none}
+  .live-ov-who{font-size:24px}
+  .live-ov-feed{grid-area:feed;padding:52px 20px 8px}
+  .live-ov-err{grid-area:err;margin:4px 16px 0}
+  .live-ov-ask{grid-area:ask;align-self:end;margin:8px 16px 12px}
+  .live-ov-acts{grid-area:acts;align-self:end;gap:8px;padding:8px 12px 12px}
+  .live-ov-ab .ic-ring{width:52px;height:52px}
+}
+/* the keyboard leaves only a strip: only what is said and the box being typed in, in the space
+   above the keyboard (--vv-h, --vv-top: the visible part, set by the keyboard script) */
+.kb-tight .live-ov{display:flex;flex-direction:column;inset:auto 0;top:var(--vv-top,0px);height:var(--vv-h,100dvh);padding-bottom:0}
+.kb-tight .live-ov :is(.live-ov-top,.live-ov-acts,.live-ov-tr){display:none}
+.kb-tight .live-ov-feed{padding-block:4px}
+.kb-tight .live-ov-ask{align-self:stretch;margin:6px 12px 8px}
 /* <!-- /batch4:live --> */
 
 /* <!-- batch4:notify --> */
@@ -845,8 +833,6 @@ dialog.acts form{padding:8px 0 0}
 .nset-sys{margin-top:8px}
 dialog .nset-sys{display:flex;margin-top:12px}
 .nset-adv{margin-top:20px}
-.nset-adv>.card{margin-top:4px}
-.nset-adv>.card+.card{margin-top:20px}
 .nset-styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
 .nset-st{display:flex;flex-direction:column;align-items:center;gap:7px;padding:4px 0;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;line-height:1.25;text-align:center;cursor:pointer}
 .nset-st .mini{width:min(66px,100%);height:114px;border-radius:14px;border:1.5px solid var(--line);background:var(--fill);position:relative;overflow:hidden;transition:box-shadow .2s var(--ease),border-color .2s var(--ease),transform .25s var(--ease)}
@@ -884,6 +870,22 @@ dialog .nset-sys{display:flex;margin-top:12px}
 .nset-sub{margin-top:8px;padding-inline-start:12px;border-inline-start:2px solid var(--line)}
 /* <!-- /batch4:notify --> */
 
+/* ---------- Beer CSS (vendor/beercss, its look shared with the console in beer-ui.css) ----------
+   Beer's colours are this page's: the phone's palette, light and dark. */
+.beer{
+  --primary:var(--accent);--on-primary:var(--on-accent);--primary-container:var(--accent-c);--on-primary-container:var(--on-accent-c);
+  --secondary:var(--muted);--on-secondary:var(--bg);--secondary-container:var(--accent-c);--on-secondary-container:var(--on-accent-c);
+  --tertiary:var(--accent);--on-tertiary:var(--on-accent);--tertiary-container:var(--accent-c);--on-tertiary-container:var(--on-accent-c);
+  --error:var(--red);--on-error:var(--bg);--error-container:color-mix(in srgb,var(--red) 14%,var(--fill));--on-error-container:var(--red);
+  --background:var(--bg);--on-background:var(--text);--surface:var(--bg);--on-surface:var(--text);--surface-variant:var(--fill2);--on-surface-variant:var(--muted);
+  --surface-dim:var(--fill2);--surface-bright:var(--bg);--surface-container-lowest:var(--bg);--surface-container-low:var(--fill);
+  --surface-container:var(--fill);--surface-container-high:var(--fill);--surface-container-highest:var(--fill2);
+  --outline:var(--line-strong);--outline-variant:var(--line);--inverse-surface:var(--inverse);--inverse-on-surface:var(--on-inverse);--inverse-primary:var(--accent-c);
+  --active:var(--press);--overlay:rgba(0,0,0,.32);--speed1:.1s;--speed2:.2s;--speed3:.3s;--speed4:.4s;
+  --b-pad:var(--pad);--b-ease:var(--ease);--b-spring:var(--spring);--b-inset-top:var(--inset-top);--b-inset-bottom:var(--inset-bottom);
+  --b-sheet:var(--sheet);--b-faint:var(--faint);--b-press:var(--press);--b-snack-err:var(--toast-err)
+}
+
 /* ---------- less motion: nothing moves ---------- */
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}
@@ -893,6 +895,33 @@ dialog .nset-sys{display:flex;margin-top:12px}
   .spin{animation:breathe 2.4s ease-in-out infinite!important}
   .spin::before{animation:none!important}
   .skel,.pulse::after,.live-ov-wave i,#tsBox .bts-eyes{animation:none!important}
+  .beer .shape.loading-indicator{mask-image:none;border-radius:50%;animation:breathe 2.4s ease-in-out infinite!important}
+}
+#toast{--b-snack-gap:var(--tab-h)}
+body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
+}
+/* Over the shared look (beer-ui.css): what is this page's own */
+/* the AI answering switch: a large rounded block, light accent while on */
+#heroCard .bsw.ai-row{min-block-size:76px;padding:16px 20px;border-radius:28px;background:var(--fill);transition:background-color .3s var(--ease),color .3s var(--ease)}
+#heroCard .bsw.ai-row:active{background-color:color-mix(in srgb,var(--text) 10%,var(--fill))}
+#heroCard.ai-on .bsw.ai-row{background:var(--accent-c);color:var(--on-accent-c)}
+#heroCard.ai-on .bsw.ai-row:active{background-color:color-mix(in srgb,var(--on-accent-c) 10%,var(--accent-c))}
+#heroCard .bsw.ai-row>span>b{font-size:18px;font-weight:500}
+#heroCard.ai-warn .bsw.ai-row{background:transparent;color:var(--text)}
+#heroCard.ai-warn .bsw.ai-row:active{background-color:color-mix(in srgb,var(--text) 6%,transparent)}
+/* the keyboard leaves only a strip: a sheet takes the whole height below the status bar, without its
+   handle, and its title and buttons scroll with it */
+.kb-tight .beer dialog.bottom{max-block-size:calc(100dvh - var(--inset-top));border-start-start-radius:0;border-start-end-radius:0}
+.kb-tight .beer dialog.bottom::before{display:none}
+.kb-tight .beer dialog.bottom>form{max-block-size:calc(100dvh - var(--inset-top))}
+.kb-tight .beer dialog.bottom :is(.dlg-btns,.dlg-head){position:static}
+/* a field's name sits close over it, so with big type the two still fit in the strip */
+html.kb-tight .beer .bfld,html.kb-tight .beer dialog .bfld{padding-block:4px}
+html.kb-tight .beer .bfld>:is(label,.lbl){margin-block-end:2px}
+/* Keep the whole name field together during the WebView's keyboard pan.
+   The card and field each have 4px of padding above the label. */
+html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
+  position:sticky;inset-block-start:calc(var(--inset-top) - 8px);z-index:1
 }
 </style>
 </head>
@@ -904,7 +933,6 @@ dialog .nset-sys{display:flex;margin-top:12px}
     <span id="appBackLabel"></span>
   </button>
   <h1 class="app-title" id="appTitleBox"><span id="appTitle"></span></h1>
-  <span class="app-saved" id="appSaved" role="status" data-i18n="m_autosaved"></span>
   <div class="app-actions" id="appActions">
     <button type="button" class="icon-btn" id="hdrSearch" data-i18n-aria="search_ph" hidden>
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.8 17.6a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6zM15.8 15.8 20 20"/></svg>
@@ -924,7 +952,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
   </div>
 </header>
 
-<main id="main">
+<main id="main" class="beer">
   <h2 class="ptitle" id="pageTitle" hidden></h2>
   <div class="banner bad" id="netBanner" hidden role="alert">
     <span class="grow" id="netBannerText"></span>
@@ -944,11 +972,10 @@ dialog .nset-sys{display:flex;margin-top:12px}
     <div id="callsHome">
       <!-- AI answering on or off -->
       <div id="heroCard">
-        <label class="sw ai-row">
+        <label class="bsw ai-row">
           <span><b><span data-i18n="m_ai_title"></span><span class="state" id="heroBadge" hidden></span></b><small class="hero-desc" id="heroDesc"></small></span>
-          <input type="checkbox" class="hero-sw" id="heroAiSwitch" checked data-i18n-aria="m_ai_title" />
+          <span class="switch icon"><input type="checkbox" id="heroAiSwitch" checked data-i18n-aria="m_ai_title" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
         </label>
-        <div class="hero-miss" id="heroMiss" hidden></div>
         <div class="hero-fit" id="heroFit" hidden></div>
         <div class="hero-note" id="heroNoteBar" hidden role="button" tabindex="0">
           <b data-i18n="note_on"></b>
@@ -974,18 +1001,18 @@ dialog .nset-sys{display:flex;margin-top:12px}
       <!-- Things to set up (hidden once ready) -->
       <div id="setupCard" hidden>
         <h2 class="gl" id="setupTitle"></h2>
-        <div id="setupList"></div>
+        <div id="setupList" class="tiles"></div>
         <button type="button" class="link" id="setupMore" hidden></button>
       </div>
 
       <!-- Bookings waiting for the owner -->
       <div class="appts" id="apptBox" hidden>
         <div class="appts-head"><h2 id="apptTitle"></h2></div>
-        <div id="apptList"></div>
+        <div id="apptList" class="tiles"></div>
       </div>
 
       <div class="search-row" id="searchRow" hidden>
-        <input type="search" id="fQ" autocomplete="off" dir="auto" data-i18n-ph="search_ph" data-i18n-aria="search_ph" />
+        <div class="field round prefix"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.8 17.6a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6zM15.8 15.8 20 20"/></svg><input type="search" id="fQ" autocomplete="off" dir="auto" data-i18n-ph="search_ph" data-i18n-aria="search_ph" /></div>
       </div>
       <div class="chip-bar" id="fChips" role="tablist" data-i18n-aria="filter_label">
         <button type="button" class="fchip" role="tab" data-kind="" aria-selected="true" data-i18n="m_f_all"></button>
@@ -997,7 +1024,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
         <i class="ind" aria-hidden="true"></i>
       </div>
 
-      <div class="list" id="callList"></div>
+      <div class="list tiles" id="callList"></div>
       <div class="list-foot" id="moreWrap" hidden>
         <button type="button" class="link" id="btnMore" data-i18n="load_more"></button>
       </div>
@@ -1005,7 +1032,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
       <p class="meta-line" id="statsLine"><span data-i18n="stat_today"></span> <b id="stToday">–</b> · <span data-i18n="stat_total"></span> <b id="stTotal">–</b> · <span data-i18n="stat_live"></span> <b id="stLive">0</b></p>
       <div class="list-foot" id="callsTools" hidden>
         <button type="button" class="link" id="btnCsv" data-i18n="export_csv"></button>
-        <button type="button" class="link red" id="btnClearCalls" data-i18n="calls_clear_all"></button>
+        <button type="button" class="link neg" id="btnClearCalls" data-i18n="calls_clear_all"></button>
       </div>
     </div>
 
@@ -1102,7 +1129,8 @@ dialog .nset-sys{display:flex;margin-top:12px}
     </div>
 
     <form id="erForm" autocomplete="off" novalidate>
-      <div class="field">
+      <div class="bcard">
+      <div class="bfld">
         <label for="erTo" data-i18n="er_to"></label>
         <div class="er-to">
           <input type="text" id="erTo" maxlength="80" spellcheck="false" autocomplete="off" dir="auto" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="erSugg" data-i18n-ph="er_to_ph" />
@@ -1111,28 +1139,31 @@ dialog .nset-sys{display:flex;margin-top:12px}
         <div class="er-pick" id="erPick" hidden></div>
       </div>
 
-      <div class="field">
+      <div class="bfld">
         <label for="erTask" data-i18n="er_task"></label>
-        <textarea id="erTask" rows="4" maxlength="1000" dir="auto" data-i18n-ph="er_task_ph"></textarea>
+        <textarea id="erTask" rows="4" dir="auto" data-i18n-ph="er_task_ph"></textarea>
         <div class="help row"><span class="grow" data-i18n="er_task_h"></span><span id="erTaskCount" dir="ltr">0 / 1000</span></div>
+      </div>
       </div>
 
       <h3 class="gl" id="lbl-er-id" data-i18n="er_identity"></h3>
+      <div class="bcard">
       <div class="choice" role="radiogroup" aria-labelledby="lbl-er-id">
         <label><input type="radio" name="er_identity" value="assistant" checked /><span><b id="erIdAssistant"></b></span></label>
         <label><input type="radio" name="er_identity" value="owner" /><span><b id="erIdOwner"></b></span></label>
       </div>
 
       <!-- Which SIM: only when this phone has more than one -->
-      <div class="field" id="erSimField" hidden>
+      <div class="bfld" id="erSimField" hidden>
         <label for="erSimSel" data-i18n="m_er_sim"></label>
-        <select id="erSimSel"></select>
+        <div class="field border suffix"><select id="erSimSel"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
       </div>
 
-      <label class="sw" style="margin-top:6px">
+      <label class="bsw">
         <span><b data-i18n="er_redial"></b><small id="erRedialH"></small></span>
-        <input type="checkbox" id="erRedial" />
+        <span class="switch icon"><input type="checkbox" id="erRedial" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
       </label>
+      </div>
 
       <div class="er-pre" id="erPre" role="group" aria-labelledby="erPreT" hidden>
         <b id="erPreT" data-i18n="er_pre_t"></b>
@@ -1151,31 +1182,31 @@ dialog .nset-sys{display:flex;margin-top:12px}
     </form>
 
     <h2 class="gl" style="margin-top:30px" data-i18n="er_list"></h2>
-    <div class="list" id="erList"></div>
+    <div class="list tiles" id="erList"></div>
   </section>
 
   <!-- ======================= TAB 3: CONTACTS ======================= -->
   <section id="view-contacts" data-view="contacts" hidden>
     <div class="chip-bar" id="ctTabs" role="tablist" style="margin-top:4px">
-      <button type="button" class="fchip" role="tab" data-kind="all" aria-selected="true"><span data-i18n="ct_tab_all"></span> <span id="ctCntAll"></span></button>
-      <button type="button" class="fchip" role="tab" data-kind="contact" aria-selected="false"><span data-i18n="ct_tab_contact"></span> <span id="ctCntContact"></span></button>
-      <button type="button" class="fchip" role="tab" data-kind="whitelist" aria-selected="false"><span data-i18n="ct_tab_whitelist"></span> <span id="ctCntWhitelist"></span></button>
-      <button type="button" class="fchip" role="tab" data-kind="blacklist" aria-selected="false"><span data-i18n="ct_tab_blacklist"></span> <span id="ctCntBlacklist"></span></button>
-      <button type="button" class="fchip" role="tab" data-kind="stall" aria-selected="false"><span data-i18n="ct_tab_stall"></span> <span id="ctCntStall"></span></button>
+      <button type="button" class="fchip" role="tab" data-kind="all" aria-selected="true"><span dir="auto"><span data-i18n="ct_tab_all"></span> <bdi id="ctCntAll" dir="ltr"></bdi></span></button>
+      <button type="button" class="fchip" role="tab" data-kind="contact" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_contact"></span> <bdi id="ctCntContact" dir="ltr"></bdi></span></button>
+      <button type="button" class="fchip" role="tab" data-kind="whitelist" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_whitelist"></span> <bdi id="ctCntWhitelist" dir="ltr"></bdi></span></button>
+      <button type="button" class="fchip" role="tab" data-kind="blacklist" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_blacklist"></span> <bdi id="ctCntBlacklist" dir="ltr"></bdi></span></button>
+      <button type="button" class="fchip" role="tab" data-kind="stall" aria-selected="false"><span dir="auto"><span data-i18n="ct_tab_stall"></span> <bdi id="ctCntStall" dir="ltr"></bdi></span></button>
       <i class="ind" aria-hidden="true"></i>
     </div>
 
     <div class="search-row">
-      <input type="search" id="ctQ" autocomplete="off" dir="auto" data-i18n-ph="ct_search_ph" data-i18n-aria="ct_search_ph" />
+      <div class="field round prefix"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.8 17.6a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6zM15.8 15.8 20 20"/></svg><input type="search" id="ctQ" autocomplete="off" dir="auto" data-i18n-ph="ct_search_ph" data-i18n-aria="ct_search_ph" /></div>
     </div>
 
-    <div id="ctBlackCard" hidden>
-      <div class="field">
+    <div class="bcard" id="ctBlackCard" hidden>
+      <div class="bfld">
         <label for="blQuickMode" data-i18n="bl_mode"></label>
-        <select id="blQuickMode">
+        <div class="field border suffix"><select id="blQuickMode">
           <option value="decline" data-i18n="reject_decline"></option>
           <option value="announce" data-i18n="reject_announce"></option>
-        </select>
+        </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
       </div>
     </div>
 
@@ -1206,7 +1237,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
       </div>
     </div>
 
-    <div class="list" id="ctList" style="margin-top:6px"></div>
+    <div class="list tiles" id="ctList" style="margin-top:6px"></div>
     <div class="list-foot" id="ctMoreWrap" hidden>
       <button type="button" class="link" id="ctMore" data-i18n="load_more"></button>
     </div>
@@ -1219,10 +1250,12 @@ dialog .nset-sys{display:flex;margin-top:12px}
       <button type="button" class="link" id="ctAdd" data-i18n="ct_add" hidden></button>
     </div>
     <p class="foot" style="margin-top:4px" data-i18n="m_sync_desc"></p>
-    <label class="sw" style="margin-top:6px">
+    <div class="bcard" style="margin-top:12px">
+    <label class="bsw">
       <span><b data-i18n="m_sync_starred"></b></span>
-      <input type="checkbox" id="chkStarredWl" checked />
+      <span class="switch icon"><input type="checkbox" id="chkStarredWl" checked /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
     </label>
+    </div>
   </section>
 
   <!-- ======================= TAB 4: SETTINGS (GROUPED MENU + SUB-PAGES) ======================= -->
@@ -1231,12 +1264,12 @@ dialog .nset-sys{display:flex;margin-top:12px}
       <span class="grow" id="setErrorText"></span>
       <button type="button" class="btn sm" id="setRetry" data-i18n="retry"></button>
     </div>
-    <div id="setLoading"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+    <div id="setLoading" class="beer set-wait" role="progressbar" data-i18n-aria="loading"><div class="shape loading-indicator"></div></div>
 
-    <!-- Settings home: one row per page, its current value in grey -->
-    <div id="setMenu" hidden>
+    <!-- Settings home: one row per page, its current value in grey (Beer CSS) -->
+    <div id="setMenu" class="beer" hidden>
       <h2 class="gl" data-i18n="m_sg_g_call"></h2>
-      <div class="smenu">
+      <div class="list bgroup">
         <button type="button" class="srow" data-sub="basics">
           <span class="sl" data-i18n="m_sg_basics"></span><span class="smenu-dot" id="dotBasics" hidden></span>
           <span class="sv" id="subBasics"></span>
@@ -1259,7 +1292,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
         </button>
       </div>
       <h2 class="gl" data-i18n="m_sg_g_you"></h2>
-      <div class="smenu">
+      <div class="list bgroup">
         <button type="button" class="srow" data-sub="prompt">
           <span class="sl" data-i18n="m_sg_about"></span><span class="smenu-dot" id="dotAbout" hidden></span>
           <span class="sv" id="subAbout"></span>
@@ -1267,7 +1300,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
         </button>
       </div>
       <h2 class="gl" data-i18n="m_sg_g_more"></h2>
-      <div class="smenu">
+      <div class="list bgroup">
         <button type="button" class="srow" data-sub="notify">
           <span class="sl" data-i18n="m_sg_notify"></span>
           <span class="sv" id="subNotify"></span>
@@ -1295,17 +1328,17 @@ dialog .nset-sys{display:flex;margin-top:12px}
     <form id="setForm" autocomplete="off" novalidate hidden>
       <!-- Subpage: voice and language -->
       <div class="spage" id="sp-basics" data-sp="basics" hidden>
-        <div class="card pad">
+        <div class="bcard">
           <h3 class="gl" id="lbl-style" data-i18n="f_style"></h3>
           <div class="choice" role="radiogroup" aria-labelledby="lbl-style" data-k="answer_style" data-t="radio">
             <label><input type="radio" name="answer_style" value="assistant" /><span><b data-i18n="style_assistant"></b><small data-i18n="style_assistant_d"></small></span></label>
             <label><input type="radio" name="answer_style" value="persona" /><span><b data-i18n="style_persona"></b><small data-i18n="style_persona_d"></small></span></label>
           </div>
 
-          <div class="field">
+          <div class="bfld">
             <label for="f-gemini_voice_name" data-i18n="f_voice"></label>
             <div class="with-btn">
-              <select id="f-gemini_voice_name" data-k="gemini_voice_name" data-t="text"></select>
+              <div class="field border suffix"><select id="f-gemini_voice_name" data-k="gemini_voice_name" data-t="text"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
               <button type="button" class="btn" id="btnPvVoice" data-i18n="pv_voice"></button>
             </div>
           </div>
@@ -1314,14 +1347,14 @@ dialog .nset-sys{display:flex;margin-top:12px}
             <audio id="pvVoiceAudio" controls preload="none" hidden></audio>
           </div>
 
-          <div class="field">
+          <div class="bfld">
             <label for="f-language" data-i18n="f_language"></label>
-            <select id="f-language" data-k="language" data-t="text"></select>
+            <div class="field border suffix"><select id="f-language" data-k="language" data-t="text"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
             <div class="help" data-i18n="f_language_h"></div>
             <details class="fold" id="langPartial" hidden><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="fold_info"></span></summary><div class="help" data-i18n="lang_partial"></div></details>
           </div>
 
-          <div class="field" id="homeCountryField">
+          <div class="bfld" id="homeCountryField">
             <label for="hcBoxIn" data-i18n="f_home_country"></label>
             <input type="hidden" id="f-home_country" data-k="home_country" data-t="text" />
             <input type="hidden" id="f-home_speak" data-k="home_speak" data-t="text" />
@@ -1330,8 +1363,8 @@ dialog .nset-sys{display:flex;margin-top:12px}
           </div>
         </div>
 
-        <div class="card pad">
-          <div class="field">
+        <div class="bcard">
+          <div class="bfld">
             <label for="f-gemini_api_key"><span data-i18n="f_key_phone"></span><span class="tag" data-flag="gemini_api_key"></span></label>
             <div data-secret="gemini_api_key"></div>
             <div class="help"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" data-i18n="f_key_link"></a></div>
@@ -1341,7 +1374,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
 
       <!-- Subpage: important callers (who counts, and what happens when they call) -->
       <div class="spage" id="sp-imp" data-sp="imp" hidden>
-        <div class="card pad">
+        <div class="bcard">
           <h3 class="gl" id="lbl-imp-who" data-i18n="imp_who"></h3>
           <div class="opts" role="group" aria-labelledby="lbl-imp-who">
             <label class="opt"><input type="checkbox" class="ck" id="f-transfer_whitelist" data-k="transfer_whitelist" data-t="bool" /><span><b data-i18n="f_wl_who_wl"></b></span></label>
@@ -1358,7 +1391,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
 
           <!-- The other phone: only with "Pass to another phone" -->
           <div class="subbox" id="wlForwardBox" hidden>
-            <div class="field">
+            <div class="bfld">
               <label for="f-whitelist_forward_number" data-i18n="imp_fwd_num"></label>
               <input type="tel" id="f-whitelist_forward_number" data-k="whitelist_forward_number" data-t="text" maxlength="40" autocomplete="off" inputmode="tel" data-i18n-ph="f_wl_num_ph" aria-describedby="wlNumErr" />
               <div class="field-err" id="wlNumErr" role="alert" hidden></div>
@@ -1374,7 +1407,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
 
       <!-- Subpage 2: Speaking Style & Answering -->
       <div class="spage" id="sp-answer" data-sp="answer" hidden>
-        <div class="card pad">
+        <div class="bcard">
           <div class="ts" id="tsField">
             <div id="tsBox">
               <div class="bts-bubble-wrap" aria-hidden="true">
@@ -1458,33 +1491,33 @@ dialog .nset-sys{display:flex;margin-top:12px}
           </div>
         </div>
 
-        <div class="card pad">
-          <div class="field">
+        <div class="bcard">
+          <div class="bfld">
             <label for="f-answer_ring_ms" data-i18n="f_ring"></label>
             <div class="inline"><input type="number" id="f-answer_ring_ms" data-k="answer_ring_ms" data-t="sec2ms" min="0" max="8" step="0.5" inputmode="decimal" /><span class="muted" data-i18n="unit_seconds"></span></div>
             <div class="help" data-i18n="f_ring_h"></div>
           </div>
-          <div class="field">
+          <div class="bfld">
             <label for="f-persona_normal_max_min" data-i18n="f_normal_max"></label>
             <div class="inline"><input type="number" id="f-persona_normal_max_min" data-k="persona_normal_max_min" data-t="int" min="3" max="30" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div>
             <div class="help" data-i18n="f_normal_max_h"></div>
           </div>
           <div class="hr"></div>
-          <label class="sw"><span><b data-i18n="f_unknown"></b><small data-i18n="f_unknown_h"></small></span><input type="checkbox" data-k="answer_unknown_callers" data-t="bool" /></label>
-          <label class="sw"><span><b data-i18n="f_reply_lang"></b></span><input type="checkbox" data-k="reply_in_caller_language" data-t="bool" /></label>
+          <label class="bsw"><span><b data-i18n="f_unknown"></b><small data-i18n="f_unknown_h"></small></span><span class="switch icon"><input type="checkbox" data-k="answer_unknown_callers" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          <label class="bsw"><span><b data-i18n="f_reply_lang"></b></span><span class="switch icon"><input type="checkbox" data-k="reply_in_caller_language" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
           <details class="fold"><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="fold_info"></span></summary><div class="help" data-i18n="f_reply_lang_h"></div></details>
         </div>
 
-        <div class="card pad">
-          <div class="field">
+        <div class="bcard">
+          <div class="bfld">
             <label for="f-ambience_kind" data-i18n="f_amb"></label>
-            <select id="f-ambience_kind" data-k="ambience_kind" data-t="text"></select>
+            <div class="field border suffix"><select id="f-ambience_kind" data-k="ambience_kind" data-t="text"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
           </div>
-          <div class="field">
+          <div class="bfld">
             <label for="f-ambience_level" data-i18n="f_amb_level"></label>
-            <select id="f-ambience_level" data-k="ambience_level" data-t="int">
+            <div class="field border suffix"><select id="f-ambience_level" data-k="ambience_level" data-t="int">
               <option value="1" data-i18n="lvl_1"></option><option value="2" data-i18n="lvl_2"></option><option value="3" data-i18n="lvl_3"></option>
-            </select>
+            </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
           </div>
           <div class="pv">
             <button type="button" class="btn sm" id="btnPvBoth" data-i18n="pv_both"></button>
@@ -1493,11 +1526,11 @@ dialog .nset-sys{display:flex;margin-top:12px}
           </div>
           <audio id="pvAmbAudio" controls preload="none" hidden></audio>
           <div class="hr"></div>
-          <div class="field">
+          <div class="bfld">
             <div class="lbl" data-i18n="amb_mine"></div>
             <div id="ambRows"></div>
           </div>
-          <div class="field">
+          <div class="bfld">
             <label for="ambName" data-i18n="amb_up_name"></label>
             <input type="text" id="ambName" maxlength="120" dir="auto" autocomplete="off" enterkeyhint="done" data-i18n-ph="amb_up_name_ph" />
           </div>
@@ -1512,26 +1545,26 @@ dialog .nset-sys{display:flex;margin-top:12px}
 
       <!-- Subpage: about you and the status note -->
       <div class="spage" id="sp-prompt" data-sp="prompt" hidden>
-        <div class="card pad">
-          <div class="field">
+        <div class="bcard">
+          <div class="bfld">
             <label for="f-owner_name" data-i18n="f_owner"></label>
             <input type="text" id="f-owner_name" data-k="owner_name" data-t="text" maxlength="40" dir="auto" data-i18n-ph="f_owner_ph" />
             <div class="help" data-i18n="f_owner_h"></div>
           </div>
         </div>
 
-        <div class="card pad">
-          <label class="sw">
+        <div class="bcard">
+          <label class="bsw">
             <span><b data-i18n="f_status"></b><small data-i18n="f_status_h"></small></span>
-            <input type="checkbox" id="f-owner_status_enabled" data-k="owner_status_enabled" data-t="bool" />
+            <span class="switch icon"><input type="checkbox" id="f-owner_status_enabled" data-k="owner_status_enabled" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
           </label>
-          <div class="field">
-            <textarea id="f-owner_status_text" data-k="owner_status_text" data-t="text" rows="3" maxlength="400" dir="auto" data-i18n-ph="f_status_ph" data-i18n-aria="f_status"></textarea>
-            <div class="help"><span id="statusCount">0</span> / 400</div>
+          <div class="bfld">
+            <textarea id="f-owner_status_text" data-k="owner_status_text" data-t="text" rows="3" dir="auto" data-i18n-ph="f_status_ph" data-i18n-aria="f_status"></textarea>
+            <div class="help"><bdi dir="ltr"><span id="statusCount">0</span> / 400</bdi></div>
           </div>
         </div>
 
-        <div class="card pad">
+        <div class="bcard">
           <p class="help" style="margin-top:0" data-i18n="g_prompt_d"></p>
           <h3 class="gl" id="lbl-ab-callers" data-i18n="ab_callers"></h3>
           <div class="choice" role="radiogroup" aria-labelledby="lbl-ab-callers" data-k="about_callers" data-t="radio" id="abCallers">
@@ -1540,36 +1573,36 @@ dialog .nset-sys{display:flex;margin-top:12px}
             <label><input type="radio" name="about_callers" value="both" /><span><b data-i18n="ab_c_both"></b></span></label>
           </div>
           <div class="help" id="abSuggest" aria-live="polite" hidden></div>
-          <div class="field"><label for="f-about_work" data-i18n="ab_work"></label>
+          <div class="bfld"><label for="f-about_work" data-i18n="ab_work"></label>
             <input type="text" id="f-about_work" data-k="about_work" data-t="text" maxlength="120" dir="auto" data-i18n-ph="ab_work_ph" /></div>
-          <div class="field" id="abSayField"><div class="lbl" id="lbl-ab-say" data-i18n="ab_say"></div>
+          <div class="bfld" id="abSayField"><div class="lbl" id="lbl-ab-say" data-i18n="ab_say"></div>
             <div class="ab-chips" id="f-about_say" data-k="about_say" data-t="chips" role="group" aria-labelledby="lbl-ab-say">
               <input type="text" class="ab-in" maxlength="120" dir="auto" data-i18n-ph="ab_say_ph" data-i18n-aria="ab_say" />
             </div></div>
-          <div class="field" id="abAvoidField"><div class="lbl" id="lbl-ab-avoid" data-i18n="ab_avoid"></div>
+          <div class="bfld" id="abAvoidField"><div class="lbl" id="lbl-ab-avoid" data-i18n="ab_avoid"></div>
             <div class="ab-chips" id="f-about_avoid" data-k="about_avoid" data-t="chips" role="group" aria-labelledby="lbl-ab-avoid">
               <input type="text" class="ab-in" maxlength="120" dir="auto" data-i18n-ph="ab_avoid_ph" data-i18n-aria="ab_avoid" />
             </div>
             <div class="help" data-i18n="ab_say_h"></div></div>
-          <div class="field" id="abAsksField" hidden><div class="lbl" id="lbl-ab-asks" data-i18n="ab_asks"></div>
+          <div class="bfld" id="abAsksField" hidden><div class="lbl" id="lbl-ab-asks" data-i18n="ab_asks"></div>
             <div role="group" aria-labelledby="lbl-ab-asks" id="f-about_message_asks" data-k="about_message_asks" data-t="multi" class="opts">
               <label class="opt"><input type="checkbox" class="ck" value="name" /><span><b data-i18n="ab_ask_name"></b></span></label>
               <label class="opt"><input type="checkbox" class="ck" value="callback" /><span><b data-i18n="ab_ask_callback"></b></span></label>
               <label class="opt"><input type="checkbox" class="ck" value="reason" /><span><b data-i18n="ab_ask_reason"></b></span></label>
               <label class="opt"><input type="checkbox" class="ck" value="urgency" /><span><b data-i18n="ab_ask_urgency"></b></span></label>
             </div></div>
-          <div class="field"><label for="f-about_parcel" data-i18n="ab_parcel"></label>
+          <div class="bfld"><label for="f-about_parcel" data-i18n="ab_parcel"></label>
             <input type="text" id="f-about_parcel" data-k="about_parcel" data-t="text" maxlength="80" dir="auto" /></div>
-          <div class="field"><label for="f-about_extra" data-i18n="ab_extra"></label>
-            <textarea id="f-about_extra" data-k="about_extra" data-t="text" rows="3" maxlength="300" dir="auto"></textarea>
-            <div class="help"><span id="abExtraCount">0</span> / 300</div></div>
+          <div class="bfld"><label for="f-about_extra" data-i18n="ab_extra"></label>
+            <textarea id="f-about_extra" data-k="about_extra" data-t="text" rows="3" dir="auto"></textarea>
+            <div class="help"><bdi dir="ltr"><span id="abExtraCount">0</span> / 300</bdi></div></div>
         </div>
 
-        <div class="card pad">
-          <div class="field"><label for="f-owner_aliases" data-i18n="f_owner_aliases"></label>
+        <div class="bcard">
+          <div class="bfld"><label for="f-owner_aliases" data-i18n="f_owner_aliases"></label>
             <textarea id="f-owner_aliases" data-k="owner_aliases" data-t="lines" rows="2" spellcheck="false" dir="auto" data-i18n-ph="f_owner_aliases_ph"></textarea>
             <div class="help" data-i18n="f_owner_aliases_h"></div></div>
-          <div class="field"><label for="f-knowledge_notes" data-i18n="f_knowledge"></label>
+          <div class="bfld"><label for="f-knowledge_notes" data-i18n="f_knowledge"></label>
             <textarea id="f-knowledge_notes" data-k="knowledge_notes" data-t="text" rows="4" maxlength="6000" dir="auto" data-i18n-ph="f_knowledge_ph"></textarea>
             <div class="help" data-i18n="f_knowledge_h"></div></div>
         </div>
@@ -1577,33 +1610,33 @@ dialog .nset-sys{display:flex;margin-top:12px}
 
       <!-- Subpage: sales and scam calls, blacklist -->
       <div class="spage" id="sp-spam" data-sp="spam" hidden>
-        <div class="card pad">
-          <label class="sw"><span><b data-i18n="f_stall"></b><small data-i18n="f_stall_h"></small></span><input type="checkbox" data-k="persona_stall_spam" data-t="bool" /></label>
-          <label class="sw"><span><b data-i18n="f_scam_blind"></b><small data-i18n="f_scam_blind_h"></small></span><input type="checkbox" data-k="scam_review_without_keywords" data-t="bool" /></label>
-          <div class="field"><label for="f-persona_stall_max_min" data-i18n="f_stall_max"></label>
+        <div class="bcard">
+          <label class="bsw"><span><b data-i18n="f_stall"></b><small data-i18n="f_stall_h"></small></span><span class="switch icon"><input type="checkbox" data-k="persona_stall_spam" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          <label class="bsw"><span><b data-i18n="f_scam_blind"></b><small data-i18n="f_scam_blind_h"></small></span><span class="switch icon"><input type="checkbox" data-k="scam_review_without_keywords" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          <div class="bfld"><label for="f-persona_stall_max_min" data-i18n="f_stall_max"></label>
             <div class="inline"><input type="number" id="f-persona_stall_max_min" data-k="persona_stall_max_min" data-t="int" min="3" max="360" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_minutes"></span></div>
             <div class="help" data-i18n="f_stall_max_h_phone"></div></div>
         </div>
 
-        <div class="card pad">
+        <div class="bcard">
           <h3 class="gl" data-i18n="ct_tab_blacklist"></h3>
-          <div class="field">
+          <div class="bfld">
             <label for="f-reject_mode" data-i18n="bl_mode"></label>
-            <select id="f-reject_mode" data-k="reject_mode" data-t="text">
+            <div class="field border suffix"><select id="f-reject_mode" data-k="reject_mode" data-t="text">
               <option value="decline" data-i18n="reject_decline"></option>
               <option value="announce" data-i18n="reject_announce"></option>
-            </select>
+            </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
           </div>
-          <div class="field">
+          <div class="bfld">
             <label for="f-reject_voice_name" data-i18n="f_reject_voice"></label>
             <div class="with-btn">
-              <select id="f-reject_voice_name" data-k="reject_voice_name" data-t="text"></select>
+              <div class="field border suffix"><select id="f-reject_voice_name" data-k="reject_voice_name" data-t="text"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
               <button type="button" class="btn" id="btnPvReject" data-i18n="b_preview"></button>
             </div>
             <div class="pv"><span class="pv-status" id="pvRejectStatus" aria-live="polite"></span></div>
             <audio id="pvRejectAudio" controls preload="none" hidden></audio>
           </div>
-          <div class="field">
+          <div class="bfld">
             <label for="f-reject_text" data-i18n="f_reject_text"></label>
             <textarea id="f-reject_text" data-k="reject_text" data-t="text" rows="2" dir="auto" data-i18n-ph="f_reject_text_ph"></textarea>
             <div class="help"><span data-i18n="f_reject_text_h_phone"></span> <span class="muted" id="rejectTextCount" dir="ltr"></span></div>
@@ -1621,15 +1654,15 @@ dialog .nset-sys{display:flex;margin-top:12px}
           <span class="grow"><b data-i18n="m_nset_off"></b></span>
           <span class="banner-acts"><button type="button" class="link" id="nsetOffGo2" data-i18n="m_nset_open_set"></button></span>
         </div>
-        <div class="card pad">
-          <label class="sw"><span><b data-i18n="m_daily_sound"></b><small data-i18n="m_daily_sound_h"></small></span><input type="checkbox" id="mpDailySound" /></label>
-          <label class="sw" id="mpSummaryRow"><span><b data-i18n="m_summary_notif"></b></span><input type="checkbox" id="mpSummaryNotif" /></label>
+        <div class="bcard">
+          <label class="bsw"><span><b data-i18n="m_daily_sound"></b><small data-i18n="m_daily_sound_h"></small></span><span class="switch icon"><input type="checkbox" id="mpDailySound" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          <label class="bsw" id="mpSummaryRow"><span><b data-i18n="m_summary_notif"></b></span><span class="switch icon"><input type="checkbox" id="mpSummaryNotif" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
         </div>
 
-        <div class="card pad">
-          <label class="sw"><span><b data-i18n="m_dnd_auto"></b><small data-i18n="m_dnd_auto_h"></small></span><input type="checkbox" id="mpDndAuto" /></label>
+        <div class="bcard">
+          <label class="bsw"><span><b data-i18n="m_dnd_auto"></b><small data-i18n="m_dnd_auto_h"></small></span><span class="switch icon"><input type="checkbox" id="mpDndAuto" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
           <div id="mpDndExtra" hidden>
-            <label class="sw"><span><b data-i18n="m_dnd_any"></b></span><input type="checkbox" id="mpDndAny" /></label>
+            <label class="bsw"><span><b data-i18n="m_dnd_any"></b></span><span class="switch icon"><input type="checkbox" id="mpDndAny" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <button type="button" class="link" id="btnOpenDndSettings" style="margin-top:6px" data-i18n="m_dnd_settings"></button>
           </div>
         </div>
@@ -1638,11 +1671,13 @@ dialog .nset-sys{display:flex;margin-top:12px}
       <!-- Subpage: notification channels, bookings and the summary service -->
       <div class="spage" id="sp-notify" data-sp="notify" hidden>
         <!-- batch4:notify -->
-        <div class="banner warn" id="nsetOffBanner" hidden role="alert">
-          <span class="grow"><b data-i18n="m_nset_off"></b></span>
-          <span class="banner-acts"><button type="button" class="link" id="nsetOffGo" data-i18n="m_nset_open_set"></button></span>
+        <div class="beer">
+          <div class="banner warn" id="nsetOffBanner" hidden role="alert">
+            <span class="grow"><b data-i18n="m_nset_off"></b></span>
+            <span class="banner-acts"><button type="button" class="link" id="nsetOffGo" data-i18n="m_nset_open_set"></button></span>
+          </div>
         </div>
-        <div id="nsetRoot" hidden>
+        <div id="nsetRoot" class="beer" hidden>
           <div class="banner" id="nsetPermBanner" hidden role="status">
             <span class="grow"><b id="nsetPermT"></b><small id="nsetPermD" style="display:block;color:var(--muted);margin-top:2px"></small></span>
             <span class="banner-acts">
@@ -1653,32 +1688,41 @@ dialog .nset-sys{display:flex;margin-top:12px}
 
           <!-- One row per moment: its name and how it notifies now; the details open in a sheet -->
           <h3 class="gl" data-i18n="m_nset_g_calls"></h3>
-          <div class="smenu" id="nsetCallsTop"></div>
-          <div class="smenu" id="nsetCallsRest"></div>
+          <div class="list bgroup" id="nsetCallsTop"></div>
+          <div class="list bgroup" id="nsetCallsRest"></div>
           <h3 class="gl" data-i18n="m_nset_g_other"></h3>
-          <div class="smenu" id="nsetOtherList"></div>
+          <div class="list bgroup" id="nsetOtherList"></div>
           <button type="button" class="link nset-sys" id="nsetSys" data-i18n="m_nset_sys"></button>
         </div>
         <!-- /batch4:notify -->
 
-        <h3 class="gl" data-i18n="m_nset_g_cal"></h3>
-        <div class="card pad">
-          <label class="sw"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><input type="checkbox" data-k="calendar_suggest" data-t="bool" /></label>
-          <div class="field">
-            <label for="f-appointment_mode" data-i18n="f_appt_mode"></label>
-            <select id="f-appointment_mode" data-k="appointment_mode" data-t="text">
-              <option value="off" data-i18n="appt_off"></option><option value="confirm" data-i18n="appt_confirm"></option>
-            </select>
-            <div class="help" data-i18n="f_appt_mode_h"></div>
-          </div>
-          <div id="apptReplyBox">
-            <label class="sw" style="margin-top:8px"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><input type="checkbox" data-k="appointment_sms" data-t="bool" /></label>
-            <div class="field" id="apptReplyField">
-              <label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
-              <select id="f-appointment_reply" data-k="appointment_reply" data-t="text">
-                <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option>
-              </select>
-              <div class="help" id="apptReplyHelp" data-i18n="f_appt_reply_h"></div>
+        <!-- Calendar and bookings (Beer CSS): switches, drop-downs -->
+        <div class="beer">
+          <h3 class="gl" data-i18n="m_nset_g_cal"></h3>
+          <div class="bcard">
+            <label class="bsw"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><span class="switch icon"><input type="checkbox" data-k="calendar_suggest" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+            <div class="bfld">
+              <label for="f-appointment_mode" data-i18n="f_appt_mode"></label>
+              <div class="field border suffix">
+                <select id="f-appointment_mode" data-k="appointment_mode" data-t="text">
+                  <option value="off" data-i18n="appt_off"></option><option value="confirm" data-i18n="appt_confirm"></option>
+                </select>
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+              </div>
+              <div class="help" data-i18n="f_appt_mode_h"></div>
+            </div>
+            <div id="apptReplyBox">
+              <label class="bsw"><span><b data-i18n="f_appt_sms"></b><small data-i18n="f_appt_sms_h"></small></span><span class="switch icon"><input type="checkbox" data-k="appointment_sms" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+              <div class="bfld" id="apptReplyField">
+                <label for="f-appointment_reply" data-i18n="f_appt_reply"></label>
+                <div class="field border suffix">
+                  <select id="f-appointment_reply" data-k="appointment_reply" data-t="text">
+                    <option value="auto" data-i18n="ar_auto"></option><option value="sms" data-i18n="ar_sms"></option><option value="call" data-i18n="ar_call"></option>
+                  </select>
+                  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+                </div>
+                <div class="help" id="apptReplyHelp" data-i18n="f_appt_reply_h"></div>
+              </div>
             </div>
           </div>
         </div>
@@ -1686,48 +1730,53 @@ dialog .nset-sys{display:flex;margin-top:12px}
         <!-- Advanced: what few people change -->
         <details class="fold more nset-adv" id="nsetAdv">
           <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="adv_opts"></span></summary>
-          <div class="card pad" id="nsetAdvPhone" hidden>
-            <label class="sw">
-              <span><b data-i18n="m_nset_ring_preview"></b></span>
-              <input type="checkbox" id="nsetRingOn" />
-            </label>
-            <div class="field nset-sub" id="nsetRingSecsBox" hidden>
-              <label for="nsetRingSecs" data-i18n="m_nset_ring_secs"></label>
-              <select id="nsetRingSecs"></select>
+          <div class="beer" id="nsetAdvPhone" hidden>
+            <div class="bcard">
+              <label class="bsw">
+                <span><b data-i18n="m_nset_ring_preview"></b></span>
+                <span class="switch icon"><input type="checkbox" id="nsetRingOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
+              </label>
+              <div class="bfld nset-sub" id="nsetRingSecsBox" hidden>
+                <label for="nsetRingSecs" data-i18n="m_nset_ring_secs"></label>
+                <div class="field border suffix">
+                  <select id="nsetRingSecs"></select>
+                  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+                </div>
+              </div>
+              <label class="bsw">
+                <span><b data-i18n="m_nset_vendor_island"></b><small data-i18n="m_nset_vendor_island_h"></small></span>
+                <span class="switch icon"><input type="checkbox" id="nsetVendorIsland" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
+              </label>
+              <label class="bsw"><span><b data-i18n="m_persist_notif"></b></span><span class="switch icon"><input type="checkbox" id="mpPersistNotif" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             </div>
-            <label class="sw">
-              <span><b data-i18n="m_nset_vendor_island"></b><small data-i18n="m_nset_vendor_island_h"></small></span>
-              <input type="checkbox" id="nsetVendorIsland" />
-            </label>
-            <label class="sw"><span><b data-i18n="m_persist_notif"></b></span><input type="checkbox" id="mpPersistNotif" /></label>
           </div>
 
           <h3 class="gl" data-i18n="m_nset_g_channels"></h3>
-          <div class="card pad">
-            <label class="sw"><span><b data-i18n="f_notify_on"></b></span><input type="checkbox" data-k="call_notify" data-t="bool" /></label>
-            <div class="field">
+          <div class="bcard">
+            <label class="bsw"><span><b data-i18n="f_notify_on"></b></span><span class="switch icon"><input type="checkbox" data-k="call_notify" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+            <div class="bfld">
               <div class="rows" id="chanRows"></div>
               <div class="addrow">
-                <select id="chanKind" data-i18n-aria="n_pick"></select>
+                <div class="field border suffix"><select id="chanKind" data-i18n-aria="n_pick"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
                 <button type="button" class="btn sm" id="btnChanAdd" data-i18n="n_add"></button>
               </div>
             </div>
           </div>
 
-          <div class="card pad">
-            <div class="field">
+          <div class="bcard">
+            <div class="bfld">
               <label for="f-summary_provider"><span data-i18n="f_sum_provider"></span><span class="tag" id="sumReady"></span></label>
-              <select id="f-summary_provider" data-k="summary_provider" data-t="text">
+              <div class="field border suffix"><select id="f-summary_provider" data-k="summary_provider" data-t="text">
                 <option value="gemini" data-i18n="sp_gemini_phone"></option><option value="custom" data-i18n="sp_custom"></option>
-              </select>
+              </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
               <div class="help" data-i18n="f_sum_provider_h_phone"></div>
             </div>
             <div id="sumOwn" hidden>
-              <div class="field"><label for="f-summary_api_base" data-i18n="f_sum_base"></label>
+              <div class="bfld"><label for="f-summary_api_base" data-i18n="f_sum_base"></label>
                 <input type="url" id="f-summary_api_base" data-k="summary_api_base" data-t="text" spellcheck="false" placeholder="https://api.openai.com/v1" /></div>
-              <div class="field"><label for="f-summary_model" data-i18n="f_sum_model"></label>
+              <div class="bfld"><label for="f-summary_model" data-i18n="f_sum_model"></label>
                 <input type="text" id="f-summary_model" data-k="summary_model" data-t="text" spellcheck="false" dir="ltr" /></div>
-              <div class="field"><label for="f-summary_api_key"><span data-i18n="f_sum_key"></span><span class="tag" data-flag="summary_api_key"></span></label>
+              <div class="bfld"><label for="f-summary_api_key"><span data-i18n="f_sum_key"></span><span class="tag" data-flag="summary_api_key"></span></label>
                 <div data-secret="summary_api_key"></div></div>
             </div>
           </div>
@@ -1736,8 +1785,8 @@ dialog .nset-sys{display:flex;margin-top:12px}
 
       <!-- Subpage: look, app icon, languages, backup and packs -->
       <div class="spage" id="sp-data" data-sp="data" hidden>
-        <div class="card pad">
-          <div class="field">
+        <div class="bcard">
+          <div class="bfld">
             <div class="lbl" data-i18n="m_theme_label"></div>
             <div class="seg full" id="themeSeg" role="radiogroup">
               <button type="button" data-tm="auto" aria-selected="true" data-i18n="m_theme_auto"></button>
@@ -1745,29 +1794,29 @@ dialog .nset-sys{display:flex;margin-top:12px}
               <button type="button" data-tm="dark" aria-selected="false" data-i18n="theme_dark"></button>
             </div>
           </div>
-          <div class="field" id="appIconField" hidden>
+          <div class="bfld" id="appIconField" hidden>
             <div class="lbl" id="lbl-app-icon" data-i18n="ic_title"></div>
             <div class="icon-grid" id="iconGrid" role="radiogroup" aria-labelledby="lbl-app-icon"></div>
           </div>
-          <div class="field">
+          <div class="bfld">
             <label for="langSel" data-i18n="lang_label"></label>
-            <select id="langSel"></select>
+            <div class="field border suffix"><select id="langSel"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
           </div>
-          <div class="field">
+          <div class="bfld">
             <label for="f-notify_language" data-i18n="f_notify_lang"></label>
-            <select id="f-notify_language" data-k="notify_language" data-t="text"></select>
+            <div class="field border suffix"><select id="f-notify_language" data-k="notify_language" data-t="text"></select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
             <div class="help" data-i18n="f_notify_lang_h"></div>
           </div>
-          <div class="field">
+          <div class="bfld">
             <label for="f-errand_identity" data-i18n="f_er_identity"></label>
-            <select id="f-errand_identity" data-k="errand_identity" data-t="text">
+            <div class="field border suffix"><select id="f-errand_identity" data-k="errand_identity" data-t="text">
               <option value="assistant" data-i18n="er_id_opt_assistant"></option>
               <option value="owner" data-i18n="er_id_opt_owner"></option>
-            </select>
+            </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
           </div>
         </div>
 
-        <div class="card pad">
+        <div class="bcard">
           <h3 class="gl" data-i18n="g_backup"></h3>
           <p class="help" style="margin-top:0" data-i18n="g_backup_d"></p>
           <div class="bk-btns">
@@ -1778,25 +1827,25 @@ dialog .nset-sys{display:flex;margin-top:12px}
           </div>
           <div class="bk-status" id="bkStatus" aria-live="polite"></div>
           <p class="help" id="bkAppNote" hidden data-i18n="bk_app_note"></p>
-          <div class="field">
+          <div class="bfld">
             <label for="f-backup_schedule" data-i18n="bk_schedule"></label>
-            <select id="f-backup_schedule" data-k="backup_schedule" data-t="text">
+            <div class="field border suffix"><select id="f-backup_schedule" data-k="backup_schedule" data-t="text">
               <option value="off" data-i18n="bk_s_off"></option><option value="daily" data-i18n="bk_s_daily"></option><option value="weekly" data-i18n="bk_s_weekly"></option><option value="monthly" data-i18n="bk_s_monthly"></option>
-            </select>
+            </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
           </div>
-          <label class="sw" style="margin-top:8px"><span><b data-i18n="bk_calls_phone"></b><small data-i18n="bk_calls_h"></small></span><input type="checkbox" data-k="backup_include_calls" data-t="bool" /></label>
-          <label class="sw"><span><b data-i18n="bk_encrypt"></b><small data-i18n="bk_encrypt_h_phone"></small></span><input type="checkbox" id="f-backup_encrypt" data-k="backup_encrypt" data-t="bool" /></label>
-          <div class="field"><label for="f-backup_password"><span data-i18n="bk_pw"></span><span class="tag" data-flag="backup_password"></span></label>
+          <label class="bsw"><span><b data-i18n="bk_calls_phone"></b><small data-i18n="bk_calls_h"></small></span><span class="switch icon"><input type="checkbox" data-k="backup_include_calls" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          <label class="bsw"><span><b data-i18n="bk_encrypt"></b><small data-i18n="bk_encrypt_h_phone"></small></span><span class="switch icon"><input type="checkbox" id="f-backup_encrypt" data-k="backup_encrypt" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          <div class="bfld"><label for="f-backup_password"><span data-i18n="bk_pw"></span><span class="tag" data-flag="backup_password"></span></label>
             <div data-secret="backup_password"></div>
             <div class="help" data-i18n="bk_pw_h"></div></div>
           <div class="subbox" id="bkFilesBox">
-            <h3 class="gl"><span data-i18n="bk_files"></span> <span id="bkCount"></span></h3>
+            <h3 class="gl"><span dir="auto"><span data-i18n="bk_files"></span> <bdi id="bkCount" dir="ltr"></bdi></span></h3>
             <div id="bkList"></div>
             <button type="button" class="link" id="btnBkAll" hidden></button>
           </div>
         </div>
 
-        <div class="card pad">
+        <div class="bcard">
           <h3 class="gl" data-i18n="pk_title"></h3>
           <div class="muted small" id="pkVersion"></div>
           <div class="pv">
@@ -1815,12 +1864,12 @@ dialog .nset-sys{display:flex;margin-top:12px}
 
       <!-- Subpage: permissions, SIMs and the rest -->
       <div class="spage" id="sp-adv" data-sp="adv" hidden>
-        <div class="card pad">
+        <div class="bcard">
           <h3 class="gl" data-i18n="m_perms_card"></h3>
           <div id="advPermsList"></div>
         </div>
 
-        <div class="card pad">
+        <div class="bcard">
           <h3 class="gl" data-i18n="m_sims_title"></h3>
           <div class="sim-list" id="advSimsBox"></div>
           <h3 class="gl" id="lbl-simlang" data-i18n="f_simlang"></h3>
@@ -1829,27 +1878,27 @@ dialog .nset-sys{display:flex;margin-top:12px}
           <div class="help" data-i18n="f_simlang_h_phone"></div>
         </div>
 
-        <div class="card pad" id="stayOwnerField">
-          <label class="sw"><span><b data-i18n="f_stay_owner"></b><small data-i18n="f_stay_owner_h"></small></span><input type="checkbox" data-k="persona_stay_owner" data-t="bool" /></label>
+        <div class="bcard" id="stayOwnerField">
+          <label class="bsw"><span><b data-i18n="f_stay_owner"></b><small data-i18n="f_stay_owner_h"></small></span><span class="switch icon"><input type="checkbox" data-k="persona_stay_owner" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
         </div>
 
-        <div class="card pad">
-          <div class="field"><label for="f-retention_days" data-i18n="f_keep"></label>
+        <div class="bcard">
+          <div class="bfld"><label for="f-retention_days" data-i18n="f_keep"></label>
             <div class="inline"><input type="number" id="f-retention_days" data-k="retention_days" data-t="int" min="1" max="365" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_days"></span></div>
             <div class="help" data-i18n="f_keep_h_phone"></div></div>
           <details class="fold" style="margin-top:14px">
             <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="more_opts"></span></summary>
-            <div class="field"><label for="f-gemini_live_model" data-i18n="f_model_phone"></label>
+            <div class="bfld"><label for="f-gemini_live_model" data-i18n="f_model_phone"></label>
               <input type="text" id="f-gemini_live_model" data-k="gemini_live_model" data-t="text" spellcheck="false" dir="auto" data-i18n-ph="f_model_ph_phone" /></div>
-            <div class="field"><label for="f-gemini_thinking_level" data-i18n="f_think"></label>
-              <select id="f-gemini_thinking_level" data-k="gemini_thinking_level" data-t="text">
+            <div class="bfld"><label for="f-gemini_thinking_level" data-i18n="f_think"></label>
+              <div class="field border suffix"><select id="f-gemini_thinking_level" data-k="gemini_thinking_level" data-t="text">
                 <option value="low" data-i18n="th_low"></option><option value="medium" data-i18n="th_medium"></option><option value="high" data-i18n="th_high"></option>
-              </select></div>
-            <label class="sw" style="margin-top:8px"><span><b data-i18n="f_prewarm"></b></span><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /></label>
-            <label class="sw"><span><b data-i18n="f_barge"></b></span><input type="checkbox" data-k="gemini_barge_in" data-t="bool" /></label>
+              </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div></div>
+            <label class="bsw"><span><b data-i18n="f_prewarm"></b></span><span class="switch icon"><input type="checkbox" data-k="gemini_ring_prewarm" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+            <label class="bsw"><span><b data-i18n="f_barge"></b></span><span class="switch icon"><input type="checkbox" data-k="gemini_barge_in" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
             <details class="fold"><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="fold_info"></span></summary><div class="help" data-i18n="f_barge_h"></div></details>
-            <label class="sw"><span><b data-i18n="f_vad_phone"></b><small data-i18n="f_vad_h"></small></span><input type="checkbox" data-k="gemini_server_vad" data-t="bool" /></label>
-            <div class="field"><label for="f-gemini_persona_prompt" data-i18n="f_prompt"></label>
+            <label class="bsw"><span><b data-i18n="f_vad_phone"></b><small data-i18n="f_vad_h"></small></span><span class="switch icon"><input type="checkbox" data-k="gemini_server_vad" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+            <div class="bfld"><label for="f-gemini_persona_prompt" data-i18n="f_prompt"></label>
               <textarea id="f-gemini_persona_prompt" data-k="gemini_persona_prompt" data-t="text" rows="5" dir="auto" data-i18n-ph="f_prompt_ph" spellcheck="false"></textarea>
               <details class="fold"><summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg><span data-i18n="fold_info"></span></summary><div class="help" data-i18n="f_prompt_h"></div></details>
               <details class="fold" style="margin-top:8px">
@@ -1868,7 +1917,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
           </details>
         </div>
 
-        <div class="card pad">
+        <div class="bcard">
           <h3 class="gl" data-i18n="about"></h3>
           <div class="row" style="justify-content:space-between">
             <span class="mono small" id="abVerLine"></span>
@@ -1903,7 +1952,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
   </button>
 </nav>
 
-<div id="toast" role="status" aria-live="polite"></div>
+<div class="beer"><div id="toast" class="snackbar" role="status" aria-live="polite"></div></div>
 
 <!-- batch4:live -->
 <div class="live-mini" id="liveOvMini" hidden>
@@ -1940,29 +1989,30 @@ dialog .nset-sys{display:flex;margin-top:12px}
 </div>
 <!-- /batch4:live -->
 
+<div class="beer" id="sheets">
 <!-- One call: the less common actions -->
-<dialog id="moreDlg" class="acts" aria-labelledby="moreDlgT">
+<dialog id="moreDlg" class="bottom acts" aria-labelledby="moreDlgT">
   <form method="dialog">
     <div class="grp">
       <div class="tt" id="moreDlgT" data-i18n="d_more_t"></div>
-      <button type="button" class="a red" id="btnBlock" data-i18n="d_block"></button>
-      <button type="button" class="a red" id="btnDeleteCall" hidden data-i18n="d_del_call"></button>
+      <button type="button" class="a neg" id="btnBlock" data-i18n="d_block"></button>
+      <button type="button" class="a neg" id="btnDeleteCall" hidden data-i18n="d_del_call"></button>
     </div>
     <div class="grp"><button type="submit" class="a bold" data-i18n="cancel"></button></div>
   </form>
 </dialog>
 
 <!-- Quick Status Note Bottom Sheet -->
-<dialog id="noteDlg" aria-labelledby="noteDlgTitle">
+<dialog id="noteDlg" class="bottom" aria-labelledby="noteDlgTitle">
   <form method="dialog" id="noteDlgForm">
     <h2 id="noteDlgTitle" data-i18n="f_status"></h2>
     <p data-i18n="f_status_h"></p>
-    <label class="sw" style="margin-top:8px">
+    <label class="bsw">
       <span><b data-i18n="note_use"></b></span>
-      <input type="checkbox" id="noteDlgSw" />
+      <span class="switch icon"><input type="checkbox" id="noteDlgSw" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
     </label>
-    <div class="field">
-      <textarea id="noteDlgText" rows="3" maxlength="400" data-i18n-ph="f_status_ph"></textarea>
+    <div class="bfld">
+      <textarea id="noteDlgText" rows="3" data-i18n-ph="f_status_ph"></textarea>
     </div>
     <div class="dlg-btns">
       <button type="button" class="btn" id="noteDlgCancel" data-i18n="cancel"></button>
@@ -1972,16 +2022,16 @@ dialog .nset-sys{display:flex;margin-top:12px}
 </dialog>
 
 <!-- Notification event sheet (Settings > Notifications); kept outside the settings form -->
-<dialog id="nsetDlg" aria-labelledby="nsetDlgTitle">
+<dialog id="nsetDlg" class="bottom" aria-labelledby="nsetDlgTitle">
   <form method="dialog" id="nsetDlgForm">
-    <div class="row" style="justify-content:space-between;align-items:baseline">
+    <div class="dlg-head">
       <h2 id="nsetDlgTitle"></h2>
-      <span class="muted small" id="nsetDlgSaved" role="status"></span>
+      <span class="dlg-saved" id="nsetDlgSaved" role="status"></span>
     </div>
     <p id="nsetDlgDesc"></p>
-    <label class="sw" style="margin-top:10px">
+    <label class="bsw">
       <span><b data-i18n="m_nset_notify_me"></b></span>
-      <input type="checkbox" id="nsetDlgOn" />
+      <span class="switch icon"><input type="checkbox" id="nsetDlgOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
     </label>
     <div id="nsetDlgBody">
       <h3 class="gl" data-i18n="m_nset_how"></h3>
@@ -2005,44 +2055,50 @@ dialog .nset-sys{display:flex;margin-top:12px}
       </div>
       <p class="help" id="nsetDlgStyleNote"></p>
       <h3 class="gl" data-i18n="m_nset_alert_how"></h3>
-      <label class="sw">
+      <label class="bsw">
         <span><b data-i18n="m_nset_sound"></b></span>
-        <input type="checkbox" id="nsetDlgSound" />
+        <span class="switch icon"><input type="checkbox" id="nsetDlgSound" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
       </label>
-      <label class="sw">
+      <label class="bsw">
         <span><b data-i18n="m_nset_vibrate"></b></span>
-        <input type="checkbox" id="nsetDlgVibrate" />
+        <span class="switch icon"><input type="checkbox" id="nsetDlgVibrate" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span>
       </label>
-      <div class="field">
+      <div class="bfld">
         <label for="nsetDlgLock" data-i18n="m_nset_lock"></label>
-        <select id="nsetDlgLock">
-          <option value="system" data-i18n="m_nset_lock_system"></option>
-          <option value="full" data-i18n="m_nset_lock_full"></option>
-          <option value="hidden" data-i18n="m_nset_lock_hidden"></option>
-        </select>
+        <div class="field border suffix">
+          <select id="nsetDlgLock">
+            <option value="system" data-i18n="m_nset_lock_system"></option>
+            <option value="full" data-i18n="m_nset_lock_full"></option>
+            <option value="hidden" data-i18n="m_nset_lock_hidden"></option>
+          </select>
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+        </div>
       </div>
-      <div class="field" id="nsetLiveTrRow" hidden>
+      <div class="bfld" id="nsetLiveTrRow" hidden>
         <label for="nsetLiveTr" data-i18n="m_nset_live_tr"></label>
-        <select id="nsetLiveTr">
-          <option value="auto" data-i18n="m_nset_live_tr_auto"></option>
-          <option value="off" data-i18n="off"></option>
-        </select>
+        <div class="field border suffix">
+          <select id="nsetLiveTr">
+            <option value="auto" data-i18n="m_nset_live_tr_auto"></option>
+            <option value="off" data-i18n="off"></option>
+          </select>
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+        </div>
         <div class="help" data-i18n="m_nset_live_tr_h"></div>
       </div>
     </div>
     <button type="button" class="link nset-sys" id="nsetDlgSys" data-i18n="m_nset_sys"></button>
     <div class="dlg-btns">
-      <button type="button" class="btn primary" id="nsetDlgClose" data-i18n="close"></button>
+      <button type="button" id="nsetDlgClose" data-i18n="close"></button>
     </div>
   </form>
 </dialog>
 
 <!-- Generic Confirm / Prompt Sheet -->
-<dialog id="dlg" aria-labelledby="dlgTitle">
+<dialog id="dlg" class="bottom" aria-labelledby="dlgTitle">
   <form method="dialog" id="dlgForm">
     <h2 id="dlgTitle"></h2>
     <p id="dlgBody"></p>
-    <div class="field" id="dlgField" hidden>
+    <div class="bfld" id="dlgField" hidden>
       <label for="dlgInput" id="dlgLabel"></label>
       <input type="text" id="dlgInput" autocomplete="off" />
     </div>
@@ -2054,11 +2110,11 @@ dialog .nset-sys{display:flex;margin-top:12px}
   </form>
 </dialog>
 
-<dialog id="vsDlg" aria-labelledby="vsTitle">
+<dialog id="vsDlg" class="bottom" aria-labelledby="vsTitle">
   <form method="dialog">
     <h2 id="vsTitle" data-i18n="vs_title"></h2>
-    <div class="field" style="margin-top:8px">
-      <input type="search" id="vsSearch" dir="auto" data-i18n-ph="vs_ph" data-i18n-aria="vs_ph" autocomplete="off" />
+    <div class="bfld" style="margin-top:8px">
+      <div class="field round prefix"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.8 17.6a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6zM15.8 15.8 20 20"/></svg><input type="search" id="vsSearch" dir="auto" data-i18n-ph="vs_ph" data-i18n-aria="vs_ph" autocomplete="off" /></div>
     </div>
     <div class="ex-list" id="vsList"></div>
     <div class="dlg-btns">
@@ -2067,7 +2123,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
   </form>
 </dialog>
 
-<dialog id="lpDlg" aria-labelledby="lpDlgAsk">
+<dialog id="lpDlg" class="bottom" aria-labelledby="lpDlgAsk">
   <form method="dialog">
     <h2 id="lpDlgAsk"></h2>
     <div class="dlg-btns">
@@ -2077,13 +2133,13 @@ dialog .nset-sys{display:flex;margin-top:12px}
   </form>
 </dialog>
 
-<dialog id="bkDlg" aria-labelledby="bkDlgTitle">
+<dialog id="bkDlg" class="bottom" aria-labelledby="bkDlgTitle">
   <form method="dialog" id="bkDlgForm">
     <h2 id="bkDlgTitle" data-i18n="bk_dlg_title"></h2>
     <p id="bkDlgMeta"></p>
     <div id="bkDlgLock" hidden>
       <p data-i18n="bk_unlock_t"></p>
-      <div class="field"><label for="bkDlgPw" data-i18n="bk_exp_pw"></label>
+      <div class="bfld"><label for="bkDlgPw" data-i18n="bk_exp_pw"></label>
         <input type="password" id="bkDlgPw" autocomplete="off" spellcheck="false" /></div>
       <p class="dlg-err" id="bkDlgPwErr" role="alert" hidden></p>
     </div>
@@ -2098,16 +2154,15 @@ dialog .nset-sys{display:flex;margin-top:12px}
   </form>
 </dialog>
 
-<dialog id="bkExpDlg" aria-labelledby="bkExpTitle">
+<dialog id="bkExpDlg" class="bottom" aria-labelledby="bkExpTitle">
   <form method="dialog" id="bkExpForm">
     <h2 id="bkExpTitle" data-i18n="bk_exp_title"></h2>
     <div id="bkExpItems"></div>
     <p class="help" id="bkExpHas"></p>
-    <p class="help bk-warn" id="bkExpWarn" hidden data-i18n="bk_exp_plain"></p>
-    <label class="sw"><span><b data-i18n="bk_exp_enc"></b></span><input type="checkbox" id="bkExpEnc" /></label>
+    <label class="bsw"><span><b data-i18n="bk_exp_enc"></b></span><span class="switch icon"><input type="checkbox" id="bkExpEnc" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
     <div id="bkExpPwBox" hidden>
-      <div class="field"><label for="bkExpPw" data-i18n="bk_exp_pw"></label><input type="password" id="bkExpPw" autocomplete="new-password" spellcheck="false" /></div>
-      <div class="field"><label for="bkExpPw2" data-i18n="bk_exp_pw2"></label><input type="password" id="bkExpPw2" autocomplete="new-password" spellcheck="false" /></div>
+      <div class="bfld"><label for="bkExpPw" data-i18n="bk_exp_pw"></label><input type="password" id="bkExpPw" autocomplete="new-password" spellcheck="false" /></div>
+      <div class="bfld"><label for="bkExpPw2" data-i18n="bk_exp_pw2"></label><input type="password" id="bkExpPw2" autocomplete="new-password" spellcheck="false" /></div>
       <p class="help" data-i18n="bk_pw_h"></p>
       <p class="dlg-err" id="bkExpPwErr" role="alert" hidden></p>
     </div>
@@ -2118,26 +2173,26 @@ dialog .nset-sys{display:flex;margin-top:12px}
   </form>
 </dialog>
 
-<dialog id="ctDlg" aria-labelledby="ctDlgTitle">
+<dialog id="ctDlg" class="bottom" aria-labelledby="ctDlgTitle">
   <form method="dialog" id="ctForm" novalidate>
     <h2 id="ctDlgTitle"></h2>
-    <div class="field">
+    <div class="bfld">
       <label for="ctKind" data-i18n="ct_kind"></label>
-      <select id="ctKind">
+      <div class="field border suffix"><select id="ctKind">
         <option value="" data-i18n="ct_kind_contact"></option>
         <option value="whitelist" data-i18n="ct_kind_whitelist"></option>
         <option value="blacklist" data-i18n="ct_kind_blacklist"></option>
         <option value="stall" data-i18n="ct_kind_stall"></option>
-      </select>
+      </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
     </div>
-    <div class="field"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" maxlength="80" autocomplete="off" /></div>
-    <div class="field">
+    <div class="bfld"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" maxlength="80" autocomplete="off" /></div>
+    <div class="bfld">
       <label for="ctPhones" data-i18n="ct_phones"></label>
       <textarea id="ctPhones" rows="3" autocomplete="off" spellcheck="false" inputmode="tel"></textarea>
       <p class="help" data-i18n="ct_phones_help"></p>
       <p class="help" id="ctPhonesStar" data-i18n="b_help" hidden></p>
     </div>
-    <div class="field">
+    <div class="bfld">
       <label for="ctNote" data-i18n="ct_note"></label>
       <textarea id="ctNote" rows="2" maxlength="500"></textarea>
       <p class="help" data-i18n="ct_note_help"></p>
@@ -2151,7 +2206,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
   </form>
 </dialog>
 
-<dialog id="wlTermsDlg" aria-labelledby="wlTermsTitle">
+<dialog id="wlTermsDlg" class="bottom" aria-labelledby="wlTermsTitle">
   <form method="dialog" id="wlTermsForm">
     <h2 id="wlTermsTitle" data-i18n="wl_call_terms_title"></h2>
     <p><span data-i18n="wl_call_terms_2"></span> <a id="wlTermsFull" target="_blank" rel="noopener" data-i18n="wl_call_terms_full"></a></p>
@@ -2162,7 +2217,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
   </form>
 </dialog>
 
-<dialog id="calDlg" aria-labelledby="calDlgTitle">
+<dialog id="calDlg" class="bottom" aria-labelledby="calDlgTitle">
   <form method="dialog">
     <h2 id="calDlgTitle" data-i18n="cal_pick_title"></h2>
     <div class="cal-list" id="calDlgList"></div>
@@ -2172,11 +2227,11 @@ dialog .nset-sys{display:flex;margin-top:12px}
   </form>
 </dialog>
 
-<dialog id="exLangDlg" aria-labelledby="exLangTitle">
+<dialog id="exLangDlg" class="bottom" aria-labelledby="exLangTitle">
   <form method="dialog">
     <h2 id="exLangTitle" data-i18n="ex_title"></h2>
     <p class="help" data-i18n="ex_desc"></p>
-    <div class="field"><input type="search" id="exLangSearch" data-i18n-ph="ex_search_ph" data-i18n-aria="ex_search_ph" autocomplete="off" /></div>
+    <div class="bfld"><div class="field round prefix"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.8 17.6a6.8 6.8 0 1 0 0-13.6 6.8 6.8 0 0 0 0 13.6zM15.8 15.8 20 20"/></svg><input type="search" id="exLangSearch" data-i18n-ph="ex_search_ph" data-i18n-aria="ex_search_ph" autocomplete="off" /></div></div>
     <div class="banner bad" id="exLangErr" hidden role="alert" style="margin-top:10px"></div>
     <div class="ex-list" id="exLangList"></div>
     <div class="dlg-btns">
@@ -2184,6 +2239,7 @@ dialog .nset-sys{display:flex;margin-top:12px}
     </div>
   </form>
 </dialog>
+</div>
 
 <script id="i18n-boot" type="application/json">__I18N_BOOT__</script>
 <script>
@@ -2227,6 +2283,8 @@ let native = {
   ai_enabled: true,
   switching: false,
   mode_error: "",
+  mode_error_code: "",
+  mode_error_arg: "",
   audio_fit: "",
   audio_fit_note: "",
   live_ai_call: false,
@@ -2330,7 +2388,7 @@ window.__onBageoContactsSynced = function (res) {
     toast(t("m_sync_done", { added: res.added || 0, merged: res.merged || 0 }));
     contactsChanged();
   } else if (res.error && res.error !== "no_permission") {
-    toast(errCodeText(res.error), true);
+    toast(nativeErrText(res.error) || errCodeText(res.error), true);
   }
 };
 
@@ -2459,6 +2517,58 @@ function fmtFull(iso, seconds) {
 function fmtUnit(n, unit) {
   try { return new Intl.NumberFormat(loc(), { style: "unit", unit, unitDisplay: "short" }).format(n); } catch (_) { return `${n} ${unit[0]}`; }
 }
+// Letters as a person counts them: a letter with its marks, or an emoji made of several parts, is one.
+let graphemes = null;
+function textLen(s) {
+  s = String(s || "");
+  if (graphemes === null) graphemes = typeof Intl === "object" && Intl.Segmenter ? new Intl.Segmenter() : false;
+  if (!graphemes) return Array.from(s).length;
+  let n = 0;
+  for (const _ of graphemes.segment(s)) n++;
+  return n;
+}
+// These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
+const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["noteDlgText", 400]]);
+const GRAPHEME_CHARS_PER_UNIT = 16;
+function capGraphemes(el, max) {
+  const v = el.value;
+  if (v.length <= max) return false;
+  textLen("");
+  let n = 0;
+  let end = v.length;
+  if (graphemes) {
+    // Same bound as the server: no more than GRAPHEME_CHARS_PER_UNIT characters per letter allowed in all.
+    const charCap = max * GRAPHEME_CHARS_PER_UNIT;
+    let chars = 0;
+    for (const g of graphemes.segment(v)) {
+      chars += Array.from(g.segment).length;
+      if (n === max || chars > charCap) { end = g.index; break; }
+      n++;
+    }
+  } else {
+    let i = 0;
+    for (const ch of v) {
+      if (n === max) { end = i; break; }
+      n++;
+      i += ch.length;
+    }
+  }
+  if (end >= v.length) return false;
+  const caret = el.selectionStart;
+  el.value = v.slice(0, end);
+  if (caret != null) { const p = Math.min(caret, end); el.setSelectionRange(p, p); }
+  return true;
+}
+document.addEventListener("input", (ev) => {
+  const el = ev.target;
+  const max = el && GRAPHEME_CAPS.get(el.id);
+  if (max && !ev.isComposing) capGraphemes(el, max);
+}, true);
+document.addEventListener("compositionend", (ev) => {
+  const el = ev.target;
+  const max = el && GRAPHEME_CAPS.get(el.id);
+  if (max && capGraphemes(el, max)) el.dispatchEvent(new Event("input", { bubbles: true }));
+}, true);
 function fmtDur(ms) {
   const s = Math.max(0, Math.round((ms || 0) / 1000));
   if (s < 60) return fmtUnit(s, "second");
@@ -2493,18 +2603,22 @@ function toast(msg, isErr) {
   const el = $("toast");
   el.textContent = msg;
   el.classList.toggle("err", !!isErr);
-  el.classList.add("show");
+  el.classList.add("active");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), isErr ? 4200 : 2300);
+  toastTimer = setTimeout(() => el.classList.remove("active"), isErr ? 4200 : 2300);
 }
 
-let savedBadgeTimer = 0;
+// A Beer CSS switch round a checkbox: the track, the handle, and the tick shown while on.
+const SWITCH_TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg>';
+function bswitch(input, tag) {
+  const knob = h("span");
+  knob.innerHTML = "<i></i><i>" + SWITCH_TICK + "</i>";
+  return h(tag || "span", { class: "switch icon" }, input, knob);
+}
+
+// "Saved": the same snackbar as every other notice, at the bottom, clear of the titles.
 function flashSavedBadge() {
-  const el = $("appSaved");
-  if (!el) return;
-  el.classList.add("show");
-  clearTimeout(savedBadgeTimer);
-  savedBadgeTimer = setTimeout(() => el.classList.remove("show"), 1500);
+  toast(t("m_autosaved"));
 }
 
 async function copyText(text) {
@@ -2641,6 +2755,39 @@ const phoneKey = (key) => (hasText(key + "_phone") ? key + "_phone" : key);
 function errCodeText(code) {
   const key = phoneKey("err_" + String(code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_"));
   return hasText(key) ? t(key) : t("err_try_again");
+}
+// The app's own failures come as codes, one text each here (ph_nerr_<code>), in the page's
+// language: a mode switch (native.mode_error_code; with dnd_mode, native.mode_error_arg is the
+// Do Not Disturb mode that stays on) and a contacts sync.
+const NATIVE_ERR = {
+  no_module: "ph_nerr_no_module",
+  in_call: "ph_nerr_in_call",
+  busy: "ph_nerr_busy",
+  save_failed: "ph_nerr_save_failed",
+  dialer_failed: "ph_nerr_dialer_failed",
+  screening_failed: "ph_nerr_screening_failed",
+  dnd_failed: "ph_nerr_dnd_failed",
+  dnd_mode: "ph_nerr_dnd_mode",
+  volume_low: "ph_nerr_volume_low",
+  other: "ph_nerr_other",
+  agent_not_ready: "ph_nerr_agent_not_ready",
+  sync_failed: "ph_nerr_sync_failed",
+};
+// A code's text; "" for a code not in the table.
+function nativeErrText(code, arg) {
+  const c = String(code || "").trim().toLowerCase();
+  if (!NATIVE_ERR[c]) return "";
+  const mode = String(arg || "").trim();
+  if (c === "dnd_mode") return mode ? t("ph_nerr_dnd_mode", { mode }) : t("ph_nerr_dnd_failed");
+  return t(NATIVE_ERR[c]);
+}
+// Why the last switch did not go through: the app's code in the page's words; without one (an
+// older app) or for a code this page does not know, the app's own sentence, else "other".
+function modeErrorText() {
+  const code = String(native.mode_error_code || "").trim();
+  const said = String(native.mode_error || "").trim();
+  if (!code) return said;
+  return nativeErrText(code, native.mode_error_arg) || said || t("ph_nerr_other");
 }
 // Codes worded by another code's sentence.
 const ERR_SAME_AS = { contacts_save_failed: "save_failed", backup_password_short: "password_too_short" };
@@ -2891,6 +3038,7 @@ function setLang(l) {
   if (detail.call) renderDetail();
   renderAppts();
   relabelSettings();
+  if ($("f-ambience_kind")) ambPvSync();
   renderErrands();
   renderContacts();
   renderImport();
@@ -2935,8 +3083,13 @@ const isSubScreen = () => (view === "calls" && !!detail.id) || (view === "settin
 const lessMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 let navReady = false;
 let skipNavAnim = false;
+// The page a finished back gesture already showed sliding away: the hash change it makes arrives
+// later, on its own, and must not play the going back a second time.
+let skipNavAnimHash = null;
 let activeTransition = null;
 function navigate(update) {
+  const once = skipNavAnimHash !== null && skipNavAnimHash === location.hash;
+  skipNavAnimHash = null;
   const fromKey = screenKey(), fromSub = isSubScreen(), fromView = view;
   scrollMem[fromKey] = window.scrollY;
   const apply = () => {
@@ -2958,7 +3111,7 @@ function navigate(update) {
     activeTransition = null;
     delete root.dataset.vt;
   }
-  if (!navReady || lessMotion() || skipNavAnim) { apply(); return; }
+  if (!navReady || lessMotion() || skipNavAnim || once) { apply(); return; }
   if (typeof document.startViewTransition === "function") {
     const tr = document.startViewTransition(() => {
       const kind = apply();
@@ -3012,18 +3165,23 @@ function renderHeader() {
   $("appBack").hidden = !sub;
   $("appBackLabel").textContent = sub ? t(inDetail || backTo ? "tab_calls" : "tab_settings") : "";
 
-  let title = "";
+  let title = "", isNumber = false;
   if (inDetail) {
     const c = detail.call;
     const who = contactOf(c);
-    title = who ? who.name : c ? (String(c.caller_id || "").trim() || t("hidden_number")) : t("d_label");
+    const num = c ? String(c.caller_id || "").trim() : "";
+    title = who ? who.name : c ? (num || t("hidden_number")) : t("d_label");
+    isNumber = !who && !!num;
   } else if (inSubpage) {
     title = t(SUBPAGES[settingsSub] || "tab_settings");
   }
   const homeTitled = view === "settings" && !sub;
   if (homeTitled) title = t("tab_settings");
-  $("appTitle").textContent = title;
-  $("pageTitle").textContent = title;
+  // A number reads left to right in every language.
+  for (const el of [$("appTitle"), $("pageTitle")]) {
+    if (isNumber) clear(el).append(h("bdi", { dir: "ltr", text: title }));
+    else el.textContent = title;
+  }
   $("pageTitle").hidden = !sub && !homeTitled;
 
   $("hdrRefresh").hidden = sub || (view !== "calls" && view !== "errands");
@@ -3034,6 +3192,29 @@ function renderHeader() {
   $("hdrAddContact").hidden = sub || view !== "contacts";
   updateSaveBtn();
   onScroll();
+  fitBarTitle();
+}
+
+// The small title in the bar starts after the back arrow and ends before the buttons, wherever the
+// phone's cut-outs put them (a phone on its side) and in either direction. A hidden arrow keeps its place.
+function fitBarTitle() {
+  const bar = $("appBar");
+  const br = bar.getBoundingClientRect();
+  if (!br.width) return;
+  const cs = getComputedStyle(bar);
+  const rtl = cs.direction === "rtl";
+  const back = $("appBack");
+  let s;
+  if (back.hidden) s = (parseFloat(rtl ? cs.paddingRight : cs.paddingLeft) || 0) + (parseFloat(getComputedStyle(back).width) || 0);
+  else { const r = back.getBoundingClientRect(); s = rtl ? br.right - r.left : r.right - br.left; }
+  const a = $("appActions").getBoundingClientRect();
+  const e = rtl ? a.right - br.left : br.right - a.left;
+  bar.style.setProperty("--title-s", Math.ceil(Math.max(0, s) + 4) + "px");
+  bar.style.setProperty("--title-e", Math.ceil(Math.max(0, e) + 4) + "px");
+}
+if (typeof ResizeObserver === "function") {
+  const titleRo = new ResizeObserver(() => fitBarTitle());
+  for (const id of ["appBar", "appBack", "appActions"]) titleRo.observe($(id));
 }
 
 // "Save" shows only while something on the page differs from what is saved.
@@ -3285,7 +3466,7 @@ function renderHero() {
   }
 
   // The failure reason takes the place of the line under the title, so the card keeps its height.
-  const err = String(native.mode_error || "").trim();
+  const err = modeErrorText();
   const desc = err ? err : t(warn ? "m_ai_warn_desc" : ai ? "m_ai_on_desc" : "m_ai_off_desc");
   const de = $("heroDesc");
   de.classList.toggle("err", !!err);
@@ -3294,14 +3475,6 @@ function renderHero() {
     setTimeout(() => { de.textContent = desc; de.style.opacity = ""; }, 180);
   } else de.textContent = desc;
   $("heroDialLabel").textContent = t("m_dial");
-
-  const miss = $("heroMiss");
-  const missSig = blockers.map((x) => x.title + "|" + (x.act || x.href)).join(",") + lang;
-  if (miss.dataset.sig !== missSig) {
-    miss.dataset.sig = missSig;
-    clear(miss).append(...blockers.map(setupRow));
-  }
-  miss.hidden = !warn;
 
   // How well the phone carries the AI's voice into calls: a line only when the owner
   // needs to know or act (nothing when it works).
@@ -3495,9 +3668,8 @@ let setupOpen = false;function renderSetup() {
   const missing = buildMissingChecks();
   const card = $("setupCard");
   const box = clear($("setupList"));
-  // What keeps the AI from answering shows in the AI card itself, not twice.
-  const inHero = native.ai_enabled && !native.switching ? (it) => !!it.block : () => false;
-  const shown = missing.filter((it) => !inHero(it));
+  // One list and one count for every step left: what answering calls needs first, then the rest.
+  const shown = [...missing.filter((it) => it.block), ...missing.filter((it) => !it.block)];
   card.hidden = !shown.length;
   // One card: how many steps are left and the next one; the rest opens on request.
   const many = shown.length > 1;
@@ -3720,9 +3892,10 @@ function callRow(c) {
     onclick: () => { haptic("tap"); setHash("call=" + c.id); },
   },
     h("span", { class: "call-top" },
-      h("span", { class: "call-who", text: who ? who.name : (c.caller_id || t("hidden_number")) }),
+      who || !c.caller_id ? h("span", { class: "call-who", text: who ? who.name : t("hidden_number") })
+        : h("span", { class: "call-who" }, h("bdi", { dir: "ltr", text: c.caller_id })),
       simBadge ? h("span", { class: "call-sim", text: simBadge }) : null,
-      h("span", { class: "call-when", text: fmtClockTime(new Date(c.started_at)) })),
+      h("span", { class: "call-when", dir: "auto", text: fmtClockTime(new Date(c.started_at)) })),
     sub.length ? h("span", { class: "call-sub" }, sub) : null);
 }
 
@@ -4245,7 +4418,7 @@ function renderDetail() {
   const meta = clear($("dMeta"));
   const st = callMark(c, k);
   const parts = [];
-  if (who && c.caller_id) parts.push(h("bdi", { text: c.caller_id }));
+  if (who && c.caller_id) parts.push(h("bdi", { dir: "ltr", text: c.caller_id }));
   if (st) parts.push(h("span", { class: st.cls, text: st.text }));
   parts.push(document.createTextNode(fmtFull(c.started_at)));
   const dur = isLive(c) ? liveDurEl(c) : c.duration_ms ? document.createTextNode(fmtDur(c.duration_ms)) : null;
@@ -5359,7 +5532,7 @@ $("erTo").addEventListener("input", () => {
 });
 document.addEventListener("click", (ev) => { if (!ev.target.closest || !ev.target.closest(".er-to")) $("erSugg").hidden = true; });
 $("erTask").addEventListener("input", () => {
-  $("erTaskCount").textContent = $("erTask").value.length + " / 1000";
+  $("erTaskCount").textContent = textLen($("erTask").value) + " / 1000";
   if (erPre) erPreHide();
 });
 document.querySelectorAll('input[name="er_identity"]').forEach((r) => r.addEventListener("change", () => { erIdTouched = true; }));
@@ -5394,7 +5567,7 @@ function erPreField(m, number) {
   if (number && (m.key === "phone" || m.key === "contact")) {
     row.append(h("button", { type: "button", class: "btn xs ghost", text: t("er_pre_sim"), onclick: () => { input.value = number; input.focus(); } }));
   }
-  return h("div", { class: "field" }, h("label", { for: "erPre_" + m.key, text: m.question }), row);
+  return h("div", { class: "bfld" }, h("label", { for: "erPre_" + m.key, text: m.question }), row);
 }
 function erPreRender() {
   const box = clear($("erPreList"));
@@ -5545,7 +5718,7 @@ function errandCard(e) {
       h("span", { class: "tag", text: t(e.identity === "owner" ? "er_as_owner" : "er_as_assistant") }),
       e.redial ? h("span", { class: "tag", text: t("er_redial_min", { min: Number(e.grab_min) || (er.grab && Number(er.grab.window_min)) || 30 }) }) : null,
       simBadge ? h("span", { class: "tag", text: simBadge }) : null,
-      h("span", { text: fmtWhen(e.created_at) }))));
+      h("span", { dir: "auto", text: fmtWhen(e.created_at) }))));
   const task = String(e.task || "");
   const long = task.length > 140 || task.split("\n").length > 3;
   const open = erExpanded.has(e.id);
@@ -5706,7 +5879,7 @@ function erActions(e, busy) {
   const row = h("div", { class: "er-acts" });
   const st = e.status;
   const oc = e.result && e.result.outcome;
-  if (ER_ACTIVE.includes(st)) row.append(h("button", { type: "button", class: "link red", disabled: busy, onclick: async () => {
+  if (ER_ACTIVE.includes(st)) row.append(h("button", { type: "button", class: "link neg", disabled: busy, onclick: async () => {
     if (await ask({ title: t("er_hangup_t"), body: t("er_hangup_b"), ok: t("er_hangup"), danger: true })) erAct(e, "/cancel", "er_hung_up");
   }, text: t("er_hangup") }));
   if (st === "queued" || st === "scheduled") row.append(h("button", { type: "button", class: "link", disabled: busy, onclick: () => erAct(e, "/cancel", "er_cancelled"), text: t("er_cancel_q") }));
@@ -5714,7 +5887,7 @@ function erActions(e, busy) {
     row.append(h("button", { type: "button", class: "link", disabled: busy, onclick: () => erAct(e, "/retry", "er_retried"), text: t("er_retry") }));
   }
   if (e.record_id) row.append(h("a", { class: "link", style: "text-decoration:none", href: "#call=" + encodeURIComponent(e.record_id), text: t("er_open_call") }));
-  if (!erOpen(e)) row.append(h("button", { type: "button", class: "link red er-del", disabled: busy, onclick: async () => {
+  if (!erOpen(e)) row.append(h("button", { type: "button", class: "link neg er-del", disabled: busy, onclick: async () => {
     if (!(await ask({ title: t("er_delete_t"), body: t("er_delete_b"), ok: t("er_delete"), danger: true }))) return;
     await erApi(erPath(e.id), { method: "DELETE" });
     er.list = er.list.filter((x) => x.id !== e.id);
@@ -6197,8 +6370,11 @@ function langComboSync(c) {
 }
 function langCombo(sel, short, cls) {
   const box = h("div", { class: "cb" + (cls ? " " + cls : ""), id: sel.id ? sel.id + "Cb" : "cb" + (++cbSeq) });
+  // A drop-down in Beer's field: the field (with its arrow) gives way to the searchable menu.
+  const wrap = sel.parentElement && sel.parentElement.matches(".field.suffix") ? sel.parentElement : null;
   sel.style.display = "none";
-  sel.after(box);
+  if (wrap) wrap.hidden = true;
+  (wrap || sel).after(box);
   const combo = makeCombo(box, { short, onPick: (v) => {
     if (v === "__more__") { combo.setValue(sel.value); exOpen(sel); return; }
     sel.dataset.prev = v;
@@ -7163,7 +7339,7 @@ function chanCard(c) {
     const stored = !!c[f + "_set"];
     const ph = stored ? `${c[f + "_hint"] || "••••"} · ${t("sec_keep")}` : f === "url" ? (info.url_default || "") : f === "name" ? t("n_name_ph") : "";
     const inp = h("input", { type: secret ? "password" : "text", value: c[f], placeholder: ph, autocomplete: "off", attr: { spellcheck: "false" }, oninput: () => { c[f] = inp.value; markDirty(); } });
-    return h("div", { class: "field" }, h("label", {}, label, stored ? h("span", { class: "tag ok", text: t("sec_saved") }) : null), inp);
+    return h("div", { class: "bfld" }, h("label", {}, label, stored ? h("span", { class: "tag ok", text: t("sec_saved") }) : null), inp);
   };
   const fields = h("div", { class: "chan-fields" }, makeIn("name", t("n_name"), false));
   if (info.url) fields.append(makeIn("url", chanFieldLabel(c.kind, "url"), URL_IS_SECRET.has(c.kind)));
@@ -7179,10 +7355,10 @@ function chanCard(c) {
     howSum.innerHTML = FOLD_ICON;
     howSum.append(h("span", { text: t("fold_how") }));
     const own = tCode("n_ctl_users_h_", c.kind);
-    const who = h("div", { class: "field", hidden: !c.control }, h("label", {}, t("n_ctl_users")), users, h("div", { class: "help", text: t("n_ctl_users_h") }),
+    const who = h("div", { class: "bfld", hidden: !c.control }, h("label", {}, t("n_ctl_users")), users, h("div", { class: "help", text: t("n_ctl_users_h") }),
       own !== c.kind ? h("details", { class: "fold" }, howSum, h("p", { class: "help", text: own })) : null);
     const csw = h("input", { type: "checkbox", checked: !!c.control, onchange: () => { c.control = csw.checked; who.hidden = !c.control; markDirty(); } });
-    ctl = h("div", {}, h("label", { class: "sw" }, h("span", {}, h("b", { text: t("n_ctl") })), csw), who);
+    ctl = h("div", {}, h("label", { class: "bsw" }, h("span", {}, h("b", { text: t("n_ctl") })), bswitch(csw)), who);
   }
 
   const res = h("span", { class: "res", "aria-live": "polite" });
@@ -7201,7 +7377,7 @@ function chanCard(c) {
       h("div", { class: "chan-title" },
         h("span", { class: "kind", text: kindLabel(c.kind) }),
         c.id ? null : h("span", { class: "tag warn", text: t("n_new") })),
-      h("label", { class: "sw" }, sw),
+      bswitch(sw, "label"),
       h("button", { type: "button", class: "btn xs ghost", text: t("ct_delete"), onclick: () => { chans = chans.filter((x) => x !== c); renderChannels(); if (c.id) saveChannelsNow(); } })),
     fields, ctl,
     hint !== c.kind ? chanHint(hint) : null,
@@ -7243,13 +7419,20 @@ function pvPlayFailed(au) {
   m.statusEl.textContent = t("pv_failed", { msg: t("err_try_again") });
 }
 // "Background only" has nothing to play while no background sound is chosen: it is off and says why.
+// The line says so by a flag (data-bed-off, "err" after a press), not by its words, so it is
+// worded again in a new language and goes once a sound is chosen.
+function ambBedOff(st, err) {
+  st.dataset.bedOff = err ? "err" : "1";
+  st.className = "pv-status" + (err ? " err" : "");
+  st.textContent = t("pv_bed_off");
+}
 function ambPvSync() {
   const off = ($("f-ambience_kind").value || "off") === "off";
   const bed = $("btnPvBed");
   if (!$("btnPvBoth").disabled) bed.disabled = off;
   const st = $("pvAmbStatus");
-  if (off && !st.textContent) { st.className = "pv-status"; st.textContent = t("pv_bed_off"); }
-  else if (!off && st.textContent === t("pv_bed_off")) st.textContent = "";
+  if (off && (st.dataset.bedOff || !st.textContent)) ambBedOff(st, st.dataset.bedOff === "err");
+  else if (!off && st.dataset.bedOff) { delete st.dataset.bedOff; st.className = "pv-status"; st.textContent = ""; }
 }
 // Nothing is made on its own: a preview that is not there yet shows a button
 // that makes it once with the owner's saved Gemini key (none saved: the button
@@ -7264,6 +7447,7 @@ function pvOfferMake(params, statusEl, audioEl, what, buttons) {
 async function playPreview(params, statusEl, audioEl, what, buttons) {
   const seq = (pvSeq.get(audioEl) || 0) + 1;
   pvSeq.set(audioEl, seq);
+  delete statusEl.dataset.bedOff;
   buttons.forEach((b) => { b.disabled = true; });
   statusEl.className = "pv-status";
   clear(statusEl).append(h("span", { class: "spin", style: "vertical-align:-3px;margin-inline-end:8px" }), t(params.make ? "pv_making" : "pv_preparing"));
@@ -7317,7 +7501,7 @@ $("btnPvBoth").addEventListener("click", () => {
 });
 $("btnPvBed").addEventListener("click", () => {
   const kind = $("f-ambience_kind").value || "off";
-  if (kind === "off") { $("pvAmbStatus").className = "pv-status err"; $("pvAmbStatus").textContent = t("pv_bed_off"); return; }
+  if (kind === "off") { ambBedOff($("pvAmbStatus"), true); return; }
   playPreview({ voice: "none", ambience: kind, level: $("f-ambience_level").value || "2", lang: pvLang() }, $("pvAmbStatus"), $("pvAmbAudio"), selText($("f-ambience_kind")), [$("btnPvBoth"), $("btnPvBed")]);
 });
 
@@ -7440,7 +7624,7 @@ $("btnPvReject").addEventListener("click", () => {
 const REJECT_TEXT_MAX = 200;
 function rejectTextCount() {
   const s = $("f-reject_text").value.trim();
-  const n = typeof Intl === "object" && Intl.Segmenter ? Array.from(new Intl.Segmenter().segment(s)).length : Array.from(s).length;
+  const n = textLen(s);
   const el = $("rejectTextCount");
   el.textContent = s ? `${n} / ${REJECT_TEXT_MAX}` : "";
   el.classList.toggle("err", n > REJECT_TEXT_MAX);
@@ -7702,8 +7886,8 @@ function syncDynamicSettingsUi() {
   // Shown where calls really speak as the owner (gemini_persona_mode off answers as the assistant outside Traditional Chinese).
   const asAssistantAnyway = S.gemini_persona_mode === false && ($("f-language").value || S.language) !== "zh-TW";
   $("stayOwnerField").hidden = !(asMe && !asAssistantAnyway) && $("f-errand_identity").value !== "owner";
-  $("statusCount").textContent = String($("f-owner_status_text").value.length);
-  $("abExtraCount").textContent = String($("f-about_extra").value.length);
+  $("statusCount").textContent = String(textLen($("f-owner_status_text").value));
+  $("abExtraCount").textContent = String(textLen($("f-about_extra").value));
   $("sumOwn").hidden = $("f-summary_provider").value !== "custom";
   // How the caller hears back only matters when bookings are on.
   $("apptReplyBox").hidden = $("f-appointment_mode").value === "off";
@@ -7711,7 +7895,7 @@ function syncDynamicSettingsUi() {
   // The longest chat only means something while "Keep them talking" is on.
   const stallOn = !!document.querySelector('[data-k="persona_stall_spam"]').checked;
   $("f-persona_stall_max_min").disabled = !stallOn;
-  $("f-persona_stall_max_min").closest(".field").style.opacity = stallOn ? "" : ".5";
+  $("f-persona_stall_max_min").closest(".bfld").style.opacity = stallOn ? "" : ".5";
   // Texting off: only the AI call-back is left, so the choice between text and call goes away.
   const apptSms = !!$("apptReplyBox").querySelector('[data-k="appointment_sms"]').checked;
   $("apptReplyField").hidden = !apptSms;
@@ -8211,7 +8395,7 @@ function renderAdvPermsAndSims() {
 
 // ---------------------------------------------------------------- Backup, Packs, Voices & Extra Languages
 const BK_ORDER = ["settings", "keys", "contacts", "numbers", "phones", "errands", "calls", "tasks"];
-const BK_EXPORT_ON = new Set(["settings", "contacts", "numbers", "phones", "errands"]);
+const BK_EXPORT_ON = new Set(["settings"]);
 const BK_BIG = new Set(["calls", "tasks"]);
 const BK_MAX_IMPORT = 200 * 1024 * 1024;
 let bk = null, bkBusy = false, bkPhase = "", bkAll = false;
@@ -8268,21 +8452,29 @@ function bkTicks(host, rows, onChange) {
   clear(host);
   for (const r of rows) {
     const box = h("input", { type: "checkbox", value: r.id, checked: r.on, onchange: onChange });
-    host.append(h("label", { class: "sw" }, h("span", {}, h("b", { text: r.label }), r.hint ? h("small", { text: r.hint }) : null), box));
+    host.append(h("label", { class: "bsw" }, h("span", {}, h("b", { text: r.label }), r.hint ? h("small", { text: r.hint }) : null), bswitch(box)));
   }
 }
 const bkTicked = (host) => Array.from(host.querySelectorAll("input:checked"), (b) => b.value);
+// Settings with the owner's name or notes in them (empty unless the owner wrote them; Bageo checks a
+// few more and says so): such settings are personal data like keys and people.
+const BK_PERSONAL = ["owner_name", "owner_aliases", "owner_status_text", "about_work", "about_say", "about_avoid", "about_parcel",
+  "about_extra", "knowledge_notes", "contact_knowledge_notes", "gemini_persona_prompt", "gemini_assistant_prompt", "reject_text",
+  "name_corrections", "spam_blocklist"];
+const bkFilled = (v) => (Array.isArray(v) ? v.length > 0 : typeof v === "string" ? v.trim() !== "" : false);
+function bkPlainRisky(items) {
+  return items.some((id) => id !== "settings") || (items.includes("settings") && !!S && BK_PERSONAL.some((k) => bkFilled(S[k])));
+}
+// A file without a password that holds keys or personal data: only when the owner says so.
+const bkPlainOk = () => ask({ title: t("bk_plain_t"), body: t("bk_plain_b"), ok: t("bk_plain_ok"), danger: true });
 function bkExportAsk() {
   return new Promise((resolve) => {
     const d = $("bkExpDlg"), host = $("bkExpItems"), enc = $("bkExpEnc"), pw = $("bkExpPw"), pw2 = $("bkExpPw2"), err = $("bkExpPwErr");
-    enc.checked = false; enc.disabled = false; pw.value = ""; pw2.value = "";
+    // Encrypted unless the owner turns it off (a plain file with keys or personal data is confirmed on export).
+    enc.checked = true; enc.disabled = false; pw.value = ""; pw2.value = "";
     const sync = () => {
       const ticked = bkTicked(host);
-      // Keys and passwords never leave without a password on the file.
-      if (ticked.includes("keys")) enc.checked = true;
-      enc.disabled = ticked.includes("keys");
       $("bkExpHas").textContent = ticked.length ? t("bk_exp_has", { list: ticked.map(bkName).join(t("list_sep")) }) : "";
-      $("bkExpWarn").hidden = enc.checked || !ticked.some((id) => id !== "settings");
       $("bkExpPwBox").hidden = !enc.checked;
       const a = pw.value.trim(), b = pw2.value.trim();
       let why = "";
@@ -8377,7 +8569,19 @@ $("btnBkExport").addEventListener("click", async () => {
   if (!r || !r.items.length) return;
   const body = { items: r.items };
   if (r.password) body.password = r.password;
-  bkGuard(async () => { const d = await api("/backup/export", jsonBody("POST", body)); bkDownload(d.ticket, d.name); }, "export");
+  else if (bkPlainRisky(r.items)) { if (!(await bkPlainOk())) return; body.allow_plain = true; }
+  bkGuard(async () => {
+    let d;
+    try { d = await api("/backup/export", jsonBody("POST", body)); }
+    catch (e) {
+      // Bageo found personal data the page did not know of: asked now, then once more.
+      if (body.password || body.allow_plain || !e.data || e.data.code !== "backup_password_missing") throw e;
+      if (!(await bkPlainOk())) return;
+      body.allow_plain = true;
+      d = await api("/backup/export", jsonBody("POST", body));
+    }
+    bkDownload(d.ticket, d.name);
+  }, "export");
 });
 // In the app the phone's file picker hands the file to Bageo directly (a big backup does not
 // go through the page). The answer: {status, body} from Bageo, or {error}.
@@ -8785,9 +8989,12 @@ $("exLangDlg").addEventListener("close", lpRender);
 (function () {
   "use strict";
   let g = null;
+  // The screen below is the one going back lands on: a settings page opened from the calls home
+  // (backTo) shows the calls home, not the settings list. underTitle: that screen's big title.
   function pageTargets() {
-    if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu") };
-    if (view === "calls" && detail.id) return { top: $("detailView"), under: $("callsHome") };
+    if (view === "settings" && settingsSub && backTo === "calls") return { top: $("setForm"), under: $("view-calls"), underTitle: "" };
+    if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu"), underTitle: t("tab_settings") };
+    if (view === "calls" && detail.id) return { top: $("detailView"), under: $("callsHome"), underTitle: "" };
     return null;
   }
   function targets() {
@@ -8807,7 +9014,34 @@ $("exLangDlg").addEventListener("close", lpRender);
     clearTimeout(x.timer);
     x.top.style.cssText = x.topCss;
     x.under.style.cssText = x.underCss;
+    titlesBack(x);
     if (same) x.under.hidden = x.underHidden;
+  }
+  // While the gesture lasts, the screen going away carries its own big title at its top edge (it
+  // stays in sight there, over what scrolled under it, and moves with that screen), and the bar,
+  // above both screens, shows the title of the screen below in place of its own and of the back
+  // arrow: the two titles never meet, in any language or text size.
+  function titlesOn(x) {
+    const pt = $("pageTitle");
+    const bar = "calc(var(--top-h) + var(--inset-top))";
+    if (!pt.hidden) {
+      x.topTitle = pt.cloneNode(true);
+      x.topTitle.removeAttribute("id");
+      x.topTitle.setAttribute("aria-hidden", "true");
+      x.topTitle.style.cssText = "position:sticky;top:" + bar + ";z-index:3;margin-top:0;padding-top:8px;background:var(--bg)";
+      x.top.prepend(x.topTitle);
+      pt.hidden = true;
+      x.ptHidden = true;
+    }
+    $("appTitle").textContent = x.underTitle || "";
+    document.documentElement.classList.add("pback");
+    document.documentElement.classList.toggle("pback-under", !!x.underTitle);
+  }
+  function titlesBack(x) {
+    if (x.topTitle) { x.topTitle.remove(); x.topTitle = null; }
+    x.ptHidden = false;
+    document.documentElement.classList.remove("pback", "pback-under");
+    renderHeader();
   }
   // A going back that was committed happens once: when its animation ends, or at once when
   // something else comes first (a new gesture). It is skipped when the page already moved on.
@@ -8816,10 +9050,13 @@ $("exLangDlg").addEventListener("close", lpRender);
     x.done = true;
     const same = samePage(x);
     if (g === x) restore();
-    else { clearTimeout(x.timer); x.top.style.cssText = x.topCss; x.under.style.cssText = x.underCss; }
+    else { clearTimeout(x.timer); x.top.style.cssText = x.topCss; x.under.style.cssText = x.underCss; titlesBack(x); }
     if (!same) return;
+    const before = location.hash;
     skipNavAnim = true;
     try { goBackOne(); } finally { skipNavAnim = false; }
+    // A new hash shows on the hashchange that follows, after this: that one moves without animation.
+    if (location.hash !== before) skipNavAnimHash = location.hash;
   }
   window.addEventListener("hashchange", () => { if (g && !g.committed) restore(); });
   const clamp = (v) => Math.min(1, Math.max(0, Number(v) || 0));
@@ -8848,8 +9085,14 @@ $("exLangDlg").addEventListener("close", lpRender);
       if (!g.calm) {
         const bar = "calc(var(--top-h) + var(--inset-top))";
         tg.under.hidden = false;
-        tg.under.style.cssText += ";position:fixed;inset-inline:0;top:" + bar + ";bottom:0;overflow:hidden;z-index:1;padding-inline:calc(var(--pad) + var(--inset-left)) calc(var(--pad) + var(--inset-right))";
-        tg.top.style.cssText += ";position:relative;z-index:2;min-height:calc(100dvh - " + bar + ");background:var(--bg);box-shadow:0 0 24px rgba(0,0,0,.2);will-change:transform;transform-origin:" + (g.dir > 0 ? "100%" : "0%") + " 50%";
+        // The screen below shows dimmed, so what peeks out beside the shrinking one never reads as part of it.
+        tg.under.style.cssText += ";position:fixed;inset-inline:0;top:" + bar + ";bottom:0;overflow:hidden;z-index:1;opacity:.4;padding-inline:calc(var(--pad) + var(--inset-left)) calc(var(--pad) + var(--inset-right))";
+        tg.top.style.cssText += ";position:relative;z-index:2;min-height:calc(100dvh - " + bar + ");background:var(--bg);box-shadow:0 0 0 1px var(--line),0 0 24px rgba(0,0,0,.2);will-change:transform";
+        titlesOn(g);
+        // It shrinks toward the edge under the bar, so its top (and its title) never slides down
+        // to show the screen below behind it.
+        const edge = Math.max(0, $("appBar").getBoundingClientRect().bottom - tg.top.getBoundingClientRect().top);
+        tg.top.style.transformOrigin = (g.dir > 0 ? "100%" : "0%") + " " + Math.round(edge) + "px";
       }
       return true;
     }
@@ -8867,7 +9110,10 @@ $("exLangDlg").addEventListener("close", lpRender);
     if (phase === "commit") {
       cur.committed = true;
       if (cur.calm) cur.top.style.opacity = "0";
-      else { cur.top.style.transform = "translateX(" + (cur.dir * innerWidth * 0.3) + "px) scale(.9)"; cur.top.style.opacity = "0"; }
+      else {
+        cur.top.style.transform = "translateX(" + (cur.dir * innerWidth * 0.3) + "px) scale(.9)"; cur.top.style.opacity = "0";
+        cur.under.style.transition = "opacity .22s var(--ease)"; cur.under.style.opacity = "1";
+      }
       cur.timer = setTimeout(() => finish(cur), cur.calm ? 200 : 220);
       return true;
     }
@@ -8979,6 +9225,26 @@ window.__bageoHandleBack = function () {
   let clockTimer = 0;
   let goldenState = null;
   const lineEls = new Map();
+  let feedShown = false;
+  // What is said follows new words only while the reader is at the end; a reader who scrolls up to
+  // earlier lines stays there until back at the end. A line growing or the box getting shorter (the
+  // buttons, the keyboard) keeps the end in view.
+  let feedPinned = true;
+  let feedRo = null;
+  {
+    const feed = $("liveOvFeed");
+    let lastTop = 0;
+    feed.addEventListener("scroll", () => {
+      const top = feed.scrollTop;
+      if (feed.scrollHeight - top - feed.clientHeight < 24) feedPinned = true;
+      else if (top < lastTop - 1) feedPinned = false;
+      lastTop = top;
+    }, { passive: true });
+    if (typeof ResizeObserver === "function") {
+      feedRo = new ResizeObserver(() => { if (feedPinned) feed.scrollTop = feed.scrollHeight; });
+      feedRo.observe(feed);
+    }
+  }
 
   function hasLiveBridge() {
     return !!(window.BageoLive && typeof window.BageoLive.getState === "function");
@@ -9335,6 +9601,12 @@ window.__bageoHandleBack = function () {
     const showTrNow = !s.translate_dismissed;
     const seenIds = new Set();
     let appended = false;
+    // Shown again (the call opened from its small card): at the end.
+    const shown = feed.clientHeight > 0;
+    const reopened = shown && !feedShown;
+    feedShown = shown;
+    if (reopened) feedPinned = true;
+    let grew = false;
 
     for (const line of s.lines || []) {
       const id = String(line.id || "");
@@ -9354,6 +9626,7 @@ window.__bageoHandleBack = function () {
         const tlSpan = h("span", { class: "tl", dir: "auto", hidden: true });
         const el = h("div", { class: "live-ov-ln " + who + " new" }, whoSpan, txtDiv, tlSpan);
         feed.insertBefore(el, wave);
+        if (feedRo) feedRo.observe(el);
         rec = { el, who, spkEl: whoSpan.querySelector(".spk"), nstEl: nstSpan, txtEl: txtDiv, tlEl: tlSpan, text: "", tr: "", badge: "" };
         lineEls.set(id, rec);
         appended = true;
@@ -9364,11 +9637,13 @@ window.__bageoHandleBack = function () {
       if (rec.text !== newText) {
         rec.text = newText;
         rec.txtEl.textContent = newText;
+        grew = true;
       }
       if (rec.tr !== trText) {
         rec.tr = trText;
         rec.tlEl.textContent = trText;
         rec.tlEl.hidden = !trText;
+        grew = true;
       }
       const badgeKey = noteBadge ? noteBadge.text + "|" + (noteBadge.bad ? "1" : "0") : "";
       if (rec.badge !== badgeKey) {
@@ -9381,13 +9656,23 @@ window.__bageoHandleBack = function () {
 
     for (const [id, rec] of lineEls) {
       if (!seenIds.has(id)) {
+        if (feedRo) feedRo.unobserve(rec.el);
         rec.el.remove();
         lineEls.delete(id);
       }
     }
+    // A line filled in later (a reconnect brings back one that was missed) goes where the call has it, not at the end.
+    let prevEl = null;
+    for (const line of s.lines || []) {
+      const rec = lineEls.get(String(line.id || ""));
+      if (!rec) continue;
+      if (prevEl && rec.el.previousElementSibling !== prevEl) feed.insertBefore(rec.el, prevEl.nextSibling);
+      prevEl = rec.el;
+    }
 
-    wave.hidden = !(s.phase === "ai_answering" && s.ai_speaking);
-    if (appended) feed.scrollTop = feed.scrollHeight;
+    const waveHidden = !(s.phase === "ai_answering" && s.ai_speaking);
+    if (wave.hidden !== waveHidden) { wave.hidden = waveHidden; grew = true; }
+    if ((appended || grew || reopened) && feedPinned) feed.scrollTop = feed.scrollHeight;
   }
 
   function renderLiveMini(s, showMini) {
@@ -9429,8 +9714,9 @@ window.__bageoHandleBack = function () {
         curCallId = "";
         minimizedCallId = "";
       }
-      for (const rec of lineEls.values()) rec.el.remove();
+      for (const rec of lineEls.values()) { if (feedRo) feedRo.unobserve(rec.el); rec.el.remove(); }
       lineEls.clear();
+      feedPinned = true;
       actsSig = "";
     }
 
@@ -9827,8 +10113,35 @@ window.__bageoHandleBack = function () {
     $("nsetDlgSaved").textContent = "";
     syncEventDlg();
     d.showModal();
+    fitStyles();
     $("nsetDlgForm").scrollTop = 0;
   }
+
+  // The four styles side by side, or two to a row when a name does not fit its column (large
+  // text, a long word): a word is never broken in the middle.
+  const stylesBox = $("nsetDlgStyles");
+  const styleNames = () => [...stylesBox.querySelectorAll(".nset-st>span:last-child")];
+  let stylesSig = "";
+  // Measured again whenever the width, the language or the text size changes (its own
+  // two-to-a-row change gives the same key, so it settles at once).
+  function fitStyles() {
+    const w = stylesBox.clientWidth;
+    // Out of sight (the sheet closed): measured again when it shows.
+    if (!w) { stylesSig = ""; return; }
+    const names = styleNames();
+    const sig = [w, document.documentElement.lang, names.length ? getComputedStyle(names[0]).fontSize : ""].concat(names.map((s) => s.textContent)).join("|");
+    if (sig === stylesSig) return;
+    stylesSig = sig;
+    stylesBox.classList.remove("two");
+    const long = names.some((s) => s.getBoundingClientRect().width > s.parentElement.clientWidth + 1);
+    stylesBox.classList.toggle("two", long);
+  }
+  if (typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(() => fitStyles());
+    ro.observe(stylesBox);
+    styleNames().forEach((s) => ro.observe(s));
+  }
+  new MutationObserver(() => fitStyles()).observe(stylesBox, { subtree: true, characterData: true, childList: true });
 
   $("nsetPermGo").addEventListener("click", () => {
     if (!window.BageoLive) return;
@@ -9881,6 +10194,7 @@ window.__bageoHandleBack = function () {
   }
   new MutationObserver(() => {
     if (hasNotifyBridge()) nsetRender();
+    requestAnimationFrame(fitStyles);
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang", "dir"] });
 
   document.addEventListener("visibilitychange", () => {
@@ -9897,35 +10211,148 @@ window.__bageoHandleBack = function () {
 // <!-- /batch4:notify -->
 
 // ---------------------------------------------------------------- Keyboard
-// A text field in focus brings the keyboard: the field is kept in view (centred once the page has
-// settled to the smaller space), sheets use the whole height, and in landscape the big title folds.
+// A text field in focus brings the keyboard: the field and its name are kept in view (again once the
+// page has settled to the smaller space), sheets use the whole height, and in landscape the big title folds.
 (function () {
   "use strict";
   const root = document.documentElement;
   const isText = (el) => !!el && el.matches && el.matches("textarea,input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=submit],[type=file])");
   let outTimer = 0;
-  const center = (el) => { if (el.isConnected && document.activeElement === el) { try { el.scrollIntoView({ block: "center", behavior: "auto" }); } catch (_) {} } };
+  const scroller = (el) => {
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const o = getComputedStyle(p).overflowY;
+      if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight) return p;
+    }
+    return null;
+  };
+  // The status bar's height (the page's --inset-top), as pixels.
+  const safeTop = () => {
+    const p = document.createElement("div");
+    p.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;padding-top:var(--inset-top,0px)";
+    document.body.appendChild(p);
+    const v = parseFloat(getComputedStyle(p).paddingTop) || 0;
+    p.remove();
+    return v;
+  };
+  // Where the sheet starts showing its content: the lowest top edge among the boxes that clip it, up to its dialog.
+  const clipTop = (el) => {
+    let top = 0;
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (getComputedStyle(p).overflowY !== "visible") top = Math.max(top, p.getBoundingClientRect().top);
+      if (p.tagName === "DIALOG") break;
+    }
+    return top;
+  };
+  // The field and its name above it are both kept in view: the name's top edge goes to the top of
+  // what is left (under the top bar, clear of the status bar in a sheet). When the two do not fit
+  // above the keyboard, keep the name and the start of the field visible.
+  const center = (el) => {
+    if (ownerMoved || !el.isConnected || document.activeElement !== el) return;
+    try {
+      const lab = el.labels && el.labels[0];
+      const lr = lab ? lab.getBoundingClientRect() : null;
+      if (!lr || !lr.height || lr.top > el.getBoundingClientRect().top) { el.scrollIntoView({ block: "center", behavior: "auto" }); return; }
+      const box = scroller(el);
+      const vTop = vv ? vv.offsetTop : 0;
+      const vBottom = vTop + (vv ? vv.height : innerHeight);
+      // The page keeps its own room for the top bar and the status bar (scroll-padding), counted from the top of the
+      // layout; when the visible part starts lower (the keyboard pushed it), that offset is added. A sheet scrolls by itself.
+      let m = Math.ceil(vTop);
+      if (box && box.closest("dialog")) {
+        const insetTop = Math.max(parseFloat(getComputedStyle(document.getElementById("appBar")).paddingTop) || 0, safeTop());
+        m = Math.max(0, Math.max(vTop + insetTop, clipTop(lab)) - box.getBoundingClientRect().top) + 8;
+      }
+      lab.style.scrollMarginTop = m + "px";
+      lab.scrollIntoView({ block: "start", behavior: "auto" });
+      lab.style.scrollMarginTop = "";
+      const bottom = box ? Math.min(vBottom, box.getBoundingClientRect().bottom) : vBottom;
+      // Moving the field up only as far as its name stays whole: when the two cannot both fit, the
+      // name stays readable and the field shows from its top (where the typing is).
+      const edge = nameEdge(lab, box, vTop);
+      const over = el.getBoundingClientRect().bottom - bottom;
+      if (over > 0) scrollIn(box, Math.min(over, Math.max(0, Math.floor(lab.getBoundingClientRect().top - edge))));
+      keepName(el);
+    } catch (_) {}
+  };
+  const scrollIn = (box, dy) => { if (!dy) return; if (box) box.scrollTop += dy; else window.scrollBy(0, dy); };
+  // The first line nothing covers: below the status bar and the top bar, or a sheet's clipping edge.
+  const nameEdge = (lab, box, vTop) => {
+    const bar = document.getElementById("appBar");
+    if (box && box.closest("dialog")) return Math.max(vTop + Math.max(parseFloat(getComputedStyle(bar).paddingTop) || 0, safeTop()), clipTop(lab));
+    return Math.max(vTop + safeTop(), bar ? bar.getBoundingClientRect().bottom : 0, box ? box.getBoundingClientRect().top : 0);
+  };
+  // Whatever moved the page (the steps above, or the browser bringing the field into view as the keyboard
+  // settles), the name of the field being typed in is never left under that edge.
+  const keepName = (el) => {
+    if (!el.isConnected || document.activeElement !== el) return;
+    const lab = el.labels && el.labels[0];
+    if (!lab || !lab.getBoundingClientRect().height) return;
+    const box = scroller(el);
+    const under = Math.ceil(nameEdge(lab, box, vv ? vv.offsetTop : 0) - lab.getBoundingClientRect().top);
+    if (under > 0) scrollIn(box, -under);
+  };
+  // Once the owner moves the page with a finger or the wheel, where it goes is theirs until the next field.
+  let keepFrame = 0, ownerMoved = false;
+  const ownerMoves = () => {
+    if (!isText(document.activeElement)) return;
+    ownerMoved = true;
+    root.classList.add("kb-manual");
+    cancelAnimationFrame(keepFrame);
+    keepFrame = 0;
+  };
+  document.addEventListener("touchmove", ownerMoves, { capture: true, passive: true });
+  document.addEventListener("wheel", ownerMoves, { capture: true, passive: true });
+  // The bar can shrink after the last scroll as the keyboard opens. Check the
+  // resulting layout before paint, even when there is no further scroll event.
+  const keepSoon = () => {
+    if (keepFrame || ownerMoved || !root.classList.contains("kb-tight")) return;
+    keepFrame = requestAnimationFrame(() => {
+      keepFrame = 0;
+      const el = document.activeElement;
+      if (!ownerMoved && root.classList.contains("kb-tight") && isText(el)) keepName(el);
+    });
+  };
+  document.addEventListener("scroll", keepSoon, true);
+  if (typeof ResizeObserver !== "undefined") {
+    const bar = document.getElementById("appBar");
+    if (bar) new ResizeObserver(keepSoon).observe(bar);
+  }
   document.addEventListener("focusin", (e) => {
     if (!isText(e.target)) return;
+    ownerMoved = false;
+    root.classList.remove("kb-manual");
     clearTimeout(outTimer);
     root.classList.add("kb-open");
+    measure();
     setTimeout(() => center(e.target), 80);
     setTimeout(() => center(e.target), 350);
   });
   document.addEventListener("focusout", () => {
     clearTimeout(outTimer);
-    outTimer = setTimeout(() => { if (!isText(document.activeElement)) root.classList.remove("kb-open"); }, 120);
+    outTimer = setTimeout(() => { if (!isText(document.activeElement)) { root.classList.remove("kb-open"); measure(); } }, 120);
   });
   const vv = window.visualViewport;
   // The bottom bar steps aside only while the keyboard is really up: the visible height is much
   // smaller than the largest height seen at this width, or the app says so (an input in focus is not enough).
+  // With very little left (a phone on its side), the bars that stay put (the top bar, a sheet's handle,
+  // title and buttons) fold away too (kb-tight), so the field being typed in is all in view.
   let ime = null, base = 0, baseW = 0;
   function measure() {
     const hh = vv ? vv.height : innerHeight;
     if (innerWidth !== baseW) { baseW = innerWidth; base = 0; }
     base = Math.max(base, hh, innerHeight);
-    root.classList.toggle("kb-up", ime === null ? base - hh > 120 : ime);
+    const up = ime === null ? base - hh > 120 : ime;
+    root.classList.toggle("kb-up", up);
+    root.classList.toggle("kb-tight", root.classList.contains("kb-open") && hh < 320);
+    place();
   }
+  // The part above the keyboard, for what has to stay in it (the live call's box to the AI).
+  function place() {
+    root.style.setProperty("--vv-h", Math.round(vv ? vv.height : innerHeight) + "px");
+    root.style.setProperty("--vv-top", Math.round(vv ? vv.offsetTop : 0) + "px");
+    keepSoon();
+  }
+  if (vv) vv.addEventListener("scroll", place);
   window.__onBageoIme = (visible) => { ime = visible == null ? null : !!visible; measure(); };
   const again = () => { measure(); const el = document.activeElement; if (isText(el)) center(el); };
   if (vv) vv.addEventListener("resize", again);

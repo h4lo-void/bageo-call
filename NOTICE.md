@@ -48,6 +48,10 @@ Xposed API stubs (`Apache-2.0`). Bageo Status and the start scripts can download
 Android SDK Platform-Tools (`adb`) from Google on request; `adb` is distributed
 under Google's own terms and is not part of this repository.
 
+The phone app's page uses **Beer CSS** 5.0.3 (<https://github.com/beercss/beercss>,
+Copyright (c) 2021 Beer css!, `MIT`), copied unchanged with its license into
+`crates/agent/static/vendor/beercss/`.
+
 Background sounds the owner uploads are decoded with **Symphonia**
 (<https://github.com/pdeljanov/Symphonia>, `MPL-2.0`, used unmodified; its source
 is at that address and on crates.io).

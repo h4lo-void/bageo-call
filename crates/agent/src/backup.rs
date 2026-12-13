@@ -118,6 +118,51 @@ pub const DEFAULT_ITEMS: [&str; 6] = ["settings", "keys", "contacts", "numbers",
 pub(crate) const CALL_ITEMS: [&str; 3] = ["calls", "sms", "tasks"];
 /// The parts that are read again by their store once they are back in place.
 const STORE_ITEMS: [&str; 5] = ["keys", "contacts", "numbers", "phones", "errands"];
+/// The parts with credentials or personal data (people, their numbers and notes,
+/// SIMs, errands, calls, texts, to-dos): an export of any of them needs a password.
+const SEALED_ITEMS: [&str; 8] = ["keys", "contacts", "numbers", "phones", "errands", "calls", "sms", "tasks"];
+/// Settings of the item `settings` about the owner or other people: the
+/// owner's names, the desk note, what the AI is told about the owner, the
+/// owner's own prompts and spoken texts (they can hold the name), numbers and
+/// names. Settings with any of them set are personal data too ([`settings_personal`]).
+const PERSONAL_SETTINGS: [&str; 22] = [
+    "owner_name",
+    "owner_aliases",
+    "owner_status_text",
+    "about_work",
+    "about_say",
+    "about_avoid",
+    "about_parcel",
+    "about_extra",
+    "knowledge_notes",
+    "contact_knowledge_notes",
+    "gemini_system_prompt",
+    "gemini_persona_prompt",
+    "gemini_assistant_prompt",
+    "reject_text",
+    "shaming_template",
+    "ivr_goodbye_text",
+    "ivr_vm_intro_text",
+    "ivr_vm_confirm_text",
+    "vm_reply_ack_text",
+    "spam_blocklist",
+    "name_corrections",
+    "gmail_from_name",
+];
+
+/// The settings file `json` has one of [`PERSONAL_SETTINGS`] set (not empty).
+fn settings_personal(json: &[u8]) -> bool {
+    let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(json) else {
+        return false;
+    };
+    PERSONAL_SETTINGS.iter().any(|f| match m.get(*f) {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+        Some(_) => true,
+    })
+}
 
 /// `items` as the parts they name (in [`ITEMS`] order); None when the list is
 /// empty or names something else.
@@ -3096,6 +3141,10 @@ struct ExportBody {
     /// Encrypt the file with this password (a `.bageo`).
     #[serde(default)]
     password: Option<String>,
+    /// The owner agreed to a file anyone can read although it holds keys or
+    /// personal data (no password).
+    #[serde(default)]
+    allow_plain: bool,
 }
 
 /// A download that works once ("Export", "Download").
@@ -3197,8 +3246,11 @@ async fn send_file(path: PathBuf, name: &str, remove: bool) -> Response {
 /// `POST /api/backup/export` `{items, password}`: the file of those parts
 /// (`bad_items` for an empty list or an unknown part), encrypted when a password
 /// comes (at least 8 characters, else `backup_password_short`): its name and a
-/// ticket to download it. No list: the usual parts without `keys`. `keys` asked
-/// for always needs a password (`backup_password_missing`).
+/// ticket to download it. No list: the usual parts without `keys` with a
+/// password, only the settings without one. Keys or personal data (any of
+/// [`SEALED_ITEMS`], or settings with [`PERSONAL_SETTINGS`]) leave without a
+/// password only with `allow_plain: true`, the owner's own choice
+/// (`backup_password_missing` otherwise).
 async fn export(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<TokenQuery>, ext: Extensions, body: Bytes) -> Response {
     if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
         return unauthorized();
@@ -3209,25 +3261,27 @@ async fn export(State(state): State<CallsState>, headers: HeaderMap, Query(q): Q
     let Ok(b) = serde_json::from_slice::<ExportBody>(&body) else {
         return err_response((StatusCode::BAD_REQUEST, "bad_request"));
     };
-    let want = match &b.items {
-        None => Some(DEFAULT_ITEMS.iter().copied().filter(|i| *i != "keys").collect()),
-        Some(list) => parse_items(list),
-    };
-    let Some(want) = want else {
-        return err_response((StatusCode::BAD_REQUEST, "bad_items"));
-    };
     let password = match b.password.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         None => None,
         Some(p) if backup_crypt::password_ok(p) => Some(p.to_string()),
         Some(_) => return err_response((StatusCode::BAD_REQUEST, "backup_password_short")),
     };
+    let want = match &b.items {
+        None if password.is_some() => Some(DEFAULT_ITEMS.iter().copied().filter(|i| *i != "keys").collect()),
+        None => Some(vec!["settings"]),
+        Some(list) => parse_items(list),
+    };
+    let Some(want) = want else {
+        return err_response((StatusCode::BAD_REQUEST, "bad_items"));
+    };
     if want.contains(&"keys") {
         if let Some(refused) = keys_refused(&state, &ext, &headers, q.token.as_deref()) {
             return refused;
         }
-        if password.is_none() {
-            return err_response((StatusCode::BAD_REQUEST, "backup_password_missing"));
-        }
+    }
+    let personal = || want.iter().any(|i| SEALED_ITEMS.contains(i)) || (want.contains(&"settings") && settings_personal(&state.settings_store.overrides_json()));
+    if password.is_none() && !b.allow_plain && personal() {
+        return err_response((StatusCode::BAD_REQUEST, "backup_password_missing"));
     }
     match export_file(&state, want, password).await {
         Ok((name, path)) => match issue_ticket(path.clone(), name.clone(), true) {
@@ -4334,13 +4388,14 @@ mod tests {
         let ra = temp_root("expkeys");
         let a = keyed_state(&ra, "Sam Example").await;
 
-        // No list: the usual parts, without the credentials.
-        let (status, body) = call_export(&a, json!({})).await;
+        // No list, no password: the settings only, without the credentials (the owner's
+        // name in them: plain only as the owner agreed).
+        let (status, body) = call_export(&a, json!({"allow_plain": true})).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let t = take_ticket(body["ticket"].as_str().unwrap()).unwrap();
         let bytes = std::fs::read(&t.path).unwrap();
         let _ = std::fs::remove_file(&t.path);
-        assert_eq!(manifest_items(&bytes), ["settings", "contacts"], "the credentials are not in it");
+        assert_eq!(manifest_items(&bytes), ["settings"], "the credentials are not in it");
         let plain = unpacked(&bytes);
         for secret in [FAKE_GEMINI, FAKE_SUMMARY, FAKE_CHANNEL, FAKE_PAIRING] {
             assert!(!has(&plain, secret), "{secret} leaked");
@@ -4362,7 +4417,97 @@ mod tests {
         let sealed = std::fs::read(&t.path).unwrap();
         let _ = std::fs::remove_file(&t.path);
         assert!(!has(&sealed, FAKE_GEMINI), "sealed");
+
+        // Plain as the owner agreed: the keys are in it.
+        let (status, res) = call_export(&a, json!({"items": ["keys"], "allow_plain": true})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let t = take_ticket(res["ticket"].as_str().unwrap()).unwrap();
+        assert!(!is_sealed_name(&t.name));
+        let bytes = std::fs::read(&t.path).unwrap();
+        let _ = std::fs::remove_file(&t.path);
+        assert!(has(&unpacked(&bytes), FAKE_GEMINI));
         let _ = std::fs::remove_dir_all(&ra);
+    }
+
+    /// People, their numbers, SIMs, errands and calls leave in a sealed file, or
+    /// plain only when the owner says so (allow_plain).
+    #[tokio::test]
+    async fn the_export_api_seals_personal_data() {
+        let ra = temp_root("expsealed");
+        let a = keyed_state(&ra, "Sam Example").await;
+        for item in ["contacts", "numbers", "phones", "errands", "calls", "sms", "tasks"] {
+            for body in [json!({"items": [item]}), json!({"items": ["settings", item], "password": "  "}), json!({"items": [item], "allow_plain": false})] {
+                let (status, res) = call_export(&a, body.clone()).await;
+                assert_eq!((status, res["code"].clone()), (StatusCode::BAD_REQUEST, json!("backup_password_missing")), "{body}");
+            }
+        }
+        let (status, res) = call_export(&a, json!({"items": ["settings"], "allow_plain": true})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let t = take_ticket(res["ticket"].as_str().unwrap()).unwrap();
+        assert!(!is_sealed_name(&t.name), "agreed to: a plain zip");
+        let _ = std::fs::remove_file(&t.path);
+        let (status, res) = call_export(&a, json!({"items": ["settings", "contacts"], "password": FAKE_BACKUP_PW})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let t = take_ticket(res["ticket"].as_str().unwrap()).unwrap();
+        assert!(is_sealed_name(&t.name));
+        let sealed = std::fs::read(&t.path).unwrap();
+        let _ = std::fs::remove_file(&t.path);
+        assert!(!has(&sealed, "Alex Example") && !has(&sealed, "555 0123"), "the contact is not readable in it");
+        // No list with a password: the usual parts, sealed.
+        let (status, res) = call_export(&a, json!({"password": FAKE_BACKUP_PW})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let t = take_ticket(res["ticket"].as_str().unwrap()).unwrap();
+        assert!(is_sealed_name(&t.name));
+        let _ = std::fs::remove_file(&t.path);
+        let _ = std::fs::remove_dir_all(&ra);
+    }
+
+    /// Settings with the owner's name or notes, keys, people: plain only with
+    /// allow_plain, and then whole (nothing left out). Settings with nothing
+    /// personal still leave plain as they are.
+    #[tokio::test]
+    async fn a_plain_export_of_keys_or_personal_data_needs_allow_plain() {
+        let ra = temp_root("expplain");
+        let a = keyed_state(&ra, "Sam Example").await;
+        a.settings_store.apply_patch(&json!({"owner_aliases": ["王小明", "سامي مثال"], "about_extra": "Fake extra about Sam", "talk_style_level": 4})).unwrap();
+        let plain_of = |res: &Value| {
+            let t = take_ticket(res["ticket"].as_str().unwrap()).unwrap();
+            assert!(!is_sealed_name(&t.name), "a plain zip");
+            let bytes = std::fs::read(&t.path).unwrap();
+            let _ = std::fs::remove_file(&t.path);
+            unpacked(&bytes)
+        };
+        for body in [json!({"items": ["settings"]}), json!({}), json!({"items": ["keys"]}), json!({"items": ["settings", "contacts"]})] {
+            let (status, res) = call_export(&a, body.clone()).await;
+            assert_eq!((status, res["code"].clone()), (StatusCode::BAD_REQUEST, json!("backup_password_missing")), "{body}");
+        }
+        let (status, res) = call_export(&a, json!({"items": ["settings"], "allow_plain": true})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let plain = plain_of(&res);
+        for text in ["Sam Example", "王小明", "سامي مثال", "Fake extra about Sam", "talk_style_level"] {
+            assert!(has(&plain, text), "{text} is in the file the owner agreed to");
+        }
+        let (status, res) = call_export(&a, json!({"items": ["settings", "contacts"], "allow_plain": true})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        assert!(has(&plain_of(&res), "Alex Example"));
+
+        // Nothing personal in the settings: they leave plain without asking.
+        a.settings_store
+            .apply_patch(&json!({"owner_name": "", "owner_aliases": [], "about_extra": ""}))
+            .unwrap();
+        let (status, res) = call_export(&a, json!({"items": ["settings"]})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        assert!(has(&plain_of(&res), "talk_style_level"));
+        let _ = std::fs::remove_dir_all(&ra);
+    }
+
+    #[test]
+    fn settings_hold_personal_data_when_a_personal_field_is_set() {
+        assert!(!settings_personal(br#"{"talk_style_level": 4, "owner_name": "", "owner_aliases": [], "spam_blocklist": null}"#));
+        assert!(settings_personal(br#"{"owner_name": "Sam Example"}"#));
+        assert!(settings_personal(r#"{"owner_aliases": ["王小明"]}"#.as_bytes()));
+        assert!(settings_personal(br#"{"knowledge_notes": "Fake note"}"#));
+        assert!(!settings_personal(b"not json"));
     }
 
     #[test]

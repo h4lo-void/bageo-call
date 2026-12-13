@@ -266,7 +266,7 @@ Twelve routes match "Backup & restore" in the console. Files stay on your comput
 |---|---|---|
 | GET | `/calls/api/backup` | The current backup state: whether a schedule is on, the folder, and the latest run. |
 | POST | `/calls/api/backup/run` | Backs up once, now. |
-| POST | `/calls/api/backup/export` | Exports the items you ticked. Including keys requires the password itself. |
+| POST | `/calls/api/backup/export` | Exports the items you ticked. Including keys requires the password itself. With an export password the file is encrypted. Without one, keys or personal data (contacts, number notes, SIMs, errands, calls, or settings with the owner's name or notes) leave as a plain file only with `"allow_plain": true`, or it gets 400 `backup_password_missing`. With no item list and no export password, only the settings are exported. |
 | POST | `/calls/api/backup/file-ticket` | Exchanges a download code. Requires the password itself. The URL does not contain the password. |
 | GET | `/calls/api/backup/download/{ticket}` | Fetches the file with the download code. |
 | POST | `/calls/api/backup/import` | After the upload, returns a preview: which items are inside, and whether notification destinations would change. |

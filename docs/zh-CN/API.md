@@ -266,7 +266,7 @@ curl -s -H "Authorization: Bearer 你的密码" \
 |---|---|---|
 | GET | `/calls/api/backup` | 现在的备份状态：有没有调度、文件夹、最近一次。 |
 | POST | `/calls/api/backup/run` | 立刻备份一次。 |
-| POST | `/calls/api/backup/export` | 导出勾选的项目。含密钥时要带密码本身。 |
+| POST | `/calls/api/backup/export` | 导出勾选的项目。含密钥时要带密码本身。给了导出密码就加密。没给导出密码时，含密钥或个人资料（联系人、号码备注、SIM、代打、通话，或写了主人姓名、备注的设置）要带 `"allow_plain": true` 才导出明文，否则 400 `backup_password_missing`。没指定项目又没给导出密码时，只导出设置。 |
 | POST | `/calls/api/backup/file-ticket` | 换一个下载码。要带密码本身。网址里没有密码。 |
 | GET | `/calls/api/backup/download/{ticket}` | 用下载码取文件。 |
 | POST | `/calls/api/backup/import` | 上传后先回预览：里面有哪些项目、会不会改通知去向。 |

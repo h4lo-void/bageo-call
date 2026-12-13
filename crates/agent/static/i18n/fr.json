@@ -1675,6 +1675,21 @@
     "sv_spam_check_hangup": "Vérifier chaque appel, raccrocher",
     "sv_spam_hangup": "Raccrocher en cas d’arnaque",
     "pv_paused": "En pause",
-    "pv_ended": "Terminé"
+    "pv_ended": "Terminé",
+    "ph_nerr_in_call": "Impossible de changer pendant un appel. Raccrochez d’abord.",
+    "ph_nerr_busy": "Changement en cours. Patientez un instant.",
+    "ph_nerr_no_module": "Bageo Uplink ne fonctionne pas. Activez-le dans Magisk ou KernelSU, puis redémarrez le téléphone.",
+    "ph_nerr_save_failed": "Le mode n’a pas été enregistré. Réessayez.",
+    "ph_nerr_dialer_failed": "Impossible de changer l’appli Téléphone par défaut. Réessayez.",
+    "ph_nerr_screening_failed": "Impossible de modifier le filtrage des appels. Réessayez.",
+    "ph_nerr_dnd_failed": "Impossible de modifier « Ne pas déranger ». Réessayez.",
+    "ph_nerr_dnd_mode": "« Ne pas déranger » est toujours activé. Désactivez « {mode} » dans Paramètres → Modes.",
+    "ph_nerr_volume_low": "La sonnerie est basse. Montez-la avec les boutons de volume.",
+    "ph_nerr_other": "Impossible de changer. Réessayez.",
+    "ph_nerr_agent_not_ready": "Bageo démarre encore. Réessayez dans un instant.",
+    "ph_nerr_sync_failed": "Impossible de synchroniser les contacts. Réessayez.",
+    "bk_plain_t": "Exporter sans chiffrement ?",
+    "bk_plain_b": "Toute personne qui obtient le fichier pourra voir vos clés et vos données personnelles.",
+    "bk_plain_ok": "Exporter sans chiffrer"
   }
 }
