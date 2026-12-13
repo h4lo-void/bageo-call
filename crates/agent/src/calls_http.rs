@@ -96,6 +96,16 @@ fn without_font_faces(css: &str) -> String {
     out
 }
 
+/// The release's reset of everything inside `.beer`. The pages put Beer in the lowest
+/// cascade layer (`@layer beer`), under their own styles, so the reset is not needed;
+/// left in, it would also drop the shape and colours SVG drawings carry as attributes.
+const BEERCSS_RESET: &str = ":is(.beer,beer-css) *{all:revert}";
+
+/// The stylesheet as served: no `@font-face` rules, no [`BEERCSS_RESET`].
+fn beercss_served(css: &str) -> String {
+    without_font_faces(css).replacen(BEERCSS_RESET, "", 1)
+}
+
 /// `GET /calls/vendor/beercss/<file>`: one of [`BEERCSS`]. Public like the page.
 async fn beercss_file(Path(file): Path<String>, headers: HeaderMap) -> Response {
     static ASSETS: std::sync::OnceLock<Vec<crate::console_i18n::Asset>> = std::sync::OnceLock::new();
@@ -106,12 +116,22 @@ async fn beercss_file(Path(file): Path<String>, headers: HeaderMap) -> Response 
         BEERCSS
             .iter()
             .map(|f| {
-                let text = if f.0.ends_with(".css") { without_font_faces(f.2) } else { f.2.to_string() };
+                let text = if f.0.ends_with(".css") { beercss_served(f.2) } else { f.2.to_string() };
                 crate::console_i18n::asset_of(text)
             })
             .collect()
     });
     asset_response(&headers, &assets[i], BEERCSS[i].1, "Accept-Encoding")
+}
+
+/// Bageo's look on Beer CSS that the phone page and the console share (static/beer-ui.css).
+const BEER_UI_CSS: &str = include_str!("../static/beer-ui.css");
+
+/// `GET /calls/beer-ui.css`: [`BEER_UI_CSS`]. Public like the pages.
+async fn beer_ui_css(headers: HeaderMap) -> Response {
+    static ASSET: std::sync::OnceLock<crate::console_i18n::Asset> = std::sync::OnceLock::new();
+    let asset = ASSET.get_or_init(|| crate::console_i18n::asset_of(BEER_UI_CSS.to_string()));
+    asset_response(&headers, asset, "text/css; charset=utf-8", "Accept-Encoding")
 }
 
 fn accepts_gzip(headers: &HeaderMap) -> bool {
@@ -5000,10 +5020,13 @@ pub(crate) mod tests {
         assert_eq!(res.headers()[header::CONTENT_TYPE], "text/css; charset=utf-8");
         let body = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
         let served = std::str::from_utf8(&body).unwrap();
-        // The release's text, less its four icon-font rules (fonts not shipped, fallback on another site).
+        // The release's text, less its four icon-font rules (fonts not shipped, fallback on another
+        // site) and its reset (the pages layer it under their own styles).
         assert_eq!(css.matches("@font-face{").count(), 4);
         assert!(!served.contains("@font-face") && !served.contains("jsdelivr") && !served.contains("https://"));
-        assert!(css.len() - served.len() < 2000 && served.contains(":is(.beer,beer-css) *{all:revert}"));
+        assert_eq!(css.matches(BEERCSS_RESET).count(), 1);
+        assert!(css.len() - served.len() < 2000 && !served.contains(BEERCSS_RESET));
+        assert!(served.contains(".switch>input") && served.contains(".snackbar{"), "the components stay");
         assert_eq!(without_font_faces("a{x:1}@font-face{src:url(f)}b{y:2}@font-face{z}"), "a{x:1}b{y:2}");
         assert_eq!(without_font_faces("a{}@font-face{open"), "a{}");
         let mut h = HeaderMap::new();
@@ -5019,14 +5042,39 @@ pub(crate) mod tests {
             let res = beercss_file(Path(bad.to_string()), HeaderMap::new()).await;
             assert_eq!(res.status(), StatusCode::NOT_FOUND, "{bad}");
         }
-        let page = crate::console_i18n::mobile_page("en");
-        assert!(page.body.contains(r#"<link rel="stylesheet" href="/calls/vendor/beercss/beer.scoped.min.css" />"#));
-        assert!(!page.body.contains("beer.min.js"));
-        let csp = console_csp(&page.body);
-        for part in ["style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:"] {
-            assert!(csp.contains(part), "{part}");
+        // Both pages: Beer under their own styles, the shared look over them.
+        for page in [crate::console_i18n::mobile_page("en"), crate::console_i18n::page("en")] {
+            let head = &page.body[..page.body.find("</head>").unwrap()];
+            let order = head.find("@layer beer, beer-base, page, beer-ui;").expect("layer order");
+            let beer = head.find(r#"@import url("/calls/vendor/beercss/beer.scoped.min.css") layer(beer);"#).expect("beer");
+            let ui = head.find(r#"@import url("/calls/beer-ui.css");"#).expect("beer-ui");
+            assert!(order < beer && beer < ui);
+            assert!(head.contains("@layer page{"));
+            assert!(!page.body.contains("beer.min.js"));
+            let csp = console_csp(&page.body);
+            for part in ["style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:"] {
+                assert!(csp.contains(part), "{part}");
+            }
+            assert!(!csp.contains("jsdelivr") && !csp.contains("https:"));
         }
-        assert!(!csp.contains("jsdelivr") && !csp.contains("https:"));
+    }
+
+    /// The shared look is served from here, with the layers it fills, and only start
+    /// and end sides (right-to-left languages).
+    #[tokio::test]
+    async fn the_shared_beer_look_is_served() {
+        let res = beer_ui_css(HeaderMap::new()).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "text/css; charset=utf-8");
+        let body = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let css = std::str::from_utf8(&body).unwrap();
+        assert_eq!(css, BEER_UI_CSS);
+        assert!(css.contains("@layer beer-base{") && css.contains("@layer beer-ui{"));
+        assert!(!css.contains("@import") && !css.contains("https://"));
+        let low = css.to_ascii_lowercase().replace(": ", ":");
+        for side in ["margin-left", "margin-right", "padding-left", "padding-right", "border-left", "border-right", "text-align:left", "text-align:right", ";left:", ";right:", "{left:", "{right:"] {
+            assert!(!low.contains(side), "{side}");
+        }
     }
 
     /// A mark reads the scam data of the request's own snapshot from start to
@@ -7832,6 +7880,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/mobile/", get(mobile_ui))
         .route("/i18n/{file}", get(i18n_file))
         .route("/vendor/beercss/{file}", get(beercss_file))
+        .route("/beer-ui.css", get(beer_ui_css))
         .route("/manifest.webmanifest", get(|| async { static_file(MANIFEST, "application/manifest+json") }))
         .route("/icon-192.png", get(|| async { static_file(ICON_192, "image/png") }))
         .route("/icon-512.png", get(|| async { static_file(ICON_512, "image/png") }))

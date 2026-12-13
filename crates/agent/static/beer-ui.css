@@ -1,0 +1,199 @@
+/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial */
+/* Bageo on Beer CSS (vendor/beercss): the parts the phone page (standalone.html) and the
+   console (calls.html) share. Each page loads it after Beer and orders the layers first:
+     @layer beer, beer-base, page, beer-ui;
+   beer      Beer CSS as released (served without its icon fonts and its all:revert reset).
+   beer-base takes back what Beer does to plain elements inside .beer (heading sizes, small
+             labels, filled buttons, a space above everything), so the page's own rules still read.
+   page      the page's own styles.
+   beer-ui   Beer's components as Bageo draws them: grouped lists, cards of switches and
+             fields, bottom sheets and dialogs, the snackbar; over the page's older rules.
+   Colours are Beer's tokens (--primary, --surface-container ...); each page maps them to its
+   palette on .beer, light and dark, plus a few of its own (--b-*). Start/end sides only, so
+   right-to-left languages turn round. */
+
+@layer beer-base{
+  .beer{
+    --b-pad:20px;--b-ease:cubic-bezier(.2,0,0,1);--b-spring:cubic-bezier(.2,0,0,1);
+    --b-inset-top:0px;--b-inset-bottom:0px;--b-snack-gap:0px;
+    --b-sheet:var(--surface-container-low);--b-faint:var(--on-surface-variant);
+    --b-press:color-mix(in srgb,var(--on-surface) 10%,transparent);--b-divider:color-mix(in srgb,var(--outline-variant) 60%,transparent);
+    --font-icon:inherit;
+    background-color:transparent;color:inherit;font-family:inherit;font-size:inherit;line-height:inherit;letter-spacing:normal;overflow:visible
+  }
+  .beer :is(h1,h2,h3,h4,h5,h6){font-size:revert;font-weight:revert;line-height:revert}
+  .beer label{font-size:revert}
+  .beer :is(b,small,span,p,h2,h3,label){letter-spacing:normal}
+  .beer :is(address,article,blockquote,code,.field,fieldset,form,.grid,h1,h2,h3,h4,h5,h6,nav,ol,p,pre,.row,section,aside,table,.tabs,ul){margin-block-start:0}
+  .beer :is(a,button),.beer :is(a,button)::after{all:revert}
+  .beer svg{fill:revert}
+  /* Beer draws an <i> as an icon of the font it is not given; only the switch's own handle stays one */
+  .beer i:not(.switch i){display:revert;inline-size:revert;block-size:revert;min-inline-size:revert;min-block-size:revert;font:revert;line-height:revert;vertical-align:revert;overflow:revert}
+  .beer .row{white-space:revert;gap:revert}
+  .beer .row>*{flex:revert;white-space:revert}
+}
+
+@layer beer-ui{
+  /* ---------- headings, help, links ---------- */
+  .beer .gl{display:flex;align-items:center;gap:8px;margin-block:24px 8px;margin-inline:16px;font-size:14px;font-weight:500;line-height:1.4;color:var(--primary)}
+  .beer .gl:first-child{margin-block-start:8px}
+  .beer .help{margin-block-start:6px;color:var(--on-surface-variant);font-size:14px;line-height:1.45}
+  .beer button.link{display:inline-flex;align-items:center;gap:6px;block-size:auto;min-block-size:40px;margin:0;padding:0 12px;border:0;border-radius:20px;background:transparent;color:var(--primary);font:inherit;font-size:15px;font-weight:500;cursor:pointer;transition:background-color .15s var(--b-ease)}
+  .beer button.link:active{background-color:color-mix(in srgb,var(--primary) 12%,transparent);transition-duration:0s}
+  .beer button.link:disabled{opacity:.38;cursor:default}
+  .beer button.link.neg{color:var(--error)}
+  .beer button.link.neg:active{background-color:color-mix(in srgb,var(--error) 12%,transparent)}
+  .beer .ic{inline-size:24px;block-size:24px;display:block;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  [dir=rtl] .beer .ic.flip{transform:scaleX(-1)}
+  /* touch screens: Beer's press wave needs its script (not loaded), and its hover tint would stay after a tap */
+  @media (hover:none){.beer :is(button,.button,.chip,.wave):hover::after{opacity:0}}
+
+  /* ---------- grouped lists: one rounded block per group, a thin gap between rows ---------- */
+  .beer .list.bgroup{gap:2px;margin:0;border-radius:24px;overflow:hidden}
+  .beer .list.bgroup:empty{display:none}
+  .beer .list.bgroup.nset-off{opacity:.5}
+  .beer .list.bgroup>button{all:unset;box-sizing:border-box;position:relative;display:grid;grid-template-columns:minmax(0,auto) 1fr auto;grid-template-areas:"l d i" "v v i";align-items:center;align-content:center;column-gap:10px;inline-size:100%;min-block-size:64px;padding-block:12px;padding-inline:20px 16px;border-radius:4px;background:var(--surface-container);color:var(--on-surface);font:400 16px/1.4 inherit;font-family:inherit;text-align:start;cursor:pointer;transition:background-color .2s var(--b-ease)}
+  .beer .list.bgroup>button:active{background-color:color-mix(in srgb,var(--on-surface) 10%,var(--surface-container));transition-duration:0s}
+  .beer .list.bgroup>button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+  .beer .list.bgroup>button:disabled{cursor:default}
+  .beer .list.bgroup>button::after{display:none}
+  .beer .srow .sl{grid-area:l;min-inline-size:0;overflow-wrap:anywhere}
+  .beer .srow .smenu-dot{grid-area:d;justify-self:start;inline-size:7px;block-size:7px;border-radius:50%;background:var(--error)}
+  .beer .srow .sv{grid-area:v;min-inline-size:0;color:var(--on-surface-variant);font-size:14px;line-height:1.35;text-align:start;white-space:normal;overflow:visible;overflow-wrap:anywhere}
+  .beer .srow .sv:empty{display:none}
+  .beer .list.bgroup .ic{grid-area:i;inline-size:20px;block-size:20px;color:var(--b-faint);stroke-width:2}
+  .beer .list.bgroup>.nset-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"t i"}
+  .beer .nset-row .nset-txt{grid-area:t;display:flex;flex-direction:column;gap:2px;min-inline-size:0}
+  .beer .nset-row .nset-txt b{font-weight:400;font-size:16px}
+  .beer .nset-row .nset-txt small{color:var(--on-surface-variant);font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+
+  /* rows the page fills in (calls, contacts, errands, steps, bookings): tiles in rounded groups;
+     a day heading starts a new group */
+  .beer .tiles{display:flex;flex-direction:column;gap:2px}
+  .beer .tiles>:is(.call,.ct-row,.er-card,.chk-row,.appt){display:block;inline-size:100%;margin:0;padding:14px 16px;border:0;border-radius:4px;background:var(--surface-container);color:var(--on-surface);text-align:start}
+  .beer .tiles>.chk-row{display:flex}
+  .beer .tiles>:is(button.call,button.ct-row,button.chk-row){font:inherit;cursor:pointer;transition:background-color .2s var(--b-ease)}
+  .beer .tiles>:is(button.call,button.ct-row,button.chk-row):active{background-color:color-mix(in srgb,var(--on-surface) 10%,var(--surface-container));transition-duration:0s}
+  .beer .tiles>:is(.call,.ct-row,.er-card,.chk-row,.appt):is(:first-child,.day+*,.skel+*){border-start-start-radius:20px;border-start-end-radius:20px}
+  .beer .tiles>:is(.call,.ct-row,.er-card,.chk-row,.appt):is(:last-child,:has(+.day),:has(+.skel)){border-end-start-radius:20px;border-end-end-radius:20px}
+  .beer .tiles>.day{margin-block:18px 6px;margin-inline:16px;font-size:14px;font-weight:500;color:var(--primary)}
+  .beer .tiles>.day:first-child{margin-block-start:8px}
+  .beer .tiles>.skel{margin-block-start:0;border-radius:20px}
+  .beer .tiles>.skel+.skel{margin-block-start:6px}
+  .beer .tiles>.empty{background:none}
+
+  /* rows inside a card: a hairline between them, never under the last */
+  .beer .bcard :is(.chk-row,.sim-row,.bk-row,.ex-row,.slrow+.slrow){border-block-end:0}
+  .beer .bcard :is(.chk-row,.sim-row,.bk-row)+:is(.chk-row,.sim-row,.bk-row){border-block-start:1px solid var(--b-divider)}
+
+  /* ---------- waiting: Material 3 Expressive loading indicator ---------- */
+  .beer.set-wait{display:flex;justify-content:center;padding:72px 0}
+  .beer.set-wait .shape{inline-size:48px;block-size:48px}
+
+  /* ---------- cards: a block of rows on the surface tint, with switches and fields ---------- */
+  .beer .bcard{display:block;margin:0;padding:4px 20px;border-radius:24px;background:var(--surface-container)}
+  .beer .bcard+.bcard,.beer .bcard+.gl{margin-block-start:16px}
+  .beer .bcard>.gl{margin-inline:0;margin-block:16px 4px}
+  .beer .bcard>:last-child{margin-block-end:12px}
+  .beer .bcard>:is(.bsw,.bfld,.choice,.opts,div:not([class])):last-child{margin-block-end:0}
+  .beer :is(.bsw,.bfld,.bcard>div,.nset-sub,.dlg-head,.banner-acts,.choice,.opts){border-radius:0}
+  .beer .bsw{display:flex;align-items:center;gap:16px;min-block-size:64px;margin:0;padding-block:12px;padding-inline:0;border:0;background:transparent;cursor:pointer;color:var(--on-surface);font-size:16px}
+  .beer :is(.bsw,.bfld)+:is(.bsw,.bfld),.beer .bcard>div>.bsw:first-child,.beer :is(.choice,.opts)+:is(.bsw,.bfld),.beer :is(.bsw,.bfld)+:is(.choice,.opts){border-block-start:1px solid var(--b-divider)}
+  .beer .bcard>div:first-child>.bsw:first-child,.beer .bcard>.bsw:first-child,.beer .bcard>.bfld:first-child{border-block-start:0}
+  .beer .bsw>span:first-child{flex:1 1 auto;min-inline-size:0}
+  .beer .bsw b{display:block;font-weight:400;font-size:16px;line-height:1.4}
+  .beer .bsw small{display:block;margin-block-start:2px;color:var(--on-surface-variant);font-size:14px;line-height:1.4}
+  .beer .bsw .switch{flex:0 0 auto}
+  .beer .bsw:has(input:disabled){opacity:.5;cursor:default}
+  .beer .bsw:has(input:disabled) .switch>input+span{opacity:1}
+  .beer .switch>input:not(:checked)+span::after{background-color:var(--surface-container-highest)}
+  .beer .switch>span>i>svg{inset:4px;inline-size:16px;block-size:16px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+  .beer .bfld{margin:0;padding-block:14px}
+  .beer .bfld>:is(label,.lbl){display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block-end:8px;font-size:14px;font-weight:500;color:var(--on-surface-variant)}
+  .beer .bfld>.field{margin-block-start:0}
+  /* round choices and tick boxes inside a card: rows without the old full-width lines */
+  .beer :is(.choice label,.opt){margin-inline:0;padding-inline:0;border:0;background:transparent}
+  .beer :is(.choice label,.opt):active{background:transparent}
+  .beer .choice>label+label,.beer .opts>.opt+.opt{border-block-start:1px solid var(--b-divider)}
+
+  /* ---------- fields: outlined, rounded ---------- */
+  .beer .field{min-block-size:56px}
+  .beer .field>:is(input,textarea,select){inline-size:100%;min-block-size:56px;margin:0;padding-block:0;padding-inline:16px;border:1px solid var(--outline);border-radius:12px;background:var(--surface);background-image:none;color:var(--on-surface);font:inherit;font-size:16px;appearance:none;-webkit-appearance:none;cursor:pointer}
+  .beer .field>:is(input,textarea){cursor:text}
+  .beer .field>textarea{min-block-size:96px;padding-block:14px!important;line-height:1.48}
+  .beer .field>:is(input,textarea,select):focus{border:2px solid var(--primary);padding-inline:15px}
+  .beer .field.suffix>:is(input,select){padding-inline-end:48px}
+  .beer .field.suffix>:is(input,select):focus{padding-inline-end:47px}
+  .beer .field.prefix>input{padding-inline-start:48px}
+  .beer .field.prefix>input:focus{padding-inline-start:47px}
+  .beer .field.round>input{border-radius:28px;background:var(--surface-container);border-color:transparent}
+  .beer .field.round>input:focus{border-color:var(--primary)}
+  .beer .field>.ic{position:absolute;inset-block-start:calc(50% - 12px);inset-inline:auto 14px;inline-size:24px;block-size:24px;margin:0;color:var(--on-surface-variant);pointer-events:none}
+  .beer .field>.ic:first-child{inset-inline:14px auto}
+  /* fields the page builds itself (no Beer wrapper): the same outline */
+  .beer :is(input[type=text],input[type=search],input[type=password],input[type=number],input[type=url],input[type=tel],select,textarea):not(.field>*,.ab-in){border:1px solid var(--outline);border-radius:12px;background-color:var(--surface)}
+  .beer :is(input[type=text],input[type=search],input[type=password],input[type=number],input[type=url],input[type=tel],select,textarea):not(.field>*,.ab-in):focus-visible{border-color:var(--primary);box-shadow:inset 0 0 0 1px var(--primary)}
+  .beer .ab-chips{border:1px solid var(--outline);background:var(--surface)}
+  .beer .ab-chip{background:var(--surface-container-highest)}
+
+  /* ---------- banners ---------- */
+  .beer .banner{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center;margin-block-start:10px;padding:14px 16px;border-radius:20px;background:var(--surface-container);font-size:15px;line-height:1.45}
+  .beer .banner:is(.warn,.bad){background:color-mix(in srgb,var(--error) 14%,var(--surface-container));color:var(--error)}
+  .beer .banner>.grow{flex:1 1 200px;min-inline-size:0}
+  .beer .banner small{display:block;margin-block-start:2px;color:var(--on-surface-variant)}
+  .beer .banner-acts{display:flex;gap:4px;flex:0 0 auto;margin-inline-start:auto}
+  .beer .nset-sys{margin-block-start:8px;margin-inline-start:4px}
+  .beer .nset-sub{margin-block-start:0;padding-inline-start:12px;border-inline-start:2px solid var(--outline-variant)}
+
+  /* ---------- bottom sheets (Beer's dialog.bottom); the page pulls them down and closes them on back ---------- */
+  .beer dialog.bottom{inset:auto 0 0;inline-size:100%;max-inline-size:640px;min-inline-size:0;margin:0 auto;padding:0;max-block-size:calc(100dvh - var(--b-inset-top) - 24px);border:0;border-start-start-radius:28px;border-start-end-radius:28px;border-end-start-radius:0;border-end-end-radius:0;background:var(--b-sheet);color:var(--on-surface);box-shadow:0 -2px 16px rgba(0,0,0,.14);overflow:hidden;font-size:16px}
+  .beer dialog.bottom::before{content:"";display:block;inline-size:32px;block-size:4px;margin:16px auto 0;border-radius:2px;background:var(--outline);opacity:.6;touch-action:none}
+  .beer dialog.bottom[open]::backdrop{opacity:1;visibility:visible;background-color:rgba(0,0,0,.32)}
+  .beer dialog.bottom>form{display:block;max-block-size:calc(100dvh - var(--b-inset-top) - 60px);margin:0;overflow:auto;overscroll-behavior:contain;padding:12px var(--b-pad) 0}
+  .beer dialog.bottom h2{margin:0 0 6px;font-size:22px;font-weight:500;line-height:1.3}
+  .beer dialog.bottom p{margin-block-start:4px;color:var(--on-surface-variant);font-size:14px;line-height:1.45}
+  .beer dialog.bottom .dlg-head{position:sticky;inset-block-start:0;z-index:11;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px;margin-inline:calc(var(--b-pad) * -1);padding:4px var(--b-pad) 8px;background:var(--b-sheet)}
+  .beer dialog.bottom .dlg-head>h2{margin:0}
+  .beer dialog.bottom .dlg-saved{color:var(--on-surface-variant);font-size:14px}
+  .beer dialog.bottom .gl{margin-inline:0}
+  .beer dialog.bottom .bsw{padding-block:10px}
+  .beer dialog.bottom .bfld{padding-block:10px}
+  .beer dialog.bottom :is(.bsw,.bfld)+.bfld,.beer dialog.bottom .bfld+.bsw{border-block-start:0}
+  .beer dialog.bottom .dlg-btns{position:sticky;inset-block-end:0;z-index:11;display:flex;gap:10px;margin:18px calc(var(--b-pad) * -1) 0;padding:12px var(--b-pad) calc(12px + var(--b-inset-bottom));background:var(--b-sheet)}
+  /* buttons: filled for the main action, tonal for the rest, the error colour to delete */
+  .beer :is(dialog .dlg-btns,.bbtns)>button{display:inline-flex;align-items:center;justify-content:center;flex:1 1 0;block-size:auto;min-block-size:48px;margin:0;padding:10px 20px;border:0;border-radius:24px;background:var(--secondary-container);color:var(--on-secondary-container);font:inherit;font-size:15px;font-weight:600;line-height:1.25;text-align:center;cursor:pointer;transition:border-radius .2s var(--b-ease),opacity .15s}
+  .beer :is(dialog .dlg-btns,.bbtns)>button:is(.primary,[type=submit]:not(.btn)),.beer dialog#nsetDlg .dlg-btns>button{background:var(--primary);color:var(--on-primary)}
+  .beer :is(dialog .dlg-btns,.bbtns)>button.danger{background:color-mix(in srgb,var(--error) 14%,var(--surface-container));color:var(--error)}
+  .beer :is(dialog .dlg-btns,.bbtns)>button:active:not(:disabled){border-radius:12px}
+  .beer :is(dialog .dlg-btns,.bbtns)>button:disabled{opacity:.38;cursor:default}
+  /* action sheet: grouped choices and a separate cancel */
+  .beer dialog.bottom.acts{padding:0 0 calc(8px + var(--b-inset-bottom))}
+  .beer dialog.bottom.acts>form{padding:8px 0 0}
+  .beer dialog.bottom.acts .a{display:block;inline-size:100%;min-block-size:56px;margin:0;padding:16px 24px;border:0;border-radius:0;background:transparent;color:var(--on-surface);font:inherit;font-size:16px;text-align:start;cursor:pointer}
+  .beer dialog.bottom.acts .a:active{background-color:var(--b-press)}
+  .beer dialog.bottom.acts .a.neg{color:var(--error)}
+  .beer dialog.bottom.acts .a.bold{font-weight:600}
+  .beer .nset-styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-block-start:12px}
+  .beer .nset-st{all:unset;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:7px;padding:4px 0;color:var(--on-surface-variant);font-size:13px;line-height:1.25;text-align:center;cursor:pointer;overflow-wrap:anywhere}
+  .beer .nset-st::after{display:none}
+  .beer .nset-st[aria-checked=true]{color:var(--primary);font-weight:700}
+  .beer .nset-st .mini{display:block;position:relative;inline-size:min(72px,100%);block-size:128px;border-radius:14px;border:1.5px solid var(--outline);background:var(--surface-container-highest);overflow:hidden;transition:box-shadow .2s var(--b-ease),border-color .2s var(--b-ease),transform .25s var(--b-ease)}
+  .beer .nset-st .rd{display:block;position:relative;inline-size:20px;block-size:20px;border-radius:50%;border:1.5px solid var(--b-faint)}
+  .beer .nset-st .rd::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--primary);transform:scale(0);transition:transform .35s var(--b-spring)}
+  .beer .nset-st[aria-checked=true] .rd{border-color:var(--primary)}
+  .beer .nset-st[aria-checked=true] .rd::after{transform:scale(1)}
+  .beer .nset-st[aria-checked=true] .mini{border-color:var(--primary);box-shadow:0 0 0 2.5px var(--primary);background:color-mix(in srgb,var(--primary) 24%,var(--surface-container-highest))}
+
+  /* ---------- snackbar: one notice at a time, at the bottom, clear of the bars ---------- */
+  .beer .snackbar{inset:auto 16px calc(16px + var(--b-snack-gap) + var(--b-inset-bottom));inline-size:fit-content;max-inline-size:min(560px,calc(100vw - 32px));margin-inline:auto;padding:14px 16px;border-radius:8px;background:var(--inverse-surface);color:var(--inverse-on-surface);font-size:14px;font-weight:500;line-height:1.4;text-align:start;box-shadow:0 4px 12px rgba(0,0,0,.2);transform:translateY(16px);transition:transform .3s var(--b-ease),opacity .2s var(--b-ease),visibility .3s;cursor:default;pointer-events:none}
+  .beer .snackbar.active{transform:none}
+  .beer .snackbar.err{color:var(--b-snack-err,var(--inverse-on-surface))}
+}
+
+@media (prefers-reduced-motion:reduce){
+  @layer beer-ui{
+    .beer .shape.loading-indicator{mask-image:none;border-radius:50%;animation:b-breathe 2.4s ease-in-out infinite!important}
+    .beer .snackbar{transition:none}
+  }
+}
+@keyframes b-breathe{50%{opacity:.35}}
