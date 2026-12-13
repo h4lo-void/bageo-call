@@ -2272,7 +2272,7 @@ let native = {
   switching: false,
   mode_error: "",
   mode_error_code: "",
-  mode_error_dnd: "",
+  mode_error_arg: "",
   audio_fit: "",
   audio_fit_note: "",
   live_ai_call: false,
@@ -2376,7 +2376,7 @@ window.__onBageoContactsSynced = function (res) {
     toast(t("m_sync_done", { added: res.added || 0, merged: res.merged || 0 }));
     contactsChanged();
   } else if (res.error && res.error !== "no_permission") {
-    toast(nativeErrText(res.error), true);
+    toast(nativeErrText(res.error) || errCodeText(res.error), true);
   }
 };
 
@@ -2692,35 +2692,38 @@ function errCodeText(code) {
   const key = phoneKey("err_" + String(code || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_"));
   return hasText(key) ? t(key) : t("err_try_again");
 }
-// The app's own failures come as codes (the same codes the app uses), worded here in the page's
-// language: a mode switch (native.mode_error_code, with native.mode_error_dnd naming a Do Not
-// Disturb mode that stays on), a contacts sync. A code not in the table reads "That didn't work".
+// The app's own failures come as codes, one text each here (ph_nerr_<code>), in the page's
+// language: a mode switch (native.mode_error_code; with dnd_mode, native.mode_error_arg is the
+// Do Not Disturb mode that stays on) and a contacts sync.
 const NATIVE_ERR = {
+  no_module: "ph_nerr_no_module",
   in_call: "ph_nerr_in_call",
   busy: "ph_nerr_busy",
-  no_root: "ph_nerr_no_root",
   save_failed: "ph_nerr_save_failed",
   dialer_failed: "ph_nerr_dialer_failed",
   screening_failed: "ph_nerr_screening_failed",
   dnd_failed: "ph_nerr_dnd_failed",
-  volume_failed: "ph_nerr_volume_failed",
-  volume: "ph_nerr_volume_failed",
-  invalid_mode: "ph_nerr_failed",
-  failed: "ph_nerr_failed",
+  dnd_mode: "ph_nerr_dnd_mode",
+  volume_low: "ph_nerr_volume_low",
+  other: "ph_nerr_other",
   agent_not_ready: "ph_nerr_agent_not_ready",
   sync_failed: "ph_nerr_sync_failed",
 };
-function nativeErrText(code, vars) {
+// A code's text; "" for a code not in the table.
+function nativeErrText(code, arg) {
   const c = String(code || "").trim().toLowerCase();
-  if (c === "dnd_failed" && vars && String(vars.mode || "").trim()) return t("ph_nerr_dnd_mode", { mode: String(vars.mode).trim() });
-  return NATIVE_ERR[c] ? t(NATIVE_ERR[c]) : errCodeText(c);
+  if (!NATIVE_ERR[c]) return "";
+  const mode = String(arg || "").trim();
+  if (c === "dnd_mode") return mode ? t("ph_nerr_dnd_mode", { mode }) : t("ph_nerr_dnd_failed");
+  return t(NATIVE_ERR[c]);
 }
-// Why the last switch did not go through: the app's code in words; an older app sends its own
-// sentence (in the phone's language), shown as it is.
+// Why the last switch did not go through: the app's code in the page's words; without one (an
+// older app) or for a code this page does not know, the app's own sentence, else "other".
 function modeErrorText() {
   const code = String(native.mode_error_code || "").trim();
-  if (code) return nativeErrText(code, { mode: native.mode_error_dnd });
-  return String(native.mode_error || "").trim();
+  const said = String(native.mode_error || "").trim();
+  if (!code) return said;
+  return nativeErrText(code, native.mode_error_arg) || said || t("ph_nerr_other");
 }
 // Codes worded by another code's sentence.
 const ERR_SAME_AS = { contacts_save_failed: "save_failed", backup_password_short: "password_too_short" };
