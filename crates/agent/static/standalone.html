@@ -8899,7 +8899,9 @@ function upSyncAndroidNotice(items) {
 function upItemNode(it) {
   const span = document.createElement("span");
   if (it.kind === "bageo") {
-    upFormatInto(span, t("up_i_bageo"), { ver: h("bdi", { dir: "ltr", text: String(it.version || "") }) });
+    const tmpl = t("up_i_bageo");
+    upFormatInto(span, tmpl, { ver: h("bdi", { dir: "ltr", text: String(it.version || "") }) });
+    if (/^[\x20-\x7e{}]+$/.test(tmpl)) { span.dir = "ltr"; span.style.unicodeBidi = "isolate"; }
   } else if (it.kind === "data") {
     span.textContent = t("up_i_data");
   } else if (it.kind === "lang") {

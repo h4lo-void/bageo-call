@@ -945,6 +945,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
   .beer .sl-pack .up-x::after{inset:-6px}
 }
 @media (max-width:520px){
+  .pill.up-pill{padding:5px 8px;gap:4px}
   .up-pop{position:fixed;top:calc(var(--top-h) + 6px);inset-inline:12px;width:auto;max-width:none}
 }
 .up-dlg-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -6904,7 +6905,9 @@ function upLangName(code) {
 function upItemTitleNode(it) {
   const span = document.createElement("span");
   if (it.kind === "bageo") {
-    upFormatInto(span, t("up_i_bageo"), { ver: h("bdi", { dir: "ltr", text: String(it.version || "") }) });
+    const tmpl = t("up_i_bageo");
+    upFormatInto(span, tmpl, { ver: h("bdi", { dir: "ltr", text: String(it.version || "") }) });
+    if (/^[\x20-\x7e{}]+$/.test(tmpl)) { span.dir = "ltr"; span.style.unicodeBidi = "isolate"; }
   } else if (it.kind === "data") {
     span.textContent = t("up_i_data");
   } else if (it.kind === "lang") {
