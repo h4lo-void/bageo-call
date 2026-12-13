@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI-sprejemanje je vklopljeno</string>
+    <string name="sa_call_idle_text">AI najprej prevzame vaše klice</string>
+    <string name="sa_call_notready_title">AI-sprejemanje ni pripravljeno</string>
+    <string name="sa_call_notready_module">Modul ne deluje</string>
+    <string name="sa_call_notready_perms">Manjkajo dovoljenja za klice</string>
+    <string name="sa_call_notready_dialer">Bageo ni privzeta aplikacija za telefon</string>
+    <string name="sa_call_notready_screening">Bageo ni aplikacija za preverjanje klicev</string>
+    <string name="sa_call_notready_key">Ključ AI še ni nastavljen</string>
+    <string name="sa_channel_live_call">Klici v teku</string>
+    <string name="sa_ai_missed_title">AI ni mogla odgovoriti</string>
+    <string name="sa_ai_missed_ringing_text">Telefon zvoni, da se lahko oglasite</string>
+    <string name="sa_channel_ai_missed">Klici, na katere AI ni odgovorila</string>
+    <string name="sa_dnd_rule_trigger">Ko je vklopljeno, AI najprej prevzame klice</string>
+    <string name="sa_channel_incoming">Dohodni klici</string>
+    <string name="sa_incoming_title">Dohodni klic</string>
+    <string name="sa_missed_title">Zgrešeni klic</string>
+    <string name="sa_channel_missed">Zgrešeni klici</string>
+</resources>

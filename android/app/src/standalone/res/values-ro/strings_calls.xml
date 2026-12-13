@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Răspunsul AI este activat</string>
+    <string name="sa_call_idle_text">AI răspunde primul la apelurile tale</string>
+    <string name="sa_call_notready_title">Răspunsul AI nu este gata</string>
+    <string name="sa_call_notready_module">Modulul nu rulează</string>
+    <string name="sa_call_notready_perms">Lipsesc permisiunile pentru apeluri</string>
+    <string name="sa_call_notready_dialer">Bageo nu este aplicația Telefon implicită</string>
+    <string name="sa_call_notready_screening">Bageo nu este aplicația de filtrare a apelurilor</string>
+    <string name="sa_call_notready_key">Încă nu există cheie AI</string>
+    <string name="sa_channel_live_call">Apeluri în curs</string>
+    <string name="sa_ai_missed_title">AI nu a putut răspunde</string>
+    <string name="sa_ai_missed_ringing_text">Telefonul sună ca să poți răspunde</string>
+    <string name="sa_channel_ai_missed">Apeluri la care AI nu a putut răspunde</string>
+    <string name="sa_dnd_rule_trigger">Când este activ, AI răspunde primul la apeluri</string>
+    <string name="sa_channel_incoming">Apeluri primite</string>
+    <string name="sa_incoming_title">Apel primit</string>
+    <string name="sa_missed_title">Apel pierdut</string>
+    <string name="sa_channel_missed">Apeluri pierdute</string>
+</resources>

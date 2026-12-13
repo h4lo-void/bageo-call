@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Η απάντηση με AI είναι ενεργή</string>
+    <string name="sa_call_idle_text">Το AI απαντά πρώτα στις κλήσεις σας</string>
+    <string name="sa_call_notready_title">Η απάντηση με AI δεν είναι έτοιμη</string>
+    <string name="sa_call_notready_module">Η μονάδα δεν εκτελείται</string>
+    <string name="sa_call_notready_perms">Λείπουν δικαιώματα κλήσεων</string>
+    <string name="sa_call_notready_dialer">Το Bageo δεν είναι η προεπιλεγμένη εφαρμογή τηλεφώνου</string>
+    <string name="sa_call_notready_screening">Το Bageo δεν είναι η εφαρμογή φιλτραρίσματος κλήσεων</string>
+    <string name="sa_call_notready_key">Δεν υπάρχει κλειδί AI ακόμα</string>
+    <string name="sa_channel_live_call">Κλήσεις σε εξέλιξη</string>
+    <string name="sa_ai_missed_title">Το AI δεν μπόρεσε να απαντήσει</string>
+    <string name="sa_ai_missed_ringing_text">Το τηλέφωνό σας χτυπά για να απαντήσετε</string>
+    <string name="sa_channel_ai_missed">Κλήσεις που δεν απάντησε το AI</string>
+    <string name="sa_dnd_rule_trigger">Όταν είναι ενεργό, το AI απαντά πρώτα στις κλήσεις σας</string>
+    <string name="sa_channel_incoming">Εισερχόμενες κλήσεις</string>
+    <string name="sa_incoming_title">Εισερχόμενη κλήση</string>
+    <string name="sa_missed_title">Αναπάντητη κλήση</string>
+    <string name="sa_channel_missed">Αναπάντητες κλήσεις</string>
+</resources>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI պատասխանումը միացված է</string>
+    <string name="sa_call_idle_text">AI-ն առաջինն է պատասխանում ձեր զանգերին</string>
+    <string name="sa_call_notready_title">AI պատասխանումը պատրաստ չէ</string>
+    <string name="sa_call_notready_module">Մոդուլը չի աշխատում</string>
+    <string name="sa_call_notready_perms">Զանգերի թույլտվությունները պակասում են</string>
+    <string name="sa_call_notready_dialer">Bageo-ն հեռախոսի լռելյայն հավելվածը չէ</string>
+    <string name="sa_call_notready_screening">Bageo-ն զանգերի զտման հավելվածը չէ</string>
+    <string name="sa_call_notready_key">AI բանալի դեռ չկա</string>
+    <string name="sa_channel_live_call">Ընթացիկ զանգեր</string>
+    <string name="sa_ai_missed_title">AI-ն չկարողացավ պատասխանել</string>
+    <string name="sa_ai_missed_ringing_text">Հեռախոսը զանգում է, որպեսզի պատասխանեք</string>
+    <string name="sa_channel_ai_missed">Զանգեր, որոնց AI-ն չի կարողացել պատասխանել</string>
+    <string name="sa_dnd_rule_trigger">Երբ միացված է, AI-ն առաջինն է պատասխանում զանգերին</string>
+    <string name="sa_channel_incoming">Մուտքային զանգեր</string>
+    <string name="sa_incoming_title">Մուտքային զանգ</string>
+    <string name="sa_missed_title">Բաց թողնված զանգ</string>
+    <string name="sa_channel_missed">Բաց թողնված զանգեր</string>
+</resources>

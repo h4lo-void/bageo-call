@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI javljanje je uključeno</string>
+    <string name="sa_call_idle_text">AI se prvi javlja na vaše pozive</string>
+    <string name="sa_call_notready_title">AI javljanje nije spremno</string>
+    <string name="sa_call_notready_module">Modul ne radi</string>
+    <string name="sa_call_notready_perms">Nedostaju dozvole za pozive</string>
+    <string name="sa_call_notready_dialer">Bageo nije zadana aplikacija za telefon</string>
+    <string name="sa_call_notready_screening">Bageo nije aplikacija za filtriranje poziva</string>
+    <string name="sa_call_notready_key">Još nema AI ključa</string>
+    <string name="sa_channel_live_call">Pozivi u tijeku</string>
+    <string name="sa_ai_missed_title">AI se nije mogao javiti</string>
+    <string name="sa_ai_missed_ringing_text">Telefon zvoni da se možete javiti</string>
+    <string name="sa_channel_ai_missed">Pozivi na koje se AI nije javio</string>
+    <string name="sa_dnd_rule_trigger">Kad je uključeno, AI se prvi javlja na pozive</string>
+    <string name="sa_channel_incoming">Dolazni pozivi</string>
+    <string name="sa_incoming_title">Dolazni poziv</string>
+    <string name="sa_missed_title">Propušteni poziv</string>
+    <string name="sa_channel_missed">Propušteni pozivi</string>
+</resources>

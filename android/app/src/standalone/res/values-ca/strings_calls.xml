@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Resposta amb AI activada</string>
+    <string name="sa_call_idle_text">L\'AI respon primer les teves trucades</string>
+    <string name="sa_call_notready_title">La resposta amb AI no està a punt</string>
+    <string name="sa_call_notready_module">El mòdul no s\'executa</string>
+    <string name="sa_call_notready_perms">Falten permisos de trucada</string>
+    <string name="sa_call_notready_dialer">Bageo no és l\'app de telèfon per defecte</string>
+    <string name="sa_call_notready_screening">Bageo no és l\'app de filtre de trucades</string>
+    <string name="sa_call_notready_key">Encara falta la clau d\'AI</string>
+    <string name="sa_channel_live_call">Trucades en curs</string>
+    <string name="sa_ai_missed_title">L\'AI no ha pogut respondre</string>
+    <string name="sa_ai_missed_ringing_text">El telèfon sona perquè puguis respondre</string>
+    <string name="sa_channel_ai_missed">Trucades que l\'AI no ha pogut respondre</string>
+    <string name="sa_dnd_rule_trigger">Quan és activat, l\'AI respon primer les trucades</string>
+    <string name="sa_channel_incoming">Trucades entrants</string>
+    <string name="sa_incoming_title">Trucada entrant</string>
+    <string name="sa_missed_title">Trucada perduda</string>
+    <string name="sa_channel_missed">Trucades perdudes</string>
+</resources>

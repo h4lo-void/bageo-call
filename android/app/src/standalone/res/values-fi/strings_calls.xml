@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Tekoälyvastaus on päällä</string>
+    <string name="sa_call_idle_text">Tekoäly vastaa puheluihisi ensin</string>
+    <string name="sa_call_notready_title">Tekoälyvastaus ei ole valmis</string>
+    <string name="sa_call_notready_module">Moduuli ei ole käynnissä</string>
+    <string name="sa_call_notready_perms">Puheluoikeudet puuttuvat</string>
+    <string name="sa_call_notready_dialer">Bageo ei ole oletuspuhelinsovellus</string>
+    <string name="sa_call_notready_screening">Bageo ei ole puhelujen seulontasovellus</string>
+    <string name="sa_call_notready_key">Tekoälyavain puuttuu</string>
+    <string name="sa_channel_live_call">Käynnissä olevat puhelut</string>
+    <string name="sa_ai_missed_title">Tekoäly ei voinut vastata</string>
+    <string name="sa_ai_missed_ringing_text">Puhelimesi soi, jotta voit vastata</string>
+    <string name="sa_channel_ai_missed">Puhelut, joihin tekoäly ei voinut vastata</string>
+    <string name="sa_dnd_rule_trigger">Kun päällä, tekoäly vastaa puheluihin ensin</string>
+    <string name="sa_channel_incoming">Saapuvat puhelut</string>
+    <string name="sa_incoming_title">Saapuva puhelu</string>
+    <string name="sa_missed_title">Vastaamaton puhelu</string>
+    <string name="sa_channel_missed">Vastaamattomat puhelut</string>
+</resources>

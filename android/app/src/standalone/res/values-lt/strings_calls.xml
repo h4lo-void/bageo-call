@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI atsiliepimas įjungtas</string>
+    <string name="sa_call_idle_text">Į jūsų skambučius pirmiausia atsiliepia AI</string>
+    <string name="sa_call_notready_title">AI atsiliepimas neparuoštas</string>
+    <string name="sa_call_notready_module">Modulis neveikia</string>
+    <string name="sa_call_notready_perms">Trūksta skambučių leidimų</string>
+    <string name="sa_call_notready_dialer">Bageo nėra numatytoji telefono programėlė</string>
+    <string name="sa_call_notready_screening">Bageo nėra skambučių filtravimo programėlė</string>
+    <string name="sa_call_notready_key">Dar nėra AI rakto</string>
+    <string name="sa_channel_live_call">Vykstantys skambučiai</string>
+    <string name="sa_ai_missed_title">AI negalėjo atsiliepti</string>
+    <string name="sa_ai_missed_ringing_text">Telefonas skamba, kad galėtumėte atsiliepti</string>
+    <string name="sa_channel_ai_missed">Skambučiai, į kuriuos AI neatsiliepė</string>
+    <string name="sa_dnd_rule_trigger">Įjungus, į skambučius pirmiausia atsiliepia AI</string>
+    <string name="sa_channel_incoming">Gaunamieji skambučiai</string>
+    <string name="sa_incoming_title">Gaunamasis skambutis</string>
+    <string name="sa_missed_title">Praleistas skambutis</string>
+    <string name="sa_channel_missed">Praleisti skambučiai</string>
+</resources>

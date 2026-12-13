@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Wangsulan AI urip</string>
+    <string name="sa_call_idle_text">AI njawab telpon sampeyan luwih dhisik</string>
+    <string name="sa_call_notready_title">Wangsulan AI durung siap</string>
+    <string name="sa_call_notready_module">Modul ora mlaku</string>
+    <string name="sa_call_notready_perms">Ijin telpon kurang</string>
+    <string name="sa_call_notready_dialer">Bageo dudu aplikasi telpon baku</string>
+    <string name="sa_call_notready_screening">Bageo dudu aplikasi saringan telpon</string>
+    <string name="sa_call_notready_key">Durung ana kunci AI</string>
+    <string name="sa_channel_live_call">Telpon lagi mlaku</string>
+    <string name="sa_ai_missed_title">AI ora bisa njawab</string>
+    <string name="sa_ai_missed_ringing_text">Telpon sampeyan muni supaya sampeyan bisa njawab</string>
+    <string name="sa_channel_ai_missed">Telpon sing ora bisa dijawab AI</string>
+    <string name="sa_dnd_rule_trigger">Yen urip, AI njawab telpon sampeyan luwih dhisik</string>
+    <string name="sa_channel_incoming">Telpon mlebu</string>
+    <string name="sa_incoming_title">Telpon mlebu</string>
+    <string name="sa_missed_title">Telpon ora kejawab</string>
+    <string name="sa_channel_missed">Telpon ora kejawab</string>
+</resources>

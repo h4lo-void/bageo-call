@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Yapay zekâ yanıtlama açık</string>
+    <string name="sa_call_idle_text">Aramalarınızı önce yapay zekâ yanıtlar</string>
+    <string name="sa_call_notready_title">Yapay zekâ yanıtlama hazır değil</string>
+    <string name="sa_call_notready_module">Modül çalışmıyor</string>
+    <string name="sa_call_notready_perms">Arama izinleri eksik</string>
+    <string name="sa_call_notready_dialer">Bageo varsayılan telefon uygulaması değil</string>
+    <string name="sa_call_notready_screening">Bageo arama filtreleme uygulaması değil</string>
+    <string name="sa_call_notready_key">Henüz yapay zekâ anahtarı yok</string>
+    <string name="sa_channel_live_call">Devam eden aramalar</string>
+    <string name="sa_ai_missed_title">Yapay zekâ yanıtlayamadı</string>
+    <string name="sa_ai_missed_ringing_text">Yanıtlamanız için telefonunuz çalıyor</string>
+    <string name="sa_channel_ai_missed">Yapay zekânın yanıtlayamadığı aramalar</string>
+    <string name="sa_dnd_rule_trigger">Açıkken aramaları önce yapay zekâ yanıtlar</string>
+    <string name="sa_channel_incoming">Gelen aramalar</string>
+    <string name="sa_incoming_title">Gelen arama</string>
+    <string name="sa_missed_title">Cevapsız arama</string>
+    <string name="sa_channel_missed">Cevapsız aramalar</string>
+</resources>

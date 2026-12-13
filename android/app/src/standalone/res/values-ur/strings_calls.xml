@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI جواب دینا آن ہے</string>
+    <string name="sa_call_idle_text">AI پہلے آپ کی کالز اٹھاتا ہے</string>
+    <string name="sa_call_notready_title">AI جواب دینا تیار نہیں</string>
+    <string name="sa_call_notready_module">ماڈیول نہیں چل رہا</string>
+    <string name="sa_call_notready_perms">کال کی اجازتیں غائب ہیں</string>
+    <string name="sa_call_notready_dialer">Bageo ڈیفالٹ فون ایپ نہیں ہے</string>
+    <string name="sa_call_notready_screening">Bageo کال اسکریننگ ایپ نہیں ہے</string>
+    <string name="sa_call_notready_key">ابھی AI کلید نہیں ہے</string>
+    <string name="sa_channel_live_call">جاری کالز</string>
+    <string name="sa_ai_missed_title">AI جواب نہیں دے سکا</string>
+    <string name="sa_ai_missed_ringing_text">آپ کا فون بج رہا ہے تاکہ آپ اٹھا سکیں</string>
+    <string name="sa_channel_ai_missed">وہ کالز جن کا AI جواب نہ دے سکا</string>
+    <string name="sa_dnd_rule_trigger">آن ہونے پر AI پہلے کالز اٹھاتا ہے</string>
+    <string name="sa_channel_incoming">آنے والی کالز</string>
+    <string name="sa_incoming_title">آنے والی کال</string>
+    <string name="sa_missed_title">مسڈ کال</string>
+    <string name="sa_channel_missed">مسڈ کالز</string>
+</resources>

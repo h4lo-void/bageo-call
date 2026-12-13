@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI-beantwoording staat aan</string>
+    <string name="sa_call_idle_text">De AI beantwoordt je oproepen als eerste</string>
+    <string name="sa_call_notready_title">AI-beantwoording is niet gereed</string>
+    <string name="sa_call_notready_module">De module draait niet</string>
+    <string name="sa_call_notready_perms">Oproeprechten ontbreken</string>
+    <string name="sa_call_notready_dialer">Bageo is niet de standaard telefoon-app</string>
+    <string name="sa_call_notready_screening">Bageo is niet de app voor oproepscreening</string>
+    <string name="sa_call_notready_key">Nog geen AI-sleutel</string>
+    <string name="sa_channel_live_call">Lopende gesprekken</string>
+    <string name="sa_ai_missed_title">De AI kon niet opnemen</string>
+    <string name="sa_ai_missed_ringing_text">Je telefoon gaat over zodat je kunt opnemen</string>
+    <string name="sa_channel_ai_missed">Oproepen die de AI niet kon opnemen</string>
+    <string name="sa_dnd_rule_trigger">Als dit aanstaat, neemt de AI eerst op</string>
+    <string name="sa_channel_incoming">Inkomende oproepen</string>
+    <string name="sa_incoming_title">Inkomende oproep</string>
+    <string name="sa_missed_title">Gemiste oproep</string>
+    <string name="sa_channel_missed">Gemiste oproepen</string>
+</resources>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Đã bật trả lời bằng AI</string>
+    <string name="sa_call_idle_text">AI trả lời cuộc gọi của bạn trước</string>
+    <string name="sa_call_notready_title">Trả lời bằng AI chưa sẵn sàng</string>
+    <string name="sa_call_notready_module">Mô-đun chưa chạy</string>
+    <string name="sa_call_notready_perms">Thiếu quyền cuộc gọi</string>
+    <string name="sa_call_notready_dialer">Bageo chưa là ứng dụng điện thoại mặc định</string>
+    <string name="sa_call_notready_screening">Bageo chưa là ứng dụng lọc cuộc gọi</string>
+    <string name="sa_call_notready_key">Chưa có khóa AI</string>
+    <string name="sa_channel_live_call">Cuộc gọi đang diễn ra</string>
+    <string name="sa_ai_missed_title">AI không thể trả lời</string>
+    <string name="sa_ai_missed_ringing_text">Điện thoại đang đổ chuông để bạn nghe máy</string>
+    <string name="sa_channel_ai_missed">Cuộc gọi AI không trả lời được</string>
+    <string name="sa_dnd_rule_trigger">Khi bật, AI sẽ trả lời cuộc gọi trước</string>
+    <string name="sa_channel_incoming">Cuộc gọi đến</string>
+    <string name="sa_incoming_title">Cuộc gọi đến</string>
+    <string name="sa_missed_title">Cuộc gọi nhỡ</string>
+    <string name="sa_channel_missed">Cuộc gọi nhỡ</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI i samtal</string>
+    <string name="np_evt_important_call">Viktig uppringare</string>
+    <string name="np_evt_urgent">Brådskande samtal</string>
+    <string name="np_evt_scam">Misstänkt bedrägeri</string>
+    <string name="np_evt_summary">Samtalssammanfattning</string>
+    <string name="np_evt_errand_result">Resultat av AI-ärende</string>
+    <string name="np_evt_ai_question">AI:n har en fråga</string>
+    <string name="np_evt_reminder">Väntande påminnelse</string>
+</resources>

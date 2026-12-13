@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">Přijímání AI je zapnuté</string>
+    <string name="sa_call_idle_text">Hovory přijímá jako první AI</string>
+    <string name="sa_call_notready_title">Přijímání AI není připravené</string>
+    <string name="sa_call_notready_module">Modul neběží</string>
+    <string name="sa_call_notready_perms">Chybí oprávnění pro hovory</string>
+    <string name="sa_call_notready_dialer">Bageo není výchozí aplikace Telefon</string>
+    <string name="sa_call_notready_screening">Bageo není aplikace pro filtrování hovorů</string>
+    <string name="sa_call_notready_key">Zatím chybí klíč AI</string>
+    <string name="sa_channel_live_call">Probíhající hovory</string>
+    <string name="sa_ai_missed_title">AI nemohla přijmout hovor</string>
+    <string name="sa_ai_missed_ringing_text">Telefon zvoní, abyste ho mohli zvednout</string>
+    <string name="sa_channel_ai_missed">Hovory, které AI nepřijala</string>
+    <string name="sa_dnd_rule_trigger">Po zapnutí přijímá hovory jako první AI</string>
+    <string name="sa_channel_incoming">Příchozí hovory</string>
+    <string name="sa_incoming_title">Příchozí hovor</string>
+    <string name="sa_missed_title">Zmeškaný hovor</string>
+    <string name="sa_channel_missed">Zmeškané hovory</string>
+</resources>

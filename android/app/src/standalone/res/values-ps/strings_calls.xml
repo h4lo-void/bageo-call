@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">د AI ځواب ورکول فعال دي</string>
+    <string name="sa_call_idle_text">AI لومړی ستاسو زنګونو ته ځواب وایي</string>
+    <string name="sa_call_notready_title">د AI ځواب ورکول چمتو نه دي</string>
+    <string name="sa_call_notready_module">ماډیول کار نه کوي</string>
+    <string name="sa_call_notready_perms">د اړیکې اجازې نیمګړې دي</string>
+    <string name="sa_call_notready_dialer">Bageo د فون اصلي اپلیکیشن نه دی</string>
+    <string name="sa_call_notready_screening">Bageo د اړیکو چاڼولو اپلیکیشن نه دی</string>
+    <string name="sa_call_notready_key">تر اوسه د AI کیلي نشته</string>
+    <string name="sa_channel_live_call">روانې اړیکې</string>
+    <string name="sa_ai_missed_title">AI ځواب ورنه کړای شو</string>
+    <string name="sa_ai_missed_ringing_text">ستاسو فون زنګ وهي ترڅو تاسو ځواب ورکړئ</string>
+    <string name="sa_channel_ai_missed">هغه زنګونه چې AI ځواب نه دی ورکړی</string>
+    <string name="sa_dnd_rule_trigger">کله چې فعال وي، AI لومړی زنګونو ته ځواب وایي</string>
+    <string name="sa_channel_incoming">راتلونکي زنګونه</string>
+    <string name="sa_incoming_title">راتلونکی زنګ</string>
+    <string name="sa_missed_title">له لاسه وتلی زنګ</string>
+    <string name="sa_channel_missed">له لاسه وتلي زنګونه</string>
+</resources>

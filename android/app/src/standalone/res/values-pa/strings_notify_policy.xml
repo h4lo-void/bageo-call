@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="np_evt_ai_live">AI ਕਾਲ ਤੇ ਹੈ</string>
+    <string name="np_evt_important_call">ਜ਼ਰੂਰੀ ਕਾਲਰ</string>
+    <string name="np_evt_urgent">ਤੁਰੰਤ ਕਾਲ</string>
+    <string name="np_evt_scam">ਸ਼ੱਕੀ ਧੋਖਾਧੜੀ</string>
+    <string name="np_evt_summary">ਕਾਲ ਸਾਰ</string>
+    <string name="np_evt_errand_result">AI ਕੰਮ ਦਾ ਨਤੀਜਾ</string>
+    <string name="np_evt_ai_question">AI ਦਾ ਇੱਕ ਸਵਾਲ ਹੈ</string>
+    <string name="np_evt_reminder">ਬਕਾਇਆ ਰੀਮਾਈਂਡਰ</string>
+</resources>

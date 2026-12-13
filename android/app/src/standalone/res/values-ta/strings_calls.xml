@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_call_idle_title">AI பதில் இயக்கம் ஆன்</string>
+    <string name="sa_call_idle_text">உங்கள் அழைப்புகளுக்கு முதலில் AI பதிலளிக்கும்</string>
+    <string name="sa_call_notready_title">AI பதில் இயக்கம் தயாராக இல்லை</string>
+    <string name="sa_call_notready_module">மாடியூல் இயங்கவில்லை</string>
+    <string name="sa_call_notready_perms">அழைப்பு அனுமதிகள் இல்லை</string>
+    <string name="sa_call_notready_dialer">Bageo இயல்புநிலை போன் ஆப் அல்ல</string>
+    <string name="sa_call_notready_screening">Bageo அழைப்பு வடிகட்டல் ஆப் அல்ல</string>
+    <string name="sa_call_notready_key">இன்னும் AI கீ இல்லை</string>
+    <string name="sa_channel_live_call">நடைபெறும் அழைப்புகள்</string>
+    <string name="sa_ai_missed_title">AI பதிலளிக்க முடியவில்லை</string>
+    <string name="sa_ai_missed_ringing_text">நீங்கள் எடுக்க உங்கள் போன் ஒலிக்கிறது</string>
+    <string name="sa_channel_ai_missed">AI பதிலளிக்க முடியாத அழைப்புகள்</string>
+    <string name="sa_dnd_rule_trigger">ஆன் செய்யும்போது முதலில் AI பதிலளிக்கும்</string>
+    <string name="sa_channel_incoming">உள்வரும் அழைப்புகள்</string>
+    <string name="sa_incoming_title">உள்வரும் அழைப்பு</string>
+    <string name="sa_missed_title">தவறிய அழைப்பு</string>
+    <string name="sa_channel_missed">தவறிய அழைப்புகள்</string>
+</resources>
