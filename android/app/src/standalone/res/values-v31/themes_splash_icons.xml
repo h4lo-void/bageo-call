@@ -5,8 +5,8 @@
     <!--
       The splash screen follows the app icon the owner picked (the original keeps the yellow bird in
       themes_splash.xml): the icon is the launcher icon itself. Plain = the phone's light or dark,
-      Light and Dark = the app's own choice. AppLook.applySplashTheme picks one for the next start;
-      each launcher alias names the plain one for a start before any pick was made.
+      Light and Dark = the app's own choice. AppLook.applySplashTheme picks one for the next start
+      (an activity-alias theme is not used by the system for the splash screen).
     -->
     <style name="Theme.PixelCallStreamer.SplashWhite" parent="Theme.PixelCallStreamer">
         <item name="android:windowSplashScreenBackground">@color/sa_page</item>
