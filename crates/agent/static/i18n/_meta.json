@@ -3943,16 +3943,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "f_stall_model": {
-    "where": "a label or sentence in the console. English: Model for keeping them talking",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_stall_model_h": {
-    "where": "a label or sentence in the console. English: Empty uses the normal model.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "f_status": {
     "where": "a label or sentence in the console. English: Status note",
     "who": "the owner",
@@ -4519,6 +4509,16 @@
   },
   "lvl_3": {
     "where": "a label or sentence in the console. English: Loud",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_ai_on_desc": {
+    "where": "Mobile app hero card subtitle when AI answering is on. English: Calls go to AI first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_persist": {
+    "where": "Notifications page, Other list row that opens the ongoing notification switch. English: Ongoing notification",
     "who": "the owner",
     "placeholders": []
   },
@@ -8634,6 +8634,100 @@
   },
   "ct_imp_formats": {
     "where": "the line in the console's Import contacts drop area: which files work and the size limit. English: vCard, CSV, Excel, Word, text, PDF or pictures, up to 10 MB.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_sys": {
+    "where": "Phone app, Settings > Notifications & calendar, under the list of moments and in each moment's sheet: a link that opens Android's own notification settings for this app (sound choice and the rest). English: Open system notification settings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_silent": {
+    "where": "Phone app, Settings > Notifications & calendar: the grey line under a moment says how it notifies, e.g. \"Banner · Silent\"; this word means neither sound nor vibration. One word. English: Silent",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_g_cal": {
+    "where": "Phone app, Settings > Notifications & calendar: heading over the calendar suggestions and appointment booking settings. Short. English: Calendar & appointments",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bk_exp_has": {
+    "where": "a label or sentence in the console. English: The file will contain: {list}.",
+    "who": "the owner",
+    "placeholders": [
+      "{list}"
+    ]
+  },
+  "bk_exp_plain": {
+    "where": "a label or sentence in the console. English: Without a password, anyone with this file can read it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_ai_warn_desc": {
+    "where": "a label or sentence in the console. English: On, but it can't answer yet.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_blocked": {
+    "where": "a label or sentence in the console. English: Not in effect",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_nset_off": {
+    "where": "a label or sentence in the console. English: Phone notifications are off, so these settings won't work.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_setup_left": {
+    "where": "a label or sentence in the console. English: Steps left: {n}",
+    "who": "the owner",
+    "placeholders": [
+      "{n}"
+    ]
+  },
+  "m_setup_all": {
+    "where": "a label or sentence in the console. English: Show all steps",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_setup_less": {
+    "where": "a label or sentence in the console. English: Show fewer",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_f_all": {
+    "where": "a label or sentence in the console. English: All handled",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "m_empty_calls_t": {
+    "where": "a label or sentence in the console. English: No handled calls yet",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sv_spam_check_stall": {
+    "where": "a label or sentence in the console. English: Check every call, keep talking",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sv_spam_check_hangup": {
+    "where": "a label or sentence in the console. English: Check every call, hang up",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sv_spam_hangup": {
+    "where": "a label or sentence in the console. English: Hang up on scams",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "pv_paused": {
+    "where": "a label or sentence in the console. English: Paused",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "pv_ended": {
+    "where": "a label or sentence in the console. English: Finished",
     "who": "the owner",
     "placeholders": []
   }

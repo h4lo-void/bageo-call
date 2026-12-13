@@ -196,7 +196,6 @@ Most people never need the settings here.
 |---|---|
 | Live model | The model the AI talks with. The default is `gemini-4-live`, and it rarely needs changing. `gemini-3.8-live` and `gemini-3.8-live-extended-thinking` from older settings have been removed and are switched to the default automatically. |
 | Thinking level | Low, Medium, or High. Only a model with "thinking" in its name uses this. The default `gemini-4-live` does not. |
-| Model for keeping them talking | Empty = the same model as a normal call. |
 | Get the AI ready while the phone rings | Recommended on: the AI speaks the moment it picks up. Off: the caller waits 1 to 3 seconds. |
 | Let the caller interrupt | The AI stops and listens when the caller talks over it. Some phones cannot do this; Bageo decides by itself. |
 | Let Gemini tell when they finish | Recommended on. Off: loudness alone decides instead. |

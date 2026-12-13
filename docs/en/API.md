@@ -116,7 +116,7 @@ Fields you will use often on `call`: `id`, `serial`, `caller_id`, `started_at`, 
 
 Field names are in `crates/agent/src/settings_store.rs`. What each one does on screen is in [Settings](SETTINGS.md).
 
-The call model is `gemini-4-live`. Saved values `gemini-3.8-live` and `gemini-3.8-live-extended-thinking` are changed to this automatically; sending an old name does the same. Leave the model for keeping them talking empty and that call uses the same model.
+The call model is `gemini-4-live`. Saved values `gemini-3.8-live` and `gemini-3.8-live-extended-thinking` are changed to this automatically; sending an old name does the same. An empty `gemini_stall_model` keeps the same model while the AI keeps them talking.
 
 ## Voice
 
