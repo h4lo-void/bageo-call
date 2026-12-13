@@ -3117,7 +3117,12 @@ class CallAudioService : Service() {
     private fun notifyUplinkMissing() {
         if (uplinkMissingNotified) return
         uplinkMissingNotified = true
+        postUplinkMissing()
+    }
+
+    private fun postUplinkMissing() {
         val nm = getSystemService(NotificationManager::class.java)
+        val lc = Prefs.localized(this)
         val channelId = NotifyPolicy.legacyChannel(
             this,
             "call_stream_info",
@@ -3125,8 +3130,8 @@ class CallAudioService : Service() {
             NotificationManager.IMPORTANCE_LOW,
         )
         val n = NotificationCompat.Builder(this, channelId)
-            .setContentTitle(getString(R.string.uplink_missing_title))
-            .setContentText(getString(R.string.uplink_missing_text))
+            .setContentTitle(lc.getString(R.string.uplink_missing_title))
+            .setContentText(lc.getString(R.string.uplink_missing_text))
             .setSmallIcon(BageoStatusIcon.ALERT).setColor(BageoStatusIcon.accent(this)).addExtras(BageoStatusIcon.extras())
             .setAutoCancel(true)
             .setSilent(true)
@@ -3995,6 +4000,17 @@ class CallAudioService : Service() {
      * goes quiet while the screen shows its call (its banner would cover the screen's buttons)
      * and gets the banner back once it does not (not while the screen is off).
      */
+    private fun relocalizeNotices() {
+        if (Prefs.isAiCallEnabled(this) || callActive) updateNotification()
+        ownerNotice?.let { postOwnerNotice(it, ownerNoticeQuiet, relabel = true) }
+        val shown = try {
+            getSystemService(NotificationManager::class.java)?.activeNotifications?.any { it.id == NOTIF_INFO_ID } == true
+        } catch (_: Exception) {
+            false
+        }
+        if (uplinkMissingNotified && shown) postUplinkMissing()
+    }
+
     private fun refreshOwnerNotice() {
         val n = ownerNotice ?: return
         val quiet = OwnerRing.callScreenShows(n.instanceId)
@@ -4003,7 +4019,7 @@ class CallAudioService : Service() {
     }
 
     /** Post the owner-call notice [n]; [quiet]: silent, in the shade only, no banner or full-screen screen. */
-    private fun postOwnerNotice(n: OwnerNotice, quiet: Boolean) {
+    private fun postOwnerNotice(n: OwnerNotice, quiet: Boolean, relabel: Boolean = false) {
         val mode = n.mode
         val callerId = n.callerId
         val callerName = n.callerName
@@ -4043,8 +4059,8 @@ class CallAudioService : Service() {
             .setContentIntent(fullScreenPi)
             .setAutoCancel(false)
             .setOngoing(true)
-            .setOnlyAlertOnce(quiet)
-        if (!quiet) b.setFullScreenIntent(fullScreenPi, true)
+            .setOnlyAlertOnce(quiet || relabel)
+        if (!quiet && !relabel) b.setFullScreenIntent(fullScreenPi, true)
         if (mode == "urgent_prompt") {
             b.addAction(
                 android.R.drawable.ic_menu_call,
@@ -4485,6 +4501,17 @@ class CallAudioService : Service() {
         fun onCallScreenChanged() {
             val s = instance ?: return
             s.mainHandler.post { s.refreshOwnerNotice() }
+        }
+
+        /** The app language changed: the notices already on screen are posted again in it. */
+        fun relocalizeNotices(ctx: Context) {
+            if (!BuildConfig.STANDALONE) return
+            val s = instance
+            if (s == null) {
+                refreshNotification(ctx)
+                return
+            }
+            s.mainHandler.post { s.relocalizeNotices() }
         }
 
         fun refreshNotification(ctx: Context) {

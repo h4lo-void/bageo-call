@@ -102,7 +102,8 @@ class LiveJsBridge(
             hasPending = true
             if (pushScheduled) return
             val elapsed = SystemClock.elapsedRealtime() - lastPushMs
-            delayMs = if (lastPushMs == 0L || elapsed >= PUSH_COALESCE_MS) 0L else PUSH_COALESCE_MS - elapsed
+            val gap = if ((st?.lines?.size ?: 0) > LONG_CALL_LINES) PUSH_COALESCE_LONG_MS else PUSH_COALESCE_MS
+            delayMs = if (lastPushMs == 0L || elapsed >= gap) 0L else gap - elapsed
             pushScheduled = true
         }
         if (delayMs == 0L) {
@@ -224,6 +225,8 @@ class LiveJsBridge(
 
     companion object {
         private const val PUSH_COALESCE_MS = 100L
+        private const val PUSH_COALESCE_LONG_MS = 500L
+        private const val LONG_CALL_LINES = 200
         private const val ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS = "android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS"
         private const val ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT = "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT"
         private const val EXTRA_APP_PACKAGE = "android.provider.extra.APP_PACKAGE"

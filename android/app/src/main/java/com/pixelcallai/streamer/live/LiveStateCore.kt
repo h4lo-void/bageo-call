@@ -140,8 +140,9 @@ internal class LiveHubCore(private val clock: () -> Long) {
                     null
                 } else {
                     val nids = rawLineNids(raw)
+                    val before = s?.lines?.associateBy { it.id }.orEmpty()
                     val lines = event.lines.mapIndexed { i, w ->
-                        val old = s?.lines?.firstOrNull { it.id == w.id }
+                        val old = before[w.id]
                         lineOf(w, nids.getOrNull(i), old)
                     }.takeLast(MAX_LINES)
                     opened.copy(
@@ -442,7 +443,9 @@ internal class LiveHubCore(private val clock: () -> Long) {
     }
 
     companion object {
-        const val MAX_LINES = 80
+        /** The whole call is kept: 2000 sentences of about 300 bytes are under 1 MB; only past that is the oldest dropped. */
+        const val MAX_LINES = 2000
+        const val MAX_NOTES = 80
         const val RING_GRACE_MS = 15_000L
         const val NO_CALL_GRACE_MS = 3_000L
         const val ENDED_KEEP_MS = 10_000L
@@ -486,7 +489,7 @@ internal class LiveHubCore(private val clock: () -> Long) {
 
         fun upsertNote(notes: List<NoteState>, n: NoteState): List<NoteState> {
             val i = notes.indexOfFirst { it.nid == n.nid }
-            if (i < 0) return (notes + n).takeLast(MAX_LINES)
+            if (i < 0) return (notes + n).takeLast(MAX_NOTES)
             val out = notes.toMutableList()
             // An ack that comes after "sent" (a late "queued") does not move the note back.
             if (out[i].status == NoteStatus.SENT && n.status == NoteStatus.QUEUED) return notes

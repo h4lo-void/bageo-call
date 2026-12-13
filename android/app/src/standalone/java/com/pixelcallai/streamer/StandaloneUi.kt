@@ -1207,8 +1207,10 @@ class StandaloneUi(private val activity: Activity) {
             activity.runOnUiThread {
                 if (activity.isDestroyed) return@runOnUiThread
                 Prefs.setAppThemeMode(activity, themeMode)
+                val langChanged = Prefs.appLanguage(activity) != lang.trim().take(35)
                 Prefs.setAppLanguage(activity, lang)
                 AppLook.applySplashTheme(activity)
+                if (langChanged) CallAudioService.relocalizeNotices(activity)
             }
         }
 
