@@ -915,6 +915,9 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 .kb-tight .beer dialog.bottom::before{display:none}
 .kb-tight .beer dialog.bottom>form{max-block-size:calc(100dvh - var(--inset-top))}
 .kb-tight .beer dialog.bottom :is(.dlg-btns,.dlg-head){position:static}
+/* a field's name sits close over it, so with big type the two still fit in the strip */
+html.kb-tight .beer .bfld,html.kb-tight .beer dialog .bfld{padding-block:4px}
+html.kb-tight .beer .bfld>:is(label,.lbl){margin-block-end:2px}
 </style>
 </head>
 <body>
@@ -2521,6 +2524,7 @@ function textLen(s) {
 }
 // These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
 const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["noteDlgText", 400]]);
+const GRAPHEME_CHARS_PER_UNIT = 16;
 function capGraphemes(el, max) {
   const v = el.value;
   if (v.length <= max) return false;
@@ -2528,8 +2532,12 @@ function capGraphemes(el, max) {
   let n = 0;
   let end = v.length;
   if (graphemes) {
+    // Same bound as the server: no more than GRAPHEME_CHARS_PER_UNIT characters per letter allowed in all.
+    const charCap = max * GRAPHEME_CHARS_PER_UNIT;
+    let chars = 0;
     for (const g of graphemes.segment(v)) {
-      if (n === max) { end = g.index; break; }
+      chars += Array.from(g.segment).length;
+      if (n === max || chars > charCap) { end = g.index; break; }
       n++;
     }
   } else {
@@ -10245,7 +10253,20 @@ window.__bageoHandleBack = function () {
       lab.scrollIntoView({ block: "start", behavior: "auto" });
       lab.style.scrollMarginTop = "";
       const bottom = box ? Math.min(vBottom, box.getBoundingClientRect().bottom) : vBottom;
-      if (el.getBoundingClientRect().bottom > bottom) el.scrollIntoView({ block: "nearest", behavior: "auto" });
+      // Moving the field up only as far as its name stays whole: when the two cannot both fit, the
+      // name stays readable and the field shows from its top (where the typing is).
+      const inDialog = !!(box && box.closest("dialog"));
+      const bar = document.getElementById("appBar");
+      // The first line nothing covers: below the status bar and the top bar, or a sheet's clipping edge.
+      const edge = inDialog
+        ? Math.max(vTop + Math.max(parseFloat(getComputedStyle(bar).paddingTop) || 0, safeTop()), clipTop(lab))
+        : Math.max(vTop + safeTop(), bar ? bar.getBoundingClientRect().bottom : 0, box ? box.getBoundingClientRect().top : 0);
+      const scrollBy = (dy) => { if (!dy) return; if (box) box.scrollTop += dy; else window.scrollBy(0, dy); };
+      const over = el.getBoundingClientRect().bottom - bottom;
+      if (over > 0) scrollBy(Math.min(over, Math.max(0, Math.floor(lab.getBoundingClientRect().top - edge))));
+      // Whatever the steps above did, the name is never left under that edge.
+      const under = Math.ceil(edge - lab.getBoundingClientRect().top);
+      if (under > 0) scrollBy(-under);
     } catch (_) {}
   };
   document.addEventListener("focusin", (e) => {

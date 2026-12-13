@@ -2280,6 +2280,7 @@ function textLen(s) {
 }
 // These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
 const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300]]);
+const GRAPHEME_CHARS_PER_UNIT = 16;
 function capGraphemes(el, max) {
   const v = el.value;
   if (v.length <= max) return false;
@@ -2287,8 +2288,12 @@ function capGraphemes(el, max) {
   let n = 0;
   let end = v.length;
   if (graphemes) {
+    // Same bound as the server: no more than GRAPHEME_CHARS_PER_UNIT characters per letter allowed in all.
+    const charCap = max * GRAPHEME_CHARS_PER_UNIT;
+    let chars = 0;
     for (const g of graphemes.segment(v)) {
-      if (n === max) { end = g.index; break; }
+      chars += Array.from(g.segment).length;
+      if (n === max || chars > charCap) { end = g.index; break; }
       n++;
     }
   } else {
