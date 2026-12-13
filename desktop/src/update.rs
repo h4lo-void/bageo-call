@@ -15,8 +15,10 @@
 //! Before that, while the setup waits: Bageo closes itself and writes
 //! `closing.json` first ([read_closing]). This program then lets it close
 //! without stopping it or starting it again, and closes too ([close_for_update]),
-//! so that the setup can replace both. Only a note written since this
-//! program started counts: the one the setup started it after is older.
+//! so that the setup can replace both; a call that began in that moment
+//! keeps Bageo, which then removes its note, and this program stays. Only a
+//! note written since this program started counts: the one the setup started
+//! it after is older.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -42,6 +44,9 @@ const CLOSING_FRESH_SECS: i64 = 120;
 /// (Bageo is then left running and the setup gives up).
 const LET_CLOSE_FOR: Duration = Duration::from_secs(60);
 const CLOSING_EVERY: Duration = Duration::from_secs(1);
+/// How long Bageo takes to decide whether it closes after its note (a call
+/// may keep it; `CLOSE_AFTER` in crates/agent/src/update_program.rs, 3 s).
+const DECIDE_FOR: Duration = Duration::from_secs(6);
 const INCOMING_PREFIX: &str = "incoming-";
 const ROLLBACK_DIR: &str = "rollback";
 /// A program file set aside while the previous one is put back (one still
@@ -105,20 +110,39 @@ fn now_secs() -> i64 {
 
 /// Waits for Bageo to say it closes for its update; then lets it close (it
 /// is neither stopped nor started again), gives it [LET_CLOSE_FOR] and
-/// closes this program, so that the setup can replace both.
+/// closes this program, so that the setup can replace both. When the note
+/// goes while Bageo still runs (a call began, Bageo stays), Bageo is watched
+/// again and this program stays.
 pub async fn close_for_update(app: AppHandle) {
     let Some(data_dir) = app.state::<Shared>().local.as_ref().map(|l| l.data_dir().to_path_buf()) else { return };
     let since = now_secs();
-    while read_closing(&data_dir, since, now_secs()).is_none() {
-        tokio::time::sleep(CLOSING_EVERY).await;
-    }
-    if let Some(mut child) = local::let_go(&app) {
+    loop {
+        while read_closing(&data_dir, since, now_secs()).is_none() {
+            tokio::time::sleep(CLOSING_EVERY).await;
+        }
+        let Some(mut child) = local::let_go(&app) else {
+            // Not started here: Bageo decides within a few seconds whether it stays.
+            tokio::time::sleep(DECIDE_FOR).await;
+            if read_closing(&data_dir, since, now_secs()).is_none() {
+                local::take_back(&app, None);
+                continue;
+            }
+            app.exit(0);
+            return;
+        };
         let deadline = Instant::now() + LET_CLOSE_FOR;
-        while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+        loop {
+            if !matches!(child.try_wait(), Ok(None)) || Instant::now() >= deadline {
+                app.exit(0);
+                return;
+            }
+            if read_closing(&data_dir, since, now_secs()).is_none() {
+                local::take_back(&app, Some(child));
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
-    app.exit(0);
 }
 
 /// Puts the program files kept in `app/rollback` back into `app`: each one
@@ -348,19 +372,32 @@ mod tests {
         assert_eq!(read_closing(&d.0, start, now), None, "not json");
     }
 
-    /// The setup closes nothing by force and has no AppMutex: Bageo closes
-    /// itself and the setup waits for it, with a limit, before it replaces a
-    /// file; stopped, it replaces nothing and starts the status app again.
+    /// Bageo's own update: the setup has no AppMutex, closes nothing (Bageo
+    /// passes /NOCLOSEAPPLICATIONS, which turns off CloseApplications), waits
+    /// for Bageo with a limit before it replaces a file and, when it does not
+    /// get to the end, starts the status app again. Run by hand it still
+    /// closes a running Bageo.
     #[test]
     fn the_setup_waits_for_bageo_instead_of_closing_it() {
         let iss = include_str!("../installer/bageo.iss");
         let code: Vec<&str> = iss.lines().map(str::trim).filter(|l| !l.starts_with(';')).collect();
-        assert!(!code.iter().any(|l| l.starts_with("CloseApplications=force")));
         assert!(!code.iter().any(|l| l.starts_with("AppMutex")));
-        assert!(code.contains(&"CloseApplications=yes"));
-        for part in ["function PrepareToInstall(", "CloseWaitSeconds", "agent.exe", "bageo-status.exe", "closing.json", "procedure DeinitializeSetup()"] {
+        assert!(code.contains(&"CloseApplications=force"), "run by hand");
+        for part in [
+            "function PrepareToInstall(",
+            "CloseWaitSeconds",
+            "\\agent.exe",
+            "\\bageo-status.exe",
+            "fmOpenReadWrite or fmShareDenyNone",
+            "closing.json",
+            "pending.json",
+            "procedure DeinitializeSetup()",
+            "ssPostInstall",
+        ] {
             assert!(iss.contains(part), "{part}");
         }
+        let prepare = iss.split("function PrepareToInstall(").nth(1).unwrap();
+        assert!(prepare.find("if not RelaunchRequested() then").unwrap() < prepare.find("while BageoRunning(").unwrap(), "only the update waits");
     }
 
     #[test]

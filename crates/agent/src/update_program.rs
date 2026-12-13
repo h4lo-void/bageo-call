@@ -34,11 +34,15 @@
 //!   starts on its own ([SETUP_ARGS]). Bageo closes itself, as VS Code does:
 //!   [CLOSING_FILE] tells the status app to let it close and to close too,
 //!   and a moment later ([CLOSE_AFTER], so the answer reaches the page) the
-//!   server stops and the program ends ([closed]). The setup closes nothing:
-//!   it waits for both to be gone (at most two minutes, else it stops with
-//!   nothing replaced and the reason in its log, desktop/installer/bageo.iss),
-//!   replaces the program files (the data folder is not part of it) and
-//!   starts the status app with `--after-update`, which checks the version.
+//!   server stops and the program ends ([closed]); a call that began in that
+//!   moment keeps Bageo and the status app running ([close_or_stay]). The
+//!   setup closes nothing: it waits for both to be gone (at most two minutes,
+//!   else it stops with nothing replaced and the reason in its log,
+//!   desktop/installer/bageo.iss), replaces the program files (the data
+//!   folder is not part of it) and starts the status app with
+//!   `--after-update`, which checks the version. A setup that does not get
+//!   to the end (any exit code but 0) starts the status app again too, which
+//!   then offers to roll back while `pending.json` is there.
 //! - At start-up ([clear_at_start]) unfinished downloads and setups go;
 //!   `pending.json` goes once this Bageo is the version it named.
 
@@ -513,7 +517,9 @@ pub(crate) async fn run<B: std::future::Future<Output = bool>>(
         // The setup runs and waits for Bageo: from here Bageo closes, even
         // when the status app cannot be told (it then starts Bageo again, the
         // setup gives up and nothing is replaced).
-        if let Err(e) = write_closing(&place.updates(), &version, now) {
+        // Its time is now, not when the press began: the status app heeds
+        // only a fresh note, and the download may have taken minutes.
+        if let Err(e) = write_closing(&place.updates(), &version, chrono::Utc::now().timestamp()) {
             tracing::warn!("program update: cannot write {CLOSING_FILE}: {e}");
         }
         Ok::<String, Stop>(version)
@@ -531,17 +537,22 @@ pub(crate) async fn run<B: std::future::Future<Output = bool>>(
     }
 }
 
+/// What the setup is started with: [SETUP_ARGS], then `/LOG=<log>`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn setup_args(log: &Path) -> Vec<std::ffi::OsString> {
+    let mut log_arg = std::ffi::OsString::from("/LOG=");
+    log_arg.push(log);
+    SETUP_ARGS.iter().map(std::ffi::OsString::from).chain([log_arg]).collect()
+}
+
 /// Starts the setup on its own: it outlives Bageo and waits for it to close.
 #[cfg(windows)]
 pub(crate) fn launch_setup(exe: &Path, log: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    let mut log_arg = std::ffi::OsString::from("/LOG=");
-    log_arg.push(log);
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(SETUP_ARGS)
-        .arg(log_arg)
+    cmd.args(setup_args(log))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -549,7 +560,18 @@ pub(crate) fn launch_setup(exe: &Path, log: &Path) -> std::io::Result<()> {
     if let Some(dir) = exe.parent() {
         cmd.current_dir(dir);
     }
-    cmd.spawn().map(|_| ())
+    let child = cmd.spawn()?;
+    *SETUP.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child);
+    Ok(())
+}
+
+/// The setup this Bageo started ([launch_setup]).
+static SETUP: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+
+/// How the setup this Bageo started ended, when it already has: it waits for
+/// Bageo, so ending before Bageo closed means it failed with nothing replaced.
+fn setup_ended() -> Option<std::process::ExitStatus> {
+    SETUP.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut().and_then(|c| c.try_wait().ok().flatten())
 }
 
 /// Only the Windows setup updates itself so far.
@@ -578,6 +600,7 @@ fn dial_soon(state: &CallsState) -> bool {
 /// its own so it finishes even when the page stops waiting.
 pub(crate) async fn start(state: &CallsState) -> Answer {
     let state = state.clone();
+    let after = state.clone();
     let task = tokio::spawn(async move {
         let gate = Gate { kind: crate::updates::install_kind(), password_set: crate::updates::password_set(&state) };
         let app_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
@@ -590,13 +613,44 @@ pub(crate) async fn start(state: &CallsState) -> Answer {
     });
     let answer = task.await.unwrap_or_else(|_| Answer::of(Outcome::Failed));
     if answer.outcome == Outcome::Started {
-        tokio::spawn(async {
+        let updates = PathBuf::from(&after.settings.calls_data_dir).join(UPDATES_DIR);
+        tokio::spawn(async move {
             tokio::time::sleep(CLOSE_AFTER).await;
-            tracing::info!("program update: Bageo closes for its setup");
-            CLOSING.store(true, Ordering::SeqCst);
+            let ended = setup_ended();
+            let busy = crate::calls_http::busy_with_calls(&after).await || dial_soon(&after);
+            if close_or_stay(busy, ended.is_some(), &updates) {
+                tracing::info!("program update: Bageo closes for its setup");
+                CLOSING.store(true, Ordering::SeqCst);
+            } else if let Some(code) = ended {
+                tracing::warn!("program update: the setup ended before Bageo closed ({code}); nothing was replaced, Bageo stays");
+            } else {
+                tracing::warn!("program update: a call began before Bageo closed; Bageo stays, the setup gives up with nothing replaced");
+            }
         });
     }
     answer
+}
+
+/// Right before Bageo closes for its setup. A call that began since the
+/// setup started keeps Bageo running: its [CLOSING_FILE] goes, so the status
+/// app keeps Bageo too, and the setup, which waits for Bageo, gives up with
+/// nothing replaced. A setup that already ended (whatever its exit code: it
+/// ends early only when it fails) keeps Bageo too, and its download and
+/// `pending.json` go. True when Bageo is to close.
+fn close_or_stay(busy: bool, setup_ended: bool, updates: &Path) -> bool {
+    if !busy && !setup_ended {
+        return true;
+    }
+    let _ = std::fs::remove_file(updates.join(CLOSING_FILE));
+    if setup_ended {
+        let _ = std::fs::remove_file(updates.join(PENDING_FILE));
+        if let Ok(rd) = std::fs::read_dir(updates) {
+            for e in rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(INCOMING_PREFIX)) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    false
 }
 
 /// At start-up: unfinished downloads and setups go, and so do a copy to
@@ -775,15 +829,37 @@ mod tests {
         assert_eq!(s.asked(".exe"), 1);
         assert_eq!(a.result_json("bageo@99.1.0"), json!({ "id": "bageo@99.1.0", "result": "started", "version": NEW }));
         // The status app is told to let Bageo close: the setup closes nothing.
-        let closing: Value = serde_json::from_slice(&std::fs::read(t.place.updates().join(CLOSING_FILE)).unwrap()).unwrap();
-        assert_eq!(closing["to"], NEW);
-        assert!((now() - closing["at"].as_i64().unwrap()).abs() < 60);
-        assert!(SETUP_ARGS.contains(&"/NOCLOSEAPPLICATIONS") && !SETUP_ARGS.contains(&"/CLOSEAPPLICATIONS"));
-        assert!(SETUP_ARGS.contains(&"/BAGEORELAUNCH=1") && SETUP_ARGS.contains(&"/VERYSILENT"));
+        let note: Value = serde_json::from_slice(&std::fs::read(t.place.updates().join(CLOSING_FILE)).unwrap()).unwrap();
+        assert_eq!(note["to"], NEW);
+        assert!((now() - note["at"].as_i64().unwrap()).abs() < 60);
+        let log = t.place.updates().join(format!("setup-{NEW}.log"));
+        let mut want_log = std::ffi::OsString::from("/LOG=");
+        want_log.push(&log);
+        assert_eq!(
+            setup_args(&log),
+            ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/BAGEORELAUNCH=1"].map(std::ffi::OsString::from).into_iter().chain([want_log]).collect::<Vec<_>>()
+        );
+        assert!(!closing(), "only start() closes Bageo, after the answer");
         // Pressed again right away: the setup may still be running.
         let (again, launched) = press(&windows(), &src(&good(&k), &[&k], &t.trust), &t.place, false).await;
         assert_eq!(again.outcome, Outcome::Busy);
         assert!(launched.lock().unwrap().is_empty());
+        // Right before Bageo closes, nothing new: it closes, the note stays.
+        let updates = t.place.updates();
+        assert!(close_or_stay(false, false, &updates));
+        assert!(updates.join(CLOSING_FILE).exists() && updates.join(PENDING_FILE).exists());
+        // A call that began since: Bageo stays and so does the status app
+        // (the note goes); the setup, still waiting, gives up on its own.
+        assert!(!close_or_stay(true, false, &updates));
+        assert!(!updates.join(CLOSING_FILE).exists());
+        assert!(updates.join(PENDING_FILE).exists() && updates.join(format!("incoming-{NEW}.exe")).exists());
+        // The setup already ended (it failed): Bageo stays, nothing of the update is left.
+        std::fs::write(updates.join(CLOSING_FILE), "{}").unwrap();
+        assert!(!close_or_stay(false, true, &updates));
+        for f in [CLOSING_FILE.to_string(), PENDING_FILE.to_string(), format!("incoming-{NEW}.exe")] {
+            assert!(!updates.join(&f).exists(), "{f}");
+        }
+        assert!(setup_ended().is_none(), "no setup started in a test");
     }
 
     /// No program key in this Bageo: nothing is asked, the release page stays.
@@ -908,6 +984,14 @@ mod tests {
         .await;
         assert_eq!(a.outcome, Outcome::BusyCall);
         nothing_left(&t.place, &launched, "a call during the download");
+        // A setup that does not start: Bageo is not told to close, the
+        // download and pending.json go.
+        let s = good(&k);
+        let t = setup();
+        let a = run(&windows(), &src(&s, &[&k], &t.trust), &t.place, now(), || std::future::ready(false), |_: &Path, _: &Path| Err(std::io::Error::other("blocked"))).await;
+        assert_eq!(a.outcome, Outcome::Failed);
+        let left: Vec<String> = std::fs::read_dir(t.place.updates()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(left.is_empty(), "{left:?}");
         // The real check, on a Bageo with no call: not busy.
         let state = crate::calls_http::tests::quick_state(&t.place.data_dir);
         assert!(!crate::calls_http::busy_with_calls(&state).await && !dial_soon(&state));

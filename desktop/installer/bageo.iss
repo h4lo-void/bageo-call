@@ -48,14 +48,16 @@ UninstallDisplayName=Bageo
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
-; Bageo and Bageo Status may be running during an update or removal. Run by
-; hand, Setup offers to close them (Restart Manager, never by force). The
+; Bageo and Bageo Status may be running during an update or removal. The
 ; update Bageo starts itself (/NOCLOSEAPPLICATIONS /BAGEORELAUNCH=1) closes
 ; nothing: Bageo closes itself and Bageo Status with it, and Setup waits for
-; both before it replaces a file (PrepareToInstall below). There is no
-; AppMutex: with one, that silent setup would stop at once because Bageo is
-; still running when it starts.
-CloseApplications=yes
+; both before it replaces a file (PrepareToInstall below). Run by hand, Setup
+; offers to close them (Restart Manager) and stops them when they do not
+; answer: Bageo Status only hides when asked to close and Bageo has no
+; window, and Bageo Status stops Bageo the same way when it quits. There is
+; no AppMutex: with one, the silent setup would stop at once because Bageo
+; is still running when it starts.
+CloseApplications=force
 RestartApplications=no
 ShowLanguageDialog=no
 LanguageDetectionMethod=uilanguage
@@ -180,8 +182,9 @@ var
   UpdateAppDir: String;
   UpdateInstalled: Boolean;
 
-{ True while a program has Path open, as a running program has its own file:
-  it cannot then be opened for writing by this one alone. }
+{ True while Path is a running program: Windows does not let a program file
+  that runs be opened for writing, whatever others share. Opening it shared
+  with everyone, a scanner that only reads it does not count. }
 function InUse(const Path: String): Boolean;
 var
   Stream: TFileStream;
@@ -190,7 +193,7 @@ begin
   if not FileExists(Path) then
     Exit;
   try
-    Stream := TFileStream.Create(Path, fmOpenReadWrite or fmShareExclusive);
+    Stream := TFileStream.Create(Path, fmOpenReadWrite or fmShareDenyNone);
     Stream.Free;
   except
     Result := True;
@@ -241,16 +244,28 @@ begin
     UpdateInstalled := True;
 end;
 
-{ Bageo's own update that did not get to the end (stopped above, or a file
-  could not be replaced): Bageo Status comes back unless it still runs. It
-  starts Bageo and, while the update's pending.json is there, checks the
-  version and offers to put the previous one back. }
+{ Bageo's own update that did not get to the end, that is any exit code but
+  0 (stopped above, a file that could not be replaced, an error before):
+  Bageo Status comes back unless it still runs. It starts Bageo and, while
+  the update's pending.json is there, checks the version and offers to put
+  the previous one back. Only a setup that is killed gets here not at all:
+  the next start of Bageo Status does the same. }
 procedure DeinitializeSetup();
 var
   ResultCode: Integer;
+  AppDir: String;
 begin
-  if (UpdateAppDir = '') or UpdateInstalled or InUse(UpdateAppDir + '\bageo-status.exe') then
+  if (not RelaunchRequested()) or UpdateInstalled then
+    Exit;
+  AppDir := UpdateAppDir;
+  if AppDir = '' then
+    try
+      AppDir := ExpandConstant('{app}');
+    except
+      AppDir := ExpandConstant('{localappdata}\Programs\Bageo');
+    end;
+  if (not FileExists(AppDir + '\bageo-status.exe')) or InUse(AppDir + '\bageo-status.exe') then
     Exit;
   Log('Bageo update: starting Bageo Status again');
-  ExecAsOriginalUser(UpdateAppDir + '\bageo-status.exe', '', UpdateAppDir, SW_SHOWNORMAL, ewNoWait, ResultCode);
+  ExecAsOriginalUser(AppDir + '\bageo-status.exe', '', AppDir, SW_SHOWNORMAL, ewNoWait, ResultCode);
 end;

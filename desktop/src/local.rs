@@ -422,6 +422,8 @@ pub struct Supervisor {
     restarts: Restarts,
     epoch: Instant,
     quitting: bool,
+    /// Bageo closes itself for its update: neither started again nor stopped.
+    let_go: bool,
 }
 
 impl Supervisor {
@@ -437,6 +439,7 @@ impl Supervisor {
             restarts: Restarts::default(),
             epoch: now,
             quitting: false,
+            let_go: false,
         }
     }
 
@@ -563,6 +566,9 @@ fn tick(app: &AppHandle) -> bool {
         if sup.quitting {
             return false;
         }
+        if sup.let_go {
+            return true;
+        }
         let stopped = match sup.child.as_mut() {
             Some(child) => !matches!(child.try_wait(), Ok(None)),
             None => false,
@@ -653,9 +659,18 @@ pub fn restart_with<R>(app: &AppHandle, between: impl FnOnce() -> R) -> R {
 pub fn let_go(app: &AppHandle) -> Option<Child> {
     let shared = app.state::<Shared>();
     let mut sup = lock(&shared.sup);
-    sup.quitting = true;
+    sup.let_go = true;
     sup.restart_at = None;
     sup.child.take()
+}
+
+/// Bageo stays after all (a call began before it closed): watched again as
+/// before [let_go].
+pub fn take_back(app: &AppHandle, child: Option<Child>) {
+    let shared = app.state::<Shared>();
+    let mut sup = lock(&shared.sup);
+    sup.let_go = false;
+    sup.child = child;
 }
 
 /// Stops the Bageo this program started, waiting up to 3 seconds. Safe to call twice.
