@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Ārkārtas zvans veikts: AI neatbild līdz %1$s</string>
+    <string name="emergency_pause_text">Līdz tam visi zvani zvana jūsu tālrunī, lai ārkārtas dienests varētu atzvanīt.</string>
+    <string name="emergency_pause_resume">Atsākt AI atbildēšanu</string>
+    <string name="emergency_pause_channel">AI apturēts pēc ārkārtas zvana</string>
+    <string name="owner_answer_failed">Neizdevās atbildēt uz zvanu. Mēģiniet vēlreiz.</string>
+    <string name="owner_ring_ai_unavailable">AI tagad nevar atbildēt, zvana jums</string>
+</resources>

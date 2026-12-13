@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">అత్యవసర కాల్ చేశారు: %1$s వరకు AI కాల్ ఎత్తదు</string>
+    <string name="emergency_pause_text">అప్పటి వరకు అన్ని కాల్స్ మీ ఫోన్‌లో మోగుతాయి, అత్యవసర సేవ తిరిగి కాల్ చేయడానికి.</string>
+    <string name="emergency_pause_resume">AIతో మళ్లీ కాల్ ఎత్తడం ప్రారంభించండి</string>
+    <string name="emergency_pause_channel">అత్యవసర కాల్ తర్వాత AI ఆపబడింది</string>
+    <string name="owner_answer_failed">కాల్ ఎత్తలేకపోయింది. మళ్లీ ప్రయత్నించండి.</string>
+    <string name="owner_ring_ai_unavailable">AI ఇప్పుడు కాల్ ఎత్తలేదు, మీకు మోగుతోంది</string>
+</resources>

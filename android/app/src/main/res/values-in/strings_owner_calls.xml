@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Panggilan darurat dilakukan: AI tidak menjawab sampai %1$s</string>
+    <string name="emergency_pause_text">Sementara itu semua panggilan berdering di ponsel Anda, agar layanan darurat bisa menelepon balik.</string>
+    <string name="emergency_pause_resume">Lanjutkan jawaban AI</string>
+    <string name="emergency_pause_channel">AI dijeda setelah panggilan darurat</string>
+    <string name="owner_answer_failed">Panggilan tidak terjawab. Coba lagi.</string>
+    <string name="owner_ring_ai_unavailable">AI tidak bisa menjawab sekarang, berdering untuk Anda</string>
+</resources>

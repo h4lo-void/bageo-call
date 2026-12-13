@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">بیړنی زنګ ووهل شو: AI تر %1$s پورې ځواب نه وایي</string>
+    <string name="emergency_pause_text">تر هغه پورې ټول زنګونه ستاسو په تلیفون کې وهي، چې بیړني خدمتونه بېرته زنګ ووهلای شي.</string>
+    <string name="emergency_pause_resume">د AI ځواب بیا پیل کړئ</string>
+    <string name="emergency_pause_channel">د بیړني زنګ وروسته AI درول شوی</string>
+    <string name="owner_answer_failed">زنګ ځواب نشو. بیا هڅه وکړئ.</string>
+    <string name="owner_ring_ai_unavailable">AI اوس ځواب نشی ویلای، تاسو ته زنګ وهي</string>
+</resources>

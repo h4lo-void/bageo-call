@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">आपतकालीन कल गरियो: %1$s सम्म AI ले कल उठाउँदैन</string>
+    <string name="emergency_pause_text">त्यतिन्जेल सबै कल तपाईंको फोनमा बज्छन्, आपतकालीन सेवाले फर्केर कल गर्न सकोस्।</string>
+    <string name="emergency_pause_resume">AI ले फेरि कल उठाउने बनाउनुहोस्</string>
+    <string name="emergency_pause_channel">आपतकालीन कलपछि AI रोकियो</string>
+    <string name="owner_answer_failed">कल उठेन। फेरि प्रयास गर्नुहोस्।</string>
+    <string name="owner_ring_ai_unavailable">AI ले अहिले कल उठाउन सक्दैन, तपाईंको फोन बजिरहेको छ</string>
+</resources>

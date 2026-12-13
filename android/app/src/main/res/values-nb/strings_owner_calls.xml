@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Nødanrop er ringt: AI-en svarer ikke før %1$s</string>
+    <string name="emergency_pause_text">Frem til da ringer alle anrop på telefonen din, så nødetatene kan ringe deg tilbake.</string>
+    <string name="emergency_pause_resume">La AI-en svare igjen</string>
+    <string name="emergency_pause_channel">AI satt på pause etter et nødanrop</string>
+    <string name="owner_answer_failed">Kunne ikke svare på anropet. Prøv igjen.</string>
+    <string name="owner_ring_ai_unavailable">AI-en kan ikke svare nå, den ringer hos deg</string>
+</resources>

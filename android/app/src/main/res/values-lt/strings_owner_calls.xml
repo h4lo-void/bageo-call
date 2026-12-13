@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Skubus skambutis atliktas: AI neatsiliepia iki %1$s</string>
+    <string name="emergency_pause_text">Iki tol visi skambučiai skambės jūsų telefone, kad skubioji pagalba galėtų perskambinti.</string>
+    <string name="emergency_pause_resume">Vėl įjungti AI atsiliepimą</string>
+    <string name="emergency_pause_channel">AI pristabdyta po skubaus skambučio</string>
+    <string name="owner_answer_failed">Nepavyko atsiliepti į skambutį. Bandykite dar kartą.</string>
+    <string name="owner_ring_ai_unavailable">AI dabar negali atsiliepti, skamba jums</string>
+</resources>

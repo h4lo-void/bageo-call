@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">გადაუდებელი ზარი გაკეთდა: AI %1$s-მდე არ პასუხობს</string>
+    <string name="emergency_pause_text">მანამდე ყველა ზარი თქვენს ტელეფონზე რეკავს, რომ გადაუდებელი სამსახური უკან დაგიკავშირდეს.</string>
+    <string name="emergency_pause_resume">AI-ს პასუხის გაგრძელება</string>
+    <string name="emergency_pause_channel">AI შეჩერებულია გადაუდებელი ზარის შემდეგ</string>
+    <string name="owner_answer_failed">ზარზე პასუხი ვერ გაეცა. სცადეთ ხელახლა.</string>
+    <string name="owner_ring_ai_unavailable">AI ახლა ვერ პასუხობს, თქვენთან რეკავს</string>
+</resources>

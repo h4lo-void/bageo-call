@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Larrialdi-deia eginda: AIak ez die deiei erantzuten %1$s arte</string>
+    <string name="emergency_pause_text">Bitartean dei guztiak zure telefonoan jotzen dute, larrialdi-zerbitzuak berriro deitu ahal izan dezan.</string>
+    <string name="emergency_pause_resume">AIaren erantzuna berriro piztu</string>
+    <string name="emergency_pause_channel">AI pausatuta larrialdi-dei baten ondoren</string>
+    <string name="owner_answer_failed">Ezin izan da deiari erantzun. Saiatu berriro.</string>
+    <string name="owner_ring_ai_unavailable">AIak ezin du orain erantzun, zugan jotzen ari da</string>
+</resources>

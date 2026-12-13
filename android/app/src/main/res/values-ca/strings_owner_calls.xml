@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Has trucat a emergències: l\'AI no respon fins a les %1$s</string>
+    <string name="emergency_pause_text">Mentrestant totes les trucades sonen al teu telèfon, perquè emergències et pugui tornar a trucar.</string>
+    <string name="emergency_pause_resume">Tornar a respondre amb l\'AI</string>
+    <string name="emergency_pause_channel">AI en pausa després d\'una trucada d\'emergència</string>
+    <string name="owner_answer_failed">No s\'ha pogut respondre la trucada. Torna-ho a provar.</string>
+    <string name="owner_ring_ai_unavailable">L\'AI no pot respondre ara; sona per a tu</string>
+</resources>

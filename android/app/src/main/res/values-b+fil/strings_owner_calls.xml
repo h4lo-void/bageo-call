@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Tumawag ka sa emergency: hindi sasagot ang AI hanggang %1$s</string>
+    <string name="emergency_pause_text">Samantala, tutunog ang lahat ng tawag sa telepono mo para makatawag pabalik ang emergency.</string>
+    <string name="emergency_pause_resume">Ipagpatuloy ang pagsagot ng AI</string>
+    <string name="emergency_pause_channel">AI naka-pause pagkatapos ng emergency na tawag</string>
+    <string name="owner_answer_failed">Hindi nasagot ang tawag. Subukan ulit.</string>
+    <string name="owner_ring_ai_unavailable">Hindi makasagot ang AI ngayon, tumutunog sa iyo</string>
+</resources>

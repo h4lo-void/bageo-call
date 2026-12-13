@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="emergency_pause_title">Набрано е спешно обаждане: AI не приема до %1$s</string>
+    <string name="emergency_pause_text">Дотогава всички обаждания звънят на телефона ви, за да може спешната служба да ви върне обаждане.</string>
+    <string name="emergency_pause_resume">Пуснете отново приемането от AI</string>
+    <string name="emergency_pause_channel">AI на пауза след спешно обаждане</string>
+    <string name="owner_answer_failed">Обаждането не бе прието. Опитайте отново.</string>
+    <string name="owner_ring_ai_unavailable">AI не може да приеме сега, звъни на вас</string>
+</resources>
