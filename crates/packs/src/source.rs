@@ -107,6 +107,8 @@ pub struct SrcRegion {
     #[serde(default)]
     pub stall_local: Option<SrcText>,
     #[serde(default)]
+    pub wrap_up: Vec<SrcText>,
+    #[serde(default)]
     pub talk_style: Option<SrcTalkStyle>,
     #[serde(default)]
     pub phrases: Option<PhraseSet>,
@@ -139,6 +141,8 @@ pub struct SrcCommon {
     pub habits: Option<SrcText>,
     #[serde(default)]
     pub stall_local: Option<SrcText>,
+    #[serde(default)]
+    pub wrap_up: Vec<SrcText>,
     #[serde(default)]
     pub talk_style: Option<SrcTalkStyle>,
     #[serde(default)]
@@ -477,6 +481,18 @@ fn check_layer_file(out: &mut Vec<Issue>, l: &SourceFile<SrcLayer>, now: i64) {
     if let Some(t) = &c.stall_local {
         text_field(out, f, "common.stall_local", &conv(t), STALL_MAX, false);
     }
+    if c.wrap_up.len() > WRAP_UP_MAX_COUNT {
+        push(
+            out,
+            f,
+            "common.wrap_up",
+            rule::LENGTH,
+            format!("{} entries, the limit is {WRAP_UP_MAX_COUNT}", c.wrap_up.len()),
+        );
+    }
+    for (i, t) in c.wrap_up.iter().enumerate() {
+        text_field(out, f, &format!("common.wrap_up[{i}]"), &conv(t), WRAP_UP_MAX, false);
+    }
     if let Some(ts) = &c.talk_style {
         talk_keys(out, f, "common.talk_style", ts);
         for (who, cells) in [("persona", &ts.persona), ("assistant", &ts.assistant)] {
@@ -531,6 +547,8 @@ fn merge_region(r: &SourceFile<SrcRegion>, layer: Option<&SourceFile<SrcLayer>>,
         HabitsMode::Replace => d.habits.as_ref().map(conv),
     };
     let stall_local = join(c.and_then(|c| c.stall_local.as_ref()), d.stall_local.as_ref());
+    let mut wrap_up: Vec<Text> = c.map(|c| c.wrap_up.iter().map(conv).collect()).unwrap_or_default();
+    wrap_up.extend(d.wrap_up.iter().map(conv));
     if delivery.is_none() {
         missing.push("delivery".into());
     }
@@ -592,6 +610,7 @@ fn merge_region(r: &SourceFile<SrcRegion>, layer: Option<&SourceFile<SrcLayer>>,
         fraud: fraud?,
         habits: habits?,
         stall_local,
+        wrap_up,
         talk_style: TalkStyle { persona: persona.try_into().ok()?, assistant: assistant.try_into().ok()? },
         phrases: d.phrases.clone(),
         lexicon: d.lexicon.clone(),
@@ -781,5 +800,116 @@ mod source_limit_tests {
         let loaded = load_sources(&dir).expect("large regions_multilang.json + shard should load");
         assert_eq!(loaded.multilang.len(), 451);
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod wrap_up_tests {
+    use super::*;
+
+    fn valid_sources() -> Sources {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/valid");
+        load_sources(&dir).expect("valid fixture loads")
+    }
+
+    fn reason(n: usize) -> SrcText {
+        SrcText {
+            en: format!("reason number {n}"),
+            zh: format!("收尾理由第{n}條"),
+        }
+    }
+
+    fn reasons(count: usize) -> Vec<SrcText> {
+        (1..=count).map(reason).collect()
+    }
+
+    #[test]
+    fn old_data_without_wrap_up_passes_and_omits_field() {
+        let s = valid_sources();
+        assert!(check_sources(&s).is_empty());
+        let b = build_at(&s, 2026010101, "0123456789abcdef0123456789abcdef01234567", "2026-01-01T00:00:00Z").unwrap();
+        assert!(b.regions["jp"].wrap_up.is_empty());
+        let json = serde_json::to_string(&b).unwrap();
+        assert!(!json.contains("wrap_up"), "{json}");
+        let back = parse_bundle(&json).unwrap();
+        assert_eq!(back, b);
+    }
+
+    #[test]
+    fn common_and_region_wrap_up_merge_like_stall_local() {
+        let mut s = valid_sources();
+        s.layers[0].data.common.wrap_up = vec![reason(1), reason(2), reason(3)];
+        s.regions.iter_mut().find(|r| r.id == "jp").unwrap().data.wrap_up = vec![reason(4)];
+        let b = build_at(&s, 2026010101, "0123456789abcdef0123456789abcdef01234567", "2026-01-01T00:00:00Z").unwrap();
+        let jp: Vec<&str> = b.regions["jp"].wrap_up.iter().map(|t| t.en.as_str()).collect();
+        assert_eq!(jp, ["reason number 1", "reason number 2", "reason number 3", "reason number 4"]);
+        let th: Vec<&str> = b.regions["th"].wrap_up.iter().map(|t| t.en.as_str()).collect();
+        assert_eq!(th, ["reason number 1", "reason number 2", "reason number 3"]);
+    }
+
+    #[test]
+    fn wrap_up_count_length_and_braces_are_checked() {
+        // 3 and 12 items pass.
+        for n in [3, 12] {
+            let mut s = valid_sources();
+            s.regions.iter_mut().find(|r| r.id == "jp").unwrap().data.wrap_up = reasons(n);
+            let issues = check_sources(&s);
+            assert!(issues.is_empty(), "{n}: {issues:?}");
+        }
+
+        // Fewer than 3 or more than 12 fail with R06-length.
+        for n in [1, 2, 13] {
+            let mut s = valid_sources();
+            s.regions.iter_mut().find(|r| r.id == "jp").unwrap().data.wrap_up = reasons(n);
+            let issues = check_sources(&s);
+            assert!(
+                issues.iter().any(|i| i.rule == rule::LENGTH && i.field == "wrap_up"),
+                "{n}: {issues:?}"
+            );
+        }
+
+        // Over per-item length limit fails.
+        let mut s = valid_sources();
+        let mut list = reasons(3);
+        list[0].en = "x".repeat(WRAP_UP_MAX.0 + 1);
+        s.regions.iter_mut().find(|r| r.id == "jp").unwrap().data.wrap_up = list;
+        let issues = check_sources(&s);
+        assert!(
+            issues.iter().any(|i| i.rule == rule::LENGTH && i.field == "wrap_up[0].en"),
+            "{issues:?}"
+        );
+
+        let mut s = valid_sources();
+        let mut list = reasons(3);
+        list[1].zh = "短".repeat(WRAP_UP_MAX.1 + 1);
+        s.regions.iter_mut().find(|r| r.id == "jp").unwrap().data.wrap_up = list;
+        let issues = check_sources(&s);
+        assert!(
+            issues.iter().any(|i| i.rule == rule::LENGTH && i.field == "wrap_up[1].zh"),
+            "{issues:?}"
+        );
+
+        // Braces ({, }, {reason}, {owner}, full-width braces) are refused.
+        for bad in ["use {reason}", "like {owner}", "open { brace", "stray } brace", "full ｛x｝"] {
+            let mut s = valid_sources();
+            let mut list = reasons(3);
+            list[2].en = bad.to_string();
+            s.regions.iter_mut().find(|r| r.id == "jp").unwrap().data.wrap_up = list;
+            let issues = check_sources(&s);
+            assert!(
+                issues.iter().any(|i| i.rule == rule::PLACEHOLDER && i.field == "wrap_up[2].en"),
+                "{bad}: {issues:?}"
+            );
+
+            let mut s = valid_sources();
+            let mut list = reasons(3);
+            list[0].zh = bad.to_string();
+            s.regions.iter_mut().find(|r| r.id == "jp").unwrap().data.wrap_up = list;
+            let issues = check_sources(&s);
+            assert!(
+                issues.iter().any(|i| i.rule == rule::PLACEHOLDER && i.field == "wrap_up[0].zh"),
+                "{bad}: {issues:?}"
+            );
+        }
     }
 }

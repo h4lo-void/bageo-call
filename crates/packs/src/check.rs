@@ -33,6 +33,9 @@ pub(crate) const READBACK_MAX: Pair = (80, 36);
 pub(crate) const FRAUD_MAX: Pair = (110, 50);
 pub(crate) const HABITS_MAX: Pair = (420, 190);
 pub(crate) const STALL_MAX: Pair = (150, 70);
+pub(crate) const WRAP_UP_MAX: Pair = (80, 36);
+pub(crate) const WRAP_UP_MIN_COUNT: usize = 3;
+pub(crate) const WRAP_UP_MAX_COUNT: usize = 12;
 pub(crate) const CELL_MAX: Pair = (200, 90);
 /// Phrases in one talk-style level: none to three (a level with none adds no fillers line).
 pub(crate) const PHRASE_CELL_MAX: usize = 3;
@@ -554,6 +557,20 @@ pub(crate) fn check_region(out: &mut Vec<Issue>, file: &str, p: &str, r: &Region
     text_field(out, file, &fld("habits"), &r.habits, HABITS_MAX, false);
     if let Some(t) = &r.stall_local {
         text_field(out, file, &fld("stall_local"), t, STALL_MAX, false);
+    }
+    if !r.wrap_up.is_empty() {
+        if !(WRAP_UP_MIN_COUNT..=WRAP_UP_MAX_COUNT).contains(&r.wrap_up.len()) {
+            push(
+                out,
+                file,
+                &fld("wrap_up"),
+                rule::LENGTH,
+                format!("{} entries, must be {WRAP_UP_MIN_COUNT} to {WRAP_UP_MAX_COUNT}", r.wrap_up.len()),
+            );
+        }
+        for (i, t) in r.wrap_up.iter().enumerate() {
+            text_field(out, file, &fld(&format!("wrap_up[{i}]")), t, WRAP_UP_MAX, false);
+        }
     }
     for (who, cells) in [("persona", &r.talk_style.persona), ("assistant", &r.talk_style.assistant)] {
         for (i, t) in cells.iter().enumerate() {
