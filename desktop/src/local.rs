@@ -348,6 +348,11 @@ impl Local {
     pub fn setup_code(&self) -> Option<String> {
         read_setup_code(&self.data_dir)
     }
+
+    /// Bageo's data folder.
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
 }
 
 /// Bageo's data folder: `CALLS_DATA_DIR` (relative to its working directory
@@ -618,6 +623,28 @@ fn restart(app: &AppHandle) {
         launch(&mut sup, local);
     }
     shared.notify.notify_one();
+}
+
+/// Stops the Bageo this program started, runs `between` while it is
+/// stopped (its program files can then be replaced), and starts it again.
+/// May block for a few seconds.
+pub fn restart_with<R>(app: &AppHandle, between: impl FnOnce() -> R) -> R {
+    let shared = app.state::<Shared>();
+    let r = {
+        let mut sup = lock(&shared.sup);
+        if let Some(mut child) = sup.child.take() {
+            terminate(&mut child);
+        }
+        let r = between();
+        if let Some(local) = shared.local.as_ref().filter(|_| sup.managed && !sup.quitting) {
+            sup.gave_up = false;
+            sup.restarts.clear();
+            launch(&mut sup, local);
+        }
+        r
+    };
+    shared.notify.notify_one();
+    r
 }
 
 /// Stops the Bageo this program started, waiting up to 3 seconds. Safe to call twice.
