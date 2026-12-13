@@ -266,7 +266,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 |---|---|---|
 | GET | `/calls/api/backup` | 現在的備份狀態：有沒有排程、資料夾、最近一次。 |
 | POST | `/calls/api/backup/run` | 立刻備份一次。 |
-| POST | `/calls/api/backup/export` | 匯出勾選的項目。含金鑰時要帶密碼本身。 |
+| POST | `/calls/api/backup/export` | 匯出勾選的項目。含金鑰時要帶密碼本身。給了匯出密碼就加密。沒給匯出密碼時，含金鑰或個資（聯絡人、號碼備註、SIM、代打、通話，或寫了主人姓名、備註的設定）要帶 `"allow_plain": true` 才匯出明文，否則 400 `backup_password_missing`。沒指定項目又沒給匯出密碼時，只匯出設定。 |
 | POST | `/calls/api/backup/file-ticket` | 換一個下載碼。要帶密碼本身。網址裡沒有密碼。 |
 | GET | `/calls/api/backup/download/{ticket}` | 用下載碼取檔。 |
 | POST | `/calls/api/backup/import` | 上傳後先回預覽：裡面有哪些項目、會不會改通知去向。 |

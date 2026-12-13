@@ -1535,7 +1535,7 @@ pub fn clean_about_text(s: &str, max: usize) -> String {
         .filter(|c| !matches!(c, '{' | '}' | '[' | ']' | '【' | '】'))
         .collect();
     let joined = kept.split_whitespace().collect::<Vec<_>>().join(" ");
-    joined.chars().take(max).collect::<String>().trim().to_string()
+    crate::errands::take_graphemes(&joined, max).trim().to_string()
 }
 
 /// Phrases (`about_say`, `about_avoid`) as stored: each cleaned like

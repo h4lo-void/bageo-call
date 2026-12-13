@@ -1675,6 +1675,21 @@
     "sv_spam_check_hangup": "逐通檢查，直接拒接",
     "sv_spam_hangup": "偵測到就直接拒接",
     "pv_paused": "已暫停",
-    "pv_ended": "播放完畢"
+    "pv_ended": "播放完畢",
+    "ph_nerr_in_call": "通話中無法切換，請先掛斷。",
+    "ph_nerr_busy": "正在切換，請稍候。",
+    "ph_nerr_no_module": "Bageo Uplink 沒有在執行。請在 Magisk 或 KernelSU 開啟後重新開機。",
+    "ph_nerr_save_failed": "模式沒有存起來，請再試一次。",
+    "ph_nerr_dialer_failed": "無法更換預設電話 App，請再試一次。",
+    "ph_nerr_screening_failed": "無法更改來電過濾，請再試一次。",
+    "ph_nerr_dnd_failed": "無法更改勿擾模式，請再試一次。",
+    "ph_nerr_dnd_mode": "勿擾模式還開著。請到「設定」→「模式」關閉「{mode}」。",
+    "ph_nerr_volume_low": "鈴聲音量太小，請用音量鍵調大。",
+    "ph_nerr_other": "切換失敗，請再試一次。",
+    "ph_nerr_agent_not_ready": "Bageo 還在啟動，請稍後再試。",
+    "ph_nerr_sync_failed": "通訊錄同步失敗，請再試一次。",
+    "bk_plain_t": "不加密匯出？",
+    "bk_plain_b": "不加密的話，拿到檔案的人看得到金鑰和個資。",
+    "bk_plain_ok": "不加密匯出"
   }
 }
