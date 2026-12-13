@@ -27,6 +27,7 @@
         android:padding="32dp">
 
         <ImageView
+            android:id="@+id/saLoadingIcon"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:contentDescription="Bageo"

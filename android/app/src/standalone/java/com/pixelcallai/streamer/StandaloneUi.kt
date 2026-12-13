@@ -42,6 +42,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ImageView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -171,6 +172,8 @@ class StandaloneUi(private val activity: Activity) {
         rootView = activity.findViewById(R.id.saRoot)
         webView = activity.findViewById(R.id.saWebView)
         loadingOverlay = activity.findViewById(R.id.saLoading)
+        activity.findViewById<ImageView>(R.id.saLoadingIcon)
+            .setImageResource(AppLook.loadingIcon(AppLook.pickedIcon(activity)))
 
         applySystemBarInsets(rootView)
         syncSystemBarsWithSystemNightMode()
@@ -895,14 +898,16 @@ class StandaloneUi(private val activity: Activity) {
             .put("whitelist_action", Prefs.standaloneWhitelistAction(activity))
 
         // How the last switch went: why it failed, or a ring volume left for the owner to turn up.
+        // A code the page words itself, and a sentence in the app's language (as the page has it now).
         val last = PhoneModeManager.lastResult()
-        val errText = when {
+        val errCode = when {
             last == null || switching -> ""
-            !last.ok -> activity.getString(R.string.mode_failed, modeErrorText(last))
-            last.warning == PhoneModeManager.WARN_VOLUME && !ai && !ringIsOn() ->
-                activity.getString(R.string.mode_err_volume)
+            !last.ok -> ModeErrors.code(last.error, last.dndMode)
+            last.warning == PhoneModeManager.WARN_VOLUME && !ai && !ringIsOn() -> ModeErrors.VOLUME
             else -> ""
         }
+        val errArg = if (errCode == ModeErrors.DND_MODE) last?.dndMode.orEmpty() else ""
+        val errText = if (errCode.isEmpty()) "" else ModeErrors.text(AppLook.wrap(activity.applicationContext), errCode, errArg)
 
         val sims = try {
             SimList.read(activity) ?: JSONArray()
@@ -915,6 +920,8 @@ class StandaloneUi(private val activity: Activity) {
             .put("ai_enabled", ai)
             .put("switching", switching)
             .put("mode_error", errText)
+            .put("mode_error_code", errCode)
+            .put("mode_error_arg", errArg)
             .put("audio_fit", UplinkTuneStore.fit(activity).id)
             .put(
                 "audio_fit_note",
@@ -1515,25 +1522,6 @@ class StandaloneUi(private val activity: Activity) {
         (activity.getSystemService(AudioManager::class.java)?.getStreamVolume(AudioManager.STREAM_RING) ?: 0) > 0
     } catch (_: Exception) {
         false
-    }
-
-    private fun modeErrorText(result: PhoneModeManager.Result): String {
-        if (result.error == PhoneModeManager.ERR_DND && result.dndMode.isNotEmpty()) {
-            return activity.getString(R.string.mode_err_dnd_mode, result.dndMode)
-        }
-        return activity.getString(
-            when (result.error) {
-                PhoneModeManager.ERR_IN_CALL -> R.string.mode_err_in_call
-                PhoneModeManager.ERR_BUSY -> R.string.mode_err_busy
-                PhoneModeManager.ERR_NO_ROOT -> R.string.mode_err_no_root
-                PhoneModeManager.ERR_SAVE -> R.string.mode_err_save
-                PhoneModeManager.ERR_DIALER -> R.string.mode_err_dialer
-                PhoneModeManager.ERR_SCREENING -> R.string.mode_err_screening
-                PhoneModeManager.ERR_DND -> R.string.mode_err_dnd
-                PhoneModeManager.ERR_VOLUME -> R.string.mode_err_volume
-                else -> R.string.mode_err_other
-            },
-        )
     }
 
     // ---------------------------------------------------------------- Exports & File Picker

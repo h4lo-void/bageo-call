@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_mode_err_no_module">O módulo do sistema do Bageo não está ativo. Reinicie o celular e tente de novo.</string>
+    <string name="sa_mode_err_in_call">Você está em uma ligação. Desligue e tente de novo.</string>
+    <string name="sa_mode_err_busy">A troca ainda está em andamento. Aguarde um pouco.</string>
+    <string name="sa_mode_err_save">Não foi possível salvar a mudança. Tente de novo.</string>
+    <string name="sa_mode_err_dialer">Não foi possível definir o Bageo como app de telefone padrão. Tente de novo.</string>
+    <string name="sa_mode_err_screening">Não foi possível definir o Bageo como app de triagem de chamadas. Tente de novo.</string>
+    <string name="sa_mode_err_dnd">Não foi possível mudar o Não perturbe. Tente de novo.</string>
+    <string name="sa_mode_err_dnd_mode">Desative “%1$s” em Configurações → Modos e tente de novo.</string>
+    <string name="sa_mode_err_volume">O volume do toque continua baixo. Aumente com os botões de volume.</string>
+    <string name="sa_mode_err_other">Não foi possível trocar. Tente de novo.</string>
+</resources>

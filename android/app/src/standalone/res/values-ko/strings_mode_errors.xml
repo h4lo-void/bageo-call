@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial -->
+<!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
+<resources>
+    <string name="sa_mode_err_no_module">Bageo 시스템 모듈이 실행되지 않았어요. 휴대전화를 다시 시작한 뒤 다시 시도하세요.</string>
+    <string name="sa_mode_err_in_call">통화 중이에요. 통화를 끊고 다시 시도하세요.</string>
+    <string name="sa_mode_err_busy">전환 중이에요. 잠시 기다려 주세요.</string>
+    <string name="sa_mode_err_save">변경 사항을 저장하지 못했어요. 다시 시도하세요.</string>
+    <string name="sa_mode_err_dialer">Bageo를 기본 전화 앱으로 설정하지 못했어요. 다시 시도하세요.</string>
+    <string name="sa_mode_err_screening">Bageo를 통화 선별 앱으로 설정하지 못했어요. 다시 시도하세요.</string>
+    <string name="sa_mode_err_dnd">방해 금지 모드를 바꾸지 못했어요. 다시 시도하세요.</string>
+    <string name="sa_mode_err_dnd_mode">설정 → 모드에서 ‘%1$s’을(를) 끈 뒤 다시 시도하세요.</string>
+    <string name="sa_mode_err_volume">벨소리 음량이 아직 낮아요. 음량 버튼으로 높이세요.</string>
+    <string name="sa_mode_err_other">전환하지 못했어요. 다시 시도하세요.</string>
+</resources>

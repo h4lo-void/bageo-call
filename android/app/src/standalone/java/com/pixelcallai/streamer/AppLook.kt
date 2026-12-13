@@ -50,11 +50,26 @@ object AppLook {
     fun applySplashTheme(activity: Activity) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         try {
-            val icon = activity.getSharedPreferences("standalone_ui", Context.MODE_PRIVATE)
-                .getString("app_icon", null).orEmpty()
-            activity.splashScreen.setSplashScreenTheme(splashTheme(icon, Prefs.appThemeMode(activity)))
+            activity.splashScreen.setSplashScreenTheme(splashTheme(pickedIcon(activity), Prefs.appThemeMode(activity)))
         } catch (_: Exception) {
         }
+    }
+
+    /** The app icon the owner picked ("" before any pick: the original). */
+    fun pickedIcon(ctx: Context): String = try {
+        ctx.getSharedPreferences("standalone_ui", Context.MODE_PRIVATE).getString("app_icon", null).orEmpty()
+    } catch (_: Exception) {
+        ""
+    }
+
+    /** The loading screen's icon for app icon [icon]: the same one the splash screen before it shows. */
+    internal fun loadingIcon(icon: String): Int = when (icon) {
+        "white" -> R.mipmap.sa_launcher_white
+        "black" -> R.mipmap.sa_launcher_black
+        "line" -> R.mipmap.sa_launcher_line
+        "blue" -> R.mipmap.sa_launcher_blue
+        "theme" -> R.mipmap.sa_launcher_theme
+        else -> R.drawable.ic_bageo_bird
     }
 
     /** The splash theme for app icon [icon] and theme choice [mode]; 0 = the manifest's own. */

@@ -3957,6 +3957,21 @@ class CallAudioService : Service() {
         }
     }
 
+    /** What [notifyAndLaunchOwnerUi] showed, so the notice can be posted again quiet or with its banner. */
+    private data class OwnerNotice(
+        val mode: String,
+        val callerId: String,
+        val callerName: String,
+        val reason: String,
+        val urgentId: String,
+        val instanceId: Long,
+    )
+
+    /** The owner-call notice up now; null when none is. */
+    @Volatile private var ownerNotice: OwnerNotice? = null
+    /** [ownerNotice] was posted quiet: the call screen shows its call. */
+    @Volatile private var ownerNoticeQuiet = false
+
     private fun notifyAndLaunchOwnerUi(
         mode: String,
         callerId: String,
@@ -3965,9 +3980,39 @@ class CallAudioService : Service() {
         urgentId: String,
         instanceId: Long = NO_CALL_INSTANCE,
     ) {
+        val n = OwnerNotice(mode, callerId, callerName, reason, urgentId, instanceId)
+        val ownerEvent = if (mode == "urgent_prompt") NotifyEvent.URGENT else NotifyEvent.IMPORTANT_CALL
+        // "Notify me" off for this event: no notice; the call screen still opens so the call can be answered.
+        if (NotifyPolicy.isOn(this, ownerEvent)) {
+            ownerNotice = n
+            postOwnerNotice(n, quiet = OwnerRing.callScreenShows(instanceId))
+        }
+        launchOwnerCallUi(mode, callerId, callerName, reason, urgentId, instanceId)
+    }
+
+    /**
+     * The call screen came up or left ([OwnerRing.setCallScreenShowing]): the owner-call notice
+     * goes quiet while the screen shows its call (its banner would cover the screen's buttons)
+     * and gets the banner back once it does not (not while the screen is off).
+     */
+    private fun refreshOwnerNotice() {
+        val n = ownerNotice ?: return
+        val quiet = OwnerRing.callScreenShows(n.instanceId)
+        if (quiet == ownerNoticeQuiet || (!quiet && !OwnerRing.screenInUse(this))) return
+        postOwnerNotice(n, quiet)
+    }
+
+    /** Post the owner-call notice [n]; [quiet]: silent, in the shade only, no banner or full-screen screen. */
+    private fun postOwnerNotice(n: OwnerNotice, quiet: Boolean) {
+        val mode = n.mode
+        val callerId = n.callerId
+        val callerName = n.callerName
+        val reason = n.reason
+        val urgentId = n.urgentId
+        val instanceId = n.instanceId
         val nm = getSystemService(NotificationManager::class.java)
         val ownerEvent = if (mode == "urgent_prompt") NotifyEvent.URGENT else NotifyEvent.IMPORTANT_CALL
-        val chId = NotifyPolicy.channel(this, ownerEvent)
+        val chId = if (quiet) OwnerRing.quietCallChannel(this) else NotifyPolicy.channel(this, ownerEvent)
         val intent = ownerCallIntent(mode, callerId, callerName, reason, urgentId, instanceId)
         val fullScreenPi = PendingIntent.getActivity(
             this,
@@ -3993,12 +4038,13 @@ class CallAudioService : Service() {
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setFullScreenIntent(fullScreenPi, true)
             .setContentIntent(fullScreenPi)
             .setAutoCancel(false)
             .setOngoing(true)
+            .setOnlyAlertOnce(quiet)
+        if (!quiet) b.setFullScreenIntent(fullScreenPi, true)
         if (mode == "urgent_prompt") {
             b.addAction(
                 android.R.drawable.ic_menu_call,
@@ -4038,12 +4084,20 @@ class CallAudioService : Service() {
             )
         }
         NotifyPolicy.decorate(this, b, ownerEvent)
-        // "Notify me" off for this event: no notice; the call screen still opens so the call can be answered.
-        if (NotifyPolicy.isOn(this, ownerEvent)) nm.notify(NOTIF_OWNER_CALL_ID, b.build())
-        launchOwnerCallUi(mode, callerId, callerName, reason, urgentId, instanceId)
+        // Banner to quiet: a new post, since an update can leave the banner up.
+        val drop = quiet && !ownerNoticeQuiet
+        ownerNoticeQuiet = quiet
+        try {
+            if (drop) nm.cancel(NOTIF_OWNER_CALL_ID)
+            nm.notify(NOTIF_OWNER_CALL_ID, b.build())
+        } catch (e: Exception) {
+            Log.w(TAG, "owner call notice failed: ${e.message}")
+        }
     }
 
     private fun cancelOwnerCallNotification() {
+        ownerNotice = null
+        ownerNoticeQuiet = false
         try {
             getSystemService(NotificationManager::class.java)?.cancel(NOTIF_OWNER_CALL_ID)
         } catch (_: Exception) {
@@ -4425,6 +4479,12 @@ class CallAudioService : Service() {
         fun hangupActiveCall(ctx: Context, instanceId: Long = NO_CALL_INSTANCE) {
             if (!BuildConfig.STANDALONE) return
             startCallServiceCompat(ctx, screenAction(ctx, ACTION_OWNER_HANGUP, instanceId, fromScreen = true))
+        }
+
+        /** The call screen came up or left: the owner-call notice follows ([refreshOwnerNotice]). */
+        fun onCallScreenChanged() {
+            val s = instance ?: return
+            s.mainHandler.post { s.refreshOwnerNotice() }
         }
 
         fun refreshNotification(ctx: Context) {
