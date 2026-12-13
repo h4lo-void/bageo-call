@@ -80,6 +80,7 @@
             android:icon="@mipmap/sa_launcher_white"
             android:label="@string/app_name"
             android:roundIcon="@mipmap/sa_launcher_white"
+            android:theme="@style/Theme.PixelCallStreamer.SplashWhite"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -93,6 +94,7 @@
             android:icon="@mipmap/sa_launcher_black"
             android:label="@string/app_name"
             android:roundIcon="@mipmap/sa_launcher_black"
+            android:theme="@style/Theme.PixelCallStreamer.SplashBlack"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -106,6 +108,7 @@
             android:icon="@mipmap/sa_launcher_line"
             android:label="@string/app_name"
             android:roundIcon="@mipmap/sa_launcher_line"
+            android:theme="@style/Theme.PixelCallStreamer.SplashLine"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -119,6 +122,7 @@
             android:icon="@mipmap/sa_launcher_blue"
             android:label="@string/app_name"
             android:roundIcon="@mipmap/sa_launcher_blue"
+            android:theme="@style/Theme.PixelCallStreamer.SplashBlue"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -132,6 +136,7 @@
             android:icon="@mipmap/sa_launcher_theme"
             android:label="@string/app_name"
             android:roundIcon="@mipmap/sa_launcher_theme"
+            android:theme="@style/Theme.PixelCallStreamer.SplashTheme"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

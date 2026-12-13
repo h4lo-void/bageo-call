@@ -4,6 +4,12 @@
 <resources>
     <string name="sa_call_idle_title">Respuesta con AI activada</string>
     <string name="sa_call_idle_text">La AI contesta primero tus llamadas</string>
+    <string name="sa_call_notready_title">La respuesta con AI no está lista</string>
+    <string name="sa_call_notready_module">El módulo no está en marcha</string>
+    <string name="sa_call_notready_perms">Faltan permisos de llamadas</string>
+    <string name="sa_call_notready_dialer">Bageo no es la app de teléfono predeterminada</string>
+    <string name="sa_call_notready_screening">Bageo no es la app de filtrado de llamadas</string>
+    <string name="sa_call_notready_key">Falta la clave de AI</string>
     <string name="sa_channel_live_call">Llamadas en curso</string>
     <string name="sa_ai_missed_title">La AI no pudo contestar</string>
     <string name="sa_ai_missed_ringing_text">Tu teléfono está sonando para que contestes</string>

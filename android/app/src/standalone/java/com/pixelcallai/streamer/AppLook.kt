@@ -42,19 +42,32 @@ object AppLook {
     }
 
     /**
-     * Android 13+: the next cold start's splash screen uses the app's own theme (white or black
-     * with the Bageo bird) instead of the phone's. Android 12: the splash follows the phone.
+     * Android 13+: the next cold start's splash screen uses the app's own theme (white or black)
+     * and the app icon the owner picked (the yellow bird for the original), however the app is
+     * opened: icon, notification or recents. Android 12: the splash follows the phone, and the
+     * icon only for a start from the home screen (the launcher entry's own theme).
      */
     fun applySplashTheme(activity: Activity) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         try {
-            val theme = when (Prefs.appThemeMode(activity)) {
-                "dark" -> R.style.Theme_PixelCallStreamer_SplashDark
-                "light" -> R.style.Theme_PixelCallStreamer_SplashLight
-                else -> 0
-            }
-            activity.splashScreen.setSplashScreenTheme(theme)
+            val icon = activity.getSharedPreferences("standalone_ui", Context.MODE_PRIVATE)
+                .getString("app_icon", null).orEmpty()
+            activity.splashScreen.setSplashScreenTheme(splashTheme(icon, Prefs.appThemeMode(activity)))
         } catch (_: Exception) {
+        }
+    }
+
+    /** The splash theme for app icon [icon] and theme choice [mode]; 0 = the manifest's own. */
+    internal fun splashTheme(icon: String, mode: String): Int {
+        val dark = mode == "dark"
+        val light = mode == "light"
+        return when (icon) {
+            "white" -> if (dark) R.style.Theme_PixelCallStreamer_SplashWhiteDark else if (light) R.style.Theme_PixelCallStreamer_SplashWhiteLight else R.style.Theme_PixelCallStreamer_SplashWhite
+            "black" -> if (dark) R.style.Theme_PixelCallStreamer_SplashBlackDark else if (light) R.style.Theme_PixelCallStreamer_SplashBlackLight else R.style.Theme_PixelCallStreamer_SplashBlack
+            "line" -> if (dark) R.style.Theme_PixelCallStreamer_SplashLineDark else if (light) R.style.Theme_PixelCallStreamer_SplashLineLight else R.style.Theme_PixelCallStreamer_SplashLine
+            "blue" -> if (dark) R.style.Theme_PixelCallStreamer_SplashBlueDark else if (light) R.style.Theme_PixelCallStreamer_SplashBlueLight else R.style.Theme_PixelCallStreamer_SplashBlue
+            "theme" -> if (dark) R.style.Theme_PixelCallStreamer_SplashThemeDark else if (light) R.style.Theme_PixelCallStreamer_SplashThemeLight else R.style.Theme_PixelCallStreamer_SplashTheme
+            else -> if (dark) R.style.Theme_PixelCallStreamer_SplashDark else if (light) R.style.Theme_PixelCallStreamer_SplashLight else 0
         }
     }
 }

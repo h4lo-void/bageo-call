@@ -163,16 +163,6 @@ class StandaloneUi(private val activity: Activity) {
         items
     }
 
-    /** What answering a call needs: [runtimePermissions] without the notification permission. */
-    private val callPermissions: List<String> by lazy {
-        runtimePermissions.filter { it != Manifest.permission.POST_NOTIFICATIONS }
-    }
-
-    private val privilegedPermissions = listOf(
-        "android.permission.CAPTURE_AUDIO_OUTPUT",
-        "android.permission.MODIFY_PHONE_STATE",
-        "android.permission.CONTROL_INCALL_EXPERIENCE",
-    )
 
     @SuppressLint("SetJavaScriptEnabled")
     fun onCreate(savedInstanceState: Bundle?) {
@@ -866,12 +856,10 @@ class StandaloneUi(private val activity: Activity) {
         val ai = mode == Prefs.PHONE_MODE_AI
         val switching = PhoneModeManager.isSwitching()
 
-        val roleManager = activity.getSystemService(RoleManager::class.java)
-        val moduleOk = isPrivilegedSystemApp() && privilegedPermissions.all { isGranted(it) }
+        val moduleOk = AnswerReadiness.moduleOk(activity)
         val permsOk = runtimePermissions.all { isGranted(it) }
-        val dialerOk = DialerRoleHelper.isDefaultDialer(activity) ||
-            roleManager?.isRoleHeld(RoleManager.ROLE_DIALER) == true
-        val screeningOk = roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+        val dialerOk = AnswerReadiness.dialerOk(activity)
+        val screeningOk = AnswerReadiness.screeningOk(activity)
         val dndOk = activity.getSystemService(NotificationManager::class.java)
             ?.isNotificationPolicyAccessGranted == true
         val batteryOk = activity.getSystemService(PowerManager::class.java)
@@ -887,7 +875,7 @@ class StandaloneUi(private val activity: Activity) {
         val checks = JSONObject()
             .put("module_ok", moduleOk)
             .put("perms_ok", permsOk)
-            .put("call_perms_ok", callPermissions.all { isGranted(it) })
+            .put("call_perms_ok", AnswerReadiness.callPermsOk(activity))
             .put("dialer_ok", dialerOk)
             .put("screening_ok", screeningOk)
             .put("dnd_ok", dndOk)
@@ -952,6 +940,7 @@ class StandaloneUi(private val activity: Activity) {
 
     private fun pushNativeState() {
         if (!consoleLoaded || !pageReady || !::webView.isInitialized || activity.isDestroyed) return
+        CallAudioService.recheckAnswerReadiness()
         val json = buildNativeStateJson().toString()
         webView.evaluateJavascript(
             "if(window.__onBageoNativeState)window.__onBageoNativeState($json);",
@@ -1418,6 +1407,7 @@ class StandaloneUi(private val activity: Activity) {
             return false
         }
         iconPrefs().edit().putString(KEY_APP_ICON, id).apply()
+        AppLook.applySplashTheme(activity)
         // The ongoing notification takes its tint from the pick: post it again now.
         CallAudioService.refreshNotification(activity)
         return true
@@ -1899,12 +1889,6 @@ class StandaloneUi(private val activity: Activity) {
 
     private fun isGranted(perm: String): Boolean =
         ContextCompat.checkSelfPermission(activity, perm) == PackageManager.PERMISSION_GRANTED
-
-    private fun isPrivilegedSystemApp(): Boolean {
-        val info = activity.applicationInfo
-        return (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
-            info.sourceDir.orEmpty().contains("/priv-app/")
-    }
 
     private fun isServiceRunning(): Boolean = try {
         val am = activity.getSystemService(ActivityManager::class.java)

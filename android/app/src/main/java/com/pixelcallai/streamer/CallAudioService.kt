@@ -3433,6 +3433,8 @@ class CallAudioService : Service() {
     /** How an OFFHOOK call is handled: with the AI, as the owner's own call, or not yet known. */
     internal enum class OffhookKind { AI, OWN, UNKNOWN }
 
+    private var postedGap: AnswerReadiness.Gap? = null
+
     private fun buildNotification(text: String, callStyle: Boolean = true): Notification {
         val channelId = NotifyPolicy.legacyChannel(
             this,
@@ -3465,9 +3467,18 @@ class CallAudioService : Service() {
         // A call in progress gets its own channel: shown with the alerting notifications
         // (expanded, buttons visible) instead of the collapsed silent section. No sound.
         val live = inAiCall || ownerOnCall
+        val gap = if (enabled && !live) {
+            AnswerReadiness.refreshKey { mainHandler.post { updateNotification() } }
+            AnswerReadiness.firstGap(this)
+        } else {
+            AnswerReadiness.Gap.NONE
+        }
+        postedGap = gap
         val title = when {
             inAiCall -> standaloneString("sa_notif_ai_call_title", "AI 正在通話中")
             ownerOnCall -> standaloneString("sa_notif_owner_call_title", "通話中（本人接聽）")
+            enabled && gap != AnswerReadiness.Gap.NONE ->
+                standaloneString("sa_call_notready_title", "AI 接聽尚未就緒")
             enabled -> standaloneString("sa_call_idle_title", "AI 接聽已開啟")
             else -> getString(R.string.notification_text_normal)
         }
@@ -3476,6 +3487,13 @@ class CallAudioService : Service() {
         val callerLabel = callerKnown.ifBlank { text }
         val contentText = when {
             live -> callerLabel
+            enabled && gap != AnswerReadiness.Gap.NONE -> when (gap) {
+                AnswerReadiness.Gap.MODULE -> standaloneString("sa_call_notready_module", "模組尚未運作")
+                AnswerReadiness.Gap.PERMISSIONS -> standaloneString("sa_call_notready_perms", "缺少通話權限")
+                AnswerReadiness.Gap.DIALER -> standaloneString("sa_call_notready_dialer", "還不是預設電話 App")
+                AnswerReadiness.Gap.SCREENING -> standaloneString("sa_call_notready_screening", "還不是來電過濾 App")
+                else -> standaloneString("sa_call_notready_key", "還沒填 AI 金鑰")
+            }
             enabled -> standaloneString("sa_call_idle_text", "來電會先由 AI 接聽")
             else -> getString(R.string.notification_text_normal)
         }
@@ -4270,6 +4288,20 @@ class CallAudioService : Service() {
                 Log.w(TAG, "own call: call screen failed: ${e.message}")
             }
             instance?.let { svc -> svc.mainHandler.post { svc.updateNotification() } }
+        }
+
+        /** The home page's state was read again: repost the standing notice if what blocks answering changed. */
+        fun recheckAnswerReadiness() {
+            if (!BuildConfig.STANDALONE) return
+            instance?.let { svc ->
+                svc.mainHandler.post {
+                    if (Prefs.isAiCallEnabled(svc) && !svc.callActive && !ownerHandlingCallFlag &&
+                        AnswerReadiness.firstGap(svc) != svc.postedGap
+                    ) {
+                        svc.updateNotification()
+                    }
+                }
+            }
         }
 
         fun isLiveAiCallActive(): Boolean =

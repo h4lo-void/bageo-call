@@ -70,7 +70,15 @@ object OwnerRing {
 
     /** OwnerCallActivity came on screen showing call [instanceId], or left it (null). */
     fun setCallScreenShowing(instanceId: Long?) {
+        val before = screenCall
         screenCall = instanceId
+        if (before == instanceId || !BuildConfig.STANDALONE) return
+        // The ring notice of the call shown (or left) changes between banner and quiet.
+        onMain {
+            val h = alertFor ?: return@onMain
+            val ctx = appContext ?: return@onMain
+            if (h.instanceId == (instanceId ?: before)) postRingNotification(ctx, h, false)
+        }
     }
 
     /** The call screen is on screen and already shows call [instanceId] (a known one). */
@@ -79,6 +87,10 @@ object OwnerRing {
 
     private const val TAG = "OwnerRing"
     private const val RING_CHANNEL_ID = "bageo_incoming_ring"
+    /** The ring notice while the call screen is up: in the shade, no heads-up banner. */
+    private const val RING_SCREEN_CHANNEL_ID = "bageo_incoming_ring_screen"
+    @Volatile
+    private var appContext: Context? = null
     private const val MISSED_CHANNEL_ID = "bageo_missed_calls"
     /** The channel a call the AI could not answer always used. */
     private const val AI_MISSED_CHANNEL_ID = "bageo_ai_missed"
@@ -138,6 +150,7 @@ object OwnerRing {
     ) {
         if (!BuildConfig.STANDALONE) return
         val ctx = context.applicationContext
+        appContext = ctx
         if (Looper.myLooper() != Looper.getMainLooper()) {
             main.post { handToOwner(ctx, instanceId, callerId, aiMissed, why, emergency) }
             return
@@ -684,14 +697,27 @@ object OwnerRing {
         val caller = h.caller
         val aiMissed = h.aiMissed
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        // The call's own screen is up: the notice stays in the shade without a heads-up banner
+        // (which would cover the screen's answer button and the number).
+        val quiet = isCallScreenShowing(h.instanceId)
         // The ring and vibration come from Bageo itself, as the phone's settings allow.
-        NotifyPolicy.legacyChannel(
-            ctx,
-            RING_CHANNEL_ID,
-            text(ctx, "sa_channel_incoming", "Incoming calls"),
-            NotificationManager.IMPORTANCE_HIGH,
-            silent = true,
-        )
+        val channelId = if (quiet) {
+            NotifyPolicy.legacyChannel(
+                ctx,
+                RING_SCREEN_CHANNEL_ID,
+                text(ctx, "sa_channel_live_call", "Calls in progress"),
+                NotificationManager.IMPORTANCE_LOW,
+                silent = true,
+            )
+        } else {
+            NotifyPolicy.legacyChannel(
+                ctx,
+                RING_CHANNEL_ID,
+                text(ctx, "sa_channel_incoming", "Incoming calls"),
+                NotificationManager.IMPORTANCE_HIGH,
+                silent = true,
+            )
+        }
         val screen = PendingIntent.getActivity(
             ctx,
             210,
@@ -704,14 +730,14 @@ object OwnerRing {
         } else {
             text(ctx, "sa_incoming_title", "Incoming call")
         }
-        val b = NotificationCompat.Builder(ctx, RING_CHANNEL_ID)
+        val b = NotificationCompat.Builder(ctx, channelId)
             .setSmallIcon(BageoStatusIcon.NORMAL).setColor(BageoStatusIcon.accent(ctx)).addExtras(BageoStatusIcon.extras())
             .setContentTitle(display)
             .setContentText(body)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setFullScreenIntent(screen, true)
+            .setOnlyAlertOnce(quiet)
             .setContentIntent(screen)
             .setOngoing(true)
             .setAutoCancel(false)
@@ -725,6 +751,7 @@ object OwnerRing {
                 text(ctx, "sa_btn_hangup", "Hang up"),
                 actionIntent(ctx, ACTION_DECLINE, 212, h.instanceId),
             )
+        if (!quiet) b.setFullScreenIntent(screen, true)
         try {
             // A new post, so the system shows it (and its full-screen screen) again.
             if (fresh) nm.cancel(NOTIF_RING_ID)
