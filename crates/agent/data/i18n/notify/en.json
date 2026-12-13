@@ -84,7 +84,7 @@
     "tc_confirm_failed": "Could not confirm",
     "tc_ignore_failed": "Could not ignore",
     "f_callback_waiting": "The call back is scheduled, but the phone isn't connected; connect it to Bageo and confirm again.",
-    "f_callback_whitelist": "This number isn't on the allow list; add it in Settings and try again.",
+    "f_callback_whitelist": "This number isn't on the Whitelist; add it in Settings and try again.",
     "f_callback_no_number": "No number to call back.",
     "f_callback_send_failed": "Could not send the call back",
     "f_email_no_address": "No reply address. Add it from the transcript.",

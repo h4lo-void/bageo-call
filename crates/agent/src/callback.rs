@@ -149,7 +149,6 @@ pub const SMS_ERROR_CODES: [&str; 8] = [
 ];
 /// How long the agent waits for `send_sms_result` (the phone gives up after 60 s).
 pub const SMS_RESULT_WAIT: Duration = Duration::from_secs(90);
-const SMS_TEXT_MAX: usize = 500;
 const SMS_ID_MAX: usize = 64;
 /// Texts whose result is remembered ([`ControlRegistry::sms_outcome`]), and
 /// tasks whose call's SIM is remembered for a call-back: the newest this many.
@@ -524,7 +523,7 @@ impl ControlRegistry {
 
     /// Have the phone that took a call (`serial`) text `to` and wait up to
     /// `wait` for its `send_sms_result`. `id`: up to 64 characters (a task id);
-    /// `text` is cut at 500 characters. A message whose id is already waiting
+    /// `text` is cut at 500 letters as written. A message whose id is already waiting
     /// is not sent again ([`SmsOutcome::Busy`]); the waiting one is left alone.
     pub async fn send_sms(&self, serial: &str, id: &str, to: &str, text: &str, wait: Duration) -> SmsOutcome {
         self.send_sms_on(serial, None, id, to, text, wait).await
@@ -566,7 +565,7 @@ impl ControlRegistry {
             info!(serial, "send_sms: the phone's app does not send texts");
             return SmsOutcome::Unsupported;
         }
-        let text: String = text.chars().take(SMS_TEXT_MAX).collect();
+        let text = crate::errands::take_graphemes(text, crate::sms_store::SEND_MAX_LETTERS);
         if id.is_empty() || text.trim().is_empty() || !sms_to_ok(to) {
             return SmsOutcome::Failed("bad_request".to_string());
         }

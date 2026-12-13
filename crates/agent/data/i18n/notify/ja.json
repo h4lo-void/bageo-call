@@ -84,7 +84,7 @@
     "tc_confirm_failed": "確認できませんでした",
     "tc_ignore_failed": "無視できませんでした",
     "f_callback_waiting": "折り返しは予約済みですが、スマホがつながっていません。Bageo に接続してからもう一度確認してください。",
-    "f_callback_whitelist": "この番号は許可リストにありません。「設定」に追加してからもう一度試してください。",
+    "f_callback_whitelist": "この番号はホワイトリストにありません。「設定」に追加してからもう一度試してください。",
     "f_callback_no_number": "折り返せる番号がありません。",
     "f_callback_send_failed": "折り返しを送れませんでした",
     "f_email_no_address": "返信先がありません。文字起こしから補ってください。",

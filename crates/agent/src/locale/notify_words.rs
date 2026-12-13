@@ -446,15 +446,15 @@ mod tests {
     /// `n_live_` words of the phone app's live call screens. Update the hashes
     /// here when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "773b58f993be5ff6617ebb07caed4776d9336c8a40afdf858b14dc99ffb6d5e7", 218),
+        ("en", "56c22c0995d99d563c79d0baf0655162e49b83127e74cd87aeffba8454b46f98", 218),
         ("zh-TW", "560700ee7c075747154a86484bf810d6cb997240aaa60da82d9b79e3a0ae7435", 218),
         ("zh-CN", "81cef01563ed1379408fc87831daf656328f53aa6561f0ecbc7ed660fc3b26d4", 218),
-        ("ja", "9df1bee83251ac6f7b43f70c0d5637b2c7167bcdd6eddde077a7c31d5b72896f", 218),
-        ("ko", "d401e2408f7faacd067ad637d72988fa7d2ced961108d67b624ef2a0ad7bb954", 218),
-        ("es", "28b6b13cecc39bcee8b0c7f796ad65917ba736cb38e041ca5e4e8a1293242043", 218),
-        ("fr", "059b390c3b99678f5f94b6bfdcd98c6a32127d7ad2dc1a364c6c377b4d4d998e", 218),
-        ("de", "5362c0b4c8993da3608a21dfc249b47da34fc89e6f9591e6307863e0595cd0a1", 218),
-        ("pt", "8857dca1ea6c4eafff1efbbf604cea78c7988a62a33d2ee3cb329b08f2717d8b", 218),
+        ("ja", "55747728bdee531d37773dad3c13958bdb5cd6157573e7fccdb534bbf0beb653", 218),
+        ("ko", "9f01743320e2e96b74c8cfa4dc795d6cb86984a43bc8919e680b7755debbc80a", 218),
+        ("es", "1584a18396d799338c65c86cacd7b7dd8edc9fd5c1e06c766b15c13659a6fef1", 218),
+        ("fr", "622197f599c03f1be6da1dff36a8aecb7e110ebaec676f58d4f5d116d97af166", 218),
+        ("de", "c62e27486f6cf08f77d4030d0ea7de93f0beda7cab147e7748273274acbd99e3", 218),
+        ("pt", "847a6b4103cc6bfa88f6a91f2f27a722628d9a40a471060d180db1c313c13905", 218),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

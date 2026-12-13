@@ -84,7 +84,7 @@
     "tc_confirm_failed": "No se pudo confirmar",
     "tc_ignore_failed": "No se pudo ignorar",
     "f_callback_waiting": "La devolución está programada, pero el teléfono no está conectado; conéctalo a Bageo y confirma otra vez.",
-    "f_callback_whitelist": "Este número no está en la lista permitida; añádelo en Ajustes y vuelve a intentarlo.",
+    "f_callback_whitelist": "Este número no está en la Lista blanca; añádelo en Ajustes y vuelve a intentarlo.",
     "f_callback_no_number": "No hay número para devolver la llamada.",
     "f_callback_send_failed": "No se pudo enviar la devolución de llamada",
     "f_email_no_address": "Falta el correo. Complétalo desde la transcripción.",

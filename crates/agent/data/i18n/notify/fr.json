@@ -84,7 +84,7 @@
     "tc_confirm_failed": "Confirmation impossible",
     "tc_ignore_failed": "Impossible d'ignorer",
     "f_callback_waiting": "Le rappel est programmé, mais le téléphone n'est pas connecté ; reliez-le à Bageo et confirmez à nouveau.",
-    "f_callback_whitelist": "Ce numéro n'est pas dans la liste autorisée ; ajoutez-le dans les réglages et réessayez.",
+    "f_callback_whitelist": "Ce numéro n'est pas dans la Liste blanche ; ajoutez-le dans les réglages et réessayez.",
     "f_callback_no_number": "Aucun numéro à rappeler.",
     "f_callback_send_failed": "Impossible d'envoyer le rappel",
     "f_email_no_address": "Adresse manquante. Complétez-la depuis la transcription.",
