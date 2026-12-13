@@ -1319,17 +1319,9 @@ class StandaloneUi(private val activity: Activity) {
         /** A web address (calendar, update page) opened in the phone's browser. */
         @JavascriptInterface
         fun openExternal(url: String) {
-            val uri = try {
-                Uri.parse(url.trim())
-            } catch (_: Exception) {
-                null
-            } ?: return
-            val scheme = uri.scheme?.lowercase().orEmpty()
-            val host = uri.host?.lowercase()?.trim('[', ']').orEmpty()
-            // Only a real web site over https: not this app's own pages, not this phone.
-            if (scheme != "https" || host.isEmpty() || isLocalConsoleUri(uri)) return
-            if (host == "localhost" || host.endsWith(".localhost") || host == "::1" || host.startsWith("127.") || host == "0.0.0.0") return
-            activity.runOnUiThread { launch(Intent(Intent.ACTION_VIEW, uri)) }
+            // Only Bageo's release pages and the web calendars; anything else is dropped quietly.
+            val safe = ExternalLinkRules.allowed(url) ?: return
+            activity.runOnUiThread { launch(Intent(Intent.ACTION_VIEW, Uri.parse(safe))) }
         }
 
         /** Post or cancel the quiet system update notice for [batchId] (blank [text] cancels). */

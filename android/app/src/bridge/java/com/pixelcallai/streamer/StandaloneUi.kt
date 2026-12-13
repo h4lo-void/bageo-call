@@ -147,17 +147,11 @@ class StandaloneUi(private val activity: Activity) {
         /** A web address (calendar, update page) opened in the phone's browser. */
         @JavascriptInterface
         fun openExternal(url: String) {
-            val uri = try {
-                Uri.parse(url.trim())
-            } catch (_: Exception) {
-                null
-            } ?: return
-            val scheme = uri.scheme?.lowercase().orEmpty()
-            // Only a real web site over https.
-            if (scheme != "https" || uri.host.isNullOrEmpty() || isLocalConsoleUri(uri)) return
+            // Only Bageo's release pages and the web calendars; anything else is dropped quietly.
+            val safe = ExternalLinkRules.allowed(url) ?: return
             activity.runOnUiThread {
                 try {
-                    activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safe)))
                 } catch (e: Exception) {
                     Log.w(TAG, "openExternal failed: ${e.message}")
                 }

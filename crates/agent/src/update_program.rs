@@ -252,13 +252,16 @@ fn setup_in_sums(text: &str) -> Result<(String, String, String), String> {
 }
 
 /// The latest release's checksum list and signature, checked; the setup it
-/// names. Nothing is asked for without a program key.
+/// names. Nothing is asked for without a program key. The data's key list is
+/// refreshed first ([pack_update::refresh_key_list]): one that cannot be
+/// fetched or checked stops the update before anything of the release is asked.
 async fn fetch_signed(client: &reqwest::Client, src: &Source, now: i64) -> Result<Signed, Stop> {
     let trust = src.trust_file();
     let kept = update_trust::load(&trust).map_err(|e| stop(Outcome::Failed, e.to_string()))?;
     if src.program_keys(kept.statement()).is_empty() {
         return Err(stop(Outcome::Unsigned, "this Bageo has no program key"));
     }
+    pack_update::refresh_key_list(client, src).await.map_err(from_fail)?;
     let url = Url::parse(&src.index_url_named(SUMS_NAME)).map_err(|e| stop(Outcome::Failed, e.to_string()))?;
     let (mut resp, hops) = pack_update::open(client, src, url).await.map_err(from_fail)?;
     let mut raw = Vec::new();
@@ -680,7 +683,7 @@ pub(crate) fn clear_at_start(data_dir: &Path, app_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pack_update::tests::{tmp, Dir, Reply, Server};
+    use crate::pack_update::tests::{sign_keys_by, tmp, Dir, Reply, Server, TestKey};
     use bageo_packs::signing::{new_seed, public_key_of, Seed, Stamp};
     use std::sync::{Arc, Mutex};
 
@@ -907,6 +910,84 @@ mod tests {
             assert_eq!(s.asked(".exe"), 0, "{what}");
             nothing_left(&t.place, &launched, what);
             assert_eq!(update_trust::load(&t.trust).unwrap().seen(PROGRAM), seen, "{what}: nothing remembered");
+        }
+    }
+
+    const PACKS_KEYS: &str = "/h4lo-void/bageo-packs/releases/latest/download/bageo-keys.json";
+
+    /// A good release of 99.1.0 signed with `k`, and the data's latest key
+    /// list (`list` answers for its body and its `.sig`).
+    fn good_with_list(k: &Key, list: impl Fn(&str) -> Reply + Send + 'static) -> Server {
+        let sums = sums_for(NEW, SETUP);
+        let sig = sign(k, &sums, &stamp_for(NEW, now() - 60, 366));
+        Server::start_raw(move |path| {
+            if path == PACKS_KEYS || path == format!("{PACKS_KEYS}.sig") {
+                list(path)
+            } else if path == LATEST_SUMS {
+                Reply::Redirect(format!("{TAG}{SUMS_NAME}"))
+            } else if path == format!("{TAG}{SUMS_NAME}") {
+                Reply::Body(sums.clone())
+            } else if path == format!("{TAG}{SUMS_NAME}{SIG2_SUFFIX}") {
+                Reply::Body(sig.clone())
+            } else if path == format!("{TAG}{}", setup_name(NEW)) {
+                Reply::Body(SETUP.to_vec())
+            } else {
+                Reply::NotFound
+            }
+        })
+    }
+
+    /// The data's key list is read before the program's list: one that
+    /// revokes the program key refuses the update, one that cannot be
+    /// fetched or checked stops it before the release is asked; no list, or
+    /// one that revokes nothing, changes nothing.
+    #[tokio::test]
+    async fn the_key_list_is_refreshed_before_a_program_update() {
+        let (k, b1, b2) = (key(), TestKey::fresh(), TestKey::fresh());
+        let backed = |s: &Server, t: &Setup| src(s, &[&k], &t.trust).with_backup(vec![b1.public, b2.public], Vec::new());
+        let seq = bageo_packs::util::today_version();
+        let revoke = signing::KeyStatement { seq, keys: Vec::new(), revoked: vec![k.public] };
+        let other = signing::KeyStatement { seq, keys: Vec::new(), revoked: vec![key().public] };
+        let (rb, rs) = sign_keys_by(&[&b1, &b2], &revoke);
+        let (ob, os) = sign_keys_by(&[&b1, &b2], &other);
+        let (_, one) = sign_keys_by(&[&b1], &revoke);
+        let by_list = |body: Vec<u8>, sig: Option<Vec<u8>>| move |path: &str| if path == PACKS_KEYS { Reply::Body(body.clone()) } else { sig.clone().map_or(Reply::NotFound, Reply::Body) };
+
+        // Revoked by the list: refused, the list kept, nothing of the release asked.
+        let s = good_with_list(&k, by_list(rb.clone(), Some(rs.clone())));
+        let t = setup();
+        let (a, launched) = press(&windows(), &backed(&s, &t), &t.place, false).await;
+        assert_eq!(a.outcome, Outcome::Unsigned);
+        assert_eq!(s.asked(".exe"), 0);
+        nothing_left(&t.place, &launched, "revoked program key");
+        assert_eq!(update_trust::load(&t.trust).unwrap().statement(), Some(&revoke));
+
+        // A list that cannot be fetched or does not check: no update, no setup.
+        let cut_body = rb.clone();
+        let cases: Vec<(&str, Server)> = vec![
+            ("one backup key", good_with_list(&k, by_list(rb.clone(), Some(one)))),
+            ("no signature", good_with_list(&k, by_list(rb.clone(), None))),
+            ("not a list", good_with_list(&k, by_list(b"{}".to_vec(), Some(rs.clone())))),
+            ("redirected away", good_with_list(&k, |_| Reply::Redirect("https://example.invalid/bageo-keys.json".into()))),
+            ("cut off", good_with_list(&k, move |_| Reply::Cut(cut_body.len() + 100, cut_body.clone()))),
+            ("endless", good_with_list(&k, |_| Reply::Endless)),
+        ];
+        for (what, s) in cases {
+            let t = setup();
+            let (a, launched) = press(&windows(), &backed(&s, &t), &t.place, false).await;
+            assert!(matches!(a.outcome, Outcome::Failed | Outcome::Offline), "{what}: {a:?}");
+            assert_eq!(s.asked(".exe") + s.asked(SUMS_NAME), 0, "{what}");
+            nothing_left(&t.place, &launched, what);
+            assert!(update_trust::load(&t.trust).unwrap().statement().is_none(), "{what}: nothing kept");
+        }
+
+        // No list in the data's release, or one that revokes another key: as before.
+        for (what, s) in [("no list", good_with_list(&k, |_| Reply::NotFound)), ("another key's list", good_with_list(&k, by_list(ob.clone(), Some(os.clone()))))] {
+            let t = setup();
+            let (a, _) = press(&windows(), &backed(&s, &t), &t.place, false).await;
+            assert_eq!(a, Answer { outcome: Outcome::Started, version: Some(NEW.into()) }, "{what}");
+            assert_eq!(s.asked(".exe"), 1, "{what}");
+            assert_eq!(s.asked("bageo-keys.json"), 1, "{what}: the list is asked for first");
         }
     }
 
