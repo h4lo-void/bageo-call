@@ -465,9 +465,10 @@ fn items(c: &Cache, v: &View) -> Vec<Value> {
 }
 
 /// The ids an apply may install: what the cache offers (closed or not), and
-/// nothing when nothing is offered (no password) or the check is off.
+/// nothing when nothing is offered (no password). With the check off the cache
+/// only holds what the owner asked for by hand, so that can still be installed.
 fn appliable(c: &Cache, v: &View, open: bool) -> Vec<String> {
-    if !open || !v.rt.update_check_on() {
+    if !open {
         return Vec::new();
     }
     offered(c, v).iter().filter_map(|it| it["id"].as_str().map(str::to_string)).collect()
@@ -1263,8 +1264,9 @@ mod tests {
         assert!(plan_of(&asked, &[]).langs.is_empty() && plan_of(&asked, &[]).skipped.len() == asked.len());
     }
 
-    /// With the check off or nothing offered (no password), an apply has
-    /// nothing to install; otherwise every offer counts, closed ones too.
+    /// With nothing offered (no password) an apply has nothing to install;
+    /// otherwise every offer counts, closed ones too, also with the check off
+    /// (what a check by hand found).
     #[test]
     fn an_apply_follows_the_check() {
         let c = Cache {
@@ -1287,7 +1289,9 @@ mod tests {
         let phone = appliable(&c, &view(InstallKind::Linux, Asker::PhoneApp(Some("99.1.0")), &rt, &none), true);
         assert!(!phone.contains(&data_id), "the phone app is not offered the data");
         rt.update_check = false;
-        assert!(appliable(&c, &view(InstallKind::WindowsSetup, Asker::Console, &rt, &none), true).is_empty(), "check off");
+        let mut by_hand = appliable(&c, &view(InstallKind::WindowsSetup, Asker::Console, &rt, &none), true);
+        by_hand.sort();
+        assert_eq!(by_hand, got, "check off: what a check by hand found can still be installed");
     }
 
     /// While an apply runs another one is told `busy` (409); with nothing
