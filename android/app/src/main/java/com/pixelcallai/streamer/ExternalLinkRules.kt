@@ -32,6 +32,9 @@ internal object ExternalLinkRules {
             in CALENDAR_HOSTS -> true
             else -> false
         }
-        return if (ok) uri.toASCIIString() else null
+        if (!ok) return null
+        val query = uri.rawQuery?.let { "?$it" }.orEmpty()
+        val fragment = uri.rawFragment?.let { "#$it" }.orEmpty()
+        return "https://$host${uri.rawPath.orEmpty()}$query$fragment"
     }
 }

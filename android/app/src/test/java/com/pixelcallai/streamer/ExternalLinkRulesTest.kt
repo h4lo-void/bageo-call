@@ -20,7 +20,7 @@ class ExternalLinkRulesTest {
             assertEquals(u, ExternalLinkRules.allowed(u))
         }
         assertEquals("$releases/latest", ExternalLinkRules.allowed("  $releases/latest\n"))
-        assertEquals("HTTPS://GitHub.com/h4lo-void/bageo-call/releases/latest", ExternalLinkRules.allowed("HTTPS://GitHub.com/h4lo-void/bageo-call/releases/latest"))
+        assertEquals("$releases/latest", ExternalLinkRules.allowed("HTTPS://GitHub.com/h4lo-void/bageo-call/releases/latest"))
     }
 
     @Test
