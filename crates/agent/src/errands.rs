@@ -3926,6 +3926,9 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>, clock: Optio
         Lang::En => EN_ERRANDS_ERRAND_PROMPT_WITH_4.get(),
         Lang::Ext(_) => readback_direction(),
     };
+    // The example is what the model copies. When the owner's day is another
+    // date there, the example must name that day as it is there, not "today".
+    let readback = readback_as_there(readback.as_ref(), s.lang, day_shift(clock));
     // How the AI says who calls: always the owner, never a name from the matter.
     let intro_direction = |assistant: bool| {
         if assistant {
@@ -3969,7 +3972,12 @@ fn errand_prompt_in(s: &Script, redial: bool, spoken: Option<&str>, clock: Optio
     } else {
         EN_ERRANDS_VOICEMAIL_MESSAGE.fill(&[("owner", &owner), ("get_back", &get_back)])
     };
-    let block = crate::preflight::prompt_block(s.task, s.answers, s.lang);
+    let mut block = crate::preflight::prompt_block(s.task, s.answers, s.lang);
+    // Pre-dial tidy: the matter still has the owner's words. This line is how
+    // to say a day to them, only when their date is not the owner's.
+    if day_shift(clock) != 0 {
+        block.push_str("\nSay a day from the matter as their local day, using the day marks below, not the owner's today-word when that date is another day there.");
+    }
     let local = if s.local.trim().is_empty() { String::new() } else { format!("\n{}", s.local.trim()) };
     let name = prompt_safe(s.name, NAME_MAX_CHARS);
     let number = prompt_safe(s.number, 20);
@@ -4212,23 +4220,28 @@ impl CallClock {
 /// as "next Sunday" reaches.
 const CLOCK_DAYS: i64 = 14;
 
-/// The script's lines on the day and time: the owner's now, "today" and
-/// "tomorrow" counted from it, the days ahead with their weekdays, and the
-/// other side's day and time when it differs ([CallClock::theirs]). Weekdays
-/// in English, as the rest of the script: the AI says them in the call's language.
+/// The script's lines on the day and time: the owner's now, the days ahead
+/// with their weekdays, and the other side's day and time when it differs
+/// ([CallClock::theirs]). The (today) / (tomorrow) / (yesterday) marks are the
+/// days to speak: theirs when their date differs, otherwise the owner's.
+/// Weekdays in English, as the rest of the script: the AI says them in the
+/// call's language.
 fn clock_block(clock: &CallClock, owner: &str) -> String {
     let now = clock.owner;
-    let days: Vec<String> = (0..CLOCK_DAYS)
-        .map(|i| {
-            let d = now.date_naive() + chrono::Duration::days(i);
-            let mark = match i {
-                0 => " (today)",
-                1 => " (tomorrow)",
-                _ => "",
-            };
-            format!("{} {}{mark}", d.format("%A"), d.format("%Y-%m-%d"))
-        })
-        .collect();
+    let speak = clock.theirs.as_ref().map(|(t, _)| t.date_naive()).unwrap_or_else(|| now.date_naive());
+    let mut days = Vec::new();
+    let mut d = now.date_naive().min(speak);
+    let end = now.date_naive() + chrono::Duration::days(CLOCK_DAYS);
+    while d < end {
+        let mark = match (d - speak).num_days() {
+            0 => " (today)",
+            1 => " (tomorrow)",
+            -1 => " (yesterday)",
+            _ => "",
+        };
+        days.push(format!("{} {}{mark}", d.format("%A"), d.format("%Y-%m-%d")));
+        d += chrono::Duration::days(1);
+    }
     let days = days.join(", ");
     let [weekday, date, time, offset] = clock_parts(&now);
     let mut s = EN_ERRANDS_CLOCK.fill(&[("owner", &owner), ("weekday", &weekday), ("date", &date), ("time", &time), ("utc_offset", &offset), ("dates", &days)]);
@@ -4252,8 +4265,65 @@ fn clock_block(clock: &CallClock, owner: &str) -> String {
             ("owner_day", &owner_day),
             ("owner_today_there", &there),
         ]));
+        if (now.date_naive() - t.date_naive()).num_days() != 0 {
+            s.push_str(" Do not call the owner's today today or tonight when it is another date there, and do not call it today.");
+        }
     }
     s
+}
+
+/// How many calendar days the owner's today is ahead of the other side's
+/// (positive: say tomorrow there; negative: say yesterday). Zero when the
+/// dates match or the other side's clock is not known.
+fn day_shift(clock: Option<&CallClock>) -> i64 {
+    let Some(clock) = clock else { return 0 };
+    let Some((t, _)) = &clock.theirs else { return 0 };
+    (clock.owner.date_naive() - t.date_naive()).num_days()
+}
+
+/// The confirmation example, with its day word as it is there. The example is
+/// copied; a hardcoded "today" made the model call the owner's today today.
+fn readback_as_there(readback: &str, lang: Lang, shift: i64) -> String {
+    if shift == 0 {
+        return readback.to_string();
+    }
+    let tomorrow = shift > 0;
+    let pair = match lang {
+        Lang::ZhTw | Lang::ZhCn => Some(if tomorrow { ("今天", "明天") } else { ("今天", "昨天") }),
+        Lang::En => Some(if tomorrow { ("today", "tomorrow") } else { ("today", "yesterday") }),
+        Lang::Ja => Some(if tomorrow { ("今日", "明日") } else { ("今日", "昨日") }),
+        Lang::Ko => Some(if tomorrow { ("오늘", "내일") } else { ("오늘", "어제") }),
+        Lang::Es => Some(if tomorrow { ("hoy", "mañana") } else { ("hoy", "ayer") }),
+        Lang::Fr => Some(if tomorrow { ("aujourd'hui", "demain") } else { ("aujourd'hui", "hier") }),
+        Lang::De => Some(if tomorrow { ("heute", "morgen") } else { ("heute", "gestern") }),
+        Lang::Pt => Some(if tomorrow { ("hoje", "amanhã") } else { ("hoje", "ontem") }),
+        Lang::Ext(_) => None,
+    };
+    match pair.and_then(|(from, to)| readback.find(from).map(|i| (i, from.len(), to))) {
+        Some((i, n, to)) => {
+            let mut s = String::with_capacity(readback.len() + to.len());
+            s.push_str(&readback[..i]);
+            s.push_str(to);
+            s.push_str(&readback[i + n..]);
+            s
+        }
+        None => format!("{readback} Name the day as it is there, not as the owner's today when that is another date there."),
+    }
+}
+
+/// What the summary told to the owner must use, when the call crossed a date.
+/// Empty when the days match: no extra conversion. The owner's date, not the
+/// word the call used for the other side's day.
+fn report_day_note(clock: &CallClock) -> String {
+    let Some((t, _)) = &clock.theirs else { return String::new() };
+    let shift = (clock.owner.date_naive() - t.date_naive()).num_days();
+    if shift == 0 {
+        return String::new();
+    }
+    let there = if shift > 0 { "tomorrow" } else { "yesterday" };
+    let owner_day = format!("{} {}", clock.owner.format("%A"), clock.owner.format("%Y-%m-%d"));
+    let their_day = format!("{} {}", t.format("%A"), t.format("%Y-%m-%d"));
+    format!(" Dates in this report are the owner's day ({owner_day}), not the other side's day ({their_day}). The owner's today is {there} there. Write the owner's date, not the today or tomorrow word used on the call.")
 }
 
 /// Weekday, date, time and offset from UTC of `t` ("Saturday", "2026-12-12", "03:43", "+08:00").
@@ -4695,6 +4765,8 @@ fn result_input(e: &Errand, dialogue: &str, home: &str) -> String {
         })
         .collect();
     s.push_str(&EN_ERRANDS_RESULT_INPUT_TRANSCRIPT.fill(&[("transcript", &clip(&lines.join("\n"), 12_000))]));
+    let country = crate::phone_region::normalize(&e.number, Some(home)).map(|n| n.country);
+    s.push_str(&report_day_note(&CallClock::now(country)));
     s
 }
 
@@ -8302,8 +8374,9 @@ mod tests {
         assert_eq!((t.format("%Y-%m-%d %H:%M").to_string(), zone.as_str()), ("2026-12-11 11:43".to_string(), "America/Los_Angeles"));
         let b = clock_block(&la, "王先生");
         assert!(b.contains("Where you are calling (America/Los_Angeles) it is now Friday 2026-12-11, 11:43 (UTC-08:00)"), "{b}");
-        assert!(b.contains("Saturday 2026-12-12 (today)"), "{b}");
-        assert!(b.contains("are still 王先生's days") && b.contains("only as it is there"), "{b}");
+        assert!(b.contains("Friday 2026-12-11 (today)") && b.contains("Saturday 2026-12-12 (tomorrow)"), "{b}");
+        assert!(!b.contains("Saturday 2026-12-12 (today)"), "{b}");
+        assert!(b.contains("do not call it today"), "{b}");
         assert!(b.contains("王先生's today, Saturday 2026-12-12, is tomorrow there"), "{b}");
         let india = clock_block(&CallClock::at(owner, Some((east(5, 30), "Asia/Kolkata".into()))), "王先生");
         assert!(india.contains("Saturday 2026-12-12, 01:13 (UTC+05:30)") && india.contains("is today as well there"), "{india}");
@@ -8341,7 +8414,127 @@ mod tests {
         let e = Errand { id: "clock-1".into(), number: "0223456701".into(), task: "訂位 7 點".into(), place_type: "restaurant".into(), identity: "owner".into(), ..Default::default() };
         let s = build_script(&rig.env(vec![]), &e, "tw").await;
         let after = chrono::Local::now().format("%Y-%m-%d").to_string();
-        assert!(s.contains(&format!("{before} (today)")) || s.contains(&format!("{after} (today)")), "{s}");
+        // The owner's date is always named. (today) is the day to speak: the
+        // shop's, when that date is not the machine's.
+        assert!(s.contains(&before) || s.contains(&after), "{s}");
+        assert_eq!(s.matches("(today)").count(), 1, "{s}");
+    }
+
+    /// A date in the list is marked, not a mention of the word in the direction.
+    fn day_marked(block: &str, mark: &str) -> bool {
+        block.match_indices(mark).any(|(i, _)| i >= 2 && block.as_bytes()[i - 2].is_ascii_digit())
+    }
+
+    fn prompt_at(lang: Lang, task: &str, clock: &CallClock) -> String {
+        let script = Script {
+            owner: "王小明",
+            lang,
+            owner_lang: Lang::ZhTw,
+            identity: "assistant",
+            owner_admits_ai: false,
+            name: "",
+            number: "+13125550100",
+            task,
+            note: "",
+            answers: &[],
+            earlier: None,
+            local: "",
+        };
+        errand_prompt_in(&script, false, None, Some(clock))
+    }
+
+    /// Owner in Taipei on Saturday 01:00, calling a US number where it is still
+    /// Friday 09:00. The matter says 今天; what the model is given to say to the
+    /// shop must not call that Saturday today.
+    #[test]
+    fn a_day_behind_is_not_called_today_to_the_shop() {
+        let owner = clock_at("2026-12-12T01:00:00+08:00");
+        let la = CallClock::at(owner, Some((east(-8, 0), "America/Los_Angeles".into())));
+        let task = "幫我訂今天晚上 7 點兩位";
+        let block = clock_block(&la, "王小明");
+        assert!(block.contains("Friday 2026-12-11 (today)"), "{block}");
+        assert!(block.contains("Saturday 2026-12-12 (tomorrow)"), "{block}");
+        assert!(!block.contains("Saturday 2026-12-12 (today)"), "{block}");
+        assert!(block.contains("王小明's today, Saturday 2026-12-12, is tomorrow there"), "{block}");
+        assert!(block.contains("do not call it today"), "{block}");
+        for (lang, tomorrow, today_line) in [
+            (Lang::ZhTw, "是明天下午四點三十分，對嗎？", "是今天下午四點三十分，對嗎？"),
+            (Lang::En, "So that's tomorrow at 4:30 in the afternoon, right?", "So that's today at 4:30 in the afternoon, right?"),
+            (Lang::Ja, "明日の午後4時30分でお間違いないですか？", "今日の午後4時30分でお間違いないですか？"),
+        ] {
+            let s = prompt_at(lang, task, &la);
+            assert!(s.contains(task), "{lang:?} dropped the owner's words");
+            assert!(s.contains(tomorrow), "{lang:?} confirmation still uses the owner's today:\n{s}");
+            assert!(!s.contains(today_line), "{lang:?} still gives the shop a today confirmation:\n{s}");
+            assert!(!s.contains("Saturday 2026-12-12 (today)"), "{lang:?} date list still marks the owner's Saturday today");
+        }
+    }
+
+    /// The other way: the owner is a day behind the shop. Their today is
+    /// yesterday there, not today.
+    #[test]
+    fn a_day_ahead_is_not_called_today_to_the_shop() {
+        let owner = clock_at("2026-12-11T20:00:00-08:00");
+        let taipei = CallClock::at(owner, Some((east(8, 0), "Asia/Taipei".into())));
+        let block = clock_block(&taipei, "Sam");
+        assert!(block.contains("Saturday 2026-12-12 (today)"), "{block}");
+        assert!(block.contains("Friday 2026-12-11 (yesterday)"), "{block}");
+        assert!(!block.contains("Friday 2026-12-11 (today)"), "{block}");
+        assert!(block.contains("Sam's today, Friday 2026-12-11, is yesterday there"), "{block}");
+        let task = "Book a table for two tonight";
+        for (lang, yesterday, today_line) in [
+            (Lang::ZhTw, "是昨天下午四點三十分，對嗎？", "是今天下午四點三十分，對嗎？"),
+            (Lang::En, "So that's yesterday at 4:30 in the afternoon, right?", "So that's today at 4:30 in the afternoon, right?"),
+            (Lang::Ja, "昨日の午後4時30分でお間違いないですか？", "今日の午後4時30分でお間違いないですか？"),
+        ] {
+            let s = prompt_at(lang, task, &taipei);
+            assert!(s.contains(yesterday), "{lang:?} confirmation did not use their yesterday:\n{s}");
+            assert!(!s.contains(today_line), "{lang:?} still gives the shop a today confirmation:\n{s}");
+        }
+    }
+
+    /// Same calendar day, another clock: no extra today/tomorrow conversion.
+    #[test]
+    fn the_same_day_abroad_adds_no_day_shift() {
+        let owner = clock_at("2026-12-12T03:43:00+08:00");
+        let tokyo = CallClock::at(owner, Some((east(9, 0), "Asia/Tokyo".into())));
+        let block = clock_block(&tokyo, "王小明");
+        assert!(block.contains("Saturday 2026-12-12 (today)"), "{block}");
+        assert!(block.contains("Sunday 2026-12-13 (tomorrow)"), "{block}");
+        assert!(!day_marked(&block, "(yesterday)"), "{block}");
+        assert!(block.contains("is today as well there"), "{block}");
+        assert!(!block.contains("is tomorrow there") && !block.contains("is yesterday there"), "{block}");
+        assert!(!block.contains("do not call it today"), "{block}");
+        let task = "幫我訂今天晚上 7 點兩位";
+        for (lang, today_line) in [
+            (Lang::ZhTw, "是今天下午四點三十分，對嗎？"),
+            (Lang::En, "So that's today at 4:30 in the afternoon, right?"),
+            (Lang::Ja, "今日の午後4時30分でお間違いないですか？"),
+        ] {
+            let s = prompt_at(lang, task, &tokyo);
+            assert!(s.contains(today_line), "{lang:?} same-day confirmation changed:\n{s}");
+            assert!(!s.contains("是明天下午") && !s.contains("So that's tomorrow") && !s.contains("明日の午後"), "{lang:?} invented a day shift");
+            assert!(!s.contains("Say a day from the matter as their local day"), "{lang:?} added a conversion on the same day");
+        }
+    }
+
+    /// The report the owner reads stays on the owner's day. The call's
+    /// tomorrow is not written back as the owner's tomorrow.
+    #[test]
+    fn the_owner_report_keeps_the_owners_day_when_the_call_crossed_a_date() {
+        let owner = clock_at("2026-12-12T01:00:00+08:00");
+        let la = CallClock::at(owner, Some((east(-8, 0), "America/Los_Angeles".into())));
+        let note = report_day_note(&la);
+        assert!(note.contains("the owner's day (Saturday 2026-12-12)"), "{note}");
+        assert!(note.contains("Friday 2026-12-11"), "{note}");
+        assert!(note.contains("is tomorrow there"), "{note}");
+        assert!(note.contains("not the today or tomorrow word used on the call"), "{note}");
+        let ahead = CallClock::at(clock_at("2026-12-11T20:00:00-08:00"), Some((east(8, 0), "Asia/Taipei".into())));
+        let back = report_day_note(&ahead);
+        assert!(back.contains("the owner's day (Friday 2026-12-11)") && back.contains("is yesterday there"), "{back}");
+        let same = CallClock::at(owner, Some((east(9, 0), "Asia/Tokyo".into())));
+        assert!(report_day_note(&same).is_empty(), "{}", report_day_note(&same));
+        assert!(report_day_note(&CallClock::at(owner, None)).is_empty());
     }
 
     /// The script says whose side the AI speaks from, to the goodbye: the one
