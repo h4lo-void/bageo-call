@@ -167,6 +167,7 @@ class StandaloneUi(private val activity: Activity) {
     @SuppressLint("SetJavaScriptEnabled")
     fun onCreate(savedInstanceState: Bundle?) {
         activity.setContentView(R.layout.activity_standalone)
+        AppLook.applySplashTheme(activity)
         rootView = activity.findViewById(R.id.saRoot)
         webView = activity.findViewById(R.id.saWebView)
         loadingOverlay = activity.findViewById(R.id.saLoading)
