@@ -38,15 +38,6 @@ class StandaloneUi(private val activity: Activity) {
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {}
     fun onBackPressed(): Boolean = false
 
-    private fun isLocalConsoleUri(uri: Uri): Boolean {
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        val host = uri.host?.lowercase().orEmpty()
-        val port = uri.port
-        if (host.isEmpty()) return true
-        if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]") return true
-        return scheme == "https" && host == CONSOLE_HOST && (port == -1 || port == 443)
-    }
-
     private fun cancelUpdateNotice(ctx: Context) {
         try {
             ctx.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_UPDATE_ID)
@@ -181,7 +172,6 @@ class StandaloneUi(private val activity: Activity) {
         fun wrapContext(base: Context): Context = base
 
         private const val TAG = "StandaloneUi"
-        private const val CONSOLE_HOST = "appassets.androidplatform.net"
         private const val UPDATE_CHANNEL_ID = "bageo_updates"
         private const val NOTIF_UPDATE_ID = 49
         private const val REQ_UPDATE_OPEN = 49

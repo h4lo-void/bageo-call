@@ -7332,7 +7332,7 @@ async function upDismiss() {
 // Only the download pages Bageo itself names (its GitHub releases) are opened, whatever the answer says.
 function upSafeUrl(u) {
   u = String(u || "");
-  return /^https:\/\/github\.com\/h4lo-void\/bageo-call\/releases\/(latest|download\/v\d{1,6}\.\d{1,6}\.\d{1,6}\/[A-Za-z0-9._-]{1,120})$/.test(u) ? u : "";
+  return /^https:\/\/github\.com\/h4lo-void\/bageo-call\/releases\/(latest|download\/v\d{1,6}\.\d{1,6}\.\d{1,6}\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,119})$/.test(u) ? u : "";
 }
 $("upPill").addEventListener("click", () => (upMenuOpen ? upCloseMenu(true) : upOpenMenu()));
 document.addEventListener("pointerdown", (ev) => {

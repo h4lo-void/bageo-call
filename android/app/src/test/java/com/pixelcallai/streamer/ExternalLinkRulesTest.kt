@@ -36,6 +36,9 @@ class ExternalLinkRulesTest {
             "$releases/download/v2.7.0/",
             "$releases/download/v2.7.0/a/b.zip",
             "$releases/download/v2.7.0/..%2Fa.zip",
+            "$releases/download/v2.7.0/.",
+            "$releases/download/v2.7.0/..",
+            "$releases/download/v2.7.0/.hidden",
             "$releases/download/v2.7.0/a b.zip",
             "$releases/download/v2.7.0/a.zip?x=1",
             "https://github.com/h4lo-void/other/releases/latest",
@@ -66,6 +69,9 @@ class ExternalLinkRulesTest {
             assertEquals(u, ExternalLinkRules.allowed(u))
         }
         assertEquals("https://calendar.yahoo.com/?v=60", ExternalLinkRules.allowed("HTTPS://Calendar.Yahoo.com/?v=60"))
+        // A long summary in a non-Latin script: every character is percent-encoded (9 characters each).
+        val long = "https://calendar.google.com/calendar/render?action=TEMPLATE&text=Visit&details=" + "%E9%80%9A".repeat(600)
+        assertEquals(long, ExternalLinkRules.allowed(long))
     }
 
     @Test

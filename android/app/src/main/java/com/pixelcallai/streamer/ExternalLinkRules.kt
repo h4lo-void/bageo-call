@@ -13,12 +13,12 @@ import java.net.URI
 internal object ExternalLinkRules {
     private val CALENDAR_HOSTS = setOf("calendar.google.com", "outlook.live.com", "outlook.office.com", "calendar.yahoo.com")
     private const val RELEASES_HOST = "github.com"
-    private val RELEASE_PATH = Regex("/h4lo-void/bageo-call/releases/(latest|download/v\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}/[A-Za-z0-9._-]{1,120})")
+    private val RELEASE_PATH = Regex("/h4lo-void/bageo-call/releases/(latest|download/v\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,119})")
 
     /** The address to open, or null when it is not one the page may open. */
     fun allowed(raw: String): String? {
         val text = raw.trim()
-        if (text.isEmpty() || text.length > 4096 || text.any { it.code <= 0x20 || it.code >= 0x7f || it == '\\' }) return null
+        if (text.isEmpty() || text.length > 16384 || text.any { it.code <= 0x20 || it.code >= 0x7f || it == '\\' }) return null
         val uri = try {
             URI(text)
         } catch (_: Exception) {
