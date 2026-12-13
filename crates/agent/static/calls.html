@@ -6823,11 +6823,12 @@ async function upRunManualCheck(verBtn, verStatus) {
     upApplyState(d);
     const items = Array.isArray(d.items) ? d.items : [];
     const bageo = items.find((x) => x.kind === "bageo") || items.find((x) => x.kind === "phone");
-    if (bageo && bageo.url) {
+    const safeUrl = bageo && upSafeUrl(bageo.url);
+    if (safeUrl) {
       verStatus.textContent = "";
-      verStatus.append(h("a", { href: bageo.url, target: "_blank", rel: "noopener", text: "v" + bageo.version }));
-      const w = window.open(bageo.url, "_blank", "noopener");
-      if (!w) location.href = bageo.url;
+      verStatus.append(h("a", { href: safeUrl, target: "_blank", rel: "noopener", text: "v" + bageo.version }));
+      const w = window.open(safeUrl, "_blank", "noopener");
+      if (!w) location.href = safeUrl;
     } else if (bageo && bageo.howto) {
       verStatus.textContent = "";
       const vSpan = document.createElement("span");
@@ -6945,7 +6946,7 @@ function upRender() {
   }
   upRenderLine($("upMsg"), items);
   const applyItems = items.filter((it) => it.action === "update" || it.action === "download");
-  const linkItem = items.find((it) => it.action === "link" && it.url);
+  const linkItem = items.find((it) => it.action === "link" && upSafeUrl(it.url));
   const howtoItem = items.find((it) => it.action === "howto" && it.howto);
   const actBtn = $("upActBtn");
   if (applyItems.length) {
@@ -7133,12 +7134,17 @@ async function upDismiss() {
     try { await api("/updates/dismiss", jsonBody("POST", { ids })); } catch (_) {}
   }
 }
+// Only the download pages Bageo itself names (its GitHub releases) are opened, whatever the answer says.
+function upSafeUrl(u) {
+  u = String(u || "");
+  return /^https:\/\/github\.com\/h4lo-void\/bageo-call\/releases\/(latest|download\/v\d{1,6}\.\d{1,6}\.\d{1,6}\/[A-Za-z0-9._-]{1,120})$/.test(u) ? u : "";
+}
 $("upActBtn").addEventListener("click", () => {
   const items = Array.isArray(upState.items) ? upState.items : [];
   const applyItems = items.filter((it) => it.action === "update" || it.action === "download");
   if (applyItems.length) { upApply(applyItems); return; }
-  const linkItem = items.find((it) => it.action === "link" && it.url);
-  if (linkItem) { window.open(linkItem.url, "_blank", "noopener"); return; }
+  const linkItem = items.find((it) => it.action === "link" && upSafeUrl(it.url));
+  if (linkItem) { window.open(upSafeUrl(linkItem.url), "_blank", "noopener"); return; }
   const howtoItem = items.find((it) => it.action === "howto" && it.howto);
   if (howtoItem) { upHowOpen = !upHowOpen; upRender(); }
 });

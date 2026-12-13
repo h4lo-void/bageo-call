@@ -124,7 +124,9 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     private fun truncateGraphemes(raw: String, max: Int): String {
-        val s = raw.trim()
+        // No control characters, and never more than 16 UTF-16 units per letter allowed in all.
+        val s = raw.filterNot { Character.isISOControl(it) }.take(max * 16)
+            .let { if (it.isNotEmpty() && it.last().isHighSurrogate()) it.dropLast(1) else it }.trim()
         if (s.isEmpty() || max <= 0) return ""
         val it = android.icu.text.BreakIterator.getCharacterInstance()
         it.setText(s)
@@ -151,7 +153,8 @@ class StandaloneUi(private val activity: Activity) {
                 null
             } ?: return
             val scheme = uri.scheme?.lowercase().orEmpty()
-            if ((scheme != "https" && scheme != "http") || isLocalConsoleUri(uri)) return
+            // Only a real web site over https.
+            if (scheme != "https" || uri.host.isNullOrEmpty() || isLocalConsoleUri(uri)) return
             activity.runOnUiThread {
                 try {
                     activity.startActivity(Intent(Intent.ACTION_VIEW, uri))
@@ -165,7 +168,8 @@ class StandaloneUi(private val activity: Activity) {
         @JavascriptInterface
         fun setUpdateNotice(text: String?, batchId: String?) {
             val body = truncateGraphemes(text.orEmpty(), UPDATE_TEXT_MAX_GRAPHEMES)
-            val cleanBatch = batchId.orEmpty().trim()
+            // The page's ids joined by commas; anything else is not a batch this app keeps.
+            val cleanBatch = batchId.orEmpty().trim().takeIf { it.length <= 512 && it.all { c -> c in 'a'..'z' || c in '0'..'9' || c in "@._,-" } }.orEmpty()
             if (body.isEmpty()) {
                 cancelUpdateNotice(activity)
                 return

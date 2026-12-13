@@ -3448,6 +3448,11 @@ function openNativePhone(num) {
   }
   if (clean) location.href = "tel:" + encodeURIComponent(clean);
 }
+// Only the download pages Bageo itself names (its GitHub releases) are opened, whatever the answer says.
+function upSafeUrl(u) {
+  u = String(u || "");
+  return /^https:\/\/github\.com\/h4lo-void\/bageo-call\/releases\/(latest|download\/v\d{1,6}\.\d{1,6}\.\d{1,6}\/[A-Za-z0-9._-]{1,120})$/.test(u) ? u : "";
+}
 // A web address (calendar, update page) in the phone's browser: the app's web view opens no new windows.
 function openExternal(url) {
   try {
@@ -8803,9 +8808,10 @@ $("btnBgCheck").addEventListener("click", async () => {
     upApplyState(d);
     const items = Array.isArray(d.items) ? d.items : [];
     const target = items.find((x) => x.kind === "phone") || items.find((x) => x.kind === "bageo");
-    if (target && target.url) {
-      clear($("bgVerStatus")).append(h("a", { href: target.url, target: "_blank", rel: "noopener", text: "v" + target.version }));
-      openExternal(target.url);
+    const safeUrl = target && upSafeUrl(target.url);
+    if (safeUrl) {
+      clear($("bgVerStatus")).append(h("a", { href: safeUrl, target: "_blank", rel: "noopener", text: "v" + target.version }));
+      openExternal(safeUrl);
     } else if (target && target.howto) {
       clear($("bgVerStatus"));
       const vSpan = document.createElement("span");
@@ -8949,7 +8955,7 @@ function upRender(skipNotice) {
   }
   upRenderLine($("upMsg"), items);
   const applyItems = items.filter((it) => it.action === "update" || it.action === "download");
-  const linkItem = items.find((it) => it.action === "link" && it.url);
+  const linkItem = items.find((it) => it.action === "link" && upSafeUrl(it.url));
   const howtoItem = items.find((it) => it.action === "howto" && it.howto);
   const actBtn = $("upActBtn");
   if (applyItems.length) {
@@ -9153,9 +9159,9 @@ $("upActBtn").addEventListener("click", () => {
   const items = Array.isArray(upState.items) ? upState.items : [];
   const applyItems = items.filter((it) => it.action === "update" || it.action === "download");
   if (applyItems.length) { upApply(applyItems); return; }
-  const linkItem = items.find((it) => it.action === "link" && it.url);
+  const linkItem = items.find((it) => it.action === "link" && upSafeUrl(it.url));
   if (linkItem) {
-    openExternal(linkItem.url);
+    openExternal(upSafeUrl(linkItem.url));
     upPhoneHowShown = true;
     upRender(true);
     return;
