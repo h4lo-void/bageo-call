@@ -10261,7 +10261,8 @@ mod tests {
             let mut marked = false;
             for _ in 0..200 {
                 let v = rig.store.live_view(&id, 0).unwrap()["question"].clone();
-                if v["untranslated"] == true {
+                // The marked question is pushed right after it is saved: wait for both.
+                if v["untranslated"] == true && pushed.lock().unwrap().iter().any(|p| p.untranslated) {
                     assert_eq!(v["text"].as_str(), Some(*q), "{name}");
                     assert_eq!(v["original"].as_str(), Some(""), "{name}");
                     marked = true;
