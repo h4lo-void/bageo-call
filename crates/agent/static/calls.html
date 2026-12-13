@@ -1112,7 +1112,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
         <div class="msgs" id="smsMsgs" hidden></div>
         <form class="composer" id="smsForm" hidden>
           <div class="from"><label for="smsFrom" data-i18n="sms_from"></label><select id="smsFrom"></select></div>
-          <div class="crow"><textarea id="smsText" rows="1" maxlength="500" data-i18n-ph="sms_input_ph"></textarea><button type="submit" class="btn primary" id="smsSend" data-i18n="sms_send"></button></div>
+          <div class="crow"><textarea id="smsText" rows="1" data-i18n-ph="sms_input_ph"></textarea><button type="submit" class="btn primary" id="smsSend" data-i18n="sms_send"></button></div>
           <div class="count" id="smsCount" hidden></div>
           <div class="note" id="smsNote" hidden></div>
         </form>
@@ -2014,7 +2014,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
         <option value="stall" data-i18n="ct_kind_stall"></option>
       </select>
     </div>
-    <div class="bfld"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" maxlength="80" autocomplete="off" /></div>
+    <div class="bfld"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" autocomplete="off" /></div>
     <div class="bfld">
       <label for="ctPhones" data-i18n="ct_phones"></label>
       <textarea id="ctPhones" rows="3" autocomplete="off" spellcheck="false" inputmode="tel"></textarea>
@@ -2279,7 +2279,7 @@ function textLen(s) {
   return n;
 }
 // These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
-const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300]]);
+const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["smsText", 500], ["ctName", 80]]);
 const GRAPHEME_CHARS_PER_UNIT = 16;
 function capGraphemes(el, max) {
   const v = el.value;
@@ -4203,7 +4203,7 @@ function smsRenderComposer() {
 }
 function smsUpdateSend() {
   const op = sms.open;
-  const n = $("smsText").value.length;
+  const n = textLen($("smsText").value);
   $("smsCount").textContent = n + "/500";
   $("smsCount").hidden = n <= 400;
   const noTo = !!(op && op.isNew) && !$("smsTo").value.trim();

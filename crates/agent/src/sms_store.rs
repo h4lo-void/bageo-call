@@ -21,6 +21,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const MAX_MESSAGES: usize = 5000;
 /// Longest text, in characters (an ellipsis is added after cutting).
 pub const MAX_TEXT_CHARS: usize = 2000;
+/// Longest text the console sends, in letters as a person counts them (a letter
+/// with its marks, or an emoji made of several parts, is one). The page and the
+/// phone use the same bound.
+pub const SEND_MAX_LETTERS: usize = 500;
 /// Longest sender, receiving number, phone name and serial, in characters.
 pub const MAX_LABEL_CHARS: usize = 80;
 /// Messages on one page of the list unless the request asks otherwise.
@@ -317,7 +321,7 @@ impl SmsBook {
             at_ms: now_ms,
             from: clean_label(new.from),
             to: clean_label(new.to),
-            text: clean_text(new.text),
+            text: clean_out_text(new.text),
             serial: clean_label(new.serial),
             device: clean_label(new.device),
             reference: String::new(),
@@ -484,6 +488,15 @@ fn cut_chars(s: &str, max: usize) -> (String, bool) {
 /// One line, at most [MAX_LABEL_CHARS] characters.
 fn clean_label(s: &str) -> String {
     cut_chars(&s.split_whitespace().collect::<Vec<_>>().join(" "), MAX_LABEL_CHARS).0
+}
+
+/// Outgoing console text: line breaks kept as `\n`, trimmed, at most
+/// [SEND_MAX_LETTERS] letters as written. The received-message cut
+/// ([MAX_TEXT_CHARS] characters) would split a letter made of many parts and
+/// drop text the page still allows.
+fn clean_out_text(s: &str) -> String {
+    let unified = s.replace("\r\n", "\n").replace('\r', "\n");
+    crate::errands::take_graphemes(unified.trim(), SEND_MAX_LETTERS)
 }
 
 /// The text with its line breaks (as \n), trimmed, cut to [MAX_TEXT_CHARS]

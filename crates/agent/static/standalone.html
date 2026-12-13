@@ -2185,7 +2185,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         <option value="stall" data-i18n="ct_kind_stall"></option>
       </select><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></div>
     </div>
-    <div class="bfld"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" maxlength="80" autocomplete="off" /></div>
+    <div class="bfld"><label for="ctName" data-i18n="ct_name"></label><input type="text" id="ctName" autocomplete="off" /></div>
     <div class="bfld">
       <label for="ctPhones" data-i18n="ct_phones"></label>
       <textarea id="ctPhones" rows="3" autocomplete="off" spellcheck="false" inputmode="tel"></textarea>
@@ -2528,7 +2528,7 @@ function textLen(s) {
   return n;
 }
 // These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
-const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["noteDlgText", 400]]);
+const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["noteDlgText", 400], ["ctName", 80]]);
 const GRAPHEME_CHARS_PER_UNIT = 16;
 function capGraphemes(el, max) {
   const v = el.value;

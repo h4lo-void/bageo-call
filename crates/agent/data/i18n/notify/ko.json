@@ -84,7 +84,7 @@
     "tc_confirm_failed": "확인하지 못했습니다",
     "tc_ignore_failed": "무시하지 못했습니다",
     "f_callback_waiting": "회신 전화는 예약됐지만 휴대폰이 연결되지 않았습니다. Bageo에 연결한 뒤 다시 확인을 누르세요.",
-    "f_callback_whitelist": "이 번호는 허용 목록에 없습니다. 설정에 넣은 뒤 다시 시도하세요.",
+    "f_callback_whitelist": "이 번호는 화이트리스트에 없습니다. 설정에 넣은 뒤 다시 시도하세요.",
     "f_callback_no_number": "회신할 번호가 없습니다.",
     "f_callback_send_failed": "회신 전화를 보내지 못했습니다",
     "f_email_no_address": "받는 주소가 없습니다. 대화 기록에서 채워 주세요.",

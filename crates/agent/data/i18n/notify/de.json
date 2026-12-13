@@ -84,7 +84,7 @@
     "tc_confirm_failed": "Bestätigen fehlgeschlagen",
     "tc_ignore_failed": "Ignorieren fehlgeschlagen",
     "f_callback_waiting": "Der Rückruf ist geplant, aber das Telefon ist nicht verbunden; verbinde es mit Bageo und bestätige noch einmal.",
-    "f_callback_whitelist": "Diese Nummer steht nicht auf der erlaubten Liste; füge sie in den Einstellungen hinzu und versuch es noch einmal.",
+    "f_callback_whitelist": "Diese Nummer steht nicht auf der Whitelist; füge sie in den Einstellungen hinzu und versuch es noch einmal.",
     "f_callback_no_number": "Keine Nummer zum Zurückrufen.",
     "f_callback_send_failed": "Rückruf konnte nicht gesendet werden",
     "f_email_no_address": "Keine Antwortadresse. Ergänze sie aus dem Transkript.",

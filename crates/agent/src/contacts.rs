@@ -86,6 +86,7 @@ crate::prompt_book::prompt_texts! {
 pub const MAX_CONTACTS: usize = 10_000;
 /// Most numbers one contact keeps.
 const MAX_PHONES: usize = 10;
+/// Most letters in a contact's name, as a person counts them (not UTF-16 units).
 const NAME_MAX_CHARS: usize = 80;
 const NOTE_MAX_CHARS: usize = 500;
 const PHONE_MAX_CHARS: usize = 40;
@@ -215,6 +216,36 @@ fn one_line(s: &str, max: usize) -> String {
         out.push(c);
     }
     out.chars().take(max).collect::<String>().trim_end().to_string()
+}
+
+/// A contact's name on one line, at most [`NAME_MAX_CHARS`] letters as written
+/// (a letter with its marks, or an emoji made of several parts, is one). The
+/// joiner that holds an emoji together is kept; other invisible characters go.
+/// The console field uses the same bound.
+fn contact_name(s: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for c in s.chars() {
+        if c == '\u{200d}' {
+            if !out.is_empty() {
+                out.push(c);
+            }
+            continue;
+        }
+        if invisible(c) {
+            continue;
+        }
+        if c.is_whitespace() || c.is_control() {
+            gap = !out.is_empty();
+            continue;
+        }
+        if gap {
+            out.push(' ');
+            gap = false;
+        }
+        out.push(c);
+    }
+    crate::errands::take_graphemes(out.trim_end(), NAME_MAX_CHARS)
 }
 
 /// Full-width digits and signs (written with a Chinese or Japanese keyboard)
@@ -511,7 +542,7 @@ pub struct PreviewEntry {
 /// after its leading zeros);
 /// any other prefix: [`ContactError::Invalid`] `prefix`.
 fn tidy(d: &Draft, default_source: &str, region: Option<&str>) -> Result<Draft, ContactError> {
-    let name = one_line(&d.name, NAME_MAX_CHARS);
+    let name = contact_name(&d.name);
     let note = one_line(&d.note, NOTE_MAX_CHARS);
     let kind = sanitize_kind(&d.kind);
     let mut phones: Vec<String> = Vec::new();
@@ -859,7 +890,7 @@ impl Book {
         if self.contacts.len() >= MAX_CONTACTS {
             return Err(ContactError::TooMany);
         }
-        let name = if reason.is_empty() { phone.clone() } else { one_line(&reason, NAME_MAX_CHARS) };
+        let name = if reason.is_empty() { phone.clone() } else { contact_name(&reason) };
         let c = Contact {
             id: new_id(),
             name,
@@ -1403,7 +1434,7 @@ impl ContactStore {
                 let (mut c, _) = b.block(&number, &note, false)?.ok_or(ContactError::Invalid("phones"))?;
                 if !name.is_empty() {
                     if let Some(i) = b.position(&c.id) {
-                        c.name = one_line(&name, NAME_MAX_CHARS);
+                        c.name = contact_name(&name);
                         c.updated_at = now();
                         b.set(i, c.clone());
                     }
@@ -1415,7 +1446,7 @@ impl ContactStore {
             if let Some(i) = b.find(&key) {
                 let mut c = b.contacts[i].clone();
                 if !name.is_empty() {
-                    c.name = one_line(&name, NAME_MAX_CHARS);
+                    c.name = contact_name(&name);
                 }
                 if !note.is_empty() && !c.note.contains(&note) {
                     c.note = if c.note.trim().is_empty() {
@@ -2677,7 +2708,7 @@ fn name_part(rest: &str) -> String {
             words.push(w.to_string());
         }
     }
-    one_line(&words.join(" "), NAME_MAX_CHARS)
+    contact_name(&words.join(" "))
 }
 
 /// The phone numbers in a line (6 to 15 digits, not running on from a word)
@@ -3902,6 +3933,42 @@ mod tests {
 
     fn temp_store() -> ContactStore {
         ContactStore::open_with(temp_dir().join("contacts.json"), Box::new(|| Some("tw".to_string())))
+    }
+
+    /// A name is kept in letters as written: a mark, a flag, Thai, Devanagari,
+    /// Arabic or an emoji sequence is one letter. 80 stay; the 81st is cut.
+    /// A letter with thousands of marks is not stored (it is longer than the
+    /// character cap, so nothing of it fits).
+    #[tokio::test]
+    async fn a_contact_name_is_kept_in_letters_not_code_points() {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        let s = temp_store();
+        let units = [
+            "e\u{0301}",
+            "\u{1F1F9}\u{1F1FC}",
+            "\u{0E17}\u{0E35}\u{0E48}",
+            "\u{0915}\u{093F}",
+            "\u{0645}\u{064E}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "字",
+            "Я",
+        ];
+        for (i, unit) in units.into_iter().enumerate() {
+            assert_eq!(unit.graphemes(true).count(), 1, "{unit:?}");
+            let phone = format!("0912{:06}", 1000 + i);
+            let saved = s.add(&draft(&unit.repeat(NAME_MAX_CHARS), &[&phone], "")).await.unwrap();
+            assert_eq!(saved.name, unit.repeat(NAME_MAX_CHARS), "{unit:?}");
+            assert_eq!(saved.name.graphemes(true).count(), NAME_MAX_CHARS, "{unit:?}");
+            if unit.chars().count() > 1 {
+                assert!(saved.name.chars().count() > NAME_MAX_CHARS, "{unit:?}");
+            }
+            let over_phone = format!("0913{:06}", 1000 + i);
+            let over = s.add(&draft(&unit.repeat(NAME_MAX_CHARS + 10), &[&over_phone], "")).await.unwrap();
+            assert_eq!(over.name, unit.repeat(NAME_MAX_CHARS), "{unit:?}");
+        }
+        let zalgo = format!("a{}", "\u{0301}".repeat(5_000));
+        assert!(matches!(s.add(&draft(&zalgo, &["0912000099"], "")).await, Err(ContactError::Invalid("name"))));
+        let _ = std::fs::remove_dir_all(s.path().parent().unwrap());
     }
 
     /// `s` quoted-printable, every byte encoded.

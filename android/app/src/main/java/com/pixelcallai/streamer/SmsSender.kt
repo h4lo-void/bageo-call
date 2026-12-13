@@ -21,8 +21,28 @@ import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.text.BreakIterator
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
+
+/**
+ * True when [text] is longer than [maxLetters] letters as a person counts them
+ * (a letter with its marks, or an emoji made of several parts, is one), or when
+ * it has more than [charsPerLetter] code points per letter. The console and the
+ * agent use the same bound ([maxLetters] 500, 16 code points per letter).
+ */
+internal fun smsTextOverLimit(text: String, maxLetters: Int, charsPerLetter: Int = 16): Boolean {
+    if (maxLetters < 0 || text.codePointCount(0, text.length) > maxLetters * charsPerLetter) return true
+    val breaks = BreakIterator.getCharacterInstance(Locale.ROOT)
+    breaks.setText(text)
+    var letters = 0
+    while (breaks.next() != BreakIterator.DONE) {
+        letters++
+        if (letters > maxLetters) return true
+    }
+    return false
+}
 
 /**
  * Agent `send_sms` (control connection): sends a text message from the phone's own
@@ -123,7 +143,7 @@ class SmsSender(
         val text = obj.optString("text")
         val subId = SimSubscriptions.fromCommand(obj)
         if (id.isEmpty() || id.length > MAX_ID_LENGTH || !NUMBER.matches(to) ||
-            text.isBlank() || text.codePointCount(0, text.length) > MAX_TEXT_CHARS
+            text.isBlank() || smsTextOverLimit(text, MAX_TEXT_CHARS)
         ) {
             Log.w(TAG, "send_sms bad request id_len=${id.length} to=${mask(to)} text_len=${text.length}")
             answer(id, "bad_request")
@@ -447,6 +467,7 @@ class SmsSender(
         /** Ids whose answers are sent again after a reconnect. */
         private const val REPLAY_LIMIT = 20
         private const val MAX_ID_LENGTH = 64
+        /** Letters as a person counts them, not UTF-16 units. Same bound as the console. */
         private const val MAX_TEXT_CHARS = 500
         private val NUMBER = Regex("^\\+?[0-9]{3,20}$")
         private const val EXTRA_ID = "id"
