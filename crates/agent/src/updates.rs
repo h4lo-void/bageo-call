@@ -587,8 +587,207 @@ async fn check(State(state): State<CallsState>, headers: HeaderMap, ext: Extensi
     Json(body).into_response()
 }
 
+/// What one item of an apply asks to install.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Job {
+    /// The data pack (`data@<version>`).
+    Data,
+    /// An extra language's pack (`lang-<code>` or `lang-<code>@<version>`).
+    Lang(Ext),
+}
+
+/// The job of a notice's id; None for anything else (Bageo itself and the
+/// phone module are never installed here, a core language has no pack).
+fn job_of(id: &str) -> Option<Job> {
+    let digits = |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit());
+    if !crate::settings_store::dismissed_update_id_ok(id) {
+        return None;
+    }
+    if let Some(v) = id.strip_prefix("data@") {
+        return digits(v).then_some(Job::Data);
+    }
+    let rest = id.strip_prefix("lang-")?;
+    let code = match rest.split_once('@') {
+        Some((code, v)) if digits(v) => code,
+        Some(_) => return None,
+        None => rest,
+    };
+    Ext::from_code(code).map(Job::Lang)
+}
+
+/// An apply request taken apart: the data once, each language once, in that
+/// order; everything else is skipped.
+struct Plan {
+    data: Option<String>,
+    langs: Vec<(String, Ext)>,
+    skipped: Vec<String>,
+}
+
+fn plan_of(ids: &[String]) -> Plan {
+    let mut p = Plan { data: None, langs: Vec::new(), skipped: Vec::new() };
+    for id in ids {
+        match job_of(id) {
+            Some(Job::Data) if p.data.is_none() => p.data = Some(id.clone()),
+            Some(Job::Lang(e)) if !p.langs.iter().any(|(_, x)| *x == e) => p.langs.push((id.clone(), e)),
+            _ => p.skipped.push(id.clone()),
+        }
+    }
+    p
+}
+
+/// A data update waits for the owner to have seen the backup reminder once;
+/// language packs alone never do.
+fn needs_backup_ack(p: &Plan, hint_seen: bool) -> bool {
+    p.data.is_some() && !hint_seen
+}
+
+fn data_result(o: pack_update::Outcome) -> &'static str {
+    match o {
+        pack_update::Outcome::Updated(_) => "updated",
+        pack_update::Outcome::UpToDate => "skipped",
+        _ => "failed",
+    }
+}
+
+fn lang_result(o: extras::Outcome) -> &'static str {
+    match o {
+        extras::Outcome::Installed => "updated",
+        extras::Outcome::UpToDate => "skipped",
+        _ => "failed",
+    }
+}
+
+#[derive(Deserialize)]
+struct ApplyRequest {
+    #[serde(default)]
+    items: Vec<String>,
+    #[serde(default)]
+    backup_ack: bool,
+}
+
+/// The most ids one request may name (apply or dismiss).
+const MAX_IDS: usize = 64;
+
+fn backup_ack_required() -> Response {
+    api_error(StatusCode::BAD_REQUEST, "backup_ack_required", "backup_ack_required")
+}
+
+/// Installs what `req` names with `data` and `lang` (the data first, then
+/// each language), after the backup reminder when it is needed; the first
+/// data update that goes through marks the reminder as seen.
+async fn apply_with(
+    store: &crate::settings_store::SettingsStore,
+    req: &ApplyRequest,
+    data: impl AsyncFn() -> &'static str,
+    lang: impl AsyncFn(Ext) -> &'static str,
+) -> Result<Vec<Value>, Response> {
+    let plan = plan_of(&req.items);
+    if needs_backup_ack(&plan, store.snapshot().update_backup_hint_seen) && !req.backup_ack {
+        return Err(backup_ack_required());
+    }
+    let mut results = Vec::new();
+    if let Some(id) = &plan.data {
+        let r = data().await;
+        if r == "updated" && !store.snapshot().update_backup_hint_seen {
+            if let Err(e) = store.apply_patch(&json!({ "update_backup_hint_seen": true })) {
+                tracing::warn!("updates: the backup reminder was not marked as seen ({e:#})");
+            }
+        }
+        results.push(json!({ "id": id, "result": r }));
+    }
+    for (id, e) in &plan.langs {
+        results.push(json!({ "id": id, "result": lang(*e).await }));
+    }
+    results.extend(plan.skipped.iter().map(|id| json!({ "id": id, "result": "skipped" })));
+    Ok(results)
+}
+
+/// `POST /api/updates/apply {"items":[…],"backup_ack":true}`: installs the
+/// data and the language packs named, through the existing downloads; Bageo
+/// itself and anything else is `skipped`. 400 `backup_ack_required` when a
+/// data update needs the backup reminder first.
+async fn apply(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<UpdatesQuery>, body: Bytes) -> Response {
+    if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
+        return unauthorized();
+    }
+    if !pack_update::json_request(&headers) {
+        return pack_update::json_required();
+    }
+    let req = match serde_json::from_slice::<ApplyRequest>(&body) {
+        Ok(r) if r.items.len() <= MAX_IDS => r,
+        _ => return api_error(StatusCode::BAD_REQUEST, "bad_request", "expected {\"items\": [\"data@…\", \"lang-…\"], \"backup_ack\": true}"),
+    };
+    let results = apply_with(
+        &state.settings_store,
+        &req,
+        async || data_result(pack_update::check_now().await),
+        async |e: Ext| lang_result(extras::download_now(e).await),
+    )
+    .await;
+    match results {
+        Ok(results) => {
+            if results.iter().any(|r| r["result"] == "updated") {
+                state.settings_store.snapshot().apply_globals();
+            }
+            Json(json!({ "ok": true, "results": results })).into_response()
+        }
+        Err(refused) => refused,
+    }
+}
+
+#[derive(Deserialize)]
+struct DismissRequest {
+    #[serde(default)]
+    ids: Vec<String>,
+}
+
+/// The settings patch that closes `ids`: a downloadable language
+/// (`lang-<code>`) goes with the console's language pack offers, anything
+/// else to the closed update notices. None when nothing changes.
+fn dismiss_patch(rt: &RuntimeSettings, ids: &[String]) -> Option<Value> {
+    let (mut packs, mut updates) = (rt.dismissed_pack_prompts.clone(), rt.dismissed_updates.clone());
+    for id in ids.iter().filter(|id| crate::settings_store::dismissed_update_id_ok(id)) {
+        let list = if is_lang_offer(id) && matches!(job_of(id), Some(Job::Lang(_))) { &mut packs } else { &mut updates };
+        if !list.contains(id) {
+            list.push(id.clone());
+        }
+    }
+    let mut patch = serde_json::Map::new();
+    if packs != rt.dismissed_pack_prompts {
+        patch.insert("dismissed_pack_prompts".into(), json!(packs));
+    }
+    if updates != rt.dismissed_updates {
+        patch.insert("dismissed_updates".into(), json!(updates));
+    }
+    (!patch.is_empty()).then_some(Value::Object(patch))
+}
+
+/// `POST /api/updates/dismiss {"ids":[…]}`: these notices stay closed.
+async fn dismiss(State(state): State<CallsState>, headers: HeaderMap, Query(q): Query<UpdatesQuery>, body: Bytes) -> Response {
+    if !token_ok_parts(&state.settings, &headers, q.token.as_deref()) {
+        return unauthorized();
+    }
+    if !pack_update::json_request(&headers) {
+        return pack_update::json_required();
+    }
+    let req = match serde_json::from_slice::<DismissRequest>(&body) {
+        Ok(r) if r.ids.len() <= MAX_IDS => r,
+        _ => return api_error(StatusCode::BAD_REQUEST, "bad_request", "expected {\"ids\": [\"…\"]}"),
+    };
+    if let Some(patch) = dismiss_patch(&state.settings_store.snapshot(), &req.ids) {
+        if let Err(e) = state.settings_store.apply_patch(&patch) {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "save_failed", format!("{e:#}"));
+        }
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
 pub fn router() -> Router<CallsState> {
-    Router::new().route("/api/updates", get(status)).route("/api/updates/check", post(check))
+    Router::new()
+        .route("/api/updates", get(status))
+        .route("/api/updates/check", post(check))
+        .route("/api/updates/apply", post(apply))
+        .route("/api/updates/dismiss", post(dismiss))
 }
 
 #[cfg(test)]
@@ -965,6 +1164,117 @@ mod tests {
         let newer = Cache { bageo: Some("99.1.1".into()), ..c.clone() };
         assert_eq!(shown(&rt, &newer), ["bageo@99.1.1"]);
         assert!(is_lang_offer("lang-ar") && !is_lang_offer("lang-ar@2026121301") && !is_lang_offer("data@1"));
+    }
+
+    #[test]
+    fn only_data_and_extra_language_packs_are_applied() {
+        for (id, want) in [
+            ("data@2026121301", Some(Job::Data)),
+            ("lang-it@2026121301", Some(Job::Lang(ext("it")))),
+            ("lang-ar", Some(Job::Lang(ext("ar")))),
+            ("lang-th@2026121302", Some(Job::Lang(ext("th")))),
+            ("lang-hi", Some(Job::Lang(ext("hi")))),
+            ("lang-ja", None),
+            ("lang-en@2026121301", None),
+            ("bageo@2.7.0", None),
+            ("phone@2.7.0", None),
+            ("lang-th@x", None),
+            ("lang-th@", None),
+            ("data@", None),
+            ("DATA@2026121301", None),
+            ("lang-हि", None),
+            ("lang-ar@٢٠٢٦١٢١٣٠١", None),
+            ("", None),
+        ] {
+            assert!(job_of(id) == want, "{id}");
+        }
+        let p = plan_of(&["bageo@2.7.0", "lang-th@2026121302", "data@2026121301", "lang-ar", "data@2026121302", "lang-th", "x"].map(String::from));
+        assert_eq!(p.data.as_deref(), Some("data@2026121301"));
+        assert_eq!(p.langs.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["lang-th@2026121302", "lang-ar"]);
+        assert_eq!(p.skipped, ["bageo@2.7.0", "data@2026121302", "lang-th", "x"]);
+        assert!(needs_backup_ack(&p, false) && !needs_backup_ack(&p, true));
+        assert!(!needs_backup_ack(&plan_of(&["lang-ar".into(), "lang-th@2026121302".into()]), false), "language packs alone never");
+        assert_eq!(data_result(pack_update::Outcome::Updated(1)), "updated");
+        assert_eq!((data_result(pack_update::Outcome::UpToDate), data_result(pack_update::Outcome::Offline)), ("skipped", "failed"));
+        assert_eq!(lang_result(extras::Outcome::Installed), "updated");
+        assert_eq!((lang_result(extras::Outcome::UpToDate), lang_result(extras::Outcome::Busy)), ("skipped", "failed"));
+    }
+
+    /// The first data update needs `backup_ack`; refused, nothing runs. With
+    /// it, the data goes first, then each language, Bageo is skipped, and the
+    /// reminder counts as seen once the data went through. Language packs
+    /// alone need no `backup_ack`.
+    #[tokio::test]
+    async fn a_data_update_needs_the_backup_reminder_once() {
+        let d = tmp();
+        let state = crate::calls_http::tests::quick_state(&d.0);
+        let store = &state.settings_store;
+        let ran = std::sync::Mutex::new(Vec::<String>::new());
+        let data = async || {
+            ran.lock().unwrap().push("data".into());
+            "updated"
+        };
+        let lang = async |e: Ext| {
+            ran.lock().unwrap().push(e.code().into());
+            if e == ext("ar") { "failed" } else { "updated" }
+        };
+        let req = |items: &[&str], backup_ack: bool| ApplyRequest { items: items.iter().map(|s| s.to_string()).collect(), backup_ack };
+        assert!(!store.snapshot().update_backup_hint_seen);
+        // Without backup_ack: 400 backup_ack_required, nothing ran.
+        let Err(r) = apply_with(store, &req(&["lang-th@2026121302", "data@2026121301"], false), &data, &lang).await else { panic!("refused") };
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        let body: Value = serde_json::from_str(&crate::calls_http::tests::body_text(r).await).unwrap();
+        assert_eq!((body["ok"].as_bool(), body["error"].as_str()), (Some(false), Some("backup_ack_required")));
+        assert!(ran.lock().unwrap().is_empty());
+        // Language packs alone: no backup_ack needed.
+        let got = apply_with(store, &req(&["lang-ar", "lang-th@2026121302"], false), &data, &lang).await.ok().unwrap();
+        assert_eq!(got, vec![json!({ "id": "lang-ar", "result": "failed" }), json!({ "id": "lang-th@2026121302", "result": "updated" })]);
+        assert!(!store.snapshot().update_backup_hint_seen, "no data went through");
+        // With backup_ack: data first, then the language, Bageo skipped.
+        ran.lock().unwrap().clear();
+        let got = apply_with(store, &req(&["bageo@99.1.0", "lang-hi", "data@2026121301"], true), &data, &lang).await.ok().unwrap();
+        assert_eq!(*ran.lock().unwrap(), ["data", "hi"]);
+        assert_eq!(
+            got,
+            vec![json!({ "id": "data@2026121301", "result": "updated" }), json!({ "id": "lang-hi", "result": "updated" }), json!({ "id": "bageo@99.1.0", "result": "skipped" })]
+        );
+        assert!(store.snapshot().update_backup_hint_seen);
+        // From then on a data update needs no backup_ack.
+        assert!(apply_with(store, &req(&["data@2026121302"], false), &data, &lang).await.is_ok());
+    }
+
+    /// Closing: `lang-<code>` joins the console's language pack offers,
+    /// everything else the closed update notices; ids that do not read are
+    /// left out, and the notices stay away from then on.
+    #[test]
+    fn dismissing_splits_the_ids_and_keeps_them() {
+        let d = tmp();
+        let state = crate::calls_http::tests::quick_state(&d.0);
+        let store = &state.settings_store;
+        store.apply_patch(&json!({ "dismissed_pack_prompts": ["lang-it"] })).unwrap();
+        let ids = ["lang-ar", "lang-th@2026121301", "bageo@99.1.0", "data@2026121301", "phone@99.1.0", "lang-ar", "Lang-ar", "lang-ar@٢٠٢٦", "x y"].map(String::from);
+        let patch = dismiss_patch(&store.snapshot(), &ids).unwrap();
+        let rt = store.apply_patch(&patch).unwrap();
+        assert_eq!(rt.dismissed_pack_prompts, ["lang-it", "lang-ar"]);
+        assert_eq!(rt.dismissed_updates, ["lang-th@2026121301", "bageo@99.1.0", "data@2026121301", "phone@99.1.0"]);
+        assert!(dismiss_patch(&rt, &ids).is_none(), "nothing new");
+        let c = Cache {
+            bageo: Some("99.1.0".into()),
+            data: Some(DataSeen { versions: nv(), min_bageo: "1.0.0".into() }),
+            langs: vec![LangSeen { code: "ar".into(), version: 2026121301, bytes: 1, min_bageo: "1.0.0".into() }],
+            ..Default::default()
+        };
+        let none = |_: Ext| 0;
+        let mut rt = (*rt).clone();
+        rt.notify_language = "ar".into();
+        let top = format!("data@{}", top_version(nv()));
+        assert_eq!(ids_shown(&c, &rt, &none), [top.as_str()], "the data's own id was not closed");
+        rt.dismissed_updates.push(top);
+        assert!(ids_shown(&c, &rt, &none).is_empty());
+    }
+
+    fn ids_shown(c: &Cache, rt: &RuntimeSettings, installed: &dyn Fn(Ext) -> u64) -> Vec<String> {
+        ids(&items(c, &View { kind: InstallKind::WindowsSetup, asker: Asker::Console, rt, in_use: v0(), installed }))
     }
 
     #[tokio::test]
